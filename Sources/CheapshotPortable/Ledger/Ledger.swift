@@ -20,6 +20,12 @@ public struct LedgerEntry: Codable, Equatable {
     /// How many built-in rules were switched off for this run by a rules file or --preset (rules
     /// file v2, NOV-156). Absent (nil) when every built-in ran, so default lines are unchanged.
     public var rulesOff: Int?
+    /// Whoever asked for this run, passed by the caller with --session. Opaque on purpose:
+    /// cheapshot never interprets it. The Claude Code hook sends the harness session id, so a
+    /// later tool can resolve the run to the conversation (and so the model) it belonged to,
+    /// without cheapshot itself knowing anything about any harness. Absent when unset, which
+    /// keeps every line written before this field byte-identical.
+    public var session: String?
 
     /// The reasons the hook may record. "allow" is a one-shot `cheapshot allow`, "passthrough_env"
     /// is CHEAPSHOT_PASSTHROUGH=1, "error" is any hook or binary failure, "over_cap" a PDF over the
@@ -27,7 +33,7 @@ public struct LedgerEntry: Codable, Equatable {
     public static let passthroughReasons = ["allow", "passthrough_env", "error", "over_cap", "no_text"]
 
     enum CodingKeys: String, CodingKey {
-        case ts, mode, inputs, saved, redactions, raw
+        case ts, mode, inputs, saved, redactions, raw, session
         case imageTokens = "image_tokens"
         case textTokens = "text_tokens"
         case passthroughReason = "passthrough_reason"
@@ -35,11 +41,12 @@ public struct LedgerEntry: Codable, Equatable {
     }
 
     public init(ts: String = LedgerEntry.now(), mode: String, inputs: Int, imageTokens: Int, textTokens: Int, redactions: Int,
-                raw: Bool? = nil, passthroughReason: String? = nil, rulesOff: Int? = nil) {
+                raw: Bool? = nil, passthroughReason: String? = nil, rulesOff: Int? = nil, session: String? = nil) {
         self.ts = ts; self.mode = mode; self.inputs = inputs
         self.imageTokens = imageTokens; self.textTokens = textTokens
         self.saved = max(0, imageTokens - textTokens); self.redactions = redactions
         self.raw = raw; self.passthroughReason = passthroughReason; self.rulesOff = rulesOff
+        self.session = (session?.isEmpty ?? true) ? nil : session
     }
 
     /// A zero-token line that records one hook pass-through. Kept out of the savings totals.
@@ -93,6 +100,23 @@ public struct LedgerModeSummary: Codable, Equatable {
         self.mode = mode; self.runs = runs; self.inputs = inputs; self.imageTokens = imageTokens
         self.textTokens = textTokens; self.saved = saved; self.redactions = redactions; self.percent = percent
     }
+}
+
+/// One row of `--ledger --by-session`. Runs the caller did not tag land under a single row
+/// whose session is nil, reported as "(untagged)": they are real savings that simply cannot be
+/// attributed, and folding them into an arbitrary caller would be a lie.
+public struct LedgerSessionSummary: Codable, Equatable {
+    public var session: String?, runs: Int, inputs: Int, imageTokens: Int, textTokens: Int, saved: Int, redactions: Int, percent: Int
+    enum CodingKeys: String, CodingKey {
+        case session, runs, inputs, saved, redactions, percent
+        case imageTokens = "image_tokens"
+        case textTokens = "text_tokens"
+    }
+    public init(session: String?, runs: Int, inputs: Int, imageTokens: Int, textTokens: Int, saved: Int, redactions: Int, percent: Int) {
+        self.session = session; self.runs = runs; self.inputs = inputs; self.imageTokens = imageTokens
+        self.textTokens = textTokens; self.saved = saved; self.redactions = redactions; self.percent = percent
+    }
+    public var label: String { session ?? "(untagged)" }
 }
 
 public struct LedgerError: Error, CustomStringConvertible {
@@ -202,6 +226,25 @@ public struct Ledger {
         }.sorted { $0.saved != $1.saved ? $0.saved > $1.saved : $0.mode < $1.mode }
     }
 
+    /// The same window grouped by the caller id on each line, biggest saving first. Untagged
+    /// runs group together under a nil session rather than being dropped. Pass-through lines are
+    /// left out, as in ``summary(days:)``, so the rows add up to the flat totals.
+    public func summaryBySession(days: Int? = nil) throws -> [LedgerSessionSummary] {
+        var groups: [String?: [LedgerEntry]] = [:]
+        for e in try entries(days: days) where !e.isPassthrough { groups[e.session, default: []].append(e) }
+        return groups.map { session, rows in
+            let img = rows.reduce(0) { $0 + $1.imageTokens }
+            let saved = rows.reduce(0) { $0 + $1.saved }
+            return LedgerSessionSummary(session: session, runs: rows.count,
+                                        inputs: rows.reduce(0) { $0 + $1.inputs },
+                                        imageTokens: img,
+                                        textTokens: rows.reduce(0) { $0 + $1.textTokens },
+                                        saved: saved,
+                                        redactions: rows.reduce(0) { $0 + $1.redactions },
+                                        percent: img > 0 ? Int(Double(saved) / Double(img) * 100) : 0)
+        }.sorted { $0.saved != $1.saved ? $0.saved > $1.saved : $0.label < $1.label }
+    }
+
     static func pad(_ s: String, _ width: Int, right: Bool = true) -> String {
         s.count >= width ? s : (right ? String(repeating: " ", count: width - s.count) + s
                                       : s + String(repeating: " ", count: width - s.count))
@@ -217,6 +260,24 @@ public struct Ledger {
         out += row(["mode", "runs", "inputs", "image tokens", "text tokens", "saved", "%", "redactions"]) + "\n"
         for m in modes {
             out += row([m.mode, "\(m.runs)", "\(m.inputs)", "\(m.imageTokens)",
+                        "\(m.textTokens)", "\(m.saved)", "\(m.percent)", "\(m.redactions)"]) + "\n"
+        }
+        out += row(["TOTAL", "\(s.runs)", "\(s.inputs)", "\(s.imageTokens)",
+                    "\(s.textTokens)", "\(s.saved)", "\(s.percent)", "\(s.redactions)"]) + "\n\n"
+        return out
+    }
+
+    public func summaryTextBySession(_ s: LedgerSummary, _ sessions: [LedgerSessionSummary]) -> String {
+        let idWidth = max(9, sessions.map { $0.label.count }.max() ?? 9)
+        let widths = [idWidth, 7, 9, 14, 13, 14, 5, 11]
+        func row(_ cells: [String]) -> String {
+            "  " + zip(cells, widths).enumerated()
+                .map { i, cw in Ledger.pad(cw.0, cw.1, right: i > 0) }.joined(separator: " ")
+        }
+        var out = "cheapshot ledger  (\(s.days) day\(s.days == 1 ? "" : "s"), by session)\n"
+        out += row(["session", "runs", "inputs", "image tokens", "text tokens", "saved", "%", "redactions"]) + "\n"
+        for m in sessions {
+            out += row([m.label, "\(m.runs)", "\(m.inputs)", "\(m.imageTokens)",
                         "\(m.textTokens)", "\(m.saved)", "\(m.percent)", "\(m.redactions)"]) + "\n"
         }
         out += row(["TOTAL", "\(s.runs)", "\(s.inputs)", "\(s.imageTokens)",

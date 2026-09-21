@@ -26,7 +26,7 @@ public enum Output {
                                            item: a masked PNG for an image, redacted text for a
                                            copied PDF. Untouched on any failure or if the clipboard
                                            changed during the read
-          cheapshot --ledger [--json] [--migrate] [--days <n>] [--by-mode]
+          cheapshot --ledger [--json] [--migrate] [--days <n>] [--by-mode] [--by-session]
           cheapshot --list-rules [--json] [--rules <file>] [--preset <name>]
           cheapshot allow <path>           let the next Claude Code Read of <path> see the pixels (5 minutes;
                                            needs a foreground terminal; a speed bump, not a sandbox).
@@ -74,6 +74,10 @@ public enum Output {
           --days <n>        with --ledger: only the last n days
           --by-mode         with --ledger: split the totals by video / image / pdf, because a
                             video frame is not a screenshot you would have uploaded anyway
+          --by-session      with --ledger: split the totals by the --session id on each line;
+                            runs with no id group under (untagged)
+          --session <id>    tag this run's ledger line with an opaque caller id, so a later
+                            tool can attribute the saving to whoever asked for it
           --no-ledger       do not record this run
           --version
 

@@ -9,7 +9,7 @@ public struct UsageError: Error, Equatable {
 public struct Options: Equatable {
     public enum Command: Equatable {
         case help, version
-        case ledger(json: Bool, migrate: Bool, days: Int?, byMode: Bool)
+        case ledger(json: Bool, migrate: Bool, days: Int?, byMode: Bool, bySession: Bool)
         case allow(path: String)         // one-shot hook escape hatch, see plugin/hooks/cheapshot-read.sh
         case mask(path: String, out: String?)  // masked copy for an agent to look at (NOV-95)
         case notePassthrough(reason: String)  // the hook records a pass-through in the ledger (#290 item 4)
@@ -41,6 +41,8 @@ public struct Options: Equatable {
     public var rulesMark: RulesMark? = nil
     /// With --clipboard: put the result back on the clipboard, same type as the input (Q8 A).
     public var clipboardOut = false
+    /// Opaque caller id recorded on the ledger line. Never interpreted here.
+    public var session: String? = nil
     public var pages: ClosedRange<Int>? = nil
 
     public init(command: Command) { self.command = command }
@@ -190,7 +192,7 @@ public struct Options: Equatable {
         var text: String? = nil
         var video: String? = nil
         var clipboard = false
-        var ledger = false, migrate = false, byMode = false, listRules = false
+        var ledger = false, migrate = false, byMode = false, bySession = false, listRules = false
         var days: Int? = nil
         var i = 0
 
@@ -241,6 +243,7 @@ public struct Options: Equatable {
             case "--ledger":    ledger = true
             case "--migrate":   migrate = true
             case "--by-mode":   byMode = true
+            case "--by-session": bySession = true
             case "--days":      days = try positiveInt(a)
             case "--min-conf":  o.minConfidence = Float(try unitNumber(a))
             case "--scene":     o.scene = try unitNumber(a)
@@ -250,6 +253,7 @@ public struct Options: Equatable {
             case "--preset":    o.preset = try value(a)
             case "--all-rules": o.allRules = true
             case "--list-rules": listRules = true
+            case "--session":   o.session = try value(a)
             case "--pages":     o.pages = try parsePages(try value(a))
             case "--text":      text = try value(a)
             case "--video":     video = try value(a)
@@ -300,7 +304,7 @@ public struct Options: Equatable {
             let other: [(Bool, String)] = [(ledger, "--ledger"), (text != nil, "--text"), (video != nil, "--video"),
                                            (newest != nil, "--newest"), (cleanshot != nil, "--cleanshot"),
                                            (o.frameTimes != nil, "--frames-at or --chapters"), (migrate, "--migrate"),
-                                           (days != nil, "--days"), (byMode, "--by-mode"), (!o.redact, "--raw"),
+                                           (days != nil, "--days"), (byMode, "--by-mode"), (bySession, "--by-session"), (!o.redact, "--raw"),
                                            (clipboard, "--clipboard"), (o.clipboardOut, "--clipboard-out")]
             if let clash = other.first(where: { $0.0 }) {
                 throw UsageError(message: "--list-rules cannot be combined with \(clash.1)")
@@ -316,7 +320,7 @@ public struct Options: Equatable {
             }
             if !o.redact { throw UsageError(message: "--clipboard always redacts; --raw is not allowed with it") }
             if o.pages != nil { throw UsageError(message: "--pages cannot be combined with --clipboard") }
-            if migrate || days != nil || byMode { throw UsageError(message: "--migrate, --days and --by-mode need --ledger") }
+            if migrate || days != nil || byMode || bySession { throw UsageError(message: "--migrate, --days, --by-mode and --by-session need --ledger") }
             if o.frameTimes != nil { throw UsageError(message: "--frames-at needs --video") }
             // A masked copy goes back where anything can paste it, and nobody approves it, so the
             // confidence floor can be raised but never lowered (plan 4.4, as for `mask`).
@@ -328,10 +332,11 @@ public struct Options: Equatable {
         }
 
         if o.clipboardOut { throw UsageError(message: "--clipboard-out needs --clipboard") }
-        if ledger { o.command = .ledger(json: o.json, migrate: migrate, days: days, byMode: byMode); return o }
+        if ledger { o.command = .ledger(json: o.json, migrate: migrate, days: days, byMode: byMode, bySession: bySession); return o }
         if migrate { throw UsageError(message: "--migrate needs --ledger") }
         if days != nil { throw UsageError(message: "--days needs --ledger") }
         if byMode { throw UsageError(message: "--by-mode needs --ledger") }
+        if bySession { throw UsageError(message: "--by-session needs --ledger") }
         if let t = text { o.command = .text(path: t); return o }
         if let v = video { o.command = .video(path: v); return o }
         if o.frameTimes != nil { throw UsageError(message: "--frames-at needs --video") }
