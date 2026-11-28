@@ -45,7 +45,7 @@ public enum Output {
           --stats           print token savings to stderr
           --min-conf <f>    confidence floor, default 0.3
           --rules <file>    rules file: a JSON array of extra rules [{name, pattern, caseInsensitive}],
-                            or (0.6.1 and later) a version 2 object that can also switch built-in
+                            or (0.6.5 and later) a version 2 object that can also switch built-in
                             rules off: {version, preset, disabled, presets, rules}. Without it:
                             $CHEAPSHOT_RULES, else rules.json next to the ledger if present
                             (a broken default file is skipped with a warning, all rules on)
