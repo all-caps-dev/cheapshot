@@ -3,7 +3,7 @@ import PDFKit
 import CryptoKit
 import CoreGraphics
 // The text layer's fonts are NSFont on macOS and UIFont on iOS; isFixedPitch() below hides the split.
-#if canImport(AppKit)
+#if os(macOS)
 import AppKit
 #elseif canImport(UIKit)
 import UIKit
@@ -180,7 +180,7 @@ public enum PDFSource {
     /// True when a text-layer font attribute is a fixed-pitch (monospaced) font. PDFKit hands
     /// back NSFont on macOS and UIFont on iOS; anything else is not a font and counts as false.
     static func isFixedPitch(_ font: Any) -> Bool {
-        #if canImport(AppKit)
+        #if os(macOS)
         return (font as? NSFont)?.isFixedPitch ?? false
         #elseif canImport(UIKit)
         return (font as? UIFont)?.fontDescriptor.symbolicTraits.contains(.traitMonoSpace) ?? false
