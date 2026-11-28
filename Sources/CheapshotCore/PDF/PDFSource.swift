@@ -194,8 +194,13 @@ public enum PDFSource {
     /// redaction needs the viewer's frame, not the author's. As with `render`, `draw(with:to:)`
     /// maps the box onto the current transform itself, origin and rotation included, so the only
     /// transform added here is the scale. Returns nil for an empty box, a non-positive or non-finite
-    /// DPI, or an unallocatable bitmap. nil means there is no raster: a caller must refuse the page,
+    /// DPI, a raster wider or taller than `maxCropRenderSide` (a document-controlled box can be
+    /// absurd), or an unallocatable bitmap. nil means there is no raster: a caller must refuse the page,
     /// never treat it as nothing to paint.
+    /// Largest side `renderCropBox` will raster, in pixels: 32,768 is about 227 inches at 144 DPI,
+    /// far past any real page, and keeps a refused page from attempting a multi-gigabyte bitmap.
+    static let maxCropRenderSide: CGFloat = 32_768
+
     static func renderCropBox(page: PDFPage, dpi: CGFloat) -> CGImage? {
         let crop = page.bounds(for: .cropBox)
         guard crop.width > 0, crop.height > 0, dpi > 0, dpi.isFinite else { return nil }
@@ -203,8 +208,13 @@ public enum PDFSource {
         let quarterTurned = (((page.rotation % 360) + 360) % 360) % 180 == 90
         let w = quarterTurned ? crop.height : crop.width
         let h = quarterTurned ? crop.width : crop.height
-        let width = Int((w * scale).rounded())
-        let height = Int((h * scale).rounded())
+        // The crop box comes from the document, so a crafted page (`[0 0 1e20 1e20]`) can make
+        // these products too big for Int, and Int(_:) traps. Check them as floats first, and cap
+        // each side, so an absurd box is a refusal (nil) rather than a crash or a huge allocation.
+        let pw = (w * scale).rounded(), ph = (h * scale).rounded()
+        guard pw.isFinite, ph.isFinite, pw <= Self.maxCropRenderSide, ph <= Self.maxCropRenderSide else { return nil }
+        let width = Int(pw)
+        let height = Int(ph)
         guard width > 0, height > 0,
               let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpaceCreateDeviceRGB(),

@@ -486,6 +486,30 @@ final class PDFSourceTests: XCTestCase {
         }
     }
 
+    /// The crop box is the document's, not the caller's: a crafted page with a huge box must give
+    /// nil at an ordinary DPI, not trap in Int(_:) or try to allocate a giant bitmap (PR #52 review).
+    func testCropBoxRenderRefusesAnAbsurdDocumentBox() throws {
+        var tried: [CGFloat] = []
+        for side: CGFloat in [1e20, 1e7, 40_000] {
+            let box = CGRect(x: 0, y: 0, width: side, height: side)
+            let url = try makeBoxPDF(media: box, crop: box, rotation: 0, fills: [], name: "crop-huge-\(Int(side.squareRoot())).pdf")
+            let page = try XCTUnwrap(PDFDocument(url: url)?.page(at: 0))
+            guard page.bounds(for: .cropBox).width > 20_000 else {
+                // PDFKit clamps some absurd boxes on read; then there is nothing absurd to refuse.
+                continue
+            }
+            tried.append(page.bounds(for: .cropBox).width)
+            XCTAssertNil(PDFSource.renderCropBox(page: page, dpi: 144), "box side \(side)")
+        }
+        XCTAssertFalse(tried.isEmpty, "PDFKit clamped every absurd box, so nothing was tested")
+        print("absurd crop widths tried: \(tried)")
+        // Just under the cap still renders: 16,000 pt at 144 DPI is 32,000 px.
+        let ok = CGRect(x: 0, y: 0, width: 16_000, height: 10)
+        let url = try makeBoxPDF(media: ok, crop: ok, rotation: 0, fills: [], name: "crop-under-cap.pdf")
+        let page = try XCTUnwrap(PDFDocument(url: url)?.page(at: 0))
+        XCTAssertNotNil(PDFSource.renderCropBox(page: page, dpi: 144))
+    }
+
     /// The page-level attributed string is what the fence verdict indexes into, so its index space
     /// has to agree with `page.string`. When it stops agreeing, `textLines` fences nothing.
     func testPageAttributedStringSharesTheIndexSpaceOfPageString() throws {
