@@ -4,7 +4,7 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 
 ## 0.6.1 (unreleased)
 
-Safety fixes: the Claude Code hook fails closed when OCR fails or reads blank and no longer trusts the extension alone to decide a file is a PDF; `cheapshot mask` writes 0600 copies and refuses a blank screenshot. New: rules file v2 with presets and switches (`--preset`, `--all-rules`, `--list-rules`), `cheapshot --clipboard` and `--clipboard-out`, and three redaction gap fixes. Ships with plugin 0.1.3 (the hook changed) and cheapshot-mcp (passes `--all-rules`, [#42](https://github.com/all-caps-dev/cheapshot/pull/42)). PRs [#21](https://github.com/all-caps-dev/cheapshot/pull/21) to [#50](https://github.com/all-caps-dev/cheapshot/pull/50).
+Safety fixes: the Claude Code hook fails closed when OCR fails or reads blank and no longer trusts the extension alone to decide a file is a PDF; `cheapshot mask` writes 0600 copies and refuses a blank screenshot. New: rules file v2 with presets and switches (`--preset`, `--all-rules`, `--list-rules`), `cheapshot --clipboard` and `--clipboard-out`, and three redaction gap fixes. Ships with plugin 0.1.3 (the hook changed) and cheapshot-mcp (passes `--all-rules`, [#42](https://github.com/all-caps-dev/cheapshot/pull/42); its version and the plugin's pin of it are set at release). PRs [#21](https://github.com/all-caps-dev/cheapshot/pull/21) to [#50](https://github.com/all-caps-dev/cheapshot/pull/50).
 
 ### Security
 
