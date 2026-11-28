@@ -799,6 +799,12 @@ final class MetadataScrubJPEGTests: XCTestCase {
                 for progressive in [false, true] {
                     let label = "\(name) \(w)x\(h) progressive=\(progressive)"
                     let jpeg = try encodeJPEG(image, progressive: progressive)
+                    // The frame marker proves which kind ImageIO wrote, so the progressive case
+                    // cannot quietly run baseline twice.
+                    let sof2 = jpeg.range(of: Data([0xFF, 0xC2])) != nil
+                    let sof0 = jpeg.range(of: Data([0xFF, 0xC0])) != nil
+                    XCTAssertEqual(sof2, progressive, "\(label): wrong frame type")
+                    XCTAssertEqual(sof0, !progressive, "\(label): wrong frame type")
                     XCTAssertFalse(S.check(jpeg).isEmpty, "\(label): ImageIO's own APP1 should be flagged")
                     let out = try S.strip(jpeg)
                     XCTAssertEqual(S.check(out), [], label)

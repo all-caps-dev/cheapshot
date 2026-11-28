@@ -80,8 +80,11 @@ public enum MetadataScrubJPEG {
         return result
     }
 
-    /// Empty means allowlist-clean. Input that will not parse always gives at least one
-    /// violation (`.structure` for broken structure), never [].
+    /// Empty means allowlist-clean: no metadata segment, and only a bounded number of
+    /// non-entropy bytes (tables, frame and scan headers, JFIF, one ICC profile of at most 8 KB).
+    /// The entropy-coded scan data is not inspected, so it is not a promise that the file holds
+    /// only what ImageIO writes. Input that will not parse always gives at least one violation
+    /// (`.structure` for broken structure), never [].
     public static func check(_ data: Data) -> [Violation] {
         let bytes = [UInt8](data)
         var pieces: [Piece] = []
