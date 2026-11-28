@@ -432,7 +432,8 @@ extension Options {
         var outDir: String? = nil
         var beside = false
         var onClash: ClashPolicy? = nil   // nil until the flag is given; the default fills in at the end
-        var quality = RedactDefaults.quality
+        var quality: Double? = nil        // nil until --quality is given
+        var minConf: Float? = nil         // nil until --min-conf is given
         var dryRun = false
         var positional: [String] = []
         var i = 0
@@ -497,12 +498,20 @@ extension Options {
                 guard n >= RedactDefaults.minConfidence else {
                     throw UsageError(message: "redact: --min-conf can only raise the floor (at least \(RedactDefaults.minConfidence)): \(v)")
                 }
+                // Same rule as --out-dir: equal values (compared as numbers) are fine, different ones are a guess.
+                if let earlier = minConf, earlier != n {
+                    throw UsageError(message: "redact: --min-conf given twice with different values")
+                }
+                minConf = n
                 o.minConfidence = n
             case "--quality":
                 let v = try value(a)
                 // NaN fails `contains`, and isFinite rules out infinity explicitly.
                 guard let q = Double(v), q.isFinite, RedactDefaults.qualityRange.contains(q) else {
                     throw UsageError(message: "redact: --quality must be between \(RedactDefaults.qualityRange.lowerBound) and \(Int(RedactDefaults.qualityRange.upperBound)): \(v)")
+                }
+                if let earlier = quality, earlier != q {
+                    throw UsageError(message: "redact: --quality given twice with different values")
                 }
                 quality = q
             case "--dry-run":   dryRun = true
@@ -527,7 +536,7 @@ extension Options {
 
         var r = RedactOptions(paths: positional, destination: destination)
         r.onClash = onClash ?? RedactDefaults.onClash   // Q2 pick when --on-clash was not given
-        r.quality = quality
+        r.quality = quality ?? RedactDefaults.quality
         r.dryRun = dryRun
         return (o, r)
     }

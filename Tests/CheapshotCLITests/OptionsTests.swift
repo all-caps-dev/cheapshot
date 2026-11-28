@@ -433,4 +433,18 @@ extension OptionsTests {
         // ...but the default does not count as a first value: one explicit flag is just a pick.
         XCTAssertEqual(try redact(["--beside", "--on-clash", "error", "a.png"]).redact.onClash, .error)
     }
+
+    // Pre-push review fix: --min-conf and --quality follow the same rule as --out-dir,
+    // --on-clash and --rules. The values are compared as numbers, so "0.5" and "0.50" agree.
+    func testRedactRepeatedMinConfOrQualityMustAgree() throws {
+        assertUsage(["--beside", "--min-conf", "0.5", "--min-conf", "0.6", "a.png"],
+                    contains: "--min-conf given twice with different values")
+        assertUsage(["--beside", "--quality", "0.7", "--quality", "0.8", "a.png"],
+                    contains: "--quality given twice with different values")
+        XCTAssertEqual(try redact(["--beside", "--min-conf", "0.5", "--min-conf", "0.50", "a.png"]).shared.minConfidence, 0.5)
+        XCTAssertEqual(try redact(["--beside", "--quality", "0.7", "--quality", "0.70", "a.png"]).redact.quality, 0.7)
+        // The default does not count as a first value: one explicit flag is just a pick.
+        XCTAssertEqual(try redact(["--beside", "--min-conf", "0.9", "a.png"]).shared.minConfidence, 0.9)
+        XCTAssertEqual(try redact(["--beside", "--quality", "0.6", "a.png"]).redact.quality, 0.6)
+    }
 }
