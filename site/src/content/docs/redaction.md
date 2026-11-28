@@ -98,6 +98,10 @@ line count in the `--json` line array and left the token in the clear there.
 Custom rules run before the built-in rules, so a pattern of yours wins over a
 looser built-in that would otherwise swallow the same text.
 
+A custom rule may match across lines. On a page where its match takes a line
+break, the `--json` `lines` array keeps each line's number, box and confidence
+and shows `[REDACTED]` as the text; `text` and the counts are not affected.
+
 The Claude Code hook and the MCP server never pass `--rules`. From 0.6.0 they
 read `$CHEAPSHOT_RULES`, else `rules.json` next to the ledger; see
 [Custom rules in Claude Code](/cheapshot/claude-code/#custom-rules).

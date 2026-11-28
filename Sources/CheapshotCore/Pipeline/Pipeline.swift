@@ -96,16 +96,23 @@ public enum Pipeline {
         }
     }
 
+    /// What a line's text becomes when its page cannot be split back into its lines.
+    public static let withheldLineText = "[REDACTED]"
+
     /// The same lines with their text redacted; number, box, confidence and fence unchanged.
     ///
     /// The lines are redacted joined, exactly as the document text is, and split back apart, so
-    /// the lines carry the same redaction as the text. Redacting each line on its own was weaker:
-    /// a rule whose pattern crosses a newline redacted the document but not the lines. When a rule
-    /// does eat a newline the split no longer lines up, and then per-line redaction is the honest
-    /// fallback: keeping each line's number and box on the right text matters more.
+    /// the lines carry the same redaction as the text. When the split does not give one text per
+    /// line (a rule's match ate a newline, or a line's own text holds one), no per-line text can
+    /// be trusted: every line of that page keeps its number, box, confidence and fence, and its
+    /// text becomes `withheldLineText`. Redacting each line on its own was the old fallback, and it
+    /// left a multi-line rule's secret, and any hit that needs the line above, in the array
+    /// (CHE-132). So a returned text is either the line of the joined redaction at the same index
+    /// or the constant. `.raw` returns the lines unchanged.
     public static func redactLines(_ lines: [RenderedLine], with redaction: Redaction) -> [RenderedLine] {
+        guard redaction.isRedacting else { return lines }
         let joined = redact(lines.map(\.text).joined(separator: "\n"), with: redaction).text.components(separatedBy: "\n")
-        let texts = joined.count == lines.count ? joined : lines.map { redact($0.text, with: redaction).text }
+        let texts = joined.count == lines.count ? joined : Array(repeating: withheldLineText, count: lines.count)
         return zip(lines, texts).map { l, text in
             var out = l
             out.text = text

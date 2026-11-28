@@ -152,6 +152,57 @@ final class PipelineParityTests: XCTestCase {
         return after
     }
 
+    /// Swift. Same as assertSame, for a run where today's CLI withholds line text (CHE-132) and the
+    /// frozen CLI still redacts each line on its own. Exit code, stderr and ledger must be equal.
+    /// Stdout must be equal once every lines[].text is blanked on both sides, and before blanking
+    /// each of today's line texts must be the withheld constant or equal to the frozen one.
+    func assertSameExceptWithheldLines(_ args: [String], env: [String: String] = [:],
+                                       file: StaticString = #filePath, line: UInt = #line) async throws {
+        let before = try await capture(env: env, stdin: "") { LegacyCLI.run(arguments: args, io: $0) }
+        let after = try await capture(env: env, stdin: "") { await CLI.run(arguments: args, io: $0) }
+        XCTAssertEqual(after.code, before.code, "exit code for \(args)", file: file, line: line)
+        XCTAssertEqual(after.err, before.err, "stderr for \(args)", file: file, line: line)
+        XCTAssertEqual(after.ledger, before.ledger, "ledger for \(args)", file: file, line: line)
+        let (oldTexts, oldBlank) = try blankLineTexts(before.out, file: file, line: line)
+        let (newTexts, newBlank) = try blankLineTexts(after.out, file: file, line: line)
+        XCTAssertEqual(newTexts.count, oldTexts.count, "line objects for \(args)", file: file, line: line)
+        for (i, (new, old)) in zip(newTexts, oldTexts).enumerated() where new != Pipeline.withheldLineText {
+            XCTAssertEqual(new, old, "line \(i) for \(args) is neither withheld nor the frozen text", file: file, line: line)
+        }
+        XCTAssertTrue(newTexts.contains(Pipeline.withheldLineText), "no line was withheld for \(args)", file: file, line: line)
+        XCTAssertEqual(newBlank, oldBlank, "stdout with lines[].text blanked for \(args)", file: file, line: line)
+    }
+
+    /// Every line text of a --json stdout, in order (`results[].lines[]` for images,
+    /// `results[].pages[].lines[]` for PDFs), and the stdout re-serialized with those texts set
+    /// to "" (same options as Output.swift).
+    func blankLineTexts(_ stdout: String, file: StaticString, line: UInt) throws -> (texts: [String], blanked: String) {
+        var root = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(stdout.utf8)) as? [String: Any], file: file, line: line)
+        var results = try XCTUnwrap(root["results"] as? [[String: Any]], file: file, line: line)
+        var texts: [String] = []
+        func blank(_ lines: Any?) throws -> [[String: Any]]? {
+            guard let lines else { return nil }
+            let array = try XCTUnwrap(lines as? [[String: Any]], file: file, line: line)
+            return try array.map { l in
+                var l = l
+                texts.append(try XCTUnwrap(l["text"] as? String, file: file, line: line))
+                l["text"] = ""
+                return l
+            }
+        }
+        for r in results.indices {
+            if let lines = try blank(results[r]["lines"]) { results[r]["lines"] = lines }
+            if let pages = results[r]["pages"] {
+                var pages = try XCTUnwrap(pages as? [[String: Any]], file: file, line: line)
+                for p in pages.indices { if let lines = try blank(pages[p]["lines"]) { pages[p]["lines"] = lines } }
+                results[r]["pages"] = pages
+            }
+        }
+        root["results"] = results
+        let data = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
+        return (texts, String(decoding: data, as: UTF8.self))
+    }
+
     // MARK: - cases
 
     func testImageRunsAreByteIdentical() async throws {
@@ -221,9 +272,10 @@ final class PipelineParityTests: XCTestCase {
 
     func testRulesFilesAreByteIdentical() async throws {
         let shot = try screenshot(), pdf = try textPDF()
-        // A rule that eats every newline, so the per-line JSON takes its fallback path.
+        // A rule that eats every newline, so the page no longer splits into its lines. Today's CLI
+        // withholds lines[].text there (CHE-132); the frozen CLI still redacts each line alone.
         let newline = try file("newline.json", #"[{"name":"nl","pattern":"\\n"}]"#)
-        try await assertSame(["--json", "--rules", newline, shot, pdf])
+        try await assertSameExceptWithheldLines(["--json", "--rules", newline, shot, pdf])
         let ticket = try file("ticket.json", #"[{"name":"host","pattern":"staging host"}]"#)
         try await assertSame(["--json", shot], env: ["CHEAPSHOT_RULES": ticket])
         try await assertSame(["--rules", tmp.appendingPathComponent("missing.json").path, shot])
