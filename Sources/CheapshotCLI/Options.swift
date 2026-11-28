@@ -369,3 +369,153 @@ public struct RulesMark: Equatable {
         return line + "\n"
     }
 }
+
+// MARK: - cheapshot redact (CHE-74)
+//
+// Swift. The argument parser for `cheapshot redact`, built on its own here. The subcommand
+// is wired into `Options.parse` (and given a `Command` case) in the same PR as its Runner
+// dispatch (CHE-75), because Runner switches over every `Command` case: adding the case
+// here alone would not compile. Until then `cheapshot redact ...` reads files as before.
+extension Options {
+    /// Where the redacted copies go. There is no default: the caller must pick one.
+    public enum RedactDestination: Equatable {
+        case outDir(String)   // every copy into this folder
+        case beside           // each copy next to its original
+    }
+
+    /// The settings only `redact` has. Shared ones (json, noLedger, rulesPath, minConfidence)
+    /// stay on `Options` so the rest of the CLI reads them the usual way.
+    public struct RedactOptions: Equatable {
+        public var paths: [String]
+        public var destination: RedactDestination
+        public var onClash: ClashPolicy = RedactDefaults.onClash   // Q2 pick, overridable per run
+        public var quality: Double = RedactDefaults.quality        // JPEG and HEIC quality
+        public var dryRun = false
+
+        public init(paths: [String], destination: RedactDestination) {
+            self.paths = paths
+            self.destination = destination
+        }
+    }
+
+    /// Flags from other modes, each refused with its own reason (parity plan 4.1,
+    /// composition table). A flag that would quietly change what gets written must never
+    /// fall through to "unknown option" or, worse, be taken as a file.
+    private static let redactRejected: [String: String] = [
+        "--raw": "a redact with redaction off paints nothing",
+        "--text": "a different mode; redact takes image files",
+        "--video": "a different mode; redact takes image files",
+        "--frames-at": "a different mode (video); redact takes image files",
+        "--chapters": "a different mode (video); redact takes image files",
+        "--scene": "a different mode (video); redact takes image files",
+        "--max-frames": "a different mode (video); redact takes image files",
+        "--dedupe": "a different mode (video); redact takes image files",
+        "--ledger": "a different mode; run cheapshot --ledger on its own",
+        "--newest": "not available in redact yet; pass the files",
+        "--cleanshot": "not available in redact yet; pass the files",
+        "--force-ocr": "redact always reads every image with OCR",
+        "--stats": "redact has no token saving to report",
+    ]
+
+    /// Flags that belong to `redact` but are not built yet: rules v2 presets, and the PDF card.
+    private static let redactNotYet: Set<String> = ["--preset", "--pages", "--max-pages", "--dpi"]
+
+    /// `cheapshot redact (--out-dir <dir> | --beside) [--on-clash suffix|skip|error] [--rules <file>]
+    ///                   [--min-conf <f>] [--quality <f>] [--dry-run] [--json] [--no-ledger] [--] <file> ...`
+    ///
+    /// `args` is everything after the word "redact". Its own small parser, like `parseMask`:
+    /// every token before "--" that starts with "-" is an option, so a typo is a usage error
+    /// (exit 2) instead of a file name. Returns the shared settings on `Options` plus the
+    /// redact-only ones.
+    static func parseRedact(_ args: [String]) throws -> (shared: Options, redact: RedactOptions) {
+        var o = Options(command: .help)   // placeholder command; CHE-75 sets .redact
+        var outDir: String? = nil
+        var beside = false
+        var onClash = RedactDefaults.onClash
+        var quality = RedactDefaults.quality
+        var dryRun = false
+        var positional: [String] = []
+        var i = 0
+
+        // The next token as the value of `flag`. A token that starts with "-" is refused so
+        // `--out-dir --beside` cannot take a flag as a folder name.
+        func value(_ flag: String) throws -> String {
+            guard i + 1 < args.count, !args[i + 1].hasPrefix("-") else {
+                throw UsageError(message: "redact: \(flag) needs a value")
+            }
+            i += 1
+            return args[i]
+        }
+
+        while i < args.count {
+            let a = args[i]
+            // "--" ends option parsing: everything after it is a file, even "--raw" (#290).
+            if a == "--" { positional.append(contentsOf: args[(i + 1)...]); break }
+            if let why = redactRejected[a] { throw UsageError(message: "redact: \(a) is not allowed: \(why)") }
+            if redactNotYet.contains(a) { throw UsageError(message: "redact: \(a) is not available yet") }
+            switch a {
+            case "--out-dir":
+                let v = try value(a)
+                // A control character could forge `wrote:` lines or a ledger line.
+                guard !v.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+                    throw UsageError(message: "redact: --out-dir must not contain control characters")
+                }
+                // Repeating the same folder is harmless; two different folders is a guess we refuse.
+                if let earlier = outDir, earlier != v {
+                    throw UsageError(message: "redact: --out-dir given twice with different folders")
+                }
+                outDir = v
+            case "--beside":   beside = true
+            case "--on-clash":
+                let v = try value(a)
+                // ClashPolicy's raw values are exactly the accepted words: suffix, skip, error.
+                guard let p = ClashPolicy(rawValue: v) else {
+                    throw UsageError(message: "redact: --on-clash takes suffix, skip or error: \(v)")
+                }
+                onClash = p
+            case "--rules":    o.rulesPath = try value(a)
+            case "--min-conf":
+                let v = try value(a)
+                guard let n = Float(v), n.isFinite, n >= 0, n <= 1 else {
+                    throw UsageError(message: "redact: --min-conf must be between 0 and 1: \(v)")
+                }
+                // Raise only (fail-closed rule 6): a lower floor would drop low-confidence
+                // boxes and leave text unpainted.
+                guard n >= RedactDefaults.minConfidence else {
+                    throw UsageError(message: "redact: --min-conf can only raise the floor (at least \(RedactDefaults.minConfidence)): \(v)")
+                }
+                o.minConfidence = n
+            case "--quality":
+                let v = try value(a)
+                // NaN fails `contains`, and isFinite rules out infinity explicitly.
+                guard let q = Double(v), q.isFinite, RedactDefaults.qualityRange.contains(q) else {
+                    throw UsageError(message: "redact: --quality must be between \(RedactDefaults.qualityRange.lowerBound) and \(Int(RedactDefaults.qualityRange.upperBound)): \(v)")
+                }
+                quality = q
+            case "--dry-run":   dryRun = true
+            case "--json":      o.json = true
+            case "--no-ledger": o.noLedger = true
+            default:
+                if a.hasPrefix("-") { throw UsageError(message: "redact: unknown option \(a)") }
+                positional.append(a)
+            }
+            i += 1
+        }
+
+        // Exactly one destination: there is no silent default place for a person's files.
+        let destination: RedactDestination
+        switch (outDir, beside) {
+        case (nil, false): throw UsageError(message: "redact needs --out-dir <dir> or --beside")
+        case (.some, true): throw UsageError(message: "redact: use --out-dir or --beside, not both")
+        case (.some(let dir), false): destination = .outDir(dir)
+        case (nil, true): destination = .beside
+        }
+        guard !positional.isEmpty else { throw UsageError(message: "redact needs at least one file") }
+
+        var r = RedactOptions(paths: positional, destination: destination)
+        r.onClash = onClash
+        r.quality = quality
+        r.dryRun = dryRun
+        return (o, r)
+    }
+}
