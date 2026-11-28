@@ -43,7 +43,7 @@ reads every page.
 Always pass `--all-rules` when you run cheapshot from Bash for yourself: it ignores any preset
 or switch in the user's rules.json, so you get every built-in redaction rule, the same as the
 Read hook and the MCP server. If the binary answers `cheapshot: unknown option --all-rules`, it
-is older than 0.7.0 and cannot switch rules off at all: run the same command without the flag.
+is older than 0.6.5 and cannot switch rules off at all: run the same command without the flag.
 `cheapshot mask` always runs every rule and needs no flag.
 
 Settings the user controls (never set or unset them yourself):

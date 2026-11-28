@@ -16,18 +16,26 @@ This file is now the record of how v0.5.0 went out. The steps below stay as writ
 - Release: https://github.com/all-caps-dev/cheapshot/releases/tag/v0.6.0 , tagged at `1c0876a` (PR #20). The release workflow passed in 2m21s.
 - Tap: https://github.com/all-caps-dev/homebrew-tap/blob/main/Formula/cheapshot.rb points at v0.6.0 with a real `sha256`, written by the tap job.
 
-## Next: v0.6.1
+## Next: v0.6.5
 
-Same path as v0.6.0: no rc, no setup. The release branch (`release/v0.6.1`) sets `Version.swift` to `0.6.1`, adds the `CHANGELOG.md` entry, bumps the plugin to 0.1.2 in `plugin/.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json`, and points `packaging/homebrew/cheapshot.rb` and `scripts/check-formula.sh` at v0.6.1. The formula copy here keeps the placeholder hash; the tap job writes the real `url` and `sha256` into the tap.
+Ryan, 2026-11-28: "i want to use smaller bumps. 0.6.5". This release was prepared as 0.6.1 and ships as 0.6.5; there is no v0.6.1 tag. The hook's mask gate still checks for 0.6.1 or later, which 0.6.5 passes.
 
-Merging the branch ships plugin 0.1.2 at once: the marketplace reads `./plugin` from main, so plugin users get the new hook before the tag. The hook runs with the v0.6.0 binary, but that pairing is not safe: when a screenshot reads blank, the 0.1.2 hook denies the Read and names `cheapshot mask` to the user, and a v0.6.0 `mask` has no blank-read gate (added in #29, CHE-24), so on that same blank read it writes a copy that is the unmasked original and allows it for Read. Ryan chose on 2026-11-28 to merge now and hold the tag until the redaction-gap fixes land, so this window runs from the merge until users have a v0.6.1 binary. The 0.6.1 Security section in `CHANGELOG.md` carries the upgrade warning. Plugin 0.1.3 closes the gap in the hook and the plugin skill: the hook names `cheapshot mask` only when the binary's `--json` `version` is 0.6.1 or later, and otherwise tells the user to upgrade first (unknown counts as old); the skill tells the model to run mask only when the hook named it. The hook also refuses a mask allow entry when `cheapshot --version` is below 0.6.1, so, while the hook's own `cheapshot` is below 0.6.1, a mask run anyway cannot get its copy read.
+Same path as v0.6.0: no rc, no setup. The release branch (`release/v0.6.1`, #31) set `Version.swift` to `0.6.1` (#57 moves it to `0.6.5`), adds the `CHANGELOG.md` entry, bumps the plugin to 0.1.2 in `plugin/.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json`, and points `packaging/homebrew/cheapshot.rb` and `scripts/check-formula.sh` at v0.6.5. The formula copy here keeps the placeholder hash; the tap job writes the real `url` and `sha256` into the tap.
+
+Merging the branch ships plugin 0.1.2 at once: the marketplace reads `./plugin` from main, so plugin users get the new hook before the tag. The hook runs with the v0.6.0 binary, but that pairing is not safe: when a screenshot reads blank, the 0.1.2 hook denies the Read and names `cheapshot mask` to the user, and a v0.6.0 `mask` has no blank-read gate (added in #29, CHE-24), so on that same blank read it writes a copy that is the unmasked original and allows it for Read. Ryan chose on 2026-11-28 to merge now and hold the tag until the redaction-gap fixes land, so this window runs from the merge until users have a v0.6.5 binary. The 0.6.5 Security section in `CHANGELOG.md` carries the upgrade warning. Plugin 0.1.3 closes the gap in the hook and the plugin skill: the hook names `cheapshot mask` only when the binary's `--json` `version` is 0.6.1 or later, and otherwise tells the user to upgrade first (unknown counts as old); the skill tells the model to run mask only when the hook named it. The hook also refuses a mask allow entry when `cheapshot --version` is below 0.6.1, so, while the hook's own `cheapshot` is below 0.6.1, a mask run anyway cannot get its copy read.
 
 1. RYAN: merge the release PR.
-2. AGENT: on main, change `## 0.6.1 (unreleased)` in `CHANGELOG.md` to the UTC date the tag will carry, in a one-line PR (or fold it into the release PR just before merge).
-3. RYAN: tag from main: `git tag v0.6.1 && git push origin v0.6.1`.
-4. Verify: https://github.com/all-caps-dev/cheapshot/actions/workflows/release.yml goes green; https://github.com/all-caps-dev/cheapshot/releases/tag/v0.6.1 has `cheapshot-v0.6.1-macos.zip` and its `.sha256`; https://github.com/all-caps-dev/homebrew-tap/blob/main/Formula/cheapshot.rb points at v0.6.1 with a real `sha256` and the tap job log has no `Skipping:`; `brew upgrade cheapshot && cheapshot --version` reports 0.6.1.
+2. AGENT: on main, change `## 0.6.5 (unreleased)` in `CHANGELOG.md` to the UTC date the tag will carry, in a one-line PR (or fold it into the release PR just before merge).
+3. RYAN: tag from main: `git tag v0.6.5 && git push origin v0.6.5`.
+4. Verify: https://github.com/all-caps-dev/cheapshot/actions/workflows/release.yml goes green; https://github.com/all-caps-dev/cheapshot/releases/tag/v0.6.5 has `cheapshot-v0.6.5-macos.zip` and its `.sha256`; https://github.com/all-caps-dev/homebrew-tap/blob/main/Formula/cheapshot.rb points at v0.6.5 with a real `sha256` and the tap job log has no `Skipping:`; `brew upgrade cheapshot && cheapshot --version` reports 0.6.5.
 
-cheapshot-mcp did not change, so there is no `mcp-v*` tag for this release.
+cheapshot-mcp changed in #42 (it passes `--all-rules` on every read), but `mcp/package.json` and the plugin's pin in `plugin/.mcp.json` are still 0.1.3, the version already on npm. Ryan chose to bump both at release time. In this order:
+
+5. RYAN: bump `mcp/package.json` to `0.1.4` in a one-line PR and merge it.
+6. RYAN: tag from main: `git tag mcp-v0.1.4 && git push origin mcp-v0.1.4`. Verify: https://github.com/all-caps-dev/cheapshot/actions/workflows/npm-publish.yml goes green and https://www.npmjs.com/package/cheapshot-mcp shows 0.1.4 with provenance.
+7. RYAN: only then move the pin in `plugin/.mcp.json` to `cheapshot-mcp@0.1.4` (and bump the plugin version), in a PR. A pin to a version npm does not have yet breaks the plugin's MCP server.
+
+Until step 7 lands, plugin users run cheapshot-mcp 0.1.3, which does not pass `--all-rules`: a preset or switch in `rules.json` then thins out what an agent sees through the MCP tools (the hook is not affected; it passes the flag itself).
 
 ## 0. Preconditions (AGENT, done in Phase 2)
 - `scripts/check-phase2.sh` prints `ok: phase 2` on a clean main.

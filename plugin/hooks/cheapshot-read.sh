@@ -315,7 +315,7 @@ fi
 # Every read the hook makes passes --all-rules (Ryan, Q5: "A. Agents get all rules"): what an
 # agent sees always gets every built-in redaction rule, whatever presets or switches rules.json
 # holds. Those switch rules off only for a person's own runs, `redact`, --clipboard and the apps.
-# A binary older than 0.7.0 does not know the flag and exits 2 with exactly
+# A binary older than 0.6.5 does not know the flag and exits 2 with exactly
 # "cheapshot: unknown option --all-rules"; the read is then run once more without it. That is
 # safe: an older binary cannot switch a built-in rule off at all (it reads only the array form,
 # which adds rules, and skips a version 2 default file with a warning, keeping every built-in).
@@ -353,7 +353,7 @@ if [ "$ext" = pdf ] && [ -z "$pages" ]; then
            "cheapshot: $path has $count pages; strict mode asked the agent for a page range."
     else
       note over_cap
-      hint "cheapshot: $path has $count pages, reading it as-is. For redacted text of a range, Read it with pages (for example pages: \"1-5\") or run from Bash: cheapshot --all-rules --pages 1-5 $path (a binary older than 0.7.0 says \"unknown option --all-rules\": run it again without that flag)"
+      hint "cheapshot: $path has $count pages, reading it as-is. For redacted text of a range, Read it with pages (for example pages: \"1-5\") or run from Bash: cheapshot --all-rules --pages 1-5 $path (a binary older than 0.6.5 says \"unknown option --all-rules\": run it again without that flag)"
     fi
     exit 0
   fi
