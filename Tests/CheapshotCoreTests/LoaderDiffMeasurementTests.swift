@@ -24,13 +24,20 @@ final class LoaderDiffMeasurementTests: XCTestCase {
     static let uprightWidth = 64
     static let uprightHeight = 48
 
-    // The formats named by the task. HEIC encoding can be unavailable on some Macs, so a
-    // failure to create or finalize that destination is recorded, not fatal.
-    static let formats: [(name: String, type: UTType)] = [
-        ("PNG", .png),
-        ("JPEG", .jpeg),
-        ("HEIC", .heic),
+    // The formats named by the task, each as one series of 8 orientations. JPEG runs twice:
+    // quality 0.95, and quality 0.7, closer to typical camera and phone JPEGs, which usually
+    // carry 4:2:0 chroma. `quality` is nil for formats that take no lossy quality option.
+    // HEIC encoding can be unavailable on some Macs, so a failure to create or finalize that
+    // destination is recorded, not fatal.
+    static let formats: [(name: String, type: UTType, quality: Double?)] = [
+        ("PNG", .png, nil),
+        ("JPEG q0.95", .jpeg, 0.95),
+        ("JPEG q0.7", .jpeg, 0.7),
+        ("HEIC", .heic, nil),
     ]
+
+    /// Series names whose fixtures must always encode: PNG and JPEG ship with ImageIO everywhere.
+    static let requiredFormats: Set<String> = ["PNG", "JPEG q0.95", "JPEG q0.7"]
 
     var tmp: URL!
 
@@ -119,14 +126,17 @@ final class LoaderDiffMeasurementTests: XCTestCase {
     }
 
     /// Writes one fixture and returns its URL, or nil when the encoder is unavailable or fails.
-    func writeFixture(_ type: UTType, orientation o: Int, grey: Bool = false) throws -> URL? {
+    /// `quality`, when given, is the lossy compression quality (JPEG only here); it is also
+    /// put in the file name so the two JPEG series do not overwrite each other.
+    func writeFixture(_ type: UTType, orientation o: Int, grey: Bool = false, quality: Double? = nil) throws -> URL? {
         let ext = type.preferredFilenameExtension ?? "img"
-        let url = tmp.appendingPathComponent("\(grey ? "grey-" : "")o\(o).\(ext)")
+        let q = quality.map { "q\($0)-" } ?? ""
+        let url = tmp.appendingPathComponent("\(grey ? "grey-" : "")\(q)o\(o).\(ext)")
         guard let dest = CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil) else {
             return nil
         }
         var opts: [CFString: Any] = [kCGImagePropertyOrientation: o]
-        if type == .jpeg { opts[kCGImageDestinationLossyCompressionQuality] = 0.95 }
+        if let quality { opts[kCGImageDestinationLossyCompressionQuality] = quality }
         CGImageDestinationAddImage(dest, try storedImage(orientation: o, grey: grey), opts as CFDictionary)
         guard CGImageDestinationFinalize(dest) else { return nil }
         return url
@@ -205,8 +215,8 @@ final class LoaderDiffMeasurementTests: XCTestCase {
         var orientation: Int
         var loaderSize: String
         var thumbSize: String
-        var loaderMatchesUpright: String
-        var thumbMatchesUpright: String
+        var loaderUprightSize: String
+        var thumbUprightSize: String
         var loaderRed: String
         var thumbRed: String
         var maxDiff: String
@@ -224,10 +234,10 @@ final class LoaderDiffMeasurementTests: XCTestCase {
 
         for format in Self.formats {
             for o in 1...8 {
-                guard let url = try writeFixture(format.type, orientation: o) else {
+                guard let url = try writeFixture(format.type, orientation: o, quality: format.quality) else {
                     rows.append(Row(format: format.name, orientation: o,
                                     loaderSize: "-", thumbSize: "-",
-                                    loaderMatchesUpright: "-", thumbMatchesUpright: "-",
+                                    loaderUprightSize: "-", thumbUprightSize: "-",
                                     loaderRed: "-", thumbRed: "-",
                                     maxDiff: "-", meanDiff: "-", maxDiffValue: nil,
                                     note: "\(format.name) encode unavailable"))
@@ -237,12 +247,14 @@ final class LoaderDiffMeasurementTests: XCTestCase {
                 let loader = ImageLoader.load(path: url.path)
                 let thumb = thumbnailDecode(path: url.path)
 
-                if format.name != "HEIC" && (loader == nil || thumb == nil) {
+                if Self.requiredFormats.contains(format.name) && (loader == nil || thumb == nil) {
                     pngJpegBothDecodes = false
                 }
 
                 let loaderSize = loader.map { "\($0.width)x\($0.height)" } ?? "nil"
                 let thumbSize = thumb.map { "\($0.width)x\($0.height)" } ?? "nil"
+                // Size only: "yes" means the decode came out 64x48, the upright size. Pixels
+                // are not compared with the upright reference here.
                 let loaderMatches = loader.map {
                     $0.width == Self.uprightWidth && $0.height == Self.uprightHeight ? "yes" : "no"
                 } ?? "-"
@@ -269,7 +281,7 @@ final class LoaderDiffMeasurementTests: XCTestCase {
 
                 rows.append(Row(format: format.name, orientation: o,
                                 loaderSize: loaderSize, thumbSize: thumbSize,
-                                loaderMatchesUpright: loaderMatches, thumbMatchesUpright: thumbMatches,
+                                loaderUprightSize: loaderMatches, thumbUprightSize: thumbMatches,
                                 loaderRed: loaderRed, thumbRed: thumbRed,
                                 maxDiff: maxDiff, meanDiff: meanDiff, maxDiffValue: maxDiffValue,
                                 note: ""))
@@ -282,7 +294,7 @@ final class LoaderDiffMeasurementTests: XCTestCase {
             guard let url = try writeFixture(.heic, orientation: o, grey: true) else {
                 rows.append(Row(format: "HEIC grey", orientation: o,
                                 loaderSize: "-", thumbSize: "-",
-                                loaderMatchesUpright: "-", thumbMatchesUpright: "-",
+                                loaderUprightSize: "-", thumbUprightSize: "-",
                                 loaderRed: "n/a", thumbRed: "n/a",
                                 maxDiff: "-", meanDiff: "-", maxDiffValue: nil,
                                 note: "HEIC encode unavailable"))
@@ -310,8 +322,8 @@ final class LoaderDiffMeasurementTests: XCTestCase {
             rows.append(Row(format: "HEIC grey", orientation: o,
                             loaderSize: loader.map { "\($0.width)x\($0.height)" } ?? "nil",
                             thumbSize: thumb.map { "\($0.width)x\($0.height)" } ?? "nil",
-                            loaderMatchesUpright: loader.map(sizeOK) ?? "-",
-                            thumbMatchesUpright: thumb.map(sizeOK) ?? "-",
+                            loaderUprightSize: loader.map(sizeOK) ?? "-",
+                            thumbUprightSize: thumb.map(sizeOK) ?? "-",
                             loaderRed: "n/a", thumbRed: "n/a",
                             maxDiff: maxDiff, meanDiff: meanDiff, maxDiffValue: maxDiffValue,
                             note: "grey control"))
@@ -322,7 +334,12 @@ final class LoaderDiffMeasurementTests: XCTestCase {
         let markdown = reportMarkdown(rows: rows)
         try writeReport(markdown, to: URL(fileURLWithPath: out))
 
-        XCTAssertEqual(rows.count, 32, "expected one row per format and EXIF orientation, plus 8 greyscale HEIC control rows")
+        // Every PNG and JPEG fixture must have been written; without this a failed encode would
+        // leave a "-" row and pass the decode check below unnoticed. HEIC may be missing.
+        let requiredMissing = rows.filter {
+            Self.requiredFormats.contains($0.format) && $0.note.hasSuffix("encode unavailable")
+        }
+        XCTAssertTrue(requiredMissing.isEmpty, "PNG and JPEG fixtures failed to encode: \(requiredMissing.map { "\($0.format) o\($0.orientation)" })")
         XCTAssertTrue(pngJpegBothDecodes, "both decode paths must return an image for every PNG and JPEG fixture")
     }
 
@@ -357,8 +374,20 @@ final class LoaderDiffMeasurementTests: XCTestCase {
         return hash.isEmpty ? "see branch" : hash
     }
 
+    /// The max channel difference for one series and orientation, nil when that row was not
+    /// compared pixel for pixel (encode unavailable, a nil decode, or sizes that differed).
+    static func maxDiff(_ rows: [Row], _ format: String, _ o: Int) -> Int? {
+        rows.first { $0.format == format && $0.orientation == o }?.maxDiffValue
+    }
+
+    /// "PNG" stays as is; "JPEG q0.95" reads "JPEG at quality 0.95" in prose.
+    static func seriesLabel(_ name: String) -> String {
+        name.hasPrefix("JPEG q") ? "JPEG at quality \(name.dropFirst("JPEG q".count))" : name
+    }
+
     func reportMarkdown(rows: [Row]) -> String {
         let os = ProcessInfo.processInfo.operatingSystemVersionString
+        let cpus = ProcessInfo.processInfo.activeProcessorCount
         let commit = Self.gitCommit()
 
         let rotatedHEICMax = rows.filter { $0.format == "HEIC" && $0.orientation >= 2 }
@@ -366,12 +395,7 @@ final class LoaderDiffMeasurementTests: XCTestCase {
         let allMax = rows.compactMap { $0.maxDiffValue }.max()
         let anySizeDiff = rows.contains { $0.maxDiff == "size differs" }
         let heicAvailable = rows.contains { $0.format == "HEIC" && $0.note.isEmpty }
-
-        // Whether the lossless and lossy non-HEIC formats agreed in every orientation, and
-        // whether the upright HEIC case did. These are the rows a fold can rely on first.
-        let pngJpegCompared = rows.filter { ["PNG", "JPEG"].contains($0.format) && $0.maxDiffValue != nil }
-        let pngJpegAllZero = !pngJpegCompared.isEmpty && pngJpegCompared.allSatisfy { $0.maxDiffValue == 0 }
-        let heicOneZero = rows.first { $0.format == "HEIC" && $0.orientation == 1 }?.maxDiffValue == 0
+        let heicOneZero = Self.maxDiff(rows, "HEIC", 1) == 0
 
         // Count only the files that were actually written (an encode that failed leaves a "-" row).
         let written = rows.filter { !$0.note.hasSuffix("encode unavailable") }
@@ -386,8 +410,26 @@ final class LoaderDiffMeasurementTests: XCTestCase {
         } else {
             reading += "No pair could be compared pixel for pixel. "
         }
-        if pngJpegAllZero {
-            reading += "PNG and JPEG agreed exactly in every orientation. "
+
+        // One sentence per PNG and JPEG series, built from its rows, so each series' result
+        // (and the quality it was measured at) is stated on its own.
+        var seriesExact: [String: Bool] = [:]
+        for name in Self.formats.map(\.name) where Self.requiredFormats.contains(name) {
+            let series = rows.filter { $0.format == name }
+            let compared = series.compactMap { $0.maxDiffValue }
+            let label = Self.seriesLabel(name)
+            let allZero = !compared.isEmpty && compared.allSatisfy { $0 == 0 }
+            seriesExact[name] = allZero && compared.count == series.count
+            if compared.isEmpty {
+                reading += "\(label): no pair could be compared. "
+            } else if allZero && compared.count == series.count {
+                reading += "\(label) agreed exactly in all \(series.count) orientations. "
+            } else if allZero {
+                reading += "\(label) agreed exactly in the \(compared.count) orientations that could be compared. "
+            } else {
+                let differing = series.filter { ($0.maxDiffValue ?? 0) > 0 }.map { "\($0.orientation)" }
+                reading += "\(label) did not agree in every orientation: orientations \(differing.joined(separator: ", ")) differed, with a largest max channel difference of \(compared.max() ?? 0). "
+            }
         }
         if heicOneZero {
             reading += "HEIC orientation 1 also agreed exactly. "
@@ -410,33 +452,60 @@ final class LoaderDiffMeasurementTests: XCTestCase {
         } else {
             reading += "Rotated HEIC files decoded but could not be compared pixel for pixel (a decode path returned no image or the sizes differed), so the 141 claim could not be tested. "
         }
-        reading += "The table records sizes, upright-size matches, the top-left-red check and the per-channel difference for each file."
+        reading += "The table records sizes, whether each decode came out at the upright size, the top-left-red check and the per-channel difference for each file."
 
         var md = "# Loader diff measurement, 2026-11\n\n"
         md += "- macOS: \(os)\n"
+        md += "- CPU count (active processors): \(cpus)\n"
         md += "- Git commit (HEAD when measured): \(commit)\n"
         md += "- Rerun: CHEAPSHOT_MEASURE_OUT=$PWD/docs/measurements/loader-diff-2026-11.md swift test --filter LoaderDiffMeasurementTests\n"
         md += "- Compared: `ImageLoader.load(path:)` against the thumbnail-with-transform decode the mask loader used before CHE-65.\n"
         md += "- Test: Tests/CheapshotCoreTests/LoaderDiffMeasurementTests.swift\n"
         md += "- Fixture: 64x48 synthetic picture, red block top-left, green block top-right, blue gradient along the bottom. Stored pixels are pre-transformed so every file displays the same upright picture.\n"
-        md += "- Formats: PNG, JPEG (quality 0.95), HEIC, plus a greyscale HEIC control. EXIF orientations 1 to 8.\n\n"
+        md += "- Formats: PNG, JPEG at quality 0.95, JPEG at quality 0.7, HEIC, plus a greyscale HEIC control. EXIF orientations 1 to 8. The JPEG encoder's chroma subsampling is not recorded.\n"
+        md += "- The upright size columns compare width and height with 64x48 only. Neither decode is compared pixel for pixel with the upright reference; the diff columns compare the two decodes with each other.\n\n"
         md += "## Table\n\n"
-        md += "| Format | EXIF | ImageLoader size | thumbnail path size | ImageLoader upright match | thumbnail path upright match | ImageLoader top-left red | thumbnail path top-left red | max abs channel diff | mean abs channel diff | Note |\n"
+        md += "| Format | EXIF | ImageLoader size | thumbnail path size | ImageLoader upright size | thumbnail path upright size | ImageLoader top-left red | thumbnail path top-left red | max abs channel diff | mean abs channel diff | Note |\n"
         md += "|---|---|---|---|---|---|---|---|---|---|---|\n"
         for r in rows {
-            md += "| \(r.format) | \(r.orientation) | \(r.loaderSize) | \(r.thumbSize) | \(r.loaderMatchesUpright) | \(r.thumbMatchesUpright) | \(r.loaderRed) | \(r.thumbRed) | \(r.maxDiff) | \(r.meanDiff) | \(r.note) |\n"
+            md += "| \(r.format) | \(r.orientation) | \(r.loaderSize) | \(r.thumbSize) | \(r.loaderUprightSize) | \(r.thumbUprightSize) | \(r.loaderRed) | \(r.thumbRed) | \(r.maxDiff) | \(r.meanDiff) | \(r.note) |\n"
         }
         md += "\n## Reading\n\n"
         md += reading + "\n"
-        // Explanation: only when the pattern it relies on reproduced in this run.
-        let heic5 = rows.first { $0.format == "HEIC" && $0.orientation == 5 }?.maxDiffValue
+
+        // Explanation: printed only when every claim in it is checked against this run's rows.
+        // The claims: HEIC orientations 1 and 5 give 0; 2, 4, 6 and 8 are all above 0 and all
+        // below both 3 and 7; every greyscale control row gives 0.
+        let heic: (Int) -> Int? = { Self.maxDiff(rows, "HEIC", $0) }
+        let oneAxis = [2, 4, 6, 8].compactMap(heic)
+        let bothAxes = [3, 7].compactMap(heic)
+        let orderingHolds = heic(1) == 0 && heic(5) == 0
+            && oneAxis.count == 4 && bothAxes.count == 2
+            && (oneAxis.min() ?? 0) > 0
+            && (bothAxes.min() ?? 0) > (oneAxis.max() ?? Int.max)
         let greyRows = rows.filter { $0.format == "HEIC grey" }
-        let patternHolds = heic5 == 0 && greyRows.count == 8 && greyRows.allSatisfy { $0.maxDiffValue == 0 }
-        if patternHolds {
+        let greyAllZero = greyRows.count == 8 && greyRows.allSatisfy { $0.maxDiffValue == 0 }
+        if orderingHolds && greyAllZero,
+           let oneMin = oneAxis.min(), let oneMax = oneAxis.max(),
+           let bothMin = bothAxes.min(), let bothMax = bothAxes.max() {
+            let oneRange = oneMin == oneMax ? "\(oneMin)" : "\(oneMin) to \(oneMax)"
+            let bothRange = bothMin == bothMax ? "\(bothMin)" : "\(bothMin) to \(bothMax)"
             md += "\n## Explanation (an inference from this table, not from decoder source)\n\n"
-            md += "Orientation 1 is equal by construction: for an upright file the thumbnail path makes the same plain decode. On rotated HEIC the difference follows the number of reversed axes: none (orientations 1 and 5) gives 0, one (2, 4, 6, 8) gives the middle values, both (3 and 7) gives the largest. Orientation 5 is a transpose: it swaps the axes and reverses neither. The greyscale control agrees exactly in all 8 orientations, so the difference is in chroma, not luma. Reading: the thumbnail path appears to apply the orientation before chroma upsampling and the full decode after it; the two orders agree for a transpose and not for a mirror or a half turn, because 4:2:0 chroma sample positions are not mirror-symmetric. Luma is the same on both paths, so text shape is the same. The earlier note's 141 per channel is a fixture-dependent figure (the contrast at a colour edge), not a bound, and the maximum here does not contradict it.\n"
+            md += "Orientation 1 is equal by construction: for an upright file the thumbnail path makes the same plain decode. "
+            md += "On rotated HEIC the difference follows the number of reversed axes: none (orientations 1 and 5) gives 0, one (2, 4, 6, 8) gives \(oneRange), both (3 and 7) gives \(bothRange), above every one-axis value. "
+            md += "Orientation 5 is a transpose: it swaps the axes and reverses neither. "
+            md += "The greyscale control agrees exactly in all 8 orientations, so the difference is in chroma, not luma. "
+            md += "Reading: the thumbnail path appears to apply the orientation before chroma upsampling and the full decode after it; the two orders agree for a transpose and not for a mirror or a half turn, because 4:2:0 chroma sample positions are not mirror-symmetric. "
+            md += "Luma is the same on both paths, so text shape is the same. "
+            md += "The earlier note's 141 per channel looks like a fixture-dependent figure (the contrast at a colour edge), not a bound; the largest rotated HEIC difference in this run is \(bothMax).\n"
+            // How the JPEG series line up with that reading, from their own rows.
+            if seriesExact["JPEG q0.7"] == true && seriesExact["JPEG q0.95"] == true {
+                md += "\nBoth JPEG series agreed exactly in every orientation, including quality 0.7, so in this run the chroma-order difference shows up only in HEIC. This run does not record which chroma subsampling the JPEG encoder used at either quality.\n"
+            } else if seriesExact["JPEG q0.7"] == false || seriesExact["JPEG q0.95"] == false {
+                md += "\nAt least one JPEG series did not agree in every orientation (see the Reading above), so in this run the difference is not specific to HEIC.\n"
+            }
         } else {
-            md += "\nThe pattern the explanation relies on did not reproduce in this run, so none is offered.\n"
+            md += "\nThe pattern the explanation relies on (HEIC orientations 1 and 5 at 0, orientations 2, 4, 6 and 8 above 0 and below both 3 and 7, every greyscale control row at 0) did not reproduce in this run, so none is offered.\n"
         }
         md += "\nMean differences are over RGBA8 samples, alpha included; alpha is opaque in both decodes.\n"
         return md
