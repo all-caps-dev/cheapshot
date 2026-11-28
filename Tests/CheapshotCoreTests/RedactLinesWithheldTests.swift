@@ -6,11 +6,17 @@
 // above) in clear. Now every line of such a page is withheld: its number, box, confidence and
 // fence stay, and its text is `Pipeline.withheldLineText`.
 //
+// A read's lines are also checked against its redacted `text`: laid out again (fences for an
+// image, page markers and fences for a PDF) they must rebuild that text exactly, or every line
+// is withheld. That covers a hit `text` sees and the lines cannot, such as a rule that crosses a
+// PDF page break or one keyed on a fence line that only the layout inserts.
+//
 // Rules come from `RuleFile.parse`, which is what `--rules` produces. Secret-shaped strings are
 // joined at runtime from parts around a marker (the same marker as GoldenTests.joinMarker), so no
 // whole fake secret sits in this file.
 import XCTest
 import CoreGraphics
+import CoreText
 @testable import CheapshotCore
 
 final class RedactLinesWithheldTests: XCTestCase {
@@ -80,5 +86,112 @@ final class RedactLinesWithheldTests: XCTestCase {
         let eaten = lines(["intro", "creds-begin", Self.hex, "mail \(Self.fakeMail)"])
         XCTAssertEqual(Pipeline.redactLines(eaten, with: .raw), eaten)
         XCTAssertEqual(Pipeline.redactLines([], with: .redact(r)), [])
+    }
+
+    // MARK: - .raw
+
+    // Pins the `.raw` early return: under .raw a line whose own text holds a newline would not
+    // split back, and without the guard the page would be withheld instead of left as read.
+    func testRawLeavesALineHoldingANewlineAsRead() throws {
+        let input = lines(["one\ntwo", "three"])
+        XCTAssertEqual(Pipeline.redactLines(input, with: .raw), input)
+        XCTAssertEqual(Pipeline.redactLines(input, matching: "anything", with: .raw), input)
+        let doc = PDFDocumentResult(path: "x.pdf", sha256: "", pageCount: 1,
+                                    pages: [PDFPageResult(n: 1, lane: .text, lines: input, width: 10, height: 10)])
+        XCTAssertEqual(Pipeline.redactPages(doc, matching: "anything", with: .raw).pages[0].lines, input)
+    }
+
+    // MARK: - lines checked against the document text
+
+    /// A rule keyed on the fence line Layout.text inserts before a fenced run. `text` sees the
+    /// fence, the joined lines do not, so only `text` would redact the hex.
+    func fenceRedactor() throws -> Redactor {
+        Redactor(customRules: try RuleFile.parse(try JSONSerialization.data(withJSONObject: [
+            ["name": "AFTERFENCE", "pattern": #"(?<=```\n)[0-9a-f]{20}"#],
+        ])))
+    }
+
+    func testImageLinesAreWithheldWhenARuleKeysOnAnInsertedFence() throws {
+        let r = try fenceRedactor()
+        var input = lines(["intro", Self.hex, "outro"])
+        input[1].fenced = true; input[0].fenced = false; input[2].fenced = false
+        let text = Pipeline.redact(Layout.text(input), with: .redact(r)).text
+        XCTAssertFalse(text.contains(Self.hex), "fixture: the document text must redact the hex: \(text)")
+        let out = Pipeline.redactLines(input, matching: text, with: .redact(r))
+        XCTAssertFalse(out.contains { $0.text.contains(Self.hex) }, "hex leaked: \(out.map(\.text))")
+        XCTAssertEqual(out.map(\.text), Array(repeating: Pipeline.withheldLineText, count: input.count))
+        assertGeometryKept(out, input)
+    }
+
+    func testImageLinesAreKeptWhenTheyRebuildTheText() throws {
+        let r = try redactor()
+        let input = lines(["x", "after-marker", Self.otherHex, "mail \(Self.fakeMail)"])
+        let text = Pipeline.redact(Layout.text(input), with: .redact(r)).text
+        let out = Pipeline.redactLines(input, matching: text, with: .redact(r))
+        XCTAssertEqual(out.map(\.text), ["x", "after-marker", "[AFTER]", "mail [EMAIL]"])
+        XCTAssertEqual(Layout.text(out), text)
+    }
+
+    func testPDFPageLinesAreWithheldWhenARuleKeysOnAnInsertedFence() throws {
+        let r = try fenceRedactor()
+        var page2 = lines(["intro", Self.hex])
+        page2[0].fenced = false; page2[1].fenced = true
+        let doc = PDFDocumentResult(path: "x.pdf", sha256: "", pageCount: 2, pages: [
+            PDFPageResult(n: 1, lane: .text, lines: lines(["mail \(Self.fakeMail)"]), width: 10, height: 10),
+            PDFPageResult(n: 2, lane: .scan, lines: page2, width: 10, height: 10)])
+        let text = Pipeline.redact(PDFSource.text(of: doc), with: .redact(r)).text
+        XCTAssertFalse(text.contains(Self.hex), "fixture: the document text must redact the hex: \(text)")
+        let out = Pipeline.redactPages(doc, matching: text, with: .redact(r))
+        let all = out.pages.flatMap(\.lines)
+        XCTAssertFalse(all.contains { $0.text.contains(Self.hex) || $0.text.contains(Self.fakeMail) }, "\(all.map(\.text))")
+        XCTAssertEqual(all.map(\.text), Array(repeating: Pipeline.withheldLineText, count: 3), "every page is withheld")
+        for (o, i) in zip(out.pages, doc.pages) { assertGeometryKept(o.lines, i.lines) }
+    }
+
+    func testPDFPageLinesAreKeptWhenTheyRebuildTheText() throws {
+        let r = Redactor()
+        let doc = PDFDocumentResult(path: "x.pdf", sha256: "", pageCount: 2, pages: [
+            PDFPageResult(n: 1, lane: .text, lines: lines(["mail \(Self.fakeMail)", "plain"]), width: 10, height: 10),
+            PDFPageResult(n: 2, lane: .text, lines: lines(["second page"]), width: 10, height: 10)])
+        let text = Pipeline.redact(PDFSource.text(of: doc), with: .redact(r)).text
+        let out = Pipeline.redactPages(doc, matching: text, with: .redact(r))
+        XCTAssertEqual(out.pages.map { $0.lines.map(\.text) }, [["mail [EMAIL]", "plain"], ["second page"]])
+        XCTAssertEqual(PDFSource.text(of: out), text)
+    }
+
+    /// A real two-page PDF through Pipeline.readPDF, both lanes. The BLOCK rule starts on page 1
+    /// and ends on page 2, so it only matches the document text, never one page's lines.
+    func testRuleAcrossAPDFPageBreakLeavesNoSecretInAnyLine() throws {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("cheapshot-withheld-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("two-page.pdf")
+        var box = CGRect(x: 0, y: 0, width: 612, height: 792)
+        let ctx = try XCTUnwrap(CGContext(url as CFURL, mediaBox: &box, nil))
+        let pages = [["Quarterly notes for the staging host", "creds-begin", "value one \(Self.hex)"],
+                     ["value two \(Self.otherHex)", "creds-end", "closing remarks for the same report"]]
+        for page in pages {
+            ctx.beginPDFPage(nil)
+            for (i, s) in page.enumerated() {
+                let attr = NSAttributedString(string: s, attributes: [kCTFontAttributeName as NSAttributedString.Key:
+                                                                        CTFontCreateWithName("Helvetica" as CFString, 14, nil)])
+                ctx.textPosition = CGPoint(x: 72, y: 700 - CGFloat(i) * 24)
+                CTLineDraw(CTLineCreateWithAttributedString(attr), ctx)
+            }
+            ctx.endPDFPage()
+        }
+        ctx.closePDF()
+        let r = Redactor(customRules: try RuleFile.parse(try JSONSerialization.data(withJSONObject: [
+            ["name": "BLOCK", "pattern": "(?s)creds-begin.*?creds-end"]])))
+        for force in [false, true] {
+            let read = try Pipeline.readPDF(url: url, pages: nil, minConfidence: 0.3, forceOCR: force, redaction: .redact(r))
+            XCTAssertEqual(read.report.counts["BLOCK"], 1, "fixture (forceOCR \(force)): the rule must hit the text: \(read.text)")
+            XCTAssertFalse(read.text.contains(Self.hex) || read.text.contains(Self.otherHex), read.text)
+            let all = read.document.pages.flatMap(\.lines)
+            XCTAssertFalse(all.isEmpty)
+            XCTAssertFalse(all.contains { $0.text.contains(Self.hex) || $0.text.contains(Self.otherHex) },
+                           "forceOCR \(force): a hex value is in lines: \(all.map(\.text))")
+            XCTAssertTrue(all.allSatisfy { $0.text == Pipeline.withheldLineText }, "forceOCR \(force): \(all.map(\.text))")
+        }
     }
 }

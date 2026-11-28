@@ -155,7 +155,9 @@ final class PipelineParityTests: XCTestCase {
     /// Swift. Same as assertSame, for a run where today's CLI withholds line text (CHE-132) and the
     /// frozen CLI still redacts each line on its own. Exit code, stderr and ledger must be equal.
     /// Stdout must be equal once every lines[].text is blanked on both sides, and before blanking
-    /// each of today's line texts must be the withheld constant or equal to the frozen one.
+    /// every one of today's line texts must be the withheld constant. Only for a run where every
+    /// page takes the withheld path (each page has 2 or more lines and the rule eats a newline),
+    /// so a revert on one input kind (image or PDF) alone fails.
     func assertSameExceptWithheldLines(_ args: [String], env: [String: String] = [:],
                                        file: StaticString = #filePath, line: UInt = #line) async throws {
         let before = try await capture(env: env, stdin: "") { LegacyCLI.run(arguments: args, io: $0) }
@@ -166,10 +168,10 @@ final class PipelineParityTests: XCTestCase {
         let (oldTexts, oldBlank) = try blankLineTexts(before.out, file: file, line: line)
         let (newTexts, newBlank) = try blankLineTexts(after.out, file: file, line: line)
         XCTAssertEqual(newTexts.count, oldTexts.count, "line objects for \(args)", file: file, line: line)
-        for (i, (new, old)) in zip(newTexts, oldTexts).enumerated() where new != Pipeline.withheldLineText {
-            XCTAssertEqual(new, old, "line \(i) for \(args) is neither withheld nor the frozen text", file: file, line: line)
+        XCTAssertFalse(newTexts.isEmpty, "no line objects for \(args)", file: file, line: line)
+        for (i, new) in newTexts.enumerated() where new != Pipeline.withheldLineText {
+            XCTFail("line \(i) for \(args) is not withheld: \(new)", file: file, line: line)
         }
-        XCTAssertTrue(newTexts.contains(Pipeline.withheldLineText), "no line was withheld for \(args)", file: file, line: line)
         XCTAssertEqual(newBlank, oldBlank, "stdout with lines[].text blanked for \(args)", file: file, line: line)
     }
 

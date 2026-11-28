@@ -112,12 +112,42 @@ public enum Pipeline {
     public static func redactLines(_ lines: [RenderedLine], with redaction: Redaction) -> [RenderedLine] {
         guard redaction.isRedacting else { return lines }
         let joined = redact(lines.map(\.text).joined(separator: "\n"), with: redaction).text.components(separatedBy: "\n")
-        let texts = joined.count == lines.count ? joined : Array(repeating: withheldLineText, count: lines.count)
-        return zip(lines, texts).map { l, text in
+        guard joined.count == lines.count else { return withheld(lines) }
+        return zip(lines, joined).map { l, text in
             var out = l
             out.text = text
             return out
         }
+    }
+
+    /// A read's lines, redacted and checked against the read's redacted `text`, which was built
+    /// from these lines by `Layout.text`. They are kept only when `Layout.text` of the redacted
+    /// lines rebuilds exactly that `text`; otherwise every line is withheld. A rule can hit the
+    /// laid-out text and not the joined lines: one keyed on a fence line the layout inserts
+    /// (CHE-132). Equality means every kept line text is a whole line of `text`, so a line never
+    /// shows what `text` hides. `.raw` returns the lines unchanged.
+    static func redactLines(_ lines: [RenderedLine], matching text: String, with redaction: Redaction) -> [RenderedLine] {
+        guard redaction.isRedacting else { return lines }
+        let out = redactLines(lines, with: redaction)
+        return Layout.text(out) == text ? out : withheld(lines)
+    }
+
+    /// The same check for a PDF: the pages' redacted lines are kept only when `PDFSource.text`
+    /// of them (page markers, fences) rebuilds exactly the redacted document `text`; otherwise
+    /// every line on every page is withheld. Lines are redacted a page at a time, so a rule that
+    /// crosses a page break, or looks across one, hits only `text` (CHE-132).
+    static func redactPages(_ document: PDFDocumentResult, matching text: String, with redaction: Redaction) -> PDFDocumentResult {
+        guard redaction.isRedacting else { return document }
+        var out = document
+        for i in out.pages.indices { out.pages[i].lines = redactLines(out.pages[i].lines, with: redaction) }
+        guard PDFSource.text(of: out) != text else { return out }
+        for i in out.pages.indices { out.pages[i].lines = withheld(document.pages[i].lines) }
+        return out
+    }
+
+    /// The lines with number, box, confidence and fence kept and the text withheld.
+    static func withheld(_ lines: [RenderedLine]) -> [RenderedLine] {
+        lines.map { l in var out = l; out.text = withheldLineText; return out }
     }
 
     // MARK: - text
@@ -152,7 +182,8 @@ public enum Pipeline {
         /// The recognized text, laid out (columns, fences for monospaced runs) and redacted.
         public var text: String
         public var report: RedactionReport
-        /// One entry per recognized line, with its text redacted the same way as ``text``.
+        /// One entry per recognized line, with its text redacted the same way as ``text``, or every
+        /// text withheld when the lines cannot rebuild ``text`` (`redactLines(_:matching:with:)`).
         /// Boxes are in pixels with a top-left origin.
         public var lines: [RenderedLine]
         /// The pixel size the token cost is based on.
@@ -195,7 +226,7 @@ public enum Pipeline {
         let rendered = checked.lines
         let (text, report) = redact(Layout.text(rendered), with: redaction)
         let size = pixelSize ?? (image.width, image.height)
-        return ImageRead(text: text, report: report, lines: redactLines(rendered, with: redaction),
+        return ImageRead(text: text, report: report, lines: redactLines(rendered, matching: text, with: redaction),
                          width: size.width, height: size.height,
                          imageTokens: Tokens.image(width: size.width, height: size.height),
                          textTokens: Tokens.text(text), redacted: redaction.isRedacting,
@@ -205,7 +236,8 @@ public enum Pipeline {
     // MARK: - PDFs
 
     public struct PDFRead {
-        /// The document as PDFSource read it, with every page's lines redacted like ``text``.
+        /// The document as PDFSource read it, with every page's lines redacted like ``text``, or
+        /// every line on every page withheld when they cannot rebuild ``text`` (`redactPages`).
         public var document: PDFDocumentResult
         /// All pages' text, with page markers, redacted.
         public var text: String
@@ -221,10 +253,10 @@ public enum Pipeline {
     /// through unchanged.
     public static func readPDF(url: URL, pages: ClosedRange<Int>?, minConfidence: Float, forceOCR: Bool,
                                redaction: Redaction) throws -> PDFRead {
-        var doc = try PDFSource.pages(of: url, range: pages, minConfidence: minConfidence, forceOCR: forceOCR)
-        let (text, report) = redact(PDFSource.text(of: doc), with: redaction)
-        let it = doc.pages.reduce(0) { $0 + Tokens.image(width: $1.width, height: $1.height) }
-        for i in doc.pages.indices { doc.pages[i].lines = redactLines(doc.pages[i].lines, with: redaction) }
+        let read = try PDFSource.pages(of: url, range: pages, minConfidence: minConfidence, forceOCR: forceOCR)
+        let (text, report) = redact(PDFSource.text(of: read), with: redaction)
+        let it = read.pages.reduce(0) { $0 + Tokens.image(width: $1.width, height: $1.height) }
+        let doc = redactPages(read, matching: text, with: redaction)
         return PDFRead(document: doc, text: text, report: report, imageTokens: it, textTokens: Tokens.text(text),
                        redacted: redaction.isRedacting)
     }
