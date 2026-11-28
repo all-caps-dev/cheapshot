@@ -334,9 +334,13 @@ final class OutputNamingTests: XCTestCase {
         }
         // As inputs: badName, under every policy and both modes, and no candidates.
         // (Foundation turns NUL in a path into the literal text `%00`, so NUL is covered above as text.)
-        for path in ["/in/a\nb.png", "/in/a\tb.png", "/in/a\u{2028}b.png", "/in/a\u{2029}b.png",
-                     "/in/a\u{7F}b.png", "/in/a\u{85}b.png", "/in/..", "/in/.", "/",
-                     "/in/a\\b.png", "/in/a:b.png"] {
+        var badPaths = ["/in/a\nb.png", "/in/a\tb.png", "/in/a\u{2028}b.png", "/in/a\u{2029}b.png",
+                        "/in/a\u{7F}b.png", "/in/a\u{85}b.png", "/in/..", "/in/.", "/"]
+        #if !os(Windows)
+        // On Windows Foundation reads `\` and `:` as path syntax, so these are not one name there.
+        badPaths += ["/in/a\\b.png", "/in/a:b.png"]
+        #endif
+        for path in badPaths {
             let input = file(path)
             for policy in ClashPolicy.allCases {
                 for mode in [OutputNaming.Mode.beside, .outDir(outDir)] {
