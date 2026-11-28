@@ -5,7 +5,7 @@ Measured 2026-11-28T21:45:38Z.
 - macOS version: 27.2.1
 - OS build string: Version 27.2.1 (Build 26B131)
 - CPU count: 12
-- Commit: 69ee904
+- Commit: 69ee904 (measured there; the branch ships on b2ff2fe, and `git diff 69ee904 b2ff2fe -- Sources/CheapshotPortable/Redaction` is empty, so the redaction code measured is the code merged)
 - Rerun: CHEAPSHOT_MEASURE_COMMIT=$(git rev-parse --short HEAD) CHEAPSHOT_MEASURE_OUT=$PWD/docs/measurements/token-rule-scaling-2026-11.md swift test --filter TokenRuleScalingMeasurementTests
 - "SECRET assignment rule" is the one built-in SECRET rule with rescansValues (the keyword-assignment rule); Rule.builtin has "9" rules named SECRET.
 - Redactor: built from Rule.builtin. The isolated runs use Redactor(rules:), which the API already supports, so no API change was needed.
