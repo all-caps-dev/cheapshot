@@ -175,12 +175,15 @@ public enum CookieChain {
         return Validators.secretValue(String(decoding: u[a..<end], as: UTF16.self))
     }
 
+    /// Swift: ``referencePattern`` compiled once. `Redactor` compiles the same pattern for the
+    /// Cookie rule and skips the rule when it does not compile, so this is never nil while the
+    /// rule runs.
+    private static let referenceRegex = try? NSRegularExpression(pattern: referencePattern, options: [.caseInsensitive])
+
     /// Swift: rule 12. What the old regex redacted: the first capture group that took part in
     /// each match, kept when `Validators.secretValue` accepts it.
     private static func referenceValues(in text: String) -> [NSRange] {
-        // `Redactor` compiles this same pattern for the Cookie rule and skips the rule when it
-        // does not compile, so this cannot fail while the rule runs.
-        guard let re = try? NSRegularExpression(pattern: referencePattern, options: [.caseInsensitive]) else { return [] }
+        guard let re = referenceRegex else { return [] }
         let ns = text as NSString
         var out: [NSRange] = []
         for m in re.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
