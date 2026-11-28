@@ -417,6 +417,14 @@ extension Options {
         "--stats": "redact has no token saving to report",
     ]
 
+    /// "0.5 and 1" today: the --quality bounds as the usage error prints them, read from
+    /// RedactDefaults.qualityRange so a change there changes the message too. A whole number
+    /// prints without ".0"; anything else prints as Swift writes the Double.
+    static var qualityBoundsText: String {
+        func text(_ d: Double) -> String { d == d.rounded() ? String(Int(d)) : String(d) }
+        return "\(text(RedactDefaults.qualityRange.lowerBound)) and \(text(RedactDefaults.qualityRange.upperBound))"
+    }
+
     /// Flags that belong to `redact` but are not built yet: rules v2 presets, and the PDF card.
     private static let redactNotYet: Set<String> = ["--preset", "--pages", "--max-pages", "--dpi"]
 
@@ -508,7 +516,7 @@ extension Options {
                 let v = try value(a)
                 // NaN fails `contains`, and isFinite rules out infinity explicitly.
                 guard let q = Double(v), q.isFinite, RedactDefaults.qualityRange.contains(q) else {
-                    throw UsageError(message: "redact: --quality must be between \(RedactDefaults.qualityRange.lowerBound) and \(Int(RedactDefaults.qualityRange.upperBound)): \(v)")
+                    throw UsageError(message: "redact: --quality must be between \(qualityBoundsText): \(v)")
                 }
                 if let earlier = quality, earlier != q {
                     throw UsageError(message: "redact: --quality given twice with different values")

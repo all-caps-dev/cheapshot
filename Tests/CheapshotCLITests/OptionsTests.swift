@@ -266,6 +266,13 @@ extension OptionsTests {
         try Options.parseRedact(args)
     }
 
+    /// A --quality value strictly inside RedactDefaults.qualityRange, rounded to 0.01, so the
+    /// tests never hard-code a number the engine PR (P8) could move out of range.
+    private var midQuality: Double {
+        let r = RedactDefaults.qualityRange
+        return ((r.lowerBound + r.upperBound) / 2 * 100).rounded() / 100
+    }
+
     /// Assert the arguments are a usage error whose message contains `fragment`.
     /// Every usage error becomes exit 2 in CLI.run, so a thrown UsageError is "exit 2" here.
     private func assertUsage(_ args: [String], contains fragment: String,
@@ -292,12 +299,12 @@ extension OptionsTests {
 
         // Every flag of the table at once.
         let all = try redact(["--out-dir", "/tmp/out", "--on-clash", "skip", "--rules", "r.json",
-                              "--min-conf", "0.5", "--quality", "0.7", "--dry-run", "--json", "--no-ledger",
+                              "--min-conf", "0.5", "--quality", String(midQuality), "--dry-run", "--json", "--no-ledger",
                               "a.png", "b.jpg"])
         XCTAssertEqual(all.redact.paths, ["a.png", "b.jpg"])
         XCTAssertEqual(all.redact.destination, .outDir("/tmp/out"))
         XCTAssertEqual(all.redact.onClash, .skip)
-        XCTAssertEqual(all.redact.quality, 0.7)
+        XCTAssertEqual(all.redact.quality, midQuality)
         XCTAssertTrue(all.redact.dryRun)
         XCTAssertTrue(all.shared.json)
         XCTAssertTrue(all.shared.noLedger)
@@ -370,12 +377,18 @@ extension OptionsTests {
     }
 
     func testRedactQualityBounds() throws {
-        assertUsage(["--beside", "--quality", "0.49", "a.png"], contains: "--quality must be between 0.5 and 1")
-        assertUsage(["--beside", "--quality", "1.01", "a.png"], contains: "--quality must be between 0.5 and 1")
-        assertUsage(["--beside", "--quality", "nan", "a.png"], contains: "--quality must be between 0.5 and 1")
-        assertUsage(["--beside", "--quality", "high", "a.png"], contains: "--quality must be between 0.5 and 1")
-        XCTAssertEqual(try redact(["--beside", "--quality", "0.5", "a.png"]).redact.quality, 0.5)
-        XCTAssertEqual(try redact(["--beside", "--quality", "1", "a.png"]).redact.quality, 1)
+        // Bounds come from RedactDefaults.qualityRange, so this passes before and after the
+        // engine PR (P8) moves the range. One step is 0.01, the finest value anyone types.
+        let lo = RedactDefaults.qualityRange.lowerBound, hi = RedactDefaults.qualityRange.upperBound
+        let message = "--quality must be between \(Options.qualityBoundsText)"
+        // The message names both bounds: read them back as numbers ("0.5 and 1" gives [0.5, 1.0]).
+        XCTAssertEqual(Options.qualityBoundsText.components(separatedBy: " and ").compactMap(Double.init), [lo, hi])
+        assertUsage(["--beside", "--quality", String(lo - 0.01), "a.png"], contains: message)   // one step below
+        assertUsage(["--beside", "--quality", String(hi + 0.01), "a.png"], contains: message)   // one step above
+        assertUsage(["--beside", "--quality", "nan", "a.png"], contains: message)
+        assertUsage(["--beside", "--quality", "high", "a.png"], contains: message)
+        XCTAssertEqual(try redact(["--beside", "--quality", String(lo), "a.png"]).redact.quality, lo)   // inclusive
+        XCTAssertEqual(try redact(["--beside", "--quality", String(hi), "a.png"]).redact.quality, hi)
     }
 
     func testRedactOnClashValuesAndDefault() throws {
@@ -439,12 +452,13 @@ extension OptionsTests {
     func testRedactRepeatedMinConfOrQualityMustAgree() throws {
         assertUsage(["--beside", "--min-conf", "0.5", "--min-conf", "0.6", "a.png"],
                     contains: "--min-conf given twice with different values")
-        assertUsage(["--beside", "--quality", "0.7", "--quality", "0.8", "a.png"],
+        assertUsage(["--beside", "--quality", String(midQuality), "--quality", String(RedactDefaults.qualityRange.upperBound), "a.png"],
                     contains: "--quality given twice with different values")
         XCTAssertEqual(try redact(["--beside", "--min-conf", "0.5", "--min-conf", "0.50", "a.png"]).shared.minConfidence, 0.5)
-        XCTAssertEqual(try redact(["--beside", "--quality", "0.7", "--quality", "0.70", "a.png"]).redact.quality, 0.7)
+        XCTAssertEqual(try redact(["--beside", "--quality", String(midQuality), "--quality", String(midQuality) + "0", "a.png"]).redact.quality, midQuality)
         // The default does not count as a first value: one explicit flag is just a pick.
         XCTAssertEqual(try redact(["--beside", "--min-conf", "0.9", "a.png"]).shared.minConfidence, 0.9)
-        XCTAssertEqual(try redact(["--beside", "--quality", "0.6", "a.png"]).redact.quality, 0.6)
+        XCTAssertEqual(try redact(["--beside", "--quality", String(RedactDefaults.qualityRange.lowerBound), "a.png"]).redact.quality,
+                       RedactDefaults.qualityRange.lowerBound)
     }
 }
