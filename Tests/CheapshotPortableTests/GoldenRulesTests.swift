@@ -21,7 +21,9 @@ final class GoldenRulesTests: XCTestCase {
         let casesDir = root.appendingPathComponent("cases")
         let names = try FileManager.default.contentsOfDirectory(atPath: casesDir.path)
             .filter { $0.hasSuffix(".txt") }.sorted()
-        XCTAssertEqual(names.count, 64)   // 64 since main #44 (sk- key in key context)
+        // GoldenTests pins the exact count; here only "at least the 64 cases main had when rules v2 merged",
+        // so a golden case added on main never breaks this test (it did twice, #32 and #44).
+        XCTAssertGreaterThanOrEqual(names.count, 64)
 
         let files: [(String, RuleFileContents?)] = [
             ("no file", nil),
@@ -110,6 +112,11 @@ final class GoldenRulesTests: XCTestCase {
         // An account word still works with ROUTING off.
         XCTAssertEqual(Redactor(selection: s).redact("acct 123456789012").text, "acct [BANK_ACCT]")
         XCTAssertTrue(RuleCatalog.entry(named: "ROUTING")!.description.contains("BANK_ACCT"))
+        // ...and the selection reports BANK_ACCT as partial, not fully on (#41).
+        XCTAssertEqual(s.partial.map(\.name), ["BANK_ACCT"])
+        XCTAssertEqual(s.partial.map(\.lost), ["no MICR cue"])
+        XCTAssertTrue(try RuleSelection.resolve(try contents(#"{"disabled": ["ROUTING", "BANK_ACCT"]}"#)).partial.isEmpty)
+        XCTAssertTrue(RuleSelection.everything.partial.isEmpty)
     }
 
     func testBuiltinOrderIsKept() throws {
