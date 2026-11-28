@@ -25,7 +25,8 @@ enum PDFLayerBoxes {
         var unplaced: Int
         /// Text-layer lines seen. 0 means no text layer (or none that could be selected), or bad
         /// input: a dpi that is not positive and finite, or an empty crop box, in which case the
-        /// layer is not read at all. Either way a hit on the page is counted in `unplaced`.
+        /// layer is not read at all. Either way a hit in `page.string` is counted in `unplaced`; a hit in
+        /// annotation or form-field text never reaches this check, so only OCR can catch it.
         var layerLines: Int
     }
 
