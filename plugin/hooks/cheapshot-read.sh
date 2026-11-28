@@ -186,8 +186,12 @@ bounded() {
 # The binary prints "cheapshot: <path>: vision: ..." for an image and "cheapshot: vision: ..." for
 # a PDF page. The path must be exactly the one the hook passed, and the rest must start with one
 # of the known messages, so a file name that carries those words cannot turn another error (a
-# reinstall deny) into a timeout. A binary without #58 never prints these, so this is inert there.
+# reinstall deny) into a timeout. A path holding a newline is never read as a timeout: the binary
+# prints the raw path, so the name could start a line of its own that looks like the PDF form
+# (pre-push review). A binary without #58 never prints these, so this is inert there.
 said_out_of_time() {
+  case "$rpath" in *"
+"*) return 1 ;; esac
   while IFS= read -r so_l || [ -n "$so_l" ]; do
     case "$so_l" in
       "cheapshot: $rpath: vision: "*) so_r=${so_l#"cheapshot: $rpath: vision: "} ;;

@@ -1048,6 +1048,13 @@ fail_closed "timeout words in the file name" "brew reinstall"
 fresh
 o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/shot.png: vision: something else said no answer after 5 s' run_hook 2>/dev/null)
 fail_closed "other Vision error" "brew reinstall"
+# A newline in the file name could start a line of its own that looks like the PDF form.
+fresh
+nl='
+'
+o=$(input '/tmp/a\ncheapshot: vision: no answer after 1 s, so the read was stopped.png' | FAKE_EXIT=1 \
+  FAKE_STDERR="cheapshot: /tmp/a${nl}cheapshot: vision: no answer after 1 s, so the read was stopped.png: cannot decode" run_hook 2>/dev/null)
+fail_closed "timeout line forged by a newline in the file name" "brew reinstall"
 # (g) a fast read is unchanged by the budget: same redacted deny, no added wait.
 fresh
 t0=$(date +%s); o=$(input /tmp/shot.png | CHEAPSHOT_TEST_HOOK_BUDGET=$budget run_hook 2>/dev/null); el=$(($(date +%s) - t0))
