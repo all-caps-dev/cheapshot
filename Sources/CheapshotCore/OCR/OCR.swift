@@ -9,8 +9,24 @@ public enum OCR {
 
     public struct Failure: Error, CustomStringConvertible {
         public let message: String
+        /// True when Vision gave no answer within `requestDeadline`, or an earlier request is
+        /// still stuck so no new one was started (CHE-135).
+        public let timedOut: Bool
         public var description: String { message }
+
+        init(message: String, timedOut: Bool = false) {
+            self.message = message
+            self.timedOut = timedOut
+        }
     }
+
+    /// The most one Vision request may take before the read fails (CHE-135). Longer than the
+    /// slowest honest cold pass measured (41 s, see `coldSeconds`). The Claude Code hook gives the
+    /// whole binary 120 s (`plugin/hooks/hooks.json`), and a hook that times out lets the Read go
+    /// ahead with the pixels, so one cold pass plus one stalled request plus the cancel grace
+    /// (41 + 50 + 2 = 93 s) has to fit under it. No environment override, on purpose: a larger
+    /// value could outlast the hook and fail open. `VisionGateTests` pins the arithmetic.
+    static let requestDeadline: TimeInterval = 50
 
     /// Vision text recognition on one image. Boxes come back in pixels with a top-left origin.
     public static func recognize(image: CGImage, minConfidence: Float, languageCorrection: Bool = true) throws -> OCRResult {
@@ -46,11 +62,17 @@ public enum OCR {
             // run had, and swapping that in would silently drop text from the output and the
             // ledger. A short replacement falls back to the corrected first-pass lines, which stay
             // fenced, and keeps every run range valid for the render below.
-            guard let replacement = try? perform(request, on: image, minConfidence: minConfidence, roi: request.regionOfInterest),
+            guard let replacement = try regionLines({ try perform(request, on: image, minConfidence: minConfidence, roi: request.regionOfInterest) }),
                   replacement.count == run.count else { continue }
             lines.replaceSubrange(run, with: Layout.sorted(replacement))
         }
         return Layout.render(lines, runs: runs)
+    }
+
+    /// The region re-OCR's error policy: an ordinary failure means "keep the first-pass lines"
+    /// (nil); a timeout is rethrown, because a wedged Vision would cost one deadline per run.
+    static func regionLines(_ attempt: () throws -> [OCRLine]) throws -> [OCRLine]? {
+        do { return try attempt() } catch let f as Failure where f.timedOut { throw f } catch { return nil }
     }
 
     // MARK: - Cold-start retry
@@ -104,6 +126,7 @@ public enum OCR {
             return CheckedLayout(lines: first, retried: false, screenshotLike: screenshotLike)
         }
         // A retry that throws keeps the first answer: the first pass did not fail, it was thin.
+        // A timed-out retry costs at most one deadline and never turns into a passing empty read.
         let second = (try? run()) ?? []
         return CheckedLayout(lines: second.count > first.count ? second : first, retried: true, screenshotLike: screenshotLike)
     }
@@ -124,6 +147,7 @@ public enum OCR {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .fast
         request.usesLanguageCorrection = false
+        // A timed-out probe costs at most one deadline and only means "no retry for a short pass".
         return (try? perform(request, on: image, minConfidence: minConfidence, roi: nil))?.count
     }
 
@@ -154,7 +178,18 @@ public enum OCR {
         return Double(top) / Double(side * side)
     }
 
-    static func perform(_ request: VNRecognizeTextRequest, on image: CGImage, minConfidence: Float, roi: CGRect?) throws -> [OCRLine] {
+    /// Every Vision request goes through here, under a deadline: `gate` runs it on its own thread
+    /// and fails with `Failure.timedOut` when Vision has no answer in time (CHE-135).
+    static func perform(_ request: VNRecognizeTextRequest, on image: CGImage, minConfidence: Float, roi: CGRect?,
+                        deadline: TimeInterval = requestDeadline, gate: VisionGate = .shared) throws -> [OCRLine] {
+        try gate.run(deadline: deadline, cancel: { request.cancel() }) {
+            try performUnbounded(request, on: image, minConfidence: minConfidence, roi: roi)
+        }
+    }
+
+    /// The request itself, with no time limit. Runs on the gate's worker thread: the handler, the
+    /// results and the word boxes are all touched there, and only `[OCRLine]` values come back.
+    static func performUnbounded(_ request: VNRecognizeTextRequest, on image: CGImage, minConfidence: Float, roi: CGRect?) throws -> [OCRLine] {
         let handler = VNImageRequestHandler(cgImage: image, options: [:])
         do { try handler.perform([request]) } catch { throw Failure(message: "vision: \(error.localizedDescription)") }
         var lines: [OCRLine] = []
