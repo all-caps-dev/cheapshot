@@ -9,7 +9,7 @@ import XCTest
 import ImageIO
 import CoreGraphics
 import UniformTypeIdentifiers
-#if canImport(AppKit)
+#if os(macOS)
 import AppKit
 #endif
 @testable import CheapshotCore
@@ -111,7 +111,7 @@ final class ImageLoaderTests: XCTestCase {
 
     // MARK: - parity with the NSImage loader it replaced (macOS only, where NSImage exists)
 
-    #if canImport(AppKit)
+    #if os(macOS)
     func testImageIODecodeMatchesNSImagePixelForPixelOnEveryOrientation() throws {
         for type in Self.types {
             for o in 1...8 {

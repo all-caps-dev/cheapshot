@@ -239,23 +239,29 @@ final class RedactorTests: XCTestCase {
         // A runaway regex takes seconds to minutes (the F3 shapes took 10 to 16 s), so the limits
         // below still catch one while leaving room for slow CI runners. The iOS Simulator is
         // several times slower than macOS (PR #22: 1.36 s and 2.25 s for two shapes against a
-        // 1.0 s limit), so it gets 3.0 s. macOS runners are noisy too: this test failed on
+        // 1.0 s limit). macOS runners are noisy too: this test failed on
         // macos-latest at 1.06 s, 1.15 s and 1.007 s against the old 1.0 s limit, so macOS and
         // devices get 2.0 s.
         // Windows Foundation's regex is 4 to 8 times slower on these lines (PR #23's windows-core
         // runs: 3.7 s to 8.2 s across 9 shapes, then 11.01 s on 9986031), so Windows gets 20 s.
+        // The iOS Simulator gets no wall-clock limit (CHE-129): on 2026-11-28 it ran 6 to 11 s on
+        // shapes macOS finishes in well under its cap, on three unrelated PRs, so a 3.0 s limit
+        // there failed on runner noise, not on backtracking. The liveness checks below still run
+        // on the Simulator; the macOS and Windows caps are what catch a runaway regex.
         #if targetEnvironment(simulator)
-        let limit = 3.0
+        let limit: Double? = nil
         #elseif os(Windows)
-        let limit = 20.0
+        let limit: Double? = 20.0
         #else
-        let limit = 2.0
+        let limit: Double? = 2.0
         #endif
         for shape in shapes {
             let start = Date()
             let out = redactor.redact(shape + "\npassword=" + marker).text
             let elapsed = Date().timeIntervalSince(start)
-            XCTAssertLessThan(elapsed, limit, "\(shape.prefix(16))... took \(elapsed)s (limit \(limit)s)")
+            if let limit {
+                XCTAssertLessThan(elapsed, limit, "\(shape.prefix(16))... took \(elapsed)s (limit \(limit)s)")
+            }
             XCTAssertTrue(out.hasSuffix("\npassword=[SECRET]"), "\(shape.prefix(16))... stopped redacting")
             if elapsed > slowest.0 { slowest = (elapsed, String(shape.prefix(24))) }
         }
