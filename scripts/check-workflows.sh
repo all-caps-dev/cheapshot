@@ -41,4 +41,30 @@ grep -q 'id-token: write' $n || { echo "npm-publish.yml needs id-token: write fo
 grep -q 'npm publish --provenance' $n || { echo "npm-publish.yml must publish with --provenance"; exit 1; }
 grep -q 'runs-on: ubuntu-latest' $n || { echo "npm-publish.yml must run on a GitHub-hosted runner"; exit 1; }
 if grep -q 'NODE_AUTH_TOKEN\|NPM_TOKEN' $n; then echo "npm-publish.yml must not use a stored npm token"; exit 1; fi
+# CHE-136: the redact engine's per-suite floors run in the macOS test job (gating) and in the
+# windows-core job (gating once `windows-core` joins the `gating` list below). A step with
+# continue-on-error or an if: does not gate. CHE-135: the test job has a time limit, so a hung
+# test cannot hold the runner for the 6-hour default.
+ruby -ryaml -e '
+  y = begin; YAML.load_file(ARGV[0], aliases: true); rescue ArgumentError; YAML.load_file(ARGV[0]); end
+  script = "scripts/check-redact-portable-tests.sh"
+  gating = %w[test]
+  bad = []
+  { "test" => nil, "windows-core" => "bash" }.each do |job, shell|
+    j = y.dig("jobs", job)
+    if j.nil? then bad << "#{job}: job missing"; next; end
+    must_gate = gating.include?(job)
+    bad << "#{job}: job-level continue-on-error" if must_gate && j.key?("continue-on-error") && j["continue-on-error"] != false
+    steps = (j["steps"] || []).select { |s| s["run"].to_s.include?(script) }
+    bad << "#{job}: no step runs #{script}" if steps.empty?
+    steps.each do |s|
+      bad << "#{job}: the #{script} step must gate (no continue-on-error)" if must_gate && s.key?("continue-on-error") && s["continue-on-error"] != false
+      bad << "#{job}: the #{script} step must not be conditional (no if:)" if s.key?("if")
+      bad << "#{job}: the #{script} step needs shell: #{shell}" if shell && s["shell"] != shell
+    end
+  end
+  t = y.dig("jobs", "test", "timeout-minutes")
+  bad << "test: needs timeout-minutes, a whole number from 1 to 60" unless t.is_a?(Integer) && t >= 1 && t <= 60
+  abort("ci.yml: " + bad.join("; ")) unless bad.empty?
+' .github/workflows/ci.yml
 echo "ok: workflows parse and carry the required steps"
