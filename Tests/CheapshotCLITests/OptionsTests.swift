@@ -252,3 +252,247 @@ final class OptionsTests: XCTestCase {
         XCTAssertFalse(o.redact)
     }
 }
+
+// MARK: - cheapshot redact (CHE-74)
+//
+// Swift. These tests call Options.parseRedact directly. The parser exists on its own in this
+// PR; the `redact` subcommand is wired into Options.parse together with its Runner dispatch
+// in the next PR (CHE-75), so `cheapshot redact ...` still reads files until then.
+import CheapshotCore
+
+extension OptionsTests {
+    /// Parse a redact argument list (everything after the word "redact").
+    private func redact(_ args: [String]) throws -> (shared: Options, redact: Options.RedactOptions) {
+        try Options.parseRedact(args)
+    }
+
+    /// A --quality value strictly inside RedactDefaults.qualityRange, rounded to 0.01, so the
+    /// tests never hard-code a number the engine PR (P8) could move out of range.
+    private var midQuality: Double {
+        let r = RedactDefaults.qualityRange
+        return ((r.lowerBound + r.upperBound) / 2 * 100).rounded() / 100
+    }
+
+    /// Assert the arguments are a usage error whose message contains `fragment`.
+    /// Every usage error becomes exit 2 in CLI.run, so a thrown UsageError is "exit 2" here.
+    private func assertUsage(_ args: [String], contains fragment: String,
+                             file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertThrowsError(try redact(args), "expected a usage error for \(args)", file: file, line: line) { e in
+            guard let u = e as? UsageError else { return XCTFail("not a UsageError: \(e)", file: file, line: line) }
+            XCTAssertTrue(u.message.contains(fragment), "\(u.message) should contain \(fragment)", file: file, line: line)
+        }
+    }
+
+    func testRedactParsesEveryFlagInTheTable() throws {
+        // Defaults: only a destination and a file given.
+        let d = try redact(["--beside", "a.png"])
+        XCTAssertEqual(d.redact.paths, ["a.png"])
+        XCTAssertEqual(d.redact.destination, .beside)
+        XCTAssertEqual(d.redact.onClash, RedactDefaults.onClash)
+        XCTAssertEqual(d.redact.quality, RedactDefaults.quality)
+        XCTAssertFalse(d.redact.dryRun)
+        XCTAssertFalse(d.shared.json)
+        XCTAssertFalse(d.shared.noLedger)
+        XCTAssertNil(d.shared.rulesPath)
+        XCTAssertEqual(d.shared.minConfidence, RedactDefaults.minConfidence)
+        XCTAssertTrue(d.shared.redact, "redaction is never off in redact")
+
+        // Every flag of the table at once.
+        let all = try redact(["--out-dir", "/tmp/out", "--on-clash", "skip", "--rules", "r.json",
+                              "--min-conf", "0.5", "--quality", String(midQuality), "--dry-run", "--json", "--no-ledger",
+                              "a.png", "b.jpg"])
+        XCTAssertEqual(all.redact.paths, ["a.png", "b.jpg"])
+        XCTAssertEqual(all.redact.destination, .outDir("/tmp/out"))
+        XCTAssertEqual(all.redact.onClash, .skip)
+        XCTAssertEqual(all.redact.quality, midQuality)
+        XCTAssertTrue(all.redact.dryRun)
+        XCTAssertTrue(all.shared.json)
+        XCTAssertTrue(all.shared.noLedger)
+        XCTAssertEqual(all.shared.rulesPath, "r.json")
+        XCTAssertEqual(all.shared.minConfidence, 0.5)
+
+        // Options may come after the files too.
+        XCTAssertEqual(try redact(["a.png", "--beside", "--json"]).redact.paths, ["a.png"])
+
+        // Flags that take a value refuse a missing one, or a flag in its place.
+        assertUsage(["--beside", "a.png", "--rules"], contains: "--rules needs a value")
+        assertUsage(["--out-dir", "--beside", "a.png"], contains: "--out-dir needs a value")
+        assertUsage(["--beside", "--quality", "a.png"], contains: "--quality")
+        assertUsage(["--beside", "--on-clash"], contains: "--on-clash needs a value")
+    }
+
+    func testRedactNeedsExactlyOneDestination() throws {
+        assertUsage(["a.png"], contains: "--out-dir")                          // neither
+        assertUsage(["a.png"], contains: "--beside")
+        assertUsage(["--out-dir", "o", "--beside", "a.png"], contains: "not both")
+        assertUsage(["--beside", "--out-dir", "o", "a.png"], contains: "not both")
+        assertUsage(["--out-dir", "o", "--out-dir", "p", "a.png"], contains: "--out-dir given twice")
+        // The same folder twice is the same request, not a conflict.
+        XCTAssertEqual(try redact(["--out-dir", "o", "--out-dir", "o", "a.png"]).redact.destination, .outDir("o"))
+        // A control character in the folder could forge output lines.
+        assertUsage(["--out-dir", "o\nwrote: /etc", "a.png"], contains: "control characters")
+        assertUsage(["--out-dir", "o\u{7}", "a.png"], contains: "control characters")
+        // No file at all.
+        assertUsage(["--beside"], contains: "at least one file")
+        assertUsage(["--beside", "--"], contains: "at least one file")
+    }
+
+    func testRedactRejectsOtherModesFlagByFlag() {
+        // The 13 flags of the composition table. Each message names its flag.
+        let rejected: [(flag: String, args: [String], why: String)] = [
+            ("--raw", [], "paints nothing"),
+            ("--text", ["notes.txt"], "different mode"),
+            ("--video", ["v.mp4"], "different mode"),
+            ("--frames-at", ["10"], "different mode"),
+            ("--chapters", ["meta.json"], "different mode"),
+            ("--scene", ["0.3"], "different mode"),
+            ("--max-frames", ["10"], "different mode"),
+            ("--dedupe", ["0.8"], "different mode"),
+            ("--ledger", [], "different mode"),
+            ("--newest", [], "pass the files"),
+            ("--cleanshot", [], "pass the files"),
+            ("--force-ocr", [], "always reads"),
+            ("--stats", [], "no token saving"),
+        ]
+        XCTAssertEqual(rejected.count, 13)
+        for r in rejected {
+            assertUsage(["--beside"] + [r.flag] + r.args + ["a.png"], contains: "redact: \(r.flag)")
+            assertUsage(["--beside"] + [r.flag] + r.args + ["a.png"], contains: r.why)
+            // Order does not matter: after a file it is still refused.
+            assertUsage(["--beside", "a.png", r.flag] + r.args, contains: "redact: \(r.flag)")
+        }
+        // Anything else is an unknown option, never a file.
+        assertUsage(["--beside", "--bogus", "a.png"], contains: "redact: unknown option --bogus")
+        assertUsage(["--beside", "-j", "a.png"], contains: "redact: unknown option -j")
+    }
+
+    func testRedactMinConfCanOnlyRaise() throws {
+        assertUsage(["--beside", "--min-conf", "0.29", "a.png"], contains: "can only raise")
+        assertUsage(["--beside", "--min-conf", "0", "a.png"], contains: "can only raise")
+        assertUsage(["--beside", "--min-conf", "1.5", "a.png"], contains: "between 0 and 1")
+        assertUsage(["--beside", "--min-conf", "nan", "a.png"], contains: "between 0 and 1")
+        assertUsage(["--beside", "--min-conf", "x", "a.png"], contains: "between 0 and 1")
+        XCTAssertEqual(try redact(["--beside", "--min-conf", "0.3", "a.png"]).shared.minConfidence, 0.3)
+        XCTAssertEqual(try redact(["--beside", "--min-conf", "0.9", "a.png"]).shared.minConfidence, 0.9)
+    }
+
+    func testRedactQualityBounds() throws {
+        // Bounds come from RedactDefaults.qualityRange, so this passes before and after the
+        // engine PR (P8) moves the range. One step is 0.01, the finest value anyone types.
+        let lo = RedactDefaults.qualityRange.lowerBound, hi = RedactDefaults.qualityRange.upperBound
+        let message = "--quality must be between \(Options.qualityBoundsText)"
+        // The message names both bounds: read them back as numbers ("0.5 and 1" gives [0.5, 1.0]).
+        XCTAssertEqual(Options.qualityBoundsText.components(separatedBy: " and ").compactMap(Double.init), [lo, hi])
+        assertUsage(["--beside", "--quality", String(lo - 0.01), "a.png"], contains: message)   // one step below
+        assertUsage(["--beside", "--quality", String(hi + 0.01), "a.png"], contains: message)   // one step above
+        assertUsage(["--beside", "--quality", "nan", "a.png"], contains: message)
+        assertUsage(["--beside", "--quality", "high", "a.png"], contains: message)
+        XCTAssertEqual(try redact(["--beside", "--quality", String(lo), "a.png"]).redact.quality, lo)   // inclusive
+        XCTAssertEqual(try redact(["--beside", "--quality", String(hi), "a.png"]).redact.quality, hi)
+    }
+
+    func testRedactOnClashValuesAndDefault() throws {
+        XCTAssertEqual(Options.RedactOptions(paths: ["a"], destination: .beside).onClash, RedactDefaults.onClash)
+        XCTAssertEqual(try redact(["--beside", "a.png"]).redact.onClash, RedactDefaults.onClash)
+        for policy in ClashPolicy.allCases {
+            XCTAssertEqual(try redact(["--beside", "--on-clash", policy.rawValue, "a.png"]).redact.onClash, policy)
+        }
+        assertUsage(["--beside", "--on-clash", "overwrite", "a.png"], contains: "--on-clash takes suffix, skip or error")
+        assertUsage(["--beside", "--on-clash", "SKIP", "a.png"], contains: "--on-clash takes")
+    }
+
+    func testRedactDoubleDashMakesEverythingAFile() throws {
+        let r = try redact(["--beside", "--", "--raw", "x.png"])
+        XCTAssertEqual(r.redact.paths, ["--raw", "x.png"])
+        XCTAssertTrue(r.shared.redact)
+        // Every flag-looking token after "--" is a file, including the destination flags.
+        let r2 = try redact(["--out-dir", "o", "--", "--beside", "--out-dir", "--json", "-h", "--preset"])
+        XCTAssertEqual(r2.redact.paths, ["--beside", "--out-dir", "--json", "-h", "--preset"])
+        XCTAssertEqual(r2.redact.destination, .outDir("o"))
+        XCTAssertFalse(r2.shared.json)
+        // A flag before "--" still applies.
+        XCTAssertTrue(try redact(["--beside", "--json", "--", "a.png"]).shared.json)
+    }
+
+    func testRedactNotYetFlagsSayNotAvailable() {
+        for flag in ["--preset", "--pages", "--max-pages", "--dpi"] {
+            assertUsage(["--beside", flag, "1", "a.png"], contains: "redact: \(flag) is not available yet")
+        }
+    }
+
+    func testAFileNamedRedactStillReadsAfterDoubleDash() throws {
+        XCTAssertEqual(try Options.parse(["--", "redact"]).command, .files(["redact"]))
+        XCTAssertEqual(try Options.parse(["--json", "--", "redact", "--beside"]).command, .files(["redact", "--beside"]))
+    }
+
+    // Review fix: an empty folder resolves to the current directory, so an unset $OUT in
+    // `--out-dir "$OUT"` would quietly write into wherever the caller happens to be.
+    func testRedactRefusesEmptyOutDir() {
+        assertUsage(["--out-dir", "", "a.png"], contains: "--out-dir must not be empty")
+        assertUsage(["--beside", "--out-dir", "", "a.png"], contains: "--out-dir must not be empty")
+    }
+
+    // Review fix: an empty file name is the same unset-variable slip (`redact --beside "$F"`),
+    // before or after "--", alone or next to a real file.
+    func testRedactRefusesEmptyFileName() {
+        assertUsage(["--beside", ""], contains: "a file name must not be empty")
+        assertUsage(["--beside", "a.png", ""], contains: "a file name must not be empty")
+        assertUsage(["--beside", "--", ""], contains: "a file name must not be empty")
+    }
+
+    // Review fix: a control character in a file name could forge output lines, as in --out-dir.
+    func testRedactRefusesControlCharactersInFileNames() {
+        assertUsage(["--beside", "a.png\nwrote: /tmp/x.png"], contains: "control characters")
+        assertUsage(["--beside", "a.png", "b\u{7}.png"], contains: "control characters")
+        assertUsage(["--out-dir", "o", "--", "c\r.png"], contains: "control characters")
+    }
+
+    // Review fix: a repeated flag with a different value is a guess we refuse, like --out-dir.
+    func testRedactRepeatedOnClashOrRulesMustAgree() throws {
+        assertUsage(["--beside", "--on-clash", "skip", "--on-clash", "error", "a.png"],
+                    contains: "--on-clash given twice with different values")
+        assertUsage(["--beside", "--rules", "a.json", "--rules", "b.json", "a.png"],
+                    contains: "--rules given twice with different files")
+        // The same value twice is the same request.
+        XCTAssertEqual(try redact(["--beside", "--on-clash", "skip", "--on-clash", "skip", "a.png"]).redact.onClash, .skip)
+        XCTAssertEqual(try redact(["--beside", "--rules", "r.json", "--rules", "r.json", "a.png"]).shared.rulesPath, "r.json")
+        // An explicit value equal to the default, given twice, is still fine.
+        XCTAssertEqual(try redact(["--beside", "--on-clash", "suffix", "--on-clash", "suffix", "a.png"]).redact.onClash, .suffix)
+        // ...but the default does not count as a first value: one explicit flag is just a pick.
+        XCTAssertEqual(try redact(["--beside", "--on-clash", "error", "a.png"]).redact.onClash, .error)
+    }
+
+    // Pre-push review fix: --min-conf and --quality follow the same rule as --out-dir,
+    // --on-clash and --rules. The values are compared as numbers, so "0.5" and "0.50" agree.
+    func testRedactRepeatedMinConfOrQualityMustAgree() throws {
+        assertUsage(["--beside", "--min-conf", "0.5", "--min-conf", "0.6", "a.png"],
+                    contains: "--min-conf given twice with different values")
+        assertUsage(["--beside", "--quality", String(midQuality), "--quality", String(RedactDefaults.qualityRange.upperBound), "a.png"],
+                    contains: "--quality given twice with different values")
+        XCTAssertEqual(try redact(["--beside", "--min-conf", "0.5", "--min-conf", "0.50", "a.png"]).shared.minConfidence, 0.5)
+        XCTAssertEqual(try redact(["--beside", "--quality", String(midQuality), "--quality", String(midQuality) + "0", "a.png"]).redact.quality, midQuality)
+        // The default does not count as a first value: one explicit flag is just a pick.
+        XCTAssertEqual(try redact(["--beside", "--min-conf", "0.9", "a.png"]).shared.minConfidence, 0.9)
+        XCTAssertEqual(try redact(["--beside", "--quality", String(RedactDefaults.qualityRange.lowerBound), "a.png"]).redact.quality,
+                       RedactDefaults.qualityRange.lowerBound)
+    }
+
+    // Main added --clipboard (read mode, #34) and --clipboard-out (#37). Both pick another input
+    // or output, so in redact they are refused with their own message, like --text and --video.
+    // Rule selection on main (rules file v2, #39 and #40) lives inside the --rules file, so
+    // redact accepts it through --rules; a command-line --preset is still "not available yet".
+    func testRedactRefusesClipboardFlags() throws {
+        for flag in ["--clipboard", "--clipboard-out"] {
+            assertUsage(["--beside", flag, "a.png"], contains: "redact: \(flag) is not allowed")
+            assertUsage(["--beside", flag, "a.png"], contains: "clipboard")
+            assertUsage(["--beside", "a.png", flag], contains: "redact: \(flag) is not allowed")
+        }
+        // After "--" they are file names, as everywhere else.
+        XCTAssertEqual(try redact(["--beside", "--", "--clipboard"]).redact.paths, ["--clipboard"])
+        // Main's own parsing of the flags is unchanged.
+        XCTAssertEqual(try Options.parse(["--clipboard"]).command, .clipboard)
+        XCTAssertTrue(try Options.parse(["--clipboard", "--clipboard-out"]).clipboardOut)
+        // A v2 rules file (with its preset and disabled list) is chosen with --rules, as in a read.
+        XCTAssertEqual(try redact(["--beside", "--rules", "rules-v2.json", "a.png"]).shared.rulesPath, "rules-v2.json")
+    }
+}
