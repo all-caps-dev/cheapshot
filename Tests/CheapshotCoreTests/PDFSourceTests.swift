@@ -503,6 +503,14 @@ final class PDFSourceTests: XCTestCase {
         }
         XCTAssertFalse(tried.isEmpty, "PDFKit clamped every absurd box, so nothing was tested")
         print("absurd crop widths tried: \(tried)")
+        // Each side under the cap but the area over it (14,000 pt square at 144 DPI is 28,000 px a
+        // side, about 3 GiB) is refused too: the side cap alone let this through (PR #52 second review).
+        let square = CGRect(x: 0, y: 0, width: 14_000, height: 14_000)
+        let squareURL = try makeBoxPDF(media: square, crop: square, rotation: 0, fills: [], name: "crop-huge-area.pdf")
+        let squarePage = try XCTUnwrap(PDFDocument(url: squareURL)?.page(at: 0))
+        if squarePage.bounds(for: .cropBox).width > 10_000 {
+            XCTAssertNil(PDFSource.renderCropBox(page: squarePage, dpi: 144), "square box over the pixel cap")
+        }
         // Just under the cap still renders: 16,000 pt at 144 DPI is 32,000 px.
         let ok = CGRect(x: 0, y: 0, width: 16_000, height: 10)
         let url = try makeBoxPDF(media: ok, crop: ok, rotation: 0, fills: [], name: "crop-under-cap.pdf")
