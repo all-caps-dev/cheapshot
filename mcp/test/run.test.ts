@@ -56,7 +56,7 @@ test("run: a non-ENOENT spawn failure resolves code 1 with the message in stderr
   assert.match(r.stderr, /EACCES|spawn/);
 });
 
-// CHE-62: a binary older than 0.7.0 rejects --all-rules. runCheapshot runs the read once more
+// CHE-62: a binary older than 0.6.1 rejects --all-rules. runCheapshot runs the read once more
 // without it (such a binary cannot switch a built-in rule off), and only for that exact error.
 test("run: an old binary is retried once without --all-rules", async () => {
   const fs = await import("node:fs");

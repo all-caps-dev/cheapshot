@@ -11,7 +11,7 @@ const INSTALL = "Install it: brew install all-caps-dev/tap/cheapshot";
  *  spawn failure (EACCES, a signal) resolves with code 1 and the failure message appended to stderr. */
 export async function runCheapshot(args: string[]): Promise<RunResult> {
   const first = await runOnce(args);
-  // A binary older than 0.7.0 rejects --all-rules with exactly this line and exit 2. Run the same
+  // A binary older than 0.6.1 rejects --all-rules with exactly this line and exit 2. Run the same
   // read once more without the flag: such a binary cannot switch a built-in rule off anyway (it
   // reads only the array form of rules.json, which adds rules, and skips a version 2 file with a
   // warning), so every built-in still runs. Any other failure is returned as it is.
@@ -21,7 +21,7 @@ export async function runCheapshot(args: string[]): Promise<RunResult> {
   return first;
 }
 
-/** The stderr line a pre-0.7.0 binary prints for --all-rules. */
+/** The stderr line a pre-0.6.1 binary prints for --all-rules. */
 export const OLD_BINARY_LINE = "cheapshot: unknown option --all-rules";
 
 function runOnce(args: string[]): Promise<RunResult> {

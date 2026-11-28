@@ -888,7 +888,7 @@ o=$(input /tmp/x.pdf | FAKE_RAW="$(OCR_VER=0.6.0 ocr_result '"empty"' true '')" 
 case "$(printf '%s' "$o" | jq -r '.systemMessage')" in *mask*|*"brew "*) fail "x.pdf on v0.6.0: user message names mask or brew: $o";; *) pass "x.pdf on v0.6.0: no mask, no update line";; esac
 
 # 16. CHE-62 (Ryan, Q5: "A. Agents get all rules"): every read passes --all-rules, so presets and
-# switches in rules.json never thin out what an agent sees. A binary older than 0.7.0 rejects the
+# switches in rules.json never thin out what an agent sees. A binary older than 0.6.1 rejects the
 # flag; the hook runs the read once more without it (such a binary cannot switch rules off).
 fresh
 o=$(input /tmp/report.pdf | run_hook 2>/dev/null)
