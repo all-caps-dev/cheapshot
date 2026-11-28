@@ -21,7 +21,7 @@ final class GoldenRulesTests: XCTestCase {
         let casesDir = root.appendingPathComponent("cases")
         let names = try FileManager.default.contentsOfDirectory(atPath: casesDir.path)
             .filter { $0.hasSuffix(".txt") }.sorted()
-        // GoldenTests pins the exact count; here only "every case, and at least the 64 of 0.6.1",
+        // GoldenTests pins the exact count; here only "at least the 64 cases main had when rules v2 merged",
         // so a golden case added on main never breaks this test (it did twice, #32 and #44).
         XCTAssertGreaterThanOrEqual(names.count, 64)
 
