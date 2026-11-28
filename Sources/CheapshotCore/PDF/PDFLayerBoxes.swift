@@ -18,9 +18,14 @@ enum PDFLayerBoxes {
         var boxes: [MaskBox]
         /// Hits that could not be given a box: a flagged line with empty or non-finite bounds, or a
         /// page whose text a rule changes while no line accounts for it. When this is above 0 a
-        /// caller must refuse the page or paint all of it.
+        /// caller must refuse the page or paint all of it. 0 means every hit was given a box, not
+        /// that the box covers the ink: bounds come from font metrics, so a Type3 font with a bad
+        /// FontMatrix, glyphs drawn past their metrics or `Tz`/`Tc` scaling can put ink outside it.
+        /// The flattened-PDF caller must still OCR-check the painted raster.
         var unplaced: Int
-        /// Text-layer lines seen. 0 means no text layer (or none that could be selected).
+        /// Text-layer lines seen. 0 means no text layer (or none that could be selected), or bad
+        /// input: a dpi that is not positive and finite, or an empty crop box, in which case the
+        /// layer is not read at all. Either way a hit on the page is counted in `unplaced`.
         var layerLines: Int
     }
 
