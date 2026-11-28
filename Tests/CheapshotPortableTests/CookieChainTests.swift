@@ -58,6 +58,13 @@ final class CookieChainTests: XCTestCase {
         // The old regex judged `S` alone here; a design that judged the whole run would see
         // `://` and keep it. `S` must be gone.
         XCTAssertEqual(redact("Cookie: sid=\(S)\"x://y"), "Cookie: sid=[SECRET]")
+        // Never less than main through the whole redactor: the scanner's hits go in after every
+        // other rule, so a tail or a newly read value never takes away a later rule's cue word.
+        // Taken first, `account` (or `a/c`) went into the tail and BANK_ACCT left the number.
+        let account = Self.assemble("123456" + Self.m + "78901")
+        XCTAssertEqual(redact("Cookie: sid=\(S) account; \(account)"), "Cookie: sid=[SECRET]; [BANK_ACCT]")
+        XCTAssertEqual(redact("Cookie: a=b; sid=\(S) acct; \(account)"), "Cookie: a=b; sid=[SECRET]; [BANK_ACCT]")
+        XCTAssertEqual(redact("Cookie: flag; a=a/c-xy; \(account)"), "Cookie: flag; a=[SECRET]; [BANK_ACCT]")
     }
 
     func testNestedCookieStartBeginsAChain() {

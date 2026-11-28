@@ -33,6 +33,12 @@ public struct Rule: Sendable {
     /// (`"prod, token": "x"`). Scanning the value again finds those keys. The scan never resumes
     /// later than the end of the match, where the plain scan resumes; see `rescanningHits`.
     public let rescansValues: Bool
+    /// Extra hits found on the text this rule reads, replaced only at the very end, after every
+    /// other rule has run (``Redactor/redact(_:)``). They can only turn more text into tokens:
+    /// every later rule still reads exactly the text it would read without them, so no hit of
+    /// theirs is lost to a token placed here first. A hit equal to one of the rule's own hits
+    /// is skipped. Not validated.
+    public let lateMatcher: (@Sendable (String) -> [NSRange])?
 
     public init(name: String, pattern: String,
                 options: NSRegularExpression.Options = [.caseInsensitive],
@@ -40,10 +46,11 @@ public struct Rule: Sendable {
                 retryShorter: Bool = false,
                 replacesCaptureGroup: Bool = false,
                 matcher: (@Sendable (String) -> [NSRange])? = nil,
-                rescansValues: Bool = false) {
+                rescansValues: Bool = false,
+                lateMatcher: (@Sendable (String) -> [NSRange])? = nil) {
         self.name = name; self.pattern = pattern; self.options = options; self.validator = validator
         self.retryShorter = retryShorter; self.replacesCaptureGroup = replacesCaptureGroup
-        self.matcher = matcher; self.rescansValues = rescansValues
+        self.matcher = matcher; self.rescansValues = rescansValues; self.lateMatcher = lateMatcher
     }
 
     /// Keywords that mark the value after them as a credential: `password=`, `api_key:`,
@@ -203,14 +210,17 @@ public struct Rule: Sendable {
              pattern: #"\bAuthorization["']?[ \t]*[:=][ \t]*["']?(?:(?!(?:Bearer|Basic)\b)[A-Za-z][\w\-]{0,20}[ \t]+)?([^\s"'`,;]{1,1024})"#,
              validator: { Validators.secretValue($0) }, replacesCaptureGroup: true),
         // Cookie header: every name=value pair on the line whose value secretValue accepts, so
-        // short plain values such as `theme=dark` stay. A linear scanner (CHE-132; its rules are
-        // in CookieChain.swift) reads past segments that stopped the old chained regex (no `=`,
-        // `;;`, JSON, a value with a space). The pattern is that old regex: the scanner adds
-        // every value it accepts as a floor, and the tests use it as the oracle. No validator
-        // and no capture group: the scanner judges each value itself, and a hit can be wider
-        // than the value it judged (a card number with a space), which a second verdict on the
-        // whole hit would drop.
-        Rule(name: "SECRET", pattern: CookieChain.referencePattern, matcher: { CookieChain.ranges(in: $0) }),
+        // short plain values such as `theme=dark` stay. The rule's own pass is the chained regex
+        // it always was (each later pair chained with \G and a ";"), so every rule after it reads
+        // exactly the text it read before. A linear scanner (CHE-132; its rules are in
+        // CookieChain.swift) reads past the segments that stop the chain (no `=`, `;;`, JSON, a
+        // value with a space) and gives its hits as late hits: they go in after every other
+        // rule, so a value or tail it takes never hides a later rule's cue word
+        // (`sid=<v> account; <number>` keeps BANK_ACCT's number redacted).
+        Rule(name: "SECRET",
+             pattern: CookieChain.referencePattern,
+             validator: { Validators.secretValue($0) }, replacesCaptureGroup: true,
+             lateMatcher: { CookieChain.ranges(in: $0) }),
         // Set-Cookie: only the first pair is the cookie; the rest are attributes (Path=/).
         Rule(name: "SECRET",
              pattern: #"\bSet-Cookie["']?[ \t]*:[ \t]*["']?[^\s=;,"]{1,256}="# + CookieChain.valuePattern,

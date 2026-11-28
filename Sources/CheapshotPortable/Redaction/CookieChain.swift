@@ -4,11 +4,18 @@ import Foundation
 /// value `Validators.secretValue` accepts. Only the value goes; names, separators and the rest
 /// of the line stay.
 ///
-/// This is a hand-written scanner, not a regex (CHE-132). The rule used to be a regex that
-/// chained each pair to the end of the previous match with `\G` and a `;`. That chain needed a
-/// well-formed pair right after every `;`, so a segment with no `=` (`HttpOnly`), an empty
-/// segment (`;;`), a JSON value or a value with a space ended it, and every later value on the
-/// line stayed in the clear. The scanner reads past those segments.
+/// This is a hand-written scanner, not a regex (CHE-132). The rule is a regex that chains each
+/// pair to the end of the previous match with `\G` and a `;`. That chain needs a well-formed
+/// pair right after every `;`, so a segment with no `=` (`HttpOnly`), an empty segment (`;;`), a
+/// JSON value or a value with a space ends it, and every later value on the line stayed in the
+/// clear. The scanner reads past those segments.
+///
+/// The regex stays the rule's own pass, and the scanner's ranges are the rule's late hits
+/// (`Rule.lateMatcher`): the redactor replaces them only after every other rule has run. So
+/// every later rule reads exactly the text it read with the regex alone, and a value or tail
+/// the scanner takes never hides another rule's cue word (`sid=<v> account; <number>`: BANK_ACCT
+/// still finds the number). Through the whole redactor the result hides at least what the regex
+/// alone hid, by construction.
 ///
 /// It judges the same head the regex judged and widens a hit from there. That alone is not
 /// always a superset of the regex (rule 12 names the case), so the regex's own accepted values
