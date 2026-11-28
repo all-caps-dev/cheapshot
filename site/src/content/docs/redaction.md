@@ -162,8 +162,7 @@ for one run, and `--all-rules` ignores every preset and switch. See
 
 A run with any built-in rule off says so three ways: one stderr line
 (`cheapshot: 8 built-in rules are off (preset secrets-only)`), a `rules` key in
-`--json` (not yet on a `--clipboard --clipboard-out --json` run that writes the
-clipboard; see [Use](/cheapshot/use/#redaction)), and `rules_off` on the ledger line. Switching `ROUTING` off also stops
+`--json`, and `rules_off` on the ledger line. Switching `ROUTING` off also stops
 `BANK_ACCT` catching an account number that follows a routing number with no
 account word, so `BANK_ACCT` then shows as `partial (no MICR cue)`.
 
