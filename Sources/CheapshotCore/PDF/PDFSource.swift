@@ -189,6 +189,33 @@ public enum PDFSource {
         #endif
     }
 
+    /// What a viewer actually shows: the crop box at `dpi`, upright per /Rotate. This is separate
+    /// from the OCR render above, which reads the media box at `renderScale`; the flattened-PDF
+    /// redaction needs the viewer's frame, not the author's. As with `render`, `draw(with:to:)`
+    /// maps the box onto the current transform itself, origin and rotation included, so the only
+    /// transform added here is the scale. Returns nil for an empty box, a non-positive or non-finite
+    /// DPI, or an unallocatable bitmap. nil means there is no raster: a caller must refuse the page,
+    /// never treat it as nothing to paint.
+    static func renderCropBox(page: PDFPage, dpi: CGFloat) -> CGImage? {
+        let crop = page.bounds(for: .cropBox)
+        guard crop.width > 0, crop.height > 0, dpi > 0, dpi.isFinite else { return nil }
+        let scale = dpi / 72
+        let quarterTurned = (((page.rotation % 360) + 360) % 360) % 180 == 90
+        let w = quarterTurned ? crop.height : crop.width
+        let h = quarterTurned ? crop.width : crop.height
+        let width = Int((w * scale).rounded())
+        let height = Int((h * scale).rounded())
+        guard width > 0, height > 0,
+              let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        ctx.scaleBy(x: scale, y: scale)
+        page.draw(with: .cropBox, to: ctx)
+        return ctx.makeImage()
+    }
+
     /// The page on a white bitmap at `renderScale`. `draw(with:to:)` maps the media box onto the
     /// current transform itself, origin and rotation included, so the only transform this adds is
     /// the scale; translating by the box origin as well would shift a non-zero-origin page twice.

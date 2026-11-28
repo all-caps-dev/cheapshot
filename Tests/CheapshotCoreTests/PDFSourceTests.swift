@@ -297,6 +297,195 @@ final class PDFSourceTests: XCTestCase {
         XCTAssertEqual(measured.box.maxY, 200, accuracy: 3)
     }
 
+    // MARK: - Crop box render (NOV-154)
+
+    /// A one-page PDF with explicit boxes and optional fills. The crop box and /Rotate are set
+    /// through PDFKit and written back out, the way a viewer-facing page carries them.
+    func makeBoxPDF(media: CGRect, crop: CGRect?, rotation: Int, fills: [(CGRect, CGColor)],
+                    name: String) throws -> URL {
+        let source = tmp.appendingPathComponent("source-" + name)
+        var box = media
+        let ctx = try XCTUnwrap(CGContext(source as CFURL, mediaBox: &box, nil))
+        ctx.beginPDFPage(nil)
+        for (rect, colour) in fills {
+            ctx.setFillColor(colour)
+            ctx.fill(rect)
+        }
+        ctx.endPDFPage()
+        ctx.closePDF()
+        let doc = try XCTUnwrap(PDFDocument(url: source))
+        let page = try XCTUnwrap(doc.page(at: 0))
+        if let crop { page.setBounds(crop, for: .cropBox) }
+        page.rotation = rotation
+        let out = tmp.appendingPathComponent(name)
+        XCTAssertTrue(doc.write(to: out))
+        return out
+    }
+
+    /// The image as RGBA bytes with a top-left origin, for probing single pixels.
+    func raster(_ image: CGImage) throws -> (bytes: [UInt8], width: Int, height: Int) {
+        let w = image.width, h = image.height
+        var bytes = [UInt8](repeating: 0, count: w * h * 4)
+        try bytes.withUnsafeMutableBytes { raw in
+            let ctx = try XCTUnwrap(CGContext(data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8,
+                                              bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        }
+        return (bytes, w, h)
+    }
+
+    func pixel(_ px: (bytes: [UInt8], width: Int, height: Int), x: Int, y: Int) -> (r: UInt8, g: UInt8, b: UInt8) {
+        let i = (y * px.width + x) * 4
+        return (px.bytes[i], px.bytes[i + 1], px.bytes[i + 2])
+    }
+
+    func isRed(_ px: (bytes: [UInt8], width: Int, height: Int), x: Int, y: Int) -> Bool {
+        let p = pixel(px, x: x, y: y)
+        return p.r > 200 && p.g < 80 && p.b < 80
+    }
+
+    func hasBlue(_ px: (bytes: [UInt8], width: Int, height: Int)) -> Bool {
+        for i in stride(from: 0, to: px.bytes.count, by: 4) {
+            if px.bytes[i] < 80 && px.bytes[i + 1] < 80 && px.bytes[i + 2] > 200 { return true }
+        }
+        return false
+    }
+
+    /// The raster is what a viewer shows, so its size comes from the crop box at the chosen DPI.
+    func testCropBoxRenderSizesTheCropBoxAtTheChosenDPI() throws {
+        let url = try makeBoxPDF(media: CGRect(x: 0, y: 0, width: 612, height: 792),
+                                 crop: CGRect(x: 0, y: 0, width: 300, height: 400),
+                                 rotation: 0, fills: [], name: "crop-size.pdf")
+        let page = try XCTUnwrap(PDFDocument(url: url)?.page(at: 0))
+        XCTAssertEqual(page.bounds(for: .cropBox).width, 300, "the fixture must carry the crop box")
+        XCTAssertEqual(page.bounds(for: .cropBox).height, 400)
+        let at144 = try XCTUnwrap(PDFSource.renderCropBox(page: page, dpi: 144))
+        XCTAssertEqual(at144.width, 600)
+        XCTAssertEqual(at144.height, 800)
+        let at72 = try XCTUnwrap(PDFSource.renderCropBox(page: page, dpi: 72))
+        XCTAssertEqual(at72.width, 300)
+        XCTAssertEqual(at72.height, 400)
+    }
+
+    /// /Rotate 90 turns the page clockwise for display, so a marker in the crop box's top-left
+    /// corner (unrotated) belongs at the displayed top-right. Checked by pixel colour, not by eye.
+    func testCropBoxRenderIsUprightPerRotation() throws {
+        let red = CGColor(red: 1, green: 0, blue: 0, alpha: 1)
+        let url = try makeBoxPDF(media: CGRect(x: 0, y: 0, width: 612, height: 792),
+                                 crop: CGRect(x: 0, y: 0, width: 300, height: 400),
+                                 rotation: 90,
+                                 fills: [(CGRect(x: 0, y: 380, width: 20, height: 20), red)],
+                                 name: "crop-rotated.pdf")
+        let page = try XCTUnwrap(PDFDocument(url: url)?.page(at: 0))
+        XCTAssertEqual(page.rotation, 90, "the fixture must actually be rotated")
+        let image = try XCTUnwrap(PDFSource.renderCropBox(page: page, dpi: 144))
+        XCTAssertEqual(image.width, 800)
+        XCTAssertEqual(image.height, 600)
+        let px = try raster(image)
+        XCTAssertTrue(isRed(px, x: 780, y: 20), "the crop box's top-left corner belongs at the displayed top-right")
+        XCTAssertFalse(isRed(px, x: 20, y: 20))
+        XCTAssertFalse(isRed(px, x: 780, y: 580))
+    }
+
+    /// Ink inside the media box but outside the crop box must not reach the raster. The crop box
+    /// is offset and the blue block sits in the region a media-box draw would still rasterise, so
+    /// mutation P3 ("render the media box") makes this test fail rather than pass on a clip.
+    func testCropBoxRenderLeavesOutInkOutsideTheCropBox() throws {
+        let blue = CGColor(red: 0, green: 0, blue: 1, alpha: 1)
+        let red = CGColor(red: 1, green: 0, blue: 0, alpha: 1)
+        let url = try makeBoxPDF(media: CGRect(x: 0, y: 0, width: 612, height: 792),
+                                 crop: CGRect(x: 100, y: 150, width: 300, height: 400),
+                                 rotation: 0,
+                                 fills: [(CGRect(x: 50, y: 50, width: 40, height: 40), blue),
+                                         (CGRect(x: 350, y: 500, width: 40, height: 40), red)],
+                                 name: "crop-clip.pdf")
+        let page = try XCTUnwrap(PDFDocument(url: url)?.page(at: 0))
+        XCTAssertEqual(page.bounds(for: .cropBox).minX, 100, "the fixture must carry the offset crop box")
+        XCTAssertEqual(page.bounds(for: .cropBox).minY, 150)
+        let image = try XCTUnwrap(PDFSource.renderCropBox(page: page, dpi: 144))
+        XCTAssertEqual(image.width, 600)
+        XCTAssertEqual(image.height, 800)
+        let px = try raster(image)
+        XCTAssertTrue(isRed(px, x: 540, y: 40), "the marker inside the crop box must be there")
+        XCTAssertFalse(hasBlue(px), "ink outside the crop box must not be in the raster")
+    }
+
+    /// For each /Rotate: the expected raster size at dpi 144 for a 300 x 400 crop box, the
+    /// top-left-origin sample where the crop box's top-left marker must land, and the other three
+    /// corner samples, which must not be red. A viewer turns the page clockwise by /Rotate.
+    let cropCornerTable: [(rotation: Int, width: Int, height: Int, red: (Int, Int), others: [(Int, Int)])] = [
+        (0, 600, 800, (20, 20), [(580, 20), (580, 780), (20, 780)]),
+        (90, 800, 600, (780, 20), [(20, 20), (780, 580), (20, 580)]),
+        (180, 600, 800, (580, 780), [(20, 20), (580, 20), (20, 780)]),
+        (270, 800, 600, (20, 580), [(20, 20), (780, 20), (780, 580)]),
+    ]
+
+    /// The marker in the crop box's top-left corner (unrotated) lands in the displayed corner for
+    /// every quarter turn, and the raster's sides swap on 90 and 270.
+    func testCropBoxRenderPutsTheTopLeftMarkerInTheRightCornerForEveryRotation() throws {
+        let red = CGColor(red: 1, green: 0, blue: 0, alpha: 1)
+        for row in cropCornerTable {
+            let url = try makeBoxPDF(media: CGRect(x: 0, y: 0, width: 612, height: 792),
+                                     crop: CGRect(x: 0, y: 0, width: 300, height: 400),
+                                     rotation: row.rotation,
+                                     fills: [(CGRect(x: 0, y: 380, width: 20, height: 20), red)],
+                                     name: "crop-corner-\(row.rotation).pdf")
+            let page = try XCTUnwrap(PDFDocument(url: url)?.page(at: 0))
+            XCTAssertEqual(page.rotation, row.rotation, "the fixture must carry /Rotate \(row.rotation)")
+            let image = try XCTUnwrap(PDFSource.renderCropBox(page: page, dpi: 144))
+            XCTAssertEqual(image.width, row.width, "/Rotate \(row.rotation)")
+            XCTAssertEqual(image.height, row.height, "/Rotate \(row.rotation)")
+            let px = try raster(image)
+            XCTAssertTrue(isRed(px, x: row.red.0, y: row.red.1),
+                          "/Rotate \(row.rotation): the top-left marker belongs at \(row.red)")
+            for (x, y) in row.others {
+                XCTAssertFalse(isRed(px, x: x, y: y), "/Rotate \(row.rotation): no marker at (\(x), \(y))")
+            }
+        }
+    }
+
+    /// The same corners with the crop box offset inside the media box, so a render that forgets
+    /// the crop origin (or draws the media box) moves the marker and lets the blue block in.
+    func testCropBoxRenderHandlesRotationWithAnOffsetCropBox() throws {
+        let red = CGColor(red: 1, green: 0, blue: 0, alpha: 1)
+        let blue = CGColor(red: 0, green: 0, blue: 1, alpha: 1)
+        let crop = CGRect(x: 100, y: 150, width: 300, height: 400)
+        for row in cropCornerTable {
+            let url = try makeBoxPDF(media: CGRect(x: 0, y: 0, width: 612, height: 792),
+                                     crop: crop,
+                                     rotation: row.rotation,
+                                     fills: [(CGRect(x: 100, y: 530, width: 20, height: 20), red),
+                                             (CGRect(x: 50, y: 50, width: 40, height: 40), blue)],
+                                     name: "crop-offset-\(row.rotation).pdf")
+            let page = try XCTUnwrap(PDFDocument(url: url)?.page(at: 0))
+            XCTAssertEqual(page.bounds(for: .cropBox), crop, "the fixture must carry the offset crop box")
+            XCTAssertEqual(page.rotation, row.rotation, "the fixture must carry /Rotate \(row.rotation)")
+            let image = try XCTUnwrap(PDFSource.renderCropBox(page: page, dpi: 144))
+            XCTAssertEqual(image.width, row.width, "/Rotate \(row.rotation)")
+            XCTAssertEqual(image.height, row.height, "/Rotate \(row.rotation)")
+            let px = try raster(image)
+            XCTAssertTrue(isRed(px, x: row.red.0, y: row.red.1),
+                          "/Rotate \(row.rotation): the crop box's top-left marker belongs at \(row.red)")
+            for (x, y) in row.others {
+                XCTAssertFalse(isRed(px, x: x, y: y), "/Rotate \(row.rotation): no marker at (\(x), \(y))")
+            }
+            XCTAssertFalse(hasBlue(px), "/Rotate \(row.rotation): ink outside the crop box must not be in the raster")
+        }
+    }
+
+    /// No raster for a DPI that cannot size one. `Int(.infinity)` traps, so infinity must be
+    /// refused before the size is computed, not after.
+    func testCropBoxRenderRefusesANonPositiveOrNonFiniteDPI() throws {
+        let url = try makeBoxPDF(media: CGRect(x: 0, y: 0, width: 612, height: 792),
+                                 crop: CGRect(x: 0, y: 0, width: 300, height: 400),
+                                 rotation: 0, fills: [], name: "crop-dpi.pdf")
+        let page = try XCTUnwrap(PDFDocument(url: url)?.page(at: 0))
+        for dpi: CGFloat in [0, -72, .infinity, .nan] {
+            XCTAssertNil(PDFSource.renderCropBox(page: page, dpi: dpi), "dpi \(dpi)")
+        }
+    }
+
     /// The page-level attributed string is what the fence verdict indexes into, so its index space
     /// has to agree with `page.string`. When it stops agreeing, `textLines` fences nothing.
     func testPageAttributedStringSharesTheIndexSpaceOfPageString() throws {
