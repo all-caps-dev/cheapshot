@@ -209,9 +209,9 @@ final class OutputNamingTests: XCTestCase {
         XCTAssertEqual(Array(OutputNaming.fold("CAFE\u{301}.PNG").utf8), nfcBytes)
         XCTAssertEqual(Array(OutputNaming.fold("Caf\u{C9}.png").utf8), nfcBytes)
 
-        // German sharp s: capital ẞ (U+1E9E) and small ß are one name on APFS; ss and SS fold with
-        // them too here (APFS keeps ß and ss apart, so this only ever costs an extra -2). Upper then
-        // lower alone sends ẞ to ß but ß to ss, which split one APFS name into two keys.
+        // German sharp s: capital ẞ (U+1E9E), small ß, ss and SS are all one name on APFS
+        // ("straße.png" and "strasse.png" share an inode). Upper then lower alone sends ẞ to ß but
+        // ß to ss, which split one APFS name into two keys.
         let ss = Array("ss.png".utf8)
         for spelling in ["\u{1E9E}.png", "\u{DF}.png", "ss.png", "SS.png", "Ss.png"] {
             XCTAssertEqual(Array(OutputNaming.fold(spelling).utf8), ss, spelling)

@@ -121,9 +121,10 @@ public enum OutputNaming {
     /// "ss", splitting a name APFS treats as one. Lowering first sends both to "ß", then "SS", then
     /// "ss". Measured on this Mac on 2026-11-28 against APFS itself: of the 1,519 single-code-point
     /// pairs APFS treats as one name, this fold gives every pair one key (upper-then-lower missed 1,
-    /// `folding(options: .caseInsensitive)` missed 10). It also joins some names APFS keeps apart,
-    /// such as "ß" and "ss", which is the safe direction. Multi-code-point names were not swept, so
-    /// publish's device and inode check stays the backstop.
+    /// `folding(options: .caseInsensitive)` missed 10). APFS also joins "straße.png" and "strasse.png"
+    /// (one inode), and so does this fold. The only names the fold joins that APFS keeps apart are
+    /// dotless i (U+0131) with "i" and with "I", which only costs an extra -2. Multi-code-point names
+    /// were not swept beyond those, so publish's device and inode check stays the backstop.
     static func fold(_ text: String) -> String {
         text.precomposedStringWithCanonicalMapping.lowercased().uppercased().lowercased()
             .precomposedStringWithCanonicalMapping
