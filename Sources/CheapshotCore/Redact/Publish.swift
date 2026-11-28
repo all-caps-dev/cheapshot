@@ -8,18 +8,24 @@
 //   3. check the temp name still holds that same file (verify got a path, which can be swapped);
 //   4. give it the final name with a call that refuses an existing name: linkat, else
 //      renameatx_np(RENAME_EXCL), else an O_EXCL | O_NOFOLLOW create at the final name;
-//   5. check the final name holds our file, else remove what publish put there (never another
-//      process's regular file; any symlink there is removed, which fails closed); then set the
-//      shared mode and close, removing the name on a failed close;
+//   5. check the final name holds our file, else throw and remove what is there when publish put
+//      it there (the object it linked from the temp name), and also, whoever put it there, a
+//      symlink or a hard link to an input (either could expose the original; removing the name
+//      fails closed); any other process's regular file is left alone. Then set the shared mode
+//      and close, removing the name on a failed close;
 //   6. remove the temp file on every path except a successful rename (which used it up).
+// The rename route checks the temp name once more right before renaming and refuses (renames
+// nothing) when it is not our regular file: a rename moves whatever has the name.
 //
 // Known limits: these calls work on names, and a name can be swapped between two calls. Publish
 // keeps each gap to one call, but cannot close it:
-//   - rename route: publish stats the temp name just before renameatx_np. A swap in the gap
-//     between that stat and the rename (one swap is enough) moves a file publish did not record;
-//     step 8 then throws, but a regular file moved that way stays at the final name.
+//   - rename route: a swap in the gap between that last check and renameatx_np (one swap is
+//     enough) moves a file publish did not check. The check in step 5 then throws, and removes it
+//     if it is a symlink or a hard link to an input, but any other regular file moved that way
+//     stays at the final name.
 //   - link route: the object linked is stat'ed just after linkat. A file is left at the final name
-//     only if the temp name is swapped twice: once before the link and again before that stat.
+//     only if the temp name is swapped twice: once before the link and again before that stat
+//     (and it is neither a symlink nor a hard link to an input).
 //   - cleanup: between checking what is at the final name and unlinking it, the entry could be
 //     swapped once more, and the swapped-in entry is removed.
 //   Each needs write access to the destination folder while publish runs.
@@ -184,27 +190,27 @@ extension Redact {
         var placedStat = ours
         var createdFd: Int32 = -1          // only the last fallback opens a second file
         defer { if createdFd >= 0 { close(createdFd) } }
-        // The object publish gave the final name from the temp name, so step 8 can take it back
-        // if it is not our file. Link route: what the temp name holds just after the link (a hard
-        // link is the same inode, and linkat with flags 0 links a symlink itself). Rename route:
-        // what the temp name holds just before the rename (afterwards the temp name is gone).
-        var fromTemp: stat?
+        // What the temp name held just after the link: the object linkat linked (a hard link is
+        // the same inode, and linkat with flags 0 links a symlink itself). Set on the link route,
+        // so step 8 can take that object back off the final name if it is not our file.
+        var linkedFromTemp: stat?
         if ops.link(dirfd, tempName, name) == 0 {
             var t = stat()
-            if fstatat(dirfd, tempName, &t, AT_SYMLINK_NOFOLLOW) == 0 { fromTemp = t }
+            if fstatat(dirfd, tempName, &t, AT_SYMLINK_NOFOLLOW) == 0 { linkedFromTemp = t }
         } else {
             let linkErr = errno
             if linkErr == EEXIST { throw PublishError.clash(final) }
             guard linkUnsupported(linkErr) else { throw PublishError.write("link: \(reason(linkErr))") }
 
-            // Taken right before the rename (bot review fix 1, PR #48): a temp swapped after step 6,
-            // say for a hard link to an input, is recorded here, so step 8 removes it from the final
-            // name. A swap in the gap between this stat and the rename is not seen (known limits).
-            var t = stat()
-            let beforeRename = fstatat(dirfd, tempName, &t, AT_SYMLINK_NOFOLLOW) == 0 ? t : nil
+            // A rename moves whatever has the temp name, so check it once more right before (PR #48
+            // review): a temp swapped since step 6 (a hard link to an input, a directory that made
+            // linkat fail with EPERM) is refused here and nothing is renamed. A swap in the gap
+            // between this check and the rename is not seen (known limits, top of file).
+            guard isSameRegularFile(dirfd, tempName, as: ours) else {
+                throw PublishError.write("the temp file was replaced before publishing")
+            }
             if ops.renameExcl(dirfd, tempName, name) == 0 {
                 tempNameExists = false
-                fromTemp = beforeRename
             } else {
                 let renameErr = errno
                 if renameErr == EEXIST { throw PublishError.clash(final) }
@@ -218,7 +224,7 @@ extension Redact {
         // (or during the last fallback's write) would otherwise publish someone else's file, or a
         // symlink to the original, while `Published` describes our bytes.
         guard isSameRegularFile(dirfd, name, as: placedStat) else {
-            removeIfPublishedByUs(dirfd, name, fromTemp: fromTemp)
+            removeIfPublishedByUs(dirfd, name, linkedFromTemp: linkedFromTemp, inputs: inputs)
             throw PublishError.write("the output was replaced while publishing")
         }
 
@@ -337,18 +343,27 @@ extension Redact {
     }
 
     /// After a failed identity check at the final name: removes what is there when publish put it
-    /// there, and any symlink. Publish put it there when it is the object given the name from the
-    /// temp name (same device and inode as `fromTemp`: the temp name just after the link, or just
-    /// before the rename). A symlink is removed whoever made it, another process included: publish
-    /// never makes one, and one at the output name could point at the original, so removing it
-    /// fails closed. A regular file publish cannot prove it placed (another process renamed it
-    /// over the name in the window) is left alone.
-    private static func removeIfPublishedByUs(_ dirfd: Int32, _ name: String, fromTemp: stat?) {
+    /// there, that is the object linked from the temp name (same device and inode as the temp name
+    /// held just after the link; link route only, since the rename route refuses a temp that is
+    /// not ours). Also removed, whoever put it there, another process included: a symlink
+    /// (publish never makes one, and one at the output name could point at the original) and a
+    /// hard link to any input (the output name would show the original's bytes). Removing either
+    /// name fails closed: it drops only the output name, never an input's own name. Any other
+    /// regular file publish cannot prove it placed (another process renamed it over the name in
+    /// the window) is left alone, as is a directory (unlinkat refuses one).
+    private static func removeIfPublishedByUs(_ dirfd: Int32, _ name: String, linkedFromTemp: stat?,
+                                              inputs: [URL]) {
         var there = stat()
         guard fstatat(dirfd, name, &there, AT_SYMLINK_NOFOLLOW) == 0 else { return }
+        func same(_ s: stat) -> Bool { s.st_dev == there.st_dev && s.st_ino == there.st_ino }
         let isSymlink = (there.st_mode & S_IFMT) == S_IFLNK
-        let isFromTemp = fromTemp.map { $0.st_dev == there.st_dev && $0.st_ino == there.st_ino } ?? false
-        if isSymlink || isFromTemp { unlinkat(dirfd, name, 0) }
+        let isLinkedObject = linkedFromTemp.map(same) ?? false
+        // An input's inode now, following a symlinked input path to the file it names.
+        let isInputInode = inputs.contains { input in
+            var s = stat()
+            return stat(input.path, &s) == 0 && same(s)
+        }
+        if isSymlink || isLinkedObject || isInputInode { unlinkat(dirfd, name, 0) }
     }
 
     /// Writes every byte, looping over partial writes and retrying a write interrupted by a

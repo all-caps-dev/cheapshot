@@ -429,8 +429,8 @@ final class PublishTests: XCTestCase {
     /// is removed: anything it linked from the temp name, and any symlink (which could point at
     /// the original). A regular file that publish cannot prove it put there (the rename and
     /// create routes) is someone else's and is left alone. On the rename route the swap here
-    /// happens inside the rename call, after publish's last stat of the temp name: that is the
-    /// stat-to-rename gap in Publish.swift's known limits, pinned as it is.
+    /// happens inside the rename call, after publish's last check of the temp name: that is the
+    /// check-to-rename gap in Publish.swift's known limits, pinned as it is.
     func testSwapAfterVerifyNeverPublishesTheSwappedFile() throws {
         let input = try write("the unredacted original", "shot.png")
         let before = sha(input)
@@ -509,47 +509,128 @@ final class PublishTests: XCTestCase {
         XCTAssertEqual(sha(input), before)
     }
 
-    /// Bot review fix 1 (PR #48): on the rename route, the temp name is swapped for a hard link
-    /// to the input after step 6 (here: while the link call fails, so the volume looks like one
-    /// without hard links). renameatx_np then moves the input's inode to the final name. Publish
-    /// recorded what the temp name held just before the rename, so it knows it put that object
-    /// there: it throws and removes it again. The final name never ends up pointing at the input.
-    func testRenameRouteSwapForAHardLinkToTheInputIsRemoved() throws {
+    /// Bot review fix 1 (PR #48), round 2: on the rename route, the temp name is swapped for a
+    /// hard link to the input after step 6 (here: while the link call fails, so the volume looks
+    /// like one without hard links). A rename would move the input's inode to the final name, so
+    /// publish checks the temp name again right before renaming and refuses: nothing is renamed,
+    /// nothing has the final name, and the extra hard link (the temp name) is removed.
+    func testRenameRouteRefusesATempSwappedForAHardLinkToTheInput() throws {
         let input = try write("the unredacted original", "shot.png")
         let before = sha(input)
         let base = listing()
-        var inputSt = stat()
-        XCTAssertEqual(lstat(input.path, &inputSt), 0)
         let final = dir.appendingPathComponent("out.png")
         let live = Redact.PublishOps.live
         var renameCalls = 0
+        var plantResult: Int32 = -2
         var ops = live
         ops.link = { _, temp, _ in
             // The swap, then the refusal a volume without hard links gives (errno set last).
             let tempPath = self.dir.appendingPathComponent(temp).path
             unlink(tempPath)
-            _ = Darwin.link(input.path, tempPath)
+            plantResult = Darwin.link(input.path, tempPath)
             errno = ENOTSUP
             return -1
         }
         ops.renameExcl = { fd, a, b in renameCalls += 1; return live.renameExcl(fd, a, b) }
         Redact.publishOps = ops
-        guard case .write? = publishError(payload, to: final, inputs: [input]) else {
-            XCTFail("expected a write error"); return
-        }
+        let error = publishError(payload, to: final, inputs: [input])
         Redact.publishOps = live
-        XCTAssertEqual(renameCalls, 1, "the rename route was not taken")
-        var there = stat()
-        if lstat(final.path, &there) == 0 {
-            XCTAssertFalse(there.st_dev == inputSt.st_dev && there.st_ino == inputSt.st_ino,
-                           "the final name points at the input's inode")
-        }
+        XCTAssertEqual(plantResult, 0, "the hard link to the input was not planted, so this proves nothing")
+        XCTAssertEqual(error, .write("the temp file was replaced before publishing"))
+        XCTAssertEqual(renameCalls, 0, "a temp that is not ours was renamed")
         XCTAssertFalse(exists(final), "something was left under the final name")
         XCTAssertEqual(listing(), base, "folder changed")
         XCTAssertEqual(sha(input), before)
         var after = stat()
         XCTAssertEqual(lstat(input.path, &after), 0)
         XCTAssertEqual(after.st_nlink, 1, "an extra hard link to the input was left behind")
+    }
+
+    /// PR #48 review, round 2: the temp name is swapped for a directory before the link. linkat
+    /// refuses a directory with EPERM, which publish reads as "no hard links on this volume" and
+    /// moves on to the rename route. The check before the rename refuses it, so the directory
+    /// never gets the final name. (The directory is not publish's, so it stays at the temp name;
+    /// the test removes it.)
+    func testRenameRouteRefusesATempSwappedForADirectory() throws {
+        let base = listing()
+        let final = dir.appendingPathComponent("out.png")
+        let live = Redact.PublishOps.live
+        var linkErr: Int32 = 0
+        var mkdirResult: Int32 = -2
+        var renameCalls = 0
+        var tempPath = ""
+        var ops = live
+        ops.link = { fd, temp, to in
+            tempPath = self.dir.appendingPathComponent(temp).path
+            unlink(tempPath)
+            mkdirResult = mkdir(tempPath, 0o700)
+            let r = live.link(fd, temp, to)
+            linkErr = errno
+            errno = linkErr
+            return r
+        }
+        ops.renameExcl = { fd, a, b in renameCalls += 1; return live.renameExcl(fd, a, b) }
+        Redact.publishOps = ops
+        let error = publishError(payload, to: final)
+        Redact.publishOps = live
+        XCTAssertEqual(mkdirResult, 0, "the directory was not planted, so this proves nothing")
+        XCTAssertEqual(linkErr, EPERM, "linkat on a directory was expected to fail with EPERM")
+        XCTAssertEqual(error, .write("the temp file was replaced before publishing"))
+        XCTAssertEqual(renameCalls, 0, "a directory at the temp name was renamed")
+        XCTAssertFalse(exists(final), "something was left under the final name")
+        rmdir(tempPath)
+        XCTAssertEqual(listing(), base, "folder changed")
+    }
+
+    /// PR #48 review, round 2, item 4: another process puts a hard link to the input at the final
+    /// name right after publish placed its file (link, rename or create route). Publish throws,
+    /// and removes that name: it would show the original's bytes, and dropping the output name
+    /// never touches the input's own name.
+    func testHardLinkToAnInputAtTheFinalNameIsRemoved() throws {
+        let input = try write("the unredacted original", "shot.png")
+        let before = sha(input)
+        let base = listing()
+        let live = Redact.PublishOps.live
+        enum Route: CaseIterable { case link, rename, create }
+        for route in Route.allCases {
+            let final = dir.appendingPathComponent("out-\(route).png")
+            var planted: Int32 = -2
+            /// Puts a hard link to the input at `final`, in place of whatever is there.
+            func plant() {
+                let staging = dir.appendingPathComponent("link-\(route).staging").path
+                planted = Darwin.link(input.path, staging)
+                if planted == 0 { planted = Darwin.rename(staging, final.path) }   // test fixture only
+            }
+            var ops = live
+            switch route {
+            case .link:
+                ops.link = { fd, a, b in let r = live.link(fd, a, b); plant(); return r }
+            case .rename:
+                ops.link = PublishTests.failing(ENOTSUP)
+                ops.renameExcl = { fd, a, b in let r = live.renameExcl(fd, a, b); plant(); return r }
+            case .create:
+                ops.link = PublishTests.failing(ENOTSUP)
+                ops.renameExcl = PublishTests.failing(ENOTSUP)
+                var writes = 0
+                ops.write = { fd, p, n in
+                    writes += 1
+                    let r = live.write(fd, p, n)
+                    if writes == 2 { plant() }   // write 1 is the temp, write 2 the final file
+                    return r
+                }
+            }
+            Redact.publishOps = ops
+            let error = publishError(payload, to: final, inputs: [input])
+            Redact.publishOps = live
+            XCTAssertEqual(planted, 0, "\(route): the hard link was not planted, so this proves nothing")
+            XCTAssertEqual(error, .write("the output was replaced while publishing"), "\(route)")
+            XCTAssertFalse(exists(final), "\(route): the hard link to the input was left at the final name")
+            XCTAssertEqual(listing(), base, "\(route): folder changed")
+            var after = stat()
+            XCTAssertEqual(lstat(input.path, &after), 0)
+            XCTAssertEqual(after.st_nlink, 1, "\(route): an extra hard link to the input was left behind")
+        }
+        XCTAssertEqual(sha(input), before)
     }
 
     /// Pre-push fix 2: another process renames its own file over the final name right after
@@ -705,6 +786,13 @@ final class PublishTests: XCTestCase {
         #"FileHandle\(\s*forUpdating"#,                // forUpdating:, forUpdatingAtPath: overwrite in place
         #"fopen\("#,                                   // "w" / "w+" truncate, like O_TRUNC
         #"removeItem"#,                                // remove then create is a replace in two steps
+        #"(?<![A-Za-z0-9_])creat\("#,                  // creat(2) is open(O_CREAT | O_TRUNC)
+        #"truncate\("#,                                // truncate and ftruncate
+        #"freopen\("#,
+        #"exchangedata\("#,                            // swaps two files' contents
+        #"(?<![A-Za-z0-9_])unlink\("#,                 // by path: unlinkat on the folder fd only
+        #"(?<![A-Za-z0-9_.])remove\("#,                // remove(3) (a method .remove( is fine)
+        #"(?:Darwin|Foundation|Glibc)\.remove\("#,
         #"CGImageDestinationCreateWithURL"#,
         #"copyfile\("#,                                // copyfile and fcopyfile
         #"(?<![A-Za-z0-9_])renamex_np\("#,
@@ -717,6 +805,9 @@ final class PublishTests: XCTestCase {
     /// (newlines kept, so offsets still give line numbers). String interpolation `\( ... )` is
     /// code again, so a call hidden inside one is still seen.
     static func codeOnly(_ text: String) -> String {
+        // "\r\n" is one Character in Swift, so it never equals "\n" and a // comment would blank
+        // the rest of a CRLF file. One line ending for everything, lone "\r" included.
+        let text = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
         let c = Array(text)
         var out = c
         // Each entry is what we are inside: a string (with its closing delimiter) or an
@@ -772,8 +863,9 @@ final class PublishTests: XCTestCase {
 
     /// Every banned call in `text`, as "line N: pattern". Also flags a renameatx_np call whose
     /// arguments do not include RENAME_EXCL (flags 0 replaces like rename), an open or openat call
-    /// with O_CREAT but no O_EXCL (opens an existing file to overwrite it), and any O_CREAT outside
-    /// an open or openat argument list (flags built in a variable would hide a missing O_EXCL).
+    /// with O_CREAT, O_WRONLY or O_RDWR but no O_EXCL (opens an existing file to overwrite it), and
+    /// any of those three flags outside an open or openat argument list (flags built in a variable
+    /// would hide a missing O_EXCL).
     static func bannedCallsIn(_ text: String) -> [String] {
         let code = codeOnly(text)
         let ns = code as NSString
@@ -804,16 +896,25 @@ final class PublishTests: XCTestCase {
         }
         // open( and openat( as whole names (Darwin.open( too), not fopen( or reopen(.
         let opens = calls(#"(?<![A-Za-z0-9_])open(at)?\s*\("#)
+        let writeFlags = ["O_CREAT", "O_WRONLY", "O_RDWR"]
+        let excl = try! NSRegularExpression(pattern: #"(?<![A-Za-z0-9_])O_EXCL(?![A-Za-z0-9_])"#)
         for c in opens {
             let args = ns.substring(with: c.args)
-            if args.contains("O_CREAT"), !args.contains("O_EXCL") {
-                hits.append("line \(line(c.at)): open/openat with O_CREAT but no O_EXCL")
+            let argsRange = NSRange(location: 0, length: (args as NSString).length)
+            let flag = writeFlags.first { f in
+                (try! NSRegularExpression(pattern: "(?<![A-Za-z0-9_])\(f)(?![A-Za-z0-9_])"))
+                    .firstMatch(in: args, range: argsRange) != nil
+            }
+            if let flag, excl.firstMatch(in: args, range: argsRange) == nil {
+                hits.append("line \(line(c.at)): open/openat with \(flag) but no O_EXCL")
             }
         }
-        let creat = try! NSRegularExpression(pattern: #"(?<![A-Za-z0-9_])O_CREAT(?![A-Za-z0-9_])"#)
-        for m in creat.matches(in: code, range: whole)
-        where !opens.contains(where: { NSLocationInRange(m.range.location, $0.args) }) {
-            hits.append("line \(line(m.range.location)): O_CREAT outside an open/openat call")
+        for f in writeFlags {
+            let re = try! NSRegularExpression(pattern: "(?<![A-Za-z0-9_])\(f)(?![A-Za-z0-9_])")
+            for m in re.matches(in: code, range: whole)
+            where !opens.contains(where: { NSLocationInRange(m.range.location, $0.args) }) {
+                hits.append("line \(line(m.range.location)): \(f) outside an open/openat call")
+            }
         }
         return hits
     }
@@ -849,6 +950,20 @@ final class PublishTests: XCTestCase {
             #"let fd = Darwin.open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)"#,
             "let fd = openat(dirfd, name,\n    O_WRONLY | O_CREAT | O_NOFOLLOW, 0o600)",
             #"let flags = O_WRONLY | O_CREAT; let fd = openat(dirfd, name, flags, 0o600)"#,
+            #"let fd = open(input.path, O_WRONLY)"#,
+            #"let fd = open(p, O_RDWR | O_CLOEXEC)"#,
+            #"let fd = openat(dirfd, name, O_WRONLY | O_NOFOLLOW)"#,
+            #"let fl = O_RDWR; let fd = open(p, fl)"#,
+            #"let fd = creat(path, 0o644)"#,
+            #"truncate(path, 0)"#,
+            #"ftruncate(fd, 0)"#,
+            #"let f = freopen(path, "w", stdout)"#,
+            #"exchangedata(a, b, 0)"#,
+            #"unlink(path)"#,
+            #"Darwin.unlink(path)"#,
+            #"remove(path)"#,
+            #"Darwin.remove(path)"#,
+            "// c\r\ntry data.write(to: url)\r\n",
         ]
         for b in bad { XCTAssertFalse(Self.bannedCallsIn(b).isEmpty, "missed: \(b)") }
         let fine = [
@@ -861,6 +976,12 @@ final class PublishTests: XCTestCase {
             #"let fd = open(path, O_EXCL | O_CREAT | O_WRONLY, 0o600)"#,
             #"let dirfd = open(folder.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)"#,
             #"let f = fdopen(fd, "r")"#,
+            #"unlinkat(dirfd, name, 0)"#,
+            #"tail.remove(at: 0)"#,
+            #"head.removeLast()"#,
+            #"let fd = open(path, O_RDONLY | O_CLOEXEC)"#,
+            #"let fd = open(path, O_RDWR | O_CREAT | O_EXCL, 0o600)"#,
+            "// c\r\nlet x = 1\r\n",
         ]
         for f in fine { XCTAssertEqual(Self.bannedCallsIn(f), [], "false alarm: \(f)") }
     }
