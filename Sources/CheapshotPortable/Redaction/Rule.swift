@@ -76,13 +76,6 @@ public struct Rule: Sendable {
 
     /// A flag's value: quoted (the quotes stay) or a bare word. Every branch is a capture group.
     private static let flagValue = #"(?:"([^"\r\n]{1,256})"|'([^'\r\n]{1,256})'|([^\s"'`]{1,256}))"#
-    /// A cookie value: quoted, or up to the next ";" or whitespace. Either may be empty
-    /// (`foo=;`, `foo="";`): the empty capture fails the validator, so nothing is replaced, but
-    /// the match still ends after the pair and the `\G` chain in the Cookie rule goes on to the
-    /// next one. With a one-character floor an empty pair matched nothing, the chain never
-    /// started, and every later value on the line (`Cookie: foo=; sid=<secret>`) was left in
-    /// the clear.
-    private static let cookieValue = #"(?:"([^"\r\n]{0,4096})"|([^;\s"]{0,4096}))"#
 
     /// Builds the SECRET pattern for a keyword assignment with the given separator class. It
     /// matches forward from the keyword and the value is a capture group (the rule sets
@@ -209,16 +202,17 @@ public struct Rule: Sendable {
         Rule(name: "SECRET",
              pattern: #"\bAuthorization["']?[ \t]*[:=][ \t]*["']?(?:(?!(?:Bearer|Basic)\b)[A-Za-z][\w\-]{0,20}[ \t]+)?([^\s"'`,;]{1,1024})"#,
              validator: { Validators.secretValue($0) }, replacesCaptureGroup: true),
-        // Cookie header: every name=value pair on the line. The first pair follows "Cookie:"; each
-        // later one is chained with \G (the end of the previous match) and a ";". The value class
-        // keeps "%" so a URL-encoded tail ("...%2B...") goes with the rest of the value. The
-        // validator keeps short plain values such as `theme=dark`.
-        Rule(name: "SECRET",
-             pattern: #"(?:(?<!Set-)\bCookie["']?[ \t]*:[ \t]*["']?|\G(?<=.)[ \t]*;[ \t]*)[^\s=;,"]{1,256}="# + cookieValue,
-             validator: { Validators.secretValue($0) }, replacesCaptureGroup: true),
+        // Cookie header: every name=value pair on the line whose value secretValue accepts, so
+        // short plain values such as `theme=dark` stay. A linear scanner (CHE-132; its rules are
+        // in CookieChain.swift) reads past segments that stopped the old chained regex (no `=`,
+        // `;;`, JSON, a value with a space). The pattern is that old regex, kept as
+        // documentation and as the scanner's test oracle. No validator and no capture group: the
+        // scanner judges each value itself, and a hit can be wider than the value it judged (a
+        // card number with a space), which a second verdict on the whole hit would drop.
+        Rule(name: "SECRET", pattern: CookieChain.referencePattern, matcher: { CookieChain.ranges(in: $0) }),
         // Set-Cookie: only the first pair is the cookie; the rest are attributes (Path=/).
         Rule(name: "SECRET",
-             pattern: #"\bSet-Cookie["']?[ \t]*:[ \t]*["']?[^\s=;,"]{1,256}="# + cookieValue,
+             pattern: #"\bSet-Cookie["']?[ \t]*:[ \t]*["']?[^\s=;,"]{1,256}="# + CookieChain.valuePattern,
              validator: { Validators.secretValue($0) }, replacesCaptureGroup: true),
 
         // OPENAI_KEY's shape right after a key word, with no CSS-class veto (CS-05 gap 5). A

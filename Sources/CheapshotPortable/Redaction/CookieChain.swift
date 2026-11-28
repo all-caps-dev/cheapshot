@@ -1,0 +1,348 @@
+import Foundation
+
+/// Swift. The Cookie header rule (SECRET): every `name=value` pair on a `Cookie:` line whose
+/// value `Validators.secretValue` accepts. Only the value goes; names, separators and the rest
+/// of the line stay.
+///
+/// This is a hand-written scanner, not a regex (CHE-132). The rule used to be a regex that
+/// chained each pair to the end of the previous match with `\G` and a `;`. That chain needed a
+/// well-formed pair right after every `;`, so a segment with no `=` (`HttpOnly`), an empty
+/// segment (`;;`), a JSON value or a value with a space ended it, and every later value on the
+/// line stayed in the clear. The scanner reads past those segments.
+///
+/// It judges the same head the regex judged and only ever widens a hit, so it redacts at least
+/// everything the regex did (the superset property; ``referencePattern`` is that regex, and
+/// `CookieChainTests.testScannerCoversTheChainedRegex` checks the property on seeded input).
+///
+/// Terms, all on UTF-16 units:
+/// - WS: Unicode White_Space (U+0009 to U+000D, U+0020, U+0085, U+00A0, U+1680, U+2000 to
+///   U+200A, U+2028, U+2029, U+202F, U+205F, U+3000), which is what ICU's `\s` matches
+///   (measured on macOS; wider than ICU's documentation says). SP: space or tab. Line end: LF,
+///   CR or the end of the text.
+/// - Name unit: not WS and not `=` `;` `,` `"`. Value unit: not WS and not `;` `"`.
+/// - Closer: `,` `)` `]` `}`. A `"` closes when the next unit is the end, WS, `;` or a closer.
+///
+/// Rules:
+/// 1. Start (cue): `cookie` in ASCII any case, where the `k` may also be the Kelvin sign
+///    U+212A (case-insensitive ICU matches it); the unit before it is not an ASCII letter,
+///    digit or `_`; the four units before it are not `Set-` in ASCII any case. Then an optional
+///    `"` or `'`, SP*, `:`, SP*, an optional `"` or `'`. All cues are found in one pass first.
+/// 2. The header's own quote Q: the quote taken after the colon; otherwise, when no quote was
+///    taken right after the word, the unit right before `cookie` if it is `"`, `'` or a
+///    backtick (`-H 'Cookie: ...'`); otherwise none.
+/// 3. Pair: at a position p, the longest run of name units (it may be empty) directly followed
+///    by `=`. This wins even when a cue lies inside the name (`Cookie: x-Cookie:=v`). No `=`
+///    there: rule 8 from p.
+/// 4. Head: after the `=`, if the next unit is `"` and another `"` comes before the line end,
+///    the text between them (quoted). Otherwise the longest run of value units, maybe empty.
+/// 5. Verdict: `Validators.secretValue` on the head's first 4096 code points (the regex's own
+///    cap, so the verdict is the regex's). An accepted head is redacted whole, however long.
+/// 6. After an unquoted head, the first that applies:
+///    a. rule 9;
+///    b. SP* then `;`: an accepted head is one hit, exactly the head; read the next pair after
+///       the `;` and SP*;
+///    c. SP* then a line end: an accepted head is one hit; the chain ends;
+///    d. the head stopped at a `"` that closes: an accepted head is one hit; if Q is `"` the
+///       chain ends (the header closed), otherwise rule 8 from after that `"`;
+///    e. Q is `'` or a backtick, the head ends with Q followed only by closers, and WS follows
+///       the head: an accepted head is one hit, quote included (as the regex did); the chain ends;
+///    f. otherwise the segment is malformed. A refused head: no hit, rule 8 from its end. An
+///       accepted head takes its tail too: one hit up to the first `;`, line end, next cue
+///       start, `"` that closes, or (Q is `'` or a backtick) Q followed by the end, WS or a
+///       closer, with trailing WS dropped. So `card=4111 1111...` goes whole, and so do the
+///       words after a value on a bare header (`retry=<v> after the timeout`). If the tail
+///       stopped at the header's own closing quote the chain ends, otherwise rule 8 from there.
+/// 7. After a quoted head: an accepted head is one hit, the inside only (the quotes stay). Then
+///    rule 9; else SP* then `;` reads the next pair; else rule 8 from after the closing quote.
+/// 8. Resync: from s, look for a `;` before the next cue start and the line end. Found: read a
+///    pair after it and SP*. Not found: the chain ends, and a cue at or after s starts its own.
+///    A pair is read only right after a cue or a `;`, so prose after a refused value stays.
+/// 9. Straddling start: a cue that begins inside a head and ends after it (the head stopped at
+///    the cue's own space or quote) is never swallowed. After the head (a hit if accepted),
+///    scanning resumes at that cue. Quoted heads the same, for a cue that begins inside the
+///    quotes and ends after the closing quote.
+/// 10. Cut mode: a head, quoted or not, refused whole and holding a cue start (a URL value
+///    `next=https://x/?Cookie:sid=<v>`): everything up to its end is cut. Its piece up to the
+///    first cue start is judged alone (a hit if accepted, trailing WS dropped), and scanning
+///    resumes at that cue. Inside a cut stretch a head stops at the next cue start too, and no
+///    head is judged whole again, so each unit is judged at most twice. A cue inside an
+///    accepted head is ignored, as the regex did.
+/// 11. Output: ranges sorted, disjoint, non-empty, none holding LF or CR, so the rule never
+///    joins two lines.
+///
+/// Linear: one forward pass over the precomputed cue list. The `;` search in rule 8 never looks
+/// past the next cue start (`Cookie: ` repeated would be quadratic without that bound). A
+/// failed closing-quote search in rule 4 runs to the line end, and the next one on that line
+/// would have to start at a `"` it already passed, so it fails at most once per line. Verdict
+/// input is capped at 4096 code points.
+///
+/// Outside the superset proof: a refused value longer than 4096 code points with two or more
+/// nested cues past the 4096th. The regex resumed mid-value there; the scanner still reads a
+/// pair after every nested cue.
+public enum CookieChain {
+    /// A cookie value: quoted, or up to the next ";" or whitespace. Either may be empty
+    /// (`foo=;`, `foo="";`). Set-Cookie still uses it in its regex; here it is half of
+    /// ``referencePattern``.
+    static let valuePattern = #"(?:"([^"\r\n]{0,4096})"|([^;\s"]{0,4096}))"#
+
+    /// The chained regex this scanner replaced, kept byte for byte as the rule's `pattern`
+    /// (documentation, and the key `Redactor` uses to tell a builtin) and as the oracle for the
+    /// superset test. The first pair follows "Cookie:"; each later one is chained with \G (the
+    /// end of the previous match) and a ";".
+    public static let referencePattern =
+        #"(?:(?<!Set-)\bCookie["']?[ \t]*:[ \t]*["']?|\G(?<=.)[ \t]*;[ \t]*)[^\s=;,"]{1,256}="# + valuePattern
+
+    /// Swift: one cue (rule 1). `start` is the `c` of `cookie`, `end` is just after the cue,
+    /// `quote` is Q (rule 2).
+    private struct Cue { let start: Int; let end: Int; let quote: UInt16? }
+
+    private static let dq: UInt16 = 0x22, sq: UInt16 = 0x27, backtick: UInt16 = 0x60
+    private static let semi: UInt16 = 0x3B, eq: UInt16 = 0x3D, comma: UInt16 = 0x2C, colon: UInt16 = 0x3A
+
+    /// Unicode White_Space, which is what ICU's `\s` matches.
+    private static func isWS(_ c: UInt16) -> Bool {
+        switch c {
+        case 0x09...0x0D, 0x20, 0x85, 0xA0, 0x1680, 0x2000...0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000: return true
+        default: return false
+        }
+    }
+    private static func isLineBreak(_ c: UInt16) -> Bool { c == 0x0A || c == 0x0D }
+    private static func isSP(_ c: UInt16) -> Bool { c == 0x20 || c == 0x09 }
+    private static func isNameUnit(_ c: UInt16) -> Bool { !isWS(c) && c != eq && c != semi && c != comma && c != dq }
+    private static func isValueUnit(_ c: UInt16) -> Bool { !isWS(c) && c != semi && c != dq }
+    /// ASCII word character. Never narrower than ICU's `\b` word class, so a cue the regex
+    /// found is never refused here.
+    private static func isASCIIWord(_ c: UInt16) -> Bool {
+        (c >= 0x30 && c <= 0x39) || (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A) || c == 0x5F
+    }
+    private static func isCloser(_ c: UInt16) -> Bool { c == comma || c == 0x29 || c == 0x5D || c == 0x7D }
+    private static func asciiLower(_ c: UInt16) -> UInt16 { (c >= 0x41 && c <= 0x5A) ? c + 32 : c }
+
+    /// Swift: every cue in the text, left to right (rules 1 and 2).
+    private static func cues(in u: [UInt16]) -> [Cue] {
+        var out: [Cue] = []
+        let n = u.count
+        let word = Array("cookie".utf16)
+        var i = 0
+        while i + 6 <= n {
+            defer { i += 1 }
+            guard asciiLower(u[i]) == word[0] else { continue }
+            var isWord = true
+            for k in 1..<6 {
+                let c = u[i + k]
+                // The fourth letter, `k`, may be the Kelvin sign.
+                let ok = k == 3 ? (asciiLower(c) == word[3] || c == 0x212A) : asciiLower(c) == word[k]
+                if !ok { isWord = false; break }
+            }
+            guard isWord else { continue }
+            if i > 0, isASCIIWord(u[i - 1]) { continue }
+            if i >= 4, asciiLower(u[i - 4]) == 0x73, asciiLower(u[i - 3]) == 0x65,
+               asciiLower(u[i - 2]) == 0x74, u[i - 1] == 0x2D { continue }        // "Set-"
+            var j = i + 6
+            var quotedWord = false
+            if j < n, u[j] == dq || u[j] == sq { j += 1; quotedWord = true }
+            while j < n, isSP(u[j]) { j += 1 }
+            guard j < n, u[j] == colon else { continue }
+            j += 1
+            while j < n, isSP(u[j]) { j += 1 }
+            var q: UInt16?
+            if j < n, u[j] == dq || u[j] == sq {
+                q = u[j]; j += 1
+            } else if !quotedWord, i > 0, u[i - 1] == dq || u[i - 1] == sq || u[i - 1] == backtick {
+                q = u[i - 1]
+            }
+            out.append(Cue(start: i, end: j, quote: q))
+        }
+        return out
+    }
+
+    /// Swift: the verdict (rule 5) on `u[a..<b]`, cut to its first 4096 code points.
+    private static func accepts(_ u: [UInt16], _ a: Int, _ b: Int) -> Bool {
+        var end = a, codePoints = 0
+        while end < b, codePoints < 4096 {
+            end += 1
+            // A surrogate pair is one code point.
+            if end < b, u[end] >= 0xDC00, u[end] <= 0xDFFF { end += 1 }
+            codePoints += 1
+        }
+        return Validators.secretValue(String(decoding: u[a..<end], as: UTF16.self))
+    }
+
+    /// The Cookie values to redact, as UTF-16 ranges into `text`. See the rules above.
+    public static func ranges(in text: String) -> [NSRange] {
+        let u = Array(text.utf16), n = u.count
+        let cues = cues(in: u)
+        if cues.isEmpty { return [] }
+        var out: [NSRange] = []
+        var ci = 0              // index of the next cue to consider
+        var p = 0               // scan position
+        var cutUntil = 0        // end of the current cut stretch (rule 10)
+
+        /// The start of the first cue at or after `s` (n when none). Moves `ci` forward.
+        func nextCueStart(_ s: Int) -> Int {
+            while ci < cues.count, cues[ci].start < s { ci += 1 }
+            return ci < cues.count ? cues[ci].start : n
+        }
+        /// Rule 9: the index of a cue that starts in [a, b) and ends after b, if any.
+        func straddler(_ a: Int, _ b: Int) -> Int? {
+            var k = ci
+            while k > 0, cues[k - 1].start >= a { k -= 1 }
+            var found: Int?
+            while k < cues.count, cues[k].start < b {
+                if cues[k].start >= a, cues[k].end > b { found = k }
+                k += 1
+            }
+            return found
+        }
+        /// After a `"` at i - 1: does it close (end, WS, `;` or a closer next)?
+        func closes(after i: Int) -> Bool {
+            i >= n || isWS(u[i]) || u[i] == semi || isCloser(u[i])
+        }
+        /// A hit with trailing WS dropped; nothing when that leaves it empty.
+        func hit(_ a: Int, _ b: Int) {
+            var e = b
+            while e > a, isWS(u[e - 1]) { e -= 1 }
+            if e > a { out.append(NSRange(location: a, length: e - a)) }
+        }
+        /// Rule 8. The position to read the next pair at, or nil when the chain ends (p then
+        /// moves to where the search stopped: no cue starts before it).
+        func resync(_ s: Int) -> Int? {
+            let stop = nextCueStart(s)
+            var j = s
+            while j < stop, !isLineBreak(u[j]) {
+                if u[j] == semi {
+                    j += 1
+                    while j < n, isSP(u[j]) { j += 1 }
+                    return j
+                }
+                j += 1
+            }
+            p = j
+            return nil
+        }
+
+        chains: while true {
+            guard nextCueStart(p) < n else { break }
+            let cue = cues[ci]
+            ci += 1
+            p = cue.end
+            let q = cue.quote
+            pairs: while true {
+                // Rule 3: the name, then `=`.
+                var e = p
+                while e < n, isNameUnit(u[e]) { e += 1 }
+                guard e < n, u[e] == eq else {
+                    if let np = resync(p) { p = np; continue pairs }
+                    continue chains
+                }
+                let h0 = e + 1
+                let inCut = h0 < cutUntil
+
+                // Rule 4, quoted head; then rules 7, 9 and 10.
+                if h0 < n, u[h0] == dq {
+                    var c = h0 + 1
+                    while c < n, u[c] != dq, !isLineBreak(u[c]) { c += 1 }
+                    if c < n, u[c] == dq {
+                        let i0 = h0 + 1, i1 = c
+                        let cueInside = nextCueStart(i0)
+                        if inCut, cueInside < i1 {
+                            if accepts(u, i0, cueInside) { hit(i0, cueInside) }
+                            p = cueInside; continue chains
+                        }
+                        if accepts(u, i0, i1) {
+                            out.append(NSRange(location: i0, length: i1 - i0))
+                        } else if cueInside < i1 {
+                            cutUntil = i1
+                            if accepts(u, i0, cueInside) { hit(i0, cueInside) }
+                            p = cueInside; continue chains
+                        }
+                        if let k = straddler(i0, i1) { ci = k; p = cues[k].start; continue chains }
+                        var k = i1 + 1
+                        while k < n, isSP(u[k]) { k += 1 }
+                        if k < n, u[k] == semi {
+                            k += 1
+                            while k < n, isSP(u[k]) { k += 1 }
+                            p = k; continue pairs
+                        }
+                        if let np = resync(i1 + 1) { p = np; continue pairs }
+                        continue chains
+                    }
+                }
+
+                // Rule 4, unquoted head. Inside a cut stretch it also stops at the next cue.
+                let cueInside = nextCueStart(h0)
+                let limit = inCut ? cueInside : n
+                var h1 = h0
+                while h1 < limit, isValueUnit(u[h1]) { h1 += 1 }
+                let accepted = accepts(u, h0, h1)
+                // Rule 10: inside a cut stretch, a head that reached a cue ends there.
+                if inCut, h1 == cueInside, h1 < n {
+                    if accepted { hit(h0, h1) }
+                    p = h1; continue chains
+                }
+                // Rule 10: a refused head that holds a cue start begins a cut stretch.
+                if !accepted, !inCut, cueInside < h1 {
+                    cutUntil = h1
+                    if accepts(u, h0, cueInside) { hit(h0, cueInside) }
+                    p = cueInside; continue chains
+                }
+                // 6a, rule 9.
+                if let k = straddler(h0, h1) {
+                    if accepted { out.append(NSRange(location: h0, length: h1 - h0)) }
+                    ci = k; p = cues[k].start; continue chains
+                }
+                var k = h1
+                while k < n, isSP(u[k]) { k += 1 }
+                // 6b: SP* then `;`.
+                if k < n, u[k] == semi {
+                    if accepted { out.append(NSRange(location: h0, length: h1 - h0)) }
+                    k += 1
+                    while k < n, isSP(u[k]) { k += 1 }
+                    p = k; continue pairs
+                }
+                // 6c: SP* then a line end.
+                if k >= n || isLineBreak(u[k]) {
+                    if accepted { out.append(NSRange(location: h0, length: h1 - h0)) }
+                    p = k; continue chains
+                }
+                // 6d: the head stopped at a `"` that closes.
+                if h1 < n, u[h1] == dq, closes(after: h1 + 1) {
+                    if accepted { out.append(NSRange(location: h0, length: h1 - h0)) }
+                    if q == dq { p = h1 + 1; continue chains }
+                    if let np = resync(h1 + 1) { p = np; continue pairs }
+                    continue chains
+                }
+                // 6e: a `'` or backtick header whose head ends with that quote, then only
+                // closers, then WS.
+                if let qq = q, qq != dq, h1 < n, isWS(u[h1]) {
+                    var t = h1
+                    while t > h0, isCloser(u[t - 1]) { t -= 1 }
+                    if t > h0, u[t - 1] == qq {
+                        if accepted { out.append(NSRange(location: h0, length: h1 - h0)) }
+                        p = h1; continue chains
+                    }
+                }
+                // 6f: a malformed segment.
+                guard accepted else {
+                    if let np = resync(h1) { p = np; continue pairs }
+                    continue chains
+                }
+                let stop = nextCueStart(h1)
+                var j = h1
+                var headerClosed = false
+                while j < stop, !isLineBreak(u[j]), u[j] != semi {
+                    if u[j] == dq, closes(after: j + 1) { headerClosed = q == dq; break }
+                    if let qq = q, qq != dq, u[j] == qq, j + 1 >= n || isWS(u[j + 1]) || isCloser(u[j + 1]) {
+                        headerClosed = true; break
+                    }
+                    j += 1
+                }
+                hit(h0, j)
+                if headerClosed { p = j + 1; continue chains }
+                if let np = resync(j) { p = np; continue pairs }
+                continue chains
+            }
+        }
+        return out
+    }
+}
