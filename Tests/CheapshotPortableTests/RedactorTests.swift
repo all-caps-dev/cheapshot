@@ -221,6 +221,15 @@ final class RedactorTests: XCTestCase {
             "pg://" + String(repeating: "u", count: n),
             String(repeating: "x://" + String(repeating: "u", count: 200), count: n / 204),
             String(repeating: "(x://u:1", count: n / 8),
+            // CS-05 gap 4: fence lines (builtins never take the fence-free second reading, so
+            // these must cost what the same text without fences costs). Many fence lines, many
+            // hits between them, one huge fence line, backtick runs that are not fences, and a
+            // heavy shape inside a fence.
+            String(repeating: "```\n", count: n / 4),
+            String(repeating: "a@b.io\n```\n", count: n / 11),
+            String(repeating: "~", count: n),
+            String(repeating: "```a`\n", count: n / 6),
+            "```\n" + String(repeating: "token: ", count: n / 7) + "\n```",
         ]
         let redactor = Redactor()
         var slowest = (0.0, "")
@@ -257,6 +266,269 @@ final class RedactorTests: XCTestCase {
         for shape in [String(repeating: "key sk-", count: n / 7), "token " + "sk-" + String(repeating: "ab-", count: n / 3)] {
             XCTAssertTrue(redactor.redact(shape + "\nYour key " + wordKey).text.hasSuffix("\nYour key [OPENAI_KEY]"),
                           "\(shape.prefix(16))... stopped the key-context rule")
+        }
+    }
+    // CS-05 gap 4: a two-line custom rule still matches when a code-fence line sits between its
+    // two lines, as `Layout.text` puts one after a fenced line. Fences of every shape, a
+    // surrogate pair before the hit (UTF-16 offsets), and a rule that targets fences itself.
+    func testCustomRuleSeesPastCodeFences() throws {
+        let hex = "b1946ac924" + "92d2347f2a"
+        let json = try JSONSerialization.data(withJSONObject: [
+            ["name": "MYCREDS", "pattern": #"creds-begin\n[0-9a-f]{20}"#],
+            ["name": "CODEBLOCK", "pattern": #"(?s)~~~~.*?~~~~"#],
+            ["name": "FOOPW", "pattern": #"foo\npassword"#],
+            ["name": "AFTER", "pattern": #"(?<=after-marker\n)[0-9a-f]{20}"#],
+        ])
+        let r = Redactor(customRules: try RuleFile.parse(json))
+        func line(_ n: Int, _ text: String, fenced: Bool) -> RenderedLine {
+            RenderedLine(n: n, text: text, bbox: .zero, confidence: 1, fenced: fenced)
+        }
+        let laidOut = r.redact(Layout.text([line(1, "creds-begin", fenced: true), line(2, hex, fenced: false)]))
+        XCTAssertEqual(laidOut.text, "```\n[MYCREDS]\n```\n[MYCREDS]", "each covered line keeps its place; the fence stays")
+        XCTAssertEqual(laidOut.report.counts["MYCREDS"], 1)
+        XCTAssertEqual(r.redact("```swift\n\u{1F511} creds-begin\n```\n\(hex) tail").text, "```swift\n\u{1F511} [MYCREDS]\n```\n[MYCREDS] tail")
+        XCTAssertEqual(r.redact("creds-begin\r\n  ~~~\r\n```\n\(hex)").text, "creds-begin\r\n  ~~~\r\n```\n\(hex)",
+                       "a CR before the newline is not part of the rule, so it does not match either way")
+        XCTAssertEqual(r.redact("creds-begin\n  ~~~ text\r\n```\n\(hex)").text, "[MYCREDS]\n  ~~~ text\r\n```\n[MYCREDS]")
+        // Not fences: four spaces of indent, two backticks, a backtick after the run.
+        for notFence in ["    ```", "``", "```a`b"] {
+            XCTAssertEqual(r.redact("creds-begin\n\(notFence)\n\(hex)").text, "creds-begin\n\(notFence)\n\(hex)")
+        }
+        // A rule that matches the fences themselves still does, counted once.
+        let block = r.redact("a\n~~~~\npassword-less text\n~~~~\nb")
+        XCTAssertEqual(block.text, "a\n[CODEBLOCK]\nb")
+        XCTAssertEqual(block.report.counts["CODEBLOCK"], 1)
+        // A hit inside a fenced block, which both readings see, is replaced and counted once.
+        let hexRule = Redactor(customRules: try RuleFile.parse(try JSONSerialization.data(withJSONObject: [
+            ["name": "HEX", "pattern": "[0-9a-f]{20}"],
+        ])))
+        let inside = hexRule.redact("```\n\(hex)\n```")
+        XCTAssertEqual(inside.text, "```\n[HEX]\n```")
+        XCTAssertEqual(inside.report.counts["HEX"], 1)
+        // The fence-free reading runs after the builtins, so a custom rule that crosses a fence
+        // to eat a builtin's cue (`password`) cannot bring the builtin's value back.
+        let cue = r.redact("foo\n```\npassword: hunter2abc9").text
+        XCTAssertFalse(cue.contains("hunter2abc9"), cue.debugDescription)
+        XCTAssertEqual(cue, "[FOOPW]\n```\n[FOOPW]: [SECRET]")
+        // A rule that only looks across the fence (a lookbehind) is caught too, and the fence
+        // line stays because the hit does not cover it.
+        XCTAssertEqual(r.redact("```\nafter-marker\n```\n\(hex)").text, "```\nafter-marker\n```\n[AFTER]")
+    }
+
+    // The fence-free reading for a custom rule stays linear on fence-heavy input: many fence
+    // lines, each crossed by a hit.
+    func testCustomRuleAcrossManyFencesIsFast() throws {
+        let r = Redactor(customRules: try RuleFile.parse(try JSONSerialization.data(withJSONObject: [
+            ["name": "PAIR", "pattern": #"k\nv"#],
+        ])))
+        let n = 100_000
+        let text = String(repeating: "k\n```\nv\n", count: n / 8)
+        let start = Date()
+        let out = r.redact(text)
+        let elapsed = Date().timeIntervalSince(start)
+        #if os(Windows)
+        let limit = 20.0
+        #elseif targetEnvironment(simulator)
+        let limit = 3.0
+        #else
+        let limit = 2.0
+        #endif
+        XCTAssertLessThan(elapsed, limit, "took \(elapsed)s")
+        XCTAssertEqual(out.report.counts["PAIR"], n / 8)
+        XCTAssertFalse(out.text.contains("k\n"))
+    }
+
+    // The fence-free second reading must not change what the builtins do: every golden case
+    // with a fence line before, between and after each of its lines redacts to its expected
+    // output once the fence lines are taken back out.
+    func testBuiltinsRedactTheSameAcrossFences() throws {
+        let root = try XCTUnwrap(Bundle.module.url(forResource: "Golden", withExtension: nil))
+        let names = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("cases").path)
+            .filter { $0.hasSuffix(".txt") }.sorted()
+        XCTAssertFalse(names.isEmpty)
+        let redactor = Redactor()
+        func chomp(_ s: String) -> String { s.hasSuffix("\n") ? String(s.dropLast()) : s }
+        for name in names {
+            let input = chomp(GoldenTests.assemble(try String(contentsOf: root.appendingPathComponent("cases/\(name)"), encoding: .utf8)))
+            let expected = chomp(try String(contentsOf: root.appendingPathComponent("expected/\(name)"), encoding: .utf8))
+            let fenced = (["```"] + input.components(separatedBy: "\n").flatMap { [$0, "```"] }).joined(separator: "\n")
+            let result = redactor.redact(fenced)
+            let out = result.text.components(separatedBy: "\n").filter { $0 != "```" }
+            XCTAssertEqual(out.joined(separator: "\n"), expected, "golden case \(name) inside fences")
+            XCTAssertEqual(result.report, redactor.redact(input).report, "golden case \(name) counts inside fences")
+        }
+    }
+
+    // CS-05 gap 4, review fix: a custom rule reads the same text across a fence as without one.
+    // Its first-line cue here is also a builtin's (PRIVATE_KEY), and the builtins run after the
+    // custom rules, so a reading that waited for them saw `[PRIVATE_KEY]` and left the key body.
+    // Secret-shaped strings are joined at runtime (GoldenTests.joinMarker), as elsewhere.
+    func testCustomRuleBeatsBuiltinThatTakesItsCueAcrossAFence() throws {
+        let m = GoldenTests.joinMarker
+        let header = GoldenTests.assemble("-----BEGIN RSA PRIVATE" + m + " KEY-----")
+        let body = GoldenTests.assemble("MIIEowIBAAKCAQ" + m + "EAxyz123456")
+        let r = Redactor(customRules: try RuleFile.parse(try JSONSerialization.data(withJSONObject: [
+            ["name": "KEYBODY", "pattern": #"-----BEGIN [A-Z ]*PRIVATE KEY-----\n[A-Za-z0-9+/=]{20,}"#],
+        ])))
+        let plain = r.redact(header + "\n" + body)
+        XCTAssertEqual(plain.text, "[KEYBODY]", "control: without a fence the custom rule wins")
+        for fence in ["```", "~~~ text", "```\n```"] {
+            let fenced = r.redact(header + "\n" + fence + "\n" + body)
+            XCTAssertFalse(fenced.text.contains(body), "key body leaked past \(fence.debugDescription): \(fenced.text.debugDescription)")
+            // Same counts as without the fence: the PRIVATE_KEY token the builtin placed is
+            // folded into KEYBODY's, and its count goes with it. The lines stay where they were.
+            XCTAssertEqual(fenced.text, "[KEYBODY]\n" + fence + "\n[KEYBODY]")
+            XCTAssertEqual(fenced.report, plain.report)
+        }
+        // Through the layout that puts the fence there: a fenced header line, then the body.
+        func line(_ n: Int, _ text: String, fenced: Bool) -> RenderedLine {
+            RenderedLine(n: n, text: text, bbox: .zero, confidence: 1, fenced: fenced)
+        }
+        let laidOut = r.redact(Layout.text([line(1, header, fenced: true), line(2, body, fenced: false)])).text
+        XCTAssertFalse(laidOut.contains(body), laidOut.debugDescription)
+    }
+
+    // CS-05 gap 4, second review fix: a rule whose second part also matches a fence line
+    // (`\S+`, `.+`, `.*`) takes the fence as its next line in the plain pass. The fence-free
+    // reading comes from the same text as the plain hits, before they are replaced, so it still
+    // reaches the body after the fence.
+    func testCustomRuleWhoseNextLineMatchesAFenceStillReachesPastIt() throws {
+        let m = GoldenTests.joinMarker
+        let header = GoldenTests.assemble("-----BEGIN RSA PRIVATE" + m + " KEY-----")
+        let body = GoldenTests.assemble("MIIEowIBAAKCAQ" + m + "EAxyz123456")
+        for pattern in [#"\S+"#, ".+", ".*"] {
+            let r = Redactor(customRules: try RuleFile.parse(try JSONSerialization.data(withJSONObject: [
+                ["name": "KEYBODY", "pattern": #"-----BEGIN [A-Z ]*PRIVATE KEY-----\n"# + pattern],
+            ])))
+            let plain = r.redact(header + "\n" + body)
+            XCTAssertEqual(plain.text, "[KEYBODY]", "control for \(pattern): without a fence the rule takes the body")
+            for fence in ["```", "```swift", "~~~"] {
+                let fenced = r.redact(header + "\n" + fence + "\n" + body)
+                XCTAssertFalse(fenced.text.contains(body),
+                               "\(pattern) past \(fence.debugDescription): \(fenced.text.debugDescription)")
+                // The plain pass already ate the header's newline with the fence (the rule's
+                // own match, as without a fence); the body's line keeps its own token.
+                XCTAssertEqual(fenced.text, "[KEYBODY]\n[KEYBODY]", "\(pattern) past \(fence.debugDescription)")
+                XCTAssertEqual(fenced.report, plain.report, "\(pattern) past \(fence.debugDescription)")
+            }
+        }
+    }
+
+    // CS-05 gap 4, review fix: the same with EMAIL eating the cue of a custom rule, and the
+    // guard for the other direction: the early reading's hits are replaced last, so a custom
+    // rule crossing a fence never takes a builtin's cue (`password`) away before that builtin
+    // has read it.
+    func testCustomRuleBeatsEmailCueAcrossAFenceAndKeepsBuiltinCues() throws {
+        let m = GoldenTests.joinMarker
+        let password = GoldenTests.assemble("Hunter2" + m + "Hunter2!!")
+        let value = GoldenTests.assemble("hunter2" + m + "abc9")
+        let r = Redactor(customRules: try RuleFile.parse(try JSONSerialization.data(withJSONObject: [
+            ["name": "CORPPW", "pattern": #"[\w.]+@corp\.com\n\S{12,}"#],
+            ["name": "FOOPW", "pattern": #"foo\npassword"#],
+            ["name": "WIDE", "pattern": #"login\n[\w.]+@corp\.com"#],
+        ])))
+        XCTAssertEqual(r.redact("alice@corp.com\n" + password).text, "[CORPPW]", "control: no fence")
+        let fenced = r.redact("alice@corp.com\n```\n" + password)
+        XCTAssertFalse(fenced.text.contains(password), fenced.text.debugDescription)
+        XCTAssertEqual(fenced.text, "[CORPPW]\n```\n[CORPPW]")
+        XCTAssertEqual(fenced.report.counts, ["CORPPW": 1])
+        // FOOPW guard: the builtin SECRET still reads `password: ...` and replaces the value.
+        let cue = r.redact("foo\n```\npassword: " + value)
+        XCTAssertFalse(cue.text.contains(value), cue.text.debugDescription)
+        XCTAssertEqual(cue.text, "[FOOPW]\n```\n[FOOPW]: [SECRET]")
+        XCTAssertEqual(cue.report.counts, ["FOOPW": 1, "SECRET": 1])
+        // Two early hits that overlap (WIDE and CORPPW share the address) become one token, and
+        // neither the address nor the password is left.
+        let both = r.redact("login\n```\nalice@corp.com\n~~~\n" + password + " tail").text
+        XCTAssertFalse(both.contains(password) || both.contains("alice"), both.debugDescription)
+        XCTAssertEqual(both, "[WIDE]\n```\n[WIDE]\n~~~\n[WIDE] tail")
+    }
+
+    // CS-05 gap 4, third review fix: a fence-crossing replacement keeps the line count, so
+    // `Pipeline.redactLines` and `Masker.flag` can still split the redacted page back into its
+    // OCR lines. One `[NAME]` for the whole span made both fall back to reading each line on its
+    // own, and that lost every hit that needs a neighbouring line (here AFTER), even from a rule
+    // that never crosses a fence. Each hit is still counted once, not once per line.
+    func testFenceCrossingReplacementKeepsTheLineCount() throws {
+        let m = GoldenTests.joinMarker
+        let hex = GoldenTests.assemble("b1946ac924" + m + "92d2347f2a")
+        let other = GoldenTests.assemble("0123456789" + m + "abcdef0123")
+        let header = GoldenTests.assemble("-----BEGIN RSA PRIVATE" + m + " KEY-----")
+        let body = GoldenTests.assemble("MIIEowIBAAKCAQ" + m + "EAxyz123456")
+        let r = Redactor(customRules: try RuleFile.parse(try JSONSerialization.data(withJSONObject: [
+            ["name": "MYCREDS", "pattern": #"creds-begin\n[0-9a-f]{20}"#],
+            ["name": "AFTER", "pattern": #"(?<=after-marker\n)[0-9a-f]{20}"#],
+            ["name": "KEYBODY", "pattern": #"-----BEGIN [A-Z ]*PRIVATE KEY-----\n[A-Za-z0-9+/=]{20,}"#],
+        ])))
+        func newlines(_ s: String) -> Int { s.utf16.filter { $0 == 0x0A }.count }
+        let cases: [(String, [String: Int])] = [
+            // Late reading (MYCREDS), next to a rule that needs the line above (AFTER).
+            (["creds-begin", "```", hex, "after-marker", other].joined(separator: "\n"), ["MYCREDS": 1, "AFTER": 1]),
+            // Several fence lines in a row, one with an info string.
+            (["x creds-begin", "```swift", "~~~", "```", hex + " y"].joined(separator: "\n"), ["MYCREDS": 1]),
+            // Early reading (KEYBODY, whose header PRIVATE_KEY replaces first).
+            ([header, "```", body, "tail"].joined(separator: "\n"), ["KEYBODY": 1]),
+        ]
+        for (input, counts) in cases {
+            let out = r.redact(input)
+            XCTAssertEqual(newlines(out.text), newlines(input), out.text.debugDescription)
+            XCTAssertEqual(out.report.counts, counts, out.text.debugDescription)
+            for secret in [hex, other, body] { XCTAssertFalse(out.text.contains(secret), out.text.debugDescription) }
+        }
+        XCTAssertEqual(r.redact(cases[0].0).text, "[MYCREDS]\n```\n[MYCREDS]\nafter-marker\n[AFTER]")
+        // A covered line that only looks like a fence at its first or last line is not kept.
+        XCTAssertEqual(Redactor.lineKeepingToken("```\nx", name: "N"), "[N]\n[N]")
+        XCTAssertEqual(Redactor.lineKeepingToken("a\n```\n\nb", name: "N"), "[N]\n```\n\n[N]")
+    }
+
+    // CS-05 gap 4, Fable review: the line-keeping replacement splits lines on the UTF-16
+    // newline, as the fence-free reading does. Swift reads "\r\n" as one Character, so a split
+    // on the Character "\n" (a) turned an all-CRLF fence crossing into one token and (b) kept
+    // `~~~\r\nSECRET\r\n~~~` whole as one "fence line", secret in the clear while counted.
+    func testLineKeepingSplitsOnRealLinesWithCRLF() throws {
+        let m = GoldenTests.joinMarker
+        let hex = GoldenTests.assemble("b1946ac924" + m + "92d2347f2a")
+        let secret = GoldenTests.assemble("Zq7Wx" + m + "Vb9Np")
+        func newlines(_ s: String) -> Int { s.utf16.filter { $0 == 0x0A }.count }
+        let r = Redactor(customRules: try RuleFile.parse(try JSONSerialization.data(withJSONObject: [
+            ["name": "MYCREDS", "pattern": #"creds-begin\r?\n[0-9a-f]{20}"#],
+            ["name": "MIXED", "pattern": #"begin\n\w+\r\nend"#],
+        ])))
+        // (a) All CRLF: three lines stay three, the fence stays, each "\r" stays with its line.
+        let crlf = "creds-begin\r\n```\r\n" + hex
+        let a = r.redact(crlf)
+        XCTAssertEqual(a.text, "[MYCREDS]\r\n```\r\n[MYCREDS]")
+        XCTAssertEqual(newlines(a.text), newlines(crlf))
+        XCTAssertEqual(a.report.counts, ["MYCREDS": 1])
+        // (b) Mixed endings: only the real fence lines are kept; the secret's line is replaced.
+        let mixed = "begin\n~~~\r\n" + secret + "\r\n~~~\nend"
+        let b = r.redact(mixed)
+        XCTAssertFalse(b.text.contains(secret), b.text.debugDescription)
+        XCTAssertEqual(b.text, "[MIXED]\n~~~\r\n[MIXED]\r\n~~~\n[MIXED]")
+        XCTAssertEqual(newlines(b.text), newlines(mixed))
+        XCTAssertEqual(b.report.counts, ["MIXED": 1])
+        // Directly: a line of only "\r" stays, and a CRLF fence inside is kept with its "\r".
+        XCTAssertEqual(Redactor.lineKeepingToken("a\r\n\r\n```\r\nb", name: "N"), "[N]\r\n\r\n```\r\n[N]")
+        XCTAssertEqual(Redactor.lineKeepingToken("a\r\nb", name: "N"), "[N]\r\n[N]")
+    }
+
+    // CS-05 gap 4, Fable review: a text that ends in a run of fence lines reads, without them,
+    // exactly as one that ends in a single fence line, with no newline left at the end. A rule
+    // anchored at the end of the text (`\z`) then reads past one trailing fence or several.
+    func testTrailingFenceRunLeavesNoStrayNewline() throws {
+        XCTAssertEqual(Redactor.FenceFreeView("a\n```")?.text, "a")
+        XCTAssertEqual(Redactor.FenceFreeView("a\n```\n```")?.text, "a")
+        XCTAssertEqual(Redactor.FenceFreeView("a\n```\n~~~\n```")?.text, "a")
+        XCTAssertEqual(Redactor.FenceFreeView("```\n```")?.text, "")
+        XCTAssertEqual(Redactor.FenceFreeView("a\n```\nb\n```\n```")?.text, "a\nb")
+        let hex = "b1946ac924" + "92d2347f2a"
+        let r = Redactor(customRules: try RuleFile.parse(try JSONSerialization.data(withJSONObject: [
+            ["name": "ENDHEX", "pattern": #"[0-9a-f]{20}\z"#],
+        ])))
+        for tail in ["\n```", "\n```\n```", "\n```\n~~~\n```"] {
+            let out = r.redact(hex + tail)
+            XCTAssertEqual(out.text, "[ENDHEX]" + tail, "past \(tail.debugDescription)")
+            XCTAssertEqual(out.report.counts, ["ENDHEX": 1])
         }
     }
 }
