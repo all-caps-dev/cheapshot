@@ -114,12 +114,14 @@ final class RedactionGapTests: XCTestCase {
         }
     }
 
-    // Gap 4: the text field path. Runner builds `Redactor(customRules: RuleFile.load(...))` and
+    // Gap 4, fixed: the text field path. Runner builds `Redactor(customRules: RuleFile.load(...))` and
     // redacts `Layout.text(rendered)`, which puts a ``` fence line between a fenced line and the
     // unfenced line after it, so a custom rule whose pattern spans those two lines no longer
     // matches and its secret survives every rule (a bare lowercase hex run is invisible to the
     // built-ins). The rule is parsed from rules-file JSON so it is exactly what a user's
-    // --rules file produces. Confirmed red today, 2026-11-27.
+    // --rules file produces. The redactor now also reads the text with its fence lines taken
+    // out and keeps the hits from both readings; RedactorTests.testCustomRuleSeesPastCodeFences
+    // guards it on every platform.
     func testTwoLineCustomRuleAcrossCodeFenceRedacts() throws {
         let secret = Self.assemble("b1946ac924" + Self.m + "92d2347f2a")
         let json = try JSONSerialization.data(withJSONObject: [
@@ -134,11 +136,8 @@ final class RedactionGapTests: XCTestCase {
                                                  line(2, secret, fenced: false)])).text
         XCTAssertFalse(plain.contains(secret), "control: the rule should match unfenced lines: \(plain.debugDescription)")
         let fencedText = Layout.text([line(1, "creds-begin", fenced: true), line(2, secret, fenced: false)])
-        XCTExpectFailure("CS-05 gap 4: a fence line breaks a two-line custom rule", strict: true) {
-            let out = redactor.redact(fencedText).text
-            XCTAssertFalse(out.contains(secret),
-                           "the two-line rule should see past the fence: \(out.debugDescription)")
-        }
+        let out = redactor.redact(fencedText).text
+        XCTAssertFalse(out.contains(secret), "the two-line rule should see past the fence: \(out.debugDescription)")
     }
 
     // Gap 5, fixed: OPENAI_KEY's validator vetoes any sk- key of short lowercase words joined

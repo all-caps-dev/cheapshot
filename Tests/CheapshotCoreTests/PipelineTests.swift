@@ -119,6 +119,24 @@ final class PipelineTests: XCTestCase {
         XCTAssertEqual(out.map(\.text), ["a [EMAIL]", "b"], "each line on its own, still redacted")
     }
 
+    // CS-05 gap 4, third review fix: a custom rule that matches across an OCR'd fence line keeps
+    // the line count, so the joined redaction still splits back into the lines and AFTER, which
+    // needs the line above, keeps its hit. Before the fix the fence-crossing span became one
+    // token, the split failed, the per-line fallback ran and the last line came out in clear.
+    func testRedactLinesKeepsNeighbourHitsWhenACustomRuleCrossesAFence() throws {
+        let hex = "b1946ac924" + "92d2347f2a"
+        let other = "0123456789" + "abcdef0123"
+        let redactor = Redactor(customRules: try RuleFile.parse(try JSONSerialization.data(withJSONObject: [
+            ["name": "MYCREDS", "pattern": #"creds-begin\n[0-9a-f]{20}"#],
+            ["name": "AFTER", "pattern": #"(?<=after-marker\n)[0-9a-f]{20}"#],
+        ])))
+        let lines = ["creds-begin", "```", hex, "after-marker", other].enumerated().map { line($0.offset + 1, $0.element) }
+        let out = Pipeline.redactLines(lines, with: .redact(redactor))
+        XCTAssertEqual(out.map(\.text), ["[MYCREDS]", "```", "[MYCREDS]", "after-marker", "[AFTER]"])
+        XCTAssertFalse(out.contains { $0.text.contains(hex) || $0.text.contains(other) })
+        XCTAssertEqual(out.map(\.n), [1, 2, 3, 4, 5])
+    }
+
     // MARK: - images
 
     func testReadImageRedactsAndCountsTokens() throws {
