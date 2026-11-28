@@ -26,8 +26,9 @@
 # that looks like a screenshot, so a photo or JPEG scan whose text Vision drops on a cold start
 # reads as "empty", retried false, screenshot_like false, and passes as pixels in every mode. A broken rules file named by $CHEAPSHOT_RULES
 # denies in both modes: passing the pixels would skip the built-in redaction as well as the
-# custom rules. (A broken default rules.json never gets here: the binary warns and keeps its
-# built-in rules.)
+# custom rules. The same holds when the hook has no temp file to read the binary's error from
+# and CHEAPSHOT_RULES is set: any failed read is then denied (CHE-134). (A broken default
+# rules.json never gets here: the binary warns and keeps its built-in rules.)
 #
 # Every pass-through of an image or PDF is recorded in the ledger as a zero-token line with a
 # reason and no path (`cheapshot --note-passthrough <reason>`). Needs jq.
@@ -101,7 +102,8 @@ trap '[ "$errf" = /dev/null ] || rm -f "$errf"' EXIT
 
 # A failure: deny for an image in every mode (NOV-160), and in strict mode for a PDF too;
 # otherwise let the Read through with a visible hint. A rules file error denies in every mode,
-# since the pixels would also skip the built-in redaction.
+# since the pixels would also skip the built-in redaction. With no temp file the binary's stderr
+# is unseen, so a failed PDF read with CHEAPSHOT_RULES set is denied too (CHE-134).
 failed() {
   if /usr/bin/grep -Eq '^cheapshot: (cannot read rules file|rules file|rule |duplicate rule|CHEAPSHOT_RULES)' "$errf" 2>/dev/null; then
     deny "cheapshot could not load its redaction rules, so $path was not read. Tell the user; do not retry another way." \
@@ -131,6 +133,14 @@ failed() {
   elif [ "$strict" = 1 ]; then
     deny "cheapshot could not read $path, and strict mode keeps the pixels out. Tell the user; do not retry another way." \
          "cheapshot: $1 Strict mode denied the Read of $path."
+  elif [ "$errf" = /dev/null ] && [ -n "${CHEAPSHOT_RULES:-}" ]; then
+    # CHE-134: no temp file, so none of the checks above saw the binary's stderr. A rules file
+    # error is only possible when CHEAPSHOT_RULES names a file (the binary reads the default
+    # rules.json leniently), and here it cannot be ruled out, so this must not fail open: the
+    # pixels would skip the built-in redaction too.
+    qpath=$(jq -rn --arg p "$cpath" '$p | @sh')
+    deny "cheapshot could not check its redaction rules, so $path was not read. Tell the user; do not retry another way." \
+         "cheapshot: $1 The hook could not make a temp file in $tmp to catch the binary's error, and CHEAPSHOT_RULES is set, so a broken rules file cannot be ruled out. Denied the Read of $path. Fix TMPDIR, or fix the rules file or unset CHEAPSHOT_RULES; run cheapshot $qpath in a terminal to see the error."
   else
     note error
     hint "cheapshot: $1 Reading $path as pixels instead."
