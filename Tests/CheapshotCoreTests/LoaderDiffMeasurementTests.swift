@@ -413,13 +413,23 @@ final class LoaderDiffMeasurementTests: XCTestCase {
 
         // One sentence per PNG and JPEG series, built from its rows, so each series' result
         // (and the quality it was measured at) is stated on its own.
-        var seriesExact: [String: Bool] = [:]
+        // Three-way result per series: every orientation compared and all 0 (exact), at least
+        // one measured difference above 0 (differs), or not every orientation could be
+        // compared and none of those compared differed (incomplete).
+        enum SeriesResult { case exact, differs, incomplete }
+        var seriesResult: [String: SeriesResult] = [:]
         for name in Self.formats.map(\.name) where Self.requiredFormats.contains(name) {
             let series = rows.filter { $0.format == name }
             let compared = series.compactMap { $0.maxDiffValue }
             let label = Self.seriesLabel(name)
             let allZero = !compared.isEmpty && compared.allSatisfy { $0 == 0 }
-            seriesExact[name] = allZero && compared.count == series.count
+            if compared.contains(where: { $0 > 0 }) {
+                seriesResult[name] = .differs
+            } else if allZero && compared.count == series.count {
+                seriesResult[name] = .exact
+            } else {
+                seriesResult[name] = .incomplete
+            }
             if compared.isEmpty {
                 reading += "\(label): no pair could be compared. "
             } else if allZero && compared.count == series.count {
@@ -499,10 +509,17 @@ final class LoaderDiffMeasurementTests: XCTestCase {
             md += "Luma is the same on both paths, so text shape is the same. "
             md += "The earlier note's 141 per channel looks like a fixture-dependent figure (the contrast at a colour edge), not a bound; the largest rotated HEIC difference in this run is \(bothMax).\n"
             // How the JPEG series line up with that reading, from their own rows.
-            if seriesExact["JPEG q0.7"] == true && seriesExact["JPEG q0.95"] == true {
+            let jpeg = ["JPEG q0.95", "JPEG q0.7"]
+            let jpegResults = jpeg.map { seriesResult[$0] }
+            if jpegResults.allSatisfy({ $0 == .exact }) {
                 md += "\nBoth JPEG series agreed exactly in every orientation, including quality 0.7, so in this run the chroma-order difference shows up only in HEIC. This run does not record which chroma subsampling the JPEG encoder used at either quality.\n"
-            } else if seriesExact["JPEG q0.7"] == false || seriesExact["JPEG q0.95"] == false {
+            } else if jpegResults.contains(where: { $0 == .differs }) {
+                // Only a measured difference above 0 supports "not specific to HEIC".
                 md += "\nAt least one JPEG series did not agree in every orientation (see the Reading above), so in this run the difference is not specific to HEIC.\n"
+            } else {
+                // No measured difference, but some JPEG rows could not be compared.
+                let incomplete = jpeg.filter { seriesResult[$0] == .incomplete }.map(Self.seriesLabel)
+                md += "\n\(incomplete.joined(separator: " and ")) could not be fully compared in this run (see the Reading above), so this run does not say whether the difference is specific to HEIC.\n"
             }
         } else {
             md += "\nThe pattern the explanation relies on (HEIC orientations 1 and 5 at 0, orientations 2, 4, 6 and 8 above 0 and below both 3 and 7, every greyscale control row at 0) did not reproduce in this run, so none is offered.\n"
