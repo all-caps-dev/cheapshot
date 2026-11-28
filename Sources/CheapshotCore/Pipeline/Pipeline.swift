@@ -101,8 +101,10 @@ public enum Pipeline {
 
     /// The same lines with their text redacted; number, box, confidence and fence unchanged.
     ///
-    /// The lines are redacted joined, exactly as the document text is, and split back apart, so
-    /// the lines carry the same redaction as the text. When the split does not give one text per
+    /// The lines are redacted joined and split back apart. This overload checks only that the
+    /// split gives one text per line; it does not compare with a read's laid-out `text` (fences,
+    /// page markers). `readImage` and `readPDF` use the checked overloads below, which also
+    /// withhold when the lines cannot rebuild that `text`. When the split does not give one text per
     /// line (a rule's match ate a newline, or a line's own text holds one), no per-line text can
     /// be trusted: every line of that page keeps its number, box, confidence and fence, and its
     /// text becomes `withheldLineText`. Redacting each line on its own was the old fallback, and it
@@ -111,7 +113,11 @@ public enum Pipeline {
     /// or the constant. `.raw` returns the lines unchanged.
     public static func redactLines(_ lines: [RenderedLine], with redaction: Redaction) -> [RenderedLine] {
         guard redaction.isRedacting else { return lines }
-        let joined = redact(lines.map(\.text).joined(separator: "\n"), with: redaction).text.components(separatedBy: "\n")
+        // Split on the Character "\n", the way PDFSource.textLines splits a page: a "\r\n" is one
+        // Character there and stays inside its line. Foundation's components(separatedBy:) would
+        // split inside it, so every page with CRLF text would be withheld for no reason.
+        let joined = redact(lines.map(\.text).joined(separator: "\n"), with: redaction).text
+            .split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         guard joined.count == lines.count else { return withheld(lines) }
         return zip(lines, joined).map { l, text in
             var out = l

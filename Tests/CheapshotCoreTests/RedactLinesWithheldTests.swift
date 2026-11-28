@@ -88,6 +88,17 @@ final class RedactLinesWithheldTests: XCTestCase {
         XCTAssertEqual(Pipeline.redactLines([], with: .redact(r)), [])
     }
 
+    // A PDF text line can hold "\r\n": PDFSource.textLines splits on the Character "\n", and
+    // "\r\n" is one Character, so it stays inside the line. redactLines must split the same way,
+    // or every page with CRLF text is withheld although nothing ate a newline (#60 review).
+    func testALineHoldingCRLFIsNotWithheld() throws {
+        let input = lines(["top", "left\r\nright", "mail \(Self.fakeMail)"])
+        XCTAssertEqual(input[1].text.split(separator: "\n", omittingEmptySubsequences: false).count, 1)
+        let out = Pipeline.redactLines(input, with: .redact(try redactor()))
+        XCTAssertEqual(out.map(\.text), ["top", "left\r\nright", "mail [EMAIL]"])
+        assertGeometryKept(out, input)
+    }
+
     // MARK: - .raw
 
     // Pins the `.raw` early return: under .raw a line whose own text holds a newline would not
