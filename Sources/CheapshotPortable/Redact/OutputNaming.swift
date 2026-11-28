@@ -250,9 +250,11 @@ public enum OutputNaming {
     /// `onClash` has no default on purpose: a caller that forgets it would get suffix behaviour
     /// under `--on-clash skip|error`.
     ///
-    /// Claim moment (so a real run matches `plan`): `plan` assumes every earlier row writes. A caller
-    /// walking inputs in order must add the name it picks for a row to `claimed` when it picks it, and
-    /// keep it there even if that row is later refused or writes nothing.
+    /// Claim moment (so a real run matches `plan`): claim a name only once the row has a free target,
+    /// the same moment `plan` records a `.write` (the first candidate that is free on disk). Keep that
+    /// claim even if the engine later refuses the row or writes nothing, because `plan` assumes every
+    /// earlier row writes. Never claim for a row that ends as skip, clash or claimed, and never claim a
+    /// candidate merely because it is about to be tried.
     public static func candidates(for input: URL, mode: Mode, inputs: [URL], claimed: Claims, onClash: ClashPolicy,
                                   naming: OutDirNaming = RedactDefaults.outDirNaming,
                                   webP: UnwritableFormatPolicy = RedactDefaults.webP) -> Candidates {
