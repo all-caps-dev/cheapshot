@@ -219,8 +219,10 @@ final class TokenRuleScalingMeasurementTests: XCTestCase {
 
         let overall = verdict(fullToken)
         let growth = overall == "linear"
-            ? "The growth is linear on this Mac, which rules out a superlinear rule as the cause of "
-                + "a slow run. CI was not measured here, so a slower CI time is not explained beyond that."
+            ? "The growth is linear on this Mac, on a close proxy of the CI input (one line, without "
+                + "the CI input's trailing password= line), which rules out a superlinear rule on that "
+                + "shape as the cause of a slow run. CI was not measured here, so a slower CI time is "
+                + "not explained beyond that."
             : "The growth is superlinear at the measured lengths."
 
         return "Full Redactor on the repeated \"token: \" shape scaled with a median doubling "
