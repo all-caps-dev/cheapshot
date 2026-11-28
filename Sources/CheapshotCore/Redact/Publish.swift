@@ -9,8 +9,20 @@
 //   4. give it the final name with a call that refuses an existing name: linkat, else
 //      renameatx_np(RENAME_EXCL), else an O_EXCL | O_NOFOLLOW create at the final name;
 //   5. check the final name holds our file, else remove what publish put there (never another
-//      process's file); then set the shared mode and close, removing the name on a failed close;
+//      process's regular file; any symlink there is removed, which fails closed); then set the
+//      shared mode and close, removing the name on a failed close;
 //   6. remove the temp file on every path except a successful rename (which used it up).
+//
+// Known limits: these calls work on names, and a name can be swapped between two calls. Publish
+// keeps each gap to one call, but cannot close it:
+//   - rename route: publish stats the temp name just before renameatx_np. A swap in the gap
+//     between that stat and the rename (one swap is enough) moves a file publish did not record;
+//     step 8 then throws, but a regular file moved that way stays at the final name.
+//   - link route: the object linked is stat'ed just after linkat. A file is left at the final name
+//     only if the temp name is swapped twice: once before the link and again before that stat.
+//   - cleanup: between checking what is at the final name and unlinking it, the entry could be
+//     swapped once more, and the swapped-in entry is removed.
+//   Each needs write access to the destination folder while publish runs.
 //
 // Banned here (rule 28): Data.write(to:), FileManager.replaceItem / moveItem / copyItem and plain
 // rename. Each of those can replace a file that already has the name.
@@ -172,19 +184,27 @@ extension Redact {
         var placedStat = ours
         var createdFd: Int32 = -1          // only the last fallback opens a second file
         defer { if createdFd >= 0 { close(createdFd) } }
-        // What the temp name held just after the link: the object linkat linked (a hard link is
-        // the same inode, and linkat with flags 0 links a symlink itself). Set on the link route.
-        var linkedFromTemp: stat?
+        // The object publish gave the final name from the temp name, so step 8 can take it back
+        // if it is not our file. Link route: what the temp name holds just after the link (a hard
+        // link is the same inode, and linkat with flags 0 links a symlink itself). Rename route:
+        // what the temp name holds just before the rename (afterwards the temp name is gone).
+        var fromTemp: stat?
         if ops.link(dirfd, tempName, name) == 0 {
             var t = stat()
-            if fstatat(dirfd, tempName, &t, AT_SYMLINK_NOFOLLOW) == 0 { linkedFromTemp = t }
+            if fstatat(dirfd, tempName, &t, AT_SYMLINK_NOFOLLOW) == 0 { fromTemp = t }
         } else {
             let linkErr = errno
             if linkErr == EEXIST { throw PublishError.clash(final) }
             guard linkUnsupported(linkErr) else { throw PublishError.write("link: \(reason(linkErr))") }
 
+            // Taken right before the rename (bot review fix 1, PR #48): a temp swapped after step 6,
+            // say for a hard link to an input, is recorded here, so step 8 removes it from the final
+            // name. A swap in the gap between this stat and the rename is not seen (known limits).
+            var t = stat()
+            let beforeRename = fstatat(dirfd, tempName, &t, AT_SYMLINK_NOFOLLOW) == 0 ? t : nil
             if ops.renameExcl(dirfd, tempName, name) == 0 {
                 tempNameExists = false
+                fromTemp = beforeRename
             } else {
                 let renameErr = errno
                 if renameErr == EEXIST { throw PublishError.clash(final) }
@@ -198,7 +218,7 @@ extension Redact {
         // (or during the last fallback's write) would otherwise publish someone else's file, or a
         // symlink to the original, while `Published` describes our bytes.
         guard isSameRegularFile(dirfd, name, as: placedStat) else {
-            removeIfPublishedByUs(dirfd, name, linkedFromTemp: linkedFromTemp)
+            removeIfPublishedByUs(dirfd, name, fromTemp: fromTemp)
             throw PublishError.write("the output was replaced while publishing")
         }
 
@@ -316,17 +336,19 @@ extension Redact {
         if isSameRegularFile(dirfd, name, as: st) { unlinkat(dirfd, name, 0) }
     }
 
-    /// After a failed identity check at the final name: removes what is there only when publish
-    /// put it there. That is the object linked from the temp name (same device and inode as the
-    /// temp name held just after the link), or a symlink: publish never makes one, and one at the
-    /// output name could point at the original. A regular file publish cannot prove it placed
-    /// (another process renamed it over the name in the window) is left alone.
-    private static func removeIfPublishedByUs(_ dirfd: Int32, _ name: String, linkedFromTemp: stat?) {
+    /// After a failed identity check at the final name: removes what is there when publish put it
+    /// there, and any symlink. Publish put it there when it is the object given the name from the
+    /// temp name (same device and inode as `fromTemp`: the temp name just after the link, or just
+    /// before the rename). A symlink is removed whoever made it, another process included: publish
+    /// never makes one, and one at the output name could point at the original, so removing it
+    /// fails closed. A regular file publish cannot prove it placed (another process renamed it
+    /// over the name in the window) is left alone.
+    private static func removeIfPublishedByUs(_ dirfd: Int32, _ name: String, fromTemp: stat?) {
         var there = stat()
         guard fstatat(dirfd, name, &there, AT_SYMLINK_NOFOLLOW) == 0 else { return }
         let isSymlink = (there.st_mode & S_IFMT) == S_IFLNK
-        let isLinkedObject = linkedFromTemp.map { $0.st_dev == there.st_dev && $0.st_ino == there.st_ino } ?? false
-        if isSymlink || isLinkedObject { unlinkat(dirfd, name, 0) }
+        let isFromTemp = fromTemp.map { $0.st_dev == there.st_dev && $0.st_ino == there.st_ino } ?? false
+        if isSymlink || isFromTemp { unlinkat(dirfd, name, 0) }
     }
 
     /// Writes every byte, looping over partial writes and retrying a write interrupted by a

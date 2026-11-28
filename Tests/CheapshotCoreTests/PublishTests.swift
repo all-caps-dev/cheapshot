@@ -428,7 +428,9 @@ final class PublishTests: XCTestCase {
     /// temp is left and the input keeps its bytes. What publish itself put under the final name
     /// is removed: anything it linked from the temp name, and any symlink (which could point at
     /// the original). A regular file that publish cannot prove it put there (the rename and
-    /// create routes) is someone else's and is left alone.
+    /// create routes) is someone else's and is left alone. On the rename route the swap here
+    /// happens inside the rename call, after publish's last stat of the temp name: that is the
+    /// stat-to-rename gap in Publish.swift's known limits, pinned as it is.
     func testSwapAfterVerifyNeverPublishesTheSwappedFile() throws {
         let input = try write("the unredacted original", "shot.png")
         let before = sha(input)
@@ -505,6 +507,49 @@ final class PublishTests: XCTestCase {
             }
         }
         XCTAssertEqual(sha(input), before)
+    }
+
+    /// Bot review fix 1 (PR #48): on the rename route, the temp name is swapped for a hard link
+    /// to the input after step 6 (here: while the link call fails, so the volume looks like one
+    /// without hard links). renameatx_np then moves the input's inode to the final name. Publish
+    /// recorded what the temp name held just before the rename, so it knows it put that object
+    /// there: it throws and removes it again. The final name never ends up pointing at the input.
+    func testRenameRouteSwapForAHardLinkToTheInputIsRemoved() throws {
+        let input = try write("the unredacted original", "shot.png")
+        let before = sha(input)
+        let base = listing()
+        var inputSt = stat()
+        XCTAssertEqual(lstat(input.path, &inputSt), 0)
+        let final = dir.appendingPathComponent("out.png")
+        let live = Redact.PublishOps.live
+        var renameCalls = 0
+        var ops = live
+        ops.link = { _, temp, _ in
+            // The swap, then the refusal a volume without hard links gives (errno set last).
+            let tempPath = self.dir.appendingPathComponent(temp).path
+            unlink(tempPath)
+            _ = Darwin.link(input.path, tempPath)
+            errno = ENOTSUP
+            return -1
+        }
+        ops.renameExcl = { fd, a, b in renameCalls += 1; return live.renameExcl(fd, a, b) }
+        Redact.publishOps = ops
+        guard case .write? = publishError(payload, to: final, inputs: [input]) else {
+            XCTFail("expected a write error"); return
+        }
+        Redact.publishOps = live
+        XCTAssertEqual(renameCalls, 1, "the rename route was not taken")
+        var there = stat()
+        if lstat(final.path, &there) == 0 {
+            XCTAssertFalse(there.st_dev == inputSt.st_dev && there.st_ino == inputSt.st_ino,
+                           "the final name points at the input's inode")
+        }
+        XCTAssertFalse(exists(final), "something was left under the final name")
+        XCTAssertEqual(listing(), base, "folder changed")
+        XCTAssertEqual(sha(input), before)
+        var after = stat()
+        XCTAssertEqual(lstat(input.path, &after), 0)
+        XCTAssertEqual(after.st_nlink, 1, "an extra hard link to the input was left behind")
     }
 
     /// Pre-push fix 2: another process renames its own file over the final name right after
@@ -657,6 +702,9 @@ final class PublishTests: XCTestCase {
         #"replaceItem"#, #"moveItem"#, #"copyItem"#,
         #"createFile\(\s*atPath\s*:"#,
         #"FileHandle\(\s*forWriting"#,                 // forWritingTo:, forWritingAtPath:
+        #"FileHandle\(\s*forUpdating"#,                // forUpdating:, forUpdatingAtPath: overwrite in place
+        #"fopen\("#,                                   // "w" / "w+" truncate, like O_TRUNC
+        #"removeItem"#,                                // remove then create is a replace in two steps
         #"CGImageDestinationCreateWithURL"#,
         #"copyfile\("#,                                // copyfile and fcopyfile
         #"(?<![A-Za-z0-9_])renamex_np\("#,
@@ -723,29 +771,49 @@ final class PublishTests: XCTestCase {
     }
 
     /// Every banned call in `text`, as "line N: pattern". Also flags a renameatx_np call whose
-    /// arguments do not include RENAME_EXCL (flags 0 replaces like rename).
+    /// arguments do not include RENAME_EXCL (flags 0 replaces like rename), an open or openat call
+    /// with O_CREAT but no O_EXCL (opens an existing file to overwrite it), and any O_CREAT outside
+    /// an open or openat argument list (flags built in a variable would hide a missing O_EXCL).
     static func bannedCallsIn(_ text: String) -> [String] {
         let code = codeOnly(text)
         let ns = code as NSString
+        let whole = NSRange(location: 0, length: ns.length)
         func line(_ offset: Int) -> Int { ns.substring(to: offset).filter { $0 == "\n" }.count + 1 }
         var hits: [String] = []
         for re in bannedCalls {
-            for m in re.matches(in: code, range: NSRange(location: 0, length: ns.length)) {
+            for m in re.matches(in: code, range: whole) {
                 hits.append("line \(line(m.range.location)): \(re.pattern)")
             }
         }
-        // renameatx_np( ... ): take the balanced argument list and look for RENAME_EXCL in it.
-        let call = try! NSRegularExpression(pattern: #"renameatx_np\s*\("#)
+        // Each call matching `pattern` (which ends at its "("), with its balanced argument list.
         let chars = Array(code.utf16)
-        for m in call.matches(in: code, range: NSRange(location: 0, length: ns.length)) {
-            var depth = 1, k = m.range.location + m.range.length
-            let start = k
-            while k < chars.count, depth > 0 {
-                if chars[k] == 40 { depth += 1 } else if chars[k] == 41 { depth -= 1 }
-                k += 1
+        func calls(_ pattern: String) -> [(at: Int, args: NSRange)] {
+            let re = try! NSRegularExpression(pattern: pattern)
+            return re.matches(in: code, range: whole).map { m in
+                var depth = 1, k = m.range.location + m.range.length
+                let start = k
+                while k < chars.count, depth > 0 {
+                    if chars[k] == 40 { depth += 1 } else if chars[k] == 41 { depth -= 1 }
+                    k += 1
+                }
+                return (m.range.location, NSRange(location: start, length: max(0, k - 1 - start)))
             }
-            let args = ns.substring(with: NSRange(location: start, length: max(0, k - 1 - start)))
-            if !args.contains("RENAME_EXCL") { hits.append("line \(line(m.range.location)): renameatx_np without RENAME_EXCL") }
+        }
+        for c in calls(#"renameatx_np\s*\("#) where !ns.substring(with: c.args).contains("RENAME_EXCL") {
+            hits.append("line \(line(c.at)): renameatx_np without RENAME_EXCL")
+        }
+        // open( and openat( as whole names (Darwin.open( too), not fopen( or reopen(.
+        let opens = calls(#"(?<![A-Za-z0-9_])open(at)?\s*\("#)
+        for c in opens {
+            let args = ns.substring(with: c.args)
+            if args.contains("O_CREAT"), !args.contains("O_EXCL") {
+                hits.append("line \(line(c.at)): open/openat with O_CREAT but no O_EXCL")
+            }
+        }
+        let creat = try! NSRegularExpression(pattern: #"(?<![A-Za-z0-9_])O_CREAT(?![A-Za-z0-9_])"#)
+        for m in creat.matches(in: code, range: whole)
+        where !opens.contains(where: { NSLocationInRange(m.range.location, $0.args) }) {
+            hits.append("line \(line(m.range.location)): O_CREAT outside an open/openat call")
         }
         return hits
     }
@@ -771,6 +839,16 @@ final class PublishTests: XCTestCase {
             #"Darwin.rename(a, b)"#,
             #"try fm.moveItem(at: a, to: b)"#,
             #"let s = "\(try? data.write(to: url))""#,
+            #"let f = fopen(path, "w")"#,
+            #"let f = Darwin.fopen(path, "w+")"#,
+            #"let h = try FileHandle(forUpdating: url)"#,
+            #"let h = FileHandle(forUpdatingAtPath: path)"#,
+            #"try fm.removeItem(at: url)"#,
+            #"try FileManager.default.removeItem(atPath: path)"#,
+            #"let fd = open(path, O_WRONLY | O_CREAT, 0o644)"#,
+            #"let fd = Darwin.open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)"#,
+            "let fd = openat(dirfd, name,\n    O_WRONLY | O_CREAT | O_NOFOLLOW, 0o600)",
+            #"let flags = O_WRONLY | O_CREAT; let fd = openat(dirfd, name, flags, 0o600)"#,
         ]
         for b in bad { XCTAssertFalse(Self.bannedCallsIn(b).isEmpty, "missed: \(b)") }
         let fine = [
@@ -779,6 +857,10 @@ final class PublishTests: XCTestCase {
             #"renameatx_np(dirfd, from, dirfd, to, UInt32(RENAME_EXCL))"#,
             #"Foundation.write(fd, bytes, count)"#,
             "/* moveItem */ let x = 1",
+            #"let fd = openat(dirfd, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)"#,
+            #"let fd = open(path, O_EXCL | O_CREAT | O_WRONLY, 0o600)"#,
+            #"let dirfd = open(folder.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)"#,
+            #"let f = fdopen(fd, "r")"#,
         ]
         for f in fine { XCTAssertEqual(Self.bannedCallsIn(f), [], "false alarm: \(f)") }
     }
