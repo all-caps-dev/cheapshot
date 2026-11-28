@@ -693,6 +693,15 @@ fresh
 o=$(input /tmp/shot.png | TMPDIR=$notmp CHEAPSHOT_RULES=/x.json FAKE_EXIT=2 FAKE_STDERR="$rules_err" run_hook 2>/dev/null); denied "no temp file, broken rules, image"
 fresh
 o=$(input /tmp/report.pdf 1-2 | TMPDIR=$notmp CHEAPSHOT_STRICT=1 CHEAPSHOT_RULES=/x.json FAKE_EXIT=2 FAKE_STDERR="$rules_err" run_hook 2>/dev/null); denied "no temp file, broken rules, strict PDF"
+# The variable unset (not just empty): the PDF default is unchanged and the hook still exits 0.
+fresh
+o=$(unset CHEAPSHOT_RULES; input /tmp/report.pdf 1-2 | TMPDIR=$notmp FAKE_EXIT=1 run_hook 2>/dev/null); code=$?
+[ "$code" = 0 ] && [ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] \
+  && pass "no temp file, CHEAPSHOT_RULES unset: PDF still fails open, exit 0" || fail "no temp file, rules var unset: code $code $o"
+# The third failed() call site: unreadable output on a PDF, no temp file, CHEAPSHOT_RULES set.
+fresh
+o=$(input /tmp/report.pdf 1-2 | TMPDIR=$notmp CHEAPSHOT_RULES=/x.json FAKE_RAW='not json' run_hook 2>/dev/null)
+fail_closed "no temp file, CHEAPSHOT_RULES set, unreadable PDF output" "CHEAPSHOT_RULES"
 
 # 15. CS-03: the result shape, not the file name, decides PDF. A PDF result carries
 # .source.pages; an image result does not. A x.pdf holding an image gets the NOV-160 checks;
