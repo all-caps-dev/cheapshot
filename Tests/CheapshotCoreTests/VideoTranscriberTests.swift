@@ -58,6 +58,37 @@ final class VideoTranscriberTests: XCTestCase {
         }
     }
 
+    /// CHE-135: a Vision timeout is not one bad frame. A stuck request would make the stuck guard
+    /// refuse every later frame (a near-empty transcript, exit 0), and a slow one would spend a
+    /// deadline per frame, so the first timeout fails the whole transcription.
+    func testATimedOutFrameFailsTheTranscription() async throws {
+        let calls = Counter()
+        let ocr: VideoTranscriber.OCRFunction = { _, _ in
+            calls.n += 1
+            if calls.n == 2 { throw OCR.Failure(message: "vision: no answer after 50 s", timedOut: true) }
+            return [Self.line("call \(calls.n)")]
+        }
+        do {
+            let t = try await VideoTranscriber(source: Blank(), redactor: nil, ocr: ocr).transcribe(URL(fileURLWithPath: "/x.mp4"), maxFrames: 10)
+            XCTFail("a timed-out frame must fail the transcription, got \(t.frameCount) frames, \(t.failedFrames) failed")
+        } catch let e as OCR.Failure {
+            XCTAssertTrue(e.timedOut, "the timeout itself comes back: \(e)")
+        }
+        XCTAssertEqual(calls.n, 2, "no frame after the timeout is read")
+    }
+
+    func testAnOrdinaryOCRFailureStillCountsAsOneFailedFrame() async throws {
+        let calls = Counter()
+        let ocr: VideoTranscriber.OCRFunction = { _, _ in
+            calls.n += 1
+            if calls.n == 2 { throw OCR.Failure(message: "vision: other") }
+            return [Self.line("call \(calls.n)")]
+        }
+        let t = try await VideoTranscriber(source: Blank(), redactor: nil, ocr: ocr).transcribe(URL(fileURLWithPath: "/x.mp4"), maxFrames: 10)
+        XCTAssertEqual(t.frameCount, 2)
+        XCTAssertEqual(t.failedFrames, 1)
+    }
+
     func testRedactionsCountOnlyKeptFrames() async throws {
         // Three frames of the same screen: one segment survives dedupe, so the report must say one
         // email was redacted, not three. The ledger and the stats line both read this total.

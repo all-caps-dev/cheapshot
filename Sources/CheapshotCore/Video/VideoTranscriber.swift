@@ -12,7 +12,7 @@ public struct VideoTranscript {
     public var frameCount: Int
     /// Frames Vision threw on. A failed frame is not in `frameCount` or `imageTokens`: no text came
     /// back, so nothing was read and nothing was saved (runImages skips the same way). A run where
-    /// every frame fails throws instead of returning.
+    /// every frame fails throws instead of returning, and so does a run with a Vision timeout.
     public var failedFrames: Int
     public var imageTokens: Int
     public var redactions: RedactionReport
@@ -47,6 +47,10 @@ public struct VideoTranscriber {
         for try await frame in try source.frames(of: video, maxFrames: maxFrames) {
             let rendered: [RenderedLine]
             do { rendered = try ocr(frame.image, minConfidence) }
+            // A Vision timeout fails the run, not one frame (CHE-135): a stuck request makes the
+            // gate refuse every later frame, which would pass as a near-empty transcript, and a
+            // slow one would spend a whole deadline on each frame.
+            catch let f as OCR.Failure where f.timedOut { throw f }
             catch { failedFrames += 1; lastError = error; continue }
             frameCount += 1
             imageTokens += Tokens.image(width: frame.image.width, height: frame.image.height)

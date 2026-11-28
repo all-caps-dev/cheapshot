@@ -31,7 +31,7 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 
 ### Reliability
 
-- A Vision request that gives no answer within 50 s now fails the read instead of waiting forever (CHE-135): the CLI exits non-zero and the Claude Code hook denies an image. The request is cancelled; if it still does not return, later requests in the same process fail at once until it does. A hung read used to outlast the hook's 120 s limit, after which Claude Code read the pixels.
+- A Vision request that gives no answer within 50 s is now cancelled instead of waited on forever (CHE-135). A timed-out first pass or region pass fails the read: the CLI exits non-zero and the Claude Code hook denies an image. A video transcription fails at its first timed-out frame instead of counting it as one failed frame. A timed-out cold-start retry or line-count probe keeps the first pass's answer, as any error there already did (a screenshot still blank after the retry is denied by the hook). If a cancelled request still does not return, later requests in the same process fail at once until it does. A hung read used to outlast the hook's 120 s limit, after which Claude Code read the pixels.
 
 ## 0.6.1 (unreleased)
 
