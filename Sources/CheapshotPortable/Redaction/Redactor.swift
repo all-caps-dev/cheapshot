@@ -102,8 +102,11 @@ public struct Redactor {
         // the redaction there was before and nothing it replaces can be lost: a custom rule
         // that eats a builtin's cue (`password`) here eats it after the builtin has already
         // replaced the value. A hit the plain pass finds too is skipped (see below). A hit that
-        // crosses a fence line takes that line with it, so a fenced block can be left without
-        // its closing line; the secret matters more.
+        // crosses a fence line keeps its lines (``lineKeepingToken(_:name:)``): `[NAME]` on each
+        // line it covers, the fence lines in between left as they are, so the text still has
+        // as many lines as before and `Pipeline.redactLines` and `Masker.flag` can split it
+        // back into the OCR lines (one `[NAME]` for the whole span made them fall back to
+        // per-line redaction, which loses every hit that needs a neighbouring line).
         // Builtins are skipped (they never cross a newline), so their output is unchanged.
         //
         // The early hits recorded in the loop above are replaced last, after this reading, so
@@ -119,7 +122,7 @@ public struct Redactor {
                 let plainNow = Set(hits(of: c, in: text))
                 let extra = hits(of: c, in: view.text).compactMap { view.originalRange(of: $0, in: text) }
                     .filter { !plainNow.contains($0) }
-                Self.replace(extra, with: c.rule.name, in: &text, report: &report, track: &track)
+                Self.replace(extra, with: c.rule.name, in: &text, report: &report, track: &track, keepLines: true)
             }
         }
         track?.apply(to: &text, report: &report)
@@ -137,7 +140,9 @@ public struct Redactor {
     /// right away would fix that and break the reverse: the custom rule would take away a
     /// builtin's cue (`password`) and that builtin's value would stay. Recording it and
     /// replacing it last does neither: every rule reads what it read before, and the end step
-    /// only turns more of the text into a token.
+    /// only turns more of the text into a token. A "token" here is one replacement as a unit:
+    /// for a fence-free hit that covers several lines it is the line-keeping form, newlines
+    /// and kept fence lines included, still counted once.
     struct FenceTrack {
         /// One early hit. A replace it overlaps widens it to cover that whole new token.
         struct Pending { var start: Int; var end: Int; let name: String; let order: Int }
@@ -149,14 +154,14 @@ public struct Redactor {
         var tokens: [(start: Int, end: Int, name: String)] = []
 
         /// Moves everything across one replace: each of `hits` (sorted, not overlapping, offsets
-        /// in the text before it) became a token `length` units long named `name`.
-        mutating func shift(_ hits: [NSRange], length: Int, name: String) {
+        /// in the text before it) became a token `lengths[k]` units long named `name`.
+        mutating func shift(_ hits: [NSRange], lengths: [Int], name: String) {
             if hits.isEmpty { return }
             // moveBefore[k]: how far text after hits 0..<k moved (each hit's token length minus
             // its own length, added up).
             var moveBefore = [0]
             moveBefore.reserveCapacity(hits.count + 1)
-            for h in hits { moveBefore.append(moveBefore[moveBefore.count - 1] + length - h.length) }
+            for (k, h) in hits.enumerated() { moveBefore.append(moveBefore[moveBefore.count - 1] + lengths[k] - h.length) }
             // The first hit that ends after offset p (hits are sorted by end too). Binary search,
             // so many tokens and many hits stay n log n.
             func firstEndingAfter(_ p: Int) -> Int {
@@ -182,7 +187,7 @@ public struct Redactor {
             for (k, h) in hits.enumerated() {
                 let s = h.location + moveBefore[k]
                 while oi < old.count && old[oi].start < s { merged.append(old[oi]); oi += 1 }
-                merged.append((s, s + length, name))
+                merged.append((s, s + lengths[k], name))
             }
             merged += old[oi...]
             tokens = merged
@@ -195,14 +200,14 @@ public struct Redactor {
                     ? hits[k].location + moveBefore[k] : p + moveBefore[k]
                 let j = firstEndingAfter(q)
                 pending[i].end = j < hits.count && hits[j].location < q
-                    ? hits[j].location + moveBefore[j] + length : q + moveBefore[j]
+                    ? hits[j].location + moveBefore[j] + lengths[j] : q + moveBefore[j]
             }
         }
 
         /// Replaces the early hits. Overlapping hits become one token, named for the one that
         /// starts first (the earlier rule on a tie). Each also takes in any token it overlaps,
         /// whole, and that token's count goes back, so a hit the late reading already replaced
-        /// is counted once.
+        /// is counted once. A span over several lines keeps them (``lineKeepingToken(_:name:)``).
         mutating func apply(to text: inout String, report: inout RedactionReport) {
             guard !pending.isEmpty else { return }
             let sorted = pending.sorted { ($0.start, $0.order) < ($1.start, $1.order) }
@@ -246,7 +251,8 @@ public struct Redactor {
                 }
                 report.counts[s.name, default: 0] += 1
                 out += units[at..<s.start]
-                out += "[\(s.name)]".utf16
+                let covered = String(decoding: units[s.start..<s.end], as: UTF16.self)
+                out += Redactor.lineKeepingToken(Substring(covered), name: s.name).utf16
                 at = s.end
             }
             out += units[at...]
@@ -262,25 +268,45 @@ public struct Redactor {
         FenceFreeView.isFence(ArraySlice(Array(line.utf16)))
     }
 
-    /// Swift: replaces each span in `hits` (sorted, not overlapping) with `[name]` and counts it.
-    /// `track`, when there is one, is moved along with the text.
+    /// Swift: replaces each span in `hits` (sorted, not overlapping) with `[name]` and counts it
+    /// once. `keepLines` (the fence-free hits): a span over several lines becomes
+    /// ``lineKeepingToken(_:name:)``, still counted once. `track`, when there is one, is moved
+    /// along with the text.
     private static func replace(_ hits: [Range<String.Index>], with name: String,
                                 in text: inout String, report: inout RedactionReport,
-                                track: inout FenceTrack?) {
+                                track: inout FenceTrack?, keepLines: Bool = false) {
         if hits.isEmpty { return }
+        let tokens = hits.map { keepLines ? lineKeepingToken(text[$0], name: name) : "[\(name)]" }
         if track != nil {
             // UTF-16 offsets in the text before this replace.
-            track?.shift(hits.map { NSRange($0, in: text) }, length: "[\(name)]".utf16.count, name: name)
+            track?.shift(hits.map { NSRange($0, in: text) }, lengths: tokens.map(\.utf16.count), name: name)
         }
         var result = ""
         var last = text.startIndex
-        for r in hits {
-            result += text[last..<r.lowerBound] + "[\(name)]"
+        for (r, token) in zip(hits, tokens) {
+            result += text[last..<r.lowerBound] + token
             report.counts[name, default: 0] += 1
             last = r.upperBound
         }
         result += text[last...]
         text = result
+    }
+
+    /// Swift: the replacement for a fence-free hit that keeps its line breaks: `[name]` for each
+    /// line it covers, newlines kept, so the text keeps its line count. A whole line inside the
+    /// span (not its first or last line) that is a code-fence line stays as it is: the
+    /// fence-free reading never saw it, so it holds nothing the rule matched, and keeping it
+    /// keeps the fenced block closed. An empty piece (the span starts or ends at a newline)
+    /// stays empty. A span on one line is plain `[name]`.
+    static func lineKeepingToken(_ covered: Substring, name: String) -> String {
+        guard covered.contains("\n") else { return "[\(name)]" }
+        let lines = covered.split(separator: "\n", omittingEmptySubsequences: false)
+        return lines.enumerated().map { i, line -> String in
+            if line.isEmpty { return "" }
+            let interior = i > 0 && i < lines.count - 1
+            if interior && FenceFreeView.isFence(ArraySlice(Array(line.utf16))) { return String(line) }
+            return "[\(name)]"
+        }.joined(separator: "\n")
     }
 
     /// Swift: a text with its code-fence lines removed, and the way back to the original's
