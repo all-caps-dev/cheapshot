@@ -266,9 +266,10 @@ final class RunnerTests: XCTestCase {
     }
 
     /// A custom rule may legitimately contain `\s`, and then the joined redaction comes back with
-    /// fewer lines than it started with. Falling back to per-line redaction there keeps `n` and
-    /// the boxes honest rather than silently re-numbering the array.
-    func testLineJSONFallsBackWhenACustomRuleEatsANewline() throws {
+    /// fewer lines than it started with. No line's text can be trusted then: redacting each line
+    /// on its own (the old fallback) left the second half of the hit in the array (CHE-132). So
+    /// every line keeps its `n` and box and its text is withheld as `[REDACTED]`.
+    func testLineJSONWithholdsLineTextWhenACustomRuleEatsANewline() throws {
         let redactor = Redactor(rules: [Rule(name: "span", pattern: #"TOKEN:\s+\S+"#)])
         XCTAssertEqual(redactor.redact("TOKEN:\nabc123").text, "[span]", "the fixture rule really does span lines")
         let lines = [RenderedLine(n: 1, text: "TOKEN:", bbox: CGRect(x: 0, y: 0, width: 50, height: 16), confidence: 1, fenced: false),
@@ -276,8 +277,10 @@ final class RunnerTests: XCTestCase {
         let out = CLI.lineJSON(lines, redactor: redactor)
         XCTAssertEqual(out.count, 2)
         XCTAssertEqual(out.map { $0["n"] as? Int }, [1, 2])
-        XCTAssertEqual(out.map { $0["text"] as? String }, ["TOKEN:", "abc123"])
+        XCTAssertEqual(out.map { $0["text"] as? String }, ["[REDACTED]", "[REDACTED]"])
         XCTAssertEqual(out[1]["bbox"] as? [Int], [0, 16, 50, 32])
+        let serialized = String(decoding: try JSONSerialization.data(withJSONObject: out), as: UTF8.self)
+        XCTAssertFalse(serialized.contains("abc123"), serialized)
     }
 
     /// The three --json failure paths must all produce an envelope, not just the missing-file one.
