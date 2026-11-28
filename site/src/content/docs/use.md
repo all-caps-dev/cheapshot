@@ -228,7 +228,7 @@ Since 0.6.5:
 
 :::caution
 On a 0.6.0 binary, a blank screenshot gets no such check: `mask` copies the
-original, unmasked, and allows it. Run `brew upgrade cheapshot` before using
+original, unmasked, and allows it. Run `brew upgrade all-caps-dev/tap/cheapshot` before using
 `mask` on a screenshot that read blank.
 :::
 
