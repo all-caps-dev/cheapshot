@@ -32,7 +32,16 @@ case "$1" in
   *) echo "fake xcodebuild: unexpected: $*" >&2; exit 9 ;;
 esac
 EOF
-chmod +x "$work/bin/xcrun" "$work/bin/xcodebuild"
+# Fake grep: for the canImport(AppKit) guard only, exits $FAKE_GREP_RC when it is set; every
+# other call (and the guard when it is unset) goes to the real grep.
+cat > "$work/bin/grep" <<'FAKEGREP'
+#!/bin/sh
+case "$*" in
+  *"canImport(AppKit)"*) [ -n "${FAKE_GREP_RC:-}" ] && exit "$FAKE_GREP_RC" ;;
+esac
+exec /usr/bin/grep "$@"
+FAKEGREP
+chmod +x "$work/bin/xcrun" "$work/bin/xcodebuild" "$work/bin/grep"
 
 U17=11111111-1111-1111-1111-111111111111
 U18=22222222-2222-2222-2222-222222222222
@@ -118,6 +127,15 @@ case_ "runtime with no iPhone on CI fails" 1 true "$runtimes_17_18" "== Devices 
 
 case_ "two bundles with no whole-run line are added up" 0 true "$runtimes_17_18" "$devices_17_18" "$two_bundles" 0 "190 Core tests pass"
 case_ "one bundle alone is too few" 1 true "$runtimes_17_18" "$devices_17_18" "$one_bundle" 0 "ran 99 tests"
+
+# The canImport(AppKit) guard (PR #51) fails closed: only grep's "no match" (1) passes.
+export FAKE_GREP_RC=0
+case_ "a canImport(AppKit) match fails" 1 true "$runtimes_17_18" "$devices_17_18" "$ok_out" 0 "not canImport(AppKit)"
+export FAKE_GREP_RC=2
+case_ "a grep error in the AppKit guard fails" 1 true "$runtimes_17_18" "$devices_17_18" "$ok_out" 0 "guard could not run (grep exit 2)"
+export FAKE_GREP_RC=1
+case_ "no canImport(AppKit) match passes" 0 true "$runtimes_17_18" "$devices_17_18" "$ok_out" 0 "ok: CheapshotCore builds for iOS"
+unset FAKE_GREP_RC
 
 echo "passed: $pass  failed: $fail"
 [ "$fail" -eq 0 ]

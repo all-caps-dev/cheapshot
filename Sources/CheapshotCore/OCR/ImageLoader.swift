@@ -6,7 +6,7 @@
 import Foundation
 import CoreGraphics
 import ImageIO
-#if canImport(AppKit)
+#if os(macOS)
 import AppKit
 #endif
 
@@ -104,7 +104,7 @@ public enum ImageLoader {
     /// Formats ImageIO cannot open but NSImage can, which in practice means SVG. The CLI has
     /// always accepted those through NSImage, so macOS keeps them. iOS has no fallback.
     static func appKitFallback(path: String) -> (image: CGImage, size: (width: Int, height: Int))? {
-        #if canImport(AppKit)
+        #if os(macOS)
         // With no hints, NSImage renders a vector image at the main screen's backing scale, so an
         // SVG came out 2x on a Retina Mac and 1x elsewhere. An identity transform pins it to 1x
         // (one pixel per point) on every host, like the ImageIO path, which never scales.
