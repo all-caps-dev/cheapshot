@@ -119,6 +119,13 @@ hit too.
 Custom rules run before the built-in rules, so a pattern of yours wins over a
 looser built-in that would otherwise swallow the same text.
 
+A custom rule may match across lines. The `--json` `lines` array is kept only
+when its redacted lines, laid out the way `text` is (code fences, PDF page
+markers), rebuild `text` exactly. When a rule's match takes a line break, crosses
+a code fence cheapshot adds or a PDF page break, or keys on a fence line, every
+line of that image or PDF keeps its number, box and confidence and shows
+`[REDACTED]` as the text; `text` and the counts are not affected.
+
 The Claude Code hook and the MCP server never pass `--rules`. From 0.6.0 they
 read `$CHEAPSHOT_RULES`, else `rules.json` next to the ledger; see
 [Custom rules in Claude Code](/cheapshot/claude-code/#custom-rules).

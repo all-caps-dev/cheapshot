@@ -23,7 +23,7 @@ targets += [
     .target(
         name: "CheapshotCore",
         dependencies: ["CheapshotPortable"],
-        // AppKit only on macOS: iOS has no AppKit. Core reaches it only behind `#if canImport(AppKit)`.
+        // AppKit only on macOS: iOS has no AppKit. Core reaches it only behind `#if os(macOS)`.
         linkerSettings: [.linkedFramework("Vision"), .linkedFramework("AppKit", .when(platforms: [.macOS])),
                          .linkedFramework("PDFKit")]
     ),

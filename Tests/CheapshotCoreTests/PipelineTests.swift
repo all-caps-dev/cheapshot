@@ -113,10 +113,17 @@ final class PipelineTests: XCTestCase {
         XCTAssertEqual(out.map(\.text), ["Authorization: Bearer", "[bearer]"])
     }
 
-    func testRedactLinesFallsBackToPerLineWhenARuleEatsANewline() throws {
+    // CHE-132: when a rule eats a newline the page no longer splits into its lines, so every line
+    // keeps its number and box and its text is withheld. Redacting each line alone was the old
+    // fallback and could leave a multi-line rule's secret in the array.
+    func testRedactLinesWithholdsEveryLineWhenARuleEatsANewline() throws {
         let redactor = Redactor(customRules: try RuleFile.parse(Data(#"[{"name":"nl","pattern":"\\n"}]"#.utf8)))
-        let out = Pipeline.redactLines([line(1, "a \(Self.fakeMail)"), line(2, "b")], with: .redact(redactor))
-        XCTAssertEqual(out.map(\.text), ["a [EMAIL]", "b"], "each line on its own, still redacted")
+        let lines = [line(1, "a \(Self.fakeMail)"), line(2, "b")]
+        let out = Pipeline.redactLines(lines, with: .redact(redactor))
+        XCTAssertEqual(out.map(\.text), [Pipeline.withheldLineText, Pipeline.withheldLineText])
+        XCTAssertEqual(out.map(\.n), [1, 2])
+        XCTAssertEqual(out.map(\.bbox), lines.map(\.bbox))
+        XCTAssertFalse(out.contains { $0.text.contains(Self.fakeMail) })
     }
 
     // CS-05 gap 4, third review fix: a custom rule that matches across an OCR'd fence line keeps

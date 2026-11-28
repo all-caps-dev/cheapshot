@@ -136,6 +136,24 @@ final class ClipboardOutTests: XCTestCase {
         XCTAssertEqual(c["text"] as? String, written, "what goes back is exactly what was printed")
     }
 
+    // MARK: - weakened runs keep their mark (CHE-141)
+
+    /// A weakened run's --json carries the top-level "rules" mark on the --clipboard-out path too,
+    /// as it does on every other --json path; a default run carries none.
+    func testWeakenedRunKeepsTheRulesKeyInJSON() async throws {
+        let weak = FakeClipboard(fileURLs: [try textPDF("page text with plenty of readable words")])
+        let r = await run(["--preset", "secrets-only", "--clipboard", "--clipboard-out", "--json"], clipboard: weak)
+        XCTAssertEqual(r.code, 0, r.err)
+        XCTAssertEqual(weak.writes.count, 1)
+        let mark = try XCTUnwrap(try json(r.out)["rules"] as? [String: Any], "weakened run lost its rules mark: \(r.out)")
+        XCTAssertEqual(mark["preset"] as? String, "secrets-only")
+
+        let plain = FakeClipboard(fileURLs: [try textPDF("page text with plenty of readable words")])
+        let d = await run(["--clipboard", "--clipboard-out", "--json"], clipboard: plain)
+        XCTAssertEqual(d.code, 0, d.err)
+        XCTAssertNil(try json(d.out)["rules"], "a default run carries no rules mark")
+    }
+
     // MARK: - nothing written
 
     func testClipboardChangedDuringTheReadWritesNothing() async throws {
