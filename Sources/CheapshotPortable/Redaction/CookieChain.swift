@@ -4,24 +4,23 @@ import Foundation
 /// value `Validators.secretValue` accepts. Only the value goes; names, separators and the rest
 /// of the line stay.
 ///
-/// This is a hand-written scanner, not a regex (CHE-132). The rule is a regex that chains each
-/// pair to the end of the previous match with `\G` and a `;`. That chain needs a well-formed
-/// pair right after every `;`, so a segment with no `=` (`HttpOnly`), an empty segment (`;;`), a
-/// JSON value or a value with a space ends it, and every later value on the line stayed in the
-/// clear. The scanner reads past those segments.
+/// The Cookie rule has two parts (CHE-132):
+/// - Its own pass is ``referencePattern``, a regex that chains each pair to the end of the
+///   previous match with `\G` and a `;`. That chain needs a well-formed pair right after every
+///   `;`, so a segment with no `=` (`HttpOnly`), an empty segment (`;;`), a JSON value or a value
+///   with a space ends it, and the regex alone leaves every later value on the line in the clear.
+/// - This hand-written scanner (rules 1 to 11 below, ``scannerRanges(in:)``) reads past those
+///   segments. Its ranges are the rule's late hits (`Rule.lateMatcher`): the redactor replaces
+///   them only after every other rule has run. So every later rule reads exactly the text it
+///   reads with the regex alone, and a value or tail the scanner takes never hides another
+///   rule's cue word (`sid=<v> account; <number>`: BANK_ACCT still finds the number). Through the
+///   whole redactor the result hides at least what the regex pass and the rules after it hide,
+///   by construction.
 ///
-/// The regex stays the rule's own pass, and the scanner's ranges are the rule's late hits
-/// (`Rule.lateMatcher`): the redactor replaces them only after every other rule has run. So
-/// every later rule reads exactly the text it read with the regex alone, and a value or tail
-/// the scanner takes never hides another rule's cue word (`sid=<v> account; <number>`: BANK_ACCT
-/// still finds the number). Through the whole redactor the result hides at least what the regex
-/// alone hid, by construction.
-///
-/// It judges the same head the regex judged and widens a hit from there. That alone is not
-/// always a superset of the regex (rule 12 names the case), so the regex's own accepted values
-/// are added as a floor: it redacts at least everything the regex did by construction.
-/// ``referencePattern`` is that regex; `CookieChainTests.testScannerCoversTheChainedRegex`
-/// checks rules 1 to 11 against it on seeded input, without the floor.
+/// The scanner judges the same head the regex judged and widens a hit from there. That alone is
+/// not always a superset of the regex (rule 12 names the case); in the redactor the regex pass
+/// covers that case. `CookieChainTests.testScannerCoversTheChainedRegex` checks rules 1 to 11
+/// against the regex on seeded input.
 ///
 /// Terms, all on UTF-16 units:
 /// - WS: Unicode White_Space (U+0009 to U+000D, U+0020, U+0085, U+00A0, U+1680, U+2000 to
@@ -78,8 +77,10 @@ import Foundation
 ///    accepted head is ignored, as the regex did.
 /// 11. Output: ranges sorted, disjoint, non-empty, none holding LF or CR, so the rule never
 ///    joins two lines.
-/// 12. Floor: every value the old regex (``referencePattern``) accepts is added, and ranges that
-///    overlap are merged. Rules 1 to 11 alone are not a superset of the regex: when a cut
+/// 12. Floor, for ``ranges(in:)`` only: every value the regex (``referencePattern``) accepts is
+///    added, and ranges that overlap are merged. The redactor does not need it (the regex is the
+///    rule's own pass there), so its late hits are ``scannerRanges(in:)``. Rules 1 to 11 alone
+///    are not a superset of the regex: when a cut
 ///    stretch (rule 10) comes from a pair the regex never read (one reached through rule 8),
 ///    the regex had its own match at a nested cue and judged that head whole, while rule 10
 ///    cuts it at the next cue: a URL value after `flag;` that holds `?Cookie:sid=` and then a
@@ -95,8 +96,8 @@ import Foundation
 /// would have to start at a `"` it already passed, so it fails at most once per line. Verdict
 /// input is capped at 4096 code points.
 ///
-/// The floor (rule 12) makes the superset hold by construction, also for values longer than
-/// 4096 code points, where the regex resumed mid-value.
+/// With the floor (rule 12), ``ranges(in:)`` is a superset of the regex by construction, also for
+/// values longer than 4096 code points, where the regex resumed mid-value.
 public enum CookieChain {
     /// A cookie value: quoted, or up to the next ";" or whitespace. Either may be empty
     /// (`foo=;`, `foo="";`). Set-Cookie still uses it in its regex; here it is half of
@@ -228,8 +229,9 @@ public enum CookieChain {
         return union(scannerRanges(u, cues), referenceValues(in: text))
     }
 
-    /// Swift: rules 1 to 11 alone, with no floor. Internal so the superset test can aim at the
-    /// scanner itself (with the floor, `ranges` holds the oracle's values by construction).
+    /// Swift: rules 1 to 11 alone, with no floor: the Cookie rule's late hits (its own regex pass
+    /// already holds the floor's values). The superset test aims here too: with the floor,
+    /// `ranges` holds the oracle's values by construction.
     static func scannerRanges(in text: String) -> [NSRange] {
         let u = Array(text.utf16)
         return scannerRanges(u, cues(in: u))

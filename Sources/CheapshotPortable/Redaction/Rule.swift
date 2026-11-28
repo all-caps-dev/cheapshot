@@ -220,7 +220,7 @@ public struct Rule: Sendable {
         Rule(name: "SECRET",
              pattern: CookieChain.referencePattern,
              validator: { Validators.secretValue($0) }, replacesCaptureGroup: true,
-             lateMatcher: { CookieChain.ranges(in: $0) }),
+             lateMatcher: { CookieChain.scannerRanges(in: $0) }),
         // Set-Cookie: only the first pair is the cookie; the rest are attributes (Path=/).
         Rule(name: "SECRET",
              pattern: #"\bSet-Cookie["']?[ \t]*:[ \t]*["']?[^\s=;,"]{1,256}="# + CookieChain.valuePattern,
