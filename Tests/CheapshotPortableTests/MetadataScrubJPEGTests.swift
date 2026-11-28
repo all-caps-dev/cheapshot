@@ -788,6 +788,24 @@ final class MetadataScrubJPEGTests: XCTestCase {
     // baseline and progressive JPEGs in sRGB, Display P3 and gray, small and about 1000 px, then
     // requires that strip succeeds, check is clean on the result, the ICC profile survives where
     // ImageIO wrote one, and the result decodes at the right size. No Vision.
+    /// The first SOFn marker byte (C0 to CF, except C4, C8 and CC), found by walking segment
+    /// lengths from SOI. nil if the walk breaks first.
+    private func frameMarker(_ data: Data) -> UInt8? {
+        let b = [UInt8](data)
+        guard b.count >= 4, b[0] == 0xFF, b[1] == 0xD8 else { return nil }
+        var i = 2
+        while i + 4 <= b.count {
+            guard b[i] == 0xFF else { return nil }
+            let m = b[i + 1]
+            if m == 0xFF { i += 1; continue }                      // fill byte before a marker
+            if (0xC0...0xCF).contains(m) && ![0xC4, 0xC8, 0xCC].contains(m) { return m }
+            let len = Int(b[i + 2]) << 8 | Int(b[i + 3])
+            guard len >= 2 else { return nil }
+            i += 2 + len
+        }
+        return nil
+    }
+
     func testRealImageIOEncodesStripCleanly() throws {
         let spaces: [(String, CFString, Bool)] = [("sRGB", CGColorSpace.sRGB, false),
                                                   ("Display P3", CGColorSpace.displayP3, false),
@@ -801,10 +819,9 @@ final class MetadataScrubJPEGTests: XCTestCase {
                     let jpeg = try encodeJPEG(image, progressive: progressive)
                     // The frame marker proves which kind ImageIO wrote, so the progressive case
                     // cannot quietly run baseline twice.
-                    let sof2 = jpeg.range(of: Data([0xFF, 0xC2])) != nil
-                    let sof0 = jpeg.range(of: Data([0xFF, 0xC0])) != nil
-                    XCTAssertEqual(sof2, progressive, "\(label): wrong frame type")
-                    XCTAssertEqual(sof0, !progressive, "\(label): wrong frame type")
+                    // Walk segment headers from SOI to the first frame marker, so bytes inside APP1,
+                    // an ICC profile or a table can never be mistaken for one.
+                    XCTAssertEqual(frameMarker(jpeg), progressive ? 0xC2 : 0xC0, "\(label): wrong frame type")
                     XCTAssertFalse(S.check(jpeg).isEmpty, "\(label): ImageIO's own APP1 should be flagged")
                     let out = try S.strip(jpeg)
                     XCTAssertEqual(S.check(out), [], label)
