@@ -189,6 +189,48 @@ public enum PDFSource {
         #endif
     }
 
+    /// Largest side `renderCropBox` will raster, in pixels: 32,768 is about 227 inches at 144 DPI,
+    /// far past any real page. Stops the Int conversion trapping on an absurd box.
+    static let maxCropRenderSide: CGFloat = 32_768
+    /// Largest pixel count `renderCropBox` will raster: 100 megapixels is 400 MB of RGBA, still a
+    /// 69 x 69 inch page at 144 DPI. The side cap alone lets a square box ask for 4 GiB, which
+    /// the white fill then writes in full (jetsam on iOS), so the area is capped too.
+    static let maxCropRenderPixels: CGFloat = 100_000_000
+
+    /// What a viewer actually shows: the crop box at `dpi`, upright per /Rotate. This is separate
+    /// from the OCR render above, which reads the media box at `renderScale`; the flattened-PDF
+    /// redaction needs the viewer's frame, not the author's. As with `render`, `draw(with:to:)`
+    /// maps the box onto the current transform itself, origin and rotation included, so the only
+    /// transform added here is the scale. Returns nil for an empty box, a non-positive or non-finite
+    /// DPI, a raster wider or taller than `maxCropRenderSide` or over `maxCropRenderPixels` in all
+    /// (a document-controlled box can be absurd), or an unallocatable bitmap. nil means there is
+    /// no raster: a caller must refuse the page, never treat it as nothing to paint.
+    static func renderCropBox(page: PDFPage, dpi: CGFloat) -> CGImage? {
+        let crop = page.bounds(for: .cropBox)
+        guard crop.width > 0, crop.height > 0, dpi > 0, dpi.isFinite else { return nil }
+        let scale = dpi / 72
+        let quarterTurned = (((page.rotation % 360) + 360) % 360) % 180 == 90
+        let w = quarterTurned ? crop.height : crop.width
+        let h = quarterTurned ? crop.width : crop.height
+        // The crop box comes from the document, so a crafted page (`[0 0 1e20 1e20]`) can make
+        // these products too big for Int, and Int(_:) traps. Check them as floats first, and cap
+        // each side and the area, so an absurd box is a refusal (nil), not a crash or a huge allocation.
+        let pw = (w * scale).rounded(), ph = (h * scale).rounded()
+        guard pw.isFinite, ph.isFinite, pw <= Self.maxCropRenderSide, ph <= Self.maxCropRenderSide,
+              pw * ph <= Self.maxCropRenderPixels else { return nil }
+        let width = Int(pw)
+        let height = Int(ph)
+        guard width > 0, height > 0,
+              let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        ctx.scaleBy(x: scale, y: scale)
+        page.draw(with: .cropBox, to: ctx)
+        return ctx.makeImage()
+    }
+
     /// The page on a white bitmap at `renderScale`. `draw(with:to:)` maps the media box onto the
     /// current transform itself, origin and rotation included, so the only transform this adds is
     /// the scale; translating by the box origin as well would shift a non-zero-origin page twice.

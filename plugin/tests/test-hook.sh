@@ -662,6 +662,47 @@ o=$(input /tmp/shot.png | FAKE_EXIT=2 run_hook 2>/dev/null); denied "other exit 
 o=$(input /tmp/report.pdf 1-2 | FAKE_EXIT=2 run_hook 2>/dev/null)
 [ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] && pass "other exit 2 on a PDF still fails open in default mode" || fail "other exit 2 PDF: $o"
 
+# 14b. CHE-134: with no temp file (mktemp fails) the hook cannot read the binary's stderr, so it
+# cannot tell a broken rules file from any other failure. With CHEAPSHOT_RULES set, a failed PDF
+# read is denied in default mode too. Without it, or with a temp file, the PDF default is unchanged.
+rules_err='cheapshot: rules file: unknown preset "nope"'
+notmp=/nonexistent/cheapshot-test
+fresh
+o=$(input /tmp/report.pdf | TMPDIR=$notmp CHEAPSHOT_RULES=/x.json FAKE_EXIT=2 FAKE_STDERR="$rules_err" run_hook 2>/dev/null)
+fail_closed "no temp file, broken rules, PDF probe" "CHEAPSHOT_RULES"
+fresh
+o=$(input /tmp/report.pdf 1-2 | TMPDIR=$notmp CHEAPSHOT_RULES=/x.json FAKE_EXIT=2 FAKE_STDERR="$rules_err" run_hook 2>/dev/null)
+fail_closed "no temp file, broken rules, PDF with pages" "CHEAPSHOT_RULES"
+fresh
+o=$(input /tmp/report.pdf 1-2 | TMPDIR=$notmp CHEAPSHOT_RULES=/x.json FAKE_OLD=1 FAKE_EXIT=2 FAKE_STDERR="$rules_err" run_hook 2>/dev/null)
+fail_closed "no temp file, broken rules, old binary retry" "CHEAPSHOT_RULES"
+grep -qx -- '--all-rules --json --stats --pages 1-2 /tmp/report.pdf' "$FAKE_LOG" && grep -qx -- '--json --stats --pages 1-2 /tmp/report.pdf' "$FAKE_LOG" \
+  && pass "no temp file, broken rules, old binary: tried with the flag, then without" || fail "no temp file old binary argv: $(cat "$FAKE_LOG")"
+# Controls: the new deny fires only when both conditions hold and the run failed.
+fresh
+o=$(input /tmp/report.pdf 1-2 | TMPDIR=$notmp CHEAPSHOT_RULES= FAKE_EXIT=1 run_hook 2>/dev/null)
+[ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] && grep -qx -- '--note-passthrough error' "$FAKE_LOG" \
+  && pass "no temp file, no CHEAPSHOT_RULES: PDF still fails open" || fail "no temp file, no rules var: $o $(cat "$FAKE_LOG")"
+fresh
+o=$(input /tmp/report.pdf 1-2 | CHEAPSHOT_RULES=/x.json FAKE_EXIT=1 run_hook 2>/dev/null)
+[ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] && pass "temp file, CHEAPSHOT_RULES set, other failure: PDF still fails open" || fail "temp file, rules var, other failure: $o"
+fresh
+o=$(input /tmp/report.pdf 1-2 | TMPDIR=$notmp CHEAPSHOT_RULES=/x.json run_hook 2>/dev/null)
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in *"contact [EMAIL]"*) pass "no temp file, CHEAPSHOT_RULES set, good run: redacted text";; *) fail "no temp file good run: $o";; esac
+fresh
+o=$(input /tmp/shot.png | TMPDIR=$notmp CHEAPSHOT_RULES=/x.json FAKE_EXIT=2 FAKE_STDERR="$rules_err" run_hook 2>/dev/null); denied "no temp file, broken rules, image"
+fresh
+o=$(input /tmp/report.pdf 1-2 | TMPDIR=$notmp CHEAPSHOT_STRICT=1 CHEAPSHOT_RULES=/x.json FAKE_EXIT=2 FAKE_STDERR="$rules_err" run_hook 2>/dev/null); denied "no temp file, broken rules, strict PDF"
+# The variable unset (not just empty): the PDF default is unchanged and the hook still exits 0.
+fresh
+o=$(unset CHEAPSHOT_RULES; input /tmp/report.pdf 1-2 | TMPDIR=$notmp FAKE_EXIT=1 run_hook 2>/dev/null); code=$?
+[ "$code" = 0 ] && [ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] \
+  && pass "no temp file, CHEAPSHOT_RULES unset: PDF still fails open, exit 0" || fail "no temp file, rules var unset: code $code $o"
+# The third failed() call site: unreadable output on a PDF, no temp file, CHEAPSHOT_RULES set.
+fresh
+o=$(input /tmp/report.pdf 1-2 | TMPDIR=$notmp CHEAPSHOT_RULES=/x.json FAKE_RAW='not json' run_hook 2>/dev/null)
+fail_closed "no temp file, CHEAPSHOT_RULES set, unreadable PDF output" "CHEAPSHOT_RULES"
+
 # 15. CS-03: the result shape, not the file name, decides PDF. A PDF result carries
 # .source.pages; an image result does not. A x.pdf holding an image gets the NOV-160 checks;
 # a .png holding a PDF result is handled as a PDF.
