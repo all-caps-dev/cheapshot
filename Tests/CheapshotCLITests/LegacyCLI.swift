@@ -10,6 +10,8 @@
 // CLI did before step 1, so the comparison covers both steps.
 //
 // Only the commands step 2 touches are here: image and PDF files, --newest and --text.
+//
+// Deleted after the v0.7.0 release, when PipelineParityTests no longer needs a "before" side.
 import Foundation
 import AppKit
 import CheapshotCore
