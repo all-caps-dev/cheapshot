@@ -43,7 +43,7 @@ grep -q 'runs-on: ubuntu-latest' $n || { echo "npm-publish.yml must run on a Git
 if grep -q 'NODE_AUTH_TOKEN\|NPM_TOKEN' $n; then echo "npm-publish.yml must not use a stored npm token"; exit 1; fi
 # CHE-136: the redact engine's per-suite floors run in the macOS test job (gating) and in the
 # windows-core job (gating once `windows-core` joins the `gating` list below). A step with
-# continue-on-error or an if: does not gate. CHE-135: the test job has a time limit, so a hung
+# continue-on-error, an if: (on the step or the job) or extra shell around the script does not gate. CHE-135: the test job has a time limit, so a hung
 # test cannot hold the runner for the 6-hour default.
 ruby -ryaml -e '
   y = begin; YAML.load_file(ARGV[0], aliases: true); rescue ArgumentError; YAML.load_file(ARGV[0]); end
@@ -55,9 +55,12 @@ ruby -ryaml -e '
     if j.nil? then bad << "#{job}: job missing"; next; end
     must_gate = gating.include?(job)
     bad << "#{job}: job-level continue-on-error" if must_gate && j.key?("continue-on-error") && j["continue-on-error"] != false
+    bad << "#{job}: job-level if: (the job could be skipped)" if must_gate && j.key?("if")
     steps = (j["steps"] || []).select { |s| s["run"].to_s.include?(script) }
     bad << "#{job}: no step runs #{script}" if steps.empty?
     steps.each do |s|
+      # Exactly the script: `|| true`, `; exit 0` or an echo would mention it and gate nothing.
+      bad << "#{job}: the #{script} step must run exactly #{script}" unless s["run"].to_s.strip == script
       bad << "#{job}: the #{script} step must gate (no continue-on-error)" if must_gate && s.key?("continue-on-error") && s["continue-on-error"] != false
       bad << "#{job}: the #{script} step must not be conditional (no if:)" if s.key?("if")
       bad << "#{job}: the #{script} step needs shell: #{shell}" if shell && s["shell"] != shell
