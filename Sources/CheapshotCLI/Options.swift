@@ -544,6 +544,9 @@ extension Options {
         case (nil, true): destination = .beside
         }
         guard !positional.isEmpty else { throw UsageError(message: "redact needs at least one file") }
+        // Same slip as an empty --out-dir: an unset $F in `redact --beside "$F"` is "", which
+        // would resolve to the current directory. Checked after the loop so "--" is covered too.
+        guard !positional.contains("") else { throw UsageError(message: "redact: a file name must not be empty") }
 
         var r = RedactOptions(paths: positional, destination: destination)
         r.onClash = onClash ?? RedactDefaults.onClash   // Q2 pick when --on-clash was not given

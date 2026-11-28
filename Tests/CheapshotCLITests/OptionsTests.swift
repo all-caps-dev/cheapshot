@@ -432,6 +432,14 @@ extension OptionsTests {
         assertUsage(["--beside", "--out-dir", "", "a.png"], contains: "--out-dir must not be empty")
     }
 
+    // Review fix: an empty file name is the same unset-variable slip (`redact --beside "$F"`),
+    // before or after "--", alone or next to a real file.
+    func testRedactRefusesEmptyFileName() {
+        assertUsage(["--beside", ""], contains: "a file name must not be empty")
+        assertUsage(["--beside", "a.png", ""], contains: "a file name must not be empty")
+        assertUsage(["--beside", "--", ""], contains: "a file name must not be empty")
+    }
+
     // Review fix: a repeated flag with a different value is a guess we refuse, like --out-dir.
     func testRedactRepeatedOnClashOrRulesMustAgree() throws {
         assertUsage(["--beside", "--on-clash", "skip", "--on-clash", "error", "a.png"],
