@@ -77,6 +77,8 @@ final class OutputNamingTests: XCTestCase {
         "%2E%2E%2Fx.png", "a%2Fb.png", "50%20off.png", "a%07b.png", "%2e%2e.png",
         "a\nb.png", "a\tb.png", "a\u{2028}b.png", "a\u{2029}b.png", "a\u{7F}b.png", "a\u{85}b.png",
         "README", "x.txt", ".png", "x.png.", "..", ".",
+        "a\\b.png", "a:b.png", "\u{1E9E}.png", "\u{DF}.png", "SS.png",
+        String(repeating: "a", count: 238) + ".png", String(repeating: "a", count: 243) + ".png",
     ]
 
     // MARK: T1, rule 22
@@ -206,6 +208,17 @@ final class OutputNamingTests: XCTestCase {
         XCTAssertEqual(Array(OutputNaming.fold("cafe\u{301}.png").utf8), nfcBytes)
         XCTAssertEqual(Array(OutputNaming.fold("CAFE\u{301}.PNG").utf8), nfcBytes)
         XCTAssertEqual(Array(OutputNaming.fold("Caf\u{C9}.png").utf8), nfcBytes)
+
+        // German sharp s: capital ẞ (U+1E9E) and small ß are one name on APFS; ss and SS fold with
+        // them too here (APFS keeps ß and ss apart, so this only ever costs an extra -2). Upper then
+        // lower alone sends ẞ to ß but ß to ss, which split one APFS name into two keys.
+        let ss = Array("ss.png".utf8)
+        for spelling in ["\u{1E9E}.png", "\u{DF}.png", "ss.png", "SS.png", "Ss.png"] {
+            XCTAssertEqual(Array(OutputNaming.fold(spelling).utf8), ss, spelling)
+        }
+        XCTAssertEqual(names(checkedPlan([file("/a/\u{1E9E}.png"), file("/b/\u{DF}.png"), file("/c/ss.png"),
+                                          file("/d/SS.png")], .outDir(outDir))),
+                       ["\u{1E9E}-redacted.png", "\u{DF}-redacted-2.png", "ss-redacted-3.png", "SS-redacted-4.png"])
         XCTAssertNotEqual(OutputNaming.key(file("/x/a.png")), OutputNaming.key(file("/x/b.png")))
 
         // Two inputs from different folders whose names differ only by case: the second gets -2.
@@ -299,7 +312,8 @@ final class OutputNamingTests: XCTestCase {
     func testControlCharactersAndSeparatorsAreRefused() {
         // As text: every refused name gives nil from outputName.
         let refused = ["a\nb.png", "a\tb.png", "a\rb.png", "a\u{0}b.png", "a\u{2028}b.png", "a\u{2029}b.png",
-                       "a\u{7F}b.png", "a\u{85}b.png", "a\u{1B}b.png", ".", "..", "", "a/b.png", "/x.png"]
+                       "a\u{7F}b.png", "a\u{85}b.png", "a\u{1B}b.png", ".", "..", "", "a/b.png", "/x.png",
+                       "a\\b.png", "a:b.png", "C:x.png", "x.png:stream"]
         for name in refused {
             XCTAssertNil(OutputNaming.outputName(forInputName: name, sameFolder: false), name.debugDescription)
             XCTAssertNil(OutputNaming.outputName(forInputName: name, naming: .originalName, sameFolder: false),
@@ -308,7 +322,8 @@ final class OutputNamingTests: XCTestCase {
         // As inputs: badName, under every policy and both modes, and no candidates.
         // (Foundation turns NUL in a path into the literal text `%00`, so NUL is covered above as text.)
         for path in ["/in/a\nb.png", "/in/a\tb.png", "/in/a\u{2028}b.png", "/in/a\u{2029}b.png",
-                     "/in/a\u{7F}b.png", "/in/a\u{85}b.png", "/in/..", "/in/.", "/"] {
+                     "/in/a\u{7F}b.png", "/in/a\u{85}b.png", "/in/..", "/in/.", "/",
+                     "/in/a\\b.png", "/in/a:b.png"] {
             let input = file(path)
             for policy in ClashPolicy.allCases {
                 for mode in [OutputNaming.Mode.beside, .outDir(outDir)] {
@@ -325,6 +340,46 @@ final class OutputNamingTests: XCTestCase {
         // Spaces, unicode letters and punctuation are fine.
         XCTAssertEqual(OutputNaming.outputName(forInputName: "Résumé v2 (final, ok) #1.png", sameFolder: false)?.name,
                        "Résumé v2 (final, ok) #1-redacted.png")
+    }
+
+    func testNamesOver255BytesAreRefused() {
+        // APFS and most file systems cap a name at 255 bytes. A plan must never promise a write that
+        // publish cannot make, so a name that only fits before the marker is refused as badName.
+        let marker = "-redacted.png"   // 13 bytes after the stem
+        let fits = String(repeating: "a", count: 242)          // 242 + 13 = 255: the largest that fits
+        XCTAssertEqual(names(checkedPlan([file("/in/\(fits).png")], .outDir(outDir))), [fits + marker])
+        let tooLong = String(repeating: "a", count: 243)       // 256 bytes once marked
+        for policy in ClashPolicy.allCases {
+            for mode in [OutputNaming.Mode.beside, .outDir(outDir)] {
+                XCTAssertEqual(checkedPlan([file("/in/\(tooLong).png")], mode, onClash: policy), [.fail(.badName)],
+                               "\(policy) \(mode)")
+            }
+        }
+        XCTAssertEqual(OutputNaming.candidates(for: file("/in/\(tooLong).png"), mode: .outDir(outDir),
+                                               inputs: [], claimed: []), .failure(.badName))
+
+        // The counter makes names longer. Base 252 bytes: -2 to -9 give 254, -10 to -99 give 255, and
+        // -100 would be 256, so the list stops at -99 instead of offering names that cannot exist.
+        let input = file("/in/" + String(repeating: "a", count: 239) + ".png")
+        guard case .success(let list) = OutputNaming.candidates(for: input, mode: .outDir(outDir), inputs: [input],
+                                                                claimed: []) else {
+            return XCTFail("candidates failed")
+        }
+        XCTAssertEqual(list.count, 1 + 8 + 90)
+        XCTAssertEqual(list.last?.url.lastPathComponent, String(repeating: "a", count: 239) + "-redacted-99.png")
+        XCTAssertTrue(list.allSatisfy { $0.url.lastPathComponent.utf8.count <= 255 })
+        // All 99 taken: suffixExhausted, not a 256-byte -100.
+        let taken = list.map { $0.url.path }
+        XCTAssertEqual(names(checkedPlan([input], .outDir(outDir), exists: existing(taken))), ["fail:suffix_exhausted"])
+
+        // The byte count is taken on both the name as given and its decomposed (NFD) form, the longer
+        // one: macOS hands back NFD names, and HFS+ stores them that way. 127 x "é" is 254 bytes in
+        // NFC but 381 in NFD.
+        XCTAssertTrue(OutputNaming.fitsOnDisk(String(repeating: "a", count: 255)))
+        XCTAssertFalse(OutputNaming.fitsOnDisk(String(repeating: "a", count: 256)))
+        let accented = String(repeating: "\u{E9}", count: 127)
+        XCTAssertEqual(accented.utf8.count, 254)
+        XCTAssertFalse(OutputNaming.fitsOnDisk(accented))
     }
 
     // MARK: Q4

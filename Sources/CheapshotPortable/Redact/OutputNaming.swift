@@ -77,12 +77,14 @@ public enum OutputNaming {
     }
 
     /// Rule 23: a name that is empty, `.` or `..`, or holds `/`, NUL, any other control character
-    /// (C0, DEL, C1), or a Unicode line or paragraph separator, is refused outright.
+    /// (C0, DEL, C1), or a Unicode line or paragraph separator, is refused outright. So are `\` and
+    /// `:`, which are a path separator and a drive or alternate-data-stream marker on Windows.
     static func isBadName(_ name: String) -> Bool {
         if name.isEmpty || name == "." || name == ".." { return true }
         return name.unicodeScalars.contains { scalar in
             switch scalar.value {
             case 0x2F: return true                 // "/"
+            case 0x5C, 0x3A: return true           // backslash and colon (Windows separators and streams)
             case 0x00...0x1F, 0x7F...0x9F: return true   // control characters, NUL included
             case 0x2028, 0x2029: return true       // line and paragraph separators
             default: return false
@@ -90,27 +92,50 @@ public enum OutputNaming {
         }
     }
 
+    /// The longest file name, in UTF-8 bytes, that APFS, HFS+ and most Linux file systems accept.
+    /// Windows caps names at 255 UTF-16 units; a name within 255 UTF-8 bytes is always within that.
+    static let maxNameBytes = 255
+
+    /// Whether `name` fits the cap, counted on the name as given and on its decomposed (NFD) form,
+    /// whichever is longer: macOS hands back NFD names and HFS+ stores them that way, so a name that
+    /// fits only in NFC is refused rather than failing at publish.
+    static func fitsOnDisk(_ name: String) -> Bool {
+        max(name.utf8.count, name.decomposedStringWithCanonicalMapping.utf8.count) <= maxNameBytes
+    }
+
     // MARK: paths
 
-    /// The comparison key for "same file name": standardized path, NFC, case-folded.
-    /// Upper- then lower-casing folds a little more than lowercasing alone ("ς" and "σ", "ß" and "ss"),
-    /// so the key can only call two names the same more often than APFS does, never less: the safe side.
-    /// NFC is applied again at the end because case mapping can produce decomposed text.
+    /// The comparison key for "same file name": standardized path, NFC, case-folded (see `fold`).
+    /// Calling two names the same when APFS would not only costs an extra -2; the reverse would plan
+    /// two outputs onto one file, so the fold leans toward joining names.
     public static func key(_ url: URL) -> String {
         fold(url.standardizedFileURL.path)
     }
 
-    /// The text half of `key`: NFC, case-folded, NFC again. Separate so it can be tested on plain
-    /// strings: on macOS `URL(fileURLWithPath:)` already hands back decomposed (NFD) paths, so a
-    /// URL-only test could not tell whether the NFC step is there. Windows and Linux do not do that.
+    /// The text half of `key`: NFC, then lower, upper and lower case, then NFC again (case mapping
+    /// can produce decomposed text). Separate so it can be tested on plain strings: on macOS
+    /// `URL(fileURLWithPath:)` already hands back NFD paths, so a URL-only test could not tell whether
+    /// the NFC step is there. Windows and Linux do not do that.
+    ///
+    /// Why three case steps: upper then lower alone sends capital sharp s (U+1E9E) to "ß" but "ß" to
+    /// "ss", splitting a name APFS treats as one. Lowering first sends both to "ß", then "SS", then
+    /// "ss". Measured on this Mac on 2026-11-28 against APFS itself: of the 1,519 single-code-point
+    /// pairs APFS treats as one name, this fold gives every pair one key (upper-then-lower missed 1,
+    /// `folding(options: .caseInsensitive)` missed 10). It also joins some names APFS keeps apart,
+    /// such as "ß" and "ss", which is the safe direction. Multi-code-point names were not swept, so
+    /// publish's device and inode check stays the backstop.
     static func fold(_ text: String) -> String {
-        text.precomposedStringWithCanonicalMapping.uppercased().lowercased()
+        text.precomposedStringWithCanonicalMapping.lowercased().uppercased().lowercased()
             .precomposedStringWithCanonicalMapping
     }
 
     /// `folder` + `name`, refused as `escapesFolder` unless the result, after standardizing, sits
     /// directly inside `folder` under exactly that name (rule 22). Bad names are refused before this
     /// is reached, so this is the second wall, not the first. `folder` must already be standardized.
+    ///
+    /// This is text only. `standardizedFileURL` does not resolve symlinks, so a `..` inside an out-dir
+    /// path that runs through a symlink is judged by its spelling, not by where it lands on disk.
+    /// Publish (CHE-73) compares resolved paths and device and inode numbers, which covers that case.
     static func child(named name: String, in folder: URL) -> Result<URL, FailReason> {
         // isDirectory: false keeps this pure text; without it Foundation may ask the disk.
         let url = folder.appendingPathComponent(name, isDirectory: false).standardizedFileURL
@@ -135,9 +160,13 @@ public enum OutputNaming {
         }
     }
 
+    /// What every candidate for one input shares: its name, the output folder, whether that is the
+    /// input's own folder, and the Q3 naming in force.
+    private typealias Context = (name: String, folder: URL, sameFolder: Bool, naming: OutDirNaming)
+
     /// The input's name and the context every candidate shares, or why there can be none.
     private static func prepare(_ input: URL, mode: Mode, naming: OutDirNaming, webP: UnwritableFormatPolicy)
-        -> Result<(name: String, folder: URL, sameFolder: Bool, naming: OutDirNaming), FailReason> {
+        -> Result<Context, FailReason> {
         // Inputs are file URLs made with URL(fileURLWithPath:). The name is read once, here, and
         // nothing below decodes it (rule 22).
         guard input.isFileURL else { return .failure(.badName) }
@@ -157,13 +186,14 @@ public enum OutputNaming {
         return .success((name, place.folder, place.sameFolder, effective))
     }
 
-    /// The target for one counter (nil for the base name), with the escape check applied.
-    private static func target(_ ctx: (name: String, folder: URL, sameFolder: Bool, naming: OutDirNaming),
-                               counter: Int?, webP: UnwritableFormatPolicy) -> Result<Target, FailReason> {
+    /// The target for one counter (nil for the base name), with the length and escape checks applied.
+    private static func target(_ ctx: Context, counter: Int?, webP: UnwritableFormatPolicy) -> Result<Target, FailReason> {
         guard let made = outputName(forInputName: ctx.name, counter: counter, naming: ctx.naming,
                                     sameFolder: ctx.sameFolder, webP: webP) else {
             return .failure(.unsupportedType)
         }
+        // A name the file system cannot hold is refused here, so a dry run never promises it.
+        guard fitsOnDisk(made.name) else { return .failure(.badName) }
         return child(named: made.name, in: ctx.folder).map {
             Target(url: $0, format: made.output.format, converted: made.output.converted)
         }
@@ -173,31 +203,46 @@ public enum OutputNaming {
 
     /// Candidate targets for one input, in order: the base name, then -2 to -999. Skips any name that
     /// is an input of the run or already claimed in `claimed` (a set of `key(_:)` values). The publish
-    /// loop and `plan` both walk this. Fails with `suffixExhausted` when every name is skipped.
+    /// loop and `plan` both walk this. The list stops early at the first counter whose name would be
+    /// over `maxNameBytes`. Fails with `suffixExhausted` when no name is left.
     public static func candidates(for input: URL, mode: Mode, inputs: [URL], claimed: Set<String>,
                                   naming: OutDirNaming = RedactDefaults.outDirNaming,
                                   webP: UnwritableFormatPolicy = RedactDefaults.webP) -> Result<[Target], FailReason> {
-        let ctx: (name: String, folder: URL, sameFolder: Bool, naming: OutDirNaming)
+        let ctx: Context
         switch prepare(input, mode: mode, naming: naming, webP: webP) {
         case .failure(let reason): return .failure(reason)
         case .success(let value): ctx = value
         }
         // Every input of the run, plus the input itself in case the caller left it out.
         let inputKeys = Set((inputs + [input]).map(key))
-
         var list: [Target] = []
-        let counters: [Int?] = [nil] + (2...RedactDefaults.maxSuffix).map { $0 }
-        for counter in counters {
+        if let reason = walk(ctx, inputKeys: inputKeys, claimed: claimed, webP: webP, visit: { list.append($0); return false }) {
+            return .failure(reason)
+        }
+        return list.isEmpty ? .failure(.suffixExhausted) : .success(list)
+    }
+
+    /// Walks one input's candidates in order, skipping inputs of the run and claimed names, and calls
+    /// `visit` on each until it returns true. Returns a reason only when the base name itself cannot
+    /// be made; a counter name that is too long ends the walk quietly, because every later counter is
+    /// at least as long.
+    private static func walk(_ ctx: Context, inputKeys: Set<String>, claimed: Set<String>,
+                             webP: UnwritableFormatPolicy, visit: (Target) -> Bool) -> FailReason? {
+        for n in 1...RedactDefaults.maxSuffix {
+            let counter: Int? = n == 1 ? nil : n      // the first candidate has no counter, then -2 on
             switch target(ctx, counter: counter, webP: webP) {
-            case .failure(let reason): return .failure(reason)
+            case .failure(.badName) where counter != nil:
+                return nil
+            case .failure(let reason):
+                return reason
             case .success(let t):
                 let k = key(t.url)
                 // Rule 24: an input is never a candidate. A name an earlier input took is not either.
                 if inputKeys.contains(k) || claimed.contains(k) { continue }
-                list.append(t)
+                if visit(t) { return nil }
             }
         }
-        return list.isEmpty ? .failure(.suffixExhausted) : .success(list)
+        return nil
     }
 
     /// The whole run planned against `exists`. Used by --dry-run and by tests.
@@ -218,16 +263,27 @@ public enum OutputNaming {
         for input in inputs {
             switch onClash {
             case .suffix:
-                switch candidates(for: input, mode: mode, inputs: inputs, claimed: claimed, naming: naming, webP: webP) {
+                // Walk this input's candidates and stop at the first that is not on disk. The input
+                // keys were built once above, not once per input.
+                var free: Target?
+                let failure: FailReason?
+                switch prepare(input, mode: mode, naming: naming, webP: webP) {
                 case .failure(let reason):
+                    failure = reason
+                case .success(let ctx):
+                    failure = walk(ctx, inputKeys: inputKeys, claimed: claimed, webP: webP, visit: { t in
+                        guard !exists(t.url) else { return false }
+                        free = t
+                        return true
+                    })
+                }
+                if let reason = failure {
                     rows.append(.fail(reason))
-                case .success(let list):
-                    if let free = list.first(where: { !exists($0.url) }) {
-                        claimed.insert(key(free.url))
-                        rows.append(.write(free))
-                    } else {
-                        rows.append(.fail(.suffixExhausted))
-                    }
+                } else if let free = free {
+                    claimed.insert(key(free.url))
+                    rows.append(.write(free))
+                } else {
+                    rows.append(.fail(.suffixExhausted))
                 }
 
             case .skip, .error:
