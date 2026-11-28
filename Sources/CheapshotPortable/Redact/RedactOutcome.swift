@@ -18,7 +18,8 @@ public enum RefusedReason: String, Equatable, CaseIterable, Sendable {
 public struct RedactFacts: Equatable, Sendable {
     /// Lines in the checked layout read at the floor, after its retry.
     public var checkedLineCount: Int
-    /// Most lines any confidence-0 pass saw, re-reads of the output included.
+    /// Most lines any confidence-0 pass saw, re-reads of the output included. Contract for callers:
+    /// `anyPassLineCount >= checkedLineCount`. Facts that break it are refused as unread.
     public var anyPassLineCount: Int
     public var retried: Bool
     public var screenshotLike: Bool
@@ -80,10 +81,12 @@ public enum RedactOutcome: Equatable, Sendable {
         f.blank && f.anyPassLineCount == 0 && policy.blankScreenshot == .write
     }
 
-    /// Facts that cannot come from a real read: a count below zero, or a checked read that saw more
-    /// lines than the confidence-0 passes did. The checked read is those passes filtered at the floor,
-    /// so `anyPassLineCount >= checkedLineCount` always holds for honest facts; without this, rows 2
-    /// and 8 (which key only on `anyPassLineCount`) would call a photo with checked lines "no_text".
+    /// Facts that break the caller contract: a count below zero, or a checked read that saw more
+    /// lines than the confidence-0 passes did. The checked read keeps only lines at the floor, so
+    /// honest facts have `anyPassLineCount >= checkedLineCount`. It is a separate Vision run, so in
+    /// principle it could see more and honest facts would be refused here; that fails closed. Without
+    /// this, rows 2 and 8 (which key only on `anyPassLineCount`) would call a photo with checked lines
+    /// "no_text".
     /// Masker's gate fails closed on anything that is not a confirmed read, so this does too: such
     /// facts are refused as unread, never written.
     private static func hasMalformedFacts(_ f: RedactFacts) -> Bool {

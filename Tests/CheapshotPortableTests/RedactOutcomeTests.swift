@@ -1,7 +1,7 @@
 // Swift. Tests for the redact engine's one decision, `RedactOutcome.decide` (CHE-56).
 // Every test passes its policy explicitly, so flipping a pick in RedactDefaults moves only
-// RedactDefaultsTests. The exhaustive tests walk every Bool, line counts 0 and 1, box counts
-// 0 and 1, and all four policy combinations.
+// RedactDefaultsTests. The exhaustive tests walk every Bool, -1, 0, 1 and 3 for each count, and
+// every policy combination.
 import XCTest
 @testable import CheapshotPortable
 
@@ -14,7 +14,7 @@ private func facts(checked: Int = 1, anyPass: Int = 1, retried: Bool = false, sc
                 verifyClean: verify, metadataClean: metadata)
 }
 
-/// Every combination of facts the exhaustive tests walk: 6 Bools, and -1, 0, 1 for each count.
+/// Every combination of facts the exhaustive tests walk: 6 Bools, and -1, 0, 1, 3 for each count.
 /// -1 is a count no caller should send; it must never write.
 private let allFacts: [RedactFacts] = {
     var out: [RedactFacts] = []
@@ -171,6 +171,31 @@ final class RedactOutcomeTests: XCTestCase {
         for policy in allPolicies {
             XCTAssertEqual(RedactOutcome.decide(photo, policy: policy), .refused(.unread), "\(policy)")
         }
+    }
+
+    /// Helper-free invariants over the whole walk (review of #46), so a weaker rule copied into both
+    /// production and the test helper cannot pass: anything written has honest counts, and no_text or
+    /// blank is written only when no pass saw a line and nothing was painted.
+    func testWrittenOutcomesHaveHonestCounts() {
+        var written = 0, empty = 0
+        for policy in allPolicies {
+            for f in allFacts {
+                let outcome = RedactOutcome.decide(f, policy: policy)
+                guard outcome.isWritable else { continue }
+                written += 1
+                XCTAssertTrue(f.checkedLineCount >= 0 && f.anyPassLineCount >= 0 && f.boxCount >= 0,
+                              "written with a negative count: \(outcome) \(f) \(policy)")
+                XCTAssertGreaterThanOrEqual(f.anyPassLineCount, f.checkedLineCount,
+                                            "written with anyPass below checked: \(outcome) \(f) \(policy)")
+                if outcome == .written(.noText) || outcome == .written(.blank) {
+                    empty += 1
+                    XCTAssertTrue(f.checkedLineCount == 0 && f.anyPassLineCount == 0 && f.boxCount == 0,
+                                  "\(outcome) with lines or boxes: \(f) \(policy)")
+                }
+            }
+        }
+        XCTAssertGreaterThan(written, 0)
+        XCTAssertGreaterThan(empty, 0)
     }
 
     /// The six MaskGateTests cases (CheapshotCoreTests, #29), same expectations, through the mask policy.

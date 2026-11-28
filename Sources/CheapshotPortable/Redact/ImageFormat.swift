@@ -5,12 +5,15 @@ import Foundation
 
 /// The formats written in place.
 ///
-/// Decision (review of #46), binding on every encoder PR: GIF and TIFF can hold several frames or
-/// pages, but OCR, masking and verify all work on one decoded `CGImage`. An encoder must never write
-/// the masked first frame and copy frames or pages 2 and later through unchanged: those would reach
-/// the model unredacted and verify would never see them. A GIF or TIFF source with more than one
-/// frame or page is either refused, or sent through the Q4 PNG conversion (one frame, like the
-/// read-only types). It is never written in place.
+/// Decision (review of #46), binding on every encoder PR: OCR, masking and verify all work on one
+/// decoded `CGImage`, but several formats here can hold more than one image: GIF frames, TIFF pages,
+/// APNG frames, HEIC sequences and bursts, and auxiliary images (gain maps, depth or alpha maps,
+/// thumbnails, JPEG MPO). The output is encoded only from the one masked image. An encoder must never
+/// copy any other image of the source through: it would reach the model unredacted and verify would
+/// never see it. A source whose decoder reports more than one image is either refused, or sent
+/// through the Q4 PNG conversion (one image, like the read-only types); it is never written in place
+/// with its extra images. `output(forSourceExtension:)` sees only an extension, so the encoder PR
+/// adds the image-count check and its test.
 public enum ImageFormat: String, Equatable, CaseIterable, Sendable {
     case png, jpeg, heic, tiff, gif, bmp
 
