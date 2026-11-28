@@ -155,7 +155,8 @@ for one run, and `--all-rules` ignores every preset and switch. See
 
 A run with any built-in rule off says so three ways: one stderr line
 (`cheapshot: 8 built-in rules are off (preset secrets-only)`), a `rules` key in
-`--json`, and `rules_off` on the ledger line. Switching `ROUTING` off also stops
+`--json` (not yet on a `--clipboard --clipboard-out --json` run that writes the
+clipboard; see [Use](/cheapshot/use/#redaction)), and `rules_off` on the ledger line. Switching `ROUTING` off also stops
 `BANK_ACCT` catching an account number that follows a routing number with no
 account word, so `BANK_ACCT` then shows as `partial (no MICR cue)`.
 
@@ -165,8 +166,9 @@ malformed object exits 2. The default `rules.json` prints a stderr warning
 instead and keeps going. An unknown preset there means `everything` and an
 unknown rule name is ignored, so those mistakes redact more. Two do not: an
 unknown top-level key is ignored, so a misspelt `rules` drops every custom rule,
-and a default file that cannot be read runs the built-in rules only, without
-your custom rules. Through the hook or the MCP server that warning is easy to
+and a default file that cannot be read or parsed, or that has one invalid custom
+rule (a bad regex, a duplicate or badly formed name) or an unsupported version,
+runs the built-in rules only, without any of your custom rules. Through the hook or the MCP server that warning is easy to
 miss. If your custom rules matter, name the file with `$CHEAPSHOT_RULES` so a
 mistake stops the run. An unknown `--preset` exits 2 either way. Rule names match in plain ASCII only, so a
 lookalike such as `ſecret` names nothing.
