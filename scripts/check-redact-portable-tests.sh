@@ -4,7 +4,7 @@
 # swift test exits 0 when a filter matches nothing, so the exit code alone proves nothing.
 # Each suite has its own floor, so a whole suite going missing fails even when the total looks
 # fine. Suites that have not landed yet have floor 0; the PR that adds one raises its floor.
-# Runs in the windows-core job in ci.yml (not gating until one green run there) and on macOS.
+# Gates the macOS test job in ci.yml (CHE-136). Also runs in the windows-core job, not gating there yet.
 #
 # Usage: scripts/check-redact-portable-tests.sh [filter]
 # The filter argument exists only to prove the guard: a filter that matches nothing must fail.
