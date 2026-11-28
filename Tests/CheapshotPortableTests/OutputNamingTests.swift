@@ -1,0 +1,428 @@
+// Swift. Tests for OutputNaming: where the redact command writes each copy and what it calls it.
+// Plan sections 3.7 and 4 (rules 22 to 24), P5 test table. Two traps from earlier attempts are
+// pinned here: a second percent-decode let `%2E%2E%2Fx.png` plan a file outside the out dir (T1),
+// and names compared case-sensitively let two inputs plan one APFS name (T8).
+//
+// Nothing here touches the disk: `exists` is a closure, and paths like /in and /out are never
+// created. URL(fileURLWithPath:) is how the CLI builds its inputs, so the tests build them the same way.
+import XCTest
+@testable import CheapshotPortable
+
+final class OutputNamingTests: XCTestCase {
+    // MARK: helpers
+
+    private func file(_ path: String) -> URL { URL(fileURLWithPath: path) }
+    private let outDir = URL(fileURLWithPath: "/out")
+    private let inDir = URL(fileURLWithPath: "/in")
+    private let allNamings: [OutDirNaming] = [.redactedSuffix, .originalName, .originalUnlessSameFolder]
+
+    /// The folder a write must land in, worked out here independently of the code under test.
+    private func expectedFolder(for input: URL, mode: OutputNaming.Mode) -> String {
+        switch mode {
+        case .beside: return input.deletingLastPathComponent().standardizedFileURL.path
+        case .outDir(let dir): return dir.standardizedFileURL.path
+        }
+    }
+
+    /// Runs `plan` and checks the two properties every plan must have, on every fixture in this file:
+    /// each write target is a direct child of its folder (T1, rule 22), and no write target is any
+    /// input of the run, compared case-folded and NFC (rule 24, M10).
+    @discardableResult
+    private func checkedPlan(_ inputs: [URL], _ mode: OutputNaming.Mode,
+                             onClash: ClashPolicy = .suffix, naming: OutDirNaming = .redactedSuffix,
+                             webP: UnwritableFormatPolicy = .writePNG,
+                             exists: @escaping (URL) -> Bool = { _ in false },
+                             file: StaticString = #filePath, line: UInt = #line) -> [OutputNaming.Planned] {
+        let planned = OutputNaming.plan(inputs: inputs, mode: mode, onClash: onClash, naming: naming,
+                                        webP: webP, exists: exists)
+        XCTAssertEqual(planned.count, inputs.count, "one row per input", file: file, line: line)
+        let inputKeys = Set(inputs.map(OutputNaming.key))
+        for (input, row) in zip(inputs, planned) {
+            guard case .write(let target) = row else { continue }
+            let folder = expectedFolder(for: input, mode: mode)
+            let name = target.url.lastPathComponent
+            XCTAssertFalse(name.contains("/"), "\(name) holds a separator", file: file, line: line)
+            XCTAssertFalse(name == "." || name == "..", "\(name) is a dot name", file: file, line: line)
+            XCTAssertEqual(target.url.path, (folder == "/" ? "" : folder) + "/" + name,
+                           "\(target.url.path) is not directly inside \(folder)", file: file, line: line)
+            XCTAssertEqual(target.url.standardizedFileURL.path, target.url.path,
+                           "\(target.url.path) changes when standardized", file: file, line: line)
+            XCTAssertFalse(inputKeys.contains(OutputNaming.key(target.url)),
+                           "\(target.url.path) is an input of the run", file: file, line: line)
+        }
+        return planned
+    }
+
+    /// The file name of a `.write` row, or a readable description of any other row.
+    private func names(_ planned: [OutputNaming.Planned]) -> [String] {
+        planned.map { row in
+            switch row {
+            case .write(let t): return t.url.lastPathComponent
+            case .skip(let existing): return "skip:" + existing.lastPathComponent
+            case .fail(let reason): return "fail:" + reason.rawValue
+            }
+        }
+    }
+
+    /// An `exists` closure for a set of paths, matched the way APFS matches names.
+    private func existing(_ paths: [String]) -> (URL) -> Bool {
+        let keys = Set(paths.map { OutputNaming.key(URL(fileURLWithPath: $0)) })
+        return { keys.contains(OutputNaming.key($0)) }
+    }
+
+    /// Every input name used anywhere in this file, gathered for the direct-child sweep.
+    private static let fixtureNames: [String] = [
+        "x.png", "Shot 1.JPG", "a.jpeg", "A.Jpeg", "x.webp", "x.HEIF", "a.b.c.png", "a-redacted.png",
+        "Shot.png", "shot.png", "caf\u{E9}.png", "cafe\u{301}.png",
+        "%2E%2E%2Fx.png", "a%2Fb.png", "50%20off.png", "a%07b.png", "%2e%2e.png",
+        "a\nb.png", "a\tb.png", "a\u{2028}b.png", "a\u{2029}b.png", "a\u{7F}b.png", "a\u{85}b.png",
+        "README", "x.txt", ".png", "x.png.", "..", ".",
+    ]
+
+    // MARK: T1, rule 22
+
+    func testLiteralPercentNamesAreKeptVerbatimAndStayInside() {
+        // Each name is a literal file name with a percent sign in it. It is taken once from
+        // lastPathComponent and never decoded again, so `%2E%2E%2F` stays text, not `../`.
+        let cases: [(String, String)] = [
+            ("%2E%2E%2Fx.png", "%2E%2E%2Fx-redacted.png"),
+            ("a%2Fb.png", "a%2Fb-redacted.png"),
+            ("50%20off.png", "50%20off-redacted.png"),
+            ("a%07b.png", "a%07b-redacted.png"),
+            ("%2e%2e.png", "%2e%2e-redacted.png"),
+        ]
+        for (name, want) in cases {
+            let input = file("/in/" + name)
+            XCTAssertEqual(input.lastPathComponent, name, "Foundation gives the literal name back")
+            XCTAssertEqual(OutputNaming.outputName(forInputName: name, sameFolder: false)?.name, want, name)
+            // Into an out dir and beside the input: both land directly in their folder, same name.
+            for (mode, folder) in [(OutputNaming.Mode.outDir(outDir), "/out"), (.beside, "/in")] {
+                let planned = checkedPlan([input], mode)
+                guard case .write(let target)? = planned.first else {
+                    return XCTFail("\(name) in \(mode): \(planned)")
+                }
+                XCTAssertEqual(target.url.path, folder + "/" + want, name)
+                XCTAssertEqual(target.url.lastPathComponent, want, name)
+            }
+        }
+    }
+
+    func testEveryPlannedTargetIsADirectChildOfItsFolder() {
+        // The sweep: every fixture name, both modes (plus an out dir written with a trailing slash
+        // and with a `..` in it), every clash policy, every Q3 value. checkedPlan asserts the
+        // direct-child and never-an-input properties on each write.
+        let inputs = Self.fixtureNames.map { file("/in/" + $0) }
+        let modes: [OutputNaming.Mode] = [.beside, .outDir(outDir), .outDir(inDir),
+                                          .outDir(file("/out/")), .outDir(file("/out/sub/.."))]
+        var writes = 0
+        for mode in modes {
+            for policy in ClashPolicy.allCases {
+                for naming in allNamings {
+                    for row in checkedPlan(inputs, mode, onClash: policy, naming: naming) {
+                        if case .write = row { writes += 1 }
+                    }
+                }
+            }
+        }
+        XCTAssertGreaterThan(writes, 0, "the sweep planned writes")
+
+        // The guard itself, which the public entry points cannot reach because bad names are
+        // refused first: a name that would leave the folder is escapesFolder, never a target.
+        let folder = outDir.standardizedFileURL
+        for bad in ["../x.png", "a/b.png", "..", ".", "/x.png", "a/../../x.png"] {
+            XCTAssertEqual(OutputNaming.child(named: bad, in: folder), .failure(.escapesFolder), bad)
+        }
+        XCTAssertEqual(OutputNaming.child(named: "x.png", in: folder), .success(file("/out/x.png")))
+        XCTAssertEqual(OutputNaming.child(named: "%2E%2E%2Fx.png", in: folder),
+                       .success(file("/out/%2E%2E%2Fx.png")))
+    }
+
+    // MARK: rule 24, M10
+
+    func testOutputNeverEqualsAnyInput() {
+        // Beside: `a.png` would become `a-redacted.png`, which is itself an input. Under suffix it
+        // moves on to -2; under skip and error it is refused as collidesWithInput, never written.
+        let a = file("/in/a.png"), aRedacted = file("/in/a-redacted.png")
+        let onDisk = existing(["/in/a.png", "/in/a-redacted.png"])
+        XCTAssertEqual(names(checkedPlan([a, aRedacted], .beside, exists: onDisk)),
+                       ["a-redacted-2.png", "a-redacted-redacted.png"])
+        for policy in [ClashPolicy.skip, .error] {
+            XCTAssertEqual(names(checkedPlan([a, aRedacted], .beside, onClash: policy, exists: onDisk)),
+                           ["fail:collides_with_input", "a-redacted-redacted.png"], "\(policy)")
+        }
+        // The plain beside name, with no clash, carries the marker (M10: never the input's own name).
+        XCTAssertEqual(names(checkedPlan([a], .beside)), ["a-redacted.png"])
+        // A case variant of an input still counts as that input (T8 meets M10).
+        let upper = file("/in/A-REDACTED.PNG")
+        XCTAssertEqual(names(checkedPlan([a, upper], .beside)), ["a-redacted-2.png", "A-REDACTED-redacted.png"])
+
+        // An out dir that is the input folder, spelled three ways, under every Q3 value and every
+        // clash policy. originalName maps a.png onto itself: suffix takes a-2.png, skip and error refuse.
+        for dir in [inDir, file("/in/"), file("/in/sub/..")] {
+            for naming in allNamings {
+                for policy in ClashPolicy.allCases {
+                    let got = names(checkedPlan([a, aRedacted], .outDir(dir), onClash: policy,
+                                                naming: naming, exists: onDisk))
+                    switch (naming, policy) {
+                    case (.originalName, .suffix):
+                        XCTAssertEqual(got, ["a-2.png", "a-redacted-2.png"], "\(dir.path) \(naming) \(policy)")
+                    case (.originalName, _):
+                        XCTAssertEqual(got, ["fail:collides_with_input", "fail:collides_with_input"],
+                                       "\(dir.path) \(naming) \(policy)")
+                    case (_, .suffix):
+                        XCTAssertEqual(got, ["a-redacted-2.png", "a-redacted-redacted.png"],
+                                       "\(dir.path) \(naming) \(policy)")
+                    case (_, _):
+                        XCTAssertEqual(got, ["fail:collides_with_input", "a-redacted-redacted.png"],
+                                       "\(dir.path) \(naming) \(policy)")
+                    }
+                }
+            }
+        }
+
+        // candidates never offers an input, whatever is claimed.
+        guard case .success(let list) = OutputNaming.candidates(for: a, mode: .outDir(inDir), inputs: [a, aRedacted],
+                                                                claimed: [], naming: .originalName) else {
+            return XCTFail("candidates failed")
+        }
+        XCTAssertEqual(list.first?.url.lastPathComponent, "a-2.png")
+        let inputKeys = Set([a, aRedacted].map(OutputNaming.key))
+        XCTAssertTrue(list.allSatisfy { !inputKeys.contains(OutputNaming.key($0.url)) })
+    }
+
+    // MARK: T8, rule 23
+
+    func testCaseAndNormalizationVariantsCollide() {
+        // The key folds case and normalization, the way APFS compares names.
+        XCTAssertEqual(OutputNaming.key(file("/x/Shot.png")), OutputNaming.key(file("/x/shot.png")))
+        XCTAssertEqual(OutputNaming.key(file("/X/SHOT.PNG")), OutputNaming.key(file("/x/shot.png")))
+        let nfc = file("/x/caf\u{E9}.png"), nfd = file("/x/cafe\u{301}.png")
+        // Swift's == already treats NFC and NFD as equal, so compare the bytes: the key is the same
+        // text whoever stores or compares it later.
+        XCTAssertEqual(Array(OutputNaming.key(nfc).utf8), Array(OutputNaming.key(nfd).utf8))
+        // The same on plain text, where no URL has normalized it first (macOS URLs hand back NFD;
+        // Windows and Linux keep what they were given). Both spellings fold to the NFC bytes.
+        let nfcBytes = Array("caf\u{E9}.png".utf8)
+        XCTAssertEqual(Array(OutputNaming.fold("cafe\u{301}.png").utf8), nfcBytes)
+        XCTAssertEqual(Array(OutputNaming.fold("CAFE\u{301}.PNG").utf8), nfcBytes)
+        XCTAssertEqual(Array(OutputNaming.fold("Caf\u{C9}.png").utf8), nfcBytes)
+        XCTAssertNotEqual(OutputNaming.key(file("/x/a.png")), OutputNaming.key(file("/x/b.png")))
+
+        // Two inputs from different folders whose names differ only by case: the second gets -2.
+        XCTAssertEqual(names(checkedPlan([file("/a/Shot.png"), file("/b/shot.png")], .outDir(outDir))),
+                       ["Shot-redacted.png", "shot-redacted-2.png"])
+        // NFC and NFD spellings of one name: the second gets -2.
+        XCTAssertEqual(names(checkedPlan([file("/a/caf\u{E9}.png"), file("/b/cafe\u{301}.png")], .outDir(outDir))),
+                       ["caf\u{E9}-redacted.png", "cafe\u{301}-redacted-2.png"])
+        // Beside, in one case-sensitive folder: same rule.
+        XCTAssertEqual(names(checkedPlan([file("/in/Shot.png"), file("/in/shot.png")], .beside)),
+                       ["Shot-redacted.png", "shot-redacted-2.png"])
+    }
+
+    // MARK: Q2 and the suffix counter
+
+    func testSuffixCountsTo999ThenFails() {
+        let input = file("/in/x.png")
+        // candidates: the base name, then -2 to -999, in order.
+        guard case .success(let list) = OutputNaming.candidates(for: input, mode: .outDir(outDir), inputs: [input],
+                                                                claimed: []) else {
+            return XCTFail("candidates failed")
+        }
+        XCTAssertEqual(list.count, RedactDefaults.maxSuffix)
+        XCTAssertEqual(list.first?.url.lastPathComponent, "x-redacted.png")
+        XCTAssertEqual(list.dropFirst().first?.url.lastPathComponent, "x-redacted-2.png")
+        XCTAssertEqual(list.last?.url.lastPathComponent, "x-redacted-999.png")
+        XCTAssertEqual(list.map { $0.url.lastPathComponent },
+                       ["x-redacted.png"] + (2...999).map { "x-redacted-\($0).png" })
+
+        // Everything up to -998 exists: the plan takes -999.
+        var taken = ["/out/x-redacted.png"] + (2...998).map { "/out/x-redacted-\($0).png" }
+        XCTAssertEqual(names(checkedPlan([input], .outDir(outDir), exists: existing(taken))), ["x-redacted-999.png"])
+        // -999 exists too: suffixExhausted, and nothing is written.
+        taken.append("/out/x-redacted-999.png")
+        XCTAssertEqual(names(checkedPlan([input], .outDir(outDir), exists: existing(taken))), ["fail:suffix_exhausted"])
+
+        // Every name claimed by earlier inputs: candidates itself reports suffixExhausted.
+        let claimed = Set(list.map { OutputNaming.key($0.url) })
+        XCTAssertEqual(OutputNaming.candidates(for: input, mode: .outDir(outDir), inputs: [input], claimed: claimed),
+                       .failure(.suffixExhausted))
+    }
+
+    func testSameBaseNameTwiceInOneRunClashes() {
+        // a/x.png and b/x.png into one out dir both want x-redacted.png. Nothing exists on disk yet;
+        // the clash is inside the run, so the second input sees the first one's claim.
+        let inputs = [file("/a/x.png"), file("/b/x.png")]
+        XCTAssertEqual(names(checkedPlan(inputs, .outDir(outDir))), ["x-redacted.png", "x-redacted-2.png"])
+        XCTAssertEqual(OutputNaming.plan(inputs: inputs, mode: .outDir(outDir), onClash: .skip, exists: { _ in false }),
+                       [.write(.init(url: file("/out/x-redacted.png"), format: .png, converted: false)),
+                        .skip(existing: file("/out/x-redacted.png"))])
+        XCTAssertEqual(names(checkedPlan(inputs, .outDir(outDir), onClash: .error)), ["x-redacted.png", "fail:clash"])
+        // Three of them: -3.
+        XCTAssertEqual(names(checkedPlan(inputs + [file("/c/X.png")], .outDir(outDir))),
+                       ["x-redacted.png", "x-redacted-2.png", "X-redacted-3.png"])
+        // A webp converted to PNG claims the same name as a real PNG.
+        XCTAssertEqual(names(checkedPlan([file("/a/x.png"), file("/b/x.webp")], .outDir(outDir))),
+                       ["x-redacted.png", "x-redacted-2.png"])
+        // Beside, two folders: no clash.
+        XCTAssertEqual(names(checkedPlan(inputs, .beside)), ["x-redacted.png", "x-redacted.png"])
+    }
+
+    func testSkipAndErrorPolicies() {
+        let input = file("/in/x.png")
+        let onDisk = existing(["/out/x-redacted.png"])
+        XCTAssertEqual(OutputNaming.plan(inputs: [input], mode: .outDir(outDir), onClash: .skip, exists: onDisk),
+                       [.skip(existing: file("/out/x-redacted.png"))])
+        XCTAssertEqual(OutputNaming.plan(inputs: [input], mode: .outDir(outDir), onClash: .error, exists: onDisk),
+                       [.fail(.clash)])
+        XCTAssertEqual(names(checkedPlan([input], .outDir(outDir), onClash: .suffix, exists: onDisk)),
+                       ["x-redacted-2.png"])
+        // An existing name matched case-insensitively is still a clash.
+        let upperOnDisk = existing(["/out/X-REDACTED.PNG"])
+        XCTAssertEqual(names(checkedPlan([input], .outDir(outDir), onClash: .error, exists: upperOnDisk)), ["fail:clash"])
+        // Nothing on disk: every policy writes the base name.
+        for policy in ClashPolicy.allCases {
+            XCTAssertEqual(names(checkedPlan([input], .outDir(outDir), onClash: policy)), ["x-redacted.png"], "\(policy)")
+        }
+        // The default follows RedactDefaults.onClash (Q2), the one constant to flip.
+        for exists in [onDisk, { _ in false }] {
+            XCTAssertEqual(OutputNaming.plan(inputs: [input], mode: .outDir(outDir), exists: exists),
+                           OutputNaming.plan(inputs: [input], mode: .outDir(outDir),
+                                             onClash: RedactDefaults.onClash, exists: exists))
+        }
+        XCTAssertEqual(OutputNaming.plan(inputs: [input], mode: .outDir(outDir), exists: onDisk),
+                       OutputNaming.plan(inputs: [input], mode: .outDir(outDir), onClash: .suffix, exists: onDisk),
+                       "Q2 option A today; edit RedactDefaultsTests if the pick changes")
+    }
+
+    // MARK: rule 23
+
+    func testControlCharactersAndSeparatorsAreRefused() {
+        // As text: every refused name gives nil from outputName.
+        let refused = ["a\nb.png", "a\tb.png", "a\rb.png", "a\u{0}b.png", "a\u{2028}b.png", "a\u{2029}b.png",
+                       "a\u{7F}b.png", "a\u{85}b.png", "a\u{1B}b.png", ".", "..", "", "a/b.png", "/x.png"]
+        for name in refused {
+            XCTAssertNil(OutputNaming.outputName(forInputName: name, sameFolder: false), name.debugDescription)
+            XCTAssertNil(OutputNaming.outputName(forInputName: name, naming: .originalName, sameFolder: false),
+                         name.debugDescription)
+        }
+        // As inputs: badName, under every policy and both modes, and no candidates.
+        // (Foundation turns NUL in a path into the literal text `%00`, so NUL is covered above as text.)
+        for path in ["/in/a\nb.png", "/in/a\tb.png", "/in/a\u{2028}b.png", "/in/a\u{2029}b.png",
+                     "/in/a\u{7F}b.png", "/in/a\u{85}b.png", "/in/..", "/in/.", "/"] {
+            let input = file(path)
+            for policy in ClashPolicy.allCases {
+                for mode in [OutputNaming.Mode.beside, .outDir(outDir)] {
+                    XCTAssertEqual(checkedPlan([input], mode, onClash: policy), [.fail(.badName)],
+                                   "\(path.debugDescription) \(policy)")
+                }
+            }
+            XCTAssertEqual(OutputNaming.candidates(for: input, mode: .outDir(outDir), inputs: [input], claimed: []),
+                           .failure(.badName), path.debugDescription)
+        }
+        // A non-file URL is not an input.
+        let web = URL(string: "https://example.com/x.png")!
+        XCTAssertEqual(OutputNaming.plan(inputs: [web], mode: .outDir(outDir), exists: { _ in false }), [.fail(.badName)])
+        // Spaces, unicode letters and punctuation are fine.
+        XCTAssertEqual(OutputNaming.outputName(forInputName: "Résumé v2 (final, ok) #1.png", sameFolder: false)?.name,
+                       "Résumé v2 (final, ok) #1-redacted.png")
+    }
+
+    // MARK: Q4
+
+    func testExtensionKeptLowercasedAndWebPMapsToPNG() {
+        let table: [(String, String, ImageFormat, Bool)] = [
+            ("Shot 1.JPG", "Shot 1-redacted.jpg", .jpeg, false),
+            ("a.jpeg", "a-redacted.jpeg", .jpeg, false),
+            ("A.Jpeg", "A-redacted.jpeg", .jpeg, false),
+            ("p.PNG", "p-redacted.png", .png, false),
+            ("t.TIF", "t-redacted.tif", .tiff, false),
+            ("x.webp", "x-redacted.png", .png, true),
+            ("x.HEIF", "x-redacted.png", .png, true),
+            ("x.avif", "x-redacted.png", .png, true),
+        ]
+        for (name, want, format, converted) in table {
+            let planned = checkedPlan([file("/in/" + name)], .outDir(outDir))
+            XCTAssertEqual(planned, [.write(.init(url: file("/out/" + want), format: format, converted: converted))], name)
+        }
+        // Under the refuse policy the read-only types cannot be written, and the policy reaches the plan.
+        for name in ["x.webp", "x.HEIF", "x.jxl"] {
+            XCTAssertEqual(checkedPlan([file("/in/" + name)], .outDir(outDir), webP: .refuse), [.fail(.unsupportedType)], name)
+            XCTAssertEqual(OutputNaming.candidates(for: file("/in/" + name), mode: .beside, inputs: [], claimed: [],
+                                                   webP: .refuse), .failure(.unsupportedType), name)
+        }
+        // Types the engine never writes, and names with no usable extension.
+        for name in ["x.txt", "x.pdf", "README", ".png", "x.png.", "x."] {
+            XCTAssertEqual(checkedPlan([file("/in/" + name)], .outDir(outDir)), [.fail(.unsupportedType)], name)
+        }
+        // The default follows RedactDefaults.webP (Q4).
+        XCTAssertEqual(OutputNaming.plan(inputs: [file("/in/x.webp")], mode: .outDir(outDir), exists: { _ in false }),
+                       OutputNaming.plan(inputs: [file("/in/x.webp")], mode: .outDir(outDir),
+                                         webP: RedactDefaults.webP, exists: { _ in false }))
+    }
+
+    // MARK: Q3
+
+    func testOutDirNamingPolicies() {
+        let input = file("/in/Shot.JPG")
+        func one(_ mode: OutputNaming.Mode, _ naming: OutDirNaming) -> [String] {
+            names(checkedPlan([input], mode, naming: naming, exists: existing([input.path])))
+        }
+        // A different folder: A keeps the marker, B and C use the original name (extension lowercased).
+        XCTAssertEqual(one(.outDir(outDir), .redactedSuffix), ["Shot-redacted.jpg"])
+        XCTAssertEqual(one(.outDir(outDir), .originalName), ["Shot.jpg"])
+        XCTAssertEqual(one(.outDir(outDir), .originalUnlessSameFolder), ["Shot.jpg"])
+        // The input's own folder: B's name is the input itself (case-folded), so it moves to -2;
+        // C falls back to the marker.
+        XCTAssertEqual(one(.outDir(inDir), .redactedSuffix), ["Shot-redacted.jpg"])
+        XCTAssertEqual(one(.outDir(inDir), .originalName), ["Shot-2.jpg"])
+        XCTAssertEqual(one(.outDir(inDir), .originalUnlessSameFolder), ["Shot-redacted.jpg"])
+        // The same folder spelled in another case (one folder on APFS) is still the same folder.
+        XCTAssertEqual(one(.outDir(file("/IN")), .originalUnlessSameFolder), ["Shot-redacted.jpg"])
+        XCTAssertEqual(one(.outDir(file("/IN")), .originalName), ["Shot-2.jpg"])
+        // Beside: Q3 is about --out-dir only, so every value keeps the marker.
+        for naming in allNamings {
+            XCTAssertEqual(one(.beside, naming), ["Shot-redacted.jpg"], "\(naming)")
+        }
+        // The default follows RedactDefaults.outDirNaming (Q3).
+        for mode in [OutputNaming.Mode.outDir(outDir), .outDir(inDir)] {
+            XCTAssertEqual(OutputNaming.plan(inputs: [input], mode: mode, exists: { _ in false }),
+                           OutputNaming.plan(inputs: [input], mode: mode, naming: RedactDefaults.outDirNaming,
+                                             exists: { _ in false }))
+        }
+    }
+
+    // MARK: Windows-gateable pure text
+
+    func testOutputNameIsPureText() {
+        typealias Row = (name: String, counter: Int?, naming: OutDirNaming, sameFolder: Bool, want: String?)
+        let rows: [Row] = [
+            ("Shot 1.JPG", nil, .redactedSuffix, false, "Shot 1-redacted.jpg"),
+            ("Shot 1.JPG", 2, .redactedSuffix, false, "Shot 1-redacted-2.jpg"),
+            ("Shot 1.JPG", 999, .redactedSuffix, true, "Shot 1-redacted-999.jpg"),
+            ("a.b.c.png", nil, .redactedSuffix, false, "a.b.c-redacted.png"),
+            ("x..png", nil, .redactedSuffix, false, "x.-redacted.png"),
+            ("Shot.png", nil, .originalName, false, "Shot.png"),
+            ("Shot.png", nil, .originalName, true, "Shot.png"),
+            ("Shot.png", 3, .originalName, true, "Shot-3.png"),
+            ("Shot.png", nil, .originalUnlessSameFolder, false, "Shot.png"),
+            ("Shot.png", nil, .originalUnlessSameFolder, true, "Shot-redacted.png"),
+            ("Shot.png", 2, .originalUnlessSameFolder, true, "Shot-redacted-2.png"),
+            ("x.webp", nil, .originalName, false, "x.png"),
+            ("x.txt", nil, .redactedSuffix, false, nil),
+            ("noext", nil, .redactedSuffix, false, nil),
+            ("x.png", 1, .redactedSuffix, false, nil),   // counters start at 2
+            ("x.png", 0, .redactedSuffix, false, nil),
+            ("x.png", -5, .redactedSuffix, false, nil),
+        ]
+        for r in rows {
+            let got = OutputNaming.outputName(forInputName: r.name, counter: r.counter, naming: r.naming,
+                                              sameFolder: r.sameFolder, webP: .writePNG)
+            XCTAssertEqual(got?.name, r.want, "\(r)")
+        }
+        XCTAssertEqual(OutputNaming.outputName(forInputName: "x.webp", sameFolder: false, webP: .writePNG)?.output,
+                       ImageFormat.Output(format: .png, fileExtension: "png", converted: true))
+        XCTAssertNil(OutputNaming.outputName(forInputName: "x.webp", sameFolder: false, webP: .refuse))
+        XCTAssertEqual(OutputNaming.outputName(forInputName: "a.JPEG", sameFolder: false)?.output,
+                       ImageFormat.Output(format: .jpeg, fileExtension: "jpeg", converted: false))
+    }
+}
