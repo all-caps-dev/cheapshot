@@ -12,7 +12,7 @@
 # how to fix it, or names `cheapshot allow` or CHEAPSHOT_PASSTHROUGH=1; the model's reason names
 # none of them. A path starting with "-" is read like any other, after "--". For a PDF, and for a
 # PDF over 20 pages, the default still lets the Read through (fail open) and says so in a
-# systemMessage. With CHEAPSHOT_STRICT=1 every failure denies (fail closed), so pixels never
+# systemMessage; a timeout asks instead (below). With CHEAPSHOT_STRICT=1 every failure denies (fail closed), so pixels never
 # reach the model unless a person chose that (CHEAPSHOT_PASSTHROUGH=1 for the session, or
 # `cheapshot allow <path>` from a terminal) or the image has no text to redact (Fleet #290 item
 # 4). "No text" passes only when the binary says so for a photo (ocr_status
@@ -30,9 +30,29 @@
 # and CHEAPSHOT_RULES is set: any failed read is then denied (CHE-134). (A broken default
 # rules.json never gets here: the binary warns and keeps its built-in rules.)
 #
+# A read that does not finish in time (CHE-144) is never passed through: Claude Code kills a hook
+# at the 120 s timeout in hooks.json and then runs the Read raw, so the hook gives all its binary
+# runs together a 100 s budget and stops the binary (and its children) when that is spent. Then,
+# and when the binary itself says Vision ran out of time (its own deadline or budget, PR #58), the
+# hook answers "ask" for an image and a PDF alike: Claude Code asks the user "cheapshot can't read
+# this PDF in time. Send it anyway?" (the real format name), and a system message says why and how
+# to run cheapshot directly. With CHEAPSHOT_STRICT=1 it is a plain deny with that hint. Neither is
+# recorded as a pass-through.
+#
 # Every pass-through of an image or PDF is recorded in the ledger as a zero-token line with a
 # reason and no path (`cheapshot --note-passthrough <reason>`). Needs jq.
 set -u
+# CHE-144: Claude Code kills a hook that passes its 120 s timeout (hooks.json) and then runs the
+# Read as if the hook had said nothing, so the file goes to the model raw. The hook therefore keeps
+# its own budget for every binary run together (probe, read, old-binary retry), counted from here:
+# 100 s, which leaves room for the poll, the kill and the answer. CHEAPSHOT_TEST_HOOK_BUDGET is
+# for the tests and can only shrink it (a whole number from 1 to 99; anything else is ignored).
+budget=100
+case "${CHEAPSHOT_TEST_HOOK_BUDGET:-}" in
+  ''|0*|*[!0-9]*) ;;
+  *) [ "$CHEAPSHOT_TEST_HOOK_BUDGET" -lt "$budget" ] 2>/dev/null && budget=$CHEAPSHOT_TEST_HOOK_BUDGET ;;
+esac
+deadline=$(($(date +%s) + budget))
 input=$(cat)
 strict=0
 [ "${CHEAPSHOT_STRICT:-0}" = "1" ] && strict=1
@@ -89,10 +109,136 @@ deny() {
     '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}, systemMessage: $m}'
 }
 
+# An ask (CHE-144): Claude Code shows the user $1 as a yes/no question; $2 is the user's message.
+# If jq fails, a fixed ask goes out instead: an empty reply would let the Read through unasked.
+ask() {
+  am="$2"; [ -n "${mask_note:-}" ] && am="$am $mask_note"
+  echo "$am" >&2
+  jq -n --arg r "$1" --arg m "$am" \
+    '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: $r}, systemMessage: $m}' \
+    || printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"cheapshot can'"'"'t read this file in time. Send it anyway?"},"systemMessage":"cheapshot: could not read this file in time."}'
+}
+
+# CHE-144: every binary run goes through bounded, which runs "$@" and kills it once the hook's
+# budget (deadline, above) is spent. POSIX sh, no timeout(1) (macOS has none): the command runs in
+# the background and a watchdog polls it once a second. Exit 124 means the budget ran out, before
+# the start or during the run; otherwise the command's own exit status. stdout and stderr are the
+# command's, so a caller's capture ($(...), 2>file, or the fd 3 swap with no temp file) is
+# unchanged; the watchdog has its streams on /dev/null so it never holds a capture open.
+
+# Every process below pid $1 (children, grandchildren...), from one ps listing, parents first.
+descendants() {
+  ps -A -o pid= -o ppid= 2>/dev/null | awk -v root="$1" '
+    { kid[NR] = $1; par[NR] = $2 }
+    END {
+      want[root] = 1; more = 1
+      while (more) {
+        more = 0
+        for (i = 1; i <= NR; i++)
+          if (!(kid[i] in want) && (par[i] in want)) { want[kid[i]] = 1; print kid[i]; more = 1 }
+      }
+    }'
+}
+
+# Waits while pid $1 runs; once the deadline passes, stops it and everything under it: SIGTERM,
+# then SIGKILL a second later for whatever is left. Under bash (macOS sh) the command has its own
+# process group (set -m in bounded), and the whole group is signalled too, so a child that was
+# already reparented is caught. dash gives a script no job control, so there the tree from ps is
+# what is signalled. The tree is listed before the first signal, while the parent links still hold.
+watchdog() {
+  trap - EXIT
+  while kill -0 "$1" 2>/dev/null; do
+    if [ "$(date +%s)" -ge "$deadline" ]; then
+      # Once killing starts, finish it: the caller's kill on this watchdog must not cut it short.
+      trap '' TERM
+      w_kids=$(descendants "$1")
+      w_pg=$(ps -o pgid= -p "$1" 2>/dev/null | tr -d ' ')
+      [ "$w_pg" = "$1" ] && kill -TERM "-$1" 2>/dev/null
+      kill -TERM "$1" $w_kids 2>/dev/null
+      sleep 1
+      [ "$w_pg" = "$1" ] && kill -KILL "-$1" 2>/dev/null
+      for w_p in "$1" $w_kids; do kill -0 "$w_p" 2>/dev/null && kill -KILL "$w_p" 2>/dev/null; done
+      exit 0
+    fi
+    sleep 1
+  done
+}
+
+bounded() {
+  b_left=$((deadline - $(date +%s)))
+  [ "$b_left" -gt 0 ] || return 124
+  set -m 2>/dev/null
+  "$@" </dev/null &
+  b_pid=$!
+  set +m 2>/dev/null
+  watchdog "$b_pid" </dev/null >/dev/null 2>&1 &
+  b_dog=$!
+  wait "$b_pid"
+  b_rc=$?
+  kill "$b_dog" 2>/dev/null
+  # A run that failed once the deadline had passed was stopped by the watchdog (or ran out with it).
+  if [ "$b_rc" != 0 ] && [ "$(date +%s)" -ge "$deadline" ]; then return 124; fi
+  return "$b_rc"
+}
+
+# True when the binary's stderr (on stdin) says Vision ran out of time: its own per-request
+# deadline or its per-read budget (PR #58, CHE-135), or an earlier request that never returned.
+# The binary prints "cheapshot: <path>: vision: ..." for an image and "cheapshot: vision: ..." for
+# a PDF page. The path must be exactly the one the hook passed, and the rest must start with one
+# of the known messages, so a file name that carries those words cannot turn another error (a
+# reinstall deny) into a timeout. A binary without #58 never prints these, so this is inert there.
+said_out_of_time() {
+  while IFS= read -r so_l || [ -n "$so_l" ]; do
+    case "$so_l" in
+      "cheapshot: $rpath: vision: "*) so_r=${so_l#"cheapshot: $rpath: vision: "} ;;
+      "cheapshot: vision: "*) so_r=${so_l#"cheapshot: vision: "} ;;
+      *) continue ;;
+    esac
+    case "$so_r" in
+      "the read used up its "*" s budget, so it was stopped"*|"no answer after "*" s, so the read was stopped"*|"an earlier request never returned, so no new one was started"*)
+        return 0 ;;
+    esac
+  done
+  return 1
+}
+
+# The format named in the timeout question. A run that timed out returns no result, so there is
+# no result shape to read (CS-03): the name comes from the extension, else "file".
+format_name() {
+  case "$ext" in
+    pdf) echo PDF ;; png) echo PNG ;; jpg|jpeg) echo JPEG ;; heic) echo HEIC ;; heif) echo HEIF ;;
+    gif) echo GIF ;; tif|tiff) echo TIFF ;; webp) echo WebP ;; bmp) echo BMP ;; *) echo file ;;
+  esac
+}
+
+# CHE-144 (Ryan: "C. Fail closed only"): cheapshot could not finish in time. $1 is "hook" (the
+# hook's budget ran out and it stopped the binary) or "binary" (the binary's own Vision deadline
+# or budget). Outside strict mode the user is asked, yes/no, whether to send the file raw;
+# strict mode denies. Never a silent pass, and not recorded as a pass-through (like a deny).
+out_of_time() {
+  fmt=$(format_name)
+  qpath=$(jq -rn --arg p "$cpath" '$p | @sh')
+  if [ "$1" = binary ]; then
+    why="cheapshot: could not read $path in time: Vision did not finish before cheapshot's own time limit."
+  else
+    why="cheapshot: could not read $path in time: the read passed the hook's $budget s budget, so the hook stopped it before Claude Code's 120 s hook timeout (which would send the file unredacted)."
+  fi
+  run="cheapshot $qpath"
+  [ "$ext" = pdf ] && run="$run (for a big PDF, a page range at a time: cheapshot --pages 1-5 $qpath)"
+  if [ "$strict" = 1 ]; then
+    deny "cheapshot could not read $path in time, and strict mode keeps the pixels out. Tell the user; do not retry another way." \
+         "$why Strict mode denied the Read. For the redacted text, run cheapshot directly in a terminal: $run"
+  else
+    ask "cheapshot can't read this $fmt in time. Send it anyway?" \
+        "$why Yes sends the $fmt to the agent as it is, with no redaction; no keeps it out. For the redacted text, run cheapshot directly in a terminal: $run"
+  fi
+  exit 0
+}
+
 # Record a pass-through in the ledger. Best effort: an older binary rejects the flag (exit 2),
-# and a missing binary cannot record anything.
+# and a missing binary cannot record anything. Bounded like every binary run (CHE-144).
 note() {
-  command -v cheapshot >/dev/null 2>&1 && cheapshot --note-passthrough "$1" >/dev/null 2>&1
+  command -v cheapshot >/dev/null 2>&1 && bounded cheapshot --note-passthrough "$1" >/dev/null 2>&1
   return 0
 }
 
@@ -226,7 +372,7 @@ mask_ok_jq='
 # or an upgrade inside the entry's 5-minute life). Closing that needs the binary to record its
 # version in the mask entry.
 mask_binary_ok() {
-  [ "$(cheapshot --version 2>/dev/null | head -n 1 | jq -Rr '{version: .}' 2>/dev/null | jq -r "$mask_ok_jq" 2>/dev/null)" = 1 ]
+  [ "$(bounded cheapshot --version 2>/dev/null | head -n 1 | jq -Rr '{version: .}' 2>/dev/null | jq -r "$mask_ok_jq" 2>/dev/null)" = 1 ]
 }
 oldmask=0
 mask_note=""
@@ -323,29 +469,43 @@ fi
 # With no temp file (mktemp failed, errf is /dev/null), stderr is caught in a variable for the
 # retry check instead, so an old binary still gets its retry and a PDF is not passed as pixels.
 # fd 3 carries stdout past the inner capture to the caller's $(...).
+#
+# Every run is bounded by the hook's budget (CHE-144). Exit 124: the budget ran out and the hook
+# stopped the binary. Exit 125: the binary failed and its stderr says Vision ran out of time
+# (said_out_of_time). Both are checked here, inside the caller's $(...), because the stderr in
+# cs_err never reaches the caller.
 cs_read() {
   if [ "$errf" = /dev/null ]; then
-    { cs_err=$(cheapshot --all-rules "$@" 2>&1 >&3 3>&-); } 3>&1
+    { cs_err=$(bounded cheapshot --all-rules "$@" 2>&1 >&3 3>&-); } 3>&1
     rc=$?
     if [ "$rc" = 2 ] && printf '%s\n' "$cs_err" | /usr/bin/grep -qx 'cheapshot: unknown option --all-rules'; then
-      cheapshot "$@"
+      { cs_err=$(bounded cheapshot "$@" 2>&1 >&3 3>&-); } 3>&1
       rc=$?
     fi
+    case "$rc" in 0|124) ;; *) printf '%s\n' "$cs_err" | said_out_of_time && rc=125 ;; esac
     return "$rc"
   fi
-  cheapshot --all-rules "$@" 2>"$errf"
+  bounded cheapshot --all-rules "$@" 2>"$errf"
   rc=$?
   if [ "$rc" = 2 ] && /usr/bin/grep -qx 'cheapshot: unknown option --all-rules' "$errf" 2>/dev/null; then
-    cheapshot "$@" 2>"$errf"
+    bounded cheapshot "$@" 2>"$errf"
     rc=$?
   fi
+  case "$rc" in 0|124) ;; *) said_out_of_time < "$errf" && rc=125 ;; esac
   return "$rc"
 }
 
 pages=$(printf '%s' "$input" | jq -r '.tool_input.pages // empty')
 if [ "$ext" = pdf ] && [ -z "$pages" ]; then
   # Cheap probe: one page, no ledger line, just to learn the page count.
-  probe=$(cs_read --json --no-ledger --pages 1-1 ${sep:+"$sep"} "$rpath") || failed "could not probe the page count (exit $?)."
+  probe=$(cs_read --json --no-ledger --pages 1-1 ${sep:+"$sep"} "$rpath")
+  pc=$?
+  case "$pc" in
+    0) ;;
+    124) out_of_time hook ;;
+    125) out_of_time binary ;;
+    *) failed "could not probe the page count (exit $pc)." ;;
+  esac
   count=$(printf '%s' "$probe" | jq -r '.results[0].source.pages // 0')
   if [ "$count" -gt 20 ] 2>/dev/null; then
     if [ "$strict" = 1 ]; then
@@ -365,6 +525,7 @@ else
   out=$(cs_read --json --stats ${sep:+"$sep"} "$rpath")
 fi
 code=$?
+case "$code" in 124) out_of_time hook ;; 125) out_of_time binary ;; esac
 [ "$code" = 0 ] || failed "could not read $path (exit $code)."
 
 printf '%s' "$out" | jq -e '.results | type == "array"' >/dev/null 2>&1 || failed "unreadable output for $path."
