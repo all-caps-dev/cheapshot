@@ -480,4 +480,55 @@ final class RedactorTests: XCTestCase {
         XCTAssertEqual(Redactor.lineKeepingToken("```\nx", name: "N"), "[N]\n[N]")
         XCTAssertEqual(Redactor.lineKeepingToken("a\n```\n\nb", name: "N"), "[N]\n```\n\n[N]")
     }
+
+    // CS-05 gap 4, Fable review: the line-keeping replacement splits lines on the UTF-16
+    // newline, as the fence-free reading does. Swift reads "\r\n" as one Character, so a split
+    // on the Character "\n" (a) turned an all-CRLF fence crossing into one token and (b) kept
+    // `~~~\r\nSECRET\r\n~~~` whole as one "fence line", secret in the clear while counted.
+    func testLineKeepingSplitsOnRealLinesWithCRLF() throws {
+        let m = GoldenTests.joinMarker
+        let hex = GoldenTests.assemble("b1946ac924" + m + "92d2347f2a")
+        let secret = GoldenTests.assemble("Zq7Wx" + m + "Vb9Np")
+        func newlines(_ s: String) -> Int { s.utf16.filter { $0 == 0x0A }.count }
+        let r = Redactor(customRules: try RuleFile.parse(try JSONSerialization.data(withJSONObject: [
+            ["name": "MYCREDS", "pattern": #"creds-begin\r?\n[0-9a-f]{20}"#],
+            ["name": "MIXED", "pattern": #"begin\n\w+\r\nend"#],
+        ])))
+        // (a) All CRLF: three lines stay three, the fence stays, each "\r" stays with its line.
+        let crlf = "creds-begin\r\n```\r\n" + hex
+        let a = r.redact(crlf)
+        XCTAssertEqual(a.text, "[MYCREDS]\r\n```\r\n[MYCREDS]")
+        XCTAssertEqual(newlines(a.text), newlines(crlf))
+        XCTAssertEqual(a.report.counts, ["MYCREDS": 1])
+        // (b) Mixed endings: only the real fence lines are kept; the secret's line is replaced.
+        let mixed = "begin\n~~~\r\n" + secret + "\r\n~~~\nend"
+        let b = r.redact(mixed)
+        XCTAssertFalse(b.text.contains(secret), b.text.debugDescription)
+        XCTAssertEqual(b.text, "[MIXED]\n~~~\r\n[MIXED]\r\n~~~\n[MIXED]")
+        XCTAssertEqual(newlines(b.text), newlines(mixed))
+        XCTAssertEqual(b.report.counts, ["MIXED": 1])
+        // Directly: a line of only "\r" stays, and a CRLF fence inside is kept with its "\r".
+        XCTAssertEqual(Redactor.lineKeepingToken("a\r\n\r\n```\r\nb", name: "N"), "[N]\r\n\r\n```\r\n[N]")
+        XCTAssertEqual(Redactor.lineKeepingToken("a\r\nb", name: "N"), "[N]\r\n[N]")
+    }
+
+    // CS-05 gap 4, Fable review: a text that ends in a run of fence lines reads, without them,
+    // exactly as one that ends in a single fence line, with no newline left at the end. A rule
+    // anchored at the end of the text (`\z`) then reads past one trailing fence or several.
+    func testTrailingFenceRunLeavesNoStrayNewline() throws {
+        XCTAssertEqual(Redactor.FenceFreeView("a\n```")?.text, "a")
+        XCTAssertEqual(Redactor.FenceFreeView("a\n```\n```")?.text, "a")
+        XCTAssertEqual(Redactor.FenceFreeView("a\n```\n~~~\n```")?.text, "a")
+        XCTAssertEqual(Redactor.FenceFreeView("```\n```")?.text, "")
+        XCTAssertEqual(Redactor.FenceFreeView("a\n```\nb\n```\n```")?.text, "a\nb")
+        let hex = "b1946ac924" + "92d2347f2a"
+        let r = Redactor(customRules: try RuleFile.parse(try JSONSerialization.data(withJSONObject: [
+            ["name": "ENDHEX", "pattern": #"[0-9a-f]{20}\z"#],
+        ])))
+        for tail in ["\n```", "\n```\n```", "\n```\n~~~\n```"] {
+            let out = r.redact(hex + tail)
+            XCTAssertEqual(out.text, "[ENDHEX]" + tail, "past \(tail.debugDescription)")
+            XCTAssertEqual(out.report.counts, ["ENDHEX": 1])
+        }
+    }
 }

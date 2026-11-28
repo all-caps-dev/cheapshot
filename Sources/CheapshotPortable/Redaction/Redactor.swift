@@ -298,15 +298,33 @@ public struct Redactor {
     /// fence-free reading never saw it, so it holds nothing the rule matched, and keeping it
     /// keeps the fenced block closed. An empty piece (the span starts or ends at a newline)
     /// stays empty. A span on one line is plain `[name]`.
+    ///
+    /// Lines are split on the UTF-16 newline (0x0A), exactly as ``FenceFreeView`` splits them,
+    /// not on the Character "\n": Swift reads "\r\n" as one Character, so a Character split
+    /// missed CRLF line breaks (three lines became one token) and could keep a run of lines
+    /// that starts and ends like a fence, secret inside, as one "fence line". A "\r" ending a
+    /// line stays after its `[name]`, and a line that is only "\r" stays as it is.
     static func lineKeepingToken(_ covered: Substring, name: String) -> String {
-        guard covered.contains("\n") else { return "[\(name)]" }
-        let lines = covered.split(separator: "\n", omittingEmptySubsequences: false)
-        return lines.enumerated().map { i, line -> String in
-            if line.isEmpty { return "" }
+        let units = Array(covered.utf16)
+        let newline: UInt16 = 0x0A, cr: UInt16 = 0x0D
+        guard units.contains(newline) else { return "[\(name)]" }
+        let lines = units.split(separator: newline, omittingEmptySubsequences: false)
+        var out: [UInt16] = []
+        out.reserveCapacity(units.count)
+        for (i, line) in lines.enumerated() {
+            if i > 0 { out.append(newline) }
+            let endsInCR = line.last == cr
+            let body = endsInCR ? line.dropLast() : line
             let interior = i > 0 && i < lines.count - 1
-            if interior && FenceFreeView.isFence(ArraySlice(Array(line.utf16))) { return String(line) }
-            return "[\(name)]"
-        }.joined(separator: "\n")
+            if body.isEmpty || (interior && FenceFreeView.isFence(line)) {
+                out += line                         // empty, or a whole fence line: as it is
+            } else {
+                out += "[\(name)]".utf16
+                if endsInCR { out.append(cr) }
+            }
+        }
+        // Whole lines only, split at 0x0A, so no surrogate pair is cut.
+        return String(decoding: out, as: UTF16.self)
     }
 
     /// Swift: a text with its code-fence lines removed, and the way back to the original's
@@ -335,13 +353,22 @@ public struct Redactor {
                 if Self.isFence(units[lineStart..<lineEnd]) {
                     if lineEnd < len {
                         removed.append(NSRange(location: lineStart, length: lineEnd + 1 - lineStart))
-                    } else if lineStart > 0 {
-                        // The last line: take the newline before it instead. When that newline
-                        // was already taken by a fence line just above, this one goes too.
-                        let start = removed.last.map { NSMaxRange($0) == lineStart ? lineStart : lineStart - 1 } ?? lineStart - 1
-                        removed.append(NSRange(location: start, length: lineEnd - start))
                     } else {
-                        removed.append(NSRange(location: 0, length: len))
+                        // The last line. It has no newline of its own, so the run of fence lines
+                        // it ends (the lines just above, removed with their newlines) gives back
+                        // the newline before the run instead: `a\n```\n```` reads `a`, as
+                        // `a\n```` does, never `a\n`, so a rule anchored at the end (`\z`)
+                        // reads the same past one trailing fence or several.
+                        var runStart = lineStart
+                        while let last = removed.last, NSMaxRange(last) == runStart {
+                            runStart = last.location
+                            removed.removeLast()
+                        }
+                        // The newline at runStart - 1 ends the kept line before the run (that
+                        // line is no fence, or it would be in the run). A text of fences only
+                        // reads empty.
+                        let start = runStart > 0 ? runStart - 1 : 0
+                        removed.append(NSRange(location: start, length: len - start))
                     }
                 }
                 if lineEnd == len { break }
