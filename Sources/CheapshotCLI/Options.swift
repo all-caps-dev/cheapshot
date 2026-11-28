@@ -431,7 +431,7 @@ extension Options {
         var o = Options(command: .help)   // placeholder command; CHE-75 sets .redact
         var outDir: String? = nil
         var beside = false
-        var onClash = RedactDefaults.onClash
+        var onClash: ClashPolicy? = nil   // nil until the flag is given; the default fills in at the end
         var quality = RedactDefaults.quality
         var dryRun = false
         var positional: [String] = []
@@ -456,6 +456,9 @@ extension Options {
             switch a {
             case "--out-dir":
                 let v = try value(a)
+                // An empty folder resolves to the current directory: an unset $OUT in
+                // `--out-dir "$OUT"` would quietly write wherever the caller happens to be.
+                guard !v.isEmpty else { throw UsageError(message: "redact: --out-dir must not be empty") }
                 // A control character could forge `wrote:` lines or a ledger line.
                 guard !v.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
                     throw UsageError(message: "redact: --out-dir must not contain control characters")
@@ -472,8 +475,18 @@ extension Options {
                 guard let p = ClashPolicy(rawValue: v) else {
                     throw UsageError(message: "redact: --on-clash takes suffix, skip or error: \(v)")
                 }
+                // Like --out-dir: the same value twice is fine, two different values is a guess.
+                if let earlier = onClash, earlier != p {
+                    throw UsageError(message: "redact: --on-clash given twice with different values")
+                }
                 onClash = p
-            case "--rules":    o.rulesPath = try value(a)
+            case "--rules":
+                let v = try value(a)
+                // Two different rule files would silently pick the last one; refuse instead.
+                if let earlier = o.rulesPath, earlier != v {
+                    throw UsageError(message: "redact: --rules given twice with different files")
+                }
+                o.rulesPath = v
             case "--min-conf":
                 let v = try value(a)
                 guard let n = Float(v), n.isFinite, n >= 0, n <= 1 else {
@@ -513,7 +526,7 @@ extension Options {
         guard !positional.isEmpty else { throw UsageError(message: "redact needs at least one file") }
 
         var r = RedactOptions(paths: positional, destination: destination)
-        r.onClash = onClash
+        r.onClash = onClash ?? RedactDefaults.onClash   // Q2 pick when --on-clash was not given
         r.quality = quality
         r.dryRun = dryRun
         return (o, r)

@@ -411,4 +411,26 @@ extension OptionsTests {
         XCTAssertEqual(try Options.parse(["--", "redact"]).command, .files(["redact"]))
         XCTAssertEqual(try Options.parse(["--json", "--", "redact", "--beside"]).command, .files(["redact", "--beside"]))
     }
+
+    // Review fix: an empty folder resolves to the current directory, so an unset $OUT in
+    // `--out-dir "$OUT"` would quietly write into wherever the caller happens to be.
+    func testRedactRefusesEmptyOutDir() {
+        assertUsage(["--out-dir", "", "a.png"], contains: "--out-dir must not be empty")
+        assertUsage(["--beside", "--out-dir", "", "a.png"], contains: "--out-dir must not be empty")
+    }
+
+    // Review fix: a repeated flag with a different value is a guess we refuse, like --out-dir.
+    func testRedactRepeatedOnClashOrRulesMustAgree() throws {
+        assertUsage(["--beside", "--on-clash", "skip", "--on-clash", "error", "a.png"],
+                    contains: "--on-clash given twice with different values")
+        assertUsage(["--beside", "--rules", "a.json", "--rules", "b.json", "a.png"],
+                    contains: "--rules given twice with different files")
+        // The same value twice is the same request.
+        XCTAssertEqual(try redact(["--beside", "--on-clash", "skip", "--on-clash", "skip", "a.png"]).redact.onClash, .skip)
+        XCTAssertEqual(try redact(["--beside", "--rules", "r.json", "--rules", "r.json", "a.png"]).shared.rulesPath, "r.json")
+        // An explicit value equal to the default, given twice, is still fine.
+        XCTAssertEqual(try redact(["--beside", "--on-clash", "suffix", "--on-clash", "suffix", "a.png"]).redact.onClash, .suffix)
+        // ...but the default does not count as a first value: one explicit flag is just a pick.
+        XCTAssertEqual(try redact(["--beside", "--on-clash", "error", "a.png"]).redact.onClash, .error)
+    }
 }
