@@ -2,7 +2,7 @@
 
 - macOS: Version 27.2.1 (Build 26B131)
 - CPU count (active processors): 12
-- Git commit (HEAD when measured): c334a04
+- Git commit (HEAD when measured): c334a04, on the PR #55 branch. Main squash-merges, so after the merge it is reachable with `git fetch origin pull/55/head`. The PR head, c40a5d8, changed only the report's wording for a JPEG series that does not agree exactly; a rerun there gave this same text apart from this line.
 - Rerun: CHEAPSHOT_MEASURE_OUT=$PWD/docs/measurements/loader-diff-2026-11.md swift test --filter LoaderDiffMeasurementTests
 - Compared: `ImageLoader.load(path:)` against the thumbnail-with-transform decode the mask loader used before CHE-65.
 - Test: Tests/CheapshotCoreTests/LoaderDiffMeasurementTests.swift
