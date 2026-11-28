@@ -13,10 +13,13 @@
 // and the totals are bounded across the file: DQT tables are 8-bit with no zero value and each
 // id 0 to 3 is defined once per file (at most 4 tables); each DHT (Tc, Th) pair is defined at
 // most once per run (a run is the segment space before the first scan or between two scans, so
-// at most 8 tables per run) and at most `maxDHTTables` times in the whole file.
-// A JFIF APP0 is kept only straight after SOI, and ICC APP2 chunks only before the frame header
-// and only when together they form exactly one profile (`isOneICCProfile`); otherwise every ICC
-// chunk is dropped.
+// at most 8 tables per run) and at most `maxDHTTables` times in the whole file, with no symbol
+// twice in one table; at most one DRI; at most `maxScans` scans. Frame and scan headers are
+// checked field by field (precision 8, 1 to 4 components, sampling 1 to 4, table ids 0 to 3,
+// scan selectors naming frame components, spectral and approximation values in range).
+// A JFIF APP0 is kept only straight after SOI, and an ICC APP2 only before the frame header and
+// only as one whole profile in a single chunk of at most `maxICCProfileBytes`
+// (`isOneICCProfile`); otherwise every ICC chunk is dropped.
 import Foundation
 
 public enum MetadataScrubJPEG {
@@ -118,13 +121,16 @@ public enum MetadataScrubJPEG {
     }
 
     // Totals across the file (review of 9428845: per-segment limits alone let 1000 DQT segments
-    // through). Each bound is far above what ImageIO writes, measured on macOS for baseline and
-    // progressive, RGB and gray, Display P3, Adobe RGB, Rec. 2020 and gray profiles: 2 DQT tables
-    // (ids 0 and 1), at most 4 DHT tables per run, at most 6 DHT tables per file (10 scans), and
-    // one ICC chunk of at most 4508 bytes. libjpeg's default progressive script defines about 10.
-    static let maxDHTTables = 16     // DHT tables in the whole file, across every segment and run
-    static let maxICCChunks = 16     // chunks in the one ICC profile kept (about 1 MB at most)
-    static let iccHeaderSize = 128   // an ICC profile header is 128 bytes
+    // through). The largest values seen in about 2,700 ImageIO encodes on macOS (13 colour
+    // spaces, baseline and progressive; review of 05c1441): 1 DRI, 2 DQT tables, 6 DHT tables per
+    // file and 4 per run, 10 scans, 4 frame components, and one ICC chunk (Display P3 536 bytes,
+    // gray 4,508). Each bound below leaves headroom over those maxima, not over every encoder:
+    // the input is our own encoder's output, and a file past a bound is refused, never trusted.
+    static let maxDHTTables = 12          // DHT tables in the whole file, across every segment and run
+    static let maxScans = 16              // SOS segments in the whole file
+    static let maxICCChunks = 1           // the canvas is sRGB; P3 and gray profiles fit one chunk
+    static let maxICCProfileBytes = 8192  // reassembled ICC profile size, header included
+    static let iccHeaderSize = 128        // an ICC profile header is 128 bytes
 
     /// Walks the whole input, appending each piece as it is understood, and throws at the first
     /// thing outside the grammar. `pieces` is inout so `check` keeps what came before a throw.
@@ -138,6 +144,8 @@ public enum MetadataScrubJPEG {
         var dqtIDs: UInt8 = 0     // bit n set once DQT table id n is defined; each id once per file
         var dhtRun: UInt8 = 0     // bit Tc * 4 + Th set once that pair is defined in this run
         var dhtTables = 0         // DHT tables defined in the whole file
+        var restartIntervals = 0  // DRI segments seen; at most one per file
+        var components: [UInt8] = []   // the frame's component ids, for checking scan selectors
         var iccChunks: [ICCChunk] = []   // kept for now, judged as one profile at the frame header
 
         while true {
@@ -214,14 +222,18 @@ public enum MetadataScrubJPEG {
                 dhtRun |= pairs
                 dhtTables += tables
                 pieces.append(Piece(range: at..<end, marker: marker, dropped: nil))
-            case 0xDD:   // DRI: restart interval, always a 2-byte payload
+            case 0xDD:   // DRI: restart interval, always a 2-byte payload, at most once per file
                 guard length == 4 else { throw ScrubError.malformed(offset: at) }
+                guard restartIntervals == 0 else { throw ScrubError.malformed(offset: at) }
+                restartIntervals += 1
                 pieces.append(Piece(range: at..<end, marker: marker, dropped: nil))
             case 0xDA:   // SOS: scan header, then entropy data up to the next real marker
                 guard frames == 1 else { throw ScrubError.missingFrame }
                 // Ns components, 1 to 4; the header is 6 + 2 * Ns bytes long.
                 let ns = Int(payload.first ?? 0)
                 guard (1...4).contains(ns), length == 6 + 2 * ns else { throw ScrubError.malformed(offset: at) }
+                guard scans < maxScans else { throw ScrubError.malformed(offset: at) }
+                guard isValidScanHeader(payload, frameComponents: components) else { throw ScrubError.malformed(offset: at) }
                 let scanEnd = try endOfScan(b, from: end)
                 scans += 1
                 dhtRun = 0   // a new run: the next scan may use redefined Huffman tables
@@ -238,6 +250,8 @@ public enum MetadataScrubJPEG {
                 // Nf components, at least 1; the header is 8 + 3 * Nf bytes long.
                 let nf = payload.count >= 6 ? Int(payload[payload.startIndex + 5]) : 0
                 guard nf >= 1, length == 8 + 3 * nf else { throw ScrubError.malformed(offset: at) }
+                guard let ids = frameComponentIDs(payload) else { throw ScrubError.malformed(offset: at) }
+                components = ids
                 pieces.append(Piece(range: at..<end, marker: marker, dropped: nil))
             }
             i = end
@@ -304,7 +318,8 @@ public enum MetadataScrubJPEG {
 
     /// DHT payload: one or more tables, each a byte Tc<<4 | Th (Tc 0 or 1, Th 0 to 3), 16 code
     /// counts, then exactly as many symbols as the counts add up to (at most 256, one per byte
-    /// value). The tables must use up the payload exactly, and each (Tc, Th) pair may appear once.
+    /// value), each symbol at most once in its table. The tables must use up the payload exactly,
+    /// and each (Tc, Th) pair may appear once.
     /// Returns the pairs defined (bit Tc * 4 + Th) and the table count, or nil if not valid. The
     /// walk adds the cross-segment bounds: each pair once per run, `maxDHTTables` per file.
     static func dhtTablePairs(_ p: ArraySlice<UInt8>) -> (pairs: UInt8, tables: Int)? {
@@ -324,6 +339,13 @@ public enum MetadataScrubJPEG {
             let symbols = p[k..<(k + 16)].reduce(0) { $0 + Int($1) }
             k += 16
             guard symbols <= 256, p.endIndex - k >= symbols else { return nil }
+            // Each symbol once per table: a real table lists distinct byte values, so a repeat is
+            // only room for free bytes.
+            var used = [Bool](repeating: false, count: 256)
+            for symbol in p[k..<(k + symbols)] {
+                guard !used[Int(symbol)] else { return nil }
+                used[Int(symbol)] = true
+            }
             k += symbols
         }
         return (pairs, tables)
@@ -340,11 +362,12 @@ public enum MetadataScrubJPEG {
     }
 
     /// True when the ICC chunks kept before the frame are exactly one profile: at most
-    /// `maxICCChunks` chunks, every chunk naming the same count, sequence numbers 1, 2, ..., count
-    /// in file order (so each exactly once, no gaps, none extra; ImageIO writes them in order),
-    /// and the reassembled bytes a profile header of at least 128 bytes whose declared size (its
-    /// first 4 bytes, big-endian) equals the reassembled length and whose signature at offset 36
-    /// is "acsp". No chunks at all is true: there is nothing to keep or drop.
+    /// `maxICCChunks` chunks (so today one chunk, 1 of 1), every chunk naming the same count,
+    /// sequence numbers 1, 2, ..., count in file order (each exactly once, no gaps, none extra),
+    /// and the reassembled bytes a profile of 128 to `maxICCProfileBytes` bytes whose declared
+    /// size (its first 4 bytes, big-endian) equals the reassembled length and whose signature at
+    /// offset 36 is "acsp". This bounds what a kept profile can carry; it does not parse its tags.
+    /// No chunks at all is true: there is nothing to keep or drop.
     static func isOneICCProfile(_ chunks: [ICCChunk], in b: [UInt8]) -> Bool {
         guard let count = chunks.first?.count else { return true }
         guard count <= maxICCChunks, chunks.count == count else { return false }
@@ -353,9 +376,46 @@ public enum MetadataScrubJPEG {
         }
         var profile: [UInt8] = []
         for chunk in chunks { profile.append(contentsOf: b[chunk.body]) }
-        guard profile.count >= iccHeaderSize else { return false }
+        guard profile.count >= iccHeaderSize, profile.count <= maxICCProfileBytes else { return false }
         let declared = profile[0..<4].reduce(0) { $0 << 8 | Int($1) }
         return declared == profile.count && Array(profile[36..<40]) == iccSignature
+    }
+
+    /// A frame header's component ids, or nil if the header is outside what ImageIO writes:
+    /// precision 8, Nf 1 to 4 (the walk has already checked the length is 8 + 3 * Nf), and for
+    /// each component a distinct id, sampling factors H and V each 1 to 4, and Tq 0 to 3.
+    /// Layout: P, Y (2 bytes), X (2 bytes), Nf, then Nf x (Ci, H<<4 | V, Tq).
+    static func frameComponentIDs(_ p: ArraySlice<UInt8>) -> [UInt8]? {
+        let s = p.startIndex
+        guard p.count >= 6, p[s] == 8 else { return nil }
+        let nf = Int(p[s + 5])
+        guard (1...4).contains(nf), p.count == 6 + 3 * nf else { return nil }
+        var ids: [UInt8] = []
+        for n in 0..<nf {
+            let c = s + 6 + 3 * n
+            let h = p[c + 1] >> 4, v = p[c + 1] & 0x0F
+            guard !ids.contains(p[c]), (1...4).contains(h), (1...4).contains(v), p[c + 2] <= 3 else { return nil }
+            ids.append(p[c])
+        }
+        return ids
+    }
+
+    /// A scan header within range (the walk has already checked Ns is 1 to 4 and the length is
+    /// 6 + 2 * Ns). Each selector names a frame component, at most once per scan; the DC and AC
+    /// table ids Td and Ta are 0 to 3; Ss <= Se <= 63; Ah and Al are each 0 to 13.
+    /// Layout: Ns, then Ns x (Cs, Td<<4 | Ta), then Ss, Se, Ah<<4 | Al.
+    static func isValidScanHeader(_ p: ArraySlice<UInt8>, frameComponents: [UInt8]) -> Bool {
+        let s = p.startIndex
+        let ns = Int(p[s])
+        var seen: [UInt8] = []
+        for n in 0..<ns {
+            let c = s + 1 + 2 * n
+            let td = p[c + 1] >> 4, ta = p[c + 1] & 0x0F
+            guard frameComponents.contains(p[c]), !seen.contains(p[c]), td <= 3, ta <= 3 else { return false }
+            seen.append(p[c])
+        }
+        let ss = p[s + 1 + 2 * ns], se = p[s + 2 + 2 * ns], approx = p[s + 3 + 2 * ns]
+        return ss <= se && se <= 63 && approx >> 4 <= 13 && approx & 0x0F <= 13
     }
 
     static let jfifIdentifier: [UInt8] = Array("JFIF".utf8) + [0]

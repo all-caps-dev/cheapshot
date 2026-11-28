@@ -6,6 +6,10 @@
 import Foundation
 import XCTest
 @testable import CheapshotPortable
+#if canImport(ImageIO)
+import CoreGraphics
+import ImageIO
+#endif
 
 /// Building blocks for fixtures. `seg` writes one length-prefixed segment: FF, marker, a 2-byte
 /// big-endian length that counts itself (so payload + 2), then the payload.
@@ -119,7 +123,7 @@ private enum J {
             jpeg([jfif(), jfxx, fakeJFIF, junkAPP0]), jpeg([jfif(thumbW: 2, thumbH: 1)]),
             jpeg([jfif(), icc, mpf, flashpix, iccNoNUL]), jpeg([jfif(), icc]),
             jpeg([jfif(), seg(0xE2, iccID + [1, 2, 0x42]), seg(0xE2, iccID + [2, 2, 0x43])]),   // dropped: not a profile
-            jpeg([jfif()] + iccChunks(iccProfile(300), 3)),                                     // kept: one profile
+            jpeg([jfif()] + iccChunks(iccProfile(300), 3)),                                     // dropped: 3 chunks
             jpeg([jfif(), iccChunks(iccProfile(300), 2)[0]]),                                   // dropped: chunk 2 missing
             imageIOBaseline, imageIOProgressive,
             soi + jfif() + [0xFF] + exif + [0xFF, 0xFF] + body,                       // fills between segments
@@ -459,10 +463,10 @@ final class MetadataScrubJPEGTests: XCTestCase {
             XCTAssertEqual(stripped(bytes), J.jpeg([J.jfif()]), label)
             XCTAssertEqual(found(bytes), ["segment e2 @\(2 + J.jfif().count)"], label)
         }
-        // A profile split over two chunks is kept whole.
+        // A profile split over two chunks is dropped as a set (maxICCChunks is 1).
         let chunks = J.jpeg([J.jfif()] + J.iccChunks(J.iccProfile(200), 2))
-        XCTAssertEqual(stripped(chunks), chunks)
-        XCTAssertEqual(found(chunks), [])
+        XCTAssertEqual(stripped(chunks), J.jpeg([J.jfif()]))
+        XCTAssertEqual(found(chunks).count, 2)
     }
 
     // Review fix: three header guards that no other test pinned. Each case passes every other
@@ -562,19 +566,21 @@ final class MetadataScrubJPEGTests: XCTestCase {
         assertThrows(repeatedRun, .malformed(offset: head.count + body.count + J.dht.count + J.sos.count
                                                   + J.scan.count + J.dht2.count), "DHT (1,0) twice between scans")
 
-        // DHT per file: one table before each of 16 scans passes; a 17th table throws.
+        // DHT per file: one table before each of 12 scans passes; a 13th table throws.
         func scans(_ n: Int) -> [UInt8] {
             head + J.dqt + J.sof(0xC2) + (0..<n).flatMap { _ in J.dht + J.sos + J.scan } + J.eoi
         }
-        XCTAssertEqual(S.maxDHTTables, 16)
-        XCTAssertEqual(stripped(scans(16)), scans(16))
-        XCTAssertEqual(found(scans(16)), [])
-        let seventeenth = head.count + J.dqt.count + J.sof().count + 16 * (J.dht.count + J.sos.count + J.scan.count)
-        assertThrows(scans(17), .malformed(offset: seventeenth), "17 DHT tables in one file")
-        // The bound counts tables, not segments: two runs of eight tables is 16, a third table more throws.
-        let wide = head + J.dqt + J.sof(0xC2) + J.dhtEight + J.sos + J.scan + J.dhtEight + J.sos + J.scan2
+        XCTAssertEqual(S.maxDHTTables, 12)
+        XCTAssertEqual(stripped(scans(12)), scans(12))
+        XCTAssertEqual(found(scans(12)), [])
+        let thirteenth = head.count + J.dqt.count + J.sof().count + 12 * (J.dht.count + J.sos.count + J.scan.count)
+        assertThrows(scans(13), .malformed(offset: thirteenth), "13 DHT tables in one file")
+        // The bound counts tables, not segments: eight then four tables is 12, one more throws.
+        let wide = head + J.dqt + J.sof(0xC2) + J.dhtEight + J.sos + J.scan
+            + J.seg(0xC4, [0x00, 0x01, 0x10, 0x11].flatMap { [$0, 1] + [UInt8](repeating: 0, count: 15) + [0x00] })
+            + J.sos + J.scan2
         XCTAssertNotNil(stripped(wide + J.eoi))
-        assertThrows(wide + dhtSeg(0x00) + J.sos + J.scan3 + J.eoi, .malformed(offset: wide.count), "16 + 1 DHT tables")
+        assertThrows(wide + dhtSeg(0x00) + J.sos + J.scan3 + J.eoi, .malformed(offset: wide.count), "12 + 1 DHT tables")
 
         // What ImageIO writes passes untouched apart from its APP1 and APP13.
         for (label, file) in [("baseline", J.imageIOBaseline), ("progressive", J.imageIOProgressive)] {
@@ -620,7 +626,6 @@ final class MetadataScrubJPEGTests: XCTestCase {
         let three = J.iccChunks(p300, 3)
         func chunk(_ seq: UInt8, _ count: UInt8, _ body: [UInt8]) -> [UInt8] { J.seg(0xE2, id + [seq, count] + body) }
         let part = Array(p300.prefix(150)), rest = Array(p300.suffix(150))
-        let seventeen = J.iccChunks(J.iccProfile(17 * 20), 17)
         let bad: [(String, [[UInt8]])] = [
             ("count differs between chunks", [chunk(1, 2, part), chunk(2, 3, rest)]),
             ("sequence 1 twice", [chunk(1, 2, part), chunk(1, 2, rest)]),
@@ -629,7 +634,11 @@ final class MetadataScrubJPEGTests: XCTestCase {
             ("last chunk missing", [chunk(1, 2, part)]),
             ("out of order", [three[1], three[0], three[2]]),
             ("an extra chunk: 3 of 3 twice", three + [three[2]]),
-            ("17 chunks", seventeen),
+            ("a valid profile in 2 chunks", J.iccChunks(p300, 2)),
+            ("a valid profile in 3 chunks", three),
+            ("a 2-chunk profile under 8192 bytes", J.iccChunks(J.iccProfile(4508), 2)),
+            ("8193 bytes in one chunk", [chunk(1, 1, J.iccProfile(8193))]),
+            ("one chunk that says 1 of 2", [chunk(1, 2, J.iccProfile(200))]),
             ("declared size one too big", [chunk(1, 1, J.iccProfile(200, declared: 201))]),
             ("declared size one too small", [chunk(1, 1, J.iccProfile(200, declared: 199))]),
             ("declared size matches only the first chunk", [chunk(1, 2, J.iccProfile(150)), chunk(2, 2, rest)]),
@@ -650,10 +659,12 @@ final class MetadataScrubJPEGTests: XCTestCase {
             XCTAssertEqual(found(J.jpeg([J.jfif()])), [], label)
         }
 
-        // Kept byte for byte: one chunk, a 3-way split, and the 16-chunk maximum.
-        XCTAssertEqual(S.maxICCChunks, 16)
-        let sixteen = J.iccChunks(J.iccProfile(16 * 20), 16)
-        for (label, chunks) in [("one chunk", [J.icc]), ("three chunks", three), ("16 chunks", sixteen)] {
+        // Kept byte for byte: one chunk of 132 bytes, of 4508 (the gray profile ImageIO writes),
+        // and of exactly 8192.
+        XCTAssertEqual(S.maxICCChunks, 1)
+        XCTAssertEqual(S.maxICCProfileBytes, 8192)
+        for (label, chunks) in [("132 bytes", [J.icc]), ("4508 bytes", [chunk(1, 1, J.iccProfile(4508))]),
+                                ("8192 bytes", [chunk(1, 1, J.iccProfile(8192))])] {
             let bytes = J.jpeg([J.jfif()] + chunks)
             XCTAssertEqual(stripped(bytes), bytes, label)
             XCTAssertEqual(found(bytes), [], label)
@@ -663,14 +674,171 @@ final class MetadataScrubJPEGTests: XCTestCase {
         let mixed = J.jpeg([J.jfif(), J.icc, chunk(0, 1, [0x42])])
         XCTAssertEqual(stripped(mixed), J.jpeg([J.jfif(), J.icc]))
         XCTAssertEqual(found(mixed), ["segment e2 @\(2 + J.jfif().count + J.icc.count)"])
-        // Chunks split by a dropped segment rejoin after strip and stay one profile.
-        let split = J.jpeg([J.jfif(), three[0], J.exif, three[1], three[2]])
-        XCTAssertEqual(stripped(split), J.jpeg([J.jfif()] + three))
+        // A kept profile between two dropped segments survives strip.
+        let between = J.jpeg([J.jfif(), J.exif, J.icc, J.com])
+        XCTAssertEqual(stripped(between), J.jpeg([J.jfif(), J.icc]))
         // Check text carries no profile bytes.
         for v in S.check(Data(J.jpeg([J.jfif(), chunk(1, 1, J.ascii("SECRET-TOKEN"))]))) {
             XCTAssertFalse(v.description.contains("SECRET"))
         }
     }
+
+    // Review of 05c1441, item 1: at most one DRI per file. ImageIO writes one; each extra DRI is
+    // two free bytes, with no limit before.
+    func testSecondRestartIntervalThrows() {
+        let head = J.soi + J.jfif()
+        let tail = J.dqt + J.sof() + J.dht + J.sos + J.scan + J.eoi
+        assertThrows(head + J.dri + J.dri + tail, .malformed(offset: head.count + J.dri.count), "two DRI in a row")
+        let many = head + (0..<500).flatMap { n in J.seg(0xDD, [0x53, UInt8(65 + n % 26)]) } + tail
+        assertThrows(many, .malformed(offset: head.count + J.dri.count), "500 DRI")
+        XCTAssertTrue(S.check(Data(many)).contains { $0.kind == .structure && $0.offset == head.count + J.dri.count })
+        let firstScan = head + J.dri + J.dqt + J.sof(0xC2) + J.dht + J.sos + J.scan
+        assertThrows(firstScan + J.dri + J.sos + J.scan2 + J.eoi, .malformed(offset: firstScan.count), "DRI again between scans")
+        // One DRI anywhere before a scan is fine.
+        let one = head + J.dqt + J.sof() + J.dht + J.dri + J.sos + J.scan + J.eoi
+        XCTAssertEqual(stripped(one), one)
+    }
+
+    // Review of 05c1441, item 2: at most maxScans scans, and every scan header field in range.
+    func testScanCountAndScanHeaderAreBounded() {
+        let head = J.soi + J.jfif() + J.dqt + J.sof(0xC2) + J.dht
+        XCTAssertEqual(S.maxScans, 16)
+        func scans(_ n: Int) -> [UInt8] { head + (0..<n).flatMap { _ in J.sos + J.scan } + J.eoi }
+        XCTAssertEqual(stripped(scans(16)), scans(16))
+        XCTAssertEqual(found(scans(16)), [])
+        let seventeenth = head.count + 16 * (J.sos.count + J.scan.count)
+        assertThrows(scans(17), .malformed(offset: seventeenth), "17 scans")
+        assertThrows(scans(1000), .malformed(offset: seventeenth), "1000 scans")
+
+        // Header fields, one bad value each, against a 2-component frame (ids 1 and 2).
+        let frame = J.seg(0xC2, [8, 0, 16, 0, 16, 2, 1, 0x11, 0, 2, 0x11, 1])
+        let at = 2 + J.dqt.count + frame.count + J.dht.count
+        func sos(_ fields: [UInt8]) -> [UInt8] { J.seg(0xDA, fields) }
+        let bad: [(String, [UInt8])] = [
+            ("selector names no frame component", sos([1, 3, 0x00, 0, 63, 0])),
+            ("selector twice in one scan", sos([2, 1, 0x00, 1, 0x00, 0, 0, 0])),
+            ("Td 4", sos([1, 1, 0x40, 0, 63, 0])),
+            ("Ta 4", sos([1, 1, 0x04, 0, 63, 0])),
+            ("Ss > Se", sos([1, 1, 0x00, 6, 5, 0])),
+            ("Se 64", sos([1, 1, 0x00, 1, 64, 0])),
+            ("Ah 14", sos([1, 1, 0x00, 1, 5, 0xE0])),
+            ("Al 14", sos([1, 1, 0x00, 1, 5, 0x0E])),
+        ]
+        for (label, header) in bad {
+            let bytes = J.soi + J.dqt + frame + J.dht + header + J.scan + J.eoi
+            assertThrows(bytes, .malformed(offset: at), label)
+            XCTAssertTrue(S.check(Data(bytes)).contains { $0.kind == .structure && $0.offset == at }, label)
+        }
+        // Edge values pass: both components, Td/Ta 3, Ss = Se = 63, Ah and Al 13; and a DC scan.
+        for header in [sos([2, 1, 0x33, 2, 0x33, 63, 63, 0xDD]), sos([2, 2, 0x00, 1, 0x11, 0, 0, 0x01])] {
+            let bytes = J.soi + J.dqt + frame + J.dht + header + J.scan + J.eoi
+            XCTAssertEqual(stripped(bytes), bytes)
+        }
+    }
+
+    // Review of 05c1441, item 4: the frame header is checked field by field. Every case keeps
+    // the length equal to 8 + 3 * Nf, so only the new field checks can catch it.
+    func testFrameHeaderFieldsAreBounded() {
+        func frame(_ comps: [[UInt8]], precision p: UInt8 = 8) -> [UInt8] {
+            J.seg(0xC0, [p, 0, 16, 0, 16, UInt8(comps.count)] + comps.flatMap { $0 })
+        }
+        let bad: [(String, [UInt8])] = [
+            ("precision 12", frame([[1, 0x11, 0]], precision: 12)),
+            ("Nf 5", frame([[1, 0x11, 0], [2, 0x11, 1], [3, 0x11, 1], [4, 0x11, 1], [5, 0x11, 1]])),
+            ("H 0", frame([[1, 0x01, 0]])),
+            ("V 0", frame([[1, 0x10, 0]])),
+            ("H 5", frame([[1, 0x51, 0]])),
+            ("V 5", frame([[1, 0x15, 0]])),
+            ("Tq 4", frame([[1, 0x11, 4]])),
+            ("component id twice", frame([[1, 0x22, 0], [1, 0x11, 1]])),
+        ]
+        for (label, sof) in bad {
+            let bytes = J.soi + J.dqt + sof + J.dht + J.sos + J.scan + J.eoi
+            assertThrows(bytes, .malformed(offset: 2 + J.dqt.count), label)
+            XCTAssertTrue(S.check(Data(bytes)).contains { $0.kind == .structure && $0.offset == 2 + J.dqt.count }, label)
+        }
+        // Four components (CMYK-like) with sampling 1 to 4 and Tq 0 to 3 pass.
+        let four = frame([[1, 0x44, 0], [2, 0x11, 1], [3, 0x12, 2], [4, 0x21, 3]])
+        let ok = J.soi + J.dqt + four + J.dht + J.sos + J.scan + J.eoi
+        XCTAssertEqual(stripped(ok), ok)
+    }
+
+    // Review of 05c1441, item 5: within one Huffman table each symbol appears once. Repeated
+    // symbols were up to 256 free bytes per table.
+    func testDuplicateHuffmanSymbolThrows() {
+        let head = J.soi + J.jfif()
+        let counts2 = [UInt8]([0, 2]) + [UInt8](repeating: 0, count: 14)   // two codes of length 2
+        let bad: [(String, [UInt8])] = [
+            ("symbol 0x05 twice", J.seg(0xC4, [0x00] + counts2 + [0x05, 0x05])),
+            ("repeat in the second table", J.seg(0xC4, [0x00] + counts2 + [0x01, 0x02] + [0x10] + counts2 + [0x07, 0x07])),
+            ("ASCII token as symbols", J.seg(0xC4, [0x10, 0, 0, 0, 0, 0, 0, 0, 12] + [UInt8](repeating: 0, count: 8)
+                                                + J.ascii("SECRETSECRET"))),
+        ]
+        for (label, dht) in bad {
+            assertThrows(head + dht + J.body, .malformed(offset: head.count), label)
+        }
+        // The same symbol in two different tables is fine.
+        let ok = J.soi + J.dqt + J.sof() + J.seg(0xC4, [0x00] + counts2 + [0x01, 0x02] + [0x10] + counts2 + [0x01, 0x02])
+            + J.sos + J.scan + J.eoi
+        XCTAssertEqual(stripped(ok), ok)
+    }
+
+#if canImport(ImageIO)
+    // Review of 05c1441, item 6: the bounds above must fit what ImageIO really writes. Encodes
+    // baseline and progressive JPEGs in sRGB, Display P3 and gray, small and about 1000 px, then
+    // requires that strip succeeds, check is clean on the result, the ICC profile survives where
+    // ImageIO wrote one, and the result decodes at the right size. No Vision.
+    func testRealImageIOEncodesStripCleanly() throws {
+        let spaces: [(String, CFString, Bool)] = [("sRGB", CGColorSpace.sRGB, false),
+                                                  ("Display P3", CGColorSpace.displayP3, false),
+                                                  ("gray", CGColorSpace.genericGrayGamma2_2, true)]
+        for (name, spaceName, gray) in spaces {
+            let space = try XCTUnwrap(CGColorSpace(name: spaceName))
+            for (w, h) in [(37, 23), (1000, 750)] {
+                let image = try noiseImage(w, h, space: space, gray: gray)
+                for progressive in [false, true] {
+                    let label = "\(name) \(w)x\(h) progressive=\(progressive)"
+                    let jpeg = try encodeJPEG(image, progressive: progressive)
+                    XCTAssertFalse(S.check(jpeg).isEmpty, "\(label): ImageIO's own APP1 should be flagged")
+                    let out = try S.strip(jpeg)
+                    XCTAssertEqual(S.check(out), [], label)
+                    XCTAssertEqual(try S.strip(out), out, "\(label): strip of clean output changed it")
+                    let hadICC = jpeg.range(of: Data(J.iccID)) != nil
+                    if name != "sRGB" { XCTAssertTrue(hadICC, "\(label): ImageIO wrote no profile") }
+                    XCTAssertEqual(out.range(of: Data(J.iccID)) != nil, hadICC, "\(label): ICC profile lost")
+                    let source = try XCTUnwrap(CGImageSourceCreateWithData(out as CFData, nil), label)
+                    let decoded = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil), label)
+                    XCTAssertEqual(decoded.width, w, label)
+                    XCTAssertEqual(decoded.height, h, label)
+                }
+            }
+        }
+    }
+
+    /// Pseudo-random pixels (a fixed LCG), so the encoder works as hard as on a real photo.
+    private func noiseImage(_ w: Int, _ h: Int, space: CGColorSpace, gray: Bool) throws -> CGImage {
+        let comps = gray ? 1 : 4
+        var pixels = [UInt8](repeating: 0, count: w * h * comps)
+        var seed: UInt32 = 2_463_534_242
+        for i in pixels.indices { seed = seed &* 1_664_525 &+ 1_013_904_223; pixels[i] = UInt8(seed >> 24) }
+        let info = gray ? CGImageAlphaInfo.none.rawValue : CGImageAlphaInfo.noneSkipLast.rawValue
+        let image = pixels.withUnsafeMutableBytes { buffer -> CGImage? in
+            CGContext(data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * comps,
+                      space: space, bitmapInfo: info)?.makeImage()
+        }
+        return try XCTUnwrap(image)
+    }
+
+    private func encodeJPEG(_ image: CGImage, progressive: Bool) throws -> Data {
+        let data = NSMutableData()
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil))
+        var options: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: 0.9]
+        if progressive { options[kCGImagePropertyJFIFDictionary] = [kCGImagePropertyJFIFIsProgressive: true] }
+        CGImageDestinationAddImage(destination, image, options as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        return data as Data
+    }
+#endif
 
     // Rule 10: check never says [] for something it could not parse.
     func testCheckOfUnparsableInputIsAViolationNotEmpty() {
