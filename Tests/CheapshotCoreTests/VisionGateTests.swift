@@ -194,7 +194,9 @@ final class VisionGateTests: XCTestCase {
         // plugin/hooks/hooks.json gives the whole binary `timeout: 120` s, and a Claude Code hook
         // that times out lets the Read go ahead with the pixels. One honest cold pass (41 s, the
         // slowest measured; OCR.coldSeconds) plus one stalled request plus the cancel grace has to
-        // finish well inside that, so the deadline fails the read before the hook gives up.
+        // finish well inside that, so the deadline fails the read before the hook gives up. This
+        // pins the per-request budget only: several slow requests in one read, each under the
+        // deadline, are not bounded here (a whole-read deadline is a separate follow-up).
         XCTAssertLessThanOrEqual(41 + OCR.requestDeadline + VisionGate.cancelGrace, 110)
         XCTAssertGreaterThan(OCR.requestDeadline, 41, "the deadline must not cut off an honest cold pass")
     }

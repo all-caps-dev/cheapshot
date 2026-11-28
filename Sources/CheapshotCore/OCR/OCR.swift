@@ -26,6 +26,9 @@ public enum OCR {
     /// ahead with the pixels, so one cold pass plus one stalled request plus the cancel grace
     /// (41 + 50 + 2 = 93 s) has to fit under it. No environment override, on purpose: a larger
     /// value could outlast the hook and fail open. `VisionGateTests` pins the arithmetic.
+    /// The limit is per request, not per read: a read whose several requests are each slow but
+    /// under 50 s (a thin cold pass, its retry and their region passes) can still pass 120 s. A
+    /// whole-read deadline is a separate follow-up; before this there was no limit at all.
     static let requestDeadline: TimeInterval = 50
 
     /// Vision text recognition on one image. Boxes come back in pixels with a top-left origin.
