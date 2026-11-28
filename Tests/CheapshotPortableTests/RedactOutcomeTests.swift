@@ -31,9 +31,11 @@ private let allFacts: [RedactFacts] = {
     return out
 }()
 
-/// Any count below zero. Such facts are malformed and are refused as unread.
-private func hasNegativeCount(_ f: RedactFacts) -> Bool {
+/// Any count below zero, or a checked read that saw more lines than the confidence-0 passes (it is
+/// their filtered subset, so that cannot happen). Such facts are malformed and are refused as unread.
+private func hasMalformedFacts(_ f: RedactFacts) -> Bool {
     f.checkedLineCount < 0 || f.anyPassLineCount < 0 || f.boxCount < 0
+        || f.anyPassLineCount < f.checkedLineCount
 }
 
 /// Row 1's shape: screenshot-like, nothing in the checked read, nothing painted.
@@ -125,16 +127,17 @@ final class RedactOutcomeTests: XCTestCase {
     }
 
     /// M6: a screenshot-like image whose checked read is empty, with no box, is never writable unless it
-    /// is blank, no pass saw any line, and the policy writes blank screenshots. Any negative count is
-    /// refused as unread too, whatever the other facts and the policy say.
+    /// is blank, no pass saw any line, and the policy writes blank screenshots. Malformed facts (any
+    /// negative count, or anyPass below checked) are refused as unread too, whatever the other facts
+    /// and the policy say.
     func testNoCombinationWritesAnUnreadScreenshot() {
-        var seen = 0, contradicted = 0, negative = 0
+        var seen = 0, contradicted = 0, malformed = 0
         for policy in allPolicies {
             for f in allFacts {
                 let outcome = RedactOutcome.decide(f, policy: policy)
-                if hasNegativeCount(f) {
-                    negative += 1
-                    XCTAssertEqual(outcome, .refused(.unread), "negative count: \(f), \(policy)")
+                if hasMalformedFacts(f) {
+                    malformed += 1
+                    XCTAssertEqual(outcome, .refused(.unread), "malformed facts: \(f), \(policy)")
                     continue
                 }
                 guard unreadShape(f) else { continue }
@@ -151,7 +154,23 @@ final class RedactOutcomeTests: XCTestCase {
         }
         XCTAssertGreaterThan(seen, 0)
         XCTAssertGreaterThan(contradicted, 0)
-        XCTAssertGreaterThan(negative, 0)
+        XCTAssertGreaterThan(malformed, 0)
+    }
+
+    /// Contradictory facts (review of #46): a photo whose checked read saw 3 lines while no
+    /// confidence-0 pass saw any. Every gate passed. Rows 2 and 8 key only on anyPass, so without the
+    /// malformed check this would print no_text under .redact and refuse as no_text under .refuse.
+    /// It must be refused as unread under every policy.
+    func testContradictoryCountsRefuseAsUnread() {
+        let photo = facts(checked: 3, anyPass: 0, screenshotLike: false, boxes: 0)
+        XCTAssertEqual(RedactOutcome.decide(photo, policy: .redact), .refused(.unread))
+        XCTAssertEqual(RedactOutcome.preflight(photo, policy: .redact), .unread)
+        let refuseNoText = RedactPolicy(noText: .refuse, blankScreenshot: .write)
+        XCTAssertEqual(RedactOutcome.decide(photo, policy: refuseNoText), .refused(.unread))
+        XCTAssertEqual(RedactOutcome.preflight(photo, policy: refuseNoText), .unread)
+        for policy in allPolicies {
+            XCTAssertEqual(RedactOutcome.decide(photo, policy: policy), .refused(.unread), "\(policy)")
+        }
     }
 
     /// The six MaskGateTests cases (CheapshotCoreTests, #29), same expectations, through the mask policy.

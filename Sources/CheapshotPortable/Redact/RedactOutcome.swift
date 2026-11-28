@@ -80,17 +80,23 @@ public enum RedactOutcome: Equatable, Sendable {
         f.blank && f.anyPassLineCount == 0 && policy.blankScreenshot == .write
     }
 
-    /// A count below zero cannot come from a real read. Masker's gate fails closed on anything that is
-    /// not a confirmed read, so this does too: such facts are refused as unread, never written.
-    private static func hasNegativeCount(_ f: RedactFacts) -> Bool {
+    /// Facts that cannot come from a real read: a count below zero, or a checked read that saw more
+    /// lines than the confidence-0 passes did. The checked read is those passes filtered at the floor,
+    /// so `anyPassLineCount >= checkedLineCount` always holds for honest facts; without this, rows 2
+    /// and 8 (which key only on `anyPassLineCount`) would call a photo with checked lines "no_text".
+    /// Masker's gate fails closed on anything that is not a confirmed read, so this does too: such
+    /// facts are refused as unread, never written.
+    private static func hasMalformedFacts(_ f: RedactFacts) -> Bool {
         f.checkedLineCount < 0 || f.anyPassLineCount < 0 || f.boxCount < 0
+            || f.anyPassLineCount < f.checkedLineCount
     }
 
     /// A refusal that is already certain before anything is encoded (unread, or no_text under
     /// .refuse). nil otherwise. Rows 1 and 2 of the table; it can only ever refuse.
     public static func preflight(_ f: RedactFacts, policy: RedactPolicy) -> RefusedReason? {
-        // Malformed facts first: with a negative count, every row below could be fooled.
-        if hasNegativeCount(f) { return .unread }
+        // Malformed facts first: with a negative count or contradictory counts, every row below could
+        // be fooled.
+        if hasMalformedFacts(f) { return .unread }
         // Row 1.
         if unreadShape(f) && !blankAllowed(f, policy: policy) { return .unread }
         // Row 2: a photo where no pass saw text and nothing was painted, and Q1 says refuse.

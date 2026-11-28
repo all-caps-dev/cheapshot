@@ -3,6 +3,14 @@
 // extension and the container cannot disagree. Foundation only: this file must compile on Windows.
 import Foundation
 
+/// The formats written in place.
+///
+/// Decision (review of #46), binding on every encoder PR: GIF and TIFF can hold several frames or
+/// pages, but OCR, masking and verify all work on one decoded `CGImage`. An encoder must never write
+/// the masked first frame and copy frames or pages 2 and later through unchanged: those would reach
+/// the model unredacted and verify would never see them. A GIF or TIFF source with more than one
+/// frame or page is either refused, or sent through the Q4 PNG conversion (one frame, like the
+/// read-only types). It is never written in place.
 public enum ImageFormat: String, Equatable, CaseIterable, Sendable {
     case png, jpeg, heic, tiff, gif, bmp
 

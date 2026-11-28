@@ -11,7 +11,7 @@
 cd "$(dirname "$0")/.." || exit 1
 filter="${1:-CheapshotPortableTests.(RedactOutcome|BlankCheck|ImageFormat|RedactDefaults|MetadataScrubJPEG|MetadataScrubPNG|OutputNaming)Tests}"
 # Suite:floor pairs. Raise a floor when tests are added to that suite.
-floors="RedactOutcomeTests:7 BlankCheckTests:5 ImageFormatTests:1 RedactDefaultsTests:1
+floors="RedactOutcomeTests:8 BlankCheckTests:5 ImageFormatTests:1 RedactDefaultsTests:1
 MetadataScrubJPEGTests:0 MetadataScrubPNGTests:0 OutputNamingTests:0"
 log="${TMPDIR:-/tmp}/cheapshot-redact-portable-tests.$$.log"
 
