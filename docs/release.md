@@ -27,7 +27,13 @@ Merging the branch ships plugin 0.1.2 at once: the marketplace reads `./plugin` 
 3. RYAN: tag from main: `git tag v0.6.1 && git push origin v0.6.1`.
 4. Verify: https://github.com/all-caps-dev/cheapshot/actions/workflows/release.yml goes green; https://github.com/all-caps-dev/cheapshot/releases/tag/v0.6.1 has `cheapshot-v0.6.1-macos.zip` and its `.sha256`; https://github.com/all-caps-dev/homebrew-tap/blob/main/Formula/cheapshot.rb points at v0.6.1 with a real `sha256` and the tap job log has no `Skipping:`; `brew upgrade cheapshot && cheapshot --version` reports 0.6.1.
 
-cheapshot-mcp did not change, so there is no `mcp-v*` tag for this release.
+cheapshot-mcp changed in #42 (it passes `--all-rules` on every read), but `mcp/package.json` and the plugin's pin in `plugin/.mcp.json` are still 0.1.3, the version already on npm. Ryan chose to bump both at release time. In this order:
+
+5. RYAN: bump `mcp/package.json` to `0.1.4` in a one-line PR and merge it.
+6. RYAN: tag from main: `git tag mcp-v0.1.4 && git push origin mcp-v0.1.4`. Verify: https://github.com/all-caps-dev/cheapshot/actions/workflows/npm-publish.yml goes green and https://www.npmjs.com/package/cheapshot-mcp shows 0.1.4 with provenance.
+7. RYAN: only then move the pin in `plugin/.mcp.json` to `cheapshot-mcp@0.1.4` (and bump the plugin version), in a PR. A pin to a version npm does not have yet breaks the plugin's MCP server.
+
+Until step 7 lands, plugin users run cheapshot-mcp 0.1.3, which does not pass `--all-rules`: a preset or switch in `rules.json` then thins out what an agent sees through the MCP tools (the hook is not affected; it passes the flag itself).
 
 ## 0. Preconditions (AGENT, done in Phase 2)
 - `scripts/check-phase2.sh` prints `ok: phase 2` on a clean main.
