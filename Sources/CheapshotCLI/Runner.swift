@@ -5,7 +5,7 @@ import CheapshotCore
 
 public enum CLI {
     public static func run(arguments: [String], io: CLIIO = .standard) async -> Int32 {
-        let opts: Options
+        var opts: Options
         do { opts = try Options.parse(arguments) }
         catch let e as UsageError { io.err("cheapshot: \(e.message)\ntry: cheapshot --help\n"); return 2 }
         catch { io.err("cheapshot: \(error)\n"); return 2 }
@@ -23,18 +23,24 @@ public enum CLI {
         default: break
         }
 
+        if case .listRules(let json) = opts.command { return runListRules(opts, json: json, io: io) }
+
         let redactor: Redactor?
-        do { redactor = try makeRedactor(opts, io) }
+        do { (redactor, opts.rulesMark) = try makeRedactor(opts, io) }
         catch { io.err("cheapshot: \(error)\n"); return 2 }
 
         switch opts.command {
-        case .help, .version, .ledger, .allow, .notePassthrough: preconditionFailure("handled above")
+        case .help, .version, .ledger, .allow, .notePassthrough, .listRules: preconditionFailure("handled above")
         case .mask(let path, let out): return runMask(opts, path: path, out: out, redactor: redactor ?? Redactor(), io: io)
         case .text(let path): return runText(opts, path: path, redactor: redactor, io: io)
         case .video(let path): return await runVideo(opts, path: path, redactor: redactor, io: io)
         case .files(let paths): return runImages(opts, paths: paths, redactor: redactor, io: io)
         case .newest(let dir, let n): return runNewest(opts, dir: dir, count: n, redactor: redactor, io: io)
         case .cleanshot(let n): return runNewest(opts, dir: cleanshotDir(home: io.home), count: n, redactor: redactor, io: io)
+        case .clipboard:
+            // Options refuses --raw with --clipboard, so a nil redactor here is a bug; fail closed.
+            guard let redactor = redactor else { io.err("cheapshot: --clipboard always redacts\n"); return 2 }
+            return runClipboard(opts, redactor: redactor, io: io)
         }
     }
 
@@ -45,13 +51,13 @@ public enum CLI {
         do { paths = try newest(in: dir, count: count) }
         catch {
             let message = "cannot read directory: \(error.localizedDescription)"
-            if opts.json { _ = emit(payload([["file": dir, "error": message]], imageTokens: 0, textTokens: 0), io) }
+            if opts.json { _ = emit(payload([["file": dir, "error": message]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark), io) }
             io.err("cheapshot: cannot read directory \(dir): \(error.localizedDescription)\n")
             return 1
         }
         guard !paths.isEmpty else {
             let message = "no images or PDFs in \(dir)"
-            if opts.json { _ = emit(payload([["file": dir, "error": message]], imageTokens: 0, textTokens: 0), io) }
+            if opts.json { _ = emit(payload([["file": dir, "error": message]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark), io) }
             io.err("cheapshot: \(message)\n")
             return 1
         }
@@ -65,10 +71,75 @@ public enum CLI {
     /// app picks rules the same way. Before #290 item 4 only --rules worked, so the Read hook and
     /// the MCP server (which never pass --rules) ran built-in rules only. A file named with
     /// --rules or $CHEAPSHOT_RULES that is missing or bad throws here, and the run exits 2.
-    static func makeRedactor(_ opts: Options, _ io: CLIIO) throws -> Redactor? {
-        guard opts.redact else { return nil }
+    ///
+    /// Rules file v2 (NOV-156): when the file or --preset switches any built-in rule off, this
+    /// prints one stderr line and returns a ``RulesMark`` that the run puts in --json and the
+    /// ledger. A run with every built-in on prints and returns nothing extra, so its output is
+    /// byte-identical to before.
+    static func makeRedactor(_ opts: Options, _ io: CLIIO) throws -> (Redactor?, RulesMark?) {
+        guard opts.redact else { return (nil, nil) }
+        let selection = try ruleSelection(opts, io)
+        guard selection.isWeakened else { return (Redactor(selection: selection), nil) }
+        let mark = RulesMark(preset: selection.preset, disabled: selection.disabled,
+                             partial: selection.partialByName)
+        io.err(mark.notice)
+        return (Redactor(selection: selection), mark)
+    }
+
+    /// Whether a rules file may switch built-in rules off when --all-rules is not given. This is
+    /// the one switch for Ryan's open question Q5 (plan 8): A and B keep `.honour` (under A the
+    /// hook and the MCP server pass --all-rules, CS-33); C is `.locked([.credentials])`.
+    static let defaultTogglePolicy: RuleTogglePolicy = .honour
+
+    static func togglePolicy(_ opts: Options) -> RuleTogglePolicy {
+        opts.allRules ? .allRules : defaultTogglePolicy
+    }
+
+    static func ruleSelection(_ opts: Options, _ io: CLIIO) throws -> RuleSelection {
         let rules = Pipeline.rulesSource(explicitPath: opts.rulesPath, environment: io.environment, home: io.home)
-        return try Pipeline.redactor(rules: rules) { io.err("cheapshot: warning: \($0)\n") }
+        return try Pipeline.ruleSelection(rules: rules, presetOverride: opts.preset, policy: togglePolicy(opts)) {
+            io.err("cheapshot: warning: \($0)\n")
+        }
+    }
+
+    /// `--list-rules [--json]`: every built-in rule with its group and whether it is on under the
+    /// current rules file, --preset and --all-rules, then the file's custom rules. Exit 2 when the
+    /// rules cannot be loaded, the same as a read.
+    static func runListRules(_ opts: Options, json: Bool, io: CLIIO) -> Int32 {
+        let selection: RuleSelection
+        do { selection = try ruleSelection(opts, io) }
+        catch { io.err("cheapshot: \(error)\n"); return 2 }
+        let off = Set(selection.disabled)
+        // A rule that is on but leans on one that is off (BANK_ACCT without ROUTING) is partial.
+        let partial = selection.partialByName
+        if json {
+            let rules: [[String: Any]] = RuleCatalog.entries.map {
+                var row: [String: Any] = ["name": $0.name, "group": $0.group.rawValue, "label": $0.label,
+                                          "description": $0.description, "on": !off.contains($0.name)]
+                if let lost = partial[$0.name] { row["partial"] = lost }
+                return row
+            }
+            let object: [String: Any] = [
+                "version": cheapshotVersion, "preset": selection.preset,
+                "presets": RuleCatalog.presets.map(\.name),
+                "disabled": selection.disabled, "partial": partial, "rules": rules,
+                "custom": selection.customRules.map(\.name),
+            ]
+            return emit(object, io) ? 0 : 1
+        }
+        let width = RuleCatalog.names.map(\.count).max() ?? 0
+        let partNote = partial.isEmpty ? "" : ", \(partial.count) partial"
+        var text = "preset: \(selection.preset)  (\(RuleCatalog.names.count - off.count) of \(RuleCatalog.names.count) built-in rules on\(partNote))\n"
+        for e in RuleCatalog.entries {
+            let pad = String(repeating: " ", count: width - e.name.count)
+            let note = partial[e.name].map { "  partial (\($0))" } ?? ""
+            text += "\(off.contains(e.name) ? "off" : "on ")  \(e.name)\(pad)  \(e.group.rawValue.padding(toLength: 11, withPad: " ", startingAt: 0))  \(e.label)\(note)\n"
+        }
+        if !selection.customRules.isEmpty {
+            text += "custom rules (run first): " + selection.customRules.map(\.name).joined(separator: ", ") + "\n"
+        }
+        io.out(text)
+        return 0
     }
 
     /// One JSON object per recognized line: 1-based number, redacted text, integer box with a
@@ -103,8 +174,11 @@ public enum CLI {
         catch { io.err("cheapshot: \(error)\n"); return false }
     }
 
-    static func payload(_ results: [[String: Any]], imageTokens: Int, textTokens: Int) -> [String: Any] {
-        ["version": cheapshotVersion, "results": results, "image_tokens": imageTokens, "text_tokens": textTokens]
+    /// `rules` is the run's ``RulesMark``: present only when a built-in rule was off.
+    static func payload(_ results: [[String: Any]], imageTokens: Int, textTokens: Int, rules: RulesMark? = nil) -> [String: Any] {
+        var p: [String: Any] = ["version": cheapshotVersion, "results": results, "image_tokens": imageTokens, "text_tokens": textTokens]
+        if let rules = rules { p["rules"] = rules.json }
+        return p
     }
 
     /// See `Pipeline.savings`.
@@ -126,7 +200,8 @@ public enum CLI {
     static func record(_ entry: LedgerEntry, _ opts: Options, _ io: CLIIO) {
         guard !opts.noLedger else { return }
         // #290 item 4: a raw run is visible in the ledger.
-        let entry = Pipeline.ledgerEntry(entry, redacted: opts.redact)
+        var entry = Pipeline.ledgerEntry(entry, redacted: opts.redact)
+        if let mark = opts.rulesMark { entry.rulesOff = mark.disabled.count }
         do { try ledger(io).append(entry) } catch { io.err("cheapshot: ledger not written: \(error)\n") }
     }
 
@@ -411,10 +486,12 @@ public enum CLI {
                 return ["reason": b.reason.rawValue,
                         "bbox": [Int(r.minX), Int(r.minY), Int(r.maxX), Int(r.maxY)]]
             }
-            guard emit(["version": cheapshotVersion, "file": path, "masked": allowed, "boxes": boxes,
-                        "box_count": result.boxes.count, "redactions": result.report.counts,
-                        "width": result.image.width, "height": result.image.height,
-                        "rounds": result.rounds, "allowed_seconds": allowSeconds], io) else { return 1 }
+            var object: [String: Any] = ["version": cheapshotVersion, "file": path, "masked": allowed, "boxes": boxes,
+                                         "box_count": result.boxes.count, "redactions": result.report.counts,
+                                         "width": result.image.width, "height": result.image.height,
+                                         "rounds": result.rounds, "allowed_seconds": allowSeconds]
+            if let mark = opts.rulesMark { object["rules"] = mark.json }
+            guard emit(object, io) else { return 1 }
         } else {
             let counts = result.report.counts.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ", ")
             io.out("masked: \(allowed)\n")
@@ -433,7 +510,7 @@ public enum CLI {
             raw = io.readStdin()
         } else {
             guard let s = try? String(contentsOfFile: path, encoding: .utf8) else {
-                if opts.json { _ = emit(payload([["file": path, "error": "cannot read"]], imageTokens: 0, textTokens: 0), io) }
+                if opts.json { _ = emit(payload([["file": path, "error": "cannot read"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark), io) }
                 io.err("cheapshot: cannot read \(path)\n")
                 return 1
             }
@@ -443,7 +520,7 @@ public enum CLI {
         let (text, report, tt) = (read.text, read.report, read.textTokens)
         if opts.json {
             guard emit(payload([["file": path, "text": text, "redactions": report.counts,
-                                 "image_tokens": 0, "text_tokens": tt]], imageTokens: 0, textTokens: tt), io) else { return 1 }
+                                 "image_tokens": 0, "text_tokens": tt]], imageTokens: 0, textTokens: tt, rules: opts.rulesMark), io) else { return 1 }
         } else {
             io.out(text + "\n")
         }
@@ -481,14 +558,11 @@ public enum CLI {
                     io.err("cheapshot: \(error)\n")
                     continue
                 }
-                let doc = read.document   // page lines already redacted
+                let doc = read.document
                 pdfs.add(imageTokens: read.imageTokens, textTokens: read.textTokens, redactions: read.report.total)
-                results.append(["file": f, "text": read.text, "redactions": read.report.counts,
-                                "image_tokens": read.imageTokens, "text_tokens": read.textTokens,
-                                "source": ["path": doc.path, "sha256": doc.sha256, "pages": doc.pageCount],
-                                "pages": doc.pages.map { ["n": $0.n, "lane": $0.lane.rawValue,
-                                                          "width": $0.width, "height": $0.height,
-                                                          "lines": lineJSON(alreadyRedacted: $0.lines)] as [String: Any] }])
+                var entry = pdfEntry(read, file: f)
+                entry["source"] = ["path": doc.path, "sha256": doc.sha256, "pages": doc.pageCount]
+                results.append(entry)
                 if !opts.json {
                     if paths.count > 1 { io.out("== \((f as NSString).lastPathComponent)\n") }
                     io.out(read.text + "\n")
@@ -513,14 +587,7 @@ public enum CLI {
                 io.err("cheapshot: \(f): no text found after a retry, though it looks like a screenshot\n")
             }
             images.add(imageTokens: read.imageTokens, textTokens: read.textTokens, redactions: read.report.total)
-            results.append(["file": f, "text": read.text, "redactions": read.report.counts,
-                            "image_tokens": read.imageTokens, "text_tokens": read.textTokens,
-                            "lines": lineJSON(alreadyRedacted: read.lines),   // lines already redacted
-                            // "empty" with "retried": true is a screenshot-like image that still read blank
-                            // (a likely cold-start OCR failure); "empty" without a retry is a photo or a
-                            // small image. Callers must not treat the first like the second.
-                            "ocr_status": read.status.rawValue, "retried": read.retried,
-                            "screenshot_like": read.screenshotLike])
+            results.append(imageEntry(read, file: f))
             if !opts.json {
                 if paths.count > 1 { io.out("== \((f as NSString).lastPathComponent)\n") }
                 io.out(read.text + "\n")
@@ -529,7 +596,7 @@ public enum CLI {
 
         let totalImage = pdfs.imageTokens + images.imageTokens
         let totalText = pdfs.textTokens + images.textTokens
-        if opts.json, !emit(payload(results, imageTokens: totalImage, textTokens: totalText), io) { return 1 }
+        if opts.json, !emit(payload(results, imageTokens: totalImage, textTokens: totalText, rules: opts.rulesMark), io) { return 1 }
         let ok = paths.count - failed
         // One line per kind present, so a PDF run never reports itself as measured image savings.
         for entry in Pipeline.ledgerEntries(pdfs: pdfs, images: images, redacted: opts.redact) { record(entry, opts, io) }
@@ -542,6 +609,237 @@ public enum CLI {
             io.err(statsLine(inputs: ok, noun: noun, imageTokens: totalImage, textTokens: totalText))
         }
         return failed > 0 ? 1 : 0
+    }
+
+    /// The JSON result for one image read. Shared by file reads and `--clipboard`, so both give
+    /// the same shape (plan 4.3).
+    static func imageEntry(_ read: Pipeline.ImageRead, file: String) -> [String: Any] {
+        ["file": file, "text": read.text, "redactions": read.report.counts,
+         "image_tokens": read.imageTokens, "text_tokens": read.textTokens,
+         "lines": lineJSON(alreadyRedacted: read.lines),   // lines already redacted
+         // "empty" with "retried": true is a screenshot-like image that still read blank
+         // (a likely cold-start OCR failure); "empty" without a retry is a photo or a
+         // small image. Callers must not treat the first like the second.
+         "ocr_status": read.status.rawValue, "retried": read.retried,
+         "screenshot_like": read.screenshotLike]
+    }
+
+    /// The JSON result for one PDF read, without the `source` key: a file read puts the PDF's
+    /// path, hash and page count there, and `--clipboard` puts where the input came from.
+    static func pdfEntry(_ read: Pipeline.PDFRead, file: String) -> [String: Any] {
+        ["file": file, "text": read.text, "redactions": read.report.counts,
+         "image_tokens": read.imageTokens, "text_tokens": read.textTokens,
+         "pages": read.document.pages.map { ["n": $0.n, "lane": $0.lane.rawValue,   // page lines already redacted
+                                             "width": $0.width, "height": $0.height,
+                                             "lines": lineJSON(alreadyRedacted: $0.lines)] as [String: Any] }]
+    }
+
+    // MARK: - --clipboard
+
+    /// The masker `--clipboard-out` runs, swappable so a test can make it throw each kind of
+    /// `Masker.Failure` without a real Vision failure.
+    // test seam; swapped and restored by ClipboardOutTests
+    nonisolated(unsafe) static var maskForClipboard: (CGImage, Redactor, Float) throws -> MaskResult = {
+        try Masker.mask($0, redactor: $1, minConfidence: $2)
+    }
+
+    /// `cheapshot --clipboard` (NOV-155): reads the one file copied in Finder, else image bytes from
+    /// the clipboard, and prints the redacted text the way a file read does. Never reads
+    /// clipboard text, and never prints anything from the clipboard that has not been through the
+    /// redactor (not even the copied file's path).
+    /// With `--clipboard-out` (CHE-86, CHE-87; Q8 "same type as input") it then puts the result
+    /// back as the clipboard's only item: a masked PNG for an image (bytes or a copied image file),
+    /// redacted text for a copied PDF. Nothing is written when the read failed or was blank, when
+    /// the mask could not be proven, or when the clipboard changed while the read ran.
+    /// Exit: 0 text read (and written back, if asked); 1 nothing was written: nothing usable on the
+    /// clipboard, an unreadable input, an OCR or masking error, blank text, the clipboard changed,
+    /// the `--json` result could not be built, or the write failed (that message says the original
+    /// is gone); 3 nothing was written and a retry may work: blank after a retry on a
+    /// screenshot-like image (likely a cold start), or a masked copy OCR could not prove safe.
+    /// Once the clipboard has been written the run exits 0: an exit code never claims the
+    /// clipboard is untouched when it is not.
+    static func runClipboard(_ opts: Options, redactor: Redactor, io: CLIIO) -> Int32 {
+        let redaction = Pipeline.Redaction.redact(redactor)
+        func fail(_ message: String, code: Int32 = 1, entry: [String: Any]? = nil) -> Int32 {
+            if opts.json {
+                var r = entry ?? ["file": "clipboard"]
+                r["error"] = message
+                let it = r["image_tokens"] as? Int ?? 0, tt = r["text_tokens"] as? Int ?? 0
+                _ = emit(payload([r], imageTokens: it, textTokens: tt, rules: opts.rulesMark), io)
+            }
+            io.err("cheapshot: \(message)\n")
+            return code
+        }
+        guard let clip = io.clipboard else { return fail("--clipboard is not supported on this platform") }
+        // Read before anything else, and compared again just before a write: a copy the user made
+        // while a slow (cold) read ran must never be overwritten (mutation C3).
+        let startCount = clip.changeCount
+
+        var pdfs = Pipeline.Totals(), images = Pipeline.Totals()
+        let entry: [String: Any]
+        let text: String
+        var blank: (message: String, code: Int32)? = nil
+        /// The upright pixels to mask for `--clipboard-out`, or nil for a PDF (written back as text).
+        var maskSource: (() throws -> CGImage)? = nil
+
+        // A file copied in Finder comes first: Finder also puts the file's icon on the clipboard
+        // as TIFF, and reading that would OCR the icon instead of the file. The seam already
+        // hides the image whenever any file URL is present; two or more copied files are refused
+        // here outright (one input per run), so the run never falls back to the icon.
+        // Count file items, not resolved URLs: a copied file deleted since still counts, so
+        // two copied files with one gone are refused, and one gone file is reported as gone.
+        // These are separate pasteboard reads. A copy made between them could pair one
+        // clipboard's URLs with another's item count (a false "gone", or a two-file copy let
+        // through), so the change count brackets them and a change means try again.
+        let countBefore = clip.changeCount
+        let fileURLs = clip.readFileURLs()
+        let fileItems = clip.fileItemCount
+        guard clip.changeCount == countBefore else {
+            return fail("the clipboard changed while it was being read; try again")
+        }
+        if fileItems > 1 || fileURLs.count > 1 {
+            return fail("more than one file is copied to the clipboard; copy one file and try again")
+        }
+        if fileURLs.isEmpty && fileItems == 1 {
+            // A file was copied but its reference no longer resolves; the icon stays unread.
+            return fail("the file copied to the clipboard can no longer be found (deleted or on an unmounted volume)")
+        }
+        if let url = fileURLs.first {
+            // A file copied in Finder runs through the normal file readers. Its path came from the
+            // clipboard, so messages name "the copied file" and never print the path.
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) else {
+                return fail("the file copied to the clipboard no longer exists")
+            }
+            guard !isDir.boolValue else { return fail("the item copied to the clipboard is a folder, not an image or PDF") }
+            if url.pathExtension.lowercased() == "pdf" {
+                let read: Pipeline.PDFRead
+                do { read = try Pipeline.readPDF(url: url, pages: nil, minConfidence: opts.minConfidence,
+                                                 forceOCR: opts.forceOCR, redaction: redaction) }
+                catch { return fail("cannot read the PDF copied to the clipboard") }
+                pdfs.add(imageTokens: read.imageTokens, textTokens: read.textTokens, redactions: read.report.total)
+                var e = pdfEntry(read, file: "clipboard")
+                e["source"] = "file_url"
+                e["document"] = ["sha256": read.document.sha256, "pages": read.document.pageCount]
+                (entry, text) = (e, read.text)
+                // `read.text` always carries a `--- page N ---` header per page, so blank means
+                // no page produced a line, not an empty string.
+                if read.document.pages.allSatisfy({ $0.lines.isEmpty }) {
+                    blank = ("no text found in the PDF copied to the clipboard", 1)
+                }
+            } else {
+                let read: Pipeline.ImageRead
+                do { read = try Pipeline.readImage(path: url.path, redaction: redaction, minConfidence: opts.minConfidence) }
+                catch Pipeline.ReadError.unreadableImage { return fail("cannot read the file copied to the clipboard as an image") }
+                catch { return fail("file copied to the clipboard: \(error)") }
+                images.add(imageTokens: read.imageTokens, textTokens: read.textTokens, redactions: read.report.total)
+                var e = imageEntry(read, file: "clipboard")
+                e["source"] = "file_url"
+                (entry, text) = (e, read.text)
+                // The same decoder the read used (ImageIO, then AppKit), so a file the read could
+                // open can be masked too.
+                maskSource = {
+                    guard let image = ImageLoader.load(path: url.path) else { throw Pipeline.ReadError.unreadableImage }
+                    return image
+                }
+                if read.status == .empty {
+                    blank = read.retried
+                        ? ("no text found in the file copied to the clipboard after a retry, though it looks like a screenshot (likely a cold start; try again)", 3)
+                        : ("no text found in the file copied to the clipboard", 1)
+                }
+            }
+        } else if let data = clip.readImage() {
+            let read: Pipeline.ImageRead
+            do { read = try Pipeline.readImage(data: data, redaction: redaction, minConfidence: opts.minConfidence) }
+            catch Pipeline.ReadError.unreadableImage { return fail("cannot read the image on the clipboard") }
+            catch { return fail("clipboard image: \(error)") }
+            images.add(imageTokens: read.imageTokens, textTokens: read.textTokens, redactions: read.report.total)
+            var e = imageEntry(read, file: "clipboard")
+            e["source"] = "image"
+            (entry, text) = (e, read.text)
+            maskSource = {
+                guard let image = ImageLoader.load(data: data) else { throw Pipeline.ReadError.unreadableImage }
+                return image
+            }
+            if read.status == .empty {
+                blank = read.retried
+                    ? ("no text found in the clipboard image after a retry, though it looks like a screenshot (likely a cold start; try again)", 3)
+                    : ("no text found in the clipboard image", 1)
+            }
+        } else {
+            return fail("no image on the clipboard (clipboard text is never read; use: pbpaste | cheapshot --text -)")
+        }
+
+        // A read happened, so it is recorded the way a file read records it, blank or not.
+        for e in Pipeline.ledgerEntries(pdfs: pdfs, images: images, redacted: true) { record(e, opts, io) }
+        let it = pdfs.imageTokens + images.imageTokens, tt = pdfs.textTokens + images.textTokens
+        if opts.stats {
+            io.err(statsLine(inputs: 1, noun: pdfs.inputs > 0 ? "pdf(s)" : "image(s)", imageTokens: it, textTokens: tt))
+        }
+        // Stricter than a file read (plan 4.3): blank text is a failed run, not an empty success,
+        // and the clipboard is left exactly as it was (mutation C4).
+        if let b = blank { return fail(b.message, code: b.code, entry: entry) }
+
+        var entryOut = entry
+        if opts.clipboardOut {
+            let payload: ClipboardPayload
+            if let source = maskSource {
+                // The same masker `cheapshot mask` uses: every redacted or low-confidence line
+                // painted black, re-read until clean, and a blank screenshot refused (#29). Every
+                // failure leaves the clipboard alone; only an unproven copy exits 3 (see below).
+                // Loading and masking fail apart. A load failure is an unreadable input (exit 1),
+                // and its error is never printed: for a copied file it could name the path.
+                let pixels: CGImage
+                do { pixels = try source() }
+                catch { return fail("could not load the clipboard image again to mask it; clipboard left untouched", entry: entry) }
+                // Masker errors describe the pixels, never a path (it is handed a CGImage).
+                let masked: MaskResult
+                do { masked = try maskForClipboard(pixels, redactor, opts.minConfidence) }
+                catch let failure as Masker.Failure where failure.kind == .unconfirmed {
+                    // The blank-screenshot gate or the max-rounds refusal: OCR could not prove the
+                    // copy safe, often a cold start, so exit 3 (try again). Masker's own refusal
+                    // text points at `allow`, which has no clipboard twin, so it is not repeated.
+                    return fail("could not confirm a safe masked copy (OCR read blank, perhaps a cold start, or risky text kept showing after masking); clipboard left untouched", code: 3, entry: entry)
+                } catch {
+                    // A canvas, render or OCR error: not a cold start, so a retry is not promised
+                    // (exit 1). The error is safe to print: it describes pixels or Vision, never a path.
+                    return fail("could not make the masked copy (\(error)); clipboard left untouched", entry: entry)
+                }
+                do { payload = .png(try Masker.pngData(masked.image)) }
+                catch { return fail("could not encode the masked copy; clipboard left untouched", entry: entry) }
+                entryOut["clipboard_out"] = "image"
+            } else {
+                // Only redacted text: `text` came out of the redactor (C1: never the raw read).
+                payload = .text(text)
+                entryOut["clipboard_out"] = "text"
+            }
+            // Serialize the --json result before the write, not after: once the clipboard is
+            // replaced the run must exit 0 (exit 1 means nothing was written), so nothing that
+            // can fail is left for after the write. A result that cannot be built stops here.
+            var json: String? = nil
+            if opts.json {
+                do { json = try Output.json(CLI.payload([entryOut], imageTokens: it, textTokens: tt)) }
+                catch { return fail("could not build the --json result (\(error)); clipboard left untouched", entry: entry) }
+            }
+            guard clip.changeCount == startCount else {
+                return fail("clipboard changed during the read; left untouched", entry: entry)
+            }
+            // replace clears first, so a failed write has already removed the original: say so.
+            guard clip.replace(with: payload) else {
+                return fail("could not write the clipboard; it is now empty and the original is gone (copy it again)", entry: entry)
+            }
+            let what = entryOut["clipboard_out"] as? String == "image" ? "the masked image" : "the redacted text"
+            io.err("cheapshot: the clipboard now holds \(what) only (clipboard history and Universal Clipboard may still hold the original)\n")
+            // Printing a built string cannot fail, so the exit is 0 from here on.
+            io.out(json ?? (text + "\n"))
+            return 0
+        }
+        if opts.json {
+            guard emit(payload([entryOut], imageTokens: it, textTokens: tt, rules: opts.rulesMark), io) else { return 1 }
+        } else {
+            io.out(text + "\n")
+        }
+        return 0
     }
 
     // MARK: - video
@@ -557,7 +855,7 @@ public enum CLI {
     static func runVideo(_ opts: Options, path: String, redactor: Redactor?, io: CLIIO,
                          transcriber: (Options, Redactor?) -> VideoTranscriber = ffmpegTranscriber) async -> Int32 {
         guard FileManager.default.fileExists(atPath: path) else {
-            if opts.json { _ = emit(payload([["file": path, "error": "no such video"]], imageTokens: 0, textTokens: 0), io) }
+            if opts.json { _ = emit(payload([["file": path, "error": "no such video"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark), io) }
             io.err("cheapshot: no such video \(path)\n")
             return 1
         }
@@ -565,12 +863,12 @@ public enum CLI {
         let t: VideoTranscript
         do { t = try await transcriber.transcribe(URL(fileURLWithPath: path), maxFrames: opts.maxFrames) }
         catch {
-            if opts.json { _ = emit(payload([["file": path, "error": "\(error)"]], imageTokens: 0, textTokens: 0), io) }
+            if opts.json { _ = emit(payload([["file": path, "error": "\(error)"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark), io) }
             io.err("cheapshot: \(error)\n")
             return 1
         }
         guard t.frameCount > 0 else {
-            if opts.json { _ = emit(payload([["file": path, "error": "no frames extracted"]], imageTokens: 0, textTokens: 0), io) }
+            if opts.json { _ = emit(payload([["file": path, "error": "no frames extracted"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark), io) }
             io.err("cheapshot: no frames extracted\n")
             return 1
         }
@@ -584,7 +882,7 @@ public enum CLI {
                                  "segments": segs, "frames": t.frameCount, "failed_frames": t.failedFrames,
                                  "redactions": t.redactions.counts,
                                  "image_tokens": t.imageTokens, "text_tokens": tt]],
-                               imageTokens: t.imageTokens, textTokens: tt), io) else { return 1 }
+                               imageTokens: t.imageTokens, textTokens: tt, rules: opts.rulesMark), io) else { return 1 }
         } else {
             io.out(body.trimmingCharacters(in: .whitespacesAndNewlines) + "\n")
         }
