@@ -190,6 +190,11 @@ final class RedactorTests: XCTestCase {
             "Cookie: " + String(repeating: "a=\"b", count: n / 4),
             "Cookie: a=\"" + String(repeating: "://Cookie:b=\"", count: n / 13),
             "Cookie: " + String(repeating: "a=x1y2z3 w; ", count: n / 12),
+            // CHE-132 review: cues with no space between them, each read as a name from every
+            // later cue (quadratic before the name-end table).
+            String(repeating: "Cookie:", count: n / 7),
+            String(repeating: "'Cookie':'", count: n / 10),
+            "Cookie: a=" + String(repeating: "://Cookie:", count: n / 10),
             // CS-05 gap 5: the key-context OPENAI_KEY rule's lookbehind.
             String(repeating: "key sk-", count: n / 7),
             String(repeating: "api_key: 'sk-a ", count: n / 15),

@@ -78,7 +78,10 @@ final class CookieChainTests: XCTestCase {
                        "Cookie: flag; next=https://x/?Cookie:sid=[SECRET]")
         XCTAssertEqual(redact("Cookie: flag; next=\"https://x/?Cookie:sid=\(nested) more\""),
                        "Cookie: flag; next=\"https://x/?Cookie:sid=[SECRET] more\"")
-        XCTAssertEqual(CookieChain.ranges(in: "Cookie: ',_ ;=Cookie:://=cookie:\u{0B}x"), [NSRange(location: 25, length: 7)])
+        let fuzzCase = "Cookie: ',_ ;=Cookie:://=cookie:\u{0B}x"
+        XCTAssertEqual(CookieChain.ranges(in: fuzzCase), [NSRange(location: 25, length: 7)])
+        // The floor is what covers it: rules 1 to 11 alone find nothing on that line.
+        XCTAssertEqual(CookieChain.scannerRanges(in: fuzzCase), [])
     }
 
     func testQuotedHeadersEndAtTheirOwnQuote() {
@@ -151,9 +154,12 @@ final class CookieChainTests: XCTestCase {
         return nil
     }
 
-    /// The superset property: every value the old regex redacted lies inside one scanner range,
-    /// on seeded adversarial fragments. Then exact equality on well-formed headers. A failure is
-    /// a scanner bug or a hole in the rules: report it, never loosen this test.
+    /// The superset property for rules 1 to 11 alone (`scannerRanges`, no floor; `ranges` adds
+    /// the oracle's own values, so it would pass with the scanner deleted): every value the old
+    /// regex redacted lies inside one scanner range, on seeded adversarial fragments. Then exact
+    /// equality on well-formed headers. At this seed the scanner alone passes; rule 12 covers the
+    /// rare case it misses (pinned in testNestedCookieStartBeginsAChain). A failure is a scanner
+    /// bug or a hole in the rules: report it, never loosen this test.
     func testScannerCoversTheChainedRegex() throws {
         let re = try NSRegularExpression(pattern: CookieChain.referencePattern, options: [.caseInsensitive])
         var state: UInt64 = 0xC00C1E
@@ -173,7 +179,7 @@ final class CookieChainTests: XCTestCase {
         for i in 0..<20_000 {
             var s = ""
             for _ in 0..<(2 + next(14)) { s += frags[next(frags.count)] }
-            let want = Self.oracle(re, s), got = CookieChain.ranges(in: s)
+            let want = Self.oracle(re, s), got = CookieChain.scannerRanges(in: s)
             oldValues += want.count
             if let problem = Self.shapeProblem(got, in: s) {
                 XCTFail("case \(i): \(problem): \(s.debugDescription)"); return
@@ -199,7 +205,7 @@ final class CookieChainTests: XCTestCase {
                 if j < k - 1 { s += ["; ", ";", " ; "][next(3)] }
             }
             if quotedHeader { s += "\"" }
-            let want = Self.oracle(re, s), got = CookieChain.ranges(in: s)
+            let want = Self.oracle(re, s), got = CookieChain.scannerRanges(in: s)
             exactValues += want.count
             if got != want { XCTFail("well-formed case \(i): got \(got), want \(want): \(s.debugDescription)"); return }
         }

@@ -10,9 +10,11 @@ import Foundation
 /// segment (`;;`), a JSON value or a value with a space ended it, and every later value on the
 /// line stayed in the clear. The scanner reads past those segments.
 ///
-/// It judges the same head the regex judged and only ever widens a hit, so it redacts at least
-/// everything the regex did (the superset property; ``referencePattern`` is that regex, and
-/// `CookieChainTests.testScannerCoversTheChainedRegex` checks the property on seeded input).
+/// It judges the same head the regex judged and widens a hit from there. That alone is not
+/// always a superset of the regex (rule 12 names the case), so the regex's own accepted values
+/// are added as a floor: it redacts at least everything the regex did by construction.
+/// ``referencePattern`` is that regex; `CookieChainTests.testScannerCoversTheChainedRegex`
+/// checks rules 1 to 11 against it on seeded input, without the floor.
 ///
 /// Terms, all on UTF-16 units:
 /// - WS: Unicode White_Space (U+0009 to U+000D, U+0020, U+0085, U+00A0, U+1680, U+2000 to
@@ -73,13 +75,15 @@ import Foundation
 ///    overlap are merged. Rules 1 to 11 alone are not a superset of the regex: when a cut
 ///    stretch (rule 10) comes from a pair the regex never read (one reached through rule 8),
 ///    the regex had its own match at a nested cue and judged that head whole, while rule 10
-///    cuts it at the next cue (`Cookie: flag; next=https://x/?Cookie:sid=ab12-Cookie:12345678`
-///    kept everything; the regex took `ab12-Cookie:12345678`). The regex was the rule before and
-///    is linear on its own; it runs only when a cue was found. Its values hold no LF or CR, so
-///    rule 11 still holds.
+///    cuts it at the next cue: a URL value after `flag;` that holds `?Cookie:sid=` and then a
+///    value with `-Cookie:` inside was kept whole, where the regex took that last value. The
+///    regex was the rule before and is linear on its own; it runs only when a cue was found.
+///    Its values hold no LF or CR, so rule 11 still holds.
 ///
-/// Linear: one forward pass over the precomputed cue list. The `;` search in rule 8 never looks
-/// past the next cue start (`Cookie: ` repeated would be quadratic without that bound). A
+/// Linear: one forward pass over the precomputed cue list. Rule 3 reads a name's end from a
+/// table built in one backward pass, so a run of cues with no space between them
+/// (`Cookie:Cookie:...`) is not read again from every later cue. The `;` search in rule 8 never
+/// looks past the next cue start (`Cookie: ` repeated would be quadratic without that bound). A
 /// failed closing-quote search in rule 4 runs to the line end, and the next one on that line
 /// would have to start at a `"` it already passed, so it fails at most once per line. Verdict
 /// input is capped at 4096 code points.
@@ -217,9 +221,21 @@ public enum CookieChain {
         return union(scannerRanges(u, cues), referenceValues(in: text))
     }
 
+    /// Swift: rules 1 to 11 alone, with no floor. Internal so the superset test can aim at the
+    /// scanner itself (with the floor, `ranges` holds the oracle's values by construction).
+    static func scannerRanges(in text: String) -> [NSRange] {
+        let u = Array(text.utf16)
+        return scannerRanges(u, cues(in: u))
+    }
+
     /// Swift: rules 1 to 11, over the cues of rule 1.
     private static func scannerRanges(_ u: [UInt16], _ cues: [Cue]) -> [NSRange] {
         let n = u.count
+        // Rule 3's name end for every position, built in one backward pass: the first unit at or
+        // after i that is not a name unit (n at the end).
+        var nameStop = [Int](repeating: n, count: n + 1)
+        var b = n - 1
+        while b >= 0 { nameStop[b] = isNameUnit(u[b]) ? nameStop[b + 1] : b; b -= 1 }
         var out: [NSRange] = []
         var ci = 0              // index of the next cue to consider
         var p = 0               // scan position
@@ -276,8 +292,7 @@ public enum CookieChain {
             let q = cue.quote
             pairs: while true {
                 // Rule 3: the name, then `=`.
-                var e = p
-                while e < n, isNameUnit(u[e]) { e += 1 }
+                let e = nameStop[p]
                 guard e < n, u[e] == eq else {
                     if let np = resync(p) { p = np; continue pairs }
                     continue chains
