@@ -10,8 +10,9 @@
 //      renameatx_np(RENAME_EXCL), else an O_EXCL | O_NOFOLLOW create at the final name;
 //   5. check the final name holds our file, else throw and remove what is there when publish put
 //      it there (the object it linked from the temp name), and also, whoever put it there, a
-//      symlink or a hard link to an input (either could expose the original; removing the name
-//      fails closed); any other process's regular file is left alone. Then set the shared mode
+//      symlink, or a hard link to an input while that file has another name (either could
+//      expose the original; removing the name fails closed and never removes a file's last
+//      name); any other process's regular file is left alone. Then set the shared mode
 //      and close, removing the name on a failed close;
 //   6. remove the temp file on every path except a successful rename (which used it up).
 // The rename route checks the temp name once more right before renaming and refuses (renames
@@ -347,10 +348,14 @@ extension Redact {
     /// held just after the link; link route only, since the rename route refuses a temp that is
     /// not ours). Also removed, whoever put it there, another process included: a symlink
     /// (publish never makes one, and one at the output name could point at the original) and a
-    /// hard link to any input (the output name would show the original's bytes). Removing either
-    /// name fails closed: it drops only the output name, never an input's own name. Any other
-    /// regular file publish cannot prove it placed (another process renamed it over the name in
-    /// the window) is left alone, as is a directory (unlinkat refuses one).
+    /// hard link to any input (the output name would show the original's bytes), but only while
+    /// that inode has another name too (st_nlink > 1). Removing either fails closed and never
+    /// removes a file's last name: a symlink is only a pointer, and the inode behind a removed
+    /// hard link keeps its other name. So a file that is only at the output name stays, even when
+    /// an input path leads to it (an input moved over the name, or a symlinked input that points
+    /// at the output name). Any other regular file publish cannot prove it placed (another process
+    /// renamed it over the name in the window) is left alone, as is a directory (unlinkat refuses
+    /// one).
     private static func removeIfPublishedByUs(_ dirfd: Int32, _ name: String, linkedFromTemp: stat?,
                                               inputs: [URL]) {
         var there = stat()
@@ -358,8 +363,9 @@ extension Redact {
         func same(_ s: stat) -> Bool { s.st_dev == there.st_dev && s.st_ino == there.st_ino }
         let isSymlink = (there.st_mode & S_IFMT) == S_IFLNK
         let isLinkedObject = linkedFromTemp.map(same) ?? false
-        // An input's inode now, following a symlinked input path to the file it names.
-        let isInputInode = inputs.contains { input in
+        // An input's inode now, following a symlinked input path to the file it names, and only
+        // while that inode has a name besides this one (a sole link is never removed).
+        let isInputInode = there.st_nlink > 1 && inputs.contains { input in
             var s = stat()
             return stat(input.path, &s) == 0 && same(s)
         }
