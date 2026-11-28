@@ -115,6 +115,9 @@ final class RedactorTests: XCTestCase {
         XCTAssertEqual(Redactor().redact("key sk-abcdefghijklmnopqrstuvwx").text, "key [OPENAI_KEY]")
         XCTAssertEqual(Redactor().redact(".sk-cube-grid-container-wrapper { }").text, ".sk-cube-grid-container-wrapper { }")
         XCTAssertEqual(Redactor().redact("pass: data.center.rocks").text, "pass: [SECRET]")
+        // CS-05 gap 3: a sentence period after an unquoted value goes inside [SECRET], on purpose.
+        XCTAssertEqual(Redactor().redact("password=hunter22.").text, "password=[SECRET]")
+        XCTAssertEqual(Redactor().redact("password: hunter22. Next").text, "password: [SECRET] Next")
         XCTAssertEqual(Redactor().redact("viewBox=\"0 0 24 24\"").text, "viewBox=\"0 0 24 24\"")
         XCTAssertEqual(
             Redactor().redact("\"cookie\": \"sid=347301ef56e64dc3cd6089065c3146e8; theme=dark\"").text,
@@ -173,6 +176,9 @@ final class RedactorTests: XCTestCase {
             String(repeating: "curl -u a:b ", count: n / 12),
             String(repeating: "Authorization: ", count: n / 15),
             "Cookie: " + String(repeating: "a=b; ", count: n / 5),
+            // CS-05 gap 1: empty Cookie values keep the chain going.
+            "Cookie: " + String(repeating: "a=; ", count: n / 4),
+            "Cookie: " + String(repeating: "a=\"\"; ", count: n / 6),
             "password" + String(repeating: "\t", count: n),
             String(repeating: "password\t \t", count: n / 11),
             // NOV-161: values scanned again after an empty field. Chains of keys, keys with

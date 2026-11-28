@@ -18,6 +18,8 @@ public struct Options: Equatable {
         case files([String])
         case newest(dir: String, count: Int)
         case cleanshot(count: Int)
+        /// Image bytes or one copied file from the general pasteboard, always redacted (NOV-155).
+        case clipboard
     }
 
     public var command: Command
@@ -29,6 +31,8 @@ public struct Options: Equatable {
     /// Explicit frame times for a --video run. nil means scene detection picks the frames.
     public var frameTimes: [TimeInterval]? = nil
     public var rulesPath: String? = nil
+    /// With --clipboard: put the result back on the clipboard, same type as the input (Q8 A).
+    public var clipboardOut = false
     public var pages: ClosedRange<Int>? = nil
 
     public init(command: Command) { self.command = command }
@@ -174,6 +178,7 @@ public struct Options: Equatable {
         var cleanshot: Int? = nil
         var text: String? = nil
         var video: String? = nil
+        var clipboard = false
         var ledger = false, migrate = false, byMode = false
         var days: Int? = nil
         var i = 0
@@ -234,6 +239,8 @@ public struct Options: Equatable {
             case "--pages":     o.pages = try parsePages(try value(a))
             case "--text":      text = try value(a)
             case "--video":     video = try value(a)
+            case "--clipboard": clipboard = true
+            case "--clipboard-out": o.clipboardOut = true
             case "--frames-at":
                 let raw = try value(a)
                 let times = try raw.split(separator: ",").map { try parseTimestamp(String($0).trimmingCharacters(in: .whitespaces)) }
@@ -273,6 +280,27 @@ public struct Options: Equatable {
             throw UsageError(message: "files cannot be combined with \(m): \(positional.joined(separator: " "))")
         }
 
+        // --clipboard is its own input and always redacts (plan 4.3). Everything that would pick
+        // another input, or switch redaction off, is refused rather than quietly ignored.
+        if clipboard {
+            if let m = mode { throw UsageError(message: "--clipboard cannot be combined with \(m)") }
+            if !positional.isEmpty {
+                throw UsageError(message: "files cannot be combined with --clipboard: \(positional.joined(separator: " "))")
+            }
+            if !o.redact { throw UsageError(message: "--clipboard always redacts; --raw is not allowed with it") }
+            if o.pages != nil { throw UsageError(message: "--pages cannot be combined with --clipboard") }
+            if migrate || days != nil || byMode { throw UsageError(message: "--migrate, --days and --by-mode need --ledger") }
+            if o.frameTimes != nil { throw UsageError(message: "--frames-at needs --video") }
+            // A masked copy goes back where anything can paste it, and nobody approves it, so the
+            // confidence floor can be raised but never lowered (plan 4.4, as for `mask`).
+            if o.clipboardOut, o.minConfidence < Options(command: .help).minConfidence {
+                throw UsageError(message: "--clipboard-out: --min-conf can only raise the floor (at least \(Options(command: .help).minConfidence)): \(o.minConfidence)")
+            }
+            o.command = .clipboard
+            return o
+        }
+
+        if o.clipboardOut { throw UsageError(message: "--clipboard-out needs --clipboard") }
         if ledger { o.command = .ledger(json: o.json, migrate: migrate, days: days, byMode: byMode); return o }
         if migrate { throw UsageError(message: "--migrate needs --ledger") }
         if days != nil { throw UsageError(message: "--days needs --ledger") }
