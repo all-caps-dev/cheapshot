@@ -461,4 +461,23 @@ extension OptionsTests {
         XCTAssertEqual(try redact(["--beside", "--quality", String(RedactDefaults.qualityRange.lowerBound), "a.png"]).redact.quality,
                        RedactDefaults.qualityRange.lowerBound)
     }
+
+    // Main added --clipboard (read mode, #34) and --clipboard-out (#37). Both pick another input
+    // or output, so in redact they are refused with their own message, like --text and --video.
+    // Rule selection on main (rules file v2, #39 and #40) lives inside the --rules file, so
+    // redact accepts it through --rules; a command-line --preset is still "not available yet".
+    func testRedactRefusesClipboardFlags() throws {
+        for flag in ["--clipboard", "--clipboard-out"] {
+            assertUsage(["--beside", flag, "a.png"], contains: "redact: \(flag) is not allowed")
+            assertUsage(["--beside", flag, "a.png"], contains: "clipboard")
+            assertUsage(["--beside", "a.png", flag], contains: "redact: \(flag) is not allowed")
+        }
+        // After "--" they are file names, as everywhere else.
+        XCTAssertEqual(try redact(["--beside", "--", "--clipboard"]).redact.paths, ["--clipboard"])
+        // Main's own parsing of the flags is unchanged.
+        XCTAssertEqual(try Options.parse(["--clipboard"]).command, .clipboard)
+        XCTAssertTrue(try Options.parse(["--clipboard", "--clipboard-out"]).clipboardOut)
+        // A v2 rules file (with its preset and disabled list) is chosen with --rules, as in a read.
+        XCTAssertEqual(try redact(["--beside", "--rules", "rules-v2.json", "a.png"]).shared.rulesPath, "rules-v2.json")
+    }
 }

@@ -415,6 +415,9 @@ extension Options {
         "--cleanshot": "not available in redact yet; pass the files",
         "--force-ocr": "redact always reads every image with OCR",
         "--stats": "redact has no token saving to report",
+        // Main's clipboard read mode (#34, #37): another input and output, not files on disk.
+        "--clipboard": "a different mode; redact takes files, not the clipboard",
+        "--clipboard-out": "a different mode; redact writes files, not the clipboard",
     ]
 
     /// "0.5 and 1" today: the --quality bounds as the usage error prints them, read from
