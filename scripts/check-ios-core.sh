@@ -17,6 +17,13 @@
 # scripts/test-check-ios-core.sh tests this script with fake xcodebuild and xcrun.
 set -e
 cd "$(dirname "$0")/.."
+# Mac Catalyst has AppKit importable but not usable, so platform code is guarded with
+# os(macOS), never canImport(AppKit) (CS-12, PR #51). CI builds no Catalyst target, so this grep
+# is what keeps a canImport(AppKit) from coming back unnoticed.
+if /usr/bin/grep -rn --include='*.swift' 'canImport(AppKit)' Sources Tests Package.swift >&2; then
+  echo "check-ios-core: use #if os(macOS), not canImport(AppKit) (Mac Catalyst)" >&2
+  exit 1
+fi
 dd="${DERIVED_DATA:-.build/xcode-ios}"
 scheme=CheapshotCore-iOS
 # The scheme runs two bundles, CheapshotCoreTests and CheapshotPortableTests (macOS-only Core
