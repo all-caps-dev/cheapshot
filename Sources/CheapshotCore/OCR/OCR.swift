@@ -212,10 +212,11 @@ public enum OCR {
 
     /// Every Vision request goes through here, under a deadline: `gate` runs it on its own thread
     /// and fails with `Failure.timedOut` when Vision has no answer in time, or `outOfBudget` when
-    /// the read's `budget` is spent (CHE-135). A call with no budget is a read of its own.
+    /// the read's `budget` is spent (CHE-135). `budget` has no default on purpose: every request
+    /// must name the read it belongs to, so a new call site cannot silently get a fresh 100 s.
     static func perform(_ request: VNRecognizeTextRequest, on image: CGImage, minConfidence: Float, roi: CGRect?,
                         deadline: TimeInterval = requestDeadline, gate: VisionGate = .shared,
-                        budget: ReadBudget = ReadBudget()) throws -> [OCRLine] {
+                        budget: ReadBudget) throws -> [OCRLine] {
         try bounded(budget: budget, deadline: deadline, gate: gate, cancel: { request.cancel() }) {
             try performUnbounded(request, on: image, minConfidence: minConfidence, roi: roi)
         }

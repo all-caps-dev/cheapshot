@@ -147,7 +147,7 @@ final class VisionGateTests: XCTestCase {
                                           bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         let image = try XCTUnwrap(ctx.makeImage())
         let t0 = Date()
-        XCTAssertThrowsError(try OCR.perform(VNRecognizeTextRequest(), on: image, minConfidence: 0, roi: nil, gate: gate)) { error in
+        XCTAssertThrowsError(try OCR.perform(VNRecognizeTextRequest(), on: image, minConfidence: 0, roi: nil, gate: gate, budget: ReadBudget())) { error in
             XCTAssertTrue(failure(error)?.timedOut ?? false, "perform must go through the gate")
         }
         XCTAssertLessThan(seconds(since: t0), 2)
