@@ -85,7 +85,7 @@ A 0.6.0 `cheapshot mask` copies a blank screenshot unmasked and allows it.
 Upgrade the binary to 0.6.5 before you follow a mask hint.
 :::
 
-Since 0.6.5 (plugin 0.1.3) the hook decides a file is a PDF from the binary's result
+Since 0.6.5 the hook decides a file is a PDF from the binary's result
 and the name together, not the extension alone. A PDF-shaped result for a
 `.png`, or anything mixed or malformed, is handled as an image with an unknown
 OCR status: denied when empty, flagged as possibly missing lines when it has

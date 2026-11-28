@@ -110,35 +110,6 @@ A run with any built-in rule off says so: one stderr line, a `rules` key in
 `--json` emits JSON instead of plain text. `--stats` prints the token savings
 to stderr, so it composes with either output form.
 
-## Masked copy
-
-`cheapshot mask [--out <f.png>] <image>` writes a copy of the image with every
-redacted or low-confidence line painted black, allows only that copy for the
-next Claude Code Read (five minutes), and prints its path. The default folder
-is `$TMPDIR/cheapshot-masked/`. Mask always runs every built-in rule, whatever
-the rules file's preset or switches say. It does not take PDFs.
-
-Since 0.6.5:
-
-- The copy is mode 0600, in the default folder and at `--out` alike. An `--out`
-  file used to get the umask default, usually 0644, so a script or another
-  account that read it from there now gets a permission error.
-- Each run without `--out` deletes copies in the default folder older than 1
-  hour. An `--out` folder is never swept.
-- Mask refuses to run when `$TMPDIR/cheapshot-masked/` is a symlink, not a
-  folder, owned by another user, or not mode 0700. The error gives the `chmod`
-  that fixes it.
-- Mask refuses to write a copy or add an allow entry when a screenshot-like
-  image reads blank, even after the cold start retry. It exits non-zero (with
-  the usual `--json` error object) unless OCR status is `ok`. A blank photo or
-  small image behaves as before.
-
-:::caution
-On a 0.6.0 binary, a blank screenshot gets no such check: `mask` copies the
-original, unmasked, and allows it. Run `brew upgrade cheapshot` before using
-`mask` on a screenshot that read blank.
-:::
-
 ### JSON output
 
 The payload is one object: `version`, `results[]`, and the run totals
@@ -216,7 +187,7 @@ you answer.
 :::
 
 Since 0.6.5, a run with any built-in rule switched off adds a top-level
-`rules` key, `{"preset", "disabled"}`, beside `results[]` (reads and `mask`).
+`rules` key, `{"preset", "disabled"}`, beside `results[]`.
 A run with every built-in rule on has no `rules` key, so its output is
 unchanged. A [clipboard](#clipboard) read has `"file": "clipboard"` and a
 `source` of `image` or `file_url`.
@@ -231,6 +202,35 @@ checked, and neither is text that OCR did not see. `cheapshot mask` paints lines
 under the floor as well as redacted ones, but it finds them with the same OCR,
 so it cannot cover text OCR missed, and on an image that read blank it paints
 nothing. Have a person look at the masked copy before it is shared.
+
+## Masked copy
+
+`cheapshot mask [--out <f.png>] <image>` writes a copy of the image with every
+redacted or low-confidence line painted black, allows only that copy for the
+next Claude Code Read (five minutes), and prints its path. The default folder
+is `$TMPDIR/cheapshot-masked/`. Mask always runs every built-in rule, whatever
+the rules file's preset or switches say. It does not take PDFs.
+
+Since 0.6.5:
+
+- The copy is mode 0600, in the default folder and at `--out` alike. An `--out`
+  file used to get the umask default, usually 0644, so a script or another
+  account that read it from there now gets a permission error.
+- Each run without `--out` deletes copies in the default folder older than 1
+  hour. An `--out` folder is never swept.
+- Mask refuses to run when `$TMPDIR/cheapshot-masked/` is a symlink, not a
+  folder, owned by another user, or not mode 0700. The error gives the `chmod`
+  that fixes it.
+- Mask refuses to write a copy or add an allow entry when a screenshot-like
+  image reads blank, even after the cold start retry. It exits non-zero (with
+  the usual `--json` error object) unless OCR status is `ok`. A blank photo or
+  small image behaves as before.
+
+:::caution
+On a 0.6.0 binary, a blank screenshot gets no such check: `mask` copies the
+original, unmasked, and allows it. Run `brew upgrade cheapshot` before using
+`mask` on a screenshot that read blank.
+:::
 
 ## Recognition
 

@@ -168,9 +168,11 @@ means `everything`, and an unknown name or key is ignored. An unknown
 `--preset` exits 2 either way. Rule names match in plain ASCII only, so a
 lookalike such as `ſecret` names nothing.
 
-Agents always get every rule. The Claude Code hook and the MCP server pass
-`--all-rules` on every read, and `cheapshot mask` always runs every built-in
-rule, so a preset or switch never thins out what an agent sees. Switches apply
+Agents always get every rule. The Claude Code hook (plugin 0.1.3) and
+cheapshot-mcp 0.1.4 or later pass `--all-rules` on every read, and
+`cheapshot mask` always runs every built-in rule, so a preset or switch never
+thins out what an agent sees. cheapshot-mcp 0.1.3 does not pass it, so through
+that version's tools a preset or switch does apply. Switches apply
 to your own CLI runs and `--clipboard`.
 
 :::caution
