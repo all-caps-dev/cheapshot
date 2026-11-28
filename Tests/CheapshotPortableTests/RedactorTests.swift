@@ -115,6 +115,9 @@ final class RedactorTests: XCTestCase {
         XCTAssertEqual(Redactor().redact("key sk-abcdefghijklmnopqrstuvwx").text, "key [OPENAI_KEY]")
         XCTAssertEqual(Redactor().redact(".sk-cube-grid-container-wrapper { }").text, ".sk-cube-grid-container-wrapper { }")
         XCTAssertEqual(Redactor().redact("pass: data.center.rocks").text, "pass: [SECRET]")
+        // CS-05 gap 3: a sentence period after an unquoted value goes inside [SECRET], on purpose.
+        XCTAssertEqual(Redactor().redact("password=hunter22.").text, "password=[SECRET]")
+        XCTAssertEqual(Redactor().redact("password: hunter22. Next").text, "password: [SECRET] Next")
         XCTAssertEqual(Redactor().redact("viewBox=\"0 0 24 24\"").text, "viewBox=\"0 0 24 24\"")
         XCTAssertEqual(
             Redactor().redact("\"cookie\": \"sid=347301ef56e64dc3cd6089065c3146e8; theme=dark\"").text,
@@ -173,6 +176,13 @@ final class RedactorTests: XCTestCase {
             String(repeating: "curl -u a:b ", count: n / 12),
             String(repeating: "Authorization: ", count: n / 15),
             "Cookie: " + String(repeating: "a=b; ", count: n / 5),
+            // CS-05 gap 1: empty Cookie values keep the chain going.
+            "Cookie: " + String(repeating: "a=; ", count: n / 4),
+            "Cookie: " + String(repeating: "a=\"\"; ", count: n / 6),
+            // CS-05 gap 5: the key-context OPENAI_KEY rule's lookbehind.
+            String(repeating: "key sk-", count: n / 7),
+            String(repeating: "api_key: 'sk-a ", count: n / 15),
+            "token " + "sk-" + String(repeating: "ab-", count: n / 3),
             "password" + String(repeating: "\t", count: n),
             String(repeating: "password\t \t", count: n / 11),
             // NOV-161: values scanned again after an empty field. Chains of keys, keys with
@@ -250,6 +260,13 @@ final class RedactorTests: XCTestCase {
             if elapsed > slowest.0 { slowest = (elapsed, String(shape.prefix(24))) }
         }
         print("slowest 100k shape: \(slowest.1.debugDescription) \(String(format: "%.3f", slowest.0))s")
+        // CS-05 gap 5: the key-context OPENAI_KEY rule must still fire after its own 100k shapes
+        // (the password line above is caught by SECRET, which runs first).
+        let wordKey = "sk-my-super-" + "secret-litellm-key"
+        for shape in [String(repeating: "key sk-", count: n / 7), "token " + "sk-" + String(repeating: "ab-", count: n / 3)] {
+            XCTAssertTrue(redactor.redact(shape + "\nYour key " + wordKey).text.hasSuffix("\nYour key [OPENAI_KEY]"),
+                          "\(shape.prefix(16))... stopped the key-context rule")
+        }
     }
     // CS-05 gap 4: a two-line custom rule still matches when a code-fence line sits between its
     // two lines, as `Layout.text` puts one after a fenced line. Fences of every shape, a
