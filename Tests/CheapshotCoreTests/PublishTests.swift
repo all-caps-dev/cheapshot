@@ -872,7 +872,10 @@ final class PublishTests: XCTestCase {
     /// comments and string literals blanked out, so a pattern may span line breaks.
     /// Known gaps (a source scan cannot see these): a banned function passed by reference
     /// (`let f = unlink; f(path)`), swift-system's FileDescriptor.open with .create / .truncate
-    /// options, and open flags written as raw numbers (`open(p, 0x601)`).
+    /// options, open flags written as raw numbers (`open(p, 0x601)`), and a remove-then-create
+    /// replace through a folder descriptor (`unlinkat(dirfd, name, 0)` then `openat(dirfd, name,
+    /// O_WRONLY | O_CREAT | O_EXCL, 0o600)`): Publish.swift needs unlinkat, so it cannot be banned.
+    /// RedactCommand.swift (P11) must not use that pattern on an output or input name.
     private static let bannedCalls: [NSRegularExpression] = [
         #"\.write\s*\(\s*to(File)?\s*:"#,              // Data/String .write(to:) and .write(toFile:)
         #"replaceItem"#, #"moveItem"#, #"copyItem"#,
