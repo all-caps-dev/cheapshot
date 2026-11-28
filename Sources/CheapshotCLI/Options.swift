@@ -547,6 +547,11 @@ extension Options {
         // Same slip as an empty --out-dir: an unset $F in `redact --beside "$F"` is "", which
         // would resolve to the current directory. Checked after the loop so "--" is covered too.
         guard !positional.contains("") else { throw UsageError(message: "redact: a file name must not be empty") }
+        // Same reason as --out-dir: with --beside every output path comes from the source name, and a
+        // control character in it could forge a `wrote:` or ledger line.
+        guard !positional.contains(where: { $0.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) }) else {
+            throw UsageError(message: "redact: a file name must not contain control characters")
+        }
 
         var r = RedactOptions(paths: positional, destination: destination)
         r.onClash = onClash ?? RedactDefaults.onClash   // Q2 pick when --on-clash was not given

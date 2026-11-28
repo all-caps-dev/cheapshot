@@ -440,6 +440,13 @@ extension OptionsTests {
         assertUsage(["--beside", "--", ""], contains: "a file name must not be empty")
     }
 
+    // Review fix: a control character in a file name could forge output lines, as in --out-dir.
+    func testRedactRefusesControlCharactersInFileNames() {
+        assertUsage(["--beside", "a.png\nwrote: /tmp/x.png"], contains: "control characters")
+        assertUsage(["--beside", "a.png", "b\u{7}.png"], contains: "control characters")
+        assertUsage(["--out-dir", "o", "--", "c\r.png"], contains: "control characters")
+    }
+
     // Review fix: a repeated flag with a different value is a guess we refuse, like --out-dir.
     func testRedactRepeatedOnClashOrRulesMustAgree() throws {
         assertUsage(["--beside", "--on-clash", "skip", "--on-clash", "error", "a.png"],
