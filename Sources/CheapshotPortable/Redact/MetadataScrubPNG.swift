@@ -14,10 +14,13 @@ import Foundation
 // instead of coming from zlib.
 //
 // What is kept: IHDR (every field checked), sRGB (one byte, checked), IEND (empty), and the
-// picture itself: IDAT, plus PLTE for a palette image. Each kept chunk appears where and as often
-// as the PNG spec allows. No kept chunk outside the picture data has a free byte. Known limit: IDAT holds a zlib stream, and bytes after the end of that stream inside an
-// IDAT cannot be found without inflating it, which this parser does not do. The encoder writes
-// those IDATs itself from a redrawn canvas, and Verify decodes the result.
+// picture itself, IDAT. Each kept chunk appears where and as often as the PNG spec allows. No
+// kept chunk outside the picture data has a free byte. Palette images (colour type 3) are
+// refused: unused PLTE entries are free bytes that only inflating IDAT could rule out, and the
+// redrawn canvas is always colour type 2 or 6. Known limit: IDAT holds a zlib stream, and bytes
+// after the end of that stream inside an IDAT cannot be found without inflating it, which this
+// parser does not do. The encoder writes those IDATs itself from a redrawn canvas, and Verify
+// decodes the result.
 public enum MetadataScrubPNG {
 
     public enum ScrubError: Error, Equatable, CustomStringConvertible {
@@ -54,26 +57,39 @@ public enum MetadataScrubPNG {
         }
     }
 
-    /// The only chunks an output may hold: the four critical chunks (PLTE for palette images only)
-    /// and sRGB. That is ImageIO's own PNG output (IHDR sRGB eXIf IDAT IEND, measured on macOS
-    /// 27.2) minus eXIf. Everything else is removed or refused.
+    /// The only chunks an output may hold: IHDR, IDAT, IEND and sRGB. That is ImageIO's own PNG
+    /// output (IHDR sRGB eXIf IDAT IEND, measured on macOS 27.2) minus eXIf. Everything else is
+    /// removed or refused.
     ///
     /// Left out on purpose (CHE-53 reviews, a narrowing of plan 3.6):
-    /// - gAMA, cHRM, pHYs, sBIT: their value bytes are free (any gamma, any chromaticity, any
-    ///   density), and next to sRGB they change nothing. Dropped like any other ancillary chunk.
+    /// - PLTE: unused palette entries are free bytes (a 1-entry picture can carry a 768-byte
+    ///   PLTE), and only inflating IDAT shows which entries are used. On RGB and RGBA images it is
+    ///   only a suggested palette, free bytes again. The redrawn canvas is colour type 2 or 6, so
+    ///   palette images are refused in IHDR and PLTE is refused everywhere, see `refused`.
+    /// - pHYs, sBIT: their value bytes are free (any density, any bit count) and neither changes
+    ///   the colours shown. Dropped like any other ancillary chunk.
+    /// - gAMA, cHRM: their value bytes are free (any gamma, any chromaticity). Next to sRGB a
+    ///   decoder ignores them, so they are dropped. Without sRGB they set how the picture renders,
+    ///   so dropping them would quietly change it: `strip` throws instead.
     /// - iCCP: a free-text name plus compressed data this parser cannot inflate. The encoder draws
     ///   into sRGB, so ImageIO writes sRGB, not iCCP (measured on macOS 27.2: IHDR sRGB eXIf IDAT
     ///   IEND). Refused, see `refused`.
     /// - iDOT: Apple's decode hint. It holds byte offsets into the file, which go stale once
     ///   chunks are dropped, and it can make Apple's decoder show a different picture from every
     ///   other decoder. Dropped like any other ancillary chunk.
-    public static let allowed: Set<String> = ["IHDR", "PLTE", "IDAT", "IEND", "sRGB"]
+    public static let allowed: Set<String> = ["IHDR", "IDAT", "IEND", "sRGB"]
 
-    /// Ancillary chunks that are never kept and never dropped: `strip` throws on them. iCCP cannot
-    /// be checked (see `allowed`). tRNS (transparency), the APNG chunks acTL, fcTL, fdAT
-    /// (animation frames) and the colour-space chunks cICP, mDCV, cLLI change the picture or how
-    /// it renders when removed, so dropping them would quietly write a different image.
-    static let refused: Set<String> = ["iCCP", "tRNS", "acTL", "fcTL", "fdAT", "cICP", "mDCV", "cLLI"]
+    /// Chunks that are never kept and never dropped: `strip` throws on them, and `check` flags
+    /// them as notAllowed. PLTE and iCCP cannot be checked (see `allowed`); PLTE is critical, so
+    /// it could not be dropped from a palette image anyway. tRNS (transparency), the APNG chunks
+    /// acTL, fcTL, fdAT (animation frames) and the colour-space chunks cICP, mDCV, cLLI change the
+    /// picture or how it renders when removed, so dropping them would quietly write a different
+    /// image.
+    static let refused: Set<String> = ["PLTE", "iCCP", "tRNS", "acTL", "fcTL", "fdAT", "cICP", "mDCV", "cLLI"]
+
+    /// Ancillary chunks that are dropped next to sRGB (which overrides them) and refused without
+    /// it, where removing them would change how the picture renders.
+    static let refusedWithoutSRGB: Set<String> = ["gAMA", "cHRM"]
 
     static let signature: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
 
@@ -82,8 +98,9 @@ public enum MetadataScrubPNG {
 
     /// Removes every chunk outside `allowed`. Throws on anything it does not fully understand
     /// (bad signature, bad CRC, truncation, bytes after IEND, a malformed or misplaced allowlisted
-    /// chunk, an unknown critical chunk, a chunk in `refused`), so it never returns its input for
-    /// bad data. The bytes it returns always pass `check`.
+    /// chunk, a palette image, an unknown critical chunk, a chunk in `refused`, gAMA or cHRM in a
+    /// file with no sRGB), so it never returns its input for bad data. The bytes it returns always
+    /// pass `check`.
     public static func strip(_ data: Data) throws -> Data {
         try strip(data, keeping: { allowed.contains($0) })
     }
@@ -99,12 +116,17 @@ public enum MetadataScrubPNG {
             throw failure.error
         }
 
+        // walk allows sRGB only once and only before IDAT, so this is the sRGB a decoder uses.
+        let hasSRGB = chunks.contains { $0.type == "sRGB" }
+
         var out = signature
         for c in chunks {
             if keep(c.type) {
                 out.append(contentsOf: bytes[c.start..<c.end])   // whole chunk: length, type, data, CRC
             } else if refused.contains(c.type) {
                 throw ScrubError.structure("\(c.type) at byte \(c.start) cannot be kept or dropped safely")
+            } else if refusedWithoutSRGB.contains(c.type), !hasSRGB {
+                throw ScrubError.structure("\(c.type) at byte \(c.start) without sRGB cannot be dropped safely")
             } else if c.isCritical {
                 // Critical chunks we do not know cannot be dropped safely and are never kept.
                 throw ScrubError.unknownCriticalChunk(c.type, offset: c.start)
@@ -171,9 +193,8 @@ public enum MetadataScrubPNG {
     /// - the 8-byte signature;
     /// - every length is bounds-checked before it is used (never trusted to skip ahead);
     /// - every type is four ASCII letters; every CRC is verified, kept chunks or not;
-    /// - IHDR comes first, has length 13 and legal field values, and appears once;
-    /// - PLTE only for a palette image (colour type 3), where it is required, once, before IDAT,
-    ///   1 to 2^bit depth entries (at most 256);
+    /// - IHDR comes first, has length 13 and legal field values (never a palette image), and
+    ///   appears once;
     /// - each allowlisted ancillary chunk (sRGB) at most once, before the first IDAT, with its
     ///   exact length and checked values (`ancillaryProblem`);
     /// - IDAT chunks consecutive, at least one before IEND;
@@ -184,9 +205,8 @@ public enum MetadataScrubPNG {
         }
 
         var chunks: [Chunk] = []
-        var header: Header?                 // set by IHDR, the first chunk
         var idat = IDATState.notYet
-        var seen: Set<String> = []          // allowlisted non-IDAT chunks seen so far
+        var seen: Set<String> = []          // allowlisted ancillary chunks seen so far
         var i = signature.count
 
         while i < bytes.count {
@@ -221,42 +241,25 @@ public enum MetadataScrubPNG {
                 guard type == "IHDR" else {
                     throw WalkFailure.structure("first chunk is \(type), not IHDR", chunk: "IHDR", offset: i)
                 }
-                // Header checks the length (13) and every field value.
-                guard let h = Header(bytes[i + 8..<dataEnd]) else {
-                    throw WalkFailure.structure("IHDR must be 13 bytes of legal values", chunk: "IHDR", offset: i)
+                // Header checks the length (13) and every field value, and refuses palette images.
+                guard Header(bytes[i + 8..<dataEnd]) != nil else {
+                    throw WalkFailure.structure("IHDR must be 13 bytes of legal values, not a palette image",
+                                                chunk: "IHDR", offset: i)
                 }
-                header = h
             } else if type == "IHDR" {
                 throw WalkFailure.structure("a second IHDR at byte \(i)", chunk: "IHDR", offset: i)
             }
-            // Set above: the first chunk is IHDR, or the walk already threw.
-            let h = header!
 
             // IDAT chunks form one unbroken run. Any other chunk after the run starts ends it.
+            // (PLTE is in `refused`, so strip throws on it and check flags it; IHDR already
+            // refused palette images, the only ones that need it.)
             if type == "IDAT" {
                 guard idat != .ended else {
                     throw WalkFailure.structure("IDAT chunks are not consecutive", chunk: "IDAT", offset: i)
                 }
-                guard h.colourType != 3 || seen.contains("PLTE") else {
-                    throw WalkFailure.structure("palette image has no PLTE before IDAT", chunk: "PLTE", offset: i)
-                }
                 idat = .inRun
             } else if idat == .inRun {
                 idat = .ended
-            }
-
-            // PLTE: palette images only, once, sized in whole entries. On RGB and RGBA images PLTE
-            // is only a suggestion, so its bytes would be free; refused there. "Before IDAT"
-            // follows from the rest: a palette image's IDAT needs a PLTE first (above), and a
-            // second PLTE is refused.
-            if type == "PLTE" {
-                let entries = length / 3
-                let maxEntries = min(256, 1 << h.bitDepth)
-                guard h.colourType == 3, !seen.contains("PLTE"),
-                      length % 3 == 0, entries >= 1, entries <= maxEntries else {
-                    throw WalkFailure.structure("PLTE is misplaced, repeated or the wrong size", chunk: "PLTE", offset: i)
-                }
-                seen.insert("PLTE")
             }
 
             // Allowlisted ancillary chunks: once each, before IDAT, exact length and values.
@@ -312,9 +315,11 @@ public enum MetadataScrubPNG {
     /// Where the walk is relative to the IDAT run.
     enum IDATState { case notYet, inRun, ended }
 
-    /// The IHDR fields the other rules need, built only from legal values: width and height
-    /// 1 to 2^31 - 1, a colour type and bit depth pair the spec allows, compression and filter
-    /// method 0, interlace 0 or 1. Every one of the 13 bytes is checked, so none can hide data.
+    /// The IHDR fields, built only from legal values: width and height 1 to 2^31 - 1, a colour
+    /// type and bit depth pair the spec allows, compression and filter method 0, interlace 0 or 1.
+    /// Every one of the 13 bytes is checked, so none can hide data. Colour type 3 (palette) is
+    /// legal PNG but refused here: its PLTE can carry free bytes (see `allowed`), and the redrawn
+    /// canvas is always colour type 2 or 6.
     struct Header {
         let colourType: UInt8
         let bitDepth: UInt8
@@ -325,7 +330,8 @@ public enum MetadataScrubPNG {
             let width = b[0..<4].reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
             let height = b[4..<8].reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
             let depth = b[8], colour = b[9]
-            let depths: [UInt8: [UInt8]] = [0: [1, 2, 4, 8, 16], 2: [8, 16], 3: [1, 2, 4, 8], 4: [8, 16], 6: [8, 16]]
+            // Colour type 3 (palette, depths 1 2 4 8 in the spec) left out on purpose: refused.
+            let depths: [UInt8: [UInt8]] = [0: [1, 2, 4, 8, 16], 2: [8, 16], 4: [8, 16], 6: [8, 16]]
             guard (1...0x7FFF_FFFF).contains(width), (1...0x7FFF_FFFF).contains(height),
                   depths[colour]?.contains(depth) == true,
                   b[10] == 0, b[11] == 0, b[12] <= 1 else { return nil }

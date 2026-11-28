@@ -258,9 +258,8 @@ final class MetadataScrubPNGTests: XCTestCase {
         let fixtures: [Data] = [
             goldenInput, goldenOutput, minimal,
             png(ihdr, chunk("zzZz", [1, 13, 0, 1]), idat, iend),
-            // Palette image: PLTE before two consecutive IDATs, a text chunk after them.
-            png(ihdrOf(colour: 3, depth: 8), chunk("PLTE", [0, 0, 0, 255, 255, 255]), idat, idat,
-                chunk("tEXt", [0x61, 0]), iend),
+            // RGB image: two consecutive IDATs, a text chunk after them.
+            png(ihdrOf(colour: 2, depth: 8), idat, idat, chunk("tEXt", [0x61, 0]), iend),
             // sRGB kept; the colour and size chunks beside it dropped.
             png(ihdr, chunk("sRGB", [0]), chunk("gAMA", [0, 0, 0xB1, 0x8F]),
                 chunk("cHRM", Array(repeating: 1, count: 32)), chunk("sBIT", [8, 8, 8, 8]),
@@ -281,10 +280,11 @@ final class MetadataScrubPNGTests: XCTestCase {
         }
     }
 
-    // The keep list is IHDR, PLTE (palette images only), IDAT, IEND, sRGB: picture data, or
-    // chunks whose every byte is checked. Nothing kept can carry free bytes beyond the picture.
+    // The keep list is IHDR, IDAT, IEND, sRGB: picture data, or chunks whose every byte is
+    // checked. Nothing kept can carry free bytes beyond the picture.
     func testKeepListIsOnlyPictureDataAndCheckedChunks() {
-        XCTAssertEqual(MetadataScrubPNG.allowed, ["IHDR", "PLTE", "IDAT", "IEND", "sRGB"])
+        XCTAssertEqual(MetadataScrubPNG.allowed, ["IHDR", "IDAT", "IEND", "sRGB"])
+        XCTAssertTrue(MetadataScrubPNG.refused.contains("PLTE"))
     }
 
     func testKeptChunksNeedExactLengthsAndValues() {
@@ -309,6 +309,7 @@ final class MetadataScrubPNGTests: XCTestCase {
         for header in [ihdrOf(colour: 6, depth: 8, width: 0), ihdrOf(colour: 6, depth: 8, height: 0),
                        ihdrOf(colour: 6, depth: 8, width: 0x8000_0000), ihdrOf(colour: 5, depth: 8),
                        ihdrOf(colour: 6, depth: 4), ihdrOf(colour: 2, depth: 1), ihdrOf(colour: 3, depth: 16),
+                       ihdrOf(colour: 3, depth: 8), ihdrOf(colour: 3, depth: 1),          // palette: refused
                        ihdrOf(colour: 0, depth: 3), ihdrOf(colour: 6, depth: 8, compression: 1),
                        ihdrOf(colour: 6, depth: 8, filter: 1), ihdrOf(colour: 6, depth: 8, interlace: 2)] {
             let file = png(header, idat, iend)
@@ -336,8 +337,9 @@ final class MetadataScrubPNGTests: XCTestCase {
     }
 
     // gAMA, cHRM, pHYs, sBIT carry free value bytes and ImageIO does not write them (its PNG is
-    // IHDR sRGB eXIf IDAT IEND), so they are dropped wherever they are, whatever they hold.
-    func testColourAndSizeChunksAreDropped() throws {
+    // IHDR sRGB eXIf IDAT IEND). Next to sRGB they are dropped wherever they are, whatever they
+    // hold.
+    func testColourAndSizeChunksAreDroppedNextToSRGB() throws {
         let text60 = Array(String(repeating: "secret-token ", count: 5).prefix(60).utf8)
         let srgb = chunk("sRGB", [0])
         let file = png(ihdr, srgb, chunk("gAMA", text60), chunk("cHRM", Array(repeating: 1, count: 32)),
@@ -348,33 +350,82 @@ final class MetadataScrubPNGTests: XCTestCase {
                                      "notAllowed:sBIT", "notAllowed:gAMA"])
     }
 
-    func testPLTEOnlyForPaletteImagesBeforeIDATAndSized() {
-        let pal = ihdrOf(colour: 3, depth: 8)
-        let two = chunk("PLTE", [0, 0, 0, 255, 255, 255])
-        for file in [png(pal, two, idat, iend), png(pal, chunk("PLTE", Array(repeating: 7, count: 768)), idat, iend),
-                     png(ihdrOf(colour: 3, depth: 1), chunk("PLTE", Array(repeating: 7, count: 6)), idat, iend)] {
-            XCTAssertEqual(kinds(file), [])
-            XCTAssertNoThrow(try MetadataScrubPNG.strip(file))
+    // Without sRGB, gAMA and cHRM set how the picture renders, so dropping them would quietly
+    // change it: strip throws, check flags them. pHYs and sBIT change no colour: still dropped.
+    func testGAMAAndCHRMWithoutSRGBAreRefused() throws {
+        let gama = chunk("gAMA", [0, 0, 0xB1, 0x8F])
+        let chrm = chunk("cHRM", Array(repeating: 1, count: 32))
+        let gamaAt = 8 + 25
+        assertStripThrows(png(ihdr, gama, idat, iend),
+                          .structure("gAMA at byte \(gamaAt) without sRGB cannot be dropped safely"))
+        XCTAssertEqual(kinds(png(ihdr, gama, idat, iend)), ["notAllowed:gAMA"])
+        for file in [png(ihdr, chrm, idat, iend),
+                     png(ihdr, gama, chrm, idat, iend),
+                     png(ihdr, idat, gama, iend),                                // after IDAT too
+                     png(ihdr, gama, idat, chunk("sRGB", [0]), iend)] {          // a late sRGB is refused anyway
+            XCTAssertFalse(MetadataScrubPNG.check(file).isEmpty)
+            XCTAssertThrowsError(try MetadataScrubPNG.strip(file)) { error in
+                guard case .structure? = error as? MetadataScrubPNG.ScrubError else {
+                    return XCTFail("want .structure, got \(error)")
+                }
+            }
         }
-        let bad: [Data] = [
-            png(pal, chunk("PLTE", [0, 0, 0, 1]), idat, iend),                          // not a multiple of 3
-            png(pal, chunk("PLTE", []), idat, iend),                                    // empty
-            png(pal, chunk("PLTE", Array(repeating: 7, count: 771)), idat, iend),       // 257 entries
-            png(ihdrOf(colour: 3, depth: 1), chunk("PLTE", Array(repeating: 7, count: 9)), idat, iend),  // 3 > 2^1
-            png(pal, two, idat, two, iend),                                             // again after IDAT
-            png(pal, two, two, idat, iend),                                             // twice
-            png(ihdrOf(colour: 2, depth: 8), two, idat, iend),                          // RGB: a free 768 bytes
-            png(ihdr, two, idat, iend),                                                 // RGBA: same
-            png(ihdrOf(colour: 0, depth: 8), two, idat, iend),                          // greyscale has none
-            png(ihdrOf(colour: 4, depth: 8), two, idat, iend),                          // grey + alpha has none
-        ]
-        for file in bad {
-            XCTAssertEqual(kinds(file), ["structure:PLTE"])
+        // The error names the chunk type only, never its bytes.
+        let secret = chunk("gAMA", Array("AKIA".utf8))
+        XCTAssertThrowsError(try MetadataScrubPNG.strip(png(ihdr, secret, idat, iend))) { error in
+            XCTAssertFalse("\(error)".contains("AKIA"))
+        }
+        // pHYs and sBIT alone are dropped as before.
+        let size = png(ihdr, chunk("pHYs", [0, 0, 0x16, 0x25, 0, 0, 0x16, 0x25, 1]), chunk("sBIT", [8, 8, 8, 8]),
+                       idat, iend)
+        XCTAssertEqual(try MetadataScrubPNG.strip(size), minimal)
+    }
+
+    // Palette images are refused in IHDR: unused PLTE entries are free bytes that only inflating
+    // IDAT could rule out, and the redrawn canvas is always colour type 2 or 6. PLTE is refused
+    // in every image (on RGB and RGBA it is only a suggested palette: free bytes again).
+    func testPaletteImagesAndPLTEAreRefused() {
+        // The review probe: a 1 x 1 palette image whose 768-byte PLTE hides a key in entries the
+        // picture never uses. Before this fix strip returned it unchanged and check passed it.
+        var entries = [UInt8](repeating: 0, count: 768)
+        let key = Array("AKIA_SECRET_KEY_0123456789".utf8)
+        entries.replaceSubrange(3..<(3 + key.count), with: key)
+        let probe = png(ihdrOf(colour: 3, depth: 8), chunk("PLTE", entries), idat, iend)
+        XCTAssertThrowsError(try MetadataScrubPNG.strip(probe)) { error in
+            XCTAssertFalse("\(error)".contains("AKIA"), "error text names chunk types only")
+        }
+        XCTAssertFalse(MetadataScrubPNG.check(probe).isEmpty)
+        XCTAssertEqual(kinds(probe), ["structure:IHDR"])
+        XCTAssertFalse(MetadataScrubPNG.check(probe).description.contains("AKIA"))
+
+        // Palette images at every depth, with or without a PLTE, before or after IDAT.
+        let two = chunk("PLTE", [0, 0, 0, 255, 255, 255])
+        for depth: UInt8 in [1, 2, 4, 8] {
+            for file in [png(ihdrOf(colour: 3, depth: depth), two, idat, iend),
+                         png(ihdrOf(colour: 3, depth: depth), idat, iend),
+                         png(ihdrOf(colour: 3, depth: depth), idat, two, iend)] {
+                XCTAssertEqual(kinds(file), ["structure:IHDR"])
+                XCTAssertThrowsError(try MetadataScrubPNG.strip(file))
+            }
+        }
+
+        // PLTE in an image that is not a palette image: flagged, and strip throws rather than
+        // dropping a critical chunk.
+        let pltAt = 8 + 25
+        for header in [ihdrOf(colour: 2, depth: 8), ihdr, ihdrOf(colour: 0, depth: 8), ihdrOf(colour: 4, depth: 8)] {
+            for file in [png(header, two, idat, iend), png(header, chunk("PLTE", entries), idat, iend)] {
+                XCTAssertEqual(MetadataScrubPNG.check(file),
+                               [MetadataScrubPNG.Violation(kind: "notAllowed", chunk: "PLTE", offset: pltAt)])
+                assertStripThrows(file, .structure("PLTE at byte \(pltAt) cannot be kept or dropped safely"))
+            }
+        }
+        // Also next to sRGB, in either order, so no sRGB-after-PLTE file can pass.
+        let srgb = chunk("sRGB", [0])
+        for file in [png(ihdrOf(colour: 2, depth: 8), two, srgb, idat, iend),
+                     png(ihdrOf(colour: 2, depth: 8), srgb, two, idat, iend)] {
+            XCTAssertEqual(kinds(file), ["notAllowed:PLTE"])
             XCTAssertThrowsError(try MetadataScrubPNG.strip(file))
         }
-        // A palette image with no PLTE at all, or with PLTE only after IDAT.
-        XCTAssertEqual(kinds(png(pal, idat, iend)), ["structure:PLTE"])
-        XCTAssertEqual(kinds(png(pal, idat, two, iend)), ["structure:PLTE"])
     }
 
     func testIDATChunksMustBeConsecutive() {
