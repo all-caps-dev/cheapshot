@@ -18,9 +18,11 @@ import Foundation
 // kept chunk outside the picture data has a free byte. Palette images (colour type 3) are
 // refused: unused PLTE entries are free bytes that only inflating IDAT could rule out, and the
 // redrawn canvas is always colour type 2 or 6. Known limit: IDAT holds a zlib stream, and bytes
-// after the end of that stream inside an IDAT cannot be found without inflating it, which this
-// parser does not do. The encoder writes those IDATs itself from a redrawn canvas, and Verify
-// decodes the result.
+// after the end of that stream (in the last IDAT, or in extra IDATs after it) cannot be found
+// without inflating it, which this parser does not do. Decoding does not catch them either: ImageIO
+// decodes such a file as a complete image. So `check` passing does not rule out free bytes inside
+// the IDAT run; closing that needs an inflate check (stream ends on the last IDAT byte, inflated
+// length matches the header) in the encoder, which has zlib.
 public enum MetadataScrubPNG {
 
     public enum ScrubError: Error, Equatable, CustomStringConvertible {
@@ -317,7 +319,8 @@ public enum MetadataScrubPNG {
 
     /// The IHDR fields, built only from legal values: width and height 1 to 2^31 - 1, a colour
     /// type and bit depth pair the spec allows, compression and filter method 0, interlace 0 or 1.
-    /// Every one of the 13 bytes is checked, so none can hide data. Colour type 3 (palette) is
+    /// Every one of the 13 bytes is checked, but width and height only against their range, so the
+    /// caller must compare them with the canvas it encoded. Colour type 3 (palette) is
     /// legal PNG but refused here: its PLTE can carry free bytes (see `allowed`), and the redrawn
     /// canvas is always colour type 2 or 6.
     struct Header {
