@@ -10,8 +10,13 @@
 // the only two frame types ImageIO writes, then one or more SOS each followed by entropy-coded
 // data, then EOI, then end of data. Tables (DQT, DHT, DRI) may also sit between scans, as in
 // progressive files. Kept tables are parsed table by table, so their payload holds tables only,
-// each table id at most once per segment (redefining an id in a later segment stays legal).
-// A JFIF APP0 is kept only straight after SOI, and an ICC APP2 only before the frame header.
+// and the totals are bounded across the file: DQT tables are 8-bit with no zero value and each
+// id 0 to 3 is defined once per file (at most 4 tables); each DHT (Tc, Th) pair is defined at
+// most once per run (a run is the segment space before the first scan or between two scans, so
+// at most 8 tables per run) and at most `maxDHTTables` times in the whole file.
+// A JFIF APP0 is kept only straight after SOI, and ICC APP2 chunks only before the frame header
+// and only when together they form exactly one profile (`isOneICCProfile`); otherwise every ICC
+// chunk is dropped.
 import Foundation
 
 public enum MetadataScrubJPEG {
@@ -100,8 +105,26 @@ public enum MetadataScrubJPEG {
     struct Piece {
         let range: Range<Int>
         let marker: UInt8
-        let dropped: Violation.Kind?
+        var dropped: Violation.Kind?   // var: ICC chunks are judged together at the frame header
     }
+
+    /// One ICC APP2 chunk the walk is keeping for now. `piece` indexes `pieces`; `body` is the
+    /// profile bytes after the 14-byte chunk header, as indices into the input.
+    struct ICCChunk {
+        let piece: Int
+        let sequence: Int
+        let count: Int
+        let body: Range<Int>
+    }
+
+    // Totals across the file (review of 9428845: per-segment limits alone let 1000 DQT segments
+    // through). Each bound is far above what ImageIO writes, measured on macOS for baseline and
+    // progressive, RGB and gray, Display P3, Adobe RGB, Rec. 2020 and gray profiles: 2 DQT tables
+    // (ids 0 and 1), at most 4 DHT tables per run, at most 6 DHT tables per file (10 scans), and
+    // one ICC chunk of at most 4508 bytes. libjpeg's default progressive script defines about 10.
+    static let maxDHTTables = 16     // DHT tables in the whole file, across every segment and run
+    static let maxICCChunks = 16     // chunks in the one ICC profile kept (about 1 MB at most)
+    static let iccHeaderSize = 128   // an ICC profile header is 128 bytes
 
     /// Walks the whole input, appending each piece as it is understood, and throws at the first
     /// thing outside the grammar. `pieces` is inout so `check` keeps what came before a throw.
@@ -112,6 +135,10 @@ public enum MetadataScrubJPEG {
         var i = 2            // the next byte to read; always a marker boundary at the loop top
         var frames = 0       // SOFn segments seen; exactly one is allowed
         var scans = 0        // SOS segments seen; at least one before EOI
+        var dqtIDs: UInt8 = 0     // bit n set once DQT table id n is defined; each id once per file
+        var dhtRun: UInt8 = 0     // bit Tc * 4 + Th set once that pair is defined in this run
+        var dhtTables = 0         // DHT tables defined in the whole file
+        var iccChunks: [ICCChunk] = []   // kept for now, judged as one profile at the frame header
 
         while true {
             // A marker belongs here. Running out of data between segments means no EOI.
@@ -165,15 +192,27 @@ public enum MetadataScrubJPEG {
                 if verdict == nil && at != 2 { verdict = .segment }   // a later or second JFIF
                 pieces.append(Piece(range: at..<end, marker: marker, dropped: verdict))
             case 0xE2:   // APP2: kept only as an ICC profile chunk, before the frame header
-                let keep = isICCChunk(payload) && frames == 0
-                pieces.append(Piece(range: at..<end, marker: marker, dropped: keep ? nil : .segment))
+                if frames == 0, let (sequence, count) = iccChunkHeader(payload) {
+                    // Kept for now; the frame header drops every chunk unless they form one profile.
+                    let body = (payload.startIndex + iccIdentifier.count + 2)..<payload.endIndex
+                    iccChunks.append(ICCChunk(piece: pieces.count, sequence: sequence, count: count, body: body))
+                    pieces.append(Piece(range: at..<end, marker: marker, dropped: nil))
+                } else {
+                    pieces.append(Piece(range: at..<end, marker: marker, dropped: .segment))
+                }
             case 0xE1, 0xE3...0xEF, 0xFE:   // APP1 (Exif, XMP), APP3 to APP15, COM: always dropped
                 pieces.append(Piece(range: at..<end, marker: marker, dropped: .segment))
             case 0xDB:   // DQT: quantization tables, kept once every byte is accounted for
-                guard isValidDQT(payload) else { throw ScrubError.malformed(offset: at) }
+                // Each table id is defined once in the whole file, so all DQT segments together
+                // hold at most 4 tables of 64 bytes.
+                guard let ids = dqtTableIDs(payload), ids & dqtIDs == 0 else { throw ScrubError.malformed(offset: at) }
+                dqtIDs |= ids
                 pieces.append(Piece(range: at..<end, marker: marker, dropped: nil))
-            case 0xC4:   // DHT: Huffman tables, the same
-                guard isValidDHT(payload) else { throw ScrubError.malformed(offset: at) }
+            case 0xC4:   // DHT: Huffman tables, the same, with a per-run and a per-file bound
+                guard let (pairs, tables) = dhtTablePairs(payload), pairs & dhtRun == 0,
+                      dhtTables + tables <= maxDHTTables else { throw ScrubError.malformed(offset: at) }
+                dhtRun |= pairs
+                dhtTables += tables
                 pieces.append(Piece(range: at..<end, marker: marker, dropped: nil))
             case 0xDD:   // DRI: restart interval, always a 2-byte payload
                 guard length == 4 else { throw ScrubError.malformed(offset: at) }
@@ -185,12 +224,17 @@ public enum MetadataScrubJPEG {
                 guard (1...4).contains(ns), length == 6 + 2 * ns else { throw ScrubError.malformed(offset: at) }
                 let scanEnd = try endOfScan(b, from: end)
                 scans += 1
+                dhtRun = 0   // a new run: the next scan may use redefined Huffman tables
                 pieces.append(Piece(range: at..<scanEnd, marker: marker, dropped: nil))
                 i = scanEnd
                 continue
             default:   // what is left of isKnownSegment: the frame headers SOF0 and SOF2
                 frames += 1
                 guard frames == 1 else { throw ScrubError.malformed(offset: at) }   // two frames
+                // No ICC chunk is kept after this point, so the set is complete: judge it whole.
+                if !isOneICCProfile(iccChunks, in: b) {
+                    for chunk in iccChunks { pieces[chunk.piece].dropped = .segment }
+                }
                 // Nf components, at least 1; the header is 8 + 3 * Nf bytes long.
                 let nf = payload.count >= 6 ? Int(payload[payload.startIndex + 5]) : 0
                 guard nf >= 1, length == 8 + 3 * nf else { throw ScrubError.malformed(offset: at) }
@@ -235,64 +279,89 @@ public enum MetadataScrubJPEG {
         }
     }
 
-    /// DQT payload: one or more tables, each a byte Pq<<4 | Tq (Pq 0 or 1, Tq 0 to 3) then 64
-    /// one-byte values (Pq 0) or 64 two-byte values (Pq 1). The tables must use up the payload
-    /// exactly, and each Tq may appear once, so one segment holds at most 4 tables. The limit is
-    /// per segment: a later DQT may redefine a table. The table values themselves are free bytes,
-    /// so this bounds what a segment can carry; it does not make it zero.
-    static func isValidDQT(_ p: ArraySlice<UInt8>) -> Bool {
-        guard !p.isEmpty else { return false }
-        var seen: UInt8 = 0   // bit n set once table id n has appeared in this segment
+    /// DQT payload: one or more tables, each a byte Pq<<4 | Tq then 64 one-byte values. Only
+    /// Pq 0 (8-bit precision) is accepted: a baseline frame allows nothing else and ImageIO never
+    /// writes 16-bit tables, which would double the free bytes a table carries. Tq is 0 to 3, and
+    /// a quantizer value of 0 is invalid (the spec requires 1 to 255). The tables must use up the
+    /// payload exactly, and each Tq may appear once. Returns the ids defined (bit n for Tq n), or
+    /// nil if the payload is not valid; the walk also refuses an id another DQT already defined.
+    /// The table values are still free bytes, so this bounds what DQT can carry, not to zero.
+    static func dqtTableIDs(_ p: ArraySlice<UInt8>) -> UInt8? {
+        guard !p.isEmpty else { return nil }
+        var ids: UInt8 = 0   // bit n set once table id n has appeared in this segment
         var k = p.startIndex
         while k < p.endIndex {
             let pq = p[k] >> 4, tq = p[k] & 0x0F
-            guard pq <= 1, tq <= 3, seen & (1 << tq) == 0 else { return false }
-            seen |= 1 << tq
-            let size = pq == 0 ? 64 : 128
+            guard pq == 0, tq <= 3, ids & (1 << tq) == 0 else { return nil }
+            ids |= 1 << tq
             k += 1
-            guard p.endIndex - k >= size else { return false }   // table cut short
-            k += size
+            guard p.endIndex - k >= 64 else { return nil }          // table cut short
+            guard !p[k..<(k + 64)].contains(0) else { return nil }   // a zero quantizer
+            k += 64
         }
-        return true   // the loop only ends with k exactly at the end
+        return ids   // the loop only ends with k exactly at the end
     }
 
     /// DHT payload: one or more tables, each a byte Tc<<4 | Th (Tc 0 or 1, Th 0 to 3), 16 code
     /// counts, then exactly as many symbols as the counts add up to (at most 256, one per byte
-    /// value). The tables must use up the payload exactly, and each (Tc, Th) pair may appear once,
-    /// so one segment holds at most 8 tables. The limit is per segment: progressive files
-    /// redefine tables between scans in later DHT segments, which stays legal.
-    static func isValidDHT(_ p: ArraySlice<UInt8>) -> Bool {
-        guard !p.isEmpty else { return false }
-        var seen: UInt8 = 0   // bit Tc * 4 + Th set once that pair has appeared in this segment
+    /// value). The tables must use up the payload exactly, and each (Tc, Th) pair may appear once.
+    /// Returns the pairs defined (bit Tc * 4 + Th) and the table count, or nil if not valid. The
+    /// walk adds the cross-segment bounds: each pair once per run, `maxDHTTables` per file.
+    static func dhtTablePairs(_ p: ArraySlice<UInt8>) -> (pairs: UInt8, tables: Int)? {
+        guard !p.isEmpty else { return nil }
+        var pairs: UInt8 = 0   // bit Tc * 4 + Th set once that pair has appeared in this segment
+        var tables = 0
         var k = p.startIndex
         while k < p.endIndex {
             let tc = p[k] >> 4, th = p[k] & 0x0F
-            guard tc <= 1, th <= 3 else { return false }
+            guard tc <= 1, th <= 3 else { return nil }
             let bit: UInt8 = 1 << (tc * 4 + th)
-            guard seen & bit == 0 else { return false }
-            seen |= bit
+            guard pairs & bit == 0 else { return nil }
+            pairs |= bit
+            tables += 1
             k += 1
-            guard p.endIndex - k >= 16 else { return false }     // counts cut short
+            guard p.endIndex - k >= 16 else { return nil }     // counts cut short
             let symbols = p[k..<(k + 16)].reduce(0) { $0 + Int($1) }
             k += 16
-            guard symbols <= 256, p.endIndex - k >= symbols else { return false }
+            guard symbols <= 256, p.endIndex - k >= symbols else { return nil }
             k += symbols
         }
-        return true
+        return (pairs, tables)
     }
 
-    /// An ICC APP2 chunk: "ICC_PROFILE\0", then a sequence number and a chunk count, with
-    /// 1 <= sequence <= count. Just the identifier, or a bad pair, is not one.
-    static func isICCChunk(_ p: ArraySlice<UInt8>) -> Bool {
-        guard p.starts(with: iccIdentifier), p.count >= iccIdentifier.count + 2 else { return false }
-        let sequence = p[p.startIndex + iccIdentifier.count]
-        let count = p[p.startIndex + iccIdentifier.count + 1]
-        return sequence >= 1 && sequence <= count
+    /// An ICC APP2 chunk header: "ICC_PROFILE\0", then a sequence number and a chunk count, with
+    /// 1 <= sequence <= count. Returns the pair, or nil for just the identifier or a bad pair.
+    /// One chunk alone proves little; `isOneICCProfile` judges the chunks together.
+    static func iccChunkHeader(_ p: ArraySlice<UInt8>) -> (sequence: Int, count: Int)? {
+        guard p.starts(with: iccIdentifier), p.count >= iccIdentifier.count + 2 else { return nil }
+        let sequence = Int(p[p.startIndex + iccIdentifier.count])
+        let count = Int(p[p.startIndex + iccIdentifier.count + 1])
+        return sequence >= 1 && sequence <= count ? (sequence, count) : nil
+    }
+
+    /// True when the ICC chunks kept before the frame are exactly one profile: at most
+    /// `maxICCChunks` chunks, every chunk naming the same count, sequence numbers 1, 2, ..., count
+    /// in file order (so each exactly once, no gaps, none extra; ImageIO writes them in order),
+    /// and the reassembled bytes a profile header of at least 128 bytes whose declared size (its
+    /// first 4 bytes, big-endian) equals the reassembled length and whose signature at offset 36
+    /// is "acsp". No chunks at all is true: there is nothing to keep or drop.
+    static func isOneICCProfile(_ chunks: [ICCChunk], in b: [UInt8]) -> Bool {
+        guard let count = chunks.first?.count else { return true }
+        guard count <= maxICCChunks, chunks.count == count else { return false }
+        for (n, chunk) in chunks.enumerated() where chunk.count != count || chunk.sequence != n + 1 {
+            return false
+        }
+        var profile: [UInt8] = []
+        for chunk in chunks { profile.append(contentsOf: b[chunk.body]) }
+        guard profile.count >= iccHeaderSize else { return false }
+        let declared = profile[0..<4].reduce(0) { $0 << 8 | Int($1) }
+        return declared == profile.count && Array(profile[36..<40]) == iccSignature
     }
 
     static let jfifIdentifier: [UInt8] = Array("JFIF".utf8) + [0]
     static let jfxxIdentifier: [UInt8] = Array("JFXX".utf8) + [0]
     static let iccIdentifier: [UInt8] = Array("ICC_PROFILE".utf8) + [0]
+    static let iccSignature: [UInt8] = Array("acsp".utf8)
 
     /// nil (keep) only for "JFIF\0" plus exactly 9 bytes whose last two (the thumbnail width and
     /// height) are both 0: a segment of length 16. Otherwise the reason it is dropped.

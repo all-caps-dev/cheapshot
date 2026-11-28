@@ -36,7 +36,25 @@ private enum J {
 
     static let exif = seg(0xE1, ascii("Exif") + [0, 0] + ascii("MM") + [0, 0x2A] + ascii("GPS 40.7N 73.9W"))
     static let xmp = seg(0xE1, ascii("http://ns.adobe.com/xap/1.0/") + [0] + ascii("<x:xmpmeta>owner</x:xmpmeta>"))
-    static let icc = seg(0xE2, ascii("ICC_PROFILE") + [0, 1, 1] + [UInt8](repeating: 0x42, count: 24))
+    static let iccID = ascii("ICC_PROFILE") + [0]
+    /// A minimal ICC profile: the 128-byte header with its declared size (bytes 0 to 3, big-endian)
+    /// and the "acsp" signature at offset 36, then filler up to `size`. `declared` overrides the
+    /// size field, to build a profile whose header lies about its length.
+    static func iccProfile(_ size: Int = 132, declared: Int? = nil, signature: String = "acsp") -> [UInt8] {
+        let d = declared ?? size
+        var p = [UInt8(d >> 24 & 0xFF), UInt8(d >> 16 & 0xFF), UInt8(d >> 8 & 0xFF), UInt8(d & 0xFF)]
+        p += [UInt8](repeating: 0, count: 32) + ascii(signature)
+        return p + [UInt8](repeating: 0x42, count: max(0, size - p.count))
+    }
+    /// The profile cut into `n` nearly equal APP2 chunks, sequence 1 to n, count n.
+    static func iccChunks(_ profile: [UInt8], _ n: Int) -> [[UInt8]] {
+        let step = (profile.count + n - 1) / n
+        return (0..<n).map { k in
+            let part = Array(profile[min(k * step, profile.count)..<min((k + 1) * step, profile.count)])
+            return seg(0xE2, iccID + [UInt8(k + 1), UInt8(n)] + part)
+        }
+    }
+    static let icc = seg(0xE2, iccID + [1, 1] + iccProfile())
     static let iccNoNUL = seg(0xE2, ascii("ICC_PROFILE") + [0x20, 1, 1, 0x42])
     static let mpf = seg(0xE2, ascii("MPF") + [0] + ascii("MM") + [0, 0x2A, 0, 0, 0, 8])
     static let flashpix = seg(0xE2, ascii("FPXR") + [0, 0, 1, 2, 3])
@@ -50,8 +68,8 @@ private enum J {
     static let dht2 = seg(0xC4, [0x10, 1] + [UInt8](repeating: 0, count: 15) + [0x01])
     /// Two tables in one segment each: DQT 8-bit tables 0 and 1; DHT DC 1 and AC 1.
     static let dqtTwo = seg(0xDB, [0x00] + [UInt8](repeating: 1, count: 64) + [0x01] + [UInt8](repeating: 2, count: 64))
-    /// One 16-bit table (Pq 1): 128 bytes.
-    static let dqt16 = seg(0xDB, [0x12] + [UInt8](repeating: 0, count: 128))
+    /// One 8-bit table with id 2.
+    static let dqtID2 = seg(0xDB, [0x02] + [UInt8](repeating: 3, count: 64))
     static let dhtTwo = seg(0xC4, [0x01, 0, 2] + [UInt8](repeating: 0, count: 14) + [0x03, 0x04]
                                  + [0x11, 1] + [UInt8](repeating: 0, count: 15) + [0x05])
     /// One DQT holding all four table ids, and one DHT holding all eight (Tc, Th) pairs.
@@ -75,15 +93,35 @@ private enum J {
     /// A whole baseline file with the given APP/COM segments after SOI.
     static func jpeg(_ head: [[UInt8]] = [jfif()]) -> [UInt8] { soi + head.flatMap { $0 } + body }
 
+    /// The marker order ImageIO writes (measured on macOS): APP0, APP1, APP13, ICC, then the
+    /// frame, DHT x4, DQT x2 (after the frame), DRI, scan. Progressive: DHT before the first scan,
+    /// then one DHT before scans 6 and 8 of 10.
+    static var imageIOBaseline: [UInt8] {
+        soi + jfif() + exif + app13 + icc + sof() + dhtFourSegments + dqt + dqtOne + dri + sos + scan + eoi
+    }
+    static var imageIOProgressive: [UInt8] {
+        var b = soi + jfif() + exif + app13 + icc + sof(0xC2) + dhtFourSegments + dqt + dqtOne
+        for n in 1...10 {
+            if n == 6 || n == 8 { b += dht2 }
+            b += sos + scan
+        }
+        return b + eoi
+    }
+    static let dhtFourSegments = dht + dht2 + seg(0xC4, [0x01, 1] + [UInt8](repeating: 0, count: 15) + [0x02])
+        + seg(0xC4, [0x11, 1] + [UInt8](repeating: 0, count: 15) + [0x03])
+    static let dqtOne = seg(0xDB, [0x01] + [UInt8](repeating: 2, count: 64))
+
     /// Every file strip accepts, clean or not: the corpus for the "strip output passes check" and
     /// "a clean check means strip changes nothing" tests.
     static var wellFormed: [[UInt8]] {
-        let iccID = ascii("ICC_PROFILE") + [0]
         return [
             jpeg(), jpeg([]), jpeg([jfif(), exif, xmp]), jpeg([jfif(), app13, com]),
             jpeg([jfif(), jfxx, fakeJFIF, junkAPP0]), jpeg([jfif(thumbW: 2, thumbH: 1)]),
             jpeg([jfif(), icc, mpf, flashpix, iccNoNUL]), jpeg([jfif(), icc]),
-            jpeg([jfif(), seg(0xE2, iccID + [1, 2, 0x42]), seg(0xE2, iccID + [2, 2, 0x43])]),
+            jpeg([jfif(), seg(0xE2, iccID + [1, 2, 0x42]), seg(0xE2, iccID + [2, 2, 0x43])]),   // dropped: not a profile
+            jpeg([jfif()] + iccChunks(iccProfile(300), 3)),                                     // kept: one profile
+            jpeg([jfif(), iccChunks(iccProfile(300), 2)[0]]),                                   // dropped: chunk 2 missing
+            imageIOBaseline, imageIOProgressive,
             soi + jfif() + [0xFF] + exif + [0xFF, 0xFF] + body,                       // fills between segments
             soi + jfif() + [0xFF, 0xFF, 0xFF] + body,                                 // fills, nothing else
             soi + jfif() + dqt + sof() + dht + sos + scan + [0xFF] + eoi,             // a fill inside the scan
@@ -92,7 +130,7 @@ private enum J {
             soi + jfif() + dqt + dri + sof(0xC2) + dht + sos + scan + dht2 + sos + scan2 + sos + scan3 + eoi,
             soi + exif + jfif() + jfif() + body,                                      // late JFIF
             soi + jfif() + dqt + sof() + icc + dht + sos + scan + eoi,                // late ICC
-            soi + jfif() + dqtTwo + dqt16 + sof() + dhtTwo + sos + scan + eoi,
+            soi + jfif() + dqtTwo + dqtID2 + sof() + dhtTwo + sos + scan + eoi,
             soi + jfif() + dqtFour + sof() + dhtEight + sos + scan + eoi,             // the per-segment maximums
             soi + dqt + sof(0xC0) + dht + sos + scan + eoi,
             soi + dqt + sof(0xC2) + dht + sos + scan + eoi,
@@ -350,7 +388,7 @@ final class MetadataScrubJPEGTests: XCTestCase {
     }
 
     // Review fix: a kept table segment is parsed table by table, so its payload cannot carry
-    // anything but tables. DQT: Pq 0 or 1, Tq 0 to 3, 64 or 128 bytes each. DHT: Tc 0 or 1,
+    // anything but tables. DQT: Pq 0 only, Tq 0 to 3, 64 non-zero bytes each. DHT: Tc 0 or 1,
     // Th 0 to 3, 16 counts, then exactly that many symbols (at most 256). Both must use up the
     // length exactly.
     func testTablePayloadsAreValidated() {
@@ -379,15 +417,16 @@ final class MetadataScrubJPEGTests: XCTestCase {
             assertThrows(bytes, .malformed(offset: at), label)
             XCTAssertTrue(S.check(Data(bytes)).contains { $0.kind == .structure && $0.offset == at }, label)
         }
-        // Valid shapes still pass, kept byte for byte: two tables per segment, a 16-bit DQT.
-        let good = J.soi + J.jfif() + J.dqtTwo + J.dqt16 + J.sof() + J.dhtTwo + J.sos + J.scan + J.eoi
+        // Valid shapes still pass, kept byte for byte: two tables per segment, then a third id.
+        let good = J.soi + J.jfif() + J.dqtTwo + J.dqtID2 + J.sof() + J.dhtTwo + J.sos + J.scan + J.eoi
         XCTAssertEqual(stripped(good), good)
         XCTAssertEqual(found(good), [])
     }
 
     // Review fix: position and count rules. The one JFIF APP0 kept is the one straight after SOI;
     // any later or second APP0 goes. An ICC APP2 is kept only before the frame header, and only
-    // with its sequence number and count (1 <= sequence <= count).
+    // with its sequence number and count (1 <= sequence <= count); the set rules are tested in
+    // testICCChunksMustFormExactlyOneProfile.
     func testJFIFOnlyRightAfterSOIAndICCOnlyBeforeFrame() {
         // JFIF after another segment: dropped, flagged as a plain segment.
         let late = J.soi + J.exif + J.jfif() + J.body
@@ -420,9 +459,10 @@ final class MetadataScrubJPEGTests: XCTestCase {
             XCTAssertEqual(stripped(bytes), J.jpeg([J.jfif()]), label)
             XCTAssertEqual(found(bytes), ["segment e2 @\(2 + J.jfif().count)"], label)
         }
-        // The second of two ICC chunks is fine.
-        let chunks = J.jpeg([J.jfif(), J.seg(0xE2, id + [1, 2, 0x42]), J.seg(0xE2, id + [2, 2, 0x43])])
+        // A profile split over two chunks is kept whole.
+        let chunks = J.jpeg([J.jfif()] + J.iccChunks(J.iccProfile(200), 2))
         XCTAssertEqual(stripped(chunks), chunks)
+        XCTAssertEqual(found(chunks), [])
     }
 
     // Review fix: three header guards that no other test pinned. Each case passes every other
@@ -459,9 +499,9 @@ final class MetadataScrubJPEGTests: XCTestCase {
         for (label, segment) in bad {
             assertThrows(head + segment + J.body, .malformed(offset: at), label)
         }
-        // Different segments may define the same id again (progressive files redefine DHT
-        // between scans), and the per-segment maximums pass.
-        let redefined = J.soi + J.jfif() + J.dqt + J.dqt + J.sof(0xC2) + J.dht + J.sos + J.scan + J.dht + J.sos + J.scan2 + J.eoi
+        // A DHT pair may be defined again after a scan (progressive files redefine DHT between
+        // scans), and the per-segment maximums pass. File-wide limits: testTableTotalsAreBounded.
+        let redefined = J.soi + J.jfif() + J.dqt + J.sof(0xC2) + J.dht + J.sos + J.scan + J.dht + J.sos + J.scan2 + J.eoi
         XCTAssertEqual(stripped(redefined), redefined)
         let maximums = J.soi + J.jfif() + J.dqtFour + J.sof() + J.dhtEight + J.sos + J.scan + J.eoi
         XCTAssertEqual(stripped(maximums), maximums)
@@ -483,6 +523,153 @@ final class MetadataScrubJPEGTests: XCTestCase {
             }
         }
         XCTAssertGreaterThan(clean, J.wellFormed.count, "too few clean files: the loop proved little")
+    }
+
+    // Bot review of 9428845, finding 1: the per-segment id limit bounded nothing overall, so
+    // 1000 DQT segments of ASCII passed check. Now each DQT id is defined once per file (at most
+    // 4 tables), each DHT pair at most once per run, and at most maxDHTTables DHT tables per file.
+    func testTableTotalsAreBounded() {
+        let head = J.soi + J.jfif()
+        let token = [UInt8](J.ascii(String(repeating: "SECRET-TOKEN-", count: 5)).prefix(64))
+        func dqtSeg(_ id: UInt8) -> [UInt8] { J.seg(0xDB, [id] + token) }
+        func dhtSeg(_ tcth: UInt8) -> [UInt8] { J.seg(0xC4, [tcth, 1] + [UInt8](repeating: 0, count: 15) + [0x00]) }
+        let tail = J.sof() + J.dht + J.sos + J.scan + J.eoi
+
+        // The bot's probe: 1000 DQT segments before the frame. The fifth reuses an id and throws.
+        let many = head + (0..<1000).flatMap { dqtSeg(UInt8($0 % 4)) } + tail
+        let fifth = head.count + 4 * dqtSeg(0).count
+        assertThrows(many, .malformed(offset: fifth), "1000 DQT segments")
+        XCTAssertTrue(S.check(Data(many)).contains { $0.kind == .structure && $0.offset == fifth })
+        // Four DQT segments, one per id, are the most allowed.
+        let four = head + (0..<4).flatMap { dqtSeg(UInt8($0)) } + tail
+        XCTAssertEqual(stripped(four), four)
+        XCTAssertEqual(found(four), [])
+        // An id defined again in a later segment throws, before or after the frame.
+        assertThrows(head + J.dqt + J.dqt + tail, .malformed(offset: head.count + J.dqt.count), "DQT id 0 twice")
+        let afterFrame = head + J.dqt + J.sof() + J.dqt + J.dht + J.sos + J.scan + J.eoi
+        assertThrows(afterFrame, .malformed(offset: head.count + J.dqt.count + J.sof().count), "DQT id 0 again after SOF")
+        let betweenScans = head + J.dqt + J.sof(0xC2) + J.dht + J.sos + J.scan + J.dqt + J.sos + J.scan2 + J.eoi
+        assertThrows(betweenScans, .malformed(offset: head.count + J.dqt.count + J.sof().count + J.dht.count
+                                                  + J.sos.count + J.scan.count), "DQT id 0 again between scans")
+
+        // DHT: the same pair twice in one run (no scan between) throws, across segments too.
+        let body = J.dqt + J.sof()
+        assertThrows(head + body + J.dht + J.dht + J.sos + J.scan + J.eoi,
+                     .malformed(offset: head.count + body.count + J.dht.count), "DHT (0,0) twice before a scan")
+        assertThrows(head + body + J.dhtEight + J.dht + J.sos + J.scan + J.eoi,
+                     .malformed(offset: head.count + body.count + J.dhtEight.count), "a ninth DHT table in one run")
+        let repeatedRun = head + body + J.dht + J.sos + J.scan + J.dht2 + J.dht2 + J.sos + J.scan2 + J.eoi
+        assertThrows(repeatedRun, .malformed(offset: head.count + body.count + J.dht.count + J.sos.count
+                                                  + J.scan.count + J.dht2.count), "DHT (1,0) twice between scans")
+
+        // DHT per file: one table before each of 16 scans passes; a 17th table throws.
+        func scans(_ n: Int) -> [UInt8] {
+            head + J.dqt + J.sof(0xC2) + (0..<n).flatMap { _ in J.dht + J.sos + J.scan } + J.eoi
+        }
+        XCTAssertEqual(S.maxDHTTables, 16)
+        XCTAssertEqual(stripped(scans(16)), scans(16))
+        XCTAssertEqual(found(scans(16)), [])
+        let seventeenth = head.count + J.dqt.count + J.sof().count + 16 * (J.dht.count + J.sos.count + J.scan.count)
+        assertThrows(scans(17), .malformed(offset: seventeenth), "17 DHT tables in one file")
+        // The bound counts tables, not segments: two runs of eight tables is 16, a third table more throws.
+        let wide = head + J.dqt + J.sof(0xC2) + J.dhtEight + J.sos + J.scan + J.dhtEight + J.sos + J.scan2
+        XCTAssertNotNil(stripped(wide + J.eoi))
+        assertThrows(wide + dhtSeg(0x00) + J.sos + J.scan3 + J.eoi, .malformed(offset: wide.count), "16 + 1 DHT tables")
+
+        // What ImageIO writes passes untouched apart from its APP1 and APP13.
+        for (label, file) in [("baseline", J.imageIOBaseline), ("progressive", J.imageIOProgressive)] {
+            XCTAssertEqual(found(file).count, 2, label)
+            guard let out = stripped(file) else { continue }
+            XCTAssertEqual(found(out), [], label)
+            XCTAssertEqual(out.count, file.count - J.exif.count - J.app13.count, label)
+        }
+    }
+
+    // Bot review of 9428845, finding 2: DQT tables are 8-bit only (Pq 0), and a quantizer value
+    // of 0 is invalid. A 16-bit table doubled the free bytes and ImageIO never writes one.
+    func testDQTIs8BitOnlyWithNoZeroQuantizer() {
+        let head = J.soi + J.jfif()
+        let at = head.count
+        let q = [UInt8](repeating: 1, count: 64)
+        var zeroFirst = q; zeroFirst[0] = 0
+        var zeroLast = q; zeroLast[63] = 0
+        let bad: [(String, [UInt8])] = [
+            ("Pq 1, a full 128-byte table", J.seg(0xDB, [0x10] + [UInt8](repeating: 1, count: 128))),
+            ("Pq 1 after a valid 8-bit table", J.seg(0xDB, [0x00] + q + [0x11] + [UInt8](repeating: 1, count: 128))),
+            ("first value 0", J.seg(0xDB, [0x00] + zeroFirst)),
+            ("last value 0", J.seg(0xDB, [0x00] + zeroLast)),
+            ("0 in the second table", J.seg(0xDB, [0x00] + q + [0x01] + zeroLast)),
+            ("all zeros", J.seg(0xDB, [0x00] + [UInt8](repeating: 0, count: 64))),
+        ]
+        for (label, segment) in bad {
+            let bytes = head + segment + J.sof() + J.dht + J.sos + J.scan + J.eoi
+            assertThrows(bytes, .malformed(offset: at), label)
+            XCTAssertTrue(S.check(Data(bytes)).contains { $0.kind == .structure && $0.offset == at }, label)
+        }
+        // 255 everywhere is a valid table.
+        let max = head + J.seg(0xDB, [0x00] + [UInt8](repeating: 255, count: 64)) + J.sof() + J.dht + J.sos + J.scan + J.eoi
+        XCTAssertEqual(stripped(max), max)
+    }
+
+    // Bot review of 9428845, finding 3: ICC chunks are kept only when together they form exactly
+    // one profile. Otherwise every ICC chunk is dropped by strip and flagged by check, and the
+    // output (no ICC at all) is clean.
+    func testICCChunksMustFormExactlyOneProfile() {
+        let id = J.iccID
+        let p300 = J.iccProfile(300)
+        let three = J.iccChunks(p300, 3)
+        func chunk(_ seq: UInt8, _ count: UInt8, _ body: [UInt8]) -> [UInt8] { J.seg(0xE2, id + [seq, count] + body) }
+        let part = Array(p300.prefix(150)), rest = Array(p300.suffix(150))
+        let seventeen = J.iccChunks(J.iccProfile(17 * 20), 17)
+        let bad: [(String, [[UInt8]])] = [
+            ("count differs between chunks", [chunk(1, 2, part), chunk(2, 3, rest)]),
+            ("sequence 1 twice", [chunk(1, 2, part), chunk(1, 2, rest)]),
+            ("a whole profile twice", [J.icc, J.icc]),
+            ("gap: 1 and 3 of 3", [three[0], three[2]]),
+            ("last chunk missing", [chunk(1, 2, part)]),
+            ("out of order", [three[1], three[0], three[2]]),
+            ("an extra chunk: 3 of 3 twice", three + [three[2]]),
+            ("17 chunks", seventeen),
+            ("declared size one too big", [chunk(1, 1, J.iccProfile(200, declared: 201))]),
+            ("declared size one too small", [chunk(1, 1, J.iccProfile(200, declared: 199))]),
+            ("declared size matches only the first chunk", [chunk(1, 2, J.iccProfile(150)), chunk(2, 2, rest)]),
+            ("shorter than the 128-byte header", [chunk(1, 1, J.iccProfile(100))]),
+            ("no acsp signature", [chunk(1, 1, J.iccProfile(200, signature: "XXXX"))]),
+            ("the bot's probe: an ASCII token", [chunk(1, 1, J.ascii("SECRET-TOKEN"))]),
+        ]
+        for (label, chunks) in bad {
+            let bytes = J.jpeg([J.jfif()] + chunks)
+            XCTAssertEqual(stripped(bytes), J.jpeg([J.jfif()]), label)
+            var at = 2 + J.jfif().count
+            var expected: [String] = []
+            for c in chunks {
+                expected.append("segment e2 @\(at)")
+                at += c.count
+            }
+            XCTAssertEqual(found(bytes), expected, label)
+            XCTAssertEqual(found(J.jpeg([J.jfif()])), [], label)
+        }
+
+        // Kept byte for byte: one chunk, a 3-way split, and the 16-chunk maximum.
+        XCTAssertEqual(S.maxICCChunks, 16)
+        let sixteen = J.iccChunks(J.iccProfile(16 * 20), 16)
+        for (label, chunks) in [("one chunk", [J.icc]), ("three chunks", three), ("16 chunks", sixteen)] {
+            let bytes = J.jpeg([J.jfif()] + chunks)
+            XCTAssertEqual(stripped(bytes), bytes, label)
+            XCTAssertEqual(found(bytes), [], label)
+        }
+        // A good profile beside a chunk that fails on its own (sequence 0): only that one goes,
+        // and what is left is still one profile.
+        let mixed = J.jpeg([J.jfif(), J.icc, chunk(0, 1, [0x42])])
+        XCTAssertEqual(stripped(mixed), J.jpeg([J.jfif(), J.icc]))
+        XCTAssertEqual(found(mixed), ["segment e2 @\(2 + J.jfif().count + J.icc.count)"])
+        // Chunks split by a dropped segment rejoin after strip and stay one profile.
+        let split = J.jpeg([J.jfif(), three[0], J.exif, three[1], three[2]])
+        XCTAssertEqual(stripped(split), J.jpeg([J.jfif()] + three))
+        // Check text carries no profile bytes.
+        for v in S.check(Data(J.jpeg([J.jfif(), chunk(1, 1, J.ascii("SECRET-TOKEN"))]))) {
+            XCTAssertFalse(v.description.contains("SECRET"))
+        }
     }
 
     // Rule 10: check never says [] for something it could not parse.
