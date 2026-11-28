@@ -373,7 +373,10 @@ final class LoaderDiffMeasurementTests: XCTestCase {
         let pngJpegAllZero = !pngJpegCompared.isEmpty && pngJpegCompared.allSatisfy { $0.maxDiffValue == 0 }
         let heicOneZero = rows.first { $0.format == "HEIC" && $0.orientation == 1 }?.maxDiffValue == 0
 
-        var reading = "The two decode paths were run over the same 32 files, 8 of them a greyscale HEIC control. "
+        // Count only the files that were actually written (an encode that failed leaves a "-" row).
+        let written = rows.filter { !$0.note.hasSuffix("encode unavailable") }
+        let writtenGrey = written.filter { $0.format == "HEIC grey" }.count
+        var reading = "The two decode paths were run over the same \(written.count) files, \(writtenGrey) of them a greyscale HEIC control. "
         if let a = allMax {
             if a == 0 {
                 reading += "Every pair that could be compared returned identical RGBA8 pixels. "

@@ -1,7 +1,7 @@
 # Loader diff measurement, 2026-11
 
 - macOS: Version 27.2.1 (Build 26B131)
-- Git commit (HEAD when measured): 69ee904
+- Git commit (HEAD when measured): a535c36
 - Rerun: CHEAPSHOT_MEASURE_OUT=$PWD/docs/measurements/loader-diff-2026-11.md swift test --filter LoaderDiffMeasurementTests
 - Compared: `ImageLoader.load(path:)` against the thumbnail-with-transform decode the mask loader used before CHE-65.
 - Test: Tests/CheapshotCoreTests/LoaderDiffMeasurementTests.swift
