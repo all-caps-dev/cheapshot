@@ -17,12 +17,19 @@ permissions:
 jobs:
   test:
     runs-on: macos-latest
+    # A hung test or build must not hold the runner for the 6-hour default (CHE-135). A normal
+    # run takes about 3 minutes.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Swift version
         run: swift --version
       - name: Tests
         run: swift test
+      # Per-suite floors for the redact engine's portable tests (CHE-136): plain `swift test` stays
+      # green when a redact suite is deleted or renamed; this step does not. Reuses the build above.
+      - name: Redact engine portable tests (per-suite floors)
+        run: scripts/check-redact-portable-tests.sh
       - name: Universal release build and gate
         run: make build check
       - name: Homebrew formula check
