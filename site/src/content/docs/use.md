@@ -102,7 +102,9 @@ Since 0.6.5:
   each is on, off or partial under the current file and `--preset`.
 
 A run with any built-in rule off says so: one stderr line, a `rules` key in
-`--json`, and `rules_off` on the [ledger](/cheapshot/ledger/) line. See
+`--json` (except on a `--clipboard --clipboard-out` run that writes the
+clipboard, see [Output](#output)), and `rules_off` on the
+[ledger](/cheapshot/ledger/) line. See
 [Rules file version 2](/cheapshot/redaction/#rules-file-version-2).
 
 ## Output
@@ -187,7 +189,10 @@ you answer.
 :::
 
 Since 0.6.5, a run with any built-in rule switched off adds a top-level
-`rules` key, `{"preset", "disabled"}`, beside `results[]`.
+`rules` key, `{"preset", "disabled"}`, beside `results[]`, plus `"partial"`
+when a rule still on catches less, such as `{"BANK_ACCT": "no MICR cue"}` with
+`ROUTING` off. One exception: a `--clipboard --clipboard-out --json` run that
+writes the clipboard leaves the `rules` key out; the stderr line still prints.
 A run with every built-in rule on has no `rules` key, so its output is
 unchanged. A [clipboard](#clipboard) read has `"file": "clipboard"` and a
 `source` of `image` or `file_url`.

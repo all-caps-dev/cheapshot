@@ -159,21 +159,25 @@ A run with any built-in rule off says so three ways: one stderr line
 `BANK_ACCT` catching an account number that follows a routing number with no
 account word, so `BANK_ACCT` then shows as `partial (no MICR cue)`.
 
-Problems fail toward more redaction. A file you name (`--rules` or
-`$CHEAPSHOT_RULES`) with an unknown preset, an unknown rule name, an unknown
-top-level key (a misspelt `rules` would drop every custom rule), a version
-other than 2, or a malformed object exits 2. The default `rules.json` warns
-instead: one that cannot be read keeps every built-in rule, an unknown preset
-means `everything`, and an unknown name or key is ignored. An unknown
-`--preset` exits 2 either way. Rule names match in plain ASCII only, so a
+A file you name (`--rules` or `$CHEAPSHOT_RULES`) is strict: an unknown preset,
+an unknown rule name, an unknown top-level key, a version other than 2, or a
+malformed object exits 2. The default `rules.json` prints a stderr warning
+instead and keeps going. An unknown preset there means `everything` and an
+unknown rule name is ignored, so those mistakes redact more. Two do not: an
+unknown top-level key is ignored, so a misspelt `rules` drops every custom rule,
+and a default file that cannot be read runs the built-in rules only, without
+your custom rules. Through the hook or the MCP server that warning is easy to
+miss. If your custom rules matter, name the file with `$CHEAPSHOT_RULES` so a
+mistake stops the run. An unknown `--preset` exits 2 either way. Rule names match in plain ASCII only, so a
 lookalike such as `ſecret` names nothing.
 
-Agents always get every rule. The Claude Code hook (plugin 0.1.3) and
-cheapshot-mcp 0.1.4 or later pass `--all-rules` on every read, and
-`cheapshot mask` always runs every built-in rule, so a preset or switch never
-thins out what an agent sees. cheapshot-mcp 0.1.3 does not pass it, so through
-that version's tools a preset or switch does apply. Switches apply
-to your own CLI runs and `--clipboard`.
+The Claude Code Read hook (plugin 0.1.3) and cheapshot-mcp 0.1.4 or later pass
+`--all-rules` on every read, and `cheapshot mask` always runs every built-in
+rule, so through those a preset or switch never thins out what an agent sees.
+cheapshot-mcp 0.1.3 does not pass it, so its tools apply a preset or switch.
+That includes the MCP tools bundled with the plugin while its `.mcp.json` pins
+cheapshot-mcp 0.1.3, until that pin moves to 0.1.4. Switches also apply to your
+own CLI runs and `--clipboard`.
 
 :::caution
 Binaries older than 0.6.5 do not read the object form. A 0.6.0 binary warns
