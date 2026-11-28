@@ -205,10 +205,11 @@ public struct Rule: Sendable {
         // Cookie header: every name=value pair on the line whose value secretValue accepts, so
         // short plain values such as `theme=dark` stay. A linear scanner (CHE-132; its rules are
         // in CookieChain.swift) reads past segments that stopped the old chained regex (no `=`,
-        // `;;`, JSON, a value with a space). The pattern is that old regex, kept as
-        // documentation and as the scanner's test oracle. No validator and no capture group: the
-        // scanner judges each value itself, and a hit can be wider than the value it judged (a
-        // card number with a space), which a second verdict on the whole hit would drop.
+        // `;;`, JSON, a value with a space). The pattern is that old regex: the scanner adds
+        // every value it accepts as a floor, and the tests use it as the oracle. No validator
+        // and no capture group: the scanner judges each value itself, and a hit can be wider
+        // than the value it judged (a card number with a space), which a second verdict on the
+        // whole hit would drop.
         Rule(name: "SECRET", pattern: CookieChain.referencePattern, matcher: { CookieChain.ranges(in: $0) }),
         // Set-Cookie: only the first pair is the cookie; the rest are attributes (Path=/).
         Rule(name: "SECRET",

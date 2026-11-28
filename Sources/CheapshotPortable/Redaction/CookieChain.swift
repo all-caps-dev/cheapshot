@@ -69,6 +69,14 @@ import Foundation
 ///    accepted head is ignored, as the regex did.
 /// 11. Output: ranges sorted, disjoint, non-empty, none holding LF or CR, so the rule never
 ///    joins two lines.
+/// 12. Floor: every value the old regex (``referencePattern``) accepts is added, and ranges that
+///    overlap are merged. Rules 1 to 11 alone are not a superset of the regex: when a cut
+///    stretch (rule 10) comes from a pair the regex never read (one reached through rule 8),
+///    the regex had its own match at a nested cue and judged that head whole, while rule 10
+///    cuts it at the next cue (`Cookie: flag; next=https://x/?Cookie:sid=ab12-Cookie:12345678`
+///    kept everything; the regex took `ab12-Cookie:12345678`). The regex was the rule before and
+///    is linear on its own; it runs only when a cue was found. Its values hold no LF or CR, so
+///    rule 11 still holds.
 ///
 /// Linear: one forward pass over the precomputed cue list. The `;` search in rule 8 never looks
 /// past the next cue start (`Cookie: ` repeated would be quadratic without that bound). A
@@ -76,9 +84,8 @@ import Foundation
 /// would have to start at a `"` it already passed, so it fails at most once per line. Verdict
 /// input is capped at 4096 code points.
 ///
-/// Outside the superset proof: a refused value longer than 4096 code points with two or more
-/// nested cues past the 4096th. The regex resumed mid-value there; the scanner still reads a
-/// pair after every nested cue.
+/// The floor (rule 12) makes the superset hold by construction, also for values longer than
+/// 4096 code points, where the regex resumed mid-value.
 public enum CookieChain {
     /// A cookie value: quoted, or up to the next ";" or whitespace. Either may be empty
     /// (`foo=;`, `foo="";`). Set-Cookie still uses it in its regex; here it is half of
@@ -168,11 +175,48 @@ public enum CookieChain {
         return Validators.secretValue(String(decoding: u[a..<end], as: UTF16.self))
     }
 
+    /// Swift: rule 12. What the old regex redacted: the first capture group that took part in
+    /// each match, kept when `Validators.secretValue` accepts it.
+    private static func referenceValues(in text: String) -> [NSRange] {
+        // `Redactor` compiles this same pattern for the Cookie rule and skips the rule when it
+        // does not compile, so this cannot fail while the rule runs.
+        guard let re = try? NSRegularExpression(pattern: referencePattern, options: [.caseInsensitive]) else { return [] }
+        let ns = text as NSString
+        var out: [NSRange] = []
+        for m in re.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            var group: NSRange?
+            for i in 1..<m.numberOfRanges where m.range(at: i).location != NSNotFound { group = m.range(at: i); break }
+            guard let g = group, g.length > 0, Validators.secretValue(ns.substring(with: g)) else { continue }
+            out.append(g)
+        }
+        return out
+    }
+
+    /// Swift: two sorted lists of ranges as one sorted list, overlapping ranges merged.
+    private static func union(_ a: [NSRange], _ b: [NSRange]) -> [NSRange] {
+        var out: [NSRange] = []
+        for r in (a + b).sorted(by: { $0.location < $1.location }) {
+            if let last = out.last, r.location < NSMaxRange(last) {
+                out[out.count - 1] = NSRange(location: last.location, length: max(NSMaxRange(last), NSMaxRange(r)) - last.location)
+            } else {
+                out.append(r)
+            }
+        }
+        return out
+    }
+
     /// The Cookie values to redact, as UTF-16 ranges into `text`. See the rules above.
     public static func ranges(in text: String) -> [NSRange] {
-        let u = Array(text.utf16), n = u.count
+        let u = Array(text.utf16)
+        // The regex's cue is never wider than rule 1's, so with no cue it finds nothing either.
         let cues = cues(in: u)
         if cues.isEmpty { return [] }
+        return union(scannerRanges(u, cues), referenceValues(in: text))
+    }
+
+    /// Swift: rules 1 to 11, over the cues of rule 1.
+    private static func scannerRanges(_ u: [UInt16], _ cues: [Cue]) -> [NSRange] {
+        let n = u.count
         var out: [NSRange] = []
         var ci = 0              // index of the next cue to consider
         var p = 0               // scan position

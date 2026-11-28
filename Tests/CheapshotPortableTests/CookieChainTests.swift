@@ -70,6 +70,15 @@ final class CookieChainTests: XCTestCase {
         XCTAssertEqual(redact("Cookie: a=b; next=Zq7Wx9?Cookie:sid=\(S)"), "Cookie: a=b; next=[SECRET]")
         XCTAssertEqual(redact("Cookie: x-Cookie:=\(S)"), "Cookie: x-Cookie:=[SECRET]")
         XCTAssertEqual(redact("Cookie: foo-Cookie: sid=\(S)"), "Cookie: foo-Cookie: sid=[SECRET]")
+        // Rule 12, the floor. The URL value is reached only past `flag;`, a pair the old regex
+        // never read, so the regex matched at the nested cue and took the whole head; rule 10
+        // alone cut it at `-Cookie:` and kept all of it (found by a 400,000-string fuzz run).
+        let nested = "ab12" + "-Cookie:" + "12345678"
+        XCTAssertEqual(redact("Cookie: flag; next=https://x/?Cookie:sid=\(nested)"),
+                       "Cookie: flag; next=https://x/?Cookie:sid=[SECRET]")
+        XCTAssertEqual(redact("Cookie: flag; next=\"https://x/?Cookie:sid=\(nested) more\""),
+                       "Cookie: flag; next=\"https://x/?Cookie:sid=[SECRET] more\"")
+        XCTAssertEqual(CookieChain.ranges(in: "Cookie: ',_ ;=Cookie:://=cookie:\u{0B}x"), [NSRange(location: 25, length: 7)])
     }
 
     func testQuotedHeadersEndAtTheirOwnQuote() {
