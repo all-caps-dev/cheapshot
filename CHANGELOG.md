@@ -17,6 +17,11 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 
 - An empty Cookie pair no longer stops the Cookie rule (CS-05 gap 1). In `Cookie: foo=; sid=<value>` the first pair had no value, so nothing on the line matched and every later value was left in the clear. An empty or `""` value is now read and kept, and the chain goes on to the next pair. The line is now read exactly as one with a non-empty first pair (`foo=bar;`) already was, including that rule's known limits. Known side effect, tracked as strict expected failures in `RedactionGapTests`: past an empty first pair, a cookie value the rule refuses (such as a URL) can swallow a nested `Cookie:` start and leave the value after it in the clear, and a cookie value can split a card number before CARD runs, leaving its last ten digits.
 
+### Redaction
+
+- An `sk-` key made of short lowercase words (`sk-my-super-secret-litellm-key`, a LiteLLM-style proxy key) is redacted when a key word comes right before it (CS-05 gap 5): `Your key sk-...`, `token sk-...`, `Your API key is: sk-...`, `api_key: \`sk-...\``, `environ["OPENAI_API_KEY"] = "sk-..."`, `openaiKey = "sk-..."`, `openAIKey`, `OPENAI_KEY_DEV=sk-...`. It is labelled OPENAI_KEY, or SECRET where the SECRET assignment rule takes it first. The CSS-class veto kept every key of that shape before. A CSS class such as `.sk-cube-grid-container-wrapper`, one in an HTML class list, and `--key-color: sk-...` are still left alone. A placeholder a builtin rule wrote (`password=[SECRET] sk-cube-...`) is not read as a key word; any other bracketed label is (`[API_KEY] sk-...`, `LITELLM [MASTER_KEY] sk-...`, `[TOKEN] sk-...` are redacted).
+  - Known, not changed: one key per key word, so a second lowercase-word key later on the same line (`key sk-a-... sk-b-...`) is not redacted. ` - `, `->` and `→` between the key word and the key are not accepted as separators.
+
 ## 0.6.1 (unreleased)
 
 Safety fixes: the Claude Code hook fails closed when OCR fails or reads blank and no longer trusts the extension alone to decide a file is a PDF; `cheapshot mask` writes 0600 copies and refuses a blank screenshot. Ships with plugin 0.1.2 (the hook changed) and cheapshot-mcp 0.1.3 (unchanged). PRs [#21](https://github.com/all-caps-dev/cheapshot/pull/21) to [#30](https://github.com/all-caps-dev/cheapshot/pull/30).
