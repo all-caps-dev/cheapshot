@@ -26,7 +26,8 @@ final class OutputNamingTests: XCTestCase {
 
     /// Runs `plan` and checks the two properties every plan must have, on every fixture in this file:
     /// each write target is a direct child of its folder (T1, rule 22), and no write target is any
-    /// input of the run, compared case-folded and NFC (rule 24, M10).
+    /// input of the run, compared case-folded and NFC (rule 24, M10). A `claimed` row's target is
+    /// checked the same way: publish writes it when the earlier row wrote nothing.
     @discardableResult
     private func checkedPlan(_ inputs: [URL], _ mode: OutputNaming.Mode,
                              onClash: ClashPolicy = .suffix, naming: OutDirNaming = .redactedSuffix,
@@ -38,7 +39,11 @@ final class OutputNamingTests: XCTestCase {
         XCTAssertEqual(planned.count, inputs.count, "one row per input", file: file, line: line)
         let inputKeys = Set(inputs.map(OutputNaming.key))
         for (input, row) in zip(inputs, planned) {
-            guard case .write(let target) = row else { continue }
+            let target: OutputNaming.Target
+            switch row {
+            case .write(let t), .claimed(let t, _): target = t
+            case .skip, .fail: continue
+            }
             let folder = expectedFolder(for: input, mode: mode)
             let name = target.url.lastPathComponent
             XCTAssertFalse(name.contains("/"), "\(name) holds a separator", file: file, line: line)
@@ -59,6 +64,7 @@ final class OutputNamingTests: XCTestCase {
             switch row {
             case .write(let t): return t.url.lastPathComponent
             case .skip(let existing): return "skip:" + existing.lastPathComponent
+            case .claimed(let t, let earlier): return "claimed:" + t.url.lastPathComponent + " by " + earlier.path
             case .fail(let reason): return "fail:" + reason.rawValue
             }
         }
@@ -79,6 +85,7 @@ final class OutputNamingTests: XCTestCase {
         "README", "x.txt", ".png", "x.png.", "..", ".",
         "a\\b.png", "a:b.png", "\u{1E9E}.png", "\u{DF}.png", "SS.png",
         String(repeating: "a", count: 238) + ".png", String(repeating: "a", count: 243) + ".png",
+        "invoice\u{202E}gnp.png", "a\u{200B}b.png", "\u{FEFF}x.png",
     ]
 
     // MARK: T1, rule 22
@@ -183,8 +190,9 @@ final class OutputNamingTests: XCTestCase {
         }
 
         // candidates never offers an input, whatever is claimed.
-        guard case .success(let list) = OutputNaming.candidates(for: a, mode: .outDir(inDir), inputs: [a, aRedacted],
-                                                                claimed: [], naming: .originalName) else {
+        guard case .tryInOrder(let list) = OutputNaming.candidates(for: a, mode: .outDir(inDir), inputs: [a, aRedacted],
+                                                                   claimed: [:], onClash: .suffix,
+                                                                   naming: .originalName) else {
             return XCTFail("candidates failed")
         }
         XCTAssertEqual(list.first?.url.lastPathComponent, "a-2.png")
@@ -237,8 +245,8 @@ final class OutputNamingTests: XCTestCase {
     func testSuffixCountsTo999ThenFails() {
         let input = file("/in/x.png")
         // candidates: the base name, then -2 to -999, in order.
-        guard case .success(let list) = OutputNaming.candidates(for: input, mode: .outDir(outDir), inputs: [input],
-                                                                claimed: []) else {
+        guard case .tryInOrder(let list) = OutputNaming.candidates(for: input, mode: .outDir(outDir), inputs: [input],
+                                                                   claimed: [:], onClash: .suffix) else {
             return XCTFail("candidates failed")
         }
         XCTAssertEqual(list.count, RedactDefaults.maxSuffix)
@@ -256,9 +264,11 @@ final class OutputNamingTests: XCTestCase {
         XCTAssertEqual(names(checkedPlan([input], .outDir(outDir), exists: existing(taken))), ["fail:suffix_exhausted"])
 
         // Every name claimed by earlier inputs: candidates itself reports suffixExhausted.
-        let claimed = Set(list.map { OutputNaming.key($0.url) })
-        XCTAssertEqual(OutputNaming.candidates(for: input, mode: .outDir(outDir), inputs: [input], claimed: claimed),
-                       .failure(.suffixExhausted))
+        let other = file("/elsewhere/x.png")
+        let claimed = Dictionary(uniqueKeysWithValues: list.map { (OutputNaming.key($0.url), other) })
+        XCTAssertEqual(OutputNaming.candidates(for: input, mode: .outDir(outDir), inputs: [input], claimed: claimed,
+                                               onClash: .suffix),
+                       .fail(.suffixExhausted))
     }
 
     func testSameBaseNameTwiceInOneRunClashes() {
@@ -266,10 +276,13 @@ final class OutputNamingTests: XCTestCase {
         // the clash is inside the run, so the second input sees the first one's claim.
         let inputs = [file("/a/x.png"), file("/b/x.png")]
         XCTAssertEqual(names(checkedPlan(inputs, .outDir(outDir))), ["x-redacted.png", "x-redacted-2.png"])
-        XCTAssertEqual(OutputNaming.plan(inputs: inputs, mode: .outDir(outDir), onClash: .skip, exists: { _ in false }),
-                       [.write(.init(url: file("/out/x-redacted.png"), format: .png, converted: false)),
-                        .skip(existing: file("/out/x-redacted.png"))])
-        XCTAssertEqual(names(checkedPlan(inputs, .outDir(outDir), onClash: .error)), ["x-redacted.png", "fail:clash"])
+        // Under skip and error the second row depends on the first, which may still write nothing,
+        // so it names the earlier input, not a file that exists.
+        let base = OutputNaming.Target(url: file("/out/x-redacted.png"), format: .png, converted: false)
+        for policy in [ClashPolicy.skip, .error] {
+            XCTAssertEqual(OutputNaming.plan(inputs: inputs, mode: .outDir(outDir), onClash: policy, exists: { _ in false }),
+                           [.write(base), .claimed(base, by: file("/a/x.png"))], "\(policy)")
+        }
         // Three of them: -3.
         XCTAssertEqual(names(checkedPlan(inputs + [file("/c/X.png")], .outDir(outDir))),
                        ["x-redacted.png", "x-redacted-2.png", "X-redacted-3.png"])
@@ -331,8 +344,11 @@ final class OutputNamingTests: XCTestCase {
                                    "\(path.debugDescription) \(policy)")
                 }
             }
-            XCTAssertEqual(OutputNaming.candidates(for: input, mode: .outDir(outDir), inputs: [input], claimed: []),
-                           .failure(.badName), path.debugDescription)
+            for policy in ClashPolicy.allCases {
+                XCTAssertEqual(OutputNaming.candidates(for: input, mode: .outDir(outDir), inputs: [input], claimed: [:],
+                                                       onClash: policy),
+                               .fail(.badName), "\(path.debugDescription) \(policy)")
+            }
         }
         // A non-file URL is not an input.
         let web = URL(string: "https://example.com/x.png")!
@@ -355,14 +371,16 @@ final class OutputNamingTests: XCTestCase {
                                "\(policy) \(mode)")
             }
         }
-        XCTAssertEqual(OutputNaming.candidates(for: file("/in/\(tooLong).png"), mode: .outDir(outDir),
-                                               inputs: [], claimed: []), .failure(.badName))
+        for policy in ClashPolicy.allCases {
+            XCTAssertEqual(OutputNaming.candidates(for: file("/in/\(tooLong).png"), mode: .outDir(outDir),
+                                                   inputs: [], claimed: [:], onClash: policy), .fail(.badName), "\(policy)")
+        }
 
         // The counter makes names longer. Base 252 bytes: -2 to -9 give 254, -10 to -99 give 255, and
         // -100 would be 256, so the list stops at -99 instead of offering names that cannot exist.
         let input = file("/in/" + String(repeating: "a", count: 239) + ".png")
-        guard case .success(let list) = OutputNaming.candidates(for: input, mode: .outDir(outDir), inputs: [input],
-                                                                claimed: []) else {
+        guard case .tryInOrder(let list) = OutputNaming.candidates(for: input, mode: .outDir(outDir), inputs: [input],
+                                                                   claimed: [:], onClash: .suffix) else {
             return XCTFail("candidates failed")
         }
         XCTAssertEqual(list.count, 1 + 8 + 90)
@@ -402,8 +420,8 @@ final class OutputNamingTests: XCTestCase {
         // Under the refuse policy the read-only types cannot be written, and the policy reaches the plan.
         for name in ["x.webp", "x.HEIF", "x.jxl"] {
             XCTAssertEqual(checkedPlan([file("/in/" + name)], .outDir(outDir), webP: .refuse), [.fail(.unsupportedType)], name)
-            XCTAssertEqual(OutputNaming.candidates(for: file("/in/" + name), mode: .beside, inputs: [], claimed: [],
-                                                   webP: .refuse), .failure(.unsupportedType), name)
+            XCTAssertEqual(OutputNaming.candidates(for: file("/in/" + name), mode: .beside, inputs: [], claimed: [:],
+                                                   onClash: .suffix, webP: .refuse), .fail(.unsupportedType), name)
         }
         // Types the engine never writes, and names with no usable extension.
         for name in ["x.txt", "x.pdf", "README", ".png", "x.png.", "x."] {
@@ -443,6 +461,135 @@ final class OutputNamingTests: XCTestCase {
             XCTAssertEqual(OutputNaming.plan(inputs: [input], mode: mode, exists: { _ in false }),
                            OutputNaming.plan(inputs: [input], mode: mode, naming: RedactDefaults.outDirNaming,
                                              exists: { _ in false }))
+        }
+    }
+
+    // MARK: one clash decision for plan and candidates
+
+    func testCandidatesAndPlanAgreeForEveryClashPolicy() {
+        // The PR #49 review: candidates once ignored the policy and walked to -2 where plan said
+        // collides_with_input or skip. For each case and policy: the plan row we expect, then that
+        // candidates (given the claims plan made before that row) says the same thing.
+        typealias Case = (label: String, inputs: [URL], row: Int, mode: OutputNaming.Mode, onDisk: [String],
+                          want: [ClashPolicy: String])
+        let cases: [Case] = [
+            ("base free", [file("/in/x.png")], 0, .outDir(outDir), [],
+             [.suffix: "x-redacted.png", .skip: "x-redacted.png", .error: "x-redacted.png"]),
+            ("base is an input", [file("/in/a.png"), file("/in/a-redacted.png")], 0, .beside, [],
+             [.suffix: "a-redacted-2.png", .skip: "fail:collides_with_input", .error: "fail:collides_with_input"]),
+            ("base claimed by an earlier row", [file("/a/x.png"), file("/b/x.png")], 1, .outDir(outDir), [],
+             [.suffix: "x-redacted-2.png", .skip: "claimed:x-redacted.png by /a/x.png",
+              .error: "claimed:x-redacted.png by /a/x.png"]),
+            ("base exists on disk", [file("/in/x.png")], 0, .outDir(outDir), ["/out/x-redacted.png"],
+             [.suffix: "x-redacted-2.png", .skip: "skip:x-redacted.png", .error: "fail:clash"]),
+            // The earlier row did not write (skip, error) or took -2 (suffix), so it claimed no base.
+            ("base on disk, earlier row wanted it too", [file("/a/x.png"), file("/b/x.png")], 1, .outDir(outDir),
+             ["/out/x-redacted.png"],
+             [.suffix: "x-redacted-3.png", .skip: "skip:x-redacted.png", .error: "fail:clash"]),
+            ("bad name", [file("/in/a\u{202E}b.png")], 0, .outDir(outDir), [],
+             [.suffix: "fail:bad_name", .skip: "fail:bad_name", .error: "fail:bad_name"]),
+        ]
+        XCTAssertEqual(Set(cases.flatMap { $0.want.keys }), Set(ClashPolicy.allCases), "every policy covered")
+
+        for c in cases {
+            for policy in ClashPolicy.allCases {
+                let what = "\(c.label), \(policy)"
+                let exists = existing(c.onDisk)
+                let rows = checkedPlan(c.inputs, c.mode, onClash: policy, exists: exists)
+                XCTAssertEqual(names([rows[c.row]]), [c.want[policy]!], what)
+
+                // The claims plan held before this row: every earlier write, keyed to its input.
+                var claimed: OutputNaming.Claims = [:]
+                for (input, row) in zip(c.inputs, rows).prefix(c.row) {
+                    if case .write(let t) = row { claimed[OutputNaming.key(t.url)] = input }
+                }
+                let got = OutputNaming.candidates(for: c.inputs[c.row], mode: c.mode, inputs: c.inputs,
+                                                  claimed: claimed, onClash: policy)
+                switch (got, rows[c.row]) {
+                case (.fail(let a), .fail(let b)) where a == b:
+                    break
+                case (.claimed(let a, let by), .claimed(let b, let byPlan)):
+                    XCTAssertEqual(a, b, what)
+                    XCTAssertEqual(by, byPlan, what)
+                    XCTAssertNotEqual(policy, .suffix, "\(what): suffix never reports claimed")
+                case (.tryInOrder(let list), let row):
+                    if policy != .suffix {
+                        XCTAssertEqual(list.count, 1, "\(what): skip and error offer only the base name")
+                    }
+                    // What publish does with the list, against the same disk: the first free name.
+                    switch (list.first { !exists($0.url) }, row) {
+                    case (let free?, .write(let t)):
+                        XCTAssertEqual(free, t, what)
+                    case (nil, .skip(let at)):
+                        XCTAssertEqual(policy, .skip, what)
+                        XCTAssertEqual(list.first?.url, at, what)
+                    case (nil, .fail(.clash)):
+                        XCTAssertEqual(policy, .error, what)
+                    case (nil, .fail(.suffixExhausted)):
+                        XCTAssertEqual(policy, .suffix, what)
+                    default:
+                        XCTFail("\(what): candidates \(list.map { $0.url.lastPathComponent }) vs plan \(row)")
+                    }
+                default:
+                    XCTFail("\(what): candidates \(got) vs plan \(rows[c.row])")
+                }
+            }
+        }
+    }
+
+    func testClaimedRowNamesTheEarlierInputNotAFile() {
+        // Under skip and error a name an earlier row only claimed is not reported as existing: that
+        // row may still write nothing. The row names the input it depends on, and its target is the
+        // earlier row's target, never a different name (fail closed: publish will not replace it).
+        let first = file("/a/Shot.png"), second = file("/b/shot.png"), third = file("/c/SHOT.webp")
+        for policy in [ClashPolicy.skip, .error] {
+            let rows = checkedPlan([first, second, third], .outDir(outDir), onClash: policy)
+            guard case .write(let t) = rows[0] else { return XCTFail("\(policy): \(rows)") }
+            XCTAssertEqual(t.url.lastPathComponent, "Shot-redacted.png")
+            // Both later rows depend on the first, the one that holds the claim, case-folded.
+            for row in rows.dropFirst() {
+                guard case .claimed(let target, let earlier) = row else { return XCTFail("\(policy): \(row)") }
+                XCTAssertEqual(OutputNaming.key(target.url), OutputNaming.key(t.url), "\(policy)")
+                XCTAssertEqual(earlier, first, "\(policy)")
+            }
+            // A claim never hides a file that really is on disk for a row with no earlier claimant.
+            let onDisk = existing(["/out/Shot-redacted.png"])
+            XCTAssertEqual(names(checkedPlan([first, second], .outDir(outDir), onClash: policy, exists: onDisk)),
+                           policy == .skip ? ["skip:Shot-redacted.png", "skip:shot-redacted.png"]
+                                           : ["fail:clash", "fail:clash"], "\(policy)")
+        }
+        // Suffix moves on instead, so it never reports claimed.
+        XCTAssertEqual(names(checkedPlan([first, second, third], .outDir(outDir))),
+                       ["Shot-redacted.png", "shot-redacted-2.png", "SHOT-redacted-3.png"])
+    }
+
+    // MARK: rule 23, format characters
+
+    func testFormatCharactersAreRefused() {
+        // General_Category Cf: bidi overrides and isolates, direction marks, zero-width space and
+        // joiners, the byte order mark. After U+202E the rest of a name displays right to left, so
+        // `invoice\u{202E}gnp.png` and its output name read differently from the bytes on disk.
+        let format: [Unicode.Scalar] = ["\u{202A}", "\u{202B}", "\u{202C}", "\u{202D}", "\u{202E}",
+                                        "\u{2066}", "\u{2067}", "\u{2068}", "\u{2069}", "\u{200E}", "\u{200F}",
+                                        "\u{200B}", "\u{200C}", "\u{200D}", "\u{FEFF}", "\u{00AD}", "\u{2060}"]
+        for scalar in format {
+            XCTAssertEqual(scalar.properties.generalCategory, .format, "U+\(String(scalar.value, radix: 16))")
+            let name = "a" + String(scalar) + "b.png"
+            XCTAssertTrue(OutputNaming.isBadName(name), "U+\(String(scalar.value, radix: 16))")
+            XCTAssertNil(OutputNaming.outputName(forInputName: name, sameFolder: false), name.debugDescription)
+        }
+        let trap = file("/in/invoice\u{202E}gnp.png")
+        XCTAssertEqual(trap.lastPathComponent, "invoice\u{202E}gnp.png")
+        for policy in ClashPolicy.allCases {
+            for mode in [OutputNaming.Mode.beside, .outDir(outDir)] {
+                XCTAssertEqual(checkedPlan([trap], mode, onClash: policy), [.fail(.badName)], "\(policy) \(mode)")
+            }
+            XCTAssertEqual(OutputNaming.candidates(for: trap, mode: .outDir(outDir), inputs: [trap], claimed: [:],
+                                                   onClash: policy), .fail(.badName), "\(policy)")
+        }
+        // Visible non-ASCII is still fine: letters, marks, symbols, an emoji with no joiner.
+        for name in ["caf\u{E9}.png", "cafe\u{301}.png", "\u{05D0}\u{05D1}.png", "\u{1F600}.png", "\u{2192}.png"] {
+            XCTAssertFalse(OutputNaming.isBadName(name), name.debugDescription)
         }
     }
 

@@ -38,7 +38,34 @@ public enum OutputNaming {
     }
 
     /// What `plan` decided for one input, in input order.
-    public enum Planned: Equatable, Sendable { case write(Target), skip(existing: URL), fail(FailReason) }
+    ///
+    /// `claimed(_:by:)` comes only under skip and error: an earlier input of this run (`by`) planned
+    /// to write this row's base name, so nothing may be on disk there yet. This row depends on that
+    /// one. If the earlier row writes, publish finds the name taken and this row is skipped (skip) or
+    /// fails as a clash (error). If the earlier row writes nothing (its encode fails, or the blank
+    /// check or a refusal drops it), the name is free and this row writes it. Either way publish
+    /// never replaces a file, so the earlier row's copy is never written over. The CLI prints it as
+    /// `claimed_by_earlier_input`, naming the earlier input, not as a file that exists.
+    public enum Planned: Equatable, Sendable {
+        case write(Target), skip(existing: URL), claimed(Target, by: URL), fail(FailReason)
+    }
+
+    /// One input's candidates under one clash policy, before the disk is asked. What `candidates`
+    /// returns; `plan` reads the same decision.
+    public enum Candidates: Equatable, Sendable {
+        /// Try these in order and take the first that is free on disk. Never empty. Under suffix: the
+        /// base name, then -2 to -999, minus inputs and claimed names. Under skip and error: only the
+        /// base name, so a taken name is skipped or fails as a clash, never moved to -2.
+        case tryInOrder([Target])
+        /// Skip and error only: an earlier input (`by`) claimed the base name. See `Planned.claimed`.
+        case claimed(Target, by: URL)
+        /// No candidate at all, and why.
+        case fail(FailReason)
+    }
+
+    /// Names already planned by earlier inputs of the run: `key(_:)` of the target, mapped to the
+    /// input that claimed it.
+    public typealias Claims = [String: URL]
 
     // MARK: names as text
 
@@ -77,8 +104,17 @@ public enum OutputNaming {
     }
 
     /// Rule 23: a name that is empty, `.` or `..`, or holds `/`, NUL, any other control character
-    /// (C0, DEL, C1), or a Unicode line or paragraph separator, is refused outright. So are `\` and
-    /// `:`, which are a path separator and a drive or alternate-data-stream marker on Windows.
+    /// (C0, DEL, C1), a Unicode line or paragraph separator, or a format character, is refused
+    /// outright. So are `\` and `:`, which are a path separator and a drive or alternate-data-stream
+    /// marker on Windows.
+    ///
+    /// Format characters (General_Category Cf) are invisible or reorder the text around them: the
+    /// bidi overrides and isolates (U+202A to U+202E, U+2066 to U+2069), the direction marks
+    /// (U+200E, U+200F), zero-width space and joiners (U+200B to U+200D) and the byte order mark
+    /// (U+FEFF), among others. `invoice\u{202E}gnp.png` would show in the per-file report and JSON
+    /// as a name that reads differently from the file on disk. Refusing all of Cf also refuses
+    /// emoji joined with U+200D and names that use U+200C in Persian script; those are badName.
+    /// The category comes from the standard library's Unicode tables, so this stays Foundation-free.
     static func isBadName(_ name: String) -> Bool {
         if name.isEmpty || name == "." || name == ".." { return true }
         return name.unicodeScalars.contains { scalar in
@@ -87,7 +123,7 @@ public enum OutputNaming {
             case 0x5C, 0x3A: return true           // backslash and colon (Windows separators and streams)
             case 0x00...0x1F, 0x7F...0x9F: return true   // control characters, NUL included
             case 0x2028, 0x2029: return true       // line and paragraph separators
-            default: return false
+            default: return scalar.properties.generalCategory == .format   // Cf: bidi and invisible
             }
         }
     }
@@ -202,32 +238,70 @@ public enum OutputNaming {
 
     // MARK: candidates and the plan
 
-    /// Candidate targets for one input, in order: the base name, then -2 to -999. Skips any name that
-    /// is an input of the run or already claimed in `claimed` (a set of `key(_:)` values). The publish
-    /// loop and `plan` both walk this. The list stops early at the first counter whose name would be
-    /// over `maxNameBytes`. Fails with `suffixExhausted` when no name is left.
-    public static func candidates(for input: URL, mode: Mode, inputs: [URL], claimed: Set<String>,
+    /// One input's candidates under `onClash`, before the disk is asked. Shares `decide` with `plan`,
+    /// so the clash policy is read in one place and a dry run names what the real run will try.
+    ///
+    /// - suffix: the base name, then -2 to -999, skipping any name that is an input of the run or in
+    ///   `claimed`. The list stops early at the first counter whose name would be over
+    ///   `maxNameBytes`. `fail(.suffixExhausted)` when no name is left.
+    /// - skip and error: only the base name. `fail(.collidesWithInput)` when it is an input of the
+    ///   run; `claimed(_:by:)` when an earlier input claimed it.
+    ///
+    /// `onClash` has no default on purpose: a caller that forgets it would get suffix behaviour
+    /// under `--on-clash skip|error`.
+    public static func candidates(for input: URL, mode: Mode, inputs: [URL], claimed: Claims, onClash: ClashPolicy,
                                   naming: OutDirNaming = RedactDefaults.outDirNaming,
-                                  webP: UnwritableFormatPolicy = RedactDefaults.webP) -> Result<[Target], FailReason> {
-        let ctx: Context
-        switch prepare(input, mode: mode, naming: naming, webP: webP) {
-        case .failure(let reason): return .failure(reason)
-        case .success(let value): ctx = value
-        }
+                                  webP: UnwritableFormatPolicy = RedactDefaults.webP) -> Candidates {
         // Every input of the run, plus the input itself in case the caller left it out.
         let inputKeys = Set((inputs + [input]).map(key))
         var list: [Target] = []
-        if let reason = walk(ctx, inputKeys: inputKeys, claimed: claimed, webP: webP, visit: { list.append($0); return false }) {
-            return .failure(reason)
+        let stop = decide(input, mode: mode, onClash: onClash, inputKeys: inputKeys, claimed: claimed,
+                          naming: naming, webP: webP, visit: { list.append($0); return false })
+        switch stop {
+        case .fail(let reason)?: return .fail(reason)
+        case .claimed(let base, let earlier)?: return .claimed(base, by: earlier)
+        case nil: return list.isEmpty ? .fail(.suffixExhausted) : .tryInOrder(list)
         }
-        return list.isEmpty ? .failure(.suffixExhausted) : .success(list)
+    }
+
+    /// Why `decide` gave an input no targets to try.
+    private enum Stop { case fail(FailReason), claimed(Target, by: URL) }
+
+    /// The one place the clash policy is read. Calls `visit` on each target this input may be written
+    /// to, in order, until `visit` returns true, and returns nil; or returns why there are none.
+    /// Under skip and error `visit` sees only the base name.
+    private static func decide(_ input: URL, mode: Mode, onClash: ClashPolicy, inputKeys: Set<String>,
+                               claimed: Claims, naming: OutDirNaming, webP: UnwritableFormatPolicy,
+                               visit: (Target) -> Bool) -> Stop? {
+        let ctx: Context
+        switch prepare(input, mode: mode, naming: naming, webP: webP) {
+        case .failure(let reason): return .fail(reason)
+        case .success(let value): ctx = value
+        }
+        switch onClash {
+        case .suffix:
+            return walk(ctx, inputKeys: inputKeys, claimed: claimed, webP: webP, visit: visit).map { .fail($0) }
+        case .skip, .error:
+            let base: Target
+            switch target(ctx, counter: nil, webP: webP) {
+            case .failure(let reason): return .fail(reason)
+            case .success(let t): base = t
+            }
+            let k = key(base.url)
+            // Rule 24: the run would write over its own input. Never moved to -2 under these policies.
+            if inputKeys.contains(k) { return .fail(.collidesWithInput) }
+            // Not "exists": the earlier row may still write nothing (see Planned.claimed).
+            if let earlier = claimed[k] { return .claimed(base, by: earlier) }
+            _ = visit(base)
+            return nil
+        }
     }
 
     /// Walks one input's candidates in order, skipping inputs of the run and claimed names, and calls
     /// `visit` on each until it returns true. Returns a reason only when the base name itself cannot
     /// be made; a counter name that is too long ends the walk quietly, because every later counter is
     /// at least as long.
-    private static func walk(_ ctx: Context, inputKeys: Set<String>, claimed: Set<String>,
+    private static func walk(_ ctx: Context, inputKeys: Set<String>, claimed: Claims,
                              webP: UnwritableFormatPolicy, visit: (Target) -> Bool) -> FailReason? {
         for n in 1...RedactDefaults.maxSuffix {
             let counter: Int? = n == 1 ? nil : n      // the first candidate has no counter, then -2 on
@@ -239,71 +313,57 @@ public enum OutputNaming {
             case .success(let t):
                 let k = key(t.url)
                 // Rule 24: an input is never a candidate. A name an earlier input took is not either.
-                if inputKeys.contains(k) || claimed.contains(k) { continue }
+                if inputKeys.contains(k) || claimed[k] != nil { continue }
                 if visit(t) { return nil }
             }
         }
         return nil
     }
 
-    /// The whole run planned against `exists`. Used by --dry-run and by tests.
+    /// The whole run planned against `exists`. Used by --dry-run and by tests. Each row reads the
+    /// same decision as `candidates` (through `decide`), then asks `exists`:
     ///
-    /// - suffix: the first candidate that does not exist and no earlier input claimed.
-    /// - skip and error: only the base name is considered. If it is an input of the run, the row
-    ///   fails `collidesWithInput` (the run would write over its own input). If it exists, or an
-    ///   earlier input of this run claimed it, the row is `skip(existing:)` or `fail(.clash)`.
-    ///   That mirrors publish, where the earlier input's file is already there by then.
+    /// - suffix: the first candidate that does not exist and no earlier input claimed, else
+    ///   `fail(.suffixExhausted)`.
+    /// - skip and error: only the base name. If it is an input of the run, the row fails
+    ///   `collidesWithInput`. If an earlier input of this run claimed it, the row is
+    ///   `claimed(_:by:)`: it depends on that row (see `Planned.claimed`). If it exists on disk, the
+    ///   row is `skip(existing:)` or `fail(.clash)`.
     public static func plan(inputs: [URL], mode: Mode, onClash: ClashPolicy = RedactDefaults.onClash,
                             naming: OutDirNaming = RedactDefaults.outDirNaming,
                             webP: UnwritableFormatPolicy = RedactDefaults.webP,
                             exists: (URL) -> Bool) -> [Planned] {
+        // Built once for the run, not once per input.
         let inputKeys = Set(inputs.map(key))
-        var claimed: Set<String> = []
+        var claimed: Claims = [:]
         var rows: [Planned] = []
 
         for input in inputs {
-            switch onClash {
-            case .suffix:
-                // Walk this input's candidates and stop at the first that is not on disk. The input
-                // keys were built once above, not once per input.
-                var free: Target?
-                let failure: FailReason?
-                switch prepare(input, mode: mode, naming: naming, webP: webP) {
-                case .failure(let reason):
-                    failure = reason
-                case .success(let ctx):
-                    failure = walk(ctx, inputKeys: inputKeys, claimed: claimed, webP: webP, visit: { t in
-                        guard !exists(t.url) else { return false }
-                        free = t
-                        return true
-                    })
+            var free: Target?
+            var taken: Target?        // the first candidate found on disk
+            let stop = decide(input, mode: mode, onClash: onClash, inputKeys: inputKeys, claimed: claimed,
+                              naming: naming, webP: webP, visit: { t in
+                guard !exists(t.url) else {
+                    if taken == nil { taken = t }
+                    return false
                 }
-                if let reason = failure {
-                    rows.append(.fail(reason))
-                } else if let free = free {
-                    claimed.insert(key(free.url))
+                free = t
+                return true
+            })
+            switch stop {
+            case .fail(let reason)?:
+                rows.append(.fail(reason))
+            case .claimed(let base, let earlier)?:
+                rows.append(.claimed(base, by: earlier))
+            case nil:
+                if let free = free {
+                    claimed[key(free.url)] = input
                     rows.append(.write(free))
-                } else {
-                    rows.append(.fail(.suffixExhausted))
-                }
-
-            case .skip, .error:
-                let base: Target
-                switch prepare(input, mode: mode, naming: naming, webP: webP).flatMap({ target($0, counter: nil, webP: webP) }) {
-                case .failure(let reason):
-                    rows.append(.fail(reason))
-                    continue
-                case .success(let t):
-                    base = t
-                }
-                let k = key(base.url)
-                if inputKeys.contains(k) {
-                    rows.append(.fail(.collidesWithInput))
-                } else if claimed.contains(k) || exists(base.url) {
+                } else if onClash != .suffix, let base = taken {
+                    // Skip and error saw only the base name, and it is on disk.
                     rows.append(onClash == .skip ? .skip(existing: base.url) : .fail(.clash))
                 } else {
-                    claimed.insert(k)
-                    rows.append(.write(base))
+                    rows.append(.fail(.suffixExhausted))
                 }
             }
         }
