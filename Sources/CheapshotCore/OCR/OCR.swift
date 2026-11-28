@@ -10,33 +10,47 @@ public enum OCR {
     public struct Failure: Error, CustomStringConvertible {
         public let message: String
         /// True when Vision gave no answer within `requestDeadline`, or an earlier request is
-        /// still stuck so no new one was started (CHE-135).
+        /// still stuck so no new one was started, or the read spent its budget (CHE-135).
         public let timedOut: Bool
+        /// True when the whole read spent `readBudget`. Always comes with `timedOut`. Nothing in
+        /// the read swallows it, not even the retry or the probe: the read fails.
+        public let outOfBudget: Bool
         public var description: String { message }
 
-        init(message: String, timedOut: Bool = false) {
+        init(message: String, timedOut: Bool = false, outOfBudget: Bool = false) {
             self.message = message
-            self.timedOut = timedOut
+            self.timedOut = timedOut || outOfBudget
+            self.outOfBudget = outOfBudget
         }
     }
 
-    /// The most one Vision request may take before the read fails (CHE-135). Longer than the
-    /// slowest honest cold pass measured (41 s, see `coldSeconds`). The Claude Code hook gives the
-    /// whole binary 120 s (`plugin/hooks/hooks.json`), and a hook that times out lets the Read go
-    /// ahead with the pixels, so one cold pass plus one stalled request plus the cancel grace
-    /// (41 + 50 + 2 = 93 s) has to fit under it. No environment override, on purpose: a larger
-    /// value could outlast the hook and fail open. `VisionGateTests` pins the arithmetic.
-    /// The limit is per request, not per read: a read whose several requests are each slow but
-    /// under 50 s (a thin cold pass, its retry and their region passes) can still pass 120 s. A
-    /// whole-read deadline is a separate follow-up; before this there was no limit at all.
+    /// The most one Vision request may take (CHE-135). Longer than the slowest honest cold pass
+    /// measured (41 s, see `coldSeconds`), so a cold start is not cut off; shorter than the read's
+    /// budget, so one stalled request leaves room to fail cleanly.
     static let requestDeadline: TimeInterval = 50
+
+    /// The most one OCR read of one image may spend in Vision, all requests together: first pass,
+    /// region passes, probe, retry and its region passes (CHE-135). Each request's deadline is
+    /// `requestDeadline` or what is left of this, whichever is less, so a read ends by the budget
+    /// plus one cancel grace (102 s). The Claude Code hook gives the whole binary 120 s
+    /// (`plugin/hooks/hooks.json`), and a hook that times out lets the Read go ahead with the
+    /// pixels, so the read must fail first. No environment override, on purpose: a larger value
+    /// could outlast the hook and fail open. `VisionGateTests` pins the arithmetic against
+    /// hooks.json. Each image is its own read: a PDF page, a video frame and each of the mask's
+    /// passes get a fresh budget.
+    static let readBudget: TimeInterval = 100
 
     /// Vision text recognition on one image. Boxes come back in pixels with a top-left origin.
     public static func recognize(image: CGImage, minConfidence: Float, languageCorrection: Bool = true) throws -> OCRResult {
+        try recognize(image: image, minConfidence: minConfidence, languageCorrection: languageCorrection, budget: ReadBudget())
+    }
+
+    static func recognize(image: CGImage, minConfidence: Float, languageCorrection: Bool = true,
+                          budget: ReadBudget) throws -> OCRResult {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = languageCorrection
-        let lines = try perform(request, on: image, minConfidence: minConfidence, roi: nil)
+        let lines = try perform(request, on: image, minConfidence: minConfidence, roi: nil, budget: budget)
         return OCRResult(lines: lines, width: image.width, height: image.height)
     }
 
@@ -44,7 +58,12 @@ public enum OCR {
     /// run's region again with correction off (so hashes and tokens are not "corrected" into words),
     /// then lay out with indentation and fences.
     public static func recognizeLayout(image: CGImage, minConfidence: Float) throws -> [RenderedLine] {
-        let first = try recognize(image: image, minConfidence: minConfidence)
+        try recognizeLayout(image: image, minConfidence: minConfidence, budget: ReadBudget())
+    }
+
+    /// `recognizeLayout` inside a read that may already have spent part of `budget`.
+    static func recognizeLayout(image: CGImage, minConfidence: Float, budget: ReadBudget) throws -> [RenderedLine] {
+        let first = try recognize(image: image, minConfidence: minConfidence, budget: budget)
         var lines = Layout.sorted(first.lines)
         // Detected once, on the first pass, and then used verbatim for the render. Re-detecting
         // after the replacement would judge different strings: the uncorrected text has different
@@ -65,7 +84,7 @@ public enum OCR {
             // run had, and swapping that in would silently drop text from the output and the
             // ledger. A short replacement falls back to the corrected first-pass lines, which stay
             // fenced, and keeps every run range valid for the render below.
-            guard let replacement = try regionLines({ try perform(request, on: image, minConfidence: minConfidence, roi: request.regionOfInterest) }),
+            guard let replacement = try regionLines({ try perform(request, on: image, minConfidence: minConfidence, roi: request.regionOfInterest, budget: budget) }),
                   replacement.count == run.count else { continue }
             lines.replaceSubrange(run, with: Layout.sorted(replacement))
         }
@@ -109,49 +128,59 @@ public enum OCR {
     /// the same process is warm and cheap. Only screenshot-like images are retried: a photo with
     /// no text is expected to come back empty.
     public static func recognizeLayoutChecked(image: CGImage, minConfidence: Float) throws -> CheckedLayout {
+        try recognizeLayoutChecked(image: image, minConfidence: minConfidence, budget: ReadBudget())
+    }
+
+    /// One read, one budget: both passes, their region passes and the probe all draw on `budget`.
+    static func recognizeLayoutChecked(image: CGImage, minConfidence: Float, budget: ReadBudget) throws -> CheckedLayout {
         let shot = isScreenshotLike(image)
         return try checked(
             screenshotLike: shot,
-            run: { try recognizeLayout(image: image, minConfidence: minConfidence) },
-            probe: { fastLineCount(image: image, minConfidence: minConfidence) },
+            run: { try recognizeLayout(image: image, minConfidence: minConfidence, budget: budget) },
+            probe: { try fastLineCount(image: image, minConfidence: minConfidence, budget: budget) },
             now: { Date().timeIntervalSinceReferenceDate })
     }
 
     /// The decision and the retry with Vision taken out, so tests can drive it with stubs.
     /// `probe` (the fast recognizer, about 0.3 s, no Neural Engine compile) only runs when it can
     /// change the answer: never on a warm pass that found text.
-    static func checked(screenshotLike: Bool, run: () throws -> [RenderedLine], probe: () -> Int?,
+    static func checked(screenshotLike: Bool, run: () throws -> [RenderedLine], probe: () throws -> Int?,
                         now: () -> Double) throws -> CheckedLayout {
         let t0 = now()
         let first = try run()
         let elapsed = now() - t0
-        guard shouldRetry(firstCount: first.count, elapsed: elapsed, screenshotLike: screenshotLike, probe: probe) else {
+        guard try shouldRetry(firstCount: first.count, elapsed: elapsed, screenshotLike: screenshotLike, probe: probe) else {
             return CheckedLayout(lines: first, retried: false, screenshotLike: screenshotLike)
         }
         // A retry that throws keeps the first answer: the first pass did not fail, it was thin.
         // A timed-out retry costs at most one deadline and never turns into a passing empty read.
-        let second = (try? run()) ?? []
+        // A spent read budget is the exception: the read has run out of time, so it fails.
+        let second: [RenderedLine]
+        do { second = try run() } catch let f as Failure where f.outOfBudget { throw f } catch { second = [] }
         return CheckedLayout(lines: second.count > first.count ? second : first, retried: true, screenshotLike: screenshotLike)
     }
 
     /// Retry when a screenshot-like image read as empty, or when a cold pass came back well short
-    /// of the fast probe's line count.
-    static func shouldRetry(firstCount: Int, elapsed: Double, screenshotLike: Bool, probe: () -> Int?) -> Bool {
+    /// of the fast probe's line count. Only a spent read budget escapes the probe (see `fastLineCount`).
+    static func shouldRetry(firstCount: Int, elapsed: Double, screenshotLike: Bool, probe: () throws -> Int?) throws -> Bool {
         guard screenshotLike else { return false }
         if firstCount == 0 { return true }
-        guard elapsed >= coldSeconds, let p = probe(), p >= minProbeLines else { return false }
+        guard elapsed >= coldSeconds, let p = try probe(), p >= minProbeLines else { return false }
         return Double(firstCount) < shortRatio * Double(p)
     }
 
     /// Line count from the fast recognizer: no language correction, no Neural Engine compile.
     /// Used only as a cross-check of a cold accurate pass; its text is never output (it misreads
     /// IPs as "192. 168. 42.17", which would slip past redaction).
-    static func fastLineCount(image: CGImage, minConfidence: Float) -> Int? {
+    static func fastLineCount(image: CGImage, minConfidence: Float, budget: ReadBudget) throws -> Int? {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .fast
         request.usesLanguageCorrection = false
-        // A timed-out probe costs at most one deadline and only means "no retry for a short pass".
-        return (try? perform(request, on: image, minConfidence: minConfidence, roi: nil))?.count
+        // A failed or timed-out probe only means "no retry for a short pass". A spent read budget
+        // is rethrown: the read has run out of time and must fail, not return its first pass late.
+        do { return try perform(request, on: image, minConfidence: minConfidence, roi: nil, budget: budget).count }
+        catch let f as Failure where f.outOfBudget { throw f }
+        catch { return nil }
     }
 
     /// At least 200 x 200 px and mostly flat colour. A UI screenshot is dominated by a few exact
@@ -182,12 +211,37 @@ public enum OCR {
     }
 
     /// Every Vision request goes through here, under a deadline: `gate` runs it on its own thread
-    /// and fails with `Failure.timedOut` when Vision has no answer in time (CHE-135).
+    /// and fails with `Failure.timedOut` when Vision has no answer in time, or `outOfBudget` when
+    /// the read's `budget` is spent (CHE-135). A call with no budget is a read of its own.
     static func perform(_ request: VNRecognizeTextRequest, on image: CGImage, minConfidence: Float, roi: CGRect?,
-                        deadline: TimeInterval = requestDeadline, gate: VisionGate = .shared) throws -> [OCRLine] {
-        try gate.run(deadline: deadline, cancel: { request.cancel() }) {
+                        deadline: TimeInterval = requestDeadline, gate: VisionGate = .shared,
+                        budget: ReadBudget = ReadBudget()) throws -> [OCRLine] {
+        try bounded(budget: budget, deadline: deadline, gate: gate, cancel: { request.cancel() }) {
             try performUnbounded(request, on: image, minConfidence: minConfidence, roi: roi)
         }
+    }
+
+    /// One request under the read's budget: no request starts once the budget is spent, the
+    /// request's deadline is cut to what is left, and an answer that lands after the budget is
+    /// refused. Each of those throws `Failure.outOfBudget`. The seam the tests drive with stubs.
+    static func bounded<T>(budget: ReadBudget, deadline: TimeInterval, gate: VisionGate,
+                           cancel: @escaping () -> Void, _ body: @escaping () throws -> T) throws -> T {
+        func spent(_ detail: String = "") -> Failure {
+            Failure(message: "vision: the read used up its \(String(format: "%g", budget.total)) s budget, so it was stopped\(detail)",
+                    outOfBudget: true)
+        }
+        let left = budget.remaining
+        guard left > 0 else { throw spent() }
+        let value: T
+        do { value = try gate.run(deadline: min(deadline, left), cancel: cancel, body) }
+        catch {
+            // Any failure once the budget is spent (the cut deadline firing, or an error that
+            // landed with it) is the budget's: the retry and the probe must not swallow it.
+            guard budget.remaining <= 0 else { throw error }
+            throw spent(" (\(error))")
+        }
+        guard budget.remaining > 0 else { throw spent() }
+        return value
     }
 
     /// The request itself, with no time limit. Runs on the gate's worker thread: the handler, the

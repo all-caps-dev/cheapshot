@@ -1,6 +1,7 @@
 // Swift. The per-request Vision deadline (CHE-135): `VisionGate` driven with stub bodies, and the
 // OCR error policies around it. No committed test here starts a Vision request: only test 7 makes
-// a Vision type, and it goes through a gate that refuses to start one.
+// a Vision type, and it goes through a gate that refuses to start one. The whole-read budget that
+// caps all the requests of one read together is in ReadBudgetTests.
 import XCTest
 import CoreGraphics
 import Vision
@@ -204,18 +205,20 @@ final class VisionGateTests: XCTestCase {
         return try XCTUnwrap((cmd["timeout"] as? NSNumber)?.doubleValue, "the hook has no numeric timeout")
     }
 
-    func testDeadlineLeavesRoomUnderTheHookTimeout() throws {
+    func testTheReadBudgetFitsUnderTheHookTimeout() throws {
         // The hook's timeout covers the whole binary, and a Claude Code hook that times out lets
-        // the Read go ahead with the pixels. One honest cold pass (41 s, the slowest measured;
-        // OCR.coldSeconds) plus one stalled request plus the cancel grace has to finish at least
-        // 10 s inside it, so the deadline fails the read before the hook gives up. Lowering the
-        // hook's timeout in hooks.json, or raising the deadline, turns this red. This pins the
-        // per-request budget only: several slow requests in one read, each under the deadline,
-        // are not bounded here (a whole-read deadline is a separate follow-up).
-        let slowestColdPass: TimeInterval = 41
+        // the Read go ahead with the pixels. Every Vision request in one read shares one budget
+        // (OCR.readBudget), and each request's deadline is cut to what is left of it, so a read
+        // ends by the budget plus one cancel grace: the graces of earlier timed-out requests are
+        // already on the budget's clock, and only the last request can wait its grace past the
+        // budget. That has to end at least 10 s inside the hook's timeout. Lowering the timeout in
+        // hooks.json, or raising the budget or the grace, turns this red.
         let hook = try hookTimeout()
-        XCTAssertLessThanOrEqual(slowestColdPass + OCR.requestDeadline + VisionGate.cancelGrace, hook - 10,
-                                 "hooks.json timeout is \(hook) s")
+        XCTAssertLessThanOrEqual(OCR.readBudget + VisionGate.cancelGrace, hook - 10, "hooks.json timeout is \(hook) s")
+        // One request may take the slowest honest cold pass measured (41 s, OCR.coldSeconds), and
+        // a request deadline never exceeds the read's budget.
+        let slowestColdPass: TimeInterval = 41
         XCTAssertGreaterThan(OCR.requestDeadline, slowestColdPass, "the deadline must not cut off an honest cold pass")
+        XCTAssertLessThanOrEqual(OCR.requestDeadline, OCR.readBudget)
     }
 }

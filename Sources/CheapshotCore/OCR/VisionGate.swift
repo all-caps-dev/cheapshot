@@ -80,3 +80,24 @@ final class VisionGate: @unchecked Sendable {
         throw OCR.Failure(message: "vision: no answer after \(seconds) s, so the read was stopped (the request did not stop when cancelled)", timedOut: true)
     }
 }
+
+/// The clock for one OCR read of one image (CHE-135). Every Vision request in the read (first
+/// pass, region passes, probe, retry and its region passes) takes its deadline from the same
+/// budget, so a slow Vision whose requests each stay under `OCR.requestDeadline` still cannot
+/// make the read outlast the hook. Made fresh per read, never shared between reads.
+final class ReadBudget: @unchecked Sendable {
+    let total: TimeInterval
+    private let now: () -> Double
+    private let start: Double
+
+    /// `now` is a monotonic clock in seconds (uptime, so a wall-clock change cannot stretch the
+    /// budget). Tests pass a fake one.
+    init(total: TimeInterval = OCR.readBudget, now: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime }) {
+        self.total = total
+        self.now = now
+        self.start = now()
+    }
+
+    /// Seconds left; zero or less once the budget is spent.
+    var remaining: TimeInterval { total - (now() - start) }
+}
