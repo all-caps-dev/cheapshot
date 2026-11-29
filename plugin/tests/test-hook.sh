@@ -972,11 +972,17 @@ timed_hook "$(input /tmp/report.pdf)"; asked "slow PDF probe" PDF
 fresh
 timed_hook "$(input /tmp/report.pdf 1-2)"; asked "slow PDF read with pages" PDF
 case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"--pages"*) pass "slow PDF: the user is pointed at --pages";; *) fail "slow PDF --pages hint: $o";; esac
-# (b) a slow image asks with its own format name, by extension.
-for pair in png:PNG JPG:JPEG jpeg:JPEG heic:HEIC heif:HEIF gif:GIF tiff:TIFF tif:TIFF webp:WebP bmp:BMP; do
+# (b) a slow image asks with its own format name, by extension. One slow run for the hook's kill;
+# the format names go through the binary's own timeout line, which answers at once.
+fresh
+timed_hook "$(input /tmp/slow.png)"; asked "slow png" PNG
+unset FAKE_SLEEP
+for pair in JPG:JPEG jpeg:JPEG heic:HEIC heif:HEIF gif:GIF tiff:TIFF tif:TIFF webp:WebP bmp:BMP; do
   fresh
-  timed_hook "$(input "/tmp/slow.${pair%%:*}")"; asked "slow ${pair%%:*}" "${pair#*:}"
+  o=$(input "/tmp/slow.${pair%%:*}" | FAKE_EXIT=1 FAKE_STDERR="cheapshot: /tmp/slow.${pair%%:*}: vision: no answer after 50 s, so the read was stopped (the request stopped when cancelled)" run_hook 2>/dev/null); el=0
+  asked "timed-out ${pair%%:*}" "${pair#*:}"
 done
+export FAKE_SLEEP=$slow
 # (c) strict mode: a timeout is a plain deny that says to run cheapshot directly.
 fresh
 t0=$(date +%s); o=$(input /tmp/shot.png | CHEAPSHOT_STRICT=1 CHEAPSHOT_TEST_HOOK_BUDGET=$budget run_hook 2>/dev/null); el=$(($(date +%s) - t0))
@@ -1014,9 +1020,36 @@ asked "slow image, no temp file" PNG
 # The budget covers every run together: a 3 s probe plus a 3 s read do not fit in 5 s.
 fresh
 FAKE_SLEEP=3
-t0=$(date +%s); o=$(input /tmp/report.pdf | CHEAPSHOT_TEST_HOOK_BUDGET=5 run_hook 2>/dev/null); el=$(($(date +%s) - t0))
-asked "probe plus read past one budget" PDF
+o=$(input /tmp/report.pdf | CHEAPSHOT_TEST_HOOK_BUDGET=5 run_hook 2>/dev/null)
+# The decision alone: how long this takes depends on where the whole-second deadline falls.
+[ "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty')" = ask ] \
+  && [ "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" = "cheapshot can't read this PDF in time. Send it anyway?" ] \
+  && pass "probe plus read past one budget: asks" || fail "probe plus read past one budget: $o"
 unset FAKE_SLEEP
+# Fable review 1: a binary that exits 0 on the watchdog's SIGTERM, with no output, is still a
+# timeout (it used to read as unreadable output, and a PDF passed as pixels).
+fresh
+t0=$(date +%s); o=$(input /tmp/report.pdf 1-2 | FAKE_SLEEP=$slow FAKE_TERM_EXIT0=1 CHEAPSHOT_TEST_HOOK_BUDGET=$budget run_hook 2>/dev/null); el=$(($(date +%s) - t0))
+asked "binary exits 0 on SIGTERM, PDF" PDF
+fresh
+t0=$(date +%s); o=$(input /tmp/shot.png | FAKE_SLEEP=$slow FAKE_TERM_EXIT0=1 CHEAPSHOT_TEST_HOOK_BUDGET=$budget run_hook 2>/dev/null); el=$(($(date +%s) - t0))
+asked "binary exits 0 on SIGTERM, image" PNG
+# Fable review 2: the binary's own exit 124 or 125 is a plain failure, not a timeout: only the
+# watchdog or a matched timeout line on stderr give the timeout outcome.
+for c in 124 125; do
+  fresh
+  o=$(input /tmp/shot.png | FAKE_EXIT=$c run_hook 2>/dev/null); fail_closed "binary exit $c, image" "brew reinstall"
+  fresh
+  o=$(input /tmp/report.pdf 1-2 | FAKE_EXIT=$c run_hook 2>/dev/null)
+  [ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] && grep -qx -- '--note-passthrough error' "$FAKE_LOG" \
+    && pass "binary exit $c, PDF: the usual failure, not an ask" || fail "binary exit $c, PDF: $o"
+done
+# Fable review 3: the watchdog is waited for, so bash prints no "Terminated" job notice when a
+# root-shell run (the ledger note) ends.
+fresh
+err=$(mktemp "$ROOT/err.XXXXXX")
+o=$(input /tmp/shot.png | CHEAPSHOT_PASSTHROUGH=1 run_hook 2>"$err")
+grep -q 'Terminated' "$err" && fail "no job notice on stderr: $(cat "$err")" || pass "no job notice on stderr after the ledger note"
 # (f) the binary's own deadline (PR #58, CHE-135): "vision: the read used up its N s budget",
 # "vision: no answer after N s", "vision: an earlier request never returned". Same outcome as the
 # hook's budget: ask, or deny in strict mode; never the reinstall deny.

@@ -122,8 +122,9 @@ ask() {
 # CHE-144: every binary run goes through bounded, which runs "$@" and kills it once the hook's
 # budget (deadline, above) is spent. POSIX sh, no timeout(1) (macOS has none): the command runs in
 # the background and a watchdog polls it once a second. Exit 124 means the budget ran out, before
-# the start or during the run; otherwise the command's own exit status. stdout and stderr are the
-# command's, so a caller's capture ($(...), 2>file, or the fd 3 swap with no temp file) is
+# the start or during the run (the watchdog fired); otherwise the command's own exit status, with
+# its own 124 or 125 read as 1. stdout and stderr are the command's, so a caller's capture
+# ($(...), 2>file, or the fd 3 swap with no temp file) is
 # unchanged; the watchdog has its streams on /dev/null so it never holds a capture open.
 
 # Every process below pid $1 (children, grandchildren...), from one ps listing, parents first.
@@ -145,6 +146,8 @@ descendants() {
 # process group (set -m in bounded), and the whole group is signalled too, so a child that was
 # already reparented is caught. dash gives a script no job control, so there the tree from ps is
 # what is signalled. The tree is listed before the first signal, while the parent links still hold.
+# Exit 3 means it fired, so bounded knows the run was stopped whatever the command's own exit
+# status was (a binary may exit 0 on SIGTERM); exit 0 means the command ended on its own.
 watchdog() {
   trap - EXIT
   while kill -0 "$1" 2>/dev/null; do
@@ -158,26 +161,34 @@ watchdog() {
       sleep 1
       [ "$w_pg" = "$1" ] && kill -KILL "-$1" 2>/dev/null
       for w_p in "$1" $w_kids; do kill -0 "$w_p" 2>/dev/null && kill -KILL "$w_p" 2>/dev/null; done
-      exit 0
+      exit 3
     fi
     sleep 1
   done
+  exit 0
 }
 
 bounded() {
   b_left=$((deadline - $(date +%s)))
   [ "$b_left" -gt 0 ] || return 124
-  set -m 2>/dev/null
+  # Only bash gets job control here: dash run by hand in a terminal would take the terminal.
+  [ -n "${BASH_VERSION:-}" ] && set -m 2>/dev/null
   "$@" </dev/null &
   b_pid=$!
-  set +m 2>/dev/null
+  [ -n "${BASH_VERSION:-}" ] && set +m 2>/dev/null
   watchdog "$b_pid" </dev/null >/dev/null 2>&1 &
   b_dog=$!
   wait "$b_pid"
   b_rc=$?
+  # A watchdog that has not fired dies here; one that fired ignores this and is waited for until
+  # it has sent its SIGKILL. Waiting also keeps bash from printing a "Terminated" job notice.
   kill "$b_dog" 2>/dev/null
-  # A run that failed once the deadline had passed was stopped by the watchdog (or ran out with it).
-  if [ "$b_rc" != 0 ] && [ "$(date +%s)" -ge "$deadline" ]; then return 124; fi
+  wait "$b_dog" 2>/dev/null
+  b_fired=$?
+  [ "$b_fired" = 3 ] && return 124
+  # The command's own 124 or 125 is a plain failure: only the watchdog (124) and a matched
+  # timeout line (125, in cs_read) mean "out of time".
+  case "$b_rc" in 124|125) b_rc=1 ;; esac
   return "$b_rc"
 }
 
