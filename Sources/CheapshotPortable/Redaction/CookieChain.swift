@@ -9,7 +9,8 @@ import Foundation
 ///   previous match with `\G` and a `;`. That chain needs a well-formed pair right after every
 ///   `;`, so a segment with no `=` (`HttpOnly`), an empty segment (`;;`), a JSON value or a value
 ///   with a space ends it, and the regex alone leaves every later value on the line in the clear.
-/// - This hand-written scanner (rules 1 to 11 below, ``scannerRanges(in:)``) reads past those
+/// - This hand-written scanner (rules 1 to 11 below with rule 10b, ``chainRanges(in:)``, plus
+///   rule 13's loose pairs, together ``scannerRanges(in:)``) reads past those
 ///   segments. Its ranges are the rule's late hits (`Rule.lateMatcher`): the redactor replaces
 ///   them only after every other rule has run. So every later rule reads exactly the text it
 ///   reads with the regex alone, and a value or tail the scanner takes never hides another
@@ -20,7 +21,10 @@ import Foundation
 /// The scanner judges the same head the regex judged and widens a hit from there. That alone is
 /// not always a superset of the regex (rule 12 names the case); in the redactor the regex pass
 /// covers that case. `CookieChainTests.testScannerCoversTheChainedRegex` checks rules 1 to 11
-/// against the regex on seeded input.
+/// against the regex on seeded input. Rule 10b's second reading and rule 13 are passes whose
+/// ranges are unioned with rules 1 to 11, so they can only add hits;
+/// `CookieChainDifferentialTests` checks the result against a frozen copy of the scanner before
+/// either (ce8487d).
 ///
 /// Terms, all on UTF-16 units:
 /// - WS: Unicode White_Space (U+0009 to U+000D, U+0020, U+0085, U+00A0, U+1680, U+2000 to
@@ -103,6 +107,56 @@ import Foundation
 ///    value with `-Cookie:` inside was kept whole, where the regex took that last value. The
 ///    regex was the rule before and is linear on its own; it runs only when a cue was found.
 ///    Its values hold no LF or CR, so rule 11 still holds.
+/// 13. Loose pairs (CHE-146 items 1 to 4a, CHE-151), a second pass whose ranges are unioned
+///    with rules 1 to 11 (and, in ``ranges(in:)``, rule 12), so it never removes a hit. Rules 1
+///    to 11 read a pair only right after a cue or a `;` with nothing around `=`; OCR and hand
+///    typing also give `a=b, sid=<v>`, `sid = <v>`, `sid= <v>`, `s id=<v>` (a name split by
+///    one space) and `a=b sid=<v>` or `a="b" sid=<v>` (a dropped `;`).
+///    a. Cues: rule 1's, plus assignment cues (CHE-146 item 4c, `headers['Cookie'] = '...'`,
+///       `document.cookie = "..."`): `cookie` under rule 1's word test (the unit before is not
+///       an ASCII word unit, the four before are not `Set-`), an optional `"` or `'`, an
+///       optional `]`, SP*, one `=` not followed by `=`, SP*, then a required `"`, `'` or
+///       backtick, which is Q. Assignment cues are rule 13's only: they are never added to the
+///       list rules 1 to 11 read, where a new cue start would shorten main's tails and cut
+///       stretches. An assignment cue inside a rule 1 cue's region (13b, worked out with rule 1
+///       cues only) is dropped: it is a pair whose name ends in `cookie` (`Cookie: a=b,
+///       x-cookie="<v>"`), and cutting the region there would split that pair's name from its
+///       value. So every rule 1 region is exactly what it is with no assignment cues.
+///    b. Region: from a cue's end to the first of a line end, the next cue's start, or, when
+///       the cue has a Q (rule 2), the first Q not right after a backslash whose next unit is
+///       the end, WS, `;` or a closer. Regions are disjoint (cues of both kinds never overlap:
+///       each is `cookie` followed only by quotes, `]`, SP, `:` or `=`).
+///    c. Pair: a run of 1 to 256 name units, then `=` whose next unit is not `=`, then an
+///       optional single `"`, then the value: the longest run of value units, also stopping
+///       at `,` and at the region's end.
+///    d. Hard boundary: a name at the region start or after `;` or `,`, each plus inline WS.
+///       Inline WS may also stand between the name and `=` and between `=` and the value.
+///    e. Soft boundary: a name after inline WS that follows the previous pair's value (or, when
+///       13c took an opening `"`, the `"` right after that value: `sid="abc" tok=<v>`), or
+///       after exactly one bare word (1 to 256 name units, then inline WS, with no `=` next)
+///       that itself starts at a hard boundary or right after a value. The pair must be tight
+///       here: nothing between the name, `=` and the value. Anywhere else the pass skips to
+///       the next `;` or `,` in the region.
+///    f. Verdict: rule 5 on the value. An accepted value is one hit, the value only: no tail,
+///       no quote. Ranges hold only value units, so rule 11's shape holds after the union.
+///    g. Commas in an assignment cue's region: no chain reads that region, so where rules 1 to 11
+///       would judge a head with its commas (`Cookie: sid=abc,<v>`), rule 13 stopped at the `,`
+///       and judged only `abc` when the same pair sat in `document.cookie = "..."`. So when a
+///       value there stopped at a `,`, the whole run of value units from the value's start
+///       (commas included, up to the region end) is judged too, and an accepted run is one hit,
+///       merged with the hits inside it. A later pair inside a judged run shares that run's end,
+///       so its run is not measured again; while no accepted run reaches that end (the outer run
+///       was refused: `next=https://x,sid=abc,<v>`), the later pair's value is judged up to that
+///       end too, and once one is accepted the pairs after it are inside its hit. At most K = 4
+///       inner pairs per run are judged that way (``innerPairCap``): each verdict reads up to
+///       4096 code points, and judging every pair of a long refused run (`a=/x/y,` repeated)
+///       cost about 300 times 9f00428's time. The cap's own worst case is many short refused
+///       runs of more than K pairs each, measured at 400k units: K = 4 about 3 to 3.6 times
+///       9f00428 (K = 16: about 8.6). Past the cap an inner pair is judged only at its own
+///       comma, as before this rule, so a run whose secret pair comes after 4 refused inner
+///       pairs (`next=https://x,` then 4 `a=https://y,` then `sid=abc,<v>`) still keeps
+///       `abc,<v>`. Main leaves the same shape on a `Cookie:` header (`Cookie:
+///       next=https://x,sid=abc,<v>`).
 ///
 /// Linear: one forward pass over the precomputed cue list. Rule 3 reads a name's end from a
 /// table built in one backward pass, so a run of cues with no space between them
@@ -111,7 +165,12 @@ import Foundation
 /// failed closing-quote search in rule 4 runs to the line end, and the next one on that line
 /// would have to start at a `"` it already passed, so it fails at most once per line. Verdict
 /// input is capped at 4096 code points. Rule 10b's second reading is one more such pass, run
-/// only when the first kept a cue inside an accepted head.
+/// only when the first kept a cue inside an accepted head. Rule 13 reads each region once,
+/// forward (finding the region's end is a second forward read of the same units, a third for
+/// rule 1 regions when assignment cues are filtered, and 13g's whole runs a fourth, since each
+/// run is measured once), and regions are disjoint, so it adds a constant number of reads per
+/// unit. 13g's verdicts for the pairs inside a refused run are at most K per run, each reading
+/// at most 4096 code points and no more than the run, so they add at most K reads per unit.
 ///
 /// With the floor (rule 12), ``ranges(in:)`` is a superset of the regex by construction, also for
 /// values longer than 4096 code points, where the regex resumed mid-value.
@@ -130,11 +189,12 @@ public enum CookieChain {
         #"(?:(?<!Set-)\bCookie["']?[ \t]*:[ \t]*["']?|\G(?<=.)[ \t]*;[ \t]*)[^\s=;,"]{1,256}="# + valuePattern
 
     /// Swift: one cue (rule 1). `start` is the `c` of `cookie`, `end` is just after the cue,
-    /// `quote` is Q (rule 2).
-    private struct Cue { let start: Int; let end: Int; let quote: UInt16? }
+    /// `quote` is Q (rule 2). `assigned` marks rule 13a's assignment cues.
+    private struct Cue { let start: Int; let end: Int; let quote: UInt16?; var assigned = false }
 
     private static let dq: UInt16 = 0x22, sq: UInt16 = 0x27, backtick: UInt16 = 0x60
     private static let semi: UInt16 = 0x3B, eq: UInt16 = 0x3D, comma: UInt16 = 0x2C, colon: UInt16 = 0x3A
+    private static let backslash: UInt16 = 0x5C
 
     /// Unicode White_Space, which is what ICU's `\s` matches.
     private static func isWS(_ c: UInt16) -> Bool {
@@ -244,25 +304,234 @@ public enum CookieChain {
     /// The Cookie values to redact, as UTF-16 ranges into `text`. See the rules above.
     public static func ranges(in text: String) -> [NSRange] {
         let u = Array(text.utf16)
-        // The regex's cue is never wider than rule 1's, so with no cue it finds nothing either.
         let cues = cues(in: u)
-        if cues.isEmpty { return [] }
-        return union(scannerRanges(u, cues), referenceValues(in: text))
+        let looseCues = withAssignmentCues(u, cues)
+        if looseCues.isEmpty { return [] }
+        let loose = looseRanges(u, looseCues)
+        // The regex's cue is never wider than rule 1's, so with no rule 1 cue it finds nothing
+        // either, and neither do rules 1 to 11: only rule 13's assignment cues can be left.
+        if cues.isEmpty { return loose }
+        return union(union(chainRanges(u, cues), loose), referenceValues(in: text))
     }
 
-    /// Swift: rules 1 to 11 (and 10b) alone, with no floor: the Cookie rule's late hits (its own
-    /// regex pass already holds the floor's values). The superset test aims here too: with the
-    /// floor, `ranges` holds the oracle's values by construction.
+    /// Swift: rules 1 to 11 (and 10b) and rule 13, with no floor: the Cookie rule's late hits
+    /// (its own regex pass already holds the floor's values).
     static func scannerRanges(in text: String) -> [NSRange] {
         let u = Array(text.utf16)
         let cues = cues(in: u)
+        let looseCues = withAssignmentCues(u, cues)
+        if looseCues.isEmpty { return [] }
+        let loose = looseRanges(u, looseCues)
+        if cues.isEmpty { return loose }
+        return union(chainRanges(u, cues), loose)
+    }
+
+    /// Swift: rules 1 to 11 with rule 10b, and no rule 13, kept reachable so
+    /// `testScannerCoversTheChainedRegex` can still aim at exactly these rules.
+    static func chainRanges(in text: String) -> [NSRange] {
+        let u = Array(text.utf16)
+        let cues = cues(in: u)
         if cues.isEmpty { return [] }
-        return scannerRanges(u, cues)
+        return chainRanges(u, cues)
+    }
+
+    /// Swift: rule 13a's assignment cues, left to right: `cookie`, an optional quote and `]`,
+    /// `=` (not `==`), and a required opening quote Q. Rule 1's word test is repeated here
+    /// rather than shared, so ``cues(in:)`` (rule 1) stays exactly as it was.
+    private static func assignmentCues(in u: [UInt16]) -> [Cue] {
+        var out: [Cue] = []
+        let n = u.count
+        let word = Array("cookie".utf16)
+        var i = 0
+        while i + 6 <= n {
+            defer { i += 1 }
+            guard asciiLower(u[i]) == word[0] else { continue }
+            var isWord = true
+            for k in 1..<6 {
+                let c = u[i + k]
+                // The fourth letter, `k`, may be the Kelvin sign, as in rule 1.
+                let ok = k == 3 ? (asciiLower(c) == word[3] || c == 0x212A) : asciiLower(c) == word[k]
+                if !ok { isWord = false; break }
+            }
+            guard isWord else { continue }
+            if i > 0, isASCIIWord(u[i - 1]) { continue }                       // `set_cookie`
+            if i >= 4, asciiLower(u[i - 4]) == 0x73, asciiLower(u[i - 3]) == 0x65,
+               asciiLower(u[i - 2]) == 0x74, u[i - 1] == 0x2D { continue }        // "Set-"
+            var j = i + 6
+            if j < n, u[j] == dq || u[j] == sq { j += 1 }                     // `['Cookie'`
+            if j < n, u[j] == 0x5D { j += 1 }                                  // `]`
+            while j < n, isSP(u[j]) { j += 1 }
+            guard j < n, u[j] == eq, !(j + 1 < n && u[j + 1] == eq) else { continue }   // `=`, not `==`
+            j += 1
+            while j < n, isSP(u[j]) { j += 1 }
+            guard j < n, u[j] == dq || u[j] == sq || u[j] == backtick else { continue }
+            out.append(Cue(start: i, end: j + 1, quote: u[j], assigned: true))
+        }
+        return out
+    }
+
+    /// Swift: rule 1's cues and the assignment cues as one list sorted by start (both inputs
+    /// are sorted, so this is a merge). An assignment cue that starts inside a rule 1 cue's own
+    /// region is dropped (13a), so it cannot cut that region short.
+    private static func withAssignmentCues(_ u: [UInt16], _ cues: [Cue]) -> [Cue] {
+        var more = assignmentCues(in: u)
+        if more.isEmpty { return cues }
+        if !cues.isEmpty {
+            // Each rule 1 cue's region as rule 13b draws it with rule 1 cues alone, then keep only
+            // the assignment cues outside all of them. Both lists are sorted, so one pointer
+            // walks the regions while the filter walks the assignment cues: linear.
+            var regions: [(start: Int, end: Int)] = []
+            regions.reserveCapacity(cues.count)
+            for (k, cue) in cues.enumerated() {
+                let limit = k + 1 < cues.count ? cues[k + 1].start : u.count
+                regions.append((cue.end, regionEnd(u, cue, limit: limit)))
+            }
+            var r = 0
+            more = more.filter { a in
+                while r < regions.count, regions[r].end <= a.start { r += 1 }
+                return !(r < regions.count && regions[r].start <= a.start)
+            }
+            if more.isEmpty { return cues }
+        }
+        var out: [Cue] = []
+        out.reserveCapacity(cues.count + more.count)
+        var a = 0, b = 0
+        while a < cues.count || b < more.count {
+            if b >= more.count || (a < cues.count && cues[a].start < more[b].start) {
+                out.append(cues[a]); a += 1
+            } else {
+                out.append(more[b]); b += 1
+            }
+        }
+        return out
+    }
+
+    /// Swift: rule 13, loose pairs, over the given cues (sorted by start and disjoint, as
+    /// ``cues(in:)`` returns them).
+    private static func looseRanges(_ u: [UInt16], _ cues: [Cue]) -> [NSRange] {
+        let n = u.count
+        var out: [NSRange] = []
+        for (k, cue) in cues.enumerated() {
+            // 13b: the region runs from the cue's end up to the next cue's start, cut short at a
+            // line end or at the header's own closing quote Q (see regionEnd).
+            let limit = k + 1 < cues.count ? cues[k + 1].start : n
+            loosePairs(u, from: cue.end, to: regionEnd(u, cue, limit: limit), assigned: cue.assigned, into: &out)
+        }
+        return out
+    }
+
+    /// Swift: 13b, where a cue's region ends: the first line end before `limit` (the next cue's
+    /// start), or the header's own closing quote Q (a Q with a backslash before it is an escaped
+    /// quote inside the value, `"a=\"x\"; ..."`, and does not close); `limit` when neither.
+    private static func regionEnd(_ u: [UInt16], _ cue: Cue, limit: Int) -> Int {
+        let n = u.count
+        var end = cue.end
+        while end < limit, !isLineBreak(u[end]) {
+            if let q = cue.quote, u[end] == q, end == 0 || u[end - 1] != backslash,
+               end + 1 >= n || isWS(u[end + 1]) || u[end + 1] == semi || isCloser(u[end + 1]) { break }
+            end += 1
+        }
+        return end
+    }
+
+    /// Swift: 13g's cap, K: how many inner pairs of one refused comma run are judged to the
+    /// run's end. Each such verdict reads up to 4096 code points, so the cap bounds that work
+    /// at K verdicts per run (at most K times the run's length).
+    static let innerPairCap = 4
+
+    /// Swift: 13c to 13g inside one region `u[r0..<r1]`, appending accepted values to `out`.
+    /// `assigned`: the region belongs to an assignment cue (13g).
+    private static func loosePairs(_ u: [UInt16], from r0: Int, to r1: Int, assigned: Bool, into out: inout [NSRange]) {
+        /// Where the pass stands: which kind of pair may start at the current position.
+        enum Boundary {
+            case hard        // 13d: region start, or after `;` or `,` (spaces allowed around `=`)
+            case afterValue  // 13e: after inline WS that follows a pair's value (a dropped `;`)
+            case afterWord   // 13e: after one bare word (a name split by one space)
+            case none        // anywhere else: skip to the next `;` or `,`
+        }
+        /// The first position at or after `i` that is not inline WS (r1 at the most).
+        func skipWS(_ i: Int) -> Int {
+            var j = i
+            while j < r1, isInlineWS(u[j]) { j += 1 }
+            return j
+        }
+        /// One accepted range, merged into the last one when they overlap (13g's whole run
+        /// holds the pieces after its commas), so `out` stays sorted and disjoint.
+        func add(_ a: Int, _ b: Int) {
+            if let last = out.last, a < NSMaxRange(last) {
+                out[out.count - 1] = NSRange(location: last.location, length: max(NSMaxRange(last), b) - last.location)
+            } else {
+                out.append(NSRange(location: a, length: b - a))
+            }
+        }
+        var p = skipWS(r0)
+        var at = Boundary.hard
+        var judgedRunEnd = r0   // 13g: the end of the last run of value units judged whole
+        var runRefused = false  // 13g: no accepted range reaches that end yet
+        var innerLeft = 0       // 13g: inner pairs this refused run may still judge to its end
+        while p < r1 {
+            if at == .none {
+                // Resync: only a `;` or `,` starts a new pair here, so prose stays prose.
+                while p < r1, u[p] != semi, u[p] != comma { p += 1 }
+                if p >= r1 { break }
+            }
+            if u[p] == semi || u[p] == comma { p = skipWS(p + 1); at = .hard; continue }
+            // The name: a run of name units right here (it may be empty).
+            var e = p
+            while e < r1, isNameUnit(u[e]) { e += 1 }
+            let nameOK = e > p && e - p <= 256
+            // Then `=` (not `==`). After a hard boundary inline WS may come before it.
+            let eqAt = at == .hard ? skipWS(e) : e
+            if nameOK, eqAt < r1, u[eqAt] == eq, !(eqAt + 1 < u.count && u[eqAt + 1] == eq) {
+                // The value, after optional inline WS (hard boundary only) and one optional `"`.
+                var v0 = at == .hard ? skipWS(eqAt + 1) : eqAt + 1
+                let opened = v0 < r1 && u[v0] == dq
+                if opened { v0 += 1 }
+                var v1 = v0
+                while v1 < r1, isValueUnit(u[v1]), u[v1] != comma { v1 += 1 }
+                if v1 > v0, accepts(u, v0, v1) { add(v0, v1) }
+                // 13g: in an assignment cue's region no chain judges the run with its commas, so
+                // a value that stopped at `,` is judged whole too. A pair inside a run already
+                // judged shares that run's end; it is judged to that end only while no accepted
+                // range reaches it (`next=https://x,sid=abc,<v>`: the outer run is refused, the
+                // inner one is not), and for at most `innerPairCap` inner pairs per run. Past the
+                // cap an inner pair is judged only at its own comma (above), as before.
+                if assigned, v1 < r1, u[v1] == comma {
+                    if v1 >= judgedRunEnd {
+                        var f = v1
+                        while f < r1, isValueUnit(u[f]) { f += 1 }
+                        judgedRunEnd = f
+                        runRefused = !accepts(u, v0, f)
+                        innerLeft = innerPairCap
+                        if !runRefused { add(v0, f) }
+                    } else if runRefused, innerLeft > 0 {
+                        innerLeft -= 1
+                        if accepts(u, v0, judgedRunEnd) {
+                            add(v0, judgedRunEnd)
+                            runRefused = false
+                        }
+                    }
+                }
+                // The closing quote of a value whose opening quote was taken (13e).
+                let after = opened && v1 < r1 && u[v1] == dq ? v1 + 1 : v1
+                // Inline WS after a value: a pair may follow with its `;` dropped (13e).
+                // Anything else (`;`, `,`, a `"` that is not that closing quote, the region end) resyncs.
+                if after < r1, isInlineWS(u[after]) { p = skipWS(after); at = .afterValue } else { p = after; at = .none }
+                continue
+            }
+            // No pair here. One bare word after a hard boundary or a value may stand before a
+            // tight pair (13e): a name, inline WS, and no `=` after that WS.
+            if nameOK, at == .hard || at == .afterValue, e < r1, isInlineWS(u[e]) {
+                let next = skipWS(e)
+                if next < r1, u[next] != eq { p = next; at = .afterWord; continue }
+            }
+            p = e; at = .none
+        }
     }
 
     /// Swift: rules 1 to 11, over the cues of rule 1, with rule 10b's second reading unioned in
     /// when the first reading kept a cue inside an accepted head.
-    private static func scannerRanges(_ u: [UInt16], _ cues: [Cue]) -> [NSRange] {
+    private static func chainRanges(_ u: [UInt16], _ cues: [Cue]) -> [NSRange] {
         let n = u.count
         // Rule 3's name end for every position, built in one backward pass: the first unit at or
         // after i that is not a name unit (n at the end). Both readings share it.
