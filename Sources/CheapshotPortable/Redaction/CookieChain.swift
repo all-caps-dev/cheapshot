@@ -147,10 +147,11 @@ import Foundation
 ///       it stopped at a `,` (trailing commas dropped); when the run held a `'`, a closing `'` at
 ///       the value's end (closers after it too) is dropped. The pass then goes on from the
 ///       first value's end exactly as before.
-///    g. Commas in an assignment cue's region: no chain reads that region, so where rules 1 to 11
-///       would judge a head with its commas (`Cookie: sid=abc,<v>`), rule 13 stopped at the `,`
-///       and judged only `abc` when the same pair sat in `document.cookie = "..."`. So when a
-///       value there stopped at a `,`, the whole run of value units from the value's start
+///    g. Commas: where rules 1 to 11 judge a head with its commas (`Cookie: sid=abc,<v>`), rule
+///       13 stopped at the `,` and judged only `abc` when the same pair sat where no chain reads
+///       it: in `document.cookie = "..."` or a rule 14 region, or in a header after a `,` or a
+///       dropped `;` (`Cookie: a=b, sid=abc,<v>`, CHE-180). So in every region, when a value stopped at a
+///       `,`, the whole run of value units from the value's start
 ///       (commas included, up to the region end) is judged too, and an accepted run is one hit,
 ///       merged with the hits inside it. A later pair inside a judged run shares that run's end,
 ///       so its run is not measured again; while no accepted run reaches that end (the outer run
@@ -163,8 +164,17 @@ import Foundation
 ///       9f00428 (K = 16: about 8.6). Past the cap an inner pair is judged only at its own
 ///       comma, as before this rule, so a run whose secret pair comes after 4 refused inner
 ///       pairs (`next=https://x,` then 4 `a=https://y,` then `sid=abc,<v>`) still keeps
-///       `abc,<v>`. Main leaves the same shape on a `Cookie:` header (`Cookie:
-///       next=https://x,sid=abc,<v>`).
+///       `abc,<v>` unless 13h takes it. In a rule 1 region the run's trailing commas are dropped
+///       before the verdict, and a run that is only trailing commas is not judged, so the list
+///       shape `Cookie: a=b, theme=light, lang=en` keeps `light`; an assignment region keeps
+///       them, as #80 did. A run of words after a `,` is judged whole now (`Cookie: a=b,
+///       theme=dark,light`), as main judges `Cookie: theme=dark,light`.
+///    h. Up to the next pair (CHE-181): in a refused run (`sid=abc,<v>,ret=https://z`: the URL
+///       refused it), every pair's value is judged again up to the `,` before the run's first
+///       later piece that starts a pair as 13c reads it (so not `<v>==` padding) or holds `://`,
+///       trailing commas dropped, when the value's own piece holds no `://` and that prefix
+///       reaches past it and past the last prefix judged; an accepted prefix is one more hit.
+///       Those pieces are listed once per refused run; each pair then moves a pointer forward.
 /// 14. Other sources (CHE-176, CHE-177): rule 13's pairs (13c to 13g, with 13g as for an
 ///    assignment cue, since no chain reads these regions either) in regions that follow cues of
 ///    their own. Rule 14 is a separate pass over its own cue list, unioned with the rest: its
@@ -202,6 +212,10 @@ import Foundation
 /// then one value, only at a hard boundary whose first value was empty or refused. Rule 14 finds
 /// its cues in one forward pass (a line's last unit is carried forward, never looked back for)
 /// and reads its own disjoint regions the same way.
+/// 13h lists a refused run's pieces once and judges at most one prefix per pair, only when its
+/// end moves past the last one's (each stop piece's cut worked out once); a prefix ends before
+/// the next pair's piece, so prefixes barely overlap and its verdicts read each unit a constant
+/// number of times.
 ///
 /// With the floor (rule 12), ``ranges(in:)`` is a superset of the regex by construction, also for
 /// values longer than 4096 code points, where the regex resumed mid-value.
@@ -221,7 +235,7 @@ public enum CookieChain {
 
     /// Swift: one cue (rule 1). `start` is the `c` of `cookie`, `end` is just after the cue,
     /// `quote` is Q (rule 2). `assigned` marks a region no chain reads: rule 13a's assignment
-    /// cues and rule 14's (13g). `bareWord` (rule 14's unquoted curl flag) ends the cue's region
+    /// cues and rule 14's (13g keeps a run's trailing commas there). `bareWord` (rule 14's unquoted curl flag) ends the cue's region
     /// at the first WS, as the shell ends the argument.
     private struct Cue { let start: Int; let end: Int; let quote: UInt16?; var assigned = false; var bareWord = false }
 
@@ -630,7 +644,8 @@ public enum CookieChain {
     static let innerPairCap = 4
 
     /// Swift: 13c to 13g inside one region `u[r0..<r1]`, appending accepted values to `out`.
-    /// `assigned`: the region belongs to an assignment cue (13g).
+    /// `assigned`: the region belongs to an assignment or rule 14 cue (13g keeps trailing commas
+    /// there).
     private static func loosePairs(_ u: [UInt16], from r0: Int, to r1: Int, assigned: Bool, into out: inout [NSRange]) {
         /// Where the pass stands: which kind of pair may start at the current position.
         enum Boundary {
@@ -695,6 +710,41 @@ public enum CookieChain {
         var judgedRunEnd = r0   // 13g: the end of the last run of value units judged whole
         var runRefused = false  // 13g: no accepted range reaches that end yet
         var innerLeft = 0       // 13g: inner pairs this refused run may still judge to its end
+        var stopPieces: [Int] = []  // 13h: starts of the refused run's later pieces that end a prefix
+        var stopNext = 0            // 13h: the first of those not yet behind the current pair
+        var lastCut = r0            // 13h: the end of the last prefix judged
+        var cutFor = -1, cutAt = r0 // 13h: the stop piece whose trimmed cut is cached, and that cut
+        /// `u[a..<b]` holds `://`.
+        func holdsURL(_ a: Int, _ b: Int) -> Bool {
+            var k = a
+            while k + 2 < b { if u[k] == colon, u[k + 1] == 0x2F, u[k + 2] == 0x2F { return true }; k += 1 }
+            return false
+        }
+        /// 13h: the piece `u[a..<b]` starts a pair as 13c reads it (1 to 256 name units, `=` not
+        /// followed by `=`, a non-empty value), so base64 padding (`<v>==`) is not one.
+        func startsPair(_ a: Int, _ b: Int) -> Bool {
+            var e = a
+            while e < b, isNameUnit(u[e]) { e += 1 }
+            return e > a && e - a <= 256 && e + 1 < b && u[e] == eq && u[e + 1] != eq
+        }
+        /// 13h: a value `u[v..<own]` (`own` its `,`) in a refused run is judged again up to the
+        /// `,` before the run's first later piece that starts a pair or holds `://` (trailing
+        /// commas dropped), when its own piece holds no `://` and that prefix reaches past it.
+        func judgeUpToNextPair(_ v: Int, _ own: Int) {
+            while stopNext < stopPieces.count, stopPieces[stopNext] <= own { stopNext += 1 }
+            guard stopNext < stopPieces.count else { return }
+            // The cut with trailing commas dropped, worked out once per stop piece: pairs that
+            // share a stop (`x=,` pieces are not stops) must not walk its commas again.
+            if cutFor != stopNext {
+                cutFor = stopNext
+                cutAt = stopPieces[stopNext] - 1
+                while cutAt > r0, u[cutAt - 1] == comma { cutAt -= 1 }
+            }
+            let cut = cutAt
+            guard cut > own, cut > lastCut, !holdsURL(v, own) else { return }
+            lastCut = cut
+            if accepts(u, v, cut) { add(v, cut) }
+        }
         while p < r1 {
             if at == .none {
                 // Resync: only a `;` or `,` starts a new pair here, so prose stays prose.
@@ -724,25 +774,49 @@ public enum CookieChain {
                 // judged too, with a closing `'` dropped. The flow below is unchanged, so no later
                 // pair is lost.
                 if !plainHit, at == .hard { secondReading(after: eqAt + 1) }
-                // 13g: in an assignment cue's region no chain judges the run with its commas, so
-                // a value that stopped at `,` is judged whole too. A pair inside a run already
-                // judged shares that run's end; it is judged to that end only while no accepted
-                // range reaches it (`next=https://x,sid=abc,<v>`: the outer run is refused, the
-                // inner one is not), and for at most `innerPairCap` inner pairs per run. Past the
-                // cap an inner pair is judged only at its own comma (above), as before.
-                if assigned, v1 < r1, u[v1] == comma {
+                // 13g: a value that stopped at `,` is judged whole too, where no chain judges the
+                // run with its commas: an assignment cue's or rule 14's region, and a header past its first
+                // pair (CHE-180; there trailing commas are dropped first). A pair inside a run
+                // already judged shares that run's end; it is judged to that end only while no
+                // accepted range reaches it (`next=https://x,sid=abc,<v>`: the outer run is
+                // refused, the inner one is not), and for at most `innerPairCap` inner pairs per
+                // run. Past the cap an inner pair is judged only at its own comma (above), as
+                // before. 13h (CHE-181): every pair of a refused run is also judged up to its next
+                // pair or URL (`sid=abc,<v>,ret=https://z`: the URL refused the whole run).
+                if v1 < r1, u[v1] == comma {
                     if v1 >= judgedRunEnd {
                         var f = v1
                         while f < r1, isValueUnit(u[f]) { f += 1 }
-                        judgedRunEnd = f
-                        runRefused = !accepts(u, v0, f)
-                        innerLeft = innerPairCap
-                        if !runRefused { add(v0, f) }
-                    } else if runRefused, innerLeft > 0 {
-                        innerLeft -= 1
-                        if accepts(u, v0, judgedRunEnd) {
-                            add(v0, judgedRunEnd)
-                            runRefused = false
+                        if !assigned { while f > v1 + 1, u[f - 1] == comma { f -= 1 } }
+                        if assigned || f > v1 + 1 {
+                            judgedRunEnd = f
+                            runRefused = !accepts(u, v0, f)
+                            innerLeft = innerPairCap
+                            if !runRefused { add(v0, f) }
+                            // 13h: the refused run's later pieces that start a pair or hold `://`.
+                            stopPieces.removeAll(keepingCapacity: true); stopNext = 0; lastCut = v1; cutFor = -1
+                            if runRefused {
+                                var a = v1 + 1
+                                while a < f {
+                                    var b = a
+                                    while b < f, u[b] != comma { b += 1 }
+                                    if startsPair(a, b) || holdsURL(a, b) { stopPieces.append(a) }
+                                    a = b + 1
+                                }
+                                judgeUpToNextPair(v0, v1)
+                            }
+                        }
+                    } else if runRefused {
+                        if innerLeft > 0 {
+                            innerLeft -= 1
+                            if accepts(u, v0, judgedRunEnd) {
+                                add(v0, judgedRunEnd)
+                                runRefused = false
+                            } else {
+                                judgeUpToNextPair(v0, v1)
+                            }
+                        } else {
+                            judgeUpToNextPair(v0, v1)
                         }
                     }
                 }
