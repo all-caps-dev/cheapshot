@@ -125,14 +125,27 @@ public enum Masker {
 
     /// The pure half of `findBoxes`: which lines to paint, given their text, box and confidence
     /// in reading order. A line is redacted when a rule changes it on its own, or as part of the
-    /// whole page, or together with the line after it (a rule whose pattern spans a newline).
+    /// whole page, or together with the next line (a rule whose pattern spans a newline), or as
+    /// part of a match over three or more lines (CHE-139). Blank OCR lines are skipped when
+    /// lines are paired or the page is lined up, so a two-line secret with a blank line between
+    /// its halves is still found (CHE-71). Fail closed: when the page redacts but no line can be
+    /// shown to hold the hit, every non-blank line is painted.
     static func flag(_ lines: [(text: String, bbox: CGRect, confidence: Float)], redactor: Redactor,
                      minConfidence: Float) -> [MaskBox] {
+        flag(lines, redactor: redactor, minConfidence: minConfidence, attribute: spanLines)
+    }
+
+    /// The body of `flag`, with the span attribution passed in: a test hands it one that misses
+    /// a hit, to show the backstop still paints the page (MaskSpanTests).
+    static func flag(_ lines: [(text: String, bbox: CGRect, confidence: Float)], redactor: Redactor,
+                     minConfidence: Float, attribute: ([String], String) -> Set<Int>) -> [MaskBox] {
         let texts = lines.map(\.text)
         let single = texts.map { redactor.redact($0).text }
         var hit = zip(texts, single).map { $0 != $1 }
         // The whole page at once, when the redacted page still splits into the same lines.
-        let joined = redactor.redact(texts.joined(separator: "\n")).text.components(separatedBy: "\n")
+        let page = texts.joined(separator: "\n")
+        let redactedPage = redactor.redact(page).text
+        let joined = redactedPage.components(separatedBy: "\n")
         if joined.count == texts.count {
             for i in texts.indices where joined[i] != texts[i] { hit[i] = true }
         }
@@ -161,12 +174,204 @@ public enum Masker {
             }
             i = end + 1
         }
+        // CHE-71 (CS-48): a two-line secret with a blank OCR line (empty or whitespace only)
+        // between its halves: the pair check above never saw the halves together. So these
+        // checks also read the page with its blank lines taken out, `kept` mapping the lines
+        // back: there a line's neighbour is the next non-blank line. A pair that only meets
+        // across blank lines is checked here (the loop above already checked every pair with
+        // nothing between), and a hit paints both halves and the blank lines between. This is
+        // an extra reading, not a replacement: a rule can name a blank line (`a\n\nb`, `\n\s*\n`),
+        // so the real page, blank lines and all, is read too (below).
+        let kept = texts.indices.filter { !isBlank(texts[$0]) }
+        for (a, b) in zip(kept, kept.dropFirst()) where b - a > 1 {
+            let pair = redactor.redact(texts[a] + "\n" + texts[b]).text
+            if pair != single[a] + "\n" + single[b] { for j in a...b { hit[j] = true } }
+        }
+        // CHE-139: a match over three or more lines (a custom rule) collapses into one token, so
+        // the page has fewer lines and the whole-page check above is skipped, and no pair holds
+        // all of it. Line each redacted page up against the lines it came from (`spanLines`)
+        // and paint every line that did not come through unchanged. Two hits far apart paint
+        // their own lines, not everything between them. Both pages are read: the real page
+        // (what the text output redacts, so a rule that names a blank line, or a match the
+        // blank-free page loses to another rule across the gap, is found) and the blank-free
+        // page (a wrapped secret that only matches with the blank line taken out).
+        let keptTexts = kept.map { texts[$0] }
+        let keptPage = keptTexts.joined(separator: "\n")
+        let sameLines = kept.count == texts.count
+        let redactedKept = sameLines ? redactedPage : redactor.redact(keptPage).text
+        let keptChanged = redactedKept != keptPage
+        let pageChanged = redactedPage != page
+        if keptChanged {
+            let touched = attribute(keptTexts, redactedKept).filter { keptTexts.indices.contains($0) }.sorted()
+            for k in touched { hit[kept[k]] = true }
+            // Two touched lines in a row (as non-blank lines): the blank lines between them are
+            // part of the same hit.
+            for (x, y) in zip(touched, touched.dropFirst()) where y == x + 1 {
+                for j in kept[x]...kept[y] { hit[j] = true }
+            }
+        }
+        if pageChanged, !sameLines {
+            // The real page, blank lines included: a blank line a match took in is painted too.
+            for i in attribute(texts, redactedPage) where texts.indices.contains(i) { hit[i] = true }
+        }
+        if keptChanged || pageChanged {
+            // A line that holds a placeholder the redaction writes (`[SPAN]`) can line up with
+            // that placeholder while its own text was part of the match. This can only happen
+            // on a page that lost lines (one that kept its line count is compared one to one),
+            // so only there is such a line painted, and only next to a line a hit painted: it
+            // does not spread from one placeholder line to the next, so a screenshot of
+            // redacted output keeps its clean lines. One pass over a snapshot: linear.
+            let keptLost = keptChanged && redactedKept.components(separatedBy: "\n").count != keptTexts.count
+            let pageLost = pageChanged && redactedPage.components(separatedBy: "\n").count != texts.count
+            if keptLost || pageLost {
+                let fired = redactor.rules.map { "[\($0.name)]" }
+                    .filter { (pageLost && redactedPage.contains($0)) || (keptLost && redactedKept.contains($0)) }
+                let byHit = hit
+                for (k, i) in kept.enumerated() where !byHit[i] && fired.contains(where: { texts[i].contains($0) }) {
+                    if (k > 0 && byHit[kept[k - 1]]) || (k + 1 < kept.count && byHit[kept[k + 1]]) { hit[i] = true }
+                }
+            }
+            // The backstop, on each page that changed: if what is painted cannot account for
+            // its redaction, paint every line with text on it.
+            let keptMarked = Set(keptTexts.indices.filter { hit[kept[$0]] })
+            let pageMarked = Set(texts.indices.filter { hit[$0] })
+            if (keptChanged && unaccounted(keptTexts, marked: keptMarked, redactor: redactor, redacted: redactedKept))
+                || (pageChanged && unaccounted(texts, marked: pageMarked, redactor: redactor, redacted: redactedPage)) {
+                for j in kept { hit[j] = true }
+            }
+        }
         var out: [MaskBox] = []
         for (i, l) in lines.enumerated() {
             if hit[i] { out.append(MaskBox(rect: l.bbox, reason: .redacted)) }
             else if l.confidence < minConfidence { out.append(MaskBox(rect: l.bbox, reason: .lowConfidence)) }
         }
         return out
+    }
+
+    /// True for an OCR line with nothing on it but whitespace (or nothing at all). Vision can
+    /// hand one back: `OCR.perform` keeps every observation with a top candidate.
+    static func isBlank(_ text: String) -> Bool { text.allSatisfy(\.isWhitespace) }
+
+    /// The lines of `original` (in order) that `redacted`, the page they make redacted, does not
+    /// hold unchanged: the lines a hit touched (CHE-139).
+    ///
+    /// When the redacted page has as many lines as the original, line i is line i: no rule
+    /// writes a newline (a token is `[NAME]`, or `[NAME]` per line for a hit across a fence), so
+    /// a page that kept its line count lost no newline, and each line is compared with its
+    /// twin. Otherwise a longest-common-subsequence match of whole lines: a line a rule left
+    /// alone comes through whole and in order, so it lines up; a line any part of a hit covers
+    /// does not. A line can match more than one way (`x` above a hit and `x` below it, with the
+    /// redacted page holding one `x`), so the matching is done twice, once favouring the
+    /// earliest lines and once the latest, and a line counts as unchanged only when both match
+    /// it. Known limit: with three or more byte-identical copies of a line around a hit, the
+    /// copy painted can be a different one from the copy the hit took; what shows is then byte
+    /// for byte what the text output shows, so nothing is revealed, but it may be the wrong
+    /// copy of it. Lines are compared as UTF-8 bytes, so an NFC line never matches its NFD twin. When
+    /// the stretch between the unchanged head and tail is too big to line up (`maxCells`),
+    /// every line in it counts as touched, the safe direction.
+    static func spanLines(_ original: [String], _ redacted: String) -> Set<Int> {
+        let after = redacted.components(separatedBy: "\n")
+        if after.count == original.count {
+            return Set(original.indices.filter { !original[$0].utf8.elementsEqual(after[$0].utf8) })
+        }
+        // The unchanged head and tail need no table: before the first line a hit touches, the
+        // redacted page is the page itself, line for line; the first touched line becomes a
+        // line holding a `[NAME]` token, so it can only equal its original when the original
+        // already reads like a placeholder (the placeholder-line rule in `flag` covers that).
+        // The same holds from the end. Only the stretch between is lined up.
+        let (a, b) = interned(original, after)
+        var top = 0
+        while top < min(a.count, b.count), a[top] == b[top] { top += 1 }
+        var bottom = 0
+        while bottom < min(a.count, b.count) - top, a[a.count - 1 - bottom] == b[b.count - 1 - bottom] { bottom += 1 }
+        let midA = Array(a[top..<(a.count - bottom)]), midB = Array(b[top..<(b.count - bottom)])
+        guard midA.count * midB.count <= maxCells else { return Set(top..<(a.count - bottom)) }
+        let forward = matchedLines(midA, midB)
+        let n = midA.count
+        let backward = Set(matchedLines(midA.reversed(), midB.reversed()).map { n - 1 - $0 })
+        let unchanged = forward.intersection(backward)
+        return Set((0..<n).filter { !unchanged.contains($0) }.map { $0 + top })
+    }
+
+    /// Past this many cells (lines times redacted lines, between the unchanged head and tail)
+    /// `spanLines` does not line the page up.
+    /// An OCR'd screenshot has a few hundred lines at most; 2,000 by 2,000 is 16 MB of table.
+    static let maxCells = 4_000_000
+
+    /// Swift: each line as a small number, equal numbers for byte-equal lines (UTF-8), so the
+    /// table below compares integers and never treats canonically equivalent strings as equal.
+    static func interned(_ a: [String], _ b: [String]) -> ([Int32], [Int32]) {
+        var ids: [[UInt8]: Int32] = [:]
+        func id(_ s: String) -> Int32 {
+            let key = Array(s.utf8)
+            if let v = ids[key] { return v }
+            let v = Int32(ids.count)
+            ids[key] = v
+            return v
+        }
+        return (a.map(id), b.map(id))
+    }
+
+    /// Swift: the indexes of `a` in one longest common subsequence of `a` and `b`, favouring the
+    /// earliest elements of `a`. `table` holds, for each (i, j), the length of the longest common
+    /// subsequence of a[i...] and b[j...], flat, row i at i * (m + 1).
+    static func matchedLines(_ a: [Int32], _ b: [Int32]) -> Set<Int> {
+        let n = a.count, m = b.count
+        guard n > 0, m > 0 else { return [] }
+        var table = [Int32](repeating: 0, count: (n + 1) * (m + 1))
+        let w = m + 1
+        for i in stride(from: n - 1, through: 0, by: -1) {
+            for j in stride(from: m - 1, through: 0, by: -1) {
+                table[i * w + j] = a[i] == b[j] ? table[(i + 1) * w + j + 1] + 1
+                    : max(table[(i + 1) * w + j], table[i * w + j + 1])
+            }
+        }
+        var out = Set<Int>()
+        var i = 0, j = 0
+        while i < n, j < m {
+            if a[i] == b[j] { out.insert(i); i += 1; j += 1 }
+            else if table[i * w + j + 1] >= table[(i + 1) * w + j] { j += 1 }
+            else { i += 1 }
+        }
+        return out
+    }
+
+    /// The backstop (fail closed, CHE-139), compared on texts, never on counts: equal per-rule
+    /// counts can hide a hit only partly covered (PR #59 review). `lines` are the lines of a
+    /// page that redacts to `redacted`, which differs from it; `marked` are the lines about to
+    /// be painted. True, so paint every line with text, when
+    /// 1. nothing is marked, so no line accounts for the change;
+    /// 2. the lines left showing do not all come through the redaction unchanged and in order
+    ///    (they are not a subsequence of the redacted page's lines, compared as UTF-8 bytes;
+    ///    line for line when the line count is unchanged): some part of a hit would still
+    ///    show, however the counts compare; or
+    /// 3. the page with every marked line replaced by a sentinel still redacts differently from
+    ///    itself: a rule still finds something in the lines left showing.
+    /// With `spanLines`, 2 cannot fire (every line it leaves unmarked lined up) and 1 fires only
+    /// when the redacted page holds every line plus more; both guard against a mapping that is
+    /// wrong, and 3 against a showing line that only matches a redacted line by coincidence.
+    static func unaccounted(_ lines: [String], marked: Set<Int>, redactor: Redactor, redacted: String) -> Bool {
+        if marked.isEmpty { return true }
+        let after = redacted.components(separatedBy: "\n")
+        let showing = lines.indices.filter { !marked.contains($0) }
+        if after.count == lines.count {
+            if showing.contains(where: { !lines[$0].utf8.elementsEqual(after[$0].utf8) }) { return true }
+        } else {
+            // A subsequence test: taking the earliest equal line each time is exact.
+            var j = 0
+            for i in showing {
+                while j < after.count, !after[j].utf8.elementsEqual(lines[i].utf8) { j += 1 }
+                if j == after.count { return true }
+                j += 1
+            }
+        }
+        // Each marked line becomes one private-use scalar, not a blank line: a blank line the
+        // real page never had would let a rule that tolerates whitespace (`a\s+b`, `\n\s*\n`)
+        // match across it and paint the whole page for nothing. A rule that matches any
+        // character (`.+`, `\S+`) also matches the sentinel and paints the page: over-painting,
+        // the safe direction.
+        let blanked = lines.indices.map { marked.contains($0) ? "\u{E000}" : lines[$0] }.joined(separator: "\n")
+        return redactor.redact(blanked).text != blanked
     }
 
     /// Drops only a box that lies entirely inside another box, so three passes over the same line
