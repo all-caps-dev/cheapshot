@@ -26,6 +26,10 @@ import Foundation
 /// - A JFIF APP0, if present, is exactly the 14-byte payload ImageIO writes.
 /// - There is no ICC profile: an APP2 segment is refused (`.icc`), even the one whole profile the
 ///   scrubber keeps, since its up to 8,192 bytes are checked only for a size field and "acsp".
+///   So encode, then `MetadataScrubJPEG.strip`, then `verify` refuses every gray ImageIO encode
+///   (ImageIO writes an ICC profile into each one and `strip` keeps it): the caller must drop APP2
+///   before `verify`, or encode with no profile. Nothing in `Sources/` does that yet; the tests'
+///   corpus drops it with a test-only helper (PR #76 second review).
 ///
 /// So a pass proves "no appended or out-of-structure bytes", not "no extra bytes". Every byte sits
 /// in a field a baseline decode reads, but some of those fields are bounded free channels: DQT
