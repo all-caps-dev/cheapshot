@@ -98,16 +98,31 @@ public enum Layout {
         return m > 0 ? m : 1
     }
 
-    /// A box's left, right and top edges, read from its stored origin and size the way
-    /// CoreGraphics computes `minX`, `maxX` and `minY`: standardize a negative size first, then
-    /// add. On Apple platforms this is exactly those three (`testEdgesAreCoreGraphicsEdges`).
-    /// swift-corelibs-foundation (Windows, Linux) computes them differently for a NaN width, which
-    /// turns a finite left edge into NaN and moves the line in the reading order (CHE-140), so
-    /// `columns` and `readingOrder` read edges here instead. `(x + w) + (-w)` is not always `x`
-    /// in floating point; it is what CoreGraphics returns, so it is kept as written.
+    /// A box's left, right and top edges, as CoreGraphics' `minX`, `maxX` and `minY`.
+    ///
+    /// Swift. Where CoreGraphics exists (macOS, iOS) this returns exactly those three, so Apple
+    /// output is main's by construction. That matters because CoreGraphics itself differs between
+    /// platforms: on the iOS simulator a rect with an infinite field reads infinite on every edge,
+    /// while macOS keeps the finite ones (CI on #77), so no hand-written formula matches both.
+    ///
+    /// Elsewhere (swift-corelibs-foundation on Windows and Linux) `minX` turns a finite left edge
+    /// into NaN when the width is NaN, which moves the line in the reading order (CHE-140). There
+    /// the edges are read from the stored origin and size the way macOS CoreGraphics computes
+    /// them: standardize a negative size first, then add. `(x + w) + (-w)` is not always `x` in
+    /// floating point; it is what CoreGraphics returns, so it is kept as written.
     ///
     /// Internal rather than private only so `@testable` tests can pin it; nothing else calls it.
     static func edges(_ b: CGRect) -> (lo: CGFloat, hi: CGFloat, top: CGFloat) {
+        #if canImport(CoreGraphics)
+        return (b.minX, b.maxX, b.minY)
+        #else
+        return storedEdges(b)
+        #endif
+    }
+
+    /// The stored-field form of `edges`, used where CoreGraphics is absent. Internal so macOS
+    /// tests can check it against CoreGraphics (`testStoredEdgesAreMacCoreGraphicsEdges`).
+    static func storedEdges(_ b: CGRect) -> (lo: CGFloat, hi: CGFloat, top: CGFloat) {
         let x = b.origin.x, w = b.size.width
         let y = b.origin.y, h = b.size.height
         let lo = w < 0 ? x + w : x
@@ -266,11 +281,12 @@ public enum Layout {
             /// Within half a cell of the voters' span at both ends: the test a trailing line has
             /// to pass before the run grows over it.
             func inside(_ i: Int) -> Bool {
-                lines[i].bbox.minX >= minX - 0.5 * cell && lines[i].bbox.maxX <= maxX + 0.5 * cell
+                let e = edges(lines[i].bbox)                          // not minX/maxX: CHE-140
+                return e.lo >= minX - 0.5 * cell && e.hi <= maxX + 0.5 * cell
             }
             /// Reaches past the right of every voter: another pane, not this block's furniture.
             /// The only test an interior line has to fail before it splits the run.
-            func overrunsRight(_ i: Int) -> Bool { lines[i].bbox.maxX > maxX + 0.5 * cell }
+            func overrunsRight(_ i: Int) -> Bool { edges(lines[i].bbox).hi > maxX + 0.5 * cell }
             for i in (first.i + 1)..<last.i where vote(lines[i]) == nil && overrunsRight(i) {
                 emit(v.prefix { $0.i < i }, upTo: i)                  // the prefix stops short of it
                 emit(v.drop { $0.i < i }, upTo: limit)
@@ -283,7 +299,8 @@ public enum Layout {
 
         for (i, line) in lines.enumerated() {
             guard let cell = vote(line) else { continue }             // no evidence: may join, does not vote
-            let v = (i: i, cell: cell, lo: line.bbox.minX, hi: line.bbox.maxX)
+            let e = edges(line.bbox)                                  // not minX/maxX: CHE-140
+            let v = (i: i, cell: cell, lo: e.lo, hi: e.hi)
             if voters.isEmpty {
                 voters = [v]                                          // a run starts at its first voter
             } else if isTight(voters.map(\.cell) + [cell]) {
@@ -323,12 +340,13 @@ public enum Layout {
             // Only finite left edges set the block's left edge. `min()` keeps a leading NaN, and a
             // NaN left edge would zero every indent in the run, not just the broken line's. No
             // finite voter edge at all is no origin, and then nothing in the run is indented:
-            // a NaN origin makes every `cells` below non-finite.
-            let minX = voting.map { s[$0.0].bbox.minX }.filter(\.isFinite).min() ?? .nan
+            // a NaN origin makes every `cells` below non-finite. Edges, not minX (CHE-140): on
+            // corelibs a NaN-width voter's minX is NaN, which would drop its finite left edge here.
+            let minX = voting.map { edges(s[$0.0].bbox).lo }.filter(\.isFinite).min() ?? .nan
             for i in run {
                 // `Int(_:)` traps on a non-finite value, so a NaN origin on a line the run holds
                 // would crash rather than measure wrong. No usable origin means no indent.
-                let cells = (s[i].bbox.minX - minX) / cell
+                let cells = (edges(s[i].bbox).lo - minX) / cell
                 let indent = cells.isFinite ? min(maxIndent, max(0, Int(cells.rounded()))) : 0
                 out[i].text = String(repeating: " ", count: indent) + s[i].text
                 out[i].fenced = true

@@ -152,7 +152,7 @@ final class LayoutMainOracleTests: XCTestCase {
     // MARK: - Tests
 
     #if canImport(CoreGraphics)
-    /// `Layout.edges` equals CoreGraphics' own `minX`, `maxX` and `minY` on 200,000 seeded rects
+    /// `Layout.edges` (and, on macOS, `Layout.storedEdges`) equals CoreGraphics' own `minX`, `maxX` and `minY` on 200,000 seeded rects
     /// with NaN, infinities, signed zeros, huge values and negative sizes: the reason the change
     /// is an identity on Apple platforms. (The card comment's `hi = w < 0 ? x : x + w` is not:
     /// CoreGraphics standardizes, then adds, and `(x + w) + (-w)` is not always `x`.)
@@ -169,8 +169,14 @@ final class LayoutMainOracleTests: XCTestCase {
         var mismatches = 0
         for _ in 0..<200_000 {
             let rect = CGRect(x: value(), y: value(), width: value(), height: value())
-            let e = Layout.edges(rect)
-            if !(same(e.lo, rect.minX) && same(e.hi, rect.maxX) && same(e.top, rect.minY)) {
+            // `edges` is CoreGraphics itself on every Apple platform.
+            var checks = [Layout.edges(rect)]
+            #if os(macOS)
+            // The stored-field form (used off Apple) matches macOS CoreGraphics. Not iOS: there a
+            // rect with an infinite field reads infinite on every edge (CI on #77).
+            checks.append(Layout.storedEdges(rect))
+            #endif
+            for e in checks where !(same(e.lo, rect.minX) && same(e.hi, rect.maxX) && same(e.top, rect.minY)) {
                 mismatches += 1
                 if mismatches <= 5 { print("EDGES MISMATCH \(rect): \(e) vs \(rect.minX) \(rect.maxX) \(rect.minY)") }
             }
