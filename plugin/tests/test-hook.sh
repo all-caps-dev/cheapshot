@@ -25,7 +25,9 @@ input() {
     printf '{"session_id":"%s","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"%s"}}' "${3:-s1}" "$1"
   fi
 }
-run_hook() { PATH="$fake:$PATH" sh "$hook"; }
+# HOOK_SH picks the shell that runs the hook (HOOK_SH=dash sh plugin/tests/test-hook.sh), so the
+# cases that go through run_hook also run under dash, as on Ubuntu where sh is dash.
+run_hook() { PATH="$fake:$PATH" ${HOOK_SH:-sh} "$hook"; }
 # Octal permission bits of a file, on GNU (CI runs on Linux) or BSD/macOS stat. BSD `stat -f`
 # means "filesystem status" on Linux, so try GNU's `-c` first.
 mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
@@ -925,6 +927,186 @@ o=$(input /tmp/shot.png | FAKE_EXIT=2 FAKE_STDERR='cheapshot: unknown option --a
 fresh
 o=$(input /tmp/report.pdf 1-2 | FAKE_EXIT=2 FAKE_STDERR='cheapshot: rules file: unknown preset "nope"' run_hook 2>/dev/null)
 [ "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty')" = deny ] && pass "v2 rules-file error denies a PDF too" || fail "v2 rules error PDF: $o"
+
+# 17. CHE-144 (Ryan: "C. Fail closed only", "cheapshot can't read this [file format]. Send it
+# anyways [Y/N]"): Claude Code kills a hook at its 120 s timeout and then runs the Read raw, so
+# the hook keeps its own 100 s budget for every binary run together, kills the binary when it is
+# spent, and asks the user (Y/N) instead of passing the pixels. Strict mode denies. The tests
+# shrink the budget with CHEAPSHOT_TEST_HOOK_BUDGET; the fake sleeps longer than that.
+slow=12
+budget=3
+# A cap on how long a timed-out hook may take here: budget + one poll + the kill, with room.
+cap=8
+asked() {
+  # $1 label, $2 the format name the question must carry; $o the output, $el the seconds taken
+  d=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty' 2>/dev/null)
+  [ "$d" = ask ] && pass "$1: asks the user" || fail "$1: asks the user: $o"
+  r=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty' 2>/dev/null)
+  [ "$r" = "cheapshot can't read this $2 in time. Send it anyway?" ] && pass "$1: the question names $2" || fail "$1: question: $r"
+  m=$(printf '%s' "$o" | jq -r '.systemMessage // empty' 2>/dev/null)
+  case "$m" in *"in time"*"cheapshot "*) pass "$1: the user is told why and how to run cheapshot";; *) fail "$1: systemMessage: $m";; esac
+  grep -q -- '--note-passthrough' "$FAKE_LOG" && fail "$1: an ask is not recorded as a pass-through" || pass "$1: not recorded as a pass-through"
+  [ "$el" -le "$cap" ] && pass "$1: answered in ${el}s, inside the budget" || fail "$1: took ${el}s (cap ${cap}s)"
+}
+strict_timeout() {
+  # $1 label; $o, $el as above
+  d=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty' 2>/dev/null)
+  [ "$d" = deny ] && pass "$1: strict denies" || fail "$1: strict denies: $o"
+  m=$(printf '%s' "$o" | jq -r '.systemMessage // empty' 2>/dev/null)
+  case "$m" in *"in time"*"run cheapshot directly"*) pass "$1: strict says to run cheapshot directly";; *) fail "$1: strict message: $m";; esac
+  r=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty' 2>/dev/null)
+  case "$r" in *"cheapshot allow"*|*"brew "*|*CHEAPSHOT_PASSTHROUGH*) fail "$1: model reason names a bypass: $r";; *) pass "$1: model reason names no bypass";; esac
+  grep -q -- '--note-passthrough' "$FAKE_LOG" && fail "$1: not a pass-through" || pass "$1: not recorded as a pass-through"
+  [ "$el" -le "$cap" ] && pass "$1: answered in ${el}s" || fail "$1: took ${el}s (cap ${cap}s)"
+}
+# timed_hook <input json>: runs the hook under the test budget, sets $o and $el (whole seconds).
+timed_hook() {
+  t0=$(date +%s)
+  o=$(printf '%s' "$1" | CHEAPSHOT_TEST_HOOK_BUDGET=$budget run_hook 2>/dev/null)
+  el=$(($(date +%s) - t0))
+}
+# (a) a slow PDF: the page-count probe is past the budget, and with pages the read itself is.
+fresh
+export FAKE_SLEEP=$slow
+timed_hook "$(input /tmp/report.pdf)"; asked "slow PDF probe" PDF
+fresh
+timed_hook "$(input /tmp/report.pdf 1-2)"; asked "slow PDF read with pages" PDF
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"--pages"*) pass "slow PDF: the user is pointed at --pages";; *) fail "slow PDF --pages hint: $o";; esac
+# (b) a slow image asks with its own format name, by extension. One run at the usual test budget;
+# the other names under a 1 s budget, to keep the suite quick.
+fresh
+timed_hook "$(input /tmp/slow.png)"; asked "slow png" PNG
+for pair in JPG:JPEG jpeg:JPEG heic:HEIC heif:HEIF gif:GIF tiff:TIFF tif:TIFF webp:WebP bmp:BMP; do
+  fresh
+  t0=$(date +%s); o=$(input "/tmp/slow.${pair%%:*}" | CHEAPSHOT_TEST_HOOK_BUDGET=1 run_hook 2>/dev/null); el=$(($(date +%s) - t0))
+  asked "slow ${pair%%:*}" "${pair#*:}"
+done
+# (c) strict mode: a timeout is a plain deny that says to run cheapshot directly.
+fresh
+t0=$(date +%s); o=$(input /tmp/shot.png | CHEAPSHOT_STRICT=1 CHEAPSHOT_TEST_HOOK_BUDGET=$budget run_hook 2>/dev/null); el=$(($(date +%s) - t0))
+strict_timeout "strict slow image"
+fresh
+t0=$(date +%s); o=$(input /tmp/report.pdf | CHEAPSHOT_STRICT=1 CHEAPSHOT_TEST_HOOK_BUDGET=$budget run_hook 2>/dev/null); el=$(($(date +%s) - t0))
+strict_timeout "strict slow PDF"
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"--pages"*) pass "strict slow PDF: names --pages";; *) fail "strict slow PDF --pages: $o";; esac
+# (d) the default budget is 100 s and, with the poll and kill grace, ends well inside hooks.json's
+# 120 s timeout. The test override can only shrink it (a whole number from 1 to 99, else 100);
+# a run at the real budget takes 100 s, so that clamp is read from the hook, not timed.
+dflt=$(sed -n 's/^budget=\([0-9][0-9]*\)$/\1/p' "$hook" | head -n 1)
+hto=$(jq -r '.hooks.PreToolUse[0].hooks[0].timeout' "$here/../hooks/hooks.json")
+[ "$dflt" = 100 ] && pass "default hook budget is 100 s" || fail "default hook budget: '$dflt'"
+[ -n "$dflt" ] && [ "$hto" = 120 ] && [ $((dflt + 10)) -le "$hto" ] && pass "budget plus grace stays under the ${hto} s hook timeout" || fail "budget '$dflt' vs timeout $hto"
+grep -q '"$CHEAPSHOT_TEST_HOOK_BUDGET" -lt "$budget"' "$hook" && pass "budget override can only shrink it" || fail "budget clamp not found in the hook"
+# (e) the binary and its child are killed, not left to run on.
+fresh
+pids="$T/pids"; : > "$pids"
+t0=$(date +%s); o=$(input /tmp/shot.png | FAKE_PIDS="$pids" CHEAPSHOT_TEST_HOOK_BUDGET=$budget run_hook 2>/dev/null); el=$(($(date +%s) - t0))
+grep -qx done "$pids" && fail "killed: the slow read ran to the end" || pass "killed: the slow read did not run to the end"
+alive=""
+for p in $(grep -v done "$pids"); do kill -0 "$p" 2>/dev/null && alive="$alive $p"; done
+[ -s "$pids" ] && [ -z "$alive" ] && pass "killed: no fake binary or child left running" || fail "killed: still running:$alive ($(cat "$pids"))"
+for p in $alive; do kill "$p" 2>/dev/null; done
+# The old-binary retry draws on the same budget.
+fresh
+t0=$(date +%s); o=$(input /tmp/shot.png | FAKE_OLD=1 CHEAPSHOT_TEST_HOOK_BUDGET=$budget run_hook 2>/dev/null); el=$(($(date +%s) - t0))
+asked "slow old-binary retry" PNG
+grep -qx -- '--json --stats /tmp/shot.png' "$FAKE_LOG" && pass "slow old-binary retry: the retry ran and was stopped" || fail "slow retry argv: $(cat "$FAKE_LOG")"
+# No temp file (CHE-134 path): output is caught without one, and the timeout still asks.
+fresh
+t0=$(date +%s); o=$(input /tmp/shot.png | TMPDIR=/nonexistent/cheapshot-test CHEAPSHOT_TEST_HOOK_BUDGET=$budget run_hook 2>/dev/null); el=$(($(date +%s) - t0))
+asked "slow image, no temp file" PNG
+# The budget covers every run together: a 3 s probe plus a 3 s read do not fit in 5 s.
+fresh
+FAKE_SLEEP=3
+o=$(input /tmp/report.pdf | CHEAPSHOT_TEST_HOOK_BUDGET=5 run_hook 2>/dev/null)
+# The decision alone: how long this takes depends on where the whole-second deadline falls.
+[ "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty')" = ask ] \
+  && [ "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" = "cheapshot can't read this PDF in time. Send it anyway?" ] \
+  && pass "probe plus read past one budget: asks" || fail "probe plus read past one budget: $o"
+unset FAKE_SLEEP
+# Fable review 1: a binary that exits 0 on the watchdog's SIGTERM, with no output, is still a
+# timeout (it used to read as unreadable output, and a PDF passed as pixels).
+fresh
+t0=$(date +%s); o=$(input /tmp/report.pdf 1-2 | FAKE_SLEEP=$slow FAKE_TERM_EXIT0=1 CHEAPSHOT_TEST_HOOK_BUDGET=$budget run_hook 2>/dev/null); el=$(($(date +%s) - t0))
+asked "binary exits 0 on SIGTERM, PDF" PDF
+fresh
+t0=$(date +%s); o=$(input /tmp/shot.png | FAKE_SLEEP=$slow FAKE_TERM_EXIT0=1 CHEAPSHOT_TEST_HOOK_BUDGET=$budget run_hook 2>/dev/null); el=$(($(date +%s) - t0))
+asked "binary exits 0 on SIGTERM, image" PNG
+# Fable review 2: the binary's own exit 124 or 125 is a plain failure, not a timeout: only the
+# watchdog or a matched timeout line on stderr give the timeout outcome.
+for c in 124 125; do
+  fresh
+  o=$(input /tmp/shot.png | FAKE_EXIT=$c run_hook 2>/dev/null); fail_closed "binary exit $c, image" "brew reinstall"
+  fresh
+  o=$(input /tmp/report.pdf 1-2 | FAKE_EXIT=$c run_hook 2>/dev/null)
+  [ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] && grep -qx -- '--note-passthrough error' "$FAKE_LOG" \
+    && pass "binary exit $c, PDF: the usual failure, not an ask" || fail "binary exit $c, PDF: $o"
+done
+# Fable review 3: the watchdog is waited for, so bash prints no "Terminated" job notice when a
+# root-shell run (the ledger note) ends.
+fresh
+err=$(mktemp "$ROOT/err.XXXXXX")
+o=$(input /tmp/shot.png | CHEAPSHOT_PASSTHROUGH=1 run_hook 2>"$err")
+grep -q 'Terminated' "$err" && fail "no job notice on stderr: $(cat "$err")" || pass "no job notice on stderr after the ledger note"
+# (f) the binary's own deadline (PR #58, CHE-135): "vision: the read used up its N s budget",
+# "vision: no answer after N s", "vision: an earlier request never returned". On a PDF in default
+# mode that asks (a failed PDF used to pass as pixels). On an image it keeps the image deny (Ryan's
+# "Fail closed only"; the lead's option A on #68): sending those pixels still needs a terminal
+# `cheapshot allow`. Strict mode denies with the run-cheapshot-directly hint.
+fresh
+o=$(input /tmp/report.pdf 1-2 | FAKE_EXIT=1 FAKE_STDERR='cheapshot: vision: no answer after 50 s, so the read was stopped (the request stopped when cancelled)' run_hook 2>/dev/null); el=0
+asked "binary's Vision deadline, PDF" PDF
+fresh
+o=$(input /tmp/report.pdf | FAKE_EXIT=1 FAKE_STDERR='cheapshot: vision: an earlier request never returned, so no new one was started' run_hook 2>/dev/null); el=0
+asked "binary's stuck Vision, PDF probe" PDF
+fresh
+o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/shot.png: vision: the read used up its 100 s budget, so it was stopped' run_hook 2>/dev/null)
+fail_closed "binary's spent budget, image" "cheapshot allow '/tmp/shot.png'"
+case "$(printf '%s' "$o" | jq -r '.systemMessage')" in *"in time"*) pass "binary budget, image: the user is told it ran out of time";; *) fail "binary budget, image message: $o";; esac
+fresh
+o=$(input /tmp/shot.heic | FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/shot.heic: vision: no answer after 50 s, so the read was stopped (the request did not stop when cancelled)' run_hook 2>/dev/null)
+fail_closed "binary's Vision deadline, HEIC" "cheapshot allow '/tmp/shot.heic'"
+fresh
+o=$(input /tmp/shot.png | TMPDIR=/nonexistent/cheapshot-test CHEAPSHOT_RULES=/x.json FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/shot.png: vision: the read used up its 100 s budget, so it was stopped' run_hook 2>/dev/null)
+fail_closed "binary's spent budget, image, no temp file" "cheapshot allow '/tmp/shot.png'"
+fresh
+o=$(input /tmp/shot.png | CHEAPSHOT_STRICT=1 FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/shot.png: vision: the read used up its 100 s budget, so it was stopped' run_hook 2>/dev/null); el=0
+strict_timeout "strict, binary's spent budget"
+fresh
+o=$(input /tmp/report.pdf 1-2 | CHEAPSHOT_STRICT=1 FAKE_EXIT=1 FAKE_STDERR='cheapshot: vision: no answer after 50 s, so the read was stopped (the request stopped when cancelled)' run_hook 2>/dev/null); el=0
+strict_timeout "strict, binary's Vision deadline, PDF"
+# The path-free form ("cheapshot: vision: ...") is the PDF page's; an image only matches with its
+# own path in front. Seen on an image it is a plain failure (the strict deny without the timeout
+# hint, which names the reinstall).
+fresh
+o=$(input /tmp/shot.png | CHEAPSHOT_STRICT=1 FAKE_EXIT=1 FAKE_STDERR='cheapshot: vision: no answer after 50 s, so the read was stopped (the request stopped when cancelled)' run_hook 2>/dev/null)
+denied "path-free timeout line on an image, strict"
+case "$(printf '%s' "$o" | jq -r '.systemMessage')" in *"brew reinstall"*) pass "path-free timeout line on an image: a plain failure";; *) fail "path-free line on an image: $o";; esac
+# Matched on the whole line, after the exact path: a file name that carries the words does not turn
+# another error into a timeout.
+fresh
+odd='/tmp/a: vision: no answer after 9 s, so the read was stopped (x).png'
+o=$(input "$odd" | FAKE_EXIT=1 FAKE_STDERR="cheapshot: $odd: vision: some other error" run_hook 2>/dev/null)
+fail_closed "timeout words in the file name" "brew reinstall"
+fresh
+o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/shot.png: vision: something else said no answer after 5 s' run_hook 2>/dev/null)
+fail_closed "other Vision error" "brew reinstall"
+# A newline in the file name could start a line of its own that looks like the PDF form.
+fresh
+nl='
+'
+o=$(input '/tmp/a\ncheapshot: vision: no answer after 1 s, so the read was stopped.png' | FAKE_EXIT=1 \
+  FAKE_STDERR="cheapshot: /tmp/a${nl}cheapshot: vision: no answer after 1 s, so the read was stopped.png: cannot decode" run_hook 2>/dev/null)
+fail_closed "timeout line forged by a newline in the file name" "brew reinstall"
+# (g) a fast read is unchanged by the budget: same redacted deny, no added wait.
+fresh
+t0=$(date +%s); o=$(input /tmp/shot.png | CHEAPSHOT_TEST_HOOK_BUDGET=$budget run_hook 2>/dev/null); el=$(($(date +%s) - t0))
+denied "fast read under a budget"
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in "hello world"*"key [AWS_KEY]"*) pass "fast read: redacted text as before";; *) fail "fast read text: $o";; esac
+[ "$el" -le 1 ] && pass "fast read: no added wait (${el}s)" || fail "fast read took ${el}s"
+fresh
+o=$(input /tmp/report.pdf | CHEAPSHOT_TEST_HOOK_BUDGET=$budget run_hook 2>/dev/null)
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in *"contact [EMAIL]"*) pass "fast PDF: redacted text as before";; *) fail "fast PDF: $o";; esac
 
 echo "$fails failure(s)"
 [ "$fails" = 0 ]
