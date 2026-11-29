@@ -82,6 +82,11 @@ final class CookieChainTests: XCTestCase {
                        #"Cookie: a=1; sid="" [SECRET]; b=2"#)
         XCTAssertEqual(redact("Cookie: sid=\"\"\"" + S), "Cookie: sid=\"\"\"[SECRET]")
         XCTAssertEqual(redact("Cookie: sid=\"\"\u{00A0}" + S), "Cookie: sid=\"\"\u{00A0}[SECRET]")
+        // A pair holding only inline WS, then the value (second bot review on PR #72).
+        XCTAssertEqual(redact("Cookie: sid=\" \"" + S), "Cookie: sid=\" \"[SECRET]")
+        XCTAssertEqual(redact("Cookie: a=1; sid=\"\u{00A0}\" " + S + "; b=2"),
+                       "Cookie: a=1; sid=\"\u{00A0}\" [SECRET]; b=2")
+        XCTAssertEqual(redact(#"Cookie: sid=" "; b=2"#), #"Cookie: sid=" "; b=2"#)
         // A properly closed empty value and a properly quoted value keep today's output exactly.
         XCTAssertEqual(redact(#"Cookie: sid=""; b=2"#), #"Cookie: sid=""; b=2"#)
         XCTAssertEqual(redact(#"Cookie: sid=""  ; b=2"#), #"Cookie: sid=""  ; b=2"#)

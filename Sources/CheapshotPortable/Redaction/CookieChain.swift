@@ -67,9 +67,9 @@ import Foundation
 ///       stopped at the header's own closing quote the chain ends, otherwise rule 8 from there.
 /// 7. After a quoted head: an accepted head is one hit, the inside only (the quotes stay). Then
 ///    rule 9; else SP* then `;` reads the next pair; else rule 8 from after the closing quote.
-///    An empty pair followed, after any inline WS and further `"`, by a value unit (`sid=""<v>`,
-///    `sid="" <v>`, `sid="""<v>`, CHE-146 item 6) instead reads that value as rule 4's unquoted
-///    head.
+///    An empty pair, or one holding only inline WS, followed (after any inline WS and further
+///    `"`) by a value unit (`sid=""<v>`, `sid="" <v>`, `sid="""<v>`, `sid=" "<v>`, CHE-146
+///    item 6) instead reads that value as rule 4's unquoted head.
 /// 8. Resync: from s, look for a `;` before the next cue start and the line end. Found: read a
 ///    pair after it and SP*. Not found: the chain ends, and a cue at or after s starts its own.
 ///    A pair is read only right after a cue or a `;`, so prose after a refused value stays.
@@ -354,7 +354,9 @@ public enum CookieChain {
                         var vk = i1 + 1
                         let skipLimit = nextCueStart(vk)
                         while vk < skipLimit, isInlineWS(u[vk]) || u[vk] == dq { vk += 1 }
-                        if i0 == i1, vk < skipLimit, isValueUnit(u[vk]) {
+                        // A pair holding only inline WS (`sid=" "<v>`) is the same OCR failure as an
+                        // empty one; it was refused above, so it takes this branch too.
+                        if (i0..<i1).allSatisfy({ isInlineWS(u[$0]) }), vk < skipLimit, isValueUnit(u[vk]) {
                             unquotedStart = vk
                         } else {
                             var k = i1 + 1
