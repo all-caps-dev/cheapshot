@@ -152,19 +152,18 @@ final class MaskDifferentialTests: XCTestCase {
         }
 
         var ocr: Masker.OCRSource {
-            var source = Masker.OCRSource(
+            Masker.OCRSource(
                 checked: { img, f in
                     OCR.CheckedLayout(lines: Layout.render(visible(img, phantoms: false).filter { $0.confidence >= f }),
                                       retried: false, screenshotLike: true)
                 },
                 layout: { img in Layout.render(visible(img, phantoms: true)) },
-                plain: { img, _ in visible(img, phantoms: true) })
-            // The masked copy's text output at the floor (CHE-152): never the phantom.
-            source.floor = { img, f in
-                floorReads.n += 1
-                return Layout.render(visible(img, phantoms: false).filter { $0.confidence >= f })
-            }
-            return source
+                plain: { img, _ in visible(img, phantoms: true) },
+                // The masked copy's text output at the floor (CHE-152): never the phantom.
+                floor: { img, f in
+                    floorReads.n += 1
+                    return Layout.render(visible(img, phantoms: false).filter { $0.confidence >= f })
+                })
         }
     }
 

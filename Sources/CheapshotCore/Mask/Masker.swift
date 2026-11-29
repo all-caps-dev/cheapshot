@@ -113,12 +113,15 @@ public enum Masker {
     /// text output's read at the floor with no cold-start retry: `mask` uses it on a re-read
     /// round only, and only when that round would otherwise end with a line under the floor
     /// inside paint (CHE-152). Not `checked`, whose retry would run twice on a fully painted
-    /// page. It defaults to no lines so a test source that leaves it out keeps main's loop.
+    /// page. Required, with no default, so a new source cannot drop the CHE-152 check by leaving it
+    /// out (PR #78 review); a test that wants main's loop passes `{ _, _ in [] }` on purpose. An
+    /// empty floor read ends the round as main does: right for a fully painted page, and accepted
+    /// for a thin read, which is unlikely here because Vision is already warm from the passes.
     struct OCRSource {
         var checked: (CGImage, Float) throws -> OCR.CheckedLayout
         var layout: (CGImage) throws -> [RenderedLine]
         var plain: (CGImage, Bool) throws -> [OCRLine]
-        var floor: (CGImage, Float) throws -> [RenderedLine] = { _, _ in [] }
+        var floor: (CGImage, Float) throws -> [RenderedLine]
         static let vision = OCRSource(
             checked: { try OCR.recognizeLayoutChecked(image: $0, minConfidence: $1) },
             layout: { try OCR.recognizeLayout(image: $0, minConfidence: 0) },
