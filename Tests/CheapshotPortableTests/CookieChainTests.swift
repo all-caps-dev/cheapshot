@@ -86,6 +86,8 @@ final class CookieChainTests: XCTestCase {
         // name followed by `=` wins over a cue inside it, and a cue after a word with no `=` reads on.
         XCTAssertEqual(redact("Cookie: a=b; next=Zq7Wx9?Cookie:sid=\(S)"), "Cookie: a=b; next=[SECRET]")
         XCTAssertEqual(redact("Cookie: x-Cookie:=\(S)"), "Cookie: x-Cookie:=[SECRET]")
+        // A nested Cookie: with an empty name inside a refused value after an unclosed quote is redacted.
+        XCTAssertEqual(redact("Cookie: a=\"x://y/Cookie:=\(S)"), "Cookie: a=\"x://y/Cookie:=[SECRET]")
         XCTAssertEqual(redact("Cookie: foo-Cookie: sid=\(S)"), "Cookie: foo-Cookie: sid=[SECRET]")
         // Rule 12, the floor. The URL value is reached only past `flag;`, a pair the old regex
         // never read, so the regex matched at the nested cue and took the whole head; rule 10
