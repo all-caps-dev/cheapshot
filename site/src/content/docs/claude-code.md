@@ -72,6 +72,26 @@ v0.6.0), which cannot tell a photo from a failed read. Look at the image yoursel
 any text it finds blacked out. When text was found but OCR was retried, the
 redacted text is still returned, with a note that some lines may be missing.
 
+Since 0.6.5 (plugin 0.1.3) the hook names `cheapshot mask` only when the binary is
+0.6.1 or later, read from the `version` in its `--json` output. Below that, or
+when the version is missing or not a plain `X.Y.Z`, it tells you to run
+`brew upgrade all-caps-dev/tap/cheapshot` before asking for a masked copy, and
+still offers `cheapshot allow`. It also refuses the allow entry a mask run
+writes when `cheapshot --version` on the hook's `PATH` is below 0.6.1, so a
+masked copy from an old binary never reaches the agent. The agent runs mask
+only when the hook named it.
+
+:::caution
+A 0.6.0 `cheapshot mask` copies a blank screenshot unmasked and allows it.
+Upgrade the binary to 0.6.5 before you follow a mask hint.
+:::
+
+Since 0.6.5 the hook decides a file is a PDF from the binary's result
+and the name together, not the extension alone. A PDF-shaped result for a
+`.png`, or anything mixed or malformed, is handled as an image with an unknown
+OCR status: denied when empty, flagged as possibly missing lines when it has
+text.
+
 Known limit: the binary only retries an image that looks like a screenshot. A
 photo or a JPEG scan of a document whose text Vision drops on a cold start reads
 as `"empty"` with no retry and `"screenshot_like": false`, so it passes as pixels
@@ -138,6 +158,18 @@ stops the run, and the hook denies the Read in every mode, since passing the
 pixels would skip the built-in redaction too. A broken default `rules.json` is
 skipped with a warning and the built-in rules still run. Both lookups need
 cheapshot 0.6.0 or later; older binaries read `--rules` only.
+
+Since 0.6.5 (plugin 0.1.3) the Read hook passes `--all-rules` on every read, so a
+preset or switch in a [version 2 rules file](/cheapshot/redaction/#rules-file-version-2)
+never thins out what the agent gets through Read; custom rules still apply. The
+plugin's bundled MCP tools (`cheapshot_ocr`, `cheapshot_video`) are different:
+cheapshot-mcp passes `--all-rules` from 0.1.4, so while the plugin's `.mcp.json`
+pins cheapshot-mcp 0.1.3, those tools still apply a preset or switch. A binary older
+than 0.6.5 rejects the flag, and the hook runs the read once more without it;
+such a binary cannot switch a built-in rule off, so nothing is lost. A strict
+rules file error (`cheapshot: rules file: ...`) denies the Read, PDFs included.
+So does a failed read when `$CHEAPSHOT_RULES` is set and the hook cannot make
+a temp file for the binary's error output (an unwritable `TMPDIR`).
 
 ## PDFs
 

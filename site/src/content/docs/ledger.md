@@ -30,6 +30,11 @@ screenshot can count more redactions than it did under 0.5.x.
 A run with redaction off (`--raw`) adds `"raw":true`. A redacted run has no
 `raw` key, so old and new redacted lines look the same.
 
+Since 0.6.5, a run with any built-in rule switched off by the
+[rules file or `--preset`](/cheapshot/redaction/#rules-file-version-2) adds
+`rules_off`, the number of built-in rules that were off. A run with every
+built-in rule on has no `rules_off` key.
+
 Since 0.6.0 the Claude Code hook also writes a zero-token line each time it lets
 the pixels through, with `mode` set to `passthrough` and a reason, never a path:
 

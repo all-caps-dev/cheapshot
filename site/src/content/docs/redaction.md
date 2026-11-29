@@ -75,6 +75,20 @@ still caught. Keys that name a count or a kind are not cues: `input_tokens`,
 after a password key, so `password=483920` goes and `token_limit: 100000` stays. This is also how hex-only secrets are caught: a hex string after
 `client_secret =` goes, a bare commit SHA or sha256 stays.
 
+Since 0.6.5, an empty pair no longer stops the Cookie check. In
+`Cookie: foo=; sid=<value>` the first pair has no value, and every later value
+used to be left in the clear. An empty or `""` value is now read and kept, and
+the check goes on to the next pair.
+
+`OPENAI_KEY` skips an `sk-` run made of short lowercase words, because that is
+usually a CSS class (`.sk-cube-grid-container-wrapper`). Since 0.6.5, such a run
+is redacted when a key word comes right before it, which is how a LiteLLM-style
+proxy key reads: `Your key sk-my-super-secret-litellm-key`, `token sk-...`,
+`` api_key: `sk-...` ``, `OPENAI_KEY_DEV=sk-...`. It is labelled `OPENAI_KEY`, or
+`SECRET` where the `SECRET` rule takes it first. A CSS class in a stylesheet or
+an HTML class list is still left alone. Known limit: one key per key word, so a
+second key of that shape later on the same line is not redacted.
+
 `TOKEN` is the catch-all, and two things keep it from firing on ordinary text:
 the pattern needs mixed case, so hex digests such as git SHAs and sha256 sums
 pass untouched; the validator lets URLs and absolute paths through and drops
@@ -86,6 +100,13 @@ Every built-in rule matches inside a single line. `BEARER` uses `[ \t]+` rather
 than `\s+` for exactly this reason. A rule that could cross a newline redacted a
 joined document differently from the lines it was joined from, which changed the
 line count in the `--json` line array and left the token in the clear there.
+
+A custom rule can span lines. Since 0.6.5 it also matches across a code fence
+line: the text output puts a ```` ``` ```` line after a monospaced run, so a
+pattern such as `creds-begin\n[0-9a-f]{20}` used to miss when the fence fell
+between its lines. Each line such a hit covers becomes `[NAME]` and the fence
+lines stay, so the line count does not change, and `cheapshot mask` paints the
+hit too.
 
 ## Custom rules
 
@@ -108,6 +129,69 @@ line of that image or PDF keeps its number, box and confidence and shows
 The Claude Code hook and the MCP server never pass `--rules`. From 0.6.0 they
 read `$CHEAPSHOT_RULES`, else `rules.json` next to the ledger; see
 [Custom rules in Claude Code](/cheapshot/claude-code/#custom-rules).
+
+## Rules file version 2
+
+Since 0.6.5 the rules file (`--rules`, `$CHEAPSHOT_RULES`, or `rules.json` next
+to the ledger) can also be a version 2 object. It switches built-in rules off
+as well as adding your own:
+
+```json
+{
+  "version": 2,
+  "preset": "secrets-only",
+  "disabled": ["IPV4", "group:network"],
+  "presets": { "client-share": { "disabled": ["EMAIL"] } },
+  "rules": [{ "name": "TICKET", "pattern": "\\bINT-\\d{6}\\b", "enabled": true }]
+}
+```
+
+- `disabled` switches built-in rules off by name, or a whole group by
+  `group:credentials`, `group:personal`, `group:financial` or `group:network`.
+- `preset` picks a preset: `everything` (the default, every rule on),
+  `secrets-only` (only the credentials group: keys, tokens and passwords), or one
+  defined under `presets`. The preset's rules and `disabled` are both off.
+- `rules` holds custom rules as before; one with `"enabled": false` is checked
+  and then skipped.
+
+The old array reads exactly as before, and with no file every built-in rule
+runs. `cheapshot --list-rules` shows each built-in rule's group and whether it
+is on under the current file; `--preset <name>` overrides the file's preset
+for one run, and `--all-rules` ignores every preset and switch. See
+[Use](/cheapshot/use/#redaction).
+
+A run with any built-in rule off says so three ways: one stderr line
+(`cheapshot: 8 built-in rules are off (preset secrets-only)`), a `rules` key in
+`--json`, and `rules_off` on the ledger line. Switching `ROUTING` off also stops
+`BANK_ACCT` catching an account number that follows a routing number with no
+account word, so `BANK_ACCT` then shows as `partial (no MICR cue)`.
+
+A file you name (`--rules` or `$CHEAPSHOT_RULES`) is strict: an unknown preset,
+an unknown rule name, an unknown top-level key, a version other than 2, or a
+malformed object exits 2. The default `rules.json` prints a stderr warning
+instead and keeps going. An unknown preset there means `everything` and an
+unknown rule name is ignored, so those mistakes redact more. Two do not: an
+unknown top-level key is ignored, so a misspelt `rules` drops every custom rule,
+and a default file that cannot be read or parsed, or that has one invalid custom
+rule (a bad regex, a duplicate or badly formed name) or an unsupported version,
+runs the built-in rules only, without any of your custom rules. Through the hook or the MCP server that warning is easy to
+miss. If your custom rules matter, name the file with `$CHEAPSHOT_RULES` so a
+mistake stops the run. An unknown `--preset` exits 2 either way. Rule names match in plain ASCII only, so a
+lookalike such as `ſecret` names nothing.
+
+The Claude Code Read hook (plugin 0.1.3) and cheapshot-mcp 0.1.4 or later pass
+`--all-rules` on every read, and `cheapshot mask` always runs every built-in
+rule, so through those a preset or switch never thins out what an agent sees.
+cheapshot-mcp 0.1.3 does not pass it, so its tools apply a preset or switch.
+That includes the MCP tools bundled with the plugin while its `.mcp.json` pins
+cheapshot-mcp 0.1.3, until that pin moves to 0.1.4. Switches also apply to your
+own CLI runs and `--clipboard`.
+
+:::caution
+Binaries older than 0.6.5 do not read the object form. A 0.6.0 binary warns
+and drops the whole default file, custom rules included. Upgrade before you
+switch `rules.json` to version 2.
+:::
 
 ## Text with no OCR
 
