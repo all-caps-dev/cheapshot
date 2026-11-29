@@ -603,6 +603,25 @@ final class CookieChainTests: XCTestCase {
             let r = ratio(unit, prefix: prefix)
             XCTAssertLessThan(r, 8, "\(unit.debugDescription) repeated: 400k/100k time ratio \(r)")
         }
+        // 13g in header regions and 13h's cut (CHE-180, CHE-181).
+        for (unit, prefix) in [(", sid=abc,x", "Cookie: a=b"), ("a=https://y,", "Cookie: a=b, n="), ("x,", "Cookie: a=b, s=1,"),
+                               ("abc,x,r=https://z,", "Cookie: a=b, s="), (",a=/x/y", "document.cookie = \"s=1"),
+                               ("a=/x/y,zz,", "Cookie: a=b, "), ("a=/x/y,a=/x/y,a=/x/y,a=/x/y,a=/x/y,a=/x/y, ", "Cookie: a=b, "),
+                               ("sid=abc,de,ret=https://z ", "Cookie: a=b, "), ("a=/x/y,zz,", "document.cookie = \""),
+                               ("x=,", "document.cookie = \"s=1,")] {
+            let r = ratio(unit, prefix: prefix)
+            XCTAssertLessThan(r, 8, "\(unit.debugDescription) repeated: 400k/100k time ratio \(r)")
+        }
+        // 13h with many empty pairs before a long comma stretch and one later pair, past 13g's
+        // cap (pre-push review): each `x=` must not walk the commas again.
+        for prefix in ["document.cookie = \"s=/a/b," + String(repeating: "a=https://y,", count: 4),
+                       "Cookie: a=b, s=/a/b," + String(repeating: "a=https://y,", count: 4)] {
+            func shape(_ units: Int) -> String {
+                prefix + String(repeating: "x=,", count: units / 12) + String(repeating: ",", count: units / 2) + "r=1"
+            }
+            let r = fastest(shape(400_000)) / max(fastest(shape(100_000)), 1e-6)
+            XCTAssertLessThan(r, 8, "`x=,` then commas then a pair: 400k/100k time ratio \(r)")
+        }
     }
 
     // MARK: Cookie sources the scanner missed (CHE-176, CHE-177, CHE-178)
@@ -736,5 +755,73 @@ final class CookieChainTests: XCTestCase {
         // The price of the `-b` guard, pinned so a change to it is a decision: `grep -b` with a
         // quoted pair is read as curl's flag.
         XCTAssertEqual(redact("grep -b 'sid=\(S)' app.log"), "grep -b 'sid=[SECRET]' app.log")
+    }
+
+    // MARK: Comma runs (CHE-180, CHE-181)
+    //
+    // Each input below leaked on ce8487d and on main 85b3121 (after #80).
+
+    /// CHE-180: after a `Cookie:` header a pair whose value runs on past a `,` (`sid=abc,<v>`)
+    /// was judged only up to that `,` unless it sat right after the cue or a `;`, where the chain
+    /// reads it whole. Now rule 13 judges the whole run there too, as 13g does for assignments.
+    func testCookieHeaderCommaRuns() {
+        XCTAssertEqual(redact("Cookie: a=b, sid=abc,\(S)"), "Cookie: a=b, sid=[SECRET]")
+        XCTAssertEqual(redact("Cookie: next=https://x, sid=abc,\(S)"), "Cookie: next=https://x, sid=[SECRET]")
+        XCTAssertEqual(redact("Cookie: next=https://x,sid=abc,\(S)"), "Cookie: next=https://x,sid=[SECRET]")
+        XCTAssertEqual(redact("Cookie: a=b; c=d, sid=abc,\(S)"), "Cookie: a=b; c=d, sid=[SECRET]")
+        XCTAssertEqual(redact(#""Cookie": "a=b, sid=abc,"# + S + #"""#), #""Cookie": "a=b, sid=[SECRET]""#)
+        XCTAssertEqual(redact("Cookie: a=b sid=abc,\(S)"), "Cookie: a=b sid=[SECRET]")
+    }
+
+    /// CHE-181: the verdict refuses any value holding `://`, so a URL later in the run refused
+    /// the whole run. The run is also judged up to the `,` before the first piece holding a URL.
+    func testCommaRunIsJudgedUpToAURL() {
+        XCTAssertEqual(redact(#"document.cookie = "sid=abc,"# + S + #",ret=https://z""#),
+                       #"document.cookie = "sid=[SECRET],ret=https://z""#)
+        XCTAssertEqual(redact(#"document.cookie = "next=https://x,sid=abc,"# + S + #",ret=https://z""#),
+                       #"document.cookie = "next=https://x,sid=[SECRET],ret=https://z""#)
+        XCTAssertEqual(redact("Cookie: sid=abc,\(S),ret=https://z"), "Cookie: sid=[SECRET],ret=https://z")
+        XCTAssertEqual(redact("Cookie: a=b, sid=abc,\(S),ret=https://z"), "Cookie: a=b, sid=[SECRET],ret=https://z")
+        XCTAssertEqual(redact("Cookie: next=https://x,sid=abc,\(S),ret=https://z"),
+                       "Cookie: next=https://x,sid=[SECRET],ret=https://z")
+        XCTAssertEqual(redact(#""Cookie": "a=b, sid=abc,"# + S + #",ret=https://z""#), #""Cookie": "a=b, sid=[SECRET],ret=https://z""#)
+        // Base64 padding is not a pair, so it does not end the prefix.
+        XCTAssertEqual(redact(#"document.cookie = "sid=abc,"# + S + #"==,ret=https://z""#),
+                       #"document.cookie = "sid=[SECRET],ret=https://z""#)
+        // A later pair still judges its own run; a path refusal is cut the same way.
+        XCTAssertEqual(redact(#"document.cookie = "sid=abc,"# + S + #",ret=https://z,tok=def,"# + S2 + #"""#),
+                       #"document.cookie = "sid=[SECRET],ret=https://z,tok=[SECRET]""#)
+        XCTAssertEqual(redact(#"document.cookie = "sid=/x9Kq2abc,"# + S + #",path=/""#), #"document.cookie = "sid=[SECRET],path=/""#)
+        // Past 13g's cap of inner pairs (4 refused ones before `sid`), 13h still reads `sid`.
+        let pastCap = "Cookie: a=b, next=https://x," + String(repeating: "a=https://y,", count: 4) + "sid=abc,\(S),ret=https://z"
+        XCTAssertEqual(redact(pastCap), "Cookie: a=b, next=https://x," + String(repeating: "a=https://y,", count: 4) + "sid=[SECRET],ret=https://z")
+    }
+
+    /// Text these must leave alone (green before the fix too), and what main already did.
+    func testCommaRunsLeaveOtherTextAlone() {
+        for line in ["Cookie: a=b, next=https://x,https://y",
+                     "Cookie: a=b, ret=https://z,lang=en",
+                     #"document.cookie = "ret=https://z,lang=en""#,
+                     "Cookie: a=b, n=1,2",
+                     // A list's trailing comma is not part of the value on a header.
+                     "Cookie: a=b, theme=light, lang=en",
+                     "Cookie: a=b, secure=false, x=1",
+                     "Cookie: a=b, sid=<your-token>, x=1",
+                     "Cookie: a=b, theme=light,,x=1,ret=https://z",
+                     "Cookie: where n = 1,234 and m = 7",
+                     "Cookie: a=b, theme=dark,lang=en,next=https://x"] {
+            XCTAssertEqual(redact(line), line)
+        }
+        // Already redacted on main: the chain judges a run whole right after the cue.
+        XCTAssertEqual(redact("Cookie: sid=abc,\(S)"), "Cookie: sid=[SECRET]")
+        // The price, pinned so a change to it is a decision: a run of words after a `,` is judged
+        // whole now, as main already judges it right after the cue.
+        XCTAssertEqual(redact("Cookie: a=b, theme=dark,light"), "Cookie: a=b, theme=[SECRET]")
+        XCTAssertEqual(redact("Cookie: theme=dark,light"), "Cookie: theme=[SECRET]")
+        XCTAssertEqual(redact("Cookie: a=b, tags=red,blue"), "Cookie: a=b, tags=[SECRET]")
+        XCTAssertEqual(redact(#"document.cookie = "theme=dark,light,next=https://x""#),
+                       #"document.cookie = "theme=[SECRET],next=https://x""#)
+        // A known gap, as on main: a URL inside the run before the secret piece.
+        XCTAssertEqual(redact("Cookie: sid=abc,https://z,\(S)"), "Cookie: sid=abc,https://z,\(S)")
     }
 }
