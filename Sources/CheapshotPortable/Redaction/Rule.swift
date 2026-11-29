@@ -33,6 +33,12 @@ public struct Rule: Sendable {
     /// (`"prod, token": "x"`). Scanning the value again finds those keys. The scan never resumes
     /// later than the end of the match, where the plain scan resumes; see `rescanningHits`.
     public let rescansValues: Bool
+    /// Extra hits found on the text this rule reads, replaced only at the very end, after every
+    /// other rule has run (``Redactor/redact(_:)``). They can only turn more text into tokens:
+    /// every later rule still reads exactly the text it would read without them, so no hit of
+    /// theirs is lost to a token placed here first. A hit equal to one of the rule's own hits
+    /// is skipped. Not validated.
+    public let lateMatcher: (@Sendable (String) -> [NSRange])?
 
     public init(name: String, pattern: String,
                 options: NSRegularExpression.Options = [.caseInsensitive],
@@ -40,10 +46,11 @@ public struct Rule: Sendable {
                 retryShorter: Bool = false,
                 replacesCaptureGroup: Bool = false,
                 matcher: (@Sendable (String) -> [NSRange])? = nil,
-                rescansValues: Bool = false) {
+                rescansValues: Bool = false,
+                lateMatcher: (@Sendable (String) -> [NSRange])? = nil) {
         self.name = name; self.pattern = pattern; self.options = options; self.validator = validator
         self.retryShorter = retryShorter; self.replacesCaptureGroup = replacesCaptureGroup
-        self.matcher = matcher; self.rescansValues = rescansValues
+        self.matcher = matcher; self.rescansValues = rescansValues; self.lateMatcher = lateMatcher
     }
 
     /// Keywords that mark the value after them as a credential: `password=`, `api_key:`,
@@ -76,13 +83,6 @@ public struct Rule: Sendable {
 
     /// A flag's value: quoted (the quotes stay) or a bare word. Every branch is a capture group.
     private static let flagValue = #"(?:"([^"\r\n]{1,256})"|'([^'\r\n]{1,256})'|([^\s"'`]{1,256}))"#
-    /// A cookie value: quoted, or up to the next ";" or whitespace. Either may be empty
-    /// (`foo=;`, `foo="";`): the empty capture fails the validator, so nothing is replaced, but
-    /// the match still ends after the pair and the `\G` chain in the Cookie rule goes on to the
-    /// next one. With a one-character floor an empty pair matched nothing, the chain never
-    /// started, and every later value on the line (`Cookie: foo=; sid=<secret>`) was left in
-    /// the clear.
-    private static let cookieValue = #"(?:"([^"\r\n]{0,4096})"|([^;\s"]{0,4096}))"#
 
     /// Builds the SECRET pattern for a keyword assignment with the given separator class. It
     /// matches forward from the keyword and the value is a capture group (the rule sets
@@ -209,16 +209,21 @@ public struct Rule: Sendable {
         Rule(name: "SECRET",
              pattern: #"\bAuthorization["']?[ \t]*[:=][ \t]*["']?(?:(?!(?:Bearer|Basic)\b)[A-Za-z][\w\-]{0,20}[ \t]+)?([^\s"'`,;]{1,1024})"#,
              validator: { Validators.secretValue($0) }, replacesCaptureGroup: true),
-        // Cookie header: every name=value pair on the line. The first pair follows "Cookie:"; each
-        // later one is chained with \G (the end of the previous match) and a ";". The value class
-        // keeps "%" so a URL-encoded tail ("...%2B...") goes with the rest of the value. The
-        // validator keeps short plain values such as `theme=dark`.
+        // Cookie header: every name=value pair on the line whose value secretValue accepts, so
+        // short plain values such as `theme=dark` stay. The rule's own pass is the chained regex
+        // it always was (each later pair chained with \G and a ";"), so every rule after it reads
+        // exactly the text it read before. A linear scanner (CHE-132; its rules are in
+        // CookieChain.swift) reads past the segments that stop the chain (no `=`, `;;`, JSON, a
+        // value with a space) and gives its hits as late hits: they go in after every other
+        // rule, so a value or tail it takes never hides a later rule's cue word
+        // (`sid=<v> account; <number>` keeps BANK_ACCT's number redacted).
         Rule(name: "SECRET",
-             pattern: #"(?:(?<!Set-)\bCookie["']?[ \t]*:[ \t]*["']?|\G(?<=.)[ \t]*;[ \t]*)[^\s=;,"]{1,256}="# + cookieValue,
-             validator: { Validators.secretValue($0) }, replacesCaptureGroup: true),
+             pattern: CookieChain.referencePattern,
+             validator: { Validators.secretValue($0) }, replacesCaptureGroup: true,
+             lateMatcher: { CookieChain.scannerRanges(in: $0) }),
         // Set-Cookie: only the first pair is the cookie; the rest are attributes (Path=/).
         Rule(name: "SECRET",
-             pattern: #"\bSet-Cookie["']?[ \t]*:[ \t]*["']?[^\s=;,"]{1,256}="# + cookieValue,
+             pattern: #"\bSet-Cookie["']?[ \t]*:[ \t]*["']?[^\s=;,"]{1,256}="# + CookieChain.valuePattern,
              validator: { Validators.secretValue($0) }, replacesCaptureGroup: true),
 
         // OPENAI_KEY's shape right after a key word, with no CSS-class veto (CS-05 gap 5). A

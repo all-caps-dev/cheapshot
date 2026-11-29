@@ -1,0 +1,298 @@
+import XCTest
+@testable import CheapshotPortable
+
+/// CHE-132 item 1: the Cookie header is read by ``CookieChain``, a linear scanner, instead of a
+/// `\G`-chained regex that stopped at the first malformed segment. Every platform runs these
+/// (no `#if`, no expected failures): this file is part of the Windows redaction gate.
+///
+/// Every fake secret is committed as two halves joined with `GoldenTests.joinMarker` and
+/// assembled at runtime, so no whole secret-shaped string sits in the file. None of the cookie
+/// names below is a SECRET keyword, so only the Cookie rule can catch the value.
+final class CookieChainTests: XCTestCase {
+    private static let m = GoldenTests.joinMarker
+    private static func assemble(_ raw: String) -> String { GoldenTests.assemble(raw) }
+
+    /// Swift: 24 lowercase hex characters.
+    private let S = assemble("7f3a9c21d04e" + m + "b85a6f31c2d9")
+    /// Swift: a second 24-character lowercase hex value.
+    private let S2 = assemble("0123456789ab" + m + "cdef01234567")
+    /// Swift: 24 mixed-case characters.
+    private let M = assemble("Zq7Wx9Kp3Lm5" + m + "Nb8Vc2Xy4Rt6")
+    /// Swift: a Luhn-valid card number with one space in it.
+    private let card = assemble("411111" + m + " 1111111111")
+
+    private func redact(_ s: String) -> String { Redactor().redact(s).text }
+
+    func testChainContinuesPastASegmentWithNoEquals() {
+        XCTAssertEqual(redact("Cookie: flag; sid=\(S)"), "Cookie: flag; sid=[SECRET]")
+        XCTAssertEqual(redact("Cookie: a=b; flag; sid=\(S)"), "Cookie: a=b; flag; sid=[SECRET]")
+        XCTAssertEqual(redact("Cookie: HttpOnly; Secure; sid=\(S)"), "Cookie: HttpOnly; Secure; sid=[SECRET]")
+    }
+
+    func testChainContinuesPastEmptySegments() {
+        XCTAssertEqual(redact("Cookie: a=b;; sid=\(S)"), "Cookie: a=b;; sid=[SECRET]")
+        XCTAssertEqual(redact("Cookie: ;; sid=\(S)"), "Cookie: ;; sid=[SECRET]")
+        XCTAssertEqual(redact("Cookie: a=b; ; ;sid=\(S)"), "Cookie: a=b; ; ;sid=[SECRET]")
+        XCTAssertEqual(redact("Cookie: a=b; =orphan; sid=\(S)"), "Cookie: a=b; =orphan; sid=[SECRET]")
+    }
+
+    func testChainContinuesPastAJSONOrQuotedValue() {
+        XCTAssertEqual(redact(#"Cookie: prefs={"theme":"dark","n":1}; sid="# + S),
+                       #"Cookie: prefs={"theme":"dark","n":1}; sid=[SECRET]"#)
+        XCTAssertEqual(redact(#"Cookie: prefs={"a":"x;y"}; sid="# + S), #"Cookie: prefs={"a":"x;y"}; sid=[SECRET]"#)
+        XCTAssertEqual(redact(#"Cookie: a="unclosed; sid="# + S), #"Cookie: a="unclosed; sid=[SECRET]"#)
+        XCTAssertEqual(redact(#"Cookie: a="x"y; sid="# + S), #"Cookie: a="x"y; sid=[SECRET]"#)
+        XCTAssertEqual(redact(#"Cookie: a=b" ; sid="# + S), #"Cookie: a=b" ; sid=[SECRET]"#)
+        // A value whose opening quote never closes (OCR often drops the closing one) is judged
+        // without that quote, the rest read as an unquoted value.
+        XCTAssertEqual(redact(#"Cookie: sid=""# + S + "; theme=dark"), #"Cookie: sid="[SECRET]; theme=dark"#)
+        XCTAssertEqual(redact(#"Cookie: a=b; sid=""# + S), #"Cookie: a=b; sid="[SECRET]"#)
+        // But not the header's own closing quote: the chain ends there, as before.
+        let afterHeader = #"curl -H "Cookie: sid=" ; note="# + S
+        XCTAssertEqual(redact(afterHeader), afterHeader)
+        // A header in quotes whose value's own quote never closes: the value is still judged.
+        XCTAssertEqual(redact(#"curl -H "Cookie: sid=""# + S), #"curl -H "Cookie: sid="[SECRET]"#)
+        XCTAssertEqual(redact(#"'Cookie: sid=""# + S + #"' ; note="# + S), #"'Cookie: sid="[SECRET] ; note=[SECRET]"#)
+    }
+
+    func testChainContinuesPastAValueWithSpaces() {
+        XCTAssertEqual(redact("Cookie: note=hello world; sid=\(S)"), "Cookie: note=hello world; sid=[SECRET]")
+    }
+
+    func testAcceptedValueTakesTheRestOfItsSegment() {
+        // The card number is redacted whole, labelled SECRET: the Cookie rule runs before CARD.
+        XCTAssertEqual(redact("Cookie: a=b; card=\(card)"), "Cookie: a=b; card=[SECRET]")
+        XCTAssertEqual(redact("Cookie: sid=\(S) \(S2); theme=dark"), "Cookie: sid=[SECRET]; theme=dark")
+        XCTAssertEqual(redact("Cookie: sid=\(S) https://example.com/after"), "Cookie: sid=[SECRET]")
+        XCTAssertEqual(redact("Cookie: a=b; sid=\(S) (from cache)"), "Cookie: a=b; sid=[SECRET]")
+        // The old regex judged `S` alone here; a design that judged the whole run would see
+        // `://` and keep it. `S` must be gone.
+        XCTAssertEqual(redact("Cookie: sid=\(S)\"x://y"), "Cookie: sid=[SECRET]")
+        // Never less than main through the whole redactor: the scanner's hits go in after every
+        // other rule, so a tail or a newly read value never takes away a later rule's cue word.
+        // Taken first, `account` (or `a/c`) went into the tail and BANK_ACCT left the number.
+        let account = Self.assemble("123456" + Self.m + "78901")
+        XCTAssertEqual(redact("Cookie: sid=\(S) account; \(account)"), "Cookie: sid=[SECRET]; [BANK_ACCT]")
+        XCTAssertEqual(redact("Cookie: a=b; sid=\(S) acct; \(account)"), "Cookie: a=b; sid=[SECRET]; [BANK_ACCT]")
+        XCTAssertEqual(redact("Cookie: flag; a=a/c-xy; \(account)"), "Cookie: flag; a=[SECRET]; [BANK_ACCT]")
+    }
+
+    func testNestedCookieStartBeginsAChain() {
+        XCTAssertEqual(redact("Cookie: a=b; next=https://x/?Cookie:sid=\(S)"),
+                       "Cookie: a=b; next=https://x/?Cookie:sid=[SECRET]")
+        XCTAssertEqual(redact("Cookie: next=\"https://x/?Cookie:sid=\(S)\"; b=c"),
+                       "Cookie: next=\"https://x/?Cookie:sid=[SECRET]\"; b=c")
+        // Guards, the same as the old regex: an accepted value keeps a nested cue inside it, a
+        // name followed by `=` wins over a cue inside it, and a cue after a word with no `=` reads on.
+        XCTAssertEqual(redact("Cookie: a=b; next=Zq7Wx9?Cookie:sid=\(S)"), "Cookie: a=b; next=[SECRET]")
+        XCTAssertEqual(redact("Cookie: x-Cookie:=\(S)"), "Cookie: x-Cookie:=[SECRET]")
+        // A nested Cookie: with an empty name inside a refused value after an unclosed quote is redacted.
+        XCTAssertEqual(redact("Cookie: a=\"x://y/Cookie:=\(S)"), "Cookie: a=\"x://y/Cookie:=[SECRET]")
+        XCTAssertEqual(redact("Cookie: foo-Cookie: sid=\(S)"), "Cookie: foo-Cookie: sid=[SECRET]")
+        // Rule 12, the floor. The URL value is reached only past `flag;`, a pair the old regex
+        // never read, so the regex matched at the nested cue and took the whole head; rule 10
+        // alone cut it at `-Cookie:` and kept all of it (found by a 400,000-string fuzz run).
+        let nested = "ab12" + "-Cookie:" + "12345678"
+        XCTAssertEqual(redact("Cookie: flag; next=https://x/?Cookie:sid=\(nested)"),
+                       "Cookie: flag; next=https://x/?Cookie:sid=[SECRET]")
+        XCTAssertEqual(redact("Cookie: flag; next=\"https://x/?Cookie:sid=\(nested) more\""),
+                       "Cookie: flag; next=\"https://x/?Cookie:sid=[SECRET] more\"")
+        let fuzzCase = "Cookie: ',_ ;=Cookie:://=cookie:\u{0B}x"
+        XCTAssertEqual(CookieChain.ranges(in: fuzzCase), [NSRange(location: 25, length: 7)])
+        // The floor is what covers it: rules 1 to 11 alone find nothing on that line.
+        XCTAssertEqual(CookieChain.scannerRanges(in: fuzzCase), [])
+    }
+
+    func testQuotedHeadersEndAtTheirOwnQuote() {
+        // Guards, the same as the old regex.
+        XCTAssertEqual(redact("curl -H \"Cookie: sid=\(S)\" https://example.com/a; FOO=barbaz123 cmd"),
+                       "curl -H \"Cookie: sid=[SECRET]\" https://example.com/a; FOO=barbaz123 cmd")
+        // The closing quote goes inside the token, as it always has.
+        XCTAssertEqual(redact("curl -H 'Cookie: sid=\(S)' https://example.com/a"),
+                       "curl -H 'Cookie: sid=[SECRET] https://example.com/a")
+        XCTAssertEqual(redact(#"{"Cookie": "a=b; sid="# + S + #"", "url": "https://x/?q=1;v=2"}"#),
+                       #"{"Cookie": "a=b; sid=[SECRET]", "url": "https://x/?q=1;v=2"}"#)
+        XCTAssertEqual(redact("{'Cookie': 'a=b; sid=\(S)', 'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64)'}"),
+                       "{'Cookie': 'a=b; sid=[SECRET] 'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64)'}")
+        let closedDouble = #""Cookie": "a=b"; other="# + S
+        XCTAssertEqual(redact(closedDouble), closedDouble)
+        XCTAssertEqual(redact("'Cookie': 'a=b'; other=\(S)"), "'Cookie': 'a=b'; other=[SECRET]")
+        // New: an accepted value with a tail stops at the header's own closing quote.
+        XCTAssertEqual(redact(#""Cookie": "sid="# + S + " " + S2 + #"", "x": "y""#),
+                       #""Cookie": "sid=[SECRET]", "x": "y""#)
+        XCTAssertEqual(redact("curl -H 'Cookie: sid=\(S) \(S2)' https://example.com/a"),
+                       "curl -H 'Cookie: sid=[SECRET]' https://example.com/a")
+        XCTAssertEqual(redact(#""Cookie": "a=\"x\"; sid="# + S + #"""#), #""Cookie": "a=\"x\"; sid=[SECRET]""#)
+    }
+
+    func testProseWithSemicolonsIsLeftAlone() {
+        for line in ["Cookie: the header is a list of pairs; each pair is name=value; see RFC 6265",
+                     "Cookie: enabled; this is fine; x=1; mode=dark",
+                     "Cookie: session expired; please log in again",
+                     "Cookie policy: we use them; see the docs",
+                     "Cookies: none; thanks",
+                     "Cookie: theme=dark; lang=en"] {
+            XCTAssertEqual(redact(line), line)
+        }
+        XCTAssertEqual(redact("Set-Cookie: sid=\(S); Path=/; note=abcdef123456"),
+                       "Set-Cookie: sid=[SECRET]; Path=/; note=abcdef123456")
+        // The cost of D8, pinned: words after an accepted value on a bare header go with it.
+        XCTAssertEqual(redact("Cookie: a=b; retry=abc123def456 after the timeout"), "Cookie: a=b; retry=[SECRET]")
+    }
+
+    func testChainNeverCrossesALine() {
+        XCTAssertEqual(redact("Cookie: a=b;\nsid=\(S)"), "Cookie: a=b;\nsid=\(S)")
+        XCTAssertEqual(redact("Cookie: a=b;\r\nsid=\(S)"), "Cookie: a=b;\r\nsid=\(S)")
+        XCTAssertEqual(redact("Cookie: sid=\(S) trailing\nnext line x=1"), "Cookie: sid=[SECRET]\nnext line x=1")
+    }
+
+    /// Swift: what the old chained regex redacted, the oracle for the superset property: the
+    /// first capture group that took part, kept when `Validators.secretValue` accepts it.
+    private static func oracle(_ re: NSRegularExpression, _ s: String) -> [NSRange] {
+        var out: [NSRange] = []
+        for m in re.matches(in: s, range: NSRange(location: 0, length: (s as NSString).length)) {
+            var group: NSRange?
+            for i in 1..<m.numberOfRanges where m.range(at: i).location != NSNotFound { group = m.range(at: i); break }
+            guard let g = group, let r = Range(g, in: s), Validators.secretValue(String(s[r])) else { continue }
+            out.append(g)
+        }
+        return out
+    }
+
+    /// Swift: sorted, disjoint, non-empty, no LF or CR, and each one a valid `String` range.
+    private static func shapeProblem(_ got: [NSRange], in s: String) -> String? {
+        let u = Array(s.utf16)
+        var prev = 0
+        for r in got {
+            if r.length <= 0 { return "empty range \(r)" }
+            if r.location < prev { return "unsorted or overlapping at \(r)" }
+            if Range(r, in: s) == nil { return "range \(r) does not convert" }
+            if u[r.location..<NSMaxRange(r)].contains(where: { $0 == 0x0A || $0 == 0x0D }) { return "range \(r) holds a line break" }
+            prev = NSMaxRange(r)
+        }
+        return nil
+    }
+
+    /// The superset property for rules 1 to 11 alone (`scannerRanges`, no floor; `ranges` adds
+    /// the oracle's own values, so it would pass with the scanner deleted): every value the old
+    /// regex redacted lies inside one scanner range, on seeded adversarial fragments. Then exact
+    /// equality on well-formed headers. At this seed the scanner alone passes; rule 12 covers the
+    /// rare case it misses (pinned in testNestedCookieStartBeginsAChain). A failure is a scanner
+    /// bug or a hole in the rules: report it, never loosen this test.
+    func testScannerCoversTheChainedRegex() throws {
+        let re = try NSRegularExpression(pattern: CookieChain.referencePattern, options: [.caseInsensitive])
+        var state: UInt64 = 0xC00C1E
+        func next(_ n: Int) -> Int {
+            state ^= state << 13; state ^= state >> 7; state ^= state << 17
+            return Int(state % UInt64(n))
+        }
+        // Two values the validator accepts, and enough short ones it refuses.
+        let long1 = Self.assemble("a1b2c3" + Self.m + "d4e5f6a7b8")
+        let long2 = Self.assemble("Zq7Wx9" + Self.m + "Kp3Lm5")
+        let frags = ["Cookie: ", "cookie:", "Cookie:", "Set-Cookie: ", "\"Cookie\": \"", "'Cookie': '", "-H 'Cookie: ",
+                     "Coo\u{212A}ie: ", "x-Cookie:", "-H \"Cookie: ", "`Cookie: ", "\"Cookie\": ", "\",", "',", "')", "`",
+                     "; ", ";", "=", "=", "\"", "'", " ", "\t", ",", "{", "}", ")", "://", "\n", "\r\n",
+                     "\u{A0}", "\u{2028}", "\u{0B}", "\u{85}", "`",
+                     "a", "b", "sid", "flag", "dark", "x1", long1, long2, "https://x/?", "\u{17F}et-", "é", "_", "9", "\u{1F511}"]
+        var oldValues = 0
+        for i in 0..<20_000 {
+            var s = ""
+            for _ in 0..<(2 + next(14)) { s += frags[next(frags.count)] }
+            let want = Self.oracle(re, s), got = CookieChain.scannerRanges(in: s)
+            oldValues += want.count
+            if let problem = Self.shapeProblem(got, in: s) {
+                XCTFail("case \(i): \(problem): \(s.debugDescription)"); return
+            }
+            for w in want where !got.contains(where: { $0.location <= w.location && NSMaxRange($0) >= NSMaxRange(w) }) {
+                XCTFail("case \(i): old value \(w) not covered by \(got): \(s.debugDescription)"); return
+            }
+        }
+        // No vacuous pass: the fragments must give the oracle values to cover.
+        XCTAssertGreaterThan(oldValues, 100, "the oracle found too few values to test anything")
+        // Well-formed headers, bare and "-quoted: the scanner finds exactly what the regex found.
+        let names = ["sid", "session", "theme", "a", "_gh_sess", "csrftoken"]
+        let bareValues = [long1, long2, "dark", "", "\"\"", "\"" + long1 + "\"", "en", "x1y2z3"]
+        let quotedValues = [long1, long2, "dark", "", "en"]
+        var exactValues = 0
+        for i in 0..<5_000 {
+            var s = ["Cookie: ", "cookie: ", "\"Cookie\": \"", "Cookie:"][next(4)]
+            let quotedHeader = s.hasSuffix("\"")
+            let k = 1 + next(6)
+            for j in 0..<k {
+                s += names[next(names.count)] + "="
+                s += quotedHeader ? quotedValues[next(quotedValues.count)] : bareValues[next(bareValues.count)]
+                if j < k - 1 { s += ["; ", ";", " ; "][next(3)] }
+            }
+            if quotedHeader { s += "\"" }
+            let want = Self.oracle(re, s), got = CookieChain.scannerRanges(in: s)
+            exactValues += want.count
+            if got != want { XCTFail("well-formed case \(i): got \(got), want \(want): \(s.debugDescription)"); return }
+        }
+        XCTAssertGreaterThan(exactValues, 1_000, "the oracle found too few well-formed values to test anything")
+        print("cookie superset: \(oldValues) old values covered in 20000 strings; \(exactValues) equal in 5000 headers")
+    }
+
+    func testLongValuesAreJudgedOnTheirFirst4096() {
+        // The old regex stopped at 4096 characters and left the rest in the clear.
+        XCTAssertEqual(redact("Cookie: sid=" + String(repeating: "x1", count: 2500)), "Cookie: sid=[SECRET]")
+        // A `://` past the cap does not veto the value.
+        XCTAssertEqual(redact("Cookie: sid=" + String(repeating: "x1", count: 2100) + "://tail"), "Cookie: sid=[SECRET]")
+        XCTAssertEqual(CookieChain.ranges(in: "Cookie: a=b; sid=" + S), [NSRange(location: 17, length: 24)])
+        XCTAssertEqual(CookieChain.ranges(in: "no header here"), [])
+    }
+
+    /// Never less than the regex alone, through the whole redactor: a small in-repo differential.
+    /// The same builtins with every `lateMatcher` stripped redact exactly as before the scanner
+    /// (the Cookie rule's own pass is the regex). On seeded lines that mix Cookie headers with
+    /// other rules' cue words and values, the full output must be the stripped output with some
+    /// stretches turned into tokens: its literal text, in order, must match the stripped output
+    /// around tokens, so nothing the stripped run hid shows. Inputs hold no `[` or `]`, so a
+    /// literal piece can never line up with a token of the stripped output.
+    func testLateHitsNeverShowWhatTheRegexPassHid() throws {
+        let stripped = Rule.builtin.map {
+            Rule(name: $0.name, pattern: $0.pattern, options: $0.options, validator: $0.validator,
+                 retryShorter: $0.retryShorter, replacesCaptureGroup: $0.replacesCaptureGroup,
+                 matcher: $0.matcher, rescansValues: $0.rescansValues)
+        }
+        XCTAssertTrue(Rule.builtin.contains { $0.lateMatcher != nil }, "no builtin has late hits: nothing to compare")
+        let full = Redactor(), plain = Redactor(rules: stripped)
+        let token = try NSRegularExpression(pattern: #"\[[A-Z0-9_]+\]"#)
+        let m = Self.m
+        let values = [S, S2, M, card, Self.assemble("123456" + m + "78901"), Self.assemble("bob@" + m + "example.org"),
+                      Self.assemble("AKIA" + m + "IOSFODNN7EXAMPLE"), Self.assemble("123-45-" + m + "6789"), "dark", ""]
+        // The first eight are each followed by a value now and then: starts and malformed segments.
+        let frags = ["Cookie: ", "\"Cookie\": \"", "'Cookie': '", "?Cookie:", "flag; sid=", "HttpOnly; a=",
+                     "note=hello world; sid=", "prefs={\"a\":1}; sid=", "-H 'Cookie: ", "Set-Cookie: ",
+                     "account", "acct", "a/c", "routing", "token", "password", "flag", "note", "sid", "after the timeout",
+                     "; ", ";", " ", "=", "=", ", ", "\"", "'", "://", "{", "}", ":", "-", "\u{A0}"] + values
+        var state: UInt64 = 0xD1FF
+        func next(_ n: Int) -> Int {
+            state ^= state << 13; state ^= state >> 7; state ^= state << 17
+            return Int(state % UInt64(n))
+        }
+        var widened = 0
+        for i in 0..<600 {
+            var s = "Cookie: "
+            for _ in 0..<(2 + next(12)) {
+                s += next(3) == 0 ? frags[next(8)] + values[next(values.count)] : frags[next(frags.count)]
+            }
+            let a = plain.redact(s).text, b = full.redact(s).text
+            if a == b { continue }
+            widened += 1
+            // b's literal pieces, joined by "one or more characters" where b has a token.
+            let ns = b as NSString
+            var pattern = "^", last = 0
+            for t in token.matches(in: b, range: NSRange(location: 0, length: ns.length)) {
+                pattern += NSRegularExpression.escapedPattern(for: ns.substring(with: NSRange(location: last, length: t.range.location - last))) + "(.+?)"
+                last = NSMaxRange(t.range)
+            }
+            pattern += NSRegularExpression.escapedPattern(for: ns.substring(from: last)) + "$"
+            let re = try NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators])
+            if re.firstMatch(in: a, range: NSRange(location: 0, length: (a as NSString).length)) == nil {
+                XCTFail("case \(i): the full output shows text the regex pass hid\n in:    \(s.debugDescription)\n plain: \(a.debugDescription)\n full:  \(b.debugDescription)")
+                return
+            }
+        }
+        print("cookie late hits: \(widened) of 600 lines widened"); XCTAssertGreaterThan(widened, 30, "too few lines where the late hits changed anything")
+    }
+}
