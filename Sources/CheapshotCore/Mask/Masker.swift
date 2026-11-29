@@ -191,11 +191,19 @@ public enum Masker {
     }
 
     /// A rendered pass read as `Layout.text` prints it: its lines and the ``` fence lines
-    /// between them (`Layout.textParts`), so the page `flag` redacts is the text output's page.
+    /// between them (`Layout.textParts`). Only the `textOutput` pass, handed the checked read's
+    /// own lines, reads the text output's page exactly: those fences are the ones `Layout.text`
+    /// puts on the page the text output redacts. The layout pass is rendered at confidence 0, so
+    /// its fences come from a render that keeps the faint lines; a fenced run made only of lines
+    /// under the floor leaves an empty ``` pair in `flag`'s `shown` reading (fence entries carry
+    /// confidence 1, so they stay), which the text output's render (faint lines dropped before
+    /// sorting) does not have. Keep the `textOutput` read: it is the only
+    /// reading that matches the page whose redaction the counts describe.
+    ///
     /// A fence line has no box of its own: when a hit touches one, the boxed lines next to it,
-    /// on both sides, are painted (fail closed: a hit wholly in a fence line still paints the
-    /// lines it sits between). `flag` gets each entry's index as its box and the boxes are
-    /// mapped back here.
+    /// on both sides, are painted, and so is the nearest line at or above `minConfidence` on each
+    /// side (fail closed: a hit wholly in a fence line still paints the lines it sits between).
+    /// `flag` gets each entry's index as its box and the boxes are mapped back here.
     static func renderedBoxes(_ lines: [RenderedLine], redactor: Redactor, minConfidence: Float,
                               options: FlagOptions = .standard) -> [MaskBox] {
         let parts = Layout.textParts(lines)
@@ -207,6 +215,16 @@ public enum Masker {
             (text: p.text, bbox: CGRect(x: CGFloat(k), y: 0, width: 1, height: 1),
              confidence: p.line.map { lines[$0].confidence } ?? Float(1))
         }
+        // The nearest boxed line on one side of part `k`, optionally only one at or above the
+        // floor. Returns its index in `lines`.
+        func nearestPart(_ k: Int, before: Bool, floorOnly: Bool) -> Int? {
+            var j = before ? k - 1 : k + 1
+            while j >= 0 && j < parts.count {
+                if let i = parts[j].line, !floorOnly || lines[i].confidence >= minConfidence { return i }
+                j += before ? -1 : 1
+            }
+            return nil
+        }
         var out: [MaskBox] = []
         for b in flag(probe, redactor: redactor, minConfidence: minConfidence, options: options) {
             let k = Int(b.rect.minX)
@@ -215,12 +233,25 @@ public enum Masker {
                 out.append(MaskBox(rect: lines[i].bbox, reason: b.reason))
                 continue
             }
-            // A fence line: the nearest boxed line before it and after it.
-            if let before = parts[..<k].last(where: { $0.line != nil })?.line {
-                out.append(MaskBox(rect: lines[before].bbox, reason: .redacted))
-            }
-            if let after = parts[(k + 1)...].first(where: { $0.line != nil })?.line {
-                out.append(MaskBox(rect: lines[after].bbox, reason: .redacted))
+            // A fence line: the nearest boxed line before it and after it, whatever its
+            // confidence, and also the nearest line at or above `minConfidence` on each side.
+            // The layout pass reads at confidence 0, so the line against a fence there can be
+            // faint, while the text output (faint lines dropped before sorting) puts the next
+            // at-or-above-floor line against that fence. The first round's `textOutput` pass
+            // paints that line exactly; a re-read round reads only this pass, so paint it here
+            // too. Both are painted, so nothing is painted less than before.
+            // This is a heuristic for the common case (same order, same monospace runs, faint
+            // lines dropped), not an exact model of the text output's page: the text output
+            // re-sorts and re-detects monospace runs without the faint lines, so a faint gutter
+            // glyph that merges columns, or a faint line that decides whether a run is
+            // monospace, can put a different line against a fence, or remove the fence, there.
+            // On a re-read round that case is not closed here (CHE-148 follow-up).
+            for floorOnly in [false, true] {
+                for before in [true, false] {
+                    if let i = nearestPart(k, before: before, floorOnly: floorOnly) {
+                        out.append(MaskBox(rect: lines[i].bbox, reason: .redacted))
+                    }
+                }
             }
         }
         return out

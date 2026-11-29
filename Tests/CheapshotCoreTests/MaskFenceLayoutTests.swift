@@ -131,6 +131,29 @@ final class MaskFenceLayoutTests: XCTestCase {
         XCTAssertEqual(p, ["delta444", "outro words"])
     }
 
+    /// CHE-148 follow-up A: a re-read round reads only the layout pass (`textOutput: []`). A fence
+    /// hit there must paint the nearest line at or above the floor on each side as well as the
+    /// nearest line of any confidence: the line against a fence on the confidence-0 layout pass
+    /// can be faint, while the text output, which drops faint lines before sorting, puts the next
+    /// at-or-above-floor line against that fence, and the first round's `textOutput` pass paints it.
+    func testAFenceHitOnAReReadRoundPaintsTheAtOrAboveFloorNeighbourToo() throws {
+        let r = try redactor([["name": "FENCE", "pattern": "(?m)^```$"]])
+        let lines = [prose("intro line", row: 0), mono("faint", row: 1, confidence: 0.1),
+                     mono("alpha111", row: 2), mono("bravo222", row: 3), mono("delta444", row: 4)]
+        let layout = Layout.render(lines)
+        XCTAssertEqual(layout.map(\.text), ["intro line", "faint", "alpha111", "bravo222", "delta444"])
+        XCTAssertTrue(layout.dropFirst().allSatisfy(\.fenced), "the run is fenced")
+        // The text output drops the faint line, so `alpha111` is the line against the opening
+        // fence there, and the first round's `textOutput` pass paints it.
+        let shown = Layout.render(lines.filter { $0.confidence >= 0.3 })
+        let textOnly = Masker.boxes(layout: [], plain: [], textOutput: shown, redactor: r, minConfidence: 0.3)
+        XCTAssertTrue(painted(textOnly, lines).contains("alpha111"), "text output: \(painted(textOnly, lines).sorted())")
+        // On a re-read round only the layout pass is read.
+        let layoutOnly = Masker.boxes(layout: layout, plain: [], redactor: r, minConfidence: 0.3)
+        XCTAssertTrue(painted(layoutOnly, lines).contains("faint"), "the faint neighbour: \(painted(layoutOnly, lines).sorted())")
+        XCTAssertTrue(painted(layoutOnly, lines).contains("alpha111"), "the at-or-above-floor neighbour: \(painted(layoutOnly, lines).sorted())")
+    }
+
     // MARK: - mask() itself
 
     /// Pins the call site: `mask` hands the checked read (the text output's lines, fences
