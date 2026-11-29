@@ -96,9 +96,12 @@ public enum PDFSource {
     /// products too big for Int (`Int(_:)` traps). They are checked as floats first, against
     /// `renderCropBox`'s side cap, and an absurd box is a refusal (nil), as there. Not a clamp:
     /// `render` draws at `renderScale`, so a smaller bitmap would silently crop the page and its
-    /// text would go unread. No area cap: the largest valid page (14,400 pt a side) stays under
-    /// the side cap at `renderScale`, so every page main read is still read, and a bitmap too
-    /// big to allocate already fails in `render`.
+    /// text would go unread. No area cap: the largest page the spec allows (14,400 pt a side)
+    /// stays under the side cap at `renderScale`, so every spec-conforming page main read is
+    /// still read, and a bitmap too big to allocate already fails in `render`. A non-conforming
+    /// page over 16,384 pt a side (a CAD or plotter page, or one using `/UserUnit`) that main
+    /// rasterised is now refused, and because `process` throws and the document loop rethrows,
+    /// the whole document read fails (fail closed: nothing is returned for any page).
     static func pixelSize(_ page: PDFPage) -> (width: Int, height: Int)? {
         let bounds = page.bounds(for: .mediaBox)
         let quarterTurned = (((page.rotation % 360) + 360) % 360) % 180 == 90
@@ -112,7 +115,7 @@ public enum PDFSource {
     }
 
     static func process(_ page: PDFPage, n: Int, minConfidence: Float, forceOCR: Bool = false) throws -> PDFPageResult {
-        // A media box with no usable raster size fails the read (fail closed, CHE-143).
+        // A media box with no usable raster size fails the whole document read (fail closed, CHE-143).
         guard let size = pixelSize(page) else {
             throw Failure(message: "page \(n) has a media box too large or invalid to render")
         }

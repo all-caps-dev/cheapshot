@@ -12,9 +12,13 @@ Two parts of the card are implemented in this branch, and are not analysed below
   visible to the package's own targets. `CLI.lineJSON(_:redactor:)` was already internal
   (`Sources/CheapshotCLI/Runner.swift:165`).
 - The "From #52" item: `PDFSource.pixelSize(_:)` now refuses (nil) an empty, non-finite or
-  absurd media box against `renderCropBox`'s side cap, and `PDFSource.process` fails
-  that page instead of trapping (`Sources/CheapshotCore/PDF/PDFSource.swift:102`). It refuses
-  rather than clamps: `render` draws at `renderScale`, so a smaller bitmap would crop the page.
+  absurd media box against `renderCropBox`'s side cap, and `PDFSource.process` throws
+  instead of trapping (`Sources/CheapshotCore/PDF/PDFSource.swift:102`). The document loop
+  rethrows, so one such page fails the whole document read (see item 2), not just that page.
+  It refuses rather than clamps: `render` draws at `renderScale`, so a smaller bitmap would
+  crop the page. This also refuses non-conforming pages over 16,384 pt a side that main
+  rasterised (oversized CAD or plotter pages, `/UserUnit`); that is a fail-closed behaviour
+  change, not a loosening.
   The test is `PDFSourceTests.testPixelSizeRefusesAnAbsurdOrNonFiniteMediaBox`.
 
 ## The invariant every item must keep
