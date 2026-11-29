@@ -24,8 +24,8 @@ final class MaskDifferentialTests: XCTestCase {
     /// Swift: the same join marker as `GoldenTests.joinMarker` (that type lives in another test
     /// target, so it is not reachable here). Deleted at runtime, so no whole secret-shaped
     /// string sits in this file.
-    private static let m = "\u{27E6}\u{27E7}"
-    private static func assemble(_ raw: String) -> String { raw.replacingOccurrences(of: m, with: "") }
+    static let m = "\u{27E6}\u{27E7}"
+    static func assemble(_ raw: String) -> String { raw.replacingOccurrences(of: m, with: "") }
     static let password = assemble("password: hunter2" + m + "secret9")
     static let mail = assemble("mail bob@" + m + "example.com now")
 
@@ -152,13 +152,18 @@ final class MaskDifferentialTests: XCTestCase {
         }
 
         var ocr: Masker.OCRSource {
-            let source = Masker.OCRSource(
+            var source = Masker.OCRSource(
                 checked: { img, f in
                     OCR.CheckedLayout(lines: Layout.render(visible(img, phantoms: false).filter { $0.confidence >= f }),
                                       retried: false, screenshotLike: true)
                 },
                 layout: { img in Layout.render(visible(img, phantoms: true)) },
                 plain: { img, _ in visible(img, phantoms: true) })
+            // The masked copy's text output at the floor (CHE-152): never the phantom.
+            source.floor = { img, f in
+                floorReads.n += 1
+                return Layout.render(visible(img, phantoms: false).filter { $0.confidence >= f })
+            }
             return source
         }
     }
@@ -195,9 +200,14 @@ final class MaskDifferentialTests: XCTestCase {
         var pages = 0, redacting = 0, level1Mismatch = 0, losses = 0
         var plain = 0, plainEqual = 0
         var phantom = 0, phantomEqual = 0, phantomPaintsMore = 0, phantomUnconfirmed = 0, phantomOther = 0
+        /// Phantom pages where the branch's loop read the masked copy at the floor (CHE-152's guard ran).
+        var phantomFloorRead = 0
+        /// Pages with no phantom where the floor read ran: must stay 0 (no extra read).
+        var plainFloorRead = 0
         var description: String {
             "\(pages) pages, \(redacting) redact; level 1 mismatches \(level1Mismatch); losses \(losses); "
-                + "no-phantom pages \(plain), equal to main \(plainEqual); phantom pages \(phantom): equal \(phantomEqual), "
+                + "no-phantom pages \(plain), equal to main \(plainEqual), floor reads on them \(plainFloorRead); "
+                + "phantom pages \(phantom): guard read the floor on \(phantomFloorRead), equal \(phantomEqual), "
                 + "branch paints more \(phantomPaintsMore), branch throws .unconfirmed where main returned \(phantomUnconfirmed), "
                 + "other \(phantomOther)"
         }
@@ -254,11 +264,13 @@ final class MaskDifferentialTests: XCTestCase {
             if case let .result(mb, _) = main, case let .result(lb, _) = live { c.losses += Self.losses(main: mb, branch: lb) }
             if script.phantom == nil {
                 c.plain += 1
+                if script.floorReads.n > 0 { c.plainFloorRead += 1 }
                 if live == main { c.plainEqual += 1 } else if c.plain - c.plainEqual <= 3 {
                     print("loop mismatch, no phantom: page \(lines.map(\.text)) main \(main) branch \(live)")
                 }
             } else {
                 c.phantom += 1
+                if script.floorReads.n > 0 { c.phantomFloorRead += 1 }
                 switch (main, live) {
                 case _ where main == live:
                     c.phantomEqual += 1
@@ -280,6 +292,7 @@ final class MaskDifferentialTests: XCTestCase {
         XCTAssertEqual(c.losses, 0, "the branch painted less than main")
         XCTAssertEqual(c.level1Mismatch, 0, "Masker.boxes differs from main")
         XCTAssertEqual(c.plainEqual, c.plain, "a page with no phantom came out different from main")
+        XCTAssertEqual(c.plainFloorRead, 0, "the floor read ran on a page with no line under the floor inside paint")
         XCTAssertEqual(c.phantomOther, 0, "a phantom page differed in a way that is neither more paint nor a fail-closed throw")
         XCTAssertGreaterThanOrEqual(c.redacting, minimumRedacting)
     }
