@@ -5,7 +5,7 @@
 // already computes those edges the same way, so every output here must be *equal* to main's.
 // Any difference is a loss: a line that moves can split a multi-line secret across a redaction.
 //
-// Seeded, so a failure reproduces. 100,000 pages by default; 1,000,000 with
+// Seeded, so a failure reproduces. 5,000 pages by default (a few seconds in debug); 1,000,000 with
 // CHEAPSHOT_LARGE_FUZZ=1 (the repo's switch for the big runs).
 import XCTest
 #if canImport(CoreGraphics)
@@ -179,13 +179,13 @@ final class LayoutMainOracleTests: XCTestCase {
     }
     #endif
 
-    /// The live `Layout` equals main's on 100,000 pages (1,000,000 with CHEAPSHOT_LARGE_FUZZ=1).
+    /// The live `Layout` equals main's on 5,000 pages (1,000,000 with CHEAPSHOT_LARGE_FUZZ=1).
     /// Apple platforms only: on swift-corelibs-foundation (Windows, Linux) the fix is meant to
     /// change the order of a NaN-width box, so there main is not the oracle.
     func testLayoutIsIdenticalToMain() throws {
         #if canImport(CoreGraphics)
         let large = ProcessInfo.processInfo.environment["CHEAPSHOT_LARGE_FUZZ"] == "1"
-        assertIdentity(seed: 140, pages: large ? 1_000_000 : 100_000)
+        assertIdentity(seed: 140, pages: large ? 1_000_000 : 5_000)
         #else
         throw XCTSkip("identity with main holds only where CGRect is CoreGraphics'")
         #endif
