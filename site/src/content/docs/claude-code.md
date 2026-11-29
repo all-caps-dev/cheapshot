@@ -58,7 +58,8 @@ the ledger, and `cheapshot --ledger` counts them:
   PDF from an image by the extension in the raw request; an image is denied.
 - The path is on the one-shot allowlist (below).
 - The binary fails on a PDF. The hook says so in a system message and lets the
-  pixels through rather than blocking the agent.
+  pixels through rather than blocking the agent. A read that runs out of time is
+  the exception: you are asked first (below).
 - OCR finds no text in a photo or a small image (`ocr_status` `"empty"` with no
   retry), or in a PDF. There is nothing to redact, so the pixels are the content.
 
@@ -106,6 +107,25 @@ binary or no `jq`, `cheapshot allow` cannot help, so the message offers
 `brew install jq` or the binary's install, and `CHEAPSHOT_PASSTHROUGH=1` for the
 session. The agent is told none of these.
 
+A read that does not finish in time is never passed as pixels. Claude Code stops
+a hook after the 120 s timeout in `hooks.json` and then lets the Read go ahead as
+if the hook had said nothing, so the hook keeps its own 100 s budget for every
+run of the binary it makes, and stops the binary when that is spent. Then, for a
+PDF or an image, and when the binary itself reports that Vision ran out of time
+on a PDF, Claude Code asks you instead:
+
+```text wrap
+cheapshot can't read this PDF in time. Send it anyway?
+```
+
+Yes sends the file to the agent as it is, with no redaction; no keeps it out.
+The system message says why, and how to get the redacted text yourself: run
+`cheapshot <file>` in a terminal, or `cheapshot --pages 1-5 <file>` for a big
+PDF. The question is not recorded as a pass-through. When the binary itself
+reports that Vision ran out of time on an image, the Read is denied as for any
+failed image read, and `cheapshot allow <path>` in a terminal is still the way to
+send the pixels.
+
 A path that starts with `-` is read like any other: the hook passes it to the
 binary after `--`, which ends option parsing, so it cannot act as a flag. Only
 such a path gets `--`; a binary too old to know `--` fails the run, which denies
@@ -116,7 +136,9 @@ an image, and the system message says to update cheapshot.
 Set `CHEAPSHOT_STRICT=1` and every failure above on a PDF (missing `jq`, a PDF
 over 20 pages with no range, a missing binary, a binary error or unreadable
 output) denies the Read instead of passing the pixels through. On an image every
-failure is denied in both modes (above).
+failure is denied in both modes (above). A read that runs out of time is denied
+too, in place of the question, and the system message says to run cheapshot
+directly.
 `CHEAPSHOT_PASSTHROUGH=1` and `cheapshot allow` still work, because those are
 your decisions. Strict mode still lets a photo or a PDF with no recognised text
 through: that is not a failure, and there is no text to redact. It is recorded in
