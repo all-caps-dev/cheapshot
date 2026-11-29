@@ -111,7 +111,7 @@ public enum Pipeline {
     /// left a multi-line rule's secret, and any hit that needs the line above, in the array
     /// (CHE-132). So a returned text is either the line of the joined redaction at the same index
     /// or the constant. `.raw` returns the lines unchanged.
-    public static func redactLines(_ lines: [RenderedLine], with redaction: Redaction) -> [RenderedLine] {
+    package static func redactLines(_ lines: [RenderedLine], with redaction: Redaction) -> [RenderedLine] {
         guard redaction.isRedacting else { return lines }
         // Split on the Character "\n", the way PDFSource.textLines splits a page: a "\r\n" is one
         // Character there and stays inside its line. Foundation's components(separatedBy:) would
