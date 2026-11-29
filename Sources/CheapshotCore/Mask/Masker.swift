@@ -126,10 +126,11 @@ public enum Masker {
     /// The pure half of `findBoxes`: which lines to paint, given their text, box and confidence
     /// in reading order. A line is redacted when a rule changes it on its own, or as part of the
     /// whole page, or together with the next line (a rule whose pattern spans a newline), or as
-    /// part of a match over three or more lines (CHE-139). Blank OCR lines are skipped when
-    /// lines are paired or the page is lined up, so a two-line secret with a blank line between
-    /// its halves is still found (CHE-71). Fail closed: when the page redacts but no line can be
-    /// shown to hold the hit, every non-blank line is painted.
+    /// part of a match over three or more lines (CHE-139). Lines are also paired and lined up
+    /// with blank OCR lines taken out (CHE-71), and with the lines under `minConfidence` taken
+    /// out, as the text output reads the page (`OCR.perform` drops them before redaction), so a
+    /// secret split by a blank or a faint line is still found. Fail closed: when a reading
+    /// redacts but no line can be shown to hold the hit, every non-blank line is painted.
     static func flag(_ lines: [(text: String, bbox: CGRect, confidence: Float)], redactor: Redactor,
                      minConfidence: Float) -> [MaskBox] {
         flag(lines, redactor: redactor, minConfidence: minConfidence, attribute: spanLines)
@@ -174,70 +175,80 @@ public enum Masker {
             }
             i = end + 1
         }
-        // CHE-71 (CS-48): a two-line secret with a blank OCR line (empty or whitespace only)
-        // between its halves: the pair check above never saw the halves together. So these
-        // checks also read the page with its blank lines taken out, `kept` mapping the lines
-        // back: there a line's neighbour is the next non-blank line. A pair that only meets
-        // across blank lines is checked here (the loop above already checked every pair with
-        // nothing between), and a hit paints both halves and the blank lines between. This is
-        // an extra reading, not a replacement: a rule can name a blank line (`a\n\nb`, `\n\s*\n`),
-        // so the real page, blank lines and all, is read too (below).
-        let kept = texts.indices.filter { !isBlank(texts[$0]) }
-        for (a, b) in zip(kept, kept.dropFirst()) where b - a > 1 {
-            let pair = redactor.redact(texts[a] + "\n" + texts[b]).text
-            if pair != single[a] + "\n" + single[b] { for j in a...b { hit[j] = true } }
+        // Readings with lines taken out, each lined up and paired like the real page (below).
+        // `nonBlank` (CHE-71, CS-48): a two-line secret with a blank OCR line (empty or
+        // whitespace only) between its halves: the pair check above never saw the halves
+        // together. `shown` (PR #66 review): exactly the lines the text output reads.
+        // `OCR.perform` drops every observation under `minConfidence` before redaction, blank
+        // or not, and keeps every one at or above it, blank or not; `findBoxes` reads at 0 so
+        // the lines under the floor come back here, between the lines the text output joins.
+        // So a hit the text output finds across a faint line (`creds-begin`, `~~` at 0.2, the
+        // hex) is found here too. `shownNonBlank`: both taken out. Each is an extra reading,
+        // not a replacement: a rule can name a blank line (`a\n\nb`, `\n\s*\n`) or a faint
+        // one, so the real page, every line in it, is read too. A reading the same as another
+        // (no blank lines, nothing under the floor) is read once.
+        let nonBlank = texts.indices.filter { !isBlank(texts[$0]) }
+        let shown = texts.indices.filter { lines[$0].confidence >= minConfidence }
+        let shownNonBlank = shown.filter { !isBlank(texts[$0]) }
+        var readings: [[Int]] = [Array(texts.indices)]
+        for r in [nonBlank, shown, shownNonBlank] where !readings.contains(r) { readings.append(r) }
+        // A pair that only meets across lines a reading took out is checked here (the loop
+        // above already checked every pair with nothing between), and a hit paints both halves
+        // and the lines between. Each such pair once, whichever readings share it.
+        var gapPairs = Set<[Int]>()
+        for r in readings.dropFirst() {
+            for (a, b) in zip(r, r.dropFirst()) where b - a > 1 && gapPairs.insert([a, b]).inserted {
+                let pair = redactor.redact(texts[a] + "\n" + texts[b]).text
+                if pair != single[a] + "\n" + single[b] { for j in a...b { hit[j] = true } }
+            }
         }
         // CHE-139: a match over three or more lines (a custom rule) collapses into one token, so
         // the page has fewer lines and the whole-page check above is skipped, and no pair holds
-        // all of it. Line each redacted page up against the lines it came from (`spanLines`)
+        // all of it. Line each redacted reading up against the lines it came from (`spanLines`)
         // and paint every line that did not come through unchanged. Two hits far apart paint
-        // their own lines, not everything between them. Both pages are read: the real page
-        // (what the text output redacts, so a rule that names a blank line, or a match the
-        // blank-free page loses to another rule across the gap, is found) and the blank-free
-        // page (a wrapped secret that only matches with the blank line taken out).
-        let keptTexts = kept.map { texts[$0] }
-        let keptPage = keptTexts.joined(separator: "\n")
-        let sameLines = kept.count == texts.count
-        let redactedKept = sameLines ? redactedPage : redactor.redact(keptPage).text
-        let keptChanged = redactedKept != keptPage
-        let pageChanged = redactedPage != page
-        if keptChanged {
-            let touched = attribute(keptTexts, redactedKept).filter { keptTexts.indices.contains($0) }.sorted()
-            for k in touched { hit[kept[k]] = true }
-            // Two touched lines in a row (as non-blank lines): the blank lines between them are
-            // part of the same hit.
+        // their own lines, not everything between them. Every reading is lined up: the real
+        // page (a rule that names a blank or faint line, or a match another reading loses to
+        // another rule across the gap, is found), the page the text output reads, and the
+        // blank-free pages (a wrapped secret that only matches with the blank line taken out).
+        struct Reading { let idx: [Int]; let texts: [String]; let redacted: String; let lost: Bool }
+        var changed: [Reading] = []
+        for r in readings {
+            let rTexts = r.map { texts[$0] }
+            let rPage = r.count == texts.count ? page : rTexts.joined(separator: "\n")
+            let rRedacted = r.count == texts.count ? redactedPage : redactor.redact(rPage).text
+            guard rRedacted != rPage else { continue }
+            let touched = attribute(rTexts, rRedacted).filter { rTexts.indices.contains($0) }.sorted()
+            for k in touched { hit[r[k]] = true }
+            // Two touched lines in a row (in this reading): the lines taken out between them
+            // are part of the same hit.
             for (x, y) in zip(touched, touched.dropFirst()) where y == x + 1 {
-                for j in kept[x]...kept[y] { hit[j] = true }
+                for j in r[x]...r[y] { hit[j] = true }
             }
+            changed.append(Reading(idx: r, texts: rTexts, redacted: rRedacted,
+                                   lost: rRedacted.components(separatedBy: "\n").count != rTexts.count))
         }
-        if pageChanged, !sameLines {
-            // The real page, blank lines included: a blank line a match took in is painted too.
-            for i in attribute(texts, redactedPage) where texts.indices.contains(i) { hit[i] = true }
-        }
-        if keptChanged || pageChanged {
+        if !changed.isEmpty {
             // A line that holds a placeholder the redaction writes (`[SPAN]`) can line up with
             // that placeholder while its own text was part of the match. This can only happen
             // on a page that lost lines (one that kept its line count is compared one to one),
             // so only there is such a line painted, and only next to a line a hit painted: it
             // does not spread from one placeholder line to the next, so a screenshot of
             // redacted output keeps its clean lines. One pass over a snapshot: linear.
-            let keptLost = keptChanged && redactedKept.components(separatedBy: "\n").count != keptTexts.count
-            let pageLost = pageChanged && redactedPage.components(separatedBy: "\n").count != texts.count
-            if keptLost || pageLost {
-                let fired = redactor.rules.map { "[\($0.name)]" }
-                    .filter { (pageLost && redactedPage.contains($0)) || (keptLost && redactedKept.contains($0)) }
+            let lostPages = changed.filter(\.lost).map(\.redacted)
+            if !lostPages.isEmpty {
+                let fired = redactor.rules.map { "[\($0.name)]" }.filter { t in lostPages.contains { $0.contains(t) } }
                 let byHit = hit
-                for (k, i) in kept.enumerated() where !byHit[i] && fired.contains(where: { texts[i].contains($0) }) {
-                    if (k > 0 && byHit[kept[k - 1]]) || (k + 1 < kept.count && byHit[kept[k + 1]]) { hit[i] = true }
+                for (k, i) in nonBlank.enumerated() where !byHit[i] && fired.contains(where: { texts[i].contains($0) }) {
+                    if (k > 0 && byHit[nonBlank[k - 1]]) || (k + 1 < nonBlank.count && byHit[nonBlank[k + 1]]) { hit[i] = true }
                 }
             }
-            // The backstop, on each page that changed: if what is painted cannot account for
-            // its redaction, paint every line with text on it.
-            let keptMarked = Set(keptTexts.indices.filter { hit[kept[$0]] })
-            let pageMarked = Set(texts.indices.filter { hit[$0] })
-            if (keptChanged && unaccounted(keptTexts, marked: keptMarked, redactor: redactor, redacted: redactedKept))
-                || (pageChanged && unaccounted(texts, marked: pageMarked, redactor: redactor, redacted: redactedPage)) {
-                for j in kept { hit[j] = true }
+            // The backstop, on each reading that changed: if what is painted cannot account for
+            // its redaction, paint every line with text on it, every confidence (a faint line is
+            // painted anyway; it is painted as redacted here).
+            if changed.contains(where: { c in
+                unaccounted(c.texts, marked: Set(c.idx.indices.filter { hit[c.idx[$0]] }), redactor: redactor, redacted: c.redacted)
+            }) {
+                for j in nonBlank { hit[j] = true }
             }
         }
         var out: [MaskBox] = []

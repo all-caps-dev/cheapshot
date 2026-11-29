@@ -39,8 +39,9 @@ public enum Output {
                                            Default folder: $TMPDIR/cheapshot-masked/; each run without
                                            --out deletes copies there older than 1 hour. Every line of
                                            a hit over several lines is painted (a custom rule over 3+
-                                           lines, a secret split by a blank OCR line), blank lines in
-                                           it too; 0.6.0 and earlier painted neither
+                                           lines, a secret split by a blank OCR line or a line under
+                                           the confidence floor), those lines in it too; 0.6.0 and
+                                           earlier painted none of them
 
         OPTIONS
           --raw             do not redact (redaction is ON by default)

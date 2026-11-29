@@ -14,6 +14,18 @@ final class MaskSpanTests: XCTestCase {
         texts.enumerated().map { ($0.element, CGRect(x: 10, y: CGFloat($0.offset * 30), width: 200, height: 20), 1) }
     }
 
+    /// Like `rows(_:)`, each line with its own confidence (the floor in `painted` is 0.5).
+    private func rows(_ items: [(String, Float)]) -> [Line] {
+        items.enumerated().map { ($0.element.0, CGRect(x: 10, y: CGFloat($0.offset * 30), width: 200, height: 20), $0.element.1) }
+    }
+
+    /// What the text output reads and redacts: `OCR.perform` drops every line under the floor
+    /// (blank or not) and keeps every line at or above it (blank or not), before redaction.
+    private func textOutput(_ lines: [Line], _ r: Redactor, floor: Float = 0.5) -> (page: String, redacted: String) {
+        let page = lines.filter { $0.confidence >= floor }.map(\.text).joined(separator: "\n")
+        return (page, r.redact(page).text)
+    }
+
     /// A redactor built from a rules file, as `--rules` builds one (custom rules plus builtins).
     private func redactor(_ rules: [[String: Any]]) throws -> Redactor {
         Redactor(customRules: try RuleFile.parse(try JSONSerialization.data(withJSONObject: rules)))
@@ -94,6 +106,54 @@ final class MaskSpanTests: XCTestCase {
         let r = try redactor([["name": "SPAN", "pattern": #"alpha\nbravo\ncharlie"#]])
         XCTAssertEqual(painted(rows(["", "  ", ""]), r), [])
         XCTAssertEqual(painted([], r), [])
+    }
+
+    // MARK: - a line under the confidence floor between the lines of a hit (PR #66 review)
+
+    /// The text output never sees a line under the floor, so a two-line rule matches across it
+    /// there; the mask must paint both halves, not only the faint line (as `.lowConfidence`).
+    func testTwoLineHitSplitByASubFloorLineIsPainted() throws {
+        let r = try redactor([["name": "MYCREDS", "pattern": #"creds-begin\n[0-9a-f]{20}"#]])
+        let lines = rows([("intro", 0.9), ("creds-begin", 0.9), ("~~", 0.2), (hex, 0.9), ("outro", 0.9)])
+        XCTAssertEqual(textOutput(lines, r).redacted, "intro\n[MYCREDS]\noutro")
+        XCTAssertEqual(painted(lines, r), [1, 2, 3], "both halves and the faint line between them")
+    }
+
+    /// Three-line rule with a faint line inside it, in each gap of the match.
+    func testThreeLineHitWithASubFloorLineInsideIsPainted() throws {
+        let r = try redactor([["name": "SPAN", "pattern": #"alpha\nbravo\ncharlie"#]])
+        let first = rows([("clean", 1), ("alpha", 1), ("~~", 0.2), ("bravo", 1), ("charlie", 1), ("after", 1)])
+        XCTAssertEqual(textOutput(first, r).redacted, "clean\n[SPAN]\nafter")
+        XCTAssertEqual(painted(first, r), [1, 2, 3, 4])
+        let second = rows([("clean", 1), ("alpha", 1), ("bravo", 1), ("|", 0.1), ("charlie", 1), ("after", 1)])
+        XCTAssertEqual(textOutput(second, r).redacted, "clean\n[SPAN]\nafter")
+        XCTAssertEqual(painted(second, r), [1, 2, 3, 4])
+        // A faint line and a blank line under the floor in the same gap.
+        let both = rows([("clean", 1), ("alpha", 1), ("", 0.1), ("~~", 0.2), ("bravo", 1), ("charlie", 1), ("after", 1)])
+        XCTAssertEqual(textOutput(both, r).redacted, "clean\n[SPAN]\nafter")
+        XCTAssertEqual(painted(both, r), [1, 2, 3, 4, 5])
+    }
+
+    /// A line exactly at the floor stays in the text output (`>=`), so it is not read past.
+    func testALineAtTheFloorIsNotReadPast() throws {
+        let r = try redactor([["name": "MYCREDS", "pattern": #"creds-begin\n[0-9a-f]{20}"#]])
+        let lines = rows([("intro", 0.9), ("creds-begin", 0.9), ("~~", 0.5), (hex, 0.9), ("outro", 0.9)])
+        XCTAssertEqual(textOutput(lines, r).redacted, textOutput(lines, r).page, "the text output hides nothing")
+        XCTAssertEqual(painted(lines, r), [])
+    }
+
+    /// The backstop on the page the text output reads: only there does the 3-line hit match
+    /// (the faint line breaks it on the real page), so a mapping that finds nothing paints
+    /// every non-blank line, the faint one included.
+    func testBackstopOnTheTextOutputPageWhenOnlyItRedacts() throws {
+        let r = try redactor([["name": "SPAN", "pattern": #"alpha\nbravo\ncharlie"#]])
+        let lines = rows([("clean", 1), ("alpha", 1), ("~~", 0.2), ("bravo", 1), ("charlie", 1), ("", 1), ("end", 1)])
+        let real = lines.map(\.text).joined(separator: "\n")
+        XCTAssertEqual(r.redact(real).text, real)
+        XCTAssertEqual(textOutput(lines, r).redacted, "clean\n[SPAN]\n\nend")
+        let ys = Set(Masker.flag(lines, redactor: r, minConfidence: 0.5, attribute: { _, _ in [] })
+            .filter { $0.reason == .redacted }.map { Int($0.rect.minY) / 30 })
+        XCTAssertEqual(ys, [0, 1, 2, 3, 4, 6])
     }
 
     // MARK: - lining the redacted page up (spanLines)
@@ -235,26 +295,31 @@ final class MaskSpanTests: XCTestCase {
 
     // MARK: - hits that need a blank OCR line (Fable review of the first fix)
 
-    /// The property the mask keeps against the real page (blank lines and all): every line left
-    /// showing is, whole and in order, a line of the redacted page. Returns the showing lines
-    /// that are not, so empty means it holds. Compared on UTF-8 bytes, split on the "\n" byte,
-    /// so NFC and NFD twins do not hide a difference. Ported from the review probe.
-    private func leaks(_ texts: [String], _ r: Redactor) -> [Int] {
-        let page = texts.joined(separator: "\n")
-        let red = r.redact(page).text
+    /// The property the mask keeps against the text output: every line the text output reads
+    /// (at or above the floor, blank or not, as `OCR.perform` keeps them) and the mask leaves
+    /// showing is, whole and in order, a line of the redacted text output. Returns the showing
+    /// lines that are not, so empty means it holds. Built from the text output's own page
+    /// (`textOutput`), not from the lines `flag` reads, so a line under the floor between the
+    /// halves of a hit is read past here as the text output reads past it. Painted means any
+    /// box, as the copy shows it. Compared on UTF-8 bytes, split on the "\n" byte, so NFC and
+    /// NFD twins do not hide a difference. Ported from the review probe.
+    private func leaks(_ lines: [Line], _ r: Redactor) -> [Int] {
+        let (page, red) = textOutput(lines, r)
         if red == page { return [] }
         let after = red.utf8.split(separator: 0x0A, omittingEmptySubsequences: false).map { Array($0) }
-        let p = painted(rows(texts), r)
+        let p = Set(Masker.flag(lines, redactor: r, minConfidence: 0.5).map { Int($0.rect.minY) / 30 })
         var j = 0
         var bad: [Int] = []
-        for i in texts.indices where !p.contains(i) {
-            let want = Array(texts[i].utf8)
+        for i in lines.indices where lines[i].confidence >= 0.5 && !p.contains(i) {
+            let want = Array(lines[i].text.utf8)
             var k = j
             while k < after.count, after[k] != want { k += 1 }
             if k == after.count { bad.append(i) } else { j = k + 1 }
         }
         return bad
     }
+
+    private func leaks(_ texts: [String], _ r: Redactor) -> [Int] { leaks(rows(texts), r) }
 
     func testRuleThatNamesTheBlankLineIsPainted() throws {
         let r = try redactor([["name": "MYCREDS", "pattern": #"creds-begin\n\n[0-9a-f]{20}"#]])
@@ -385,35 +450,43 @@ final class MaskSpanTests: XCTestCase {
     ]
 
     /// Random pages under one or two random custom rules (plus the builtins); returns every page
-    /// where `leaks` finds a showing line the text path hides.
+    /// where `leaks` finds a showing line the text output hides. `faintOneIn` > 0 gives about
+    /// one line in that many a confidence under the floor (the text output drops it, the mask
+    /// reads it); the others land at, just above, or well above the floor.
     private func fuzz(seed: UInt64, cases: Int, withBlanks: Bool, patterns pool: [String],
-                      words: [String] = MaskSpanTests.vocab, blankOneIn: Int = 4) throws -> [(texts: [String], rules: [String], bad: [Int])] {
+                      words: [String] = MaskSpanTests.vocab, blankOneIn: Int = 4,
+                      faintOneIn: Int = 0) throws -> [(texts: [String], conf: [Float], rules: [String], bad: [Int])] {
         var g = LCG(s: seed)
-        var failures: [(texts: [String], rules: [String], bad: [Int])] = []
+        var failures: [(texts: [String], conf: [Float], rules: [String], bad: [Int])] = []
         for _ in 0..<cases {
             let n = 1 + Int(g.next() % 9)
             var texts: [String] = []
+            var conf: [Float] = []
             for _ in 0..<n {
                 if withBlanks, g.next() % UInt64(blankOneIn) == 0 { texts.append(g.pick(Self.blanks)) } else { texts.append(g.pick(words)) }
+                // No draw at all when faintOneIn is 0, so the older seeds make the same pages.
+                if faintOneIn > 0, g.next() % UInt64(faintOneIn) == 0 { conf.append(g.pick([0, 0.2, 0.49])) }
+                else if faintOneIn > 0 { conf.append(g.pick([0.5, 0.7, 1])) }
+                else { conf.append(1) }
             }
             var pats = [g.pick(pool)]
             if g.next() % 2 == 0 { let p = g.pick(pool); if p != pats[0] { pats.append(p) } }
             let r = try redactor(pats.enumerated().map { ["name": $0.offset == 0 ? "SPAN" : "R2", "pattern": $0.element] })
-            let bad = leaks(texts, r)
-            if !bad.isEmpty { failures.append((texts, pats, bad)) }
+            let bad = leaks(rows(Array(zip(texts, conf))), r)
+            if !bad.isEmpty { failures.append((texts, conf, pats, bad)) }
         }
         return failures
     }
 
     func testFuzzPagesWithoutBlankLinesLeakNothing() throws {
         let f = try fuzz(seed: 139, cases: 2000, withBlanks: false, patterns: Self.patterns)
-        for x in f.prefix(5) { print("leak: \(x.texts) rules \(x.rules) showing \(x.bad)") }
+        for x in f.prefix(5) { print("leak: \(x.texts) conf \(x.conf) rules \(x.rules) showing \(x.bad)") }
         XCTAssertEqual(f.count, 0)
     }
 
     func testFuzzPagesWithBlankLinesLeakNothing() throws {
         let f = try fuzz(seed: 71, cases: 6000, withBlanks: true, patterns: Self.patterns)
-        for x in f.prefix(5) { print("leak: \(x.texts) rules \(x.rules) showing \(x.bad)") }
+        for x in f.prefix(5) { print("leak: \(x.texts) conf \(x.conf) rules \(x.rules) showing \(x.bad)") }
         XCTAssertEqual(f.count, 0)
     }
 
@@ -422,7 +495,20 @@ final class MaskSpanTests: XCTestCase {
         let pool = Self.blankPatterns + [#"alpha\nbravo\ncharlie"#, #"x\nalpha"#, #"alpha\nbravo\ncharlie\n"#, #"\nbravo\ncharlie\n"#,
                                          #"alpha\s+bravo\s+charlie"#, #"(?s)alpha.*?charlie"#, #"x\nxx\ndelta"#]
         let f = try fuzz(seed: 7139, cases: 3000, withBlanks: true, patterns: pool, words: small, blankOneIn: 3)
-        for x in f.prefix(5) { print("leak: \(x.texts) rules \(x.rules) showing \(x.bad)") }
+        for x in f.prefix(5) { print("leak: \(x.texts) conf \(x.conf) rules \(x.rules) showing \(x.bad)") }
+        XCTAssertEqual(f.count, 0)
+    }
+
+    /// Lines under the confidence floor mixed in (PR #66 review): the oracle reads the page the
+    /// text output reads, with those lines dropped, so a hit that only matches across a faint
+    /// line is a leak unless the mask paints its lines.
+    func testFuzzPagesWithLinesUnderTheFloorLeakNothing() throws {
+        let small = ["alpha", "bravo", "charlie", "x", "xx", "delta", "header", "zz123", "~~", "clean"]
+        var f = try fuzz(seed: 3066, cases: 4000, withBlanks: true, patterns: Self.patterns, faintOneIn: 3)
+        f += try fuzz(seed: 6630, cases: 3000, withBlanks: true, patterns: Self.patterns + Self.blankPatterns,
+                      words: small, blankOneIn: 4, faintOneIn: 3)
+        f += try fuzz(seed: 139066, cases: 2000, withBlanks: false, patterns: Self.patterns, words: small, faintOneIn: 4)
+        for x in f.prefix(5) { print("leak: \(x.texts) conf \(x.conf) rules \(x.rules) showing \(x.bad)") }
         XCTAssertEqual(f.count, 0)
     }
 }

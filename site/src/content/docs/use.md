@@ -144,8 +144,10 @@ nothing. Have a person look at the masked copy before it is shared.
 
 `cheapshot mask` paints every line a hit touches, including a custom rule
 whose match spans three or more lines, a rule that names a blank line, and a
-two-line secret with a blank OCR line between its halves; a blank line inside
-a hit is painted too. When the lines left showing do not all come through the
+two-line secret with a blank OCR line between its halves, or with a line OCR
+read under the confidence floor between them (the text output drops that line
+before redacting, so it matches across it); a blank or faint line inside a hit
+is painted too. When the lines left showing do not all come through the
 redaction unchanged, it paints every line with text on it; when the stretch
 between the first and last changed line is too long to line up (more than
 about 2,000 lines), it paints every line in it, blank ones included. Version
