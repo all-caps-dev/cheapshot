@@ -9,12 +9,13 @@
 # Usage: scripts/check-redact-portable-tests.sh [filter]
 # The filter argument exists only to prove the guard: a filter that matches nothing must fail.
 cd "$(dirname "$0")/.." || exit 1
-filter="${1:-CheapshotPortableTests.(RedactOutcome|BlankCheck|ImageFormat|RedactDefaults|MetadataScrubJPEG|MetadataScrubPNG|OutputNaming)Tests}"
+filter="${1:-CheapshotPortableTests.(RedactOutcome|BlankCheck|ImageFormat|RedactDefaults|MetadataScrubJPEG|MetadataScrubPNG|OutputNaming|JPEGScanVerifier)Tests}"
 # Suite:floor pairs. Raise a floor when tests are added to that suite. A floor counts only the
 # tests that build on every platform this runs on (Windows included): MetadataScrubJPEGTests has
 # 26 on macOS, but testRealImageIOEncodesStripCleanly is #if canImport(ImageIO), so the floor is 25.
+# JPEGScanVerifierTests has 31 on macOS; 9 need ImageIO (real encodes, tamper sweep), so 22.
 floors="RedactOutcomeTests:9 BlankCheckTests:5 ImageFormatTests:1 RedactDefaultsTests:1
-MetadataScrubJPEGTests:25 MetadataScrubPNGTests:19 OutputNamingTests:15"
+MetadataScrubJPEGTests:25 MetadataScrubPNGTests:19 OutputNamingTests:15 JPEGScanVerifierTests:22"
 log="${TMPDIR:-/tmp}/cheapshot-redact-portable-tests.$$.log"
 
 swift test --filter "$filter" >"$log" 2>&1
