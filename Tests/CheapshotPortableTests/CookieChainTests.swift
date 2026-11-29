@@ -119,6 +119,58 @@ final class CookieChainTests: XCTestCase {
         let later = (quoted as NSString).range(of: S2)
         XCTAssertTrue(CookieChain.scannerRanges(in: quoted).contains { NSIntersectionRange($0, later) == later },
                       "the scanner must still read the nested cue's pair: \(quoted.debugDescription)")
+        // CHE-175 N1-2 spec, verbatim from the card.
+        // Rule 6f with a new head: a space inside the value before the header's own closing quote.
+        // The tail stops at that quote, and the chain still reads the later pair (main's rule 8 did).
+        let tailToClose = "\"Cookie\": \"sid=\"\"" + S2 + " tail\" ; b=" + S + "\""
+        XCTAssertEqual(redact(tailToClose), "\"Cookie\": \"sid=\"\"[SECRET]\" ; b=[SECRET]\"")
+        // Rule 6f's tail stops at the next cue start, so that cue's chain still reads its pair.
+        for opening in ["Cookie: sid=\"\"", "Cookie: sid=\" "] {
+            XCTAssertEqual(redact(opening + S + " Cookie: =" + S2), opening + "[SECRET] Cookie: =[SECRET]")
+        }
+        let nestedQuoted = "Cookie: sid=\"\"" + S + " Cookie:=\" " + S2 + "\""
+        XCTAssertFalse(redact(nestedQuoted).contains(S2), redact(nestedQuoted).debugDescription)
+        // CHE-175 N1-1, left as main does it (Ryan's call): an empty `"`-quoted header followed by
+        // a quoted argument over-masks that argument. Pinned so a later change cannot quietly
+        // undo it (that would redact less than main on this shape).
+        XCTAssertEqual(redact(#"curl -H "Cookie: sid=" "a1b2c3d4e5f6g7h8""#), #"curl -H "Cookie: sid=" "[SECRET]""#)
+    }
+
+    /// CHE-175: a cue inside an accepted quoted head. Rule 10 keeps that cue inside the head (the
+    /// regex did the same), and the head's closing quote is the nested pair's opening quote, so
+    /// the nested cue's own value came after the head and was never judged: `S2` leaked on main
+    /// (ce8487d) and before #72 (0e0935b). Every value must go; the first reading's output stays.
+    func testNestedCueInsideAnAcceptedHeadReadsItsOwnValue() {
+        // The card's line, exactly: the first head as main redacts it, then the nested value.
+        XCTAssertEqual(redact(#"Cookie: sid=" "# + S + #" Cookie:=" "# + S2 + #"""#),
+                       #"Cookie: sid="[SECRET]"[SECRET]""#)
+        // OCR's other gaps (none, NBSP, tab), the nested cue with and without a space before `=`
+        // and in lower case, after an earlier pair, in a `"`-quoted JSON header and in a
+        // `'`-quoted curl header.
+        for gap in [" ", "\u{00A0}", "\t", ""] {
+            for nested in ["Cookie:=", "Cookie: =", "cookie:="] {
+                for opening in ["Cookie: sid=\"", "Cookie: a=1; sid=\"", "\"Cookie\": \"sid=\"", "-H 'Cookie: sid=\""] {
+                    let line = opening + gap + S + " " + nested + "\"" + gap + S2 + "\""
+                    let out = redact(line)
+                    XCTAssertFalse(out.contains(S2), "nested value leaked: \(line.debugDescription) -> \(out.debugDescription)")
+                    XCTAssertFalse(out.contains(S), "first value leaked: \(line.debugDescription) -> \(out.debugDescription)")
+                }
+            }
+        }
+        // The `sid=""` opening (rule 6f's new head already stops at the cue; kept as a guard).
+        for opening in ["Cookie: sid=\"\"", "Cookie: sid=\"\" "] {
+            XCTAssertEqual(redact(opening + S + " Cookie:=\" " + S2 + "\""), opening + "[SECRET] Cookie:=\"[SECRET]\"")
+        }
+        // The nested cue's own chain: its later pair after a `;`, and a value whose quote never closes.
+        XCTAssertEqual(redact(#"Cookie: sid=" "# + S + #" Cookie: a=1; b=" "# + S2 + #"""#),
+                       #"Cookie: sid="[SECRET]"[SECRET]""#)
+        XCTAssertFalse(redact(#"Cookie: sid=" "# + S + #" Cookie:=" "# + S2 + " tail").contains(S2))
+        // An accepted unquoted head that stops at the nested pair's opening quote, the same leak.
+        XCTAssertEqual(redact(#"Cookie: sid="# + S + #"?Cookie:=" "# + S2 + #"""#),
+                       #"Cookie: sid=[SECRET]"[SECRET]""#)
+        // Never less than main: a later pair main read after the quoted head is still redacted.
+        XCTAssertEqual(redact(#"Cookie: sid=" "# + S + #" Cookie:=" "# + S2 + #""; b="# + S),
+                       #"Cookie: sid="[SECRET]"[SECRET]"; b=[SECRET]"#)
     }
 
     func testAcceptedValueTakesTheRestOfItsSegment() {
