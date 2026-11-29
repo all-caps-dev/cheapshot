@@ -164,7 +164,8 @@ final class MaskFenceLayoutTests: XCTestCase {
         let lines = [prose("alpha", row: 0), mono("charlie1", row: 1), mono("delta222", row: 2), mono("echo3333", row: 3)]
         let ocr = Masker.OCRSource(
             checked: { _, _ in OCR.CheckedLayout(lines: Layout.render(lines), retried: false, screenshotLike: true) },
-            layout: { _ in [] }, plain: { _, _ in [] })
+            layout: { _ in [] }, plain: { _, _ in [] },
+            floor: { _, _ in [] })   // main's loop on purpose: this test is about the first round
         let ctx = try XCTUnwrap(CGContext(data: nil, width: 300, height: 120, bitsPerComponent: 8, bytesPerRow: 0,
                                           space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))

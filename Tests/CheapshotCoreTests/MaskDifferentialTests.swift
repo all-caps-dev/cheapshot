@@ -1,0 +1,308 @@
+// Swift. The mask differential (CHE-150, CHE-152): the live `Masker` against the frozen copy of
+// main (`Frozen/MaskerMainCE8487D.swift`) on seeded random pages. Level 1 compares the pure half
+// (`boxes`), which must stay equal as arrays. Level 2 runs the whole `mask` loop through a
+// scripted OCR that answers by pixel: a line is gone from a re-read once the pixel at its box
+// centre is black. One page in ten also scripts a "phantom": a line under the floor wholly
+// inside a painted box, which real Vision has not been seen to produce (CHE-152).
+//
+// Rule: the branch never paints less than main. A loss is a main box no branch box covers, or a
+// main `.redacted` box covered only by `.lowConfidence` boxes. Zero allowed. On pages with no
+// phantom, the loop's boxes and rounds must equal main's. On phantom pages the branch may paint
+// more, or throw `.unconfirmed` where main returned (fail closed); both are counted and printed.
+//
+// 3,000 pages by default; 20,000 when CHEAPSHOT_LARGE_FUZZ=1 (the switch MaskFenceLayoutTests uses).
+import XCTest
+import CoreGraphics
+@testable import CheapshotCore
+@testable import CheapshotPortable
+
+final class MaskDifferentialTests: XCTestCase {
+    private static let floor: Float = 0.3
+
+    // MARK: - fake secrets, assembled at runtime
+
+    /// Swift: the same join marker as `GoldenTests.joinMarker` (that type lives in another test
+    /// target, so it is not reachable here). Deleted at runtime, so no whole secret-shaped
+    /// string sits in this file.
+    static let m = "\u{27E6}\u{27E7}"
+    static func assemble(_ raw: String) -> String { raw.replacingOccurrences(of: m, with: "") }
+    static let password = assemble("password: hunter2" + m + "secret9")
+    static let mail = assemble("mail bob@" + m + "example.com now")
+
+    // MARK: - the page generator (MaskFenceLayoutTests.page, :200-226, with its word lists)
+
+    struct LCG {
+        var s: UInt64
+        mutating func next() -> UInt64 { s = s &* 6364136223846793005 &+ 1442695040888963407; return s >> 33 }
+        mutating func below(_ n: Int) -> Int { Int(next() % UInt64(n)) }
+        mutating func pick<T>(_ a: [T]) -> T { a[below(a.count)] }
+    }
+
+    /// MaskFenceLayoutTests.swift:188-195.
+    private static let monoWords = ["alpha111", "bravo222", "charlie1", "delta444", "echo3333", "xx", "", "alpha", "bravo", "zz123456", "[SPAN]ab"]
+    private static let fenceProseWords = ["alpha", "bravo", "charlie", "intro line", "outro words", "header", "zz123", "x", "[SPAN]",
+                                          "", " ", password, mail, "tail alpha", "bravo head"]
+    private static let fencePatterns = [
+        #"alpha\n[^\n]*\ncharlie"#, #"bravo[^\n]*\n"#, #"\nalpha"#, "[0-9]\\n```", "```\\n[a-z]", #"(?s)alpha.*?charlie"#,
+        #"alpha\s+bravo"#, #"alpha\nbravo\ncharlie"#, #"bravo\n"#, #"\ncharlie"#, "4\\n```\\n[a-z]", #"x\nalpha"#,
+        #"(?<=```\n)alpha\w*"#, #"\n\s*\n"#, #"\w+\n```"#, "```\\n```", #"header\n[^\n]*\n[^\n]*zz"#, #"(?m)^```$"#,
+    ]
+    /// MaskSpanTests.swift:523-537.
+    private static let spanVocab = ["alpha", "bravo", "charlie", "delta", "x", "xx", "x", "ALPHA", "Bravo", "tail alpha",
+                                    "bravo head", "[SPAN]", "[R2]", "caf\u{00E9}", "cafe\u{0301}", "\u{200B}", "```", "~~~",
+                                    password, mail, "header", "zz123", "clean"]
+    private static let spanBlanks = ["", "", " ", "\t", "\u{00A0}", "\r"]
+    private static let spanPatterns = [
+        #"alpha\nbravo\ncharlie"#, #"alpha\nbravo"#, #"x\nalpha"#, #"bravo\n"#, #"\nbravo\ncharlie\n"#,
+        #"(?s)alpha.*?charlie"#, #"(?m)^x$\n^xx$"#, #"xx\n(?:[^\n]*\n){1,3}?delta"#, #"alpha\s+bravo\s+charlie"#,
+        #"x\nx"#, #"\[SPAN\]\nbravo\ncharlie"#, #"café\nalpha"#, #"(?<=header\n)zz\d+"#, #"delta\n(?=x)"#,
+        #"clean\nclean\nclean"#, #"a\nb"#, #"password[^\n]*\nalpha\nbravo"#, #"(?-i)alpha\nbravo\ncharlie"#,
+    ]
+    private static let spanBlankPatterns = [
+        #"alpha\n\nbravo"#, #"alpha\n\s*\nbravo\ncharlie"#, #"(?<=header\n\n)zz\d+"#, #"x\n[ \t]*\nxx\n[ \t]*\ndelta"#,
+    ]
+    private static let proseWords = fenceProseWords + spanVocab + spanBlanks
+    private static let patterns = fencePatterns + spanPatterns + spanBlankPatterns
+
+    private func prose(_ text: String, row: Int, confidence: Float = 0.95) -> OCRLine {
+        OCRLine(text: text, bbox: CGRect(x: 0, y: CGFloat(row * 20), width: max(7, CGFloat(text.count) * 7.5), height: 16),
+                confidence: confidence, cellWidth: 7, cellVariation: 0.2)
+    }
+
+    private func mono(_ text: String, row: Int, indent: Int = 0) -> OCRLine {
+        OCRLine(text: text, bbox: CGRect(x: CGFloat(indent * 8), y: CGFloat(row * 20), width: max(8, CGFloat(text.count) * 8), height: 16),
+                confidence: 0.95, cellWidth: 8, cellVariation: 0.01)
+    }
+
+    /// One page: rows of prose, monospace runs, blanks, faint lines and sometimes a right pane.
+    /// The shape of MaskFenceLayoutTests.page, over the wider word list above.
+    private func page(_ g: inout LCG) -> [OCRLine] {
+        var lines: [OCRLine] = []
+        var row = 0
+        let blocks = 1 + g.below(5)
+        for _ in 0..<blocks {
+            switch g.below(5) {
+            case 0, 1:
+                let n = 3 + g.below(3)
+                let base = g.below(3)
+                for _ in 0..<n { lines.append(mono(g.pick(Self.monoWords), row: row, indent: base + g.below(2))); row += 1 }
+            case 2:
+                lines.append(prose(g.pick(Self.proseWords), row: row, confidence: g.below(4) == 0 ? 0.1 : 0.95)); row += 1
+            default:
+                for _ in 0..<(1 + g.below(2)) { lines.append(prose(g.pick(Self.proseWords), row: row)); row += 1 }
+            }
+        }
+        if g.below(5) == 0 {
+            for k in 0..<3 {
+                lines.append(OCRLine(text: g.pick(Self.proseWords), bbox: CGRect(x: 600, y: CGFloat(k * 20), width: 80, height: 16),
+                                     confidence: 0.95, cellWidth: 7, cellVariation: 0.2))
+            }
+        }
+        if g.below(4) == 0, !lines.isEmpty { lines[g.below(lines.count)].confidence = 0.1 }
+        return lines
+    }
+
+    // MARK: - scripted OCR that answers by pixel
+
+    /// A white canvas big enough for every line of `lines`.
+    static func canvas(for lines: [OCRLine], width: Int = 720) -> CGImage {
+        let h = Int((lines.map(\.bbox.maxY).max() ?? 0) + 30)
+        let ctx = CGContext(data: nil, width: width, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: h))
+        return ctx.makeImage()!
+    }
+
+    /// Reads pixels straight from the image's bytes (both the canvas and `Masker.paint` make
+    /// 8-bit RGBA, top row first). One copy per image: `mask` asks about the same image several
+    /// times in a round, so the bytes are kept, with the image held so its identity stays valid.
+    final class Pixels {
+        private var cache: [(image: CGImage, bytes: [UInt8])] = []
+        func isBlack(_ image: CGImage, at r: CGRect) -> Bool {
+            let bytes: [UInt8]
+            if let hit = cache.first(where: { $0.image === image }) { bytes = hit.bytes } else {
+                let data = image.dataProvider!.data! as Data
+                bytes = [UInt8](data)
+                cache.append((image, bytes))
+            }
+            let x = Int(r.midX), y = Int(r.midY)
+            guard x >= 0, y >= 0, x < image.width, y < image.height else { return false }
+            let o = y * image.bytesPerRow + x * (image.bitsPerPixel / 8)
+            return bytes[o] < 40 && bytes[o + 1] < 40 && bytes[o + 2] < 40
+        }
+    }
+
+    /// What one scripted page answers. `phantom`, when set, is a line under the floor that every
+    /// confidence-0 pass (layout and plain) reads once the pixel at `phantomHome`'s centre is
+    /// black: a read wholly inside paint. The checked read is at the floor, so it never has it.
+    struct Script {
+        var lines: [OCRLine]
+        var phantom: OCRLine? = nil
+        var phantomHome: CGRect = .zero
+        let pixels = Pixels()
+        /// How many times the scripted `floor` read ran (CHE-152's pins count it).
+        var floorReads: Counter = Counter()
+        final class Counter { var n = 0 }
+
+        func visible(_ img: CGImage, phantoms: Bool) -> [OCRLine] {
+            var v = lines.filter { !pixels.isBlack(img, at: $0.bbox) }
+            if phantoms, let p = phantom, pixels.isBlack(img, at: phantomHome) { v.append(p) }
+            return v
+        }
+
+        var ocr: Masker.OCRSource {
+            Masker.OCRSource(
+                checked: { img, f in
+                    OCR.CheckedLayout(lines: Layout.render(visible(img, phantoms: false).filter { $0.confidence >= f }),
+                                      retried: false, screenshotLike: true)
+                },
+                layout: { img in Layout.render(visible(img, phantoms: true)) },
+                plain: { img, _ in visible(img, phantoms: true) },
+                // The masked copy's text output at the floor (CHE-152): never the phantom.
+                floor: { img, f in
+                    floorReads.n += 1
+                    return Layout.render(visible(img, phantoms: false).filter { $0.confidence >= f })
+                })
+        }
+    }
+
+    // MARK: - comparison
+
+    /// Main boxes the branch does not cover, or covers only with `.lowConfidence` when main
+    /// painted them `.redacted`.
+    static func losses(main: [MaskBox], branch: [MaskBox]) -> Int {
+        main.filter { m in
+            let cover = branch.filter { Masker.covered(m.rect, by: $0.rect) }
+            if cover.isEmpty { return true }
+            return m.reason == .redacted && !cover.contains { $0.reason == .redacted }
+        }.count
+    }
+
+    enum Outcome: Equatable {
+        case result(boxes: [MaskBox], rounds: Int)
+        case threw(Masker.Failure.Kind, String)
+    }
+
+    static func run(_ body: () throws -> MaskResult) -> Outcome {
+        do {
+            let r = try body()
+            return .result(boxes: r.boxes, rounds: r.rounds)
+        } catch let f as Masker.Failure {
+            return .threw(f.kind, f.message)
+        } catch {
+            return .threw(.error, "\(error)")
+        }
+    }
+
+    struct Counts: CustomStringConvertible {
+        var pages = 0, redacting = 0, level1Mismatch = 0, losses = 0
+        var plain = 0, plainEqual = 0
+        var phantom = 0, phantomEqual = 0, phantomPaintsMore = 0, phantomUnconfirmed = 0, phantomOther = 0
+        /// Phantom pages where the branch's loop read the masked copy at the floor (CHE-152's guard ran).
+        var phantomFloorRead = 0
+        /// Pages with no phantom where the floor read ran: must stay 0 (no extra read).
+        var plainFloorRead = 0
+        var description: String {
+            "\(pages) pages, \(redacting) redact; level 1 mismatches \(level1Mismatch); losses \(losses); "
+                + "no-phantom pages \(plain), equal to main \(plainEqual), floor reads on them \(plainFloorRead); "
+                + "phantom pages \(phantom): guard read the floor on \(phantomFloorRead), equal \(phantomEqual), "
+                + "branch paints more \(phantomPaintsMore), branch throws .unconfirmed where main returned \(phantomUnconfirmed), "
+                + "other \(phantomOther)"
+        }
+    }
+
+    private func differential(seed: UInt64, pages: Int) throws -> Counts {
+        var g = LCG(s: seed)
+        var c = Counts()
+        for _ in 0..<pages {
+            let lines = page(&g)
+            // Half the pages: builtins only. The rest: one or two custom rules plus the builtins.
+            let r: Redactor
+            if g.below(2) == 0 {
+                r = Redactor()
+            } else {
+                var pats = [g.pick(Self.patterns)]
+                if g.below(2) == 0 { let p = g.pick(Self.patterns); if p != pats[0] { pats.append(p) } }
+                r = Redactor(customRules: try RuleFile.parse(try JSONSerialization.data(withJSONObject:
+                    pats.enumerated().map { ["name": $0.offset == 0 ? "SPAN" : "R2", "pattern": $0.element] })))
+            }
+            // One page in ten scripts a phantom inside one line's box, read once that box is painted.
+            var script = Script(lines: lines)
+            if g.below(10) == 0, !lines.isEmpty {
+                let home = lines[g.below(lines.count)].bbox
+                script.phantom = OCRLine(text: g.pick(["zz zzz zz", "~~", "x", "wide faint zz zz zz zz"]),
+                                         bbox: home.insetBy(dx: min(2, home.width / 4), dy: 2),
+                                         confidence: 0.1, cellWidth: 9, cellVariation: 0.5)
+                script.phantomHome = home
+            }
+            c.pages += 1
+            let shown = Layout.render(lines.filter { $0.confidence >= Self.floor })
+            let text = Layout.text(shown)
+            if r.redact(text).text != text { c.redacting += 1 }
+
+            // Level 1: the pure half, with and without the text output's lines. Plain passes in
+            // Vision's unsorted order: one as given, one reversed.
+            let layout = Layout.render(lines)
+            let plain = [lines, Array(lines.reversed())]
+            for textOutput in [shown, []] {
+                let live = Masker.boxes(layout: layout, plain: plain, textOutput: textOutput, redactor: r, minConfidence: Self.floor)
+                let main = MaskerMainCE8487D.boxes(layout: layout, plain: plain, textOutput: textOutput, redactor: r, minConfidence: Self.floor)
+                if live != main {
+                    c.level1Mismatch += 1
+                    if c.level1Mismatch <= 3 { print("level 1 mismatch: page \(lines.map(\.text)) text output \(textOutput.isEmpty ? "no" : "yes")") }
+                }
+                c.losses += Self.losses(main: main, branch: live)
+            }
+
+            // Level 2: the whole loop, same script for both.
+            let image = Self.canvas(for: lines)
+            let ocr = script.ocr
+            let live = Self.run { try Masker.mask(image, redactor: r, minConfidence: Self.floor, ocr: ocr) }
+            let main = Self.run { try MaskerMainCE8487D.mask(image, redactor: r, minConfidence: Self.floor, ocr: ocr) }
+            if case let .result(mb, _) = main, case let .result(lb, _) = live { c.losses += Self.losses(main: mb, branch: lb) }
+            if script.phantom == nil {
+                c.plain += 1
+                if script.floorReads.n > 0 { c.plainFloorRead += 1 }
+                if live == main { c.plainEqual += 1 } else if c.plain - c.plainEqual <= 3 {
+                    print("loop mismatch, no phantom: page \(lines.map(\.text)) main \(main) branch \(live)")
+                }
+            } else {
+                c.phantom += 1
+                if script.floorReads.n > 0 { c.phantomFloorRead += 1 }
+                switch (main, live) {
+                case _ where main == live:
+                    c.phantomEqual += 1
+                case let (.result(mb, _), .result(lb, _)) where lb.contains(where: { b in !mb.contains { Masker.covered(b.rect, by: $0.rect) } }):
+                    c.phantomPaintsMore += 1
+                case (.result, .threw(.unconfirmed, _)):
+                    c.phantomUnconfirmed += 1
+                default:
+                    c.phantomOther += 1
+                    if c.phantomOther <= 3 { print("phantom page, other difference: page \(lines.map(\.text)) main \(main) branch \(live)") }
+                }
+            }
+        }
+        print("mask differential: seed \(seed): \(c)")
+        return c
+    }
+
+    private func check(_ c: Counts, minimumRedacting: Int) {
+        XCTAssertEqual(c.losses, 0, "the branch painted less than main")
+        XCTAssertEqual(c.level1Mismatch, 0, "Masker.boxes differs from main")
+        XCTAssertEqual(c.plainEqual, c.plain, "a page with no phantom came out different from main")
+        XCTAssertEqual(c.plainFloorRead, 0, "the floor read ran on a page with no line under the floor inside paint")
+        XCTAssertEqual(c.phantomOther, 0, "a phantom page differed in a way that is neither more paint nor a fail-closed throw")
+        XCTAssertGreaterThanOrEqual(c.redacting, minimumRedacting)
+    }
+
+    func testDifferentialAgainstMain() throws {
+        check(try differential(seed: 152, pages: 3000), minimumRedacting: 600)
+    }
+
+    /// About 20,000 pages: runs when CHEAPSHOT_LARGE_FUZZ=1 is set.
+    func testLargeDifferentialAgainstMain() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["CHEAPSHOT_LARGE_FUZZ"] == "1", "set CHEAPSHOT_LARGE_FUZZ=1")
+        check(try differential(seed: 2_026_152, pages: 20_000), minimumRedacting: 4000)
+    }
+}

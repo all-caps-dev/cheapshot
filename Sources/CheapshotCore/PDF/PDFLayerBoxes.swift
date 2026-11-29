@@ -43,7 +43,7 @@ enum PDFLayerBoxes {
             let rotation = (((page.rotation % 360) + 360) % 360)
             for selection in whole.selectionsByLine() {
                 // A layer line is exactly one line: any line break inside it becomes one space,
-                // so the line indexes below match the probe Masker.flag sees.
+                // so the line indexes below match the lines Masker.flagged reads.
                 let text = (selection.string ?? "")
                     .replacingOccurrences(of: "\r\n", with: " ")
                     .replacingOccurrences(of: "\n", with: " ")
@@ -63,14 +63,12 @@ enum PDFLayerBoxes {
     static func flagged(_ lines: [(text: String, rect: CGRect)], pageString: String, redactor: Redactor) -> Result {
         let texts = lines.map(\.text)
         // 1. Masker.flag's checks (each line, the whole page, each neighbour pair, the code-fence
-        // window), reused rather than copied. The probe rect carries the line index in minX, so
-        // the boxes it returns map back to lines. Confidence 1 with floor 0 never yields a
-        // low-confidence box, and only .redacted boxes are kept anyway.
-        let probe = texts.enumerated().map {
-            (text: $0.element, bbox: CGRect(x: CGFloat($0.offset), y: 0, width: 1, height: 1), confidence: Float(1))
-        }
-        var hit = Set(Masker.flag(probe, redactor: redactor, minConfidence: 0)
-            .filter { $0.reason == .redacted }.map { Int($0.rect.minX) })
+        // window), reused rather than copied. `flagged` returns line indexes directly (CHE-150),
+        // so no index is read back from a rect. Confidence 1 with floor 0 never yields a
+        // low-confidence entry, and only .redacted entries are kept anyway.
+        let probe = texts.map { (text: $0, confidence: Float(1)) }
+        var hit = Set(Masker.flagged(probe, redactor: redactor, minConfidence: 0)
+            .filter { $0.reason == .redacted }.map(\.index))
 
         // 2. A rule that changes the line count (a match over 3 or more lines collapses into one
         // token), which flag skips: box every line between the unchanged head and tail. Between
