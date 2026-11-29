@@ -37,7 +37,7 @@ cheapshot-mcp changed in #42 (it passes `--all-rules` on every read), but `mcp/p
 6. RYAN: tag from main: `git tag mcp-v0.1.4 && git push origin mcp-v0.1.4`. Verify: https://github.com/all-caps-dev/cheapshot/actions/workflows/npm-publish.yml goes green and https://www.npmjs.com/package/cheapshot-mcp shows 0.1.4 with provenance.
 7. RYAN: only then, in one PR: move the pin in `plugin/.mcp.json` to `cheapshot-mcp@0.1.4` and bump the plugin to 0.1.4 in both `plugin/.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` (the bump is what makes cached 0.1.3 installs pick up the hook from #42, #56, #61 and #68). A pin to a version npm does not have yet breaks the plugin's MCP server.
 
-Until step 7 lands, plugin users run cheapshot-mcp 0.1.3, which does not pass `--all-rules`: a preset or switch in `rules.json` then thins out what an agent sees through the MCP tools. A cached plugin 0.1.3 can also still run a hook from before #42 and #68, which does not pass `--all-rules` either and can send a timed-out PDF or slow image to the model as pixels.
+Until step 7 lands, plugin users run cheapshot-mcp 0.1.3, which does not pass `--all-rules`: a preset or switch in `rules.json` then thins out what an agent sees through the MCP tools. A cached plugin 0.1.3 can also still run a hook from before #42 and #68, which does not pass `--all-rules` either, can send a timed-out PDF or slow image to the model as pixels, and can pass a PDF as pixels when it cannot make its temp file while `CHEAPSHOT_RULES` is set (CHE-134, #56).
 
 ## 0. Preconditions (AGENT, done in Phase 2)
 - `scripts/check-phase2.sh` prints `ok: phase 2` on a clean main.
