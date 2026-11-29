@@ -40,7 +40,8 @@ public enum Output {
                                            --out deletes copies there older than 1 hour. Every line of
                                            a hit over several lines is painted (a custom rule over 3+
                                            lines, a secret split by a blank OCR line or a line under
-                                           the confidence floor), those lines in it too; 0.6.0 and
+                                           the confidence floor, a rule across the ``` lines the text
+                                           output puts around code), those lines in it too; 0.6.0 and
                                            earlier painted none of them
 
         OPTIONS
