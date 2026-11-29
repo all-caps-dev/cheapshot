@@ -240,6 +240,12 @@ public enum Masker {
             // at-or-above-floor line against that fence. The first round's `textOutput` pass
             // paints that line exactly; a re-read round reads only this pass, so paint it here
             // too. Both are painted, so nothing is painted less than before.
+            // This is a heuristic for the common case (same order, same monospace runs, faint
+            // lines dropped), not an exact model of the text output's page: the text output
+            // re-sorts and re-detects monospace runs without the faint lines, so a faint gutter
+            // glyph that merges columns, or a faint line that decides whether a run is
+            // monospace, can put a different line against a fence, or remove the fence, there.
+            // On a re-read round that case is not closed here (CHE-148 follow-up).
             for floorOnly in [false, true] {
                 for before in [true, false] {
                     if let i = nearestPart(k, before: before, floorOnly: floorOnly) {
