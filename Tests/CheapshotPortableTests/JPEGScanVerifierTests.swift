@@ -311,6 +311,19 @@ final class JPEGScanVerifierTests: XCTestCase {
         assertRefused(Built(head: head, scan: [0x3F]).bytes, .jfif, at: 2, "density 73")
     }
 
+    // Bot review: the scrubber keeps one whole ICC profile of up to 8,192 bytes, checking only its
+    // size field and "acsp" at offset 36, so everything else in it is free. The gate refuses it.
+    func testICCProfileAPP2IsRefused() {
+        // A 200-byte profile: declared size (big-endian) in bytes 0 to 3, "acsp" at 36, text filler.
+        var profile = H.text(200)
+        profile.replaceSubrange(0..<4, with: [0, 0, 0, 200])
+        profile.replaceSubrange(36..<40, with: Array("acsp".utf8))
+        let icc = H.seg(0xE2, Array("ICC_PROFILE".utf8) + [0, 1, 1] + profile)
+        let b = Built(head: [H.app0, icc] + Array(H.head(8, 8).dropFirst()), scan: [0x3F])
+        XCTAssertEqual(MetadataScrubJPEG.check(Data(b.bytes)), [], "the scrubber keeps one whole profile")
+        assertRefused(b.bytes, .icc, at: b.at(1), "ICC APP2")
+    }
+
     func testScanParametersOutsideBaselineAreRefused() {
         let se62 = Built(head: [H.app0, H.dqt(0), H.sof(8, 8), H.dc0, H.ac0, H.sos(se: 62)], scan: [0x3F])
         assertRefused(se62.bytes, .notBaseline, at: se62.at(5), "Se 62")
@@ -343,8 +356,12 @@ final class JPEGScanVerifierTests: XCTestCase {
     /// One stripped ImageIO encode and what the tests need to know about it.
     private struct Encoded {
         let label: String
+        /// The stripped encode with any ICC APP2 taken out (the verifier refuses ICC).
         let bytes: [UInt8]
         let w: Int, h: Int
+        /// The stripped encode as the scrubber left it, when that still held an ICC APP2 (ImageIO
+        /// writes one into every gray encode); nil when it held none.
+        var withICC: [UInt8]? = nil
         var eoi: Int { bytes.count - 2 }
         /// (marker, offset of its FF) for every segment before the scan.
         var segments: [(UInt8, Int)] {
@@ -380,13 +397,27 @@ final class JPEGScanVerifierTests: XCTestCase {
                     for q in Self.qualities {
                         let label = "\(gray ? "gray" : "sRGB") \(noise ? "noise" : "flat") \(w)x\(h) q\(q)"
                         let raw = try encodeJPEG(image, quality: q, progressive: false)
-                        out.append(Encoded(label: label, bytes: [UInt8](try MetadataScrubJPEG.strip(raw)), w: w, h: h))
+                        let stripped = [UInt8](try MetadataScrubJPEG.strip(raw))
+                        let bytes = Self.droppingAPP2(stripped)
+                        out.append(Encoded(label: label, bytes: bytes, w: w, h: h, withICC: bytes == stripped ? nil : stripped))
                     }
                 }
             }
         }
         Self.corpusCache = out
         return out
+    }
+
+    /// The file with every APP2 segment before the scan removed; the rest is copied unchanged.
+    private static func droppingAPP2(_ b: [UInt8]) -> [UInt8] {
+        var out = Array(b[..<2])
+        var i = 2
+        while i + 4 <= b.count, b[i] == 0xFF, b[i + 1] != 0xDA {
+            let end = i + 2 + (Int(b[i + 2]) << 8 | Int(b[i + 3]))
+            if b[i + 1] != 0xE2 { out += b[i..<end] }
+            i = end
+        }
+        return out + b[i...]
     }
 
     /// An 8-bit canvas: pseudo-random bytes (a fixed LCG) or flat white.
@@ -424,6 +455,7 @@ final class JPEGScanVerifierTests: XCTestCase {
 
     func testRealImageIOBaselineEncodesAreAccepted() throws {
         var refused: [String] = []
+        var withICC = 0
         for file in try corpus() {
             do {
                 let end = try JPEGScanVerifier.verify(Data(file.bytes))
@@ -431,9 +463,16 @@ final class JPEGScanVerifierTests: XCTestCase {
             } catch {
                 refused.append("\(file.label): \(error)")
             }
+            // As the scrubber left it, with ImageIO's ICC profile: refused at the APP2.
+            if let original = file.withICC {
+                withICC += 1
+                let app2 = try XCTUnwrap(Encoded(label: file.label, bytes: original, w: file.w, h: file.h).offset(of: 0xE2))
+                assertRefused(original, .icc, at: app2, "\(file.label) with ICC")
+            }
         }
         XCTAssertEqual(refused, [], "real encodes refused")
-        print("JPEGScanVerifier corpus: \(try corpus().count) real encodes, \(refused.count) refused")
+        print("JPEGScanVerifier corpus: \(try corpus().count) real encodes, \(refused.count) refused; "
+              + "\(withICC) carried an ICC profile, each refused with it and walked without it")
     }
 
     func testRealEncodeWithTrailingTextIsRefused() throws {

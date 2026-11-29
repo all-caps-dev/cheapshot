@@ -24,6 +24,13 @@ import Foundation
 ///   byte (FF FF) anywhere in the scan.
 /// - Every defined table is used: each DQT by a frame component, each DHT by the scan.
 /// - A JFIF APP0, if present, is exactly the 14-byte payload ImageIO writes.
+/// - There is no ICC profile: an APP2 segment is refused (`.icc`), even the one whole profile the
+///   scrubber keeps, since its up to 8,192 bytes are checked only for a size field and "acsp".
+///
+/// So a pass proves "no appended or out-of-structure bytes", not "no extra bytes". Every byte sits
+/// in a field a baseline decode reads, but some of those fields are bounded free channels: DQT
+/// values, Huffman code lengths and symbol order, and coefficient values. The lane closes those by
+/// re-encoding the approved canvas, not by this walk.
 ///
 /// What it does not prove:
 /// - That the bytes are the encoder's own. Any legal sequence of coefficients passes, so data
@@ -31,8 +38,6 @@ import Foundation
 ///   against that comes from re-encoding the approved canvas, not from this walk.
 /// - Coefficient values are not checked at all: no dequantization, no IDCT, no pixels.
 /// - Table contents are bounded (ranges, every table used), not compared with ImageIO's.
-/// - The ICC profile (APP2) is stepped over: the scrubber keeps at most one, and the lane's exit
-///   refuses any.
 public enum JPEGScanVerifier {
     /// Why a file was refused. Carries a kind and an offset into the input, never a byte of content
     /// (the same rule as `MetadataScrubJPEG.ScrubError`).
@@ -46,6 +51,8 @@ public enum JPEGScanVerifier {
             case unexpectedSegment
             /// The APP0 payload is not `jfifAPP0Payload`.
             case jfif
+            /// An APP2 segment (an ICC profile chunk). Refused whatever it holds. Offset: its FF.
+            case icc
             /// A frame with width or height 0.
             case badFrame
             /// A Huffman table with no codes, too many codes for its lengths (over-subscribed), or
@@ -146,8 +153,8 @@ public enum JPEGScanVerifier {
                 guard length - 2 == jfifAPP0Payload.count,
                       jfifAPP0Payload.indices.allSatisfy({ b[p + $0] == jfifAPP0Payload[$0] })
                 else { throw ScanError(.jfif, at: i) }
-            case 0xE2:   // ICC: one whole profile, judged by the scrubber; the exit refuses any
-                break
+            case 0xE2:   // ICC: the scrubber keeps one whole profile; this gate refuses it
+                throw ScanError(.icc, at: i)
             case 0xDB:   // DQT: 8-bit tables only (the scrubber checked), so 1 + 64 bytes each
                 var k = p
                 while k < end { dqt[Int(b[k] & 0x0F)] = k; k += 65 }
