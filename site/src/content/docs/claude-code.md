@@ -159,12 +159,12 @@ pixels would skip the built-in redaction too. A broken default `rules.json` is
 skipped with a warning and the built-in rules still run. Both lookups need
 cheapshot 0.6.0 or later; older binaries read `--rules` only.
 
-Since 0.6.5 (plugin 0.1.3) the Read hook passes `--all-rules` on every read, so a
+Since 0.6.5 (plugin 0.1.4) the Read hook passes `--all-rules` on every read, so a
 preset or switch in a [version 2 rules file](/cheapshot/redaction/#rules-file-version-2)
 never thins out what the agent gets through Read; custom rules still apply. The
-plugin's bundled MCP tools (`cheapshot_ocr`, `cheapshot_video`) are different:
-cheapshot-mcp passes `--all-rules` from 0.1.4, so while the plugin's `.mcp.json`
-pins cheapshot-mcp 0.1.3, those tools still apply a preset or switch. A binary older
+plugin's bundled MCP tools (`cheapshot_ocr`, `cheapshot_video`) pass it too: plugin
+0.1.4 pins cheapshot-mcp 0.1.4, which passes `--all-rules`. An older plugin pins
+cheapshot-mcp 0.1.3, whose tools still apply a preset or switch. A binary older
 than 0.6.5 rejects the flag, and the hook runs the read once more without it;
 such a binary cannot switch a built-in rule off, so nothing is lost. A strict
 rules file error (`cheapshot: rules file: ...`) denies the Read, PDFs included.

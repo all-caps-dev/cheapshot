@@ -179,12 +179,12 @@ miss. If your custom rules matter, name the file with `$CHEAPSHOT_RULES` so a
 mistake stops the run. An unknown `--preset` exits 2 either way. Rule names match in plain ASCII only, so a
 lookalike such as `ſecret` names nothing.
 
-The Claude Code Read hook (plugin 0.1.3) and cheapshot-mcp 0.1.4 or later pass
+The Claude Code Read hook (plugin 0.1.4) and cheapshot-mcp 0.1.4 or later pass
 `--all-rules` on every read, and `cheapshot mask` always runs every built-in
 rule, so through those a preset or switch never thins out what an agent sees.
 cheapshot-mcp 0.1.3 does not pass it, so its tools apply a preset or switch.
-That includes the MCP tools bundled with the plugin while its `.mcp.json` pins
-cheapshot-mcp 0.1.3, until that pin moves to 0.1.4. Switches also apply to your
+That includes the MCP tools bundled with plugin 0.1.3 and older, which pin
+cheapshot-mcp 0.1.3; plugin 0.1.4 pins 0.1.4. Switches also apply to your
 own CLI runs and `--clipboard`.
 
 :::caution
