@@ -117,7 +117,7 @@ final class CookieChainTests: XCTestCase {
         // later `"` closes the first quote instead, a quoted head main reads the same way.)
         let quoted = "Cookie: sid=\"\"" + S + "?Cookie:=\" " + S2 + "\""
         let later = (quoted as NSString).range(of: S2)
-        XCTAssertTrue(CookieChain.scannerRanges(in: quoted).contains { NSIntersectionRange($0, later) == later },
+        XCTAssertTrue(CookieChain.chainRanges(in: quoted).contains { NSIntersectionRange($0, later) == later },
                       "the scanner must still read the nested cue's pair: \(quoted.debugDescription)")
         // CHE-175 N1-2 spec, verbatim from the card.
         // Rule 6f with a new head: a space inside the value before the header's own closing quote.
@@ -214,7 +214,7 @@ final class CookieChainTests: XCTestCase {
         let fuzzCase = "Cookie: ',_ ;=Cookie:://=cookie:\u{0B}x"
         XCTAssertEqual(CookieChain.ranges(in: fuzzCase), [NSRange(location: 25, length: 7)])
         // The floor is what covers it: rules 1 to 11 alone find nothing on that line.
-        XCTAssertEqual(CookieChain.scannerRanges(in: fuzzCase), [])
+        XCTAssertEqual(CookieChain.chainRanges(in: fuzzCase), [])
     }
 
     func testQuotedHeadersEndAtTheirOwnQuote() {
@@ -274,7 +274,8 @@ final class CookieChainTests: XCTestCase {
     }
 
     /// Swift: sorted, disjoint, non-empty, no LF or CR, and each one a valid `String` range.
-    private static func shapeProblem(_ got: [NSRange], in s: String) -> String? {
+    /// Internal, not private: CookieChainDifferentialTests checks the live output with it too.
+    static func shapeProblem(_ got: [NSRange], in s: String) -> String? {
         let u = Array(s.utf16)
         var prev = 0
         for r in got {
@@ -287,8 +288,8 @@ final class CookieChainTests: XCTestCase {
         return nil
     }
 
-    /// The superset property for rules 1 to 11 alone (`scannerRanges`, no floor; `ranges` adds
-    /// the oracle's own values, so it would pass with the scanner deleted): every value the old
+    /// The superset property for rules 1 to 11 with 10b (`chainRanges`: no floor and no rule 13;
+    /// `ranges` adds the oracle's own values, so it would pass with the scanner deleted): every value the old
     /// regex redacted lies inside one scanner range, on seeded adversarial fragments. Then exact
     /// equality on well-formed headers. At this seed the scanner alone passes; rule 12 covers the
     /// rare case it misses (pinned in testNestedCookieStartBeginsAChain). A failure is a scanner
@@ -312,7 +313,7 @@ final class CookieChainTests: XCTestCase {
         for i in 0..<20_000 {
             var s = ""
             for _ in 0..<(2 + next(14)) { s += frags[next(frags.count)] }
-            let want = Self.oracle(re, s), got = CookieChain.scannerRanges(in: s)
+            let want = Self.oracle(re, s), got = CookieChain.chainRanges(in: s)
             oldValues += want.count
             if let problem = Self.shapeProblem(got, in: s) {
                 XCTFail("case \(i): \(problem): \(s.debugDescription)"); return
@@ -338,7 +339,7 @@ final class CookieChainTests: XCTestCase {
                 if j < k - 1 { s += ["; ", ";", " ; "][next(3)] }
             }
             if quotedHeader { s += "\"" }
-            let want = Self.oracle(re, s), got = CookieChain.scannerRanges(in: s)
+            let want = Self.oracle(re, s), got = CookieChain.chainRanges(in: s)
             exactValues += want.count
             if got != want { XCTFail("well-formed case \(i): got \(got), want \(want): \(s.debugDescription)"); return }
         }
@@ -408,5 +409,192 @@ final class CookieChainTests: XCTestCase {
             }
         }
         print("cookie late hits: \(widened) of 600 lines widened"); XCTAssertGreaterThan(widened, 30, "too few lines where the late hits changed anything")
+    }
+
+    // MARK: Rule 13, loose pairs (CHE-146 items 1 to 4a, CHE-151)
+    //
+    // Each input below leaked on ce8487d: the chain (rules 1 to 11) only reads a pair right after
+    // a cue or a `;`, with no space around `=`, so a `,` separator, a space beside `=`, a name
+    // OCR split in two, or a dropped `;` left the value in the clear.
+
+    /// CHE-146 item 1: pairs separated by `,` (with or without a space). Only `S` goes.
+    func testCommaSeparatedPairs() {
+        XCTAssertEqual(redact("Cookie: a=b, sid=\(S)"), "Cookie: a=b, sid=[SECRET]")
+        XCTAssertEqual(redact("Cookie: theme=dark, sid=\(S)"), "Cookie: theme=dark, sid=[SECRET]")
+        XCTAssertEqual(redact(#""Cookie": "a=b, sid="# + S + #"""#), #""Cookie": "a=b, sid=[SECRET]""#)
+        XCTAssertEqual(redact("'Cookie': 'a=b, sid=\(S)'"), "'Cookie': 'a=b, sid=[SECRET]'")
+        XCTAssertEqual(redact("Cookie: a=b,sid=\(S),next=https://x/y"), "Cookie: a=b,sid=[SECRET],next=https://x/y")
+    }
+
+    /// CHE-146 item 2 and CHE-151: inline whitespace beside `=` (space, tab, NBSP, ideographic
+    /// space). The whitespace stays; only the value goes.
+    func testSpacesAroundEquals() {
+        XCTAssertEqual(redact("Cookie: sid = \(S)"), "Cookie: sid = [SECRET]")
+        XCTAssertEqual(redact("Cookie: sid =\(S)"), "Cookie: sid =[SECRET]")
+        XCTAssertEqual(redact("Cookie: a=b; sid = \(S); c=d"), "Cookie: a=b; sid = [SECRET]; c=d")
+        XCTAssertEqual(redact("Cookie: sid= \(S)"), "Cookie: sid= [SECRET]")
+        XCTAssertEqual(redact("Cookie: a=b; sid= \(S); t=\(S2)"), "Cookie: a=b; sid= [SECRET]; t=[SECRET]")
+        for gap in [" ", "\t", "\u{00A0}", "\u{3000}"] {
+            XCTAssertEqual(redact("Cookie: sid=" + gap + S), "Cookie: sid=" + gap + "[SECRET]", gap.debugDescription)
+            XCTAssertEqual(redact("Cookie: sid" + gap + "=" + gap + S), "Cookie: sid" + gap + "=" + gap + "[SECRET]",
+                           gap.debugDescription)
+            XCTAssertEqual(redact("Cookie: a=b; sid" + gap + "=" + S + "; c=d"),
+                           "Cookie: a=b; sid" + gap + "=[SECRET]; c=d", gap.debugDescription)
+        }
+    }
+
+    /// CHE-146 item 3 (a name OCR split in two by one space) and item 4a (a `;` OCR dropped
+    /// between two pairs). Here the pair must be tight: no space beside `=`.
+    func testSplitNameAndDroppedSemicolon() {
+        XCTAssertEqual(redact("Cookie: s id=\(S)"), "Cookie: s id=[SECRET]")
+        XCTAssertEqual(redact("Cookie: a=b; s id=\(S)"), "Cookie: a=b; s id=[SECRET]")
+        XCTAssertEqual(redact("Cookie: session id=\(S)"), "Cookie: session id=[SECRET]")
+        XCTAssertEqual(redact("Cookie: _gh_ sess=\(S)"), "Cookie: _gh_ sess=[SECRET]")
+        XCTAssertEqual(redact("Cookie: a=b sid=\(S)"), "Cookie: a=b sid=[SECRET]")
+        XCTAssertEqual(redact("Cookie: theme=dark sid=\(S) lang=en"), "Cookie: theme=dark sid=[SECRET] lang=en")
+    }
+
+    /// Item 4a after a quoted value (bot review): the value's closing `"` is stepped over, so a
+    /// pair after it with its `;` dropped is read too. Main and the first rule 13 left these.
+    func testDroppedSemicolonAfterAQuotedValue() {
+        XCTAssertEqual(redact("Cookie: sid=\"abc\" tok=\(S)"), "Cookie: sid=\"abc\" tok=[SECRET]")
+        XCTAssertEqual(redact("Cookie: a=b; x=\"y\" sid=\(S)"), "Cookie: a=b; x=\"y\" sid=[SECRET]")
+        XCTAssertEqual(redact("Cookie: sid=\"\(S2)\" tok=\(S)"), "Cookie: sid=\"[SECRET]\" tok=[SECRET]")
+        XCTAssertEqual(redact("Cookie: sid=\"abc\"\u{00A0}tok=\(S)"), "Cookie: sid=\"abc\"\u{00A0}tok=[SECRET]")
+        XCTAssertEqual(redact("headers['Cookie'] = 'a=\"b\" sid=\(S)'"), "headers['Cookie'] = 'a=\"b\" sid=[SECRET]'")
+        // The unquoted twin, already redacted.
+        XCTAssertEqual(redact("Cookie: a=b sid=\(S)"), "Cookie: a=b sid=[SECRET]")
+        // Prose after a quoted value stays: a word with no `=`, or a refused value.
+        for line in [#"Cookie: x="y" then"#, #"Cookie: x="y" then we stop"#, #"Cookie: lang="en" and theme=dark"#,
+                     #"Cookie: a="b"c d=e"#] {
+            XCTAssertEqual(redact(line), line)
+        }
+    }
+
+    /// A `,` inside a value in an assignment cue's region (bot review): rule 13 stops the value at
+    /// the comma, so the whole run is judged too, as rules 1 to 11 judge a `Cookie:` head.
+    func testCommaInsideAnAssignedValue() {
+        XCTAssertEqual(redact(#"document.cookie = "sid=abc,"# + S + #"""#), #"document.cookie = "sid=[SECRET]""#)
+        XCTAssertEqual(redact("headers['Cookie'] = 'a=b; sid=abc,\(S)'"), "headers['Cookie'] = 'a=b; sid=[SECRET]'")
+        XCTAssertEqual(redact(#"document.cookie = "sid=abc,tok="# + S + #"; path=/""#),
+                       #"document.cookie = "sid=[SECRET]; path=/""#)
+        // The `Cookie:` header twin, already redacted by the chain.
+        XCTAssertEqual(redact("Cookie: sid=abc,\(S)"), "Cookie: sid=[SECRET]")
+        // Short runs stay, and a refused piece before an accepted pair keeps its own hit.
+        for line in [#"document.cookie = "a=b,c=d""#, #"document.cookie = "a=b, c=d""#] {
+            XCTAssertEqual(redact(line), line)
+        }
+        XCTAssertEqual(redact(#"document.cookie = "next=https://x,sid="# + S + #"""#),
+                       #"document.cookie = "next=https://x,sid=[SECRET]""#)
+        // A refused outer run does not stop a later pair's own run (second bot review): the
+        // URL run is refused whole, `abc,<v>` is judged to the same end and accepted.
+        XCTAssertEqual(redact(#"document.cookie = "next=https://x,sid=abc,"# + S + #"""#),
+                       #"document.cookie = "next=https://x,sid=[SECRET]""#)
+        XCTAssertEqual(redact(#"document.cookie = "next=https://x,a=https://y,sid=abc,"# + S + #"""#),
+                       #"document.cookie = "next=https://x,a=https://y,sid=[SECRET]""#)
+        XCTAssertEqual(redact(#"document.cookie = "next=https://x, sid=abc,"# + S + #"""#),
+                       #"document.cookie = "next=https://x, sid=[SECRET]""#)
+        // The price, the same as the `Cookie:` header's on main: a comma run is judged whole.
+        XCTAssertEqual(redact(#"document.cookie = "theme=dark,lang=en""#), #"document.cookie = "theme=[SECRET]""#)
+        XCTAssertEqual(redact("Cookie: theme=dark,lang=en"), "Cookie: theme=[SECRET]")
+    }
+
+    /// 13g's cap (coordinator review of the second bot review): at most `innerPairCap` inner
+    /// pairs of one refused comma run are judged to the run's end. Past it a pair is judged at
+    /// its own comma only, as on 9f00428, so its own accepted value still goes; the long-run gap
+    /// it leaves is pinned so a change to it is a decision.
+    func testInnerRunCapKeepsPerCommaJudgment() {
+        let k = CookieChain.innerPairCap
+        let refusedPairs = { (count: Int) in String(repeating: "a=https://y,", count: count) }
+        // The secret pair as the K-th inner pair: inside the cap, judged to the run's end.
+        let inside = #"document.cookie = "next=https://x,"# + refusedPairs(k - 1) + "sid=abc," + S + #"""#
+        XCTAssertEqual(redact(inside), #"document.cookie = "next=https://x,"# + refusedPairs(k - 1) + #"sid=[SECRET]""#)
+        // Past the cap, a value accepted at its own comma still goes (9f00428's judgment).
+        let ownComma = #"document.cookie = "next=https://x,"# + refusedPairs(k) + "sid=" + S + #",x=y""#
+        XCTAssertEqual(redact(ownComma), #"document.cookie = "next=https://x,"# + refusedPairs(k) + #"sid=[SECRET],x=y""#)
+        // The gap past the cap: `abc,<v>` is not judged to the run's end, as on 9f00428 and main.
+        let past = #"document.cookie = "next=https://x,"# + refusedPairs(k) + "sid=abc," + S + #"""#
+        XCTAssertEqual(CookieChain.scannerRanges(in: past), [])
+    }
+
+    /// CHE-146 item 4c: a Cookie header assigned in code. The cue is `cookie`, `=` and a quote
+    /// (`'`, `"` or a backtick); the pairs inside that quote are read as loose pairs.
+    func testCookieAssignedInCode() {
+        XCTAssertEqual(redact("headers['Cookie'] = 'sid=\(S)'"), "headers['Cookie'] = 'sid=[SECRET]'")
+        XCTAssertEqual(redact(#"headers["Cookie"] = "a=b; sid="# + S + #"""#), #"headers["Cookie"] = "a=b; sid=[SECRET]""#)
+        XCTAssertEqual(redact("headers.Cookie = 'sid=\(S)'"), "headers.Cookie = 'sid=[SECRET]'")
+        XCTAssertEqual(redact("req.headers.cookie = `sid=\(S)`"), "req.headers.cookie = `sid=[SECRET]`")
+        XCTAssertEqual(redact(#"document.cookie = "sid="# + S + #"; path=/""#), #"document.cookie = "sid=[SECRET]; path=/""#)
+        XCTAssertEqual(redact(#"Cookie = "sid="# + S + #"""#), #"Cookie = "sid=[SECRET]""#)
+    }
+
+    /// An assignment cue inside a `Cookie:` header's region (a pair whose name ends in `cookie`,
+    /// with a quoted value) must not cut that region: the name and `=` would land in one region
+    /// and the value in the next, and rule 13 would read neither. Rule 13 without assignment
+    /// cues redacted these; the first version with them lost them (pre-push review).
+    func testAssignmentCueInsideAHeaderKeepsItsRegion() {
+        XCTAssertEqual(redact("Cookie: a=b, x-cookie=\"\(S)\""), "Cookie: a=b, x-cookie=\"[SECRET]\"")
+        XCTAssertEqual(redact("Cookie: sid = x; my.cookie = \"\(S)\""), "Cookie: sid = x; my.cookie = \"[SECRET]\"")
+        XCTAssertEqual(redact("Cookie: a=b x-cookie=\"\(S)\""), "Cookie: a=b x-cookie=\"[SECRET]\"")
+        // Outside every header region the assignment cues still start their own region: on the
+        // next line, and after a header that its own closing quote already ended.
+        XCTAssertEqual(redact("Cookie: a=b\nheaders['Cookie'] = 'sid=\(S)'"), "Cookie: a=b\nheaders['Cookie'] = 'sid=[SECRET]'")
+        XCTAssertEqual(redact(#""Cookie": "a=b"; document.cookie = "sid="# + S + #"; path=/""#),
+                       #""Cookie": "a=b"; document.cookie = "sid=[SECRET]; path=/""#)
+        XCTAssertEqual(redact(#"document.cookie = "sid="# + S + #"; path=/""#), #"document.cookie = "sid=[SECRET]; path=/""#)
+    }
+
+    /// Prose and code that look a little like loose pairs stay as they are (green on main too),
+    /// and three lines main already redacts keep main's output byte for byte.
+    func testLoosePairsLeaveProseAlone() {
+        for line in ["Cookie: the header is a list of pairs, each pair is name=value, see RFC 6265",
+                     "Cookie: a = b",
+                     "Cookie: where n = 123456 and m = 7",
+                     "Cookie: session expired at t=1700000000",
+                     #"cookie = "enabled""#,
+                     #"if (cookie == "abc=def123456") {"#,
+                     #"const cookieName = "sid=abcdef123456""#,
+                     #"set_cookie = "sid=abcdef123456""#] {
+            XCTAssertEqual(redact(line), line)
+        }
+        // Already fine on main: the chain takes the comma run whole, or the encoded JSON whole.
+        XCTAssertEqual(redact("Cookie: a=b,sid=\(S)"), "Cookie: a=[SECRET]")
+        XCTAssertEqual(redact("Cookie: sid=\(S), theme=dark"), "Cookie: sid=[SECRET]")
+        XCTAssertEqual(redact("Cookie: session=%7B%22id%22%3A%22\(S)%22%7D"), "Cookie: session=[SECRET]")
+    }
+
+    /// The price of rule 13, pinned so a change to it is a decision: values after a `,` or after
+    /// one bare word are judged now. The `;` twins of the first two already redact on main.
+    func testLoosePairCostsArePinned() {
+        XCTAssertEqual(redact("Cookie: disabled, timeout=30000ms"), "Cookie: disabled, timeout=[SECRET]")
+        XCTAssertEqual(redact("Cookie: a=b, Domain=example.com"), "Cookie: a=b, Domain=[SECRET]")
+        XCTAssertEqual(redact("Cookie: the id=1234567890 was rejected"), "Cookie: the id=[SECRET] was rejected")
+        // The twins main already redacts.
+        XCTAssertEqual(redact("Cookie: disabled; timeout=30000ms"), "Cookie: disabled; timeout=[SECRET]")
+        XCTAssertEqual(redact("Cookie: a=b; Domain=example.com"), "Cookie: a=b; Domain=[SECRET]")
+    }
+
+    /// Rule 13 is linear: four times the input takes about four times as long, where a quadratic
+    /// pass would take about sixteen. The bound of 8 sits between the two, so one slow run on a
+    /// busy machine does not fail the gate. Each size is timed five times and the fastest kept.
+    func testLoosePassIsLinear() {
+        func fastest(_ s: String) -> Double {
+            var best = Double.infinity
+            for _ in 0..<5 {
+                let t0 = Date()
+                _ = CookieChain.scannerRanges(in: s)
+                best = min(best, Date().timeIntervalSince(t0))
+            }
+            return best
+        }
+        func ratio(_ unit: String, prefix: String) -> Double {
+            let reps = { (units: Int) in prefix + String(repeating: unit, count: units / unit.utf16.count) }
+            let small = fastest(reps(100_000)), large = fastest(reps(400_000))
+            return large / max(small, 1e-6)
+        }
+        let spaced = ratio("a = b, ", prefix: "Cookie: ")
+        let assigned = ratio("cookie = \"", prefix: "")
+        XCTAssertLessThan(spaced, 8, "`a = b, ` after one cue: 400k/100k time ratio \(spaced)")
+        XCTAssertLessThan(assigned, 8, "`cookie = \"` repeated: 400k/100k time ratio \(assigned)")
     }
 }
