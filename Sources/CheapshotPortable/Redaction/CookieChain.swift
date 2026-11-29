@@ -176,8 +176,9 @@ import Foundation
 ///       `grep -b`). When `curl` (any case) came earlier in the same command (the line, or lines
 ///       joined by a trailing `\`, `^` or backtick), a short-flag cluster ending in `b` counts
 ///       (`-sSLb`), the value may follow the flag with no space (`-b'...'`), and the argument is
-///       read whatever its first pair is. Without `curl`, only a lone `-b` and SP+ counts, the
-///       value must be quoted, and it must open with a tight pair (1 to 256 name units, none of
+///       read whatever its first pair is (a backtick continues a line only after a space, as in
+///       PowerShell, not after Markdown's inline `curl`). Without `curl`, only a lone `-b` and
+///       SP+ counts, the value must be quoted, and it must open with a tight pair (1 to 256 name units, none of
 ///       `/ : ? @ \ ' $ ( ) [ ] { } < >`, the first not `-`, then `=` not followed by `=`).
 ///    b. The header name as a quoted call argument: `cookie` (rule 1's word) with the same
 ///       quote on both sides, SP*, `,`, SP* with at most one line end, an opening quote Q
@@ -497,6 +498,7 @@ public enum CookieChain {
         }
         var curlInCommand = false   // `curl` seen earlier in this command (14a's bare `-b`)
         var lastOnLine: UInt16 = 0  // the line's last unit that is not SP so far (0: none)
+        var spaceBeforeLast = false // that unit starts a word (line start or SP before it)
         var i = 0
         while i < n {
             let c = u[i]
@@ -505,12 +507,16 @@ public enum CookieChain {
                 // command. The LF of a CR LF pair was decided at its CR. Carried forward, not
                 // looked back for, so a run of line breaks stays linear.
                 if !(c == 0x0A && i > 0 && u[i - 1] == 0x0D) {
-                    if !(lastOnLine == backslash || lastOnLine == 0x5E || lastOnLine == backtick) { curlInCommand = false }
+                    // A PowerShell backtick stands alone after a space; a backtick right after a
+                    // word closes Markdown inline code (`curl`) and continues nothing.
+                    let continues = lastOnLine == backslash || lastOnLine == 0x5E
+                        || (lastOnLine == backtick && spaceBeforeLast)
+                    if !continues { curlInCommand = false }
                     lastOnLine = 0
                 }
                 i += 1; continue
             }
-            if !isSP(c) { lastOnLine = c }
+            if !isSP(c) { lastOnLine = c; spaceBeforeLast = i == 0 || isSP(u[i - 1]) || isLineBreak(u[i - 1]) }
             // `curl` as a whole word in any case (`CURL`, `curl.exe`; not `libcurl`, `curl-config`).
             if asciiLower(c) == curl[0], i + 4 <= n, (0..<4).allSatisfy({ asciiLower(u[i + $0]) == curl[$0] }),
                !(i > 0 && (isASCIIWord(u[i - 1]) || u[i - 1] == minus)),
@@ -567,7 +573,16 @@ public enum CookieChain {
             }
             i += 1
         }
-        return out
+        // A cue inside a kept cue's region (a quoted value holding ` -b `) is dropped, as 13a
+        // drops an assignment cue inside a header: cutting the region there would leave the
+        // rest of the value in no region. Kept regions are disjoint, so this is linear.
+        var kept: [Cue] = []
+        var keptEnd = 0
+        for cue in out where cue.start >= keptEnd {
+            kept.append(cue)
+            keptEnd = regionEnd(u, cue, limit: n)
+        }
+        return kept
     }
 
     /// Swift: rule 13, loose pairs, over the given cues (sorted by start and disjoint, as

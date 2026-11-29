@@ -646,6 +646,8 @@ final class CookieChainTests: XCTestCase {
         XCTAssertEqual(redact("curl -sSLb 'sid=\(S)' https://example.com"), "curl -sSLb 'sid=[SECRET]' https://example.com")
         XCTAssertEqual(redact("curl -b'sid=\(S)'"), "curl -b'sid=[SECRET]'")
         XCTAssertEqual(redact("CURL -b sid=\(S)"), "CURL -b sid=[SECRET]")
+        // A flag inside another flag's quoted value does not cut that value (pre-push review).
+        XCTAssertEqual(redact("curl --cookie 'note=a -b x; sid=\(S)'"), "curl --cookie 'note=a -b x; sid=[SECRET]'")
         // A pair #80 already read as a loose pair keeps #80's wider hit (the quote with it).
         XCTAssertEqual(redact("Cookie: a=b -b 'sid=\(S)'"), "Cookie: a=b -b 'sid=[SECRET]")
     }
@@ -693,6 +695,8 @@ final class CookieChainTests: XCTestCase {
                      "git checkout -b feature/sid=\(S)",
                      "git checkout -sb 'feat=\(S)'",       // a cluster ending in b needs curl too
                      "git log -b'x=\(S)'",
+                     // A Markdown line ending in inline code is not a PowerShell continuation.
+                     "Install it with `curl`\ngit checkout -b rel=2024.11.29",
                      "curl -b cookies.txt https://example.com",
                      "curl -b ./jar.txt -c ./jar.txt https://example.com",
                      "curl -b \"$JAR\" https://example.com",

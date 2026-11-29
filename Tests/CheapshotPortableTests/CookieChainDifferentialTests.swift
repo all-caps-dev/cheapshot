@@ -230,8 +230,8 @@ final class CookieChainDifferentialTests: XCTestCase {
 
     /// The false-hit count: both redactors over every line of the repo's own prose and code.
     /// Prints each line whose output changed (the report lists them); asserts only that every
-    /// changed line holds the word `cookie` or a `-b` flag, since rules 10b, 13 and 14 start only
-    /// at a Cookie cue or a curl cookie flag.
+    /// changed line holds the word `cookie`, the word `curl` or a `-b` flag, since rules 10b, 13
+    /// and 14 start only at a Cookie cue or a curl cookie flag.
     func testRepoTextSweep() throws {
         // This file is Tests/CheapshotPortableTests/CookieChainDifferentialTests.swift.
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -255,7 +255,7 @@ final class CookieChainDifferentialTests: XCTestCase {
                 guard a != b else { continue }
                 changed += 1
                 print("sweep changed \(rel):\(n + 1)\n  main: \(a)\n  live: \(b)")
-                XCTAssertTrue(line.lowercased().contains("cookie") || line.contains("-b"), "\(rel):\(n + 1) changed with no Cookie cue")
+                XCTAssertTrue(line.lowercased().contains("cookie") || line.lowercased().contains("curl") || line.contains("-b"), "\(rel):\(n + 1) changed with no Cookie cue")
             }
         }
         print("cookie sweep: \(files.count) files, \(lines) lines, \(changed) changed")
