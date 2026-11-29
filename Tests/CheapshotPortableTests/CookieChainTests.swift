@@ -596,5 +596,134 @@ final class CookieChainTests: XCTestCase {
         let assigned = ratio("cookie = \"", prefix: "")
         XCTAssertLessThan(spaced, 8, "`a = b, ` after one cue: 400k/100k time ratio \(spaced)")
         XCTAssertLessThan(assigned, 8, "`cookie = \"` repeated: 400k/100k time ratio \(assigned)")
+        // Rule 14's cues and 13f's second reading (CHE-176 to CHE-178).
+        for (unit, prefix) in [("-b '", "curl "), ("-b a=", "curl "), ("'Cookie', '", ""), ("a=' ", "Cookie: "),
+                               (", a=' ' ", "Cookie: "), (" \\\n", "curl "), ("\r", "curl "), (" \r", "curl \\"), (" -sSLb'", "curl"),
+                               (" -", "curl"), ("=' a,", "Cookie: s")] {
+            let r = ratio(unit, prefix: prefix)
+            XCTAssertLessThan(r, 8, "\(unit.debugDescription) repeated: 400k/100k time ratio \(r)")
+        }
+    }
+
+    // MARK: Cookie sources the scanner missed (CHE-176, CHE-177, CHE-178)
+    //
+    // Each input below leaked on ce8487d and on main 85b3121 (after #80): no `Cookie:` cue for a
+    // curl flag or a call argument, and no reading of a value after a single quote and a space.
+
+    /// CHE-176: curl's `-b` and `--cookie` flags. Chrome's "Copy as cURL" writes
+    /// `-b '<pairs>'` on its own continuation line, `$'...'` when the text needs escapes.
+    func testCurlCookieFlags() {
+        XCTAssertEqual(redact("curl -b 'sid=\(S)'"), "curl -b 'sid=[SECRET]'")
+        XCTAssertEqual(redact("curl --cookie \"sid=\(S)\""), "curl --cookie \"sid=[SECRET]\"")
+        XCTAssertEqual(redact("  -b 'a=b; sid=\(S); t=\(S2)' \\"), "  -b 'a=b; sid=[SECRET]; t=[SECRET]' \\")
+        XCTAssertEqual(redact("curl -b $'sid=\(S)'"), "curl -b $'sid=[SECRET]'")
+        XCTAssertEqual(redact("curl -b \"theme=dark, sid = \(S)\" https://example.com"),
+                       "curl -b \"theme=dark, sid = [SECRET]\" https://example.com")
+        let chrome = "curl 'https://example.com/api' \\\n  -H 'accept: */*' \\\n  -b 'theme=dark; sid=\(S)' \\\n  -H 'user-agent: x'"
+        XCTAssertEqual(redact(chrome), "curl 'https://example.com/api' \\\n  -H 'accept: */*' \\\n  -b 'theme=dark; sid=[SECRET]' \\\n  -H 'user-agent: x'")
+        // Unquoted, the value is one shell word. A bare `-b` needs `curl` earlier in the same
+        // command (the line, or lines joined by a trailing `\`); `--cookie` does not.
+        XCTAssertEqual(redact("curl -b sid=\(S) https://example.com"), "curl -b sid=[SECRET] https://example.com")
+        XCTAssertEqual(redact("curl --cookie sid=\(S)"), "curl --cookie sid=[SECRET]")
+        XCTAssertEqual(redact("--cookie sid=\(S);t=\(S2) -o out"), "--cookie sid=[SECRET];t=[SECRET] -o out")
+        XCTAssertEqual(redact("curl https://example.com \\\n  -b sid=\(S)"), "curl https://example.com \\\n  -b sid=[SECRET]")
+        XCTAssertEqual(redact("curl https://example.com \\\r\n  -b sid=\(S)"), "curl https://example.com \\\r\n  -b sid=[SECRET]")
+        // No chain reads these regions, so a value with commas is judged whole there too, as in
+        // an assignment cue's region (13g).
+        XCTAssertEqual(redact("curl -b 'sid=abc,\(S)'"), "curl -b 'sid=[SECRET]'")
+        XCTAssertEqual(redact("xhr.setRequestHeader('Cookie', 'sid=abc,\(S)')"), "xhr.setRequestHeader('Cookie', 'sid=[SECRET]')")
+        // `--cookie=<pairs>`, and cmd's `^"` quoting ("Copy as cURL (cmd)").
+        XCTAssertEqual(redact("curl --cookie=sid=\(S)"), "curl --cookie=sid=[SECRET]")
+        XCTAssertEqual(redact("curl -b ^\"sid=\(S)^\""), "curl -b ^\"sid=[SECRET]\"")
+        // With `curl` in the command the argument is read whatever its first pair looks like
+        // (bot review on #81): a bracketed, colon or slash name first, or a leading space.
+        XCTAssertEqual(redact("curl -b \"cart[1]=x; sid=\(S)\""), "curl -b \"cart[1]=x; sid=[SECRET]\"")
+        XCTAssertEqual(redact("curl -b 'a:b=1; sid=\(S)'"), "curl -b 'a:b=1; sid=[SECRET]'")
+        XCTAssertEqual(redact("curl -b 'a/b=1; sid=\(S)'"), "curl -b 'a/b=1; sid=[SECRET]'")
+        XCTAssertEqual(redact("curl -b ' sid=\(S)'"), "curl -b ' sid=[SECRET]'")
+        // Clustered and attached short flags, and an upper-case `CURL`.
+        XCTAssertEqual(redact("curl -sb 'sid=\(S)'"), "curl -sb 'sid=[SECRET]'")
+        XCTAssertEqual(redact("curl -sSLb 'sid=\(S)' https://example.com"), "curl -sSLb 'sid=[SECRET]' https://example.com")
+        XCTAssertEqual(redact("curl -b'sid=\(S)'"), "curl -b'sid=[SECRET]'")
+        XCTAssertEqual(redact("CURL -b sid=\(S)"), "CURL -b sid=[SECRET]")
+        // A pair #80 already read as a loose pair keeps #80's wider hit (the quote with it).
+        XCTAssertEqual(redact("Cookie: a=b -b 'sid=\(S)'"), "Cookie: a=b -b 'sid=[SECRET]")
+    }
+
+    /// CHE-177: the header name and value as two quoted call arguments.
+    func testCookieAsACallArgument() {
+        XCTAssertEqual(redact("xhr.setRequestHeader('Cookie', 'sid=\(S)')"), "xhr.setRequestHeader('Cookie', 'sid=[SECRET]')")
+        XCTAssertEqual(redact(#"xhr.setRequestHeader("Cookie", "a=b; sid="# + S + #"")"#),
+                       #"xhr.setRequestHeader("Cookie", "a=b; sid=[SECRET]")"#)
+        XCTAssertEqual(redact("headers.set('cookie', `sid=\(S)`)"), "headers.set('cookie', `sid=[SECRET]`)")
+        XCTAssertEqual(redact(#"req.Header.Set("Cookie", "sid="# + S + "; t=" + S2 + #"")"#),
+                       #"req.Header.Set("Cookie", "sid=[SECRET]; t=[SECRET]")"#)
+        XCTAssertEqual(redact(#"conn.setRequestProperty("Cookie","sid="# + S + #"");"#),
+                       #"conn.setRequestProperty("Cookie","sid=[SECRET]");"#)
+        XCTAssertEqual(redact(#"headers = [("Cookie", "sid="# + S + #"")]"#), #"headers = [("Cookie", "sid=[SECRET]")]"#)
+        // The value on the next line, as a formatter wraps a long call.
+        XCTAssertEqual(redact("headers.append('Cookie',\n    'sid=\(S)')"), "headers.append('Cookie',\n    'sid=[SECRET]')")
+    }
+
+    /// CHE-178: a single quote, then inline whitespace, then the value: the twin of CHE-146
+    /// item 5 (`sid=" <v>`). The quote and the gap stay; only the value goes.
+    func testSingleQuoteThenGapBeforeAValue() {
+        for gap in [" ", "\t", "\u{00A0}", "\u{3000}"] {
+            XCTAssertEqual(redact("Cookie: sid='" + gap + S), "Cookie: sid='" + gap + "[SECRET]", gap.debugDescription)
+        }
+        XCTAssertEqual(redact("Cookie: sid=' \(S)'"), "Cookie: sid=' [SECRET]'")
+        XCTAssertEqual(redact("Cookie: sid=' '\(S)"), "Cookie: sid=' '[SECRET]")
+        XCTAssertEqual(redact("Cookie: a=b; sid=' \(S); c=d"), "Cookie: a=b; sid=' [SECRET]; c=d")
+        XCTAssertEqual(redact("Cookie: a=b, sid=' \(S)"), "Cookie: a=b, sid=' [SECRET]")
+        XCTAssertEqual(redact(#""Cookie": "sid=' "# + S + #"""#), #""Cookie": "sid=' [SECRET]""#)
+        XCTAssertEqual(redact("Cookie: sid='' \(S)"), "Cookie: sid='' [SECRET]")
+        // A comma run after the gap is judged whole, as rule 4 judges `sid=" abc,<v>`.
+        XCTAssertEqual(redact("Cookie: sid=' abc,\(S)"), "Cookie: sid=' [SECRET]")
+        XCTAssertEqual(redact("Cookie: sid=' abc,\(S)'"), "Cookie: sid=' [SECRET]'")
+        XCTAssertEqual(redact("xhr.setRequestHeader('Cookie', \"sid=' \(S)')\")"), "xhr.setRequestHeader('Cookie', \"sid=' [SECRET]')\")")
+        // Already redacted before: the quote goes with the value there, as on main.
+        XCTAssertEqual(redact("Cookie: sid='\(S)"), "Cookie: sid=[SECRET]")
+        XCTAssertEqual(redact("Cookie: sid=''\(S)"), "Cookie: sid=[SECRET]")
+    }
+
+    /// Text that only looks like those sources stays as it is (green before the fix too).
+    func testMissedSourcesLeaveOtherTextAlone() {
+        for line in ["git checkout -b feature-x",
+                     "git checkout -b feat=\(S)",          // a bare `-b` with no curl: not a cookie
+                     "git checkout -b feature/sid=\(S)",
+                     "git checkout -sb 'feat=\(S)'",       // a cluster ending in b needs curl too
+                     "git log -b'x=\(S)'",
+                     "curl -b cookies.txt https://example.com",
+                     "curl -b ./jar.txt -c ./jar.txt https://example.com",
+                     "curl -b \"$JAR\" https://example.com",
+                     "wget -b https://x.test/?page=\(S)",
+                     "gawk -b '{n=\(S)}'",
+                     "sed -b 's/x=\(S)/y/'",
+                     "ansible all -b -e 'ver=\(S)'",
+                     "sort -b -k2 data.txt",
+                     "x-b 'sid=\(S)'",
+                     "a-b 'sid=\(S)'",
+                     "curl -o out -b",
+                     "curl --cookie-jar jar=\(S)",
+                     "xhr.setRequestHeader('Cookie', token)",
+                     "xhr.setRequestHeader('Cookie', 'enabled')",
+                     "xhr.setRequestHeader('Cookie', 'theme=dark')",
+                     "set('Cookies', 'sid=\(S)')",
+                     "set('myCookie', 'sid=\(S)')",
+                     "set('Cookie-Policy', 'v=\(S)')",
+                     "set('my cookie', 'v=\(S)')",
+                     "Cookie: note=' hello",
+                     "Cookie: a=' b",
+                     "Cookie: note=' hello world'"] {
+            XCTAssertEqual(redact(line), line)
+        }
+        // A known limit, as for its `"` twin (testChainContinuesPastAJSONOrQuotedValue): in a
+        // header quoted with `'`, that `'` after `=` closes the header, so the value after it is
+        // outside every region.
+        let closed = "curl -H 'Cookie: sid=' \(S)'"
+        XCTAssertEqual(redact(closed), closed)
+        // The price of the `-b` guard, pinned so a change to it is a decision: `grep -b` with a
+        // quoted pair is read as curl's flag.
+        XCTAssertEqual(redact("grep -b 'sid=\(S)' app.log"), "grep -b 'sid=[SECRET]' app.log")
     }
 }
