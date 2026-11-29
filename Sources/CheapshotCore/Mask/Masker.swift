@@ -107,6 +107,28 @@ public enum Masker {
         return (try pngData(image), image.width, image.height, frames)
     }
 
+    /// The OCR `mask` runs, as one value so a test can hand `mask` lines of its own and pin what
+    /// it passes on (MaskFenceLayoutTests), with no Vision call. `checked` is the read path's
+    /// checked read at the floor; `layout` and `plain` are read at confidence 0.
+    struct OCRSource {
+        var checked: (CGImage, Float) throws -> OCR.CheckedLayout
+        var layout: (CGImage) throws -> [RenderedLine]
+        var plain: (CGImage, Bool) throws -> [OCRLine]
+        static let vision = OCRSource(
+            checked: { try OCR.recognizeLayoutChecked(image: $0, minConfidence: $1) },
+            layout: { try OCR.recognizeLayout(image: $0, minConfidence: 0) },
+            plain: { try OCR.recognize(image: $0, minConfidence: 0, languageCorrection: $1).lines })
+    }
+
+    /// Test switches for the pure half: the span attribution, and whether the backstop runs.
+    /// Production always uses `.standard`; a fuzz turns the backstop off to check the line-up
+    /// on its own against the real text output (MaskFenceLayoutTests).
+    struct FlagOptions {
+        var attribute: ([String], String) -> Set<Int> = spanLines
+        var backstop = true
+        static let standard = FlagOptions()
+    }
+
     /// Every line any of three OCR passes finds risky. Each pass sees the text differently: the
     /// layout pass (what the hook shows), plain recognition with language correction, and without
     /// it (correction can turn a token into words a rule no longer matches). Taking all three
@@ -115,11 +137,14 @@ public enum Masker {
     /// given, is the text output's own read of the same image (`mask` passes the checked read).
     public static func findBoxes(in image: CGImage, redactor: Redactor, minConfidence: Float,
                                  textOutput: [RenderedLine] = []) throws -> [MaskBox] {
-        let layout = try OCR.recognizeLayout(image: image, minConfidence: 0)
+        try findBoxes(in: image, redactor: redactor, minConfidence: minConfidence, textOutput: textOutput, ocr: .vision)
+    }
+
+    static func findBoxes(in image: CGImage, redactor: Redactor, minConfidence: Float,
+                          textOutput: [RenderedLine], ocr: OCRSource) throws -> [MaskBox] {
+        let layout = try ocr.layout(image)
         var plain: [[OCRLine]] = []
-        for correction in [true, false] {
-            plain.append(try OCR.recognize(image: image, minConfidence: 0, languageCorrection: correction).lines)
-        }
+        for correction in [true, false] { plain.append(try ocr.plain(image, correction)) }
         return boxes(layout: layout, plain: plain, textOutput: textOutput, redactor: redactor, minConfidence: minConfidence)
     }
 
@@ -134,13 +159,21 @@ public enum Masker {
     /// down one pane is read row by row here. So each pass that has a line under the floor is
     /// also read sorted without those lines, and the text output's own lines are read as they
     /// are. Every reading only adds boxes.
+    ///
+    /// CHE-148: a rendered pass (the layout pass, the text output's lines) is read with the ```
+    /// fence lines `Layout.text` puts around a monospace run (`readRendered`), so the text
+    /// output's reading is its page exactly, and a rule that consumes or names a fence line, or
+    /// starts or ends with a newline at a fence edge, is painted as it is redacted.
     static func boxes(layout: [RenderedLine], plain: [[OCRLine]], textOutput: [RenderedLine] = [],
-                      redactor: Redactor, minConfidence: Float) -> [MaskBox] {
+                      redactor: Redactor, minConfidence: Float, options: FlagOptions = .standard) -> [MaskBox] {
         func read(_ lines: [(text: String, bbox: CGRect, confidence: Float)]) -> [MaskBox] {
-            flag(lines, redactor: redactor, minConfidence: minConfidence)
+            flag(lines, redactor: redactor, minConfidence: minConfidence, options: options)
         }
         func readSorted(_ lines: [OCRLine]) -> [MaskBox] { read(Layout.sorted(lines).map { ($0.text, $0.bbox, $0.confidence) }) }
-        var boxes = read(layout.map { ($0.text, $0.bbox, $0.confidence) })
+        func readRendered(_ lines: [RenderedLine]) -> [MaskBox] {
+            renderedBoxes(lines, redactor: redactor, minConfidence: minConfidence, options: options)
+        }
+        var boxes = readRendered(layout)
         // The layout pass sorted again without its faint lines; its text keeps the indents its
         // render gave it (the text output's own render is read below).
         if layout.contains(where: { $0.confidence < minConfidence }) {
@@ -153,8 +186,44 @@ public enum Masker {
                 boxes += readSorted(pass.filter { $0.confidence >= minConfidence })
             }
         }
-        if !textOutput.isEmpty { boxes += read(textOutput.map { ($0.text, $0.bbox, $0.confidence) }) }
+        if !textOutput.isEmpty { boxes += readRendered(textOutput) }
         return dedupe(boxes)
+    }
+
+    /// A rendered pass read as `Layout.text` prints it: its lines and the ``` fence lines
+    /// between them (`Layout.textParts`), so the page `flag` redacts is the text output's page.
+    /// A fence line has no box of its own: when a hit touches one, the boxed lines next to it,
+    /// on both sides, are painted (fail closed: a hit wholly in a fence line still paints the
+    /// lines it sits between). `flag` gets each entry's index as its box and the boxes are
+    /// mapped back here.
+    static func renderedBoxes(_ lines: [RenderedLine], redactor: Redactor, minConfidence: Float,
+                              options: FlagOptions = .standard) -> [MaskBox] {
+        let parts = Layout.textParts(lines)
+        guard parts.contains(where: { $0.line == nil }) else {
+            return flag(lines.map { ($0.text, $0.bbox, $0.confidence) }, redactor: redactor,
+                        minConfidence: minConfidence, options: options)
+        }
+        let probe = parts.enumerated().map { k, p in
+            (text: p.text, bbox: CGRect(x: CGFloat(k), y: 0, width: 1, height: 1),
+             confidence: p.line.map { lines[$0].confidence } ?? Float(1))
+        }
+        var out: [MaskBox] = []
+        for b in flag(probe, redactor: redactor, minConfidence: minConfidence, options: options) {
+            let k = Int(b.rect.minX)
+            guard parts.indices.contains(k) else { continue }
+            if let i = parts[k].line {
+                out.append(MaskBox(rect: lines[i].bbox, reason: b.reason))
+                continue
+            }
+            // A fence line: the nearest boxed line before it and after it.
+            if let before = parts[..<k].last(where: { $0.line != nil })?.line {
+                out.append(MaskBox(rect: lines[before].bbox, reason: .redacted))
+            }
+            if let after = parts[(k + 1)...].first(where: { $0.line != nil })?.line {
+                out.append(MaskBox(rect: lines[after].bbox, reason: .redacted))
+            }
+        }
+        return out
     }
 
     /// The pure half of `findBoxes`: which lines to paint, given their text, box and confidence
@@ -167,13 +236,20 @@ public enum Masker {
     /// redacts but no line can be shown to hold the hit, every non-blank line is painted.
     static func flag(_ lines: [(text: String, bbox: CGRect, confidence: Float)], redactor: Redactor,
                      minConfidence: Float) -> [MaskBox] {
-        flag(lines, redactor: redactor, minConfidence: minConfidence, attribute: spanLines)
+        flag(lines, redactor: redactor, minConfidence: minConfidence, options: .standard)
     }
 
     /// The body of `flag`, with the span attribution passed in: a test hands it one that misses
     /// a hit, to show the backstop still paints the page (MaskSpanTests).
     static func flag(_ lines: [(text: String, bbox: CGRect, confidence: Float)], redactor: Redactor,
-                     minConfidence: Float, attribute: ([String], String) -> Set<Int>) -> [MaskBox] {
+                     minConfidence: Float, attribute: @escaping ([String], String) -> Set<Int>) -> [MaskBox] {
+        flag(lines, redactor: redactor, minConfidence: minConfidence, options: FlagOptions(attribute: attribute))
+    }
+
+    /// The body of `flag`, with its test switches (`FlagOptions`).
+    static func flag(_ lines: [(text: String, bbox: CGRect, confidence: Float)], redactor: Redactor,
+                     minConfidence: Float, options: FlagOptions) -> [MaskBox] {
+        let attribute = options.attribute
         let texts = lines.map(\.text)
         let single = texts.map { redactor.redact($0).text }
         var hit = zip(texts, single).map { $0 != $1 }
@@ -219,9 +295,10 @@ public enum Masker {
         // So a hit the text output finds across a faint line (`creds-begin`, `~~` at 0.2, the
         // hex) is found here too. The order and the text can still differ from the text
         // output's (a faint line can change how `Layout.sorted` groups columns, and the render
-        // adds ``` lines this never sees): `boxes` covers the order by reading each pass sorted
-        // without its faint lines and the text output's own lines; the fence lines are a known
-        // limit. `shownNonBlank`: both taken out, for a blank line the text output's pass may
+        // adds ``` lines): `boxes` covers the order by reading each pass sorted without its
+        // faint lines and the text output's own lines, and the fence lines by reading each
+        // rendered pass with them in (`renderedBoxes`, CHE-148). `shownNonBlank`: both taken
+        // out, for a blank line the text output's pass may
         // not have (the reason `nonBlank` exists) next to a faint one. Each is an extra reading,
         // not a replacement: a rule can name a blank line (`a\n\nb`, `\n\s*\n`) or a faint
         // one, so the real page, every line in it, is read too. A reading the same as another
@@ -292,7 +369,7 @@ public enum Masker {
             // The backstop, on each reading that changed: if what is painted cannot account for
             // its redaction, paint every line with text on it, every confidence (a faint line is
             // painted anyway; it is painted as redacted here).
-            if changed.contains(where: { c in
+            if options.backstop, changed.contains(where: { c in
                 unaccounted(c.texts, marked: Set(c.idx.indices.filter { hit[c.idx[$0]] }), redactor: redactor, redacted: c.redacted)
             }) {
                 for j in nonBlank { hit[j] = true }
@@ -511,11 +588,17 @@ public enum Masker {
     /// added and painted too, up to `maxRounds`. If the last re-read still finds something new,
     /// this throws rather than hand back a copy that may still show a secret.
     public static func mask(_ image: CGImage, redactor: Redactor, minConfidence: Float) throws -> MaskResult {
+        try mask(image, redactor: redactor, minConfidence: minConfidence, ocr: .vision)
+    }
+
+    static func mask(_ image: CGImage, redactor: Redactor, minConfidence: Float, ocr: OCRSource) throws -> MaskResult {
         // The same checked OCR the read path uses, cold-start retry included (CHE-24).
-        let checked = try OCR.recognizeLayoutChecked(image: image, minConfidence: minConfidence)
-        // The text output's own lines are read too: same lines, same order, same indents as the
-        // text the read path redacts (a faint line in the warm passes can reorder them).
-        let firstBoxes = try findBoxes(in: image, redactor: redactor, minConfidence: minConfidence, textOutput: checked.lines)
+        let checked = try ocr.checked(image, minConfidence)
+        // The text output's own lines are read too: same lines, same order, same indents and the
+        // same ``` fence lines as the text the read path redacts (a faint line in the warm
+        // passes can reorder them).
+        let firstBoxes = try findBoxes(in: image, redactor: redactor, minConfidence: minConfidence,
+                                       textOutput: checked.lines, ocr: ocr)
         if refusesBlank(screenshotLike: checked.screenshotLike, status: checked.status, boxes: firstBoxes) {
             throw Failure(message: blankRefusal, kind: .unconfirmed)
         }
@@ -526,7 +609,7 @@ public enum Masker {
         var boxes = firstBoxes
         var masked = try paint(image, boxes: boxes)
         for round in 1...maxRounds {
-            let again = try findBoxes(in: masked, redactor: redactor, minConfidence: minConfidence)
+            let again = try findBoxes(in: masked, redactor: redactor, minConfidence: minConfidence, textOutput: [], ocr: ocr)
             let paintedRects = boxes.map { painted($0.rect, width: image.width, height: image.height) }
             let fresh = again.filter { b in !paintedRects.contains(where: { covered(b.rect, by: $0) }) }
             if fresh.isEmpty { return MaskResult(image: masked, boxes: boxes, report: report, rounds: round) }

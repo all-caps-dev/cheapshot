@@ -256,13 +256,16 @@ rule writes (such as `[EMAIL]`) and sits next to a painted line is painted too,
 since it may be part of the same match. Known limit: with identical copies
 of a line around a hit (three or more, or two when a line of the hit reads like
 the rule's placeholder), the copy painted may not be the one
-the hit took; what shows is then exactly what the text output shows. Known
-limit: the text output adds its own ``` lines around a fenced (monospace) run,
-and mask never reads them, so a custom rule that consumes or names a fence line
-(such as `alpha\n[^\n]*\ncharlie`, with `alpha` outside the fence and `charlie`
-inside it), or that starts or ends with a newline at the first or last line of a
-fenced run (such as `bravo\n` when `bravo` is the run's last line), can be
-redacted in the text and left showing in the mask.
+the hit took; what shows is then exactly what the text output shows.
+
+The text output adds its own ``` lines around a fenced (monospace) run, and mask
+reads the page with those lines in, exactly as the text output prints it. So a
+custom rule that consumes or names a fence line (such as
+`alpha\n[^\n]*\ncharlie`, with `alpha` outside the fence and `charlie` inside
+it), or that starts or ends with a newline at the first or last line of a
+fenced run (such as `bravo\n` when `bravo` is the run's last line), is painted
+as it is redacted. A fence line is not in the image, so a hit that touches one
+also paints the lines on both sides of that fence.
 
 ## Recognition
 

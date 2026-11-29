@@ -320,14 +320,21 @@ public enum Layout {
 
     /// Joins lines, wrapping each fenced stretch in ``` fences.
     public static func text(_ lines: [RenderedLine]) -> String {
-        var parts: [String] = []
+        textParts(lines).map(\.text).joined(separator: "\n")
+    }
+
+    /// The lines of ``text(_:)``, in order: each rendered line with its index in `lines`, and
+    /// each ``` fence line this adds with `line` nil. `text` is these joined with "\n", so a
+    /// caller that reads these reads exactly the text output (`Masker` paints from them).
+    public static func textParts(_ lines: [RenderedLine]) -> [(text: String, line: Int?)] {
+        var parts: [(text: String, line: Int?)] = []
         var open = false
-        for l in lines {
-            if l.fenced && !open { parts.append("```"); open = true }
-            if !l.fenced && open { parts.append("```"); open = false }
-            parts.append(l.text)
+        for (i, l) in lines.enumerated() {
+            if l.fenced && !open { parts.append(("```", nil)); open = true }
+            if !l.fenced && open { parts.append(("```", nil)); open = false }
+            parts.append((l.text, i))
         }
-        if open { parts.append("```") }
-        return parts.joined(separator: "\n")
+        if open { parts.append(("```", nil)) }
+        return parts
     }
 }
