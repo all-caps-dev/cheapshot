@@ -59,6 +59,68 @@ final class CookieChainTests: XCTestCase {
         XCTAssertEqual(redact("Cookie: note=hello world; sid=\(S)"), "Cookie: note=hello world; sid=[SECRET]")
     }
 
+    /// CHE-146 items 5 and 6: an opening quote that never closes, with a space after it, and a
+    /// doubled opening quote. Both leaked on main: the unclosed-quote skip judged the head empty
+    /// (at the space, or inside the empty pair) and read on, leaving the value after it.
+    func testValueAfterASpaceOrADoubledQuote() {
+        // Item 5: `Cookie: sid=" <value>`. The quote and the space stay; only the value goes.
+        XCTAssertEqual(redact(#"Cookie: sid=" "# + S), #"Cookie: sid=" [SECRET]"#)
+        XCTAssertEqual(redact(#"Cookie: a=1; sid=" "# + S + "; b=2"),
+                       #"Cookie: a=1; sid=" [SECRET]; b=2"#)
+        // Item 6: `Cookie: sid=""<value>`. Both quotes stay; only the value goes.
+        XCTAssertEqual(redact(#"Cookie: sid="""# + S), #"Cookie: sid=""[SECRET]"#)
+        XCTAssertEqual(redact(#"Cookie: a=1; sid="""# + S + "; b=2"),
+                       #"Cookie: a=1; sid=""[SECRET]; b=2"#)
+        // Item 5 with OCR's other spaces (NBSP, ideographic space, a space then NBSP): the
+        // whitespace stays, the value goes. Found by the PR #72 bot review.
+        for gap in ["\u{00A0}", "\u{3000}", " \u{00A0}", "\t"] {
+            XCTAssertEqual(redact("Cookie: sid=\"" + gap + S), "Cookie: sid=\"" + gap + "[SECRET]")
+        }
+        // Items 5 and 6 together: a doubled quote then a space, or a tripled quote.
+        XCTAssertEqual(redact(#"Cookie: sid="" "# + S), #"Cookie: sid="" [SECRET]"#)
+        XCTAssertEqual(redact(#"Cookie: a=1; sid="" "# + S + "; b=2"),
+                       #"Cookie: a=1; sid="" [SECRET]; b=2"#)
+        XCTAssertEqual(redact("Cookie: sid=\"\"\"" + S), "Cookie: sid=\"\"\"[SECRET]")
+        XCTAssertEqual(redact("Cookie: sid=\"\"\u{00A0}" + S), "Cookie: sid=\"\"\u{00A0}[SECRET]")
+        // A pair holding only inline WS, then the value (second bot review on PR #72).
+        XCTAssertEqual(redact("Cookie: sid=\" \"" + S), "Cookie: sid=\" \"[SECRET]")
+        XCTAssertEqual(redact("Cookie: a=1; sid=\"\u{00A0}\" " + S + "; b=2"),
+                       "Cookie: a=1; sid=\"\u{00A0}\" [SECRET]; b=2")
+        XCTAssertEqual(redact(#"Cookie: sid=" "; b=2"#), #"Cookie: sid=" "; b=2"#)
+        // A properly closed empty value and a properly quoted value keep today's output exactly.
+        XCTAssertEqual(redact(#"Cookie: sid=""; b=2"#), #"Cookie: sid=""; b=2"#)
+        XCTAssertEqual(redact(#"Cookie: sid=""  ; b=2"#), #"Cookie: sid=""  ; b=2"#)
+        XCTAssertEqual(redact(#"Cookie: sid=""# + S + #""; b=2"#), #"Cookie: sid="[SECRET]"; b=2"#)
+        // False positives: a quote pair in plain prose, and a short word after a dangling quote.
+        for line in [#"he said "" then"#, #"a = " b"#, #"Cookie: a="" then"#, #"Cookie: a=" b"#] {
+            XCTAssertEqual(redact(line), line)
+        }
+        // Never less than main: main read on from the empty head with rule 8, so a later pair
+        // after a `'` or `"` header close was still redacted. The new head must not end the chain
+        // before it (item 5's skipped space, then item 6's doubled quote with both quote kinds).
+        let apostrophe = "'Cookie: sid=\" " + S2 + "' then; b=" + S + "'"
+        XCTAssertEqual(redact(apostrophe), "'Cookie: sid=\" [SECRET] then; b=[SECRET]")
+        let doubleQuoted = "\"Cookie\": \"sid=\"\"" + S2 + "\" ; b=" + S + "\""
+        XCTAssertEqual(redact(doubleQuoted), "\"Cookie\": \"sid=\"\"[SECRET]\" ; b=[SECRET]\"")
+        let doubledApostrophe = "'Cookie: sid=\"\"" + S2 + "' then; b=" + S + "'"
+        XCTAssertEqual(redact(doubledApostrophe), "'Cookie: sid=\"\"[SECRET] then; b=[SECRET]")
+        // Never less than main: main's rule 8 stopped at the next cue start and read that cue's
+        // chain. A new head the validator accepts must stop there too, not swallow the cue and
+        // its later pair (an empty name, so the regex pass does not catch it either). Found by a
+        // differential fuzz of this scanner against main's during review.
+        for opening in ["Cookie: sid=\"\"", "Cookie: sid=\" "] {
+            let line = opening + S + "?Cookie: =" + S2
+            XCTAssertEqual(redact(line), opening + "[SECRET]Cookie: =[SECRET]")
+        }
+        // The nested pair's value quoted after a `"` that closes: rule 6d ended the swallowing
+        // head's chain there, so only the cue's own chain reads it. (With item 5's opening the
+        // later `"` closes the first quote instead, a quoted head main reads the same way.)
+        let quoted = "Cookie: sid=\"\"" + S + "?Cookie:=\" " + S2 + "\""
+        let later = (quoted as NSString).range(of: S2)
+        XCTAssertTrue(CookieChain.scannerRanges(in: quoted).contains { NSIntersectionRange($0, later) == later },
+                      "the scanner must still read the nested cue's pair: \(quoted.debugDescription)")
+    }
+
     func testAcceptedValueTakesTheRestOfItsSegment() {
         // The card number is redacted whole, labelled SECRET: the Cookie rule runs before CARD.
         XCTAssertEqual(redact("Cookie: a=b; card=\(card)"), "Cookie: a=b; card=[SECRET]")

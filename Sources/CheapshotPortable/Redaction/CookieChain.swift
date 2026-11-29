@@ -44,7 +44,10 @@ import Foundation
 /// 4. Head: after the `=`, if the next unit is `"` and another `"` comes before the line end,
 ///    the text between them (quoted). Otherwise the longest run of value units, maybe empty,
 ///    after a `"` that never closes on the line, if one is there (`sid="<v>`: the quote stays),
-///    unless that `"` is the header's own closing quote (rule 6d).
+///    unless that `"` is the header's own closing quote (rule 6d). Inline WS (White_Space,
+///    not a line end) right after that `"` is skipped first (`sid=" <v>`, CHE-146 item 5). A head moved this way, or by rule 7's doubled
+///    quote, stops at the next cue start; reaching one, it is a hit if accepted and that cue
+///    starts its own chain (rule 8 stopped there before the fix).
 /// 5. Verdict: `Validators.secretValue` on the head's first 4096 code points (the regex's own
 ///    cap, so the verdict is the regex's). An accepted head is redacted whole, however long.
 /// 6. After an unquoted head, the first that applies:
@@ -64,6 +67,9 @@ import Foundation
 ///       stopped at the header's own closing quote the chain ends, otherwise rule 8 from there.
 /// 7. After a quoted head: an accepted head is one hit, the inside only (the quotes stay). Then
 ///    rule 9; else SP* then `;` reads the next pair; else rule 8 from after the closing quote.
+///    An empty pair, or one holding only inline WS, followed (after any inline WS and further
+///    `"`) by a value unit (`sid=""<v>`, `sid="" <v>`, `sid="""<v>`, `sid=" "<v>`, CHE-146
+///    item 6) instead reads that value as rule 4's unquoted head.
 /// 8. Resync: from s, look for a `;` before the next cue start and the line end. Found: read a
 ///    pair after it and SP*. Not found: the chain ends, and a cue at or after s starts its own.
 ///    A pair is read only right after a cue or a `;`, so prose after a refused value stays.
@@ -130,6 +136,9 @@ public enum CookieChain {
     }
     private static func isLineBreak(_ c: UInt16) -> Bool { c == 0x0A || c == 0x0D }
     private static func isSP(_ c: UInt16) -> Bool { c == 0x20 || c == 0x09 }
+    /// White_Space that is not a line end: what OCR leaves between a dangling quote and a value
+    /// (space, tab, NBSP, ideographic space). A value unit stops at any of them.
+    private static func isInlineWS(_ c: UInt16) -> Bool { isWS(c) && !isLineBreak(c) }
     private static func isNameUnit(_ c: UInt16) -> Bool { !isWS(c) && c != eq && c != semi && c != comma && c != dq }
     private static func isValueUnit(_ c: UInt16) -> Bool { !isWS(c) && c != semi && c != dq }
     /// ASCII word character. Never narrower than ICU's `\b` word class, so a cue the regex
@@ -313,6 +322,7 @@ public enum CookieChain {
                 }
                 let h0 = e + 1
                 let inCut = h0 < cutUntil
+                var unquotedStart: Int? = nil   // rule 4's start from a doubled quote (CHE-146 item 6)
 
                 // Rule 4, quoted head; then rules 7, 9 and 10.
                 if h0 < n, u[h0] == dq {
@@ -333,15 +343,32 @@ public enum CookieChain {
                             p = cueInside; continue chains
                         }
                         if let k = straddler(i0, i1) { ci = k; p = cues[k].start; continue chains }
-                        var k = i1 + 1
-                        while k < n, isSP(u[k]) { k += 1 }
-                        if k < n, u[k] == semi {
-                            k += 1
+                        // CHE-146 item 6: `sid=""<value>`, a doubled opening quote with no closing
+                        // quote after it. The empty pair is refused above; when a value unit follows
+                        // the second quote, that value is read as an unquoted head (fall through).
+                        // Inline WS and further `"` before the value are skipped too (`sid="" <v>`,
+                        // `sid="""<v>`: items 5 and 6 together). The skipped stretch holds no `;`,
+                        // line end or cue start, so the resync paths below reach the pair main's
+                        // rule 8 reached from `i1 + 1`. `sid=""; b=2` and `sid=""  ;` reach `;`
+                        // (not a value unit) and keep the path below.
+                        var vk = i1 + 1
+                        let skipLimit = nextCueStart(vk)
+                        while vk < skipLimit, isInlineWS(u[vk]) || u[vk] == dq { vk += 1 }
+                        // A pair holding only inline WS (`sid=" "<v>`) is the same OCR failure as an
+                        // empty one; it was refused above, so it takes this branch too.
+                        if (i0..<i1).allSatisfy({ isInlineWS(u[$0]) }), vk < skipLimit, isValueUnit(u[vk]) {
+                            unquotedStart = vk
+                        } else {
+                            var k = i1 + 1
                             while k < n, isSP(u[k]) { k += 1 }
-                            p = k; continue pairs
+                            if k < n, u[k] == semi {
+                                k += 1
+                                while k < n, isSP(u[k]) { k += 1 }
+                                p = k; continue pairs
+                            }
+                            if let np = resync(i1 + 1) { p = np; continue pairs }
+                            continue chains
                         }
-                        if let np = resync(i1 + 1) { p = np; continue pairs }
-                        continue chains
                     }
                 }
 
@@ -352,12 +379,33 @@ public enum CookieChain {
                 // Not the header's own closing quote (Q is `"` and the `"` closes): 6d ends the
                 // chain there, as before (`-H "Cookie: sid=" ; note=...`).
                 let headerCloses = q == dq && h0 < n && u[h0] == dq && closes(after: h0 + 1)
-                let v0 = h0 < n && u[h0] == dq && !headerCloses ? h0 + 1 : h0
+                var v0 = unquotedStart ?? (h0 < n && u[h0] == dq && !headerCloses ? h0 + 1 : h0)
+                var skippedSpace = false
+                // CHE-146 item 5: inline WS after that opening quote (`sid=" <value>`, also NBSP
+                // or an ideographic space from OCR) is skipped, so the value after it is judged
+                // instead of the empty head at the space.
+                if unquotedStart == nil, v0 > h0 {
+                    let before = v0
+                    let skipLimit = nextCueStart(v0)
+                    while v0 < skipLimit, isInlineWS(u[v0]) { v0 += 1 }
+                    skippedSpace = v0 > before
+                }
+                // A head the item 5 or item 6 fix moved past an empty one. On main that head ended
+                // at the space or between the quotes and rule 8 read on, so the chain-end paths
+                // below resync for these instead of ending, and a later pair is never lost.
+                let newStart = unquotedStart != nil || skippedSpace
                 let cueInside = nextCueStart(v0)
-                let limit = inCut ? cueInside : n
+                // A new head also stops at the next cue start: main's rule 8 stopped there and
+                // read that cue's chain, so an accepted new head must not swallow the cue.
+                let limit = inCut || newStart ? cueInside : n
                 var h1 = v0
                 while h1 < limit, isValueUnit(u[h1]) { h1 += 1 }
                 let accepted = accepts(u, v0, h1)
+                // A new head that reached a cue: a hit if accepted, then that cue's chain, as main.
+                if newStart, h1 == cueInside, h1 < n {
+                    if accepted { hit(v0, h1) }
+                    p = h1; continue chains
+                }
                 // Rule 10: inside a cut stretch, a head that reached a cue ends there.
                 if inCut, h1 == cueInside, h1 < n {
                     if accepted { hit(v0, h1) }
@@ -391,7 +439,7 @@ public enum CookieChain {
                 // 6d: the head stopped at a `"` that closes.
                 if h1 < n, u[h1] == dq, closes(after: h1 + 1) {
                     if accepted { out.append(NSRange(location: v0, length: h1 - v0)) }
-                    if q == dq { p = h1 + 1; continue chains }
+                    if q == dq, !newStart { p = h1 + 1; continue chains }
                     if let np = resync(h1 + 1) { p = np; continue pairs }
                     continue chains
                 }
@@ -402,6 +450,10 @@ public enum CookieChain {
                     while t > v0, isCloser(u[t - 1]) { t -= 1 }
                     if t > v0, u[t - 1] == qq {
                         if accepted { out.append(NSRange(location: v0, length: h1 - v0)) }
+                        if newStart {
+                            if let np = resync(h1) { p = np; continue pairs }
+                            continue chains
+                        }
                         p = h1; continue chains
                     }
                 }
@@ -421,7 +473,7 @@ public enum CookieChain {
                     j += 1
                 }
                 hit(v0, j)
-                if headerClosed { p = j + 1; continue chains }
+                if headerClosed, !newStart { p = j + 1; continue chains }
                 if let np = resync(j) { p = np; continue pairs }
                 continue chains
             }
