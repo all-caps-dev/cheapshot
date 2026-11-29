@@ -506,22 +506,24 @@ final class JPEGScanVerifierTests: XCTestCase {
     /// Seeded, 500 mutations per class per file. Insertions before EOI and deletions from the end
     /// of the scan must all be refused; a one-bit flip inside the scan is usually a coefficient
     /// change, out of scope by design, so its accepted count is printed, not asserted.
-    /// Default: the three small sizes. CHEAPSHOT_LARGE_FUZZ=1: the whole corpus.
+    /// Default (every `swift test`): the three small sizes at quality 0.5 and 1.0, 24 files.
+    /// CHEAPSHOT_LARGE_FUZZ=1: all 140 files (run it with -c release; it walks gigabytes).
     func testTamperSweep() throws {
         let large = ProcessInfo.processInfo.environment["CHEAPSHOT_LARGE_FUZZ"] == "1"
-        let files = try corpus().filter { large || $0.w * $0.h <= 37 * 23 }
+        let files = try corpus().filter { large || ($0.w * $0.h <= 37 * 23 && ($0.label.hasSuffix("q0.5") || $0.label.hasSuffix("q1.0"))) }
         let perClass = 500
+        let chunks = 10   // each file's 500 split into 10 seeded jobs, so one big file is not one core's work
         struct Tally { var insertText = 0, insertRaw = 0, delete = 0, flips = 0, flipsAccepted = 0; var leaks: [String] = [] }
-        var tallies = [Tally](repeating: Tally(), count: files.count)
+        var tallies = [Tally](repeating: Tally(), count: files.count * chunks)
         tallies.withUnsafeMutableBufferPointer { out in
-            DispatchQueue.concurrentPerform(iterations: files.count) { n in
-                let file = files[n]
-                var rng = SplitMix64(seed: 0xC4E145 &+ UInt64(n))
+            DispatchQueue.concurrentPerform(iterations: files.count * chunks) { job in
+                let file = files[job / chunks]
+                var rng = SplitMix64(seed: 0xC4E145 &+ UInt64(job))
                 var t = Tally()
                 func accepted(_ bytes: [UInt8]) -> Bool { (try? JPEGScanVerifier.verify(Data(bytes))) != nil }
                 let head = Array(file.bytes[..<file.eoi])
                 let scanLength = file.eoi - file.scanStart
-                for k in 0..<perClass {
+                for k in (job % chunks * perClass / chunks)..<((job % chunks + 1) * perClass / chunks) {
                     let n1 = Int(rng.next() % 64) + 1
                     let text = (0..<n1).map { _ in UInt8(0x20 + rng.next() % 95) }
                     if accepted(head + text + H.eoi) { t.leaks.append("\(file.label) insert text #\(k) (\(n1) bytes)") } else { t.insertText += 1 }
@@ -535,7 +537,7 @@ final class JPEGScanVerifierTests: XCTestCase {
                     t.flips += 1
                     if accepted(flipped) { t.flipsAccepted += 1 }
                 }
-                out[n] = t
+                out[job] = t
             }
         }
         let sum = tallies.reduce(into: Tally()) { s, t in
