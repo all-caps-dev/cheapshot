@@ -572,7 +572,8 @@ final class LayoutTests: XCTestCase {
 
     // MARK: - CHE-140: edges from the stored fields
 
-    /// `columns` and `readingOrder` take a box's edges from its stored origin and size, the way
+    /// `columns`, `readingOrder`, `monospaceRuns` and `render` take a box's edges from its stored
+    /// origin and size (off Apple; on Apple, CoreGraphics' own), the way
     /// CoreGraphics does, not from `CGRect.minX`/`maxX`/`minY`, which swift-corelibs-foundation
     /// computes differently for a NaN width (the Windows failure in
     /// `testNonFiniteSpanRidesWithTheLastColumn`). A NaN width keeps its finite left edge; a

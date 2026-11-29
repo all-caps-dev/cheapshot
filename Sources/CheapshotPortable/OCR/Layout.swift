@@ -124,7 +124,7 @@ public enum Layout {
     }
 
     /// The stored-field form of `edges`, used where CoreGraphics is absent. Internal so macOS
-    /// tests can check it against CoreGraphics (`testStoredEdgesAreMacCoreGraphicsEdges`).
+    /// tests can check it against CoreGraphics (`LayoutMainOracleTests.testEdgesAreCoreGraphicsEdges`, macOS only).
     static func storedEdges(_ b: CGRect) -> (lo: CGFloat, hi: CGFloat, top: CGFloat) {
         let x = b.origin.x, w = b.size.width
         let y = b.origin.y, h = b.size.height
