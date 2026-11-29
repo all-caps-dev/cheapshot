@@ -1,0 +1,10 @@
+Cookie: flag; sid=[SECRET]
+Cookie: a=b;; sid=[SECRET]
+Cookie: prefs={"theme":"dark","n":1}; sid=[SECRET]
+Cookie: note=hello world; sid=[SECRET]
+Cookie: a=b; card=[SECRET]
+Cookie: a=; next=https://x/?Cookie:sid=[SECRET]
+Cookie: the header is a list of pairs; each pair is name=value
+curl -H 'cookie: sid=[SECRET]; theme=dark' https://example.com/a
+curl -H "Cookie: sid=[SECRET]" https://example.com/a; FOO=barbaz123 cmd
+{'Cookie': 'a=b; sid=[SECRET]', 'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64)'}

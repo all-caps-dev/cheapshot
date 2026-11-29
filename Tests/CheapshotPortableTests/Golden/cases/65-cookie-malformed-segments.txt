@@ -1,0 +1,10 @@
+Cookie: flag; sid=7f3a9c21d04e⟦⟧b85a6f31c2d9
+Cookie: a=b;; sid=7f3a9c21d04e⟦⟧b85a6f31c2d9
+Cookie: prefs={"theme":"dark","n":1}; sid=7f3a9c21d04e⟦⟧b85a6f31c2d9
+Cookie: note=hello world; sid=7f3a9c21d04e⟦⟧b85a6f31c2d9
+Cookie: a=b; card=411111⟦⟧ 1111111111
+Cookie: a=; next=https://x/?Cookie:sid=7f3a9c21d04e⟦⟧b85a6f31c2d9
+Cookie: the header is a list of pairs; each pair is name=value
+curl -H 'cookie: sid=Zq7Wx9Kp3Lm5⟦⟧Nb8Vc2Xy4Rt6; theme=dark' https://example.com/a
+curl -H "Cookie: sid=7f3a9c21d04e⟦⟧b85a6f31c2d9" https://example.com/a; FOO=barbaz123 cmd
+{'Cookie': 'a=b; sid=7f3a9c21d04e⟦⟧b85a6f31c2d9 0123456789ab⟦⟧cdef01234567', 'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64)'}

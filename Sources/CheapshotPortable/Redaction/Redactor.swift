@@ -67,7 +67,8 @@ public struct Redactor {
         var text = input
         var report = RedactionReport()
         // Early fence-free reading (see ``FenceTrack``): only when a custom rule could cross a
-        // fence, so builtin-only redaction costs exactly what it did before.
+        // fence, so builtin-only redaction costs exactly what it did before. A rule's late hits
+        // (``Rule/lateMatcher``) create the track below when there are any.
         var track: FenceTrack? = compiled.contains(where: \.readsPastFences) && FenceFreeView.mayHaveFence(input)
             ? FenceTrack() : nil
         for (index, c) in compiled.enumerated() {
@@ -88,6 +89,20 @@ public struct Redactor {
                 where !plainNow.contains(r) {
                     let ns = NSRange(r, in: text)
                     track?.pending.append(.init(start: ns.location, end: NSMaxRange(ns), name: c.rule.name, order: index))
+                }
+            }
+            // Late hits (``Rule/lateMatcher``, the Cookie scanner): read on the same text as the
+            // plain hits and recorded the same way as the early fence-free hits above, so they
+            // are replaced only at the end. Every later rule reads exactly the text it reads
+            // without them, so the end result hides at least what the plain passes hide.
+            if let late = c.rule.lateMatcher {
+                let plainNow = Set(plainHits.map { NSRange($0, in: text) })
+                let extra = late(text).filter { $0.length > 0 && !plainNow.contains($0) && Range($0, in: text) != nil }
+                if !extra.isEmpty {
+                    if track == nil { track = FenceTrack() }
+                    for r in extra {
+                        track?.pending.append(.init(start: r.location, end: NSMaxRange(r), name: c.rule.name, order: index))
+                    }
                 }
             }
             Self.replace(plainHits, with: c.rule.name, in: &text, report: &report, track: &track)
@@ -129,7 +144,8 @@ public struct Redactor {
         return (text, report)
     }
 
-    /// Swift: the early fence-free hits of the custom rules, kept in step with the text until
+    /// Swift: the early fence-free hits of the custom rules, and the late hits of a rule with a
+    /// ``Rule/lateMatcher`` (the Cookie scanner), kept in step with the text until
     /// they are replaced at the end of ``redact(_:)``. All offsets are UTF-16 in the text as it
     /// is now; every ``replace(_:with:in:report:track:)`` moves them.
     ///
