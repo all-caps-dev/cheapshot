@@ -228,4 +228,59 @@ final class CookieChainTests: XCTestCase {
         XCTAssertEqual(CookieChain.ranges(in: "Cookie: a=b; sid=" + S), [NSRange(location: 17, length: 24)])
         XCTAssertEqual(CookieChain.ranges(in: "no header here"), [])
     }
+
+    /// Never less than the regex alone, through the whole redactor: a small in-repo differential.
+    /// The same builtins with every `lateMatcher` stripped redact exactly as before the scanner
+    /// (the Cookie rule's own pass is the regex). On seeded lines that mix Cookie headers with
+    /// other rules' cue words and values, the full output must be the stripped output with some
+    /// stretches turned into tokens: its literal text, in order, must match the stripped output
+    /// around tokens, so nothing the stripped run hid shows. Inputs hold no `[` or `]`, so a
+    /// literal piece can never line up with a token of the stripped output.
+    func testLateHitsNeverShowWhatTheRegexPassHid() throws {
+        let stripped = Rule.builtin.map {
+            Rule(name: $0.name, pattern: $0.pattern, options: $0.options, validator: $0.validator,
+                 retryShorter: $0.retryShorter, replacesCaptureGroup: $0.replacesCaptureGroup,
+                 matcher: $0.matcher, rescansValues: $0.rescansValues)
+        }
+        XCTAssertTrue(Rule.builtin.contains { $0.lateMatcher != nil }, "no builtin has late hits: nothing to compare")
+        let full = Redactor(), plain = Redactor(rules: stripped)
+        let token = try NSRegularExpression(pattern: #"\[[A-Z0-9_]+\]"#)
+        let m = Self.m
+        let values = [S, S2, M, card, Self.assemble("123456" + m + "78901"), Self.assemble("bob@" + m + "example.org"),
+                      Self.assemble("AKIA" + m + "IOSFODNN7EXAMPLE"), Self.assemble("123-45-" + m + "6789"), "dark", ""]
+        // The first eight are each followed by a value now and then: starts and malformed segments.
+        let frags = ["Cookie: ", "\"Cookie\": \"", "'Cookie': '", "?Cookie:", "flag; sid=", "HttpOnly; a=",
+                     "note=hello world; sid=", "prefs={\"a\":1}; sid=", "-H 'Cookie: ", "Set-Cookie: ",
+                     "account", "acct", "a/c", "routing", "token", "password", "flag", "note", "sid", "after the timeout",
+                     "; ", ";", " ", "=", "=", ", ", "\"", "'", "://", "{", "}", ":", "-", "\u{A0}"] + values
+        var state: UInt64 = 0xD1FF
+        func next(_ n: Int) -> Int {
+            state ^= state << 13; state ^= state >> 7; state ^= state << 17
+            return Int(state % UInt64(n))
+        }
+        var widened = 0
+        for i in 0..<600 {
+            var s = "Cookie: "
+            for _ in 0..<(2 + next(12)) {
+                s += next(3) == 0 ? frags[next(8)] + values[next(values.count)] : frags[next(frags.count)]
+            }
+            let a = plain.redact(s).text, b = full.redact(s).text
+            if a == b { continue }
+            widened += 1
+            // b's literal pieces, joined by "one or more characters" where b has a token.
+            let ns = b as NSString
+            var pattern = "^", last = 0
+            for t in token.matches(in: b, range: NSRange(location: 0, length: ns.length)) {
+                pattern += NSRegularExpression.escapedPattern(for: ns.substring(with: NSRange(location: last, length: t.range.location - last))) + "(.+?)"
+                last = NSMaxRange(t.range)
+            }
+            pattern += NSRegularExpression.escapedPattern(for: ns.substring(from: last)) + "$"
+            let re = try NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators])
+            if re.firstMatch(in: a, range: NSRange(location: 0, length: (a as NSString).length)) == nil {
+                XCTFail("case \(i): the full output shows text the regex pass hid\n in:    \(s.debugDescription)\n plain: \(a.debugDescription)\n full:  \(b.debugDescription)")
+                return
+            }
+        }
+        print("cookie late hits: \(widened) of 600 lines widened"); XCTAssertGreaterThan(widened, 30, "too few lines where the late hits changed anything")
+    }
 }

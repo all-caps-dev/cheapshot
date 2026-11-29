@@ -104,10 +104,11 @@ public enum CookieChain {
     /// ``referencePattern``.
     static let valuePattern = #"(?:"([^"\r\n]{0,4096})"|([^;\s"]{0,4096}))"#
 
-    /// The chained regex this scanner replaced, kept byte for byte as the rule's `pattern`
-    /// (documentation, and the key `Redactor` uses to tell a builtin) and as the oracle for the
-    /// superset test. The first pair follows "Cookie:"; each later one is chained with \G (the
-    /// end of the previous match) and a ";".
+    /// The Cookie rule's own pass, as its `pattern`: the chained regex, unchanged from before the
+    /// scanner, so it is also the key `Redactor` uses to tell a builtin, the floor in
+    /// ``ranges(in:)`` and the oracle for the superset test. The first pair follows "Cookie:";
+    /// each later one is chained with \G (the end of the previous match) and a ";". The scanner
+    /// adds its hits as late hits, after every rule.
     public static let referencePattern =
         #"(?:(?<!Set-)\bCookie["']?[ \t]*:[ \t]*["']?|\G(?<=.)[ \t]*;[ \t]*)[^\s=;,"]{1,256}="# + valuePattern
 
@@ -234,7 +235,9 @@ public enum CookieChain {
     /// `ranges` holds the oracle's values by construction.
     static func scannerRanges(in text: String) -> [NSRange] {
         let u = Array(text.utf16)
-        return scannerRanges(u, cues(in: u))
+        let cues = cues(in: u)
+        if cues.isEmpty { return [] }
+        return scannerRanges(u, cues)
     }
 
     /// Swift: rules 1 to 11, over the cues of rule 1.
