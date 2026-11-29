@@ -142,6 +142,23 @@ under the floor as well as redacted ones, but it finds them with the same OCR,
 so it cannot cover text OCR missed, and on an image that read blank it paints
 nothing. Have a person look at the masked copy before it is shared.
 
+`cheapshot mask` paints every line a hit touches, including a custom rule
+whose match spans three or more lines, a rule that names a blank line, and a
+two-line secret with a blank OCR line between its halves; a blank line inside
+a hit is painted too. When the lines left showing do not all come through the
+redaction unchanged, it paints every line with text on it; when the stretch
+between the first and last changed line is too long to line up (more than
+about 2,000 lines), it paints every line in it, blank ones included. Version
+0.6.0 and earlier painted none of those multi-line cases: the text output
+redacted them, and the masked copy left them showing.
+
+On a page whose redaction removed lines, a line that contains a placeholder a
+rule writes (such as `[EMAIL]`) and sits next to a painted line is painted too,
+since it may be part of the same match. Known limit: with identical copies
+of a line around a hit (three or more, or two when a line of the hit reads like
+the rule's placeholder), the copy painted may not be the one
+the hit took; what shows is then exactly what the text output shows.
+
 ## Recognition
 
 `--min-conf <f>` sets the confidence floor for a recognized line; the default

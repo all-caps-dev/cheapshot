@@ -263,7 +263,8 @@ public enum Masker {
     /// does not. A line can match more than one way (`x` above a hit and `x` below it, with the
     /// redacted page holding one `x`), so the matching is done twice, once favouring the
     /// earliest lines and once the latest, and a line counts as unchanged only when both match
-    /// it. Known limit: with three or more byte-identical copies of a line around a hit, the
+    /// it. Known limit: with byte-identical copies of a line around a hit (three or more, or two
+    /// when a line of the hit reads like the rule's placeholder, which the head trim then skips), the
     /// copy painted can be a different one from the copy the hit took; what shows is then byte
     /// for byte what the text output shows, so nothing is revealed, but it may be the wrong
     /// copy of it. Lines are compared as UTF-8 bytes, so an NFC line never matches its NFD twin. When
