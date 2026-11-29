@@ -106,7 +106,10 @@ public enum Layout {
     /// while macOS keeps the finite ones (CI on #77), so no hand-written formula matches both.
     ///
     /// Elsewhere (swift-corelibs-foundation on Windows and Linux) `minX` turns a finite left edge
-    /// into NaN when the width is NaN, which moves the line in the reading order (CHE-140). There
+    /// into NaN when the width is NaN, which moves the line in the reading order and shifts a
+    /// fenced run's indents (CHE-140). Every edge `Layout` reads comes from here: `columns` and
+    /// `readingOrder` (spans, rows, left edges), `monospaceRuns` (the voters' span and the
+    /// passenger checks against it) and `render` (the block's left edge and each indent). There
     /// the edges are read from the stored origin and size the way macOS CoreGraphics computes
     /// them: standardize a negative size first, then add. `(x + w) + (-w)` is not always `x` in
     /// floating point; it is what CoreGraphics returns, so it is kept as written.

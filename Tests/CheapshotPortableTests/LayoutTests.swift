@@ -588,4 +588,27 @@ final class LayoutTests: XCTestCase {
         XCTAssertEqual(negative.hi, 10, "a negative width was not standardized on the right")
         XCTAssertEqual(negative.top, 3, "a negative height was not standardized on the top")
     }
+
+    /// `monospaceRuns` and `render` read edges through `Layout.edges` too, so a fenced run's
+    /// indentation is macOS's on every platform. A NaN-width line with a Vision cell width still
+    /// votes, and macOS keeps its finite left edge, one cell left of the block: it sets the
+    /// block's left edge and every other line indents one cell further. swift-corelibs reads that
+    /// line's `minX` as NaN, and before the fix the block's left edge fell back to x = 100,
+    /// dropping one space from every indent (103 of 20,000 fuzz pages differed on Windows).
+    func testNaNWidthVoterSetsTheRunsLeftEdgeAsOnMacOS() {
+        let lines = [
+            OCRLine(text: "nan width", bbox: CGRect(x: 92, y: 0, width: CGFloat.nan, height: 16),
+                    confidence: 0.9, cellWidth: 8),
+            mono("def main():", x: 100, y: 16),
+            mono("x = compute()", x: 132, y: 32),
+            mono("return x", x: 132, y: 48),
+        ]
+        XCTAssertNotNil(Layout.vote(lines[0]), "precondition: the NaN-width line votes")
+        XCTAssertEqual(Layout.monospaceRuns(Layout.sorted(lines)), [0..<4], "precondition: one run over all four")
+        let r = Layout.render(lines)
+        XCTAssertEqual(r.map(\.text), ["nan width", " def main():", "     x = compute()", "     return x"],
+                       "the NaN-width voter's finite left edge did not set the run's left edge")
+        XCTAssertTrue(r.allSatisfy(\.fenced))
+        XCTAssertEqual(Layout.text(r), "```\nnan width\n def main():\n     x = compute()\n     return x\n```")
+    }
 }
