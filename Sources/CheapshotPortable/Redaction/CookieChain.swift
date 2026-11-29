@@ -82,7 +82,15 @@ import Foundation
 ///    first cue start is judged alone (a hit if accepted, trailing WS dropped), and scanning
 ///    resumes at that cue. Inside a cut stretch a head stops at the next cue start too, and no
 ///    head is judged whole again, so each unit is judged at most twice. A cue inside an
-///    accepted head is ignored, as the regex did.
+///    accepted head is ignored, as the regex did; rule 10b reads it.
+/// 10b. Second reading (CHE-175): when an accepted head, quoted or not, kept a cue start
+///    inside it, the text is read again under rules 1 to 11 with rule 10's cut applied to every
+///    head that holds a cue start, accepted or refused, and those hits are added to the first
+///    reading's (overlaps merged). The nested cue then reads its own value: in
+///    `Cookie: sid=" <v> Cookie:=" <v2>"` the quoted head ` <v> Cookie:=` is accepted and its
+///    closing quote is the nested pair's opening one, so `<v2>` lay after the head and the
+///    first reading never judged it. The first reading is unchanged and a union only adds, so
+///    the scanner never redacts less than rules 1 to 11 alone.
 /// 11. Output: ranges sorted, disjoint, non-empty, none holding LF or CR, so the rule never
 ///    joins two lines.
 /// 12. Floor, for ``ranges(in:)`` only: every value the regex (``referencePattern``) accepts is
@@ -102,7 +110,8 @@ import Foundation
 /// looks past the next cue start (`Cookie: ` repeated would be quadratic without that bound). A
 /// failed closing-quote search in rule 4 runs to the line end, and the next one on that line
 /// would have to start at a `"` it already passed, so it fails at most once per line. Verdict
-/// input is capped at 4096 code points.
+/// input is capped at 4096 code points. Rule 10b's second reading is one more such pass, run
+/// only when the first kept a cue inside an accepted head.
 ///
 /// With the floor (rule 12), ``ranges(in:)`` is a superset of the regex by construction, also for
 /// values longer than 4096 code points, where the regex resumed mid-value.
@@ -241,9 +250,9 @@ public enum CookieChain {
         return union(scannerRanges(u, cues), referenceValues(in: text))
     }
 
-    /// Swift: rules 1 to 11 alone, with no floor: the Cookie rule's late hits (its own regex pass
-    /// already holds the floor's values). The superset test aims here too: with the floor,
-    /// `ranges` holds the oracle's values by construction.
+    /// Swift: rules 1 to 11 (and 10b) alone, with no floor: the Cookie rule's late hits (its own
+    /// regex pass already holds the floor's values). The superset test aims here too: with the
+    /// floor, `ranges` holds the oracle's values by construction.
     static func scannerRanges(in text: String) -> [NSRange] {
         let u = Array(text.utf16)
         let cues = cues(in: u)
@@ -251,14 +260,32 @@ public enum CookieChain {
         return scannerRanges(u, cues)
     }
 
-    /// Swift: rules 1 to 11, over the cues of rule 1.
+    /// Swift: rules 1 to 11, over the cues of rule 1, with rule 10b's second reading unioned in
+    /// when the first reading kept a cue inside an accepted head.
     private static func scannerRanges(_ u: [UInt16], _ cues: [Cue]) -> [NSRange] {
         let n = u.count
         // Rule 3's name end for every position, built in one backward pass: the first unit at or
-        // after i that is not a name unit (n at the end).
+        // after i that is not a name unit (n at the end). Both readings share it.
         var nameStop = [Int](repeating: n, count: n + 1)
         var b = n - 1
         while b >= 0 { nameStop[b] = isNameUnit(u[b]) ? nameStop[b + 1] : b; b -= 1 }
+        // The first reading is main's scanner, unchanged.
+        var keptCue = false
+        let first = scan(u, cues, nameStop, cutAccepted: false, keptCue: &keptCue)
+        guard keptCue else { return first }
+        // Rule 10b (CHE-175): read again, cutting accepted heads at a cue too, and add those
+        // hits. A union never takes a range away, so nothing the first reading hid shows.
+        var unused = false
+        return union(first, scan(u, cues, nameStop, cutAccepted: true, keptCue: &unused))
+    }
+
+    /// Swift: one forward reading under rules 1 to 11. With `cutAccepted` (rule 10b's second
+    /// reading) a head that holds a cue start is cut at it whatever its verdict, not only when it
+    /// is refused. `keptCue` is set when an accepted head kept a cue start inside it (the case
+    /// rule 10b reads again).
+    private static func scan(_ u: [UInt16], _ cues: [Cue], _ nameStop: [Int], cutAccepted: Bool,
+                             keptCue: inout Bool) -> [NSRange] {
+        let n = u.count
         var out: [NSRange] = []
         var ci = 0              // index of the next cue to consider
         var p = 0               // scan position
@@ -335,7 +362,9 @@ public enum CookieChain {
                             if accepts(u, i0, cueInside) { hit(i0, cueInside) }
                             p = cueInside; continue chains
                         }
-                        if accepts(u, i0, i1) {
+                        let quotedAccepted = accepts(u, i0, i1)
+                        if quotedAccepted, cueInside < i1, !cutAccepted { keptCue = true }
+                        if quotedAccepted, !(cutAccepted && cueInside < i1) {
                             out.append(NSRange(location: i0, length: i1 - i0))
                         } else if cueInside < i1 {
                             cutUntil = i1
@@ -411,8 +440,10 @@ public enum CookieChain {
                     if accepted { hit(v0, h1) }
                     p = h1; continue chains
                 }
-                // Rule 10: a refused head that holds a cue start begins a cut stretch.
-                if !accepted, !inCut, cueInside < h1 {
+                // Rule 10: a refused head that holds a cue start begins a cut stretch. In rule
+                // 10b's second reading an accepted one does too.
+                if accepted, !inCut, cueInside < h1, !cutAccepted { keptCue = true }
+                if !accepted || cutAccepted, !inCut, cueInside < h1 {
                     cutUntil = h1
                     if accepts(u, v0, cueInside) { hit(v0, cueInside) }
                     p = cueInside; continue chains

@@ -195,6 +195,13 @@ final class RedactorTests: XCTestCase {
             String(repeating: "Cookie:", count: n / 7),
             String(repeating: "'Cookie':'", count: n / 10),
             "Cookie: a=" + String(repeating: "://Cookie:", count: n / 10),
+            // CHE-175: rule 10b's second reading, run when an accepted head keeps a cue. One
+            // quoted head full of cues, one unquoted, and heads whose closing quote opens the
+            // next nested pair, again and again.
+            "Cookie: a=\"x1" + String(repeating: "-Cookie:=x1", count: n / 11) + "\"",
+            "Cookie: a=x1" + String(repeating: "-Cookie:=x1", count: n / 11),
+            "Cookie: sid=\" " + String(repeating: "x1y2z3 Cookie:=\" ", count: n / 17),
+            "Cookie: sid=" + String(repeating: "x1y2z3?Cookie: a=1; b=\"", count: n / 23),
             // CS-05 gap 5: the key-context OPENAI_KEY rule's lookbehind.
             String(repeating: "key sk-", count: n / 7),
             String(repeating: "api_key: 'sk-a ", count: n / 15),
