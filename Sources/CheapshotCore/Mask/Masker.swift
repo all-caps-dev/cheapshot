@@ -203,7 +203,7 @@ public enum Masker {
     /// A fence line has no box of its own: when a hit touches one, the boxed lines next to it,
     /// on both sides, are painted, and so is the nearest line at or above `minConfidence` on each
     /// side (fail closed: a hit wholly in a fence line still paints the lines it sits between).
-    /// `flag` gets each entry's index as its box and the boxes are mapped back here.
+    /// `flagged` hands back each hit's index in `parts`, mapped to its line here (CHE-150).
     static func renderedBoxes(_ lines: [RenderedLine], redactor: Redactor, minConfidence: Float,
                               options: FlagOptions = .standard) -> [MaskBox] {
         let parts = Layout.textParts(lines)
@@ -211,10 +211,9 @@ public enum Masker {
             return flag(lines.map { ($0.text, $0.bbox, $0.confidence) }, redactor: redactor,
                         minConfidence: minConfidence, options: options)
         }
-        let probe = parts.enumerated().map { k, p in
-            (text: p.text, bbox: CGRect(x: CGFloat(k), y: 0, width: 1, height: 1),
-             confidence: p.line.map { lines[$0].confidence } ?? Float(1))
-        }
+        // Every part, fence lines included, in page order. A fence line carries confidence 1,
+        // so it is never a low-confidence entry of its own.
+        let probe = parts.map { p in (text: p.text, confidence: p.line.map { lines[$0].confidence } ?? Float(1)) }
         // The nearest boxed line on one side of part `k`, optionally only one at or above the
         // floor. Returns its index in `lines`.
         func nearestPart(_ k: Int, before: Bool, floorOnly: Bool) -> Int? {
@@ -226,11 +225,9 @@ public enum Masker {
             return nil
         }
         var out: [MaskBox] = []
-        for b in flag(probe, redactor: redactor, minConfidence: minConfidence, options: options) {
-            let k = Int(b.rect.minX)
-            guard parts.indices.contains(k) else { continue }
+        for (k, reason) in flagged(probe, redactor: redactor, minConfidence: minConfidence, options: options) {
             if let i = parts[k].line {
-                out.append(MaskBox(rect: lines[i].bbox, reason: b.reason))
+                out.append(MaskBox(rect: lines[i].bbox, reason: reason))
                 continue
             }
             // A fence line: the nearest boxed line before it and after it, whatever its
@@ -277,9 +274,19 @@ public enum Masker {
         flag(lines, redactor: redactor, minConfidence: minConfidence, options: FlagOptions(attribute: attribute))
     }
 
-    /// The body of `flag`, with its test switches (`FlagOptions`).
+    /// `flag` with its test switches (`FlagOptions`): `flagged`, each entry given its own line's box.
     static func flag(_ lines: [(text: String, bbox: CGRect, confidence: Float)], redactor: Redactor,
                      minConfidence: Float, options: FlagOptions) -> [MaskBox] {
+        flagged(lines.map { ($0.text, $0.confidence) }, redactor: redactor, minConfidence: minConfidence, options: options)
+            .map { MaskBox(rect: lines[$0.index].bbox, reason: $0.reason) }
+    }
+
+    /// The body of `flag`: which lines to paint, as indexes into `lines` with the reason, at most
+    /// one entry per line, indexes rising. No box goes in and none comes out, so a caller that
+    /// reads lines `flag` cannot box (the ``` fence lines in `renderedBoxes`, a PDF text layer)
+    /// gets each hit's line back as a number, never decoded from a rect (CHE-150).
+    static func flagged(_ lines: [(text: String, confidence: Float)], redactor: Redactor,
+                        minConfidence: Float, options: FlagOptions = .standard) -> [(index: Int, reason: MaskReason)] {
         let attribute = options.attribute
         let texts = lines.map(\.text)
         let single = texts.map { redactor.redact($0).text }
@@ -406,10 +413,10 @@ public enum Masker {
                 for j in nonBlank { hit[j] = true }
             }
         }
-        var out: [MaskBox] = []
+        var out: [(index: Int, reason: MaskReason)] = []
         for (i, l) in lines.enumerated() {
-            if hit[i] { out.append(MaskBox(rect: l.bbox, reason: .redacted)) }
-            else if l.confidence < minConfidence { out.append(MaskBox(rect: l.bbox, reason: .lowConfidence)) }
+            if hit[i] { out.append((i, .redacted)) }
+            else if l.confidence < minConfidence { out.append((i, .lowConfidence)) }
         }
         return out
     }
