@@ -33,11 +33,12 @@
 # A read that does not finish in time (CHE-144) is never passed through: Claude Code kills a hook
 # at the 120 s timeout in hooks.json and then runs the Read raw, so the hook gives all its binary
 # runs together a 100 s budget and stops the binary (and its children) when that is spent. Then,
-# and when the binary itself says Vision ran out of time (its own deadline or budget, PR #58), the
-# hook answers "ask" for an image and a PDF alike: Claude Code asks the user "cheapshot can't read
-# this PDF in time. Send it anyway?" (the real format name), and a system message says why and how
-# to run cheapshot directly. With CHEAPSHOT_STRICT=1 it is a plain deny with that hint. Neither is
-# recorded as a pass-through.
+# for an image or a PDF, and when the binary itself says Vision ran out of time on a PDF (its own
+# deadline or budget, PR #58), the hook answers "ask": Claude Code asks the user "cheapshot can't
+# read this PDF in time. Send it anyway?" (the real format name), and a system message says why
+# and how to run cheapshot directly. The binary's own timeout on an image keeps the image deny
+# above. With CHEAPSHOT_STRICT=1 every timeout is a plain deny with that hint. None is recorded as
+# a pass-through.
 #
 # Every pass-through of an image or PDF is recorded in the ledger as a zero-token line with a
 # reason and no path (`cheapshot --note-passthrough <reason>`). Needs jq.
@@ -195,7 +196,7 @@ bounded() {
 # True when the binary's stderr (on stdin) says Vision ran out of time: its own per-request
 # deadline or its per-read budget (PR #58, CHE-135), or an earlier request that never returned.
 # The binary prints "cheapshot: <path>: vision: ..." for an image and "cheapshot: vision: ..." for
-# a PDF page. The path must be exactly the one the hook passed, and the rest must start with one
+# a PDF page; the path-free form counts only for a .pdf name. The path must be exactly the one the hook passed, and the rest must start with one
 # of the known messages, so a file name that carries those words cannot turn another error (a
 # reinstall deny) into a timeout. A path holding a newline is never read as a timeout: the binary
 # prints the raw path, so the name could start a line of its own that looks like the PDF form
@@ -206,7 +207,10 @@ said_out_of_time() {
   while IFS= read -r so_l || [ -n "$so_l" ]; do
     case "$so_l" in
       "cheapshot: $rpath: vision: "*) so_r=${so_l#"cheapshot: $rpath: vision: "} ;;
-      "cheapshot: vision: "*) so_r=${so_l#"cheapshot: vision: "} ;;
+      "cheapshot: vision: "*)
+        # The path-free form is a PDF page's; an image's line always carries its path.
+        [ "$ext" = pdf ] || continue
+        so_r=${so_l#"cheapshot: vision: "} ;;
       *) continue ;;
     esac
     case "$so_r" in
@@ -228,9 +232,16 @@ format_name() {
 
 # CHE-144 (Ryan: "C. Fail closed only"): cheapshot could not finish in time. $1 is "hook" (the
 # hook's budget ran out and it stopped the binary) or "binary" (the binary's own Vision deadline
-# or budget). Outside strict mode the user is asked, yes/no, whether to send the file raw;
-# strict mode denies. Never a silent pass, and not recorded as a pass-through (like a deny).
+# or budget). Outside strict mode the user is asked, yes/no, whether to send the file raw, for the
+# two cases that used to pass silently: the hook's budget (Claude Code passed the file when it
+# killed the hook) and a PDF's own timeout (a failed PDF passed as pixels). An image's own timeout
+# keeps the image deny in failed(): it never passed, and its pixels still need a terminal
+# `cheapshot allow` (#68 review, the lead's option A). Strict mode denies every case. Never a
+# silent pass, and not recorded as a pass-through (like a deny).
 out_of_time() {
+  if [ "$1" = binary ] && [ "$ext" != pdf ] && [ "$strict" != 1 ]; then
+    failed "Vision did not finish reading $path in time (cheapshot's own time limit)."
+  fi
   fmt=$(format_name)
   qpath=$(jq -rn --arg p "$cpath" '$p | @sh')
   if [ "$1" = binary ]; then

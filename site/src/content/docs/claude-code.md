@@ -90,9 +90,9 @@ session. The agent is told none of these.
 A read that does not finish in time is never passed as pixels. Claude Code stops
 a hook after the 120 s timeout in `hooks.json` and then lets the Read go ahead as
 if the hook had said nothing, so the hook keeps its own 100 s budget for every
-run of the binary it makes, and stops the binary when that is spent. Then, and
-when the binary itself reports that Vision ran out of time, Claude Code asks you
-instead, for a PDF and an image alike:
+run of the binary it makes, and stops the binary when that is spent. Then, for a
+PDF or an image, and when the binary itself reports that Vision ran out of time
+on a PDF, Claude Code asks you instead:
 
 ```text wrap
 cheapshot can't read this PDF in time. Send it anyway?
@@ -101,7 +101,10 @@ cheapshot can't read this PDF in time. Send it anyway?
 Yes sends the file to the agent as it is, with no redaction; no keeps it out.
 The system message says why, and how to get the redacted text yourself: run
 `cheapshot <file>` in a terminal, or `cheapshot --pages 1-5 <file>` for a big
-PDF. The question is not recorded as a pass-through.
+PDF. The question is not recorded as a pass-through. When the binary itself
+reports that Vision ran out of time on an image, the Read is denied as for any
+failed image read, and `cheapshot allow <path>` in a terminal is still the way to
+send the pixels.
 
 A path that starts with `-` is read like any other: the hook passes it to the
 binary after `--`, which ends option parsing, so it cannot act as a flag. Only

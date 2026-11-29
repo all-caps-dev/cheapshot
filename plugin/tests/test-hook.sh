@@ -972,17 +972,15 @@ timed_hook "$(input /tmp/report.pdf)"; asked "slow PDF probe" PDF
 fresh
 timed_hook "$(input /tmp/report.pdf 1-2)"; asked "slow PDF read with pages" PDF
 case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"--pages"*) pass "slow PDF: the user is pointed at --pages";; *) fail "slow PDF --pages hint: $o";; esac
-# (b) a slow image asks with its own format name, by extension. One slow run for the hook's kill;
-# the format names go through the binary's own timeout line, which answers at once.
+# (b) a slow image asks with its own format name, by extension. One run at the usual test budget;
+# the other names under a 1 s budget, to keep the suite quick.
 fresh
 timed_hook "$(input /tmp/slow.png)"; asked "slow png" PNG
-unset FAKE_SLEEP
 for pair in JPG:JPEG jpeg:JPEG heic:HEIC heif:HEIF gif:GIF tiff:TIFF tif:TIFF webp:WebP bmp:BMP; do
   fresh
-  o=$(input "/tmp/slow.${pair%%:*}" | FAKE_EXIT=1 FAKE_STDERR="cheapshot: /tmp/slow.${pair%%:*}: vision: no answer after 50 s, so the read was stopped (the request stopped when cancelled)" run_hook 2>/dev/null); el=0
-  asked "timed-out ${pair%%:*}" "${pair#*:}"
+  t0=$(date +%s); o=$(input "/tmp/slow.${pair%%:*}" | CHEAPSHOT_TEST_HOOK_BUDGET=1 run_hook 2>/dev/null); el=$(($(date +%s) - t0))
+  asked "slow ${pair%%:*}" "${pair#*:}"
 done
-export FAKE_SLEEP=$slow
 # (c) strict mode: a timeout is a plain deny that says to run cheapshot directly.
 fresh
 t0=$(date +%s); o=$(input /tmp/shot.png | CHEAPSHOT_STRICT=1 CHEAPSHOT_TEST_HOOK_BUDGET=$budget run_hook 2>/dev/null); el=$(($(date +%s) - t0))
@@ -1051,12 +1049,10 @@ err=$(mktemp "$ROOT/err.XXXXXX")
 o=$(input /tmp/shot.png | CHEAPSHOT_PASSTHROUGH=1 run_hook 2>"$err")
 grep -q 'Terminated' "$err" && fail "no job notice on stderr: $(cat "$err")" || pass "no job notice on stderr after the ledger note"
 # (f) the binary's own deadline (PR #58, CHE-135): "vision: the read used up its N s budget",
-# "vision: no answer after N s", "vision: an earlier request never returned". Same outcome as the
-# hook's budget: ask, or deny in strict mode; never the reinstall deny.
-fresh
-o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/shot.png: vision: the read used up its 100 s budget, so it was stopped' run_hook 2>/dev/null); el=0
-asked "binary's spent budget, image" PNG
-case "$(printf '%s' "$o" | jq -r '.systemMessage')" in *"brew reinstall"*) fail "binary budget: not the reinstall message: $o";; *) pass "binary budget: not the reinstall message";; esac
+# "vision: no answer after N s", "vision: an earlier request never returned". On a PDF in default
+# mode that asks (a failed PDF used to pass as pixels). On an image it keeps the image deny (Ryan's
+# "Fail closed only"; the lead's option A on #68): sending those pixels still needs a terminal
+# `cheapshot allow`. Strict mode denies with the run-cheapshot-directly hint.
 fresh
 o=$(input /tmp/report.pdf 1-2 | FAKE_EXIT=1 FAKE_STDERR='cheapshot: vision: no answer after 50 s, so the read was stopped (the request stopped when cancelled)' run_hook 2>/dev/null); el=0
 asked "binary's Vision deadline, PDF" PDF
@@ -1064,14 +1060,28 @@ fresh
 o=$(input /tmp/report.pdf | FAKE_EXIT=1 FAKE_STDERR='cheapshot: vision: an earlier request never returned, so no new one was started' run_hook 2>/dev/null); el=0
 asked "binary's stuck Vision, PDF probe" PDF
 fresh
-o=$(input /tmp/shot.heic | FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/shot.heic: vision: no answer after 50 s, so the read was stopped (the request did not stop when cancelled)' run_hook 2>/dev/null); el=0
-asked "binary's Vision deadline, HEIC" HEIC
+o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/shot.png: vision: the read used up its 100 s budget, so it was stopped' run_hook 2>/dev/null)
+fail_closed "binary's spent budget, image" "cheapshot allow '/tmp/shot.png'"
+case "$(printf '%s' "$o" | jq -r '.systemMessage')" in *"in time"*) pass "binary budget, image: the user is told it ran out of time";; *) fail "binary budget, image message: $o";; esac
 fresh
-o=$(input /tmp/shot.png | TMPDIR=/nonexistent/cheapshot-test CHEAPSHOT_RULES=/x.json FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/shot.png: vision: the read used up its 100 s budget, so it was stopped' run_hook 2>/dev/null); el=0
-asked "binary's spent budget, no temp file" PNG
+o=$(input /tmp/shot.heic | FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/shot.heic: vision: no answer after 50 s, so the read was stopped (the request did not stop when cancelled)' run_hook 2>/dev/null)
+fail_closed "binary's Vision deadline, HEIC" "cheapshot allow '/tmp/shot.heic'"
+fresh
+o=$(input /tmp/shot.png | TMPDIR=/nonexistent/cheapshot-test CHEAPSHOT_RULES=/x.json FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/shot.png: vision: the read used up its 100 s budget, so it was stopped' run_hook 2>/dev/null)
+fail_closed "binary's spent budget, image, no temp file" "cheapshot allow '/tmp/shot.png'"
 fresh
 o=$(input /tmp/shot.png | CHEAPSHOT_STRICT=1 FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/shot.png: vision: the read used up its 100 s budget, so it was stopped' run_hook 2>/dev/null); el=0
 strict_timeout "strict, binary's spent budget"
+fresh
+o=$(input /tmp/report.pdf 1-2 | CHEAPSHOT_STRICT=1 FAKE_EXIT=1 FAKE_STDERR='cheapshot: vision: no answer after 50 s, so the read was stopped (the request stopped when cancelled)' run_hook 2>/dev/null); el=0
+strict_timeout "strict, binary's Vision deadline, PDF"
+# The path-free form ("cheapshot: vision: ...") is the PDF page's; an image only matches with its
+# own path in front. Seen on an image it is a plain failure (the strict deny without the timeout
+# hint, which names the reinstall).
+fresh
+o=$(input /tmp/shot.png | CHEAPSHOT_STRICT=1 FAKE_EXIT=1 FAKE_STDERR='cheapshot: vision: no answer after 50 s, so the read was stopped (the request stopped when cancelled)' run_hook 2>/dev/null)
+denied "path-free timeout line on an image, strict"
+case "$(printf '%s' "$o" | jq -r '.systemMessage')" in *"brew reinstall"*) pass "path-free timeout line on an image: a plain failure";; *) fail "path-free line on an image: $o";; esac
 # Matched on the whole line, after the exact path: a file name that carries the words does not turn
 # another error into a timeout.
 fresh
