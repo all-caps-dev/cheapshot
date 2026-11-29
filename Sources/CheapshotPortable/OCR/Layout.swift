@@ -98,6 +98,24 @@ public enum Layout {
         return m > 0 ? m : 1
     }
 
+    /// A box's left, right and top edges, read from its stored origin and size the way
+    /// CoreGraphics computes `minX`, `maxX` and `minY`: standardize a negative size first, then
+    /// add. On Apple platforms this is exactly those three (`testEdgesAreCoreGraphicsEdges`).
+    /// swift-corelibs-foundation (Windows, Linux) computes them differently for a NaN width, which
+    /// turns a finite left edge into NaN and moves the line in the reading order (CHE-140), so
+    /// `columns` and `readingOrder` read edges here instead. `(x + w) + (-w)` is not always `x`
+    /// in floating point; it is what CoreGraphics returns, so it is kept as written.
+    ///
+    /// Internal rather than private only so `@testable` tests can pin it; nothing else calls it.
+    static func edges(_ b: CGRect) -> (lo: CGFloat, hi: CGFloat, top: CGFloat) {
+        let x = b.origin.x, w = b.size.width
+        let y = b.origin.y, h = b.size.height
+        let lo = w < 0 ? x + w : x
+        let hi = w < 0 ? (x + w) + (-w) : x + w
+        let top = h < 0 ? y + h : y
+        return (lo, hi, top)
+    }
+
     /// The lines grouped into columns, each group already in reading order and the groups left to
     /// right: the whole reading order, as indices into the input.
     ///
@@ -123,7 +141,7 @@ public enum Layout {
         var spans: [(i: Int, lo: CGFloat, hi: CGFloat)] = []
         var unplaced: [Int] = []
         for (i, l) in lines.enumerated() {
-            let lo = l.bbox.minX, hi = l.bbox.maxX
+            let (lo, hi, _) = edges(l.bbox)                          // not minX/maxX: CHE-140
             if lo.isFinite, hi.isFinite, hi >= lo { spans.append((i, lo, hi)) } else { unplaced.append(i) }
         }
         var groups: [(idx: [Int], lo: CGFloat, hi: CGFloat)] = []
@@ -180,13 +198,14 @@ public enum Layout {
         }
         func left(_ x: CGFloat) -> CGFloat { x.isFinite ? x : .infinity }
         return idx.sorted { a, b in
-            let (p, q) = (lines[a].bbox, lines[b].bbox)
-            let ra = row(p.minY)
-            let rb = row(q.minY)
+            // Edges from the stored fields, not minX/minY (CHE-140; see `edges`).
+            let (p, q) = (edges(lines[a].bbox), edges(lines[b].bbox))
+            let ra = row(p.top)
+            let rb = row(q.top)
             if ra != rb { return ra < rb }
-            let (xa, xb) = (left(p.minX), left(q.minX))
+            let (xa, xb) = (left(p.lo), left(q.lo))
             if xa != xb { return xa < xb }
-            return p.minY < q.minY
+            return p.top < q.top
         }
     }
 

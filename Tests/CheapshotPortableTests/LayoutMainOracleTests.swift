@@ -151,6 +151,34 @@ final class LayoutMainOracleTests: XCTestCase {
 
     // MARK: - Tests
 
+    #if canImport(CoreGraphics)
+    /// `Layout.edges` equals CoreGraphics' own `minX`, `maxX` and `minY` on 200,000 seeded rects
+    /// with NaN, infinities, signed zeros, huge values and negative sizes: the reason the change
+    /// is an identity on Apple platforms. (The card comment's `hi = w < 0 ? x : x + w` is not:
+    /// CoreGraphics standardizes, then adds, and `(x + w) + (-w)` is not always `x`.)
+    func testEdgesAreCoreGraphicsEdges() {
+        func same(_ a: CGFloat, _ b: CGFloat) -> Bool { (a.isNaN && b.isNaN) || a == b }
+        let specials: [CGFloat] = [0, -0.0, .infinity, -.infinity, .nan, 1e300, -1e300, .leastNonzeroMagnitude]
+        var rng = Rng(state: 140)
+        func value() -> CGFloat {
+            let k = rng.int(16)
+            if k < 3 { return specials[rng.int(specials.count)] }
+            let v = CGFloat(rng.int(2_000_000)) / 977 - 1000
+            return k < 6 ? v.rounded() : v                       // whole values make exact ties
+        }
+        var mismatches = 0
+        for _ in 0..<200_000 {
+            let rect = CGRect(x: value(), y: value(), width: value(), height: value())
+            let e = Layout.edges(rect)
+            if !(same(e.lo, rect.minX) && same(e.hi, rect.maxX) && same(e.top, rect.minY)) {
+                mismatches += 1
+                if mismatches <= 5 { print("EDGES MISMATCH \(rect): \(e) vs \(rect.minX) \(rect.maxX) \(rect.minY)") }
+            }
+        }
+        XCTAssertEqual(mismatches, 0, "Layout.edges disagrees with CoreGraphics")
+    }
+    #endif
+
     /// The live `Layout` equals main's on 100,000 pages (1,000,000 with CHEAPSHOT_LARGE_FUZZ=1).
     /// Apple platforms only: on swift-corelibs-foundation (Windows, Linux) the fix is meant to
     /// change the order of a NaN-width box, so there main is not the oracle.

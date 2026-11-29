@@ -569,4 +569,23 @@ final class LayoutTests: XCTestCase {
         XCTAssertEqual(Layout.monospaceRuns(lines), [0..<5],
                        "a non-voter wider than the voters before it was thrown out of its own run")
     }
+
+    // MARK: - CHE-140: edges from the stored fields
+
+    /// `columns` and `readingOrder` take a box's edges from its stored origin and size, the way
+    /// CoreGraphics does, not from `CGRect.minX`/`maxX`/`minY`, which swift-corelibs-foundation
+    /// computes differently for a NaN width (the Windows failure in
+    /// `testNonFiniteSpanRidesWithTheLastColumn`). A NaN width keeps its finite left edge; a
+    /// negative size is standardized first.
+    func testEdgesReadTheStoredFields() {
+        let nanWidth = Layout.edges(CGRect(x: 0, y: 16, width: CGFloat.nan, height: 16))
+        XCTAssertEqual(nanWidth.lo, 0, "a NaN width lost its finite left edge")
+        XCTAssertTrue(nanWidth.hi.isNaN, "a NaN width gave a right edge of \(nanWidth.hi)")
+        XCTAssertEqual(nanWidth.top, 16, "a NaN width moved the top")
+
+        let negative = Layout.edges(CGRect(x: 10, y: 5, width: -4, height: -2))
+        XCTAssertEqual(negative.lo, 6, "a negative width was not standardized on the left")
+        XCTAssertEqual(negative.hi, 10, "a negative width was not standardized on the right")
+        XCTAssertEqual(negative.top, 3, "a negative height was not standardized on the top")
+    }
 }
