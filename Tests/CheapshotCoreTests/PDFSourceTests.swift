@@ -273,7 +273,7 @@ final class PDFSourceTests: XCTestCase {
         XCTAssertEqual(page.rotation, 90)
         // bounds(for:) ignores /Rotate, so the size has to come from pixelSize, not from the box.
         XCTAssertEqual(page.bounds(for: .mediaBox).width, 612)
-        let size = PDFSource.pixelSize(page)
+        let size = try XCTUnwrap(PDFSource.pixelSize(page))
         XCTAssertEqual(size.width, 1584); XCTAssertEqual(size.height, 1224)
         let measured = try ink(try PDFSource.render(page, width: size.width, height: size.height))
         XCTAssertGreaterThan(measured.fraction, 0.005, "a quarter-turned page must not render blank")
@@ -287,7 +287,7 @@ final class PDFSourceTests: XCTestCase {
         let doc = try XCTUnwrap(PDFDocument(url: url))
         let page = try XCTUnwrap(doc.page(at: 0))
         XCTAssertEqual(page.bounds(for: .mediaBox).minX, 50)
-        let size = PDFSource.pixelSize(page)
+        let size = try XCTUnwrap(PDFSource.pixelSize(page))
         XCTAssertEqual(size.width, 1224); XCTAssertEqual(size.height, 1584)
         let measured = try ink(try PDFSource.render(page, width: size.width, height: size.height))
         XCTAssertGreaterThan(measured.fraction, 0.005)
@@ -516,6 +516,32 @@ final class PDFSourceTests: XCTestCase {
         let url = try makeBoxPDF(media: ok, crop: ok, rotation: 0, fills: [], name: "crop-under-cap.pdf")
         let page = try XCTUnwrap(PDFDocument(url: url)?.page(at: 0))
         XCTAssertNotNil(PDFSource.renderCropBox(page: page, dpi: 144))
+    }
+
+    /// The media box is the document's, so a crafted page can make `renderScale` times its side
+    /// too big for Int (`Int(_:)` traps) or too big to allocate. `pixelSize` must refuse it the
+    /// way `renderCropBox` does (nil), never crash and never clamp (a smaller bitmap drawn at
+    /// `renderScale` would crop the page). A page at the area cap still gets its size (CHE-143).
+    func testPixelSizeRefusesAnAbsurdOrNonFiniteMediaBox() throws {
+        let url = try makePDF([.blank], name: "pixel-box.pdf")
+        let doc = try XCTUnwrap(PDFDocument(url: url))
+        let page = try XCTUnwrap(doc.page(at: 0))
+        var sawAbsurd = false
+        for box in [CGRect(x: 0, y: 0, width: 1e20, height: 1e20),
+                    CGRect(x: 0, y: 0, width: CGFloat.infinity, height: CGFloat.infinity),
+                    CGRect(x: 0, y: 0, width: CGFloat.nan, height: 100),
+                    CGRect(x: 0, y: 0, width: 20_000, height: 100),       // one side over the cap
+                    CGRect(x: 0, y: 0, width: 10_000, height: 10_000)] {  // the area over the cap
+            page.setBounds(box, for: .mediaBox)
+            let kept = page.bounds(for: .mediaBox)
+            if !(kept.width.isFinite && kept.width < 1e7) { sawAbsurd = true }
+            XCTAssertNil(PDFSource.pixelSize(page), "box \(box), kept as \(kept)")
+        }
+        XCTAssertTrue(sawAbsurd, "PDFKit normalised every box, so the overflow guard was not exercised")
+        // 5,000 x 5,000 pt is exactly the 100 MP cap at renderScale 2: still rendered.
+        page.setBounds(CGRect(x: 0, y: 0, width: 5_000, height: 5_000), for: .mediaBox)
+        let atCap = try XCTUnwrap(PDFSource.pixelSize(page))
+        XCTAssertEqual(atCap.width, 10_000); XCTAssertEqual(atCap.height, 10_000)
     }
 
     /// The page-level attributed string is what the fence verdict indexes into, so its index space

@@ -91,16 +91,30 @@ public enum PDFSource {
     /// as written, ignoring `/Rotate`, but `draw(with:to:)` applies the rotation, so a quarter-turn
     /// page draws landscape into a portrait bitmap and comes back blank. Swap the axes here and the
     /// bitmap matches what is drawn into it.
-    static func pixelSize(_ page: PDFPage) -> (width: Int, height: Int) {
+    ///
+    /// The media box is the document's, so a crafted page (`[0 0 1e20 1e20]`) can make these
+    /// products too big for Int (`Int(_:)` traps) or too big to allocate. They are checked as
+    /// floats first, against the same side and area caps as `renderCropBox`, and an absurd box
+    /// is a refusal (nil), as there. Not a clamp: `render` draws at `renderScale`, so a smaller
+    /// bitmap would silently crop the page and its text would go unread.
+    static func pixelSize(_ page: PDFPage) -> (width: Int, height: Int)? {
         let bounds = page.bounds(for: .mediaBox)
         let quarterTurned = (((page.rotation % 360) + 360) % 360) % 180 == 90
         let w = quarterTurned ? bounds.height : bounds.width
         let h = quarterTurned ? bounds.width : bounds.height
-        return (Int((w * renderScale).rounded()), Int((h * renderScale).rounded()))
+        let pw = (w * renderScale).rounded(), ph = (h * renderScale).rounded()
+        // An empty, negative or non-finite side, or a raster over the caps: no usable size.
+        guard pw.isFinite, ph.isFinite, pw > 0, ph > 0, pw <= Self.maxCropRenderSide,
+              ph <= Self.maxCropRenderSide, pw * ph <= Self.maxCropRenderPixels else { return nil }
+        return (Int(pw), Int(ph))
     }
 
     static func process(_ page: PDFPage, n: Int, minConfidence: Float, forceOCR: Bool = false) throws -> PDFPageResult {
-        let (w, h) = pixelSize(page)
+        // A media box with no usable raster size fails the read (fail closed, CHE-143).
+        guard let size = pixelSize(page) else {
+            throw Failure(message: "page \(n) has a media box too large or invalid to render")
+        }
+        let (w, h) = size
         let string = page.string ?? ""
         let image = try render(page, width: w, height: h)
         let lines = try OCR.recognizeLayout(image: image, minConfidence: minConfidence)
