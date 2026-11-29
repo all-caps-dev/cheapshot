@@ -44,8 +44,8 @@ import Foundation
 /// 4. Head: after the `=`, if the next unit is `"` and another `"` comes before the line end,
 ///    the text between them (quoted). Otherwise the longest run of value units, maybe empty,
 ///    after a `"` that never closes on the line, if one is there (`sid="<v>`: the quote stays),
-///    unless that `"` is the header's own closing quote (rule 6d). SP right after that `"` is
-///    skipped first (`sid=" <v>`, CHE-146 item 5). A head moved this way, or by rule 7's doubled
+///    unless that `"` is the header's own closing quote (rule 6d). Inline WS (White_Space,
+///    not a line end) right after that `"` is skipped first (`sid=" <v>`, CHE-146 item 5). A head moved this way, or by rule 7's doubled
 ///    quote, stops at the next cue start; reaching one, it is a hit if accepted and that cue
 ///    starts its own chain (rule 8 stopped there before the fix).
 /// 5. Verdict: `Validators.secretValue` on the head's first 4096 code points (the regex's own
@@ -67,8 +67,9 @@ import Foundation
 ///       stopped at the header's own closing quote the chain ends, otherwise rule 8 from there.
 /// 7. After a quoted head: an accepted head is one hit, the inside only (the quotes stay). Then
 ///    rule 9; else SP* then `;` reads the next pair; else rule 8 from after the closing quote.
-///    An empty pair with a value unit right after it (`sid=""<v>`, CHE-146 item 6) instead reads
-///    that value as rule 4's unquoted head.
+///    An empty pair followed, after any inline WS and further `"`, by a value unit (`sid=""<v>`,
+///    `sid="" <v>`, `sid="""<v>`, CHE-146 item 6) instead reads that value as rule 4's unquoted
+///    head.
 /// 8. Resync: from s, look for a `;` before the next cue start and the line end. Found: read a
 ///    pair after it and SP*. Not found: the chain ends, and a cue at or after s starts its own.
 ///    A pair is read only right after a cue or a `;`, so prose after a refused value stays.
@@ -135,6 +136,9 @@ public enum CookieChain {
     }
     private static func isLineBreak(_ c: UInt16) -> Bool { c == 0x0A || c == 0x0D }
     private static func isSP(_ c: UInt16) -> Bool { c == 0x20 || c == 0x09 }
+    /// White_Space that is not a line end: what OCR leaves between a dangling quote and a value
+    /// (space, tab, NBSP, ideographic space). A value unit stops at any of them.
+    private static func isInlineWS(_ c: UInt16) -> Bool { isWS(c) && !isLineBreak(c) }
     private static func isNameUnit(_ c: UInt16) -> Bool { !isWS(c) && c != eq && c != semi && c != comma && c != dq }
     private static func isValueUnit(_ c: UInt16) -> Bool { !isWS(c) && c != semi && c != dq }
     /// ASCII word character. Never narrower than ICU's `\b` word class, so a cue the regex
@@ -342,9 +346,16 @@ public enum CookieChain {
                         // CHE-146 item 6: `sid=""<value>`, a doubled opening quote with no closing
                         // quote after it. The empty pair is refused above; when a value unit follows
                         // the second quote, that value is read as an unquoted head (fall through).
-                        // `sid=""; b=2` has `;` or WS there and keeps the path below.
-                        if i0 == i1, i1 + 1 < n, isValueUnit(u[i1 + 1]) {
-                            unquotedStart = i1 + 1
+                        // Inline WS and further `"` before the value are skipped too (`sid="" <v>`,
+                        // `sid="""<v>`: items 5 and 6 together). The skipped stretch holds no `;`,
+                        // line end or cue start, so the resync paths below reach the pair main's
+                        // rule 8 reached from `i1 + 1`. `sid=""; b=2` and `sid=""  ;` reach `;`
+                        // (not a value unit) and keep the path below.
+                        var vk = i1 + 1
+                        let skipLimit = nextCueStart(vk)
+                        while vk < skipLimit, isInlineWS(u[vk]) || u[vk] == dq { vk += 1 }
+                        if i0 == i1, vk < skipLimit, isValueUnit(u[vk]) {
+                            unquotedStart = vk
                         } else {
                             var k = i1 + 1
                             while k < n, isSP(u[k]) { k += 1 }
@@ -368,11 +379,13 @@ public enum CookieChain {
                 let headerCloses = q == dq && h0 < n && u[h0] == dq && closes(after: h0 + 1)
                 var v0 = unquotedStart ?? (h0 < n && u[h0] == dq && !headerCloses ? h0 + 1 : h0)
                 var skippedSpace = false
-                // CHE-146 item 5: a space after that opening quote (`sid=" <value>`) is skipped,
-                // so the value after it is judged instead of the empty head at the space.
+                // CHE-146 item 5: inline WS after that opening quote (`sid=" <value>`, also NBSP
+                // or an ideographic space from OCR) is skipped, so the value after it is judged
+                // instead of the empty head at the space.
                 if unquotedStart == nil, v0 > h0 {
                     let before = v0
-                    while v0 < n, isSP(u[v0]) { v0 += 1 }
+                    let skipLimit = nextCueStart(v0)
+                    while v0 < skipLimit, isInlineWS(u[v0]) { v0 += 1 }
                     skippedSpace = v0 > before
                 }
                 // A head the item 5 or item 6 fix moved past an empty one. On main that head ended

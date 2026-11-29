@@ -71,8 +71,20 @@ final class CookieChainTests: XCTestCase {
         XCTAssertEqual(redact(#"Cookie: sid="""# + S), #"Cookie: sid=""[SECRET]"#)
         XCTAssertEqual(redact(#"Cookie: a=1; sid="""# + S + "; b=2"),
                        #"Cookie: a=1; sid=""[SECRET]; b=2"#)
+        // Item 5 with OCR's other spaces (NBSP, ideographic space, a space then NBSP): the
+        // whitespace stays, the value goes. Found by the PR #72 bot review.
+        for gap in ["\u{00A0}", "\u{3000}", " \u{00A0}", "\t"] {
+            XCTAssertEqual(redact("Cookie: sid=\"" + gap + S), "Cookie: sid=\"" + gap + "[SECRET]")
+        }
+        // Items 5 and 6 together: a doubled quote then a space, or a tripled quote.
+        XCTAssertEqual(redact(#"Cookie: sid="" "# + S), #"Cookie: sid="" [SECRET]"#)
+        XCTAssertEqual(redact(#"Cookie: a=1; sid="" "# + S + "; b=2"),
+                       #"Cookie: a=1; sid="" [SECRET]; b=2"#)
+        XCTAssertEqual(redact("Cookie: sid=\"\"\"" + S), "Cookie: sid=\"\"\"[SECRET]")
+        XCTAssertEqual(redact("Cookie: sid=\"\"\u{00A0}" + S), "Cookie: sid=\"\"\u{00A0}[SECRET]")
         // A properly closed empty value and a properly quoted value keep today's output exactly.
         XCTAssertEqual(redact(#"Cookie: sid=""; b=2"#), #"Cookie: sid=""; b=2"#)
+        XCTAssertEqual(redact(#"Cookie: sid=""  ; b=2"#), #"Cookie: sid=""  ; b=2"#)
         XCTAssertEqual(redact(#"Cookie: sid=""# + S + #""; b=2"#), #"Cookie: sid="[SECRET]"; b=2"#)
         // False positives: a quote pair in plain prose, and a short word after a dangling quote.
         for line in [#"he said "" then"#, #"a = " b"#, #"Cookie: a="" then"#, #"Cookie: a=" b"#] {
