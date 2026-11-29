@@ -75,10 +75,13 @@ final class MaskTests: XCTestCase {
         let src = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
         let img = try XCTUnwrap(CGImageSourceCreateImageAtIndex(src, 0, nil))
         var buf = [UInt8](repeating: 0, count: img.width * img.height * 4)
-        let ctx = try XCTUnwrap(CGContext(data: &buf, width: img.width, height: img.height, bitsPerComponent: 8,
-                                          bytesPerRow: img.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        ctx.draw(img, in: CGRect(x: 0, y: 0, width: img.width, height: img.height))
+        // CGContext keeps the pointer past init, so create and draw inside one access to buf.
+        try buf.withUnsafeMutableBytes { raw in
+            let ctx = try XCTUnwrap(CGContext(data: raw.baseAddress, width: img.width, height: img.height, bitsPerComponent: 8,
+                                              bytesPerRow: img.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            ctx.draw(img, in: CGRect(x: 0, y: 0, width: img.width, height: img.height))
+        }
         return (img.width, img.height, buf)
     }
 

@@ -9,7 +9,7 @@ import XCTest
 import ImageIO
 import CoreGraphics
 import UniformTypeIdentifiers
-#if canImport(AppKit)
+#if os(macOS)
 import AppKit
 #endif
 @testable import CheapshotCore
@@ -51,11 +51,14 @@ final class ImageLoaderTests: XCTestCase {
     /// alpha layout or row padding compare equal, and any real pixel difference does not.
     func rgba(_ image: CGImage) throws -> [UInt8] {
         var buf = [UInt8](repeating: 0, count: image.width * image.height * 4)
-        let ctx = try XCTUnwrap(CGContext(data: &buf, width: image.width, height: image.height, bitsPerComponent: 8,
-                                          bytesPerRow: image.width * 4,
-                                          space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
-                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        // CGContext keeps the pointer past init, so create and draw inside one access to buf.
+        try buf.withUnsafeMutableBytes { raw in
+            let ctx = try XCTUnwrap(CGContext(data: raw.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8,
+                                              bytesPerRow: image.width * 4,
+                                              space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        }
         return buf
     }
 
@@ -111,7 +114,7 @@ final class ImageLoaderTests: XCTestCase {
 
     // MARK: - parity with the NSImage loader it replaced (macOS only, where NSImage exists)
 
-    #if canImport(AppKit)
+    #if os(macOS)
     func testImageIODecodeMatchesNSImagePixelForPixelOnEveryOrientation() throws {
         for type in Self.types {
             for o in 1...8 {

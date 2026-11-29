@@ -4,15 +4,17 @@
 # swift test exits 0 when a filter matches nothing, so the exit code alone proves nothing.
 # Each suite has its own floor, so a whole suite going missing fails even when the total looks
 # fine. Suites that have not landed yet have floor 0; the PR that adds one raises its floor.
-# Runs in the windows-core job in ci.yml (not gating until one green run there) and on macOS.
+# Gates the macOS test job in ci.yml (CHE-136). Also runs in the windows-core job, not gating there yet.
 #
 # Usage: scripts/check-redact-portable-tests.sh [filter]
 # The filter argument exists only to prove the guard: a filter that matches nothing must fail.
 cd "$(dirname "$0")/.." || exit 1
 filter="${1:-CheapshotPortableTests.(RedactOutcome|BlankCheck|ImageFormat|RedactDefaults|MetadataScrubJPEG|MetadataScrubPNG|OutputNaming)Tests}"
-# Suite:floor pairs. Raise a floor when tests are added to that suite.
+# Suite:floor pairs. Raise a floor when tests are added to that suite. A floor counts only the
+# tests that build on every platform this runs on (Windows included): MetadataScrubJPEGTests has
+# 26 on macOS, but testRealImageIOEncodesStripCleanly is #if canImport(ImageIO), so the floor is 25.
 floors="RedactOutcomeTests:9 BlankCheckTests:5 ImageFormatTests:1 RedactDefaultsTests:1
-MetadataScrubJPEGTests:0 MetadataScrubPNGTests:19 OutputNamingTests:0"
+MetadataScrubJPEGTests:25 MetadataScrubPNGTests:19 OutputNamingTests:15"
 log="${TMPDIR:-/tmp}/cheapshot-redact-portable-tests.$$.log"
 
 swift test --filter "$filter" >"$log" 2>&1

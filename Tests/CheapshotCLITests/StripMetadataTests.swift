@@ -126,12 +126,16 @@ final class StripMetadataTests: XCTestCase {
         let src = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
         let img = try XCTUnwrap(CGImageSourceCreateImageAtIndex(src, 0, nil))
         var buf = [UInt8](repeating: 0, count: img.width * img.height * 4)
-        let ctx = try XCTUnwrap(CGContext(data: &buf, width: img.width, height: img.height, bitsPerComponent: 8,
-                                          bytesPerRow: img.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        ctx.draw(img, in: CGRect(x: 0, y: 0, width: img.width, height: img.height))
-        let o = (y * img.width + x) * 4
-        return (img.width, img.height, Array(buf[o..<o + 4]))
+        // CGContext keeps the pointer past init, so create, draw and read all inside one access to buf.
+        let px: [UInt8] = try buf.withUnsafeMutableBytes { raw in
+            let ctx = try XCTUnwrap(CGContext(data: raw.baseAddress, width: img.width, height: img.height, bitsPerComponent: 8,
+                                              bytesPerRow: img.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            ctx.draw(img, in: CGRect(x: 0, y: 0, width: img.width, height: img.height))
+            let o = (y * img.width + x) * 4
+            return Array(raw[o..<o + 4])
+        }
+        return (img.width, img.height, px)
     }
     func isRed(_ p: [UInt8]) -> Bool { p[0] > 200 && p[1] < 70 && p[2] < 70 }
     func isWhite(_ p: [UInt8]) -> Bool { p[0] > 200 && p[1] > 200 && p[2] > 200 }

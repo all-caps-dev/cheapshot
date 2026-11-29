@@ -824,7 +824,7 @@ public enum CLI {
             // can fail is left for after the write. A result that cannot be built stops here.
             var json: String? = nil
             if opts.json {
-                do { json = try Output.json(CLI.payload([entryOut], imageTokens: it, textTokens: tt)) }
+                do { json = try Output.json(CLI.payload([entryOut], imageTokens: it, textTokens: tt, rules: opts.rulesMark)) }
                 catch { return fail("could not build the --json result (\(error)); clipboard left untouched", entry: entry) }
             }
             guard clip.changeCount == startCount else {

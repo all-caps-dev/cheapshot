@@ -41,7 +41,7 @@ export function assertRawAllowed(raw: boolean | undefined, env: NodeJS.ProcessEn
 
 /** Every read passes this (Ryan, Q5: "A. Agents get all rules"): presets and switches in
  *  rules.json never apply to what the model reads. They switch rules off only for a person's own
- *  CLI runs, `redact`, --clipboard and the apps. A binary older than 0.7.0 does not know the flag;
+ *  CLI runs, `redact`, --clipboard and the apps. A binary older than 0.6.5 does not know the flag;
  *  runCheapshot then runs the read once more without it (see run.ts). */
 export const ALL_RULES = "--all-rules";
 
