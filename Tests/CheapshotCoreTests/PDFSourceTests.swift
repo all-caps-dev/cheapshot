@@ -521,7 +521,7 @@ final class PDFSourceTests: XCTestCase {
     /// The media box is the document's, so a crafted page can make `renderScale` times its side
     /// too big for Int (`Int(_:)` traps) or too big to allocate. `pixelSize` must refuse it the
     /// way `renderCropBox` does (nil), never crash and never clamp (a smaller bitmap drawn at
-    /// `renderScale` would crop the page). A page at the area cap still gets its size (CHE-143).
+    /// `renderScale` would crop the page). The largest valid page still gets its size (CHE-143).
     func testPixelSizeRefusesAnAbsurdOrNonFiniteMediaBox() throws {
         let url = try makePDF([.blank], name: "pixel-box.pdf")
         let doc = try XCTUnwrap(PDFDocument(url: url))
@@ -530,18 +530,18 @@ final class PDFSourceTests: XCTestCase {
         for box in [CGRect(x: 0, y: 0, width: 1e20, height: 1e20),
                     CGRect(x: 0, y: 0, width: CGFloat.infinity, height: CGFloat.infinity),
                     CGRect(x: 0, y: 0, width: CGFloat.nan, height: 100),
-                    CGRect(x: 0, y: 0, width: 20_000, height: 100),       // one side over the cap
-                    CGRect(x: 0, y: 0, width: 10_000, height: 10_000)] {  // the area over the cap
+                    CGRect(x: 0, y: 0, width: 20_000, height: 100)] {     // one side over the cap
             page.setBounds(box, for: .mediaBox)
             let kept = page.bounds(for: .mediaBox)
             if !(kept.width.isFinite && kept.width < 1e7) { sawAbsurd = true }
             XCTAssertNil(PDFSource.pixelSize(page), "box \(box), kept as \(kept)")
         }
         XCTAssertTrue(sawAbsurd, "PDFKit normalised every box, so the overflow guard was not exercised")
-        // 5,000 x 5,000 pt is exactly the 100 MP cap at renderScale 2: still rendered.
-        page.setBounds(CGRect(x: 0, y: 0, width: 5_000, height: 5_000), for: .mediaBox)
-        let atCap = try XCTUnwrap(PDFSource.pixelSize(page))
-        XCTAssertEqual(atCap.width, 10_000); XCTAssertEqual(atCap.height, 10_000)
+        // 14,400 pt is the largest page side PDF allows: still sized, as main sized it (no
+        // area cap, so a large poster page is read, not refused).
+        page.setBounds(CGRect(x: 0, y: 0, width: 14_400, height: 14_400), for: .mediaBox)
+        let largest = try XCTUnwrap(PDFSource.pixelSize(page))
+        XCTAssertEqual(largest.width, 28_800); XCTAssertEqual(largest.height, 28_800)
     }
 
     /// The page-level attributed string is what the fence verdict indexes into, so its index space

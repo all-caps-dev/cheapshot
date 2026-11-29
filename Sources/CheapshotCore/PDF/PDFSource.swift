@@ -93,19 +93,21 @@ public enum PDFSource {
     /// bitmap matches what is drawn into it.
     ///
     /// The media box is the document's, so a crafted page (`[0 0 1e20 1e20]`) can make these
-    /// products too big for Int (`Int(_:)` traps) or too big to allocate. They are checked as
-    /// floats first, against the same side and area caps as `renderCropBox`, and an absurd box
-    /// is a refusal (nil), as there. Not a clamp: `render` draws at `renderScale`, so a smaller
-    /// bitmap would silently crop the page and its text would go unread.
+    /// products too big for Int (`Int(_:)` traps). They are checked as floats first, against
+    /// `renderCropBox`'s side cap, and an absurd box is a refusal (nil), as there. Not a clamp:
+    /// `render` draws at `renderScale`, so a smaller bitmap would silently crop the page and its
+    /// text would go unread. No area cap: the largest valid page (14,400 pt a side) stays under
+    /// the side cap at `renderScale`, so every page main read is still read, and a bitmap too
+    /// big to allocate already fails in `render`.
     static func pixelSize(_ page: PDFPage) -> (width: Int, height: Int)? {
         let bounds = page.bounds(for: .mediaBox)
         let quarterTurned = (((page.rotation % 360) + 360) % 360) % 180 == 90
         let w = quarterTurned ? bounds.height : bounds.width
         let h = quarterTurned ? bounds.width : bounds.height
         let pw = (w * renderScale).rounded(), ph = (h * renderScale).rounded()
-        // An empty, negative or non-finite side, or a raster over the caps: no usable size.
+        // An empty, negative or non-finite side, or a side over the cap: no usable size.
         guard pw.isFinite, ph.isFinite, pw > 0, ph > 0, pw <= Self.maxCropRenderSide,
-              ph <= Self.maxCropRenderSide, pw * ph <= Self.maxCropRenderPixels else { return nil }
+              ph <= Self.maxCropRenderSide else { return nil }
         return (Int(pw), Int(ph))
     }
 

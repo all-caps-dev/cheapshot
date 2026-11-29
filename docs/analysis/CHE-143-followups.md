@@ -12,8 +12,8 @@ Two parts of the card are implemented in this branch, and are not analysed below
   visible to the package's own targets. `CLI.lineJSON(_:redactor:)` was already internal
   (`Sources/CheapshotCLI/Runner.swift:165`).
 - The "From #52" item: `PDFSource.pixelSize(_:)` now refuses (nil) an empty, non-finite or
-  absurd media box against the same caps `renderCropBox` uses, and `PDFSource.process` fails
-  that page instead of trapping (`Sources/CheapshotCore/PDF/PDFSource.swift:100`). It refuses
+  absurd media box against `renderCropBox`'s side cap, and `PDFSource.process` fails
+  that page instead of trapping (`Sources/CheapshotCore/PDF/PDFSource.swift:102`). It refuses
   rather than clamps: `render` draws at `renderScale`, so a smaller bitmap would crop the page.
   The test is `PDFSourceTests.testPixelSizeRefusesAnAbsurdOrNonFiniteMediaBox`.
 
@@ -183,7 +183,7 @@ must flatten annotations (and form-field values) or refuse a page that has them.
   and `selection(for:)` line selections (`PDFLayerBoxes.swift:44-57`). Neither includes annotation
   or form-field text. The limitation is documented at `PDFLayerBoxes.swift:11-13` and `:29`.
 - `PDFSource.renderCropBox` draws the whole page with `page.draw(with: .cropBox, to: ctx)`
-  (`Sources/CheapshotCore/PDF/PDFSource.swift:244`), which includes annotations and widget
+  (`Sources/CheapshotCore/PDF/PDFSource.swift:246`), which includes annotations and widget
   appearance streams. So the ink can be in the raster while the layer never sees its text.
 - The backstop (`PDFLayerBoxes.flagged`, `PDFLayerBoxes.swift:63`, with the page/layer comparison
   at `:116`) compares `page.string` with the layer text; annotation text is in neither.
