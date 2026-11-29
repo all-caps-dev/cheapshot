@@ -47,6 +47,9 @@ final class CookieChainTests: XCTestCase {
         // without that quote, the rest read as an unquoted value.
         XCTAssertEqual(redact(#"Cookie: sid=""# + S + "; theme=dark"), #"Cookie: sid="[SECRET]; theme=dark"#)
         XCTAssertEqual(redact(#"Cookie: a=b; sid=""# + S), #"Cookie: a=b; sid="[SECRET]"#)
+        // But not the header's own closing quote: the chain ends there, as before.
+        let afterHeader = #"curl -H "Cookie: sid=" ; note="# + S
+        XCTAssertEqual(redact(afterHeader), afterHeader)
     }
 
     func testChainContinuesPastAValueWithSpaces() {

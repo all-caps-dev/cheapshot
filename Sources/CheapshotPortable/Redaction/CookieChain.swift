@@ -43,7 +43,8 @@ import Foundation
 ///    there: rule 8 from p.
 /// 4. Head: after the `=`, if the next unit is `"` and another `"` comes before the line end,
 ///    the text between them (quoted). Otherwise the longest run of value units, maybe empty,
-///    after a `"` that never closes on the line, if one is there (`sid="<v>`: the quote stays).
+///    after a `"` that never closes on the line, if one is there (`sid="<v>`: the quote stays),
+///    unless that `"` is the header's own closing quote (rule 6d).
 /// 5. Verdict: `Validators.secretValue` on the head's first 4096 code points (the regex's own
 ///    cap, so the verdict is the regex's). An accepted head is redacted whole, however long.
 /// 6. After an unquoted head, the first that applies:
@@ -348,7 +349,10 @@ public enum CookieChain {
                 // here opens a quote that never closes on this line (the quoted branch above took
                 // every closed one): it is skipped, so the value after it is judged (OCR often
                 // drops a closing quote; read whole, the head stopped at the `"` and came out empty).
-                let v0 = h0 < n && u[h0] == dq ? h0 + 1 : h0
+                // Not the header's own closing quote (Q is `"` and the `"` closes): 6d ends the
+                // chain there, as before (`-H "Cookie: sid=" ; note=...`).
+                let headerCloses = q == dq && h0 < n && u[h0] == dq && closes(after: h0 + 1)
+                let v0 = h0 < n && u[h0] == dq && !headerCloses ? h0 + 1 : h0
                 let cueInside = nextCueStart(v0)
                 let limit = inCut ? cueInside : n
                 var h1 = v0
