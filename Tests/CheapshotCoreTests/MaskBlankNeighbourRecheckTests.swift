@@ -125,7 +125,8 @@ final class MaskBlankNeighbourRecheckTests: XCTestCase {
         let want = Set(1...(2 + blanks.count))
         XCTAssertEqual(redactedIndexes(lines, r), want, "both halves and every blank kind between them")
         XCTAssertEqual(boxedIndexes(lines, r), want)
-        XCTAssertEqual(leaks(lines, r), [])
+        // No `leaks` check here: the blanks are at full confidence, so the text output does not
+        // redact and `leaks` would return [] before reading the mask. The equalities pin it.
     }
 
     // MARK: - a blank line at confidence 0 with the floor at 0 (the CS-48 hold)
@@ -202,6 +203,11 @@ final class MaskBlankNeighbourRecheckTests: XCTestCase {
         XCTAssertEqual(textOutput(asRows, r).redacted, "left one\n[MYCREDS]\nright two\nright three", "the text output hides it")
         XCTAssertEqual(redactedIndexes(asRows, r), [1, 2, 3], "both halves and the blank at the break")
         XCTAssertEqual(leaks(asRows, r), [])
+        // Through the production pass too (its own sort and column split), as the faint-blank
+        // variant below does, so a change to `readSorted` or the split fails here as well.
+        let boxes = Masker.boxes(layout: [], plain: [lines], redactor: r, minConfidence: 0.5)
+        let boxed = Set(lines.indices.filter { i in boxes.contains { Masker.covered(lines[i].bbox, by: $0.rect) } })
+        XCTAssertEqual(boxed, [1, 2, 3], "both halves and the blank at the break, through Masker.boxes")
     }
 
     /// The same two panes, with the blank at the break under the floor: the text output drops
@@ -248,7 +254,8 @@ final class MaskBlankNeighbourRecheckTests: XCTestCase {
         let r = try redactor([["name": "SPAN", "pattern": #"alpha\nbravo\ncharlie"#]])
         let lines = rows([("clean", 1), ("alpha", 1), ("", 0.2), ("bravo", 1), ("  ", 0.2), ("charlie", 1), ("after", 1)])
         XCTAssertEqual(textOutput(lines, r).redacted, "clean\n[SPAN]\nafter", "the text output hides the hit")
-        XCTAssertTrue(redactedIndexes(lines, r).isSuperset(of: [1, 3, 5]), "the halves and middle line")
+        XCTAssertEqual(redactedIndexes(lines, r), [1, 2, 3, 4, 5], "every line of the hit and every faint blank")
+        XCTAssertEqual(boxedIndexes(lines, r), [1, 2, 3, 4, 5], "the clean lines stay showing")
         XCTAssertEqual(leaks(lines, r), [])
     }
 }
