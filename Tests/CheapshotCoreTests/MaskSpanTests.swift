@@ -156,6 +156,92 @@ final class MaskSpanTests: XCTestCase {
         XCTAssertEqual(ys, [0, 1, 2, 3, 4, 6])
     }
 
+    // MARK: - a line under the floor that changes the reading order (PR #66 review, round 2)
+
+    /// Two panes side by side, and one faint glyph (`||` at 0.1) in the gutter between them.
+    /// The text output drops it before sorting, so the panes stay two columns and it reads
+    /// `alpha\nbravo\ncharlie` down the left pane. The mask's passes read at 0, so the glyph
+    /// bridges the gutter, `Layout.sorted` merges the panes into one column and reads row by
+    /// row (`alpha`, `right pane one`, `bravo`, ...): no reading of those lines holds the hit
+    /// unless the passes are also sorted without the faint line, or the text output's own
+    /// lines are read.
+    private let twoPanes: (all: [OCRLine], shown: [OCRLine]) = {
+        func line(_ t: String, x: CGFloat, y: CGFloat, w: CGFloat, c: Float = 0.9) -> OCRLine {
+            OCRLine(text: t, bbox: CGRect(x: x, y: y, width: w, height: 20), confidence: c)
+        }
+        let left = ["alpha", "bravo", "charlie", "left pane four"]
+        let right = ["right pane one", "right pane two", "right pane three", "right pane four"]
+        var all: [OCRLine] = []
+        for i in 0..<4 {
+            all.append(line(left[i], x: 10, y: CGFloat(i * 30), w: 390))
+            all.append(line(right[i], x: 520, y: CGFloat(i * 30), w: 300))
+        }
+        all.append(line("||", x: 420, y: 200, w: 80, c: 0.1))
+        return (all, all.filter { $0.confidence >= 0.3 })
+    }()
+
+    private func paintedTexts(_ boxes: [MaskBox], _ lines: [OCRLine]) -> Set<String> {
+        Set(lines.filter { l in boxes.contains { $0.reason == .redacted && $0.rect == l.bbox } }.map(\.text))
+    }
+
+    func testFaintGlyphInTheGutterDoesNotHideAHitDownOnePane() throws {
+        let r = try redactor([["name": "SPAN", "pattern": #"alpha\nbravo\ncharlie"#]])
+        let (all, shown) = twoPanes
+        // The geometry does what the test is about: the faint glyph merges the columns.
+        XCTAssertEqual(Layout.sorted(shown).prefix(3).map(\.text), ["alpha", "bravo", "charlie"])
+        XCTAssertEqual(Layout.sorted(all).prefix(3).map(\.text), ["alpha", "right pane one", "bravo"])
+        XCTAssertFalse(r.redact(Layout.text(Layout.render(shown))).text.contains("bravo"), "the text output hides it")
+        let boxes = Masker.boxes(layout: Layout.render(all), plain: [all, all], redactor: r, minConfidence: 0.3)
+        XCTAssertTrue(paintedTexts(boxes, all).isSuperset(of: ["alpha", "bravo", "charlie"]), "\(paintedTexts(boxes, all).sorted())")
+    }
+
+    /// Each fix on its own: the plain passes sorted without the faint line, the layout pass
+    /// sorted without it, and the text output's own lines (`mask` hands `checked.lines` in).
+    func testEachReadingOfTheTwoPanesFindsTheHitOnItsOwn() throws {
+        let r = try redactor([["name": "SPAN", "pattern": #"alpha\nbravo\ncharlie"#]])
+        let (all, shown) = twoPanes
+        let want: Set<String> = ["alpha", "bravo", "charlie"]
+        let plainOnly = Masker.boxes(layout: [], plain: [all], redactor: r, minConfidence: 0.3)
+        XCTAssertTrue(paintedTexts(plainOnly, all).isSuperset(of: want), "plain: \(paintedTexts(plainOnly, all).sorted())")
+        let layoutOnly = Masker.boxes(layout: Layout.render(all), plain: [], redactor: r, minConfidence: 0.3)
+        XCTAssertTrue(paintedTexts(layoutOnly, all).isSuperset(of: want), "layout: \(paintedTexts(layoutOnly, all).sorted())")
+        let textOnly = Masker.boxes(layout: [], plain: [], textOutput: Layout.render(shown), redactor: r, minConfidence: 0.3)
+        XCTAssertTrue(paintedTexts(textOnly, all).isSuperset(of: want), "text output: \(paintedTexts(textOnly, all).sorted())")
+    }
+
+    /// The `shown` reading alone finds this one: the text output reads `header`, the blank line
+    /// at the floor and the second `zz123`, so the lookbehind takes that `zz123`; with the
+    /// faint first `zz123` in, or the blank line out, it takes nothing or the faint one.
+    func testShownReadingFindsALookbehindAcrossAFaintLine() throws {
+        let r = try redactor([["name": "TOK", "pattern": #"(?<=header\n\n)zz\d+"#]])
+        let lines = rows([("header", 1), ("", 0.5), ("zz123", 0.2), ("zz123", 0.5)])
+        XCTAssertEqual(textOutput(lines, r).redacted, "header\n\n[TOK]")
+        XCTAssertTrue(painted(lines, r).contains(3), "\(painted(lines, r).sorted())")
+    }
+
+    /// The `shownNonBlank` reading alone finds this one. A blank OCR line in the mask's pass is
+    /// not proof the text output's pass has it (it is a different Vision run, and Vision tends
+    /// to score blank observations low), which is why the blank-free reading exists; with a
+    /// faint line in the same gap, only the reading with both taken out puts the halves
+    /// together. The text output of this exact pass would not redact it: over-paint, the safe
+    /// direction, as with the blank-free reading.
+    func testShownNonBlankReadingJoinsHalvesAcrossABlankAndAFaintLine() throws {
+        let r = try redactor([["name": "MYCREDS", "pattern": #"creds-begin\n[0-9a-f]{20}"#]])
+        let lines = rows([("intro", 1), ("creds-begin", 1), ("", 1), ("~~", 0.2), (hex, 1), ("outro", 1)])
+        XCTAssertEqual(painted(lines, r), [1, 2, 3, 4])
+    }
+
+    /// The placeholder-line rule looks at neighbours in each reading that lost lines: here the
+    /// hit's first line reads like its placeholder and a faint line sits after it, so in the
+    /// text output's reading its neighbour is the painted `bravo`.
+    func testPlaceholderLineNextToAHitAcrossAFaintLineIsPainted() throws {
+        let r = try redactor([["name": "SPAN", "pattern": #"\[SPAN\]\nbravo\ncharlie"#]])
+        let lines = rows([("[SPAN]", 1), ("~~", 0.2), ("bravo", 1), ("charlie", 1), ("tail", 1)])
+        XCTAssertEqual(textOutput(lines, r).redacted, "[SPAN]\ntail")
+        XCTAssertTrue(painted(lines, r).isSuperset(of: [0, 2, 3]), "\(painted(lines, r).sorted())")
+        XCTAssertFalse(painted(lines, r).contains(4))
+    }
+
     // MARK: - lining the redacted page up (spanLines)
 
     /// The same line above and below a hit, and the redacted page holds it once: it could be

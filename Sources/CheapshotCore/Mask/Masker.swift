@@ -111,15 +111,49 @@ public enum Masker {
     /// layout pass (what the hook shows), plain recognition with language correction, and without
     /// it (correction can turn a token into words a rule no longer matches). Taking all three
     /// catches more secrets than any one. The confidence floor is applied here, not in Vision,
-    /// so the lines under it come back with their boxes and get painted.
-    public static func findBoxes(in image: CGImage, redactor: Redactor, minConfidence: Float) throws -> [MaskBox] {
+    /// so the lines under it come back with their boxes and get painted. `textOutput`, when
+    /// given, is the text output's own read of the same image (`mask` passes the checked read).
+    public static func findBoxes(in image: CGImage, redactor: Redactor, minConfidence: Float,
+                                 textOutput: [RenderedLine] = []) throws -> [MaskBox] {
         let layout = try OCR.recognizeLayout(image: image, minConfidence: 0)
-        var boxes = flag(layout.map { ($0.text, $0.bbox, $0.confidence) }, redactor: redactor, minConfidence: minConfidence)
+        var plain: [[OCRLine]] = []
         for correction in [true, false] {
-            let r = try OCR.recognize(image: image, minConfidence: 0, languageCorrection: correction)
-            let lines = Layout.sorted(r.lines).map { ($0.text, $0.bbox, $0.confidence) }
-            boxes += flag(lines, redactor: redactor, minConfidence: minConfidence)
+            plain.append(try OCR.recognize(image: image, minConfidence: 0, languageCorrection: correction).lines)
         }
+        return boxes(layout: layout, plain: plain, textOutput: textOutput, redactor: redactor, minConfidence: minConfidence)
+    }
+
+    /// The pure half of `findBoxes`, Vision taken out: the layout pass (already rendered) and
+    /// the plain passes (unsorted, as Vision returns them), all read at confidence 0, and the
+    /// text output's own lines (read at the floor, in its order), if any.
+    ///
+    /// A line under the floor changes more than which lines `flag` reads: it changes their
+    /// order. The text output sorts its lines with the faint ones already dropped (`OCR.perform`,
+    /// then `Layout.sorted`); these passes sort with them in, and a faint glyph in the gutter
+    /// between two panes can merge the panes into one column (`Layout.columns`), so a hit read
+    /// down one pane is read row by row here. So each pass that has a line under the floor is
+    /// also read sorted without those lines, and the text output's own lines are read as they
+    /// are. Every reading only adds boxes.
+    static func boxes(layout: [RenderedLine], plain: [[OCRLine]], textOutput: [RenderedLine] = [],
+                      redactor: Redactor, minConfidence: Float) -> [MaskBox] {
+        func read(_ lines: [(text: String, bbox: CGRect, confidence: Float)]) -> [MaskBox] {
+            flag(lines, redactor: redactor, minConfidence: minConfidence)
+        }
+        func readSorted(_ lines: [OCRLine]) -> [MaskBox] { read(Layout.sorted(lines).map { ($0.text, $0.bbox, $0.confidence) }) }
+        var boxes = read(layout.map { ($0.text, $0.bbox, $0.confidence) })
+        // The layout pass sorted again without its faint lines; its text keeps the indents its
+        // render gave it (the text output's own render is read below).
+        if layout.contains(where: { $0.confidence < minConfidence }) {
+            boxes += readSorted(layout.filter { $0.confidence >= minConfidence }
+                .map { OCRLine(text: $0.text, bbox: $0.bbox, confidence: $0.confidence) })
+        }
+        for pass in plain {
+            boxes += readSorted(pass)
+            if pass.contains(where: { $0.confidence < minConfidence }) {
+                boxes += readSorted(pass.filter { $0.confidence >= minConfidence })
+            }
+        }
+        if !textOutput.isEmpty { boxes += read(textOutput.map { ($0.text, $0.bbox, $0.confidence) }) }
         return dedupe(boxes)
     }
 
@@ -178,12 +212,17 @@ public enum Masker {
         // Readings with lines taken out, each lined up and paired like the real page (below).
         // `nonBlank` (CHE-71, CS-48): a two-line secret with a blank OCR line (empty or
         // whitespace only) between its halves: the pair check above never saw the halves
-        // together. `shown` (PR #66 review): exactly the lines the text output reads.
-        // `OCR.perform` drops every observation under `minConfidence` before redaction, blank
-        // or not, and keeps every one at or above it, blank or not; `findBoxes` reads at 0 so
-        // the lines under the floor come back here, between the lines the text output joins.
+        // together. `shown` (PR #66 review): the lines the text output keeps, in this pass's
+        // order. `OCR.perform` drops every observation under `minConfidence` before redaction,
+        // blank or not, and keeps every one at or above it, blank or not; `findBoxes` reads at 0
+        // so the lines under the floor come back here, between the lines the text output joins.
         // So a hit the text output finds across a faint line (`creds-begin`, `~~` at 0.2, the
-        // hex) is found here too. `shownNonBlank`: both taken out. Each is an extra reading,
+        // hex) is found here too. The order and the text can still differ from the text
+        // output's (a faint line can change how `Layout.sorted` groups columns, and the render
+        // adds ``` lines this never sees): `boxes` covers the order by reading each pass sorted
+        // without its faint lines and the text output's own lines; the fence lines are a known
+        // limit. `shownNonBlank`: both taken out, for a blank line the text output's pass may
+        // not have (the reason `nonBlank` exists) next to a faint one. Each is an extra reading,
         // not a replacement: a rule can name a blank line (`a\n\nb`, `\n\s*\n`) or a faint
         // one, so the real page, every line in it, is read too. A reading the same as another
         // (no blank lines, nothing under the floor) is read once.
@@ -233,14 +272,22 @@ public enum Masker {
             // on a page that lost lines (one that kept its line count is compared one to one),
             // so only there is such a line painted, and only next to a line a hit painted: it
             // does not spread from one placeholder line to the next, so a screenshot of
-            // redacted output keeps its clean lines. One pass over a snapshot: linear.
-            let lostPages = changed.filter(\.lost).map(\.redacted)
-            if !lostPages.isEmpty {
-                let fired = redactor.rules.map { "[\($0.name)]" }.filter { t in lostPages.contains { $0.contains(t) } }
+            // redacted output keeps its clean lines. "Next to" is next to as non-blank lines,
+            // and next to in each reading that lost lines (a faint line between the placeholder
+            // line and the painted line is not in the text output's reading). One pass per
+            // reading over one snapshot: linear in lines times readings.
+            let lost = changed.filter(\.lost)
+            if !lost.isEmpty {
+                let names = redactor.rules.map { "[\($0.name)]" }
+                let fired = names.filter { t in lost.contains { $0.redacted.contains(t) } }
                 let byHit = hit
-                for (k, i) in nonBlank.enumerated() where !byHit[i] && fired.contains(where: { texts[i].contains($0) }) {
-                    if (k > 0 && byHit[nonBlank[k - 1]]) || (k + 1 < nonBlank.count && byHit[nonBlank[k + 1]]) { hit[i] = true }
+                func next(_ order: [Int], _ tokens: [String]) {
+                    for (k, i) in order.enumerated() where !byHit[i] && tokens.contains(where: { texts[i].contains($0) }) {
+                        if (k > 0 && byHit[order[k - 1]]) || (k + 1 < order.count && byHit[order[k + 1]]) { hit[i] = true }
+                    }
                 }
+                next(nonBlank, fired)
+                for c in lost { next(c.idx.filter { !isBlank(texts[$0]) }, names.filter { c.redacted.contains($0) }) }
             }
             // The backstop, on each reading that changed: if what is painted cannot account for
             // its redaction, paint every line with text on it, every confidence (a faint line is
@@ -466,7 +513,9 @@ public enum Masker {
     public static func mask(_ image: CGImage, redactor: Redactor, minConfidence: Float) throws -> MaskResult {
         // The same checked OCR the read path uses, cold-start retry included (CHE-24).
         let checked = try OCR.recognizeLayoutChecked(image: image, minConfidence: minConfidence)
-        let firstBoxes = try findBoxes(in: image, redactor: redactor, minConfidence: minConfidence)
+        // The text output's own lines are read too: same lines, same order, same indents as the
+        // text the read path redacts (a faint line in the warm passes can reorder them).
+        let firstBoxes = try findBoxes(in: image, redactor: redactor, minConfidence: minConfidence, textOutput: checked.lines)
         if refusesBlank(screenshotLike: checked.screenshotLike, status: checked.status, boxes: firstBoxes) {
             throw Failure(message: blankRefusal, kind: .unconfirmed)
         }

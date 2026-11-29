@@ -147,7 +147,11 @@ whose match spans three or more lines, a rule that names a blank line, and a
 two-line secret with a blank OCR line between its halves, or with a line OCR
 read under the confidence floor between them (the text output drops that line
 before redacting, so it matches across it); a blank or faint line inside a hit
-is painted too. When the lines left showing do not all come through the
+is painted too. A faint line can also change the reading order (a faint glyph
+between two panes can merge them into one column), so mask also reads each
+pass sorted without its faint lines, and the text output's own lines. Mask
+matches the text output when both use the same `--min-conf`. When the lines
+left showing do not all come through the
 redaction unchanged, it paints every line with text on it; when the stretch
 between the first and last changed line is too long to line up (more than
 about 2,000 lines), it paints every line in it, blank ones included. Version
@@ -159,7 +163,11 @@ rule writes (such as `[EMAIL]`) and sits next to a painted line is painted too,
 since it may be part of the same match. Known limit: with identical copies
 of a line around a hit (three or more, or two when a line of the hit reads like
 the rule's placeholder), the copy painted may not be the one
-the hit took; what shows is then exactly what the text output shows.
+the hit took; what shows is then exactly what the text output shows. Known
+limit: the text output adds its own ``` lines around a fenced (monospace) run,
+and mask never reads them, so a custom rule that consumes or names a fence line
+(such as `alpha\n[^\n]*\ncharlie`, with `alpha` outside the fence and `charlie`
+inside it) can be redacted in the text and left showing in the mask.
 
 ## Recognition
 
