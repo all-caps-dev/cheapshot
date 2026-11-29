@@ -167,7 +167,9 @@ the hit took; what shows is then exactly what the text output shows. Known
 limit: the text output adds its own ``` lines around a fenced (monospace) run,
 and mask never reads them, so a custom rule that consumes or names a fence line
 (such as `alpha\n[^\n]*\ncharlie`, with `alpha` outside the fence and `charlie`
-inside it) can be redacted in the text and left showing in the mask.
+inside it), or that starts or ends with a newline at the first or last line of a
+fenced run (such as `bravo\n` when `bravo` is the run's last line), can be
+redacted in the text and left showing in the mask.
 
 ## Recognition
 
