@@ -42,7 +42,8 @@ import Foundation
 ///    by `=`. This wins even when a cue lies inside the name (`Cookie: x-Cookie:=v`). No `=`
 ///    there: rule 8 from p.
 /// 4. Head: after the `=`, if the next unit is `"` and another `"` comes before the line end,
-///    the text between them (quoted). Otherwise the longest run of value units, maybe empty.
+///    the text between them (quoted). Otherwise the longest run of value units, maybe empty,
+///    after a `"` that never closes on the line, if one is there (`sid="<v>`: the quote stays).
 /// 5. Verdict: `Validators.secretValue` on the head's first 4096 code points (the regex's own
 ///    cap, so the verdict is the regex's). An accepted head is redacted whole, however long.
 /// 6. After an unquoted head, the first that applies:
@@ -343,45 +344,49 @@ public enum CookieChain {
                     }
                 }
 
-                // Rule 4, unquoted head. Inside a cut stretch it also stops at the next cue.
-                let cueInside = nextCueStart(h0)
+                // Rule 4, unquoted head. Inside a cut stretch it also stops at the next cue. A `"`
+                // here opens a quote that never closes on this line (the quoted branch above took
+                // every closed one): it is skipped, so the value after it is judged (OCR often
+                // drops a closing quote; read whole, the head stopped at the `"` and came out empty).
+                let v0 = h0 < n && u[h0] == dq ? h0 + 1 : h0
+                let cueInside = nextCueStart(v0)
                 let limit = inCut ? cueInside : n
-                var h1 = h0
+                var h1 = v0
                 while h1 < limit, isValueUnit(u[h1]) { h1 += 1 }
-                let accepted = accepts(u, h0, h1)
+                let accepted = accepts(u, v0, h1)
                 // Rule 10: inside a cut stretch, a head that reached a cue ends there.
                 if inCut, h1 == cueInside, h1 < n {
-                    if accepted { hit(h0, h1) }
+                    if accepted { hit(v0, h1) }
                     p = h1; continue chains
                 }
                 // Rule 10: a refused head that holds a cue start begins a cut stretch.
                 if !accepted, !inCut, cueInside < h1 {
                     cutUntil = h1
-                    if accepts(u, h0, cueInside) { hit(h0, cueInside) }
+                    if accepts(u, v0, cueInside) { hit(v0, cueInside) }
                     p = cueInside; continue chains
                 }
                 // 6a, rule 9.
-                if let k = straddler(h0, h1) {
-                    if accepted { out.append(NSRange(location: h0, length: h1 - h0)) }
+                if let k = straddler(v0, h1) {
+                    if accepted { out.append(NSRange(location: v0, length: h1 - v0)) }
                     ci = k; p = cues[k].start; continue chains
                 }
                 var k = h1
                 while k < n, isSP(u[k]) { k += 1 }
                 // 6b: SP* then `;`.
                 if k < n, u[k] == semi {
-                    if accepted { out.append(NSRange(location: h0, length: h1 - h0)) }
+                    if accepted { out.append(NSRange(location: v0, length: h1 - v0)) }
                     k += 1
                     while k < n, isSP(u[k]) { k += 1 }
                     p = k; continue pairs
                 }
                 // 6c: SP* then a line end.
                 if k >= n || isLineBreak(u[k]) {
-                    if accepted { out.append(NSRange(location: h0, length: h1 - h0)) }
+                    if accepted { out.append(NSRange(location: v0, length: h1 - v0)) }
                     p = k; continue chains
                 }
                 // 6d: the head stopped at a `"` that closes.
                 if h1 < n, u[h1] == dq, closes(after: h1 + 1) {
-                    if accepted { out.append(NSRange(location: h0, length: h1 - h0)) }
+                    if accepted { out.append(NSRange(location: v0, length: h1 - v0)) }
                     if q == dq { p = h1 + 1; continue chains }
                     if let np = resync(h1 + 1) { p = np; continue pairs }
                     continue chains
@@ -390,9 +395,9 @@ public enum CookieChain {
                 // closers, then WS.
                 if let qq = q, qq != dq, h1 < n, isWS(u[h1]) {
                     var t = h1
-                    while t > h0, isCloser(u[t - 1]) { t -= 1 }
-                    if t > h0, u[t - 1] == qq {
-                        if accepted { out.append(NSRange(location: h0, length: h1 - h0)) }
+                    while t > v0, isCloser(u[t - 1]) { t -= 1 }
+                    if t > v0, u[t - 1] == qq {
+                        if accepted { out.append(NSRange(location: v0, length: h1 - v0)) }
                         p = h1; continue chains
                     }
                 }
@@ -411,7 +416,7 @@ public enum CookieChain {
                     }
                     j += 1
                 }
-                hit(h0, j)
+                hit(v0, j)
                 if headerClosed { p = j + 1; continue chains }
                 if let np = resync(j) { p = np; continue pairs }
                 continue chains

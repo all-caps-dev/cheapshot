@@ -43,6 +43,10 @@ final class CookieChainTests: XCTestCase {
         XCTAssertEqual(redact(#"Cookie: a="unclosed; sid="# + S), #"Cookie: a="unclosed; sid=[SECRET]"#)
         XCTAssertEqual(redact(#"Cookie: a="x"y; sid="# + S), #"Cookie: a="x"y; sid=[SECRET]"#)
         XCTAssertEqual(redact(#"Cookie: a=b" ; sid="# + S), #"Cookie: a=b" ; sid=[SECRET]"#)
+        // A value whose opening quote never closes (OCR often drops the closing one) is judged
+        // without that quote, the rest read as an unquoted value.
+        XCTAssertEqual(redact(#"Cookie: sid=""# + S + "; theme=dark"), #"Cookie: sid="[SECRET]; theme=dark"#)
+        XCTAssertEqual(redact(#"Cookie: a=b; sid=""# + S), #"Cookie: a=b; sid="[SECRET]"#)
     }
 
     func testChainContinuesPastAValueWithSpaces() {
