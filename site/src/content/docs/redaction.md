@@ -20,7 +20,7 @@ fails, and one only fires when an account cue sits nearby.
 | `GITHUB_PAT` | `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_` | none | `token ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789` |
 | `GITLAB_PAT` | `glpat-` plus 20 or more characters | none | `glpat-...` |
 | `ANTHROPIC_KEY` | `sk-ant-` keys (api, admin, oat) | none | `sk-ant-api03-...` |
-| `OPENAI_KEY` | `sk-`, `sk-proj-`, `sk-svcacct-`, `sk-admin-`, `sk-live-` | none | `sk-proj-...` |
+| `OPENAI_KEY` | `sk-`, `sk-proj-`, `sk-svcacct-`, `sk-admin-`, `sk-live-` | skips a CSS class of short hyphenated lowercase words, unless a key word comes right before it | `sk-proj-...` |
 | `STRIPE_KEY` | `sk_` and `rk_` live, test or prod keys, `whsec_` signing secrets | none | `sk_live_...` |
 | `SLACK_WEBHOOK` | `hooks.slack.com` webhook URLs | none | `https://hooks.slack.com/services/T.../B.../...` |
 | `DISCORD_WEBHOOK` | Discord webhook URLs | none | `https://discord.com/api/webhooks/<id>/<token>` |

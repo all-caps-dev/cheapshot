@@ -18,6 +18,8 @@ This file is now the record of how v0.5.0 went out. The steps below stay as writ
 
 ## Next: v0.6.5
 
+> **Do not skip step 7.** The plugin is still 0.1.3, but #42 (hook passes `--all-rules`), #56 (CHE-134), #61 and #68 (CHE-144: a timed-out read is asked about, not sent as pixels) changed its hook and skill after #43 set that number. Claude Code caches plugins by version, so a user who installed 0.1.3 earlier keeps the older hook until the plugin becomes 0.1.4. Step 7 bumps `plugin/.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` to 0.1.4 in the same PR that moves the cheapshot-mcp pin; that PR is what delivers these hook fixes to cached plugin users.
+
 Ryan, 2026-11-28: "i want to use smaller bumps. 0.6.5". This release was prepared as 0.6.1 and ships as 0.6.5; there is no v0.6.1 tag. The hook's mask gate still checks for 0.6.1 or later, which 0.6.5 passes.
 
 Same path as v0.6.0: no rc, no setup. The release branch (`release/v0.6.1`, #31) set `Version.swift` to `0.6.1` (#57 moves it to `0.6.5`), adds the `CHANGELOG.md` entry, bumps the plugin to 0.1.2 in `plugin/.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json`, and points `packaging/homebrew/cheapshot.rb` and `scripts/check-formula.sh` at v0.6.5. The formula copy here keeps the placeholder hash; the tap job writes the real `url` and `sha256` into the tap.
@@ -33,9 +35,9 @@ cheapshot-mcp changed in #42 (it passes `--all-rules` on every read), but `mcp/p
 
 5. RYAN: bump `mcp/package.json` to `0.1.4` in a one-line PR and merge it.
 6. RYAN: tag from main: `git tag mcp-v0.1.4 && git push origin mcp-v0.1.4`. Verify: https://github.com/all-caps-dev/cheapshot/actions/workflows/npm-publish.yml goes green and https://www.npmjs.com/package/cheapshot-mcp shows 0.1.4 with provenance.
-7. RYAN: only then move the pin in `plugin/.mcp.json` to `cheapshot-mcp@0.1.4` (and bump the plugin version), in a PR. A pin to a version npm does not have yet breaks the plugin's MCP server.
+7. RYAN: only then, in one PR: move the pin in `plugin/.mcp.json` to `cheapshot-mcp@0.1.4` and bump the plugin to 0.1.4 in both `plugin/.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` (the bump is what makes cached 0.1.3 installs pick up the hook from #42, #56, #61 and #68). A pin to a version npm does not have yet breaks the plugin's MCP server.
 
-Until step 7 lands, plugin users run cheapshot-mcp 0.1.3, which does not pass `--all-rules`: a preset or switch in `rules.json` then thins out what an agent sees through the MCP tools (the hook is not affected; it passes the flag itself).
+Until step 7 lands, plugin users run cheapshot-mcp 0.1.3, which does not pass `--all-rules`: a preset or switch in `rules.json` then thins out what an agent sees through the MCP tools. A cached plugin 0.1.3 can also still run a hook from before #42 and #68, which does not pass `--all-rules` either, can send a timed-out PDF or slow image to the model as pixels, and can pass a PDF as pixels when it cannot make its temp file while `CHEAPSHOT_RULES` is set (CHE-134, #56).
 
 ## 0. Preconditions (AGENT, done in Phase 2)
 - `scripts/check-phase2.sh` prints `ok: phase 2` on a clean main.
