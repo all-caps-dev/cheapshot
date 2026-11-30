@@ -636,8 +636,11 @@ public enum Masker {
     /// A screenshot-like image whose checked read was not `.ok`, after the retry, is a likely OCR
     /// failure, not a text-free image: masking on would paint nothing and allow a copy that is the
     /// original, so the model would get the raw pixels the mask was meant to keep from it. Fail
-    /// closed instead: no copy, no allow entry. A non-screenshot-like image (a photo) is not retried
-    /// and not gated: an empty read there is an answer, not a failure.
+    /// closed instead: no copy, no allow entry. The same holds for any read that was `retried`
+    /// (CHE-64): since CHE-34 a cold empty read is retried whatever the classifier says, so a
+    /// retried read still not `.ok` is a likely cold-start failure on a photo too. A warm read of a
+    /// non-screenshot-like image (a photo) is not retried and not gated: an empty read there is an
+    /// answer, not a failure.
     ///
     /// Keyed on `screenshotLike` and "anything but .ok" rather than `retried && .empty`, so a future
     /// status or a change to when the retry runs still fails closed here. The checked lines are
@@ -646,13 +649,40 @@ public enum Masker {
     /// lets it through. It keys on boxes, not lines: if the checked read cold-failed and a warmer
     /// pass saw only clean lines above the floor, there is nothing to paint and the copy would be
     /// the original, so that still refuses.
-    static func refusesBlank(screenshotLike: Bool, status: OCR.Status, boxes: [MaskBox]) -> Bool {
-        screenshotLike && status != .ok && boxes.isEmpty
+    static func refusesBlank(screenshotLike: Bool, retried: Bool, status: OCR.Status, boxes: [MaskBox]) -> Bool {
+        (screenshotLike || retried) && status != .ok && boxes.isEmpty
+    }
+
+    /// The refusal `mask` throws when a re-read of the masked copy comes back blank after its one
+    /// re-run (CHE-64). Never names the allow command.
+    static let blankRereadRefusal = "OCR read the masked copy as blank, even after a re-read, though an earlier read saw text outside the painted boxes, so nothing was written; a person can approve the original from a terminal"
+
+    /// CHE-64: a re-read whose layout and plain passes are all empty, while some line an earlier
+    /// read saw lies outside every painted rect, proves nothing. That line was not painted, so it
+    /// still shows; a blank read of it is a failed Vision request, not a clean copy. Pure, so a
+    /// test can pin it. A zero-size rect counts as covered (`covered`), so it never trips this.
+    static func rereadProvesNothing(layout: [RenderedLine], plain: [[OCRLine]], seen: [CGRect], painted: [CGRect]) -> Bool {
+        layout.isEmpty && plain.allSatisfy(\.isEmpty) && seen.contains { r in !painted.contains { covered(r, by: $0) } }
+    }
+
+    /// One re-read round's passes on `masked`. A blank read that proves nothing is re-run once per
+    /// `mask` call (`rerunLeft`); still blank, or blank again after the re-run is spent, throws
+    /// `.unconfirmed`. The bound: at most one extra pass set per `mask` call.
+    static func rereadPasses(_ masked: CGImage, ocr: OCRSource, seen: [CGRect], painted: [CGRect],
+                             rerunLeft: inout Bool) throws -> (layout: [RenderedLine], plain: [[OCRLine]]) {
+        let read = try passes(masked, ocr: ocr)
+        guard rereadProvesNothing(layout: read.layout, plain: read.plain, seen: seen, painted: painted) else { return read }
+        guard rerunLeft else { throw Failure(message: blankRereadRefusal, kind: .unconfirmed) }
+        rerunLeft = false
+        let again = try passes(masked, ocr: ocr)
+        guard rereadProvesNothing(layout: again.layout, plain: again.plain, seen: seen, painted: painted) else { return again }
+        throw Failure(message: blankRereadRefusal, kind: .unconfirmed)
     }
 
     /// Mask, then OCR the masked copy again: anything it still flags outside the painted area is
     /// added and painted too, up to `maxRounds`. If the last re-read still finds something new,
-    /// this throws rather than hand back a copy that may still show a secret.
+    /// this throws rather than hand back a copy that may still show a secret. A re-read that comes
+    /// back blank while unpainted text was seen is re-run once, then refused (CHE-64).
     public static func mask(_ image: CGImage, redactor: Redactor, minConfidence: Float) throws -> MaskResult {
         try mask(image, redactor: redactor, minConfidence: minConfidence, ocr: .vision)
     }
@@ -663,20 +693,27 @@ public enum Masker {
         // The text output's own lines are read too: same lines, same order, same indents and the
         // same ``` fence lines as the text the read path redacts (a faint line in the warm
         // passes can reorder them).
-        let firstBoxes = try findBoxes(in: image, redactor: redactor, minConfidence: minConfidence,
-                                       textOutput: checked.lines, ocr: ocr)
-        if refusesBlank(screenshotLike: checked.screenshotLike, status: checked.status, boxes: firstBoxes) {
+        // `findBoxes`, split so the first read's lines are kept for CHE-64's check below.
+        let (firstLayout, firstPlain) = try passes(image, ocr: ocr)
+        let firstBoxes = Self.boxes(layout: firstLayout, plain: firstPlain, textOutput: checked.lines,
+                                    redactor: redactor, minConfidence: minConfidence)
+        if refusesBlank(screenshotLike: checked.screenshotLike, retried: checked.retried, status: checked.status, boxes: firstBoxes) {
             throw Failure(message: blankRefusal, kind: .unconfirmed)
         }
         // The counts the user sees match a plain `cheapshot --json` run of the same image.
         let shown = checked.lines
         let report = redactor.redact(Layout.text(shown)).report
 
+        // CHE-64: every line any read has seen (the checked read, then each round's passes), and
+        // whether this call's one re-run of a blank round is still left.
+        var seen = checked.lines.map(\.bbox) + firstLayout.map(\.bbox) + firstPlain.flatMap { $0.map(\.bbox) }
+        var rerunLeft = true
         var boxes = firstBoxes
         var masked = try paint(image, boxes: boxes)
         for round in 1...maxRounds {
-            let (layout, plain) = try passes(masked, ocr: ocr)
             let paintedRects = boxes.map { painted($0.rect, width: image.width, height: image.height) }
+            let (layout, plain) = try rereadPasses(masked, ocr: ocr, seen: seen, painted: paintedRects, rerunLeft: &rerunLeft)
+            seen += layout.map(\.bbox) + plain.flatMap { $0.map(\.bbox) }
             func freshBoxes(textOutput: [RenderedLine]) -> [MaskBox] {
                 Self.boxes(layout: layout, plain: plain, textOutput: textOutput, redactor: redactor, minConfidence: minConfidence)
                     .filter { b in !paintedRects.contains(where: { covered(b.rect, by: $0) }) }

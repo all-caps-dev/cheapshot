@@ -10,6 +10,12 @@
 // phantom, the loop's boxes and rounds must equal main's. On phantom pages the branch may paint
 // more, or throw `.unconfirmed` where main returned (fail closed); both are counted and printed.
 //
+// CHE-64 arm: every page with no phantom runs once more with some of its confidence-0 pass sets
+// blanked (`Calls`), the way a cold or failed Vision request comes back. The pattern comes from
+// a second generator, so the page stream and the counts above are unchanged. The branch may
+// paint more or throw `.unconfirmed` where main returned; it never returns where main threw,
+// and never paints less.
+//
 // 3,000 pages by default; 20,000 when CHEAPSHOT_LARGE_FUZZ=1 (the switch MaskFenceLayoutTests uses).
 import XCTest
 import CoreGraphics
@@ -167,6 +173,40 @@ final class MaskDifferentialTests: XCTestCase {
         }
     }
 
+    /// Swift: counts every OCR call one `mask` run makes, and blanks chosen pass sets (CHE-64).
+    /// A pass set is one layout call and the plain calls after it; set 0 is the first read on
+    /// the original, set 1 the first re-read of a masked copy, and so on. A blanked set's layout
+    /// and plain passes come back empty, the way a cold or failed Vision request does. The
+    /// checked and floor reads are never blanked: the checked read's own cold retry is
+    /// `OCRRetryTests`' business, and this wraps whatever it answers.
+    final class Calls {
+        var checked = 0, layout = 0, plain = 0, floor = 0
+        /// Sets that come back empty, and, when set, every set from this one on.
+        var blank: Set<Int> = []
+        var blankFrom: Int? = nil
+        /// The set the latest layout call opened.
+        var set: Int { layout - 1 }
+        func isBlank(_ k: Int) -> Bool { blank.contains(k) || blankFrom.map { k >= $0 } == true }
+        func reset() { checked = 0; layout = 0; plain = 0; floor = 0 }
+    }
+
+    /// `base` with every call counted in `calls` and the sets `calls` names blanked.
+    static func counted(_ base: Masker.OCRSource, _ calls: Calls) -> Masker.OCRSource {
+        Masker.OCRSource(
+            checked: { img, f in calls.checked += 1; return try base.checked(img, f) },
+            layout: { img in
+                calls.layout += 1
+                let lines = try base.layout(img)
+                return calls.isBlank(calls.set) ? [] : lines
+            },
+            plain: { img, c in
+                calls.plain += 1
+                let lines = try base.plain(img, c)
+                return calls.isBlank(calls.set) ? [] : lines
+            },
+            floor: { img, f in calls.floor += 1; return try base.floor(img, f) })
+    }
+
     // MARK: - comparison
 
     /// Main boxes the branch does not cover, or covers only with `.lowConfidence` when main
@@ -203,17 +243,25 @@ final class MaskDifferentialTests: XCTestCase {
         var phantomFloorRead = 0
         /// Pages with no phantom where the floor read ran: must stay 0 (no extra read).
         var plainFloorRead = 0
+        /// The CHE-64 arm: blanked runs, and how the branch compared with main on them.
+        var empty = 0, emptyEqual = 0, emptyPaintsMore = 0, emptyUnconfirmed = 0, emptyBothThrow = 0
+        var emptyReturnsWhereMainThrew = 0, emptyOther = 0
         var description: String {
             "\(pages) pages, \(redacting) redact; level 1 mismatches \(level1Mismatch); losses \(losses); "
                 + "no-phantom pages \(plain), equal to main \(plainEqual), floor reads on them \(plainFloorRead); "
                 + "phantom pages \(phantom): guard read the floor on \(phantomFloorRead), equal \(phantomEqual), "
                 + "branch paints more \(phantomPaintsMore), branch throws .unconfirmed where main returned \(phantomUnconfirmed), "
-                + "other \(phantomOther)"
+                + "other \(phantomOther); "
+                + "blanked runs \(empty): equal \(emptyEqual), branch paints more \(emptyPaintsMore), "
+                + "branch throws .unconfirmed where main returned \(emptyUnconfirmed), both throw \(emptyBothThrow), "
+                + "branch returns where main threw \(emptyReturnsWhereMainThrew), other \(emptyOther)"
         }
     }
 
     private func differential(seed: UInt64, pages: Int) throws -> Counts {
         var g = LCG(s: seed)
+        // The CHE-64 arm's own generator, so `g`'s stream stays what it was.
+        var eg = LCG(s: seed ^ 0x6_4)
         var c = Counts()
         for _ in 0..<pages {
             let lines = page(&g)
@@ -267,6 +315,40 @@ final class MaskDifferentialTests: XCTestCase {
                 if live == main { c.plainEqual += 1 } else if c.plain - c.plainEqual <= 3 {
                     print("loop mismatch, no phantom: page \(lines.map(\.text)) main \(main) branch \(live)")
                 }
+                // CHE-64 arm: blank the first read's passes, one re-read, two, or every re-read.
+                let calls = Calls()
+                switch eg.below(5) {
+                case 0: calls.blank = [0]
+                case 1: calls.blank = [1]
+                case 2: calls.blank = [2]
+                case 3: calls.blank = [1, 2]
+                default: calls.blankFrom = 1
+                }
+                let counted = Self.counted(ocr, calls)
+                let eLive = Self.run { try Masker.mask(image, redactor: r, minConfidence: Self.floor, ocr: counted) }
+                calls.reset()
+                let eMain = Self.run { try MaskerMainCE8487D.mask(image, redactor: r, minConfidence: Self.floor, ocr: counted) }
+                c.empty += 1
+                switch (eMain, eLive) {
+                case _ where eMain == eLive:
+                    c.emptyEqual += 1
+                case let (.result(mb, _), .result(lb, _)):
+                    c.losses += Self.losses(main: mb, branch: lb)
+                    if lb.contains(where: { b in !mb.contains { Masker.covered(b.rect, by: $0.rect) } }) { c.emptyPaintsMore += 1 } else {
+                        c.emptyOther += 1
+                        if c.emptyOther <= 3 { print("blanked run, other difference: page \(lines.map(\.text)) main \(eMain) branch \(eLive)") }
+                    }
+                case (.result, .threw(.unconfirmed, _)):
+                    c.emptyUnconfirmed += 1
+                case (.threw(.unconfirmed, _), .threw(.unconfirmed, _)):
+                    c.emptyBothThrow += 1
+                case (.threw, .result):
+                    c.emptyReturnsWhereMainThrew += 1
+                    print("blanked run, branch returned where main threw: page \(lines.map(\.text)) main \(eMain) branch \(eLive)")
+                default:
+                    c.emptyOther += 1
+                    if c.emptyOther <= 3 { print("blanked run, other difference: page \(lines.map(\.text)) main \(eMain) branch \(eLive)") }
+                }
             } else {
                 c.phantom += 1
                 if script.floorReads.n > 0 { c.phantomFloorRead += 1 }
@@ -294,6 +376,9 @@ final class MaskDifferentialTests: XCTestCase {
         XCTAssertEqual(c.plainFloorRead, 0, "the floor read ran on a page with no line under the floor inside paint")
         XCTAssertEqual(c.phantomOther, 0, "a phantom page differed in a way that is neither more paint nor a fail-closed throw")
         XCTAssertGreaterThanOrEqual(c.redacting, minimumRedacting)
+        XCTAssertEqual(c.emptyReturnsWhereMainThrew, 0, "a blanked run returned a copy where main refused")
+        XCTAssertEqual(c.emptyOther, 0, "a blanked run differed in a way that is neither more paint nor a fail-closed throw")
+        XCTAssertGreaterThan(c.emptyUnconfirmed, 0, "the arm must reach the CHE-64 refusal")
     }
 
     func testDifferentialAgainstMain() throws {
