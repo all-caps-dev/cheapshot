@@ -129,9 +129,15 @@ final class RedactLinesPageMarkerPinTests: XCTestCase {
         let out = Pipeline.redactPages(doc, matching: text.text, with: .redact(r))
         let all = out.pages.flatMap(\.lines)
         XCTAssertEqual(all.count, 4)
-        XCTAssertEqual(all.map(\.text), Array(repeating: Pipeline.withheldLineText, count: all.count),
-                       "a marker rule that eats the newline still withholds every line")
-        XCTAssertFalse(all.contains { $0.text.contains(Self.fakeMail) }, "address leaked: \(all.map(\.text))")
+        // Invariant, must hold after item 4 too: page 1, whose marker line the match merged, stays
+        // fully withheld, and none of its text reaches a kept line.
+        XCTAssertEqual(out.pages.first?.lines.map(\.text), Array(repeating: Pipeline.withheldLineText, count: 2),
+                       "page 1 must stay fully withheld when the rule eats its marker's newline")
+        XCTAssertFalse(all.contains { $0.text.contains(Self.fakeMail) || $0.text.contains("intro one") },
+                       "page 1 text leaked: \(all.map(\.text))")
+        // Today's behaviour, expected to change with item 4: page 2 has no hit and is withheld too.
+        XCTAssertEqual(out.pages.last?.lines.map(\.text), Array(repeating: Pipeline.withheldLineText, count: 2),
+                       "today page 2 is withheld as well; an item 4 fix may keep it")
         for (o, i) in zip(out.pages, doc.pages) { assertGeometryKept(o.lines, i.lines) }
     }
 
@@ -196,7 +202,9 @@ final class RedactLinesPageMarkerPinTests: XCTestCase {
         XCTAssertFalse(text.contains(Self.fakeMail), "fixture: the redacted text must hide the address")
         let out = Pipeline.redactPages(doc, matching: text, with: .redact(r))
         XCTAssertEqual(out.pages.count, 2)
-        guard out.pages.count == 2, out.pages[0].lines.count == 2 else { return }
+        guard out.pages.count == 2, out.pages[0].lines.count == 2, out.pages[1].lines.count == 2 else {
+            return XCTFail("unexpected shape: \(out.pages.map { $0.lines.map(\.text) })")
+        }
         let p1 = out.pages[0].lines.map(\.text)
         XCTAssertEqual(p1[0], "intro one", "item 4: body lines should come from the redacted text, not be withheld: \(p1)")
         XCTAssertTrue(p1[1].hasPrefix("mail ") && p1[1] != Pipeline.withheldLineText,
