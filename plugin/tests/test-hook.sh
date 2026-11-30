@@ -1144,10 +1144,14 @@ timeout_remedy() {
   denied "$1"
   m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
   case "$m" in *"ran out of time"*) pass "$1: user message says it ran out of time";; *) fail "$1: user message: $m";; esac
+  case "$m" in *"Run it again"*) pass "$1: user message offers a retry";; *) fail "$1: no retry remedy: $m";; esac
   case "$m" in *"cheapshot allow '$2'"*) pass "$1: user message names cheapshot allow, quoted";; *) fail "$1: allow command: $m";; esac
   case "$m" in *"brew reinstall"*) fail "$1: user message still says reinstall: $m";; *) pass "$1: no reinstall advice";; esac
   r=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
   case "$r" in *"cheapshot allow"*|*"brew "*|*CHEAPSHOT_PASSTHROUGH*) fail "$1: model reason names a fix or bypass: $r";; *) pass "$1: model reason names no fix or bypass";; esac
+  # The model's reason is the usual image-failure line, word for word: no timeout or retry wording.
+  [ "$r" = "cheapshot could not read $2, so the pixels were kept out. Tell the user; do not retry another way." ] \
+    && pass "$1: model reason unchanged" || fail "$1: model reason changed: $r"
   grep -q -- '--note-passthrough' "$FAKE_LOG" && fail "$1: a deny is not a pass-through" || pass "$1: not recorded as a pass-through"
 }
 for p in png heic; do
