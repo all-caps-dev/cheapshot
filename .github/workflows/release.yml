@@ -1,7 +1,7 @@
 name: Release
 
 # A v* tag builds the universal binary, publishes it as a GitHub Release, and
-# bumps the Homebrew tap. Signing and notarization run only when the six Apple
+# writes the Homebrew tap's formula. Signing and notarization run only when the six Apple
 # secrets are set; without them the zip carries the linker's ad-hoc signature,
 # which Homebrew installs fine (its downloads are never quarantined) and a raw
 # download does not. The tap bump runs only when COMMITTER_TOKEN is set.
@@ -109,23 +109,50 @@ jobs:
           fail_on_unmatched_files: true
           prerelease: ${{ contains(github.ref_name, '-') }}
 
+  # Writes the whole formula, not only url and sha256: scripts/render-formula.sh takes
+  # packaging/homebrew/cheapshot.rb and swaps in this release's url and checksum, so a formula
+  # change made in this repository (such as depends_on "jq") reaches the tap with the next tag.
+  # mislav/bump-homebrew-formula-action, used up to v0.6.5, changed only url and sha256, which is
+  # how the tap lost depends_on "jq". A tag that sorts below the tap's version fails the job
+  # instead of being skipped with a green warning.
   tap:
     needs: [secrets, release]
     if: needs.secrets.outputs.tap == 'true'
     runs-on: ubuntu-latest
     steps:
-      - name: Bump the Homebrew formula
-        uses: mislav/bump-homebrew-formula-action@v4
-        with:
-          formula-name: cheapshot
-          formula-path: Formula/cheapshot.rb
-          homebrew-tap: all-caps-dev/homebrew-tap
-          base-branch: main
-          create-pullrequest: false
-          download-url: https://github.com/all-caps-dev/cheapshot/releases/download/${{ github.ref_name }}/cheapshot-${{ github.ref_name }}-macos.zip
-          commit-message: |
-            {{formulaName}} {{version}}
+      - uses: actions/checkout@v4
 
-            Created by https://github.com/all-caps-dev/cheapshot/actions/runs/${{ github.run_id }}
+      - name: Checksum from the release
         env:
+          TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "cheapshot-${TAG}-macos.zip.sha256" -O release.sha256
+          sha="$(awk '{print $1}' release.sha256)"
+          echo "sha256: $sha"
+          echo "SHA256=$sha" >> "$GITHUB_ENV"
+
+      - name: Write the formula to the tap
+        env:
+          TAG: ${{ github.ref_name }}
           COMMITTER_TOKEN: ${{ secrets.COMMITTER_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          scripts/render-formula.sh "$TAG" "$SHA256" > rendered.rb
+          git clone --depth 1 "https://x-access-token:${COMMITTER_TOKEN}@github.com/all-caps-dev/homebrew-tap.git" tap
+          cur="$(sed -n 's|^  url ".*/download/v\([^/]*\)/.*|\1|p' tap/Formula/cheapshot.rb)"
+          new="${TAG#v}"
+          echo "tap: $cur -> $new"
+          # Compare X.Y.Z only, so v0.7.0 may follow v0.7.0-rc1; sort -V alone sorts 0.7.0 below it.
+          c="${cur%%-*}"; n="${new%%-*}"
+          if [ -n "$c" ] && [ "$c" != "$n" ] && [ "$(printf '%s\n%s\n' "$c" "$n" | sort -V | tail -n 1)" != "$n" ]; then
+            echo "refusing to move the tap from $cur down to $new"; exit 1
+          fi
+          cp rendered.rb tap/Formula/cheapshot.rb
+          cd tap
+          if git diff --quiet; then echo "tap already matches $TAG"; exit 0; fi
+          git diff
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -q -am "cheapshot ${new}" -m "Created by ${RUN_URL}"
+          git push origin HEAD:main
