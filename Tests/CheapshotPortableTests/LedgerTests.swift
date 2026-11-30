@@ -181,11 +181,11 @@ final class LedgerTests: XCTestCase {
     /// The table escapes control characters in an id (display only); the stored id stays verbatim.
     func testSessionTableEscapesControlCharacters() throws {
         let ledger = Ledger(at: tmp.appendingPathComponent("ledger.jsonl"))
-        let id = "a\nb\u{1B}[2Jc\u{7F}d\u{85}e"
+        let id = "a\nb\u{1B}[2Jc\u{7F}d\u{85}e\u{202E}f\u{2066}g"
         try ledger.append(LedgerEntry(mode: "image", inputs: 1, imageTokens: 300, textTokens: 100, redactions: 0, session: id))
         let text = ledger.summaryTextBySession(try ledger.summary(), try ledger.summaryBySession())
-        XCTAssertTrue(text.contains("a?b?[2Jc?d?e"), text)
-        XCTAssertFalse(text.unicodeScalars.contains { $0.value == 0x1B || $0.value == 0x7F || $0.value == 0x85 })
+        XCTAssertTrue(text.contains("a?b?[2Jc?d?e?f?g"), text)
+        XCTAssertFalse(text.unicodeScalars.contains { $0.value == 0x1B || $0.value == 0x7F || $0.value == 0x85 || $0.value == 0x202E || $0.value == 0x2066 })
         XCTAssertEqual(text.components(separatedBy: "\n").count, 6, "a newline in the id split a row")
         XCTAssertEqual(try ledger.entries()[0].session, id, "the stored id must stay verbatim")
     }
