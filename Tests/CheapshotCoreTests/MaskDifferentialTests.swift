@@ -10,11 +10,20 @@
 // phantom, the loop's boxes and rounds must equal main's. On phantom pages the branch may paint
 // more, or throw `.unconfirmed` where main returned (fail closed); both are counted and printed.
 //
-// CHE-64 arm: every page with no phantom runs once more with some of its confidence-0 pass sets
-// blanked (`Calls`), the way a cold or failed Vision request comes back. The pattern comes from
-// a second generator, so the page stream and the counts above are unchanged. The branch may
-// paint more or throw `.unconfirmed` where main returned; it never returns where main threw,
-// and never paints less.
+// CHE-64 arm: every page, phantom pages and pages with lines under the floor included, runs once
+// more with some of its confidence-0 pass sets blanked (`Calls`), the way a cold or failed Vision
+// request comes back: the first read's set, one re-read, two, every re-read, or every set from
+// the first read on (`blankFrom = 0`). The pattern comes from a second generator, so the page
+// stream and the counts above are unchanged. The branch may paint more or throw `.unconfirmed`
+// where main returned; it never returns where main threw, and never paints less. With every set
+// blanked, no confidence-0 pass ever answers, so the branch never returns a copy at all. With
+// only the first read's set blanked, the branch re-runs it and must give exactly its own
+// unblanked answer; it is held to that, not to blanked main, whose degraded path (checked lines
+// painted first, then a re-read of a copy only it made) can paint boxes main's own healthy read
+// never would. Those runs are counted apart, not as losses. The same degraded path can also
+// spend a round main's healthy read never needed and run out of rounds; where blanked main throws
+// and the branch returns, the branch's copy must equal main's own unblanked copy exactly (boxes and
+// rounds), and those runs are counted apart too. Any other return where main threw fails.
 //
 // 3,000 pages by default; 20,000 when CHEAPSHOT_LARGE_FUZZ=1 (the switch MaskFenceLayoutTests uses).
 import XCTest
@@ -246,6 +255,15 @@ final class MaskDifferentialTests: XCTestCase {
         /// The CHE-64 arm: blanked runs, and how the branch compared with main on them.
         var empty = 0, emptyEqual = 0, emptyPaintsMore = 0, emptyUnconfirmed = 0, emptyBothThrow = 0
         var emptyReturnsWhereMainThrew = 0, emptyOther = 0
+        /// Blanked runs on phantom pages, and runs with every pass set blanked (`blankFrom = 0`),
+        /// with how many of those returned a copy on the branch (must stay 0) and on main.
+        var emptyPhantom = 0, allBlank = 0, allBlankReturned = 0, allBlankMainReturned = 0
+        /// Runs with only the first read's set blanked whose re-run gave the branch's own unblanked
+        /// answer, and how many of those paint less than main blanked (main's degraded path).
+        var firstRerunAsUnblanked = 0, firstRerunLessThanBlankedMain = 0
+        /// Of those, runs that returned where blanked main threw, with the branch's copy equal to
+        /// main's own unblanked copy (boxes and rounds): blanked main ran out of rounds.
+        var firstRerunReturnsAsHealthyMain = 0
         var description: String {
             "\(pages) pages, \(redacting) redact; level 1 mismatches \(level1Mismatch); losses \(losses); "
                 + "no-phantom pages \(plain), equal to main \(plainEqual), floor reads on them \(plainFloorRead); "
@@ -254,7 +272,11 @@ final class MaskDifferentialTests: XCTestCase {
                 + "other \(phantomOther); "
                 + "blanked runs \(empty): equal \(emptyEqual), branch paints more \(emptyPaintsMore), "
                 + "branch throws .unconfirmed where main returned \(emptyUnconfirmed), both throw \(emptyBothThrow), "
-                + "branch returns where main threw \(emptyReturnsWhereMainThrew), other \(emptyOther)"
+                + "branch returns where main threw \(emptyReturnsWhereMainThrew), other \(emptyOther); "
+                + "blanked runs on phantom pages \(emptyPhantom); every set blanked \(allBlank): branch returned \(allBlankReturned), "
+                + "main returned \(allBlankMainReturned); first read blanked and re-run to the unblanked answer \(firstRerunAsUnblanked), "
+                + "of which paint less than blanked main \(firstRerunLessThanBlankedMain), "
+                + "return where blanked main threw, equal to main unblanked \(firstRerunReturnsAsHealthyMain)"
         }
     }
 
@@ -315,20 +337,78 @@ final class MaskDifferentialTests: XCTestCase {
                 if live == main { c.plainEqual += 1 } else if c.plain - c.plainEqual <= 3 {
                     print("loop mismatch, no phantom: page \(lines.map(\.text)) main \(main) branch \(live)")
                 }
-                // CHE-64 arm: blank the first read's passes, one re-read, two, or every re-read.
-                let calls = Calls()
-                switch eg.below(5) {
-                case 0: calls.blank = [0]
-                case 1: calls.blank = [1]
-                case 2: calls.blank = [2]
-                case 3: calls.blank = [1, 2]
-                default: calls.blankFrom = 1
+            } else {
+                c.phantom += 1
+                if script.floorReads.n > 0 { c.phantomFloorRead += 1 }
+                switch (main, live) {
+                case _ where main == live:
+                    c.phantomEqual += 1
+                case let (.result(mb, _), .result(lb, _)) where lb.contains(where: { b in !mb.contains { Masker.covered(b.rect, by: $0.rect) } }):
+                    c.phantomPaintsMore += 1
+                case (.result, .threw(.unconfirmed, _)):
+                    c.phantomUnconfirmed += 1
+                default:
+                    c.phantomOther += 1
+                    if c.phantomOther <= 3 { print("phantom page, other difference: page \(lines.map(\.text)) main \(main) branch \(live)") }
                 }
-                let counted = Self.counted(ocr, calls)
-                let eLive = Self.run { try Masker.mask(image, redactor: r, minConfidence: Self.floor, ocr: counted) }
-                calls.reset()
-                let eMain = Self.run { try MaskerMainCE8487D.mask(image, redactor: r, minConfidence: Self.floor, ocr: counted) }
-                c.empty += 1
+            }
+
+            // CHE-64 arm, every page: blank the first read's passes, one re-read, two, every
+            // re-read, or every set from the first read on.
+            let calls = Calls()
+            switch eg.below(6) {
+            case 0: calls.blank = [0]
+            case 1: calls.blank = [1]
+            case 2: calls.blank = [2]
+            case 3: calls.blank = [1, 2]
+            case 4: calls.blankFrom = 1
+            default: calls.blankFrom = 0
+            }
+            let counted = Self.counted(ocr, calls)
+            let eLive = Self.run { try Masker.mask(image, redactor: r, minConfidence: Self.floor, ocr: counted) }
+            calls.reset()
+            let eMain = Self.run { try MaskerMainCE8487D.mask(image, redactor: r, minConfidence: Self.floor, ocr: counted) }
+            c.empty += 1
+            if script.phantom != nil { c.emptyPhantom += 1 }
+            if calls.blankFrom == 0 {
+                c.allBlank += 1
+                if case .result = eLive {
+                    c.allBlankReturned += 1
+                    print("every set blanked, branch returned a copy: page \(lines.map(\.text)) branch \(eLive)")
+                }
+                if case .result = eMain { c.allBlankMainReturned += 1 }
+            }
+            // Only the first read's set blanked, and the branch re-ran it: Vision answered on the
+            // re-run, so the branch must give exactly its own unblanked answer (`live`), which level
+            // 2 holds to main's unblanked answer. Main, blanked, never read the original at
+            // confidence 0: it painted the checked lines only, then read a copy only it made, where a
+            // span across a faint line can match. So it can paint boxes its own healthy read never
+            // would. Those runs are counted and printed (`firstRerunLessThanBlankedMain`), not
+            // losses: against main's healthy read the branch paints the same.
+            if calls.blank == [0], eLive == live {
+                c.firstRerunAsUnblanked += 1
+                if case let (.result(mb, _), .result(lb, _)) = (eMain, eLive), Self.losses(main: mb, branch: lb) > 0 {
+                    c.firstRerunLessThanBlankedMain += 1
+                    if c.firstRerunLessThanBlankedMain <= 3 {
+                        print("blank first read re-run: branch equals its own unblanked run, paints less than blanked main: "
+                              + "page \(lines.map(\.text)) blanked main \(eMain) branch \(eLive)")
+                    }
+                }
+                // Blanked main can also run out of rounds its healthy read never needed. The branch
+                // may return there only with main's own unblanked copy, boxes and rounds alike.
+                if case .threw = eMain, case .result = eLive {
+                    if eLive == main {
+                        c.firstRerunReturnsAsHealthyMain += 1
+                        if c.firstRerunReturnsAsHealthyMain <= 3 {
+                            print("blank first read re-run: branch returned main's unblanked copy where blanked main threw: "
+                                  + "page \(lines.map(\.text)) blanked main \(eMain) branch \(eLive)")
+                        }
+                    } else {
+                        c.emptyReturnsWhereMainThrew += 1
+                        print("blanked run, branch returned where main threw: page \(lines.map(\.text)) main \(eMain) branch \(eLive)")
+                    }
+                }
+            } else {
                 switch (eMain, eLive) {
                 case _ where eMain == eLive:
                     c.emptyEqual += 1
@@ -349,20 +429,6 @@ final class MaskDifferentialTests: XCTestCase {
                     c.emptyOther += 1
                     if c.emptyOther <= 3 { print("blanked run, other difference: page \(lines.map(\.text)) main \(eMain) branch \(eLive)") }
                 }
-            } else {
-                c.phantom += 1
-                if script.floorReads.n > 0 { c.phantomFloorRead += 1 }
-                switch (main, live) {
-                case _ where main == live:
-                    c.phantomEqual += 1
-                case let (.result(mb, _), .result(lb, _)) where lb.contains(where: { b in !mb.contains { Masker.covered(b.rect, by: $0.rect) } }):
-                    c.phantomPaintsMore += 1
-                case (.result, .threw(.unconfirmed, _)):
-                    c.phantomUnconfirmed += 1
-                default:
-                    c.phantomOther += 1
-                    if c.phantomOther <= 3 { print("phantom page, other difference: page \(lines.map(\.text)) main \(main) branch \(live)") }
-                }
             }
         }
         print("mask differential: seed \(seed): \(c)")
@@ -379,6 +445,11 @@ final class MaskDifferentialTests: XCTestCase {
         XCTAssertEqual(c.emptyReturnsWhereMainThrew, 0, "a blanked run returned a copy where main refused")
         XCTAssertEqual(c.emptyOther, 0, "a blanked run differed in a way that is neither more paint nor a fail-closed throw")
         XCTAssertGreaterThan(c.emptyUnconfirmed, 0, "the arm must reach the CHE-64 refusal")
+        XCTAssertGreaterThan(c.emptyPhantom, 0, "the arm must run on phantom pages")
+        XCTAssertGreaterThan(c.allBlank, 0, "the arm must blank every set from the first read on")
+        XCTAssertEqual(c.allBlankReturned, 0, "a run where no confidence-0 pass ever answered returned a copy")
+        XCTAssertGreaterThan(c.allBlankMainReturned, 0, "main must return on some all-blank runs, or the arm proves nothing new")
+        XCTAssertGreaterThan(c.firstRerunAsUnblanked, 0, "a blank first read must be re-run to the unblanked answer")
     }
 
     func testDifferentialAgainstMain() throws {
