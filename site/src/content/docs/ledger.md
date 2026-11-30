@@ -106,11 +106,11 @@ writes it verbatim as a `session` key. Without the flag the key is absent, so ev
 written before this existed stays byte-identical and still decodes.
 
 ```
-cheapshot ledger  (10 days, by session)
-  session                                runs   inputs          saved     %  redactions
-  578404de-9ecb-4e6d-8642-4718c9690212     42      812       1,204,556    91         37
-  (untagged)                              870      884       1,320,890    87        323
-  TOTAL                                   912    1,696       2,525,446    88        360
+cheapshot ledger  (2 days, by session)
+  session                                 runs    inputs   image tokens   text tokens          saved     %  redactions
+  (untagged)                                 1       884        1515000        194110        1320890    87         323
+  578404de-9ecb-4e6d-8642-4718c9690212       1       812        1320000        115444        1204556    91          37
+  TOTAL                                      2      1696        2835000        309554        2525446    89         360
 ```
 
 Runs with no id group under `(untagged)` rather than being dropped or folded into an arbitrary

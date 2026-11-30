@@ -84,6 +84,9 @@ grep -q -- '--all-rules --json --stats /tmp/shot.png' "$FAKE_LOG" && pass "no se
 fresh
 input /tmp/shot.png "" '--raw' | run_hook >/dev/null 2>&1
 grep -q -- '--session' "$FAKE_LOG" && fail "a session id that looks like a flag is not passed: $(cat "$FAKE_LOG")" || pass "a session id that looks like a flag is not passed"
+fresh
+input /tmp/shot.png "" '-h' | run_hook >/dev/null 2>&1
+grep -q -- '--session' "$FAKE_LOG" && fail "a single-dash session id is not passed: $(cat "$FAKE_LOG")" || pass "a single-dash session id is not passed"
 # 2c. a binary without --session refuses it; the read runs once more without it and still works.
 fresh
 o=$(input /tmp/shot.png | FAKE_NOSESSION=1 run_hook 2>/dev/null)

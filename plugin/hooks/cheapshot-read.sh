@@ -97,10 +97,11 @@ sid=$(printf '%s' "$input" | jq -r '.session_id // "nosession"' | tr -c 'A-Za-z0
 # The raw id goes on the ledger line so a later tool can resolve the run to the conversation it
 # came from. $sid above is the sanitised form, for marker filenames only; it must not be used
 # here, because the sanitiser would silently rewrite an id that has to match a transcript name.
-# No session_id means no --session flag at all, rather than an empty value. An id the binary
-# would read as a flag (leading --) is left off too, so it can never fail the read.
+# No session_id means no --session flag at all, rather than an empty value. An id that starts
+# with - is left off too: the binary reads -h or --version anywhere before -- as a request for
+# help or the version, and a --flag value as a missing one, so such an id could fail the read.
 raw_sid=$(printf '%s' "$input" | jq -r '.session_id // empty')
-case "$raw_sid" in --*) raw_sid= ;; esac
+case "$raw_sid" in -*) raw_sid= ;; esac
 
 # A hint that lets the Read proceed: one line on stderr, the same text as systemMessage on stdout.
 hint() {

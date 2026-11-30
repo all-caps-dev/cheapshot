@@ -253,7 +253,7 @@ public struct Options: Equatable {
             case "--preset":    o.preset = try value(a)
             case "--all-rules": o.allRules = true
             case "--list-rules": listRules = true
-            case "--session":   o.session = try value(a)
+            case "--session":   let v = try value(a); o.session = v.isEmpty ? nil : v  // empty is unset
             case "--pages":     o.pages = try parsePages(try value(a))
             case "--text":      text = try value(a)
             case "--video":     video = try value(a)
@@ -302,7 +302,7 @@ public struct Options: Equatable {
         if listRules {
             // Report a clash instead of dropping the other flag (the rule for modes above).
             let other: [(Bool, String)] = [(ledger, "--ledger"), (text != nil, "--text"), (video != nil, "--video"),
-                                           (newest != nil, "--newest"), (cleanshot != nil, "--cleanshot"),
+                                           (newest != nil, "--newest"), (cleanshot != nil, "--cleanshot"), (o.session != nil, "--session"),
                                            (o.frameTimes != nil, "--frames-at or --chapters"), (migrate, "--migrate"),
                                            (days != nil, "--days"), (byMode, "--by-mode"), (bySession, "--by-session"), (!o.redact, "--raw"),
                                            (clipboard, "--clipboard"), (o.clipboardOut, "--clipboard-out")]
@@ -332,6 +332,8 @@ public struct Options: Equatable {
         }
 
         if o.clipboardOut { throw UsageError(message: "--clipboard-out needs --clipboard") }
+        // --session tags the lines a run writes; --ledger only reads them, so refuse it there.
+        if ledger, o.session != nil { throw UsageError(message: "--session cannot be combined with --ledger") }
         if ledger { o.command = .ledger(json: o.json, migrate: migrate, days: days, byMode: byMode, bySession: bySession); return o }
         if migrate { throw UsageError(message: "--migrate needs --ledger") }
         if days != nil { throw UsageError(message: "--days needs --ledger") }

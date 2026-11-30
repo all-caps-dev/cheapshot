@@ -84,6 +84,8 @@ final class OptionsTests: XCTestCase {
         XCTAssertThrowsError(try Options.parse(["--list-rules", "--by-session"]))
         XCTAssertThrowsError(try Options.parse(["--clipboard", "--by-session"]))
         XCTAssertEqual(try Options.parse(["shot.png", "--session", "abc"]).session, "abc")
+        XCTAssertThrowsError(try Options.parse(["--ledger", "--session", "abc"]))
+        XCTAssertThrowsError(try Options.parse(["--list-rules", "--session", "abc"]))
         XCTAssertThrowsError(try Options.parse(["--by-mode", "a.png"]))   // and never applies to a run
         XCTAssertThrowsError(try Options.parse(["--ledger", "--days", "0"]))
     }
