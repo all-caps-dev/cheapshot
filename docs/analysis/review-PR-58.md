@@ -33,9 +33,11 @@ closes it for one image read. The worst case is the read budget plus one cancel 
 (plugin/hooks/hooks.json:10), and in the current tree the hook turns a binary timeout on an image
 into a deny (plugin/hooks/cheapshot-read.sh:250-251, 568). A hung first request is cancelled
 at its 50 s deadline and abandoned at 52 s, well before the hook. A hung later request is not
-always that early: each request's deadline is `min(50, budget left)` (OCR.swift:234, 237), so a
-hang that starts after about 48 s of binary time is abandoned near 102 s and meets the hook's
-limit (Correctness risk 1).
+always that early: each request's deadline is `min(50, budget left)` (OCR.swift:234, 237), and
+the budget counts OCR read time from `ReadBudget.init` (VisionGate.swift:95-98), not binary
+time. A hang that starts after roughly budget - margin - 52 s of read time (about 38 s with a
+10 s margin) is abandoned in the last margin before the budget, near 102 s at worst, and meets
+the hook's limit once process start-up is added (Correctness risk 1).
 
 The design is coherent: the deadline, the budget, the gate, and the error policies line up, and
 the concurrency logic in `VisionGate.run` uses one lock order and one abandon handshake
@@ -118,11 +120,12 @@ gate has a test-suite blast radius. Those are follow-ups, not a reason to revert
    (plugin/hooks/cheapshot-read.sh:262-267).
 
 6. **A single slow region pass fails a read whose first pass succeeded (low).** `regionLines`
-   rethrows any `timedOut` (OCR.swift:96-98), and the region call is inside `recognizeLayout`
+   rethrows any `timedOut` (OCR.swift:96-97), and the region call is inside `recognizeLayout`
    (OCR.swift:87). A 41 s first pass plus a 50 s region pass is 91 s, under the budget, but the
    region timeout fails the whole read and loses the first-pass text. The comment at
-   OCR.swift:94-95 says this is deliberate (a wedged Vision would cost one deadline per run), and
-   it is fail-closed, but it is a wider failure than the evidence requires.
+   OCR.swift:94-95 says this is deliberate (a wedged Vision would cost one deadline per run). It
+   is a wider failure than the evidence requires, and it is not a redaction guard: an ordinary
+   region error or a short replacement already keeps the first-pass lines (risk 10).
 
 7. **Forced unwrap after the deadline wait (nit).** `box.result!.get()` (VisionGate.swift:68) is
    safe today because the worker stores the result before signalling `done`
@@ -144,6 +147,13 @@ gate has a test-suite blast radius. Those are follow-ups, not a reason to revert
    worker, or crashed on a concurrent call, the caller would hang or exit on a signal before it
    reached the abandon path. Nothing shows that it does, but nothing tests it either (Test gap 3),
    so the "no hang" claim rests on this assumption.
+
+10. **Region fallbacks keep corrected first-pass text (low, pre-existing).** When a region pass
+    fails with an ordinary error (OCR.swift:97) or returns fewer lines than the run
+    (OCR.swift:82-88), the run keeps its first-pass lines, which were read with language
+    correction on (OCR.swift:57-59). A token in that run may come back "corrected" into words and
+    slip past the redactor's patterns. This is outside the commit's change; it bounds what the
+    timeout rethrow (risk 6) can claim for redaction.
 
 ## Test gaps
 
@@ -250,13 +260,14 @@ gate has a test-suite blast radius. Those are follow-ups, not a reason to revert
    (plugin/hooks/cheapshot-read.sh:51-56). This addresses Correctness risk 5.
 
 7. **Reconsider whether a single slow region pass should fail the whole read**
-   (OCR.swift:96-98). Keeping the first-pass lines would keep useful text, but it is fail-open for
-   redaction, not fail-closed: the region pass reads monospace runs with language correction off
-   so tokens are not "corrected" into words (OCR.swift:57-59, 80), and without it a secret in
-   that run may come back altered and slip past the redactor. Failing the read, as the code does
-   now, is the fail-closed choice. Any change toward keeping first-pass lines would also have to
-   stop the remaining region passes after the first timeout, or a wedged Vision costs one
-   deadline per run up to the budget (OCR.swift:94-95). This addresses Correctness risk 6.
+   (OCR.swift:96-97). Keeping the first-pass lines would keep useful text. The code already does
+   that on every other region failure: an ordinary error returns nil (OCR.swift:97) and a short
+   replacement is skipped (OCR.swift:82-88), and both keep the corrected first-pass lines. Only a
+   timeout is rethrown, and the comment gives cost as the reason, not redaction (OCR.swift:94-95).
+   So treating the timeout the same way is a usefulness trade-off, not a move from fail-closed to
+   fail-open. Any change would have to stop the remaining region passes after the first timeout,
+   or a wedged Vision costs one deadline per run up to the budget. This addresses Correctness
+   risk 6. The existing fallbacks carry their own redaction risk, listed as Correctness risk 10.
 
 8. **Fix the two nits:** wrap the VideoTranscriber timeout in `VideoTranscriber.Failure`
    (VideoTranscriber.swift:53) if callers match that type, and replace the forced unwrap at
