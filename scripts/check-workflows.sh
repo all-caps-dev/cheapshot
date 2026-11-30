@@ -50,12 +50,29 @@ ruby -ryaml -e '
   script = "scripts/check-redact-portable-tests.sh"
   gating = %w[test]
   bad = []
+  gate = "${{ !cancelled() && (needs.changes.result != \x27success\x27 || needs.changes.outputs.code != \x27false\x27) }}"
+  bad << "test: must need the changes job" unless y.dig("jobs", "test", "needs") == "changes"
+  ch = y.dig("jobs", "changes")
+  if ch.nil?
+    bad << "changes: job missing"
+  else
+    run = (ch["steps"] || []).map { |s| s["run"].to_s }.join("\n")
+    bad << "changes: must classify with scripts/ci-changes.sh" unless run.include?("scripts/ci-changes.sh")
+    bad << "changes: must not continue on error (test runs when changes fails)" if ch.key?("continue-on-error")
+  end
+  bad << "ios-core: runs from ios-core.yml now, not ci.yml (CHE-182)" if y.dig("jobs", "ios-core")
+  # The Catalyst guard needs no Xcode, so it stays on every PR now that ios-core runs after merge.
+  ck = (y.dig("jobs", "checks", "steps") || []).map { |s| s["run"].to_s.strip }
+  bad << "checks: must run scripts/check-no-canimport-appkit.sh" unless ck.include?("scripts/check-no-canimport-appkit.sh")
   { "test" => nil, "windows-core" => "bash" }.each do |job, shell|
     j = y.dig("jobs", job)
     if j.nil? then bad << "#{job}: job missing"; next; end
     must_gate = gating.include?(job)
     bad << "#{job}: job-level continue-on-error" if must_gate && j.key?("continue-on-error") && j["continue-on-error"] != false
-    bad << "#{job}: job-level if: (the job could be skipped)" if must_gate && j.key?("if")
+    # CHE-182: `test` may skip only on the docs-only gate, which fails open when `changes` fails.
+    allowed_if = job == "test" ? gate : nil
+    # `test` must carry the gate exactly: with `needs: changes` and no if:, a failed `changes` would skip it.
+    bad << "#{job}: job-level if: (the job could be skipped)" if must_gate && (allowed_if ? j["if"] != allowed_if : j.key?("if"))
     steps = (j["steps"] || []).select { |s| s["run"].to_s.include?(script) }
     bad << "#{job}: no step runs #{script}" if steps.empty?
     steps.each do |s|
@@ -70,4 +87,22 @@ ruby -ryaml -e '
   bad << "test: needs timeout-minutes, a whole number from 1 to 60" unless t.is_a?(Integer) && t >= 1 && t <= 60
   abort("ci.yml: " + bad.join("; ")) unless bad.empty?
 ' .github/workflows/ci.yml
+# CHE-182: ios-core runs after merge, daily and by hand, never on pull requests.
+i=.github/workflows/ios-core.yml
+test -f $i || { echo "$i missing"; exit 1; }
+ruby -ryaml -e '
+  y = YAML.load_file(ARGV[0])
+  on = y["on"] || y[true]
+  bad = []
+  bad << "must not run on pull_request" if on.key?("pull_request") || on.key?("pull_request_target")
+  bad << "must run on push to main" unless on.dig("push", "branches") == ["main"]
+  bad << "needs a schedule" unless on["schedule"].is_a?(Array) && !on["schedule"].empty?
+  bad << "needs workflow_dispatch" unless on.key?("workflow_dispatch")
+  steps = (y.dig("jobs", "ios-core", "steps") || []).map { |s| s["run"].to_s }
+  bad << "must run scripts/check-ios-core.sh" unless steps.include?("scripts/check-ios-core.sh")
+  bad << "must run the check-ios-core self-test" unless steps.include?("sh scripts/test-check-ios-core.sh")
+  bad << "ios-core job needs timeout-minutes" unless y.dig("jobs", "ios-core", "timeout-minutes").is_a?(Integer)
+  abort("ios-core.yml: " + bad.join("; ")) unless bad.empty?
+' $i
+sh scripts/test-ci-changes.sh
 echo "ok: workflows parse and carry the required steps"
