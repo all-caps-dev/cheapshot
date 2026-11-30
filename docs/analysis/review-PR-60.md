@@ -40,10 +40,10 @@ the checked ones. The risks below are about line attribution and coverage, not a
    concatenation is unchanged, so the shifted texts are kept. Example: lines
    `["alpha\nbeta", "gamma\r", "delta"]` produce parts `["alpha", "beta", "gamma\r\ndelta"]`,
    which zip onto the three lines as `"alpha"`, `"beta"`, `"gamma\r\ndelta"`. With a fourth line
-   `"epsilon"`, it stays on line 3. A second example: lines `["alpha\nbeta", "secret1",
+   `"epsilon"`, it stays at index 3 (`n: 4` in `--json`, which is 1-based, Runner.swift:151). A second example: lines `["alpha\nbeta", "secret1",
    "secret2"]` with a custom rule `secret1\nsecret2` give the joined text
    `"alpha\nbeta\nsecret1\nsecret2"` (4 parts), which redacts to `"alpha\nbeta\n[NAME]"` (the rule's placeholder)
-   (3 parts), so `"beta"` lands on line 1. No secret survives, because the concatenation is still
+   (3 parts), so `"beta"` lands at index 1 (`n: 2`). No secret survives, because the concatenation is still
    the redacted text. The rebuild catches a shift only when a fence transition falls between the
    shifted lines: `Layout.text` puts fence lines at the same line indices
    (`Sources/CheapshotPortable/OCR/Layout.swift:373-377`), so a part that moves across one
@@ -144,11 +144,12 @@ the checked ones. The risks below are about line attribution and coverage, not a
    `Layout.textParts` (`Sources/CheapshotPortable/OCR/Layout.swift:369-378`) is not enough by
    itself: splitting the redacted laid-out text on `\n` and pairing the parts with `textParts`
    in order is still positional, and risk 1's example gives 3 parts for 3 lines either way. Two
-   checks are needed. Before joining, withhold when an input line holds a `\n` or ends with a
-   bare `\r` (`Pipeline.swift:119-121`); checking the joined text instead cannot tell a
+   checks are needed. Before joining, withhold when an input line holds a bare `\n` as a Swift Character (so an embedded `\r\n`
+   is still allowed, Pipeline.swift:116-118) or ends with a bare `\r` (`Pipeline.swift:119-121`); checking the joined text instead cannot tell a
    line-internal `\n` from a join `\n`. That covers the input side, not a custom rule that splits
    a CRLF Character during redaction (risk 1), so the redaction side also needs offsets: withhold
-   when a hit's span covers a join `\n`, or leaves a bare `\n` where the input had `\r\n`. The
+   when a hit's replacement drops a join `\n` (a plain hit, Redactor.swift:295; hits that go
+   through `lineKeepingToken` keep their newlines), or leaves a bare `\n` where the input had `\r\n`. The
    redactor already moves a track along with its hits (`Redactor.swift:295-298`), which is the
    likely place to record that. This keeps the current withhold on a mismatch; it only stops the
    misattribution in risk 1. CHE-143 item 1's `textParts` sketch is the likely vehicle, but the
@@ -164,7 +165,8 @@ the checked ones. The risks below are about line attribution and coverage, not a
    do, but adding a JSON key is a contract change, so decide it in its own card.
 
 4. Add the missing tests listed under Test gaps: a public `readImage` slot-equality test, a CRLF
-   boundary test, a misalignment test for both risk 1 examples, a per-page PDF split-failure test,
+   boundary test (beside the existing `testALineHoldingCRLFIsNotWithheld`,
+   RedactLinesWithheldTests.swift:94-100, which must keep passing under follow-up 1), a misalignment test for both risk 1 examples, a per-page PDF split-failure test,
    a fence-keyed test for the follow-up 2 replacement of `CLI.lineJSON(_:redactor:)`, and a
    fence-keyed parity case.
 
