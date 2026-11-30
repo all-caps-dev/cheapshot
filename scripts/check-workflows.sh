@@ -68,7 +68,8 @@ ruby -ryaml -e '
     bad << "#{job}: job-level continue-on-error" if must_gate && j.key?("continue-on-error") && j["continue-on-error"] != false
     # CHE-182: `test` may skip only on the docs-only gate, which fails open when `changes` fails.
     allowed_if = job == "test" ? gate : nil
-    bad << "#{job}: job-level if: (the job could be skipped)" if must_gate && j.key?("if") && j["if"] != allowed_if
+    # `test` must carry the gate exactly: with `needs: changes` and no if:, a failed `changes` would skip it.
+    bad << "#{job}: job-level if: (the job could be skipped)" if must_gate && (allowed_if ? j["if"] != allowed_if : j.key?("if"))
     steps = (j["steps"] || []).select { |s| s["run"].to_s.include?(script) }
     bad << "#{job}: no step runs #{script}" if steps.empty?
     steps.each do |s|

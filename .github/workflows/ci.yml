@@ -33,7 +33,7 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           if [ "$EVENT" = pull_request ] && git rev-parse -q --verify HEAD^2 >/dev/null; then
-            git diff --name-only --no-renames HEAD^1 HEAD | tee /dev/stderr | scripts/ci-changes.sh >> "$GITHUB_OUTPUT"
+            git -c core.quotepath=false diff --name-only --no-renames HEAD^1 HEAD | tee /dev/stderr | scripts/ci-changes.sh >> "$GITHUB_OUTPUT"
           else
             echo code=true >> "$GITHUB_OUTPUT"
           fi

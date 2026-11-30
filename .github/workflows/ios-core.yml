@@ -7,7 +7,12 @@ name: iOS core
 on:
   push:
     branches: [main]
-    paths-ignore: ['site/**']
+    # Skip site-only merges, except the site docs pages that `swift test` reads
+    # (testRepoTextSweep). Later patterns win, so the last line re-includes them.
+    paths:
+      - '**'
+      - '!site/**'
+      - 'site/src/content/docs/**.md'
   schedule:
     # 10:17 UTC daily (5:17am EST): off the top of the hour, when GitHub queues scheduled runs,
     # and before the day's pushes start. Scheduled runs use the default branch.
@@ -15,7 +20,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ios-core-${{ github.ref }}
+  # Per event, so the 10:17 nightly or a manual run never cancels a post-merge push run.
+  group: ios-core-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
