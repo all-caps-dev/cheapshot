@@ -9,7 +9,8 @@ source or test file was changed. Read the commit with `git log -p -1 08bc6f2`, t
 CHE-135.
 
 **TLDR:** The 50 s per-request deadline and the 2 s cancel grace bound a hung Vision and fail the
-read closed, so the CHE-135 hang is closed for one image. The follow-ups are a current-tree
+read closed, so the CHE-135 hang is closed for one image, provided `cancel()` returns (untested
+against real Vision) and the hung request starts early enough to abandon before the hook's watchdog. The follow-ups are a current-tree
 collision between the 100 s read budget and the hook script's own 100 s watchdog, a shared gate
 that can fail every later test after one abandoned request, and a few untested race branches.
 
@@ -30,8 +31,11 @@ The hang described on CHE-135 was an unbounded `VNImageRequestHandler.perform` c
 closes it for one image read. The worst case is the read budget plus one cancel grace, 102 s
 (OCR.swift:32-41; VisionGate.swift:31). At the commit this sat under hooks.json's 120 s timeout
 (plugin/hooks/hooks.json:10), and in the current tree the hook turns a binary timeout on an image
-into a deny (plugin/hooks/cheapshot-read.sh:250-251, 568). The per-request deadline fires at
-52 s, well before the hook, so a single hung request cannot reach the hook's limit.
+into a deny (plugin/hooks/cheapshot-read.sh:250-251, 568). A hung first request is cancelled
+at its 50 s deadline and abandoned at 52 s, well before the hook. A hung later request is not
+always that early: each request's deadline is `min(50, budget left)` (OCR.swift:234, 237), so a
+hang that starts after about 48 s of binary time is abandoned near 102 s and meets the hook's
+limit (Correctness risk 1).
 
 The design is coherent: the deadline, the budget, the gate, and the error policies line up, and
 the concurrency logic in `VisionGate.run` uses one lock order and one abandon handshake
@@ -65,8 +69,12 @@ gate has a test-suite blast radius. Those are follow-ups, not a reason to revert
    the image deny in the hook (the hook's deadline is whole seconds and its watchdog checks once
    a second, plugin/hooks/cheapshot-read.sh:56, 162-175, so a binary that spends its budget a
    fraction of a second after the hook's deadline second can still exit first and be denied), and CHANGELOG.md:50 (written for #58, before #68: "the hook denies an
-   image") and the comment at OCR.swift:35-38 are stale for that path. The single hung
-   request is unaffected, because its 50 s deadline fires at 52 s and takes the deny path.
+   image") and the comment at OCR.swift:35-38 are stale for that path. A hung first request is
+   unaffected: it is cancelled at its 50 s deadline, abandoned at 52 s, and takes the deny path.
+   A hung later request can hit the same collision. Its deadline is `min(50, budget left)`
+   (OCR.swift:234, 237), so if the first pass succeeds in 49 s and the region pass or retry then
+   hangs, it gets the full 50 s and is abandoned at 49 + 50 + 2 = 101 s of binary time, after
+   the hook's watchdog has fired, and the image gets the ask.
    For a redaction tool the ask is weaker than the deny: one "yes" sends the raw pixels, where the
    image deny needs a terminal `cheapshot allow` (plugin/hooks/cheapshot-read.sh:245-247). That is
    why this risk is rated medium.
@@ -129,8 +137,13 @@ gate has a test-suite blast radius. Those are follow-ups, not a reason to revert
 9. **The cancel call is cross-thread by design (low).** `request.cancel()` runs on the caller
    thread (OCR.swift:220; VisionGate.swift:70) while the worker is inside `handler.perform`
    (OCR.swift:251). This relies on `VNRecognizeTextRequest.cancel()` being safe concurrently with
-   `perform`. If that assumption is wrong, the request may not stop, and the abandon path still
-   bounds the read (VisionGate.swift:75-80), so the failure mode is a leaked thread, not a hang.
+   `perform`. If `cancel()` returns but the request does not stop, the abandon path still bounds
+   the read (VisionGate.swift:75-80) and the failure mode is a leaked thread. That bound only
+   holds once `cancel()` returns: it runs synchronously on the caller (VisionGate.swift:70)
+   before the grace wait (VisionGate.swift:74). If `cancel()` itself blocked behind the wedged
+   worker, or crashed on a concurrent call, the caller would hang or exit on a signal before it
+   reached the abandon path. Nothing shows that it does, but nothing tests it either (Test gap 3),
+   so the "no hang" claim rests on this assumption.
 
 ## Test gaps
 
@@ -194,25 +207,39 @@ gate has a test-suite blast radius. Those are follow-ups, not a reason to revert
    Pin it as `readBudget + cancelGrace <= budget - 10` (87 <= 90, 3 s spare), reading
    `budget=100` from plugin/hooks/cheapshot-read.sh:51 as well as the 120 from
    plugin/hooks/hooks.json:10, so a later change to either number turns the test red.
-   The other option, raising the hook's budget above 102 s plus the same margin, leaves under
-   18 s before Claude Code's 120 s kill for the TERM, the `sleep 1`, the KILL and the answer
+   The other option, raising the hook's budget to 102 s plus the same margin (112 s), leaves at
+   most 8 s before Claude Code's 120 s kill for the TERM, the `sleep 1`, the KILL and the answer
    (plugin/hooks/cheapshot-read.sh:168-173), eating the room CHE-144 kept on purpose
-   (plugin/hooks/cheapshot-read.sh:47-49). Neither option makes the slow read in risk 1's
+   (plugin/hooks/cheapshot-read.sh:47-49); it only works if hooks.json's 120 s goes up too. The
+   full chain to pin is `readBudget + cancelGrace + margin <= budget <= hooks.json timeout -
+   kill room`. Neither option makes the slow read in risk 1's
    scenario (41 + 30 + 41 s) succeed: it fails either way. Lowering the budget only turns the
    ask into the image deny. This closes Correctness risk 1.
 
-2. **Make the stuck check atomic with the request start.** Hold one lock across the `stuck == 0`
-   check and a "starting" count, or serialize entry, so two concurrent callers cannot both pass
-   VisionGate.swift:46 before an abandon at VisionGate.swift:78. This closes Correctness risk 2.
+2. **Close the stuck-guard window from the moment of cancel.** Two healthy reads at t = 0 cannot
+   be told from a wedge before any deadline fires, so concurrent admission should stay allowed;
+   rejecting while another request is merely starting would fail healthy concurrent reads in
+   cheapshot-mcp. The window worth closing is the deadline and grace: under the gate lock, count
+   a request as suspect when `cancel()` is called (VisionGate.swift:70), move it to `stuckCount`
+   at the abandon (VisionGate.swift:78) or clear it when it stops, and have the guard at
+   VisionGate.swift:46 refuse while either count is nonzero. Serializing entry instead would make
+   a second caller wait behind a hung first one for up to 52 s, so it needs a wait that counts
+   against the second caller's own budget. This narrows Correctness risk 2.
 
 3. **Decide the long-lived-process policy for a permanently stuck gate.** For cheapshot-mcp,
-   either document that one wedge disables OCR until restart (VisionGate.swift:46-48), or add a
-   way to clear the stuck count after a much longer interval, or exit the server. This addresses
-   Correctness risk 3.
+   either document that one wedge disables OCR until restart (VisionGate.swift:46-48), or retire
+   the stuck gate for a fresh instance after a much longer interval, or exit the server. Do not
+   zero `stuckCount` in place: the abandoned worker still decrements it when it returns
+   (VisionGate.swift:58), which would leave -1 and refuse every later read, since the guard needs
+   exactly 0 (VisionGate.swift:46), or would cancel out a newer abandon and hide a live wedge.
+   This addresses Correctness risk 3.
 
-4. **Isolate the shared gate in tests.** Give the real-Vision tests a fresh gate, or reset
-   `VisionGate.shared` in setUp, so one abandoned request cannot fail every later test in the
-   process (OCR.swift:218; Pipeline.swift:231), and fix the stale comment on `VisionGate.shared`
+4. **Isolate the shared gate in tests.** Inject a fresh gate instance into the real-Vision tests
+   so one abandoned request cannot fail every later test in the process (OCR.swift:218;
+   Pipeline.swift:231). A new instance, not a reset of `VisionGate.shared`'s count, for the
+   reason in follow-up 3: a late worker then decrements only the gate it started on. The cost is
+   that a process-wide Vision wedge is no longer refused fast, so N real-Vision tests can each
+   wait up to 52 s and each leave a thread. Fix the stale comment on `VisionGate.shared`
    (VisionGate.swift:27-28) in the same change. This addresses Correctness risk 4.
 
 5. **Add the missing race tests:** two concurrent callers on one gate, the finish-after-grace
@@ -223,9 +250,13 @@ gate has a test-suite blast radius. Those are follow-ups, not a reason to revert
    (plugin/hooks/cheapshot-read.sh:51-56). This addresses Correctness risk 5.
 
 7. **Reconsider whether a single slow region pass should fail the whole read**
-   (OCR.swift:96-98). If the first pass is good and the budget remains, keeping the first-pass
-   lines is the fail-closed but useful choice; the current code discards them. This addresses
-   Correctness risk 6.
+   (OCR.swift:96-98). Keeping the first-pass lines would keep useful text, but it is fail-open for
+   redaction, not fail-closed: the region pass reads monospace runs with language correction off
+   so tokens are not "corrected" into words (OCR.swift:57-59, 80), and without it a secret in
+   that run may come back altered and slip past the redactor. Failing the read, as the code does
+   now, is the fail-closed choice. Any change toward keeping first-pass lines would also have to
+   stop the remaining region passes after the first timeout, or a wedged Vision costs one
+   deadline per run up to the budget (OCR.swift:94-95). This addresses Correctness risk 6.
 
 8. **Fix the two nits:** wrap the VideoTranscriber timeout in `VideoTranscriber.Failure`
    (VideoTranscriber.swift:53) if callers match that type, and replace the forced unwrap at
@@ -235,10 +266,14 @@ gate has a test-suite blast radius. Those are follow-ups, not a reason to revert
 
 sound with follow-ups
 
-The deadline and cancellation path do close the CHE-135 hang for one image: a hung request is
-cancelled at 50 s and abandoned at 52 s, the read fails, and the hook denies an image. The gate's
+The deadline and cancellation path do close the CHE-135 hang for one image: a hung first request
+is cancelled at its 50 s deadline and abandoned at 52 s, the read fails, and the hook denies an
+image (a hung later request can end past the hook's watchdog and get the ask, risk 1). This
+assumes `request.cancel()` returns promptly when called during a wedged `perform`; that call is
+untested against real Vision (risk 9, Test gap 3). The gate's
 lock order and abandon handshake are correct, and the late result is discarded. The change is
 safe to keep as merged. The follow-ups that matter are the current-tree collision between the
 100 s read budget and the hook script's own 100 s watchdog (risk 1, created by the later #68), the
 shared gate's test-suite blast radius (risk 4), and the missing race tests. None of them redacts
-or paints less than main, and none reintroduces an unbounded wait.
+or paints less than main, and none reintroduces an unbounded wait, short of the untested
+`cancel()` assumption in risk 9.
