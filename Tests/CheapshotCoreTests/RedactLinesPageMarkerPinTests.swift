@@ -51,7 +51,9 @@ final class RedactLinesPageMarkerPinTests: XCTestCase {
         ])))
     }
 
-    /// Distinct non-zero boxes, varied confidence, one fenced line, so nothing passes by default.
+    /// Distinct non-zero boxes and varied confidence, so nothing passes by default. The third line
+    /// of a page is fenced, so only pages with three or more lines (the REDACTED fixture) carry a
+    /// fenced line; the two-line marker fixtures do not.
     func lines(_ texts: [String]) -> [RenderedLine] {
         texts.enumerated().map { i, t in
             RenderedLine(n: i + 1, text: t,
