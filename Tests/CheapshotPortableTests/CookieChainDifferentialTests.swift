@@ -1,12 +1,14 @@
-// Swift. Differential fuzz for the Cookie rule (CHE-146, CHE-151, CHE-175): the live
-// `CookieChain` against `CookieChainMainCE8487D` (Frozen/), a verbatim copy of main at ce8487d.
-// Rule 10b (a cue kept inside an accepted head reads its own value) and rule 13 (loose pairs)
-// are both unioned with main's reading, so the live scanner should hide everything main hid by
-// construction; this file is the tripwire that proves it on seeded input.
+// Swift. Differential fuzz for the Cookie rule (CHE-146, CHE-151, CHE-175, CHE-176 to CHE-178):
+// the live `CookieChain` against two frozen verbatim copies (Frozen/): `CookieChainMainCE8487D`,
+// main at ce8487d, and `CookieChainMain85B3121`, main at 85b3121 (after #79 and #80). Rule 10b
+// (a cue kept inside an accepted head reads its own value), rule 13 (loose pairs) and rule 14
+// (curl flags and call arguments) are all unioned with main's reading, so the live scanner
+// should hide everything either copy hid by construction; this file is the tripwire that proves
+// it on seeded input.
 //
-// A loss is any of: a main range the live ranges do not cover (for `scannerRanges` and for
-// `ranges(in:)`), a live output that is not sorted, disjoint, non-empty and free of line
-// breaks, or text main's whole redactor hid that the live redactor shows. Zero are allowed.
+// A loss is any of: a frozen copy's range the live ranges do not cover (for `scannerRanges` and
+// for `ranges(in:)`), a live output that is not sorted, disjoint, non-empty and free of line
+// breaks, or text a frozen copy's whole redactor hid that the live redactor shows. Zero are allowed.
 // Each run must also widen some strings, so it cannot pass by testing nothing.
 //
 // 60,000 strings per fuzz test by default; 400,000 with CHEAPSHOT_LARGE_FUZZ=1 (the size PR
@@ -31,6 +33,32 @@ final class CookieChainDifferentialTests: XCTestCase {
                     lateMatcher: { CookieChainMainCE8487D.scannerRanges(in: $0) })
     }
 
+    /// Swift: the builtins with the Cookie rule's late hits read by the frozen copy of main at
+    /// 85b3121, so `Redactor(rules: base85Rules)` redacts exactly as that main did.
+    private static let base85Rules: [Rule] = Rule.builtin.map { r in
+        guard r.lateMatcher != nil else { return r }
+        return Rule(name: r.name, pattern: r.pattern, options: r.options, validator: r.validator,
+                    retryShorter: r.retryShorter, replacesCaptureGroup: r.replacesCaptureGroup,
+                    matcher: r.matcher, rescansValues: r.rescansValues,
+                    lateMatcher: { CookieChainMain85B3121.scannerRanges(in: $0) })
+    }
+
+    /// Swift: one frozen copy to compare with: its two entry points and its whole redactor.
+    private struct Oracle {
+        let name: String
+        let scan: (String) -> [NSRange]
+        let all: (String) -> [NSRange]
+        let redactor: Redactor
+    }
+
+    /// Swift: both frozen copies, ce8487d first.
+    private static func oracles() -> [Oracle] {
+        [Oracle(name: "main ce8487d", scan: { CookieChainMainCE8487D.scannerRanges(in: $0) },
+                all: { CookieChainMainCE8487D.ranges(in: $0) }, redactor: Redactor(rules: mainRules)),
+         Oracle(name: "main 85b3121", scan: { CookieChainMain85B3121.scannerRanges(in: $0) },
+                all: { CookieChainMain85B3121.ranges(in: $0) }, redactor: Redactor(rules: base85Rules))]
+    }
+
     /// Swift: the first range of `inner` that no single range of `outer` holds whole, if any.
     private static func uncovered(_ inner: [NSRange], by outer: [NSRange]) -> NSRange? {
         inner.first { w in !outer.contains { $0.location <= w.location && NSMaxRange($0) >= NSMaxRange(w) } }
@@ -41,19 +69,19 @@ final class CookieChainDifferentialTests: XCTestCase {
 
     /// Swift: both checks on one string `s` (case `i`). Returns false after a loss (already
     /// reported with XCTFail), so the caller stops at the first one.
-    private static func check(_ s: String, _ i: Int, live: Redactor, main: Redactor,
+    private static func check(_ s: String, _ i: Int, live: Redactor, oracle: Oracle,
                               token: NSRegularExpression, _ t: inout Tally) throws -> Bool {
-        // Check 1, ranges: main's ranges inside the live ones, for both entry points.
-        let mainScan = CookieChainMainCE8487D.scannerRanges(in: s), liveScan = CookieChain.scannerRanges(in: s)
-        let mainAll = CookieChainMainCE8487D.ranges(in: s), liveAll = CookieChain.ranges(in: s)
+        // Check 1, ranges: the copy's ranges inside the live ones, for both entry points.
+        let mainScan = oracle.scan(s), liveScan = CookieChain.scannerRanges(in: s)
+        let mainAll = oracle.all(s), liveAll = CookieChain.ranges(in: s)
         if let p = CookieChainTests.shapeProblem(liveScan, in: s) ?? CookieChainTests.shapeProblem(liveAll, in: s) {
             t.losses += 1; XCTFail("case \(i): \(p): \(s.debugDescription)"); return false
         }
         if let w = uncovered(mainScan, by: liveScan) {
-            t.losses += 1; XCTFail("case \(i): main scanner range \(w) not covered by \(liveScan): \(s.debugDescription)"); return false
+            t.losses += 1; XCTFail("case \(i): \(oracle.name) scanner range \(w) not covered by \(liveScan): \(s.debugDescription)"); return false
         }
         if let w = uncovered(mainAll, by: liveAll) {
-            t.losses += 1; XCTFail("case \(i): main ranges(in:) \(w) not covered by \(liveAll): \(s.debugDescription)"); return false
+            t.losses += 1; XCTFail("case \(i): \(oracle.name) ranges(in:) \(w) not covered by \(liveAll): \(s.debugDescription)"); return false
         }
         if liveScan != mainScan { t.rangesWidened += 1 }
 
@@ -65,7 +93,7 @@ final class CookieChainDifferentialTests: XCTestCase {
         let ns = s as NSString
         XCTAssertNil(token.firstMatch(in: s, range: NSRange(location: 0, length: ns.length)),
                      "case \(i): the input holds a token shape, the comparison would be unsound")
-        let a = main.redact(s).text, b = live.redact(s).text
+        let a = oracle.redactor.redact(s).text, b = live.redact(s).text
         if a == b { return true }
         t.outputsWidened += 1
         let nb = b as NSString
@@ -78,7 +106,7 @@ final class CookieChainDifferentialTests: XCTestCase {
         let re = try NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators])
         if re.firstMatch(in: a, range: NSRange(location: 0, length: (a as NSString).length)) == nil {
             t.losses += 1
-            XCTFail("case \(i): the live output shows text main hid\n in:   \(s.debugDescription)\n main: \(a.debugDescription)\n live: \(b.debugDescription)")
+            XCTFail("case \(i): the live output shows text \(oracle.name) hid\n in:   \(s.debugDescription)\n old:  \(a.debugDescription)\n live: \(b.debugDescription)")
             return false
         }
         return true
@@ -90,7 +118,8 @@ final class CookieChainDifferentialTests: XCTestCase {
         // Exactly one builtin has late hits (the Cookie rule), and the swap above reached it.
         XCTAssertEqual(Rule.builtin.filter { $0.lateMatcher != nil }.count, 1)
         XCTAssertEqual(Self.mainRules.filter { $0.lateMatcher != nil }.count, 1)
-        let live = Redactor(), main = Redactor(rules: Self.mainRules)
+        XCTAssertEqual(Self.base85Rules.filter { $0.lateMatcher != nil }.count, 1)
+        let live = Redactor(), oracles = Self.oracles()
         let token = try NSRegularExpression(pattern: #"\[[A-Z0-9_]+\]"#)
         let m = Self.m
 
@@ -115,7 +144,14 @@ final class CookieChainDifferentialTests: XCTestCase {
         let looseFrags = [", ", ",", " = ", "= ", " =", "s id", "{\"", "\":\"", "headers['Cookie'] = '",
                           "document.cookie = \"", ".cookie = `", "\\\"", "\u{3000}",
                           "-cookie=\"", ".cookie = \""]
-        let frags = chainFrags + lateFrags + looseFrags + accepted + refused
+        // CHE-176 to CHE-178: curl's cookie flags (quoted, `$'`, bare, clustered, after a
+        // continuation), the header as a call argument, and a single quote then a gap.
+        let missedFrags = ["curl ", " -b '", " -b \"", " -b ", "-b $'", "--cookie \"", " --cookie ", "--cookie '",
+                           " \\\n", "git checkout", "setRequestHeader('Cookie', '", "(\"Cookie\", \"", "'Cookie',`",
+                           "\"cookie\",\"", "=' ", "=''", "=' '", "='\u{A0}", "'", "$",
+                           " -b ^\"", "--cookie=", "')", "\")", "git checkout -b ", "'Cookie',\n '",
+                           " -sb '", " -sSLb ", " -b'", "CURL ", "=' abc,", "cart{1}=", " a:b="]
+        let frags = chainFrags + lateFrags + looseFrags + missedFrags + accepted + refused
 
         var state: UInt64 = 0xC00C_1E13_D1FF   // fixed seed
         func next(_ n: Int) -> Int {
@@ -124,15 +160,18 @@ final class CookieChainDifferentialTests: XCTestCase {
         }
 
         let count = Self.large ? 400_000 : 60_000
-        var t = Tally()
-        for i in 0..<count {
+        var ts = [Tally(), Tally()]
+        cases: for i in 0..<count {
             var s = ""
             for _ in 0..<(2 + next(15)) { s += frags[next(frags.count)] }   // 2 to 16 fragments
-            if try !Self.check(s, i, live: live, main: main, token: token, &t) { break }
+            for k in oracles.indices where try !Self.check(s, i, live: live, oracle: oracles[k], token: token, &ts[k]) { break cases }
         }
-        print("cookie differential: \(count) strings, \(t.losses) losses, \(t.rangesWidened) scanner ranges widened, \(t.outputsWidened) redactor outputs widened")
-        XCTAssertEqual(t.losses, 0)
-        XCTAssertGreaterThanOrEqual(t.outputsWidened, 500, "too few strings where the live rule changed the output: the run proves nothing")
+        for (k, o) in oracles.enumerated() {
+            print("cookie differential vs \(o.name): \(count) strings, \(ts[k].losses) losses, \(ts[k].rangesWidened) scanner ranges widened, \(ts[k].outputsWidened) redactor outputs widened")
+            XCTAssertEqual(ts[k].losses, 0)
+        }
+        XCTAssertGreaterThanOrEqual(ts[0].outputsWidened, 500, "too few strings where the live rule changed the output: the run proves nothing")
+        XCTAssertGreaterThanOrEqual(ts[1].outputsWidened, 100, "too few strings where CHE-176 to CHE-178 changed the output: the run proves nothing")
     }
 
     /// Rule 10b's shapes (CHE-175): a cue, an opening and a value in a row, so an accepted head
@@ -140,7 +179,8 @@ final class CookieChainDifferentialTests: XCTestCase {
     func testNestedCueNeverLessThanMain() throws {
         XCTAssertEqual(Rule.builtin.filter { $0.lateMatcher != nil }.count, 1)
         XCTAssertEqual(Self.mainRules.filter { $0.lateMatcher != nil }.count, 1)
-        let live = Redactor(), main = Redactor(rules: Self.mainRules)
+        XCTAssertEqual(Self.base85Rules.filter { $0.lateMatcher != nil }.count, 1)
+        let live = Redactor(), oracles = Self.oracles()
         let token = try NSRegularExpression(pattern: #"\[[A-Z0-9_]+\]"#)
         let m = Self.m
 
@@ -165,8 +205,8 @@ final class CookieChainDifferentialTests: XCTestCase {
         }
 
         let count = Self.large ? 400_000 : 60_000
-        var t = Tally()
-        for i in 0..<count {
+        var ts = [Tally(), Tally()]
+        cases: for i in 0..<count {
             var s = ""
             for _ in 0..<(2 + next(15)) {   // 2 to 16 fragments
                 // One time in three a cue, an opening and a value in a row, so the nested shapes
@@ -177,17 +217,21 @@ final class CookieChainDifferentialTests: XCTestCase {
                     s += frags[next(frags.count)]
                 }
             }
-            if try !Self.check(s, i, live: live, main: main, token: token, &t) { break }
+            for k in oracles.indices where try !Self.check(s, i, live: live, oracle: oracles[k], token: token, &ts[k]) { break cases }
         }
-        print("cookie nested-cue differential: \(count) strings, \(t.losses) losses, \(t.rangesWidened) scanner ranges widened, \(t.outputsWidened) redactor outputs widened")
-        XCTAssertEqual(t.losses, 0)
+        for (k, o) in oracles.enumerated() {
+            print("cookie nested-cue differential vs \(o.name): \(count) strings, \(ts[k].losses) losses, \(ts[k].rangesWidened) scanner ranges widened, \(ts[k].outputsWidened) redactor outputs widened")
+            XCTAssertEqual(ts[k].losses, 0)
+        }
+        let t = ts[0]
         // No vacuous pass: the nested shapes must come up and the live rule must add to them.
         XCTAssertGreaterThanOrEqual(t.outputsWidened, count / 200, "too few strings where the live rule changed the output: the run proves nothing")
     }
 
     /// The false-hit count: both redactors over every line of the repo's own prose and code.
     /// Prints each line whose output changed (the report lists them); asserts only that every
-    /// changed line holds the word `cookie`, since rules 10b and 13 start only at a Cookie cue.
+    /// changed line holds the word `cookie`, the word `curl` or a `-b` flag, since rules 10b, 13
+    /// and 14 start only at a Cookie cue or a curl cookie flag.
     func testRepoTextSweep() throws {
         // This file is Tests/CheapshotPortableTests/CookieChainDifferentialTests.swift.
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -211,7 +255,7 @@ final class CookieChainDifferentialTests: XCTestCase {
                 guard a != b else { continue }
                 changed += 1
                 print("sweep changed \(rel):\(n + 1)\n  main: \(a)\n  live: \(b)")
-                XCTAssertTrue(line.lowercased().contains("cookie"), "\(rel):\(n + 1) changed with no Cookie cue")
+                XCTAssertTrue(line.lowercased().contains("cookie") || line.lowercased().contains("curl") || line.contains("-b"), "\(rel):\(n + 1) changed with no Cookie cue")
             }
         }
         print("cookie sweep: \(files.count) files, \(lines) lines, \(changed) changed")

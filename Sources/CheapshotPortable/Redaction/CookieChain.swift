@@ -10,7 +10,8 @@ import Foundation
 ///   `;`, so a segment with no `=` (`HttpOnly`), an empty segment (`;;`), a JSON value or a value
 ///   with a space ends it, and the regex alone leaves every later value on the line in the clear.
 /// - This hand-written scanner (rules 1 to 11 below with rule 10b, ``chainRanges(in:)``, plus
-///   rule 13's loose pairs, together ``scannerRanges(in:)``) reads past those
+///   rule 13's loose pairs and rule 14's other sources, together ``scannerRanges(in:)``) reads
+///   past those
 ///   segments. Its ranges are the rule's late hits (`Rule.lateMatcher`): the redactor replaces
 ///   them only after every other rule has run. So every later rule reads exactly the text it
 ///   reads with the regex alone, and a value or tail the scanner takes never hides another
@@ -21,10 +22,10 @@ import Foundation
 /// The scanner judges the same head the regex judged and widens a hit from there. That alone is
 /// not always a superset of the regex (rule 12 names the case); in the redactor the regex pass
 /// covers that case. `CookieChainTests.testScannerCoversTheChainedRegex` checks rules 1 to 11
-/// against the regex on seeded input. Rule 10b's second reading and rule 13 are passes whose
-/// ranges are unioned with rules 1 to 11, so they can only add hits;
-/// `CookieChainDifferentialTests` checks the result against a frozen copy of the scanner before
-/// either (ce8487d).
+/// against the regex on seeded input. Rule 10b's second reading and rules 13 and 14 are passes
+/// whose ranges are unioned with rules 1 to 11, so they can only add hits;
+/// `CookieChainDifferentialTests` checks the result against frozen copies of the scanner before
+/// any of them (ce8487d) and before rule 14 (85b3121).
 ///
 /// Terms, all on UTF-16 units:
 /// - WS: Unicode White_Space (U+0009 to U+000D, U+0020, U+0085, U+00A0, U+1680, U+2000 to
@@ -139,6 +140,13 @@ import Foundation
 ///       the next `;` or `,` in the region.
 ///    f. Verdict: rule 5 on the value. An accepted value is one hit, the value only: no tail,
 ///       no quote. Ranges hold only value units, so rule 11's shape holds after the union.
+///       Second reading (CHE-178): at a hard boundary, when that value is empty or refused and
+///       the text after `=` (and its inline WS) is a run of `"`, `'` and inline WS holding a
+///       quote with WS after it (`sid=' <v>`, `sid=' '<v>`, the single-quote twin of rule 4's
+///       `sid=" <v>`), the value after the run is judged too, and with its whole comma run when
+///       it stopped at a `,` (trailing commas dropped); when the run held a `'`, a closing `'` at
+///       the value's end (closers after it too) is dropped. The pass then goes on from the
+///       first value's end exactly as before.
 ///    g. Commas in an assignment cue's region: no chain reads that region, so where rules 1 to 11
 ///       would judge a head with its commas (`Cookie: sid=abc,<v>`), rule 13 stopped at the `,`
 ///       and judged only `abc` when the same pair sat in `document.cookie = "..."`. So when a
@@ -157,6 +165,25 @@ import Foundation
 ///       pairs (`next=https://x,` then 4 `a=https://y,` then `sid=abc,<v>`) still keeps
 ///       `abc,<v>`. Main leaves the same shape on a `Cookie:` header (`Cookie:
 ///       next=https://x,sid=abc,<v>`).
+/// 14. Other sources (CHE-176, CHE-177): rule 13's pairs (13c to 13g, with 13g as for an
+///    assignment cue, since no chain reads these regions either) in regions that follow cues of
+///    their own. Rule 14 is a separate pass over its own cue list, unioned with the rest: its
+///    cues never cut a rule 13 region, and no other rule reads them.
+///    a. curl's cookie flags: `-b` or `--cookie`, starting a shell word (the text start or WS
+///       before it), SP+ (or, for `--cookie=`, nothing), then a quote Q (`'`, `"`, bash's `$'`
+///       or cmd's `^"`): the region is rule 13b's for that Q. Unquoted, the region is one shell
+///       word, up to the first WS. `-b` is shared with other tools (`git checkout -b`, `sed -b`,
+///       `grep -b`). When `curl` (any case) came earlier in the same command (the line, or lines
+///       joined by a trailing `\`, `^` or backtick), a short-flag cluster ending in `b` counts
+///       (`-sSLb`), the value may follow the flag with no space (`-b'...'`), and the argument is
+///       read whatever its first pair is (a backtick continues a line only after a space, as in
+///       PowerShell, not after Markdown's inline `curl`). Without `curl`, only a lone `-b` and
+///       SP+ counts, the value must be quoted, and it must open with a tight pair (1 to 256 name units, none of
+///       `/ : ? @ \ ' $ ( ) [ ] { } < >`, the first not `-`, then `=` not followed by `=`).
+///    b. The header name as a quoted call argument: `cookie` (rule 1's word) with the same
+///       quote on both sides, SP*, `,`, SP* with at most one line end, an opening quote Q
+///       (`'`, `"` or a backtick): `setRequestHeader('Cookie', '<pairs>')`, `Header.Set("Cookie", "<pairs>")`. The region
+///       is rule 13b's for that Q.
 ///
 /// Linear: one forward pass over the precomputed cue list. Rule 3 reads a name's end from a
 /// table built in one backward pass, so a run of cues with no space between them
@@ -171,6 +198,10 @@ import Foundation
 /// run is measured once), and regions are disjoint, so it adds a constant number of reads per
 /// unit. 13g's verdicts for the pairs inside a refused run are at most K per run, each reading
 /// at most 4096 code points and no more than the run, so they add at most K reads per unit.
+/// 13f's second reading reads ahead from a pair once, over a run of quotes and inline WS and
+/// then one value, only at a hard boundary whose first value was empty or refused. Rule 14 finds
+/// its cues in one forward pass (a line's last unit is carried forward, never looked back for)
+/// and reads its own disjoint regions the same way.
 ///
 /// With the floor (rule 12), ``ranges(in:)`` is a superset of the regex by construction, also for
 /// values longer than 4096 code points, where the regex resumed mid-value.
@@ -189,8 +220,10 @@ public enum CookieChain {
         #"(?:(?<!Set-)\bCookie["']?[ \t]*:[ \t]*["']?|\G(?<=.)[ \t]*;[ \t]*)[^\s=;,"]{1,256}="# + valuePattern
 
     /// Swift: one cue (rule 1). `start` is the `c` of `cookie`, `end` is just after the cue,
-    /// `quote` is Q (rule 2). `assigned` marks rule 13a's assignment cues.
-    private struct Cue { let start: Int; let end: Int; let quote: UInt16?; var assigned = false }
+    /// `quote` is Q (rule 2). `assigned` marks a region no chain reads: rule 13a's assignment
+    /// cues and rule 14's (13g). `bareWord` (rule 14's unquoted curl flag) ends the cue's region
+    /// at the first WS, as the shell ends the argument.
+    private struct Cue { let start: Int; let end: Int; let quote: UInt16?; var assigned = false; var bareWord = false }
 
     private static let dq: UInt16 = 0x22, sq: UInt16 = 0x27, backtick: UInt16 = 0x60
     private static let semi: UInt16 = 0x3B, eq: UInt16 = 0x3D, comma: UInt16 = 0x2C, colon: UInt16 = 0x3A
@@ -305,25 +338,36 @@ public enum CookieChain {
     public static func ranges(in text: String) -> [NSRange] {
         let u = Array(text.utf16)
         let cues = cues(in: u)
-        let looseCues = withAssignmentCues(u, cues)
-        if looseCues.isEmpty { return [] }
-        let loose = looseRanges(u, looseCues)
+        let loose = looseAndSourceRanges(u, cues)
         // The regex's cue is never wider than rule 1's, so with no rule 1 cue it finds nothing
-        // either, and neither do rules 1 to 11: only rule 13's assignment cues can be left.
+        // either, and neither do rules 1 to 11: only rules 13 and 14 can have hits.
         if cues.isEmpty { return loose }
         return union(union(chainRanges(u, cues), loose), referenceValues(in: text))
     }
 
-    /// Swift: rules 1 to 11 (and 10b) and rule 13, with no floor: the Cookie rule's late hits
+    /// Swift: rules 1 to 11 (and 10b), 13 and 14, with no floor: the Cookie rule's late hits
     /// (its own regex pass already holds the floor's values).
     static func scannerRanges(in text: String) -> [NSRange] {
         let u = Array(text.utf16)
         let cues = cues(in: u)
-        let looseCues = withAssignmentCues(u, cues)
-        if looseCues.isEmpty { return [] }
-        let loose = looseRanges(u, looseCues)
+        let loose = looseAndSourceRanges(u, cues)
         if cues.isEmpty { return loose }
         return union(chainRanges(u, cues), loose)
+    }
+
+    /// Swift: rule 13 over rule 1's cues and the assignment cues, unioned with rule 14 over its
+    /// own cues. Rule 14 is a separate pass so its cues never cut a rule 13 region: rule 13's
+    /// output is exactly what it is without rule 14, and the union only adds.
+    private static func looseAndSourceRanges(_ u: [UInt16], _ cues: [Cue]) -> [NSRange] {
+        let looseCues = withAssignmentCues(u, cues)
+        let loose = looseCues.isEmpty ? [] : looseRanges(u, looseCues)
+        let (all, kept) = sourceCues(in: u)
+        if all.isEmpty { return loose }
+        // Two readings, unioned, so each can only add: `all` cuts a region at the next cue (a
+        // later flag on the line is always read), `kept` lets a quoted value hold a flag whole.
+        // `kept` alone loses later flags when regionEnd overshoots the shell value
+        // (`curl -b "a=1"&& curl --cookie "sid=<v>"`, or a quote that never closes).
+        return union(union(loose, looseRanges(u, all)), looseRanges(u, kept))
     }
 
     /// Swift: rules 1 to 11 with rule 10b, and no rule 13, kept reachable so
@@ -406,6 +450,146 @@ public enum CookieChain {
         return out
     }
 
+    /// Swift: rule 14's cues, left to right (CHE-176, CHE-177): curl's cookie flags and the
+    /// header name as a quoted call argument. They exist for rule 14 only: never added to the
+    /// lists rules 1 to 11 or rule 13 read.
+    private static func sourceCues(in u: [UInt16]) -> (all: [Cue], kept: [Cue]) {
+        var out: [Cue] = []
+        let n = u.count
+        let word = Array("cookie".utf16), curl = Array("curl".utf16)
+        let minus: UInt16 = 0x2D, dollar: UInt16 = 0x24, letterB: UInt16 = 0x62
+        func isASCIILetter(_ x: UInt16) -> Bool { (x >= 0x41 && x <= 0x5A) || (x >= 0x61 && x <= 0x7A) }
+        /// `u[i..<i+w.count]` is `w` exactly (ASCII, case as given).
+        func at(_ i: Int, _ w: [UInt16]) -> Bool {
+            guard i >= 0, i + w.count <= n else { return false }
+            for k in 0..<w.count where u[i + k] != w[k] { return false }
+            return true
+        }
+        /// 14a's guard for `-b`: the argument opens with a tight cookie pair, 1 to 256 name units
+        /// (none of them path, URL, shell or code punctuation, the first not `-`) and `=` not
+        /// followed by `=`. So `-b cookies.txt`, `sed -b 's/x=1/y/'` and `-b -e` are not read.
+        func opensWithPair(_ j0: Int) -> Bool {
+            var j = j0
+            guard j < n, u[j] != minus else { return false }
+            while j < n, j - j0 <= 256, isNameUnit(u[j]) {
+                switch u[j] {
+                case 0x2F, 0x3A, 0x3F, 0x40, backslash, sq, dollar, 0x28, 0x29, 0x5B, 0x5D, 0x7B, 0x7D, 0x3C, 0x3E:
+                    return false
+                default: j += 1
+                }
+            }
+            return j > j0 && j - j0 <= 256 && j < n && u[j] == eq && !(j + 1 < n && u[j + 1] == eq)
+        }
+        /// 14a: after a flag, from `j0`, the value's opening: SP+ (or, for `--cookie=`, nothing),
+        /// then a quote Q (bash's `$'` and cmd's `^"` too) gives a quoted region; otherwise, when
+        /// `bare` allows it, one shell word. `guarded` (`-b`) needs ``opensWithPair``.
+        func flagValue(_ i: Int, _ j0: Int, needSpace: Bool = true, bare: Bool, guarded: Bool) {
+            var j = j0
+            if needSpace {
+                guard j < n, isSP(u[j]) else { return }
+                while j < n, isSP(u[j]) { j += 1 }
+            }
+            guard j < n else { return }
+            var open = j
+            if u[j] == dollar || u[j] == 0x5E, j + 1 < n, u[j + 1] == (u[j] == dollar ? sq : dq) { open = j + 1 }
+            if u[open] == sq || u[open] == dq {
+                if guarded, !opensWithPair(open + 1) { return }
+                out.append(Cue(start: i, end: open + 1, quote: u[open], assigned: true))
+            } else if bare, isNameUnit(u[j]), u[j] != sq, u[j] != backtick {
+                if guarded, !opensWithPair(j) { return }
+                out.append(Cue(start: i, end: j, quote: nil, assigned: true, bareWord: true))
+            }
+        }
+        var curlInCommand = false   // `curl` seen earlier in this command (14a's bare `-b`)
+        var lastOnLine: UInt16 = 0  // the line's last unit that is not SP so far (0: none)
+        var spaceBeforeLast = false // that unit starts a word (line start or SP before it)
+        var i = 0
+        while i < n {
+            let c = u[i]
+            if isLineBreak(c) {
+                // A line ending in `\`, `^` or a backtick (bash, cmd, PowerShell) continues the
+                // command. The LF of a CR LF pair was decided at its CR. Carried forward, not
+                // looked back for, so a run of line breaks stays linear.
+                if !(c == 0x0A && i > 0 && u[i - 1] == 0x0D) {
+                    // A PowerShell backtick stands alone after a space; a backtick right after a
+                    // word closes Markdown inline code (`curl`) and continues nothing.
+                    let continues = lastOnLine == backslash || lastOnLine == 0x5E
+                        || (lastOnLine == backtick && spaceBeforeLast)
+                    if !continues { curlInCommand = false }
+                    lastOnLine = 0
+                }
+                i += 1; continue
+            }
+            if !isSP(c) { lastOnLine = c; spaceBeforeLast = i == 0 || isSP(u[i - 1]) || isLineBreak(u[i - 1]) }
+            // `curl` as a whole word in any case (`CURL`, `curl.exe`; not `libcurl`, `curl-config`).
+            if asciiLower(c) == curl[0], i + 4 <= n, (0..<4).allSatisfy({ asciiLower(u[i + $0]) == curl[$0] }),
+               !(i > 0 && (isASCIIWord(u[i - 1]) || u[i - 1] == minus)),
+               i + 4 >= n || !(isASCIIWord(u[i + 4]) || u[i + 4] == minus) {
+                curlInCommand = true
+            }
+            // 14a: `-b` and `--cookie` (`--cookie=` too), each starting a shell word. With `curl`
+            // earlier in the command a short-flag cluster ending in `b` (`-sSLb`) counts too, the
+            // value may follow with no space (`-b'...'`), and the argument is read unguarded.
+            if c == minus, i == 0 || isWS(u[i - 1]), i + 1 < n {
+                if curlInCommand, isASCIILetter(u[i + 1]) {
+                    var k = i + 1
+                    while k < n, isASCIILetter(u[k]) { k += 1 }
+                    if u[k - 1] == letterB {
+                        if k < n, isSP(u[k]) {
+                            flagValue(i, k, bare: true, guarded: false)
+                        } else {
+                            flagValue(i, k, needSpace: false, bare: false, guarded: false)
+                        }
+                    }
+                } else if u[i + 1] == letterB {
+                    flagValue(i, i + 2, bare: false, guarded: true)
+                } else if u[i + 1] == minus, at(i + 2, word) {
+                    if i + 8 < n, u[i + 8] == eq {
+                        flagValue(i, i + 9, needSpace: false, bare: true, guarded: false)
+                    } else {
+                        flagValue(i, i + 8, bare: true, guarded: false)
+                    }
+                }
+            }
+            // 14b: `cookie` (rule 1's word, Kelvin sign too) between two equal quotes, SP*, `,`,
+            // SP* with at most one line end in it, an opening quote Q:
+            // `setRequestHeader('Cookie', '<pairs>')`.
+            if asciiLower(c) == word[0], i > 0, i + 6 < n, u[i - 1] == sq || u[i - 1] == dq || u[i - 1] == backtick,
+               u[i + 6] == u[i - 1] {
+                var isWord = true
+                for k in 1..<6 {
+                    let x = u[i + k]
+                    let ok = k == 3 ? (asciiLower(x) == word[3] || x == 0x212A) : asciiLower(x) == word[k]
+                    if !ok { isWord = false; break }
+                }
+                var j = i + 7
+                while isWord, j < n, isSP(u[j]) { j += 1 }
+                if isWord, j < n, u[j] == comma {
+                    j += 1
+                    while j < n, isSP(u[j]) { j += 1 }
+                    if j < n, u[j] == 0x0D { j += 1 }
+                    if j < n, u[j] == 0x0A { j += 1 }
+                    while j < n, isSP(u[j]) { j += 1 }
+                    if j < n, u[j] == sq || u[j] == dq || u[j] == backtick {
+                        out.append(Cue(start: i, end: j + 1, quote: u[j], assigned: true))
+                    }
+                }
+            }
+            i += 1
+        }
+        // `kept`: a cue inside a kept cue's region (a quoted value holding ` -b `) is dropped, as
+        // 13a drops an assignment cue inside a header: cutting the region there would leave the
+        // rest of the value in no region. Kept regions are disjoint, so this is linear. `all`
+        // keeps every cue; the caller reads both and unions them.
+        var kept: [Cue] = []
+        var keptEnd = 0
+        for cue in out where cue.start >= keptEnd {
+            kept.append(cue)
+            keptEnd = regionEnd(u, cue, limit: n)
+        }
+        return (out, kept)
+    }
+
     /// Swift: rule 13, loose pairs, over the given cues (sorted by start and disjoint, as
     /// ``cues(in:)`` returns them).
     private static func looseRanges(_ u: [UInt16], _ cues: [Cue]) -> [NSRange] {
@@ -417,7 +601,8 @@ public enum CookieChain {
             let limit = k + 1 < cues.count ? cues[k + 1].start : n
             loosePairs(u, from: cue.end, to: regionEnd(u, cue, limit: limit), assigned: cue.assigned, into: &out)
         }
-        return out
+        // 13f's second reading (CHE-178) can add a hit that a later pair's hit overlaps: merge.
+        return union(out, [])
     }
 
     /// Swift: 13b, where a cue's region ends: the first line end before `limit` (the next cue's
@@ -426,6 +611,11 @@ public enum CookieChain {
     private static func regionEnd(_ u: [UInt16], _ cue: Cue, limit: Int) -> Int {
         let n = u.count
         var end = cue.end
+        if cue.bareWord {
+            // Rule 14's unquoted flag value: one shell word, so the region ends at the first WS.
+            while end < limit, !isWS(u[end]) { end += 1 }
+            return end
+        }
         while end < limit, !isLineBreak(u[end]) {
             if let q = cue.quote, u[end] == q, end == 0 || u[end - 1] != backslash,
                end + 1 >= n || isWS(u[end + 1]) || u[end + 1] == semi || isCloser(u[end + 1]) { break }
@@ -464,6 +654,42 @@ public enum CookieChain {
                 out.append(NSRange(location: a, length: b - a))
             }
         }
+        /// 13f's second reading from `s` (just after `=`): see the call site.
+        func secondReading(after s: Int) {
+            var w0 = skipWS(s), sawQuote = false, gapAfterQuote = false, single = false
+            while w0 < r1, u[w0] == dq || u[w0] == sq || isInlineWS(u[w0]) {
+                if u[w0] == dq || u[w0] == sq {
+                    sawQuote = true
+                    if u[w0] == sq { single = true }
+                } else if sawQuote {
+                    gapAfterQuote = true
+                }
+                w0 += 1
+            }
+            guard gapAfterQuote else { return }
+            var w1 = w0
+            while w1 < r1, isValueUnit(u[w1]), u[w1] != comma { w1 += 1 }
+            // A closing single quote is the pair's own, not the value's (with any closers after it).
+            if single {
+                var t = w1
+                while t > w0, isCloser(u[t - 1]) { t -= 1 }
+                if t > w0, u[t - 1] == sq { w1 = t; while w1 > w0, u[w1 - 1] == sq { w1 -= 1 } }
+            }
+            if w1 > w0, accepts(u, w0, w1) { add(w0, w1) }
+            // A value that stopped at `,` is judged with its whole comma run too, as rule 4 judges
+            // `sid=" abc,<v>` (bot review on #81): trailing commas, and a closing `'` with any
+            // closers after it, dropped.
+            guard w1 < r1, u[w1] == comma else { return }
+            var f = w1
+            while f < r1, isValueUnit(u[f]) { f += 1 }
+            if single {
+                var t = f
+                while t > w1, isCloser(u[t - 1]) { t -= 1 }
+                if t > w1, u[t - 1] == sq { f = t; while f > w1, u[f - 1] == sq { f -= 1 } }
+            }
+            while f > w1, u[f - 1] == comma { f -= 1 }
+            if f > w1, accepts(u, w0, f) { add(w0, f) }
+        }
         var p = skipWS(r0)
         var at = Boundary.hard
         var judgedRunEnd = r0   // 13g: the end of the last run of value units judged whole
@@ -489,7 +715,15 @@ public enum CookieChain {
                 if opened { v0 += 1 }
                 var v1 = v0
                 while v1 < r1, isValueUnit(u[v1]), u[v1] != comma { v1 += 1 }
-                if v1 > v0, accepts(u, v0, v1) { add(v0, v1) }
+                let plainHit = v1 > v0 && accepts(u, v0, v1)
+                if plainHit { add(v0, v1) }
+                // 13f, second reading (CHE-178): after a hard boundary, a run of quotes and inline
+                // WS that holds a quote with WS after it (`sid=' <v>`, `sid=' '<v>`, NBSP or an
+                // ideographic space as the gap) hides the value from the reading above, which
+                // stops at the gap. When that reading found nothing, the value after the run is
+                // judged too, with a closing `'` dropped. The flow below is unchanged, so no later
+                // pair is lost.
+                if !plainHit, at == .hard { secondReading(after: eqAt + 1) }
                 // 13g: in an assignment cue's region no chain judges the run with its commas, so
                 // a value that stopped at `,` is judged whole too. A pair inside a run already
                 // judged shares that run's end; it is judged to that end only while no accepted
