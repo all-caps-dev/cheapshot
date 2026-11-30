@@ -1,0 +1,35 @@
+name: iOS core
+
+# CheapshotCore on iOS: build for device and Simulator, run the Core tests on a Simulator.
+# Moved out of ci.yml and off pull requests (CHE-182): it runs after each merge to main, once a
+# day, and by hand. An iOS break shows up after merge, as a failed run here; GitHub's default
+# notification for a failed scheduled run goes to whoever last changed the cron line.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['site/**']
+  schedule:
+    # 10:17 UTC daily (5:17am EST): off the top of the hour, when GitHub queues scheduled runs,
+    # and before the day's pushes start. Scheduled runs use the default branch.
+    - cron: '17 10 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: ios-core-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ios-core:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Xcode version
+        run: xcodebuild -version
+      - name: iOS check script self-test (fake xcodebuild, proves 0 tests fails)
+        run: sh scripts/test-check-ios-core.sh
+      - name: Core on iOS
+        run: scripts/check-ios-core.sh
