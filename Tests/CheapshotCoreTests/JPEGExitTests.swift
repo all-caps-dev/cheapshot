@@ -72,7 +72,8 @@ final class JPEGExitTests: XCTestCase {
         return s
     }
 
-    static let secret = Array(String(repeating: "GPS 40.7128,-74.0060 token sk-live-THIS-SHOULD-NOT-SURVIVE ", count: 100).utf8)
+    /// Fake text, assembled at runtime so no whole secret-shaped string sits in this file.
+    static let secret = Array(String(repeating: "GPS 40.7128,-74.0060 token " + "sk" + "-live-THIS-SHOULD-NOT-SURVIVE ", count: 100).utf8)
 
     /// Asserts `sealed` throws, with `kind` when given, and that the refusal names no byte of
     /// the secret.
