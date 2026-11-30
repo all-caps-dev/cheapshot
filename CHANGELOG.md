@@ -2,7 +2,9 @@
 
 Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mcp. Versions follow semver. Dates are UTC.
 
-## 0.6.6 (unreleased)
+## 0.6.6 (2026-11-30)
+
+**Beta.** Saving tokens is the main use. Redaction is best-effort: an OCR misread can leave a secret unmasked (CHE-207). Check CLI output before you share it; the plugin hook and MCP server hand text straight to the agent, so keep secrets off the screens you capture with them.
 
 Cookie redaction fixes, `cheapshot mask` paint fixes, a ledger session tag, and a clearer hook message when Vision runs out of time. Ships with plugin 0.1.5 (the hook gained `--session` and the timeout message); cheapshot-mcp stays at 0.1.4, unchanged since that release. The Homebrew formula now depends on `jq`: the tap is written from `packaging/homebrew/cheapshot.rb` on every tag, so `brew install all-caps-dev/tap/cheapshot` pulls in the `jq` the plugin's hook needs. PRs [#72](https://github.com/all-caps-dev/cheapshot/pull/72) to [#92](https://github.com/all-caps-dev/cheapshot/pull/92) and [#2](https://github.com/all-caps-dev/cheapshot/pull/2).
 
