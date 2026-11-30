@@ -14,8 +14,12 @@ The guard holds at every edge tested. All eight pins pass on main, so none is wr
 `XCTSkipUnless(ProcessInfo.processInfo.environment["CHEAPSHOT_PIN_GAPS"] != nil)` and none uses
 `XCTExpectFailure`. The one shape whose result is not the naive expectation is a negative-width
 box: PDFKit keeps it with a negative `size.width`, but `CGRect.width` reads the positive
-magnitude, so the guard accepts it at 200 x 200. That is main's behaviour and it hides nothing
-(the page is read at its absolute size), so it is pinned as accepted.
+magnitude, so the guard accepts it at 200 x 200. That is main's behaviour, so it is pinned as
+accepted. Only `pixelSize` is pinned, not `render`: a box spanning x = -100..0 is drawn onto a
+200 x 200 bitmap, and whether its ink lands on that bitmap is not checked here (this fixture's ink
+sits outside the standardised box, so it cannot settle it). If the ink lands off the bitmap, OCR
+reads a blank page and that page's text is dropped, which is the case the guard's comment says it
+refuses. It cannot let unredacted text through; it can only lose text.
 
 It is still a gap between the guard and its comment, filed here as a follow-up: the comment above
 the guard (`PDFSource.swift:111`) says a negative side gives no usable size, but because
@@ -37,7 +41,8 @@ not cover.
 ## Shapes and results
 
 Each test records the box PDFKit actually kept (`page.bounds(for: .mediaBox)`) in its failure
-message. PDFKit normalises some boxes, so the "kept" column is what the guard actually saw, not
+message, and the three over-cap refusals assert the kept side before the nil check, so a box
+PDFKit clamped or emptied fails the pin instead of passing it. PDFKit normalises some boxes, so the "kept" column is what the guard actually saw, not
 what the fixture asked for. `nil` means `pixelSize` refused the page.
 
 | Shape | Fixture | PDFKit kept | `pixelSize` | Verdict |
@@ -48,7 +53,7 @@ what the fixture asked for. `nil` means `pixelSize` refused the page.
 | Quarter turn, height over the cap | media box 100 x 16,385 pt, `/Rotate 90` | (0, 0, 100, 16,385) | nil | Refused: 16,385 pt is 32,770 px on either axis, so this pins the refusal, not the swap (the next row pins the swap) |
 | Quarter turn, wide page in cap | media box 14,400 x 100 pt, `/Rotate 90` | (0, 0, 14,400, 100) | (200, 28,800) | Accepted with swapped axes; 14,400 pt is the spec maximum |
 | Zero width | media box 0 x 100 pt | (0, 0, 0, 0) | nil | Refused: PDFKit collapses the empty box on read |
-| Negative width, as PDFKit keeps it | `setBounds` media box -100 x 100 pt | (0, 0, -100, 100) as a rect, `size.width` -100 | (200, 200) | Accepted: `CGRect.width` reads 100, so `pw > 0` passes (disagrees with the guard's comment; follow-up above) |
+| Negative width, as PDFKit keeps it | `setBounds` media box -100 x 100 pt | (0, 0, -100, 100) as a rect, `size.width` -100 | (200, 200) | Accepted: `CGRect.width` reads 100, so `pw > 0` passes (disagrees with the guard's comment; whether `render` keeps the ink is untested; follow-up above) |
 | NaN on the height only | `setBounds` media box 100 x NaN pt | (0, 0, 100, NaN) | nil | Refused: `ph.isFinite` fails, width stays finite |
 
 ## Notes on the fixtures

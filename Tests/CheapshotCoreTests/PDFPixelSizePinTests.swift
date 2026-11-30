@@ -67,6 +67,8 @@ final class PDFPixelSizePinTests: XCTestCase {
         let url = try makePDF(media: CGRect(x: 0, y: 0, width: 16_384.5, height: 100), name: "half-over.pdf")
         let p = try page(url)
         let kept = p.bounds(for: .mediaBox)
+        // The box must survive the read, or the nil below would not be testing the cap.
+        XCTAssertEqual(kept.width, 16_384.5, "kept media box \(kept)")
         XCTAssertNil(PDFSource.pixelSize(p), "kept media box \(kept)")
     }
 
@@ -75,6 +77,7 @@ final class PDFPixelSizePinTests: XCTestCase {
         let url = try makePDF(media: CGRect(x: 0, y: 0, width: 16_400, height: 100), name: "over-cap.pdf")
         let p = try page(url)
         let kept = p.bounds(for: .mediaBox)
+        XCTAssertEqual(kept.width, 16_400, "kept media box \(kept)")
         XCTAssertNil(PDFSource.pixelSize(p), "kept media box \(kept)")
     }
 
@@ -85,6 +88,7 @@ final class PDFPixelSizePinTests: XCTestCase {
         let url = try makePDF(media: CGRect(x: 0, y: 0, width: 100, height: 16_385), rotation: 90, name: "turned-tall.pdf")
         let p = try page(url)
         let kept = p.bounds(for: .mediaBox)
+        XCTAssertEqual(kept.height, 16_385, "kept media box \(kept)")
         XCTAssertEqual(p.rotation, 90, "kept media box \(kept)")
         XCTAssertNil(PDFSource.pixelSize(p), "kept media box \(kept), /Rotate \(p.rotation)")
     }
