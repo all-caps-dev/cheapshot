@@ -23,7 +23,10 @@
 // never would. Those runs are counted apart, not as losses. The same degraded path can also
 // spend a round main's healthy read never needed and run out of rounds; where blanked main throws
 // and the branch returns, the branch's copy must equal main's own unblanked copy exactly (boxes and
-// rounds), and those runs are counted apart too. Any other return where main threw fails.
+// rounds), and those runs are counted apart too. Any other return where main threw fails. On
+// phantom pages, a run in this class may lose no `.redacted` box against main's unblanked run;
+// the same count against blanked main is reported, not asserted (its degraded path marks lines
+// `.redacted` that main's healthy read does not).
 //
 // 3,000 pages by default; 20,000 when CHEAPSHOT_LARGE_FUZZ=1 (the switch MaskFenceLayoutTests uses).
 import XCTest
@@ -264,6 +267,12 @@ final class MaskDifferentialTests: XCTestCase {
         /// Of those, runs that returned where blanked main threw, with the branch's copy equal to
         /// main's own unblanked copy (boxes and rounds): blanked main ran out of rounds.
         var firstRerunReturnsAsHealthyMain = 0
+        /// Of those runs, on phantom pages: main `.redacted` boxes the branch does not cover with a
+        /// `.redacted` box, against main's unblanked run (must stay 0) and against main blanked
+        /// (reported, not asserted: blanked main's degraded path marks lines `.redacted` that its
+        /// own healthy read does not, as on seed 152's fenced page).
+        var firstRerunPhantom = 0, firstRerunPhantomRedactedLossHealthy = 0, firstRerunPhantomRedactedLossBlanked = 0
+        var firstRerunPhantomRedactedOffenders = 0
         var description: String {
             "\(pages) pages, \(redacting) redact; level 1 mismatches \(level1Mismatch); losses \(losses); "
                 + "no-phantom pages \(plain), equal to main \(plainEqual), floor reads on them \(plainFloorRead); "
@@ -276,7 +285,9 @@ final class MaskDifferentialTests: XCTestCase {
                 + "blanked runs on phantom pages \(emptyPhantom); every set blanked \(allBlank): branch returned \(allBlankReturned), "
                 + "main returned \(allBlankMainReturned); first read blanked and re-run to the unblanked answer \(firstRerunAsUnblanked), "
                 + "of which paint less than blanked main \(firstRerunLessThanBlankedMain), "
-                + "return where blanked main threw, equal to main unblanked \(firstRerunReturnsAsHealthyMain)"
+                + "return where blanked main threw, equal to main unblanked \(firstRerunReturnsAsHealthyMain); "
+                + "of those on phantom pages \(firstRerunPhantom): .redacted boxes lost against main unblanked "
+                + "\(firstRerunPhantomRedactedLossHealthy), against main blanked \(firstRerunPhantomRedactedLossBlanked)"
         }
     }
 
@@ -384,9 +395,31 @@ final class MaskDifferentialTests: XCTestCase {
             // confidence 0: it painted the checked lines only, then read a copy only it made, where a
             // span across a faint line can match. So it can paint boxes its own healthy read never
             // would. Those runs are counted and printed (`firstRerunLessThanBlankedMain`), not
-            // losses: against main's healthy read the branch paints the same.
+            // losses: against main's healthy read the branch paints the same. On phantom pages the
+            // branch may also lose no `.redacted` box against main's unblanked run. Against main
+            // blanked the count is printed and reported, not asserted: on seed 152 a fenced phantom
+            // page has blanked main paint the checked lines `.redacted` from the checked read alone,
+            // boxes main's own unblanked read paints `.lowConfidence` or not at all, while the
+            // branch equals main's unblanked copy exactly.
             if calls.blank == [0], eLive == live {
                 c.firstRerunAsUnblanked += 1
+                if script.phantom != nil, case let .result(lb, _) = eLive {
+                    c.firstRerunPhantom += 1
+                    func redactedLost(_ ref: Outcome) -> Int {
+                        guard case let .result(mb, _) = ref else { return 0 }
+                        return Self.losses(main: mb.filter { $0.reason == .redacted }, branch: lb)
+                    }
+                    let healthy = redactedLost(main), blanked = redactedLost(eMain)
+                    c.firstRerunPhantomRedactedLossHealthy += healthy
+                    c.firstRerunPhantomRedactedLossBlanked += blanked
+                    if healthy + blanked > 0 {
+                        c.firstRerunPhantomRedactedOffenders += 1
+                        if c.firstRerunPhantomRedactedOffenders <= 3 {
+                            print("blank first read re-run, phantom page, .redacted box lost (\(healthy) against main unblanked, "
+                                  + "\(blanked) against main blanked): page \(lines.map(\.text)) main \(main) blanked main \(eMain) branch \(eLive)")
+                        }
+                    }
+                }
                 if case let (.result(mb, _), .result(lb, _)) = (eMain, eLive), Self.losses(main: mb, branch: lb) > 0 {
                     c.firstRerunLessThanBlankedMain += 1
                     if c.firstRerunLessThanBlankedMain <= 3 {
@@ -450,6 +483,8 @@ final class MaskDifferentialTests: XCTestCase {
         XCTAssertEqual(c.allBlankReturned, 0, "a run where no confidence-0 pass ever answered returned a copy")
         XCTAssertGreaterThan(c.allBlankMainReturned, 0, "main must return on some all-blank runs, or the arm proves nothing new")
         XCTAssertGreaterThan(c.firstRerunAsUnblanked, 0, "a blank first read must be re-run to the unblanked answer")
+        XCTAssertGreaterThan(c.firstRerunPhantom, 0, "the blank-first-read class must reach phantom pages")
+        XCTAssertEqual(c.firstRerunPhantomRedactedLossHealthy, 0, "a blank first read on a phantom page lost a .redacted box main's unblanked run painted")
     }
 
     func testDifferentialAgainstMain() throws {

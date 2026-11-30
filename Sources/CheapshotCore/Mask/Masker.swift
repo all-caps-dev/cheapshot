@@ -669,9 +669,10 @@ public enum Masker {
     /// test can pin it. A zero-size or empty rect is skipped, painted rects or not, so it never
     /// trips this.
     ///
-    /// Only an all-empty read is caught. A partial read (one stray speck, or one of several
-    /// unpainted lines) passes as it did before CHE-64, even when other unpainted lines it should
-    /// have seen are missing from it; a per-rect check is a separate change.
+    /// Only an all-empty read is caught, at both call sites: the first read of the original and
+    /// each re-read. A partial read (one stray speck, or one of several unpainted lines) passes as
+    /// it did before CHE-64, even when other unpainted lines it should have seen are missing from
+    /// it; a per-line check at both sites is a follow-up (CHE-209).
     static func rereadProvesNothing(layout: [RenderedLine], plain: [[OCRLine]], seen: [CGRect], painted: [CGRect]) -> Bool {
         layout.isEmpty && plain.allSatisfy(\.isEmpty)
             && seen.contains { r in r.width > 0 && r.height > 0 && !painted.contains { covered(r, by: $0) } }
@@ -682,6 +683,8 @@ public enum Masker {
     /// read that proves nothing is re-run once per `mask` call (`rerunLeft`, shared by every
     /// round, the first included); still blank, or blank again after the re-run is spent, throws
     /// `.unconfirmed` with `refusal`. The bound: at most one extra pass set per `mask` call.
+    /// Only an all-empty read is re-run, on the first read as on a re-read; a partial read is
+    /// accepted (`rereadProvesNothing`; per-line follow-up CHE-209).
     static func confirmedPasses(_ image: CGImage, ocr: OCRSource, seen: [CGRect], painted: [CGRect],
                                 rerunLeft: inout Bool, refusal: String) throws -> (layout: [RenderedLine], plain: [[OCRLine]]) {
         let read = try passes(image, ocr: ocr)
