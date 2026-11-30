@@ -49,6 +49,7 @@ ruby -ryaml -e '
   y = begin; YAML.load_file(ARGV[0], aliases: true); rescue ArgumentError; YAML.load_file(ARGV[0]); end
   script = "scripts/check-redact-portable-tests.sh"
   gating = %w[test]
+  bad = []
   gate = "${{ !cancelled() && (needs.changes.result != \x27success\x27 || needs.changes.outputs.code != \x27false\x27) }}"
   bad << "test: must need the changes job" unless y.dig("jobs", "test", "needs") == "changes"
   ch = y.dig("jobs", "changes")
@@ -60,7 +61,6 @@ ruby -ryaml -e '
     bad << "changes: must not continue on error (test runs when changes fails)" if ch.key?("continue-on-error")
   end
   bad << "ios-core: runs from ios-core.yml now, not ci.yml (CHE-182)" if y.dig("jobs", "ios-core")
-  bad = []
   { "test" => nil, "windows-core" => "bash" }.each do |job, shell|
     j = y.dig("jobs", job)
     if j.nil? then bad << "#{job}: job missing"; next; end
