@@ -648,6 +648,13 @@ final class CookieChainTests: XCTestCase {
         XCTAssertEqual(redact("CURL -b sid=\(S)"), "CURL -b sid=[SECRET]")
         // A flag inside another flag's quoted value does not cut that value (pre-push review).
         XCTAssertEqual(redact("curl --cookie 'note=a -b x; sid=\(S)'"), "curl --cookie 'note=a -b x; sid=[SECRET]'")
+        // ...and a later flag is still read when the first value's end is misjudged (second review).
+        XCTAssertFalse(redact("curl -b \"a=1\"&& curl --cookie \"sid=\(S)\"").contains(S))
+        XCTAssertFalse(redact("curl -b 'a=1'\"$X\" --cookie 'sid=\(S)'").contains(S))
+        XCTAssertFalse(redact("curl -b 'theme=dark --cookie \"sid=\(S)\"").contains(S))
+        XCTAssertFalse(redact("curl -b \"theme=dark\\\" --cookie sid=\(S)").contains(S))
+        XCTAssertFalse(redact("xhr.setRequestHeader('Cookie', 'a=1'+x); curl -b 'sid=\(S)'").contains(S))
+        XCTAssertFalse(redact("curl -b 'note -b sid=\(S)'").contains(S))
         // A pair #80 already read as a loose pair keeps #80's wider hit (the quote with it).
         XCTAssertEqual(redact("Cookie: a=b -b 'sid=\(S)'"), "Cookie: a=b -b 'sid=[SECRET]")
     }

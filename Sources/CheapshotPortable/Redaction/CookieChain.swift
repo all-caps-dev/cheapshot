@@ -361,9 +361,13 @@ public enum CookieChain {
     private static func looseAndSourceRanges(_ u: [UInt16], _ cues: [Cue]) -> [NSRange] {
         let looseCues = withAssignmentCues(u, cues)
         let loose = looseCues.isEmpty ? [] : looseRanges(u, looseCues)
-        let sources = sourceCues(in: u)
-        if sources.isEmpty { return loose }
-        return union(loose, looseRanges(u, sources))
+        let (all, kept) = sourceCues(in: u)
+        if all.isEmpty { return loose }
+        // Two readings, unioned, so each can only add: `all` cuts a region at the next cue (a
+        // later flag on the line is always read), `kept` lets a quoted value hold a flag whole.
+        // `kept` alone loses later flags when regionEnd overshoots the shell value
+        // (`curl -b "a=1"&& curl --cookie "sid=<v>"`, or a quote that never closes).
+        return union(union(loose, looseRanges(u, all)), looseRanges(u, kept))
     }
 
     /// Swift: rules 1 to 11 with rule 10b, and no rule 13, kept reachable so
@@ -449,7 +453,7 @@ public enum CookieChain {
     /// Swift: rule 14's cues, left to right (CHE-176, CHE-177): curl's cookie flags and the
     /// header name as a quoted call argument. They exist for rule 14 only: never added to the
     /// lists rules 1 to 11 or rule 13 read.
-    private static func sourceCues(in u: [UInt16]) -> [Cue] {
+    private static func sourceCues(in u: [UInt16]) -> (all: [Cue], kept: [Cue]) {
         var out: [Cue] = []
         let n = u.count
         let word = Array("cookie".utf16), curl = Array("curl".utf16)
@@ -573,16 +577,17 @@ public enum CookieChain {
             }
             i += 1
         }
-        // A cue inside a kept cue's region (a quoted value holding ` -b `) is dropped, as 13a
-        // drops an assignment cue inside a header: cutting the region there would leave the
-        // rest of the value in no region. Kept regions are disjoint, so this is linear.
+        // `kept`: a cue inside a kept cue's region (a quoted value holding ` -b `) is dropped, as
+        // 13a drops an assignment cue inside a header: cutting the region there would leave the
+        // rest of the value in no region. Kept regions are disjoint, so this is linear. `all`
+        // keeps every cue; the caller reads both and unions them.
         var kept: [Cue] = []
         var keptEnd = 0
         for cue in out where cue.start >= keptEnd {
             kept.append(cue)
             keptEnd = regionEnd(u, cue, limit: n)
         }
-        return kept
+        return (out, kept)
     }
 
     /// Swift: rule 13, loose pairs, over the given cues (sorted by start and disjoint, as
