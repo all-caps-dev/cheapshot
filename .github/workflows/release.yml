@@ -143,9 +143,22 @@ jobs:
           cur="$(sed -n 's|^  url ".*/download/v\([^/]*\)/.*|\1|p' tap/Formula/cheapshot.rb)"
           new="${TAG#v}"
           echo "tap: $cur -> $new"
-          # Compare X.Y.Z only, so v0.7.0 may follow v0.7.0-rc1; sort -V alone sorts 0.7.0 below it.
+          # sort -V alone ranks 0.7.0 below 0.7.0-rc1, so compare X.Y.Z first, then the
+          # prerelease part: a final outranks any rc of the same X.Y.Z, rcs compare by sort -V.
           c="${cur%%-*}"; n="${new%%-*}"
-          if [ -n "$c" ] && [ "$c" != "$n" ] && [ "$(printf '%s\n%s\n' "$c" "$n" | sort -V | tail -n 1)" != "$n" ]; then
+          cs="${cur#"$c"}"; ns="${new#"$n"}"
+          higher() { [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$2" ]; }
+          down=""
+          if [ -n "$c" ]; then
+            if [ "$c" != "$n" ]; then
+              higher "$c" "$n" || down=1
+            elif [ -z "$cs" ] && [ -n "$ns" ]; then
+              down=1
+            elif [ -n "$cs" ] && [ -n "$ns" ] && [ "$cs" != "$ns" ]; then
+              higher "$cs" "$ns" || down=1
+            fi
+          fi
+          if [ -n "$down" ]; then
             echo "refusing to move the tap from $cur down to $new"; exit 1
           fi
           cp rendered.rb tap/Formula/cheapshot.rb
