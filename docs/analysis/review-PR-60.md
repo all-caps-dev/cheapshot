@@ -1,7 +1,8 @@
 # Review: PR #60 (25e2a04, CHE-132): `--json` lines withhold on rebuild mismatch
 
-Line numbers are from the current tree (2b15cbe). The `Pipeline.swift` lines cited here are
-identical in 25e2a04; the `Runner.swift` lineJSON definition is also unchanged, while the
+Line numbers are from the current tree (2b15cbe). The `Pipeline.swift` line numbers cited here
+are the same in 25e2a04, and the code on them is too, except `:114`, whose access level PR #74
+later changed from `public` to `package` (risk 3); the `Runner.swift` lineJSON definition is also unchanged, while the
 `imageEntry`/`pdfEntry` call sites moved by the later `--session` change, so those citations are
 current-tree only.
 
@@ -31,21 +32,30 @@ the checked ones. The risks below are about line attribution and coverage, not a
 1. The split guard proves only that the part count matches, not that the parts line up
    (`Pipeline.swift:119-121`). A line whose own text holds a bare `\n` adds a part; a line that
    ends with a bare `\r` makes the join separator a single `\r\n` Character, which the split on
-   Character `\n` does not split, so it removes a part. When the two cancel, the count matches but
-   every later part is shifted. The checked overloads then compare the full rebuild
-   (`Pipeline.swift:138`, `:149`), which still matches because the concatenation is unchanged, so
-   the shifted texts are kept. Example: lines `["alpha\nbeta", "gamma\r", "delta"]` produce parts
-   `["alpha", "beta", "gamma\r\ndelta"]`, which zip onto the three lines as `"alpha"`, `"beta"`,
-   `"gamma\r\ndelta"`. No secret survives, because the concatenation is still the redacted text.
-   When no fence or page marker sits next to the shifted lines, the checked overloads' full
-   rebuild still matches and `lines[]` can show one line's text on another; when a shifted part
-   lands on a line with a different `fenced` flag, `Layout.text` adds fence lines
-   (`Sources/CheapshotPortable/OCR/Layout.swift:373-377`), the rebuild differs, and
-   `Pipeline.swift:138` withholds the page instead of mislabelling it. Reachability is narrow: OCR lines normally
+   Character `\n` does not split, so it removes a part. A rule match that eats a join `\n` (the
+   CHE-132 case) also removes a part, so it cancels a line-internal `\n` just as well, with no
+   `\r` anywhere. When a +1 and a -1 cancel, the count matches but the parts between the two
+   sites are shifted by one; parts after the later site line up again. The checked overloads then
+   compare the full rebuild (`Pipeline.swift:138`, `:149`), which still matches because the
+   concatenation is unchanged, so the shifted texts are kept. Example: lines
+   `["alpha\nbeta", "gamma\r", "delta"]` produce parts `["alpha", "beta", "gamma\r\ndelta"]`,
+   which zip onto the three lines as `"alpha"`, `"beta"`, `"gamma\r\ndelta"`. With a fourth line
+   `"epsilon"`, it stays on line 3. A second example: lines `["alpha\nbeta", "secret1",
+   "secret2"]` with a custom rule `secret1\nsecret2` give the joined text
+   `"alpha\nbeta\nsecret1\nsecret2"` (4 parts), which redacts to `"alpha\nbeta\n[NAME]"` (the rule's placeholder)
+   (3 parts), so `"beta"` lands on line 1. No secret survives, because the concatenation is still
+   the redacted text. The rebuild catches a shift only when a fence transition falls between the
+   shifted lines: `Layout.text` puts fence lines at the same line indices
+   (`Sources/CheapshotPortable/OCR/Layout.swift:373-377`), so a part that moves across one
+   changes the rebuild and `Pipeline.swift:138` withholds the page, unless the moved text happens
+   to equal the fence line itself. Fences outside the shifted run (for example every line fenced)
+   do not catch it. Page markers never do: `redactPages` redacts one page at a time
+   (`Pipeline.swift:148`), so a marker is never inside a join and a shift stays within its page.
+   Reachability is narrow: OCR lines normally
    hold no newline (`Sources/CheapshotCore/OCR/OCR.swift:255`, `:267`), and the PDF text lane
    splits on Character `\n` and strips trailing whitespace, a bare `\r` included
    (`Sources/CheapshotCore/PDF/PDFSource.swift:178`, `:182`), so a text-lane line as read holds
-   neither half of the example; but the commit's own comment at `Pipeline.swift:108` allows a
+   neither half of the first example; but the commit's own comment at `Pipeline.swift:108` allows a
    line to hold a newline. Redaction itself can also reach the misalignment, on the PDF text
    lane too. A text-lane line can hold an embedded `\r\n`, because the split at
    `PDFSource.swift:178` does not break inside that Character (risk 2). A custom rule that
@@ -57,7 +67,11 @@ the checked ones. The risks below are about line attribution and coverage, not a
    (`Sources/CheapshotPortable/Redaction/Rule.swift:198-205`, `:277`) are followed by a space,
    tab, digit or non-whitespace capture, so no match can end between the `\r` and the `\n`. It
    is still not a leak, but a custom rule that splits a CRLF Character reaches it, which is why
-   follow-up 1's index mapping, not only rejecting input lines that hold a newline, is the fix.
+   rejecting input lines that hold a newline is not enough on its own (follow-up 1). A
+   replacement never adds a `\n` of its own: a plain hit becomes `[NAME]`
+   (`Sources/CheapshotPortable/Redaction/Redactor.swift:295`), a custom name may hold only
+   letters, digits, `_` and `-` (`Sources/CheapshotPortable/Redaction/RuleFile.swift:182`), and
+   a fence-free hit keeps exactly the 0x0A units it covered (`Redactor.swift:323-343`).
 
 2. The same guard also over-withholds at a CRLF boundary. A line that ends with a bare `\r` merges
    with the join `\n` into one Character, so the split loses a part and the page is withheld even
@@ -102,7 +116,8 @@ the checked ones. The risks below are about line attribution and coverage, not a
 2. No test covers the CRLF boundary or the misalignment in risk 1.
    `RedactLinesWithheldTests.swift:94-100` covers an embedded `\r\n` only. No test covers a line
    that ends with a bare `\r` (the over-withholding at `Pipeline.swift:119-121`) or a line whose
-   own text holds a bare `\n` next to a `\r`-terminated neighbor (the misalignment).
+   own text holds a bare `\n` alongside a `\r`-terminated line or a newline-eating rule hit (the
+   misalignment).
 
 3. No test covers a split failure on one page of a PDF whose other pages split cleanly.
    The parity test drives the newline rule through a two-page PDF
@@ -112,9 +127,11 @@ the checked ones. The risks below are about line attribution and coverage, not a
    only because another page failed at `Pipeline.swift:148` and the document check at
    `:149-150` then withheld every page.
 
-4. No test runs the unchecked CLI helper against a fence-keyed rule. `RunnerTests.swift:252-266`
-   and `:536-546` use built-in and context rules; neither is a rule that only matches the laid-out
-   text, so `CLI.lineJSON(_:redactor:)` (`Runner.swift:166`) is not proven safe for that case.
+4. No CLI-level test pins a fence-keyed rule. `RunnerTests.swift:252-266` and `:536-546` use
+   built-in and context rules; neither is a rule that only matches the laid-out text. Risk 3
+   already shows `CLI.lineJSON(_:redactor:)` (`Runner.swift:166`) leaks in that case, so the
+   missing test is a regression test for whatever replaces it under follow-up 2, not a test of
+   the unchecked helper as it stands.
 
 5. No end-to-end parity test covers a fence-keyed rule. `PipelineParityTests.swift:275-288` uses
    the newline rule with `assertSameExceptWithheldLines` (`:161-179`), so image and PDF withholding
@@ -123,12 +140,18 @@ the checked ones. The risks below are about line attribution and coverage, not a
 
 ## Follow-ups
 
-1. Make the split alignment explicit instead of count-based. Split the laid-out text
-   (`Layout.textParts`, `Sources/CheapshotPortable/OCR/Layout.swift:369-378`) and map each part to
-   its line index, or reject a joined text that holds a line-internal newline or a boundary CRLF
-   (`Pipeline.swift:119-121`). Rejecting covers only newlines in the input lines; the index
-   mapping also covers a custom rule that splits a CRLF Character during redaction (risk 1).
-   This keeps the current withhold on a mismatch; it only stops the misattribution in risk 1. CHE-143 item 1's `textParts` sketch is the likely vehicle, but the
+1. Make the split alignment explicit instead of count-based. Mapping parts through
+   `Layout.textParts` (`Sources/CheapshotPortable/OCR/Layout.swift:369-378`) is not enough by
+   itself: splitting the redacted laid-out text on `\n` and pairing the parts with `textParts`
+   in order is still positional, and risk 1's example gives 3 parts for 3 lines either way. Two
+   checks are needed. Before joining, withhold when an input line holds a `\n` or ends with a
+   bare `\r` (`Pipeline.swift:119-121`); checking the joined text instead cannot tell a
+   line-internal `\n` from a join `\n`. That covers the input side, not a custom rule that splits
+   a CRLF Character during redaction (risk 1), so the redaction side also needs offsets: withhold
+   when a hit's span covers a join `\n`, or leaves a bare `\n` where the input had `\r\n`. The
+   redactor already moves a track along with its hits (`Redactor.swift:295-298`), which is the
+   likely place to record that. This keeps the current withhold on a mismatch; it only stops the
+   misattribution in risk 1. CHE-143 item 1's `textParts` sketch is the likely vehicle, but the
    point here is the guard's correctness, not the loosening.
 
 2. Route `CLI.lineJSON(_:redactor:)` through the checked overload, or delete it
@@ -141,7 +164,8 @@ the checked ones. The risks below are about line attribution and coverage, not a
    do, but adding a JSON key is a contract change, so decide it in its own card.
 
 4. Add the missing tests listed under Test gaps: a public `readImage` slot-equality test, a CRLF
-   boundary test, a per-page PDF split-failure test, an unchecked-helper fence test, and a
+   boundary test, a misalignment test for both risk 1 examples, a per-page PDF split-failure test,
+   a fence-keyed test for the follow-up 2 replacement of `CLI.lineJSON(_:redactor:)`, and a
    fence-keyed parity case.
 
 5. The over-withholding in risk 4 and the fence-keyed all-pages withhold are the CHE-143 items
