@@ -2,10 +2,10 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, ci-test/che-208-base]
     paths-ignore: ['site/**']
   pull_request:
-    branches: [main]
+    branches: [main, ci-test/che-208-base]
 
 concurrency:
   group: ci-${{ github.ref }}
