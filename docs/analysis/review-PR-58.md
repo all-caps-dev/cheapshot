@@ -46,7 +46,7 @@ gate has a test-suite blast radius. Those are follow-ups, not a reason to revert
 
 ## Correctness risks
 
-1. **Read budget collides with the hook script's own budget (low to medium).** At `08bc6f2` the hook had
+1. **Read budget collides with the hook script's own budget (medium).** At `08bc6f2` the hook had
    no budget of its own; it relied on hooks.json's 120 s. A later commit, `f9899db` (CHE-144,
    #68), added `budget=100` to plugin/hooks/cheapshot-read.sh:51, with the watchdog killing the
    binary at 100 s from hook start (plugin/hooks/cheapshot-read.sh:56, 160-178). The binary's
@@ -67,6 +67,9 @@ gate has a test-suite blast radius. Those are follow-ups, not a reason to revert
    fraction of a second after the hook's deadline second can still exit first and be denied), and CHANGELOG.md:50 (written for #58, before #68: "the hook denies an
    image") and the comment at OCR.swift:35-38 are stale for that path. The single hung
    request is unaffected, because its 50 s deadline fires at 52 s and takes the deny path.
+   For a redaction tool the ask is weaker than the deny: one "yes" sends the raw pixels, where the
+   image deny needs a terminal `cheapshot allow` (plugin/hooks/cheapshot-read.sh:245-247). That is
+   why this risk is rated medium.
 
 2. **TOCTOU on the stuck guard (low).** `VisionGate.run` checks `stuck == 0`
    (VisionGate.swift:46) and only later increments `stuckCount` when it abandons a request
@@ -88,10 +91,16 @@ gate has a test-suite blast radius. Those are follow-ups, not a reason to revert
    entry points use the shared gate by default (OCR.swift:218), and PipelineTests drives real
    Vision through `Pipeline.readImage` (Pipeline.swift:231). If a real Vision request in one test
    hangs and is abandoned, `stuck` stays 1 and every later real-Vision test fails fast
-   (VisionGate.swift:46-48) for the rest of the process. That is better than the 33-minute hang on
+   (VisionGate.swift:46-48) for as long as the abandoned request has not returned, which is the
+   rest of the process if it never returns (the count clears when it does,
+   VisionGate.swift:58). That is better than the 33-minute hang on
    CHE-135, but one hang now turns into a run of failures that look like separate bugs. The
    dedicated gate tests are insulated because they make their own gates
-   (VisionGateTests.swift:53-55, 130-138), but the tests that use the product path are not.
+   (VisionGateTests.swift:53-55, 130-138), but the tests that use the product path are not:
+   PipelineTests calls `Pipeline.readImage` (PipelineTests.swift:76, 151, 178, 185, 195), which
+   reaches `perform` with no gate argument and so the `.shared` default (Pipeline.swift:231;
+   OCR.swift:53, 218). The doc comment on `VisionGate.shared` (VisionGate.swift:27-28, "Tests make
+   their own, so a stuck test request cannot block the next test") is stale for those tests.
 
 5. **The budget is per image, not per invocation (low, acknowledged).** Each PDF page and video
    frame gets a fresh 100 s (OCR.swift:32-41; PDFSource.swift:125; VideoTranscriber.swift:37). A
@@ -139,10 +148,11 @@ gate has a test-suite blast radius. Those are follow-ups, not a reason to revert
    cancellation and the off-thread execution of `performUnbounded` (OCR.swift:250-271) are
    unverified.
 
-4. `bounded`'s catch path (OCR.swift:238-243) is only driven by the gate's own timeout at a cut
-   deadline (ReadBudgetTests.swift:77-92). ReadBudgetTests also cover the post-success refusal
-   (ReadBudgetTests.swift:56-65) and a plain timeout with budget left (ReadBudgetTests.swift:94-106),
-   but not a body that throws its own, non-timeout error with the budget spent.
+4. `bounded`'s catch path (OCR.swift:238-243) is covered for a timeout with the budget spent (the
+   cut deadline, ReadBudgetTests.swift:77-92) and for a timeout with budget left, which takes the
+   `guard budget.remaining <= 0 else { throw error }` rethrow (ReadBudgetTests.swift:94-106).
+   ReadBudgetTests also cover the post-success refusal (ReadBudgetTests.swift:56-65). What is
+   missing is a body that throws its own, non-timeout error after the budget is spent.
 
 5. The stuck-count wait cannot catch a negative count by itself. `waitUntilUnstuck` loops while
    `stuck > 0` (VisionGateTests.swift:42-49), so it returns on -1 too. The test still goes red
@@ -153,7 +163,17 @@ gate has a test-suite blast radius. Those are follow-ups, not a reason to revert
 6. The budget arithmetic is pinned against hooks.json's 120 s (VisionGateTests.swift:195-206,
    216-217), not against the hook script's own 100 s budget (plugin/hooks/cheapshot-read.sh:51).
    This is the test gap behind Correctness risk 1: `readBudget + cancelGrace` is 102 s, which
-   passes `102 <= 120 - 10` but fails `102 <= 100`.
+   passes `102 <= 120 - 10` but would fail any pin against the hook's 100 s. That pin needs a
+   margin, not `readBudget + cancelGrace <= 100`, because the two clocks start at different
+   times. The hook's deadline is `$(date +%s) + budget`, counted from hook start and floored to
+   the second (plugin/hooks/cheapshot-read.sh:56), so the watchdog can fire up to 1 s before hook
+   start plus 100 s, and its one-second poll (plugin/hooks/cheapshot-read.sh:162-175) gives no
+   guaranteed slack. The binary's `ReadBudget` starts only inside the OCR read
+   (VisionGate.swift:95-98), after the hook's own work, the process spawn and the image decode,
+   and once it is spent the binary still has to redact, write its output and exit. A
+   `readBudget` of 98 passes `98 + 2 <= 100` and still loses the race, so the image still gets
+   the ask. The check has to be `readBudget + cancelGrace <= budget - margin`, with the margin
+   stated, in the same way the hooks.json pin uses `hook - 10` (VisionGateTests.swift:217).
 
 7. The VideoTranscriber timeout test fires on the second frame (VideoTranscriberTests.swift:64-78).
    No test covers a timeout on the first frame, before any frame is counted, though the code path
@@ -166,11 +186,20 @@ gate has a test-suite blast radius. Those are follow-ups, not a reason to revert
 
 ## Follow-ups
 
-1. **Reconcile the read budget with the hook script's own budget.** Either lower `OCR.readBudget`
-   to about 85 s so the binary's budget fires before the hook's 100 s watchdog, or raise the
-   hook's budget above `readBudget + cancelGrace`, and extend the arithmetic test to read
+1. **Reconcile the read budget with the hook script's own budget.** Recommended: lower
+   `OCR.readBudget` to 85 s. The sum: 85 + 2 s grace = 87 s, which leaves 13 s of the hook's
+   100 s. Up to 1 s of that goes to the floored deadline (plugin/hooks/cheapshot-read.sh:56), and
+   the other 12 s has to cover the hook's work before the binary starts, binary startup and image
+   decode, and the redaction, output and exit after Vision. That probably fits for one image.
+   Pin it as `readBudget + cancelGrace <= budget - 10` (87 <= 90, 3 s spare), reading
    `budget=100` from plugin/hooks/cheapshot-read.sh:51 as well as the 120 from
-   plugin/hooks/hooks.json:10. This closes Correctness risk 1.
+   plugin/hooks/hooks.json:10, so a later change to either number turns the test red.
+   The other option, raising the hook's budget above 102 s plus the same margin, leaves under
+   18 s before Claude Code's 120 s kill for the TERM, the `sleep 1`, the KILL and the answer
+   (plugin/hooks/cheapshot-read.sh:168-173), eating the room CHE-144 kept on purpose
+   (plugin/hooks/cheapshot-read.sh:47-49). Neither option makes the slow read in risk 1's
+   scenario (41 + 30 + 41 s) succeed: it fails either way. Lowering the budget only turns the
+   ask into the image deny. This closes Correctness risk 1.
 
 2. **Make the stuck check atomic with the request start.** Hold one lock across the `stuck == 0`
    check and a "starting" count, or serialize entry, so two concurrent callers cannot both pass
@@ -183,7 +212,8 @@ gate has a test-suite blast radius. Those are follow-ups, not a reason to revert
 
 4. **Isolate the shared gate in tests.** Give the real-Vision tests a fresh gate, or reset
    `VisionGate.shared` in setUp, so one abandoned request cannot fail every later test in the
-   process (OCR.swift:218; Pipeline.swift:231). This addresses Correctness risk 4.
+   process (OCR.swift:218; Pipeline.swift:231), and fix the stale comment on `VisionGate.shared`
+   (VisionGate.swift:27-28) in the same change. This addresses Correctness risk 4.
 
 5. **Add the missing race tests:** two concurrent callers on one gate, the finish-after-grace
    branch at VisionGate.swift:76, and a body error with a spent budget at OCR.swift:238-243.
