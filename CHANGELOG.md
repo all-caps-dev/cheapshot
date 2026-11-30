@@ -2,6 +2,12 @@
 
 Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mcp. Versions follow semver. Dates are UTC.
 
+## Unreleased
+
+### Claude Code hook
+
+- An image whose binary reports that Vision ran out of time (`vision: the read used up its 100 s budget`, `vision: no answer after N s`, `vision: an earlier request never returned`) is still denied in default mode, but the user message no longer tells them to reinstall cheapshot: it says the read did not finish in time and offers a retry, or `cheapshot allow <path>` in a terminal (CHE-147). The model's reason is unchanged and names neither. A broken rules file still takes precedence over the timeout message, and strict mode is unchanged.
+
 ## 0.6.5 (2026-11-29)
 
 Safety fixes: the Claude Code hook fails closed when OCR fails or reads blank and no longer trusts the extension alone to decide a file is a PDF; `cheapshot mask` writes 0600 copies and refuses a blank screenshot; OCR has a time limit, so a hung read fails instead of outlasting the hook. New: rules file v2 with presets and switches (`--preset`, `--all-rules`, `--list-rules`), `cheapshot --clipboard` and `--clipboard-out`, and three redaction gap fixes. The hook and skill changes made after plugin 0.1.3 (#42, #56, #61, #68) reach plugin users with plugin 0.1.4, released after the binary together with cheapshot-mcp 0.1.4 (which passes `--all-rules`, [#42](https://github.com/all-caps-dev/cheapshot/pull/42)). Until then a cached plugin 0.1.3 can keep an older hook: one that does not pass `--all-rules`, can send a timed-out PDF or slow image to the model as pixels, and can pass a PDF as pixels when it cannot make its temp file while `CHEAPSHOT_RULES` is set (CHE-134). The 0.1.3 mask gate (below) is in every 0.1.3. PRs [#21](https://github.com/all-caps-dev/cheapshot/pull/21) to [#69](https://github.com/all-caps-dev/cheapshot/pull/69).

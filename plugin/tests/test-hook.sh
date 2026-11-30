@@ -1135,5 +1135,55 @@ fresh
 o=$(input /tmp/report.pdf | CHEAPSHOT_TEST_HOOK_BUDGET=$budget run_hook 2>/dev/null)
 case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in *"contact [EMAIL]"*) pass "fast PDF: redacted text as before";; *) fail "fast PDF: $o";; esac
 
+# 18. CHE-147: an image's own Vision timeout in default mode is a timeout, not a broken install.
+# It is still denied (the pixels stay out), but the user is told it ran out of time, is given the
+# timeout remedy (run it again, or `cheapshot allow` in a terminal), and is never told to reinstall.
+# The model is told none of it. All three timeout lines, on PNG and HEIC.
+timeout_remedy() {
+  # $1 label, $2 path; $o holds the hook output.
+  denied "$1"
+  m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
+  case "$m" in *"did not finish reading $2 in time"*) pass "$1: user message says it ran out of time";; *) fail "$1: user message: $m";; esac
+  case "$m" in *"Run it again"*) pass "$1: user message offers a retry";; *) fail "$1: no retry remedy: $m";; esac
+  case "$m" in *"cheapshot allow '$2'"*) pass "$1: user message names cheapshot allow, quoted";; *) fail "$1: allow command: $m";; esac
+  case "$m" in *"brew reinstall"*) fail "$1: user message still says reinstall: $m";; *) pass "$1: no reinstall advice";; esac
+  r=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
+  case "$r" in *"cheapshot allow"*|*"brew "*|*CHEAPSHOT_PASSTHROUGH*) fail "$1: model reason names a fix or bypass: $r";; *) pass "$1: model reason names no fix or bypass";; esac
+  # The model's reason is the usual image-failure line, word for word: no timeout or retry wording.
+  [ "$r" = "cheapshot could not read $2, so the pixels were kept out. Tell the user; do not retry another way." ] \
+    && pass "$1: model reason unchanged" || fail "$1: model reason changed: $r"
+  grep -q -- '--note-passthrough' "$FAKE_LOG" && fail "$1: a deny is not a pass-through" || pass "$1: not recorded as a pass-through"
+}
+for p in png heic; do
+  for line in \
+    'vision: the read used up its 100 s budget, so it was stopped' \
+    'vision: no answer after 50 s, so the read was stopped (the request did not stop when cancelled)' \
+    'vision: an earlier request never returned, so no new one was started'
+  do
+    fresh
+    o=$(input "/tmp/shot.$p" | FAKE_EXIT=1 FAKE_STDERR="cheapshot: /tmp/shot.$p: $line" run_hook 2>/dev/null)
+    timeout_remedy "binary timeout, $p, ${line%%,*}" "/tmp/shot.$p"
+  done
+done
+# The no-temp-file case with CHEAPSHOT_RULES set is still denied, now with the timeout remedy
+# (a timeout line says what went wrong, so a broken rules file is not the only possibility left).
+fresh
+o=$(input /tmp/shot.png | TMPDIR=/nonexistent/cheapshot-test CHEAPSHOT_RULES=/x.json FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/shot.png: vision: the read used up its 100 s budget, so it was stopped' run_hook 2>/dev/null)
+timeout_remedy "binary timeout, image, no temp file, CHEAPSHOT_RULES set" "/tmp/shot.png"
+# A broken rules file still wins over the timeout: the rules-file check comes first, even when the
+# binary's stderr carries both a rules error and a timeout line.
+fresh
+rules_both=$(printf 'cheapshot: cannot read rules file /x.json: missing\ncheapshot: /tmp/shot.png: vision: the read used up its 100 s budget, so it was stopped')
+o=$(input /tmp/shot.png | FAKE_EXIT=2 FAKE_STDERR="$rules_both" run_hook 2>/dev/null)
+denied "broken rules plus a timeout line, image"
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"CHEAPSHOT_RULES"*) pass "broken rules wins over the timeout";; *) fail "broken rules over timeout message: $o";; esac
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"brew reinstall"*) fail "broken rules: reinstall advice leaked in: $o";; *) pass "broken rules: no reinstall advice";; esac
+# timeout_hint is the hook's own: one left in the environment does not turn a non-timeout image
+# failure into the timeout message (review fix).
+fresh
+o=$(input /tmp/shot.png | timeout_hint=1 FAKE_EXIT=1 FAKE_STDERR='cheapshot: some other failure' run_hook 2>/dev/null)
+denied "binary failure, image, timeout_hint in the environment"
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"brew reinstall"*) pass "timeout_hint from the environment is ignored";; *) fail "timeout_hint from the environment changed the message: $o";; esac
+
 echo "$fails failure(s)"
 [ "$fails" = 0 ]
