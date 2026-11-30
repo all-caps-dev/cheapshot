@@ -14,8 +14,8 @@ public enum CLI {
         switch opts.command {
         case .help:    io.out(Output.usage()); return 0
         case .version: io.out(cheapshotVersion + "\n"); return 0
-        case .ledger(let json, let migrate, let days, let byMode):
-            return runLedger(json: json, migrate: migrate, days: days, byMode: byMode, io: io)
+        case .ledger(let json, let migrate, let days, let byMode, let bySession):
+            return runLedger(json: json, migrate: migrate, days: days, byMode: byMode, bySession: bySession, io: io)
         case .allow(let path): return runAllow(path: path, io: io)
         case .notePassthrough(let reason):
             record(.passthrough(reason: reason), opts, io)
@@ -208,10 +208,12 @@ public enum CLI {
         // #290 item 4: a raw run is visible in the ledger.
         var entry = Pipeline.ledgerEntry(entry, redacted: opts.redact)
         if let mark = opts.rulesMark { entry.rulesOff = mark.disabled.count }
+        // --session: the caller's opaque id, on every line this run writes. Empty counts as unset.
+        if let id = opts.session, !id.isEmpty { entry.session = id }
         do { try ledger(io).append(entry) } catch { io.err("cheapshot: ledger not written: \(error)\n") }
     }
 
-    static func runLedger(json: Bool, migrate: Bool, days: Int?, byMode: Bool = false, io: CLIIO) -> Int32 {
+    static func runLedger(json: Bool, migrate: Bool, days: Int?, byMode: Bool = false, bySession: Bool = false, io: CLIIO) -> Int32 {
         let l = ledger(io)
         do {
             if migrate {
@@ -244,9 +246,19 @@ public enum CLI {
                          "percent": m.percent]
                     }
                 }
+                if bySession {
+                    // A nil session stays nil in JSON rather than becoming the "(untagged)" label,
+                    // so a consumer tests for null instead of string-matching a display string.
+                    o["sessions"] = try l.summaryBySession(days: days).map { m -> [String: Any] in
+                        ["session": m.session.map { $0 as Any } ?? NSNull(), "runs": m.runs, "inputs": m.inputs,
+                         "image_tokens": m.imageTokens, "text_tokens": m.textTokens, "saved": m.saved,
+                         "redactions": m.redactions, "percent": m.percent]
+                    }
+                }
                 io.out(try Output.json(o))
-            } else if byMode {
-                io.out(l.summaryTextByMode(s, try l.summaryByMode(days: days)))
+            } else if byMode || bySession {
+                if byMode { io.out(l.summaryTextByMode(s, try l.summaryByMode(days: days))) }
+                if bySession { io.out(l.summaryTextBySession(s, try l.summaryBySession(days: days))) }
             } else {
                 io.out(l.summaryText(s))
             }

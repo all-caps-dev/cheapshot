@@ -33,6 +33,7 @@ cheapshot --all-rules --text notes.txt          # redact text with no OCR ("-" r
 cheapshot --raw shot.png            # skip redaction
 cheapshot --ledger                  # cumulative savings across every run
 cheapshot --ledger --by-mode        # split that total into video / image / pdf before quoting it
+cheapshot --ledger --by-session     # split by caller; the plugin tags each run with the session id
 cheapshot mask shot.png             # a copy with redacted and low-confidence lines painted black, allowed for one Read (0.6.1 or later)
 cheapshot allow /abs/path/shot.png  # the user, in a terminal: let the next Read see the pixels (an image arrives as a metadata-free copy)
 ```

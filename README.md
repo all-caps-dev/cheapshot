@@ -65,10 +65,10 @@ Every page is rendered and OCR'd; a page keeps its PDFKit text layer only when t
 
 ```bash
 cheapshot --ledger              # cumulative savings across every run
-cheapshot --ledger --by-mode    # the same window split into video / image / pdf
+cheapshot --ledger --by-mode    # the same window split into video / image / pdf (--by-session: by caller id)
 ```
 
-Every run appends one JSON line to `~/Library/Application Support/cheapshot/ledger.jsonl`, or to `$CHEAPSHOT_HOME/ledger.jsonl` when that variable is set, tagged with the mode it ran in: `image`, `pdf`, or `video`.
+Every run appends one JSON line to `~/Library/Application Support/cheapshot/ledger.jsonl`, or to `$CHEAPSHOT_HOME/ledger.jsonl` when that variable is set, tagged with the mode it ran in: `image`, `pdf`, or `video`. `--session <id>` adds an opaque caller id, written verbatim and never interpreted, so the binary stays harness-neutral; the Claude Code plugin passes its session id.
 
 `--by-mode` matters before you turn the total into money. Screenshots are close to real avoided spend, because you would have pasted them into a model. Video frames usually are not: nobody was ever going to upload a recording frame by frame, so that share of the total is a capability rather than a bill you dodged. It combines with `--json` (adds a `modes` array) and `--days`.
 

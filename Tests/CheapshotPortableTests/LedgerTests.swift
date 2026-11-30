@@ -101,6 +101,95 @@ final class LedgerTests: XCTestCase {
         XCTAssertEqual(Set(lines[1...4].map(\.count)).count, 1, "ragged columns: \(lines[1...4].map(\.count))")
     }
 
+    func testSessionIsOmittedWhenUnsetSoOldLinesStayByteIdentical() throws {
+        let ledger = Ledger(at: tmp.appendingPathComponent("ledger.jsonl"))
+        try ledger.append(LedgerEntry(ts: "2026-09-08T01:05:35Z", mode: "image", inputs: 1, imageTokens: 1550, textTokens: 54, redactions: 10))
+        // An empty string is treated as absent: the hook must never record a session it did not get.
+        try ledger.append(LedgerEntry(ts: "2026-09-08T01:05:36Z", mode: "image", inputs: 1, imageTokens: 1550, textTokens: 54, redactions: 10, session: ""))
+        let lines = try String(contentsOf: ledger.url, encoding: .utf8).split(separator: "\n").map(String.init)
+        XCTAssertEqual(lines[0], #"{"image_tokens":1550,"inputs":1,"mode":"image","redactions":10,"saved":1496,"text_tokens":54,"ts":"2026-09-08T01:05:35Z"}"#)
+        XCTAssertFalse(lines[1].contains("session"), lines[1])
+        XCTAssertNil(try ledger.entries()[0].session)
+    }
+
+    func testSessionRoundTripsAndOldLinesStillDecode() throws {
+        let ledger = Ledger(at: tmp.appendingPathComponent("ledger.jsonl"))
+        // A line written before the field existed must still decode, with a nil session.
+        try Data((#"{"image_tokens":100,"inputs":1,"mode":"image","redactions":0,"saved":90,"text_tokens":10,"ts":"2026-09-01T00:00:00Z"}"# + "\n").utf8)
+            .write(to: ledger.url)
+        try ledger.append(LedgerEntry(ts: "2026-09-02T00:00:00Z", mode: "image", inputs: 1, imageTokens: 200, textTokens: 20, redactions: 0, session: "abc-123"))
+        let e = try ledger.entries()
+        XCTAssertEqual(e.count, 2)
+        XCTAssertNil(e[0].session)
+        XCTAssertEqual(e[1].session, "abc-123")
+        XCTAssertTrue(try String(contentsOf: ledger.url, encoding: .utf8).contains(#""session":"abc-123""#))
+    }
+
+    func testSummaryBySessionGroupsAndKeepsUntaggedSeparate() throws {
+        let ledger = Ledger(at: tmp.appendingPathComponent("ledger.jsonl"))
+        try ledger.append(LedgerEntry(mode: "video", inputs: 70, imageTokens: 90_000, textTokens: 8_000, redactions: 9, session: "sess-a"))
+        try ledger.append(LedgerEntry(mode: "image", inputs: 1, imageTokens: 1000, textTokens: 100, redactions: 2, session: "sess-a"))
+        try ledger.append(LedgerEntry(mode: "image", inputs: 1, imageTokens: 500, textTokens: 100, redactions: 0, session: "sess-b"))
+        try ledger.append(LedgerEntry(mode: "image", inputs: 1, imageTokens: 300, textTokens: 100, redactions: 0))
+        let rows = try ledger.summaryBySession()
+        XCTAssertEqual(rows.map(\.label), ["sess-a", "sess-b", "(untagged)"], "biggest saving first")
+        XCTAssertEqual(rows[0].runs, 2); XCTAssertEqual(rows[0].saved, 82_900)
+        XCTAssertNil(rows[2].session, "an untagged row keeps a nil session, it is not the literal string")
+        XCTAssertEqual(rows[2].saved, 200)
+        // The grouping must reconcile with the flat totals, and with the mode split.
+        let all = try ledger.summary()
+        XCTAssertEqual(rows.reduce(0) { $0 + $1.saved }, all.saved)
+        XCTAssertEqual(rows.reduce(0) { $0 + $1.runs }, all.runs)
+        XCTAssertEqual(rows.reduce(0) { $0 + $1.saved }, try ledger.summaryByMode().reduce(0) { $0 + $1.saved })
+    }
+
+    /// Pass-through lines carry no tokens and stay out of the flat totals; the session split must
+    /// leave them out too, or its runs would not add up to the summary's.
+    func testSummaryBySessionLeavesPassthroughsOut() throws {
+        let ledger = Ledger(at: tmp.appendingPathComponent("ledger.jsonl"))
+        try ledger.append(LedgerEntry(mode: "image", inputs: 1, imageTokens: 1000, textTokens: 100, redactions: 0, session: "sess-a"))
+        var p = LedgerEntry.passthrough(reason: "allow"); p.session = "sess-a"
+        try ledger.append(p)
+        try ledger.append(LedgerEntry.passthrough(reason: "error"))
+        let rows = try ledger.summaryBySession()
+        XCTAssertEqual(rows.map(\.label), ["sess-a"], "an untagged pass-through must not make an (untagged) row")
+        XCTAssertEqual(rows[0].runs, 1)
+        XCTAssertEqual(rows.reduce(0) { $0 + $1.runs }, try ledger.summary().runs)
+    }
+
+    func testSummaryBySessionHonoursDayWindowAndEmptyLedger() throws {
+        let ledger = Ledger(at: tmp.appendingPathComponent("ledger.jsonl"))
+        try ledger.append(LedgerEntry(ts: "2020-01-01T00:00:00Z", mode: "pdf", inputs: 1, imageTokens: 900, textTokens: 100, redactions: 0, session: "old"))
+        try ledger.append(LedgerEntry(mode: "image", inputs: 1, imageTokens: 400, textTokens: 100, redactions: 0, session: "new"))
+        XCTAssertEqual(try ledger.summaryBySession().map(\.label), ["old", "new"])
+        XCTAssertEqual(try ledger.summaryBySession(days: 7).map(\.label), ["new"])
+        XCTAssertEqual(try Ledger(at: tmp.appendingPathComponent("nope.jsonl")).summaryBySession(), [])
+    }
+
+    /// An empty id read from disk (a hand edit, another writer) counts as unset, like on write.
+    func testSummaryBySessionTreatsAnEmptyIdOnDiskAsUntagged() throws {
+        let ledger = Ledger(at: tmp.appendingPathComponent("ledger.jsonl"))
+        try Data((#"{"image_tokens":100,"inputs":1,"mode":"image","redactions":0,"saved":90,"session":"","text_tokens":10,"ts":"2026-09-01T00:00:00Z"}"# + "\n").utf8)
+            .write(to: ledger.url)
+        try ledger.append(LedgerEntry(mode: "image", inputs: 1, imageTokens: 300, textTokens: 100, redactions: 0))
+        let rows = try ledger.summaryBySession()
+        XCTAssertEqual(rows.map(\.label), ["(untagged)"], "an empty id on disk made its own row")
+        XCTAssertNil(rows[0].session)
+        XCTAssertEqual(rows[0].runs, 2)
+    }
+
+    /// The table escapes control characters in an id (display only); the stored id stays verbatim.
+    func testSessionTableEscapesControlCharacters() throws {
+        let ledger = Ledger(at: tmp.appendingPathComponent("ledger.jsonl"))
+        let id = "a\nb\u{1B}[2Jc\u{7F}d\u{85}e\u{202E}f\u{2066}g"
+        try ledger.append(LedgerEntry(mode: "image", inputs: 1, imageTokens: 300, textTokens: 100, redactions: 0, session: id))
+        let text = ledger.summaryTextBySession(try ledger.summary(), try ledger.summaryBySession())
+        XCTAssertTrue(text.contains("a?b?[2Jc?d?e?f?g"), text)
+        XCTAssertFalse(text.unicodeScalars.contains { $0.value == 0x1B || $0.value == 0x7F || $0.value == 0x85 || $0.value == 0x202E || $0.value == 0x2066 })
+        XCTAssertEqual(text.components(separatedBy: "\n").count, 6, "a newline in the id split a row")
+        XCTAssertEqual(try ledger.entries()[0].session, id, "the stored id must stay verbatim")
+    }
+
     func testSummaryOfMissingFileIsZero() throws {
         let s = try Ledger(at: tmp.appendingPathComponent("nope.jsonl")).summary()
         XCTAssertEqual(s.runs, 0); XCTAssertEqual(s.percent, 0)

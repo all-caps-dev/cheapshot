@@ -94,6 +94,14 @@ tmp="${TMPDIR:-/tmp}"
 # straight after the hook: every run removes ones over 2 minutes old. Only our own folder names.
 find "$tmp" -maxdepth 1 -type d -name 'cheapshot-read.*' -mmin +2 -exec rm -rf {} + 2>/dev/null
 sid=$(printf '%s' "$input" | jq -r '.session_id // "nosession"' | tr -c 'A-Za-z0-9._\n-' '_')
+# The raw id goes on the ledger line so a later tool can resolve the run to the conversation it
+# came from. $sid above is the sanitised form, for marker filenames only; it must not be used
+# here, because the sanitiser would silently rewrite an id that has to match a transcript name.
+# No session_id means no --session flag at all, rather than an empty value. An id that starts
+# with - is left off too: the binary reads -h or --version anywhere before -- as a request for
+# help or the version, and a --flag value as a missing one, so such an id could fail the read.
+raw_sid=$(printf '%s' "$input" | jq -r '.session_id // empty')
+case "$raw_sid" in -*) raw_sid= ;; esac
 
 # A hint that lets the Read proceed: one line on stderr, the same text as systemMessage on stdout.
 hint() {
@@ -501,23 +509,29 @@ fi
 # (said_out_of_time). Both are checked here, inside the caller's $(...), because the stderr in
 # cs_err never reaches the caller.
 cs_read() {
-  if [ "$errf" = /dev/null ]; then
-    { cs_err=$(bounded cheapshot --all-rules "$@" 2>&1 >&3 3>&-); } 3>&1
-    rc=$?
-    if [ "$rc" = 2 ] && printf '%s\n' "$cs_err" | /usr/bin/grep -qx 'cheapshot: unknown option --all-rules'; then
-      { cs_err=$(bounded cheapshot "$@" 2>&1 >&3 3>&-); } 3>&1
+  # Flags an older binary may not know, dropped one at a time on its exact refusal: --all-rules
+  # (before 0.6.5) and --session (before the ledger session tag). Dropping --session only costs
+  # the ledger line its caller id.
+  cs_all=--all-rules cs_sess=$raw_sid
+  while :; do
+    if [ "$errf" = /dev/null ]; then
+      { cs_err=$(bounded cheapshot ${cs_all:+"$cs_all"} ${cs_sess:+--session} ${cs_sess:+"$cs_sess"} "$@" 2>&1 >&3 3>&-); } 3>&1
       rc=$?
+    else
+      bounded cheapshot ${cs_all:+"$cs_all"} ${cs_sess:+--session} ${cs_sess:+"$cs_sess"} "$@" 2>"$errf"
+      rc=$?
+      cs_err=$(cat "$errf" 2>/dev/null)
     fi
-    case "$rc" in 0|124) ;; *) printf '%s\n' "$cs_err" | said_out_of_time && rc=125 ;; esac
-    return "$rc"
-  fi
-  bounded cheapshot --all-rules "$@" 2>"$errf"
-  rc=$?
-  if [ "$rc" = 2 ] && /usr/bin/grep -qx 'cheapshot: unknown option --all-rules' "$errf" 2>/dev/null; then
-    bounded cheapshot "$@" 2>"$errf"
-    rc=$?
-  fi
-  case "$rc" in 0|124) ;; *) said_out_of_time < "$errf" && rc=125 ;; esac
+    [ "$rc" = 2 ] || break
+    if [ -n "$cs_all" ] && printf '%s\n' "$cs_err" | /usr/bin/grep -qx 'cheapshot: unknown option --all-rules'; then
+      cs_all=; continue
+    fi
+    if [ -n "$cs_sess" ] && printf '%s\n' "$cs_err" | /usr/bin/grep -qx 'cheapshot: unknown option --session'; then
+      cs_sess=; continue
+    fi
+    break
+  done
+  case "$rc" in 0|124) ;; *) printf '%s\n' "$cs_err" | said_out_of_time && rc=125 ;; esac
   return "$rc"
 }
 
