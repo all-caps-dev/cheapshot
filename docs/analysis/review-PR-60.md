@@ -44,9 +44,20 @@ the checked ones. The risks below are about line attribution and coverage, not a
    `Pipeline.swift:138` withholds the page instead of mislabelling it. Reachability is narrow: OCR lines normally
    hold no newline (`Sources/CheapshotCore/OCR/OCR.swift:255`, `:267`), and the PDF text lane
    splits on Character `\n` and strips trailing whitespace, a bare `\r` included
-   (`Sources/CheapshotCore/PDF/PDFSource.swift:178`, `:182`), so a text-lane line can hold
+   (`Sources/CheapshotCore/PDF/PDFSource.swift:178`, `:182`), so a text-lane line as read holds
    neither half of the example; but the commit's own comment at `Pipeline.swift:108` allows a
-   line to hold a newline.
+   line to hold a newline. Redaction itself can also reach the misalignment, on the PDF text
+   lane too. A text-lane line can hold an embedded `\r\n`, because the split at
+   `PDFSource.swift:178` does not break inside that Character (risk 2). A custom rule that
+   consumes the `\r` and stops before the `\n` (for example `[^\n]*`, since ICU `[^\n]` matches
+   `\r`) leaves a bare `\n` in the redacted joined text, so the split at `Pipeline.swift:120`
+   adds a part. A newline-eating rule elsewhere on the same page (the CHE-132 case) removes one,
+   the count matches, and because the concatenation is unchanged `Pipeline.swift:138` and `:149`
+   keep the shifted texts. None of the built-in rules do this: their `[^\n...]` prefixes
+   (`Sources/CheapshotPortable/Redaction/Rule.swift:198-205`, `:277`) are followed by a space,
+   tab, digit or non-whitespace capture, so no match can end between the `\r` and the `\n`. It
+   is still not a leak, but a custom rule that splits a CRLF Character reaches it, which is why
+   follow-up 1's index mapping, not only rejecting input lines that hold a newline, is the fix.
 
 2. The same guard also over-withholds at a CRLF boundary. A line that ends with a bare `\r` merges
    with the join `\n` into one Character, so the split loses a part and the page is withheld even
@@ -115,8 +126,9 @@ the checked ones. The risks below are about line attribution and coverage, not a
 1. Make the split alignment explicit instead of count-based. Split the laid-out text
    (`Layout.textParts`, `Sources/CheapshotPortable/OCR/Layout.swift:369-378`) and map each part to
    its line index, or reject a joined text that holds a line-internal newline or a boundary CRLF
-   (`Pipeline.swift:119-121`). This keeps the current withhold on a mismatch; it only stops the
-   misattribution in risk 1. CHE-143 item 1's `textParts` sketch is the likely vehicle, but the
+   (`Pipeline.swift:119-121`). Rejecting covers only newlines in the input lines; the index
+   mapping also covers a custom rule that splits a CRLF Character during redaction (risk 1).
+   This keeps the current withhold on a mismatch; it only stops the misattribution in risk 1. CHE-143 item 1's `textParts` sketch is the likely vehicle, but the
    point here is the guard's correctness, not the loosening.
 
 2. Route `CLI.lineJSON(_:redactor:)` through the checked overload, or delete it
