@@ -65,7 +65,7 @@ final class RedactorTests: XCTestCase {
         XCTAssertTrue(Redactor().compileFailures.isEmpty)
     }
 
-    // Kaneo Fleet #319: sk-ant- keys were labelled OPENAI_KEY.
+    // Task board card Fleet #319: sk-ant- keys were labelled OPENAI_KEY.
     func testAnthropicKeyGetsItsOwnLabel() {
         let (text, report) = Redactor().redact("a sk-ant-api03-Zz9Yy8Xx7Ww6Vv5Uu4Tt3Ss2Rr1Qq0Pp o sk-proj-Abc123Def456Ghi789Jkl012")
         XCTAssertEqual(text, "a [ANTHROPIC_KEY] o [OPENAI_KEY]")
