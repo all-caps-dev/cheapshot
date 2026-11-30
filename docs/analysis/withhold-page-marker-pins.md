@@ -11,9 +11,9 @@ A custom rule that matches `--- page 1 ---` withholds every line of every page, 
 
 The control where the rule eats the marker's newline also withholds every line, because the marker positions no longer line up.
 
-A custom rule named REDACTED keeps its lines. A kept line can read exactly `[REDACTED]`, the same string a withheld line holds, so the line array alone cannot tell them apart (CHE-142). The rebuild check does tell them apart: the kept page rebuilds the redacted `text` exactly, which proves the text came from the redaction and not from `Pipeline.withheld`. No raw secret survives.
+A custom rule named REDACTED keeps its lines. A kept line can read exactly `[REDACTED]`, the same string a withheld line holds, so the line array alone cannot tell them apart (CHE-142). In the pinned fixture the plain sibling lines (`intro`, `outro`) show the page was not replaced by `Pipeline.withheld`, and the rebuild check shows the kept lines equal the redacted `text` exactly. A page where every line redacts to `[REDACTED]` would read the same kept or withheld, and its rebuild would match either way, so nothing tells those two apart; that is the CHE-142 cost, not a leak. No raw secret survives.
 
-Every pin that asserts today's behaviour passes on main. One pin asserts the item 4 fix instead, so it fails on main; it is wrapped in `XCTSkipUnless(ProcessInfo.processInfo.environment["CHEAPSHOT_PIN_GAPS"] != nil)` and is skipped by default. No `XCTExpectFailure` is used.
+Every pin that asserts today's behaviour passes on main. One pin asserts the item 4 fix instead, so it fails on main; it is wrapped in `XCTSkipUnless(ProcessInfo.processInfo.environment["CHEAPSHOT_PIN_GAPS"] == "1")` and is skipped by default. No `XCTExpectFailure` is used.
 
 ## How each result happens
 
@@ -26,17 +26,18 @@ Every pin that asserts today's behaviour passes on main. One pin asserts the ite
 
 | Shape | Fixture | Result on main | Leak | Test |
 |---|---|---|---|---|
-| Marker rule, two pages | Rule `--- page 1 ---`, fake address on page 1 | Every line of both pages is `[REDACTED]`; n, bbox, confidence and fenced kept | None | `testTwoPageDocumentWithMarkerRuleWithholdsEveryLine` (`Tests/CheapshotCoreTests/RedactLinesPageMarkerPinTests.swift:81`) |
-| Marker rule, three pages | Same rule, fake address on page 2 | Every line of all three pages is `[REDACTED]`; geometry kept | None | `testThreePageDocumentWithMarkerRuleWithholdsEveryLine` (`:100`) |
-| Marker newline eaten | Rule `--- page 1 ---\n` | Every line of both pages is `[REDACTED]`; geometry kept | None | `testMarkerRuleThatEatsTheNewlineWithholdsEveryLine` (`:120`) |
-| Marker rule eats a body line | Rule `--- page 1 ---\n[^\n]*`, a token on page 1's first line | The token is in no kept line; page 1 is fully `[REDACTED]`; geometry kept; must stay so after item 4 | None | `testMarkerRuleThatEatsABodyLineNeverKeepsThatLine` (`:142`) |
-| Rule named REDACTED | Rule name REDACTED, pattern `[0-9a-f]{20}` | Lines kept; the hit line reads exactly `[REDACTED]`; `PDFSource.text(of:)` equals the redacted `text` | None | `testRuleNamedRedactedCanKeepALineThatReadsAsTheWithheldMarker` (`:162`) |
-| Item 4 gap pin | Marker rule, body lines should come from the redacted `text` | Fails on main with 2 assertions, one per page; skipped unless `CHEAPSHOT_PIN_GAPS` is set | None | `testMarkerRuleKeepsBodyLinesFromTheRedactedText` (`:183`) |
+| Marker rule, two pages | Rule `--- page 1 ---`, fake address on page 1 | Every line of both pages is `[REDACTED]`; n, bbox, confidence and fenced kept | None | `testTwoPageDocumentWithMarkerRuleWithholdsEveryLine` (`Tests/CheapshotCoreTests/RedactLinesPageMarkerPinTests.swift:83`) |
+| Marker rule, three pages | Same rule, fake address on page 2 | Every line of all three pages is `[REDACTED]`; geometry kept | None | `testThreePageDocumentWithMarkerRuleWithholdsEveryLine` (`:102`) |
+| Marker newline eaten | Rule `--- page 1 ---\n` | Every line of both pages is `[REDACTED]`; geometry kept | None | `testMarkerRuleThatEatsTheNewlineWithholdsEveryLine` (`:122`) |
+| Marker rule eats a body line | Rule `--- page 1 ---\n[^\n]*`, a token on page 1's first line | The token is in no kept line; page 1 is fully `[REDACTED]`; geometry kept; must stay so after item 4 | None | `testMarkerRuleThatEatsABodyLineNeverKeepsThatLine` (`:144`) |
+| Rule named REDACTED | Rule name REDACTED, pattern `[0-9a-f]{20}` | Lines kept; the hit line reads exactly `[REDACTED]`; `PDFSource.text(of:)` equals the redacted `text` | None | `testRuleNamedRedactedCanKeepALineThatReadsAsTheWithheldMarker` (`:164`) |
+| Item 4 gap pin | Marker rule, body lines should come from the redacted `text` | Fails on main with 3 assertions (page 1's two lines, page 2's lines); skipped unless `CHEAPSHOT_PIN_GAPS=1` | None | `testMarkerRuleKeepsBodyLinesFromTheRedactedText` (`:186`) |
 
 ## Red run and green run
 
 - The new tests were written before any source change (there is none to make). Run without the gap flag: 6 tests executed, 1 skipped, 0 failures. These are pins of main's behaviour, so there was no red from them.
-- The gap pin was then run with its skip removed for one run, to record the gap. Result: 1 test, 2 failures, both at `RedactLinesPageMarkerPinTests.swift:193`, each reading `body lines should come from the redacted text, not be withheld: ["[REDACTED]", "[REDACTED]"]`, one for page 1 and one for page 2. The skip guard was restored afterwards. This is the only pin that fails on main.
+- The gap pin also checks that the marker rule fired, that the page count is 2, and the exact body lines it expects after item 4 (page 1 `intro one` and a redacted `mail ...` line, page 2 `second page`, `closing`), so an empty or partly withheld result cannot pass it.
+- Red run through the opt-in path (2026-11-30T19:32Z): `CHEAPSHOT_PIN_GAPS=1 swift test --skip-build --filter testMarkerRuleKeepsBodyLinesFromTheRedactedText`. Result: 1 test, 3 failures, at `RedactLinesPageMarkerPinTests.swift:201`, `:202` and `:204`, each showing the withheld `["[REDACTED]", "[REDACTED]"]`. With `CHEAPSHOT_PIN_GAPS=0` the pin is skipped. This is the only pin that fails on main.
 - Verify: `swift build --build-tests && swift test --filter 'RedactLinesPageMarkerPinTests' && test -s docs/analysis/withhold-page-marker-pins.md`. Result: build complete; 6 tests, 1 skipped, 0 failures; the doc exists and is non-empty.
 
 ## What a later item 4 fix changes here

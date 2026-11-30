@@ -6,7 +6,9 @@
 //    every page is withheld (CHE-143-followups item 4).
 // 2. A custom rule named REDACTED. Its replacement is `[REDACTED]`, the same string
 //    `Pipeline.withheldLineText` uses, so a kept line can be indistinguishable from a withheld
-//    one in the line array (CHE-142). The rebuild check is what tells them apart.
+//    one in the line array (CHE-142). In the pinned fixture the plain sibling lines show the page
+//    was not replaced by `Pipeline.withheld`; a page where every line redacts to `[REDACTED]`
+//    would look the same either way, and no check here can tell those apart.
 //
 // These tests pin today's behaviour. They are not a fix: no file under Sources changes here.
 // The one pin that asserts the item 4 fix rather than today's behaviour is guarded by
@@ -51,14 +53,14 @@ final class RedactLinesPageMarkerPinTests: XCTestCase {
         ])))
     }
 
-    /// Distinct non-zero boxes and varied confidence, so nothing passes by default. The third line
-    /// of a page is fenced, so only pages with three or more lines (the REDACTED fixture) carry a
-    /// fenced line; the two-line marker fixtures do not.
+    /// Distinct non-zero boxes and varied confidence, so nothing passes by default. The second
+    /// line of every page is fenced, so every fixture carries one fenced line and the geometry
+    /// check proves `fenced` survives a withhold.
     func lines(_ texts: [String]) -> [RenderedLine] {
         texts.enumerated().map { i, t in
             RenderedLine(n: i + 1, text: t,
                          bbox: CGRect(x: 3.5 + Double(i), y: 10 + 18 * Double(i), width: 120 + Double(i), height: 16),
-                         confidence: i == 1 ? 0.42 : 0.9, fenced: i == 2)
+                         confidence: i == 1 ? 0.42 : 0.9, fenced: i == 1)
         }
     }
 
@@ -168,8 +170,9 @@ final class RedactLinesPageMarkerPinTests: XCTestCase {
         XCTAssertTrue(text.text.contains(Pipeline.withheldLineText), "fixture: the token must read as the withheld constant")
         let out = Pipeline.redactPages(doc, matching: text.text, with: .redact(r))
         let page = out.pages[0].lines
-        // The middle line is kept and reads exactly as a withheld line. The rebuild check below
-        // is what proves it was kept from the redaction, not replaced by `withheld`.
+        // The middle line is kept and reads exactly as a withheld line. "intro" and "outro" show
+        // the page was not replaced by `withheld`; the rebuild check proves the kept lines equal
+        // the redacted text. If every line redacted to `[REDACTED]`, neither would tell them apart.
         XCTAssertEqual(page.map(\.text), ["intro", Pipeline.withheldLineText, "outro"])
         XCTAssertEqual(PDFSource.text(of: out), text.text, "the kept lines must rebuild the redacted text exactly")
         XCTAssertFalse(page.contains { $0.text.contains(Self.hex) }, "hex leaked: \(page.map(\.text))")
@@ -181,18 +184,25 @@ final class RedactLinesPageMarkerPinTests: XCTestCase {
     /// This pin asserts the item 4 fix, so it fails on main and is skipped by default. Set
     /// CHEAPSHOT_PIN_GAPS=1 to run it and see the gap.
     func testMarkerRuleKeepsBodyLinesFromTheRedactedText() throws {
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["CHEAPSHOT_PIN_GAPS"] != nil,
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["CHEAPSHOT_PIN_GAPS"] == "1",
                           "item 4 is not fixed on main: a marker rule withholds every line; set CHEAPSHOT_PIN_GAPS=1 to run this pin")
         let r = try markerRedactor()
         let doc = document([["intro one", "mail \(Self.fakeMail)"],
                             ["second page", "closing"]])
-        let text = Pipeline.redact(PDFSource.text(of: doc), with: .redact(r)).text
+        let redacted = Pipeline.redact(PDFSource.text(of: doc), with: .redact(r))
+        let text = redacted.text
+        XCTAssertEqual(redacted.report.counts["PAGEMARK"], 1, "fixture: the marker rule must fire: \(text)")
+        XCTAssertFalse(text.contains("--- page 1 ---"), "fixture: the redacted text must not hold the original marker")
         XCTAssertFalse(text.contains(Self.fakeMail), "fixture: the redacted text must hide the address")
         let out = Pipeline.redactPages(doc, matching: text, with: .redact(r))
-        for page in out.pages {
-            XCTAssertFalse(page.lines.allSatisfy { $0.text == Pipeline.withheldLineText },
-                           "item 4: body lines should come from the redacted text, not be withheld: \(page.lines.map(\.text))")
-        }
+        XCTAssertEqual(out.pages.count, 2)
+        guard out.pages.count == 2, out.pages[0].lines.count == 2 else { return }
+        let p1 = out.pages[0].lines.map(\.text)
+        XCTAssertEqual(p1[0], "intro one", "item 4: body lines should come from the redacted text, not be withheld: \(p1)")
+        XCTAssertTrue(p1[1].hasPrefix("mail ") && p1[1] != Pipeline.withheldLineText,
+                      "item 4: the address line should be the redacted line, not withheld: \(p1)")
+        XCTAssertEqual(out.pages[1].lines.map(\.text), ["second page", "closing"],
+                       "item 4: page 2 has no hit and should be kept as is")
         let all = out.pages.flatMap(\.lines)
         XCTAssertFalse(all.contains { $0.text.contains(Self.fakeMail) }, "address leaked: \(all.map(\.text))")
         XCTAssertFalse(all.contains { $0.text.contains("--- page 1 ---") }, "the marker leaked into a line")
