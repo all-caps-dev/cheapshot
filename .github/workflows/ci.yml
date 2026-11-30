@@ -125,6 +125,8 @@ jobs:
         run: scripts/check-license.sh
       - name: Workflow check
         run: scripts/check-workflows.sh
+      - name: No canImport(AppKit) (Mac Catalyst guard; no Xcode needed, so it stays on PRs)
+        run: scripts/check-no-canimport-appkit.sh
       - name: README check
         run: scripts/check-readme.sh
       - name: docling-save check

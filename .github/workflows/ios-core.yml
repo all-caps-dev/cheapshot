@@ -19,10 +19,9 @@ on:
     - cron: '17 10 * * *'
   workflow_dispatch:
 
-concurrency:
-  # Per event, so the 10:17 nightly or a manual run never cancels a post-merge push run.
-  group: ios-core-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+# No concurrency group: ios-core gates nothing, so every merge keeps its own run and an iOS
+# break shows red on the commit that caused it. A shared group would cancel or drop the runs
+# for earlier merges, and a cancelled run shows grey and notifies nobody.
 
 permissions:
   contents: read

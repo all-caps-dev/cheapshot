@@ -61,6 +61,9 @@ ruby -ryaml -e '
     bad << "changes: must not continue on error (test runs when changes fails)" if ch.key?("continue-on-error")
   end
   bad << "ios-core: runs from ios-core.yml now, not ci.yml (CHE-182)" if y.dig("jobs", "ios-core")
+  # The Catalyst guard needs no Xcode, so it stays on every PR now that ios-core runs after merge.
+  ck = (y.dig("jobs", "checks", "steps") || []).map { |s| s["run"].to_s.strip }
+  bad << "checks: must run scripts/check-no-canimport-appkit.sh" unless ck.include?("scripts/check-no-canimport-appkit.sh")
   { "test" => nil, "windows-core" => "bash" }.each do |job, shell|
     j = y.dig("jobs", job)
     if j.nil? then bad << "#{job}: job missing"; next; end
