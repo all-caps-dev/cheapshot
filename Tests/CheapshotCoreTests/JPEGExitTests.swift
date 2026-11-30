@@ -16,9 +16,12 @@ final class JPEGExitTests: XCTestCase {
     // MARK: - Helpers
 
     /// A canvas in the engine's layout (`ImageEncoder.sRGBCanvas` on the engine stack): 8-bit,
-    /// 4-channel, premultiplied-last sRGB. Noise from a fixed LCG when `seed` is set, else white;
-    /// then each rect in `paint` is filled black (CoreGraphics origin, bottom left).
-    static func canvas(_ w: Int, _ h: Int, seed: UInt32? = nil, paint: [CGRect] = []) throws -> CGImage {
+    /// 4-channel, premultiplied-last sRGB (or another 32-bpp layout through `info`). Noise from a
+    /// fixed LCG when `seed` is set (bytes 0 to 2 of each pixel; byte 3 stays 255, which is the
+    /// alpha in RGBA and BGRA, so premultiplied values stay legal), else white; then each rect in
+    /// `paint` is filled black (CoreGraphics origin, bottom left).
+    static func canvas(_ w: Int, _ h: Int, seed: UInt32? = nil,
+                       info: UInt32 = CGImageAlphaInfo.premultipliedLast.rawValue, paint: [CGRect] = []) throws -> CGImage {
         let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
         var pixels = [UInt8](repeating: 255, count: w * h * 4)
         if var s = seed {
@@ -26,7 +29,7 @@ final class JPEGExitTests: XCTestCase {
         }
         let image = pixels.withUnsafeMutableBytes { buffer -> CGImage? in
             guard let ctx = CGContext(data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                                      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+                                      space: space, bitmapInfo: info) else { return nil }
             ctx.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
             for rect in paint { ctx.fill(rect) }
             return ctx.makeImage()
@@ -148,6 +151,37 @@ final class JPEGExitTests: XCTestCase {
         print("JPEGExit honest encodes accepted: \(checked)")
     }
 
+    /// The canvas check permits premultiplied or skipped alpha in either position and leaves byte
+    /// order to the caller, so every 32-bpp sRGB layout it permits must round-trip too: macOS-native BGRA (premultiplied first, 32-bit
+    /// little endian), RGBX (none, skip last) and XRGB (none, skip first). For each: the honest
+    /// encode is accepted and returns the reference, and 5 encodes in a row are byte-equal.
+    func testOtherPermittedLayoutsAreAcceptedAndReturnTheReference() throws {
+        let layouts: [(String, UInt32)] = [
+            ("BGRA premultipliedFirst|byteOrder32Little", CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
+            ("RGBX noneSkipLast", CGImageAlphaInfo.noneSkipLast.rawValue),
+            ("XRGB noneSkipFirst", CGImageAlphaInfo.noneSkipFirst.rawValue),
+        ]
+        var checked = 0
+        for (name, info) in layouts {
+            for (w, h, seed) in [(1, 1, UInt32?.none), (37, 23, 145), (300, 200, 7)] {
+                let canvas = try Self.canvas(w, h, seed: seed, info: info, paint: [CGRect(x: 0, y: 0, width: w / 2, height: h / 2)])
+                XCTAssertEqual(canvas.bitmapInfo.rawValue & (CGBitmapInfo.alphaInfoMask.rawValue | CGBitmapInfo.byteOrderMask.rawValue),
+                               info, "\(name): the canvas kept its layout")
+                XCTAssertTrue(JPEGExit.isApprovedCanvas(canvas), "\(name): the canvas check permits it")
+                for q in [RedactDefaults.qualityRange.lowerBound, RedactDefaults.quality, RedactDefaults.qualityRange.upperBound] {
+                    let raw = try JPEGExit.encode(canvas, quality: q)
+                    for _ in 0..<5 { XCTAssertEqual(try JPEGExit.encode(canvas, quality: q), raw, "\(name) \(w)x\(h) q\(q): not deterministic") }
+                    let reference = try Self.reference(canvas, q)
+                    for candidate in [raw, reference] {
+                        XCTAssertEqual(try JPEGExit.sealed(candidate, canvas: canvas, quality: q), reference, "\(name) \(w)x\(h) q\(q)")
+                        checked += 1
+                    }
+                }
+            }
+        }
+        print("JPEGExit other permitted layouts accepted: \(checked)")
+    }
+
     // MARK: - The three p6c cases (testFINDING_jpeg_scanDataIsAFreeChannel)
 
     /// 1. Text between the end of the last MCU and EOI. The scrubber passes it; the exit does not.
@@ -253,7 +287,7 @@ final class JPEGExitTests: XCTestCase {
     // MARK: - The canvas and the quality
 
     /// CHE-187: a gray canvas never reaches the APP2-refusing walk; it is refused first. So is
-    /// any canvas that is not 8-bit, 4-channel sRGB.
+    /// any canvas that is not 8-bit, 4-channel sRGB with premultiplied or no alpha.
     func testCanvasThatIsNotEightBitSRGBIsRefused() throws {
         let gray = try Self.otherCanvas(64, 48, space: CGColorSpace.genericGrayGamma2_2, components: 1, bits: 8,
                                         info: CGImageAlphaInfo.none.rawValue)
@@ -265,6 +299,66 @@ final class JPEGExitTests: XCTestCase {
         let deep = try Self.otherCanvas(64, 48, space: CGColorSpace.sRGB, components: 4, bits: 16,
                                         info: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder16Little.rawValue)
         assertRefused(try JPEGExit.encode(deep, quality: RedactDefaults.quality), canvas: deep, kind: "jpeg:canvas", "16-bit sRGB canvas")
+        // RGB model, 8-bit, 32-bpp, but the device space carries no sRGB name.
+        let device = try Self.deviceRGBCanvas(64, 48)
+        XCTAssertNotEqual(device.colorSpace?.name, CGColorSpace.sRGB)
+        assertRefused(try JPEGExit.encode(device, quality: RedactDefaults.quality), canvas: device, kind: "jpeg:canvas", "unnamed DeviceRGB canvas")
+        // Named sRGB, 8 bits per component, but packed 24 bits per pixel.
+        let packed = try Self.packedRGBCanvas(64, 48)
+        XCTAssertEqual(packed.bitsPerPixel, 24)
+        assertRefused(try JPEGExit.encode(packed, quality: RedactDefaults.quality), canvas: packed, kind: "jpeg:canvas", "24-bpp sRGB canvas")
+        // Named sRGB, 8-bit, 32-bpp, but straight alpha: JPEG drops alpha, so the colour under a
+        // transparent pixel would be encoded as it is. Each pixel here is fully transparent.
+        for (name, info) in [("straight alpha last", CGImageAlphaInfo.last), ("straight alpha first", .first)] {
+            let straight = try Self.straightAlphaCanvas(64, 48, info: info)
+            XCTAssertEqual(straight.alphaInfo, info)
+            assertRefused(try JPEGExit.encode(straight, quality: RedactDefaults.quality), canvas: straight, kind: "jpeg:canvas", name)
+        }
+    }
+
+    /// Named sRGB, 8-bit, 32-bpp with straight (not premultiplied) alpha 0 over mid-gray colour.
+    /// CGContext cannot draw this layout, so the image is built straight from a data provider.
+    static func straightAlphaCanvas(_ w: Int, _ h: Int, info: CGImageAlphaInfo) throws -> CGImage {
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let alphaAt = info == .first ? 0 : 3
+        let bytes = (0..<(w * h * 4)).map { $0 % 4 == alphaAt ? UInt8(0) : UInt8(0x80) }
+        let provider = try XCTUnwrap(CGDataProvider(data: Data(bytes) as CFData))
+        return try XCTUnwrap(CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4, space: space,
+                                     bitmapInfo: CGBitmapInfo(rawValue: info.rawValue), provider: provider,
+                                     decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+    }
+
+    /// 8-bit, 32-bpp RGBA in `CGColorSpaceCreateDeviceRGB()`.
+    static func deviceRGBCanvas(_ w: Int, _ h: Int) throws -> CGImage {
+        var pixels = [UInt8](repeating: 0x80, count: w * h * 4)
+        let image = pixels.withUnsafeMutableBytes { buffer -> CGImage? in
+            CGContext(data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage()
+        }
+        return try XCTUnwrap(image)
+    }
+
+    /// Named sRGB, 8 bits per component, 24 bits per pixel, no alpha (CGContext cannot draw this,
+    /// so the image is built straight from a data provider).
+    static func packedRGBCanvas(_ w: Int, _ h: Int) throws -> CGImage {
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let provider = try XCTUnwrap(CGDataProvider(data: Data(repeating: 0x80, count: w * h * 3) as CFData))
+        return try XCTUnwrap(CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 24, bytesPerRow: w * 3, space: space,
+                                     bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue), provider: provider,
+                                     decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+    }
+
+    /// A candidate the strip cannot parse: empty, a lone SOI, the honest file cut at several
+    /// points, and the honest file with its SOI removed. Each is `jpeg:unparsable`.
+    func testEmptyOrTruncatedCandidateIsUnparsable() throws {
+        let canvas = try Self.canvas(96, 64, seed: 19)
+        let honest = [UInt8](try JPEGExit.encode(canvas, quality: RedactDefaults.quality))
+        assertRefused(Data(), canvas: canvas, kind: "jpeg:unparsable", "empty candidate")
+        assertRefused(Data([0xFF, 0xD8]), canvas: canvas, kind: "jpeg:unparsable", "SOI only")
+        for cut in [1, 3, 20, honest.count / 2, honest.count - 2, honest.count - 1] {
+            assertRefused(Data(honest.prefix(cut)), canvas: canvas, kind: "jpeg:unparsable", "first \(cut) of \(honest.count) bytes")
+        }
+        assertRefused(Data(honest.dropFirst(2)), canvas: canvas, kind: "jpeg:unparsable", "no SOI")
     }
 
     func testQualityOutsideTheRangeIsRefused() throws {

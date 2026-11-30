@@ -37,8 +37,9 @@ public enum JPEGExit {
     /// The JPEG bytes to write for `canvas`, or a `Refusal`.
     ///
     /// In order, cheapest refusals first:
-    /// 1. The canvas must be 8-bit, 4-channel sRGB (CHE-187: a gray canvas would carry an ICC APP2
-    ///    that the scan walk refuses, so it is refused here, by name).
+    /// 1. The canvas must be 8-bit, 4-channel sRGB with premultiplied or no alpha (CHE-187: a gray
+    ///    canvas would carry an ICC APP2 that the scan walk refuses, so it is refused here, by
+    ///    name; straight alpha would encode the colour under a mask, see `isApprovedCanvas`).
     /// 2. `quality` must be finite and inside `RedactDefaults.qualityRange` (refused, not clamped).
     /// 3. `MetadataScrubJPEG.strip`, then `check`, on the candidate.
     /// 4. `JPEGScanVerifier.verify` on the stripped candidate.
@@ -62,10 +63,18 @@ public enum JPEGExit {
         return reference
     }
 
-    /// 8 bits per component, 32 bits per pixel, RGB model, named sRGB, and a size a JPEG frame can
-    /// hold (1 to 65,535 a side). Alpha placement and byte order are left to the caller.
+    /// 8 bits per component, 32 bits per pixel, RGB model, named sRGB, a size a JPEG frame can
+    /// hold (1 to 65,535 a side), and an alpha layout on the allowlist: `premultipliedLast`,
+    /// `premultipliedFirst`, `noneSkipLast` or `noneSkipFirst`. Byte order is left to the caller.
+    ///
+    /// Why the allowlist: JPEG drops alpha. With straight alpha (`.last`, `.first`) the colour under
+    /// a transparent or translucent pixel goes into the encode unchanged, and byte equality cannot
+    /// see it, because both encodes come from the same canvas. Premultiplied colour is already
+    /// scaled by alpha, and the skip layouts have no alpha at all. `.none` (no fourth channel) and
+    /// `.alphaOnly` are not 4-channel RGB, so they are refused too.
     static func isApprovedCanvas(_ canvas: CGImage) -> Bool {
-        guard canvas.bitsPerComponent == 8, canvas.bitsPerPixel == 32,
+        let alphaLayouts: [CGImageAlphaInfo] = [.premultipliedLast, .premultipliedFirst, .noneSkipLast, .noneSkipFirst]
+        guard canvas.bitsPerComponent == 8, canvas.bitsPerPixel == 32, alphaLayouts.contains(canvas.alphaInfo),
               (1...65_535).contains(canvas.width), (1...65_535).contains(canvas.height),
               let space = canvas.colorSpace, space.model == .rgb,
               let name = space.name, name == CGColorSpace.sRGB else { return false }
