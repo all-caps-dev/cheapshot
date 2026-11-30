@@ -247,6 +247,9 @@ format_name() {
 # keeps the image deny in failed(): it never passed, and its pixels still need a terminal
 # `cheapshot allow` (#68 review, the lead's option A). Strict mode denies every case. Never a
 # silent pass, and not recorded as a pass-through (like a deny).
+# timeout_hint picks failed()'s timeout message (CHE-147). Only out_of_time sets it; a value left
+# in the environment must not change which message a non-timeout failure gets.
+timeout_hint=0
 out_of_time() {
   if [ "$1" = binary ] && [ "$ext" != pdf ] && [ "$strict" != 1 ]; then
     # CHE-147: a Vision timeout is not a broken install, so failed() gives it a timeout remedy

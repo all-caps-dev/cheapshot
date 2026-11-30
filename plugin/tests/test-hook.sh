@@ -1174,6 +1174,12 @@ o=$(input /tmp/shot.png | FAKE_EXIT=2 FAKE_STDERR="$rules_both" run_hook 2>/dev/
 denied "broken rules plus a timeout line, image"
 case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"CHEAPSHOT_RULES"*) pass "broken rules wins over the timeout";; *) fail "broken rules over timeout message: $o";; esac
 case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"brew reinstall"*) fail "broken rules: reinstall advice leaked in: $o";; *) pass "broken rules: no reinstall advice";; esac
+# timeout_hint is the hook's own: one left in the environment does not turn a non-timeout image
+# failure into the timeout message (review fix).
+fresh
+o=$(input /tmp/shot.png | timeout_hint=1 FAKE_EXIT=1 FAKE_STDERR='cheapshot: some other failure' run_hook 2>/dev/null)
+denied "binary failure, image, timeout_hint in the environment"
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"brew reinstall"*) pass "timeout_hint from the environment is ignored";; *) fail "timeout_hint from the environment changed the message: $o";; esac
 
 echo "$fails failure(s)"
 [ "$fails" = 0 ]
