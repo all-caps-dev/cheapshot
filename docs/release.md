@@ -28,7 +28,7 @@ Ryan, 2026-11-28: "i want to use smaller bumps. 0.6.5". It was prepared as 0.6.1
 
 1. On main, change `## X.Y.Z (unreleased)` in `CHANGELOG.md` to the UTC date the tag will carry, in a one-line PR, and merge it. Nothing checks this date against the tag, so tag the same UTC day.
 2. Tag the merge commit: `git tag -a vX.Y.Z -m "cheapshot X.Y.Z" && git push origin vX.Y.Z`.
-3. Verify: https://github.com/all-caps-dev/cheapshot/actions/workflows/release.yml goes green; the release has `cheapshot-vX.Y.Z-macos.zip` and its `.sha256`; https://github.com/all-caps-dev/homebrew-tap/blob/main/Formula/cheapshot.rb points at vX.Y.Z with a real `sha256` and matches `scripts/render-formula.sh vX.Y.Z <sha256>` (the tap job writes the whole formula from `packaging/homebrew/cheapshot.rb` since v0.6.6, and fails rather than move the tap to a lower version); `brew upgrade cheapshot && cheapshot --version` reports X.Y.Z.
+3. Verify: https://github.com/all-caps-dev/cheapshot/actions/workflows/release.yml goes green; the release has `cheapshot-vX.Y.Z-macos.zip` and its `.sha256`; https://github.com/all-caps-dev/homebrew-tap/blob/main/Formula/cheapshot.rb points at vX.Y.Z with a real `sha256` and matches `scripts/render-formula.sh vX.Y.Z <sha256>` (the tap job writes the whole formula from `packaging/homebrew/cheapshot.rb` since v0.6.6, and fails rather than move the tap to a lower version or past a tap version it cannot read); a prerelease tag such as vX.Y.Z-rc1 gets a GitHub release but never touches the tap, so brew users only ever get final versions; `brew upgrade cheapshot && cheapshot --version` reports X.Y.Z.
 
 ## cheapshot-mcp release order (every mcp-v* tag)
 

@@ -17,6 +17,8 @@ grep -q 'make build check' $r || { echo "release.yml must build with make, not s
 grep -q 'scripts/render-formula.sh "\$TAG" "\$SHA256"' $r || { echo "tap job must render the formula with scripts/render-formula.sh"; exit 1; }
 if grep -q 'uses: mislav/bump-homebrew-formula-action' $r; then echo "tap job must not use the url-only bump action"; exit 1; fi
 grep -q 'refusing to move the tap from' $r || { echo "tap job must refuse a downgrade"; exit 1; }
+grep -q "!contains(github.ref_name, '-')" $r || { echo "tap job must skip prerelease tags"; exit 1; }
+grep -q "cannot read the tap's current version" $r || { echo "tap job must fail on an unreadable tap version"; exit 1; }
 grep -q 'xcrun notarytool submit' $r || { echo "release.yml does not notarize"; exit 1; }
 grep -q 'softprops/action-gh-release@v2' $r || { echo "release action not pinned to v2"; exit 1; }
 grep -q 'github.com/all-caps-dev/homebrew-tap.git' $r || { echo "wrong tap"; exit 1; }

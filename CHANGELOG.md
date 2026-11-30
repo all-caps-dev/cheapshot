@@ -30,7 +30,7 @@ Cookie redaction fixes, `cheapshot mask` paint fixes, a ledger session tag, and 
 
 ### Homebrew
 
-- The tap's formula is rendered from `packaging/homebrew/cheapshot.rb` by `scripts/render-formula.sh` on every `v*` tag, replacing mislav/bump-homebrew-formula-action, which changed only `url` and `sha256` and so never carried `depends_on "jq"` into the tap. The tap job now fails, instead of skipping with a green warning, when a tag sorts below the tap's version.
+- The tap's formula is rendered from `packaging/homebrew/cheapshot.rb` by `scripts/render-formula.sh` on every `v*` tag, replacing mislav/bump-homebrew-formula-action, which changed only `url` and `sha256` and so never carried `depends_on "jq"` into the tap. The tap job now fails, instead of skipping with a green warning, when a tag sorts below the tap's version or the tap's version cannot be read. Prerelease tags (`vX.Y.Z-rc1`) get a GitHub release but no longer reach the tap.
 
 ## 0.6.5 (2026-11-29)
 

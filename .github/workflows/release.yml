@@ -115,9 +115,10 @@ jobs:
   # mislav/bump-homebrew-formula-action, used up to v0.6.5, changed only url and sha256, which is
   # how the tap lost depends_on "jq". A tag that sorts below the tap's version fails the job
   # instead of being skipped with a green warning.
+  # Prerelease tags (with a '-') stay on the GitHub release and never reach the stable tap.
   tap:
     needs: [secrets, release]
-    if: needs.secrets.outputs.tap == 'true'
+    if: needs.secrets.outputs.tap == 'true' && !contains(github.ref_name, '-')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -141,6 +142,7 @@ jobs:
           scripts/render-formula.sh "$TAG" "$SHA256" > rendered.rb
           git clone --depth 1 "https://x-access-token:${COMMITTER_TOKEN}@github.com/all-caps-dev/homebrew-tap.git" tap
           cur="$(sed -n 's|^  url ".*/download/v\([^/]*\)/.*|\1|p' tap/Formula/cheapshot.rb)"
+          [ -n "$cur" ] || { echo "cannot read the tap's current version from Formula/cheapshot.rb"; exit 1; }
           new="${TAG#v}"
           echo "tap: $cur -> $new"
           # sort -V alone ranks 0.7.0 below 0.7.0-rc1, so compare X.Y.Z first, then the
