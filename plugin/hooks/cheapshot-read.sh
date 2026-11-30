@@ -256,7 +256,7 @@ out_of_time() {
     # (retry, or `cheapshot allow`) instead of the reinstall advice. The rules-file check in
     # failed() still comes first.
     timeout_hint=1
-    failed "Vision did not finish reading $path in time; the read ran out of time (cheapshot's own time limit)."
+    failed "Vision did not finish reading $path in time (cheapshot's own time limit)."
   fi
   fmt=$(format_name)
   qpath=$(jq -rn --arg p "$cpath" '$p | @sh')

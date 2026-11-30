@@ -6,7 +6,7 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 
 ### Claude Code hook
 
-- An image whose binary reports that Vision ran out of time (`vision: the read used up its 100 s budget`, `vision: no answer after N s`, `vision: an earlier request never returned`) is still denied in default mode, but the user message no longer tells them to reinstall cheapshot: it says the read ran out of time and offers a retry, or `cheapshot allow <path>` in a terminal (CHE-147). The model's reason is unchanged and names neither. A broken rules file still takes precedence over the timeout message, and strict mode is unchanged.
+- An image whose binary reports that Vision ran out of time (`vision: the read used up its 100 s budget`, `vision: no answer after N s`, `vision: an earlier request never returned`) is still denied in default mode, but the user message no longer tells them to reinstall cheapshot: it says the read did not finish in time and offers a retry, or `cheapshot allow <path>` in a terminal (CHE-147). The model's reason is unchanged and names neither. A broken rules file still takes precedence over the timeout message, and strict mode is unchanged.
 
 ## 0.6.5 (2026-11-29)
 

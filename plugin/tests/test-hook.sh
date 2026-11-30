@@ -1143,7 +1143,7 @@ timeout_remedy() {
   # $1 label, $2 path; $o holds the hook output.
   denied "$1"
   m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
-  case "$m" in *"ran out of time"*) pass "$1: user message says it ran out of time";; *) fail "$1: user message: $m";; esac
+  case "$m" in *"did not finish reading $2 in time"*) pass "$1: user message says it ran out of time";; *) fail "$1: user message: $m";; esac
   case "$m" in *"Run it again"*) pass "$1: user message offers a retry";; *) fail "$1: no retry remedy: $m";; esac
   case "$m" in *"cheapshot allow '$2'"*) pass "$1: user message names cheapshot allow, quoted";; *) fail "$1: allow command: $m";; esac
   case "$m" in *"brew reinstall"*) fail "$1: user message still says reinstall: $m";; *) pass "$1: no reinstall advice";; esac
