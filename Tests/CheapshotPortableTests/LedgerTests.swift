@@ -166,6 +166,30 @@ final class LedgerTests: XCTestCase {
         XCTAssertEqual(try Ledger(at: tmp.appendingPathComponent("nope.jsonl")).summaryBySession(), [])
     }
 
+    /// An empty id read from disk (a hand edit, another writer) counts as unset, like on write.
+    func testSummaryBySessionTreatsAnEmptyIdOnDiskAsUntagged() throws {
+        let ledger = Ledger(at: tmp.appendingPathComponent("ledger.jsonl"))
+        try Data((#"{"image_tokens":100,"inputs":1,"mode":"image","redactions":0,"saved":90,"session":"","text_tokens":10,"ts":"2026-09-01T00:00:00Z"}"# + "\n").utf8)
+            .write(to: ledger.url)
+        try ledger.append(LedgerEntry(mode: "image", inputs: 1, imageTokens: 300, textTokens: 100, redactions: 0))
+        let rows = try ledger.summaryBySession()
+        XCTAssertEqual(rows.map(\.label), ["(untagged)"], "an empty id on disk made its own row")
+        XCTAssertNil(rows[0].session)
+        XCTAssertEqual(rows[0].runs, 2)
+    }
+
+    /// The table escapes control characters in an id (display only); the stored id stays verbatim.
+    func testSessionTableEscapesControlCharacters() throws {
+        let ledger = Ledger(at: tmp.appendingPathComponent("ledger.jsonl"))
+        let id = "a\nb\u{1B}[2Jc\u{7F}d\u{85}e"
+        try ledger.append(LedgerEntry(mode: "image", inputs: 1, imageTokens: 300, textTokens: 100, redactions: 0, session: id))
+        let text = ledger.summaryTextBySession(try ledger.summary(), try ledger.summaryBySession())
+        XCTAssertTrue(text.contains("a?b?[2Jc?d?e"), text)
+        XCTAssertFalse(text.unicodeScalars.contains { $0.value == 0x1B || $0.value == 0x7F || $0.value == 0x85 })
+        XCTAssertEqual(text.components(separatedBy: "\n").count, 6, "a newline in the id split a row")
+        XCTAssertEqual(try ledger.entries()[0].session, id, "the stored id must stay verbatim")
+    }
+
     func testSummaryOfMissingFileIsZero() throws {
         let s = try Ledger(at: tmp.appendingPathComponent("nope.jsonl")).summary()
         XCTAssertEqual(s.runs, 0); XCTAssertEqual(s.percent, 0)

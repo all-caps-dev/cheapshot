@@ -231,7 +231,11 @@ public struct Ledger {
     /// left out, as in ``summary(days:)``, so the rows add up to the flat totals.
     public func summaryBySession(days: Int? = nil) throws -> [LedgerSessionSummary] {
         var groups: [String?: [LedgerEntry]] = [:]
-        for e in try entries(days: days) where !e.isPassthrough { groups[e.session, default: []].append(e) }
+        for e in try entries(days: days) where !e.isPassthrough {
+            // Decoding skips the normalising init, so an empty id read from disk counts as unset here.
+            let key = (e.session?.isEmpty ?? true) ? nil : e.session
+            groups[key, default: []].append(e)
+        }
         return groups.map { session, rows in
             let img = rows.reduce(0) { $0 + $1.imageTokens }
             let saved = rows.reduce(0) { $0 + $1.saved }
@@ -267,8 +271,18 @@ public struct Ledger {
         return out
     }
 
+    /// The session id as the terminal table shows it: control characters (C0, DEL, C1) become `?`,
+    /// so an id with a newline or ESC cannot split a row or reach the terminal as an escape
+    /// sequence. Display only: the stored line and the JSON `session` field stay verbatim.
+    static func displayLabel(_ label: String) -> String {
+        String(String.UnicodeScalarView(label.unicodeScalars.map { u in
+            (u.value < 0x20 || (0x7F...0x9F).contains(u.value)) ? "?" : u
+        }))
+    }
+
     public func summaryTextBySession(_ s: LedgerSummary, _ sessions: [LedgerSessionSummary]) -> String {
-        let idWidth = max(9, sessions.map { $0.label.count }.max() ?? 9)
+        let labels = sessions.map { Ledger.displayLabel($0.label) }
+        let idWidth = max(9, labels.map { $0.count }.max() ?? 9)
         let widths = [idWidth, 7, 9, 14, 13, 14, 5, 11]
         func row(_ cells: [String]) -> String {
             "  " + zip(cells, widths).enumerated()
@@ -276,8 +290,8 @@ public struct Ledger {
         }
         var out = "cheapshot ledger  (\(s.days) day\(s.days == 1 ? "" : "s"), by session)\n"
         out += row(["session", "runs", "inputs", "image tokens", "text tokens", "saved", "%", "redactions"]) + "\n"
-        for m in sessions {
-            out += row([m.label, "\(m.runs)", "\(m.inputs)", "\(m.imageTokens)",
+        for (m, label) in zip(sessions, labels) {
+            out += row([label, "\(m.runs)", "\(m.inputs)", "\(m.imageTokens)",
                         "\(m.textTokens)", "\(m.saved)", "\(m.percent)", "\(m.redactions)"]) + "\n"
         }
         out += row(["TOTAL", "\(s.runs)", "\(s.inputs)", "\(s.imageTokens)",
