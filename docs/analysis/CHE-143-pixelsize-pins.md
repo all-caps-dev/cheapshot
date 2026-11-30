@@ -1,6 +1,6 @@
 # CHE-143 pixel-size pins: PDFSource.pixelSize at its edges
 
-Card: task board card CHE-197, the test-pin follow-up to CHE-143 (PR #74, `b2348f0`). It pins
+Card: CHE-197 on the task board, the test-pin follow-up to CHE-143 (PR #74, `b2348f0`). It pins
 `PDFSource.pixelSize` on main at `2b15cbe` at the edges #74 did not test: exactly at the side
 cap, just over it, a quarter-turned page whose long side is over the cap, a quarter-turned page
 that is accepted with swapped axes, and degenerate boxes (zero width, a negative width PDFKit

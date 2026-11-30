@@ -1,6 +1,6 @@
 # CHE-143 follow-ups: loosening the fail-closed checks
 
-Card: task board card CHE-143, follow-ups from the reviews of PRs #60 and #59, plus the 2026-11-28 comment.
+Card: CHE-143 on the task board, follow-ups from the reviews of PRs #60 and #59, plus the 2026-11-28 comment.
 This file covers items 1, 2, 4, 6 and 7. None of them is implemented here on purpose: each one
 trades withheld line text back, so each needs its own Fable review before it lands.
 
