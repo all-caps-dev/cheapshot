@@ -131,6 +131,30 @@ final class RedactLinesPageMarkerPinTests: XCTestCase {
         for (o, i) in zip(out.pages, doc.pages) { assertGeometryKept(o.lines, i.lines) }
     }
 
+    /// A marker rule that also eats page 1's first body line. In the redacted `text` that line is
+    /// gone, so any kept copy of it in the line array would show text the document view hides
+    /// (the CHE-132 invariant). This holds today and must still hold after item 4 is fixed: the
+    /// token never reaches a kept line and page 1 stays fully withheld. Not skipped, because a
+    /// fix that falls back to per-page `redactLines` output, or drops the rebuild check when a
+    /// rule touches a marker, would break it.
+    func testMarkerRuleThatEatsABodyLineNeverKeepsThatLine() throws {
+        let token = "zebra-7731"
+        let r = Redactor(customRules: try RuleFile.parse(try JSONSerialization.data(withJSONObject: [
+            ["name": "PAGEMARK", "pattern": #"--- page 1 ---\n[^\n]*"#],
+        ])))
+        let doc = document([["\(token) intro", "first page body"],
+                            ["second page", "closing"]])
+        let text = Pipeline.redact(PDFSource.text(of: doc), with: .redact(r))
+        XCTAssertEqual(text.report.counts["PAGEMARK"], 1, "fixture: the marker rule must fire: \(text.text)")
+        XCTAssertFalse(text.text.contains(token), "fixture: the redacted text must hide page 1's first line")
+        let out = Pipeline.redactPages(doc, matching: text.text, with: .redact(r))
+        let all = out.pages.flatMap(\.lines)
+        XCTAssertFalse(all.contains { $0.text.contains(token) }, "a line the document text hides was kept: \(all.map(\.text))")
+        XCTAssertEqual(out.pages[0].lines.map(\.text), Array(repeating: Pipeline.withheldLineText, count: 2),
+                       "page 1 must stay fully withheld")
+        for (o, i) in zip(out.pages, doc.pages) { assertGeometryKept(o.lines, i.lines) }
+    }
+
     // MARK: - a custom rule named REDACTED
 
     func testRuleNamedRedactedCanKeepALineThatReadsAsTheWithheldMarker() throws {

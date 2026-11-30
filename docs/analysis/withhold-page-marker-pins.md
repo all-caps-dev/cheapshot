@@ -29,15 +29,18 @@ Every pin that asserts today's behaviour passes on main. One pin asserts the ite
 | Marker rule, two pages | Rule `--- page 1 ---`, fake address on page 1 | Every line of both pages is `[REDACTED]`; n, bbox, confidence and fenced kept | None | `testTwoPageDocumentWithMarkerRuleWithholdsEveryLine` (`Tests/CheapshotCoreTests/RedactLinesPageMarkerPinTests.swift:79`) |
 | Marker rule, three pages | Same rule, fake address on page 2 | Every line of all three pages is `[REDACTED]`; geometry kept | None | `testThreePageDocumentWithMarkerRuleWithholdsEveryLine` (`:98`) |
 | Marker newline eaten | Rule `--- page 1 ---\n` | Every line of both pages is `[REDACTED]`; geometry kept | None | `testMarkerRuleThatEatsTheNewlineWithholdsEveryLine` (`:118`) |
-| Rule named REDACTED | Rule name REDACTED, pattern `[0-9a-f]{20}` | Lines kept; the hit line reads exactly `[REDACTED]`; `PDFSource.text(of:)` equals the redacted `text` | None | `testRuleNamedRedactedCanKeepALineThatReadsAsTheWithheldMarker` (`:136`) |
-| Item 4 gap pin | Marker rule, body lines should come from the redacted `text` | Fails on main with 2 assertions, one per page; skipped unless `CHEAPSHOT_PIN_GAPS` is set | None | `testMarkerRuleKeepsBodyLinesFromTheRedactedText` (`:157`) |
+| Marker rule eats a body line | Rule `--- page 1 ---\n[^\n]*`, a token on page 1's first line | The token is in no kept line; page 1 is fully `[REDACTED]`; geometry kept; must stay so after item 4 | None | `testMarkerRuleThatEatsABodyLineNeverKeepsThatLine` (`:140`) |
+| Rule named REDACTED | Rule name REDACTED, pattern `[0-9a-f]{20}` | Lines kept; the hit line reads exactly `[REDACTED]`; `PDFSource.text(of:)` equals the redacted `text` | None | `testRuleNamedRedactedCanKeepALineThatReadsAsTheWithheldMarker` (`:160`) |
+| Item 4 gap pin | Marker rule, body lines should come from the redacted `text` | Fails on main with 2 assertions, one per page; skipped unless `CHEAPSHOT_PIN_GAPS` is set | None | `testMarkerRuleKeepsBodyLinesFromTheRedactedText` (`:181`) |
 
 ## Red run and green run
 
-- The new tests were written before any source change (there is none to make). Run without the gap flag: 5 tests executed, 1 skipped, 0 failures. These are pins of main's behaviour, so there was no red from them.
-- The gap pin was then run with its skip removed for one run, to record the gap. Result: 1 test, 2 failures, both at `RedactLinesPageMarkerPinTests.swift:167`, each reading `body lines should come from the redacted text, not be withheld: ["[REDACTED]", "[REDACTED]"]`, one for page 1 and one for page 2. The skip guard was restored afterwards. This is the only pin that fails on main.
-- Verify: `swift build --build-tests && swift test --filter 'RedactLinesPageMarkerPinTests' && test -s docs/analysis/withhold-page-marker-pins.md`. Result: build complete; 5 tests, 1 skipped, 0 failures; the doc exists and is non-empty.
+- The new tests were written before any source change (there is none to make). Run without the gap flag: 6 tests executed, 1 skipped, 0 failures. These are pins of main's behaviour, so there was no red from them.
+- The gap pin was then run with its skip removed for one run, to record the gap. Result: 1 test, 2 failures, both at `RedactLinesPageMarkerPinTests.swift:191`, each reading `body lines should come from the redacted text, not be withheld: ["[REDACTED]", "[REDACTED]"]`, one for page 1 and one for page 2. The skip guard was restored afterwards. This is the only pin that fails on main.
+- Verify: `swift build --build-tests && swift test --filter 'RedactLinesPageMarkerPinTests' && test -s docs/analysis/withhold-page-marker-pins.md`. Result: build complete; 6 tests, 1 skipped, 0 failures; the doc exists and is non-empty.
 
 ## What a later item 4 fix changes here
 
-The two marker-rule tests and the newline control assert today's all-lines withhold. When item 4 lands, those expected arrays become a deliberate test change: the body lines should come from the redacted `text`, and the gap pin should pass with its skip guard removed. Until then the pins make the current cost visible and keep it from changing silently.
+The two marker-rule tests assert today's all-lines withhold. When item 4 lands, those two expected arrays become a deliberate test change: the body lines should come from the redacted `text`, and the gap pin should pass with its skip guard removed.
+
+The newline control and the body-eating pin do not change. When a rule's match eats the newline or a body line, that line is merged into the marker in `text`, so a kept copy of it would not be a whole line of `text`, and per-page `redactLines` would show text the document view hides (the CHE-132 invariant). Both must keep asserting an all-lines withhold for page 1 after the fix; a fix that makes either fail is unsafe, not a pin to update. Until then the pins make the current cost visible and keep it from changing silently.
