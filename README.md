@@ -2,7 +2,7 @@
 
 Give your coding agent the words on your screen, not the pixels: on-device OCR that redacts secrets first and shows you the tokens it saved. Full writeup: [Everything to Save, Nothing to Trust](https://ilano.fyi/writing/nothing-to-trust/).
 
-> **Beta.** Saving tokens is the main use. Redaction is best-effort: an OCR misread can leave a token unmasked (CHE-207), so check the output before you share it.
+> **Beta.** Saving tokens is the main use. Redaction is best-effort: an OCR misread can leave a secret unmasked (CHE-207). Check CLI output before you share it; the plugin hook and MCP server hand text straight to the agent, so keep secrets off the screens you capture with them.
 
 ## Why
 
