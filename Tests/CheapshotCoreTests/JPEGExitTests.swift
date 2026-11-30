@@ -306,7 +306,7 @@ final class JPEGExitTests: XCTestCase {
 
         enum Region: String, CaseIterable { case appn = "APPn", dqt = "DQT", dht = "DHT", sof = "SOF", sosHeader = "SOS header", scan, tail }
         struct Tally {
-            var tried = 0, sealedAccepted = 0, oldAccepted = 0, closed = 0, strippedAway = 0
+            var tried = 0, sealedAccepted = 0, oldAccepted = 0, closed = 0, strippedAway = 0, noOp = 0
             var perRegion: [String: (tried: Int, oldAccepted: Int, sealedAccepted: Int)] = [:]
             var violations: [String] = []
         }
@@ -361,7 +361,7 @@ final class JPEGExitTests: XCTestCase {
                     if old != nil { t.oldAccepted += 1; r.oldAccepted += 1 }
                     if sealed != nil { t.sealedAccepted += 1; r.sealedAccepted += 1 }
                     if old != nil && sealed == nil { t.closed += 1 }
-                    if sealed != nil && b != e.reference && b != e.raw { t.strippedAway += 1 }
+                    if b == base { t.noOp += 1 } else if sealed != nil { t.strippedAway += 1 }
                     t.perRegion[region.rawValue] = r
                     let what = "#\(n) \(e.label) \(region.rawValue)"
                     if sealed != nil && old == nil { t.violations.append("(a) \(what): sealed accepted what the old gates refuse") }
@@ -373,7 +373,7 @@ final class JPEGExitTests: XCTestCase {
         }
         let sum = tallies.reduce(into: Tally()) { s, t in
             s.tried += t.tried; s.sealedAccepted += t.sealedAccepted; s.oldAccepted += t.oldAccepted
-            s.closed += t.closed; s.strippedAway += t.strippedAway; s.violations += t.violations
+            s.closed += t.closed; s.strippedAway += t.strippedAway; s.noOp += t.noOp; s.violations += t.violations
             for (k, v) in t.perRegion {
                 let o = s.perRegion[k] ?? (0, 0, 0)
                 s.perRegion[k] = (o.tried + v.tried, o.oldAccepted + v.oldAccepted, o.sealedAccepted + v.sealedAccepted)
@@ -387,7 +387,7 @@ final class JPEGExitTests: XCTestCase {
         }.joined(separator: "; ")
         print("JPEGExit fuzz (\(large ? "large" : "default"), \(corpus.count) encodes): unmutated accepted \(unmutatedAccepted)/\(corpus.count * 2); "
               + "\(sum.tried) mutations: old gates accepted \(sum.oldAccepted), sealed accepted \(sum.sealedAccepted) "
-              + "(all with stripped bytes equal to the reference; \(sum.strippedAway) of them mutated only bytes the strip drops), "
+              + "(all with stripped bytes equal to the reference: \(sum.strippedAway) changed only bytes the strip drops, the rest left the bytes as they were; \(sum.noOp) mutations in all were no-ops), "
               + "accepted by the old gates and refused by sealed \(sum.closed), violations \(sum.violations.count)\n  per region: \(regions)")
     }
 
@@ -403,8 +403,9 @@ final class JPEGExitTests: XCTestCase {
         var out = Data()
         let (tSealed, mSealed) = try Self.measure { out = try JPEGExit.sealed(raw, canvas: canvas, quality: q) }
         XCTAssertEqual(out, try Self.reference(canvas, q))
-        print(String(format: "JPEGExit cost, noise 4096x4096 q%.2f: canvas %.0f MB, file %.1f MB; raw encode %.2f s +%.0f MB peak; sealed (strip, check, verify, encode, compare) %.2f s +%.0f MB peak",
-                     q, Double(4096 * 4096 * 4) / 1e6, Double(raw.count) / 1e6, tRaw, mRaw, tSealed, mSealed))
+        let (tVerify, _) = try Self.measure { _ = try JPEGScanVerifier.verify(out) }
+        print(String(format: "JPEGExit cost, noise 4096x4096 q%.2f: canvas %.0f MB, file %.1f MB; raw encode %.2f s +%.0f MB peak; sealed (strip, check, verify, encode, compare) %.2f s +%.0f MB peak, of which verify alone %.2f s",
+                     q, Double(4096 * 4096 * 4) / 1e6, Double(raw.count) / 1e6, tRaw, mRaw, tSealed, mSealed, tVerify))
     }
 
     static func footprint() -> Int {
