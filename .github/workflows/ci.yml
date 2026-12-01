@@ -45,8 +45,8 @@ jobs:
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
     runs-on: macos-latest
     # A hung test or build must not hold the runner for the 6-hour default (CHE-135). A normal
-    # run takes about 3 minutes.
-    timeout-minutes: 30
+    # run takes about 45 minutes with the banded and thin mask differential arms (CHE-133).
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Swift version

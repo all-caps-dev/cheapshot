@@ -124,7 +124,7 @@ final class ReadBudgetTests: XCTestCase {
         let clock = Clock(), b = budget(clock)
         XCTAssertThrowsError(try OCR.checked(screenshotLike: true,
                                              run: { try request(b, clock, takes: 60, returning: lines(10)) },
-                                             probe: { try request(b, clock, takes: 45, returning: 40) },
+                                             probe: { try request(b, clock, takes: 45, returning: [CGRect]?.some([])) },
                                              now: { clock.now })) { assertOutOfBudget($0) }
     }
 
@@ -166,10 +166,95 @@ final class ReadBudgetTests: XCTestCase {
 
     func testEveryReadEntryPointTakesTheBudget() throws {
         let image = try tiny()
-        XCTAssertThrowsError(try OCR.recognize(image: image, minConfidence: 0, budget: spent())) { assertOutOfBudget($0) }
-        XCTAssertThrowsError(try OCR.recognizeLayout(image: image, minConfidence: 0, budget: spent())) { assertOutOfBudget($0) }
-        XCTAssertThrowsError(try OCR.recognizeLayoutChecked(image: image, minConfidence: 0, budget: spent())) { assertOutOfBudget($0) }
-        XCTAssertThrowsError(try OCR.fastLineCount(image: image, minConfidence: 0, budget: spent()),
+        for banded in [false, true] {
+            XCTAssertThrowsError(try OCR.recognize(image: image, minConfidence: 0, banded: banded, budget: spent())) { assertOutOfBudget($0) }
+            XCTAssertThrowsError(try OCR.recognizeLayout(image: image, minConfidence: 0, banded: banded, budget: spent())) { assertOutOfBudget($0) }
+            XCTAssertThrowsError(try OCR.recognizeLayoutChecked(image: image, minConfidence: 0, banded: banded, budget: spent())) {
+                assertOutOfBudget($0)
+            }
+        }
+        XCTAssertThrowsError(try OCR.fastBoxes(image: image, minConfidence: 0, budget: spent()),
                              "the probe must not swallow a spent budget") { assertOutOfBudget($0) }
+    }
+
+    // MARK: - Banded reads fail whole (CHE-133)
+
+    func tall(_ height: Int) throws -> CGImage {
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: 64, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                          space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        return try XCTUnwrap(ctx.makeImage())
+    }
+
+    /// A spent budget stops a banded read of a tall image before its first request, as any read.
+    func testABandedReadOfATallImageTakesTheBudget() throws {
+        let image = try tall(3 * Bands.height)
+        XCTAssertThrowsError(try OCR.recognize(image: image, minConfidence: 0, banded: true, budget: spent())) { assertOutOfBudget($0) }
+    }
+
+    /// One band that fails fails the read: no partial page, whatever the failure.
+    func testABandFailureFailsTheRead() throws {
+        let image = try tall(3 * Bands.height)
+        let tops = Bands.plan(height: image.height)
+        XCTAssertGreaterThan(tops.count, 2)
+        for failing in tops.indices {
+            for error: Error in [OCR.Failure(message: "vision: band"), OCR.Failure(message: "x", timedOut: true),
+                                 OCR.Failure(message: "x", outOfBudget: true)] {
+                var calls = 0
+                XCTAssertThrowsError(try OCR.readBands(image, tops: tops, whole: [], minConfidence: 0) { _ in
+                    defer { calls += 1 }
+                    if calls == failing { throw error }
+                    return [OCRLine(text: "band \(calls)", bbox: CGRect(x: 4, y: 100, width: 40, height: 16), confidence: 1)]
+                }) { XCTAssertEqual(($0 as? OCR.Failure)?.message, (error as? OCR.Failure)?.message) }
+                XCTAssertEqual(calls, failing + 1, "no band runs after the one that failed")
+            }
+        }
+    }
+
+    /// Each band is cropped full width and full height, and its boxes come back in image pixels.
+    func testBandsAreFullWidthCropsMovedBackIntoTheImage() throws {
+        let image = try tall(3 * Bands.height)
+        let tops = Bands.plan(height: image.height)
+        var k = 0
+        let r = try OCR.readBands(image, tops: tops, whole: [], minConfidence: 0) { crop in
+            XCTAssertEqual(crop.width, image.width); XCTAssertEqual(crop.height, Bands.height)
+            defer { k += 1 }
+            return [OCRLine(text: "band \(k)", bbox: CGRect(x: 4, y: 100, width: 40, height: 16), confidence: 1)]
+        }
+        XCTAssertEqual(r.lines.map(\.bbox.minY), tops.map { CGFloat($0 + 100) })
+        XCTAssertEqual(r.width, image.width); XCTAssertEqual(r.height, image.height)
+    }
+
+    /// Merge rule 5: a fragment cut in every band that holds it, with no kept line over it, comes
+    /// back at confidence 0. A read at a floor above 0 drops it (the text output and the thin
+    /// check); a read at 0 keeps it (mask's banded passes paint it).
+    func testACutFragmentIsDroppedAtTheFloorAndKeptAtZero() throws {
+        let image = try tall(3 * Bands.height)
+        let tops = Bands.plan(height: image.height)
+        // Band 0 sees a line ending 1 px above its bottom edge (an interior edge), so it is cut;
+        // no other band returns it, so nothing covers the fragment.
+        let fragment = OCRLine(text: "sliced", bbox: CGRect(x: 4, y: CGFloat(Bands.height) - 12, width: 40, height: 11), confidence: 0.9)
+        func read(_ floor: Float) throws -> OCRResult {
+            var k = 0
+            return try OCR.readBands(image, tops: tops, whole: [], minConfidence: floor) { _ in
+                defer { k += 1 }
+                return k == 0 ? [fragment] : []
+            }
+        }
+        let atZero = try read(0)
+        XCTAssertEqual(atZero.lines.map(\.text), ["sliced"])
+        XCTAssertEqual(atZero.lines.map(\.confidence), [0])
+        XCTAssertEqual(try read(0.3).lines, [], "the text path drops the fragment at the floor")
+    }
+
+    /// Over `maxBands` is refused before any request runs: a fresh budget, and still no Vision.
+    func testOverMaxBandsIsRefusedBeforeAnyRequest() throws {
+        let tallest = Bands.height + (Bands.maxBands - 1) * Bands.stride
+        let image = try tall(tallest + 1)
+        XCTAssertThrowsError(try OCR.recognize(image: image, minConfidence: 0, banded: true, budget: spent())) { error in
+            let f = error as? OCR.Failure
+            XCTAssertEqual(f?.outOfBudget, false, "refused for its height, before the budget is even asked")
+            XCTAssertTrue(f?.message.contains("band limit") ?? false, f?.message ?? "")
+        }
     }
 }

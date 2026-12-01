@@ -41,29 +41,87 @@ public enum OCR {
     static let readBudget: TimeInterval = 100
 
     /// Vision text recognition on one image. Boxes come back in pixels with a top-left origin.
-    public static func recognize(image: CGImage, minConfidence: Float, languageCorrection: Bool = true) throws -> OCRResult {
-        try recognize(image: image, minConfidence: minConfidence, languageCorrection: languageCorrection, budget: ReadBudget())
+    /// Banded by default (CHE-133): an image taller than `Bands.height` is also read as
+    /// full-width bands at native scale, so small text on a tall capture is read.
+    public static func recognize(image: CGImage, minConfidence: Float, languageCorrection: Bool = true,
+                                 banded: Bool = true) throws -> OCRResult {
+        try recognize(image: image, minConfidence: minConfidence, languageCorrection: languageCorrection,
+                      banded: banded, budget: ReadBudget())
     }
 
+    /// `banded` has no default here, for the reason `budget` has none: every internal call site
+    /// says which read it is. Unbanded, or banded on an image at or under `Bands.height`, this is
+    /// one whole-image request, byte for byte as before. Banded on a taller image: the whole
+    /// request, then one request per band on a crop, merged by `Bands.merge`. Any band that
+    /// fails or times out fails the read: there is no partial page.
+    /// `wholeRead`, when given, is told the whole-image request's line count and seconds on a
+    /// banded read (R2-2: the request main made, which `checked`'s cold count trigger reads).
     static func recognize(image: CGImage, minConfidence: Float, languageCorrection: Bool = true,
-                          budget: ReadBudget) throws -> OCRResult {
+                          banded: Bool, budget: ReadBudget, wholeRead: ((WholeRead) -> Void)? = nil) throws -> OCRResult {
+        let tops = banded ? Bands.plan(height: image.height) : []
+        // Checked before any request runs, so a refused image costs no Vision time.
+        guard tops.count <= Bands.maxBands else {
+            throw Failure(message: "vision: the image is \(image.height) px tall, over the \(Bands.maxBands)-band limit "
+                          + "(\(Bands.height + (Bands.maxBands - 1) * Bands.stride) px), so it was not read")
+        }
+        let t0 = Date().timeIntervalSinceReferenceDate
+        let whole = try accurate(image, minConfidence: minConfidence, languageCorrection: languageCorrection, budget: budget)
+        guard !tops.isEmpty else { return OCRResult(lines: whole, width: image.width, height: image.height) }
+        wholeRead?(WholeRead(count: whole.count, elapsed: Date().timeIntervalSinceReferenceDate - t0))
+        return try readBands(image, tops: tops, whole: whole, minConfidence: minConfidence) {
+            try accurate($0, minConfidence: minConfidence, languageCorrection: languageCorrection, budget: budget)
+        }
+    }
+
+    /// The band half of a banded read, the request taken out so a test can drive it with a stub:
+    /// crop each band at full width, read it with `read`, move its boxes down by the band's top,
+    /// and merge with the whole pass. A crop that fails or comes back the wrong size, or a band
+    /// read that throws, ends the read: there is no partial page. `minConfidence` is the read's
+    /// floor: merge rule 5 keeps a cut fragment at confidence 0, and a read at a floor above 0
+    /// drops it here, so the text output and the thin check never count a sliced reading as a
+    /// read line. Mask's banded passes read at 0 and keep it, so it is still painted.
+    static func readBands(_ image: CGImage, tops: [Int], whole: [OCRLine], minConfidence: Float,
+                          read: (CGImage) throws -> [OCRLine]) throws -> OCRResult {
+        var bands: [(top: Int, lines: [OCRLine])] = []
+        for top in tops {
+            // CGImage crops in its own pixel space, top-left origin, the same space as our boxes.
+            let rect = CGRect(x: 0, y: top, width: image.width, height: Bands.height)
+            guard let crop = image.cropping(to: rect), crop.width == image.width, crop.height == Bands.height else {
+                throw Failure(message: "vision: could not cut the band at y = \(top), so the image was not read")
+            }
+            let lines = try read(crop)
+            bands.append((top, lines.map { var l = $0; l.bbox = l.bbox.offsetBy(dx: 0, dy: CGFloat(top)); return l }))
+        }
+        let merged = Bands.merge(whole: whole, bands: bands, imageHeight: image.height)
+        // Every Vision line already passed the floor, so only rule 5's confidence-0 fragments can
+        // fall under it.
+        return OCRResult(lines: merged.lines.filter { $0.confidence >= minConfidence }, width: image.width,
+                         height: image.height, alternates: merged.alternates)
+    }
+
+    /// One accurate whole-image request: the unbanded read.
+    static func accurate(_ image: CGImage, minConfidence: Float, languageCorrection: Bool, budget: ReadBudget) throws -> [OCRLine] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = languageCorrection
-        let lines = try perform(request, on: image, minConfidence: minConfidence, roi: nil, budget: budget)
-        return OCRResult(lines: lines, width: image.width, height: image.height)
+        return try perform(request, on: image, minConfidence: minConfidence, roi: nil, budget: budget)
     }
 
     /// Full screenshot pipeline: recognize with correction on, find monospace runs, recognize each
     /// run's region again with correction off (so hashes and tokens are not "corrected" into words),
-    /// then lay out with indentation and fences.
-    public static func recognizeLayout(image: CGImage, minConfidence: Float) throws -> [RenderedLine] {
-        try recognizeLayout(image: image, minConfidence: minConfidence, budget: ReadBudget())
+    /// then lay out with indentation and fences. Banded by default, as `recognize`.
+    public static func recognizeLayout(image: CGImage, minConfidence: Float, banded: Bool = true) throws -> [RenderedLine] {
+        try recognizeLayout(image: image, minConfidence: minConfidence, banded: banded, budget: ReadBudget())
     }
 
     /// `recognizeLayout` inside a read that may already have spent part of `budget`.
-    static func recognizeLayout(image: CGImage, minConfidence: Float, budget: ReadBudget) throws -> [RenderedLine] {
-        let first = try recognize(image: image, minConfidence: minConfidence, budget: budget)
+    static func recognizeLayout(image: CGImage, minConfidence: Float, banded: Bool, budget: ReadBudget,
+                                wholeRead: ((WholeRead) -> Void)? = nil) throws -> [RenderedLine] {
+        let first = try recognize(image: image, minConfidence: minConfidence, banded: banded, budget: budget,
+                                  wholeRead: wholeRead)
+        // A banded image re-reads its runs on a crop through the banded reader; any other image
+        // keeps the region-of-interest request exactly as before.
+        let cropRuns = banded && !Bands.plan(height: image.height).isEmpty
         var lines = Layout.sorted(first.lines)
         // Detected once, on the first pass, and then used verbatim for the render. Re-detecting
         // after the replacement would judge different strings: the uncorrected text has different
@@ -75,20 +133,34 @@ public enum OCR {
             let region = union.insetBy(dx: -pad, dy: -pad)
                 .intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
             guard !region.isEmpty else { continue }
-            let request = VNRecognizeTextRequest()
-            request.recognitionLevel = .accurate
-            request.usesLanguageCorrection = false
-            request.regionOfInterest = normalized(region, width: image.width, height: image.height)
             // Only a line-for-line replacement is safe to take. The confidence floor, the pad, and
             // Vision merging or splitting rows inside a crop can all return fewer lines than the
             // run had, and swapping that in would silently drop text from the output and the
             // ledger. A short replacement falls back to the corrected first-pass lines, which stay
             // fenced, and keeps every run range valid for the render below.
-            guard let replacement = try regionLines({ try perform(request, on: image, minConfidence: minConfidence, roi: request.regionOfInterest, budget: budget) }),
-                  replacement.count == run.count else { continue }
+            let attempt: () throws -> [OCRLine]
+            if cropRuns {
+                attempt = { try regionRead(image, region: region, minConfidence: minConfidence, budget: budget) }
+            } else {
+                let request = VNRecognizeTextRequest()
+                request.recognitionLevel = .accurate
+                request.usesLanguageCorrection = false
+                request.regionOfInterest = normalized(region, width: image.width, height: image.height)
+                attempt = { try perform(request, on: image, minConfidence: minConfidence, roi: request.regionOfInterest, budget: budget) }
+            }
+            guard let replacement = try regionLines(attempt), replacement.count == run.count else { continue }
             lines.replaceSubrange(run, with: Layout.sorted(replacement))
         }
         return Layout.render(lines, runs: runs)
+    }
+
+    /// The monospace re-read on a banded image: crop the run's region (whole pixels) and read it
+    /// with correction off through the banded reader, boxes moved back into image pixels.
+    static func regionRead(_ image: CGImage, region: CGRect, minConfidence: Float, budget: ReadBudget) throws -> [OCRLine] {
+        let r = region.integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        guard !r.isEmpty, let crop = image.cropping(to: r) else { throw Failure(message: "vision: could not cut a run region") }
+        let read = try recognize(image: crop, minConfidence: minConfidence, languageCorrection: false, banded: true, budget: budget)
+        return read.lines.map { var l = $0; l.bbox = l.bbox.offsetBy(dx: r.minX, dy: r.minY); return l }
     }
 
     /// The region re-OCR's error policy: an ordinary failure means "keep the first-pass lines"
@@ -106,11 +178,14 @@ public enum OCR {
 
     /// `recognizeLayout` plus the cold-start check. `retried` is true when a second pass ran;
     /// `screenshotLike` is the image heuristic most retries are gated on (a cold empty pass is
-    /// retried whatever it says, CHE-34).
+    /// retried whatever it says, CHE-34). `thin` is true when the kept pass leaves too much of
+    /// the fast probe's text unread (`ReadCoverage.isThin`), or the probe failed: mask refuses
+    /// such a read. It has no default, so every source states it.
     public struct CheckedLayout {
         public let lines: [RenderedLine]
         public let retried: Bool
         public let screenshotLike: Bool
+        public let thin: Bool
         public var status: Status { lines.isEmpty ? .empty : .ok }
     }
 
@@ -131,44 +206,83 @@ public enum OCR {
     /// or on any image when the pass was cold (CHE-34: a wide strip or a terminal over a busy
     /// wallpaper is not screenshot-like, and a cold start can drop every line there). A warm empty
     /// pass on a photo is an answer: a photo with no text is expected to come back empty. A
-    /// short, non-empty pass is retried on screenshot-like images only.
-    public static func recognizeLayoutChecked(image: CGImage, minConfidence: Float) throws -> CheckedLayout {
-        try recognizeLayoutChecked(image: image, minConfidence: minConfidence, budget: ReadBudget())
+    /// short, non-empty pass is retried on screenshot-like images only, and any pass that leaves
+    /// the fast probe's text unread (`ReadCoverage.isThin`) is retried whatever the image.
+    public static func recognizeLayoutChecked(image: CGImage, minConfidence: Float, banded: Bool = true) throws -> CheckedLayout {
+        try recognizeLayoutChecked(image: image, minConfidence: minConfidence, banded: banded, budget: ReadBudget())
     }
 
     /// One read, one budget: both passes, their region passes and the probe all draw on `budget`.
-    static func recognizeLayoutChecked(image: CGImage, minConfidence: Float, budget: ReadBudget) throws -> CheckedLayout {
+    static func recognizeLayoutChecked(image: CGImage, minConfidence: Float, banded: Bool, budget: ReadBudget) throws -> CheckedLayout {
         let shot = isScreenshotLike(image)
+        var whole: WholeRead? = nil
         return try checked(
             screenshotLike: shot,
-            run: { try recognizeLayout(image: image, minConfidence: minConfidence, budget: budget) },
-            probe: { try fastLineCount(image: image, minConfidence: minConfidence, budget: budget) },
+            run: { try recognizeLayout(image: image, minConfidence: minConfidence, banded: banded, budget: budget,
+                                       wholeRead: { whole = $0 }) },
+            whole: { whole },
+            probe: { try fastBoxes(image: image, minConfidence: minConfidence, budget: budget) },
             now: { Date().timeIntervalSinceReferenceDate })
     }
 
     /// The decision and the retry with Vision taken out, so tests can drive it with stubs.
-    /// `probe` (the fast recognizer, about 0.3 s, no Neural Engine compile) only runs when it can
-    /// change the answer: never on a warm pass that found text.
-    static func checked(screenshotLike: Bool, run: () throws -> [RenderedLine], probe: () throws -> Int?,
-                        now: () -> Double) throws -> CheckedLayout {
+    /// `probe` (the fast recognizer, untiled, about 0.1 to 0.7 s, no Neural Engine compile) runs
+    /// once on every read, after the first pass: the thin check needs its boxes whatever the
+    /// classifier or the clock say (plan 2R).
+    /// `whole` gives the first run's whole-image request (line count, seconds) on a banded read,
+    /// nil on an unbanded one; it is read once, right after the first run.
+    static func checked(screenshotLike: Bool, run: () throws -> [RenderedLine], whole: () -> WholeRead? = { nil },
+                        probe: () throws -> [CGRect]?, now: () -> Double) throws -> CheckedLayout {
         let t0 = now()
         let first = try run()
         let elapsed = now() - t0
-        guard try shouldRetry(firstCount: first.count, elapsed: elapsed, screenshotLike: screenshotLike, probe: probe) else {
-            return CheckedLayout(lines: first, retried: false, screenshotLike: screenshotLike)
+        let firstWhole = whole()
+        let boxes = try probe()
+        guard try needsRetry(first: first, elapsed: elapsed, whole: firstWhole, screenshotLike: screenshotLike,
+                             probe: boxes) else {
+            return CheckedLayout(lines: first, retried: false, screenshotLike: screenshotLike, thin: false)
         }
         // A retry that throws keeps the first answer: the first pass did not fail, it was thin.
         // A timed-out retry costs at most one deadline and never turns into a passing empty read.
         // A spent read budget is the exception: the read has run out of time, so it fails.
         let second: [RenderedLine]
         do { second = try run() } catch let f as Failure where f.outOfBudget { throw f } catch { second = [] }
-        return CheckedLayout(lines: second.count > first.count ? second : first, retried: true, screenshotLike: screenshotLike)
+        let kept = second.count > first.count ? second : first
+        return CheckedLayout(lines: kept, retried: true, screenshotLike: screenshotLike,
+                             thin: ReadCoverage.isThin(probe: boxes, read: kept.map(\.bbox)))
+    }
+
+    /// The line count and seconds of a banded read's whole-image request.
+    struct WholeRead: Equatable {
+        var count: Int
+        var elapsed: Double
+    }
+
+    /// Main's trigger, unchanged and fed the probe's box count, or a thin first pass
+    /// (`ReadCoverage.isThin`, which no classifier or clock gates). Main's trigger reads main's
+    /// own read: the pass itself on an unbanded read, the whole-image request (`whole`, its count
+    /// and its own seconds) on a banded one (R2-2). The band requests run warm after it, so
+    /// counting their time would call every tall read cold, and their lines would hide a short
+    /// whole pass. The empty branch also reads the full pass: a banded pass that is empty means the
+    /// whole pass was empty too, so that only adds retries. On an unbanded read, main retrying
+    /// implies this retries (`OCRRetryDifferentialTests`). On a banded read main's trigger is fed
+    /// the whole-image request's own count and seconds, taken before main's monospace region
+    /// re-reads, which main's clock and count also covered; the cold starts measured (25 to 41 s)
+    /// all land on that request. The one case where main retries and this may not is a warm whole
+    /// request within a region re-read's time (about 0.2 to 0.6 s) of 3 s on a page with
+    /// monospace runs; there the thin check still applies.
+    static func needsRetry(first: [RenderedLine], elapsed: Double, whole: WholeRead? = nil, screenshotLike: Bool,
+                           probe: [CGRect]?) throws -> Bool {
+        let main = whole ?? WholeRead(count: first.count, elapsed: elapsed)
+        return try shouldRetry(firstCount: main.count, elapsed: main.elapsed, screenshotLike: screenshotLike, probe: { probe?.count })
+            || (first.isEmpty && shouldRetry(firstCount: 0, elapsed: elapsed, screenshotLike: screenshotLike, probe: { probe?.count }))
+            || ReadCoverage.isThin(probe: probe, read: first.map(\.bbox))
     }
 
     /// Retry when a pass read as empty on a screenshot-like image or cold on any image (CHE-34),
     /// or when a cold pass on a screenshot-like image came back well short of the fast probe's
-    /// line count. An empty pass needs no probe. Only a spent read budget escapes the probe (see
-    /// `fastLineCount`). `checked` runs at most one retry, whatever this says.
+    /// line count. An empty pass needs no probe count. Only a spent read budget escapes the probe
+    /// (see `fastBoxes`). `checked` runs at most one retry, whatever this says.
     static func shouldRetry(firstCount: Int, elapsed: Double, screenshotLike: Bool, probe: () throws -> Int?) throws -> Bool {
         if firstCount == 0 { return screenshotLike || elapsed >= coldSeconds }
         guard screenshotLike else { return false }
@@ -176,16 +290,16 @@ public enum OCR {
         return Double(firstCount) < shortRatio * Double(p)
     }
 
-    /// Line count from the fast recognizer: no language correction, no Neural Engine compile.
-    /// Used only as a cross-check of a cold accurate pass; its text is never output (it misreads
-    /// IPs as "192. 168. 42.17", which would slip past redaction).
-    static func fastLineCount(image: CGImage, minConfidence: Float, budget: ReadBudget) throws -> Int? {
+    /// The fast recognizer's whole-image boxes: no language correction, no Neural Engine compile,
+    /// never banded. Used only to check a read's coverage; its text never leaves this function
+    /// (it misreads IPs as "192. 168. 42.17", which would slip past redaction).
+    static func fastBoxes(image: CGImage, minConfidence: Float, budget: ReadBudget) throws -> [CGRect]? {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .fast
         request.usesLanguageCorrection = false
-        // A failed or timed-out probe only means "no retry for a short pass". A spent read budget
-        // is rethrown: the read has run out of time and must fail, not return its first pass late.
-        do { return try perform(request, on: image, minConfidence: minConfidence, roi: nil, budget: budget).count }
+        // A failed or timed-out probe is nil, which is thin. A spent read budget is rethrown: the
+        // read has run out of time and must fail, not return its first pass late.
+        do { return try perform(request, on: image, minConfidence: minConfidence, roi: nil, budget: budget).map(\.bbox) }
         catch let f as Failure where f.outOfBudget { throw f }
         catch { return nil }
     }

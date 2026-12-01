@@ -34,7 +34,7 @@ public struct VideoTranscriber {
     public let ocr: OCRFunction
 
     public init(source: FrameSource, dedupe: Double = 0.90, minConfidence: Float = 0.3, redactor: Redactor? = Redactor(),
-                ocr: @escaping OCRFunction = { try OCR.recognizeLayout(image: $0, minConfidence: $1) }) {
+                ocr: @escaping OCRFunction = { try OCR.recognizeLayout(image: $0, minConfidence: $1, banded: false) }) {
         self.source = source; self.dedupe = dedupe; self.minConfidence = minConfidence; self.redactor = redactor; self.ocr = ocr
     }
 

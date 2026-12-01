@@ -158,6 +158,8 @@ final class MaskDifferentialTests: XCTestCase {
         var lines: [OCRLine]
         var phantom: OCRLine? = nil
         var phantomHome: CGRect = .zero
+        /// The thin arm (CHE-133): what the checked read reports as `thin`.
+        var thin = false
         let pixels = Pixels()
         /// How many times the scripted `floor` read ran (CHE-152's pins count it).
         var floorReads: Counter = Counter()
@@ -173,15 +175,20 @@ final class MaskDifferentialTests: XCTestCase {
             Masker.OCRSource(
                 checked: { img, f in
                     OCR.CheckedLayout(lines: Layout.render(visible(img, phantoms: false).filter { $0.confidence >= f }),
-                                      retried: false, screenshotLike: true)
+                                      retried: false, screenshotLike: true, thin: thin)
                 },
                 layout: { img in Layout.render(visible(img, phantoms: true)) },
                 plain: { img, _ in visible(img, phantoms: true) },
+                // The scripted page has no band misses: the banded passes see what main's see.
+                bandedLayout: { img in Layout.render(visible(img, phantoms: true)) },
+                bandedPlain: { img, _ in OCRResult(lines: visible(img, phantoms: true), width: img.width, height: img.height) },
                 // The masked copy's text output at the floor (CHE-152): never the phantom.
                 floor: { img, f in
                     floorReads.n += 1
                     return Layout.render(visible(img, phantoms: false).filter { $0.confidence >= f })
-                })
+                },
+                // Main's unbanded page at the floor: the same page here, since nothing is band-only.
+                mainFloor: { img, f in Layout.render(visible(img, phantoms: false).filter { $0.confidence >= f }) })
         }
     }
 
@@ -216,7 +223,10 @@ final class MaskDifferentialTests: XCTestCase {
                 let lines = try base.plain(img, c)
                 return calls.isBlank(calls.set) ? [] : lines
             },
-            floor: { img, f in calls.floor += 1; return try base.floor(img, f) })
+            // Banded reads pass through uncounted: B's call counts are for unbanded images (CHE-133).
+            bandedLayout: base.bandedLayout, bandedPlain: base.bandedPlain,
+            floor: { img, f in calls.floor += 1; return try base.floor(img, f) },
+            mainFloor: base.mainFloor)
     }
 
     // MARK: - comparison
@@ -495,5 +505,256 @@ final class MaskDifferentialTests: XCTestCase {
     func testLargeDifferentialAgainstMain() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["CHEAPSHOT_LARGE_FUZZ"] == "1", "set CHEAPSHOT_LARGE_FUZZ=1")
         check(try differential(seed: 2_026_152, pages: 20_000), minimumRedacting: 4000)
+    }
+
+    // MARK: - CHE-133: banded passes that read more than main's
+
+    /// Swift. A scripted page where main's unbanded passes miss some lines (`small`, the text
+    /// Vision drops on a tall image) and the banded passes read them, plus readings `Bands.merge`
+    /// set aside (`alternates`, each with the box of the line it re-reads). The checked read and
+    /// the floor read are banded, as `OCRSource.vision`'s are. Same pixel rule as `Script`.
+    /// On an image with no bands a banded read is the unbanded one (`OCR.recognize`), so there
+    /// the script reads `small` lines nowhere, the way Vision would not.
+    struct BandedScript {
+        var lines: [OCRLine]
+        var small: Set<Int> = []
+        var alternates: [OCRLine] = []
+        let pixels = Pixels()
+
+        func visible(_ img: CGImage, banded: Bool) -> [OCRLine] {
+            let bands = banded && !Bands.plan(height: img.height).isEmpty
+            return lines.enumerated().filter { i, l in (bands || !small.contains(i)) && !pixels.isBlack(img, at: l.bbox) }.map(\.element)
+        }
+
+        var ocr: Masker.OCRSource {
+            Masker.OCRSource(
+                checked: { img, f in
+                    OCR.CheckedLayout(lines: Layout.render(visible(img, banded: true).filter { $0.confidence >= f }),
+                                      retried: false, screenshotLike: true, thin: false)
+                },
+                layout: { img in Layout.render(visible(img, banded: false)) },
+                plain: { img, _ in visible(img, banded: false) },
+                bandedLayout: { img in Layout.render(visible(img, banded: true)) },
+                bandedPlain: { img, _ in
+                    OCRResult(lines: visible(img, banded: true), width: img.width, height: img.height,
+                              alternates: alternates.filter { !pixels.isBlack(img, at: $0.bbox) })
+                },
+                floor: { img, f in Layout.render(visible(img, banded: true).filter { $0.confidence >= f }) },
+                mainFloor: { img, f in Layout.render(visible(img, banded: false).filter { $0.confidence >= f }) })
+        }
+
+        /// What main itself reads: main has no bands, so its checked and floor reads are the
+        /// unbanded page too. The frozen main runs on this source; `ocr`'s banded checked page is a
+        /// read main never made.
+        var mainOCR: Masker.OCRSource {
+            var source = ocr
+            source.checked = { img, f in
+                OCR.CheckedLayout(lines: Layout.render(visible(img, banded: false).filter { $0.confidence >= f }),
+                                  retried: false, screenshotLike: true, thin: false)
+            }
+            source.floor = source.mainFloor
+            return source
+        }
+    }
+
+    struct BandedCounts: CustomStringConvertible {
+        var pages = 0, losses = 0
+        var unbanded = 0, unbandedEqual = 0
+        var banded = 0, bandedEqual = 0, bandedPaintsMore = 0, bandedRoundsDiffer = 0
+        var bandedUnconfirmed = 0, mainThrewBranchReturned = 0, other = 0
+        var smallLines = 0, alternatePages = 0, alternatePaintedOnlyByBranch = 0
+        var legacyLosses = 0, legacyThrewBranchReturned = 0
+        var roundsMain: [Int: Int] = [:], roundsBranch: [Int: Int] = [:]
+        var description: String {
+            "\(pages) pages, losses \(losses); unbanded pages \(unbanded), equal to main \(unbandedEqual); "
+                + "banded pages \(banded): equal \(bandedEqual), branch paints more \(bandedPaintsMore), "
+                + "rounds differ \(bandedRoundsDiffer), branch throws .unconfirmed where main returned \(bandedUnconfirmed), "
+                + "main threw and branch returned \(mainThrewBranchReturned), other \(other); "
+                + "lines only the bands read \(smallLines); pages with alternates \(alternatePages), "
+                + "alternate painted only by the branch \(alternatePaintedOnlyByBranch); "
+                + "against main fed the banded checked page: losses \(legacyLosses), "
+                + "it threw and the branch returned \(legacyThrewBranchReturned); "
+                + "rounds on banded pages both returned, main \(roundsMain.sorted { $0.key < $1.key }), "
+                + "branch \(roundsBranch.sorted { $0.key < $1.key })"
+        }
+    }
+
+    private func bandedDifferential(seed: UInt64, pages: Int) throws -> BandedCounts {
+        var g = LCG(s: seed)
+        var c = BandedCounts()
+        for _ in 0..<pages {
+            // Three pages in four are tall: a second generated page below the first, past one band.
+            var lines = page(&g)
+            if g.below(4) != 0 {
+                let offset = CGFloat(500 + g.below(700))
+                lines += page(&g).map { var l = $0; l.bbox.origin.y += offset; return l }
+            }
+            let r: Redactor = g.below(2) == 0 ? Redactor() : Redactor(customRules: try RuleFile.parse(try JSONSerialization.data(
+                withJSONObject: [["name": "SPAN", "pattern": g.pick(Self.patterns)]])))
+            var script = BandedScript(lines: lines)
+            // One line in three is one main's unbanded passes miss.
+            for i in lines.indices where g.below(3) == 0 { script.small.insert(i) }
+            c.smallLines += script.small.count
+            // One page in three: a set-aside reading of one line, sometimes secret-shaped.
+            if g.below(3) == 0, !lines.isEmpty {
+                let home = lines[g.below(lines.count)].bbox
+                script.alternates = [OCRLine(text: g.pick([Self.password, Self.mail, "alpha", "zz123456", "bravo head"]),
+                                             bbox: home, confidence: 0.9, cellWidth: 7, cellVariation: 0.2)]
+            }
+            c.pages += 1
+            let image = Self.canvas(for: lines)
+            let ocr = script.ocr
+            let live = Self.run { try Masker.mask(image, redactor: r, minConfidence: Self.floor, ocr: ocr) }
+            let main = Self.run { try MaskerMainCE8487D.mask(image, redactor: r, minConfidence: Self.floor, ocr: script.mainOCR) }
+            if case let .result(mb, _) = main, case let .result(lb, _) = live { c.losses += Self.losses(main: mb, branch: lb) }
+            // The old yardstick, reported only: frozen main fed the banded checked page.
+            let legacy = Self.run { try MaskerMainCE8487D.mask(image, redactor: r, minConfidence: Self.floor, ocr: ocr) }
+            if case let .result(mb, _) = legacy, case let .result(lb, _) = live { c.legacyLosses += Self.losses(main: mb, branch: lb) }
+            if case .threw = legacy, case .result = live { c.legacyThrewBranchReturned += 1 }
+            if Bands.plan(height: image.height).isEmpty {
+                // No bands: the banded passes are never read, so the loop is main's exactly.
+                c.unbanded += 1
+                if live == main { c.unbandedEqual += 1 } else if c.unbanded - c.unbandedEqual <= 3 {
+                    print("loop mismatch, no bands: page \(lines.map(\.text)) main \(main) branch \(live)")
+                }
+                continue
+            }
+            c.banded += 1
+            if !script.alternates.isEmpty { c.alternatePages += 1 }
+            switch (main, live) {
+            case _ where main == live:
+                c.bandedEqual += 1
+            case let (.result(mb, mr), .result(lb, lr)):
+                c.roundsMain[mr, default: 0] += 1; c.roundsBranch[lr, default: 0] += 1
+                if lb.contains(where: { b in !mb.contains { Masker.covered(b.rect, by: $0.rect) } }) { c.bandedPaintsMore += 1 }
+                if mr != lr { c.bandedRoundsDiffer += 1 }
+                if let alt = script.alternates.first, lb.contains(where: { Masker.covered(alt.bbox, by: $0.rect) }),
+                   !mb.contains(where: { Masker.covered(alt.bbox, by: $0.rect) }) { c.alternatePaintedOnlyByBranch += 1 }
+            case let (.result, .threw(.unconfirmed, why)):
+                c.bandedUnconfirmed += 1
+                if c.bandedUnconfirmed <= 3 { print("banded page, branch fails closed: \(why); page \(lines.map(\.text))") }
+            case (.threw, .result):
+                c.mainThrewBranchReturned += 1
+                if c.mainThrewBranchReturned <= 3 { print("main threw, branch returned: page \(lines.map(\.text)) main \(main) branch \(live)") }
+            default:
+                c.other += 1
+                if c.other <= 3 { print("banded page, other difference: page \(lines.map(\.text)) main \(main) branch \(live)") }
+            }
+        }
+        print("mask differential, banded: seed \(seed): \(c)")
+        return c
+    }
+
+    private func check(_ c: BandedCounts) {
+        XCTAssertEqual(c.losses, 0, "the banded branch painted less than main")
+        XCTAssertEqual(c.unbandedEqual, c.unbanded, "a page with no bands came out different from main")
+        XCTAssertEqual(c.mainThrewBranchReturned, 0, "the branch returned a copy where main refused")
+        XCTAssertEqual(c.other, 0, "a banded page differed in a way that is neither more paint nor a fail-closed throw")
+        XCTAssertGreaterThan(c.unbanded, 0); XCTAssertGreaterThan(c.banded, 0)
+        XCTAssertGreaterThan(c.bandedPaintsMore, 0, "the banded passes never added anything: the arm proves nothing")
+        XCTAssertGreaterThan(c.alternatePaintedOnlyByBranch, 0, "no alternate reading reached the paint")
+    }
+
+    /// Large-fuzz page 75 (seed 2_026_133), cut to the seven lines that still show it. Main's
+    /// passes miss "bravo222" (a `small` line), so its first round paints only the mail line and
+    /// "alpha"; with "alpha" painted, its second read joins "x" and "bravo" across the pane break
+    /// into a hit on the rule `alpha\nbravo` and paints "bravo" at (600, 1062). Banded passes that
+    /// paint more in round one change the page that second read sees, and the hit never forms:
+    /// paint order decides it. The branch must still paint every box main paints.
+    func testBandedPassesKeepMainsLaterRoundHits() throws {
+        func l(_ t: String, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ cw: CGFloat) -> OCRLine {
+            OCRLine(text: t, bbox: CGRect(x: x, y: y, width: w, height: 16), confidence: 0.95, cellWidth: cw,
+                    cellVariation: cw == 7 ? 0.2 : 0.01)
+        }
+        let lines = [l("alpha", 8, 1062, 40, 8), l("bravo222", 16, 1082, 64, 8), l("", 8, 1122, 8, 8),
+                     l("echo3333", 8, 1142, 64, 8), l(Self.mail, 600, 1022, 80, 7), l("x", 600, 1042, 80, 7),
+                     l("bravo", 600, 1062, 80, 7)]
+        var script = BandedScript(lines: lines)
+        script.small = [1]
+        let r = Redactor(customRules: try RuleFile.parse(try JSONSerialization.data(
+            withJSONObject: [["name": "SPAN", "pattern": #"alpha\nbravo"#]])))
+        let image = Self.canvas(for: lines)
+        XCTAssertFalse(Bands.plan(height: image.height).isEmpty, "the page must be banded")
+        let bravo = CGRect(x: 600, y: 1062, width: 80, height: 16)
+        let main = Self.run { try MaskerMainCE8487D.mask(image, redactor: r, minConfidence: Self.floor, ocr: script.ocr) }
+        guard case let .result(mainBoxes, _) = main else { return XCTFail("main must return: \(main)") }
+        XCTAssertTrue(mainBoxes.contains { Masker.covered(bravo, by: $0.rect) }, "main paints bravo: the page proves nothing otherwise")
+        let live = Self.run { try Masker.mask(image, redactor: r, minConfidence: Self.floor, ocr: script.ocr) }
+        guard case let .result(liveBoxes, _) = live else { return XCTFail("the branch must return: \(live)") }
+        XCTAssertTrue(liveBoxes.contains { Masker.covered(bravo, by: $0.rect) }, "the branch left bravo unpainted")
+        XCTAssertEqual(Self.losses(main: mainBoxes, branch: liveBoxes), 0)
+    }
+
+    func testBandedDifferentialAgainstMain() throws {
+        check(try bandedDifferential(seed: 133, pages: 3000))
+    }
+
+    func testLargeBandedDifferentialAgainstMain() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["CHEAPSHOT_LARGE_FUZZ"] == "1", "set CHEAPSHOT_LARGE_FUZZ=1")
+        check(try bandedDifferential(seed: 2_026_133, pages: 20_000))
+    }
+
+    // MARK: - CHE-133: the thin refusal only adds refusals
+
+    struct ThinCounts: CustomStringConvertible {
+        var pages = 0, thin = 0, newRefusals = 0, bothThrew = 0, notThin = 0, notThinDiffer = 0
+        var mainThrewBranchReturned = 0, wrongThrow = 0, thinReturned = 0
+        var description: String {
+            "\(pages) pages, \(thin) thin: new refusals \(newRefusals), both threw \(bothThrew); "
+                + "not thin \(notThin), different from main \(notThinDiffer); main threw and branch returned \(mainThrewBranchReturned), "
+                + "a new throw that is not the thin refusal \(wrongThrow), thin page returned \(thinReturned)"
+        }
+    }
+
+    /// Main has no thin rule (plan 2R): every page main refuses is still refused, every new
+    /// refusal is `.unconfirmed` on a page whose checked read is thin, and a page that is not thin
+    /// comes out as main's.
+    private func thinDifferential(seed: UInt64, pages: Int) throws -> ThinCounts {
+        var g = LCG(s: seed)
+        var c = ThinCounts()
+        for _ in 0..<pages {
+            let lines = page(&g)
+            var script = Script(lines: lines)
+            script.thin = g.below(2) == 0
+            // Some pages read nothing at all, so the blank refusal fires on main too.
+            if g.below(10) == 0 { script.lines = [] }
+            let image = Self.canvas(for: lines)
+            let ocr = script.ocr
+            let r = Redactor()
+            let live = Self.run { try Masker.mask(image, redactor: r, minConfidence: Self.floor, ocr: ocr) }
+            let main = Self.run { try MaskerMainCE8487D.mask(image, redactor: r, minConfidence: Self.floor, ocr: ocr) }
+            c.pages += 1
+            if script.thin { c.thin += 1 } else {
+                c.notThin += 1
+                if main != live { c.notThinDiffer += 1 }
+            }
+            switch (main, live) {
+            case (.threw, .threw): c.bothThrew += 1
+            case (.threw, .result): c.mainThrewBranchReturned += 1
+            case (.result, .threw(.unconfirmed, Masker.thinRefusal)) where script.thin: c.newRefusals += 1
+            case (.result, .threw): c.wrongThrow += 1
+            case (.result, .result):
+                if script.thin { c.thinReturned += 1 }
+            }
+        }
+        print("mask differential, thin: seed \(seed): \(c)")
+        return c
+    }
+
+    private func check(_ c: ThinCounts) {
+        XCTAssertEqual(c.mainThrewBranchReturned, 0, "the branch returned a copy where main refused")
+        XCTAssertEqual(c.wrongThrow, 0, "a new refusal is not the thin refusal on a thin page")
+        XCTAssertEqual(c.thinReturned, 0, "a thin read was masked")
+        XCTAssertEqual(c.notThinDiffer, 0, "a page that is not thin came out different from main")
+        XCTAssertGreaterThan(c.newRefusals, 0); XCTAssertGreaterThan(c.bothThrew, 0)
+    }
+
+    func testThinDifferentialAgainstMain() throws {
+        check(try thinDifferential(seed: 1330, pages: 3000))
+    }
+
+    func testLargeThinDifferentialAgainstMain() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["CHEAPSHOT_LARGE_FUZZ"] == "1", "set CHEAPSHOT_LARGE_FUZZ=1")
+        check(try thinDifferential(seed: 2_026_1330, pages: 20_000))
     }
 }

@@ -28,7 +28,15 @@ public struct OCRResult: Equatable {
     public var lines: [OCRLine]
     public var width: Int
     public var height: Int
-    public init(lines: [OCRLine], width: Int, height: Int) { self.lines = lines; self.width = width; self.height = height }
+    /// Readings a banded read set aside: a band line the whole pass covers with a different
+    /// reading (`Bands.merge` rule 3), or the losing reading when two bands read one line
+    /// differently (rule 4). Never part of the page text; mask paints each one as its own
+    /// line, so a secret only the dropped reading spelled out is still masked. Empty for an
+    /// unbanded read.
+    public var alternates: [OCRLine]
+    public init(lines: [OCRLine], width: Int, height: Int, alternates: [OCRLine] = []) {
+        self.lines = lines; self.width = width; self.height = height; self.alternates = alternates
+    }
 }
 
 /// A line after layout: numbered, indented, and flagged if it sits inside a code fence.

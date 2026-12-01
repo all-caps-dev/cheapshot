@@ -361,8 +361,11 @@ final class MaskRereadTests: XCTestCase {
 
     /// An OCR source that reads nothing anywhere, with the checked read's flags as given.
     private func blankSource(retried: Bool, screenshotLike: Bool) -> Masker.OCRSource {
-        Masker.OCRSource(checked: { _, _ in OCR.CheckedLayout(lines: [], retried: retried, screenshotLike: screenshotLike) },
-                         layout: { _ in [] }, plain: { _, _ in [] }, floor: { _, _ in [] })
+        Masker.OCRSource(checked: { _, _ in OCR.CheckedLayout(lines: [], retried: retried, screenshotLike: screenshotLike, thin: false) },
+                         layout: { _ in [] }, plain: { _, _ in [] },
+                         // Never read: these images are under one band (CHE-133).
+                         bandedLayout: { _ in [] }, bandedPlain: { img, _ in OCRResult(lines: [], width: img.width, height: img.height) },
+                         floor: { _, _ in [] }, mainFloor: { _, _ in [] })
     }
 
     /// A blank image read warm, not screenshot-like: the first read saw nothing, so the empty
