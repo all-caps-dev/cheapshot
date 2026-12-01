@@ -83,7 +83,7 @@ final class MaskGateTests: XCTestCase {
             checked: { _, _ in OCR.CheckedLayout(lines: rendered, retried: true, screenshotLike: true, thin: thin) },
             layout: { _ in rendered }, plain: { _, _ in lines },
             bandedLayout: { _ in rendered }, bandedPlain: { img, _ in OCRResult(lines: lines, width: img.width, height: img.height) },
-            floor: { _, _ in [] }, mainFloor: { _, _ in [] })
+            floor: { _, _ in [] }, mainFloor: { _, _ in rendered })
     }
 
     func refusal(_ ocr: Masker.OCRSource) throws -> Masker.Failure? {
@@ -139,8 +139,9 @@ final class MaskGateTests: XCTestCase {
     }
 
     /// Main painted every hit on its unbanded floor page (its text output page). On a banded image
-    /// `checked` and `floor` are banded pages, so main's page is read too: a hit only it holds is
-    /// still painted. The control, the same source with main's page clean, paints nothing.
+    /// `checked` and `floor` are banded pages, so `mask`'s first phase, main's own loop, starts from
+    /// main's page: a hit only it holds is still painted. The control, the same source with main's
+    /// page clean, paints nothing.
     func testAHitOnlyOnMainsUnbandedPageIsPaintedOnABandedImage() throws {
         var ocr = source(cleanLine, thin: false)
         let control = try Masker.mask(try tallPage(), redactor: Redactor(), minConfidence: 0.3, ocr: ocr)
@@ -161,8 +162,8 @@ final class MaskGateTests: XCTestCase {
         XCTAssertFalse(try Masker.mask(try page(), redactor: Redactor(), minConfidence: 0.3, ocr: ocr).boxes.isEmpty)
     }
 
-    /// The CHE-152 re-read round reads main's page of the masked copy as well as the banded one,
-    /// as main did: a faint line inside paint sends the round to the floor read, and the hit main's
+    /// The CHE-152 re-read round reads main's page of the masked copy (the first phase's floor, and
+    /// beside the banded one in the second), as main did: a faint line inside paint sends the round to the floor read, and the hit main's
     /// page of the masked copy holds is painted before the round may end.
     func testTheFloorRoundAlsoReadsMainsPageOfTheMaskedCopy() throws {
         let faint = OCRLine(text: "faint", bbox: CGRect(x: 10, y: 600, width: 60, height: 16), confidence: 0.1)

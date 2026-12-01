@@ -5,8 +5,13 @@
 //     ratio is under 0.85 (the case the count rule refused and the coverage rule accepts).
 //   - Then: the banded read covers every drawn row, every token row and both rows of every
 //     two-line pair (R1, R2), and the checked read the hook and mask use is not thin.
-//   - Mask: every planted token's row is painted on all four (plan 2 test 3, here in core so the
+//   - Mask: on retina and Menlo every planted token's row is under paint, counted on the padded
+//     rects `Masker.painted` blacks out, not the box edges (plan 2 test 3, here in core so the
 //     painted boxes are visible); timings are printed, and a fixture over 60 s warm is reported.
+//     On the two 1440 px pages real main 5b1767c refuses with `blankRereadRefusal` (its unbanded
+//     read sees one line, then reads the masked copy as blank), and mask's first phase is main's
+//     loop, whose throw passes straight through, so mask refuses them the same way (Ryan,
+//     2026-11-30: "A. Expect main's refusal (Recommended)"; reading those pages is a follow-up).
 // Exact token text is not asserted: Vision misreads some tokens at 15 px (CHE-207).
 import XCTest
 import CoreGraphics
@@ -79,15 +84,15 @@ final class OCRBandingTests: XCTestCase {
 
     // MARK: - mask
 
-    /// Mask paints a box over every planted token's row (at least half the row's ink under paint)
-    /// and the copy is not refused.
+    /// Mask paints over every planted token's row (at least half the row under paint) and the copy
+    /// is not refused. Paint is what `Masker.paint` blacks out: each box padded by `Masker.pad`.
     func maskCheck(_ spec: BandingFixtures.Spec) throws {
         let fx = BandingFixtures.make(spec)
         _ = try OCR.recognize(image: fx.image, minConfidence: Self.floor, banded: false)   // warm
         let t0 = Date()
         let result = try Masker.mask(fx.image, redactor: Redactor(), minConfidence: Self.floor)
         let seconds = Date().timeIntervalSince(t0)
-        let paint = result.boxes.map(\.rect)
+        let paint = result.boxes.map { Masker.painted($0.rect, width: fx.image.width, height: fx.image.height) }
         let unpainted = fx.tokens.filter { !ReadCoverage.unread(probe: [$0.row], read: paint).isEmpty }
         print(String(format: "banding mask %@: %d boxes, %d rounds, %d/%d token rows painted, %.1fs%@",
                      fx.name, result.boxes.count, result.rounds, fx.tokens.count - unpainted.count, fx.tokens.count, seconds,
@@ -95,8 +100,19 @@ final class OCRBandingTests: XCTestCase {
         XCTAssertEqual(unpainted.map { "token row y=\(Int($0.row.minY))" }, [], "\(fx.name): token rows left unpainted")
     }
 
+    /// Mask refuses the page with main's `blankRereadRefusal`, as real main 5b1767c does.
+    func maskRefusesAsMain(_ spec: BandingFixtures.Spec) throws {
+        let fx = BandingFixtures.make(spec)
+        _ = try OCR.recognize(image: fx.image, minConfidence: Self.floor, banded: false)   // warm
+        XCTAssertThrowsError(try Masker.mask(fx.image, redactor: Redactor(), minConfidence: Self.floor)) { error in
+            let f = error as? Masker.Failure
+            XCTAssertEqual(f?.message, Masker.blankRereadRefusal, "\(fx.name): main refuses this page as a blank re-read")
+            XCTAssertEqual(f?.kind, .unconfirmed, fx.name)
+        }
+    }
+
     func testMaskRetina2880x5800() throws { try maskCheck(BandingFixtures.specs[0]) }
-    func testMaskPage1440x4840() throws { try maskCheck(BandingFixtures.specs[1]) }
-    func testMaskPage1440x9640() throws { try maskCheck(BandingFixtures.specs[2]) }
+    func testMaskPage1440x4840() throws { try maskRefusesAsMain(BandingFixtures.specs[1]) }
+    func testMaskPage1440x9640() throws { try maskRefusesAsMain(BandingFixtures.specs[2]) }
     func testMaskMenlo1920x1080() throws { try maskCheck(BandingFixtures.specs[3]) }
 }

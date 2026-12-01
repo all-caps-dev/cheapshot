@@ -542,6 +542,19 @@ final class MaskDifferentialTests: XCTestCase {
                 floor: { img, f in Layout.render(visible(img, banded: true).filter { $0.confidence >= f }) },
                 mainFloor: { img, f in Layout.render(visible(img, banded: false).filter { $0.confidence >= f }) })
         }
+
+        /// What main itself reads: main has no bands, so its checked and floor reads are the
+        /// unbanded page too. The frozen main runs on this source; `ocr`'s banded checked page is a
+        /// read main never made.
+        var mainOCR: Masker.OCRSource {
+            var source = ocr
+            source.checked = { img, f in
+                OCR.CheckedLayout(lines: Layout.render(visible(img, banded: false).filter { $0.confidence >= f }),
+                                  retried: false, screenshotLike: true, thin: false)
+            }
+            source.floor = source.mainFloor
+            return source
+        }
     }
 
     struct BandedCounts: CustomStringConvertible {
@@ -550,13 +563,19 @@ final class MaskDifferentialTests: XCTestCase {
         var banded = 0, bandedEqual = 0, bandedPaintsMore = 0, bandedRoundsDiffer = 0
         var bandedUnconfirmed = 0, mainThrewBranchReturned = 0, other = 0
         var smallLines = 0, alternatePages = 0, alternatePaintedOnlyByBranch = 0
+        var legacyLosses = 0, legacyThrewBranchReturned = 0
+        var roundsMain: [Int: Int] = [:], roundsBranch: [Int: Int] = [:]
         var description: String {
             "\(pages) pages, losses \(losses); unbanded pages \(unbanded), equal to main \(unbandedEqual); "
                 + "banded pages \(banded): equal \(bandedEqual), branch paints more \(bandedPaintsMore), "
                 + "rounds differ \(bandedRoundsDiffer), branch throws .unconfirmed where main returned \(bandedUnconfirmed), "
                 + "main threw and branch returned \(mainThrewBranchReturned), other \(other); "
                 + "lines only the bands read \(smallLines); pages with alternates \(alternatePages), "
-                + "alternate painted only by the branch \(alternatePaintedOnlyByBranch)"
+                + "alternate painted only by the branch \(alternatePaintedOnlyByBranch); "
+                + "against main fed the banded checked page: losses \(legacyLosses), "
+                + "it threw and the branch returned \(legacyThrewBranchReturned); "
+                + "rounds on banded pages both returned, main \(roundsMain.sorted { $0.key < $1.key }), "
+                + "branch \(roundsBranch.sorted { $0.key < $1.key })"
         }
     }
 
@@ -586,8 +605,12 @@ final class MaskDifferentialTests: XCTestCase {
             let image = Self.canvas(for: lines)
             let ocr = script.ocr
             let live = Self.run { try Masker.mask(image, redactor: r, minConfidence: Self.floor, ocr: ocr) }
-            let main = Self.run { try MaskerMainCE8487D.mask(image, redactor: r, minConfidence: Self.floor, ocr: ocr) }
+            let main = Self.run { try MaskerMainCE8487D.mask(image, redactor: r, minConfidence: Self.floor, ocr: script.mainOCR) }
             if case let .result(mb, _) = main, case let .result(lb, _) = live { c.losses += Self.losses(main: mb, branch: lb) }
+            // The old yardstick, reported only: frozen main fed the banded checked page.
+            let legacy = Self.run { try MaskerMainCE8487D.mask(image, redactor: r, minConfidence: Self.floor, ocr: ocr) }
+            if case let .result(mb, _) = legacy, case let .result(lb, _) = live { c.legacyLosses += Self.losses(main: mb, branch: lb) }
+            if case .threw = legacy, case .result = live { c.legacyThrewBranchReturned += 1 }
             if Bands.plan(height: image.height).isEmpty {
                 // No bands: the banded passes are never read, so the loop is main's exactly.
                 c.unbanded += 1
@@ -602,6 +625,7 @@ final class MaskDifferentialTests: XCTestCase {
             case _ where main == live:
                 c.bandedEqual += 1
             case let (.result(mb, mr), .result(lb, lr)):
+                c.roundsMain[mr, default: 0] += 1; c.roundsBranch[lr, default: 0] += 1
                 if lb.contains(where: { b in !mb.contains { Masker.covered(b.rect, by: $0.rect) } }) { c.bandedPaintsMore += 1 }
                 if mr != lr { c.bandedRoundsDiffer += 1 }
                 if let alt = script.alternates.first, lb.contains(where: { Masker.covered(alt.bbox, by: $0.rect) }),

@@ -126,9 +126,10 @@ public enum Masker {
     /// `OCRResult`, so the readings `Bands.merge` set aside reach mask too. `checked` and `floor`
     /// are banded (the public readers' default). `mainFloor` is main's unbanded page at the floor,
     /// read only on an image taller than one band: there `checked` and `floor` are banded pages, so
-    /// main's own text output page is read as well and every hit it holds is still painted (second
-    /// review S2). It has no cold-start retry: Vision is warm by then, after the checked read. No
-    /// defaults, so a scripted source states all seven.
+    /// `mask`'s first phase, main's own loop, starts from this page and reads it as its floor read,
+    /// and the second phase reads it in each floor round too (second review S2). It has no
+    /// cold-start retry: Vision is warm by then, after the checked read. No defaults, so a
+    /// scripted source states all seven.
     struct OCRSource {
         var checked: (CGImage, Float) throws -> OCR.CheckedLayout
         var layout: (CGImage) throws -> [RenderedLine]
@@ -180,22 +181,31 @@ public enum Masker {
         var plain: [[OCRLine]]
     }
 
+    /// Which pass sets `passes` reads (CHE-133). `.main` is main's unbanded set alone, the one
+    /// main's loop reads; `.banded` is the banded set alone, only on an image taller than one band;
+    /// `.all` is both, main's first.
+    enum PassKind { case main, banded, all }
+
     /// The pass sets `findBoxes` reads: main's unbanded set first, always, and the banded set too
     /// when the image is taller than one band (CHE-133). In the banded set each alternate reading
     /// is its own one-line plain page, so a secret only that reading spelled out is still flagged.
-    static func passes(_ image: CGImage, ocr: OCRSource) throws -> [PassSet] {
-        let layout = try ocr.layout(image)
-        var plain: [[OCRLine]] = []
-        for correction in [true, false] { plain.append(try ocr.plain(image, correction)) }
-        let main = PassSet(layout: layout, plain: plain)
-        guard !Bands.plan(height: image.height).isEmpty else { return [main] }
+    /// `kind` narrows it to one set; `.banded` on an image with no bands reads nothing.
+    static func passes(_ image: CGImage, ocr: OCRSource, kind: PassKind = .all) throws -> [PassSet] {
+        var sets: [PassSet] = []
+        if kind != .banded {
+            let layout = try ocr.layout(image)
+            var plain: [[OCRLine]] = []
+            for correction in [true, false] { plain.append(try ocr.plain(image, correction)) }
+            sets.append(PassSet(layout: layout, plain: plain))
+        }
+        guard kind != .main, !Bands.plan(height: image.height).isEmpty else { return sets }
         var banded = PassSet(layout: try ocr.bandedLayout(image), plain: [])
         for correction in [true, false] {
             let read = try ocr.bandedPlain(image, correction)
             banded.plain.append(read.lines)
             banded.plain += read.alternates.map { [$0] }
         }
-        return [main, banded]
+        return sets + [banded]
     }
 
     /// `boxes` over every pass set, the text output's lines read once (with main's set). One set
@@ -733,18 +743,18 @@ public enum Masker {
     /// round, the first included); still blank, or blank again after the re-run is spent, throws
     /// `.unconfirmed` with `refusal`. The bound: at most one extra pass set per `mask` call.
     /// Only an all-empty read is re-run, on the first read as on a re-read; a partial read is
-    /// accepted (`rereadProvesNothing`; per-line follow-up CHE-209). On a banded image the read
-    /// is blank only when every pass set (main's and the banded one) is empty.
-    static func confirmedPasses(_ image: CGImage, ocr: OCRSource, seen: [CGRect], painted: [CGRect],
+    /// accepted (`rereadProvesNothing`; per-line follow-up CHE-209). `kind` picks the pass sets
+    /// (`passes`); with more than one, the read is blank only when every set is empty.
+    static func confirmedPasses(_ image: CGImage, ocr: OCRSource, kind: PassKind, seen: [CGRect], painted: [CGRect],
                                 rerunLeft: inout Bool, refusal: String) throws -> [PassSet] {
         func provesNothing(_ sets: [PassSet]) -> Bool {
             rereadProvesNothing(layout: sets.flatMap(\.layout), plain: sets.flatMap(\.plain), seen: seen, painted: painted)
         }
-        let read = try passes(image, ocr: ocr)
+        let read = try passes(image, ocr: ocr, kind: kind)
         guard provesNothing(read) else { return read }
         guard rerunLeft else { throw Failure(message: refusal, kind: .unconfirmed) }
         rerunLeft = false
-        let again = try passes(image, ocr: ocr)
+        let again = try passes(image, ocr: ocr, kind: kind)
         guard provesNothing(again) else { return again }
         throw Failure(message: refusal, kind: .unconfirmed)
     }
@@ -759,6 +769,16 @@ public enum Masker {
     /// this throws rather than hand back a copy that may still show a secret. A read that comes
     /// back all blank while unpainted text was seen (the first read included, against the checked
     /// read's lines) is re-run once per call, then refused (CHE-64).
+    ///
+    /// CHE-133: on an image taller than one band this runs in two phases. Phase 1 is main's own
+    /// loop: main's unbanded passes only, from main's unbanded page, with main's floor read, so it
+    /// paints what main paints in main's order. Which boxes a re-read finds depends on what is
+    /// already painted (a painted line can join its neighbours into a new hit), so the banded
+    /// passes wait until main's loop has settled or thrown; a throw passes straight through.
+    /// Phase 2 then reads the banded passes and the banded page of the original, adds what they
+    /// flag on top of phase 1's boxes, and re-reads every pass set, main's page included, until a
+    /// read finds nothing new, with its own `maxRounds`. `rounds` is both phases' sum. An image
+    /// with no bands runs phase 1 alone, which is main's loop exactly.
     public static func mask(_ image: CGImage, redactor: Redactor, minConfidence: Float) throws -> MaskResult {
         try mask(image, redactor: redactor, minConfidence: minConfidence, ocr: .vision)
     }
@@ -766,25 +786,24 @@ public enum Masker {
     static func mask(_ image: CGImage, redactor: Redactor, minConfidence: Float, ocr: OCRSource) throws -> MaskResult {
         // The same checked OCR the read path uses, cold-start retry included (CHE-24).
         let checked = try ocr.checked(image, minConfidence)
-        // CHE-133 (second review S2): on an image taller than one band `checked` and `floor` are
-        // banded pages, and a band-added line can break a hit main's own unbanded page held. So
-        // main's page is read too, and every hit on it is painted: mask never paints less than main.
         let banded = !Bands.plan(height: image.height).isEmpty
-        func mainPage(_ img: CGImage) throws -> [MaskBox] {
-            guard banded else { return [] }
-            return renderedBoxes(try ocr.mainFloor(img, minConfidence), redactor: redactor, minConfidence: minConfidence)
-        }
-        // The first read is checked too: when the checked read saw text and nothing is painted
-        // yet, a blank pass set proves nothing (Neon N1-1). It shares the call's one re-run. The
-        // text output's own lines are read too: same lines, same order, same indents and the
-        // same ``` fence lines as the text the read path redacts (a faint line in the warm
-        // passes can reorder them).
+        // Phase 1's text output page is main's: the checked read on an image with no bands (a
+        // banded read there is the unbanded one), main's unbanded page at the floor on a taller
+        // image, where `checked` is the banded page and its extra lines would change main's hits.
+        let mainShown = banded ? try ocr.mainFloor(image, minConfidence) : checked.lines
+        // The first read is checked too: when the page saw text and nothing is painted yet, a
+        // blank pass set proves nothing (Neon N1-1). It shares the call's one re-run. The text
+        // output's own lines are read too: same lines, same order, same indents and the same ```
+        // fence lines as the text the read path redacts (a faint line in the warm passes can
+        // reorder them).
         var rerunLeft = true
-        let firstSets = try confirmedPasses(image, ocr: ocr, seen: checked.lines.map(\.bbox), painted: [],
+        let firstSets = try confirmedPasses(image, ocr: ocr, kind: .main, seen: mainShown.map(\.bbox), painted: [],
                                             rerunLeft: &rerunLeft, refusal: blankFirstReadRefusal)
-        let firstRead = union(firstSets, textOutput: checked.lines, redactor: redactor, minConfidence: minConfidence)
-        let firstBoxes = banded ? dedupe(firstRead + (try mainPage(image))) : firstRead
-        if refusesBlank(screenshotLike: checked.screenshotLike, retried: checked.retried, status: checked.status, boxes: firstBoxes) {
+        let firstBoxes = union(firstSets, textOutput: mainShown, redactor: redactor, minConfidence: minConfidence)
+        // The blank gate on both pages: the checked one, and main's (the same page with no bands).
+        let mainStatus: OCR.Status = mainShown.isEmpty ? .empty : .ok
+        if refusesBlank(screenshotLike: checked.screenshotLike, retried: checked.retried, status: checked.status, boxes: firstBoxes)
+            || refusesBlank(screenshotLike: checked.screenshotLike, retried: checked.retried, status: mainStatus, boxes: firstBoxes) {
             throw Failure(message: blankRefusal, kind: .unconfirmed)
         }
         // CHE-133 (plan 2R): a read that leaves too much of the fast probe's text unread is
@@ -795,13 +814,45 @@ public enum Masker {
         let shown = checked.lines
         let report = redactor.redact(Layout.text(shown)).report
 
-        // CHE-64: every line any read has seen (the checked read, then each round's passes).
-        var seen = checked.lines.map(\.bbox) + bboxes(firstSets)
-        var boxes = firstBoxes
+        // CHE-64: every line any read has seen (the first page, then each round's passes).
+        var seen = mainShown.map(\.bbox) + bboxes(firstSets)
+        let one = try settle(image, boxes: firstBoxes, seen: &seen, kind: .main, rerunLeft: &rerunLeft, ocr: ocr,
+                             redactor: redactor, minConfidence: minConfidence,
+                             floor: { try banded ? ocr.mainFloor($0, minConfidence) : ocr.floor($0, minConfidence) },
+                             extra: { _ in [] })
+        guard banded else { return MaskResult(image: one.masked, boxes: one.boxes, report: report, rounds: one.rounds) }
+
+        // Phase 2: the banded passes and the banded page, read on the original as main's set was.
+        seen += checked.lines.map(\.bbox)
+        let bandSets = try confirmedPasses(image, ocr: ocr, kind: .banded, seen: checked.lines.map(\.bbox), painted: [],
+                                           rerunLeft: &rerunLeft, refusal: blankFirstReadRefusal)
+        seen += bboxes(bandSets)
+        let onePainted = one.boxes.map { painted($0.rect, width: image.width, height: image.height) }
+        let added = union(bandSets, textOutput: checked.lines, redactor: redactor, minConfidence: minConfidence)
+            .filter { b in !onePainted.contains(where: { covered(b.rect, by: $0) }) }
+        // Main's page of each masked copy is read in the floor round too, as phase 1 read it.
+        func mainPage(_ img: CGImage) throws -> [MaskBox] {
+            renderedBoxes(try ocr.mainFloor(img, minConfidence), redactor: redactor, minConfidence: minConfidence)
+        }
+        let two = try settle(image, boxes: one.boxes + added, seen: &seen, kind: .all, rerunLeft: &rerunLeft, ocr: ocr,
+                             redactor: redactor, minConfidence: minConfidence,
+                             floor: { try ocr.floor($0, minConfidence) }, extra: mainPage)
+        return MaskResult(image: two.masked, boxes: two.boxes, report: report, rounds: one.rounds + two.rounds)
+    }
+
+    /// Main's re-read loop from `start`: paint, re-read the masked copy with `kind`'s pass sets,
+    /// paint what is new, until a read finds nothing new (returns that round's number) or
+    /// `maxRounds` run out (throws `.unconfirmed`). CHE-152: a round that would end with a line
+    /// under the floor reads `floor`'s page of the masked copy first, with `extra`'s boxes added.
+    static func settle(_ image: CGImage, boxes start: [MaskBox], seen: inout [CGRect], kind: PassKind,
+                       rerunLeft: inout Bool, ocr: OCRSource, redactor: Redactor, minConfidence: Float,
+                       floor: (CGImage) throws -> [RenderedLine],
+                       extra: (CGImage) throws -> [MaskBox]) throws -> (boxes: [MaskBox], masked: CGImage, rounds: Int) {
+        var boxes = start
         var masked = try paint(image, boxes: boxes)
         for round in 1...maxRounds {
             let paintedRects = boxes.map { painted($0.rect, width: image.width, height: image.height) }
-            let sets = try confirmedPasses(masked, ocr: ocr, seen: seen, painted: paintedRects,
+            let sets = try confirmedPasses(masked, ocr: ocr, kind: kind, seen: seen, painted: paintedRects,
                                            rerunLeft: &rerunLeft, refusal: blankRereadRefusal)
             seen += bboxes(sets)
             func freshBoxes(textOutput: [RenderedLine], extra: [MaskBox] = []) -> [MaskBox] {
@@ -815,14 +866,13 @@ public enum Masker {
             // at confidence 0 it can still reorder the page or break a run, so these passes may
             // not be the masked copy's text output page. Read that page at the floor and read
             // the same passes again with it before the round may end; anything it finds is
-            // painted like any other round's boxes. No extra read on any other round. On a banded
-            // image main's page of the masked copy is read here too, as main did (S2).
+            // painted like any other round's boxes. No extra read on any other round.
             if fresh.isEmpty, sets.contains(where: { set in
                 set.layout.contains(where: { $0.confidence < minConfidence })
                     || set.plain.contains(where: { $0.contains { $0.confidence < minConfidence } }) }) {
-                fresh = freshBoxes(textOutput: try ocr.floor(masked, minConfidence), extra: try mainPage(masked))
+                fresh = freshBoxes(textOutput: try floor(masked), extra: try extra(masked))
             }
-            if fresh.isEmpty { return MaskResult(image: masked, boxes: boxes, report: report, rounds: round) }
+            if fresh.isEmpty { return (boxes, masked, round) }
             boxes += fresh
             masked = try paint(image, boxes: boxes)
         }
