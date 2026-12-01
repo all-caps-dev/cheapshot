@@ -86,8 +86,8 @@ final class MaskGateTests: XCTestCase {
             floor: { _, _ in [] }, mainFloor: { _, _ in rendered })
     }
 
-    func refusal(_ ocr: Masker.OCRSource) throws -> Masker.Failure? {
-        do { _ = try Masker.mask(try page(), redactor: Redactor(), minConfidence: 0.3, ocr: ocr); return nil }
+    func refusal(_ ocr: Masker.OCRSource, image: CGImage? = nil) throws -> Masker.Failure? {
+        do { _ = try Masker.mask(try image ?? page(), redactor: Redactor(), minConfidence: 0.3, ocr: ocr); return nil }
         catch let f as Masker.Failure { return f }
     }
 
@@ -178,5 +178,62 @@ final class MaskGateTests: XCTestCase {
         let r = try Masker.mask(try tallPage(), redactor: Redactor(), minConfidence: 0.3, ocr: ocr)
         XCTAssertGreaterThanOrEqual(calls, 2, "the floor round read main's page of the masked copy")
         XCTAssertTrue(r.boxes.contains { $0.rect.intersects(secret[0].bbox) })
+    }
+
+    // MARK: - A blank banded re-read beside main's (CHE-133, Neon N1-3)
+
+    /// Phase 2 re-reads with both pass sets. Main's set still sees the one big headline, but the
+    /// banded set, the only one that sees small text, comes back empty on the re-read and again on
+    /// its re-run: main's line must not vouch for it, so the copy is refused. The control, a
+    /// banded set that answers on the re-read, returns a copy.
+    func testABlankBandedRereadBesideMainsHeadlineIsRefused() throws {
+        let headline = [OCRLine(text: "Quarterly summary", bbox: CGRect(x: 10, y: 40, width: 300, height: 40), confidence: 0.9)]
+        func ocr(bandedAnswersAfterTheOriginal: Bool) -> Masker.OCRSource {
+            var o = source(headline, thin: false)
+            let rendered = Layout.render(headline)
+            var bandedReads = 0
+            o.bandedLayout = { _ in
+                bandedReads += 1
+                return bandedReads == 1 || bandedAnswersAfterTheOriginal ? rendered : []
+            }
+            o.bandedPlain = { img, _ in
+                OCRResult(lines: bandedReads == 1 || bandedAnswersAfterTheOriginal ? headline : [], width: img.width, height: img.height)
+            }
+            return o
+        }
+        XCTAssertNoThrow(try Masker.mask(try tallPage(), redactor: Redactor(), minConfidence: 0.3,
+                                         ocr: ocr(bandedAnswersAfterTheOriginal: true)))
+        let f = try XCTUnwrap(try refusal(ocr(bandedAnswersAfterTheOriginal: false), image: try tallPage()))
+        XCTAssertEqual(f.message, Masker.blankRereadRefusal)
+        XCTAssertEqual(f.kind, .unconfirmed)
+    }
+
+    // MARK: - A band reading the whole pass covers (CHE-133, Neon N1-1)
+
+    /// The downscaled whole pass misreads a row (`passw0rd`, no rule fires) and covers the band's
+    /// line, so merge rule 3 keeps the whole reading on the page. The native-scale band spelled the
+    /// row right: that reading goes to `alternates`, so mask still paints the row. The banded
+    /// passes here come from `Bands.merge` itself. The control, a band that misread it too, paints
+    /// nothing, so the misread alone matches no rule.
+    func testABandReadingOnlyItSpellsIsPaintedWhenTheWholePassCoversIt() throws {
+        let box = CGRect(x: 10, y: 700, width: 300, height: 16)
+        let misread = OCRLine(text: "passw0rd: " + "hunter" + "22", bbox: box, confidence: 0.4)
+        let bandRight = OCRLine(text: "pass" + "word: " + "hunter" + "22", bbox: box.offsetBy(dx: 0, dy: 1), confidence: 0.9)
+        func ocr(band: OCRLine) -> Masker.OCRSource {
+            var o = source([misread], thin: false)
+            o.bandedPlain = { img, _ in
+                // The band whose middle holds the row: rule 2 does not cut it.
+                let top = Bands.plan(height: img.height).first { $0 + 100 < Int(box.minY) && Int(box.maxY) + 100 < $0 + Bands.height }!
+                let m = Bands.merge(whole: [misread], bands: [(top: top, lines: [band])], imageHeight: img.height)
+                return OCRResult(lines: m.lines, width: img.width, height: img.height, alternates: m.alternates)
+            }
+            return o
+        }
+        let control = try Masker.mask(try tallPage(), redactor: Redactor(), minConfidence: 0.3,
+                                      ocr: ocr(band: OCRLine(text: misread.text, bbox: bandRight.bbox, confidence: 0.9)))
+        XCTAssertTrue(control.boxes.isEmpty, "the misread matches no rule")
+        let r = try Masker.mask(try tallPage(), redactor: Redactor(), minConfidence: 0.3, ocr: ocr(band: bandRight))
+        XCTAssertTrue(r.boxes.contains { $0.rect.intersects(box) && $0.reason == .redacted },
+                      "the band's reading spelled the secret, so the row is painted")
     }
 }

@@ -75,11 +75,24 @@ final class BandsTests: XCTestCase {
 
     func testWholePassLinesSurviveVerbatimAndFirst() {
         let whole = [line("headline", y: 10, height: 240), line("second", y: 300)]
-        // A band reading of the same rows, worded differently, adds nothing: whole covers it.
-        let bands = [(top: 0, lines: [line("HEADLINE?", y: 12, height: 236), line("secnod", y: 300)])]
-        let m = Bands.merge(whole: whole, bands: bands, imageHeight: 3 * h)
-        XCTAssertEqual(Array(m.lines.prefix(2)), whole)
-        XCTAssertEqual(m.lines.count, 2)
+        // A band reading of the same rows, worded differently, adds nothing to the page: whole
+        // covers it. The differing readings go to `alternates` (Neon N1-1), so mask still sees
+        // them; the one that matches the whole pass verbatim adds nothing anywhere.
+        let differing = [line("HEADLINE?", y: 12, height: 236), line("secnod", y: 300)]
+        let same = line("second", y: 301)
+        let m = Bands.merge(whole: whole, bands: [(top: 0, lines: differing + [same])], imageHeight: 3 * h)
+        XCTAssertEqual(m.lines, whole)
+        XCTAssertEqual(m.alternates, differing)
+    }
+
+    /// Rule 3 compares text only against whole-pass lines that overlap the band line: the same
+    /// words elsewhere on the page do not count as the whole pass having read this row.
+    func testACoveredBandLineMatchingOnlyADistantWholeLineIsAnAlternate() {
+        let whole = [line("hello", y: 10, width: 300), line("hellp", y: 10, x: 400, width: 200)]
+        let band = line("hello", y: 10, x: 400, width: 200)
+        let m = Bands.merge(whole: whole, bands: [(top: 0, lines: [band])], imageHeight: 3 * h)
+        XCTAssertEqual(m.lines, whole)
+        XCTAssertEqual(m.alternates, [band])
     }
 
     func testAnUncutBandLineTheWholePassMissedIsAdded() {

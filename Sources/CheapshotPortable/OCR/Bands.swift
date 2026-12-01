@@ -50,7 +50,7 @@ public enum Bands {
         return (topInterior && box.minY < t + edge) || (bottomInterior && box.maxY > b - edge)
     }
 
-    /// The merged page and the readings rule 4 set aside.
+    /// The merged page and the readings rules 3 and 4 set aside.
     public struct Merged: Equatable {
         public var lines: [OCRLine]
         public var alternates: [OCRLine]
@@ -60,6 +60,9 @@ public enum Bands {
     /// 1. every whole-pass line is kept verbatim and in order, first;
     /// 2. a band line cut by an interior band edge is dropped;
     /// 3. an uncut band line is added only when the whole-pass lines cover less than half its box;
+    ///    a covered one stays off the page, but when no whole-pass line overlapping it carries its
+    ///    exact text it goes to `alternates` (Neon N1-1: the downscaled whole pass can misspell a
+    ///    row the native-scale band read right, and mask must still see the band's reading);
     /// 4. two added lines from different bands that overlap at least half the smaller box are one
     ///    line: the reading whose centre is farther from its band's edges is kept, and the other,
     ///    when its text differs, goes to `alternates` (a duplicate between two lines of a
@@ -84,7 +87,12 @@ public enum Bands {
                     cut.append(line)
                     continue
                 }
-                guard coveredShare(line.bbox, by: wholeBoxes) < 0.5 else { continue }
+                guard coveredShare(line.bbox, by: wholeBoxes) < 0.5 else {
+                    if !whole.contains(where: { $0.text == line.text && overlaps($0.bbox, line.bbox) }) {
+                        alternates.append(line)
+                    }
+                    continue
+                }
                 let this: Added = (line, k, min(line.bbox.midY - top, bottom - line.bbox.midY))
                 if let j = added.firstIndex(where: { $0.band != k && overlapsHalf($0.line.bbox, line.bbox) }) {
                     // Ties keep the earlier band's reading, so the result does not depend on
@@ -116,6 +124,12 @@ public enum Bands {
             return i.isNull || i.width <= 0 || i.height <= 0 ? nil : i
         }
         return ReadCoverage.unionArea(clipped) / (b.width * b.height)
+    }
+
+    /// Two boxes that share some area.
+    static func overlaps(_ a: CGRect, _ b: CGRect) -> Bool {
+        let i = a.intersection(b)
+        return !i.isNull && i.width > 0 && i.height > 0
     }
 
     /// Two boxes whose intersection is at least half the smaller one's area.

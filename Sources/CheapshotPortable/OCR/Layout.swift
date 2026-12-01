@@ -28,8 +28,9 @@ public struct OCRResult: Equatable {
     public var lines: [OCRLine]
     public var width: Int
     public var height: Int
-    /// Readings a banded read set aside when two adjacent bands read one line differently
-    /// (`Bands.merge` rule 4). Never part of the page text; mask paints each one as its own
+    /// Readings a banded read set aside: a band line the whole pass covers with a different
+    /// reading (`Bands.merge` rule 3), or the losing reading when two bands read one line
+    /// differently (rule 4). Never part of the page text; mask paints each one as its own
     /// line, so a secret only the dropped reading spelled out is still masked. Empty for an
     /// unbanded read.
     public var alternates: [OCRLine]

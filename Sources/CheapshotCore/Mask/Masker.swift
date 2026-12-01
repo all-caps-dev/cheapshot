@@ -744,11 +744,17 @@ public enum Masker {
     /// `.unconfirmed` with `refusal`. The bound: at most one extra pass set per `mask` call.
     /// Only an all-empty read is re-run, on the first read as on a re-read; a partial read is
     /// accepted (`rereadProvesNothing`; per-line follow-up CHE-209). `kind` picks the pass sets
-    /// (`passes`); with more than one, the read is blank only when every set is empty.
+    /// (`passes`); with more than one (`.all` on a banded image), the read proves nothing when
+    /// every set is empty, or when the banded set alone is (Neon N1-3): merge rule 1 makes the
+    /// banded read a superset of main's, so a blank banded set beside a non-blank main set is a
+    /// failed banded request, and main's set, which cannot see small text, must not vouch for it.
+    /// Main's set alone reading blank is not checked: on some tall pages it legitimately does.
     static func confirmedPasses(_ image: CGImage, ocr: OCRSource, kind: PassKind, seen: [CGRect], painted: [CGRect],
                                 rerunLeft: inout Bool, refusal: String) throws -> [PassSet] {
         func provesNothing(_ sets: [PassSet]) -> Bool {
             rereadProvesNothing(layout: sets.flatMap(\.layout), plain: sets.flatMap(\.plain), seen: seen, painted: painted)
+                || (kind == .all && sets.count > 1
+                    && rereadProvesNothing(layout: sets[1].layout, plain: sets[1].plain, seen: seen, painted: painted))
         }
         let read = try passes(image, ocr: ocr, kind: kind)
         guard provesNothing(read) else { return read }
@@ -809,10 +815,19 @@ public enum Masker {
         // CHE-133 (plan 2R): a read that leaves too much of the fast probe's text unread is
         // refused whatever the boxes: the unread rows were never flagged, so they would show.
         if checked.thin { throw Failure(message: thinRefusal, kind: .unconfirmed) }
-        // The counts the user sees: a plain `cheapshot --json` run of the same image reports the
-        // same, except on a banded image whose text path guard emits main's page instead (CHE-133).
-        let shown = checked.lines
-        let report = redactor.redact(Layout.text(shown)).report
+        // The counts the user sees, from the page a plain `cheapshot --json` run of the same image
+        // prints: the checked page, or on a banded image main's page when the text path guard
+        // picks it (`Pipeline.bandsShow`, bot review of #95). `mainShown` is the page that guard
+        // reads: main's unbanded layout at the floor.
+        let checkedReport = redactor.redact(Layout.text(checked.lines))
+        var report = checkedReport.report
+        if banded {
+            let mainRedacted = redactor.redact(Layout.text(mainShown))
+            if Pipeline.bandsShow(main: mainShown, mainRedacted: mainRedacted.text, banded: checked.lines,
+                                  bandedRedacted: checkedReport.text, redaction: .redact(redactor)) {
+                report = mainRedacted.report
+            }
+        }
 
         // CHE-64: every line any read has seen (the first page, then each round's passes).
         var seen = mainShown.map(\.bbox) + bboxes(firstSets)

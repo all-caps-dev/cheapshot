@@ -16,10 +16,10 @@ final class OCRRetryTests: XCTestCase {
     }
 
     /// Runs `checked` with passes that return the given passes in order and take `seconds` each.
-    func drive(_ passes: [[RenderedLine]], seconds: Double = 0.4, screenshotLike: Bool = true, probe: [CGRect]?)
-        throws -> (result: OCR.CheckedLayout, runs: Int, probes: Int) {
+    func drive(_ passes: [[RenderedLine]], seconds: Double = 0.4, screenshotLike: Bool = true, requests: Int = 1,
+               probe: [CGRect]?) throws -> (result: OCR.CheckedLayout, runs: Int, probes: Int) {
         var runs = 0, probes = 0, clock = 0.0
-        let r = try OCR.checked(screenshotLike: screenshotLike,
+        let r = try OCR.checked(screenshotLike: screenshotLike, requests: requests,
                                 run: { defer { runs += 1; clock += seconds }; return passes[min(runs, passes.count - 1)] },
                                 probe: { probes += 1; return probe },
                                 now: { clock })
@@ -27,9 +27,9 @@ final class OCRRetryTests: XCTestCase {
     }
 
     /// Counts as line passes on rows 0..<count.
-    func drive(_ counts: [Int], seconds: Double = 0.4, screenshotLike: Bool = true, probe: [CGRect]?)
-        throws -> (result: OCR.CheckedLayout, runs: Int, probes: Int) {
-        try drive(counts.map(lines), seconds: seconds, screenshotLike: screenshotLike, probe: probe)
+    func drive(_ counts: [Int], seconds: Double = 0.4, screenshotLike: Bool = true, requests: Int = 1,
+               probe: [CGRect]?) throws -> (result: OCR.CheckedLayout, runs: Int, probes: Int) {
+        try drive(counts.map(lines), seconds: seconds, screenshotLike: screenshotLike, requests: requests, probe: probe)
     }
 
     /// The probe runs once on every read now (plan 2R); a complete warm read is still read once.
@@ -204,6 +204,30 @@ final class OCRRetryTests: XCTestCase {
     func testATiledReadOf40SecondsWithAFullCountIsNotRetried() throws {
         let d = try drive([40], seconds: 40, probe: rows(40))
         XCTAssertEqual(d.runs, 1); XCTAssertFalse(d.result.retried); XCTAssertFalse(d.result.thin)
+    }
+
+    /// Neon N1-4: a warm banded read of a tall capture (31 requests, 41 s) whose fast probe split
+    /// rows (30 read lines, 40 probe boxes, every box covered) is not retried: the count branch's
+    /// cold threshold is `coldSeconds` per request. At 3 s per request it is cold again and
+    /// retries, as main's trigger does for one request.
+    func testABandedReadsCountBranchScalesItsColdThresholdByItsRequests() throws {
+        var probe = rows(30)
+        for i in 0..<10 { probe.append(row(i).insetBy(dx: 100, dy: 0)) }
+        XCTAssertFalse(ReadCoverage.isThin(probe: probe, read: lines(30).map(\.bbox)), "coverage is full")
+        let warm = try drive([30, 30], seconds: 41, requests: 31, probe: probe)
+        XCTAssertEqual(warm.runs, 1); XCTAssertFalse(warm.result.retried); XCTAssertFalse(warm.result.thin)
+        let cold = try drive([30, 30], seconds: OCR.coldSeconds * 31, requests: 31, probe: probe)
+        XCTAssertEqual(cold.runs, 2); XCTAssertTrue(cold.result.retried)
+        XCTAssertTrue(try OCR.shouldRetry(firstCount: 30, elapsed: 41, screenshotLike: true, requests: 1, probe: { 40 }))
+    }
+
+    /// The scaling touches only the count branch: an empty banded pass and a thin one still retry.
+    func testABandedReadStillRetriesWhenEmptyOrThin() throws {
+        XCTAssertTrue(try OCR.shouldRetry(firstCount: 0, elapsed: OCR.coldSeconds, screenshotLike: false, requests: 31, probe: { nil }),
+                      "a cold empty pass, plain threshold")
+        XCTAssertTrue(try OCR.shouldRetry(firstCount: 0, elapsed: 0.4, screenshotLike: true, requests: 31, probe: { nil }))
+        let thin = try drive([10, 10], seconds: 0.4, requests: 31, probe: rows(40))
+        XCTAssertEqual(thin.runs, 2); XCTAssertTrue(thin.result.retried); XCTAssertTrue(thin.result.thin)
     }
 
     // MARK: - Screenshot heuristic

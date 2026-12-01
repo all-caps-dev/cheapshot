@@ -237,14 +237,13 @@ public enum Pipeline {
         var (text, report) = redact(Layout.text(rendered), with: redaction)
         // CHE-133 text path guard: a line the bands added can sit between two lines a cross-line
         // rule matched on main's unbanded page and break the match. So on a banded image, main's
-        // page is read and redacted too; if any line main's redaction altered shows in the banded
-        // output, or the banded output lacks a line main's redaction wrote (whitespace aside),
-        // main's output is emitted instead.
+        // page is read and redacted too, and main's output is emitted instead when the banded
+        // output may show what main's hid (`bandsShow`).
         if redaction.isRedacting, !Bands.plan(height: image.height).isEmpty {
             let main = try OCR.recognizeLayout(image: image, minConfidence: minConfidence, banded: false, budget: budget)
-            let mainRaw = Layout.text(main)
-            let mainRedacted = redact(mainRaw, with: redaction)
-            if bandsShow(mainRaw: mainRaw, mainRedacted: mainRedacted.text, bandedRedacted: text) {
+            let mainRedacted = redact(Layout.text(main), with: redaction)
+            if bandsShow(main: main, mainRedacted: mainRedacted.text, banded: rendered, bandedRedacted: text,
+                         redaction: redaction) {
                 rendered = main
                 (text, report) = mainRedacted
             }
@@ -257,11 +256,42 @@ public enum Pipeline {
                          retried: checked.retried, screenshotLike: checked.screenshotLike)
     }
 
-    /// True when main's page must be emitted: a line main's redaction altered appears as a line of
-    /// the banded redacted text, or a line main's redaction wrote appears in it fewer times than
-    /// main wrote it (second review S1: the pages are separate reads, so the banded page can spell
-    /// an altered line one glyph differently and dodge the first check; a page that redacted
-    /// what main redacted carries the same written lines). Lines are compared with whitespace
+    /// True when main's page must be emitted; in doubt it is. The string checks below first, then
+    /// the spatial one (Neon N1-2): placeholder counts alone can be met by unrelated band-only
+    /// secrets that redact to the same text, so every line main's redaction altered must lie
+    /// under banded lines, each overlapping it by at least half the smaller box, that the banded
+    /// redaction altered too. A main line with no such banded line, an overlapping banded line
+    /// left as read, or either page's lines failing to rebuild its redacted text (`redactLines`
+    /// would withhold them, so no line can be matched) emits main's page. Main's redaction
+    /// altering nothing never does: main's page then hides nothing.
+    static func bandsShow(main: [RenderedLine], mainRedacted: String, banded: [RenderedLine], bandedRedacted: String,
+                          redaction: Redaction) -> Bool {
+        let mainRaw = Layout.text(main)
+        if bandsShow(mainRaw: mainRaw, mainRedacted: mainRedacted, bandedRedacted: bandedRedacted) { return true }
+        guard mainRaw != mainRedacted else { return false }
+        let mainOut = redactLines(main, with: redaction), bandedOut = redactLines(banded, with: redaction)
+        guard Layout.text(mainOut) == mainRedacted, Layout.text(bandedOut) == bandedRedacted else { return true }
+        for (line, out) in zip(main, mainOut) where line.text != out.text {
+            let over = zip(banded, bandedOut).filter { overlapsHalf($0.0.bbox, line.bbox) }
+            if over.isEmpty || over.contains(where: { $0.0.text == $0.1.text }) { return true }
+        }
+        return false
+    }
+
+    /// Two boxes whose intersection is at least half the smaller one's area (`Bands.overlapsHalf`).
+    static func overlapsHalf(_ a: CGRect, _ b: CGRect) -> Bool {
+        let i = a.intersection(b)
+        guard !i.isNull, i.width > 0, i.height > 0 else { return false }
+        return i.width * i.height >= 0.5 * min(a.width * a.height, b.width * b.height)
+    }
+
+    /// The string checks: a line main's redaction altered appears as a line of the banded
+    /// redacted text, or a line main's redaction wrote appears in it fewer times than it stands
+    /// in main's whole redacted page (second review S1: the pages are separate reads, so the
+    /// banded page can spell an altered line one glyph differently and dodge the first check; a
+    /// page that redacted what main redacted carries the same written lines. Neon N1-2: counted
+    /// over the whole page, not only the lines main changed, so a line that already read like a
+    /// placeholder on main's page cannot stand in for one main wrote). Lines are compared with whitespace
     /// runs collapsed and the ends trimmed: inside a monospace run the
     /// render indents each line from the run's own left edge and cell width, and the bands can
     /// add a line that moves both, so the same row can carry a different indent on each page.
@@ -288,10 +318,13 @@ public enum Pipeline {
             for (line, n) in left where n < 0 { written[squeeze(line), default: 0] += -n }
         }
         guard !altered.isEmpty || !written.isEmpty else { return false }
+        var onPage: [String: Int] = [:]
+        for line in red { onPage[squeeze(line), default: 0] += 1 }
+        for line in written.keys { written[line] = onPage[line] ?? 0 }
         let shown = Set(altered.map(squeeze))
         let banded = split(bandedRedacted).map(squeeze)
         if banded.contains(where: { shown.contains($0) }) { return true }
-        // Every written line must appear in the banded page at least as often as main wrote it.
+        // Every written line must appear in the banded page at least as often as main's page holds it.
         for line in banded where written[line] != nil { written[line]! -= 1 }
         return written.values.contains { $0 > 0 }
     }

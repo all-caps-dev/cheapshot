@@ -2,8 +2,11 @@
 // against main's (`Frozen/OCRRetryMain2B15CBE.swift`), exhaustive over small grids. Both are pure,
 // so no Vision call runs.
 //
-// Rule: nothing gets less strict. Wherever main retried, the branch retries; wherever main's probe
-// threw, the branch's does. Wherever main's gate refused, the branch's refuses. The new trues are
+// Rule: nothing gets less strict. Wherever main retried, the branch retries on an unbanded read (one
+// request, the only read main made); wherever main's probe threw, the branch's does. A banded read
+// scales the count branch's cold threshold by its request count (Neon N1-4), so there main's
+// count trigger does not carry over; that is pinned in OCRRetryTests, and `ReadCoverage.isThin`
+// still retries any read that misses text. Wherever main's gate refused, the branch's refuses. The new trues are
 // exactly the ones the cards name, and the counts are printed.
 import XCTest
 import CoreGraphics
@@ -88,7 +91,7 @@ final class OCRRetryDifferentialTests: XCTestCase {
     private func row(_ i: Int, x: CGFloat) -> CGRect { CGRect(x: x, y: 40 + CGFloat(i) * 20, width: 600, height: 15) }
 
     /// Wherever main's `shouldRetry` (5b1767c, `Frozen/ShouldRetryMain5B1767C.swift`) retries,
-    /// `OCR.needsRetry` retries too. Exhaustive over first count 0...60, probe nil or 0...60
+    /// `OCR.needsRetry` on an unbanded read (one request, the default) retries too. Exhaustive over first count 0...60, probe nil or 0...60
     /// boxes, elapsed {0.4, 2.99, 3, 41} and both classifier values, with the probe boxes both on
     /// the read rows (a complete read) and off them (a missed pane).
     func testMainRetryingImpliesTheThinTriggerRetries() throws {
