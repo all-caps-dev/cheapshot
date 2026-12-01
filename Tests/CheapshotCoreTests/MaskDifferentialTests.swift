@@ -631,6 +631,36 @@ final class MaskDifferentialTests: XCTestCase {
         XCTAssertGreaterThan(c.alternatePaintedOnlyByBranch, 0, "no alternate reading reached the paint")
     }
 
+    /// Large-fuzz page 75 (seed 2_026_133), cut to the seven lines that still show it. Main's
+    /// passes miss "bravo222" (a `small` line), so its first round paints only the mail line and
+    /// "alpha"; with "alpha" painted, its second read joins "x" and "bravo" across the pane break
+    /// into a hit on the rule `alpha\nbravo` and paints "bravo" at (600, 1062). Banded passes that
+    /// paint more in round one change the page that second read sees, and the hit never forms:
+    /// paint order decides it. The branch must still paint every box main paints.
+    func testBandedPassesKeepMainsLaterRoundHits() throws {
+        func l(_ t: String, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ cw: CGFloat) -> OCRLine {
+            OCRLine(text: t, bbox: CGRect(x: x, y: y, width: w, height: 16), confidence: 0.95, cellWidth: cw,
+                    cellVariation: cw == 7 ? 0.2 : 0.01)
+        }
+        let lines = [l("alpha", 8, 1062, 40, 8), l("bravo222", 16, 1082, 64, 8), l("", 8, 1122, 8, 8),
+                     l("echo3333", 8, 1142, 64, 8), l(Self.mail, 600, 1022, 80, 7), l("x", 600, 1042, 80, 7),
+                     l("bravo", 600, 1062, 80, 7)]
+        var script = BandedScript(lines: lines)
+        script.small = [1]
+        let r = Redactor(customRules: try RuleFile.parse(try JSONSerialization.data(
+            withJSONObject: [["name": "SPAN", "pattern": #"alpha\nbravo"#]])))
+        let image = Self.canvas(for: lines)
+        XCTAssertFalse(Bands.plan(height: image.height).isEmpty, "the page must be banded")
+        let bravo = CGRect(x: 600, y: 1062, width: 80, height: 16)
+        let main = Self.run { try MaskerMainCE8487D.mask(image, redactor: r, minConfidence: Self.floor, ocr: script.ocr) }
+        guard case let .result(mainBoxes, _) = main else { return XCTFail("main must return: \(main)") }
+        XCTAssertTrue(mainBoxes.contains { Masker.covered(bravo, by: $0.rect) }, "main paints bravo: the page proves nothing otherwise")
+        let live = Self.run { try Masker.mask(image, redactor: r, minConfidence: Self.floor, ocr: script.ocr) }
+        guard case let .result(liveBoxes, _) = live else { return XCTFail("the branch must return: \(live)") }
+        XCTAssertTrue(liveBoxes.contains { Masker.covered(bravo, by: $0.rect) }, "the branch left bravo unpainted")
+        XCTAssertEqual(Self.losses(main: mainBoxes, branch: liveBoxes), 0)
+    }
+
     func testBandedDifferentialAgainstMain() throws {
         check(try bandedDifferential(seed: 133, pages: 3000))
     }
