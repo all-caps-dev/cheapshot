@@ -429,6 +429,17 @@ extension OptionsTests {
         }
     }
 
+    // Audit P1 #1 and #2: until CHE-75 wires redact in, the word is refused plainly, with and
+    // without its own flags, instead of `--out-dir` failing as an unknown option or "redact"
+    // being read as a file name.
+    func testRedactWordIsRefusedUntilBuilt() {
+        for args in [["redact"], ["redact", "a.png"], ["redact", "--out-dir", "o", "a.png"], ["redact", "--beside", "--dry-run", "a.png"]] {
+            XCTAssertThrowsError(try Options.parse(args), "\(args)") { error in
+                XCTAssertEqual((error as? UsageError)?.message, Options.redactNotBuilt, "\(args)")
+            }
+        }
+    }
+
     func testAFileNamedRedactStillReadsAfterDoubleDash() throws {
         XCTAssertEqual(try Options.parse(["--", "redact"]).command, .files(["redact"]))
         XCTAssertEqual(try Options.parse(["--json", "--", "redact", "--beside"]).command, .files(["redact", "--beside"]))
