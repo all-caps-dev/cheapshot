@@ -82,4 +82,58 @@ final class OCRRetryDifferentialTests: XCTestCase {
         XCTAssertEqual(newYes, 1)
         XCTAssertEqual(branchYes, mainYes + newYes)
     }
+
+    // MARK: - CHE-133 / CHE-203: the thin trigger (plan 2R "Strictness proof")
+
+    private func row(_ i: Int, x: CGFloat) -> CGRect { CGRect(x: x, y: 40 + CGFloat(i) * 20, width: 600, height: 15) }
+
+    /// Wherever main's `shouldRetry` (5b1767c, `Frozen/ShouldRetryMain5B1767C.swift`) retries,
+    /// `OCR.needsRetry` retries too. Exhaustive over first count 0...60, probe nil or 0...60
+    /// boxes, elapsed {0.4, 2.99, 3, 41} and both classifier values, with the probe boxes both on
+    /// the read rows (a complete read) and off them (a missed pane).
+    func testMainRetryingImpliesTheThinTriggerRetries() throws {
+        var mainRetries = 0, branchRetries = 0, added = 0, cases = 0
+        let reads = (0...60).map { n in
+            (0..<n).map { RenderedLine(n: $0 + 1, text: "l\($0)", bbox: row($0, x: 40), confidence: 1, fenced: false) }
+        }
+        // Probe geometry: on the read rows (x 40) or in a second pane no read line touches (x 800).
+        let probes: [[CGRect]?] = [nil] + [CGFloat(40), 800].flatMap { x in (0...60).map { p in (0..<p).map { row($0, x: x) } } }
+        for first in reads {
+            for probe in probes {
+                for elapsed in [0.4, 2.99, 3, 41] {
+                    for screenshotLike in [false, true] {
+                        cases += 1
+                        let main = try ShouldRetryMain5B1767C.shouldRetry(firstCount: first.count, elapsed: elapsed,
+                                                                         screenshotLike: screenshotLike, probe: { probe?.count })
+                        let branch = try OCR.needsRetry(first: first, elapsed: elapsed, screenshotLike: screenshotLike, probe: probe)
+                        if main { mainRetries += 1 }
+                        if branch { branchRetries += 1 }
+                        if branch && !main { added += 1 }
+                        if main && !branch {
+                            return XCTFail("main retries and the branch does not: first \(first.count), probe \(probe?.count ?? -1), "
+                                           + "elapsed \(elapsed), screenshotLike \(screenshotLike)")
+                        }
+                    }
+                }
+            }
+        }
+        print("thin retry differential: \(cases) cases, main retries \(mainRetries), branch \(branchRetries), added \(added)")
+        XCTAssertEqual(cases, 61 * 123 * 4 * 2)
+        XCTAssertGreaterThan(added, 0, "the thin trigger must add retries main never made, or it is not wired")
+    }
+
+    /// The oracle is main's: pin a few of its answers so an accidental edit to the frozen copy shows.
+    func testTheFrozenShouldRetryIsMains() throws {
+        func m(_ n: Int, _ e: Double, _ s: Bool, _ p: Int?) throws -> Bool {
+            try ShouldRetryMain5B1767C.shouldRetry(firstCount: n, elapsed: e, screenshotLike: s, probe: { p })
+        }
+        XCTAssertTrue(try m(0, 0.4, true, nil))
+        XCTAssertFalse(try m(0, 0.4, false, 40), "main never retries a warm empty photo")
+        XCTAssertTrue(try m(0, 41, false, 40), "CHE-34: main retries a cold empty photo")
+        XCTAssertFalse(try m(10, 0.4, true, 40), "main never probes a warm pass with text")
+        XCTAssertTrue(try m(32, 41, true, 40))
+        XCTAssertFalse(try m(34, 41, true, 40), "34 / 40 = 0.85 is not short")
+        XCTAssertFalse(try m(1, 41, true, 4), "under 5 probe lines")
+        XCTAssertFalse(try m(1, 41, false, 40), "main never probes a photo with text")
+    }
 }

@@ -124,7 +124,7 @@ final class ReadBudgetTests: XCTestCase {
         let clock = Clock(), b = budget(clock)
         XCTAssertThrowsError(try OCR.checked(screenshotLike: true,
                                              run: { try request(b, clock, takes: 60, returning: lines(10)) },
-                                             probe: { try request(b, clock, takes: 45, returning: 40) },
+                                             probe: { try request(b, clock, takes: 45, returning: [CGRect]?.some([])) },
                                              now: { clock.now })) { assertOutOfBudget($0) }
     }
 
@@ -169,7 +169,7 @@ final class ReadBudgetTests: XCTestCase {
         XCTAssertThrowsError(try OCR.recognize(image: image, minConfidence: 0, budget: spent())) { assertOutOfBudget($0) }
         XCTAssertThrowsError(try OCR.recognizeLayout(image: image, minConfidence: 0, budget: spent())) { assertOutOfBudget($0) }
         XCTAssertThrowsError(try OCR.recognizeLayoutChecked(image: image, minConfidence: 0, budget: spent())) { assertOutOfBudget($0) }
-        XCTAssertThrowsError(try OCR.fastLineCount(image: image, minConfidence: 0, budget: spent()),
+        XCTAssertThrowsError(try OCR.fastBoxes(image: image, minConfidence: 0, budget: spent()),
                              "the probe must not swallow a spent budget") { assertOutOfBudget($0) }
     }
 }

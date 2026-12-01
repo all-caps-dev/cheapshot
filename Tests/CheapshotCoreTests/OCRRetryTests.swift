@@ -2,110 +2,139 @@ import XCTest
 import CoreGraphics
 @testable import CheapshotCore
 
-/// The cold-start retry in `OCR.checked`, driven with stub passes so no Vision call runs, and the
-/// screenshot heuristic on synthetic bitmaps.
+/// The cold-start retry and the thin check in `OCR.checked`, driven with stub passes so no Vision
+/// call runs, and the screenshot heuristic on synthetic bitmaps. Lines and probe boxes sit on real
+/// rows (pitch 20, ink 15, as in ReadCoverageTests) so coverage, not count, decides thinness.
 final class OCRRetryTests: XCTestCase {
+    /// Row `i`'s box: x 60, y 40 + 20 i, 1200 x 15.
+    func row(_ i: Int) -> CGRect { CGRect(x: 60, y: 40 + CGFloat(i) * 20, width: 1200, height: 15) }
+    func rows(_ n: Int) -> [CGRect] { (0..<n).map(row) }
+
+    /// `n` read lines on rows 0..<n.
     func lines(_ n: Int) -> [RenderedLine] {
-        (0..<n).map { RenderedLine(n: $0 + 1, text: "line \($0)", bbox: .zero, confidence: 1, fenced: false) }
+        (0..<n).map { RenderedLine(n: $0 + 1, text: "line \($0)", bbox: row($0), confidence: 1, fenced: false) }
     }
 
-    /// Runs `checked` with passes that return the given counts in order and take `seconds` each.
-    func drive(_ counts: [Int], seconds: Double = 0.4, screenshotLike: Bool = true, probe: Int? = nil)
+    /// Runs `checked` with passes that return the given passes in order and take `seconds` each.
+    func drive(_ passes: [[RenderedLine]], seconds: Double = 0.4, screenshotLike: Bool = true, probe: [CGRect]?)
         throws -> (result: OCR.CheckedLayout, runs: Int, probes: Int) {
         var runs = 0, probes = 0, clock = 0.0
         let r = try OCR.checked(screenshotLike: screenshotLike,
-                                run: { defer { runs += 1; clock += seconds }; return lines(counts[min(runs, counts.count - 1)]) },
+                                run: { defer { runs += 1; clock += seconds }; return passes[min(runs, passes.count - 1)] },
                                 probe: { probes += 1; return probe },
                                 now: { clock })
         return (r, runs, probes)
     }
 
-    func testWarmPassWithTextRunsOnceAndNeverProbes() throws {
-        let d = try drive([40], probe: 40)
-        XCTAssertEqual(d.runs, 1); XCTAssertEqual(d.probes, 0, "a warm pass that found text must not pay for the probe")
-        XCTAssertFalse(d.result.retried); XCTAssertEqual(d.result.status, .ok)
+    /// Counts as line passes on rows 0..<count.
+    func drive(_ counts: [Int], seconds: Double = 0.4, screenshotLike: Bool = true, probe: [CGRect]?)
+        throws -> (result: OCR.CheckedLayout, runs: Int, probes: Int) {
+        try drive(counts.map(lines), seconds: seconds, screenshotLike: screenshotLike, probe: probe)
+    }
+
+    /// The probe runs once on every read now (plan 2R); a complete warm read is still read once.
+    func testWarmCompletePassRunsOnceAndProbesOnce() throws {
+        let d = try drive([40], probe: rows(40))
+        XCTAssertEqual(d.runs, 1); XCTAssertEqual(d.probes, 1, "the thin check needs the probe on every read")
+        XCTAssertFalse(d.result.retried); XCTAssertFalse(d.result.thin); XCTAssertEqual(d.result.status, .ok)
     }
 
     func testEmptyScreenshotIsRetriedAndTheRetryWins() throws {
-        let d = try drive([0, 40])
+        let d = try drive([0, 40], probe: rows(40))
         XCTAssertEqual(d.runs, 2); XCTAssertTrue(d.result.retried)
-        XCTAssertEqual(d.result.lines.count, 40); XCTAssertEqual(d.result.status, .ok)
+        XCTAssertEqual(d.result.lines.count, 40); XCTAssertEqual(d.result.status, .ok); XCTAssertFalse(d.result.thin)
     }
 
     func testEmptyAfterRetryReportsEmptyAndRetried() throws {
-        let d = try drive([0, 0])
+        let d = try drive([0, 0], probe: rows(40))
         XCTAssertTrue(d.result.retried); XCTAssertEqual(d.result.status, .empty)
-        XCTAssertTrue(d.result.screenshotLike)
+        XCTAssertTrue(d.result.screenshotLike); XCTAssertTrue(d.result.thin)
     }
 
     /// A warm empty read of an image that does not look like a screenshot (a photo) is an
-    /// answer: not retried, so fast warm reads cost what they did.
+    /// answer: not retried, so fast warm reads cost what they did. The probe finds under
+    /// `minProbe` boxes, so nothing is thin either. The probe itself runs once (plan 2R).
     func testWarmEmptyPhotoIsNotRetried() throws {
-        let d = try drive([0, 40], screenshotLike: false)
+        let d = try drive([0, 40], screenshotLike: false, probe: rows(2))
         XCTAssertEqual(d.runs, 1); XCTAssertFalse(d.result.retried); XCTAssertEqual(d.result.status, .empty)
-        XCTAssertEqual(d.probes, 0)
+        XCTAssertFalse(d.result.thin)
+        XCTAssertEqual(d.probes, 1, "the thin check needs the probe on every read")
     }
 
     /// CHE-34: a cold empty read is retried whatever the classifier says. A wide strip or a
     /// terminal over a busy wallpaper is not screenshot-like, and a cold start that drops every
     /// line there used to come back `empty`, `retried` false: the hook passed it as pixels.
+    /// The probe sees under `minProbe` boxes, so the retry is CHE-34's, not the thin check's.
     func testColdEmptyPhotoIsRetried() throws {
-        let d = try drive([0, 40], seconds: 40, screenshotLike: false)
+        let d = try drive([0, 40], seconds: 40, screenshotLike: false, probe: rows(2))
         XCTAssertEqual(d.runs, 2); XCTAssertTrue(d.result.retried); XCTAssertFalse(d.result.screenshotLike)
         XCTAssertEqual(d.result.lines.count, 40); XCTAssertEqual(d.result.status, .ok)
-        XCTAssertEqual(d.probes, 0, "an empty pass needs no probe to be retried")
+        XCTAssertEqual(d.probes, 1, "the probe runs once on every read, retried or not")
     }
 
     /// The bound: one retry, never a third pass. Still empty after it is `empty` with `retried`
     /// true, which the hook denies and `mask` refuses.
     func testColdEmptyPhotoRetriesOnceAndReportsRetried() throws {
-        let d = try drive([0, 0, 0, 40], seconds: 40, screenshotLike: false)
+        let d = try drive([0, 0, 0, 40], seconds: 40, screenshotLike: false, probe: rows(2))
         XCTAssertEqual(d.runs, 2, "exactly one retry")
         XCTAssertTrue(d.result.retried); XCTAssertEqual(d.result.status, .empty)
         XCTAssertFalse(d.result.screenshotLike)
     }
 
-    /// The same bound for a screenshot-like image, warm or cold.
+    /// The same bound for a screenshot-like image, warm or cold, thin or not.
     func testEmptyScreenshotRetriesOnce() throws {
         for seconds in [0.4, 40] {
-            let d = try drive([0, 0, 0, 40], seconds: seconds)
-            XCTAssertEqual(d.runs, 2, "exactly one retry at \(seconds) s")
-            XCTAssertTrue(d.result.retried); XCTAssertEqual(d.result.status, .empty)
+            for probe in [rows(2), rows(40)] {
+                let d = try drive([0, 0, 0, 40], seconds: seconds, probe: probe)
+                XCTAssertEqual(d.runs, 2, "exactly one retry at \(seconds) s, probe \(probe.count)")
+                XCTAssertTrue(d.result.retried); XCTAssertEqual(d.result.status, .empty)
+            }
         }
     }
 
     /// Exactly at the cold threshold counts as cold, as for the short-pass probe.
     func testEmptyPhotoAtTheColdThresholdIsRetried() throws {
-        XCTAssertTrue(try drive([0, 0], seconds: OCR.coldSeconds, screenshotLike: false).result.retried)
-        XCTAssertFalse(try drive([0, 0], seconds: OCR.coldSeconds - 0.1, screenshotLike: false).result.retried)
+        XCTAssertTrue(try drive([0, 0], seconds: OCR.coldSeconds, screenshotLike: false, probe: rows(2)).result.retried)
+        XCTAssertFalse(try drive([0, 0], seconds: OCR.coldSeconds - 0.1, screenshotLike: false, probe: rows(2)).result.retried)
+    }
+
+    /// The thin check has no classifier input: a "photo" whose probe found 40 rows the read
+    /// missed is retried, and still thin when the retry finds nothing either.
+    func testThinIsJudgedWhateverTheClassifierSays() throws {
+        let d = try drive([0], screenshotLike: false, probe: rows(40))
+        XCTAssertEqual(d.runs, 2); XCTAssertTrue(d.result.retried); XCTAssertTrue(d.result.thin)
     }
 
     /// The measured failure: a cold run (41 s) that dropped 8 of 40 lines.
     func testColdShortPassIsRetried() throws {
-        let d = try drive([32, 40], seconds: 41, probe: 40)
+        let d = try drive([32, 40], seconds: 41, probe: rows(40))
         XCTAssertEqual(d.runs, 2); XCTAssertEqual(d.probes, 1)
-        XCTAssertTrue(d.result.retried); XCTAssertEqual(d.result.lines.count, 40)
+        XCTAssertTrue(d.result.retried); XCTAssertEqual(d.result.lines.count, 40); XCTAssertFalse(d.result.thin)
     }
 
     func testColdFullPassIsKept() throws {
         // 81 accurate lines against 94 fast ones on the dense image: 0.86, not short.
-        let d = try drive([81], seconds: 29, probe: 94)
-        XCTAssertEqual(d.runs, 1); XCTAssertFalse(d.result.retried)
+        let d = try drive([81], seconds: 29, probe: rows(94))
+        XCTAssertEqual(d.runs, 1); XCTAssertFalse(d.result.retried); XCTAssertFalse(d.result.thin)
     }
 
     func testColdPassWithTooFewProbeLinesIsKept() throws {
-        let d = try drive([1, 4], seconds: 29, probe: 4)
-        XCTAssertFalse(d.result.retried)
+        let d = try drive([1, 4], seconds: 29, probe: rows(4))
+        XCTAssertFalse(d.result.retried); XCTAssertFalse(d.result.thin)
     }
 
-    func testWarmShortPassIsNotProbed() throws {
-        let d = try drive([10], seconds: 0.5, probe: 40)
-        XCTAssertEqual(d.probes, 0); XCTAssertFalse(d.result.retried)
+    /// Flipped from main's `testWarmShortPassIsNotProbed`: a warm pass that read 10 of 40 rows is
+    /// probed, retried, and thin when the retry reads no more.
+    func testWarmShortPassIsProbedAndRetried() throws {
+        let d = try drive([10], seconds: 0.5, probe: rows(40))
+        XCTAssertEqual(d.probes, 1); XCTAssertEqual(d.runs, 2)
+        XCTAssertTrue(d.result.retried); XCTAssertTrue(d.result.thin)
     }
 
     func testRetryThatFindsLessKeepsTheFirstPass() throws {
-        let d = try drive([32, 20], seconds: 41, probe: 40)
+        let d = try drive([32, 20], seconds: 41, probe: rows(40))
         XCTAssertTrue(d.result.retried); XCTAssertEqual(d.result.lines.count, 32)
+        XCTAssertTrue(d.result.thin, "32 of 40 rows is under 0.85")
     }
 
     func testRetryThatThrowsKeepsTheFirstPass() throws {
@@ -113,8 +142,68 @@ final class OCRRetryTests: XCTestCase {
         struct Boom: Error {}
         let r = try OCR.checked(screenshotLike: true,
                                 run: { runs += 1; clock += 41; if runs == 2 { throw Boom() }; return lines(32) },
-                                probe: { 40 }, now: { clock })
-        XCTAssertTrue(r.retried); XCTAssertEqual(r.lines.count, 32)
+                                probe: { rows(40) }, now: { clock })
+        XCTAssertTrue(r.retried); XCTAssertEqual(r.lines.count, 32); XCTAssertTrue(r.thin)
+    }
+
+    // MARK: - Thin read (plan 2R)
+
+    /// The fast pass splits each of 40 rows into 3 boxes (120 boxes): the count ratio is 0.33,
+    /// but every box lies under a read line, so the read is complete and not retried.
+    func testSplitProbeOfACompleteReadIsNotThin() throws {
+        let split = rows(40).flatMap { r in (0..<3).map { k in
+            CGRect(x: r.minX + CGFloat(k) * 400, y: r.minY, width: 400, height: r.height)
+        } }
+        let d = try drive([40], probe: split)
+        XCTAssertEqual(d.runs, 1); XCTAssertFalse(d.result.retried); XCTAssertFalse(d.result.thin)
+    }
+
+    /// 40 lines read in the top half against 40 probe rows over the whole page: the count is
+    /// full and the place is wrong.
+    func testFullCountInTheWrongPlaceIsThin() throws {
+        let probe = (0..<40).map { CGRect(x: 60, y: 40 + CGFloat($0) * 40, width: 1200, height: 15) }
+        let d = try drive([40], probe: probe)
+        XCTAssertEqual(d.runs, 2); XCTAssertTrue(d.result.retried); XCTAssertTrue(d.result.thin)
+    }
+
+    /// A probe that failed is nil: the read is retried and stays thin, however complete it looks.
+    func testProbeFailureIsThin() throws {
+        let d = try drive([40], probe: nil)
+        XCTAssertEqual(d.runs, 2); XCTAssertTrue(d.result.retried); XCTAssertTrue(d.result.thin)
+    }
+
+    /// Thin is judged on the pass kept (the one with more lines), not on the first: a thin first
+    /// pass rescued by the retry is not thin, and a retry with more lines in the wrong place is.
+    func testThinIsJudgedOnTheKeptPass() throws {
+        let rescued = try drive([10, 40], probe: rows(40))
+        XCTAssertTrue(rescued.result.retried); XCTAssertEqual(rescued.result.lines.count, 40)
+        XCTAssertFalse(rescued.result.thin)
+        let elsewhere = (0..<20).map {
+            RenderedLine(n: $0 + 1, text: "x \($0)", bbox: row(60 + $0), confidence: 1, fenced: false)
+        }
+        let wrong = try drive([lines(10), elsewhere], probe: rows(40))
+        XCTAssertEqual(wrong.result.lines.count, 20, "the retry has more lines, so it is kept")
+        XCTAssertTrue(wrong.result.thin, "the kept pass covers none of the probe rows")
+    }
+
+    /// Main's cold count trigger survives: 30 cold lines against a probe of 40 boxes retries even
+    /// though the 30 read lines cover all 40 boxes (the fast pass boxed 10 rows twice).
+    func testColdCountShortStillRetriesWhenCoverageIsFull() throws {
+        // Probe: rows 0..<30, plus a second, narrower box on rows 0..<10. 30 / 40 = 0.75 < 0.85.
+        var probe = rows(30)
+        for i in 0..<10 { probe.append(row(i).insetBy(dx: 100, dy: 0)) }
+        XCTAssertEqual(probe.count, 40)
+        XCTAssertFalse(ReadCoverage.isThin(probe: probe, read: lines(30).map(\.bbox)), "coverage is full")
+        let d = try drive([30, 30], seconds: 41, probe: probe)
+        XCTAssertEqual(d.runs, 2, "main's cold short-count trigger still retries")
+        XCTAssertTrue(d.result.retried); XCTAssertFalse(d.result.thin)
+    }
+
+    /// A banded read is one long `run`: 40 s for a tall capture is its duration, not a cold
+    /// start. With a full count and full coverage it is read once and not thin (plan 2 test 4).
+    func testATiledReadOf40SecondsWithAFullCountIsNotRetried() throws {
+        let d = try drive([40], seconds: 40, probe: rows(40))
+        XCTAssertEqual(d.runs, 1); XCTAssertFalse(d.result.retried); XCTAssertFalse(d.result.thin)
     }
 
     // MARK: - Screenshot heuristic
@@ -181,7 +270,7 @@ final class OCRRetryTests: XCTestCase {
         for (name, img) in [("strip", strip), ("terminal over wallpaper", panel)] {
             let shot = OCR.isScreenshotLike(img)
             XCTAssertFalse(shot, "\(name) must not be screenshot-like or this test proves nothing")
-            let d = try drive([0, 12], seconds: 40, screenshotLike: shot)
+            let d = try drive([0, 12], seconds: 40, screenshotLike: shot, probe: rows(2))
             XCTAssertTrue(d.result.retried, name); XCTAssertEqual(d.runs, 2, name)
             XCTAssertEqual(d.result.status, .ok, name)
         }

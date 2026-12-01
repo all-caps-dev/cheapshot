@@ -495,6 +495,40 @@ extension MaskTests {
         XCTAssertFalse(FileManager.default.fileExists(atPath: allowURL.path), "no allow entry may be written")
     }
 
+    /// CHE-133: a scripted thin read (the real `Masker.mask` with a source whose checked read is
+    /// thin and whose passes would paint a box) exits 1 with the thin refusal, writes no copy and
+    /// no allow entry, in text and JSON mode.
+    func testThinReadFailsClosed() async throws {
+        let fx = try makeFixture(lines: ["token " + Self.fakeToken], name: "thin-shot@2x.png")
+        let saved = CLI.maskForFile
+        defer { CLI.maskForFile = saved }
+        CLI.maskForFile = { image, redactor, floor in
+            let line = OCRLine(text: "token " + Self.fakeToken, bbox: CGRect(x: 80, y: 60, width: 900, height: 40), confidence: 0.9)
+            let rendered = Layout.render([line])
+            let ocr = Masker.OCRSource(
+                checked: { _, _ in OCR.CheckedLayout(lines: rendered, retried: true, screenshotLike: true, thin: true) },
+                layout: { _ in rendered }, plain: { _, _ in [line] },
+                floor: { _, _ in [] })
+            return try Masker.mask(image, redactor: redactor, minConfidence: floor, ocr: ocr)
+        }
+        let r = await run(["mask", fx.url.path])
+        XCTAssertEqual(r.code, 1, r.out)
+        XCTAssertTrue(r.err.contains(Masker.thinRefusal), r.err)
+        XCTAssertFalse(r.err.contains("cheapshot allow"), r.err)
+        XCTAssertEqual(r.out, "")
+        XCTAssertEqual(defaultMaskFolderContents(), [], "no copy may be written")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: allowURL.path), "no allow entry may be written")
+
+        let out = tmp.appendingPathComponent("thin-masked.png")
+        let j = await run(["mask", "--json", "--out", out.path, fx.url.path])
+        XCTAssertEqual(j.code, 1, j.out)
+        let obj = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(j.out.utf8)) as? [String: Any], j.out)
+        XCTAssertEqual(obj["error"] as? String, Masker.thinRefusal)
+        XCTAssertNil(obj["masked"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: out.path), "no copy may be written")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: allowURL.path), "no allow entry may be written")
+    }
+
     /// A blank image below the screenshot heuristic's size floor keeps today's behaviour: masked
     /// like a photo with no text, exit 0, copy written and allowed. Only screenshot-like blanks are gated.
     func testBlankSmallImageKeepsTheOldPath() async throws {
@@ -526,7 +560,7 @@ extension MaskTests {
     func testColdBlankNonScreenshotImageFailsClosed() async throws {
         let blank = try makeBlankFixture(width: 100, height: 100, name: "blank-cold.png")
         XCTAssertFalse(OCR.isScreenshotLike(try Masker.loadPixels(path: blank.path)))
-        let ocr = Masker.OCRSource(checked: { _, _ in OCR.CheckedLayout(lines: [], retried: true, screenshotLike: false) },
+        let ocr = Masker.OCRSource(checked: { _, _ in OCR.CheckedLayout(lines: [], retried: true, screenshotLike: false, thin: false) },
                                    layout: { _ in [] }, plain: { _, _ in [] }, floor: { _, _ in [] })
         let r = await runScripted(["mask", blank.path], ocr: ocr)
         XCTAssertEqual(r.code, 1, "a retried blank read must fail closed: \(r.out)")
@@ -548,7 +582,7 @@ extension MaskTests {
         final class Reads { var layout = 0 }
         let reads = Reads()
         let ocr = Masker.OCRSource(
-            checked: { _, f in OCR.CheckedLayout(lines: Layout.render(lines.filter { $0.confidence >= f }), retried: false, screenshotLike: true) },
+            checked: { _, f in OCR.CheckedLayout(lines: Layout.render(lines.filter { $0.confidence >= f }), retried: false, screenshotLike: true, thin: false) },
             // The first layout call is the read of the original; every later one is a re-read.
             layout: { _ in reads.layout += 1; return reads.layout == 1 ? Layout.render(lines) : [] },
             plain: { _, _ in reads.layout == 1 ? lines : [] },

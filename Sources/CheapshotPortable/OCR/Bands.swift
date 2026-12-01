@@ -1,0 +1,127 @@
+import Foundation
+// CGRect and CGFloat come from CoreGraphics on Apple platforms and from Foundation itself on
+// Windows and Linux, as in Layout.swift.
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
+
+// Swift. Banded OCR (CHE-133, CHE-203): a tall image is read once whole and once more as
+// full-width horizontal bands at native scale, so small text the whole-image request drops
+// (Vision's text-height floor scales with the image) is read in a band. Bands are full width on
+// purpose: no vertical seam ever exists, so a keyword and its value on one line always land in
+// the same request. This file is the pure half (where the bands go, how their lines merge);
+// `OCR.recognize` runs the requests.
+public enum Bands {
+    /// Band height in pixels: the largest height that passed gate G1 (rows covered, secret rows
+    /// covered, not thin) on all four fixtures in two consecutive runs
+    /// (`OCRBandingMeasurementTests`, which asserts this value).
+    public static let height = 512
+    /// How far consecutive bands overlap. A line up to `overlap - 2 * edge` tall is uncut in at
+    /// least one band (the seam proof in BandsTests).
+    public static let overlap = 192
+    /// A band line within this many pixels of an interior band edge may be cut off by the crop.
+    public static let edge: CGFloat = 3
+    /// More bands than this throws: 40 bands at the chosen height is the tallest image read.
+    public static let maxBands = 40
+    /// Distance between band tops.
+    public static var stride: Int { height - overlap }
+
+    /// The band tops for an image `imageHeight` pixels tall, each band `bandHeight` tall. Empty
+    /// when the image fits in one band: such an image takes the unbanded path byte for byte.
+    /// The last band is anchored to the bottom, so every band has the full height. The caller
+    /// refuses a plan longer than `maxBands`.
+    public static func plan(height imageHeight: Int, bandHeight: Int = height) -> [Int] {
+        guard imageHeight > bandHeight, bandHeight > overlap else { return [] }
+        var tops: [Int] = []
+        var t = 0
+        while t + bandHeight < imageHeight {
+            tops.append(t)
+            t += bandHeight - overlap
+        }
+        tops.append(imageHeight - bandHeight)
+        return tops
+    }
+
+    /// A band line is cut when it sits within `edge` of an interior band edge (an edge that is
+    /// not the image's own edge): the crop may have sliced its glyphs.
+    static func isCut(_ box: CGRect, top: Int, bandHeight: Int, imageHeight: Int) -> Bool {
+        let t = CGFloat(top), b = CGFloat(top + bandHeight)
+        let topInterior = top > 0, bottomInterior = top + bandHeight < imageHeight
+        return (topInterior && box.minY < t + edge) || (bottomInterior && box.maxY > b - edge)
+    }
+
+    /// The merged page and the readings rule 4 set aside.
+    public struct Merged: Equatable {
+        public var lines: [OCRLine]
+        public var alternates: [OCRLine]
+    }
+
+    /// Merges the whole-image pass with the band passes (boxes already in full-image pixels):
+    /// 1. every whole-pass line is kept verbatim and in order, first;
+    /// 2. a band line cut by an interior band edge is dropped;
+    /// 3. an uncut band line is added only when the whole-pass lines cover less than half its box;
+    /// 4. two added lines from different bands that overlap at least half the smaller box are one
+    ///    line: the reading whose centre is farther from its band's edges is kept, and the other,
+    ///    when its text differs, goes to `alternates` (a duplicate between two lines of a
+    ///    multi-line secret would break the cross-line match). Any two bands, not only adjacent
+    ///    ones: the last band is anchored to the bottom, so it can sit a few pixels below the band
+    ///    before it and one line can be held by three bands (BandsDifferentialTests found it);
+    /// 5. a cut line that no kept line covers by at least half (a line taller than the overlap,
+    ///    which is cut in every band) is kept with confidence 0, so mask paints it and the text
+    ///    path drops it at the floor.
+    /// Added lines follow the whole pass in band order; every consumer sorts.
+    public static func merge(whole: [OCRLine], bands: [(top: Int, lines: [OCRLine])], imageHeight: Int,
+                             bandHeight: Int = height) -> Merged {
+        let wholeBoxes = whole.map(\.bbox)
+        typealias Added = (line: OCRLine, band: Int, margin: CGFloat)
+        var added: [Added] = []
+        var alternates: [OCRLine] = []
+        var cut: [OCRLine] = []
+        for (k, band) in bands.enumerated() {
+            let top = CGFloat(band.top), bottom = CGFloat(band.top + bandHeight)
+            for line in band.lines {
+                if isCut(line.bbox, top: band.top, bandHeight: bandHeight, imageHeight: imageHeight) {
+                    cut.append(line)
+                    continue
+                }
+                guard coveredShare(line.bbox, by: wholeBoxes) < 0.5 else { continue }
+                let this: Added = (line, k, min(line.bbox.midY - top, bottom - line.bbox.midY))
+                if let j = added.firstIndex(where: { $0.band != k && overlapsHalf($0.line.bbox, line.bbox) }) {
+                    // Ties keep the earlier band's reading, so the result does not depend on
+                    // floating-point noise in the margins.
+                    let (keep, drop): (Added, Added) = this.margin > added[j].margin ? (this, added[j]) : (added[j], this)
+                    if drop.line.text != keep.line.text { alternates.append(drop.line) }
+                    added[j] = keep
+                    continue
+                }
+                added.append(this)
+            }
+        }
+        var lines = whole + added.map(\.line)
+        let kept = lines.map(\.bbox)
+        for var fragment in cut where coveredShare(fragment.bbox, by: kept) < 0.5 {
+            fragment.confidence = 0
+            lines.append(fragment)
+        }
+        return Merged(lines: lines, alternates: alternates)
+    }
+
+    /// Share of `box`'s area under the exact union of `by` (ReadCoverage's union, so overlapping
+    /// boxes are not counted twice). A box with no usable area counts as covered.
+    static func coveredShare(_ box: CGRect, by: [CGRect]) -> CGFloat {
+        guard let b = ReadCoverage.usable(box) else { return 1 }
+        let clipped = by.compactMap { r -> CGRect? in
+            guard let u = ReadCoverage.usable(r) else { return nil }
+            let i = u.intersection(b)
+            return i.isNull || i.width <= 0 || i.height <= 0 ? nil : i
+        }
+        return ReadCoverage.unionArea(clipped) / (b.width * b.height)
+    }
+
+    /// Two boxes whose intersection is at least half the smaller one's area.
+    static func overlapsHalf(_ a: CGRect, _ b: CGRect) -> Bool {
+        let i = a.intersection(b)
+        guard !i.isNull, i.width > 0, i.height > 0 else { return false }
+        return i.width * i.height >= 0.5 * min(a.width * a.height, b.width * b.height)
+    }
+}

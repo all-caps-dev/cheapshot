@@ -36,8 +36,9 @@ public enum Masker {
         /// Why `mask` gave up, so a caller can pick an exit code without matching message text.
         public enum Kind: Equatable {
             /// OCR could not prove the copy safe: the blank-screenshot gate (`blankRefusal`), a
-            /// blank first read or re-read (`blankFirstReadRefusal`, `blankRereadRefusal`), or
-            /// risky text still showing after `maxRounds`. Often a cold start, so a retry may work.
+            /// blank first read or re-read (`blankFirstReadRefusal`, `blankRereadRefusal`), a thin
+            /// read (`thinRefusal`, CHE-133), or risky text still showing after `maxRounds`. Often a
+            /// cold start, so a retry may work.
             case unconfirmed
             /// Anything else: a canvas, render, encode or decode failure. A retry will not help.
             case error
@@ -632,6 +633,12 @@ public enum Masker {
     /// text at all or saw clean text that produced no box, and never names the allow command.
     static let blankRefusal = "OCR could not confirm a complete read of what looks like a screenshot, even after a retry, so nothing was masked or written; a person can approve the original from a terminal"
 
+    /// The refusal `mask` throws when the checked read is thin (`OCR.CheckedLayout.thin`): the
+    /// fast probe found text the read did not cover, even after a retry. Checked after
+    /// `refusesBlank`, so when both fire the blank refusal's text wins. Never names the allow
+    /// command.
+    static let thinRefusal = "OCR could not confirm it read all the text in this image, even after a retry, so nothing was masked or written; a person can approve the original from a terminal"
+
     /// The CHE-24 gate, pure so it can be unit-tested without Vision (MaskGateTests).
     ///
     /// A screenshot-like image whose checked read was not `.ok`, after the retry, is a likely OCR
@@ -722,6 +729,9 @@ public enum Masker {
         if refusesBlank(screenshotLike: checked.screenshotLike, retried: checked.retried, status: checked.status, boxes: firstBoxes) {
             throw Failure(message: blankRefusal, kind: .unconfirmed)
         }
+        // CHE-133 (plan 2R): a read that leaves too much of the fast probe's text unread is
+        // refused whatever the boxes: the unread rows were never flagged, so they would show.
+        if checked.thin { throw Failure(message: thinRefusal, kind: .unconfirmed) }
         // The counts the user sees match a plain `cheapshot --json` run of the same image.
         let shown = checked.lines
         let report = redactor.redact(Layout.text(shown)).report

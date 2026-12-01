@@ -158,6 +158,8 @@ final class MaskDifferentialTests: XCTestCase {
         var lines: [OCRLine]
         var phantom: OCRLine? = nil
         var phantomHome: CGRect = .zero
+        /// The thin arm (CHE-133): what the checked read reports as `thin`.
+        var thin = false
         let pixels = Pixels()
         /// How many times the scripted `floor` read ran (CHE-152's pins count it).
         var floorReads: Counter = Counter()
@@ -173,7 +175,7 @@ final class MaskDifferentialTests: XCTestCase {
             Masker.OCRSource(
                 checked: { img, f in
                     OCR.CheckedLayout(lines: Layout.render(visible(img, phantoms: false).filter { $0.confidence >= f }),
-                                      retried: false, screenshotLike: true)
+                                      retried: false, screenshotLike: true, thin: thin)
                 },
                 layout: { img in Layout.render(visible(img, phantoms: true)) },
                 plain: { img, _ in visible(img, phantoms: true) },
@@ -495,5 +497,69 @@ final class MaskDifferentialTests: XCTestCase {
     func testLargeDifferentialAgainstMain() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["CHEAPSHOT_LARGE_FUZZ"] == "1", "set CHEAPSHOT_LARGE_FUZZ=1")
         check(try differential(seed: 2_026_152, pages: 20_000), minimumRedacting: 4000)
+    }
+
+    // MARK: - CHE-133: the thin refusal only adds refusals
+
+    struct ThinCounts: CustomStringConvertible {
+        var pages = 0, thin = 0, newRefusals = 0, bothThrew = 0, notThin = 0, notThinDiffer = 0
+        var mainThrewBranchReturned = 0, wrongThrow = 0, thinReturned = 0
+        var description: String {
+            "\(pages) pages, \(thin) thin: new refusals \(newRefusals), both threw \(bothThrew); "
+                + "not thin \(notThin), different from main \(notThinDiffer); main threw and branch returned \(mainThrewBranchReturned), "
+                + "a new throw that is not the thin refusal \(wrongThrow), thin page returned \(thinReturned)"
+        }
+    }
+
+    /// Main has no thin rule (plan 2R): every page main refuses is still refused, every new
+    /// refusal is `.unconfirmed` on a page whose checked read is thin, and a page that is not thin
+    /// comes out as main's.
+    private func thinDifferential(seed: UInt64, pages: Int) throws -> ThinCounts {
+        var g = LCG(s: seed)
+        var c = ThinCounts()
+        for _ in 0..<pages {
+            let lines = page(&g)
+            var script = Script(lines: lines)
+            script.thin = g.below(2) == 0
+            // Some pages read nothing at all, so the blank refusal fires on main too.
+            if g.below(10) == 0 { script.lines = [] }
+            let image = Self.canvas(for: lines)
+            let ocr = script.ocr
+            let r = Redactor()
+            let live = Self.run { try Masker.mask(image, redactor: r, minConfidence: Self.floor, ocr: ocr) }
+            let main = Self.run { try MaskerMainCE8487D.mask(image, redactor: r, minConfidence: Self.floor, ocr: ocr) }
+            c.pages += 1
+            if script.thin { c.thin += 1 } else {
+                c.notThin += 1
+                if main != live { c.notThinDiffer += 1 }
+            }
+            switch (main, live) {
+            case (.threw, .threw): c.bothThrew += 1
+            case (.threw, .result): c.mainThrewBranchReturned += 1
+            case (.result, .threw(.unconfirmed, Masker.thinRefusal)) where script.thin: c.newRefusals += 1
+            case (.result, .threw): c.wrongThrow += 1
+            case (.result, .result):
+                if script.thin { c.thinReturned += 1 }
+            }
+        }
+        print("mask differential, thin: seed \(seed): \(c)")
+        return c
+    }
+
+    private func check(_ c: ThinCounts) {
+        XCTAssertEqual(c.mainThrewBranchReturned, 0, "the branch returned a copy where main refused")
+        XCTAssertEqual(c.wrongThrow, 0, "a new refusal is not the thin refusal on a thin page")
+        XCTAssertEqual(c.thinReturned, 0, "a thin read was masked")
+        XCTAssertEqual(c.notThinDiffer, 0, "a page that is not thin came out different from main")
+        XCTAssertGreaterThan(c.newRefusals, 0); XCTAssertGreaterThan(c.bothThrew, 0)
+    }
+
+    func testThinDifferentialAgainstMain() throws {
+        check(try thinDifferential(seed: 1330, pages: 3000))
+    }
+
+    func testLargeThinDifferentialAgainstMain() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["CHEAPSHOT_LARGE_FUZZ"] == "1", "set CHEAPSHOT_LARGE_FUZZ=1")
+        check(try thinDifferential(seed: 2_026_1330, pages: 20_000))
     }
 }

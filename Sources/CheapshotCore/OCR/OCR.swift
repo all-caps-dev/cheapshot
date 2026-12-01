@@ -106,11 +106,14 @@ public enum OCR {
 
     /// `recognizeLayout` plus the cold-start check. `retried` is true when a second pass ran;
     /// `screenshotLike` is the image heuristic most retries are gated on (a cold empty pass is
-    /// retried whatever it says, CHE-34).
+    /// retried whatever it says, CHE-34). `thin` is true when the kept pass leaves too much of
+    /// the fast probe's text unread (`ReadCoverage.isThin`), or the probe failed: mask refuses
+    /// such a read. It has no default, so every source states it.
     public struct CheckedLayout {
         public let lines: [RenderedLine]
         public let retried: Bool
         public let screenshotLike: Bool
+        public let thin: Bool
         public var status: Status { lines.isEmpty ? .empty : .ok }
     }
 
@@ -131,7 +134,8 @@ public enum OCR {
     /// or on any image when the pass was cold (CHE-34: a wide strip or a terminal over a busy
     /// wallpaper is not screenshot-like, and a cold start can drop every line there). A warm empty
     /// pass on a photo is an answer: a photo with no text is expected to come back empty. A
-    /// short, non-empty pass is retried on screenshot-like images only.
+    /// short, non-empty pass is retried on screenshot-like images only, and any pass that leaves
+    /// the fast probe's text unread (`ReadCoverage.isThin`) is retried whatever the image.
     public static func recognizeLayoutChecked(image: CGImage, minConfidence: Float) throws -> CheckedLayout {
         try recognizeLayoutChecked(image: image, minConfidence: minConfidence, budget: ReadBudget())
     }
@@ -142,33 +146,45 @@ public enum OCR {
         return try checked(
             screenshotLike: shot,
             run: { try recognizeLayout(image: image, minConfidence: minConfidence, budget: budget) },
-            probe: { try fastLineCount(image: image, minConfidence: minConfidence, budget: budget) },
+            probe: { try fastBoxes(image: image, minConfidence: minConfidence, budget: budget) },
             now: { Date().timeIntervalSinceReferenceDate })
     }
 
     /// The decision and the retry with Vision taken out, so tests can drive it with stubs.
-    /// `probe` (the fast recognizer, about 0.3 s, no Neural Engine compile) only runs when it can
-    /// change the answer: never on a warm pass that found text.
-    static func checked(screenshotLike: Bool, run: () throws -> [RenderedLine], probe: () throws -> Int?,
+    /// `probe` (the fast recognizer, about 0.1 to 0.7 s, no Neural Engine compile) runs
+    /// once on every read, after the first pass: the thin check needs its boxes whatever the
+    /// classifier or the clock say (plan 2R).
+    static func checked(screenshotLike: Bool, run: () throws -> [RenderedLine], probe: () throws -> [CGRect]?,
                         now: () -> Double) throws -> CheckedLayout {
         let t0 = now()
         let first = try run()
         let elapsed = now() - t0
-        guard try shouldRetry(firstCount: first.count, elapsed: elapsed, screenshotLike: screenshotLike, probe: probe) else {
-            return CheckedLayout(lines: first, retried: false, screenshotLike: screenshotLike)
+        let boxes = try probe()
+        guard try needsRetry(first: first, elapsed: elapsed, screenshotLike: screenshotLike, probe: boxes) else {
+            return CheckedLayout(lines: first, retried: false, screenshotLike: screenshotLike, thin: false)
         }
         // A retry that throws keeps the first answer: the first pass did not fail, it was thin.
         // A timed-out retry costs at most one deadline and never turns into a passing empty read.
         // A spent read budget is the exception: the read has run out of time, so it fails.
         let second: [RenderedLine]
         do { second = try run() } catch let f as Failure where f.outOfBudget { throw f } catch { second = [] }
-        return CheckedLayout(lines: second.count > first.count ? second : first, retried: true, screenshotLike: screenshotLike)
+        let kept = second.count > first.count ? second : first
+        return CheckedLayout(lines: kept, retried: true, screenshotLike: screenshotLike,
+                             thin: ReadCoverage.isThin(probe: boxes, read: kept.map(\.bbox)))
+    }
+
+    /// Main's trigger, unchanged and fed the probe's box count, or a thin first pass
+    /// (`ReadCoverage.isThin`, which no classifier or clock gates). Main retrying implies this
+    /// retries (`OCRRetryDifferentialTests`).
+    static func needsRetry(first: [RenderedLine], elapsed: Double, screenshotLike: Bool, probe: [CGRect]?) throws -> Bool {
+        try shouldRetry(firstCount: first.count, elapsed: elapsed, screenshotLike: screenshotLike, probe: { probe?.count })
+            || ReadCoverage.isThin(probe: probe, read: first.map(\.bbox))
     }
 
     /// Retry when a pass read as empty on a screenshot-like image or cold on any image (CHE-34),
     /// or when a cold pass on a screenshot-like image came back well short of the fast probe's
-    /// line count. An empty pass needs no probe. Only a spent read budget escapes the probe (see
-    /// `fastLineCount`). `checked` runs at most one retry, whatever this says.
+    /// line count. An empty pass needs no probe count. Only a spent read budget escapes the probe
+    /// (see `fastBoxes`). `checked` runs at most one retry, whatever this says.
     static func shouldRetry(firstCount: Int, elapsed: Double, screenshotLike: Bool, probe: () throws -> Int?) throws -> Bool {
         if firstCount == 0 { return screenshotLike || elapsed >= coldSeconds }
         guard screenshotLike else { return false }
@@ -176,16 +192,16 @@ public enum OCR {
         return Double(firstCount) < shortRatio * Double(p)
     }
 
-    /// Line count from the fast recognizer: no language correction, no Neural Engine compile.
-    /// Used only as a cross-check of a cold accurate pass; its text is never output (it misreads
-    /// IPs as "192. 168. 42.17", which would slip past redaction).
-    static func fastLineCount(image: CGImage, minConfidence: Float, budget: ReadBudget) throws -> Int? {
+    /// The fast recognizer's whole-image boxes: no language correction, no Neural Engine compile,
+    /// never banded. Used only to check a read's coverage; its text never leaves this function
+    /// (it misreads IPs as "192. 168. 42.17", which would slip past redaction).
+    static func fastBoxes(image: CGImage, minConfidence: Float, budget: ReadBudget) throws -> [CGRect]? {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .fast
         request.usesLanguageCorrection = false
-        // A failed or timed-out probe only means "no retry for a short pass". A spent read budget
-        // is rethrown: the read has run out of time and must fail, not return its first pass late.
-        do { return try perform(request, on: image, minConfidence: minConfidence, roi: nil, budget: budget).count }
+        // A failed or timed-out probe is nil, which is thin. A spent read budget is rethrown: the
+        // read has run out of time and must fail, not return its first pass late.
+        do { return try perform(request, on: image, minConfidence: minConfidence, roi: nil, budget: budget).map(\.bbox) }
         catch let f as Failure where f.outOfBudget { throw f }
         catch { return nil }
     }

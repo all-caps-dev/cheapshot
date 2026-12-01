@@ -361,7 +361,7 @@ final class MaskRereadTests: XCTestCase {
 
     /// An OCR source that reads nothing anywhere, with the checked read's flags as given.
     private func blankSource(retried: Bool, screenshotLike: Bool) -> Masker.OCRSource {
-        Masker.OCRSource(checked: { _, _ in OCR.CheckedLayout(lines: [], retried: retried, screenshotLike: screenshotLike) },
+        Masker.OCRSource(checked: { _, _ in OCR.CheckedLayout(lines: [], retried: retried, screenshotLike: screenshotLike, thin: false) },
                          layout: { _ in [] }, plain: { _, _ in [] }, floor: { _, _ in [] })
     }
 
