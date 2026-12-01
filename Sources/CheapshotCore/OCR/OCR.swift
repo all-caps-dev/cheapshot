@@ -264,8 +264,13 @@ public enum OCR {
     /// and its own seconds) on a banded one (R2-2). The band requests run warm after it, so
     /// counting their time would call every tall read cold, and their lines would hide a short
     /// whole pass. The empty branch also reads the full pass: a banded pass that is empty means the
-    /// whole pass was empty too, so that only adds retries. Main retrying on its read implies this
-    /// retries (`OCRRetryDifferentialTests`).
+    /// whole pass was empty too, so that only adds retries. On an unbanded read, main retrying
+    /// implies this retries (`OCRRetryDifferentialTests`). On a banded read main's trigger is fed
+    /// the whole-image request's own count and seconds, taken before main's monospace region
+    /// re-reads, which main's clock and count also covered; the cold starts measured (25 to 41 s)
+    /// all land on that request. The one case where main retries and this may not is a warm whole
+    /// request within a region re-read's time (about 0.2 to 0.6 s) of 3 s on a page with
+    /// monospace runs; there the thin check still applies.
     static func needsRetry(first: [RenderedLine], elapsed: Double, whole: WholeRead? = nil, screenshotLike: Bool,
                            probe: [CGRect]?) throws -> Bool {
         let main = whole ?? WholeRead(count: first.count, elapsed: elapsed)

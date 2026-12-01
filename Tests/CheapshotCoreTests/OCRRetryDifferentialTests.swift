@@ -3,7 +3,9 @@
 // so no Vision call runs.
 //
 // Rule: nothing gets less strict. Wherever main retried, the branch retries, on an unbanded read and
-// on a banded one, where main's read is the whole-image request (R2-2); wherever main's probe
+// on a banded one, where main's read is the whole-image request (R2-2; its count and seconds are
+// taken before main's monospace region re-reads, so a warm request within about 0.6 s of 3 s on
+// a page with monospace runs is outside this claim); wherever main's probe
 // threw, the branch's does. Wherever main's gate refused, the branch's refuses. The new trues are
 // exactly the ones the cards name, and the counts are printed.
 import XCTest
