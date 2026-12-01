@@ -79,7 +79,14 @@ export function ocrArgs(input: OcrInput, env: NodeJS.ProcessEnv = process.env): 
   const args = ["--json", ALL_RULES];
   if (input.raw) args.push("--raw");
   if (input.min_confidence !== undefined) args.push("--min-conf", String(input.min_confidence));
-  if (input.pages !== undefined) { parsePages(input.pages); args.push("--pages", input.pages); }
+  if (input.pages !== undefined) {
+    // An explicit range skips the page-count probe, so the cap is enforced here (audit P1 #5).
+    const { lo, hi } = parsePages(input.pages);
+    if (hi - lo + 1 > PAGE_CAP) {
+      throw new Error(`pages ${JSON.stringify(input.pages)} spans ${hi - lo + 1} pages; cheapshot_ocr reads at most ${PAGE_CAP} pages at once. Ask for a narrower range, for example "${lo}-${lo + PAGE_CAP - 1}".`);
+    }
+    args.push("--pages", input.pages);
+  }
   if (hasPaths) {
     const paths = input.paths as string[];
     // assertNotOption is the guard: no path can start with "-", so none can parse as a flag.

@@ -11,6 +11,7 @@ const fakeBin = path.resolve(here, "..", "..", "test", "fake-bin", "cheapshot");
 beforeEach(() => {
   process.env.CHEAPSHOT_BIN = fakeBin;
   delete process.env.FAKE_EXIT;
+  delete process.env.FAKE_SLEEP;
 });
 
 test("run: exit 0 resolves with the JSON on stdout", async () => {
@@ -95,4 +96,13 @@ test("run: a current binary takes --all-rules with no retry; other exit 2 errors
     delete process.env.FAKE_STDERR;
     delete process.env.FAKE_EXIT;
   }
+});
+
+test("run: a run past the timeout is stopped and says so (audit P1 #6)", async () => {
+  process.env.FAKE_SLEEP = "3";
+  const started = Date.now();
+  const r = await runCheapshot(["--json", "/tmp/shot.png"], 300);
+  assert.ok(Date.now() - started < 2500, "the run was not stopped at the timeout");
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /timed out after 0.3 s and was stopped/);
 });

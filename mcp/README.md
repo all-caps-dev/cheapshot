@@ -24,7 +24,7 @@ Claude Code users get this for free from the cheapshot plugin (`claude plugin in
 
 | Tool | Arguments | Returns |
 |---|---|---|
-| `cheapshot_ocr` | One of `paths` (string[], absolute) or `newest` ({`dir` required; `count` integer >= 1, default 1}); optional `raw` (boolean, refused unless `CHEAPSHOT_ALLOW_RAW=1` is set for the server), `min_confidence` (0 to 1, default 0.3), `pages` ("N" or "N-M", PDFs only) | Redacted text; `structuredContent` is the binary's `--json` payload (`results[]` with `text`, `lines[]` with `bbox`, PDF `source` and `pages`) |
+| `cheapshot_ocr` | One of `paths` (string[], absolute) or `newest` ({`dir` required; `count` integer >= 1, default 1}); optional `raw` (boolean, refused unless `CHEAPSHOT_ALLOW_RAW=1` is set for the server), `min_confidence` (0 to 1, default 0.3), `pages` ("N" or "N-M", PDFs only, at most 20 pages) | Redacted text; `structuredContent` is the binary's `--json` payload (`results[]` with `text`, `lines[]` with `bbox`, PDF `source` and `pages`) |
 | `cheapshot_video` | `path` (required); optional `scene` (0 to 1, default 0.25), `max_frames` (integer >= 1, default 200), `dedupe` (0 to 1, default 0.90), `raw` (boolean, same opt-in) | Timestamped transcript; `structuredContent` is the `--json` payload with `segments[]` |
 | `cheapshot_ledger` | `days` (integer >= 1, optional; default all time), `by_mode` (boolean, optional) | The ledger summary as text and as `structuredContent`. With `by_mode`, one extra text line per mode and a `modes` array in the payload |
 
@@ -32,7 +32,7 @@ Resource `cheapshot://ledger` returns the same summary as JSON.
 
 `by_mode` splits the same window into video, image and pdf, biggest saving first. Ask for it before turning the total into money: a screenshot is spend that would really have been paid, a video frame is one of thousands nobody was going to upload individually, and the video share is usually most of the total.
 
-A PDF over 20 pages needs a `pages` range; the tool refuses to dump the whole document.
+A PDF over 20 pages needs a `pages` range of at most 20 pages; the tool refuses to dump the whole document, and refuses a wider range. One binary run that takes longer than 10 minutes is stopped and returned as an error.
 
 ## Environment
 
