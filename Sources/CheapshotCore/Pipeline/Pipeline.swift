@@ -229,15 +229,71 @@ public enum Pipeline {
     /// image's own size, and differs only for a file whose reader reports another size (an SVG).
     public static func readImage(_ image: CGImage, pixelSize: (width: Int, height: Int)? = nil,
                                  redaction: Redaction, minConfidence: Float) throws -> ImageRead {
-        let checked = try OCR.recognizeLayoutChecked(image: image, minConfidence: minConfidence)
-        let rendered = checked.lines
-        let (text, report) = redact(Layout.text(rendered), with: redaction)
+        // One read, one budget: the checked banded read and, on a banded image, the guard's
+        // unbanded layout read below.
+        let budget = ReadBudget()
+        let checked = try OCR.recognizeLayoutChecked(image: image, minConfidence: minConfidence, banded: true, budget: budget)
+        var rendered = checked.lines
+        var (text, report) = redact(Layout.text(rendered), with: redaction)
+        // CHE-133 text path guard: a line the bands added can sit between two lines a cross-line
+        // rule matched on main's unbanded page and break the match. So on a banded image, main's
+        // page is read and redacted too; if any line main's redaction altered shows in the banded
+        // output, or the banded output lacks a line main's redaction wrote (whitespace aside),
+        // main's output is emitted instead.
+        if redaction.isRedacting, !Bands.plan(height: image.height).isEmpty {
+            let main = try OCR.recognizeLayout(image: image, minConfidence: minConfidence, banded: false, budget: budget)
+            let mainRaw = Layout.text(main)
+            let mainRedacted = redact(mainRaw, with: redaction)
+            if bandsShow(mainRaw: mainRaw, mainRedacted: mainRedacted.text, bandedRedacted: text) {
+                rendered = main
+                (text, report) = mainRedacted
+            }
+        }
         let size = pixelSize ?? (image.width, image.height)
         return ImageRead(text: text, report: report, lines: redactLines(rendered, matching: text, with: redaction),
                          width: size.width, height: size.height,
                          imageTokens: Tokens.image(width: size.width, height: size.height),
                          textTokens: Tokens.text(text), redacted: redaction.isRedacting,
                          retried: checked.retried, screenshotLike: checked.screenshotLike)
+    }
+
+    /// True when main's page must be emitted: a line main's redaction altered appears as a line of
+    /// the banded redacted text, or a line main's redaction wrote appears in it fewer times than
+    /// main wrote it (second review S1: the pages are separate reads, so the banded page can spell
+    /// an altered line one glyph differently and dodge the first check; a page that redacted
+    /// what main redacted carries the same written lines). Lines are compared with whitespace
+    /// runs collapsed and the ends trimmed: inside a monospace run the
+    /// render indents each line from the run's own left edge and cell width, and the bands can
+    /// add a line that moves both, so the same row can carry a different indent on each page.
+    /// Altered lines are found index by index when main's raw and redacted pages have the same
+    /// line count. Otherwise (a rule that ate a newline) they are the raw lines that occur more
+    /// often in the raw page than in the redacted one, counted as a multiset, so a line altered in
+    /// one place and left as it was in another still counts; the written lines are the surplus the
+    /// other way. Lines split on the Character "\n", as `redactLines` does.
+    static func bandsShow(mainRaw: String, mainRedacted: String, bandedRedacted: String) -> Bool {
+        func squeeze(_ line: String) -> String { line.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+        func split(_ s: String) -> [String] { s.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) }
+        let raw = split(mainRaw), red = split(mainRedacted)
+        let altered: Set<String>
+        var written: [String: Int] = [:]   // each line main's redaction wrote, squeezed, and how often
+        if raw.count == red.count {
+            let pairs = zip(raw, red).filter { $0 != $1 }
+            altered = Set(pairs.map(\.0))
+            for (_, line) in pairs { written[squeeze(line), default: 0] += 1 }
+        } else {
+            var left: [String: Int] = [:]
+            for line in raw { left[line, default: 0] += 1 }
+            for line in red { left[line, default: 0] -= 1 }
+            altered = Set(left.filter { $0.value > 0 }.map(\.key))
+            for (line, n) in left where n < 0 { written[squeeze(line), default: 0] += -n }
+        }
+        guard !altered.isEmpty || !written.isEmpty else { return false }
+        let shown = Set(altered.map(squeeze))
+        let banded = split(bandedRedacted).map(squeeze)
+        if banded.contains(where: { shown.contains($0) }) { return true }
+        // Every written line must appear in the banded page at least as often as main wrote it.
+        for line in banded where written[line] != nil { written[line]! -= 1 }
+        return written.values.contains { $0 > 0 }
     }
 
     // MARK: - PDFs

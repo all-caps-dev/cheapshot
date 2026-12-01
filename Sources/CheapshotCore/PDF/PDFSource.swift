@@ -122,7 +122,7 @@ public enum PDFSource {
         let (w, h) = size
         let string = page.string ?? ""
         let image = try render(page, width: w, height: h)
-        let lines = try OCR.recognizeLayout(image: image, minConfidence: minConfidence)
+        let lines = try OCR.recognizeLayout(image: image, minConfidence: minConfidence, banded: false)
         if !forceOCR, string.filter({ !$0.isWhitespace }).count >= scanLaneThreshold,
            layerMisses(layer: string, ocrLines: lines.map(\.text)) == 0 {
             let bounds = page.bounds(for: .mediaBox)

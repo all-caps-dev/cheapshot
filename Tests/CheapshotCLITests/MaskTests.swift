@@ -508,7 +508,8 @@ extension MaskTests {
             let ocr = Masker.OCRSource(
                 checked: { _, _ in OCR.CheckedLayout(lines: rendered, retried: true, screenshotLike: true, thin: true) },
                 layout: { _ in rendered }, plain: { _, _ in [line] },
-                floor: { _, _ in [] })
+                bandedLayout: { _ in rendered }, bandedPlain: { img, _ in OCRResult(lines: [line], width: img.width, height: img.height) },
+                floor: { _, _ in [] }, mainFloor: { _, _ in [] })
             return try Masker.mask(image, redactor: redactor, minConfidence: floor, ocr: ocr)
         }
         let r = await run(["mask", fx.url.path])
@@ -561,7 +562,10 @@ extension MaskTests {
         let blank = try makeBlankFixture(width: 100, height: 100, name: "blank-cold.png")
         XCTAssertFalse(OCR.isScreenshotLike(try Masker.loadPixels(path: blank.path)))
         let ocr = Masker.OCRSource(checked: { _, _ in OCR.CheckedLayout(lines: [], retried: true, screenshotLike: false, thin: false) },
-                                   layout: { _ in [] }, plain: { _, _ in [] }, floor: { _, _ in [] })
+                                   layout: { _ in [] }, plain: { _, _ in [] },
+                                   // Never read: the image is under one band (CHE-133).
+                                   bandedLayout: { _ in [] }, bandedPlain: { img, _ in OCRResult(lines: [], width: img.width, height: img.height) },
+                                   floor: { _, _ in [] }, mainFloor: { _, _ in [] })
         let r = await runScripted(["mask", blank.path], ocr: ocr)
         XCTAssertEqual(r.code, 1, "a retried blank read must fail closed: \(r.out)")
         XCTAssertTrue(r.err.contains("could not confirm a complete read"), r.err)
@@ -586,7 +590,9 @@ extension MaskTests {
             // The first layout call is the read of the original; every later one is a re-read.
             layout: { _ in reads.layout += 1; return reads.layout == 1 ? Layout.render(lines) : [] },
             plain: { _, _ in reads.layout == 1 ? lines : [] },
-            floor: { _, _ in [] })
+            // Never read: the image is under one band (CHE-133).
+            bandedLayout: { _ in [] }, bandedPlain: { img, _ in OCRResult(lines: [], width: img.width, height: img.height) },
+            floor: { _, _ in [] }, mainFloor: { _, _ in [] })
         let out = tmp.appendingPathComponent("reread-masked.png")
         let r = await runScripted(["mask", "--out", out.path, shot.path], ocr: ocr)
         XCTAssertEqual(r.code, 1, "a blank re-read must fail closed: \(r.out)")

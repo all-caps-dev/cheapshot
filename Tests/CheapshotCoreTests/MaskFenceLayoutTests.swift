@@ -167,7 +167,8 @@ final class MaskFenceLayoutTests: XCTestCase {
             // A re-read sees the two lines the hit left showing, as Vision would on the masked
             // copy; an all-empty re-read with those lines unpainted is refused since CHE-64.
             layout: { _ in Layout.render([lines[2], lines[3]]) }, plain: { _, _ in [] },
-            floor: { _, _ in [] })   // main's loop on purpose: this test is about the first round
+            bandedLayout: { _ in [] }, bandedPlain: { img, _ in OCRResult(lines: [], width: img.width, height: img.height) },
+            floor: { _, _ in [] }, mainFloor: { _, _ in [] })   // main's loop on purpose: this test is about the first round
         let ctx = try XCTUnwrap(CGContext(data: nil, width: 300, height: 120, bitsPerComponent: 8, bytesPerRow: 0,
                                           space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))

@@ -82,7 +82,8 @@ final class MaskGateTests: XCTestCase {
         return Masker.OCRSource(
             checked: { _, _ in OCR.CheckedLayout(lines: rendered, retried: true, screenshotLike: true, thin: thin) },
             layout: { _ in rendered }, plain: { _, _ in lines },
-            floor: { _, _ in [] })
+            bandedLayout: { _ in rendered }, bandedPlain: { img, _ in OCRResult(lines: lines, width: img.width, height: img.height) },
+            floor: { _, _ in [] }, mainFloor: { _, _ in [] })
     }
 
     func refusal(_ ocr: Masker.OCRSource) throws -> Masker.Failure? {
@@ -121,5 +122,60 @@ final class MaskGateTests: XCTestCase {
         XCTAssertFalse(Masker.thinRefusal.contains("cheapshot allow"))
         XCTAssertTrue(Masker.thinRefusal.contains("a person can approve the original from a terminal"))
         XCTAssertNotEqual(Masker.thinRefusal, Masker.blankRefusal)
+    }
+
+    // MARK: - Main's text page on a banded image (CHE-133, second review S2)
+
+    /// Taller than one band, so `mask` reads the banded passes and main's unbanded page.
+    func tallPage() throws -> CGImage {
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: 400, height: 1200, bitsPerComponent: 8, bytesPerRow: 0,
+                                          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: 400, height: 1200))
+        return try XCTUnwrap(ctx.makeImage())
+    }
+
+    var cleanLine: [OCRLine] {
+        [OCRLine(text: "nothing to see here", bbox: CGRect(x: 10, y: 900, width: 200, height: 16), confidence: 0.9)]
+    }
+
+    /// Main painted every hit on its unbanded floor page (its text output page). On a banded image
+    /// `checked` and `floor` are banded pages, so main's page is read too: a hit only it holds is
+    /// still painted. The control, the same source with main's page clean, paints nothing.
+    func testAHitOnlyOnMainsUnbandedPageIsPaintedOnABandedImage() throws {
+        var ocr = source(cleanLine, thin: false)
+        let control = try Masker.mask(try tallPage(), redactor: Redactor(), minConfidence: 0.3, ocr: ocr)
+        XCTAssertTrue(control.boxes.isEmpty)
+        let secret = secretLine
+        ocr.mainFloor = { _, f in
+            XCTAssertEqual(f, 0.3)
+            return Layout.render(secret)
+        }
+        let r = try Masker.mask(try tallPage(), redactor: Redactor(), minConfidence: 0.3, ocr: ocr)
+        XCTAssertTrue(r.boxes.contains { $0.rect.intersects(secret[0].bbox) }, "main's page held the hit")
+    }
+
+    /// An image no taller than one band reads exactly main's passes: main's page is not read again.
+    func testMainsPageIsNotReadAgainOnAnUnbandedImage() throws {
+        var ocr = source(secretLine, thin: false)
+        ocr.mainFloor = { _, _ in XCTFail("an unbanded image already reads main's page as `checked`"); return [] }
+        XCTAssertFalse(try Masker.mask(try page(), redactor: Redactor(), minConfidence: 0.3, ocr: ocr).boxes.isEmpty)
+    }
+
+    /// The CHE-152 re-read round reads main's page of the masked copy as well as the banded one,
+    /// as main did: a faint line inside paint sends the round to the floor read, and the hit main's
+    /// page of the masked copy holds is painted before the round may end.
+    func testTheFloorRoundAlsoReadsMainsPageOfTheMaskedCopy() throws {
+        let faint = OCRLine(text: "faint", bbox: CGRect(x: 10, y: 600, width: 60, height: 16), confidence: 0.1)
+        var ocr = source(cleanLine + [faint], thin: false)
+        let secret = secretLine
+        var calls = 0
+        ocr.mainFloor = { _, _ in
+            calls += 1
+            // Clean on the original; the masked copy's page shows the hit (the faint line reordered it).
+            return calls == 1 ? Layout.render(self.cleanLine) : Layout.render(secret)
+        }
+        let r = try Masker.mask(try tallPage(), redactor: Redactor(), minConfidence: 0.3, ocr: ocr)
+        XCTAssertGreaterThanOrEqual(calls, 2, "the floor round read main's page of the masked copy")
+        XCTAssertTrue(r.boxes.contains { $0.rect.intersects(secret[0].bbox) })
     }
 }
