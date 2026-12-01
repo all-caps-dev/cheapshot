@@ -1,0 +1,4 @@
+vault service [VAULT_TOKEN]
+vault batch [VAULT_TOKEN]
+vault recovery [VAULT_TOKEN]
+too short for the rule: hvs.abc and the bare prefix hvs. alone

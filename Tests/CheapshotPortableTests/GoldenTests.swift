@@ -20,7 +20,7 @@ final class GoldenTests: XCTestCase {
         let expectedDir = root.appendingPathComponent("expected")
         let names = try FileManager.default.contentsOfDirectory(atPath: casesDir.path)
             .filter { $0.hasSuffix(".txt") }.sorted()
-        XCTAssertEqual(names.count, 65, "expected 65 golden cases, found \(names.count)")
+        XCTAssertEqual(names.count, 66, "expected 66 golden cases, found \(names.count)")
         let redactor = Redactor()
         for name in names {
             let input = try String(contentsOf: casesDir.appendingPathComponent(name), encoding: .utf8)
@@ -28,6 +28,19 @@ final class GoldenTests: XCTestCase {
             let got = redactor.redact(Self.assemble(input).trimmingTrailingNewline()).text
             XCTAssertEqual(got, expected.trimmingTrailingNewline(), "golden case \(name)")
         }
+    }
+
+    /// Every built-in rule redacts something in at least one golden case, so a rule cannot ship
+    /// with no assertion anywhere (audit P1 #8: VAULT_TOKEN had none until 66-vault-tokens).
+    func testEveryBuiltInRuleHasAGoldenCase() throws {
+        let root = try XCTUnwrap(Bundle.module.url(forResource: "Golden", withExtension: nil))
+        let expectedDir = root.appendingPathComponent("expected")
+        let all = try FileManager.default.contentsOfDirectory(atPath: expectedDir.path)
+            .filter { $0.hasSuffix(".txt") }
+            .map { try String(contentsOf: expectedDir.appendingPathComponent($0), encoding: .utf8) }
+            .joined(separator: "\n")
+        let missing = RuleCatalog.names.filter { !all.contains("[\($0)]") }
+        XCTAssertEqual(missing, [], "built-in rules with no golden case: \(missing)")
     }
 
     /// Proves the marker is load-bearing: a marked case redacted as committed (marker left in)
