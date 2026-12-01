@@ -264,9 +264,9 @@ final class OptionsTests: XCTestCase {
 
 // MARK: - cheapshot redact (CHE-74)
 //
-// Swift. These tests call Options.parseRedact directly. The parser exists on its own in this
-// PR; the `redact` subcommand is wired into Options.parse together with its Runner dispatch
-// in the next PR (CHE-75), so `cheapshot redact ...` still reads files until then.
+// Swift. These tests call Options.parseRedact directly. The parser exists on its own; the
+// `redact` subcommand is wired into Options.parse together with its Runner dispatch in CHE-75.
+// Until then Options.parse refuses the word (testRedactWordIsRefusedUntilBuilt).
 import CheapshotCore
 
 extension OptionsTests {
