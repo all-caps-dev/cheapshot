@@ -413,6 +413,11 @@ grep -qF "$msg" "$err" && pass "empty + retried: user message also on stderr" ||
 grep -q -- '--note-passthrough' "$FAKE_LOG" && fail "empty + retried: a deny is not a pass-through" || pass "empty + retried: not recorded as a pass-through"
 fresh
 o=$(input /tmp/shot.png | CHEAPSHOT_STRICT=1 FAKE_RAW="$(ocr_result '"empty"' true '')" run_hook 2>/dev/null); denied "strict: empty + retried"
+# 9d-a2. CHE-34: empty + retried on an image the classifier does NOT call a screenshot (a cold
+# blank strip). The binary now emits this cell; it must deny, never take the photo pass.
+fresh
+o=$(input /tmp/shot.png | FAKE_RAW="$(ocr_result '"empty"' true '' false)" run_hook 2>/dev/null); denied "empty + retried, not screenshot-like"
+grep -q -- '--note-passthrough' "$FAKE_LOG" && fail "empty + retried, not screenshot-like: a deny is not a pass-through" || pass "empty + retried, not screenshot-like: not recorded as a pass-through"
 # 9d-b. an older binary (no ocr_status, no retried) with empty text: it cannot say whether OCR
 # failed, so the hook keeps the pixels out and asks for an update or a person's allow.
 fresh
