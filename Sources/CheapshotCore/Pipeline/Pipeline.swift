@@ -201,9 +201,10 @@ public enum Pipeline {
         /// False only for a `.raw` read: then `text` and `lines` are exactly what OCR read.
         public var redacted: Bool
         /// The cold-start check (v0.6.0, OCR.recognizeLayoutChecked): `retried` is true when a
-        /// second OCR pass ran; `screenshotLike` is the image heuristic the retry was gated on.
-        /// `status` `.empty` with `retried` is a screenshot-like image that still read blank, a
-        /// likely OCR failure, not a photo. Callers must not treat the two alike.
+        /// second OCR pass ran; `screenshotLike` is the image heuristic most retries are gated on.
+        /// `status` `.empty` with `retried` is a screenshot-like image, or any image read cold
+        /// (CHE-34), that still read blank, a likely OCR failure, not a photo. Callers must not
+        /// treat the two alike.
         public var retried: Bool
         public var screenshotLike: Bool
         public var status: OCR.Status { lines.isEmpty ? .empty : .ok }

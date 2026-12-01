@@ -454,7 +454,7 @@ public enum CLI {
         let result: MaskResult
         do {
             let image = try Masker.loadPixels(path: path)
-            result = try Masker.mask(image, redactor: redactor, minConfidence: opts.minConfidence)
+            result = try maskForFile(image, redactor, opts.minConfidence)
         } catch { return fail("\(error)") }
 
         let dest = out.map { URL(fileURLWithPath: absolutePath($0)) } ?? defaultMaskURL(for: path, io)
@@ -650,6 +650,13 @@ public enum CLI {
          "pages": read.document.pages.map { ["n": $0.n, "lane": $0.lane.rawValue,   // page lines already redacted
                                              "width": $0.width, "height": $0.height,
                                              "lines": lineJSON(alreadyRedacted: $0.lines)] as [String: Any] }]
+    }
+
+    /// The masker `mask` runs, swappable so a test can hand it a scripted OCR source (CHE-34,
+    /// CHE-64) with no real Vision failure.
+    // test seam; swapped and restored by MaskTests
+    nonisolated(unsafe) static var maskForFile: (CGImage, Redactor, Float) throws -> MaskResult = {
+        try Masker.mask($0, redactor: $1, minConfidence: $2)
     }
 
     // MARK: - --clipboard

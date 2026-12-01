@@ -190,4 +190,213 @@ final class MaskRereadTests: XCTestCase {
             XCTAssertEqual(script.floorReads.n, 2, "one floor read in each round that found nothing fresh with a phantom")
         }
     }
+
+    // MARK: - CHE-64: an all-empty re-read proves nothing
+
+    /// `script`'s OCR counted (and blanked) through `calls`, run through the live `mask`.
+    private func runCounted(_ script: MaskDifferentialTests.Script, _ r: Redactor,
+                            _ calls: MaskDifferentialTests.Calls) throws -> (result: MaskResult, showing: [String], leaks: [String]) {
+        let image = MaskDifferentialTests.canvas(for: script.lines)
+        let result = try Masker.mask(image, redactor: r, minConfidence: Self.floor,
+                                     ocr: MaskDifferentialTests.counted(script.ocr, calls))
+        return (result, script.visible(result.image, phantoms: false).map(\.text), leaks(script, result.image, r))
+    }
+
+    private func assertUnconfirmed(_ message: String, _ body: () throws -> Any, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertThrowsError(try body(), file: file, line: line) { error in
+            guard let f = error as? Masker.Failure else { return XCTFail("not a Masker.Failure: \(error)", file: file, line: line) }
+            XCTAssertEqual(f.kind, .unconfirmed, file: file, line: line)
+            XCTAssertEqual(f.message, message, file: file, line: line)
+        }
+    }
+
+    /// Every re-read comes back empty while lines the first read saw sit outside paint: the round
+    /// is re-run once, still empty, so `mask` throws. On main the empty round returned the copy
+    /// with `alpha` and `charlie1` showing. Pins the bound: exactly one extra pass set (layout
+    /// 3, plain 6 against main's 2 and 4), the checked read once, no floor read.
+    func testAnAllEmptyReReadWithTextOutsidePaintIsReRunOnceThenRefused() throws {
+        let calls = MaskDifferentialTests.Calls()
+        calls.blankFrom = 1
+        assertUnconfirmed(Masker.blankRereadRefusal) { try self.runCounted(self.oneColumn(phantom: false), try self.spanRule(), calls) }
+        XCTAssertEqual(calls.checked, 1)
+        XCTAssertEqual(calls.layout, 3, "the first read, the empty round, one re-run")
+        XCTAssertEqual(calls.plain, 6)
+        XCTAssertEqual(calls.floor, 0)
+    }
+
+    /// One empty re-read, then Vision answers again: the re-run's passes carry the round on, so
+    /// the hit is painted and the loop ends a round later with nothing left showing. Main, on
+    /// the same script, returns in round 1 with the hit still showing.
+    func testOneEmptyReReadIsReRunAndTheRoundGoesOn() throws {
+        let script = oneColumn(phantom: false)
+        let calls = MaskDifferentialTests.Calls()
+        calls.blank = [1]
+        let (result, showing, bad) = try runCounted(script, try spanRule(), calls)
+        XCTAssertEqual(result.rounds, 2, "showing \(showing)")
+        XCTAssertFalse(showing.contains("alpha"), "showing \(showing)")
+        XCTAssertFalse(showing.contains("charlie1"), "showing \(showing)")
+        XCTAssertEqual(bad, [])
+        XCTAssertEqual(calls.checked, 1)
+        XCTAssertEqual(calls.layout, 4, "the first read, the empty round, its re-run, round 2")
+
+        let mainCalls = MaskDifferentialTests.Calls()
+        mainCalls.blank = [1]
+        let image = MaskDifferentialTests.canvas(for: script.lines)
+        let main = try MaskerMainCE8487D.mask(image, redactor: try spanRule(), minConfidence: Self.floor,
+                                              ocr: MaskDifferentialTests.counted(script.ocr, mainCalls))
+        XCTAssertEqual(main.rounds, 1)
+        XCTAssertTrue(script.visible(main.image, phantoms: false).map(\.text).contains("alpha"), "main took the empty round as an answer")
+    }
+
+    /// The re-run is once per `mask` call, not once per round: a second empty round later in the
+    /// same call, with text still outside paint, throws without another re-run.
+    func testTheReRunIsOncePerMaskCallNotPerRound() throws {
+        let calls = MaskDifferentialTests.Calls()
+        calls.blank = [1, 3]
+        assertUnconfirmed(Masker.blankRereadRefusal) { try self.runCounted(self.oneColumn(phantom: false), try self.spanRule(), calls) }
+        XCTAssertEqual(calls.checked, 1)
+        XCTAssertEqual(calls.layout, 4, "the first read, round 1 and its one re-run, round 2 with no re-run")
+        XCTAssertEqual(calls.plain, 8)
+    }
+
+    /// Every line the first read saw was painted, so an empty re-read is the answer: `mask`
+    /// returns in round 1 with no re-run, as on main.
+    func testAnEmptyReReadAfterEverythingWasPaintedReturns() throws {
+        let script = MaskDifferentialTests.Script(lines: [prose(MaskDifferentialTests.password, row: 0),
+                                                          prose(MaskDifferentialTests.mail, row: 1)])
+        for blankFrom in [nil, 1] as [Int?] {
+            let calls = MaskDifferentialTests.Calls()
+            calls.blankFrom = blankFrom
+            let (result, showing, bad) = try runCounted(script, Redactor(), calls)
+            XCTAssertEqual(result.rounds, 1)
+            XCTAssertEqual(result.boxes.count, 2)
+            XCTAssertEqual(showing, []); XCTAssertEqual(bad, [])
+            XCTAssertEqual(calls.checked, 1); XCTAssertEqual(calls.layout, 2, "no re-run"); XCTAssertEqual(calls.plain, 4)
+        }
+    }
+
+    // MARK: - CHE-64: a blank first read proves nothing either (Neon N1-1)
+
+    /// Every line above the floor is a secret, so the checked read's own lines paint all of them,
+    /// and a faint line sits under the floor, where only the confidence-0 passes see it.
+    private func secretsAndFaint() -> MaskDifferentialTests.Script {
+        MaskDifferentialTests.Script(lines: [prose(MaskDifferentialTests.password, row: 0), prose(MaskDifferentialTests.mail, row: 1),
+                                             prose("faint words under the floor", row: 2, confidence: 0.1)])
+    }
+
+    /// Every confidence-0 pass set comes back blank, the first one on the original included.
+    /// The checked read saw two lines and nothing has been painted yet, so the blank first read
+    /// proves nothing: it is re-run once, still blank, so `mask` throws before any paint. On main
+    /// (and before this fix) the checked lines were painted, the blank re-read found them all
+    /// covered, and the copy came back with the faint line showing, though no confidence-0 pass
+    /// ever succeeded.
+    func testABlankFirstReadWithCheckedTextIsReRunOnceThenRefused() throws {
+        let script = secretsAndFaint()
+        let calls = MaskDifferentialTests.Calls()
+        calls.blankFrom = 0
+        assertUnconfirmed(Masker.blankFirstReadRefusal) { try self.runCounted(script, Redactor(), calls) }
+        XCTAssertEqual([calls.checked, calls.layout, calls.plain, calls.floor], [1, 2, 4, 0], "the first read and its one re-run")
+
+        let mainCalls = MaskDifferentialTests.Calls()
+        mainCalls.blankFrom = 0
+        let image = MaskDifferentialTests.canvas(for: script.lines)
+        let main = try MaskerMainCE8487D.mask(image, redactor: Redactor(), minConfidence: Self.floor,
+                                              ocr: MaskDifferentialTests.counted(script.ocr, mainCalls))
+        XCTAssertTrue(script.visible(main.image, phantoms: false).map(\.text).contains("faint words under the floor"),
+                      "main returned a copy with the faint line showing")
+    }
+
+    /// Only the first pass set is blank: its re-run reads the original in full, so the faint line
+    /// is painted in round 0 and the copy returns in round 1 with nothing showing.
+    func testABlankFirstReadIsReRunAndTheFaintLineIsPainted() throws {
+        let calls = MaskDifferentialTests.Calls()
+        calls.blank = [0]
+        let (result, showing, bad) = try runCounted(secretsAndFaint(), Redactor(), calls)
+        XCTAssertEqual(result.rounds, 1)
+        XCTAssertEqual(showing, []); XCTAssertEqual(bad, [])
+        XCTAssertEqual(result.boxes.filter { $0.reason == .lowConfidence }.count, 1, "the faint line")
+        XCTAssertEqual(calls.layout, 3, "the first read, its re-run, round 1")
+    }
+
+    /// The re-run budget is shared: a blank first read spends it, so a later blank re-read with
+    /// text still outside paint throws without another re-run.
+    func testABlankFirstReadSpendsTheOncePerCallReRun() throws {
+        let calls = MaskDifferentialTests.Calls()
+        calls.blank = [0, 2]
+        assertUnconfirmed(Masker.blankRereadRefusal) { try self.runCounted(self.oneColumn(phantom: false), try self.spanRule(), calls) }
+        XCTAssertEqual(calls.layout, 3, "the first read, its re-run, round 1 with no re-run")
+    }
+
+    // MARK: - rereadProvesNothing, pinned directly (Neon N1-2)
+
+    func testRereadProvesNothingPins() {
+        let line = CGRect(x: 10, y: 10, width: 80, height: 16)
+        let paint = line.insetBy(dx: -4, dy: -4)
+        let someLayout = Layout.render([OCRLine(text: "x", bbox: line, confidence: 0.9)])
+        let someLine = [OCRLine(text: "x", bbox: line, confidence: 0.9)]
+        // Blank passes, a seen line outside every painted rect: proves nothing.
+        XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [line], painted: []))
+        XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [line], painted: [CGRect(x: 0, y: 0, width: 5, height: 5)]))
+        // Blank passes, every seen line painted, or nothing seen: the blank read is an answer.
+        XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [line], painted: [paint]))
+        XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [], painted: []))
+        // A zero-size or empty seen rect never trips it, painted rects or not.
+        for degenerate in [CGRect.zero, CGRect(x: 30, y: 30, width: 0, height: 16), CGRect(x: 30, y: 30, width: 40, height: 0)] {
+            XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [degenerate], painted: []), "\(degenerate)")
+            XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [degenerate], painted: [paint]), "\(degenerate)")
+        }
+        XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [.zero, line], painted: []))
+        // Any line in any pass: not blank, so it proves something.
+        XCTAssertFalse(Masker.rereadProvesNothing(layout: someLayout, plain: [[], []], seen: [line], painted: []))
+        XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: [[], someLine], seen: [line], painted: []))
+        XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: [someLine, []], seen: [line], painted: []))
+    }
+
+    /// The first-read refusal never hands the model the allow command and says nothing was written.
+    func testFirstReadRefusalWording() {
+        XCTAssertFalse(Masker.blankFirstReadRefusal.contains("cheapshot allow"))
+        XCTAssertTrue(Masker.blankFirstReadRefusal.contains("nothing was masked or written"))
+        XCTAssertTrue(Masker.blankFirstReadRefusal.contains("a person can approve the original from a terminal"))
+    }
+
+    /// An OCR source that reads nothing anywhere, with the checked read's flags as given.
+    private func blankSource(retried: Bool, screenshotLike: Bool) -> Masker.OCRSource {
+        Masker.OCRSource(checked: { _, _ in OCR.CheckedLayout(lines: [], retried: retried, screenshotLike: screenshotLike) },
+                         layout: { _ in [] }, plain: { _, _ in [] }, floor: { _, _ in [] })
+    }
+
+    /// A blank image read warm, not screenshot-like: the first read saw nothing, so the empty
+    /// round is an answer. The branch returns and makes exactly the calls main makes.
+    func testABlankWarmImageMakesExactlyMainsCalls() throws {
+        let image = MaskDifferentialTests.canvas(for: [])
+        let live = MaskDifferentialTests.Calls(), main = MaskDifferentialTests.Calls()
+        let a = try Masker.mask(image, redactor: Redactor(), minConfidence: Self.floor,
+                                ocr: MaskDifferentialTests.counted(blankSource(retried: false, screenshotLike: false), live))
+        let b = try MaskerMainCE8487D.mask(image, redactor: Redactor(), minConfidence: Self.floor,
+                                           ocr: MaskDifferentialTests.counted(blankSource(retried: false, screenshotLike: false), main))
+        XCTAssertEqual(a.rounds, 1); XCTAssertEqual(a.boxes, []); XCTAssertEqual(a.rounds, b.rounds)
+        XCTAssertEqual([live.checked, live.layout, live.plain, live.floor], [main.checked, main.layout, main.plain, main.floor])
+        XCTAssertEqual([live.checked, live.layout, live.plain, live.floor], [1, 2, 4, 0])
+    }
+
+    /// CHE-34 plus CHE-64 at the gate: a cold empty read that was retried and is still empty,
+    /// on an image that is not screenshot-like, refuses before any paint. Main returned the
+    /// original as the copy. One checked read and one pass set, then the throw.
+    func testAColdBlankNonScreenshotImageIsRefusedAtTheGate() throws {
+        let image = MaskDifferentialTests.canvas(for: [])
+        let calls = MaskDifferentialTests.Calls()
+        let ocr = MaskDifferentialTests.counted(blankSource(retried: true, screenshotLike: false), calls)
+        assertUnconfirmed(Masker.blankRefusal) { try Masker.mask(image, redactor: Redactor(), minConfidence: Self.floor, ocr: ocr) }
+        XCTAssertEqual([calls.checked, calls.layout, calls.plain, calls.floor], [1, 1, 2, 0])
+        XCTAssertNoThrow(try MaskerMainCE8487D.mask(image, redactor: Redactor(), minConfidence: Self.floor,
+                                                    ocr: blankSource(retried: true, screenshotLike: false)),
+                         "main let it through")
+    }
+
+    /// The re-read refusal never hands the model the allow command and says nothing was written.
+    func testRereadRefusalWording() {
+        XCTAssertFalse(Masker.blankRereadRefusal.contains("cheapshot allow"))
+        XCTAssertTrue(Masker.blankRereadRefusal.contains("nothing was written"))
+        XCTAssertTrue(Masker.blankRereadRefusal.contains("a person can approve the original from a terminal"))
+    }
 }

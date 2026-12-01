@@ -509,6 +509,60 @@ extension MaskTests {
     }
 }
 
+// MARK: - CHE-34 and CHE-64: blank reads through the `mask` command, OCR scripted
+extension MaskTests {
+    /// Runs `mask` with `CLI.maskForFile` swapped for the real masker on a scripted OCR source,
+    /// then puts the real one back.
+    func runScripted(_ args: [String], ocr: Masker.OCRSource) async -> (code: Int32, out: String, err: String) {
+        let saved = CLI.maskForFile
+        defer { CLI.maskForFile = saved }
+        CLI.maskForFile = { try Masker.mask($0, redactor: $1, minConfidence: $2, ocr: ocr) }
+        return await run(args)
+    }
+
+    /// CHE-34 plus CHE-64: a small blank image (not screenshot-like) whose cold read was retried
+    /// and stayed empty. Main masked it with zero boxes and allowed the original as the copy;
+    /// now it fails closed like a blank screenshot: exit 1, no copy, no allow entry.
+    func testColdBlankNonScreenshotImageFailsClosed() async throws {
+        let blank = try makeBlankFixture(width: 100, height: 100, name: "blank-cold.png")
+        XCTAssertFalse(OCR.isScreenshotLike(try Masker.loadPixels(path: blank.path)))
+        let ocr = Masker.OCRSource(checked: { _, _ in OCR.CheckedLayout(lines: [], retried: true, screenshotLike: false) },
+                                   layout: { _ in [] }, plain: { _, _ in [] }, floor: { _, _ in [] })
+        let r = await runScripted(["mask", blank.path], ocr: ocr)
+        XCTAssertEqual(r.code, 1, "a retried blank read must fail closed: \(r.out)")
+        XCTAssertTrue(r.err.contains("could not confirm a complete read"), r.err)
+        XCTAssertFalse(r.err.contains("cheapshot allow"), r.err)
+        XCTAssertEqual(r.out, "")
+        XCTAssertEqual(defaultMaskFolderContents(), [], "no copy may be written")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: allowURL.path), "no allow entry may be written")
+    }
+
+    /// CHE-64: the first read sees a token and a clean line; every re-read of the masked copy is
+    /// blank. The round is re-run once, still blank, so `mask` refuses: exit 1, no copy, no allow
+    /// entry. Main took the blank round as proof and allowed the copy.
+    func testBlankReReadWithTextOutsidePaintFailsClosed() async throws {
+        let shot = try makeBlankFixture(width: 480, height: 360, name: "blank-reread.png")
+        let secret = CGRect(x: 20, y: 40, width: 300, height: 18), clean = CGRect(x: 20, y: 120, width: 120, height: 18)
+        let lines = [OCRLine(text: Self.fakeToken, bbox: secret, confidence: 0.95, cellWidth: 8, cellVariation: 0.01),
+                     OCRLine(text: "hello there", bbox: clean, confidence: 0.95, cellWidth: 7, cellVariation: 0.2)]
+        final class Reads { var layout = 0 }
+        let reads = Reads()
+        let ocr = Masker.OCRSource(
+            checked: { _, f in OCR.CheckedLayout(lines: Layout.render(lines.filter { $0.confidence >= f }), retried: false, screenshotLike: true) },
+            // The first layout call is the read of the original; every later one is a re-read.
+            layout: { _ in reads.layout += 1; return reads.layout == 1 ? Layout.render(lines) : [] },
+            plain: { _, _ in reads.layout == 1 ? lines : [] },
+            floor: { _, _ in [] })
+        let out = tmp.appendingPathComponent("reread-masked.png")
+        let r = await runScripted(["mask", "--out", out.path, shot.path], ocr: ocr)
+        XCTAssertEqual(r.code, 1, "a blank re-read must fail closed: \(r.out)")
+        XCTAssertTrue(r.err.contains(Masker.blankRereadRefusal), r.err)
+        XCTAssertEqual(reads.layout, 3, "the first read, the blank round, one re-run")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: out.path), "no copy may be written")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: allowURL.path), "no allow entry may be written")
+    }
+}
+
 // MARK: - CHE-24 review: faint text under the floor is masked, not refused
 extension MaskTests {
     /// A 900 x 300 white canvas with `lines` drawn in light grey: Vision reads the words, but
