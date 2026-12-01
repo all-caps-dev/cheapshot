@@ -135,3 +135,17 @@ test("run: a timed-out binary that exits 0 on SIGTERM is still an error", async 
     delete process.env.FAKE_TERM_EXIT0;
   }
 });
+
+test("run: a timed-out binary that ignores SIGTERM is killed after the grace period", async () => {
+  process.env.FAKE_SLEEP = "5";
+  process.env.FAKE_TERM_IGNORE = "1";
+  try {
+    const started = Date.now();
+    const r = await runCheapshot(["--json", "/tmp/shot.png"], 300, 300);
+    assert.ok(Date.now() - started < 3000, "SIGKILL did not follow the ignored SIGTERM");
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /timed out after 0.3 s/);
+  } finally {
+    delete process.env.FAKE_TERM_IGNORE;
+  }
+});

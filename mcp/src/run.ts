@@ -8,19 +8,22 @@ const MAX_OUTPUT = 64 * 1024 * 1024;
  *  stuck ffmpeg cannot hold an MCP call open forever (audit P1 #6). Ten minutes covers a long
  *  screen recording; a screenshot or a 20-page range takes seconds. */
 export const RUN_TIMEOUT_MS = 10 * 60 * 1000;
+/** How long a stopped group gets to exit after SIGTERM before it is sent SIGKILL, so a process
+ *  that ignores or blocks on SIGTERM cannot hold the call open either. */
+export const KILL_GRACE_MS = 5 * 1000;
 const INSTALL = "Install it: brew install all-caps-dev/tap/cheapshot";
 
 /** Runs the cheapshot binary found on PATH (or CHEAPSHOT_BIN) and captures everything. Never throws
  *  on a non-zero exit; the caller reads `code`. Throws only when the binary cannot be found. Any other
  *  spawn failure (EACCES, a signal) resolves with code 1 and the failure message appended to stderr. */
-export async function runCheapshot(args: string[], timeoutMs: number = RUN_TIMEOUT_MS): Promise<RunResult> {
-  const first = await runOnce(args, timeoutMs);
+export async function runCheapshot(args: string[], timeoutMs: number = RUN_TIMEOUT_MS, graceMs: number = KILL_GRACE_MS): Promise<RunResult> {
+  const first = await runOnce(args, timeoutMs, graceMs);
   // A binary older than 0.6.5 rejects --all-rules with exactly this line and exit 2. Run the same
   // read once more without the flag: such a binary cannot switch a built-in rule off anyway (it
   // reads only the array form of rules.json, which adds rules, and skips a version 2 file with a
   // warning), so every built-in still runs. Any other failure is returned as it is.
   if (first.code === 2 && args.includes(ALL_RULES) && first.stderr.split("\n").includes(OLD_BINARY_LINE)) {
-    return runOnce(args.filter((a) => a !== ALL_RULES), timeoutMs);
+    return runOnce(args.filter((a) => a !== ALL_RULES), timeoutMs, graceMs);
   }
   return first;
 }
@@ -41,7 +44,7 @@ for (const [sig, n] of [["SIGTERM", 15], ["SIGINT", 2], ["SIGHUP", 1]] as const)
   process.once(sig, () => { stopLiveGroups(); process.exit(128 + n); });
 }
 
-function runOnce(args: string[], timeoutMs: number): Promise<RunResult> {
+function runOnce(args: string[], timeoutMs: number, graceMs: number): Promise<RunResult> {
   const fromEnv = process.env.CHEAPSHOT_BIN && process.env.CHEAPSHOT_BIN.length > 0 ? process.env.CHEAPSHOT_BIN : undefined;
   const bin = fromEnv ?? "cheapshot";
   return new Promise((resolve, reject) => {
@@ -56,9 +59,15 @@ function runOnce(args: string[], timeoutMs: number): Promise<RunResult> {
     let overflow = false;
     let timedOut = false;
     let settled = false;
-    const stopGroup = () => {
+    let killTimer: NodeJS.Timeout | undefined;
+    const signalGroup = (sig: NodeJS.Signals) => {
       // A negative pid signals the whole group. The group may already be gone; that is fine.
-      try { if (child.pid !== undefined) process.kill(-child.pid, "SIGTERM"); } catch { /* already exited */ }
+      try { if (child.pid !== undefined) process.kill(-child.pid, sig); } catch { /* already exited */ }
+    };
+    const stopGroup = () => {
+      signalGroup("SIGTERM");
+      // SIGKILL whatever is still there after the grace period. unref: never keeps node alive.
+      if (killTimer === undefined) { killTimer = setTimeout(() => signalGroup("SIGKILL"), graceMs); killTimer.unref(); }
     };
     const collect = (into: Buffer[]) => (chunk: Buffer) => {
       size += chunk.length;
@@ -73,6 +82,7 @@ function runOnce(args: string[], timeoutMs: number): Promise<RunResult> {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      clearTimeout(killTimer);
       if (error.code === "ENOENT") {
         const where = fromEnv === undefined ? "on PATH" : `at ${fromEnv} (CHEAPSHOT_BIN)`;
         reject(new Error(`cheapshot binary not found ${where}. ${INSTALL}`));
@@ -86,6 +96,7 @@ function runOnce(args: string[], timeoutMs: number): Promise<RunResult> {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      clearTimeout(killTimer);
       const stdout = Buffer.concat(out).toString("utf8");
       let stderr = Buffer.concat(errOut).toString("utf8");
       let code = exitCode ?? 1;

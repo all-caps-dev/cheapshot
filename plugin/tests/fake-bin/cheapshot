@@ -36,6 +36,9 @@ case " $* " in
     # FAKE_TERM_EXIT0=1: SIGTERM ends this run with exit 0 and no output, like a binary whose
     # signal handler exits cleanly; the hook must still see that its watchdog fired.
     [ "${FAKE_TERM_EXIT0:-0}" = 1 ] && trap 'exit 0' TERM
+    # FAKE_TERM_IGNORE=1: SIGTERM is ignored here and in the sleep (an ignored signal stays
+    # ignored across exec), like a process stuck in a call; only SIGKILL ends it.
+    [ "${FAKE_TERM_IGNORE:-0}" = 1 ] && trap '' TERM
     if [ -n "${FAKE_SLEEP:-}" ]; then
       sleep "$FAKE_SLEEP" &
       [ -n "${FAKE_PIDS:-}" ] && printf '%s %s\n' "$$" "$!" >> "$FAKE_PIDS"
