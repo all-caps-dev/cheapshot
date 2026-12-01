@@ -12,11 +12,16 @@ grep -q 'make build check' .github/workflows/ci.yml || { echo "ci.yml lacks make
 r=.github/workflows/release.yml
 grep -q "tags: \['v\*'\]" $r || { echo "release.yml does not trigger on v* tags"; exit 1; }
 grep -q 'make build check' $r || { echo "release.yml must build with make, not swiftc"; exit 1; }
-grep -q 'mislav/bump-homebrew-formula-action@v4' $r || { echo "bump action not pinned to v4"; exit 1; }
-grep -q 'create-pullrequest: false' $r || { echo "bump action must commit directly"; exit 1; }
+# The tap job writes the whole formula from packaging/ (so depends_on changes reach the tap),
+# not mislav/bump-homebrew-formula-action, which changed only url and sha256.
+grep -q 'scripts/render-formula.sh "\$TAG" "\$SHA256"' $r || { echo "tap job must render the formula with scripts/render-formula.sh"; exit 1; }
+if grep -q 'uses: mislav/bump-homebrew-formula-action' $r; then echo "tap job must not use the url-only bump action"; exit 1; fi
+grep -q 'refusing to move the tap from' $r || { echo "tap job must refuse a downgrade"; exit 1; }
+grep -q "!contains(github.ref_name, '-')" $r || { echo "tap job must skip prerelease tags"; exit 1; }
+grep -q "cannot read the tap's current version" $r || { echo "tap job must fail on an unreadable tap version"; exit 1; }
 grep -q 'xcrun notarytool submit' $r || { echo "release.yml does not notarize"; exit 1; }
 grep -q 'softprops/action-gh-release@v2' $r || { echo "release action not pinned to v2"; exit 1; }
-grep -q 'homebrew-tap: all-caps-dev/homebrew-tap' $r || { echo "wrong tap"; exit 1; }
+grep -q 'github.com/all-caps-dev/homebrew-tap.git' $r || { echo "wrong tap"; exit 1; }
 grep -q 'ditto -c -k --norsrc' $r || { echo "zip must place the binary at the archive root"; exit 1; }
 grep -q 'cheapshot-.*-macos\.zip' $r || { echo "release asset name changed"; exit 1; }
 grep -q 'notarization not Accepted' $r || { echo "release.yml must assert the notarization status"; exit 1; }
@@ -50,12 +55,29 @@ ruby -ryaml -e '
   script = "scripts/check-redact-portable-tests.sh"
   gating = %w[test]
   bad = []
+  gate = "${{ !cancelled() && (needs.changes.result != \x27success\x27 || needs.changes.outputs.code != \x27false\x27) }}"
+  bad << "test: must need the changes job" unless y.dig("jobs", "test", "needs") == "changes"
+  ch = y.dig("jobs", "changes")
+  if ch.nil?
+    bad << "changes: job missing"
+  else
+    run = (ch["steps"] || []).map { |s| s["run"].to_s }.join("\n")
+    bad << "changes: must classify with scripts/ci-changes.sh" unless run.include?("scripts/ci-changes.sh")
+    bad << "changes: must not continue on error (test runs when changes fails)" if ch.key?("continue-on-error")
+  end
+  bad << "ios-core: runs from ios-core.yml now, not ci.yml (CHE-182)" if y.dig("jobs", "ios-core")
+  # The Catalyst guard needs no Xcode, so it stays on every PR now that ios-core runs after merge.
+  ck = (y.dig("jobs", "checks", "steps") || []).map { |s| s["run"].to_s.strip }
+  bad << "checks: must run scripts/check-no-canimport-appkit.sh" unless ck.include?("scripts/check-no-canimport-appkit.sh")
   { "test" => nil, "windows-core" => "bash" }.each do |job, shell|
     j = y.dig("jobs", job)
     if j.nil? then bad << "#{job}: job missing"; next; end
     must_gate = gating.include?(job)
     bad << "#{job}: job-level continue-on-error" if must_gate && j.key?("continue-on-error") && j["continue-on-error"] != false
-    bad << "#{job}: job-level if: (the job could be skipped)" if must_gate && j.key?("if")
+    # CHE-182: `test` may skip only on the docs-only gate, which fails open when `changes` fails.
+    allowed_if = job == "test" ? gate : nil
+    # `test` must carry the gate exactly: with `needs: changes` and no if:, a failed `changes` would skip it.
+    bad << "#{job}: job-level if: (the job could be skipped)" if must_gate && (allowed_if ? j["if"] != allowed_if : j.key?("if"))
     steps = (j["steps"] || []).select { |s| s["run"].to_s.include?(script) }
     bad << "#{job}: no step runs #{script}" if steps.empty?
     steps.each do |s|
@@ -70,4 +92,22 @@ ruby -ryaml -e '
   bad << "test: needs timeout-minutes, a whole number from 1 to 60" unless t.is_a?(Integer) && t >= 1 && t <= 60
   abort("ci.yml: " + bad.join("; ")) unless bad.empty?
 ' .github/workflows/ci.yml
+# CHE-182: ios-core runs after merge, daily and by hand, never on pull requests.
+i=.github/workflows/ios-core.yml
+test -f $i || { echo "$i missing"; exit 1; }
+ruby -ryaml -e '
+  y = YAML.load_file(ARGV[0])
+  on = y["on"] || y[true]
+  bad = []
+  bad << "must not run on pull_request" if on.key?("pull_request") || on.key?("pull_request_target")
+  bad << "must run on push to main" unless on.dig("push", "branches") == ["main"]
+  bad << "needs a schedule" unless on["schedule"].is_a?(Array) && !on["schedule"].empty?
+  bad << "needs workflow_dispatch" unless on.key?("workflow_dispatch")
+  steps = (y.dig("jobs", "ios-core", "steps") || []).map { |s| s["run"].to_s }
+  bad << "must run scripts/check-ios-core.sh" unless steps.include?("scripts/check-ios-core.sh")
+  bad << "must run the check-ios-core self-test" unless steps.include?("sh scripts/test-check-ios-core.sh")
+  bad << "ios-core job needs timeout-minutes" unless y.dig("jobs", "ios-core", "timeout-minutes").is_a?(Integer)
+  abort("ios-core.yml: " + bad.join("; ")) unless bad.empty?
+' $i
+sh scripts/test-ci-changes.sh
 echo "ok: workflows parse and carry the required steps"

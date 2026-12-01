@@ -37,8 +37,9 @@
 # deadline or budget, PR #58), the hook answers "ask": Claude Code asks the user "cheapshot can't
 # read this PDF in time. Send it anyway?" (the real format name), and a system message says why
 # and how to run cheapshot directly. The binary's own timeout on an image keeps the image deny
-# above. With CHEAPSHOT_STRICT=1 every timeout is a plain deny with that hint. None is recorded as
-# a pass-through.
+# above, but with a timeout remedy rather than the reinstall advice: retry, or look at the image
+# and run `cheapshot allow <path>` in a terminal (CHE-147). With CHEAPSHOT_STRICT=1 every timeout
+# is a plain deny with that hint. None is recorded as a pass-through.
 #
 # Every pass-through of an image or PDF is recorded in the ledger as a zero-token line with a
 # reason and no path (`cheapshot --note-passthrough <reason>`). Needs jq.
@@ -246,8 +247,15 @@ format_name() {
 # keeps the image deny in failed(): it never passed, and its pixels still need a terminal
 # `cheapshot allow` (#68 review, the lead's option A). Strict mode denies every case. Never a
 # silent pass, and not recorded as a pass-through (like a deny).
+# timeout_hint picks failed()'s timeout message (CHE-147). Only out_of_time sets it; a value left
+# in the environment must not change which message a non-timeout failure gets.
+timeout_hint=0
 out_of_time() {
   if [ "$1" = binary ] && [ "$ext" != pdf ] && [ "$strict" != 1 ]; then
+    # CHE-147: a Vision timeout is not a broken install, so failed() gives it a timeout remedy
+    # (retry, or `cheapshot allow`) instead of the reinstall advice. The rules-file check in
+    # failed() still comes first.
+    timeout_hint=1
     failed "Vision did not finish reading $path in time (cheapshot's own time limit)."
   fi
   fmt=$(format_name)
@@ -304,6 +312,13 @@ failed() {
     qpath=$(jq -rn --arg p "$cpath" '$p | @sh')
     deny "cheapshot could not read $path, so the pixels were kept out. Tell the user; do not retry another way." \
          "cheapshot: this cheapshot binary is too old for a path that starts with \"-\" (it does not know \"--\"). Denied the Read of $path. Update it (brew upgrade all-caps-dev/tap/cheapshot), or look at the image and, to show the agent the pixels, run in a terminal: cheapshot allow $qpath"
+  elif [ "$ext" != pdf ] && [ "${timeout_hint:-0}" = 1 ]; then
+    # CHE-147: the binary's own Vision timeout on an image (set in out_of_time). Nothing about
+    # the install is broken: a retry may work, and the pixels still need a person's
+    # `cheapshot allow`. So no reinstall advice here. The model is told neither.
+    qpath=$(jq -rn --arg p "$cpath" '$p | @sh')
+    deny "cheapshot could not read $path, so the pixels were kept out. Tell the user; do not retry another way." \
+         "cheapshot: $1 Denied the Read of $path. Run it again (a retry often works), or look at the image and, to show the agent the pixels, run in a terminal: cheapshot allow $qpath"
   elif [ "$ext" != pdf ]; then
     # The user can fix the install, or look at the image and allow it once. `cheapshot allow`
     # needs the binary to start, which a crash during OCR does not rule out.

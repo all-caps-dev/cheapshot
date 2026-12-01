@@ -15,7 +15,34 @@ permissions:
   contents: read
 
 jobs:
+  # Which paths a pull request changes (CHE-182): scripts/ci-changes.sh prints code=false when
+  # every path is documentation, so the macOS `test` job can skip and free a Mac runner. A push to
+  # main always counts as code. Fails open: if this job fails or is cancelled, `test` still runs.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.classify.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The pull request merge commit and its first parent, the base branch tip.
+          fetch-depth: 2
+      - name: Classify changed paths
+        id: classify
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = pull_request ] && git rev-parse -q --verify HEAD^2 >/dev/null; then
+            git -c core.quotepath=false diff --name-only --no-renames HEAD^1 HEAD | tee /dev/stderr | scripts/ci-changes.sh >> "$GITHUB_OUTPUT"
+          else
+            echo code=true >> "$GITHUB_OUTPUT"
+          fi
+
   test:
+    needs: changes
+    # Skipped only when `changes` succeeded and found documentation alone. A job skipped by a
+    # conditional reports Success, so a required `test` check stays green on a docs-only PR.
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
     runs-on: macos-latest
     # A hung test or build must not hold the runner for the 6-hour default (CHE-135). A normal
     # run takes about 3 minutes.
@@ -34,19 +61,6 @@ jobs:
         run: make build check
       - name: Homebrew formula check
         run: scripts/check-formula.sh
-
-  # CheapshotCore on iOS: build for device and Simulator, run the Core tests on a Simulator.
-  ios-core:
-    runs-on: macos-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - name: Xcode version
-        run: xcodebuild -version
-      - name: iOS check script self-test (fake xcodebuild, proves 0 tests fails)
-        run: sh scripts/test-check-ios-core.sh
-      - name: Core on iOS
-        run: scripts/check-ios-core.sh
 
   # CheapshotPortable on Windows (cheapshot Windows investigation, section 7, "first step").
   # Gating: the portable target builds and the redaction tests pass under Windows ICU, so the
@@ -111,6 +125,8 @@ jobs:
         run: scripts/check-license.sh
       - name: Workflow check
         run: scripts/check-workflows.sh
+      - name: No canImport(AppKit) (Mac Catalyst guard; no Xcode needed, so it stays on PRs)
+        run: scripts/check-no-canimport-appkit.sh
       - name: README check
         run: scripts/check-readme.sh
       - name: docling-save check

@@ -99,12 +99,14 @@ public enum OCR {
 
     // MARK: - Cold-start retry
 
-    /// Whether a run found text. `empty` after a run that `retried` is a screenshot-like image that
-    /// still read as blank: a caller should treat that as a likely OCR failure, not as a photo.
+    /// Whether a run found text. `empty` after a run that `retried` is a screenshot-like image, or
+    /// any image read cold (CHE-34), that still read as blank: a caller should treat that as a
+    /// likely OCR failure, not as a photo.
     public enum Status: String { case ok, empty }
 
     /// `recognizeLayout` plus the cold-start check. `retried` is true when a second pass ran;
-    /// `screenshotLike` is the image heuristic the retry was gated on.
+    /// `screenshotLike` is the image heuristic most retries are gated on (a cold empty pass is
+    /// retried whatever it says, CHE-34).
     public struct CheckedLayout {
         public let lines: [RenderedLine]
         public let retried: Bool
@@ -125,8 +127,11 @@ public enum OCR {
     /// The full pipeline with one in-process retry. On some cold starts (`aned` compiling the
     /// accurate recognizer twice under contention) Vision returns no lines, or drops lines, with
     /// no error. By the time the first pass returns the models are compiled, so a second pass in
-    /// the same process is warm and cheap. Only screenshot-like images are retried: a photo with
-    /// no text is expected to come back empty.
+    /// the same process is warm and cheap. An empty pass is retried on a screenshot-like image,
+    /// or on any image when the pass was cold (CHE-34: a wide strip or a terminal over a busy
+    /// wallpaper is not screenshot-like, and a cold start can drop every line there). A warm empty
+    /// pass on a photo is an answer: a photo with no text is expected to come back empty. A
+    /// short, non-empty pass is retried on screenshot-like images only.
     public static func recognizeLayoutChecked(image: CGImage, minConfidence: Float) throws -> CheckedLayout {
         try recognizeLayoutChecked(image: image, minConfidence: minConfidence, budget: ReadBudget())
     }
@@ -160,11 +165,13 @@ public enum OCR {
         return CheckedLayout(lines: second.count > first.count ? second : first, retried: true, screenshotLike: screenshotLike)
     }
 
-    /// Retry when a screenshot-like image read as empty, or when a cold pass came back well short
-    /// of the fast probe's line count. Only a spent read budget escapes the probe (see `fastLineCount`).
+    /// Retry when a pass read as empty on a screenshot-like image or cold on any image (CHE-34),
+    /// or when a cold pass on a screenshot-like image came back well short of the fast probe's
+    /// line count. An empty pass needs no probe. Only a spent read budget escapes the probe (see
+    /// `fastLineCount`). `checked` runs at most one retry, whatever this says.
     static func shouldRetry(firstCount: Int, elapsed: Double, screenshotLike: Bool, probe: () throws -> Int?) throws -> Bool {
+        if firstCount == 0 { return screenshotLike || elapsed >= coldSeconds }
         guard screenshotLike else { return false }
-        if firstCount == 0 { return true }
         guard elapsed >= coldSeconds, let p = try probe(), p >= minProbeLines else { return false }
         return Double(firstCount) < shortRatio * Double(p)
     }

@@ -164,7 +164,9 @@ final class MaskFenceLayoutTests: XCTestCase {
         let lines = [prose("alpha", row: 0), mono("charlie1", row: 1), mono("delta222", row: 2), mono("echo3333", row: 3)]
         let ocr = Masker.OCRSource(
             checked: { _, _ in OCR.CheckedLayout(lines: Layout.render(lines), retried: false, screenshotLike: true) },
-            layout: { _ in [] }, plain: { _, _ in [] },
+            // A re-read sees the two lines the hit left showing, as Vision would on the masked
+            // copy; an all-empty re-read with those lines unpainted is refused since CHE-64.
+            layout: { _ in Layout.render([lines[2], lines[3]]) }, plain: { _, _ in [] },
             floor: { _, _ in [] })   // main's loop on purpose: this test is about the first round
         let ctx = try XCTUnwrap(CGContext(data: nil, width: 300, height: 120, bitsPerComponent: 8, bytesPerRow: 0,
                                           space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))

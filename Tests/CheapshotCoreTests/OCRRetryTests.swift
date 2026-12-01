@@ -38,9 +38,46 @@ final class OCRRetryTests: XCTestCase {
         XCTAssertTrue(d.result.screenshotLike)
     }
 
-    func testEmptyPhotoIsNotRetried() throws {
+    /// A warm empty read of an image that does not look like a screenshot (a photo) is an
+    /// answer: not retried, so fast warm reads cost what they did.
+    func testWarmEmptyPhotoIsNotRetried() throws {
         let d = try drive([0, 40], screenshotLike: false)
         XCTAssertEqual(d.runs, 1); XCTAssertFalse(d.result.retried); XCTAssertEqual(d.result.status, .empty)
+        XCTAssertEqual(d.probes, 0)
+    }
+
+    /// CHE-34: a cold empty read is retried whatever the classifier says. A wide strip or a
+    /// terminal over a busy wallpaper is not screenshot-like, and a cold start that drops every
+    /// line there used to come back `empty`, `retried` false: the hook passed it as pixels.
+    func testColdEmptyPhotoIsRetried() throws {
+        let d = try drive([0, 40], seconds: 40, screenshotLike: false)
+        XCTAssertEqual(d.runs, 2); XCTAssertTrue(d.result.retried); XCTAssertFalse(d.result.screenshotLike)
+        XCTAssertEqual(d.result.lines.count, 40); XCTAssertEqual(d.result.status, .ok)
+        XCTAssertEqual(d.probes, 0, "an empty pass needs no probe to be retried")
+    }
+
+    /// The bound: one retry, never a third pass. Still empty after it is `empty` with `retried`
+    /// true, which the hook denies and `mask` refuses.
+    func testColdEmptyPhotoRetriesOnceAndReportsRetried() throws {
+        let d = try drive([0, 0, 0, 40], seconds: 40, screenshotLike: false)
+        XCTAssertEqual(d.runs, 2, "exactly one retry")
+        XCTAssertTrue(d.result.retried); XCTAssertEqual(d.result.status, .empty)
+        XCTAssertFalse(d.result.screenshotLike)
+    }
+
+    /// The same bound for a screenshot-like image, warm or cold.
+    func testEmptyScreenshotRetriesOnce() throws {
+        for seconds in [0.4, 40] {
+            let d = try drive([0, 0, 0, 40], seconds: seconds)
+            XCTAssertEqual(d.runs, 2, "exactly one retry at \(seconds) s")
+            XCTAssertTrue(d.result.retried); XCTAssertEqual(d.result.status, .empty)
+        }
+    }
+
+    /// Exactly at the cold threshold counts as cold, as for the short-pass probe.
+    func testEmptyPhotoAtTheColdThresholdIsRetried() throws {
+        XCTAssertTrue(try drive([0, 0], seconds: OCR.coldSeconds, screenshotLike: false).result.retried)
+        XCTAssertFalse(try drive([0, 0], seconds: OCR.coldSeconds - 0.1, screenshotLike: false).result.retried)
     }
 
     /// The measured failure: a cold run (41 s) that dropped 8 of 40 lines.
@@ -114,6 +151,40 @@ final class OCRRetryTests: XCTestCase {
         }
         XCTAssertLessThan(OCR.flatColorShare(img), 0.5)
         XCTAssertFalse(OCR.isScreenshotLike(img))
+    }
+
+    /// CHE-34's two real shapes, through the real classifier: neither is screenshot-like, and a
+    /// stubbed cold empty first pass on each is retried. (A real cold start cannot be forced.)
+    func testColdEmptyReadOfANonScreenshotFixtureIsRetried() throws {
+        // A 1200 x 150 strip: a banner or one line of a terminal. Under 200 px tall, so the
+        // classifier says no whatever its colours.
+        let strip = try bitmap(1200, 150) { ctx in
+            ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: 1200, height: 150))
+            ctx.setFillColor(CGColor(red: 0.1, green: 0.1, blue: 0.1, alpha: 1))
+            ctx.fill(CGRect(x: 20, y: 60, width: 900, height: 24))
+        }
+        // A dark terminal panel with text bars over a noisy wallpaper: the noise spreads the
+        // colours, so the 4 most common cover far less than half.
+        var rng = SystemRandomNumberGenerator()
+        let panel = try bitmap(800, 600) { ctx in
+            for y in stride(from: 0, to: 600, by: 4) {
+                for x in stride(from: 0, to: 800, by: 4) {
+                    ctx.setFillColor(CGColor(red: .random(in: 0...1, using: &rng), green: .random(in: 0...1, using: &rng),
+                                             blue: .random(in: 0...1, using: &rng), alpha: 1))
+                    ctx.fill(CGRect(x: x, y: y, width: 4, height: 4))
+                }
+            }
+            ctx.setFillColor(CGColor(red: 0.05, green: 0.05, blue: 0.05, alpha: 1)); ctx.fill(CGRect(x: 200, y: 150, width: 360, height: 240))
+            ctx.setFillColor(CGColor(red: 0.8, green: 0.8, blue: 0.8, alpha: 1))
+            for y in stride(from: 170, to: 370, by: 24) { ctx.fill(CGRect(x: 216, y: y, width: 300, height: 10)) }
+        }
+        for (name, img) in [("strip", strip), ("terminal over wallpaper", panel)] {
+            let shot = OCR.isScreenshotLike(img)
+            XCTAssertFalse(shot, "\(name) must not be screenshot-like or this test proves nothing")
+            let d = try drive([0, 12], seconds: 40, screenshotLike: shot)
+            XCTAssertTrue(d.result.retried, name); XCTAssertEqual(d.runs, 2, name)
+            XCTAssertEqual(d.result.status, .ok, name)
+        }
     }
 
     func testSmallImageIsNeverScreenshotLike() throws {

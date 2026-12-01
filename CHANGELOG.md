@@ -2,6 +2,45 @@
 
 Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mcp. Versions follow semver. Dates are UTC.
 
+## Unreleased
+
+### Security
+
+- OCR retries a cold empty read whatever the screenshot classifier says (CHE-34). An image whose first pass read no lines after Vision's cold start (3 s or more) gets the one retry a screenshot gets, so a screenshot the classifier misses (a long strip, a terminal over a busy wallpaper) no longer reads `"empty"` without `retried`, the status the Claude Code hook passes to the model as pixels. Such an image now reports `retried: true`, which the hook already denies. Still at most one retry per read. Accepted cost: "cold" means the empty first pass took 3 s or more, so a truly text-free photo read on a cold start, or on any pass that slow (a very large image, a busy machine), reads `retried: true` and is denied by the hook and refused by `cheapshot mask` until a person allows it. Known limit: the fix relies on cold failures being slow (the cold first passes measured took 25 to 41 s). An image the classifier does not call a screenshot whose empty first pass takes under 3 s still gets no retry, reads `"empty"` without `retried`, and reaches the hook's blank-pass branch, which passes it to the model as pixels, as before.
+- `cheapshot mask` refuses a retried empty read whatever the classifier says, and no longer takes a blank re-read of the masked copy as proof (CHE-64). The blank gate now refuses when the read is screenshot-like or was retried, so a cold blank photo-like image fails closed (exit 1, no copy, no allow entry) where it used to be copied unmasked. A round whose passes all come back empty, while an earlier read saw text outside the painted boxes, is re-run once per `mask` call; still empty, mask exits 1 with no copy and no allow entry. That covers the first read of the original too: when the checked read saw text and the full confidence-0 read comes back blank, it shares the same one re-run, so a blank pass set there no longer lets a copy through with a faint line that only that read would have painted. An empty re-read after every line was painted, or of an image that read blank warm, returns as before. Known limit: only an all-empty round is caught, and the first read of the original has the same limit. A partial read (one stray speck, or one of several unpainted lines, with the rest missing) is accepted as before. For example, the checked read sees two secret lines and the first confidence-0 pass returns one stray speck: the two lines are painted from the checked read, a faint line under the floor stays unpainted, and the copy returns if the re-reads miss that line too. A per-line check at both call sites is a follow-up (CHE-209).
+
+## 0.6.6 (2026-11-30)
+
+**Beta.** Saving tokens is the main use. Redaction is best-effort: an OCR misread can leave a secret unmasked (CHE-207). Check CLI output before you share it; the plugin hook and MCP server hand text straight to the agent, so keep secrets off the screens you capture with them.
+
+Cookie redaction fixes, `cheapshot mask` paint fixes, a ledger session tag, and a clearer hook message when Vision runs out of time. Ships with plugin 0.1.5 (the hook gained `--session` and the timeout message); cheapshot-mcp stays at 0.1.4, unchanged since that release. The Homebrew formula now depends on `jq`: the tap is written from `packaging/homebrew/cheapshot.rb` on every tag, so `brew install all-caps-dev/tap/cheapshot` pulls in the `jq` the plugin's hook needs. PRs [#72](https://github.com/all-caps-dev/cheapshot/pull/72) to [#92](https://github.com/all-caps-dev/cheapshot/pull/92) and [#2](https://github.com/all-caps-dev/cheapshot/pull/2).
+
+### Redaction
+
+- Cookie values after `sid=" ` (a space after an opening quote that never closes) and after `sid=""` (a doubled opening quote) are redacted ([#72](https://github.com/all-caps-dev/cheapshot/pull/72), CHE-146).
+- A `Cookie:` cue inside an accepted quoted head still reads its own value, so `Cookie: sid=" <v> Cookie:=" <v2>"` no longer shows `<v2>` ([#79](https://github.com/all-caps-dev/cheapshot/pull/79), CHE-175).
+- Loose Cookie pairs are read (rule 13), including comma runs (13g), with a cap on inner pairs ([#80](https://github.com/all-caps-dev/cheapshot/pull/80), CHE-146, CHE-151).
+- Cookie values in curl's `-b` and `--cookie` flags (Chrome's Copy as cURL writes `-b`), in a quoted `'Cookie'` call argument such as `setRequestHeader('Cookie', '...')`, and after a single quote and a gap are redacted (rule 14, [#81](https://github.com/all-caps-dev/cheapshot/pull/81), CHE-176, CHE-177, CHE-178).
+- A PDF page with an absurd media box (such as `[0 0 1e20 1e20]`, infinity or NaN) fails that page instead of crashing the OCR path ([#74](https://github.com/all-caps-dev/cheapshot/pull/74), CHE-143).
+
+### Mask
+
+- A hit against a code fence line also paints the nearest at-or-above-floor line on each side, so a faint line against the fence cannot leave the secret showing in the masked copy ([#73](https://github.com/all-caps-dev/cheapshot/pull/73), CHE-148 follow-ups).
+- A re-read round with an under-floor line inside the painted area reads the masked copy's text output before it ends ([#78](https://github.com/all-caps-dev/cheapshot/pull/78), CHE-150, CHE-152).
+
+### Ledger
+
+- `--session <id>` tags every ledger line a run writes with an opaque caller id, and `--ledger --by-session` groups the window by it, biggest saving first ([#2](https://github.com/all-caps-dev/cheapshot/pull/2)). The Claude Code hook (plugin 0.1.5) passes the conversation's `session_id`; an older binary refuses the flag and the hook reads again without it.
+
+### Claude Code hook (plugin 0.1.5)
+
+- An image whose binary reports that Vision ran out of time (`vision: the read used up its 100 s budget`, `vision: no answer after N s`, `vision: an earlier request never returned`) is still denied in default mode, but the user message no longer tells them to reinstall cheapshot: it says the read did not finish in time and offers a retry, or `cheapshot allow <path>` in a terminal (CHE-147). The model's reason is unchanged and names neither. A broken rules file still takes precedence over the timeout message, and strict mode is unchanged. ([#82](https://github.com/all-caps-dev/cheapshot/pull/82))
+- The hook passes `--session` on every read (above).
+
+### Homebrew
+
+- The tap's formula is rendered from `packaging/homebrew/cheapshot.rb` by `scripts/render-formula.sh` on every `v*` tag, replacing mislav/bump-homebrew-formula-action, which changed only `url` and `sha256` and so never carried `depends_on "jq"` into the tap. The tap job now fails, instead of skipping with a green warning, when a tag sorts below the tap's version or the tap's version cannot be read. Prerelease tags (`vX.Y.Z-rc1`) get a GitHub release but no longer reach the tap.
+
 ## 0.6.5 (2026-11-29)
 
 Safety fixes: the Claude Code hook fails closed when OCR fails or reads blank and no longer trusts the extension alone to decide a file is a PDF; `cheapshot mask` writes 0600 copies and refuses a blank screenshot; OCR has a time limit, so a hung read fails instead of outlasting the hook. New: rules file v2 with presets and switches (`--preset`, `--all-rules`, `--list-rules`), `cheapshot --clipboard` and `--clipboard-out`, and three redaction gap fixes. The hook and skill changes made after plugin 0.1.3 (#42, #56, #61, #68) reach plugin users with plugin 0.1.4, released after the binary together with cheapshot-mcp 0.1.4 (which passes `--all-rules`, [#42](https://github.com/all-caps-dev/cheapshot/pull/42)). Until then a cached plugin 0.1.3 can keep an older hook: one that does not pass `--all-rules`, can send a timed-out PDF or slow image to the model as pixels, and can pass a PDF as pixels when it cannot make its temp file while `CHEAPSHOT_RULES` is set (CHE-134). The 0.1.3 mask gate (below) is in every 0.1.3. PRs [#21](https://github.com/all-caps-dev/cheapshot/pull/21) to [#69](https://github.com/all-caps-dev/cheapshot/pull/69).

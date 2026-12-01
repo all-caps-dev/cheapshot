@@ -3,8 +3,9 @@
 // branch can be compared against what shipped. Copied: `FlagOptions` (:126-130), the internal
 // `findBoxes` (:143-149), `boxes` through `covered` (:167-562) and the `mask` loop (:625-652).
 // The shared value types (`MaskBox`, `OCRLine`, `RenderedLine`, `MaskResult`), `paint`,
-// `painted`, `refusesBlank`, `Failure` and `OCRSource` stay the live ones, reached through the
-// thin shims at the top. NEVER EDIT the copied bodies: they are the record of main's behaviour.
+// `painted`, `Failure` and `OCRSource` stay the live ones, reached through the thin shims at the
+// top. `refusesBlank` is main's own, from `OCRRetryMain2B15CBE` (CHE-64 changed the live one).
+// NEVER EDIT the copied bodies: they are the record of main's behaviour.
 // Delete this file when the code it mirrors is next rewritten.
 import Foundation
 import CoreGraphics
@@ -21,7 +22,7 @@ enum MaskerMainCE8487D {
     static func paint(_ image: CGImage, boxes: [MaskBox]) throws -> CGImage { try Masker.paint(image, boxes: boxes) }
     static func painted(_ r: CGRect, width: Int, height: Int) -> CGRect { Masker.painted(r, width: width, height: height) }
     static func refusesBlank(screenshotLike: Bool, status: OCR.Status, boxes: [MaskBox]) -> Bool {
-        Masker.refusesBlank(screenshotLike: screenshotLike, status: status, boxes: boxes)
+        OCRRetryMain2B15CBE.refusesBlank(screenshotLike: screenshotLike, status: status, boxes: boxes)
     }
 
     // MARK: - verbatim from ce8487d Masker.swift:126-130
