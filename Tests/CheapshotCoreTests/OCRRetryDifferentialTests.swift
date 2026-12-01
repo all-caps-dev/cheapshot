@@ -2,11 +2,9 @@
 // against main's (`Frozen/OCRRetryMain2B15CBE.swift`), exhaustive over small grids. Both are pure,
 // so no Vision call runs.
 //
-// Rule: nothing gets less strict. Wherever main retried, the branch retries on an unbanded read (one
-// request, the only read main made); wherever main's probe threw, the branch's does. A banded read
-// scales the count branch's cold threshold by its request count (Neon N1-4), so there main's
-// count trigger does not carry over; that is pinned in OCRRetryTests, and `ReadCoverage.isThin`
-// still retries any read that misses text. Wherever main's gate refused, the branch's refuses. The new trues are
+// Rule: nothing gets less strict. Wherever main retried, the branch retries, on an unbanded read and
+// on a banded one, where main's read is the whole-image request (R2-2); wherever main's probe
+// threw, the branch's does. Wherever main's gate refused, the branch's refuses. The new trues are
 // exactly the ones the cards name, and the counts are printed.
 import XCTest
 import CoreGraphics
@@ -91,7 +89,7 @@ final class OCRRetryDifferentialTests: XCTestCase {
     private func row(_ i: Int, x: CGFloat) -> CGRect { CGRect(x: x, y: 40 + CGFloat(i) * 20, width: 600, height: 15) }
 
     /// Wherever main's `shouldRetry` (5b1767c, `Frozen/ShouldRetryMain5B1767C.swift`) retries,
-    /// `OCR.needsRetry` on an unbanded read (one request, the default) retries too. Exhaustive over first count 0...60, probe nil or 0...60
+    /// `OCR.needsRetry` retries too. Exhaustive over first count 0...60, probe nil or 0...60
     /// boxes, elapsed {0.4, 2.99, 3, 41} and both classifier values, with the probe boxes both on
     /// the read rows (a complete read) and off them (a missed pane).
     func testMainRetryingImpliesTheThinTriggerRetries() throws {
@@ -123,6 +121,50 @@ final class OCRRetryDifferentialTests: XCTestCase {
         print("thin retry differential: \(cases) cases, main retries \(mainRetries), branch \(branchRetries), added \(added)")
         XCTAssertEqual(cases, 61 * 123 * 4 * 2)
         XCTAssertGreaterThan(added, 0, "the thin trigger must add retries main never made, or it is not wired")
+    }
+
+    /// R2-2: on a banded read, main's read is the whole-image request, kept as it was. Wherever
+    /// main's `shouldRetry` retries on that request's count and seconds, `OCR.needsRetry` retries
+    /// the banded read too, whatever the bands added: more lines (the banded pass holds every
+    /// whole-pass line, merge rule 1, plus 0, 7 or 40 more) and more seconds (0 or 60 more for the
+    /// band requests). Exhaustive over whole count 0...60, whole seconds {0.4, 2.99, 3, 41}, both
+    /// classifier values and probe nil or 0...60 boxes in steps of 3, on or off the read rows.
+    func testMainRetryingOnTheWholeRequestImpliesTheBandedReadRetries() throws {
+        var mainRetries = 0, cases = 0
+        let probes: [[CGRect]?] = [nil] + [CGFloat(40), 800].flatMap { x in
+            Swift.stride(from: 0, through: 60, by: 3).map { p in (0..<p).map { row($0, x: x) } }
+        }
+        for wholeCount in 0...60 {
+            for added in [0, 7, 40] {
+                let first = (0..<(wholeCount + added)).map {
+                    RenderedLine(n: $0 + 1, text: "l\($0)", bbox: row($0, x: 40), confidence: 1, fenced: false)
+                }
+                for wholeSeconds in [0.4, 2.99, 3, 41] {
+                    for bandSeconds in [0.0, 60] {
+                        for screenshotLike in [false, true] {
+                            for probe in probes {
+                                cases += 1
+                                let main = try ShouldRetryMain5B1767C.shouldRetry(firstCount: wholeCount, elapsed: wholeSeconds,
+                                                                                 screenshotLike: screenshotLike, probe: { probe?.count })
+                                guard main else { continue }
+                                mainRetries += 1
+                                let branch = try OCR.needsRetry(first: first, elapsed: wholeSeconds + bandSeconds,
+                                                                whole: OCR.WholeRead(count: wholeCount, elapsed: wholeSeconds),
+                                                                screenshotLike: screenshotLike, probe: probe)
+                                if !branch {
+                                    return XCTFail("main retries on the whole request and the banded read does not: whole \(wholeCount) "
+                                                   + "in \(wholeSeconds) s, \(added) band lines, +\(bandSeconds) s, probe \(probe?.count ?? -1), "
+                                                   + "screenshotLike \(screenshotLike)")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        print("banded retry differential: \(cases) cases, main retries \(mainRetries), all retried by the branch")
+        XCTAssertEqual(cases, 61 * 3 * 4 * 2 * 2 * 43)
+        XCTAssertGreaterThan(mainRetries, 0)
     }
 
     /// The oracle is main's: pin a few of its answers so an accidental edit to the frozen copy shows.

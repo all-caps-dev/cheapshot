@@ -54,16 +54,20 @@ public enum OCR {
     /// one whole-image request, byte for byte as before. Banded on a taller image: the whole
     /// request, then one request per band on a crop, merged by `Bands.merge`. Any band that
     /// fails or times out fails the read: there is no partial page.
+    /// `wholeRead`, when given, is told the whole-image request's line count and seconds on a
+    /// banded read (R2-2: the request main made, which `checked`'s cold count trigger reads).
     static func recognize(image: CGImage, minConfidence: Float, languageCorrection: Bool = true,
-                          banded: Bool, budget: ReadBudget) throws -> OCRResult {
+                          banded: Bool, budget: ReadBudget, wholeRead: ((WholeRead) -> Void)? = nil) throws -> OCRResult {
         let tops = banded ? Bands.plan(height: image.height) : []
         // Checked before any request runs, so a refused image costs no Vision time.
         guard tops.count <= Bands.maxBands else {
             throw Failure(message: "vision: the image is \(image.height) px tall, over the \(Bands.maxBands)-band limit "
                           + "(\(Bands.height + (Bands.maxBands - 1) * Bands.stride) px), so it was not read")
         }
+        let t0 = Date().timeIntervalSinceReferenceDate
         let whole = try accurate(image, minConfidence: minConfidence, languageCorrection: languageCorrection, budget: budget)
         guard !tops.isEmpty else { return OCRResult(lines: whole, width: image.width, height: image.height) }
+        wholeRead?(WholeRead(count: whole.count, elapsed: Date().timeIntervalSinceReferenceDate - t0))
         return try readBands(image, tops: tops, whole: whole, minConfidence: minConfidence) {
             try accurate($0, minConfidence: minConfidence, languageCorrection: languageCorrection, budget: budget)
         }
@@ -111,8 +115,10 @@ public enum OCR {
     }
 
     /// `recognizeLayout` inside a read that may already have spent part of `budget`.
-    static func recognizeLayout(image: CGImage, minConfidence: Float, banded: Bool, budget: ReadBudget) throws -> [RenderedLine] {
-        let first = try recognize(image: image, minConfidence: minConfidence, banded: banded, budget: budget)
+    static func recognizeLayout(image: CGImage, minConfidence: Float, banded: Bool, budget: ReadBudget,
+                                wholeRead: ((WholeRead) -> Void)? = nil) throws -> [RenderedLine] {
+        let first = try recognize(image: image, minConfidence: minConfidence, banded: banded, budget: budget,
+                                  wholeRead: wholeRead)
         // A banded image re-reads its runs on a crop through the banded reader; any other image
         // keeps the region-of-interest request exactly as before.
         let cropRuns = banded && !Bands.plan(height: image.height).isEmpty
@@ -209,9 +215,12 @@ public enum OCR {
     /// One read, one budget: both passes, their region passes and the probe all draw on `budget`.
     static func recognizeLayoutChecked(image: CGImage, minConfidence: Float, banded: Bool, budget: ReadBudget) throws -> CheckedLayout {
         let shot = isScreenshotLike(image)
+        var whole: WholeRead? = nil
         return try checked(
-            screenshotLike: shot, requests: 1 + (banded ? Bands.plan(height: image.height).count : 0),
-            run: { try recognizeLayout(image: image, minConfidence: minConfidence, banded: banded, budget: budget) },
+            screenshotLike: shot,
+            run: { try recognizeLayout(image: image, minConfidence: minConfidence, banded: banded, budget: budget,
+                                       wholeRead: { whole = $0 }) },
+            whole: { whole },
             probe: { try fastBoxes(image: image, minConfidence: minConfidence, budget: budget) },
             now: { Date().timeIntervalSinceReferenceDate })
     }
@@ -219,15 +228,17 @@ public enum OCR {
     /// The decision and the retry with Vision taken out, so tests can drive it with stubs.
     /// `probe` (the fast recognizer, untiled, about 0.1 to 0.7 s, no Neural Engine compile) runs
     /// once on every read, after the first pass: the thin check needs its boxes whatever the
-    /// classifier or the clock say (plan 2R). `requests` is how many whole-image-sized Vision
-    /// requests one `run` makes: 1, or 1 plus the bands on a banded read (`shouldRetry`).
-    static func checked(screenshotLike: Bool, requests: Int = 1, run: () throws -> [RenderedLine],
+    /// classifier or the clock say (plan 2R).
+    /// `whole` gives the first run's whole-image request (line count, seconds) on a banded read,
+    /// nil on an unbanded one; it is read once, right after the first run.
+    static func checked(screenshotLike: Bool, run: () throws -> [RenderedLine], whole: () -> WholeRead? = { nil },
                         probe: () throws -> [CGRect]?, now: () -> Double) throws -> CheckedLayout {
         let t0 = now()
         let first = try run()
         let elapsed = now() - t0
+        let firstWhole = whole()
         let boxes = try probe()
-        guard try needsRetry(first: first, elapsed: elapsed, screenshotLike: screenshotLike, requests: requests,
+        guard try needsRetry(first: first, elapsed: elapsed, whole: firstWhole, screenshotLike: screenshotLike,
                              probe: boxes) else {
             return CheckedLayout(lines: first, retried: false, screenshotLike: screenshotLike, thin: false)
         }
@@ -241,14 +252,25 @@ public enum OCR {
                              thin: ReadCoverage.isThin(probe: boxes, read: kept.map(\.bbox)))
     }
 
-    /// Main's trigger, fed the probe's box count, or a thin first pass (`ReadCoverage.isThin`,
-    /// which no classifier or clock gates). On an unbanded read (`requests` 1) main's trigger is
-    /// unchanged, so main retrying implies this retries (`OCRRetryDifferentialTests`); a banded
-    /// read scales the cold threshold of its count branch (`shouldRetry`).
-    static func needsRetry(first: [RenderedLine], elapsed: Double, screenshotLike: Bool, requests: Int = 1,
+    /// The line count and seconds of a banded read's whole-image request.
+    struct WholeRead: Equatable {
+        var count: Int
+        var elapsed: Double
+    }
+
+    /// Main's trigger, unchanged and fed the probe's box count, or a thin first pass
+    /// (`ReadCoverage.isThin`, which no classifier or clock gates). Main's trigger reads main's
+    /// own read: the pass itself on an unbanded read, the whole-image request (`whole`, its count
+    /// and its own seconds) on a banded one (R2-2). The band requests run warm after it, so
+    /// counting their time would call every tall read cold, and their lines would hide a short
+    /// whole pass. The empty branch also reads the full pass: a banded pass that is empty means the
+    /// whole pass was empty too, so that only adds retries. Main retrying on its read implies this
+    /// retries (`OCRRetryDifferentialTests`).
+    static func needsRetry(first: [RenderedLine], elapsed: Double, whole: WholeRead? = nil, screenshotLike: Bool,
                            probe: [CGRect]?) throws -> Bool {
-        try shouldRetry(firstCount: first.count, elapsed: elapsed, screenshotLike: screenshotLike, requests: requests,
-                        probe: { probe?.count })
+        let main = whole ?? WholeRead(count: first.count, elapsed: elapsed)
+        return try shouldRetry(firstCount: main.count, elapsed: main.elapsed, screenshotLike: screenshotLike, probe: { probe?.count })
+            || (first.isEmpty && shouldRetry(firstCount: 0, elapsed: elapsed, screenshotLike: screenshotLike, probe: { probe?.count }))
             || ReadCoverage.isThin(probe: probe, read: first.map(\.bbox))
     }
 
@@ -256,18 +278,10 @@ public enum OCR {
     /// or when a cold pass on a screenshot-like image came back well short of the fast probe's
     /// line count. An empty pass needs no probe count. Only a spent read budget escapes the probe
     /// (see `fastBoxes`). `checked` runs at most one retry, whatever this says.
-    ///
-    /// Neon N1-4: a banded read makes `requests` Vision requests (the whole image plus each band),
-    /// so a warm one takes longer than `coldSeconds` on a tall capture, and the fast probe splits
-    /// rows into more boxes than the accurate read has lines (0.61 of the probe on a 1440x9640
-    /// page, every row read). So the count branch's cold threshold is `coldSeconds` per request.
-    /// The empty branch keeps the plain threshold, and a real miss is still caught by
-    /// `ReadCoverage.isThin` whatever the clock says.
-    static func shouldRetry(firstCount: Int, elapsed: Double, screenshotLike: Bool, requests: Int = 1,
-                            probe: () throws -> Int?) throws -> Bool {
+    static func shouldRetry(firstCount: Int, elapsed: Double, screenshotLike: Bool, probe: () throws -> Int?) throws -> Bool {
         if firstCount == 0 { return screenshotLike || elapsed >= coldSeconds }
         guard screenshotLike else { return false }
-        guard elapsed >= coldSeconds * Double(max(1, requests)), let p = try probe(), p >= minProbeLines else { return false }
+        guard elapsed >= coldSeconds, let p = try probe(), p >= minProbeLines else { return false }
         return Double(firstCount) < shortRatio * Double(p)
     }
 
