@@ -18,6 +18,10 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 - The HashiCorp Vault token rule (`VAULT_TOKEN`) has golden cases, and a test fails when any built-in rule has none (audit P1 #8).
 - CI now runs the end-to-end mask check (`scripts/check-mask.sh`) and checks that the plugin and MCP fake binaries match, which `scripts/check-phase3.sh` relied on (audit P1 #3, #7).
 
+### Ledger
+
+- `cheapshot --ledger --migrate` imports 0.4.x TSV files saved with Windows line ends (CRLF). It used to import 0 lines from them, because Swift reads `\r\n` as one character and the split on `\n` never matched (CHE-174). Known limit: a directory that was already migrated is not re-read. When some files there had LF line ends and some CRLF, the LF lines imported and the migration marker was written, so `--migrate` still reports "ledger already migrated" and the CRLF files stay unread; deleting the marker would import the LF lines a second time. A directory never migrated before, or one whose earlier migrate imported 0 lines (all files CRLF, so no marker), now imports every line.
+
 ## 0.6.6 (2026-11-30)
 
 **Beta.** Saving tokens is the main use. Redaction is best-effort: an OCR misread can leave a secret unmasked (CHE-207). Check CLI output before you share it; the plugin hook and MCP server hand text straight to the agent, so keep secrets off the screens you capture with them.
