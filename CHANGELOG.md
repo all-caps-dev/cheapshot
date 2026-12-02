@@ -22,6 +22,10 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 
 - `cheapshot --ledger --migrate` imports 0.4.x TSV files saved with Windows line ends (CRLF). It used to import 0 lines from them, because Swift reads `\r\n` as one character and the split on `\n` never matched (CHE-174). Known limit: a directory that was already migrated is not re-read. When some files there had LF line ends and some CRLF, the LF lines imported and the migration marker was written, so `--migrate` still reports "ledger already migrated" and the CRLF files stay unread; deleting the marker would import the LF lines a second time. A directory never migrated before, or one whose earlier migrate imported 0 lines (all files CRLF, so no marker), now imports every line.
 
+### Tests and CI
+
+- The Cookie rule's differential fuzz (`CookieChainDifferentialTests`, 3 tests, about 6 minutes) now has a floor of 3 in `scripts/check-redact-portable-tests.sh`, so CI fails on macOS and Windows when the suite stops running instead of passing with it silently gone (CHE-204). Its header comment no longer claims a guard that did not exist.
+
 ## 0.6.6 (2026-11-30)
 
 **Beta.** Saving tokens is the main use. Redaction is best-effort: an OCR misread can leave a secret unmasked (CHE-207). Check CLI output before you share it; the plugin hook and MCP server hand text straight to the agent, so keep secrets off the screens you capture with them.

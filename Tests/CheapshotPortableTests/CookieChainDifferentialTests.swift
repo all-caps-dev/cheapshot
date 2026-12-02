@@ -13,7 +13,8 @@
 //
 // 60,000 strings per fuzz test by default; 400,000 with CHEAPSHOT_LARGE_FUZZ=1 (the size PR
 // #72's review used).
-// Not part of scripts/check-redaction-tests.sh (its filter names CookieChainTests exactly).
+// Runs under scripts/check-redact-portable-tests.sh with a floor of 3 (CHE-204), so CI fails when
+// this suite stops running; scripts/check-redaction-tests.sh names CookieChainTests exactly and skips it.
 import XCTest
 @testable import CheapshotPortable
 
