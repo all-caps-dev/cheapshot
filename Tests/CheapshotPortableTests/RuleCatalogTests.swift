@@ -24,7 +24,7 @@ final class RuleCatalogTests: XCTestCase {
         XCTAssertEqual(RuleCatalog.names(in: .credentials).count, 29)
         XCTAssertEqual(Set(RuleCatalog.names(in: .personal)), ["EMAIL", "PHONE", "SSN"])
         XCTAssertEqual(Set(RuleCatalog.names(in: .financial)), ["IBAN", "ROUTING", "CARD", "BANK_ACCT"])
-        XCTAssertEqual(RuleCatalog.names(in: .network), ["IPV4"])
+        XCTAssertEqual(RuleCatalog.names(in: .network), ["IPV6", "IPV4"])
     }
 
     func testPresetsAreEverythingAndSecretsOnly() throws {
@@ -39,7 +39,7 @@ final class RuleCatalogTests: XCTestCase {
 
     func testResolveNamesAndGroups() {
         XCTAssertEqual(RuleCatalog.resolve("ipv4"), ["IPV4"])
-        XCTAssertEqual(RuleCatalog.resolve("group:network"), ["IPV4"])
+        XCTAssertEqual(RuleCatalog.resolve("group:network"), ["IPV6", "IPV4"])
         XCTAssertEqual(RuleCatalog.resolve("GROUP:Personal").map(Set.init), ["EMAIL", "PHONE", "SSN"])
         XCTAssertNil(RuleCatalog.resolve("group:nope"))
         XCTAssertNil(RuleCatalog.resolve("NOT_A_RULE"))

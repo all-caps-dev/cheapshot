@@ -243,7 +243,7 @@ final class RulesFlagsTests: XCTestCase {
         let t = await run(["--list-rules", "--rules", rules])
         XCTAssertEqual(t.code, 0, t.err)
         let lines = t.out.split(separator: "\n").map(String.init)
-        XCTAssertTrue(lines[0].hasSuffix("(36 of 37 built-in rules on, 1 partial)"), lines[0])
+        XCTAssertTrue(lines[0].hasSuffix("(37 of 38 built-in rules on, 1 partial)"), lines[0])
         let bank = try XCTUnwrap(lines.first { $0.contains("BANK_ACCT") })
         XCTAssertTrue(bank.hasPrefix("on ") && bank.hasSuffix("partial (no MICR cue)"), bank)
         XCTAssertFalse(lines.contains { $0.contains("CARD") && $0.contains("partial") })

@@ -50,7 +50,7 @@ test("cheapshot_ocr returns redacted text and the --json payload as structuredCo
   assert.equal(r.content[0].type, "text");
   assert.match(r.content[0].text ?? "", /hello world\nkey \[AWS_KEY\]/);
   const sc = r.structuredContent as { version: string; results: Array<{ file: string; lines: unknown[] }>; image_tokens: number; text_tokens: number };
-  assert.equal(sc.version, "0.5.0-dev");
+  assert.equal(sc.version, "0.6.1");   // the shared fake's default FAKE_VERSION
   assert.equal(sc.image_tokens, 1018);
   assert.equal(sc.text_tokens, 37);
   assert.equal(sc.results[0].file, "/tmp/shot.png");

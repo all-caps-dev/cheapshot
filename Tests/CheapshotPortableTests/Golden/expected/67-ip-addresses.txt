@@ -1,0 +1,15 @@
+inet [IPV4] netmask [IPV4]
+inet6 [IPV6] prefixlen 64
+inet6 [IPV6]%en0 scopeid 0x6
+peer [[IPV6]]:51820 handshake ok
+mapped [IPV6] from [IPV4]
+TrueNAS - 10.10.1....
+cheapshot version 1.2.3.4, build 10.0.19041.1, oid [IPV4].4.1
+uptime 12:34:56, mac aa:bb:cc:dd:ee:ff, slice a[::2], loopback ::1
+tcp6 0 0 [IPV6].443 [IPV6].51234 ESTABLISHED
+IP6 [IPV6].443 > [IPV6].51234: Flags
+from [IPV6]: Connection closed
+addr [IPV6]:
+tcp4 0 0 [IPV4].51234 [IPV4].443 ESTABLISHED
+ssh build [IPV4], Firmware [IPV4], upper [IPV6]
+Accepted connection from [IPV6].51234.

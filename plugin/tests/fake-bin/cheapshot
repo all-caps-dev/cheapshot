@@ -1,6 +1,8 @@
 #!/bin/sh
 # Fake cheapshot for tests. Prints canned JSON shaped exactly like the real --json output.
-# Never runs OCR. Env: FAKE_PAGES (PDF page count, default 5), FAKE_EXIT (exit code, default 0),
+# Never runs OCR. Two byte-identical copies: plugin/tests/fake-bin/cheapshot and
+# mcp/test/fake-bin/cheapshot; scripts/check-plugin.sh fails the CI job when they differ, so edit
+# one and copy it over. --ledger --by-mode adds the modes array. Env: FAKE_PAGES (PDF page count, default 5), FAKE_EXIT (exit code, default 0),
 # FAKE_LOG (append argv here, one line per call), FAKE_RAW (print this on stdout verbatim, nothing if empty,
 # and exit 0, for malformed-output tests), FAKE_EMPTY_TEXT=1 (every result has text ""),
 # FAKE_PARTIAL=1 (one good result plus one {"file","error"} entry, exit 1), FAKE_STDERR (stderr line on failure),
@@ -34,6 +36,9 @@ case " $* " in
     # FAKE_TERM_EXIT0=1: SIGTERM ends this run with exit 0 and no output, like a binary whose
     # signal handler exits cleanly; the hook must still see that its watchdog fired.
     [ "${FAKE_TERM_EXIT0:-0}" = 1 ] && trap 'exit 0' TERM
+    # FAKE_TERM_IGNORE=1: SIGTERM is ignored here and in the sleep (an ignored signal stays
+    # ignored across exec), like a process stuck in a call; only SIGKILL ends it.
+    [ "${FAKE_TERM_IGNORE:-0}" = 1 ] && trap '' TERM
     if [ -n "${FAKE_SLEEP:-}" ]; then
       sleep "$FAKE_SLEEP" &
       [ -n "${FAKE_PIDS:-}" ] && printf '%s %s\n' "$$" "$!" >> "$FAKE_PIDS"
@@ -78,9 +83,18 @@ case " $* " in
   *" allow "*)
     echo "cheapshot: allowed $2 for 5 minutes"; exit 0 ;;
   *" --ledger "*)
-    cat <<JSON
+    case " $* " in
+      *" --by-mode "*)
+        cat <<'JSON'
+{"days":3,"image_tokens":48000,"inputs":31,"modes":[{"image_tokens":40000,"inputs":20,"mode":"video","percent":90,"redactions":8,"runs":4,"saved":36000,"text_tokens":4000},{"image_tokens":8000,"inputs":11,"mode":"image","percent":65,"redactions":4,"runs":27,"saved":5200,"text_tokens":2800}],"path":"/tmp/ledger.jsonl","percent":85,"redactions":12,"runs":31,"saved":41200,"text_tokens":6800,"window_days":7}
+JSON
+        ;;
+      *)
+        cat <<'JSON'
 {"days":3,"image_tokens":48000,"inputs":31,"path":"/tmp/ledger.jsonl","percent":85,"redactions":12,"runs":31,"saved":41200,"text_tokens":6800,"window_days":7}
 JSON
+        ;;
+    esac
     exit 0 ;;
   *" --video "*)
     cat <<JSON
