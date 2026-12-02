@@ -4,7 +4,7 @@ import CoreGraphics
 import CoreText
 import PDFKit
 @testable import CheapshotCLI
-import CheapshotCore
+@testable import CheapshotCore
 
 /// Captures everything the runner writes so tests never touch the real stdout or the real home.
 struct Capture {
@@ -211,6 +211,7 @@ final class RunnerTests: XCTestCase {
         XCTAssertEqual(first["ocr_status"] as? String, "empty")
         XCTAssertEqual(first["retried"] as? Bool, false)
         XCTAssertEqual(first["screenshot_like"] as? Bool, false)
+        XCTAssertEqual(first["thin"] as? Bool, false)
     }
 
     /// A blank screenshot-sized image is flat colour, so an empty first pass is retried once and
@@ -229,7 +230,20 @@ final class RunnerTests: XCTestCase {
         XCTAssertEqual(first["ocr_status"] as? String, "empty")
         XCTAssertEqual(first["retried"] as? Bool, true)
         XCTAssertEqual(first["screenshot_like"] as? Bool, true)
+        XCTAssertEqual(first["thin"] as? Bool, false, "no fast-recognizer boxes to leave unread")
         XCTAssertTrue(r.err.contains("no text found after a retry"), r.err)
+    }
+
+    /// CHE-227: a read still thin after its retry says so in the JSON, apart from `retried`, so a
+    /// caller can tell "a second pass ran" from "text was left unread".
+    func testImageEntryCarriesThin() {
+        func entry(thin: Bool) -> [String: Any] {
+            CLI.imageEntry(Pipeline.ImageRead(text: "t", report: RedactionReport(), lines: [], width: 1, height: 1,
+                                              imageTokens: 1, textTokens: 1, redacted: true, retried: thin,
+                                              screenshotLike: true, thin: thin), file: "f")
+        }
+        XCTAssertEqual(entry(thin: true)["thin"] as? Bool, true)
+        XCTAssertEqual(entry(thin: false)["thin"] as? Bool, false)
     }
 
     /// The JSON line array is redacted line by line and its box is integer pixels, top-left origin.

@@ -639,7 +639,10 @@ public enum CLI {
          // (a likely cold-start OCR failure); "empty" without a retry is a photo or a
          // small image. Callers must not treat the first like the second.
          "ocr_status": read.status.rawValue, "retried": read.retried,
-         "screenshot_like": read.screenshotLike]
+         "screenshot_like": read.screenshotLike,
+         // CHE-227: still thin after the retry, so some text was left unread. `retried` alone
+         // also covers a retry that then read in full.
+         "thin": read.thin]
     }
 
     /// The JSON result for one PDF read, without the `source` key: a file read puts the PDF's
