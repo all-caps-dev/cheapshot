@@ -44,15 +44,18 @@ jobs:
     # conditional reports Success, so a required `test` check stays green on a docs-only PR.
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
     runs-on: macos-latest
-    # A hung test or build must not hold the runner for the 6-hour default (CHE-135). A normal
-    # run takes about 45 minutes with the banded and thin mask differential arms (CHE-133).
+    # A hung test or build must not hold the runner for the 6-hour default (CHE-135). The two
+    # slowest suites run in `test-slow` below (CHE-226): with them, this job took 51 of its 60
+    # minutes on main (c890474).
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Swift version
         run: swift --version
+      # Every test except the suites `test-slow` runs; scripts/check-workflows.sh keeps this skip
+      # list and that job's matrix the same, so no suite drops out of CI.
       - name: Tests
-        run: swift test
+        run: swift test --skip 'CheapshotCoreTests\.(OCRBandingTests|MaskDifferentialTests)/'
       # Per-suite floors for the redact engine's portable tests (CHE-136): plain `swift test` stays
       # green when a redact suite is deleted or renamed; this step does not. Reuses the build above.
       - name: Redact engine portable tests (per-suite floors)
@@ -70,6 +73,26 @@ jobs:
         run: |
           brew install exiftool
           scripts/check-mask.sh ./cheapshot
+
+  # The banded OCR arms (about 20 minutes) and the mask differential arms (about 12) of the
+  # macOS suite, one runner each, beside `test` (CHE-226; the arms are CHE-133). Gating, with the
+  # same docs-only gate as `test`. The trailing `/` keeps OCRBandingMeasurementTests in `test`.
+  test-slow:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [OCRBandingTests, MaskDifferentialTests]
+    name: test-slow (${{ matrix.suite }})
+    steps:
+      - uses: actions/checkout@v4
+      - name: Swift version
+        run: swift --version
+      - name: Tests
+        run: swift test --filter "CheapshotCoreTests\.${{ matrix.suite }}/"
 
   # CheapshotPortable on Windows (cheapshot Windows investigation, section 7, "first step").
   # Gating: the portable target builds and the redaction tests pass under Windows ICU, so the

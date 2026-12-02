@@ -18,6 +18,10 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 - The HashiCorp Vault token rule (`VAULT_TOKEN`) has golden cases, and a test fails when any built-in rule has none (audit P1 #8).
 - CI now runs the end-to-end mask check (`scripts/check-mask.sh`) and checks that the plugin and MCP fake binaries match, which `scripts/check-phase3.sh` relied on (audit P1 #3, #7).
 
+### Tests and CI
+
+- The two slowest macOS suites, the banded OCR arms (`OCRBandingTests`) and the mask differential arms (`MaskDifferentialTests`), run in their own gating `test-slow` matrix job, one runner each, beside the macOS `test` job, which now skips them (CHE-226). With them, `test` took 51 of its 60 minutes on main. `scripts/check-workflows.sh` fails when the skip list and the matrix differ, so a suite cannot drop out of CI or run twice.
+
 ## 0.6.6 (2026-11-30)
 
 **Beta.** Saving tokens is the main use. Redaction is best-effort: an OCR misread can leave a secret unmasked (CHE-207). Check CLI output before you share it; the plugin hook and MCP server hand text straight to the agent, so keep secrets off the screens you capture with them.
