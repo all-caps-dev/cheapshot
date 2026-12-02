@@ -130,6 +130,17 @@ public struct Rule: Sendable {
         // --- Provider keys with a fixed prefix. These are the lowest false-positive rules. ---
         Rule(name: "AWS_KEY",     pattern: #"\b(?:A3T[A-Z0-9]|AKIA|ASIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA)[0-9A-Z]{16}\b"#, options: []),
         Rule(name: "GITHUB_PAT",  pattern: #"\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{20,}\b"#, options: []),
+        // CHE-207: the same token as OCR reads it in small text. Measured misreads: the `g`
+        // read as a, q, c or d (or 9), the `h` as n, the `_` dropped or read as a space or
+        // " _ ", a `|` inside the body, and Cyrillic look-alikes (С, З, а) in the body. Each left
+        // the body in the clear on main, because TOKEN refuses a body with a long lowercase run
+        // and the exact prefix rule never fires. The whole match, look-alike prefix included,
+        // is replaced. The validator asks the body for a digit and both letter cases. The body
+        // also takes `+`, `/` and `=` (OCR reads `t` as `+`), and the match is refused, not cut,
+        // where TOKEN's wider class would carry on (`-x`, `.x`), so TOKEN still takes the whole
+        // run there and no tail is left that main would have covered.
+        Rule(name: "GITHUB_PAT",  pattern: #"(?<![A-Za-z0-9_])[gaqcd9][hn][pousr](?:[ ]?_[ ]?|[ ]{1,2})?[A-Za-z0-9|+/=\u0400-\u04FF]{20,}(?![A-Za-z0-9_|+/=\u0400-\u04FF]|[.\-][A-Za-z0-9_\-+/=.])"#,
+             options: [], validator: { Validators.misreadGitHubBody($0) }),
         Rule(name: "GITLAB_PAT",  pattern: #"\bglpat-[A-Za-z0-9_\-]{20,}\b"#, options: []),
         // Anthropic keys (sk-ant-api03-, sk-ant-admin01-, sk-ant-oat01-) used to fall through to
         // OPENAI_KEY. This rule runs first so the label says whose key leaked.

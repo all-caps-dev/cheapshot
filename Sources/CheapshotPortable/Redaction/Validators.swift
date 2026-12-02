@@ -192,6 +192,26 @@ public enum Validators {
         return parts.count >= 3 && parts.allSatisfy { !$0.isEmpty && $0.count <= 12 && $0.allSatisfy { $0.isASCII && $0.isLowercase } }
     }
 
+    /// The veto for the misread GitHub token rule (CHE-207). The prefix there is only a
+    /// look-alike (`ahp`, `qhp_`, `ghp `), so the body has to carry the evidence: after the
+    /// three prefix letters and any separator, it needs a digit, an upper-case and a
+    /// lower-case ASCII letter. A real token body is 36 random base62 characters and has all
+    /// three; prose such as "chr ConfigurationManagerFactory" has no digit and stays.
+    public static func misreadGitHubBody(_ s: String) -> Bool {
+        // Swift: drop the 3 prefix letters, then any spaces or `_` that separate the body.
+        let body = s.dropFirst(3).drop { $0 == " " || $0 == "_" }
+        var digit = false, upper = false, lower = false
+        for c in body.unicodeScalars where c.isASCII {
+            switch c.value {
+            case 0x30...0x39: digit = true
+            case 0x41...0x5A: upper = true
+            case 0x61...0x7A: lower = true
+            default: break
+            }
+        }
+        return digit && upper && lower
+    }
+
     /// SECRET's veto. A keyword cue (`password=`) is strong evidence by itself, so the bar is
     /// low: at least 6 characters, and a letters-only value needs 10 so prose such as
     /// "password: forgotten" survives. gitleaks' generic-api-key uses the same idea, a keyword

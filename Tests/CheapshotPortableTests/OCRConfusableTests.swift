@@ -1,0 +1,92 @@
+import XCTest
+@testable import CheapshotPortable
+
+/// CHE-207: small-text OCR misreads a GitHub token prefix (`ghp_` read as `ahp`, `qhp_`, `ghp `),
+/// splits the body with a `|`, or swaps a Latin letter for a Cyrillic look-alike. Every line
+/// below is a real misread from the OCR banding measurement (g1 runs, 2026-11-30) that left
+/// the body in the clear on main. Each must now come out as `[GITHUB_PAT]` with no part of the
+/// body left.
+///
+/// Every fake token is committed with `GoldenTests.joinMarker` inside it and assembled at
+/// runtime, so no whole secret-shaped string sits in the file.
+final class OCRConfusableTests: XCTestCase {
+    private static let m = GoldenTests.joinMarker
+    private static func assemble(_ raw: String) -> String { GoldenTests.assemble(raw) }
+
+    /// Swift: (misread token as committed, with the join marker inside the body).
+    private static let leakedOnMain: [String] = [
+        "qhp_Fake2FTqDq" + m + "W53K6KpxTbKtSqBUak",
+        "ahp Fake2HTaPV" + m + "4pptHFTAJXFfzabBXN",
+        "ahp Fake2YTazw" + m + "nwzVNWRhtcY9GCJPVn",
+        "qhp_Fake2sTqRB" + m + "9ADRPp9RDvSsSStHzM",
+        "ahp Fake2tTge2" + m + "vXTC9uGe9tQv4aaHc9",
+        "ghp Fake2tTge2" + m + "vXTC9uGe9tQv4aaHc9",
+        "ghp Fake2uTqb9" + m + "fugyah6u59NfySJHwx",
+        "qhp_Fake36TqAe" + m + "eGcUZsUUc66q9nA6KS",
+        "ghp_Fake3ETqFE" + m + "pСTgN7drMQCT5qZumJ",   // Cyrillic С
+        "ghp_FakeЗаTqAS" + m + "gAUCaaJMXc2zmNsnEU",   // Cyrillic З and а
+        "ghp Fake3xTazU" + m + "MVhAFunmepnGQkZQzT",
+        "ahp Fake45TaDN" + m + "xamrrvbeWtyQmnYWp2",
+        "qhp_Fake4nTgdJ" + m + "Vf3b3hTagaYD7hY239",
+        "ahp Fake62TaNJ" + m + "nZRnwwinMXkWnwwwAK",
+        "ahp Fake6iTa6Y" + m + "KZeFaStaeDKK8tv9PU",
+        "ahp Fake8WTav7" + m + "F9dWf8|DsaK4ugskf7",   // `|` read inside the body
+    ]
+
+    func testMeasuredMisreadsAreRedacted() {
+        for raw in Self.leakedOnMain {
+            let token = Self.assemble(raw)
+            let out = Redactor().redact("token \(token) for the build").text
+            XCTAssertEqual(out, "token [GITHUB_PAT] for the build", "misread \(token.debugDescription)")
+        }
+    }
+
+    /// The other separators the card lists: `_` dropped, `_` read as a space, or as ` _ `.
+    func testSeparatorVariants() {
+        let body = Self.assemble("Fake9QTqbZ" + Self.m + "xY7wPpL2mNcRtV")
+        for sep in ["", " ", "  ", "_ ", " _", " _ "] {
+            for prefix in ["ghp", "ahp", "qhp", "chp", "dhp", "gnp", "ghs", "qho"] {
+                let line = "token \(prefix)\(sep)\(body) for the build"
+                XCTAssertEqual(Redactor().redact(line).text, "token [GITHUB_PAT] for the build",
+                               "prefix \(prefix.debugDescription) separator \(sep.debugDescription)")
+            }
+        }
+    }
+
+    /// `t` read as `+` inside the body: the whole run goes, as TOKEN took it on main, with no
+    /// `+...` tail left behind. A body that runs on with `-` or `.` and more characters is left
+    /// to TOKEN, which takes all of it; a sentence-ending `.` does not stop the match.
+    func testBodyWithPlusOrTrailingPunctuationLeavesNoTail() {
+        let plus = Self.assemble("ghp Fake2KTaGTaY" + Self.m + "aSBAPdTT+CYr3tAf")
+        XCTAssertEqual(Redactor().redact("token \(plus) for the build").text, "token [GITHUB_PAT] for the build")
+        let body = Self.assemble("Fake9QTqbZ" + Self.m + "xY7wPpL2mNcRtV")
+        XCTAssertEqual(Redactor().redact("token ahp \(body).").text, "token [GITHUB_PAT].")
+        let dashed = Redactor().redact("token ahp \(body)-tail9X").text
+        XCTAssertFalse(dashed.contains("tail9X"), dashed)
+        XCTAssertFalse(dashed.contains("xY7wPp"), dashed)
+    }
+
+    /// The exact-prefix rule is unchanged: a well-read token keeps its label and output.
+    func testWellReadTokenUnchanged() {
+        let token = Self.assemble("ghp_ABCDEFGHIJ" + Self.m + "KLMNOPQRSTUVWXYZ0123456789")
+        XCTAssertEqual(Redactor().redact("GITHUB_TOKEN=\(token)").text, "GITHUB_TOKEN=[GITHUB_PAT]")
+        XCTAssertEqual(Redactor().redact("token \(token) done").text, "token [GITHUB_PAT] done")
+    }
+
+    /// False-positive controls: a look-alike prefix before an ordinary word, a lowercase run, a
+    /// short body, or a prefix glued to the end of a longer word stays as it is.
+    func testLookAlikePrefixWithoutTokenBodyIsLeftAlone() {
+        let lines = [
+            "the chr function returns a character",
+            "ahs internationalizationsupport is lowercase only",
+            "chp ConfigurationManagerFactory has no digit",
+            "dhs ABCDEFGHIJKLMNOPQRSTU2 has no lowercase",
+            "ghp short1Ab is short",
+            "the photo shows Dhs 120 at the exchange",
+            "chr(65) + ord('a') in Python",
+        ]
+        for line in lines {
+            XCTAssertEqual(Redactor().redact(line).text, line, "should be left alone: \(line.debugDescription)")
+        }
+    }
+}
