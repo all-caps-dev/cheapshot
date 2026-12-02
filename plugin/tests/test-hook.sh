@@ -1266,6 +1266,21 @@ case "$m" in *"second line"*) fail "error line: more than the first line shown: 
 case "$m" in *"$(printf '\033')"*) fail "error line: control character kept";; *) pass "error line: control characters dropped";; esac
 q=$(printf '%s' "$m" | sed -n 's/.*Its error: \(cheapshot: [^ ]*\)\. Denied.*/\1/p')
 [ "${#q}" -le 300 ] && [ "${#q}" -ge 290 ] && pass "error line: capped at 300 characters (${#q})" || fail "error line cap: ${#q}: $m"
+# A secret that crosses character 300 is redacted whole: the cap comes after redaction, so the
+# rule sees the full key (a cut before it left "AKIAABCD" unmatched and shown).
+fresh
+pad=$(printf 'y%.0s' $(seq 1 280))
+o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR="cheapshot: $pad $fakekey" run_hook 2>/dev/null)
+m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
+case "$m" in *AKIA*) fail "error line: key across the cap shown in part: $m";; *"Its error: cheapshot: yyy"*) pass "error line: key across the cap redacted whole";; *) fail "error line: key across the cap: $m";; esac
+# An exit 2 from the redaction run for another reason is not taken as a pre-0.6.5 binary: no
+# retry without --all-rules (which would let a rules file switch built-in rules off), line withheld.
+fresh
+o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_TEXT_EXIT=2 FAKE_STDERR='cheapshot: cannot read /tmp/shot.png' run_hook 2>/dev/null)
+m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
+n=$(grep -c -- '--text' "$FAKE_LOG")
+[ "$n" = 1 ] && pass "redaction exit 2, other cause: no retry without --all-rules" || fail "redaction exit 2, other cause: $n --text runs"
+case "$m" in *"could not be redacted"*) pass "redaction exit 2, other cause: line withheld";; *) fail "redaction exit 2, other cause: $m";; esac
 # The redaction run fails: the line is not shown at all (never unredacted), and the user is told so.
 fresh
 o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_TEXT_EXIT=1 FAKE_STDERR="cheapshot: /tmp/shot.png: vision: key $fakekey refused" run_hook 2>/dev/null)

@@ -311,22 +311,27 @@ trap '[ "$errf" = /dev/null ] || rm -f "$errf"' EXIT
 # exit 1 in 0.3 s) is not silent through the hook: the binary's stderr was caught in $errf but never
 # quoted. The line is the first non-blank one that is not a `cheapshot: warning:` line (a broken
 # rules file warns before the read's own error) or the --stats line, with control characters
-# dropped and capped at 300 characters, and it is shown only after the binary's own --text redaction (every built-in rule, no
-# ledger line; a binary older than 0.6.5 runs it again without --all-rules, as cs_read does). When
+# dropped, and it is shown only after the binary's own --text redaction (every built-in rule, no
+# ledger line; only a binary that says exactly "unknown option --all-rules", one older than 0.6.5,
+# runs it again without the flag, as cs_read does). Up to 4096 characters go to the redaction run and
+# the 300-character cap comes after it, so a secret that crosses the cap is still matched whole. When
 # that run fails, the line is withheld and a fixed note says so: an unredacted line is never shown.
 # Prints nothing with no stderr file or no line, or when the binary exited 0 (ed_none=1: its stderr
 # holds no error then). The model is never told any of it.
 err_detail() {
   [ "$errf" = /dev/null ] && return 0
   [ "${ed_none:-0}" = 1 ] && return 0
-  ed_l=$(tr -d '\000-\010\013-\037\177' < "$errf" 2>/dev/null | /usr/bin/grep -v -e '^[[:space:]]*$' -e '^try: cheapshot --help$' -e '^cheapshot: warning: ' -e '^cheapshot: [0-9][0-9]* [a-z()]*  [0-9][0-9]* image tokens -> ' | head -n 1 | cut -c 1-300)
+  ed_l=$(tr -d '\000-\010\013-\037\177' < "$errf" 2>/dev/null | /usr/bin/grep -v -e '^[[:space:]]*$' -e '^try: cheapshot --help$' -e '^cheapshot: warning: ' -e '^cheapshot: [0-9][0-9]* [a-z()]*  [0-9][0-9]* image tokens -> ' | head -n 1 | cut -c 1-4096)
   [ -n "$ed_l" ] || return 0
   ed_r=""
   if ed_f=$(mktemp "$tmp/cheapshot-errline.XXXXXX"); then
     printf '%s\n' "$ed_l" > "$ed_f"
-    ed_r=$(bounded cheapshot --all-rules --no-ledger --text "$ed_f" 2>/dev/null); ed_rc=$?
-    if [ "$ed_rc" = 2 ]; then ed_r=$(bounded cheapshot --no-ledger --text "$ed_f" 2>/dev/null); ed_rc=$?; fi
-    rm -f "$ed_f"
+    ed_e="$ed_f.err"
+    ed_r=$(bounded cheapshot --all-rules --no-ledger --text "$ed_f" 2>"$ed_e"); ed_rc=$?
+    if [ "$ed_rc" = 2 ] && /usr/bin/grep -qx 'cheapshot: unknown option --all-rules' "$ed_e" 2>/dev/null; then
+      ed_r=$(bounded cheapshot --no-ledger --text "$ed_f" 2>/dev/null); ed_rc=$?
+    fi
+    rm -f "$ed_f" "$ed_e"
     [ "$ed_rc" = 0 ] || ed_r=""
     ed_r=$(printf '%s' "$ed_r" | tr -d '\000-\037\177' | cut -c 1-300)
   fi
