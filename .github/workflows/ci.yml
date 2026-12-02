@@ -128,7 +128,9 @@ jobs:
   # unpackaged exe.
   windows-core:
     runs-on: windows-latest
-    # A stuck toolchain install or build must not hold the runner for the 6-hour default.
+    # A stuck toolchain install or build must not hold the runner for the 6-hour default. The
+    # floors step runs the Cookie differential fuzz here too (CHE-204): about 15 minutes for the
+    # whole job on its first Windows run, so 30 leaves room without hiding a hang.
     timeout-minutes: 30
     defaults:
       run:
