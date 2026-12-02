@@ -79,6 +79,12 @@ final class IPAddressTests: XCTestCase {
         XCTAssertEqual(r("from 2001:db8::1: Connection closed"), "from [IPV6]: Connection closed")
         XCTAssertEqual(r("addr 2001:db8:85a3:0:0:8a2e:370:7334:"), "addr [IPV6]:")
         XCTAssertEqual(r("ping ::ffff:10.0.0.1.443"), "ping [IPV6].443")
+        // A sentence period or more dotted parts after the port (second bot review, PR #104).
+        XCTAssertEqual(r("Accepted connection from 2001:db8::1.51234."), "Accepted connection from [IPV6].51234.")
+        XCTAssertEqual(r("Connected to fe80::1c2b:3d4e:5f60:7182.443."), "Connected to [IPV6].443.")
+        XCTAssertEqual(r("sshd: from 2001:db8:85a3::8a2e:370:7334.22."), "sshd: from [IPV6].22.")
+        XCTAssertEqual(r("peer 2001:db8::1.443.5"), "peer [IPV6].443.5")
+        XCTAssertEqual(r("t 12:34:56.789."), "t 12:34:56.789.")
     }
 
     func testMixedCaseLongIPv6IsRedacted() {

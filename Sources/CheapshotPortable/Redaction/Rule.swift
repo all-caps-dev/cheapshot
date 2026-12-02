@@ -112,12 +112,15 @@ public struct Rule: Sendable {
     /// empty, for `::`), then an optional dotted-quad tail right after a colon. Everything a real
     /// address can be fits; ``Validators/ipv6(_:)`` throws out what is not one (12:34:56).
     /// The end never stops on a single colon (only on `::`), and it may be followed by one
-    /// `.port` (netstat and tcpdump: `2001:db8::1.443`) or a lone colon (`from fe80::1: closed`),
-    /// but not by a hex digit, another colon or a second dotted part.
+    /// `.port` (netstat and tcpdump: `2001:db8::1.443`, also before a sentence period or more
+    /// dotted parts) or a lone colon (`from fe80::1: closed`), but not by a hex digit or
+    /// `:hex`, and not by three more dotted parts: that is a v4 tail
+    /// (`::ffff:192.168.1.10`, where `192` also reads as hex), so the match backs up and takes
+    /// it whole. Lookalikes such as `12:34:56.789` are left to the validator.
     private static let ipv6Candidate: String = {
         let octet = #"(?:25[0-5]|2[0-4]\d|1?\d?\d)"#
         return #"(?<![\w.])(?<![0-9A-Fa-f:]:)(?:[0-9A-Fa-f]{1,4}|:)(?::[0-9A-Fa-f]{0,4}){1,7}"#
-            + "(?:(?<=:)" + octet + #"(?:\."# + octet + "){3})?" + #"(?<![^:]:)(?!\w|:[0-9A-Fa-f:]|\.\d+\.)"#
+            + "(?:(?<=:)" + octet + #"(?:\."# + octet + "){3})?" + #"(?<![^:]:)(?!\w|:[0-9A-Fa-f:]|\.\d+\.\d+\.\d)"#
     }()
 
     /// Ordered most specific first, so a key is not eaten by a looser rule. The validators are
