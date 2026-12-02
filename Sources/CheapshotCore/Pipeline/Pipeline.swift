@@ -362,11 +362,20 @@ public enum Pipeline {
     /// Whitespace runs collapsed to one space and the ends trimmed (see the string checks).
     static func squeeze(_ line: String) -> String { line.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
 
+    /// The line with every whitespace character removed.
+    static func unspaced(_ s: some StringProtocol) -> String { String(s.filter { !$0.isWhitespace }) }
+
+    /// The shortest kept word compared against the hidden spans. Shorter words ("id", "of") sit
+    /// inside too many values by chance; a leaked tail that short carries little of a secret.
+    static let shortestKeptWord = 4
+
     /// True when the banded lines over one of main's altered rows may show what main hid there:
     /// they hold fewer `[NAME]` tokens of some name than main's redacted row (a span main hid
-    /// that they left, a misread one included), or a raw span main hid stands in one of them as
-    /// read, whitespace aside. `supply` is each banded line's tokens not yet spent on an earlier
-    /// row, so one banded line over two rows cannot pay for both. `over` indexes `bandedOuts`.
+    /// that they left, a misread one included), a raw span main hid stands in one of them as
+    /// read with all whitespace removed, or a word the banded line kept (at least
+    /// `shortestKeptWord` long) is part of a span main hid: the banded read split a value and
+    /// a rule fired on one piece only. `supply` is each banded line's tokens not yet spent on an
+    /// earlier row, so one banded line over two rows cannot pay for both. `over` indexes `bandedOuts`.
     static func spansShow(mainRaw: String, mainOut: String, bandedOuts: [String], over: [Int],
                           supply: inout [[String: Int]], names: Set<String>) -> Bool {
         var need = tokenCounts(mainOut, names: names)
@@ -379,8 +388,13 @@ public enum Pipeline {
         }
         if need.values.contains(where: { $0 > 0 }) { return true }
         guard let hidden = hiddenSpans(raw: mainRaw, redacted: mainOut, names: names) else { return true }
-        let shown = over.map { squeeze(bandedOuts[$0]) }
-        return hidden.map(squeeze).contains { s in !s.isEmpty && shown.contains { $0.contains(s) } }
+        let spans = hidden.map(unspaced).filter { !$0.isEmpty }
+        let shown = over.map { unspaced(bandedOuts[$0]) }
+        if spans.contains(where: { s in shown.contains { $0.contains(s) } }) { return true }
+        let kept = over.flatMap { i in
+            pieces(bandedOuts[i], names: names).flatMap { $0.literal.split(whereSeparator: \.isWhitespace) }
+        }
+        return kept.contains { w in w.count >= shortestKeptWord && spans.contains { $0.contains(w) } }
     }
 
     /// One row against banded lines that all overlap it, nothing spent yet.

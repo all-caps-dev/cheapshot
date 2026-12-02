@@ -135,9 +135,11 @@ Image results can also carry four more fields:
 - `ocr_status`: `ok` when the pass found text, `empty` otherwise.
 - `retried`: true when a second OCR pass ran (the cold start retry).
 - `screenshot_like`: the image heuristic that gated that retry.
-- `thin`: true when, even after the retry, the read left too much of the
-  text a fast probe saw unread. Some lines are missing. Newer than the other
-  three: a result without it comes from an older binary.
+- `thin`: true when the page printed left too much of the text a fast probe
+  saw unread. Some lines are missing. Read it on its own: it can be true with
+  `retried` false, when a tall image's banded read was full but cheapshot
+  printed the unbanded page instead. Newer than the other three: a result
+  without it comes from an older binary.
 
 Check for the fields, not the version number. Some dev builds report
 `0.6.0` without them, and `make build` reports `0.6.0+<sha>.<date>`. An image

@@ -224,4 +224,36 @@ final class PipelineBandsGuardTests: XCTestCase {
         XCTAssertTrue(Pipeline.spansShow(mainRaw: "k1 v1 k2 v2", mainOut: "k1 [R] k2 [R]",
                                          bandedOuts: ["k1 [R] k2 v2"], names: names), "a token short")
     }
+
+    /// The banded read splits a hidden value (OCR inserts a space) and the rule fires on the first
+    /// piece only: the token counts match and the whole span is on no banded line, but the rest of
+    /// the value stands in the banded line's kept text. Main's page must be emitted.
+    func testAPartlyHiddenValueOnTheBandedRowShowsMain() {
+        let r = Redactor()
+        let names = Pipeline.placeholderNames(redaction)
+        let mainRaw = Self.pw + "hunter2" + "secret99 user bob" + Self.at + "corp.com"
+        let bandedRaw = Self.pw + "hunter2 " + "secret99 user bob" + Self.at + "corp.com"
+        let mainOut = r.redact(mainRaw).text, bandedOut = r.redact(bandedRaw).text
+        XCTAssertEqual(Pipeline.tokenCounts(mainOut, names: names), Pipeline.tokenCounts(bandedOut, names: names),
+                       "the counts alone pass it")
+        XCTAssertTrue(bandedOut.contains("secret" + "99"), "the tail of the value stays on the banded line")
+        XCTAssertTrue(Pipeline.spansShow(mainRaw: mainRaw, mainOut: mainOut, bandedOuts: [bandedOut], names: names))
+    }
+
+    /// "Whitespace aside" means none at all: a span read with a space on main shows without it.
+    func testAHiddenSpanShowingWithoutItsSpaceShowsMain() {
+        let names: Set<String> = ["R"]
+        XCTAssertTrue(Pipeline.spansShow(mainRaw: "k1 ab cd", mainOut: "k1 [R]",
+                                         bandedOuts: ["[R] abcd"], names: names))
+    }
+
+    /// The control: kept words that are no part of a hidden span leave the banded page alone,
+    /// and words under four characters are not compared.
+    func testKeptWordsOutsideTheHiddenSpansAreFine() {
+        let names: Set<String> = ["R"]
+        XCTAssertFalse(Pipeline.spansShow(mainRaw: "token: abcdefgh note", mainOut: "token: [R] note",
+                                          bandedOuts: ["token: [R] note"], names: names))
+        XCTAssertFalse(Pipeline.spansShow(mainRaw: "id: abcdefgh", mainOut: "id: [R]",
+                                          bandedOuts: ["id: [R] abc"], names: names), "three characters")
+    }
 }
