@@ -35,6 +35,10 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 
 - A Read of an image taller than the 40-band limit (12,992 px) now tells the user the image is too tall and to crop or split it, instead of advising a reinstall (CHE-221). The hook still denies the Read with the same reason to the model, and still offers `cheapshot allow` for the pixels. Only the binary's own band-limit line for the path being read counts; any other error keeps the old message.
 
+### OCR
+
+- Text layout no longer crashes on a box whose coordinates are finite but past the integer range (CHE-179). The row and indent counts are clamped before they become integers: such a row sorts after every in-range row (before, when it is that far up) and still ahead of a box with a NaN position, and such an indent caps at the usual 40 spaces. Before, the integer conversion trapped and the whole process crashed: `cheapshot`, `cheapshot mask` and the MCP server stopped with a fatal error and no output.
+
 ## 0.6.6 (2026-11-30)
 
 **Beta.** Saving tokens is the main use. Redaction is best-effort: an OCR misread can leave a secret unmasked (CHE-207). Check CLI output before you share it; the plugin hook and MCP server hand text straight to the agent, so keep secrets off the screens you capture with them.
