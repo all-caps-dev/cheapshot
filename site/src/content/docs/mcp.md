@@ -112,7 +112,7 @@ declare them to the model like built-in tools.
 
 | Tool | Arguments | Returns |
 |---|---|---|
-| `cheapshot_ocr` | One of `paths` (string[], absolute) or `newest` ({`dir` required; `count` integer >= 1, default 1}); optional `raw` (boolean, refused unless `CHEAPSHOT_ALLOW_RAW=1` is set for the server), `min_confidence` (0 to 1, default 0.3), `pages` ("N" or "N-M", PDFs only) | Redacted text; `structuredContent` is the binary's `--json` payload (`results[]` with `text`, `lines[]` with `bbox` and `confidence`, `redactions` as rule name to hit count, PDF `source` and `pages`; the [use page](/cheapshot/use/#json-output) documents every field). A non-empty `redactions` means the image held a secret; use the text, not the pixels. An empty `redactions` does not make the pixels safe: lines under `min_confidence` and text OCR missed are never checked. `cheapshot mask` also paints lines under the floor, but not text OCR missed, so have a person check the masked copy before sharing it |
+| `cheapshot_ocr` | One of `paths` (string[], absolute) or `newest` ({`dir` required; `count` integer >= 1, default 1}); optional `raw` (boolean, refused unless `CHEAPSHOT_ALLOW_RAW=1` is set for the server), `min_confidence` (0 to 1, default 0.3), `pages` ("N" or "N-M", PDFs only, at most 20 pages) | Redacted text; `structuredContent` is the binary's `--json` payload (`results[]` with `text`, `lines[]` with `bbox` and `confidence`, `redactions` as rule name to hit count, PDF `source` and `pages`; the [use page](/cheapshot/use/#json-output) documents every field). A non-empty `redactions` means the image held a secret; use the text, not the pixels. An empty `redactions` does not make the pixels safe: lines under `min_confidence` and text OCR missed are never checked. `cheapshot mask` also paints lines under the floor, but not text OCR missed, so have a person check the masked copy before sharing it |
 | `cheapshot_video` | `path` (required); optional `scene` (0 to 1, default 0.25), `max_frames` (integer >= 1, default 200), `dedupe` (0 to 1, default 0.90), `raw` (boolean, same opt-in) | Timestamped transcript; `structuredContent` is the `--json` payload with `segments[]` |
 | `cheapshot_ledger` | `days` (integer >= 1, optional; default all time), `by_mode` (boolean, optional) | The ledger summary as text and as `structuredContent`. With `by_mode`, one extra text line per mode and a `modes` array in the payload |
 
@@ -158,8 +158,10 @@ block. The model cannot change them mid-session.
 ## Limits
 
 - A PDF over 20 pages, passed by path or found by `newest`, needs a `pages`
-  range. The tool refuses to dump the whole document and says how many pages it
-  has.
+  range of at most 20 pages. The tool refuses to dump the whole document, says
+  how many pages it has, and refuses a wider range.
+- One binary run that takes longer than 10 minutes is stopped and returned as
+  an error.
 - Video needs ffmpeg on the host machine's PATH.
 - The binary must be on PATH, or `CHEAPSHOT_BIN` must point at it. When it is
   missing, every tool returns an error result that names the brew command.

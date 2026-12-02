@@ -1,22 +1,29 @@
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { ALL_RULES } from "./args.js";
 
 export interface RunResult { code: number; stdout: string; stderr: string; }
 
 const MAX_OUTPUT = 64 * 1024 * 1024;
+/** Longest one binary run may take before it is stopped (SIGTERM), so a hung Vision pass or a
+ *  stuck ffmpeg cannot hold an MCP call open forever (audit P1 #6). Ten minutes covers a long
+ *  screen recording; a screenshot or a 20-page range takes seconds. */
+export const RUN_TIMEOUT_MS = 10 * 60 * 1000;
+/** How long a stopped group gets to exit after SIGTERM before it is sent SIGKILL, so a process
+ *  that ignores or blocks on SIGTERM cannot hold the call open either. */
+export const KILL_GRACE_MS = 5 * 1000;
 const INSTALL = "Install it: brew install all-caps-dev/tap/cheapshot";
 
 /** Runs the cheapshot binary found on PATH (or CHEAPSHOT_BIN) and captures everything. Never throws
  *  on a non-zero exit; the caller reads `code`. Throws only when the binary cannot be found. Any other
  *  spawn failure (EACCES, a signal) resolves with code 1 and the failure message appended to stderr. */
-export async function runCheapshot(args: string[]): Promise<RunResult> {
-  const first = await runOnce(args);
+export async function runCheapshot(args: string[], timeoutMs: number = RUN_TIMEOUT_MS, graceMs: number = KILL_GRACE_MS): Promise<RunResult> {
+  const first = await runOnce(args, timeoutMs, graceMs);
   // A binary older than 0.6.5 rejects --all-rules with exactly this line and exit 2. Run the same
   // read once more without the flag: such a binary cannot switch a built-in rule off anyway (it
   // reads only the array form of rules.json, which adds rules, and skips a version 2 file with a
   // warning), so every built-in still runs. Any other failure is returned as it is.
   if (first.code === 2 && args.includes(ALL_RULES) && first.stderr.split("\n").includes(OLD_BINARY_LINE)) {
-    return runOnce(args.filter((a) => a !== ALL_RULES));
+    return runOnce(args.filter((a) => a !== ALL_RULES), timeoutMs, graceMs);
   }
   return first;
 }
@@ -24,29 +31,86 @@ export async function runCheapshot(args: string[]): Promise<RunResult> {
 /** The stderr line a pre-0.6.5 binary prints for --all-rules. */
 export const OLD_BINARY_LINE = "cheapshot: unknown option --all-rules";
 
-function runOnce(args: string[]): Promise<RunResult> {
+/** Process groups still running. A detached group does not get the host's terminal signals and
+ *  does not die with this server, so the exit hook below stops whatever is left when the MCP host
+ *  shuts the server down. SIGKILL, not SIGTERM: the server exits right after, so there is no time
+ *  for a grace period and nothing left to collect, and a group that ignores SIGTERM would be orphaned. */
+const liveGroups = new Set<number>();
+function stopLiveGroups(): void {
+  for (const pid of liveGroups) { try { process.kill(-pid, "SIGKILL"); } catch { /* already exited */ } }
+}
+process.on("exit", stopLiveGroups);
+// "exit" does not run when a signal kills the server, so stop the groups first, then exit with the
+// code that signal would have given (128 + its number).
+for (const [sig, n] of [["SIGTERM", 15], ["SIGINT", 2], ["SIGHUP", 1]] as const) {
+  process.once(sig, () => { stopLiveGroups(); process.exit(128 + n); });
+}
+
+function runOnce(args: string[], timeoutMs: number, graceMs: number): Promise<RunResult> {
   const fromEnv = process.env.CHEAPSHOT_BIN && process.env.CHEAPSHOT_BIN.length > 0 ? process.env.CHEAPSHOT_BIN : undefined;
   const bin = fromEnv ?? "cheapshot";
   return new Promise((resolve, reject) => {
-    execFile(bin, args, { maxBuffer: MAX_OUTPUT, encoding: "utf8" }, (error, stdout, stderr) => {
-      const errCode = error ? (error as { code?: unknown }).code : undefined;
-      if (errCode === "ENOENT") {
+    // TypeScript. spawn, not execFile: only spawn honours detached, which puts the binary in its own
+    // process group so the timeout can stop the whole group. A SIGTERM to cheapshot alone would leave
+    // a child such as ffmpeg running and holding the output pipes open.
+    const child = spawn(bin, args, { detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    if (child.pid !== undefined) liveGroups.add(child.pid);
+    const out: Buffer[] = [];
+    const errOut: Buffer[] = [];
+    let size = 0;
+    let overflow = false;
+    let timedOut = false;
+    let settled = false;
+    let killTimer: NodeJS.Timeout | undefined;
+    const signalGroup = (sig: NodeJS.Signals) => {
+      // A negative pid signals the whole group. The group may already be gone; that is fine.
+      try { if (child.pid !== undefined) process.kill(-child.pid, sig); } catch { /* already exited */ }
+    };
+    const stopGroup = () => {
+      signalGroup("SIGTERM");
+      // SIGKILL whatever is still there after the grace period. unref: never keeps node alive.
+      if (killTimer === undefined) { killTimer = setTimeout(() => signalGroup("SIGKILL"), graceMs); killTimer.unref(); }
+    };
+    const collect = (into: Buffer[]) => (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > MAX_OUTPUT) { if (!overflow) { overflow = true; stopGroup(); } return; }
+      into.push(chunk);
+    };
+    child.stdout.on("data", collect(out));
+    child.stderr.on("data", collect(errOut));
+    const timer = setTimeout(() => { timedOut = true; stopGroup(); }, timeoutMs);
+    child.on("error", (error: NodeJS.ErrnoException) => {
+      if (child.pid !== undefined) liveGroups.delete(child.pid);
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      clearTimeout(killTimer);
+      if (error.code === "ENOENT") {
         const where = fromEnv === undefined ? "on PATH" : `at ${fromEnv} (CHEAPSHOT_BIN)`;
         reject(new Error(`cheapshot binary not found ${where}. ${INSTALL}`));
         return;
       }
-      let err = String(stderr);
-      let code = 0;
-      if (error) {
-        if (typeof errCode === "number") {
-          code = errCode;
-        } else {
-          code = 1;
-          const msg = error.message ?? String(error);
-          err = err.length > 0 && !err.endsWith("\n") ? `${err}\n${msg}` : `${err}${msg}`;
-        }
-      }
-      resolve({ code, stdout: String(stdout), stderr: err });
+      // Any other spawn failure (EACCES and the like) resolves code 1 with the message in stderr.
+      resolve({ code: 1, stdout: "", stderr: appendLine(Buffer.concat(errOut).toString("utf8"), error.message) });
+    });
+    child.on("close", (exitCode: number | null, signal: NodeJS.Signals | null) => {
+      if (child.pid !== undefined) liveGroups.delete(child.pid);
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      clearTimeout(killTimer);
+      const stdout = Buffer.concat(out).toString("utf8");
+      let stderr = Buffer.concat(errOut).toString("utf8");
+      let code = exitCode ?? 1;
+      // A timeout is an error even when the binary traps SIGTERM and exits 0.
+      if (timedOut) { code = 1; stderr = appendLine(stderr, `cheapshot timed out after ${timeoutMs / 1000} s and was stopped`); }
+      else if (overflow) { code = 1; stderr = appendLine(stderr, `cheapshot output passed ${MAX_OUTPUT} bytes and was stopped`); }
+      else if (exitCode === null) stderr = appendLine(stderr, `cheapshot was stopped by ${signal ?? "a signal"}`);
+      resolve({ code, stdout, stderr });
     });
   });
+}
+
+function appendLine(text: string, line: string): string {
+  return text.length > 0 && !text.endsWith("\n") ? `${text}\n${line}` : `${text}${line}`;
 }

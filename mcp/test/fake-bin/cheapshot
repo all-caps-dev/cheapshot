@@ -1,17 +1,51 @@
 #!/bin/sh
 # Fake cheapshot for tests. Prints canned JSON shaped exactly like the real --json output.
-# Never runs OCR. Env: FAKE_PAGES (PDF page count, default 5), FAKE_EXIT (exit code, default 0),
+# Never runs OCR. Two byte-identical copies: plugin/tests/fake-bin/cheapshot and
+# mcp/test/fake-bin/cheapshot; scripts/check-plugin.sh fails the CI job when they differ, so edit
+# one and copy it over. --ledger --by-mode adds the modes array. Env: FAKE_PAGES (PDF page count, default 5), FAKE_EXIT (exit code, default 0),
 # FAKE_LOG (append argv here, one line per call), FAKE_RAW (print this on stdout verbatim, nothing if empty,
 # and exit 0, for malformed-output tests), FAKE_EMPTY_TEXT=1 (every result has text ""),
-# FAKE_PARTIAL=1 (one good result plus one {"file","error"} entry, exit 1), FAKE_STDERR (stderr line on failure). A --newest run answers
-# with the PDF result when FAKE_PAGES is set, else the image result.
+# FAKE_PARTIAL=1 (one good result plus one {"file","error"} entry, exit 1), FAKE_STDERR (stderr line on failure),
+# FAKE_OLD=1 (reject --all-rules like a pre-0.6.5 binary), FAKE_NOSESSION=1 (reject --session
+# like a binary from before the ledger session tag). A --newest run answers
+# with the PDF result when FAKE_PAGES is set, else the image result. FAKE_VERSION is the version
+# every output reports (--version and the JSON "version" field), default 0.6.1, the first
+# release whose `cheapshot mask` the hook names. The canned image result still carries no
+# ocr_status (the legacy shape), so the version and the result shape are tested apart.
+# FAKE_SLEEP=<s> (CHE-144): every read (not --version or --note-passthrough) first waits that
+# long in a child `sleep`, like a slow Vision pass, after a FAKE_OLD rejection (so only the retry
+# is slow). FAKE_PIDS names a file that gets this process's pid and the sleep's pid at the start,
+# and a "done" line only if the sleep finished, so a test can tell a run the hook killed (child
+# included) from one that ran out on its own.
 [ -n "$FAKE_LOG" ] && printf '%s\n' "$*" >> "$FAKE_LOG"
+v="${FAKE_VERSION:-0.6.1}"
 # FAKE_OLD=1: a binary older than 0.6.5, which rejects --all-rules the way the real parser does.
 if [ "${FAKE_OLD:-0}" = "1" ]; then
   case " $* " in *" --all-rules "*)
     printf '%s\n' "cheapshot: unknown option --all-rules" "try: cheapshot --help" >&2; exit 2 ;;
   esac
 fi
+if [ "${FAKE_NOSESSION:-0}" = "1" ]; then
+  case " $* " in *" --session "*)
+    printf '%s\n' "cheapshot: unknown option --session" "try: cheapshot --help" >&2; exit 2 ;;
+  esac
+fi
+case " $* " in
+  *" --version "*|*" --note-passthrough "*) ;;
+  *)
+    # FAKE_TERM_EXIT0=1: SIGTERM ends this run with exit 0 and no output, like a binary whose
+    # signal handler exits cleanly; the hook must still see that its watchdog fired.
+    [ "${FAKE_TERM_EXIT0:-0}" = 1 ] && trap 'exit 0' TERM
+    # FAKE_TERM_IGNORE=1: SIGTERM is ignored here and in the sleep (an ignored signal stays
+    # ignored across exec), like a process stuck in a call; only SIGKILL ends it.
+    [ "${FAKE_TERM_IGNORE:-0}" = 1 ] && trap '' TERM
+    if [ -n "${FAKE_SLEEP:-}" ]; then
+      sleep "$FAKE_SLEEP" &
+      [ -n "${FAKE_PIDS:-}" ] && printf '%s %s\n' "$$" "$!" >> "$FAKE_PIDS"
+      wait "$!"
+      [ -n "${FAKE_PIDS:-}" ] && echo done >> "$FAKE_PIDS"
+    fi ;;
+esac
 exit_code="${FAKE_EXIT:-0}"
 if [ "$exit_code" != "0" ]; then
   echo "${FAKE_STDERR:-cheapshot: fake failure}" >&2
@@ -21,31 +55,31 @@ if [ -n "${FAKE_RAW+set}" ]; then
   [ -n "$FAKE_RAW" ] && printf '%s\n' "$FAKE_RAW"; exit 0
 fi
 if [ "${FAKE_EMPTY_TEXT:-0}" = "1" ]; then
-  cat <<'JSON'
-{"version":"0.5.0-dev","results":[{"file":"/tmp/blank.png","text":"","redactions":{},"image_tokens":1018,"text_tokens":0,"lines":[]}],"image_tokens":1018,"text_tokens":0}
+  cat <<JSON
+{"version":"$v","results":[{"file":"/tmp/blank.png","text":"","redactions":{},"image_tokens":1018,"text_tokens":0,"lines":[]}],"image_tokens":1018,"text_tokens":0}
 JSON
   exit 0
 fi
 if [ "${FAKE_PARTIAL:-0}" = "1" ]; then
-  cat <<'JSON'
-{"version":"0.5.0-dev","results":[{"file":"/tmp/shot.png","text":"hello world\nkey [AWS_KEY]","redactions":{"AWS_KEY":1},"image_tokens":1018,"text_tokens":37,"lines":[{"n":1,"text":"hello world","bbox":[0,0,100,10],"confidence":0.98},{"n":2,"text":"key [AWS_KEY]","bbox":[0,12,140,22],"confidence":0.91}]},{"file":"/tmp/missing.png","error":"no such file"}],"image_tokens":1018,"text_tokens":37}
+  cat <<JSON
+{"version":"$v","results":[{"file":"/tmp/shot.png","text":"hello world\nkey [AWS_KEY]","redactions":{"AWS_KEY":1},"image_tokens":1018,"text_tokens":37,"lines":[{"n":1,"text":"hello world","bbox":[0,0,100,10],"confidence":0.98},{"n":2,"text":"key [AWS_KEY]","bbox":[0,12,140,22],"confidence":0.91}]},{"file":"/tmp/missing.png","error":"no such file"}],"image_tokens":1018,"text_tokens":37}
 JSON
   exit 1
 fi
 image_result() {
-  cat <<'JSON'
-{"version":"0.5.0-dev","results":[{"file":"/tmp/shot.png","text":"hello world\nkey [AWS_KEY]","redactions":{"AWS_KEY":1},"image_tokens":1018,"text_tokens":37,"lines":[{"n":1,"text":"hello world","bbox":[0,0,100,10],"confidence":0.98},{"n":2,"text":"key [AWS_KEY]","bbox":[0,12,140,22],"confidence":0.91}]}],"image_tokens":1018,"text_tokens":37}
+  cat <<JSON
+{"version":"$v","results":[{"file":"/tmp/shot.png","text":"hello world\nkey [AWS_KEY]","redactions":{"AWS_KEY":1},"image_tokens":1018,"text_tokens":37,"lines":[{"n":1,"text":"hello world","bbox":[0,0,100,10],"confidence":0.98},{"n":2,"text":"key [AWS_KEY]","bbox":[0,12,140,22],"confidence":0.91}]}],"image_tokens":1018,"text_tokens":37}
 JSON
 }
 pdf_result() {
   pages="${FAKE_PAGES:-5}"
   cat <<JSON
-{"version":"0.5.0-dev","results":[{"file":"/tmp/report.pdf","text":"--- page 1 ---\nQuarterly notes\ncontact [EMAIL]","redactions":{"EMAIL":1},"image_tokens":2200,"text_tokens":18,"source":{"path":"/tmp/report.pdf","sha256":"ab12","pages":$pages},"pages":[{"n":1,"lane":"text","width":1224,"height":1584,"lines":[{"n":1,"text":"Quarterly notes","bbox":[72,136,523,150],"confidence":1.0}]}]}],"image_tokens":2200,"text_tokens":18}
+{"version":"$v","results":[{"file":"/tmp/report.pdf","text":"--- page 1 ---\nQuarterly notes\ncontact [EMAIL]","redactions":{"EMAIL":1},"image_tokens":2200,"text_tokens":18,"source":{"path":"/tmp/report.pdf","sha256":"ab12","pages":$pages},"pages":[{"n":1,"lane":"text","width":1224,"height":1584,"lines":[{"n":1,"text":"Quarterly notes","bbox":[72,136,523,150],"confidence":1.0}]}]}],"image_tokens":2200,"text_tokens":18}
 JSON
 }
 case " $* " in
   *" --version "*)
-    echo "0.5.0-dev"; exit 0 ;;
+    echo "${FAKE_VERSION:-0.6.1}"; exit 0 ;;
   *" allow "*)
     echo "cheapshot: allowed $2 for 5 minutes"; exit 0 ;;
   *" --ledger "*)
@@ -63,8 +97,8 @@ JSON
     esac
     exit 0 ;;
   *" --video "*)
-    cat <<'JSON'
-{"version":"0.5.0-dev","results":[{"file":"/tmp/screen.mp4","text":"[00:00]\nbuild ok\n\n[00:12]\ntests pass","segments":[{"time":0,"stamp":"00:00","text":"build ok"},{"time":12.4,"stamp":"00:12","text":"tests pass"}],"frames":2,"redactions":{},"image_tokens":3100,"text_tokens":22}],"image_tokens":3100,"text_tokens":22}
+    cat <<JSON
+{"version":"$v","results":[{"file":"/tmp/screen.mp4","text":"[00:00]\nbuild ok\n\n[00:12]\ntests pass","segments":[{"time":0,"stamp":"00:00","text":"build ok"},{"time":12.4,"stamp":"00:12","text":"tests pass"}],"frames":2,"redactions":{},"image_tokens":3100,"text_tokens":22}],"image_tokens":3100,"text_tokens":22}
 JSON
     exit 0 ;;
   *".pdf "*)
