@@ -16,8 +16,8 @@ permissions:
 
 jobs:
   # Which paths a pull request changes (CHE-182): scripts/ci-changes.sh prints code=false when
-  # every path is documentation, so the macOS `test` job can skip and free a Mac runner. A push to
-  # main always counts as code. Fails open: if this job fails or is cancelled, `test` still runs.
+  # every path is documentation, so the macOS test jobs can skip and free their Mac runners. A push
+  # to main always counts as code. Fails open: if this job fails or is cancelled, they still run.
   changes:
     runs-on: ubuntu-latest
     outputs:
@@ -38,10 +38,10 @@ jobs:
             echo code=true >> "$GITHUB_OUTPUT"
           fi
 
-  test:
+  test-core:
     needs: changes
-    # Skipped only when `changes` succeeded and found documentation alone. A job skipped by a
-    # conditional reports Success, so a required `test` check stays green on a docs-only PR.
+    # Skipped only when `changes` succeeded and found documentation alone. The aggregate `test`
+    # job below counts that skip as passing, so `test` stays green on a docs-only PR.
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
     runs-on: macos-latest
     # A hung test or build must not hold the runner for the 6-hour default (CHE-135). The two
@@ -75,10 +75,10 @@ jobs:
           scripts/check-mask.sh ./cheapshot
 
   # The banded OCR arms (about 20 minutes) and the mask differential arms (about 12) of the
-  # macOS suite, one runner each, beside `test` (CHE-226; the arms are CHE-133). Gating, with the
-  # same docs-only gate as `test`. Two named jobs, not a matrix: a matrix job skipped by its if:
-  # reports one check under the unexpanded name, so a required leg would never report on a
-  # docs-only PR. The trailing `/` keeps OCRBandingMeasurementTests in `test`.
+  # macOS suite, one runner each, beside test-core (CHE-226; the arms are CHE-133), with the same
+  # docs-only gate. Two named jobs, not a matrix, so each reports its own check. The script fails
+  # the job when fewer tests ran than the floor: `swift test --filter` passes with no tests when
+  # a suite is renamed or compiled out. Raise a floor when tests are added to its suite.
   test-slow-banding:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
@@ -89,7 +89,7 @@ jobs:
       - name: Swift version
         run: swift --version
       - name: OCRBandingTests
-        run: swift test --filter "CheapshotCoreTests\.OCRBandingTests/"
+        run: scripts/run-slow-suite.sh OCRBandingTests 8
 
   test-slow-mask:
     needs: changes
@@ -101,7 +101,24 @@ jobs:
       - name: Swift version
         run: swift --version
       - name: MaskDifferentialTests
-        run: swift test --filter "CheapshotCoreTests\.MaskDifferentialTests/"
+        run: scripts/run-slow-suite.sh MaskDifferentialTests 7
+
+  # The one check that says every macOS test job passed (CHE-226): green only when test-core and
+  # each test-slow job succeeded, or skipped on a docs-only pull request. always() keeps it running
+  # when one of them fails or is cancelled, so it reports a failure instead of a skip, which GitHub
+  # would show as Success. scripts/ci-test-gate.sh decides; scripts/check-workflows.sh keeps this
+  # job's needs and the test jobs the same.
+  test:
+    needs: [changes, test-core, test-slow-banding, test-slow-mask]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Every macOS test job passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: scripts/ci-test-gate.sh
 
   # CheapshotPortable on Windows (cheapshot Windows investigation, section 7, "first step").
   # Gating: the portable target builds and the redaction tests pass under Windows ICU, so the

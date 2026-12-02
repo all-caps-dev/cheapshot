@@ -20,7 +20,7 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 
 ### Tests and CI
 
-- The two slowest macOS suites, the banded OCR arms (`OCRBandingTests`) and the mask differential arms (`MaskDifferentialTests`), run in their own gating jobs, `test-slow-banding` and `test-slow-mask`, beside the macOS `test` job, which now skips them (CHE-226). With them, `test` took 51 of its 60 minutes on main. `scripts/check-workflows.sh` fails when the skip list and those jobs differ, so a suite cannot drop out of CI or run twice.
+- The two slowest macOS suites, the banded OCR arms (`OCRBandingTests`) and the mask differential arms (`MaskDifferentialTests`), run in their own jobs, `test-slow-banding` and `test-slow-mask`, beside the rest of the macOS suite, now the `test-core` job, which skips them (CHE-226). With them, the macOS job took 51 of its 60 minutes on main. Each slow job fails when fewer of its suite's tests ran than a floor (`scripts/run-slow-suite.sh`), since `swift test --filter` passes with no tests. `test` is now one small Ubuntu job that passes only when all three macOS jobs passed, or skipped on a docs-only pull request (`scripts/ci-test-gate.sh`). `scripts/check-workflows.sh` fails when the skip list and the slow jobs differ, or when `test` stops waiting on any of them.
 
 ## 0.6.6 (2026-11-30)
 

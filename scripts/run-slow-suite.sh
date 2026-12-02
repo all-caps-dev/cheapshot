@@ -1,0 +1,31 @@
+#!/bin/sh
+# Runs one slow macOS suite for a test-slow-* job in ci.yml (CHE-226) and fails unless at least
+# <floor> of its tests ran: swift test exits 0 when its filter matches nothing, so a suite that is
+# renamed, moved or compiled out would otherwise pass green with no tests. Raise the floor in
+# ci.yml when tests are added to the suite.
+#
+# Usage: scripts/run-slow-suite.sh <Suite> <floor>   (Suite is a class in CheapshotCoreTests)
+cd "$(dirname "$0")/.." || exit 1
+suite="$1"; floor="$2"
+case "$suite" in ''|*[!A-Za-z0-9_]*) echo "usage: $0 <Suite> <floor>"; exit 2 ;; esac
+case "$floor" in ''|0|*[!0-9]*) echo "usage: $0 <Suite> <floor>, floor a whole number from 1"; exit 2 ;; esac
+log="${TMPDIR:-/tmp}/cheapshot-slow-suite.$$.log"
+
+# The trailing / keeps a longer class name that starts with this one (OCRBandingMeasurementTests)
+# out. tee keeps the log live in CI; the exit status comes back through a file because a pipe
+# would report tee's.
+{ swift test --filter "CheapshotCoreTests\\.$suite/" 2>&1; echo $? >"$log.status"; } | tee "$log"
+status=$(cat "$log.status" 2>/dev/null || echo 1)
+
+# The "Executed N tests" line right after "Test Suite '<Suite>' passed|failed"; 0 when it never ran.
+ran=$(awk -v name="$suite" '
+  $0 ~ ("Test Suite .?" name "\047 (passed|failed)") { want = 1; next }
+  want && /Executed [0-9]+ tests?,/ { match($0, /Executed [0-9]+/); n = substr($0, RSTART + 9, RLENGTH - 9) + 0
+                                      if (n > best) best = n; want = 0 }
+  END { print best + 0 }' "$log")
+rm -f "$log" "$log.status"
+
+echo "== $suite: swift test exit $status, ran $ran, floor $floor"
+[ "$status" -eq 0 ] || { echo "FAIL: swift test exited $status"; exit 1; }
+[ "$ran" -ge "$floor" ] || { echo "FAIL: $suite ran $ran tests, under its floor of $floor"; exit 1; }
+echo "ok: $suite ran $ran tests and passed"
