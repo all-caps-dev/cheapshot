@@ -122,6 +122,19 @@ run prompt "$(prompt "x")" CHEAPSHOT_NO_WARM=1
 settle
 [ "$(calls)" = 0 ] && [ -z "$out" ] && pass "CHEAPSHOT_NO_WARM=1: off" || fail "CHEAPSHOT_NO_WARM=1: off ($(calls) calls)"
 
+# 12b. CHEAPSHOT_PASSTHROUGH=1 turns it off too (the Read hook steps aside, so nothing would use it)
+fresh
+run prompt "$(prompt "x")" CHEAPSHOT_PASSTHROUGH=1
+settle
+[ "$(calls)" = 0 ] && [ -z "$out" ] && pass "CHEAPSHOT_PASSTHROUGH=1: off" || fail "CHEAPSHOT_PASSTHROUGH=1: off ($(calls) calls)"
+
+# 12c. a stamp that cannot be written (it is a folder) skips the warm-up and stays silent
+fresh
+mkdir -p -m 700 "$stamp"
+run prompt "$(prompt "x")"
+settle
+[ "$code" = 0 ] && [ -z "$out" ] && [ "$(calls)" = 0 ] && pass "unwritable stamp: exit 0, no output, no run" || fail "unwritable stamp: exit 0, no output, no run (code=$code calls=$(calls) out=$out)"
+
 # 13. no cheapshot on PATH: exit 0, no output, no stamp
 fresh
 out=$(prompt "x" | PATH="/usr/bin:/bin" ${HOOK_SH:-sh} "$hook" prompt 2>&1); code=$?

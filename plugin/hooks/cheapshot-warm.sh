@@ -25,10 +25,12 @@
 # - A prompt counts as having an image when its text holds "[Image #" (a pasted image's
 #   placeholder) or "[Attached image" (T3 Code's attachment line). Matched on the raw JSON, so
 #   jq is not needed.
-# - CHEAPSHOT_NO_WARM=1 turns it off. No cheapshot on PATH also means no warm-up.
+# - CHEAPSHOT_NO_WARM=1 turns it off, and so does CHEAPSHOT_PASSTHROUGH=1 (the Read hook steps
+#   aside then, so nothing would use a warm Vision). No cheapshot on PATH also means no warm-up.
 set -u
 input=$(cat)
 [ "${CHEAPSHOT_NO_WARM:-0}" = "1" ] && exit 0
+[ "${CHEAPSHOT_PASSTHROUGH:-0}" = "1" ] && exit 0
 if [ "${1:-}" = prompt ]; then
   case "$input" in *'[Image #'*|*'[Attached image'*) exit 0 ;; esac
 fi
@@ -50,7 +52,9 @@ case "$last" in
   # A stamp from the future (the clock went back) counts as stale.
   *) [ "$last" -le "$now" ] && [ $((now - last)) -lt "$every" ] && exit 0 ;;
 esac
-printf '%s\n' "$now" > "$stamp" 2>/dev/null || exit 0
+# Braces, so a stamp that cannot be opened (a folder, a full disk) is silenced too: the shell
+# reports a failed redirection before a trailing 2>/dev/null would take effect.
+{ printf '%s\n' "$now" > "$stamp"; } 2>/dev/null || exit 0
 
 # The subshell's background job is reparented when the subshell exits, so nothing here waits on
 # it; with stdin, stdout and stderr all on /dev/null, Claude Code is not held open by it either.

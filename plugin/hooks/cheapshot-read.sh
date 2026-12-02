@@ -55,11 +55,17 @@ set -u
 # VisionGateTests reads this line and pins both. CHEAPSHOT_TEST_HOOK_BUDGET is for the tests and
 # can only shrink it (a whole number from 1 to 29; anything else is ignored).
 budget=30
+# A PDF keeps the old 100 s (CHE-201 review): its probe and read OCR every page, each page with its
+# own 25 s read budget, so a 20-page scan at 1.5 s a page already passes 30 s. Set once the file
+# type is known, below; the same test override shrinks it (1 to 99).
+pdf_budget=100
 case "${CHEAPSHOT_TEST_HOOK_BUDGET:-}" in
   ''|0*|*[!0-9]*) ;;
-  *) [ "$CHEAPSHOT_TEST_HOOK_BUDGET" -lt "$budget" ] 2>/dev/null && budget=$CHEAPSHOT_TEST_HOOK_BUDGET ;;
+  *) [ "$CHEAPSHOT_TEST_HOOK_BUDGET" -lt "$budget" ] 2>/dev/null && budget=$CHEAPSHOT_TEST_HOOK_BUDGET
+     [ "$CHEAPSHOT_TEST_HOOK_BUDGET" -lt "$pdf_budget" ] 2>/dev/null && pdf_budget=$CHEAPSHOT_TEST_HOOK_BUDGET ;;
 esac
-deadline=$(($(date +%s) + budget))
+start=$(date +%s)
+deadline=$((start + budget))
 input=$(cat)
 strict=0
 [ "${CHEAPSHOT_STRICT:-0}" = "1" ] && strict=1
@@ -94,6 +100,7 @@ case "$path" in /*) rpath="$path" ;; *) rpath="${cwd:-$PWD}/$path" ;; esac
 ext=$(printf '%s' "${path##*.}" | tr 'A-Z' 'a-z')
 # The same image types `cheapshot allow` strips (NOV-117), so an allowed HEIC is rewritten too.
 case "$ext" in png|jpg|jpeg|webp|gif|heic|heif|tif|tiff|bmp|pdf) ;; *) exit 0 ;; esac
+if [ "$ext" = pdf ]; then budget=$pdf_budget; deadline=$((start + budget)); fi
 
 tmp="${TMPDIR:-/tmp}"
 # Fresh copies made for an earlier Read (below) are needed only until that Read ran, which is

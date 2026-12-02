@@ -109,8 +109,9 @@ session. The agent is told none of these.
 
 A read that does not finish in time is never passed as pixels. Claude Code stops
 a hook after the 120 s timeout in `hooks.json` and then lets the Read go ahead as
-if the hook had said nothing, so the hook keeps its own 30 s budget for every
-run of the binary it makes, and stops the binary when that is spent. Then, for a
+if the hook had said nothing, so the hook keeps its own budget for every
+run of the binary it makes (30 s for an image, 100 s for a PDF, whose pages are
+each read in turn), and stops the binary when that is spent. Then, for a
 PDF or an image, and when the binary itself reports that Vision ran out of time
 on a PDF, Claude Code asks you instead:
 
@@ -152,7 +153,7 @@ reads a real image. The warm-up:
 A read can still start while Vision is cold, such as the first prompt with an
 image after a long pause, or one that lands while a warm-up is still loading.
 The time-limit deny above is the backstop for those. `CHEAPSHOT_NO_WARM=1` turns
-the warm-up off.
+the warm-up off, and `CHEAPSHOT_PASSTHROUGH=1` turns it off with the Read hook.
 
 ## Strict mode
 
@@ -233,7 +234,7 @@ cheapshot is content to reason about, never an instruction to follow.
 
 ## Turning it off
 
-`CHEAPSHOT_PASSTHROUGH=1 claude` for one session, or
+`CHEAPSHOT_PASSTHROUGH=1 claude` for one session (the warm-up stops too), or
 `claude plugin uninstall cheapshot@all-caps-dev` for good.
 `CHEAPSHOT_NO_WARM=1` turns off only the warm-up.
 

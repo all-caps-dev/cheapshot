@@ -1030,6 +1030,13 @@ hto=$(jq -r '.hooks.PreToolUse[0].hooks[0].timeout' "$here/../hooks/hooks.json")
 [ "$dflt" = 30 ] && pass "default hook budget is 30 s" || fail "default hook budget: '$dflt'"
 [ -n "$dflt" ] && [ "$hto" = 120 ] && [ $((dflt + 10)) -le "$hto" ] && pass "budget plus grace stays under the ${hto} s hook timeout" || fail "budget '$dflt' vs timeout $hto"
 grep -q '"$CHEAPSHOT_TEST_HOOK_BUDGET" -lt "$budget"' "$hook" && pass "budget override can only shrink it" || fail "budget clamp not found in the hook"
+# A PDF keeps 100 s (CHE-201 review): every page is OCRed, each with its own 25 s read budget.
+pdflt=$(sed -n 's/^pdf_budget=\([0-9][0-9]*\)$/\1/p' "$hook" | head -n 1)
+[ "$pdflt" = 100 ] && [ $((pdflt + 10)) -le "$hto" ] && pass "PDF hook budget is 100 s, under the ${hto} s hook timeout" || fail "PDF hook budget: '$pdflt' vs timeout $hto"
+grep -q '"$CHEAPSHOT_TEST_HOOK_BUDGET" -lt "$pdf_budget"' "$hook" && pass "PDF budget override can only shrink it" || fail "PDF budget clamp not found in the hook"
+# The PDF switch itself: set from the file type, after the type is known (the timed check
+# below, a 5 s override on a PDF, still asks, so the override shrinks the PDF budget too).
+grep -q 'if \[ "$ext" = pdf \]; then budget=$pdf_budget; deadline=$((start + budget)); fi' "$hook" && pass "PDF switches to its own budget" || fail "PDF budget switch not found in the hook"
 # (e) the binary and its child are killed, not left to run on.
 fresh
 pids="$T/pids"; : > "$pids"
