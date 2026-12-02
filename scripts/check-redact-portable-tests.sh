@@ -9,13 +9,16 @@
 # Usage: scripts/check-redact-portable-tests.sh [filter]
 # The filter argument exists only to prove the guard: a filter that matches nothing must fail.
 cd "$(dirname "$0")/.." || exit 1
-filter="${1:-CheapshotPortableTests.(RedactOutcome|BlankCheck|ImageFormat|RedactDefaults|MetadataScrubJPEG|MetadataScrubPNG|OutputNaming|JPEGScanVerifier)Tests}"
+filter="${1:-CheapshotPortableTests.(RedactOutcome|BlankCheck|ImageFormat|RedactDefaults|MetadataScrubJPEG|MetadataScrubPNG|OutputNaming|JPEGScanVerifier|CookieChainDifferential)Tests}"
 # Suite:floor pairs. Raise a floor when tests are added to that suite. A floor counts only the
 # tests that build on every platform this runs on (Windows included): MetadataScrubJPEGTests has
 # 26 on macOS, but testRealImageIOEncodesStripCleanly is #if canImport(ImageIO), so the floor is 25.
 # JPEGScanVerifierTests has 31 on macOS; 9 need ImageIO (real encodes, tamper sweep), so 22.
+# CookieChainDifferentialTests (CHE-204): the Cookie rule's differential fuzz against the frozen
+# copies of main, 3 tests on every platform; about 6 minutes, the slowest suite here.
 floors="RedactOutcomeTests:9 BlankCheckTests:5 ImageFormatTests:1 RedactDefaultsTests:1
-MetadataScrubJPEGTests:25 MetadataScrubPNGTests:19 OutputNamingTests:15 JPEGScanVerifierTests:22"
+MetadataScrubJPEGTests:25 MetadataScrubPNGTests:19 OutputNamingTests:15 JPEGScanVerifierTests:22
+CookieChainDifferentialTests:3"
 log="${TMPDIR:-/tmp}/cheapshot-redact-portable-tests.$$.log"
 
 swift test --filter "$filter" >"$log" 2>&1
@@ -23,11 +26,15 @@ status=$?
 cat "$log"
 
 # How many tests one suite ran: the "Executed N tests" line right after "Test Suite '<name>'
-# passed|failed". 0 when the suite never ran. XCTest prints the same lines on macOS and Windows.
+# passed|failed", less its "with M tests skipped" (CHE-204): XCTest counts a skipped test as
+# executed, so a test that XCTSkips (CookieChainDifferentialTests' repo sweep, when the repo is not
+# next to the sources) would otherwise meet the floor without running. 0 when the suite never ran.
+# XCTest prints the same lines on macOS and Windows.
 suite_count() {
   awk -v name="$1" '
     $0 ~ ("Test Suite .?" name "\047 (passed|failed)") { want = 1; next }
     want && /Executed [0-9]+ tests?,/ { match($0, /Executed [0-9]+/); n = substr($0, RSTART + 9, RLENGTH - 9) + 0
+                                        if (match($0, /with [0-9]+ tests? skipped/)) { k = substr($0, RSTART + 5); sub(/ .*/, "", k); n -= k + 0 }
                                         if (n > best) best = n; want = 0 }
     END { print best + 0 }' "$log"
 }
