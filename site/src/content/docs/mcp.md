@@ -169,8 +169,9 @@ block. The model cannot change them mid-session.
   `file: why` line in place of the empty text, so "no text" is never claimed
   for a likely OCR failure. The payload is still in `structuredContent`. A
   `min_confidence` above the 0.3 default can drop every line, so with one set
-  a retried `"empty"` read passes as no text (a real OCR failure then passes
-  too).
+  a retried `"empty"` read is not an error: it gets a `file: no text above
+  min_confidence N; OCR was retried, so a failed read is not ruled out` line
+  instead.
 - Video needs ffmpeg on the host machine's PATH.
 - The binary must be on PATH, or `CHEAPSHOT_BIN` must point at it. When it is
   missing, every tool returns an error result that names the brew command.

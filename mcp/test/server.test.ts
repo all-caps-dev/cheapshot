@@ -339,12 +339,17 @@ test("cheapshot_ocr: a photo that read empty with no retry is plain no text", as
   }
 });
 
-test("cheapshot_ocr: a min_confidence above the default can empty a good read, so empty is not a failure", async () => {
-  // The binary drops lines under the floor before it sets ocr_status, so a retried "empty" may be the floor.
+test("cheapshot_ocr: a min_confidence above the default can empty a good read, so it is a note, not a failure", async () => {
+  // The binary drops lines under the floor before it sets ocr_status, so a retried "empty" may be the
+  // floor or a failed read: not an error, but the text says so instead of a bare "". 0.31 is enough.
   const retried = emptyImage({ ocr_status: "empty", retried: true, screenshot_like: true });
-  const raised = await ocrWithRaw(retried, ["/tmp/blank.png"], { min_confidence: 0.99 });
-  assert.equal(raised.isError ?? false, false);
-  assert.equal(raised.content[0].text, "");
+  for (const floor of [0.31, 0.99]) {
+    const raised = await ocrWithRaw(retried, ["/tmp/blank.png"], { min_confidence: floor });
+    assert.equal(raised.isError ?? false, false, String(floor));
+    assert.match(raised.content[0].text ?? "",
+      new RegExp(`^/tmp/blank\\.png: no text above min_confidence ${floor}; OCR was retried, so a failed read is not ruled out$`));
+    assert.deepEqual(raised.structuredContent, JSON.parse(retried));
+  }
   // At or below the default floor the retried empty read is still a likely OCR failure.
   const atDefault = await ocrWithRaw(retried, ["/tmp/blank.png"], { min_confidence: 0.3 });
   assert.equal(atDefault.isError, true);
