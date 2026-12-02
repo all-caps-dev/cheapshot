@@ -112,8 +112,8 @@ a hook after the 120 s timeout in `hooks.json` and then lets the Read go ahead a
 if the hook had said nothing, so the hook keeps its own budget for every
 run of the binary it makes (30 s for an image, 100 s for a PDF, whose pages are
 each read in turn), and stops the binary when that is spent. Then, for a
-PDF or an image, and when the binary itself reports that Vision ran out of time
-on a PDF, Claude Code asks you instead:
+PDF, and when the binary itself reports that Vision ran out of time on a PDF,
+Claude Code asks you instead:
 
 ```text wrap
 cheapshot can't read this PDF in time. Send it anyway?
@@ -122,9 +122,10 @@ cheapshot can't read this PDF in time. Send it anyway?
 Yes sends the file to the agent as it is, with no redaction; no keeps it out.
 The system message says why, and how to get the redacted text yourself: run
 `cheapshot <file>` in a terminal, or `cheapshot --pages 1-5 <file>` for a big
-PDF. The question is not recorded as a pass-through. When the binary itself
-reports that Vision ran out of time on an image (one image gets 25 s), the Read
-is denied as for any failed image read: the system message says the image took
+PDF. The question is not recorded as a pass-through. An image that runs out of
+time is never asked about: whether the binary reports it (one image gets 25 s)
+or the hook's 30 s budget stops it, the Read is denied as for any failed image
+read: the system message says the image took
 too long to read and to retry, or crop it to the part you need, and
 `cheapshot allow <path>` in a terminal is still the way to send the pixels.
 
@@ -146,7 +147,8 @@ reads a real image. The warm-up:
   starts and prompts share, across sessions:
   `$TMPDIR/cheapshot-<uid>/warm.stamp`;
 - skips a prompt that already carries an image (`[Image #N]`, or T3 Code's
-  `[Attached image ...]` line), so it never competes with that read;
+  `[Attached image ...]` line), or names an image or PDF file by extension
+  (such as `read ~/Desktop/shot.png`), so it never competes with that read;
 - prints nothing, adds no ledger line, and returns at once;
 - does nothing when `cheapshot` is not on `PATH`.
 

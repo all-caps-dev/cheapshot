@@ -88,6 +88,14 @@ run prompt "$(prompt 'look\n[Attached image \"shot.png\" is saved at: /tmp/shot.
 settle
 [ "$(calls)" = 0 ] && pass "T3 attachment line: skipped" || fail "T3 attachment line: skipped ($(calls) calls)"
 
+# 7b. a prompt that names an image or PDF file is skipped, whatever the case (PR #109 review)
+for p in 'read ~/Desktop/shot.png' 'what is in Scan.PDF' 'open /tmp/a.JPEG please' 'see x.tiff' 'y.heif'; do
+  fresh
+  run prompt "$(prompt "$p")"
+  settle
+  [ "$(calls)" = 0 ] && [ ! -e "$stamp" ] && pass "file prompt: skipped ($p)" || fail "file prompt: skipped ($p: $(calls) calls)"
+done
+
 # 8. session start warms, and shares the throttle with prompts
 fresh
 run session "$(session)"

@@ -963,7 +963,8 @@ o=$(input /tmp/report.pdf 1-2 | FAKE_EXIT=2 FAKE_STDERR='cheapshot: rules file: 
 # 17. CHE-144 (Ryan: "C. Fail closed only", "cheapshot can't read this [file format]. Send it
 # anyways [Y/N]"): Claude Code kills a hook at its 120 s timeout and then runs the Read raw, so
 # the hook keeps its own 30 s budget (CHE-201) for every binary run together, kills the binary when it is
-# spent, and asks the user (Y/N) instead of passing the pixels. Strict mode denies. The tests
+# spent, and asks the user (Y/N) about a PDF instead of passing the pixels; an image is denied with the
+# timeout remedy (PR #109 review: an image never reaches the ask). Strict mode denies. The tests
 # shrink the budget with CHEAPSHOT_TEST_HOOK_BUDGET; the fake sleeps longer than that.
 slow=12
 budget=3
@@ -978,6 +979,17 @@ asked() {
   m=$(printf '%s' "$o" | jq -r '.systemMessage // empty' 2>/dev/null)
   case "$m" in *"in time"*"cheapshot "*) pass "$1: the user is told why and how to run cheapshot";; *) fail "$1: systemMessage: $m";; esac
   grep -q -- '--note-passthrough' "$FAKE_LOG" && fail "$1: an ask is not recorded as a pass-through" || pass "$1: not recorded as a pass-through"
+  [ "$el" -le "$cap" ] && pass "$1: answered in ${el}s, inside the budget" || fail "$1: took ${el}s (cap ${cap}s)"
+}
+slow_image() {
+  # $1 label, $2 path; $o, $el as above. An image past the hook's budget fails closed with the
+  # timeout remedy, never the ask (CHE-201, PR #109 review).
+  d=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty' 2>/dev/null)
+  [ "$d" = deny ] && pass "$1: denied, not asked" || fail "$1: denied, not asked: $o"
+  m=$(printf '%s' "$o" | jq -r '.systemMessage // empty' 2>/dev/null)
+  case "$m" in *"did not finish reading $2 in time"*"retry, or crop it"*) pass "$1: the user is told it took too long, retry or crop";; *) fail "$1: systemMessage: $m";; esac
+  case "$m" in *"brew reinstall"*) fail "$1: says reinstall: $m";; *) pass "$1: no reinstall advice";; esac
+  grep -q -- '--note-passthrough' "$FAKE_LOG" && fail "$1: not a pass-through" || pass "$1: not recorded as a pass-through"
   [ "$el" -le "$cap" ] && pass "$1: answered in ${el}s, inside the budget" || fail "$1: took ${el}s (cap ${cap}s)"
 }
 strict_timeout() {
@@ -1004,14 +1016,14 @@ timed_hook "$(input /tmp/report.pdf)"; asked "slow PDF probe" PDF
 fresh
 timed_hook "$(input /tmp/report.pdf 1-2)"; asked "slow PDF read with pages" PDF
 case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"--pages"*) pass "slow PDF: the user is pointed at --pages";; *) fail "slow PDF --pages hint: $o";; esac
-# (b) a slow image asks with its own format name, by extension. One run at the usual test budget;
-# the other names under a 1 s budget, to keep the suite quick.
+# (b) a slow image is denied, whatever its extension. One run at the usual test budget; the other
+# names under a 1 s budget, to keep the suite quick.
 fresh
-timed_hook "$(input /tmp/slow.png)"; asked "slow png" PNG
+timed_hook "$(input /tmp/slow.png)"; slow_image "slow png" /tmp/slow.png
 for pair in JPG:JPEG jpeg:JPEG heic:HEIC heif:HEIF gif:GIF tiff:TIFF tif:TIFF webp:WebP bmp:BMP; do
   fresh
   t0=$(date +%s); o=$(input "/tmp/slow.${pair%%:*}" | CHEAPSHOT_TEST_HOOK_BUDGET=1 run_hook 2>/dev/null); el=$(($(date +%s) - t0))
-  asked "slow ${pair%%:*}" "${pair#*:}"
+  slow_image "slow ${pair%%:*}" "/tmp/slow.${pair%%:*}"
 done
 # (c) strict mode: a timeout is a plain deny that says to run cheapshot directly.
 fresh
@@ -1049,12 +1061,12 @@ for p in $alive; do kill "$p" 2>/dev/null; done
 # The old-binary retry draws on the same budget.
 fresh
 t0=$(date +%s); o=$(input /tmp/shot.png | FAKE_OLD=1 CHEAPSHOT_TEST_HOOK_BUDGET=$budget run_hook 2>/dev/null); el=$(($(date +%s) - t0))
-asked "slow old-binary retry" PNG
+slow_image "slow old-binary retry" /tmp/shot.png
 grep -qx -- '--session s1 --json --stats /tmp/shot.png' "$FAKE_LOG" && pass "slow old-binary retry: the retry ran and was stopped" || fail "slow retry argv: $(cat "$FAKE_LOG")"
-# No temp file (CHE-134 path): output is caught without one, and the timeout still asks.
+# No temp file (CHE-134 path): output is caught without one, and the timeout still denies.
 fresh
 t0=$(date +%s); o=$(input /tmp/shot.png | TMPDIR=/nonexistent/cheapshot-test CHEAPSHOT_TEST_HOOK_BUDGET=$budget run_hook 2>/dev/null); el=$(($(date +%s) - t0))
-asked "slow image, no temp file" PNG
+slow_image "slow image, no temp file" /tmp/shot.png
 # The budget covers every run together: a 3 s probe plus a 3 s read do not fit in 5 s.
 fresh
 FAKE_SLEEP=3
@@ -1071,7 +1083,7 @@ t0=$(date +%s); o=$(input /tmp/report.pdf 1-2 | FAKE_SLEEP=$slow FAKE_TERM_EXIT0
 asked "binary exits 0 on SIGTERM, PDF" PDF
 fresh
 t0=$(date +%s); o=$(input /tmp/shot.png | FAKE_SLEEP=$slow FAKE_TERM_EXIT0=1 CHEAPSHOT_TEST_HOOK_BUDGET=$budget run_hook 2>/dev/null); el=$(($(date +%s) - t0))
-asked "binary exits 0 on SIGTERM, image" PNG
+slow_image "binary exits 0 on SIGTERM, image" /tmp/shot.png
 # Fable review 2: the binary's own exit 124 or 125 is a plain failure, not a timeout: only the
 # watchdog or a matched timeout line on stderr give the timeout outcome.
 for c in 124 125; do

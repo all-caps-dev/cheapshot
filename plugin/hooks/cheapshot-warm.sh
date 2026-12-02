@@ -23,8 +23,10 @@
 #   redirected, so this hook returns at once (Claude Code waits on a hook's open stdout, hooks.md)
 #   and the run never shows in the ledger. The binary's own 25 s read budget ends a hung run.
 # - A prompt counts as having an image when its text holds "[Image #" (a pasted image's
-#   placeholder) or "[Attached image" (T3 Code's attachment line). Matched on the raw JSON, so
-#   jq is not needed.
+#   placeholder) or "[Attached image" (T3 Code's attachment line), or when it names an image or
+#   PDF file by extension (png, jpg, jpeg, heic, heif, gif, tif, tiff, webp, bmp, pdf, any case),
+#   such as "read ~/Desktop/shot.png": that Read would start at once, and a warm-up racing it
+#   would slow it (PR #109 review). Matched on the raw JSON, so jq is not needed.
 # - CHEAPSHOT_NO_WARM=1 turns it off, and so does CHEAPSHOT_PASSTHROUGH=1 (the Read hook steps
 #   aside then, so nothing would use a warm Vision). No cheapshot on PATH also means no warm-up.
 set -u
@@ -33,6 +35,11 @@ input=$(cat)
 [ "${CHEAPSHOT_PASSTHROUGH:-0}" = "1" ] && exit 0
 if [ "${1:-}" = prompt ]; then
   case "$input" in *'[Image #'*|*'[Attached image'*) exit 0 ;; esac
+  # *.[tT][iI][fF]* covers .tiff too.
+  case "$input" in
+    *.[pP][nN][gG]*|*.[jJ][pP][gG]*|*.[jJ][pP][eE][gG]*|*.[hH][eE][iI][cCfF]*|*.[gG][iI][fF]*|\
+    *.[tT][iI][fF]*|*.[wW][eE][bB][pP]*|*.[bB][mM][pP]*|*.[pP][dD][fF]*) exit 0 ;;
+  esac
 fi
 command -v cheapshot >/dev/null 2>&1 || exit 0
 png="$(cd "$(dirname "$0")" && pwd)/warm-up.png"

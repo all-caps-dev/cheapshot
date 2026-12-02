@@ -274,20 +274,26 @@ format_name() {
 # hook's budget ran out and it stopped the binary) or "binary" (the binary's own Vision deadline
 # or budget). Outside strict mode the user is asked, yes/no, whether to send the file raw, for the
 # two cases that used to pass silently: the hook's budget (Claude Code passed the file when it
-# killed the hook) and a PDF's own timeout (a failed PDF passed as pixels). An image's own timeout
-# keeps the image deny in failed(): it never passed, and its pixels still need a terminal
-# `cheapshot allow` (#68 review, the lead's option A). Strict mode denies every case. Never a
+# killed the hook) and a PDF's own timeout (a failed PDF passed as pixels). An image's timeout,
+# its own or the hook's, keeps the image deny in failed(): it never passed, and its pixels still
+# need a terminal `cheapshot allow` (#68 review, the lead's option A). Since CHE-201 (PR #109
+# review) the hook's case is included: with a 30 s watchdog only 3 s past the binary's 27 s, the
+# watchdog can fire first on a cold start or on an older binary (100 s budget), and an image must
+# fail closed then too. Only a PDF still gets the ask. Strict mode denies every case. Never a
 # silent pass, and not recorded as a pass-through (like a deny).
 # timeout_hint picks failed()'s timeout message (CHE-147). Only out_of_time sets it; a value left
 # in the environment must not change which message a non-timeout failure gets.
 timeout_hint=0
 out_of_time() {
-  if [ "$1" = binary ] && [ "$ext" != pdf ] && [ "$strict" != 1 ]; then
+  if [ "$ext" != pdf ] && [ "$strict" != 1 ]; then
     # CHE-147: a Vision timeout is not a broken install, so failed() gives it a timeout remedy
     # (retry, or `cheapshot allow`) instead of the reinstall advice. The rules-file check in
     # failed() still comes first.
     timeout_hint=1
-    failed "Vision did not finish reading $path in time (cheapshot's own time limit): the image took too long to read."
+    if [ "$1" = binary ]; then
+      failed "Vision did not finish reading $path in time (cheapshot's own time limit): the image took too long to read."
+    fi
+    failed "Vision did not finish reading $path in time (the hook's $budget s limit): the image took too long to read."
   fi
   fmt=$(format_name)
   qpath=$(jq -rn --arg p "$cpath" '$p | @sh')
