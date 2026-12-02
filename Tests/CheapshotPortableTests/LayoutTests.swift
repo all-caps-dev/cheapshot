@@ -284,6 +284,33 @@ final class LayoutTests: XCTestCase {
                        "an indent past the Int range caps at maxIndent")
     }
 
+    /// A finite row can divide out to infinity when the pitch is under 1 (Neon on #99): such a
+    /// row still sorts at its end of the page, not with the NaN rows.
+    func testFiniteRowThatOverflowsTheDivisionKeepsItsEnd() {
+        let lines = [
+            OCRLine(text: "nan box", bbox: CGRect(x: 0, y: CGFloat.nan, width: CGFloat.nan, height: CGFloat.nan), confidence: 0.9),
+            OCRLine(text: "far below", bbox: CGRect(x: 10, y: 1e308, width: 40, height: 0.5), confidence: 0.9),
+            OCRLine(text: "top", bbox: CGRect(x: 0, y: 0, width: 24, height: 0.5), confidence: 0.9),
+            OCRLine(text: "far above", bbox: CGRect(x: 0, y: -1e308, width: 40, height: 0.5), confidence: 0.9),
+        ]
+        XCTAssertEqual(Layout.render(lines).map(\.text), ["far above", "top", "far below", "nan box"])
+    }
+
+    /// Two finite edges far enough apart overflow the cell count to infinity (Neon on #99). The
+    /// far line still caps at maxIndent instead of dropping to no indent.
+    func testFiniteIndentThatOverflowsCapsAtMaxIndent() {
+        let far = OCRLine(text: "far right", bbox: CGRect(x: 1e308, y: 32, width: 72, height: 16), confidence: 0.95)
+        let lines = [
+            mono("def main():", x: -1e308, y: 0),
+            mono("x = compute()", x: 0, y: 16),
+            far,
+            mono("print(main())", x: 0, y: 48),
+        ]
+        let r = Layout.render(lines, runs: [0..<4])
+        XCTAssertEqual(r[2].text, String(repeating: " ", count: Layout.maxIndent) + "far right",
+                       "an indent that overflows to infinity caps at maxIndent")
+    }
+
     /// A non-finite origin on a line the run holds used to trap: `Int(_:)` on a NaN indent is a
     /// crash, not a wrong number. The line rides along with no indent.
     func testNonFiniteOriginInsideARunIndentsAtZero() {

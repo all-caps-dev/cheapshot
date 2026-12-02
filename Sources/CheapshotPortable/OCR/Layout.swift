@@ -78,9 +78,10 @@ public enum Layout {
     public static let minimumColumnLines = 3
     public static let minimumVotingChars = 4
     public static let maxIndent = 40
-    /// The largest row index `readingOrder` gives a finite row (2^62, exact as a CGFloat). Past
-    /// it every row ties, which no real page reaches; it keeps `Int(_:)` from trapping (CHE-179).
-    static let rowLimit: CGFloat = 4_611_686_018_427_387_904
+    /// The largest row index `readingOrder` gives a finite row (2^62 on 64-bit, 2^30 on 32-bit:
+    /// a power of two, so exact as a CGFloat and strictly inside the Int range). Past it every row
+    /// ties, which no real page reaches; it keeps `Int(_:)` from trapping (CHE-179).
+    static let rowLimit = CGFloat(1 << (Int.bitWidth - 2))
 
     /// The line's per-character cell width. Vision's word boxes give a far better estimate than
     /// the whole-line width over the string length, which is skewed by inserted spaces,
@@ -221,11 +222,14 @@ public enum Layout {
         let pitch = rowPitch(idx.map { lines[$0] })
         // `Int(_:)` traps on a non-finite value, so a NaN box would crash the sort. Park those
         // rows at the end instead. It traps on a finite value past the Int range too (CHE-179),
-        // so a finite row is clamped to +/-2^62 first: still ahead of the non-finite rows at
-        // `Int.max`, and still in order against every row a real page has.
+        // so a finite row is clamped to +/-rowLimit first: still ahead of the non-finite rows at
+        // `Int.max`, and still in order against every row a real page has. The test is on `y`,
+        // not the quotient: with a pitch under 1, a finite y can divide out to +/-infinity, and
+        // that row still belongs at its end of the page, which the clamp gives it.
         func row(_ y: CGFloat) -> Int {
+            guard y.isFinite else { return Int.max }
             let r = (y / pitch).rounded()
-            guard r.isFinite else { return Int.max }
+            guard !r.isNaN else { return Int.max }
             return Int(min(max(r, -rowLimit), rowLimit))
         }
         func left(_ x: CGFloat) -> CGFloat { x.isFinite ? x : .infinity }
@@ -363,10 +367,14 @@ public enum Layout {
             for i in run {
                 // `Int(_:)` traps on a non-finite value, so a NaN origin on a line the run holds
                 // would crash rather than measure wrong. No usable origin means no indent.
-                let cells = (edges(s[i].bbox).lo - minX) / cell
+                let lo = edges(s[i].bbox).lo
+                let cells = (lo - minX) / cell
                 // Clamped as a float before the conversion: a finite count past the Int range
-                // traps `Int(_:)` as surely as a NaN does (CHE-179).
-                let indent = cells.isFinite ? Int(min(CGFloat(maxIndent), max(0, cells.rounded()))) : 0
+                // traps `Int(_:)` as surely as a NaN does (CHE-179). The test is on the edges,
+                // not the count: two finite edges far apart can subtract or divide out to
+                // infinity, and that line still caps at maxIndent, which the clamp gives it.
+                let usable = lo.isFinite && minX.isFinite && !cells.isNaN
+                let indent = usable ? Int(min(CGFloat(maxIndent), max(0, cells.rounded()))) : 0
                 out[i].text = String(repeating: " ", count: indent) + s[i].text
                 out[i].fenced = true
             }
