@@ -24,21 +24,27 @@ public enum OCR {
         }
     }
 
-    /// The most one Vision request may take (CHE-135). Longer than the slowest honest cold pass
-    /// measured (41 s, see `coldSeconds`), so a cold start is not cut off; shorter than the read's
-    /// budget, so one stalled request leaves room to fail cleanly.
-    static let requestDeadline: TimeInterval = 50
+    /// The most one Vision request may take (CHE-135). Equal to `readBudget` (CHE-201): a request's
+    /// deadline is already cut to what is left of the budget, so a larger value changes nothing,
+    /// and a smaller one only stops a slow first pass sooner with no gain, because a first-pass
+    /// timeout fails the read (`checked`) instead of retrying it. A cold start (25 to 41 s, see
+    /// `coldSeconds`) can now outlast it: that read fails and the hook tells the user to retry.
+    /// The plugin's warm-up hooks run one small read when a session starts and on prompts without
+    /// images, so the read that matters usually finds Vision warm (0.2 to 0.6 s).
+    static let requestDeadline: TimeInterval = 25
 
     /// The most one OCR read of one image may spend in Vision, all requests together: first pass,
     /// region passes, probe, retry and its region passes (CHE-135). Each request's deadline is
     /// `requestDeadline` or what is left of this, whichever is less, so a read ends by the budget
-    /// plus one cancel grace (102 s). The Claude Code hook gives the whole binary 120 s
-    /// (`plugin/hooks/hooks.json`), and a hook that times out lets the Read go ahead with the
-    /// pixels, so the read must fail first. No environment override, on purpose: a larger value
-    /// could outlast the hook and fail open. `VisionGateTests` pins the arithmetic against
-    /// hooks.json. Each image is its own read: a PDF page, a video frame and each of the mask's
-    /// passes get a fresh budget.
-    static let readBudget: TimeInterval = 100
+    /// plus one cancel grace (27 s). That has to end before the Claude Code hook's own watchdog
+    /// (`budget=` in `plugin/hooks/cheapshot-read.sh`, 30 s) stops the binary, so the user gets
+    /// this read's "took too long" refusal and not a bare kill; the watchdog in turn fires before
+    /// Claude Code's 120 s hook timeout (`plugin/hooks/hooks.json`), after which the Read would
+    /// go ahead with the pixels. Cut from 100 s (CHE-201): a hook that held a Read for up to two
+    /// minutes cost more than a retry does. No environment override, on purpose: a larger value
+    /// could outlast the hook and fail open. `VisionGateTests` pins all three numbers. Each image
+    /// is its own read: a PDF page, a video frame and each of the mask's passes get a fresh budget.
+    static let readBudget: TimeInterval = 25
 
     /// Vision text recognition on one image. Boxes come back in pixels with a top-left origin.
     /// Banded by default (CHE-133): an image taller than `Bands.height` is also read as
@@ -347,7 +353,7 @@ public enum OCR {
     /// Every Vision request goes through here, under a deadline: `gate` runs it on its own thread
     /// and fails with `Failure.timedOut` when Vision has no answer in time, or `outOfBudget` when
     /// the read's `budget` is spent (CHE-135). `budget` has no default on purpose: every request
-    /// must name the read it belongs to, so a new call site cannot silently get a fresh 100 s.
+    /// must name the read it belongs to, so a new call site cannot silently get a fresh budget.
     static func perform(_ request: VNRecognizeTextRequest, on image: CGImage, minConfidence: Float, roi: CGRect?,
                         deadline: TimeInterval = requestDeadline, gate: VisionGate = .shared,
                         budget: ReadBudget) throws -> [OCRLine] {
@@ -362,7 +368,10 @@ public enum OCR {
     static func bounded<T>(budget: ReadBudget, deadline: TimeInterval, gate: VisionGate,
                            cancel: @escaping () -> Void, _ body: @escaping () throws -> T) throws -> T {
         func spent(_ detail: String = "") -> Failure {
-            Failure(message: "vision: the read used up its \(String(format: "%g", budget.total)) s budget, so it was stopped\(detail)",
+            // The hook matches the words up to "so it was stopped" (cheapshot-read.sh,
+            // said_out_of_time); the remedy after them is for a person at a terminal (CHE-201).
+            Failure(message: "vision: the read used up its \(String(format: "%g", budget.total)) s budget, so it was stopped\(detail): "
+                    + "the image took too long to read; retry, or crop it",
                     outOfBudget: true)
         }
         let left = budget.remaining

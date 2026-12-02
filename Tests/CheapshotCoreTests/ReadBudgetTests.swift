@@ -74,6 +74,19 @@ final class ReadBudgetTests: XCTestCase {
         XCTAssertEqual(ran.value, 0); XCTAssertEqual(cancels.value, 0)
     }
 
+    func testASpentBudgetSaysTheImageTookTooLongAndHowToRecover() {
+        // CHE-201: the message keeps the words the Claude Code hook matches (said_out_of_time in
+        // plugin/hooks/cheapshot-read.sh, up to "so it was stopped"), then tells a person at a
+        // terminal what to do. The real budget, so the number in the message is the shipped one.
+        let clock = Clock(), b = budget(clock, total: OCR.readBudget)
+        clock.advance(OCR.readBudget)
+        XCTAssertThrowsError(try OCR.bounded(budget: b, deadline: OCR.requestDeadline, gate: VisionGate(), cancel: {}) { 0 }) {
+            let m = ($0 as? OCR.Failure)?.message ?? ""
+            XCTAssertTrue(m.hasPrefix("vision: the read used up its 25 s budget, so it was stopped"), m)
+            XCTAssertTrue(m.hasSuffix(": the image took too long to read; retry, or crop it"), m)
+        }
+    }
+
     func testTheRequestDeadlineIsCutToWhatIsLeftOfTheBudget() {
         // Real clock: 0.3 s of budget left and a 50 s request deadline. The request blocks until it
         // is cancelled, so it must be cancelled at the budget, not at 50 s.

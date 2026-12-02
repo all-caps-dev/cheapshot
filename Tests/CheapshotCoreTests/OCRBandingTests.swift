@@ -27,6 +27,13 @@ import CryptoKit
 
 final class OCRBandingTests: XCTestCase {
     static let floor: Float = 0.3
+    /// These tests check what a banded read covers, not how fast it is, so each read gets a
+    /// 100 s budget (the one before CHE-201), not `OCR.readBudget`'s 25 s. On the CI runner's
+    /// virtualized Vision, with no Neural Engine, the 30-band 1440x9640 page needs more than 25 s
+    /// (PR #109 CI: the banded read stopped at 25 s), where Apple-silicon Vision reads it in
+    /// under 10. A production read of that page on such a machine is refused as out of time and
+    /// told to crop, which is the CHE-201 design; `VisionGateTests` pins the 25 s itself.
+    static func budget() -> ReadBudget { ReadBudget(total: 100) }
 
     struct Read {
         var whole: [OCRLine], probe: [CGRect]?, banded: OCRResult, checked: OCR.CheckedLayout
@@ -37,13 +44,13 @@ final class OCRBandingTests: XCTestCase {
     func read(_ fx: BandingFixture) throws -> Read {
         let img = fx.image
         // Warm Vision on this image first, so the printed timing holds no cold compile.
-        _ = try OCR.recognize(image: img, minConfidence: Self.floor, banded: false)
-        let whole = try OCR.recognize(image: img, minConfidence: Self.floor, banded: false).lines
-        let probe = try OCR.fastBoxes(image: img, minConfidence: Self.floor, budget: ReadBudget())
+        _ = try OCR.recognize(image: img, minConfidence: Self.floor, banded: false, budget: Self.budget())
+        let whole = try OCR.recognize(image: img, minConfidence: Self.floor, banded: false, budget: Self.budget()).lines
+        let probe = try OCR.fastBoxes(image: img, minConfidence: Self.floor, budget: Self.budget())
         let t0 = Date()
-        let banded = try OCR.recognize(image: img, minConfidence: Self.floor)
+        let banded = try OCR.recognize(image: img, minConfidence: Self.floor, banded: true, budget: Self.budget())
         let seconds = Date().timeIntervalSince(t0)
-        let checked = try OCR.recognizeLayoutChecked(image: img, minConfidence: Self.floor)
+        let checked = try OCR.recognizeLayoutChecked(image: img, minConfidence: Self.floor, banded: true, budget: Self.budget())
         return Read(whole: whole, probe: probe, banded: banded, checked: checked, seconds: seconds)
     }
 
@@ -96,13 +103,26 @@ final class OCRBandingTests: XCTestCase {
 
     // MARK: - mask
 
+    /// `Masker.OCRSource.vision` with each read on `budget()` (100 s) instead of 25 s, for the same
+    /// reason as the coverage reads: these tests check what mask paints, not how fast. On the CI
+    /// runner the 1920x1080 and 2880x5800 masks ran past 25 s (PR #109 CI, run 46848924597).
+    /// Each closure starts a fresh budget, as `.vision` does with `ReadBudget()`.
+    static let visionSource = Masker.OCRSource(
+        checked: { try OCR.recognizeLayoutChecked(image: $0, minConfidence: $1, banded: true, budget: budget()) },
+        layout: { try OCR.recognizeLayout(image: $0, minConfidence: 0, banded: false, budget: budget()) },
+        plain: { try OCR.recognize(image: $0, minConfidence: 0, languageCorrection: $1, banded: false, budget: budget()).lines },
+        bandedLayout: { try OCR.recognizeLayout(image: $0, minConfidence: 0, banded: true, budget: budget()) },
+        bandedPlain: { try OCR.recognize(image: $0, minConfidence: 0, languageCorrection: $1, banded: true, budget: budget()) },
+        floor: { try OCR.recognizeLayout(image: $0, minConfidence: $1, banded: true, budget: budget()) },
+        mainFloor: { try OCR.recognizeLayout(image: $0, minConfidence: $1, banded: false, budget: budget()) })
+
     /// Mask paints over every planted token's row (at least half the row under paint) and the copy
     /// is not refused. Paint is what `Masker.paint` blacks out: each box padded by `Masker.pad`.
     func maskCheck(_ spec: BandingFixtures.Spec) throws {
         let fx = BandingFixtures.make(spec)
-        _ = try OCR.recognize(image: fx.image, minConfidence: Self.floor, banded: false)   // warm
+        _ = try OCR.recognize(image: fx.image, minConfidence: Self.floor, banded: false, budget: Self.budget())   // warm
         let t0 = Date()
-        let result = try Masker.mask(fx.image, redactor: Redactor(), minConfidence: Self.floor)
+        let result = try Masker.mask(fx.image, redactor: Redactor(), minConfidence: Self.floor, ocr: Self.visionSource)
         let seconds = Date().timeIntervalSince(t0)
         let paint = result.boxes.map { Masker.painted($0.rect, width: fx.image.width, height: fx.image.height) }
         let unpainted = fx.tokens.filter { !ReadCoverage.unread(probe: [$0.row], read: paint).isEmpty }

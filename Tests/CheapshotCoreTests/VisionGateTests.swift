@@ -205,20 +205,32 @@ final class VisionGateTests: XCTestCase {
         return try XCTUnwrap((cmd["timeout"] as? NSNumber)?.doubleValue, "the hook has no numeric timeout")
     }
 
+    /// The hook script's own budget, the `budget=` line of plugin/hooks/cheapshot-read.sh: the
+    /// watchdog that stops the binary before Claude Code's hook timeout does.
+    func hookScriptBudget() throws -> Double {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let text = try String(contentsOf: root.appendingPathComponent("plugin/hooks/cheapshot-read.sh"), encoding: .utf8)
+        let line = try XCTUnwrap(text.split(separator: "\n").first { $0.hasPrefix("budget=") }, "no budget= line in cheapshot-read.sh")
+        return try XCTUnwrap(Double(line.dropFirst("budget=".count)), "budget= is not a number: \(line)")
+    }
+
     func testTheReadBudgetFitsUnderTheHookTimeout() throws {
-        // The hook's timeout covers the whole binary, and a Claude Code hook that times out lets
-        // the Read go ahead with the pixels. Every Vision request in one read shares one budget
-        // (OCR.readBudget), and each request's deadline is cut to what is left of it, so a read
-        // ends by the budget plus one cancel grace: the graces of earlier timed-out requests are
-        // already on the budget's clock, and only the last request can wait its grace past the
-        // budget. That has to end at least 10 s inside the hook's timeout. Lowering the timeout in
-        // hooks.json, or raising the budget or the grace, turns this red.
+        // Three clocks, nested (CHE-201). The binary's read budget (OCR.readBudget) plus one cancel
+        // grace is the latest a read can end: every Vision request in one read shares the budget,
+        // each request's deadline is cut to what is left of it, and only the last request can wait
+        // its grace past the budget. That must end before the hook script's watchdog (`budget=` in
+        // cheapshot-read.sh) stops the binary, so the binary's own "used up its budget" message
+        // reaches the hook and the user gets the timeout remedy, not a bare kill. The watchdog must
+        // in turn fire before Claude Code's hook timeout (hooks.json), because a hook that times out
+        // lets the Read go ahead with the pixels. Raising the budget or the grace, or lowering either
+        // hook number, turns this red.
         let hook = try hookTimeout()
-        XCTAssertLessThanOrEqual(OCR.readBudget + VisionGate.cancelGrace, hook - 10, "hooks.json timeout is \(hook) s")
-        // One request may take the slowest honest cold pass measured (41 s, OCR.coldSeconds), and
-        // a request deadline never exceeds the read's budget.
-        let slowestColdPass: TimeInterval = 41
-        XCTAssertGreaterThan(OCR.requestDeadline, slowestColdPass, "the deadline must not cut off an honest cold pass")
+        let watchdog = try hookScriptBudget()
+        XCTAssertLessThan(OCR.readBudget + VisionGate.cancelGrace, watchdog,
+                          "the read must end before the hook's \(watchdog) s watchdog")
+        XCTAssertLessThan(watchdog, hook, "the watchdog must fire before the \(hook) s hooks.json timeout")
+        // A request deadline never exceeds the read's budget.
         XCTAssertLessThanOrEqual(OCR.requestDeadline, OCR.readBudget)
     }
 }
