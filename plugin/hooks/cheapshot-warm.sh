@@ -48,7 +48,8 @@ stamp="$dir/warm.stamp"
 now=$(date +%s)
 last=$(cat "$stamp" 2>/dev/null)
 case "$last" in
-  ''|*[!0-9]*) ;;
+  # 0* too: a stamp such as 08 would be read as bad octal by $(( )) and print an error.
+  ''|0*|*[!0-9]*) ;;
   # A stamp from the future (the clock went back) counts as stale.
   *) [ "$last" -le "$now" ] && [ $((now - last)) -lt "$every" ] && exit 0 ;;
 esac
@@ -58,5 +59,7 @@ esac
 
 # The subshell's background job is reparented when the subshell exits, so nothing here waits on
 # it; with stdin, stdout and stderr all on /dev/null, Claude Code is not held open by it either.
-( cheapshot --json --no-ledger "$png" </dev/null >/dev/null 2>&1 & ) </dev/null >/dev/null 2>&1
+# A warm-up that fails (a cold start past the 25 s budget, say) removes the stamp, so the next
+# prompt tries again instead of waiting out the 90 s.
+( { cheapshot --json --no-ledger "$png" || rm -f "$stamp"; } </dev/null >/dev/null 2>&1 & ) </dev/null >/dev/null 2>&1
 exit 0

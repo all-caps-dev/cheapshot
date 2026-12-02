@@ -116,6 +116,23 @@ run prompt "$(prompt "x")" FAKE_EXIT=1 FAKE_STDERR="cheapshot: boom"
 await_calls 1
 [ "$code" = 0 ] && [ -z "$out" ] && pass "failing binary: exit 0, no output" || fail "failing binary: exit 0, no output (code=$code out=$out)"
 
+# 11b. a failing warm-up removes the stamp, so the next prompt tries again
+fresh
+run prompt "$(prompt "x")" FAKE_EXIT=1
+await_calls 1
+i=0; while [ -e "$stamp" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+[ ! -e "$stamp" ] && pass "failing binary: stamp removed" || fail "failing binary: stamp removed"
+run prompt "$(prompt "again")"
+await_calls 2
+[ "$(calls)" = 2 ] && pass "failing binary: next prompt warms again" || fail "failing binary: next prompt warms again ($(calls) calls)"
+
+# 11c. a stamp with a leading zero (08 is bad octal to $(( ))) is stale and silent
+fresh
+mkdir -m 700 "$(dirname "$stamp")" && echo "08" > "$stamp"
+run prompt "$(prompt "x")"
+await_calls 1
+[ "$code" = 0 ] && [ -z "$out" ] && [ "$(calls)" = 1 ] && pass "throttle: a 0-led stamp is stale, no output" || fail "throttle: a 0-led stamp is stale, no output (code=$code calls=$(calls) out=$out)"
+
 # 12. CHEAPSHOT_NO_WARM=1 turns it off
 fresh
 run prompt "$(prompt "x")" CHEAPSHOT_NO_WARM=1
