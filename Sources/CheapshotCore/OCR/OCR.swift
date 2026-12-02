@@ -186,7 +186,19 @@ public enum OCR {
         public let retried: Bool
         public let screenshotLike: Bool
         public let thin: Bool
+        /// The fast probe's boxes (nil: the probe failed), once `checked` ran it. CHE-227: the
+        /// text path measures `thin` again with them when it emits main's unbanded page instead
+        /// of `lines`. `probed` false (a stub that ran no probe) keeps `thin` as it is.
+        var probe: [CGRect]? = nil
+        var probed = false
         public var status: Status { lines.isEmpty ? .empty : .ok }
+
+        /// `thin` for the page the caller emits: `lines` itself, or another read of the same
+        /// image (main's unbanded page) measured against the same probe.
+        func thin(emitting other: [RenderedLine]?) -> Bool {
+            guard let other, probed else { return thin }
+            return ReadCoverage.isThin(probe: probe, read: other.map(\.bbox))
+        }
     }
 
     /// A first pass slower than this was a cold start: macOS `aned` was compiling Vision's models.
@@ -240,7 +252,8 @@ public enum OCR {
         let boxes = try probe()
         guard try needsRetry(first: first, elapsed: elapsed, whole: firstWhole, screenshotLike: screenshotLike,
                              probe: boxes) else {
-            return CheckedLayout(lines: first, retried: false, screenshotLike: screenshotLike, thin: false)
+            return CheckedLayout(lines: first, retried: false, screenshotLike: screenshotLike, thin: false,
+                                 probe: boxes, probed: true)
         }
         // A retry that throws keeps the first answer: the first pass did not fail, it was thin.
         // A timed-out retry costs at most one deadline and never turns into a passing empty read.
@@ -249,7 +262,7 @@ public enum OCR {
         do { second = try run() } catch let f as Failure where f.outOfBudget { throw f } catch { second = [] }
         let kept = second.count > first.count ? second : first
         return CheckedLayout(lines: kept, retried: true, screenshotLike: screenshotLike,
-                             thin: ReadCoverage.isThin(probe: boxes, read: kept.map(\.bbox)))
+                             thin: ReadCoverage.isThin(probe: boxes, read: kept.map(\.bbox)), probe: boxes, probed: true)
     }
 
     /// The line count and seconds of a banded read's whole-image request.

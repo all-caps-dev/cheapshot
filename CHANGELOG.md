@@ -39,7 +39,7 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 
 ### OCR
 
-- `--json` image results carry `thin`: true when the read still left too much of the fast recognizer's text unread after its retry, so some text is missing (CHE-227). Before, a thin read showed only as `retried: true`, which a caller could not tell from a retry that then read in full. `cheapshot mask` already refused a thin read; the text output returns it, and now says so. The Claude Code hook and cheapshot-mcp do not read the field yet.
+- `--json` image results carry `thin`: true when the read still left too much of the fast recognizer's text unread after its retry, so some text is missing (CHE-227). It describes the page printed: when the text path guard prints main's unbanded page, that page is measured against the same fast probe. Before, a thin read showed only as `retried: true`, which a caller could not tell from a retry that then read in full. `cheapshot mask` already refused a thin read; the text output returns it, and now says so. The Claude Code hook and cheapshot-mcp do not read the field yet.
 - Text layout no longer crashes on a box whose coordinates are finite but past the integer range (CHE-179). The row and indent counts are clamped before they become integers: such a row sorts after every in-range row (before, when it is that far up) and still ahead of a box with a NaN position, and such an indent caps at the usual 40 spaces. Before, the integer conversion trapped and the whole process crashed: `cheapshot`, `cheapshot mask` and the MCP server stopped with a fatal error and no output.
 
 ## 0.6.6 (2026-11-30)

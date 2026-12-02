@@ -41,6 +41,20 @@ final class OCRRetryTests: XCTestCase {
         XCTAssertFalse(d.result.retried); XCTAssertFalse(d.result.thin); XCTAssertEqual(d.result.status, .ok)
     }
 
+    /// CHE-227: the text path can emit main's unbanded page instead of the checked lines, and
+    /// `thin` must describe the page it emits: measured against the same probe, not inherited.
+    func testThinIsMeasuredOnTheEmittedPage() throws {
+        let d = try drive([40], probe: rows(40))
+        XCTAssertFalse(d.result.thin(emitting: nil), "the checked lines themselves read in full")
+        XCTAssertTrue(d.result.thin(emitting: lines(2)), "main's page read 2 of 40 probe rows")
+        XCTAssertFalse(d.result.thin(emitting: lines(40)))
+        let failed = try drive([40], probe: nil)
+        XCTAssertTrue(failed.result.thin(emitting: lines(40)), "a failed probe vouches for no page")
+        // A stub that ran no probe keeps the flag it was given.
+        let stub = OCR.CheckedLayout(lines: lines(40), retried: false, screenshotLike: true, thin: false)
+        XCTAssertFalse(stub.thin(emitting: lines(2)))
+    }
+
     func testEmptyScreenshotIsRetriedAndTheRetryWins() throws {
         let d = try drive([0, 40], probe: rows(40))
         XCTAssertEqual(d.runs, 2); XCTAssertTrue(d.result.retried)

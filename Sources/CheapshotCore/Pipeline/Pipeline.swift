@@ -239,6 +239,7 @@ public enum Pipeline {
         let budget = ReadBudget()
         let checked = try OCR.recognizeLayoutChecked(image: image, minConfidence: minConfidence, banded: true, budget: budget)
         var rendered = checked.lines
+        var mainEmitted: [RenderedLine]? = nil
         var (text, report) = redact(Layout.text(rendered), with: redaction)
         // CHE-133 text path guard: a line the bands added can sit between two lines a cross-line
         // rule matched on main's unbanded page and break the match. So on a banded image, main's
@@ -250,6 +251,7 @@ public enum Pipeline {
             if bandsShow(main: main, mainRedacted: mainRedacted.text, banded: rendered, bandedRedacted: text,
                          redaction: redaction) {
                 rendered = main
+                mainEmitted = main
                 (text, report) = mainRedacted
             }
         }
@@ -258,7 +260,10 @@ public enum Pipeline {
                          width: size.width, height: size.height,
                          imageTokens: Tokens.image(width: size.width, height: size.height),
                          textTokens: Tokens.text(text), redacted: redaction.isRedacting,
-                         retried: checked.retried, screenshotLike: checked.screenshotLike, thin: checked.thin)
+                         retried: checked.retried, screenshotLike: checked.screenshotLike,
+                         // CHE-227: `thin` describes the page emitted, so main's page is measured
+                         // against the same probe when the guard picks it.
+                         thin: checked.thin(emitting: mainEmitted))
     }
 
     /// True when main's page must be emitted; in doubt it is. The string checks below first, then
