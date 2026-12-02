@@ -91,7 +91,7 @@ final class OCRConfusableTests: XCTestCase {
     }
 
     /// Pre-push review of CHE-207: the look-alike rule may not start inside another secret's
-    /// run (after `.`, `-`, `+`, `|`), cut a value that SECRET would take whole, or take an
+    /// run (after `.`, `-`, `+`, `|`, `/`, `=`), cut a value that SECRET would take whole, or take an
     /// ordinary identifier or path. Each output is main's.
     func testDoesNotCutOtherSecretsOrIdentifiers() {
         let cases: [(String, String)] = [
@@ -102,6 +102,12 @@ final class OCRConfusableTests: XCTestCase {
             ("chromeExtensionManifestV3Loader()", "chromeExtensionManifestV3Loader()"),
             ("answerIncomingCallWithH264Video", "answerIncomingCallWithH264Video"),
             ("dnsResolverConfigurationV2Handler", "dnsResolverConfigurationV2Handler"),
+            // Claude bot review of PR 110: a start after `/` or `=` split a TOKEN run.
+            (Self.assemble("AbC9xYz/ahpQ7rStUv" + Self.m + "4WxYz8aBcDeFgH"), "[TOKEN]"),
+            (Self.assemble("key: Xy9Ab/chsAb3dEf9" + Self.m + "GhJk2LmNpQ7rStUv"), "key: [TOKEN]"),
+            (Self.assemble("Ab12=chsAb3dEf9GhJk" + Self.m + "2LmNpQ7rStUv"), "[TOKEN]"),
+            (Self.assemble("x9Kq=/dhsAb3dEf9GhJk" + Self.m + "2LmNpQ7rStUv"), "[TOKEN]"),
+            (Self.assemble("MIIEvQIBADANBgkqhkiG9w0BAQEFAASC/ahpAb3dEf9" + Self.m + "GhJk2LmNpQ7rStUv"), "[TOKEN]"),
         ]
         for (input, want) in cases {
             XCTAssertEqual(Redactor().redact(input).text, want, "input \(input.debugDescription)")
