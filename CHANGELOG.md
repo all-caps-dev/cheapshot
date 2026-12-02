@@ -19,6 +19,14 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 - The Windows CI job now gates on the redact engine's per-suite floors (`scripts/check-redact-portable-tests.sh`), which had passed there while marked not gating; `scripts/check-workflows.sh` fails if that step goes back to `continue-on-error` (CHE-136).
 - CI now runs the end-to-end mask check (`scripts/check-mask.sh`) and checks that the plugin and MCP fake binaries match, which `scripts/check-phase3.sh` relied on (audit P1 #3, #7).
 
+### Ledger
+
+- `cheapshot --ledger --migrate` imports 0.4.x TSV files saved with Windows line ends (CRLF). It used to import 0 lines from them, because Swift reads `\r\n` as one character and the split on `\n` never matched (CHE-174). Known limit: a directory that was already migrated is not re-read. When some files there had LF line ends and some CRLF, the LF lines imported and the migration marker was written, so `--migrate` still reports "ledger already migrated" and the CRLF files stay unread; deleting the marker would import the LF lines a second time. A directory never migrated before, or one whose earlier migrate imported 0 lines (all files CRLF, so no marker), now imports every line.
+
+### Tests and CI
+
+- The two slowest macOS suites, the banded OCR arms (`OCRBandingTests`) and the mask differential arms (`MaskDifferentialTests`), run in their own jobs, `test-slow-banding` and `test-slow-mask`, beside the rest of the macOS suite, now the `test-core` job, which skips them (CHE-226). With them, the macOS job took 51 of its 60 minutes on main. Each slow job fails when fewer of its suite's tests ran than a floor (`scripts/run-slow-suite.sh`), since `swift test --filter` passes with no tests. `test` is now one small Ubuntu job that passes only when all three macOS jobs passed, or skipped on a docs-only pull request (`scripts/ci-test-gate.sh`). `scripts/check-workflows.sh` fails when the skip list and the slow jobs differ, or when `test` stops waiting on any of them.
+
 ## 0.6.6 (2026-11-30)
 
 **Beta.** Saving tokens is the main use. Redaction is best-effort: an OCR misread can leave a secret unmasked (CHE-207). Check CLI output before you share it; the plugin hook and MCP server hand text straight to the agent, so keep secrets off the screens you capture with them.

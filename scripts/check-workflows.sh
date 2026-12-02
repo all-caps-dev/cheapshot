@@ -46,17 +46,17 @@ grep -q 'id-token: write' $n || { echo "npm-publish.yml needs id-token: write fo
 grep -q 'npm publish --provenance' $n || { echo "npm-publish.yml must publish with --provenance"; exit 1; }
 grep -q 'runs-on: ubuntu-latest' $n || { echo "npm-publish.yml must run on a GitHub-hosted runner"; exit 1; }
 if grep -q 'NODE_AUTH_TOKEN\|NPM_TOKEN' $n; then echo "npm-publish.yml must not use a stored npm token"; exit 1; fi
-# CHE-136: the redact engine's per-suite floors run in the macOS test job (gating) and in the
+# CHE-136: the redact engine's per-suite floors run in the macOS test-core job (gating) and in the
 # windows-core job (gating too, both in the `gating` list below). A step with
-# continue-on-error, an if: (on the step or the job) or extra shell around the script does not gate. CHE-135: the test job has a time limit, so a hung
+# continue-on-error, an if: (on the step or the job) or extra shell around the script does not gate. CHE-135: the test-core job has a time limit, so a hung
 # test cannot hold the runner for the 6-hour default.
 ruby -ryaml -e '
   y = begin; YAML.load_file(ARGV[0], aliases: true); rescue ArgumentError; YAML.load_file(ARGV[0]); end
   script = "scripts/check-redact-portable-tests.sh"
-  gating = %w[test windows-core]
+  gating = %w[test-core windows-core]
   bad = []
   gate = "${{ !cancelled() && (needs.changes.result != \x27success\x27 || needs.changes.outputs.code != \x27false\x27) }}"
-  bad << "test: must need the changes job" unless y.dig("jobs", "test", "needs") == "changes"
+  bad << "test-core: must need the changes job" unless y.dig("jobs", "test-core", "needs") == "changes"
   ch = y.dig("jobs", "changes")
   if ch.nil?
     bad << "changes: job missing"
@@ -69,14 +69,14 @@ ruby -ryaml -e '
   # The Catalyst guard needs no Xcode, so it stays on every PR now that ios-core runs after merge.
   ck = (y.dig("jobs", "checks", "steps") || []).map { |s| s["run"].to_s.strip }
   bad << "checks: must run scripts/check-no-canimport-appkit.sh" unless ck.include?("scripts/check-no-canimport-appkit.sh")
-  { "test" => nil, "windows-core" => "bash" }.each do |job, shell|
+  { "test-core" => nil, "windows-core" => "bash" }.each do |job, shell|
     j = y.dig("jobs", job)
     if j.nil? then bad << "#{job}: job missing"; next; end
     must_gate = gating.include?(job)
     bad << "#{job}: job-level continue-on-error" if must_gate && j.key?("continue-on-error") && j["continue-on-error"] != false
-    # CHE-182: `test` may skip only on the docs-only gate, which fails open when `changes` fails.
-    allowed_if = job == "test" ? gate : nil
-    # `test` must carry the gate exactly: with `needs: changes` and no if:, a failed `changes` would skip it.
+    # CHE-182: test-core may skip only on the docs-only gate, which fails open when `changes` fails.
+    allowed_if = job == "test-core" ? gate : nil
+    # test-core must carry the gate exactly: with `needs: changes` and no if:, a failed `changes` would skip it.
     bad << "#{job}: job-level if: (the job could be skipped)" if must_gate && (allowed_if ? j["if"] != allowed_if : j.key?("if"))
     steps = (j["steps"] || []).select { |s| s["run"].to_s.include?(script) }
     bad << "#{job}: no step runs #{script}" if steps.empty?
@@ -88,8 +88,77 @@ ruby -ryaml -e '
       bad << "#{job}: the #{script} step needs shell: #{shell}" if shell && s["shell"] != shell
     end
   end
-  t = y.dig("jobs", "test", "timeout-minutes")
-  bad << "test: needs timeout-minutes, a whole number from 1 to 60" unless t.is_a?(Integer) && t >= 1 && t <= 60
+  t = y.dig("jobs", "test-core", "timeout-minutes")
+  bad << "test-core: needs timeout-minutes, a whole number from 1 to 60" unless t.is_a?(Integer) && t >= 1 && t <= 60
+  abort("ci.yml: " + bad.join("; ")) unless bad.empty?
+' .github/workflows/ci.yml
+# CHE-226: the slowest macOS suites run in the test-slow-* jobs, one suite each, and test-core
+# skips exactly those suites. A suite in one list but not the other would run twice or not at all;
+# each test-slow job gates like test-core (same docs-only if:, no continue-on-error), has a time
+# limit, and runs its suite through scripts/run-slow-suite.sh with a floor, because a bare
+# `swift test --filter` passes with no tests when the suite is renamed or compiled out.
+ruby -ryaml -e '
+  y = begin; YAML.load_file(ARGV[0], aliases: true); rescue ArgumentError; YAML.load_file(ARGV[0]); end
+  bad = []
+  gate = "${{ !cancelled() && (needs.changes.result != \x27success\x27 || needs.changes.outputs.code != \x27false\x27) }}"
+  jobs = (y["jobs"] || {}).select { |k, _| k.start_with?("test-slow") }
+  bad << "test-slow-*: no such jobs" if jobs.empty?
+  suites = []
+  jobs.each do |name, j|
+    bad << "#{name}: must not be a matrix (a skipped matrix job reports under the unexpanded name)" if j.key?("strategy")
+    bad << "#{name}: must need the changes job" unless j["needs"] == "changes"
+    bad << "#{name}: job-level if: must be the docs-only gate of test-core" unless j["if"] == gate
+    bad << "#{name}: job-level continue-on-error" if j.key?("continue-on-error") && j["continue-on-error"] != false
+    t = j["timeout-minutes"]
+    bad << "#{name}: needs timeout-minutes, a whole number from 1 to 60" unless t.is_a?(Integer) && t >= 1 && t <= 60
+    st = j["steps"] || []
+    bad << "#{name}: must not run swift test directly (use scripts/run-slow-suite.sh)" if st.any? { |s| s["run"].to_s.include?("swift test") }
+    runs = st.select { |s| s["run"].to_s.include?("run-slow-suite.sh") }
+    m = runs.size == 1 && runs[0]["run"].to_s.strip.match(/\Ascripts\/run-slow-suite\.sh ([A-Za-z0-9_]+) ([1-9][0-9]*)\z/)
+    if m then suites << m[1] else bad << "#{name}: needs exactly one step that runs exactly scripts/run-slow-suite.sh <Suite> <floor from 1>" end
+    runs.each do |s|
+      bad << "#{name}: the run-slow-suite.sh step must gate (no continue-on-error, no if:)" if s.key?("if") || (s.key?("continue-on-error") && s["continue-on-error"] != false)
+    end
+  end
+  bad << "test-slow-*: each suite once" unless suites.uniq.size == suites.size
+  unless suites.empty?
+    # The same set in any order: the skip alternation need not follow the job order.
+    skip = "swift test --skip \x27CheapshotCoreTests\\.(#{suites.join("|")})/\x27"
+    tr = (y.dig("jobs", "test-core", "steps") || []).select { |s| s["run"].to_s.include?("swift test") }
+    sm = tr.size == 1 && tr[0]["run"].to_s.strip.match(/\Aswift test --skip \x27CheapshotCoreTests\\\.\(([A-Za-z0-9_|]+)\)\/\x27\z/)
+    bad << "test-core: needs exactly one swift test step, and it must skip the test-slow suites: #{skip}" unless sm && sm[1].split("|").sort == suites.sort
+  end
+  abort("ci.yml: " + bad.join("; ")) unless bad.empty?
+' .github/workflows/ci.yml
+# CHE-226: `test` is the one check for every macOS test job. It needs changes, test-core and each
+# test-slow job, runs on always() so a failed or cancelled job makes it fail rather than skip (a
+# skipped job reports Success), and passes only through scripts/ci-test-gate.sh, which counts a
+# skip only on a docs-only pull request.
+ruby -ryaml -e '
+  y = begin; YAML.load_file(ARGV[0], aliases: true); rescue ArgumentError; YAML.load_file(ARGV[0]); end
+  bad = []
+  j = y.dig("jobs", "test")
+  if j.nil?
+    bad << "test: job missing"
+  else
+    want = ["changes", "test-core"] + (y["jobs"] || {}).keys.select { |k| k.start_with?("test-slow") }
+    needs = j["needs"].is_a?(Array) ? j["needs"] : [j["needs"]].compact
+    bad << "test: needs must be exactly #{want.sort.join(", ")}" unless needs.sort == want.sort
+    bad << "test: job-level if: must be ${{ always() }}" unless j["if"] == "${{ always() }}"
+    bad << "test: job-level continue-on-error" if j.key?("continue-on-error") && j["continue-on-error"] != false
+    bad << "test: must not be a matrix" if j.key?("strategy")
+    bad << "test: must run on ubuntu-latest (jq, no Mac runner)" unless j["runs-on"] == "ubuntu-latest"
+    t = j["timeout-minutes"]
+    bad << "test: needs timeout-minutes, a whole number from 1 to 15" unless t.is_a?(Integer) && t >= 1 && t <= 15
+    st = (j["steps"] || []).select { |s| s.key?("run") }
+    g = st.size == 1 && st[0]
+    if g && g["run"].to_s.strip == "scripts/ci-test-gate.sh"
+      bad << "test: the gate step needs env NEEDS: ${{ toJSON(needs) }}" unless g.dig("env", "NEEDS") == "${{ toJSON(needs) }}"
+      bad << "test: the gate step must gate (no continue-on-error, no if:)" if g.key?("if") || (g.key?("continue-on-error") && g["continue-on-error"] != false)
+    else
+      bad << "test: needs exactly one run step, and it must run exactly scripts/ci-test-gate.sh"
+    end
+  end
   abort("ci.yml: " + bad.join("; ")) unless bad.empty?
 ' .github/workflows/ci.yml
 # CHE-182: ios-core runs after merge, daily and by hand, never on pull requests.
@@ -110,4 +179,5 @@ ruby -ryaml -e '
   abort("ios-core.yml: " + bad.join("; ")) unless bad.empty?
 ' $i
 sh scripts/test-ci-changes.sh
+sh scripts/test-ci-test-gate.sh
 echo "ok: workflows parse and carry the required steps"

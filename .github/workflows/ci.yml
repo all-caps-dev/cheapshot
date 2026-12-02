@@ -16,8 +16,8 @@ permissions:
 
 jobs:
   # Which paths a pull request changes (CHE-182): scripts/ci-changes.sh prints code=false when
-  # every path is documentation, so the macOS `test` job can skip and free a Mac runner. A push to
-  # main always counts as code. Fails open: if this job fails or is cancelled, `test` still runs.
+  # every path is documentation, so the macOS test jobs can skip and free their Mac runners. A push
+  # to main always counts as code. Fails open: if this job fails or is cancelled, they still run.
   changes:
     runs-on: ubuntu-latest
     outputs:
@@ -38,21 +38,24 @@ jobs:
             echo code=true >> "$GITHUB_OUTPUT"
           fi
 
-  test:
+  test-core:
     needs: changes
-    # Skipped only when `changes` succeeded and found documentation alone. A job skipped by a
-    # conditional reports Success, so a required `test` check stays green on a docs-only PR.
+    # Skipped only when `changes` succeeded and found documentation alone. The aggregate `test`
+    # job below counts that skip as passing, so `test` stays green on a docs-only PR.
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
     runs-on: macos-latest
-    # A hung test or build must not hold the runner for the 6-hour default (CHE-135). A normal
-    # run takes about 45 minutes with the banded and thin mask differential arms (CHE-133).
+    # A hung test or build must not hold the runner for the 6-hour default (CHE-135). The two
+    # slowest suites run in the test-slow jobs below (CHE-226): with them, this job took 51 of its 60
+    # minutes on main (c890474).
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Swift version
         run: swift --version
+      # Every test except the suites the test-slow jobs run; scripts/check-workflows.sh keeps this
+      # skip list and those jobs the same, so no suite drops out of CI or runs twice.
       - name: Tests
-        run: swift test
+        run: swift test --skip 'CheapshotCoreTests\.(OCRBandingTests|MaskDifferentialTests)/'
       # Per-suite floors for the redact engine's portable tests (CHE-136): plain `swift test` stays
       # green when a redact suite is deleted or renamed; this step does not. Reuses the build above.
       - name: Redact engine portable tests (per-suite floors)
@@ -70,6 +73,53 @@ jobs:
         run: |
           brew install exiftool
           scripts/check-mask.sh ./cheapshot
+
+  # The banded OCR arms (about 20 minutes) and the mask differential arms (about 12) of the
+  # macOS suite, one runner each, beside test-core (CHE-226; the arms are CHE-133), with the same
+  # docs-only gate. Two named jobs, not a matrix, so each reports its own check. The script fails
+  # the job when fewer tests ran than the floor: `swift test --filter` passes with no tests when
+  # a suite is renamed or compiled out. Skipped tests do not count: the mask floor is 4 because
+  # three of its seven tests skip unless CHEAPSHOT_LARGE_FUZZ=1. Raise a floor with its suite.
+  test-slow-banding:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Swift version
+        run: swift --version
+      - name: OCRBandingTests
+        run: scripts/run-slow-suite.sh OCRBandingTests 8
+
+  test-slow-mask:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Swift version
+        run: swift --version
+      - name: MaskDifferentialTests
+        run: scripts/run-slow-suite.sh MaskDifferentialTests 4
+
+  # The one check that says every macOS test job passed (CHE-226): green only when test-core and
+  # each test-slow job succeeded, or skipped on a docs-only pull request. always() keeps it running
+  # when one of them fails or is cancelled, so it reports a failure instead of a skip, which GitHub
+  # would show as Success. scripts/ci-test-gate.sh decides; scripts/check-workflows.sh keeps this
+  # job's needs and the test jobs the same.
+  test:
+    needs: [changes, test-core, test-slow-banding, test-slow-mask]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Every macOS test job passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: scripts/ci-test-gate.sh
 
   # CheapshotPortable on Windows (cheapshot Windows investigation, section 7, "first step").
   # Gating: the portable target builds, and the redaction tests and the redact engine's per-suite

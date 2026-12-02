@@ -1,5 +1,5 @@
 #!/bin/sh
-# Tests for scripts/ci-changes.sh: which pull requests skip the macOS `test` job (CHE-182).
+# Tests for scripts/ci-changes.sh: which pull requests skip the macOS test jobs (CHE-182).
 set -e
 cd "$(dirname "$0")/.."
 
