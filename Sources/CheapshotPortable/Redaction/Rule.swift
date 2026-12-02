@@ -111,10 +111,13 @@ public struct Rule: Sendable {
     /// IPV6 candidates: a hex group or a lone colon, then one to seven `:group` (a group may be
     /// empty, for `::`), then an optional dotted-quad tail right after a colon. Everything a real
     /// address can be fits; ``Validators/ipv6(_:)`` throws out what is not one (12:34:56).
+    /// The end never stops on a single colon (only on `::`), and it may be followed by one
+    /// `.port` (netstat and tcpdump: `2001:db8::1.443`) or a lone colon (`from fe80::1: closed`),
+    /// but not by a hex digit, another colon or a second dotted part.
     private static let ipv6Candidate: String = {
         let octet = #"(?:25[0-5]|2[0-4]\d|1?\d?\d)"#
         return #"(?<![\w.])(?<![0-9A-Fa-f:]:)(?:[0-9A-Fa-f]{1,4}|:)(?::[0-9A-Fa-f]{0,4}){1,7}"#
-            + "(?:(?<=:)" + octet + #"(?:\."# + octet + "){3})?" + #"(?![\w:]|\.\d)"#
+            + "(?:(?<=:)" + octet + #"(?:\."# + octet + "){3})?" + #"(?<![^:]:)(?!\w|:[0-9A-Fa-f:]|\.\d+\.)"#
     }()
 
     /// Ordered most specific first, so a key is not eaten by a looser rule. The validators are
@@ -301,14 +304,13 @@ public struct Rule: Sendable {
         // dot before a digit; a sentence period and a "%en0" zone or "/64" prefix stay outside.
         Rule(name: "IPV6",        pattern: ipv6Candidate, options: [], validator: { Validators.ipv6($0) }),
         // Every complete dotted quad, public or private (Ryan, CHE-237: "a full ipv4 and ipv6
-        // should be redacted"). Not a quad that sits inside a run of six or more dotted parts (an
-        // OID, 1.2.3.4.5.6) and not one right after a version word (version 1.2.3.4, build
-        // 10.0.0.1, ver=4.0.2.1); "v1.2.3.4" already fails the \b. One trailing ".digits" is
-        // allowed, because netstat and tcpdump print a port that way (10.0.0.5.443), so a
-        // five-part version 1.2.3.4.5 still redacts its first four. A bare "v", "fw" or "rev" is
-        // not a version word: "-v 10.0.0.1" is a verbose flag. An address cut off by OCR
-        // ("10.10.1....") has three parts and stays.
-        Rule(name: "IPV4",        pattern: #"\b(?=\d)(?<!\d\.)(?<!(?i:\b(?:ver|version|build|release|firmware))[ \t]{0,2}[:=]?[ \t]{0,2})(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b(?!\.\d+\.\d)"#, options: []),
+        // should be redacted"), including the first four parts of a longer dotted run, so
+        // netstat's 10.0.0.5.443 still redacts. One guard: not right after the word "version"
+        // or "ver" (version 1.2.3.4, ver=4.0.2.1); "v1.2.3.4" already fails the \b. Words like
+        // build, release or firmware are left out on purpose: they are also host names and
+        // router fields, and a leaked address costs more than a redacted version string. An
+        // address cut off by OCR ("10.10.1....") has three parts and stays.
+        Rule(name: "IPV4",        pattern: #"\b(?<!(?i:\b(?:ver|version))[ \t]{0,2}[:=]?[ \t]{0,2})(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b"#, options: []),
         // Vision reads the dots of a small-font address as single spaces or middle dots
         // ("100 102 55 50"). Same name so the counts merge. Octets are range-checked by the
         // regex; the validator refuses four single digits ("1 2 3 4"), which is prose or a

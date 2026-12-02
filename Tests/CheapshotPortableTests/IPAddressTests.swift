@@ -24,14 +24,19 @@ final class IPAddressTests: XCTestCase {
         XCTAssertEqual(r("version 1.2.3.4"), "version 1.2.3.4")
         XCTAssertEqual(r("Version: 1.2.3.4"), "Version: 1.2.3.4")
         XCTAssertEqual(r("v1.2.3.4"), "v1.2.3.4")
-        XCTAssertEqual(r("build 10.0.0.1"), "build 10.0.0.1")
         XCTAssertEqual(r("ver=4.0.2.1"), "ver=4.0.2.1")
-        // Six or more dotted parts is a version or an OID, not an address. Five parts reads as
-        // an address plus a port (netstat), so the first four go: a known limit.
-        XCTAssertEqual(r("pkg 1.2.3.4.5.6"), "pkg 1.2.3.4.5.6")
+        XCTAssertEqual(r("Windows 10.0.19041.1"), "Windows 10.0.19041.1", "19041 is no octet")
+    }
+
+    func testHostAndFieldWordsDoNotShieldAnAddress() {
+        // build, release and firmware are host names and router fields too (bot review, PR #104).
+        for s in ["ssh build 10.0.0.5", "Build: 10.20.30.40", "release=10.1.2.3", "Firmware 192.168.1.1"] {
+            XCTAssertTrue(r(s).contains("[IPV4]"), s)
+        }
+        // A longer dotted run loses its first four parts: an OID or a 5-part version is a
+        // false positive, and a leaked address would be worse.
+        XCTAssertEqual(r("10.0.0.1.80.1"), "[IPV4].80.1")
         XCTAssertEqual(r("pkg 1.2.3.4.5"), "pkg [IPV4].5")
-        XCTAssertEqual(r("oid 1.3.6.1.4.1.311"), "oid 1.3.6.1.4.1.311")
-        XCTAssertEqual(r("Windows 10.0.19041.1"), "Windows 10.0.19041.1")
     }
 
     func testIPv4WithDottedPortIsRedacted() {
@@ -43,7 +48,8 @@ final class IPAddressTests: XCTestCase {
 
     func testFlagsAndLabelsAreNotVersionWords() {
         // A "-v" verbose flag, "fw" or "rev" must not shield an address (pre-push review finding 2).
-        for s in ["nc -v 10.0.0.5 443", "curl -v 10.0.0.1", "fw: 10.0.0.1", "fw 192.168.1.1", "rev 8.8.8.8"] {
+        for s in ["nc -v 10.0.0.5 443", "curl -v 10.0.0.1", "fw: 10.0.0.1", "fw 192.168.1.1", "rev 8.8.8.8",
+                  "Server build 10.0.0.1"] {
             XCTAssertTrue(r(s).contains("[IPV4]"), s)
         }
     }
@@ -63,6 +69,22 @@ final class IPAddressTests: XCTestCase {
         XCTAssertEqual(r("route 2001:db8::"), "route [IPV6]")
         XCTAssertEqual(r("dns ::ffff:abcd"), "dns [IPV6]")
         XCTAssertEqual(r("addr:fe80::1"), "addr:[IPV6]")
+    }
+
+    func testIPv6WithPortOrTrailingColonIsRedacted() {
+        XCTAssertEqual(r("tcp6 0 0 2001:db8:1::5.443 2001:db8:2::9.51234 ESTABLISHED"),
+                       "tcp6 0 0 [IPV6].443 [IPV6].51234 ESTABLISHED")
+        XCTAssertEqual(r("IP6 2001:db8::1.443 > fe80::1c2b:3d4e:5f60:7182.51234: Flags"),
+                       "IP6 [IPV6].443 > [IPV6].51234: Flags")
+        XCTAssertEqual(r("from 2001:db8::1: Connection closed"), "from [IPV6]: Connection closed")
+        XCTAssertEqual(r("addr 2001:db8:85a3:0:0:8a2e:370:7334:"), "addr [IPV6]:")
+        XCTAssertEqual(r("ping ::ffff:10.0.0.1.443"), "ping [IPV6].443")
+    }
+
+    func testMixedCaseLongIPv6IsRedacted() {
+        // Vision reads small c as C; only the two-group form gets the case guard.
+        XCTAssertEqual(r("ll fe80::1C2b:3d4e:5f60:7182"), "ll [IPV6]")
+        XCTAssertEqual(r("a 2001:0DB8:85a3::8a2e:370:7334"), "a [IPV6]")
     }
 
     func testV4MappedIPv6IsRedactedWhole() {

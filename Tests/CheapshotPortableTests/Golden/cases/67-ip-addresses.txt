@@ -6,3 +6,9 @@ mapped ::ffff:192.168.1.10 from 100.101.102.103
 TrueNAS - 10.10.1....
 cheapshot version 1.2.3.4, build 10.0.19041.1, oid 1.3.6.1.4.1
 uptime 12:34:56, mac aa:bb:cc:dd:ee:ff, slice a[::2], loopback ::1
+tcp6 0 0 2001:db8:1::5.443 2001:db8:2::9.51234 ESTABLISHED
+IP6 2001:db8::1.443 > fe80::1c2b:3d4e:5f60:7182.51234: Flags
+from 2001:db8::1: Connection closed
+addr 2001:db8:85a3:0:0:8a2e:370:7334:
+tcp4 0 0 192.168.1.10.51234 17.253.144.10.443 ESTABLISHED
+ssh build 10.0.0.5, Firmware 192.168.1.1, upper fe80::1C2b:3d4e:5f60:7182
