@@ -550,13 +550,14 @@ public enum CLI {
 
     static func runImages(_ opts: Options, paths: [String], redactor: Redactor?, io: CLIIO) -> Int32 {
         // Only the PDF branch reads --pages; on any other input it was accepted and ignored.
-        if opts.pages != nil, let f = paths.first(where: { ($0 as NSString).pathExtension.lowercased() != "pdf" }) {
+        if opts.pages != nil, let f = paths.first(where: { Pipeline.kind(ofPath: $0) != .pdf }) {
             io.err("cheapshot: --pages applies to PDF input only, not \(f)\ntry: cheapshot --help\n")
             return 2
         }
         var results: [[String: Any]] = []
         // PDFs and images are counted apart: see Pipeline.Totals.
         var pdfs = Pipeline.Totals(), images = Pipeline.Totals()
+        var textTokens = 0
         var failed = 0
 
         for f in paths {
@@ -566,16 +567,28 @@ public enum CLI {
                 io.err("cheapshot: no such file \(f)\n")
                 continue
             }
-            if (f as NSString).pathExtension.lowercased() == "pdf" {
-                let read: Pipeline.PDFRead
-                do { read = try Pipeline.readPDF(url: URL(fileURLWithPath: f), pages: opts.pages, minConfidence: opts.minConfidence,
-                                                 forceOCR: opts.forceOCR, redaction: redaction(redactor)) }
-                catch {
-                    failed += 1
-                    results.append(["file": f, "error": "\(error)"])
-                    io.err("cheapshot: \(error)\n")
-                    continue
-                }
+            // One dispatcher decides which reader runs (CS-13), so the CLI and the apps cannot
+            // pick different ones. Its rule is the one this lane has always used: a .pdf name is
+            // a PDF, an image name is an image, a text name is text.
+            let kind = Pipeline.kind(ofPath: f)
+            let read: Pipeline.ReadResult
+            do {
+                read = try Pipeline.read(path: f, redaction: redaction(redactor), minConfidence: opts.minConfidence,
+                                         pages: opts.pages, forceOCR: opts.forceOCR)
+            } catch Pipeline.ReadError.unreadableImage {
+                failed += 1
+                results.append(["file": f, "error": "\(Pipeline.ReadError.unreadableImage)"])
+                io.err("cheapshot: cannot read \(f)\n")
+                continue
+            } catch {
+                failed += 1
+                results.append(["file": f, "error": "\(error)"])
+                // A PDF's error has always been printed alone, an image's after the file name.
+                if kind == .pdf { io.err("cheapshot: \(error)\n") } else { io.err("cheapshot: \(f): \(error)\n") }
+                continue
+            }
+            switch read {
+            case .pdf(let read):
                 let doc = read.document
                 pdfs.add(imageTokens: read.imageTokens, textTokens: read.textTokens, redactions: read.report.total)
                 var entry = pdfEntry(read, file: f)
@@ -585,35 +598,31 @@ public enum CLI {
                     if paths.count > 1 { io.out("== \((f as NSString).lastPathComponent)\n") }
                     io.out(read.text + "\n")
                 }
-                continue
-            }
-            let read: Pipeline.ImageRead
-            do { read = try Pipeline.readImage(path: f, redaction: redaction(redactor), minConfidence: opts.minConfidence) }
-            catch Pipeline.ReadError.unreadableImage {
-                failed += 1
-                results.append(["file": f, "error": "\(Pipeline.ReadError.unreadableImage)"])
-                io.err("cheapshot: cannot read \(f)\n")
-                continue
-            } catch {
-                // OCR failed. Its message is printed as is, after the file name.
-                failed += 1
-                results.append(["file": f, "error": "\(error)"])
-                io.err("cheapshot: \(f): \(error)\n")
-                continue
-            }
-            if read.retried && read.status == .empty {
-                io.err("cheapshot: \(f): no text found after a retry, though it looks like a screenshot\n")
-            }
-            images.add(imageTokens: read.imageTokens, textTokens: read.textTokens, redactions: read.report.total)
-            results.append(imageEntry(read, file: f))
-            if !opts.json {
-                if paths.count > 1 { io.out("== \((f as NSString).lastPathComponent)\n") }
-                io.out(read.text + "\n")
+            case .image(let read):
+                if read.retried && read.status == .empty {
+                    io.err("cheapshot: \(f): no text found after a retry, though it looks like a screenshot\n")
+                }
+                images.add(imageTokens: read.imageTokens, textTokens: read.textTokens, redactions: read.report.total)
+                results.append(imageEntry(read, file: f))
+                if !opts.json {
+                    if paths.count > 1 { io.out("== \((f as NSString).lastPathComponent)\n") }
+                    io.out(read.text + "\n")
+                }
+            case .text(let read):
+                // The shape a --text run gives, so a caller sees one text result either way.
+                // Text has no ledger mode, so it adds no ledger line, as --text adds none.
+                textTokens += read.textTokens
+                results.append(["file": f, "text": read.text, "redactions": read.report.counts,
+                                "image_tokens": 0, "text_tokens": read.textTokens])
+                if !opts.json {
+                    if paths.count > 1 { io.out("== \((f as NSString).lastPathComponent)\n") }
+                    io.out(read.text + "\n")
+                }
             }
         }
 
         let totalImage = pdfs.imageTokens + images.imageTokens
-        let totalText = pdfs.textTokens + images.textTokens
+        let totalText = pdfs.textTokens + images.textTokens + textTokens
         if opts.json, !emit(payload(results, imageTokens: totalImage, textTokens: totalText, rules: opts.rulesMark), io) { return 1 }
         let ok = paths.count - failed
         // One line per kind present, so a PDF run never reports itself as measured image savings.
@@ -621,9 +630,11 @@ public enum CLI {
         if opts.stats {
             // From the inputs asked for, not the ones that succeeded, so a PDF run that fails
             // entirely still says pdf(s).
-            let isPDF = paths.map { ($0 as NSString).pathExtension.lowercased() == "pdf" }
-            let hasPDF = isPDF.contains(true), hasImage = isPDF.contains(false)
-            let noun = hasPDF ? (hasImage ? "input(s)" : "pdf(s)") : "image(s)"
+            let kinds = paths.map { Pipeline.kind(ofPath: $0) }
+            let hasPDF = kinds.contains(.pdf), hasImage = kinds.contains(.image), hasText = kinds.contains(.text)
+            let noun: String
+            if hasText { noun = (hasPDF || hasImage) ? "input(s)" : "text(s)" }
+            else { noun = hasPDF ? (hasImage ? "input(s)" : "pdf(s)") : "image(s)" }
             io.err(statsLine(inputs: ok, noun: noun, imageTokens: totalImage, textTokens: totalText))
         }
         return failed > 0 ? 1 : 0
@@ -740,7 +751,7 @@ public enum CLI {
                 return fail("the file copied to the clipboard no longer exists")
             }
             guard !isDir.boolValue else { return fail("the item copied to the clipboard is a folder, not an image or PDF") }
-            if url.pathExtension.lowercased() == "pdf" {
+            if Pipeline.kind(ofPath: url.path) == .pdf {
                 let read: Pipeline.PDFRead
                 do { read = try Pipeline.readPDF(url: url, pages: nil, minConfidence: opts.minConfidence,
                                                  forceOCR: opts.forceOCR, redaction: redaction) }
