@@ -22,6 +22,10 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 
 - `cheapshot --ledger --migrate` imports 0.4.x TSV files saved with Windows line ends (CRLF). It used to import 0 lines from them, because Swift reads `\r\n` as one character and the split on `\n` never matched (CHE-174). Known limit: a directory that was already migrated is not re-read. When some files there had LF line ends and some CRLF, the LF lines imported and the migration marker was written, so `--migrate` still reports "ledger already migrated" and the CRLF files stay unread; deleting the marker would import the LF lines a second time. A directory never migrated before, or one whose earlier migrate imported 0 lines (all files CRLF, so no marker), now imports every line.
 
+### Tests and CI
+
+- The two slowest macOS suites, the banded OCR arms (`OCRBandingTests`) and the mask differential arms (`MaskDifferentialTests`), run in their own jobs, `test-slow-banding` and `test-slow-mask`, beside the rest of the macOS suite, now the `test-core` job, which skips them (CHE-226). With them, the macOS job took 51 of its 60 minutes on main. Each slow job fails when fewer of its suite's tests ran than a floor (`scripts/run-slow-suite.sh`), since `swift test --filter` passes with no tests. `test` is now one small Ubuntu job that passes only when all three macOS jobs passed, or skipped on a docs-only pull request (`scripts/ci-test-gate.sh`). `scripts/check-workflows.sh` fails when the skip list and the slow jobs differ, or when `test` stops waiting on any of them.
+
 ### Claude Code hook
 
 - A Read of an image taller than the 40-band limit (12,992 px) now tells the user the image is too tall and to crop or split it, instead of advising a reinstall (CHE-221). The hook still denies the Read with the same reason to the model, and still offers `cheapshot allow` for the pixels. Only the binary's own band-limit line for the path being read counts; any other error keeps the old message.
