@@ -301,11 +301,14 @@ public struct Rule: Sendable {
         // dot before a digit; a sentence period and a "%en0" zone or "/64" prefix stay outside.
         Rule(name: "IPV6",        pattern: ipv6Candidate, options: [], validator: { Validators.ipv6($0) }),
         // Every complete dotted quad, public or private (Ryan, CHE-237: "a full ipv4 and ipv6
-        // should be redacted"). Not a quad that sits inside a longer dotted run (1.2.3.4.5, an
-        // OID, 10.0.19041.1) and not one right after a version word (version 1.2.3.4, build
-        // 10.0.0.1, ver=4.0.2.1); "v1.2.3.4" already fails the \b. An address cut off by OCR
+        // should be redacted"). Not a quad that sits inside a run of six or more dotted parts (an
+        // OID, 1.2.3.4.5.6) and not one right after a version word (version 1.2.3.4, build
+        // 10.0.0.1, ver=4.0.2.1); "v1.2.3.4" already fails the \b. One trailing ".digits" is
+        // allowed, because netstat and tcpdump print a port that way (10.0.0.5.443), so a
+        // five-part version 1.2.3.4.5 still redacts its first four. A bare "v", "fw" or "rev" is
+        // not a version word: "-v 10.0.0.1" is a verbose flag. An address cut off by OCR
         // ("10.10.1....") has three parts and stays.
-        Rule(name: "IPV4",        pattern: #"\b(?=\d)(?<!\d\.)(?<!(?i:\b(?:v|ver|version|build|release|rev|firmware|fw))[ \t]{0,2}[:=]?[ \t]{0,2})(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b(?!\.\d)"#, options: []),
+        Rule(name: "IPV4",        pattern: #"\b(?=\d)(?<!\d\.)(?<!(?i:\b(?:ver|version|build|release|firmware))[ \t]{0,2}[:=]?[ \t]{0,2})(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b(?!\.\d+\.\d)"#, options: []),
         // Vision reads the dots of a small-font address as single spaces or middle dots
         // ("100 102 55 50"). Same name so the counts merge. Octets are range-checked by the
         // regex; the validator refuses four single digits ("1 2 3 4"), which is prose or a

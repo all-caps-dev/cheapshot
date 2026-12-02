@@ -53,13 +53,18 @@ public enum Validators {
         }
     }
 
-    /// True when the number of digits in `s` is inside `range`.
     /// A whole IPv6 address in RFC 4291 text form: eight groups of one to four hex digits, or
     /// fewer with one `::`, optionally ending in a dotted quad that stands for the last two
     /// groups (::ffff:192.168.1.10). CHE-237. One extra rule on top of the RFC: a `::` at the
     /// start needs at least two groups after it, so a Python slice `a[::2]`, the loopback `::1`
-    /// and the unspecified `::` stay (none of them names a host).
+    /// and the unspecified `::` stay (none of them names a host). Two more guards against code:
+    /// an address that mixes upper and lower case hex letters (`Face::Add`) is refused, and a
+    /// two-group `x::y` needs a digit and a group of three or more characters, so a slice
+    /// `x[1::2]` or a path `a::b` stays while `fe80::1` goes.
     public static func ipv6(_ s: String) -> Bool {
+        if s.contains(where: { $0.isASCII && $0.isLowercase }) && s.contains(where: { $0.isASCII && $0.isUppercase }) {
+            return false
+        }
         var text = Substring(s)
         var tailGroups = 0
         // A dotted-quad tail: check it, then count it as two groups.
@@ -90,12 +95,17 @@ public enum Validators {
             guard let left = groups(Substring(halves[0])), let right = groups(Substring(halves[1])) else { return false }
             let right2 = right + tailGroups
             if left == 0 && right2 < 2 { return false }
+            if left == 1 && right2 == 1 {
+                let parts = [halves[0], halves[1]]
+                guard s.contains(where: \.isNumber), parts.contains(where: { $0.count >= 3 }) else { return false }
+            }
             return left + right2 <= 7
         default:
             return false
         }
     }
 
+    /// True when the number of digits in `s` is inside `range`.
     public static func digitCount(_ s: String, in range: ClosedRange<Int>) -> Bool {
         range.contains(s.filter(\.isNumber).count)
     }

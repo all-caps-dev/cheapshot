@@ -26,10 +26,26 @@ final class IPAddressTests: XCTestCase {
         XCTAssertEqual(r("v1.2.3.4"), "v1.2.3.4")
         XCTAssertEqual(r("build 10.0.0.1"), "build 10.0.0.1")
         XCTAssertEqual(r("ver=4.0.2.1"), "ver=4.0.2.1")
-        // A dotted run longer than four parts is a version or an OID, not an address.
-        XCTAssertEqual(r("pkg 1.2.3.4.5"), "pkg 1.2.3.4.5")
+        // Six or more dotted parts is a version or an OID, not an address. Five parts reads as
+        // an address plus a port (netstat), so the first four go: a known limit.
+        XCTAssertEqual(r("pkg 1.2.3.4.5.6"), "pkg 1.2.3.4.5.6")
+        XCTAssertEqual(r("pkg 1.2.3.4.5"), "pkg [IPV4].5")
         XCTAssertEqual(r("oid 1.3.6.1.4.1.311"), "oid 1.3.6.1.4.1.311")
         XCTAssertEqual(r("Windows 10.0.19041.1"), "Windows 10.0.19041.1")
+    }
+
+    func testIPv4WithDottedPortIsRedacted() {
+        // netstat and tcpdump print address.port (pre-push review finding 1).
+        XCTAssertEqual(r("tcp4 0 0 192.168.1.10.51234 17.253.144.10.443 ESTABLISHED"),
+                       "tcp4 0 0 [IPV4].51234 [IPV4].443 ESTABLISHED")
+        XCTAssertEqual(r("IP 10.0.0.5.51820 > 203.0.113.7.443:"), "IP [IPV4].51820 > [IPV4].443:")
+    }
+
+    func testFlagsAndLabelsAreNotVersionWords() {
+        // A "-v" verbose flag, "fw" or "rev" must not shield an address (pre-push review finding 2).
+        for s in ["nc -v 10.0.0.5 443", "curl -v 10.0.0.1", "fw: 10.0.0.1", "fw 192.168.1.1", "rev 8.8.8.8"] {
+            XCTAssertTrue(r(s).contains("[IPV4]"), s)
+        }
     }
 
     func testFullIPv6IsRedacted() {
@@ -61,7 +77,8 @@ final class IPAddressTests: XCTestCase {
         for s in ["uptime 12:34:56", "at 10:30", "12:34:56.789", "mac aa:bb:cc:dd:ee:ff",
                   "a[::2]", "a[::-1]", "loopback ::1", "any ::", "std::vector", "Foo::Bar",
                   "A::foo()", "1:2:3:4:5:6:7", "1::2::3", "2001:db8:::1",
-                  "12345::1", "fe80::1:2:3:4:5:6:7:8"] {
+                  "12345::1", "fe80::1:2:3:4:5:6:7:8",
+                  "x[1::2]", "arr[0::3]", "a::b", "A::B", "Face::Add", "dead::beef"] {
             XCTAssertEqual(r(s), s, s)
         }
     }
@@ -83,5 +100,9 @@ final class IPAddressTests: XCTestCase {
         XCTAssertFalse(Validators.ipv6("::ffff:256.1.1.1"))
         XCTAssertFalse(Validators.ipv6("1:2:3:4:5:6:7:1.2.3.4"))
         XCTAssertFalse(Validators.ipv6("12:34:56"))
+        XCTAssertTrue(Validators.ipv6("fe80::1"))
+        XCTAssertTrue(Validators.ipv6("2001::db8"))
+        XCTAssertFalse(Validators.ipv6("1::2"), "two short groups read as a slice")
+        XCTAssertFalse(Validators.ipv6("Face::Add"), "mixed case is code, not an address")
     }
 }
