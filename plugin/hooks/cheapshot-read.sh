@@ -309,14 +309,17 @@ trap '[ "$errf" = /dev/null ] || rm -f "$errf"' EXIT
 
 # CHE-240: " Its error: <line>." for the user message of a failed image read, so a fast failure (an
 # exit 1 in 0.3 s) is not silent through the hook: the binary's stderr was caught in $errf but never
-# quoted. The line is the first non-blank one, with control characters dropped and capped at 300
-# characters, and it is shown only after the binary's own --text redaction (every built-in rule, no
+# quoted. The line is the first non-blank one that is not a `cheapshot: warning:` line (a broken
+# rules file warns before the read's own error) or the --stats line, with control characters
+# dropped and capped at 300 characters, and it is shown only after the binary's own --text redaction (every built-in rule, no
 # ledger line; a binary older than 0.6.5 runs it again without --all-rules, as cs_read does). When
 # that run fails, the line is withheld and a fixed note says so: an unredacted line is never shown.
-# Prints nothing with no stderr file or no line. The model is never told any of it.
+# Prints nothing with no stderr file or no line, or when the binary exited 0 (ed_none=1: its stderr
+# holds no error then). The model is never told any of it.
 err_detail() {
   [ "$errf" = /dev/null ] && return 0
-  ed_l=$(tr -d '\000-\010\013-\037\177' < "$errf" 2>/dev/null | /usr/bin/grep -v -e '^[[:space:]]*$' -e '^try: cheapshot --help$' | head -n 1 | cut -c 1-300)
+  [ "${ed_none:-0}" = 1 ] && return 0
+  ed_l=$(tr -d '\000-\010\013-\037\177' < "$errf" 2>/dev/null | /usr/bin/grep -v -e '^[[:space:]]*$' -e '^try: cheapshot --help$' -e '^cheapshot: warning: ' -e '^cheapshot: [0-9][0-9]* [a-z()]*  [0-9][0-9]* image tokens -> ' | head -n 1 | cut -c 1-300)
   [ -n "$ed_l" ] || return 0
   ed_r=""
   if ed_f=$(mktemp "$tmp/cheapshot-errline.XXXXXX"); then
@@ -636,6 +639,7 @@ code=$?
 case "$code" in 124) out_of_time hook ;; 125) out_of_time binary ;; esac
 [ "$code" = 0 ] || failed "could not read $path (exit $code)."
 
+ed_none=1   # exit 0: stderr holds no error for err_detail to quote
 printf '%s' "$out" | jq -e '.results | type == "array"' >/dev/null 2>&1 || failed "unreadable output for $path."
 
 text=$(printf '%s' "$out" | jq -r '[.results[] | .text // empty] | join("\n")' 2>/dev/null)

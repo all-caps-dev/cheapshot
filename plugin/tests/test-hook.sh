@@ -1281,6 +1281,21 @@ o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR='' run_hook 2>/dev/null)
 m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
 case "$m" in *"Its error"*|*"could not be redacted"*) fail "empty stderr: clause added: $m";; *"brew reinstall"*) pass "empty stderr: the usual message";; *) fail "empty stderr: $m";; esac
 grep -q -- '--text' "$FAKE_LOG" && fail "empty stderr: redaction run made anyway" || pass "empty stderr: no redaction run"
+# A broken rules file warns before the read's own error: the warning is skipped, the error quoted.
+fresh
+o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR="$(printf 'cheapshot: warning: ignoring /h/rules.json: bad JSON; using built-in rules only\ncheapshot: cannot read /tmp/shot.png')" run_hook 2>/dev/null)
+m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
+case "$m" in *"warning"*) fail "rules warning quoted as the error: $m";; *'Its error: cheapshot: cannot read /tmp/shot.png.'*) pass "rules warning skipped, the real error quoted";; *) fail "rules warning case: $m";; esac
+# The --stats line is never quoted as the error.
+fresh
+o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR='cheapshot: 0 image(s)  0 image tokens -> 0 text tokens  (saved 0, 0%)' run_hook 2>/dev/null)
+m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
+case "$m" in *"Its error"*|*"could not be redacted"*) fail "stats line quoted as the error: $m";; *"brew reinstall"*) pass "stats line not quoted";; *) fail "stats line case: $m";; esac
+# Exit 0 with output the hook cannot use: stderr holds no error, so nothing is quoted.
+fresh
+o=$(input /tmp/shot.png | FAKE_RAW='not json' FAKE_RAW_STDERR='cheapshot: some note' run_hook 2>/dev/null)
+m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
+case "$m" in *"Its error"*|*"could not be redacted"*) fail "exit 0: stderr quoted as an error: $m";; *"unreadable output"*) pass "exit 0: nothing quoted";; *) fail "exit 0 case: $m";; esac
 
 echo "$fails failure(s)"
 [ "$fails" = 0 ]

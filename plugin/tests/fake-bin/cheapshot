@@ -18,7 +18,7 @@
 # and a "done" line only if the sleep finished, so a test can tell a run the hook killed (child
 # included) from one that ran out on its own. A --text run (CHE-240) prints its file with AWS key ids
 # swapped for [AWS_KEY] and exits 0 whatever FAKE_EXIT says; FAKE_TEXT_EXIT=<n> makes it print
-# nothing and exit n instead.
+# nothing and exit n instead. FAKE_RAW_STDERR is a line a FAKE_RAW run also prints on stderr.
 [ -n "$FAKE_LOG" ] && printf '%s\n' "$*" >> "$FAKE_LOG"
 v="${FAKE_VERSION:-0.6.1}"
 # FAKE_OLD=1: a binary older than 0.6.5, which rejects --all-rules the way the real parser does.
@@ -60,6 +60,7 @@ if [ "$exit_code" != "0" ]; then
   exit "$exit_code"
 fi
 if [ -n "${FAKE_RAW+set}" ]; then
+  [ -n "${FAKE_RAW_STDERR:-}" ] && printf '%s\n' "$FAKE_RAW_STDERR" >&2
   [ -n "$FAKE_RAW" ] && printf '%s\n' "$FAKE_RAW"; exit 0
 fi
 if [ "${FAKE_EMPTY_TEXT:-0}" = "1" ]; then
