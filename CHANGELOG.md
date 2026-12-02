@@ -24,7 +24,7 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 
 ### Tests and CI
 
-- The Cookie rule's differential fuzz (`CookieChainDifferentialTests`, 3 tests, about 6 minutes) now has a floor of 3 in `scripts/check-redact-portable-tests.sh`, so CI fails on macOS and Windows when the suite stops running instead of passing with it silently gone (CHE-204). Its header comment no longer claims a guard that did not exist.
+- The Cookie rule's differential fuzz (`CookieChainDifferentialTests`, 3 tests, about 6 minutes) now has a floor of 3 in `scripts/check-redact-portable-tests.sh`, so the macOS test job fails when the suite stops running instead of passing with it silently gone (CHE-204). On Windows the floors step reports without failing until it gates (CHE-136), and `windows-core` gets 45 minutes instead of 30 for the extra suite. Its header comment no longer claims a guard that did not exist.
 
 ## 0.6.6 (2026-11-30)
 
