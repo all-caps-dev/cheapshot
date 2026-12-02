@@ -313,16 +313,24 @@ trap '[ "$errf" = /dev/null ] || rm -f "$errf"' EXIT
 # rules file warns before the read's own error) or the --stats line, with control characters
 # dropped, and it is shown only after the binary's own --text redaction (every built-in rule, no
 # ledger line; only a binary that says exactly "unknown option --all-rules", one older than 0.6.5,
-# runs it again without the flag, as cs_read does). Up to 4096 characters go to the redaction run and
-# the 300-character cap comes after it, so a secret that crosses the cap is still matched whole. When
-# that run fails, the line is withheld and a fixed note says so: an unredacted line is never shown.
+# runs it again without the flag, as cs_read does). The whole line goes to the redaction run and the
+# 300-character cap comes after it, so a secret that crosses the cap is still matched whole. A line
+# longer than 4096 characters is withheld with a fixed note and never redacted in part: a cut there
+# can split a key, and when redaction shrinks what comes before it (a long blob becomes one
+# placeholder) the cut piece would land inside the 300 shown. When the redaction run fails, the line
+# is withheld and a fixed note says so: an unredacted line is never shown.
 # Prints nothing with no stderr file or no line, or when the binary exited 0 (ed_none=1: its stderr
 # holds no error then). The model is never told any of it.
 err_detail() {
   [ "$errf" = /dev/null ] && return 0
   [ "${ed_none:-0}" = 1 ] && return 0
-  ed_l=$(tr -d '\000-\010\013-\037\177' < "$errf" 2>/dev/null | /usr/bin/grep -v -e '^[[:space:]]*$' -e '^try: cheapshot --help$' -e '^cheapshot: warning: ' -e '^cheapshot: [0-9][0-9]* [a-z()]*  [0-9][0-9]* image tokens -> ' | head -n 1 | cut -c 1-4096)
+  ed_l=$(tr -d '\000-\010\013-\037\177' < "$errf" 2>/dev/null | /usr/bin/grep -v -e '^[[:space:]]*$' -e '^try: cheapshot --help$' -e '^cheapshot: warning: ' -e '^cheapshot: [0-9][0-9]* [a-z()]*  [0-9][0-9]* image tokens -> ' | head -n 1 | cut -c 1-4097)
   [ -n "$ed_l" ] || return 0
+  # Over 4096 characters: cut's own count, so the test means the same thing in every locale.
+  if [ "$(printf '%s\n' "$ed_l" | cut -c 1-4096)" != "$ed_l" ]; then
+    printf ' Its error line is too long to redact here, so it is not shown.'
+    return 0
+  fi
   ed_r=""
   if ed_f=$(mktemp "$tmp/cheapshot-errline.XXXXXX"); then
     printf '%s\n' "$ed_l" > "$ed_f"

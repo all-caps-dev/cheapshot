@@ -1273,6 +1273,16 @@ pad=$(printf 'y%.0s' $(seq 1 280))
 o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR="cheapshot: $pad $fakekey" run_hook 2>/dev/null)
 m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
 case "$m" in *AKIA*) fail "error line: key across the cap shown in part: $m";; *"Its error: cheapshot: yyy"*) pass "error line: key across the cap redacted whole";; *) fail "error line: key across the cap: $m";; esac
+# A line longer than the 4096 characters the redaction run gets is withheld, not cut: a cut there
+# can split a key, and when redaction shrinks what comes before it (a long blob becomes one
+# placeholder) the cut piece lands inside the first 300 characters, unredacted.
+fresh
+pad=$(printf 'y%.0s' $(seq 1 4100))
+o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR="cheapshot: $pad $fakekey" run_hook 2>/dev/null)
+m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
+n=$(grep -c -- '--text' "$FAKE_LOG")
+case "$m" in *"Its error: "*) fail "error line over 4096 characters: shown after a cut: $m";; *"too long"*) pass "error line over 4096 characters: withheld";; *) fail "error line over 4096 characters: $m";; esac
+[ "$n" = 0 ] && pass "error line over 4096 characters: no redaction run" || fail "error line over 4096 characters: $n --text runs"
 # An exit 2 from the redaction run for another reason is not taken as a pre-0.6.5 binary: no
 # retry without --all-rules (which would let a rules file switch built-in rules off), line withheld.
 fresh
