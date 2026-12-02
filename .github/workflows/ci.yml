@@ -107,8 +107,8 @@ jobs:
         run: scripts/check-redaction-tests.sh
       # The redact engine's portable decisions, JPEG and PNG scrubbers, JPEG scan verifier and
       # output naming (CHE-56, CHE-57), with per-suite floors. Gating since it passed on Windows
-      # (CHE-136): every floor is met exactly here, so moving a test behind an Apple-only guard
-      # means lowering its floor in the script.
+      # (CHE-136). A floor counts only tests that build on Windows too, so moving a test behind an
+      # Apple-only guard means lowering its floor in the script.
       - name: Redact engine portable tests (per-suite floors)
         shell: bash
         run: scripts/check-redact-portable-tests.sh
