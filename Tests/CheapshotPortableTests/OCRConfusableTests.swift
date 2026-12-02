@@ -89,4 +89,45 @@ final class OCRConfusableTests: XCTestCase {
             XCTAssertEqual(Redactor().redact(line).text, line, "should be left alone: \(line.debugDescription)")
         }
     }
+
+    /// Pre-push review of CHE-207: the look-alike rule may not start inside another secret's
+    /// run (after `.`, `-`, `+`, `|`), cut a value that SECRET would take whole, or take an
+    /// ordinary identifier or path. Each output is main's.
+    func testDoesNotCutOtherSecretsOrIdentifiers() {
+        let cases: [(String, String)] = [
+            (Self.assemble("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhbGljZSJ9.dnsAb3dEf9GhJk2LmN" + Self.m + "pQ7rStUv4WxYz8aBcD"), "[JWT]"),
+            (Self.assemble("sk-proj-Ab12Cd34Ef-chsAb3dEf9" + Self.m + "GhJk2LmNpQ7rStUv"), "[OPENAI_KEY]"),
+            (Self.assemble("password=chrome2024SuperSec" + Self.m + "retPassw0rd!Tr0ub4dor#3"), "password=[SECRET]"),
+            ("let chunkedTransferEncodingHttp2 = true", "let chunkedTransferEncodingHttp2 = true"),
+            ("chromeExtensionManifestV3Loader()", "chromeExtensionManifestV3Loader()"),
+            ("answerIncomingCallWithH264Video", "answerIncomingCallWithH264Video"),
+            ("dnsResolverConfigurationV2Handler", "dnsResolverConfigurationV2Handler"),
+        ]
+        for (input, want) in cases {
+            XCTAssertEqual(Redactor().redact(input).text, want, "input \(input.debugDescription)")
+        }
+        let path = Redactor().redact("target/x86_64-unknown-linux-gnu/release/build/MyCrate1").text
+        XCTAssertFalse(path.contains("GITHUB_PAT"), path)
+    }
+
+    /// The rule is linear on a crafted long line: four times the input takes about four times as
+    /// long, where a quadratic scan would take about sixteen (the CookieChain bound of 8).
+    func testLookAlikeRuleIsLinear() {
+        let rule = Rule.builtin.filter { $0.name == "GITHUB_PAT" }[1]
+        let regex = try! NSRegularExpression(pattern: rule.pattern, options: rule.options)
+        func fastest(_ s: String) -> Double {
+            var best = Double.infinity
+            for _ in 0..<3 {
+                let t0 = Date()
+                _ = regex.matches(in: s, range: NSRange(s.startIndex..., in: s))
+                best = min(best, Date().timeIntervalSince(t0))
+            }
+            return best
+        }
+        for unit in ["/chp", "+chp", "|chp", "=chp", "\u{0430}chp", "-chp", ".chp"] {
+            let small = fastest(String(repeating: unit, count: 1_000) + "_")
+            let large = fastest(String(repeating: unit, count: 4_000) + "_")
+            XCTAssertLessThan(large / max(small, 1e-6), 8, "unit \(unit.debugDescription): 4x input time ratio")
+        }
+    }
 }

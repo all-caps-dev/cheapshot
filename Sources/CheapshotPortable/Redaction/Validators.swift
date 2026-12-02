@@ -196,20 +196,24 @@ public enum Validators {
     /// look-alike (`ahp`, `qhp_`, `ghp `), so the body has to carry the evidence: after the
     /// three prefix letters and any separator, it needs a digit, an upper-case and a
     /// lower-case ASCII letter. A real token body is 36 random base62 characters and has all
-    /// three; prose such as "chr ConfigurationManagerFactory" has no digit and stays.
+    /// three; prose such as "chr ConfigurationManagerFactory" has no digit and stays. Upper
+    /// case must also be at least a quarter of the ASCII letters: a random body is about half,
+    /// a camelCase identifier glued to a look-alike prefix ("chunkedTransferEncodingHttp2",
+    /// "chromeExtensionManifestV3Loader") is well under, and stays.
     public static func misreadGitHubBody(_ s: String) -> Bool {
         // Swift: drop the 3 prefix letters, then any spaces or `_` that separate the body.
         let body = s.dropFirst(3).drop { $0 == " " || $0 == "_" }
-        var digit = false, upper = false, lower = false
+        var digit = false, upper = 0, lower = 0
         for c in body.unicodeScalars where c.isASCII {
             switch c.value {
             case 0x30...0x39: digit = true
-            case 0x41...0x5A: upper = true
-            case 0x61...0x7A: lower = true
+            case 0x41...0x5A: upper += 1
+            case 0x61...0x7A: lower += 1
             default: break
             }
         }
-        return digit && upper && lower
+        // Swift: integer form of upper / (upper + lower) >= 0.25.
+        return digit && upper > 0 && lower > 0 && upper * 4 >= upper + lower
     }
 
     /// SECRET's veto. A keyword cue (`password=`) is strong evidence by itself, so the bar is
