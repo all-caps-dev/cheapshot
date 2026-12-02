@@ -180,7 +180,8 @@ public enum Pipeline {
     public enum ReadError: Error, Equatable, CustomStringConvertible {
         /// The file or bytes are not an image ImageLoader can decode.
         case unreadableImage
-        /// ``kind(ofPath:)`` found no content type it reads (``read(path:redaction:minConfidence:pages:forceOCR:)``).
+        /// ``kind(ofPath:)`` found no content type it reads and the image decoder could not open
+        /// the file either (``read(path:redaction:minConfidence:pages:forceOCR:)``).
         case unknownType
         /// A text-typed file that is not UTF-8.
         case unreadableText
@@ -507,11 +508,12 @@ public enum Pipeline {
     /// anything else is unknown.
     ///
     /// The type comes from the name, not from sniffing the bytes, which is what the CLI has always
-    /// done (its file lane chose PDFs by `.pdf`). So a file with no extension, or one whose
-    /// extension the system does not know, is unknown even when it holds an image. A name that
-    /// says image stays an image read even when the bytes are not one: that read then fails with
-    /// ``ReadError/unreadableImage`` instead of falling through to text, which is how a junk.png
-    /// has always failed.
+    /// done (its file lane chose PDFs by `.pdf`). A file with no extension, or one whose extension
+    /// the system does not know, is nil here; ``read(path:redaction:minConfidence:pages:forceOCR:)``
+    /// still offers it to the image decoder, as the CLI did, and calls it unknown only when that
+    /// fails. A name that says image stays an image read even when the bytes are not one: that
+    /// read then fails with ``ReadError/unreadableImage`` instead of falling through to text,
+    /// which is how a junk.png has always failed.
     public enum InputKind: Equatable {
         case image, pdf, text
     }
@@ -533,8 +535,9 @@ public enum Pipeline {
     }
 
     /// The one entry point: reads `path` with the reader its content type calls for, so a caller
-    /// cannot pick the wrong one and the apps cannot drift from the CLI. An unknown type throws
-    /// ``ReadError/unknownType``; it is never read as raw text just because nothing else fit.
+    /// cannot pick the wrong one and the apps cannot drift from the CLI. A name with no known type
+    /// that the image decoder cannot open either throws ``ReadError/unknownType``; it is never read
+    /// as text just because nothing else fit.
     ///
     /// `pages` and `forceOCR` apply to a PDF and are ignored for the other kinds, the way the CLI
     /// refuses `--pages` on anything else before it gets here.
@@ -549,7 +552,12 @@ public enum Pipeline {
         case .text:
             return .text(try readTextFile(path: path, redaction: redaction))
         case nil:
-            throw ReadError.unknownType
+            // The CLI has always handed a name that is not a PDF to the image decoder, which goes
+            // by the bytes, so an image saved with no extension (or one the system has no type
+            // for) still reads. Anything the decoder cannot open is unknown: it is never read as
+            // text just because nothing else fit.
+            do { return .image(try readImage(path: path, redaction: redaction, minConfidence: minConfidence)) }
+            catch ReadError.unreadableImage { throw ReadError.unknownType }
         }
     }
 

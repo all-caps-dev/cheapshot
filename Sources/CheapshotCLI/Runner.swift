@@ -569,13 +569,16 @@ public enum CLI {
             }
             // One dispatcher decides which reader runs (CS-13), so the CLI and the apps cannot
             // pick different ones. Its rule is the one this lane has always used: a .pdf name is
-            // a PDF, an image name is an image, a text name is text.
+            // a PDF, a text name is text (new in CS-13), and anything else goes to the image
+            // decoder, which reads the bytes.
             let kind = Pipeline.kind(ofPath: f)
             let read: Pipeline.ReadResult
             do {
                 read = try Pipeline.read(path: f, redaction: redaction(redactor), minConfidence: opts.minConfidence,
                                          pages: opts.pages, forceOCR: opts.forceOCR)
-            } catch Pipeline.ReadError.unreadableImage {
+            } catch Pipeline.ReadError.unreadableImage, Pipeline.ReadError.unknownType {
+                // An unknown name that is not an image either fails the way it always has here:
+                // as an image the decoder could not open.
                 failed += 1
                 results.append(["file": f, "error": "\(Pipeline.ReadError.unreadableImage)"])
                 io.err("cheapshot: cannot read \(f)\n")

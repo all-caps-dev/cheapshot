@@ -359,6 +359,25 @@ final class PipelineParityTests: XCTestCase {
         XCTAssertTrue(r.out.contains("[BEARER]"), r.out)
     }
 
+    /// CS-13: the dispatcher picks the reader by name, but a name it does not know (none, or an
+    /// extension the system has no type for) still goes to the image decoder, which reads the
+    /// bytes, as the frozen CLI does. An image saved without an extension must still be read,
+    /// and a junk file with an unknown name must fail exactly as it did.
+    func testUnknownNamesStillReadImagesByTheirBytes() async throws {
+        let bare = try write(try textImage(Self.lines), "capture", .png)
+        let odd = try write(try textImage(Self.lines), "capture.jfif", .jpeg)
+        let r = try await assertSame(["--json", bare, odd])
+        XCTAssertEqual(r.code, 0, r.err)
+        XCTAssertTrue(r.out.contains("[EMAIL]"), r.out)
+        try await assertSame([bare])
+        let junk = try file("blob.bin", "acct 12345678\n")
+        let noext = try file("notes", "acct 12345678\n")
+        let failed = try await assertSame(["--json", "--stats", junk, noext])
+        XCTAssertEqual(failed.code, 1)
+        XCTAssertFalse(failed.out.contains("12345678"), "an unknown type is never read as text: \(failed.out)")
+        try await assertSame([junk])
+    }
+
     func testTextRunsAreByteIdentical() async throws {
         let input = Self.lines.joined(separator: "\n") + "\n"
         try await assertSame(["--text", "-"], stdin: input)

@@ -424,6 +424,20 @@ final class PipelineTests: XCTestCase {
         }
     }
 
+    /// The CLI hands any name that is not a PDF to the image decoder, which reads the bytes. So
+    /// an image saved with no extension, or one the system has no type for, is still an image.
+    func testAnImageWithAnUnknownNameIsReadByItsBytes() throws {
+        let png = try pngFile(try textImage())
+        for name in ["capture", "capture.jfif"] {
+            let dest = tmp.appendingPathComponent(name)
+            try FileManager.default.copyItem(at: png, to: dest)
+            guard case .image(let r) = try Pipeline.read(path: dest.path, redaction: .redact(Redactor()), minConfidence: 0.3) else {
+                return XCTFail("\(name) holds a PNG and must be read as an image")
+            }
+            XCTAssertTrue(r.text.contains("[EMAIL]"), r.text)
+        }
+    }
+
     /// A file whose type says image stays an image read even when it is really text: today's CLI
     /// calls junk.png unreadable, and it must not turn into text here.
     func testABrokenImageStaysAnErrorAndNeverFallsBackToText() throws {
