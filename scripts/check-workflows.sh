@@ -118,9 +118,11 @@ ruby -ryaml -e '
   end
   bad << "test-slow-*: each suite once" unless suites.uniq.size == suites.size
   unless suites.empty?
+    # The same set in any order: the skip alternation need not follow the job order.
     skip = "swift test --skip \x27CheapshotCoreTests\\.(#{suites.join("|")})/\x27"
     tr = (y.dig("jobs", "test", "steps") || []).select { |s| s["run"].to_s.include?("swift test") }
-    bad << "test: needs exactly one swift test step, and it must run: #{skip}" unless tr.size == 1 && tr[0]["run"].to_s.strip == skip
+    sm = tr.size == 1 && tr[0]["run"].to_s.strip.match(/\Aswift test --skip \x27CheapshotCoreTests\\\.\(([A-Za-z0-9_|]+)\)\/\x27\z/)
+    bad << "test: needs exactly one swift test step, and it must skip the test-slow suites: #{skip}" unless sm && sm[1].split("|").sort == suites.sort
   end
   abort("ci.yml: " + bad.join("; ")) unless bad.empty?
 ' .github/workflows/ci.yml
