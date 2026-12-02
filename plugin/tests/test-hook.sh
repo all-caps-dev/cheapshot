@@ -1224,18 +1224,18 @@ o=$(input /tmp/tall.png | FAKE_EXIT=2 FAKE_STDERR="$(printf 'cheapshot: cannot r
 denied "broken rules with a band limit line"
 case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"CHEAPSHOT_RULES"*) pass "broken rules wins over the band limit";; *) fail "broken rules over band limit: $o";; esac
 # A PDF is not banded: a band-limit line on a PDF does not change its failure path. Compare with
-# the same PDF failure under another error line: same exit status, same output once the error text
-# is swapped, so an empty or crashed run cannot pass for "unchanged".
+# the same PDF failure under another error line (same exit status, same output), and require a user
+# message, so a run that prints nothing cannot pass for "unchanged". With no page count the fake's
+# exit 1 ends at the page-count probe, whose message carries no stderr text.
 fresh
 o=$(input /tmp/report.pdf | FAKE_EXIT=1 FAKE_STDERR="cheapshot: /tmp/report.pdf: $band_line" run_hook 2>/dev/null); rc_band=$?
-case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"too tall"*) fail "band limit message on a PDF: $o";; *) pass "PDF failure path: no band-limit message";; esac
-o_band=$(printf '%s' "$o" | sed "s|$band_line|ERR|g")
+o_band=$o
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"too tall"*) fail "band limit message on a PDF: $o";; "") fail "PDF failure printed no user message: $o";; *) pass "PDF failure path: no band-limit message";; esac
 fresh
 o=$(input /tmp/report.pdf | FAKE_EXIT=1 FAKE_STDERR="cheapshot: /tmp/report.pdf: other error" run_hook 2>/dev/null); rc_other=$?
-o_other=$(printf '%s' "$o" | sed "s|other error|ERR|g")
-[ "$rc_band" = "$rc_other" ] && [ "$o_band" = "$o_other" ] \
+[ "$rc_band" = "$rc_other" ] && [ "$o_band" = "$o" ] \
   && pass "PDF failure path: same exit ($rc_other) and output as any other PDF failure" \
-  || fail "PDF failure path changed by a band-limit line: rc $rc_band vs $rc_other, out $o_band vs $o_other"
+  || fail "PDF failure path changed by a band-limit line: rc $rc_band vs $rc_other, out $o_band vs $o"
 
 echo "$fails failure(s)"
 [ "$fails" = 0 ]
