@@ -230,6 +230,25 @@ said_out_of_time() {
   return 1
 }
 
+# CHE-221: prints the binary's band-limit refusal ("the image is N px tall, over the 40-band limit
+# (12992 px), so it was not read") when its stderr (the temp file) carries one for exactly the path
+# the hook passed, and prints nothing otherwise. Same path rule as said_out_of_time, so a file name
+# cannot steer the message; a path holding a newline never matches. Images only: PDFs are not banded.
+band_limit_line() {
+  case "$rpath" in *"
+"*) return 0 ;; esac
+  # No stderr file (mktemp failed): fall back to the generic advice on purpose. cs_err is set
+  # inside the $(cs_read ...) subshell, so failed() cannot read it; do not "fix" this with it.
+  [ "$errf" = /dev/null ] && return 0
+  while IFS= read -r bl_l || [ -n "$bl_l" ]; do
+    case "$bl_l" in
+      "cheapshot: $rpath: vision: the image is "*" px tall, over the "*"-band limit "*", so it was not read")
+        printf '%s' "${bl_l#"cheapshot: $rpath: vision: "}"; return 0 ;;
+    esac
+  done < "$errf"
+  return 0
+}
+
 # The format named in the timeout question. A run that timed out returns no result, so there is
 # no result shape to read (CS-03): the name comes from the extension, else "file".
 format_name() {
@@ -319,6 +338,13 @@ failed() {
     qpath=$(jq -rn --arg p "$cpath" '$p | @sh')
     deny "cheapshot could not read $path, so the pixels were kept out. Tell the user; do not retry another way." \
          "cheapshot: $1 Denied the Read of $path. Run it again (a retry often works), or look at the image and, to show the agent the pixels, run in a terminal: cheapshot allow $qpath"
+  elif [ "$ext" != pdf ] && band_msg=$(band_limit_line) && [ -n "$band_msg" ]; then
+    # CHE-221: the image is taller than the bands cover (OCR.swift, Bands.maxBands). Nothing about
+    # the install is broken and a retry or reinstall reads it no better, so name the size limit:
+    # crop or split it, or allow it once. The model is told neither.
+    qpath=$(jq -rn --arg p "$cpath" '$p | @sh')
+    deny "cheapshot could not read $path, so the pixels were kept out. Tell the user; do not retry another way." \
+         "cheapshot: $path is too tall to read: $band_msg. Denied the Read of $path. Crop or split it into shorter images and read those, or look at the image and, to show the agent the pixels, run in a terminal: cheapshot allow $qpath"
   elif [ "$ext" != pdf ]; then
     # The user can fix the install, or look at the image and allow it once. `cheapshot allow`
     # needs the binary to start, which a crash during OCR does not rule out.
