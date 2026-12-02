@@ -26,11 +26,15 @@ status=$?
 cat "$log"
 
 # How many tests one suite ran: the "Executed N tests" line right after "Test Suite '<name>'
-# passed|failed". 0 when the suite never ran. XCTest prints the same lines on macOS and Windows.
+# passed|failed", less its "with M tests skipped" (CHE-204): XCTest counts a skipped test as
+# executed, so a test that XCTSkips (CookieChainDifferentialTests' repo sweep, when the repo is not
+# next to the sources) would otherwise meet the floor without running. 0 when the suite never ran.
+# XCTest prints the same lines on macOS and Windows.
 suite_count() {
   awk -v name="$1" '
     $0 ~ ("Test Suite .?" name "\047 (passed|failed)") { want = 1; next }
     want && /Executed [0-9]+ tests?,/ { match($0, /Executed [0-9]+/); n = substr($0, RSTART + 9, RLENGTH - 9) + 0
+                                        if (match($0, /with [0-9]+ tests? skipped/)) { k = substr($0, RSTART + 5); sub(/ .*/, "", k); n -= k + 0 }
                                         if (n > best) best = n; want = 0 }
     END { print best + 0 }' "$log"
 }

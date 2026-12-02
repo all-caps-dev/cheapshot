@@ -79,7 +79,7 @@ jobs:
     runs-on: windows-latest
     # A stuck toolchain install or build must not hold the runner for the 6-hour default. 45, not
     # 30: the floors step runs the Cookie differential fuzz here too (CHE-204, about 6 minutes on
-    # macOS, unmeasured on Windows).
+    # macOS, unmeasured on Windows), capped at 20 minutes on its own step below.
     timeout-minutes: 45
     defaults:
       run:
@@ -108,8 +108,11 @@ jobs:
         run: scripts/check-redaction-tests.sh
       # The redact engine's portable decisions (CHE-56, CHE-57; later the JPEG and PNG scrubbers and
       # output naming). Not gating until it has passed once on Windows; then drop continue-on-error.
+      # Its own time limit (CHE-204): continue-on-error absorbs a step that times out, but not the
+      # job's limit, so a slow Cookie fuzz on Windows must end here rather than fail windows-core.
       - name: Redact engine portable tests, not gating yet
         continue-on-error: true
+        timeout-minutes: 20
         shell: bash
         run: scripts/check-redact-portable-tests.sh
       # Layout, token and ledger tests: expected to surface Windows path and file differences
