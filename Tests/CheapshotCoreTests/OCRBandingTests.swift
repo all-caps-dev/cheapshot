@@ -103,13 +103,26 @@ final class OCRBandingTests: XCTestCase {
 
     // MARK: - mask
 
+    /// `Masker.OCRSource.vision` with each read on `budget()` (100 s) instead of 25 s, for the same
+    /// reason as the coverage reads: these tests check what mask paints, not how fast. On the CI
+    /// runner the 1920x1080 and 2880x5800 masks ran past 25 s (PR #109 CI, run 46848924597).
+    /// Each closure starts a fresh budget, as `.vision` does with `ReadBudget()`.
+    static let visionSource = Masker.OCRSource(
+        checked: { try OCR.recognizeLayoutChecked(image: $0, minConfidence: $1, banded: true, budget: budget()) },
+        layout: { try OCR.recognizeLayout(image: $0, minConfidence: 0, banded: false, budget: budget()) },
+        plain: { try OCR.recognize(image: $0, minConfidence: 0, languageCorrection: $1, banded: false, budget: budget()).lines },
+        bandedLayout: { try OCR.recognizeLayout(image: $0, minConfidence: 0, banded: true, budget: budget()) },
+        bandedPlain: { try OCR.recognize(image: $0, minConfidence: 0, languageCorrection: $1, banded: true, budget: budget()) },
+        floor: { try OCR.recognizeLayout(image: $0, minConfidence: $1, banded: true, budget: budget()) },
+        mainFloor: { try OCR.recognizeLayout(image: $0, minConfidence: $1, banded: false, budget: budget()) })
+
     /// Mask paints over every planted token's row (at least half the row under paint) and the copy
     /// is not refused. Paint is what `Masker.paint` blacks out: each box padded by `Masker.pad`.
     func maskCheck(_ spec: BandingFixtures.Spec) throws {
         let fx = BandingFixtures.make(spec)
-        _ = try OCR.recognize(image: fx.image, minConfidence: Self.floor, banded: false)   // warm
+        _ = try OCR.recognize(image: fx.image, minConfidence: Self.floor, banded: false, budget: Self.budget())   // warm
         let t0 = Date()
-        let result = try Masker.mask(fx.image, redactor: Redactor(), minConfidence: Self.floor)
+        let result = try Masker.mask(fx.image, redactor: Redactor(), minConfidence: Self.floor, ocr: Self.visionSource)
         let seconds = Date().timeIntervalSince(t0)
         let paint = result.boxes.map { Masker.painted($0.rect, width: fx.image.width, height: fx.image.height) }
         let unpainted = fx.tokens.filter { !ReadCoverage.unread(probe: [$0.row], read: paint).isEmpty }
