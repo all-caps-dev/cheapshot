@@ -31,11 +31,13 @@ export async function runCheapshot(args: string[], timeoutMs: number = RUN_TIMEO
 /** The stderr line a pre-0.6.5 binary prints for --all-rules. */
 export const OLD_BINARY_LINE = "cheapshot: unknown option --all-rules";
 
-/** Process groups still running. A detached group does not die with this server, so the exit hook
- *  below stops whatever is left when the MCP host shuts the server down. */
+/** Process groups still running. A detached group does not get the host's terminal signals and
+ *  does not die with this server, so the exit hook below stops whatever is left when the MCP host
+ *  shuts the server down. SIGKILL, not SIGTERM: the server exits right after, so there is no time
+ *  for a grace period and nothing left to collect, and a group that ignores SIGTERM would be orphaned. */
 const liveGroups = new Set<number>();
 function stopLiveGroups(): void {
-  for (const pid of liveGroups) { try { process.kill(-pid, "SIGTERM"); } catch { /* already exited */ } }
+  for (const pid of liveGroups) { try { process.kill(-pid, "SIGKILL"); } catch { /* already exited */ } }
 }
 process.on("exit", stopLiveGroups);
 // "exit" does not run when a signal kills the server, so stop the groups first, then exit with the
