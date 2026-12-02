@@ -78,6 +78,9 @@ public enum Layout {
     public static let minimumColumnLines = 3
     public static let minimumVotingChars = 4
     public static let maxIndent = 40
+    /// The largest row index `readingOrder` gives a finite row (2^62, exact as a CGFloat). Past
+    /// it every row ties, which no real page reaches; it keeps `Int(_:)` from trapping (CHE-179).
+    static let rowLimit: CGFloat = 4_611_686_018_427_387_904
 
     /// The line's per-character cell width. Vision's word boxes give a far better estimate than
     /// the whole-line width over the string length, which is skewed by inserted spaces,
@@ -217,10 +220,13 @@ public enum Layout {
     static func readingOrder(_ idx: [Int], in lines: [OCRLine]) -> [Int] {
         let pitch = rowPitch(idx.map { lines[$0] })
         // `Int(_:)` traps on a non-finite value, so a NaN box would crash the sort. Park those
-        // rows at the end instead.
+        // rows at the end instead. It traps on a finite value past the Int range too (CHE-179),
+        // so a finite row is clamped to +/-2^62 first: still ahead of the non-finite rows at
+        // `Int.max`, and still in order against every row a real page has.
         func row(_ y: CGFloat) -> Int {
             let r = (y / pitch).rounded()
-            return r.isFinite ? Int(r) : Int.max
+            guard r.isFinite else { return Int.max }
+            return Int(min(max(r, -rowLimit), rowLimit))
         }
         func left(_ x: CGFloat) -> CGFloat { x.isFinite ? x : .infinity }
         return idx.sorted { a, b in
@@ -358,7 +364,9 @@ public enum Layout {
                 // `Int(_:)` traps on a non-finite value, so a NaN origin on a line the run holds
                 // would crash rather than measure wrong. No usable origin means no indent.
                 let cells = (edges(s[i].bbox).lo - minX) / cell
-                let indent = cells.isFinite ? min(maxIndent, max(0, Int(cells.rounded()))) : 0
+                // Clamped as a float before the conversion: a finite count past the Int range
+                // traps `Int(_:)` as surely as a NaN does (CHE-179).
+                let indent = cells.isFinite ? Int(min(CGFloat(maxIndent), max(0, cells.rounded()))) : 0
                 out[i].text = String(repeating: " ", count: indent) + s[i].text
                 out[i].fenced = true
             }
