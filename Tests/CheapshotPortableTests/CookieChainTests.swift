@@ -823,5 +823,9 @@ final class CookieChainTests: XCTestCase {
                        #"document.cookie = "theme=[SECRET],next=https://x""#)
         // A known gap, as on main: a URL inside the run before the secret piece.
         XCTAssertEqual(redact("Cookie: sid=abc,https://z,\(S)"), "Cookie: sid=abc,https://z,\(S)")
+        // A known gap, as on main: an empty pair (`x=,`) whose run 13h cuts where it cut the pair
+        // before it is not judged again, which keeps 13h linear (CHE-180 review).
+        XCTAssertEqual(redact(#"document.cookie = "p=/a/b,x=,"# + S + #",ret=https://z""#),
+                       #"document.cookie = "p=/a/b,x=,"# + S + #",ret=https://z""#)
     }
 }

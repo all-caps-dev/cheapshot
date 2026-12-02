@@ -175,7 +175,7 @@ import Foundation
 ///       trailing commas dropped, when the value's own piece holds no `://` and that prefix
 ///       reaches past it and past the last prefix judged; an accepted prefix is one more hit.
 ///       Those pieces are listed once per refused run; each pair then moves a pointer forward.
-/// 14. Other sources (CHE-176, CHE-177): rule 13's pairs (13c to 13g, with 13g as for an
+/// 14. Other sources (CHE-176, CHE-177): rule 13's pairs (13c to 13h, with 13g as for an
 ///    assignment cue, since no chain reads these regions either) in regions that follow cues of
 ///    their own. Rule 14 is a separate pass over its own cue list, unioned with the rest: its
 ///    cues never cut a rule 13 region, and no other rule reads them.
@@ -643,7 +643,7 @@ public enum CookieChain {
     /// at K verdicts per run (at most K times the run's length).
     static let innerPairCap = 4
 
-    /// Swift: 13c to 13g inside one region `u[r0..<r1]`, appending accepted values to `out`.
+    /// Swift: 13c to 13h inside one region `u[r0..<r1]`, appending accepted values to `out`.
     /// `assigned`: the region belongs to an assignment or rule 14 cue (13g keeps trailing commas
     /// there).
     private static func loosePairs(_ u: [UInt16], from r0: Int, to r1: Int, assigned: Bool, into out: inout [NSRange]) {
