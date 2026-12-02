@@ -36,7 +36,9 @@ public enum RedactDefaults {
 public struct RedactPolicy: Equatable, Sendable {
     /// A photo: not screenshot-like, and no pass saw text.
     public var noText: NoTextPolicy
-    /// Screenshot-like, the checked read was empty, nothing was painted, and BlankCheck says uniform.
+    /// Screenshot-like or retried, the checked read was empty, nothing was painted, and BlankCheck
+    /// says uniform. Since CHE-214 this also covers a retried photo, whose reason is then "blank",
+    /// so "blank" does not by itself mean the image was a screenshot.
     public var blankScreenshot: NoTextPolicy
 
     public init(noText: NoTextPolicy, blankScreenshot: NoTextPolicy) {
