@@ -60,7 +60,8 @@ public enum Validators {
     /// and the unspecified `::` stay (none of them names a host). Two more guards against code:
     /// a two-group `x::y` needs a digit, a group of three or more characters and one letter
     /// case, so a slice `x[1::2]` or a path `a::b` or `Face::Add` stays while `fe80::1` goes.
-    /// Longer forms are judged on structure alone, since Vision often reads `c` as `C`.
+    /// Longer forms are judged on structure alone, since Vision often reads `c` as `C`. Eight
+    /// two-digit groups with no `::` are an EUI-64, not an address (CHE-239).
     public static func ipv6(_ s: String) -> Bool {
         var text = Substring(s)
         var tailGroups = 0
@@ -87,6 +88,11 @@ public enum Validators {
         switch halves.count {
         case 1:
             guard let n = groups(text) else { return false }
+            // Eight pairs of hex digits with no "::" is an EUI-64 (02:1a:2b:ff:fe:3c:4d:5e), a
+            // hardware id, not an address (CHE-239). Accepted cost: an uncompressed address
+            // whose eight groups are all exactly two digits is missed; RFC 5952 output drops
+            // leading zeros, so such an address needs every group between 10 and ff.
+            if tailGroups == 0, n == 8, text.split(separator: ":").allSatisfy({ $0.count == 2 }) { return false }
             return n + tailGroups == 8
         case 2:
             guard let left = groups(Substring(halves[0])), let right = groups(Substring(halves[1])) else { return false }

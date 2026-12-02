@@ -52,7 +52,7 @@ fails, and one only fires when an account cue sits nearby.
 | `BANK_ACCT` | 8 to 17 digits after an account cue or a redacted routing number | none | `acct 12345678` |
 | `PHONE` | US phone formats, and `+` international numbers with 8 to 15 digits | international: 8 to 15 digits, a separator, not a date | `(415) 555-0132`, `+44 7911 123456` |
 | `TOKEN` | opaque mixed case runs of 20 characters or more | looks like a secret | `dGhpcyBpcyBhIHNlY3JldCB0b2tlbiBub2JvZHkgc2hvdWxkIHNlZQ==` |
-| `IPV6` | full, compressed (`fe80::1`) and v4-mapped (`::ffff:10.0.0.1`) addresses, also with a netstat `.port` tail; a `::` at the start needs two groups after it, so `::1` and `a[::2]` stay; a short two-group form (`1::2`, `a::b`, `Face::Add`) stays | parses RFC 4291 form | `fe80::1c2b:3d4e:5f60:7182` |
+| `IPV6` | full, compressed (`fe80::1`) and v4-mapped (`::ffff:10.0.0.1`) addresses, also with a netstat `.port` tail; a `::` at the start needs two groups after it, so `::1` and `a[::2]` stay; a short two-group form (`1::2`, `a::b`, `Face::Add`) stays; a label glued on with a colon (`IPv6:2001:db8::1`, `src:fe80::1`) does not hide it; eight two-digit pairs (an EUI-64, `02:1a:2b:ff:fe:3c:4d:5e`) stay | parses RFC 4291 form | `fe80::1c2b:3d4e:5f60:7182` |
 | `IPV4` | every complete dotted quad, public or private, with the octet range checked, including the first four parts of a longer run (`10.0.0.5.443`); not right after `version` or `ver` (`version 1.2.3.4`), and a cut-off `10.10.1...` stays | none | `10.0.42.7` |
 
 `BANK_ACCT` needs a cue within 20 characters: the word `acct`, `account`,
