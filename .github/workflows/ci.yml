@@ -78,7 +78,8 @@ jobs:
   # macOS suite, one runner each, beside test-core (CHE-226; the arms are CHE-133), with the same
   # docs-only gate. Two named jobs, not a matrix, so each reports its own check. The script fails
   # the job when fewer tests ran than the floor: `swift test --filter` passes with no tests when
-  # a suite is renamed or compiled out. Raise a floor when tests are added to its suite.
+  # a suite is renamed or compiled out. Skipped tests do not count: the mask floor is 4 because
+  # three of its seven tests skip unless CHEAPSHOT_LARGE_FUZZ=1. Raise a floor with its suite.
   test-slow-banding:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
@@ -101,7 +102,7 @@ jobs:
       - name: Swift version
         run: swift --version
       - name: MaskDifferentialTests
-        run: scripts/run-slow-suite.sh MaskDifferentialTests 7
+        run: scripts/run-slow-suite.sh MaskDifferentialTests 4
 
   # The one check that says every macOS test job passed (CHE-226): green only when test-core and
   # each test-slow job succeeded, or skipped on a docs-only pull request. always() keeps it running

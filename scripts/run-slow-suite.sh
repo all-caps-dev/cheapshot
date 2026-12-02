@@ -1,8 +1,8 @@
 #!/bin/sh
 # Runs one slow macOS suite for a test-slow-* job in ci.yml (CHE-226) and fails unless at least
-# <floor> of its tests ran: swift test exits 0 when its filter matches nothing, so a suite that is
-# renamed, moved or compiled out would otherwise pass green with no tests. Raise the floor in
-# ci.yml when tests are added to the suite.
+# <floor> of its tests ran, skipped tests not counted: swift test exits 0 when its filter matches
+# nothing, so a suite that is renamed, moved or compiled out would otherwise pass green with no
+# tests. Raise the floor in ci.yml when tests are added to the suite.
 #
 # Usage: scripts/run-slow-suite.sh <Suite> <floor>   (Suite is a class in CheapshotCoreTests)
 cd "$(dirname "$0")/.." || exit 1
@@ -17,11 +17,15 @@ log="${TMPDIR:-/tmp}/cheapshot-slow-suite.$$.log"
 { swift test --filter "CheapshotCoreTests\\.$suite/" 2>&1; echo $? >"$log.status"; } | tee "$log"
 status=$(cat "$log.status" 2>/dev/null || echo 1)
 
-# The "Executed N tests" line right after "Test Suite '<Suite>' passed|failed"; 0 when it never ran.
+# The "Executed N tests" line right after "Test Suite '<Suite>' passed|failed", less its
+# "with M tests skipped": XCTest counts a skipped test as executed, and a suite whose tests all
+# XCTSkip on the runner would otherwise meet its floor with no test run. 0 when it never ran.
 ran=$(awk -v name="$suite" '
   $0 ~ ("Test Suite .?" name "\047 (passed|failed)") { want = 1; next }
-  want && /Executed [0-9]+ tests?,/ { match($0, /Executed [0-9]+/); n = substr($0, RSTART + 9, RLENGTH - 9) + 0
-                                      if (n > best) best = n; want = 0 }
+  want && /Executed [0-9]+ tests?,/ {
+    match($0, /Executed [0-9]+/); n = substr($0, RSTART + 9, RLENGTH - 9) + 0
+    if (match($0, /with [0-9]+ tests? skipped/)) { k = substr($0, RSTART + 5); sub(/ .*/, "", k); n -= k + 0 }
+    if (n > best) best = n; want = 0 }
   END { print best + 0 }' "$log")
 rm -f "$log" "$log.status"
 
