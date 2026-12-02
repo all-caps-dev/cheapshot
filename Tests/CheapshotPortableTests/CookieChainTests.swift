@@ -512,9 +512,25 @@ final class CookieChainTests: XCTestCase {
         // Past the cap, a value accepted at its own comma still goes (9f00428's judgment).
         let ownComma = #"document.cookie = "next=https://x,"# + refusedPairs(k) + "sid=" + S + #",x=y""#
         XCTAssertEqual(redact(ownComma), #"document.cookie = "next=https://x,"# + refusedPairs(k) + #"sid=[SECRET],x=y""#)
-        // The gap past the cap: `abc,<v>` is not judged to the run's end, as on 9f00428 and main.
+        // Past the cap, with nothing after the secret: 13h's last cut is the run's end, so
+        // `abc,<v>` is judged to it once (CHE-180 review). 9f00428 and main left it.
         let past = #"document.cookie = "next=https://x,"# + refusedPairs(k) + "sid=abc," + S + #"""#
-        XCTAssertEqual(CookieChain.scannerRanges(in: past), [])
+        XCTAssertEqual(redact(past), #"document.cookie = "next=https://x,"# + refusedPairs(k) + #"sid=[SECRET]""#)
+    }
+
+    /// CHE-180 review: a pair whose piece is the last stop of a refused run, past the cap, is
+    /// judged up to the run's end, in a header and in an assignment.
+    func testPastCapLastPairJudgedToRunEnd() {
+        let pairs = String(repeating: "a=https://y,", count: CookieChain.innerPairCap)
+        for (input, kept) in [
+            ("Cookie: a=b, next=https://x," + pairs + "sid=abc," + S, "Cookie: a=b, next=https://x," + pairs + "sid="),
+            ("Cookie: next=https://x," + pairs + "sid=abc," + S, "Cookie: next=https://x," + pairs + "sid="),
+            (#"document.cookie = "next=https://x,"# + pairs + "sid=abc," + S + #"""#, #"document.cookie = "next=https://x,"# + pairs + "sid="),
+        ] {
+            let out = redact(input)
+            XCTAssertFalse(out.contains(S), input)
+            XCTAssertTrue(out.hasPrefix(kept + "[SECRET]"), out)
+        }
     }
 
     /// CHE-146 item 4c: a Cookie header assigned in code. The cue is `cookie`, `=` and a quote

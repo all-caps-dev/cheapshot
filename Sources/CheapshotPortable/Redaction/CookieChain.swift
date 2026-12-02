@@ -163,16 +163,17 @@ import Foundation
 ///       runs of more than K pairs each, measured at 400k units: K = 4 about 3 to 3.6 times
 ///       9f00428 (K = 16: about 8.6). Past the cap an inner pair is judged only at its own
 ///       comma, as before this rule, so a run whose secret pair comes after 4 refused inner
-///       pairs (`next=https://x,` then 4 `a=https://y,` then `sid=abc,<v>`) still keeps
-///       `abc,<v>` unless 13h takes it. In a rule 1 region the run's trailing commas are dropped
-///       before the verdict, and a run that is only trailing commas is not judged, so the list
-///       shape `Cookie: a=b, theme=light, lang=en` keeps `light`; an assignment region keeps
+///       pairs (`next=https://x,` then 4 `a=https://y,` then `sid=abc,<v>`) is left to 13h,
+///       which judges that pair up to its next pair or URL, or up to the run's end. In a rule 1
+///       region the run's trailing commas are dropped before the verdict, and a run that is
+///       only trailing commas is not judged, so the list shape `Cookie: a=b, theme=light,
+///       lang=en` keeps `light`; an assignment region keeps
 ///       them, as #80 did. A run of words after a `,` is judged whole now (`Cookie: a=b,
 ///       theme=dark,light`), as main judges `Cookie: theme=dark,light`.
 ///    h. Up to the next pair (CHE-181): in a refused run (`sid=abc,<v>,ret=https://z`: the URL
 ///       refused it), every pair's value is judged again up to the `,` before the run's first
 ///       later piece that starts a pair as 13c reads it (so not `<v>==` padding) or holds `://`,
-///       trailing commas dropped, when the value's own piece holds no `://` and that prefix
+///       or up to the run's end when no such piece follows, trailing commas dropped, when the value's own piece holds no `://` and that prefix
 ///       reaches past it and past the last prefix judged; an accepted prefix is one more hit.
 ///       Those pieces are listed once per refused run; each pair then moves a pointer forward.
 /// 14. Other sources (CHE-176, CHE-177): rule 13's pairs (13c to 13h, with 13g as for an
@@ -782,7 +783,7 @@ public enum CookieChain {
                 // refused, the inner one is not), and for at most `innerPairCap` inner pairs per
                 // run. Past the cap an inner pair is judged only at its own comma (above), as
                 // before. 13h (CHE-181): every pair of a refused run is also judged up to its next
-                // pair or URL (`sid=abc,<v>,ret=https://z`: the URL refused the whole run).
+                // pair or URL, or the run's end (`sid=abc,<v>,ret=https://z`: the URL refused the run).
                 if v1 < r1, u[v1] == comma {
                     if v1 >= judgedRunEnd {
                         var f = v1
@@ -803,6 +804,9 @@ public enum CookieChain {
                                     if startsPair(a, b) || holdsURL(a, b) { stopPieces.append(a) }
                                     a = b + 1
                                 }
+                                // The run's end is the last cut: a pair with no later stop is
+                                // judged up to it once (lastCut keeps that to one verdict per run).
+                                stopPieces.append(f + 1)
                                 judgeUpToNextPair(v0, v1)
                             }
                         }
