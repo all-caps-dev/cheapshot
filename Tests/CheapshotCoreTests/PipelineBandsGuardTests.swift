@@ -240,11 +240,29 @@ final class PipelineBandsGuardTests: XCTestCase {
         XCTAssertTrue(Pipeline.spansShow(mainRaw: mainRaw, mainOut: mainOut, bandedOuts: [bandedOut], names: names))
     }
 
+    /// The same split with punctuation stuck to the kept tail ("secret99,"): the whole word is no
+    /// part of the span, but four characters of it are. Main's page must be emitted.
+    func testAPartlyHiddenValueWithPunctuationOnItsTailShowsMain() {
+        let r = Redactor()
+        let names = Pipeline.placeholderNames(redaction)
+        for (head, tail) in [(Self.pw, ", user bob"), (Self.pw, "; user bob"), ("token=", "&x=1")] {
+            let mainRaw = head + "hunter2" + "secret99" + tail
+            let bandedRaw = head + "hunter2 " + "secret99" + tail
+            let mainOut = r.redact(mainRaw).text, bandedOut = r.redact(bandedRaw).text
+            guard bandedOut.contains("secret" + "99") else { continue }
+            XCTAssertTrue(Pipeline.spansShow(mainRaw: mainRaw, mainOut: mainOut, bandedOuts: [bandedOut], names: names),
+                          "tail \(tail)")
+        }
+    }
+
     /// "Whitespace aside" means none at all: a span read with a space on main shows without it.
+    /// The second case is under four characters, so only the whole-span check can catch it.
     func testAHiddenSpanShowingWithoutItsSpaceShowsMain() {
         let names: Set<String> = ["R"]
         XCTAssertTrue(Pipeline.spansShow(mainRaw: "k1 ab cd", mainOut: "k1 [R]",
                                          bandedOuts: ["[R] abcd"], names: names))
+        XCTAssertTrue(Pipeline.spansShow(mainRaw: "k1 ab c", mainOut: "k1 [R]",
+                                         bandedOuts: ["[R] abc"], names: names))
     }
 
     /// The control: kept words that are no part of a hidden span leave the banded page alone,

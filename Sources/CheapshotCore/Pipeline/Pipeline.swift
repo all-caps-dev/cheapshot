@@ -365,16 +365,25 @@ public enum Pipeline {
     /// The line with every whitespace character removed.
     static func unspaced(_ s: some StringProtocol) -> String { String(s.filter { !$0.isWhitespace }) }
 
-    /// The shortest kept word compared against the hidden spans. Shorter words ("id", "of") sit
-    /// inside too many values by chance; a leaked tail that short carries little of a secret.
+    /// The window, in characters, slid over each kept word and compared against the hidden spans.
+    /// Shorter words ("id", "of") sit inside too many values by chance; a leaked tail that short
+    /// carries little of a secret. A window, not the whole word, so punctuation stuck to a leaked
+    /// tail ("secret99,") cannot hide it.
     static let shortestKeptWord = 4
+
+    /// Every `shortestKeptWord`-long run of characters in `word`, or none when it is shorter.
+    static func windows(_ word: some StringProtocol) -> [String] {
+        let c = Array(word)
+        guard c.count >= shortestKeptWord else { return [] }
+        return (0...(c.count - shortestKeptWord)).map { String(c[$0..<($0 + shortestKeptWord)]) }
+    }
 
     /// True when the banded lines over one of main's altered rows may show what main hid there:
     /// they hold fewer `[NAME]` tokens of some name than main's redacted row (a span main hid
     /// that they left, a misread one included), a raw span main hid stands in one of them as
-    /// read with all whitespace removed, or a word the banded line kept (at least
-    /// `shortestKeptWord` long) is part of a span main hid: the banded read split a value and
-    /// a rule fired on one piece only. `supply` is each banded line's tokens not yet spent on an
+    /// read with all whitespace removed, or any `shortestKeptWord` characters in a row of a word
+    /// the banded line kept are part of a span main hid: the banded read split a value and a rule
+    /// fired on one piece only. `supply` is each banded line's tokens not yet spent on an
     /// earlier row, so one banded line over two rows cannot pay for both. `over` indexes `bandedOuts`.
     static func spansShow(mainRaw: String, mainOut: String, bandedOuts: [String], over: [Int],
                           supply: inout [[String: Int]], names: Set<String>) -> Bool {
@@ -394,7 +403,7 @@ public enum Pipeline {
         let kept = over.flatMap { i in
             pieces(bandedOuts[i], names: names).flatMap { $0.literal.split(whereSeparator: \.isWhitespace) }
         }
-        return kept.contains { w in w.count >= shortestKeptWord && spans.contains { $0.contains(w) } }
+        return kept.contains { w in windows(w).contains { piece in spans.contains { $0.contains(piece) } } }
     }
 
     /// One row against banded lines that all overlap it, nothing spent yet.
