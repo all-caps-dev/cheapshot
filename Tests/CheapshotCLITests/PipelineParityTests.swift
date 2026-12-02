@@ -137,7 +137,6 @@ final class PipelineParityTests: XCTestCase {
         let dog = TestWatchdog(seconds: deadline, label: label, fire: onHang)
         defer { dog.cancel() }
         let code = await body(io)
-        dog.cancel()
         let ledgerURL = Ledger.resolveURL(environment: env, home: home.path)
         let body = (try? String(contentsOf: ledgerURL, encoding: .utf8)) ?? ""
         try? FileManager.default.removeItem(at: ledgerURL)
@@ -218,11 +217,18 @@ final class PipelineParityTests: XCTestCase {
     /// CHE-135: a run that outlives its deadline is reported with the label naming it, and a run
     /// that ends in time is not.
     func testCaptureReportsARunThatOutlivesItsDeadline() async throws {
-        final class Seen { let lock = NSLock(); var labels: [String] = [] }
+        final class Seen {
+            let lock = NSLock(); var labels: [String] = []
+            var count: Int { lock.lock(); defer { lock.unlock() }; return labels.count }
+        }
         let seen = Seen()
         let record: (String) -> Void = { l in seen.lock.lock(); seen.labels.append(l); seen.lock.unlock() }
+        // The stalled body ends only once the hang has been reported (or after 10 s), so a busy
+        // global queue cannot let capture cancel the watchdog before it fires.
         _ = try await capture("stalled run", env: [:], stdin: "", deadline: 0.05, onHang: record) { _ in
-            try? await Task.sleep(nanoseconds: 500_000_000)
+            for _ in 0..<1000 where seen.count == 0 {
+                try? await Task.sleep(nanoseconds: 10_000_000)
+            }
             return 0
         }
         _ = try await capture("quick run", env: [:], stdin: "", deadline: 5, onHang: record) { _ in 0 }
