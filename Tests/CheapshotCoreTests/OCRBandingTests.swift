@@ -27,6 +27,13 @@ import CryptoKit
 
 final class OCRBandingTests: XCTestCase {
     static let floor: Float = 0.3
+    /// These tests check what a banded read covers, not how fast it is, so each read gets a
+    /// 100 s budget (the one before CHE-201), not `OCR.readBudget`'s 25 s. On the CI runner's
+    /// virtualized Vision, with no Neural Engine, the 30-band 1440x9640 page needs more than 25 s
+    /// (PR #109 CI: the banded read stopped at 25 s), where Apple-silicon Vision reads it in
+    /// under 10. A production read of that page on such a machine is refused as out of time and
+    /// told to crop, which is the CHE-201 design; `VisionGateTests` pins the 25 s itself.
+    static func budget() -> ReadBudget { ReadBudget(total: 100) }
 
     struct Read {
         var whole: [OCRLine], probe: [CGRect]?, banded: OCRResult, checked: OCR.CheckedLayout
@@ -37,13 +44,13 @@ final class OCRBandingTests: XCTestCase {
     func read(_ fx: BandingFixture) throws -> Read {
         let img = fx.image
         // Warm Vision on this image first, so the printed timing holds no cold compile.
-        _ = try OCR.recognize(image: img, minConfidence: Self.floor, banded: false)
-        let whole = try OCR.recognize(image: img, minConfidence: Self.floor, banded: false).lines
-        let probe = try OCR.fastBoxes(image: img, minConfidence: Self.floor, budget: ReadBudget())
+        _ = try OCR.recognize(image: img, minConfidence: Self.floor, banded: false, budget: Self.budget())
+        let whole = try OCR.recognize(image: img, minConfidence: Self.floor, banded: false, budget: Self.budget()).lines
+        let probe = try OCR.fastBoxes(image: img, minConfidence: Self.floor, budget: Self.budget())
         let t0 = Date()
-        let banded = try OCR.recognize(image: img, minConfidence: Self.floor)
+        let banded = try OCR.recognize(image: img, minConfidence: Self.floor, banded: true, budget: Self.budget())
         let seconds = Date().timeIntervalSince(t0)
-        let checked = try OCR.recognizeLayoutChecked(image: img, minConfidence: Self.floor)
+        let checked = try OCR.recognizeLayoutChecked(image: img, minConfidence: Self.floor, banded: true, budget: Self.budget())
         return Read(whole: whole, probe: probe, banded: banded, checked: checked, seconds: seconds)
     }
 
