@@ -140,13 +140,14 @@ public struct Rule: Sendable {
         // camelCase identifier (`chunkedTransferEncodingHttp2`) stays. The body also takes `+`
         // (OCR reads `t` as `+`). Both edges are strict, so the rule never cuts another run:
         // it may not start after a word character, a Cyrillic letter, or any other character
-        // TOKEN's run takes (`.`, `-`, `+`, `/`, `=`, and `|`), so it never splits a run TOKEN
-        // would take whole (a JWT segment, an `sk-` key, a `-gnu` path, a base64 blob with `/`), and it must end at whitespace, the end of
-        // the line, or closing punctuation followed by either. Anywhere else (`-x`, `!x`, `/x`)
+        // TOKEN's or AZURE_CLIENT_SECRET's run takes (`.`, `-`, `+`, `/`, `=`, `|`, `~`), so it
+        // never splits a run those rules would take whole (a JWT segment, an `sk-` key, a
+        // `-gnu` path, a base64 blob with `/`), and it must end at whitespace, the end of the
+        // line, or closing punctuation followed by either. Anywhere else (`-x`, `!x`, `/x`)
         // the match is refused, not cut, so TOKEN or SECRET still takes the whole run as on
         // main. Covered only where the prefix is misread; a correctly read `ghp_` with a `|` or
         // Cyrillic letter in the body is not (a known limit, as before).
-        Rule(name: "GITHUB_PAT",  pattern: #"(?<![A-Za-z0-9_.\-+|/=\u0400-\u04FF])[gaqcd9][hn][pousr](?:[ ]?_[ ]?|[ ]{1,2})?[A-Za-z0-9|+\u0400-\u04FF]{20,}(?=$|\s|[.,;:!?)\]}"'>]+(?:$|\s))"#,
+        Rule(name: "GITHUB_PAT",  pattern: #"(?<![A-Za-z0-9_.\-+|/=~\u0400-\u04FF])[gaqcd9][hn][pousr](?:[ ]?_[ ]?|[ ]{1,2})?[A-Za-z0-9|+\u0400-\u04FF]{20,}(?=$|\s|[.,;:!?)\]}"'>]+(?:$|\s))"#,
              options: [], validator: { Validators.misreadGitHubBody($0) }),
         Rule(name: "GITLAB_PAT",  pattern: #"\bglpat-[A-Za-z0-9_\-]{20,}\b"#, options: []),
         // Anthropic keys (sk-ant-api03-, sk-ant-admin01-, sk-ant-oat01-) used to fall through to

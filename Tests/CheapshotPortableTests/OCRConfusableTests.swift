@@ -91,7 +91,7 @@ final class OCRConfusableTests: XCTestCase {
     }
 
     /// Pre-push review of CHE-207: the look-alike rule may not start inside another secret's
-    /// run (after `.`, `-`, `+`, `|`, `/`, `=`), cut a value that SECRET would take whole, or take an
+    /// run (after `.`, `-`, `+`, `|`, `/`, `=`, `~`), cut a value that SECRET would take whole, or take an
     /// ordinary identifier or path. Each output is main's.
     func testDoesNotCutOtherSecretsOrIdentifiers() {
         let cases: [(String, String)] = [
@@ -108,6 +108,8 @@ final class OCRConfusableTests: XCTestCase {
             (Self.assemble("Ab12=chsAb3dEf9GhJk" + Self.m + "2LmNpQ7rStUv"), "[TOKEN]"),
             (Self.assemble("x9Kq=/dhsAb3dEf9GhJk" + Self.m + "2LmNpQ7rStUv"), "[TOKEN]"),
             (Self.assemble("MIIEvQIBADANBgkqhkiG9w0BAQEFAASC/ahpAb3dEf9" + Self.m + "GhJk2LmNpQ7rStUv"), "[TOKEN]"),
+            // Second Claude bot review: a start after `~` split an Azure client secret.
+            (Self.assemble("abc8Q~ahpQ7rStUv4WxY" + Self.m + "z8aBcDeFgHjK2LmN3pQ"), "[AZURE_CLIENT_SECRET]"),
         ]
         for (input, want) in cases {
             XCTAssertEqual(Redactor().redact(input).text, want, "input \(input.debugDescription)")
