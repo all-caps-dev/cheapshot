@@ -511,7 +511,7 @@ public enum Pipeline {
     /// done (its file lane chose PDFs by `.pdf`). A file with no extension, or one whose extension
     /// the system does not know, is nil here; ``read(path:redaction:minConfidence:pages:forceOCR:)``
     /// still offers it to the image decoder, as the CLI did, and calls it unknown only when that
-    /// fails. A name that says image stays an image read even when the bytes are not one: that
+    /// fails. A text name whose bytes are not UTF-8 is offered to the decoder the same way. A name that says image stays an image read even when the bytes are not one: that
     /// read then fails with ``ReadError/unreadableImage`` instead of falling through to text,
     /// which is how a junk.png has always failed.
     public enum InputKind: Equatable {
@@ -550,7 +550,14 @@ public enum Pipeline {
             return .pdf(try readPDF(url: URL(fileURLWithPath: path), pages: pages,
                                     minConfidence: minConfidence, forceOCR: forceOCR, redaction: redaction))
         case .text:
-            return .text(try readTextFile(path: path, redaction: redaction))
+            // An image saved under a text name (shot.txt) has always read by its bytes in the CLI,
+            // so bytes that are not UTF-8 go to the image decoder before the read gives up. Both
+            // readers redact; the text error stands when the decoder cannot open them either.
+            do { return .text(try readTextFile(path: path, redaction: redaction)) }
+            catch ReadError.unreadableText {
+                do { return .image(try readImage(path: path, redaction: redaction, minConfidence: minConfidence)) }
+                catch ReadError.unreadableImage { throw ReadError.unreadableText }
+            }
         case nil:
             // The CLI has always handed a name that is not a PDF to the image decoder, which goes
             // by the bytes, so an image saved with no extension (or one the system has no type

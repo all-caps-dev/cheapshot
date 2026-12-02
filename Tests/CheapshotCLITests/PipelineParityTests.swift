@@ -376,6 +376,11 @@ final class PipelineParityTests: XCTestCase {
         XCTAssertEqual(failed.code, 1)
         XCTAssertFalse(failed.out.contains("12345678"), "an unknown type is never read as text: \(failed.out)")
         try await assertSame([junk])
+        // An image under a text name still reads by its bytes, as it always has here.
+        let misnamed = try write(try textImage(Self.lines), "shot.txt", .png)
+        let m = try await assertSame(["--json", misnamed])
+        XCTAssertEqual(m.code, 0, m.err)
+        XCTAssertTrue(m.out.contains("[EMAIL]"), m.out)
     }
 
     func testTextRunsAreByteIdentical() async throws {

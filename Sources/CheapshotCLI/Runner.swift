@@ -632,13 +632,16 @@ public enum CLI {
         for entry in Pipeline.ledgerEntries(pdfs: pdfs, images: images, redacted: opts.redact) { record(entry, opts, io) }
         if opts.stats {
             // From the inputs asked for, not the ones that succeeded, so a PDF run that fails
-            // entirely still says pdf(s).
-            let kinds = paths.map { Pipeline.kind(ofPath: $0) }
+            // entirely still says pdf(s). A name with no type goes to the image decoder, so it
+            // counts as an image.
+            let kinds = paths.map { Pipeline.kind(ofPath: $0) ?? .image }
             let hasPDF = kinds.contains(.pdf), hasImage = kinds.contains(.image), hasText = kinds.contains(.text)
             let noun: String
             if hasText { noun = (hasPDF || hasImage) ? "input(s)" : "text(s)" }
             else { noun = hasPDF ? (hasImage ? "input(s)" : "pdf(s)") : "image(s)" }
-            io.err(statsLine(inputs: ok, noun: noun, imageTokens: totalImage, textTokens: totalText))
+            // The savings are what OCR saved, the same figures the ledger records: a text file has
+            // no image cost, so its tokens stay out of both sides.
+            io.err(statsLine(inputs: ok, noun: noun, imageTokens: totalImage, textTokens: totalText - textTokens))
         }
         return failed > 0 ? 1 : 0
     }

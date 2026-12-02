@@ -438,6 +438,20 @@ final class PipelineTests: XCTestCase {
         }
     }
 
+    /// An image saved under a text name (shot.txt, export.log) still reads by its bytes, as the
+    /// CLI's file lane always read it; only bytes that are neither UTF-8 nor an image fail.
+    func testAnImageNamedLikeTextIsStillReadByItsBytes() throws {
+        let png = try pngFile(try textImage())
+        for name in ["shot.txt", "export.log"] {
+            let dest = tmp.appendingPathComponent(name)
+            try FileManager.default.copyItem(at: png, to: dest)
+            guard case .image(let r) = try Pipeline.read(path: dest.path, redaction: .redact(Redactor()), minConfidence: 0.3) else {
+                return XCTFail("\(name) holds a PNG and must be read as an image")
+            }
+            XCTAssertTrue(r.text.contains("[EMAIL]"), r.text)
+        }
+    }
+
     /// A file whose type says image stays an image read even when it is really text: today's CLI
     /// calls junk.png unreadable, and it must not turn into text here.
     func testABrokenImageStaysAnErrorAndNeverFallsBackToText() throws {

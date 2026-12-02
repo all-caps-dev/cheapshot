@@ -134,6 +134,27 @@ final class RunnerTests: XCTestCase {
         let png = try makeBlankPNG(name: "b.png")
         let mixed = await run(["--stats", "--no-ledger", txt.path, png.path])
         XCTAssertTrue(mixed.err.contains(" input(s) "), mixed.err)
+        // A name with no type is read as an image, so it counts as one in the noun.
+        let bare = tmp.appendingPathComponent("capture")
+        try FileManager.default.copyItem(at: png, to: bare)
+        let unknown = await run(["--stats", "--no-ledger", bare.path, txt.path])
+        XCTAssertTrue(unknown.err.contains(" input(s) "), unknown.err)
+    }
+
+    /// The --stats savings line measures what OCR saved, as the ledger does: a text file has no
+    /// image cost, so its tokens never eat into the images' savings.
+    func testStatsSavingsLeaveTextFilesOut() async throws {
+        let txt = tmp.appendingPathComponent("a.txt")
+        try "hello there, a few words of plain text\n".write(to: txt, atomically: true, encoding: .utf8)
+        let png = try makeBlankPNG(name: "b.png")
+        func tokens(_ err: String) -> String? {
+            guard let m = err.firstMatch(of: #/(\d+) image tokens -> (\d+) text tokens/#) else { return nil }
+            return "\(m.1) -> \(m.2)"
+        }
+        let alone = await run(["--stats", "--no-ledger", png.path])
+        let mixed = await run(["--stats", "--no-ledger", png.path, txt.path])
+        XCTAssertNotNil(tokens(alone.err), alone.err)
+        XCTAssertEqual(tokens(mixed.err), tokens(alone.err), mixed.err)
     }
 
     func testMissingFileIsAnErrorEntryAndExit1() async throws {
