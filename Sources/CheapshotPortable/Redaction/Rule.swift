@@ -119,7 +119,11 @@ public struct Rule: Sendable {
     /// it whole. Lookalikes such as `12:34:56.789` are left to the validator.
     private static let ipv6Candidate: String = {
         let octet = #"(?:25[0-5]|2[0-4]\d|1?\d?\d)"#
-        return #"(?<![\w.])(?<![0-9A-Fa-f:]:)(?:[0-9A-Fa-f]{1,4}|:)(?::[0-9A-Fa-f]{0,4}){1,7}"#
+        // Left edge: not after a word character or a dot, and not after a colon that follows a
+        // hex digit or a colon, unless the word before that colon holds a letter outside a-f or
+        // an underscore (a label glued on: "IPv6:", "src:", "Source:"; CHE-239). A run of hex
+        // groups has no such letter, so "1:2:3:4:5:6:7:8:9" still never starts at its second group.
+        return #"(?<![\w.])(?:(?<![0-9A-Fa-f:]:)|(?<=[G-Zg-z_][0-9A-Fa-f]{0,15}:))(?:[0-9A-Fa-f]{1,4}|:)(?::[0-9A-Fa-f]{0,4}){1,7}"#
             + "(?:(?<=:)" + octet + #"(?:\."# + octet + "){3})?" + #"(?<![^:]:)(?!\w|:[0-9A-Fa-f:]|\.\d+\.\d+\.\d)"#
     }()
 
@@ -302,8 +306,8 @@ public struct Rule: Sendable {
         // IPV6 instead of leaving "::ffff:" in front of an IPV4 token (CHE-237). The pattern
         // only finds candidates; Validators.ipv6 parses them. The left edge refuses a start
         // right after a word character, a dot, or a colon that follows a hex digit or a colon,
-        // so a run of nine groups is never redacted from its second group and "IPv6:" glued to
-        // an address is a known miss. The right edge refuses a word character, a colon, or a
+        // so a run of nine groups is never redacted from its second group; a colon after a label
+        // word with a letter outside a-f ("IPv6:", "src:") is allowed (CHE-239). The right edge refuses a word character, a colon, or a
         // dot before a digit; a sentence period and a "%en0" zone or "/64" prefix stay outside.
         Rule(name: "IPV6",        pattern: ipv6Candidate, options: [], validator: { Validators.ipv6($0) }),
         // Every complete dotted quad, public or private (Ryan, CHE-237: "a full ipv4 and ipv6

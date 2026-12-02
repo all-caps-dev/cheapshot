@@ -60,7 +60,9 @@ public enum Validators {
     /// and the unspecified `::` stay (none of them names a host). Two more guards against code:
     /// a two-group `x::y` needs a digit, a group of three or more characters and one letter
     /// case, so a slice `x[1::2]` or a path `a::b` or `Face::Add` stays while `fe80::1` goes.
-    /// Longer forms are judged on structure alone, since Vision often reads `c` as `C`.
+    /// Longer forms are judged on structure alone, since Vision often reads `c` as `C`. An
+    /// EUI-64 (`02:1a:2b:ff:fe:3c:4d:5e`) has the same shape as an address and is redacted too:
+    /// a modified EUI-64 carries the device MAC, so letting it through would leak (CHE-239).
     public static func ipv6(_ s: String) -> Bool {
         var text = Substring(s)
         var tailGroups = 0
