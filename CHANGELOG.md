@@ -16,6 +16,7 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 - `cheapshot redact` (with `redact` as the first word, as for `mask` and `allow`) now says plainly that it is not built yet and points at `cheapshot mask` (exit 2). The word, and `--out-dir`, `--beside`, `--on-clash` and `--dry-run`, used to fail as unknown options because their parser was never called (audit P1 #1, #2; the batch loop is CHE-75).
 - cheapshot-mcp: an explicit `pages` range wider than 20 pages is refused, as a PDF with no range already was (audit P1 #5). One binary run that takes longer than 10 minutes is stopped and returned as an error instead of holding the call open (audit P1 #6).
 - The HashiCorp Vault token rule (`VAULT_TOKEN`) has golden cases, and a test fails when any built-in rule has none (audit P1 #8).
+- The Windows CI job now gates on the redact engine's per-suite floors (`scripts/check-redact-portable-tests.sh`), which had passed there while marked not gating; `scripts/check-workflows.sh` fails if that step goes back to `continue-on-error` (CHE-136).
 - CI now runs the end-to-end mask check (`scripts/check-mask.sh`) and checks that the plugin and MCP fake binaries match, which `scripts/check-phase3.sh` relied on (audit P1 #3, #7).
 
 ## 0.6.6 (2026-11-30)

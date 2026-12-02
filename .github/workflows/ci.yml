@@ -72,9 +72,10 @@ jobs:
           scripts/check-mask.sh ./cheapshot
 
   # CheapshotPortable on Windows (cheapshot Windows investigation, section 7, "first step").
-  # Gating: the portable target builds and the redaction tests pass under Windows ICU, so the
-  # same rules redact the same way on both platforms. Not gating: the other portable tests and
-  # a probe that tries Windows.Media.Ocr from a plain unpackaged exe.
+  # Gating: the portable target builds, and the redaction tests and the redact engine's per-suite
+  # floors pass under Windows ICU, so the same rules redact the same way on both platforms. Not
+  # gating: the other portable tests and a probe that tries Windows.Media.Ocr from a plain
+  # unpackaged exe.
   windows-core:
     runs-on: windows-latest
     # A stuck toolchain install or build must not hold the runner for the 6-hour default.
@@ -104,10 +105,9 @@ jobs:
       - name: Redaction tests (golden cases, redactor, validators, rule files)
         shell: bash
         run: scripts/check-redaction-tests.sh
-      # The redact engine's portable decisions (CHE-56, CHE-57; later the JPEG and PNG scrubbers and
-      # output naming). Not gating until it has passed once on Windows; then drop continue-on-error.
-      - name: Redact engine portable tests, not gating yet
-        continue-on-error: true
+      # The redact engine's portable decisions, JPEG and PNG scrubbers and output naming (CHE-56,
+      # CHE-57), with per-suite floors. Gating since it passed on Windows (CHE-136).
+      - name: Redact engine portable tests (per-suite floors)
         shell: bash
         run: scripts/check-redact-portable-tests.sh
       # Layout, token and ledger tests: expected to surface Windows path and file differences
