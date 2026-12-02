@@ -121,9 +121,12 @@ final class PipelineParityTests: XCTestCase {
     }
 
     /// One run through `body`, with the ledger file read back (timestamps blanked) and removed,
-    /// so the next run starts from the same empty home. A run that passes
-    /// TestWatchdog.parityRunSeconds ends the test process with `label` in the log (CHE-135).
+    /// so the next run starts from the same empty home. A run that passes `deadline` (default
+    /// TestWatchdog.parityRunSeconds) calls `onHang` with `label`; the default ends the test process
+    /// with the label in the log (CHE-135).
     func capture(_ label: String, env: [String: String], stdin: String,
+                 deadline: TimeInterval = TestWatchdog.parityRunSeconds,
+                 onHang: @escaping (String) -> Void = TestWatchdog.endProcess,
                  _ body: (CLIIO) async -> Int32) async throws -> Outcome {
         final class Box { var out = "", err = "" }
         let box = Box()
@@ -131,7 +134,8 @@ final class PipelineParityTests: XCTestCase {
         env["CHEAPSHOT_HOME"] = env["CHEAPSHOT_HOME"] ?? home.path
         let io = CLIIO(out: { box.out += $0 }, err: { box.err += $0 }, readStdin: { stdin },
                        environment: env, home: home.path, isInteractive: false)
-        let dog = TestWatchdog(seconds: TestWatchdog.parityRunSeconds, label: label)
+        let dog = TestWatchdog(seconds: deadline, label: label, fire: onHang)
+        defer { dog.cancel() }
         let code = await body(io)
         dog.cancel()
         let ledgerURL = Ledger.resolveURL(environment: env, home: home.path)
@@ -147,8 +151,8 @@ final class PipelineParityTests: XCTestCase {
     @discardableResult
     func assertSame(_ args: [String], env: [String: String] = [:], stdin: String = "",
                     file: StaticString = #filePath, line: UInt = #line) async throws -> Outcome {
-        let before = try await capture("frozen CLI \(args)", env: env, stdin: stdin) { LegacyCLI.run(arguments: args, io: $0) }
-        let after = try await capture("current CLI \(args)", env: env, stdin: stdin) { await CLI.run(arguments: args, io: $0) }
+        let before = try await capture("\(file):\(line) frozen CLI \(args)", env: env, stdin: stdin) { LegacyCLI.run(arguments: args, io: $0) }
+        let after = try await capture("\(file):\(line) current CLI \(args)", env: env, stdin: stdin) { await CLI.run(arguments: args, io: $0) }
         XCTAssertEqual(after.code, before.code, "exit code for \(args)", file: file, line: line)
         XCTAssertEqual(after.out, before.out, "stdout for \(args)", file: file, line: line)
         XCTAssertEqual(after.err, before.err, "stderr for \(args)", file: file, line: line)
@@ -164,8 +168,8 @@ final class PipelineParityTests: XCTestCase {
     /// so a revert on one input kind (image or PDF) alone fails.
     func assertSameExceptWithheldLines(_ args: [String], env: [String: String] = [:],
                                        file: StaticString = #filePath, line: UInt = #line) async throws {
-        let before = try await capture("frozen CLI \(args)", env: env, stdin: "") { LegacyCLI.run(arguments: args, io: $0) }
-        let after = try await capture("current CLI \(args)", env: env, stdin: "") { await CLI.run(arguments: args, io: $0) }
+        let before = try await capture("\(file):\(line) frozen CLI \(args)", env: env, stdin: "") { LegacyCLI.run(arguments: args, io: $0) }
+        let after = try await capture("\(file):\(line) current CLI \(args)", env: env, stdin: "") { await CLI.run(arguments: args, io: $0) }
         XCTAssertEqual(after.code, before.code, "exit code for \(args)", file: file, line: line)
         XCTAssertEqual(after.err, before.err, "stderr for \(args)", file: file, line: line)
         XCTAssertEqual(after.ledger, before.ledger, "ledger for \(args)", file: file, line: line)
@@ -210,6 +214,21 @@ final class PipelineParityTests: XCTestCase {
     }
 
     // MARK: - cases
+
+    /// CHE-135: a run that outlives its deadline is reported with the label naming it, and a run
+    /// that ends in time is not.
+    func testCaptureReportsARunThatOutlivesItsDeadline() async throws {
+        final class Seen { let lock = NSLock(); var labels: [String] = [] }
+        let seen = Seen()
+        let record: (String) -> Void = { l in seen.lock.lock(); seen.labels.append(l); seen.lock.unlock() }
+        _ = try await capture("stalled run", env: [:], stdin: "", deadline: 0.05, onHang: record) { _ in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            return 0
+        }
+        _ = try await capture("quick run", env: [:], stdin: "", deadline: 5, onHang: record) { _ in 0 }
+        seen.lock.lock(); defer { seen.lock.unlock() }
+        XCTAssertEqual(seen.labels, ["stalled run"])
+    }
 
     func testImageRunsAreByteIdentical() async throws {
         let shot = try screenshot()

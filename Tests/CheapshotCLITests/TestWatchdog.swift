@@ -7,6 +7,7 @@
 // run: when the deadline passes, the watchdog ends the xctest process with a message naming the
 // run. A crashed xctest is a failed `swift test` with the cause in the log, not a silent hang that
 // holds the runner (CI) or the shared test lock (local lanes) until someone notices.
+import Dispatch
 import Foundation
 
 final class TestWatchdog {
@@ -30,7 +31,7 @@ final class TestWatchdog {
 
     /// Prints the hung run to stderr (where `swift test` shows it) and ends the process.
     static func endProcess(_ label: String) {
-        FileHandle.standardError.write(Data("TestWatchdog: \(label) passed its deadline; ending the test process (CHE-135)\n".utf8))
+        fputs("TestWatchdog: \(label) passed its deadline; ending the test process (CHE-135)\n", stderr)
         fatalError("TestWatchdog: \(label) hung (CHE-135)")
     }
 }

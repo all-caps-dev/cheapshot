@@ -21,9 +21,9 @@ final class TestWatchdogTests: XCTestCase {
     func testDoesNotFireOnceCancelled() {
         let fired = expectation(description: "fired")
         fired.isInverted = true
-        let dog = TestWatchdog(seconds: 0.1, label: "fast run") { _ in fired.fulfill() }
+        let dog = TestWatchdog(seconds: 0.25, label: "fast run") { _ in fired.fulfill() }
         dog.cancel()
-        wait(for: [fired], timeout: 0.5)
+        wait(for: [fired], timeout: 0.6)
     }
 
     /// The parity bound sits above the product's own read bound (so a slow but bounded read is not
