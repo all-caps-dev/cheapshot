@@ -237,6 +237,8 @@ said_out_of_time() {
 band_limit_line() {
   case "$rpath" in *"
 "*) return 0 ;; esac
+  # No stderr file (mktemp failed): fall back to the generic advice on purpose. cs_err is set
+  # inside the $(cs_read ...) subshell, so failed() cannot read it; do not "fix" this with it.
   [ "$errf" = /dev/null ] && return 0
   while IFS= read -r bl_l || [ -n "$bl_l" ]; do
     case "$bl_l" in

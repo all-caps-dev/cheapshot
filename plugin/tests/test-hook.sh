@@ -1211,20 +1211,31 @@ for p in png heic; do
 done
 # The line must carry the exact path the hook passed: a band-limit line for another file, or one
 # with no path, keeps the reinstall advice (a file name cannot steer the message).
-for err in "cheapshot: /tmp/other.png: $band_line" "cheapshot: $band_line"; do
+for case_ in "other path|cheapshot: /tmp/other.png: $band_line" "no path|cheapshot: $band_line"; do
+  label=${case_%%|*}; err=${case_#*|}
   fresh
   o=$(input /tmp/tall.png | FAKE_EXIT=1 FAKE_STDERR="$err" run_hook 2>/dev/null)
-  denied "band limit line for another path: ${err%%:*}"
-  case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"brew reinstall"*) pass "band limit line without this path keeps the reinstall advice";; *) fail "band limit line without this path: $o";; esac
+  denied "band limit line, $label"
+  case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"brew reinstall"*) pass "band limit line, $label: keeps the reinstall advice";; *) fail "band limit line, $label: $o";; esac
 done
 # A broken rules file still wins over the band limit.
 fresh
 o=$(input /tmp/tall.png | FAKE_EXIT=2 FAKE_STDERR="$(printf 'cheapshot: cannot read rules file /x.json: missing\ncheapshot: /tmp/tall.png: %s' "$band_line")" run_hook 2>/dev/null)
+denied "broken rules with a band limit line"
 case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"CHEAPSHOT_RULES"*) pass "broken rules wins over the band limit";; *) fail "broken rules over band limit: $o";; esac
-# A PDF is not banded: a band-limit line on a PDF does not change its failure path.
+# A PDF is not banded: a band-limit line on a PDF does not change its failure path. Compare with
+# the same PDF failure under another error line: same exit status, same output once the error text
+# is swapped, so an empty or crashed run cannot pass for "unchanged".
 fresh
-o=$(input /tmp/report.pdf | FAKE_EXIT=1 FAKE_STDERR="cheapshot: /tmp/report.pdf: $band_line" run_hook 2>/dev/null)
-case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"too tall"*) fail "band limit message on a PDF: $o";; *) pass "PDF failure path unchanged by a band-limit line";; esac
+o=$(input /tmp/report.pdf | FAKE_EXIT=1 FAKE_STDERR="cheapshot: /tmp/report.pdf: $band_line" run_hook 2>/dev/null); rc_band=$?
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"too tall"*) fail "band limit message on a PDF: $o";; *) pass "PDF failure path: no band-limit message";; esac
+o_band=$(printf '%s' "$o" | sed "s|$band_line|ERR|g")
+fresh
+o=$(input /tmp/report.pdf | FAKE_EXIT=1 FAKE_STDERR="cheapshot: /tmp/report.pdf: other error" run_hook 2>/dev/null); rc_other=$?
+o_other=$(printf '%s' "$o" | sed "s|other error|ERR|g")
+[ "$rc_band" = "$rc_other" ] && [ "$o_band" = "$o_other" ] \
+  && pass "PDF failure path: same exit ($rc_other) and output as any other PDF failure" \
+  || fail "PDF failure path changed by a band-limit line: rc $rc_band vs $rc_other, out $o_band vs $o_other"
 
 echo "$fails failure(s)"
 [ "$fails" = 0 ]
