@@ -26,6 +26,16 @@ on:
 permissions:
   contents: read
 
+# The test run is split (CHE-182), like ci.yml's test-slow jobs (CHE-226). With the banded OCR
+# arms (CHE-133) in it, one run needed more than 35 minutes, and every run from c890474 on was
+# cancelled by the timeout before printing a result. ios-core runs every test except the slow
+# suites; each ios-slow-* job runs one of them against the same floor as its macOS job.
+# scripts/check-workflows.sh keeps the --skip list, the ios-slow-* suites and ci.yml's test-slow
+# suites the same.
+#
+# The ios-slow-* jobs run daily and by hand, not on every merge: merges land in bursts, and three
+# Mac runners per merge would queue behind pull request CI. ci.yml runs the same suites on macOS
+# on every pull request, so an iOS-only break in them shows up within a day.
 jobs:
   ios-core:
     runs-on: macos-latest
@@ -37,4 +47,26 @@ jobs:
       - name: iOS check script self-test (fake xcodebuild, proves 0 tests fails)
         run: sh scripts/test-check-ios-core.sh
       - name: Core on iOS
-        run: scripts/check-ios-core.sh
+        run: scripts/check-ios-core.sh --skip OCRBandingTests --skip MaskDifferentialTests
+
+  ios-slow-banding:
+    if: ${{ github.event_name != 'push' }}
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Xcode version
+        run: xcodebuild -version
+      - name: OCRBandingTests on iOS
+        run: scripts/check-ios-core.sh --suite OCRBandingTests 8
+
+  ios-slow-mask:
+    if: ${{ github.event_name != 'push' }}
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Xcode version
+        run: xcodebuild -version
+      - name: MaskDifferentialTests on iOS
+        run: scripts/check-ios-core.sh --suite MaskDifferentialTests 4

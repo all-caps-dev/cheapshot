@@ -161,23 +161,49 @@ ruby -ryaml -e '
   end
   abort("ci.yml: " + bad.join("; ")) unless bad.empty?
 ' .github/workflows/ci.yml
-# CHE-182: ios-core runs after merge, daily and by hand, never on pull requests.
+# CHE-182: ios-core runs after merge, daily and by hand, never on pull requests. Its one test run
+# outgrew the timeout, so it is split like ci.yml's test-slow jobs: ios-core skips the slow suites,
+# and each ios-slow-* job runs one of them against a floor, the same suites as ci.yml's test-slow
+# jobs, so none drops out of the iOS run or runs twice.
 i=.github/workflows/ios-core.yml
 test -f $i || { echo "$i missing"; exit 1; }
 ruby -ryaml -e '
   y = YAML.load_file(ARGV[0])
+  ci = YAML.load_file(ARGV[1])
   on = y["on"] || y[true]
   bad = []
   bad << "must not run on pull_request" if on.key?("pull_request") || on.key?("pull_request_target")
   bad << "must run on push to main" unless on.dig("push", "branches") == ["main"]
   bad << "needs a schedule" unless on["schedule"].is_a?(Array) && !on["schedule"].empty?
   bad << "needs workflow_dispatch" unless on.key?("workflow_dispatch")
-  steps = (y.dig("jobs", "ios-core", "steps") || []).map { |s| s["run"].to_s }
-  bad << "must run scripts/check-ios-core.sh" unless steps.include?("scripts/check-ios-core.sh")
+  jobs = y["jobs"] || {}
+  jobs.each do |name, j|
+    t = j["timeout-minutes"]
+    bad << "#{name}: needs timeout-minutes, a whole number from 1 to 60" unless t.is_a?(Integer) && t >= 1 && t <= 60
+  end
+  steps = (y.dig("jobs", "ios-core", "steps") || []).map { |s| s["run"].to_s.strip }
   bad << "must run the check-ios-core self-test" unless steps.include?("sh scripts/test-check-ios-core.sh")
-  bad << "ios-core job needs timeout-minutes" unless y.dig("jobs", "ios-core", "timeout-minutes").is_a?(Integer)
+  main = steps.select { |r| r.start_with?("scripts/check-ios-core.sh") }
+  m = main.size == 1 && main[0].match(/\Ascripts\/check-ios-core\.sh((?: --skip [A-Za-z0-9_]+)*)\z/)
+  skips = m ? m[1].scan(/--skip ([A-Za-z0-9_]+)/).flatten : nil
+  bad << "ios-core: needs exactly one step that runs scripts/check-ios-core.sh [--skip <Suite>]..." unless skips
+  suites = []
+  jobs.keys.select { |k| k.start_with?("ios-slow") }.each do |name|
+    st = (jobs[name]["steps"] || []).select { |s| s["run"].to_s.include?("check-ios-core.sh") }
+    sm = st.size == 1 && st[0]["run"].to_s.strip.match(/\Ascripts\/check-ios-core\.sh --suite ([A-Za-z0-9_]+) ([1-9][0-9]*)\z/)
+    if sm then suites << sm[1] else bad << "#{name}: needs exactly one step that runs exactly scripts/check-ios-core.sh --suite <Suite> <floor from 1>" end
+    st.each { |s| bad << "#{name}: the check-ios-core.sh step must gate (no continue-on-error, no if:)" if s.key?("if") || (s.key?("continue-on-error") && s["continue-on-error"] != false) }
+  end
+  bad << "ios-slow-*: each suite once" unless suites.uniq.size == suites.size
+  bad << "ios-core: --skip list (#{(skips || []).sort.join(", ")}) must match the ios-slow-* suites (#{suites.sort.join(", ")})" unless skips && skips.sort == suites.sort
+  slow = []
+  (ci["jobs"] || {}).each do |k, j|
+    next unless k.start_with?("test-slow")
+    (j["steps"] || []).each { |s| (mm = s["run"].to_s.strip.match(/\Ascripts\/run-slow-suite\.sh ([A-Za-z0-9_]+) /)) && slow << mm[1] }
+  end
+  bad << "ios-slow-* suites (#{suites.sort.join(", ")}) must match ci.yml test-slow suites (#{slow.sort.join(", ")})" unless suites.sort == slow.sort
   abort("ios-core.yml: " + bad.join("; ")) unless bad.empty?
-' $i
+' $i .github/workflows/ci.yml
 sh scripts/test-ci-changes.sh
 sh scripts/test-ci-test-gate.sh
 echo "ok: workflows parse and carry the required steps"

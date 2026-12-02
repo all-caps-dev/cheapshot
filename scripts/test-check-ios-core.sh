@@ -24,7 +24,7 @@ EOF
 cat > "$work/bin/xcodebuild" <<'EOF'
 #!/bin/sh
 case "$1" in
-  build|build-for-testing) exit 0 ;;
+  build|build-for-testing) echo "$*" >> "$FAKE_DIR/build-args"; exit 0 ;;
   test-without-building)
     echo "$*" > "$FAKE_DIR/test-args"
     cat "$FAKE_DIR/test-out"
@@ -83,7 +83,9 @@ case_() {
   d="$work/$pass-$fail"; mkdir -p "$d"
   printf '%s\n' "$4" > "$d/runtimes"; printf '%s\n' "$5" > "$d/devices"
   printf '%s\n' "$6" > "$d/test-out"; printf '%s\n' "$7" > "$d/test-rc"
-  out="$(FAKE_DIR="$d" CI="$ci" PATH="$work/bin:$PATH" DERIVED_DATA="$d/dd" sh "$root/scripts/check-ios-core.sh" 2>&1)"
+  # $ARGS is word-split on purpose: it holds the flags a case passes (CHE-182).
+  # shellcheck disable=SC2086
+  out="$(FAKE_DIR="$d" CI="$ci" PATH="$work/bin:$PATH" DERIVED_DATA="$d/dd" sh "$root/scripts/check-ios-core.sh" ${ARGS:-} 2>&1)"
   code=$?
   okcode=0
   if [ "$want" = 0 ]; then [ "$code" -eq 0 ] || okcode=1; else [ "$code" -ne 0 ] || okcode=1; fi
@@ -136,6 +138,48 @@ case_ "a grep error in the AppKit guard fails" 1 true "$runtimes_17_18" "$device
 export FAKE_GREP_RC=1
 case_ "no canImport(AppKit) match passes" 0 true "$runtimes_17_18" "$devices_17_18" "$ok_out" 0 "ok: CheapshotCore builds for iOS"
 unset FAKE_GREP_RC
+
+# CHE-182: the split run. --skip leaves slow suites to their own jobs; --suite runs one of them
+# against a floor, skipped tests not counted, like scripts/run-slow-suite.sh on macOS.
+ARGS="--skip OCRBandingTests --skip MaskDifferentialTests"
+case_ "--skip still needs the golden cases and the floor" 0 true "$runtimes_17_18" "$devices_17_18" "$ok_out" 0 "ok: CheapshotCore builds for iOS"
+if grep -q -- "-skip-testing:CheapshotCoreTests/OCRBandingTests -skip-testing:CheapshotCoreTests/MaskDifferentialTests" "$LAST_DIR/test-args"; then
+  pass=$((pass+1)); echo "ok    --skip passes each suite to xcodebuild as -skip-testing"
+else fail=$((fail+1)); echo "FAIL  --skip test args were: $(cat "$LAST_DIR/test-args")"; fi
+case_ "--skip with too few tests still fails" 1 true "$runtimes_17_18" "$devices_17_18" "$one_bundle" 0 "ran 99 tests"
+ARGS="--skip Bad.Name"
+case_ "--skip with a bad suite name is a usage error" 1 true "$runtimes_17_18" "$devices_17_18" "$ok_out" 0 "usage"
+
+suite_out="Test Case '-[CheapshotCoreTests.OCRBandingTests testMenlo1920x1080]' passed (40.1 seconds).
+Test Suite 'OCRBandingTests' passed at 2026-12-02 23:30:00.000.
+	 Executed 8 tests, with 0 failures (0 unexpected) in 1200.0 (1200.1) seconds
+Test Suite 'CheapshotCoreTests.xctest' passed at 2026-12-02 23:30:00.001.
+	 Executed 8 tests, with 0 failures (0 unexpected) in 1200.0 (1200.1) seconds
+** TEST EXECUTE SUCCEEDED **"
+skipped_out="Test Suite 'MaskDifferentialTests' passed at 2026-12-02 23:30:00.000.
+	 Executed 7 tests, with 4 tests skipped and 0 failures (0 unexpected) in 600.0 (600.1) seconds
+** TEST EXECUTE SUCCEEDED **"
+ARGS="--suite OCRBandingTests 8"
+case_ "--suite at its floor passes with no golden line" 0 true "$runtimes_17_18" "$devices_17_18" "$suite_out" 0 "ok: OCRBandingTests ran 8 tests on iOS 18.2"
+if grep -q -- "-only-testing:CheapshotCoreTests/OCRBandingTests" "$LAST_DIR/test-args"; then
+  pass=$((pass+1)); echo "ok    --suite passes the suite to xcodebuild as -only-testing"
+else fail=$((fail+1)); echo "FAIL  --suite test args were: $(cat "$LAST_DIR/test-args")"; fi
+if grep -q "generic/platform=iOS Simulator" "$LAST_DIR/build-args" && ! grep -q "generic/platform=iOS -" "$LAST_DIR/build-args"; then
+  pass=$((pass+1)); echo "ok    --suite builds for the Simulator only, not for a device"
+else fail=$((fail+1)); echo "FAIL  --suite builds were: $(cat "$LAST_DIR/build-args")"; fi
+ARGS="--suite OCRBandingTests 9"
+case_ "--suite under its floor fails" 1 true "$runtimes_17_18" "$devices_17_18" "$suite_out" 0 "ran 8 tests, under its floor of 9"
+ARGS="--suite MaskDifferentialTests 4"
+case_ "--suite does not count skipped tests" 1 true "$runtimes_17_18" "$devices_17_18" "$skipped_out" 0 "ran 3 tests, under its floor of 4"
+ARGS="--suite MaskDifferentialTests 1"
+case_ "--suite that never ran fails" 1 true "$runtimes_17_18" "$devices_17_18" "$suite_out" 0 "ran 0 tests"
+ARGS="--suite OCRBandingTests 8"
+case_ "--suite with xcodebuild failing fails" 1 true "$runtimes_17_18" "$devices_17_18" "$suite_out" 65 "exit 65"
+ARGS="--suite OCRBandingTests 0"
+case_ "--suite with floor 0 is a usage error" 1 true "$runtimes_17_18" "$devices_17_18" "$suite_out" 0 "usage"
+ARGS="--suite OCRBandingTests 8 --skip MaskDifferentialTests"
+case_ "--suite and --skip together is a usage error" 1 true "$runtimes_17_18" "$devices_17_18" "$suite_out" 0 "usage"
+unset ARGS
 
 echo "passed: $pass  failed: $fail"
 [ "$fail" -eq 0 ]
