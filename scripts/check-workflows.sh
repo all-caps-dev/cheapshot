@@ -47,13 +47,13 @@ grep -q 'npm publish --provenance' $n || { echo "npm-publish.yml must publish wi
 grep -q 'runs-on: ubuntu-latest' $n || { echo "npm-publish.yml must run on a GitHub-hosted runner"; exit 1; }
 if grep -q 'NODE_AUTH_TOKEN\|NPM_TOKEN' $n; then echo "npm-publish.yml must not use a stored npm token"; exit 1; fi
 # CHE-136: the redact engine's per-suite floors run in the macOS test-core job (gating) and in the
-# windows-core job (gating once `windows-core` joins the `gating` list below). A step with
+# windows-core job (gating too, both in the `gating` list below). A step with
 # continue-on-error, an if: (on the step or the job) or extra shell around the script does not gate. CHE-135: the test-core job has a time limit, so a hung
 # test cannot hold the runner for the 6-hour default.
 ruby -ryaml -e '
   y = begin; YAML.load_file(ARGV[0], aliases: true); rescue ArgumentError; YAML.load_file(ARGV[0]); end
   script = "scripts/check-redact-portable-tests.sh"
-  gating = %w[test-core]
+  gating = %w[test-core windows-core]
   bad = []
   gate = "${{ !cancelled() && (needs.changes.result != \x27success\x27 || needs.changes.outputs.code != \x27false\x27) }}"
   bad << "test-core: must need the changes job" unless y.dig("jobs", "test-core", "needs") == "changes"
