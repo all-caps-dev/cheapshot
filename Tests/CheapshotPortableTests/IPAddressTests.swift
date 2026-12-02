@@ -132,12 +132,12 @@ final class IPAddressTests: XCTestCase {
         }
     }
 
-    func testEUI64IsNotIPv6() {
-        // CHE-239 gap 5: eight colon-separated pairs of hex digits are an EUI-64 (a hardware id),
-        // not an address. A real address has a group of three or four digits or a "::".
-        for s in ["eui 02:1a:2b:ff:fe:3c:4d:5e", "guid 00:11:22:33:44:55:66:77", "id AA:BB:CC:FF:FE:DD:EE:FF"] {
-            XCTAssertEqual(r(s), s, s)
-        }
+    func testEUI64StillRedacts() {
+        // CHE-239 gap 5, kept as a false positive on purpose: an EUI-64 has the shape of an
+        // address, and a modified EUI-64 (ff:fe in the middle) carries the device MAC, so
+        // exempting it would leak. An explicit label must not change that either.
+        XCTAssertEqual(r("eui 02:1a:2b:ff:fe:3c:4d:5e"), "eui [IPV6]")
+        XCTAssertEqual(r("IPv6:2a:1b:3c:4d:5e:6f:7a:8b"), "IPv6:[IPV6]")
         XCTAssertEqual(r("a 2001:db8:1:2:3:4:5:6"), "a [IPV6]", "short groups are fine when one is long")
         XCTAssertEqual(r("a 1:2:3:4:5:6:7:8"), "a [IPV6]", "single-digit groups are not an EUI-64")
         XCTAssertEqual(r("a 2a:1b:3c:4d:5e:6f::1"), "a [IPV6]", "a :: makes it an address")
@@ -164,7 +164,6 @@ final class IPAddressTests: XCTestCase {
         XCTAssertTrue(Validators.ipv6("2001::db8"))
         XCTAssertFalse(Validators.ipv6("1::2"), "two short groups read as a slice")
         XCTAssertFalse(Validators.ipv6("Face::Add"), "mixed case is code, not an address")
-        XCTAssertFalse(Validators.ipv6("02:1a:2b:ff:fe:3c:4d:5e"), "eight two-digit pairs are an EUI-64")
-        XCTAssertTrue(Validators.ipv6("02:1a:2b:ff:fe:3c:4d:5e0"), "one longer group makes it an address")
+        XCTAssertTrue(Validators.ipv6("02:1a:2b:ff:fe:3c:4d:5e"), "an EUI-64 is redacted: it can carry a MAC")
     }
 }
