@@ -92,37 +92,35 @@ ruby -ryaml -e '
   bad << "test: needs timeout-minutes, a whole number from 1 to 60" unless t.is_a?(Integer) && t >= 1 && t <= 60
   abort("ci.yml: " + bad.join("; ")) unless bad.empty?
 ' .github/workflows/ci.yml
-# CHE-226: the slowest macOS suites run in the test-slow matrix, and `test` skips exactly those
-# suites. A suite in one list but not the other would run twice or not at all; test-slow gates
-# like `test` (same docs-only if:, no continue-on-error) and has its own time limit.
+# CHE-226: the slowest macOS suites run in the test-slow-* jobs, one suite each, and `test` skips
+# exactly those suites. A suite in one list but not the other would run twice or not at all; each
+# test-slow job gates like `test` (same docs-only if:, no continue-on-error) and has a time limit.
 ruby -ryaml -e '
   y = begin; YAML.load_file(ARGV[0], aliases: true); rescue ArgumentError; YAML.load_file(ARGV[0]); end
   bad = []
   gate = "${{ !cancelled() && (needs.changes.result != \x27success\x27 || needs.changes.outputs.code != \x27false\x27) }}"
-  j = y.dig("jobs", "test-slow")
-  if j.nil?
-    bad << "test-slow: job missing"
-  else
-    suites = j.dig("strategy", "matrix", "suite")
-    ok = suites.is_a?(Array) && !suites.empty? && suites.all? { |x| x.is_a?(String) && x.match?(/\A[A-Za-z0-9_]+\z/) }
-    bad << "test-slow: strategy.matrix.suite must list suite names" unless ok
-    bad << "test-slow: must need the changes job" unless j["needs"] == "changes"
-    bad << "test-slow: job-level if: must be the docs-only gate of test" unless j["if"] == gate
-    bad << "test-slow: job-level continue-on-error" if j.key?("continue-on-error") && j["continue-on-error"] != false
-    bad << "test-slow: matrix must not continue on error" if j.dig("strategy", "continue-on-error")
+  jobs = (y["jobs"] || {}).select { |k, _| k.start_with?("test-slow") }
+  bad << "test-slow-*: no such jobs" if jobs.empty?
+  suites = []
+  jobs.each do |name, j|
+    bad << "#{name}: must not be a matrix (a skipped matrix job reports under the unexpanded name)" if j.key?("strategy")
+    bad << "#{name}: must need the changes job" unless j["needs"] == "changes"
+    bad << "#{name}: job-level if: must be the docs-only gate of test" unless j["if"] == gate
+    bad << "#{name}: job-level continue-on-error" if j.key?("continue-on-error") && j["continue-on-error"] != false
     t = j["timeout-minutes"]
-    bad << "test-slow: needs timeout-minutes, a whole number from 1 to 60" unless t.is_a?(Integer) && t >= 1 && t <= 60
-    want = "swift test --filter \"CheapshotCoreTests\\.${{ matrix.suite }}/\""
+    bad << "#{name}: needs timeout-minutes, a whole number from 1 to 60" unless t.is_a?(Integer) && t >= 1 && t <= 60
     runs = (j["steps"] || []).select { |s| s["run"].to_s.include?("swift test") }
-    bad << "test-slow: needs exactly one step that runs: #{want}" unless runs.size == 1 && runs[0]["run"].to_s.strip == want
+    m = runs.size == 1 && runs[0]["run"].to_s.strip.match(/\Aswift test --filter "CheapshotCoreTests\\\.([A-Za-z0-9_]+)\/"\z/)
+    if m then suites << m[1] else bad << "#{name}: needs exactly one step that runs swift test --filter \"CheapshotCoreTests\\.<Suite>/\"" end
     runs.each do |s|
-      bad << "test-slow: the swift test step must gate (no continue-on-error, no if:)" if s.key?("if") || (s.key?("continue-on-error") && s["continue-on-error"] != false)
+      bad << "#{name}: the swift test step must gate (no continue-on-error, no if:)" if s.key?("if") || (s.key?("continue-on-error") && s["continue-on-error"] != false)
     end
-    if ok
-      skip = "swift test --skip \x27CheapshotCoreTests\\.(#{suites.join("|")})/\x27"
-      tr = (y.dig("jobs", "test", "steps") || []).select { |s| s["run"].to_s.include?("swift test") }
-      bad << "test: needs exactly one swift test step, and it must run: #{skip}" unless tr.size == 1 && tr[0]["run"].to_s.strip == skip
-    end
+  end
+  bad << "test-slow-*: each suite once" unless suites.uniq.size == suites.size
+  unless suites.empty?
+    skip = "swift test --skip \x27CheapshotCoreTests\\.(#{suites.join("|")})/\x27"
+    tr = (y.dig("jobs", "test", "steps") || []).select { |s| s["run"].to_s.include?("swift test") }
+    bad << "test: needs exactly one swift test step, and it must run: #{skip}" unless tr.size == 1 && tr[0]["run"].to_s.strip == skip
   end
   abort("ci.yml: " + bad.join("; ")) unless bad.empty?
 ' .github/workflows/ci.yml

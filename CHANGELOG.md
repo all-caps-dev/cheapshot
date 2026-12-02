@@ -20,7 +20,7 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 
 ### Tests and CI
 
-- The two slowest macOS suites, the banded OCR arms (`OCRBandingTests`) and the mask differential arms (`MaskDifferentialTests`), run in their own gating `test-slow` matrix job, one runner each, beside the macOS `test` job, which now skips them (CHE-226). With them, `test` took 51 of its 60 minutes on main. `scripts/check-workflows.sh` fails when the skip list and the matrix differ, so a suite cannot drop out of CI or run twice.
+- The two slowest macOS suites, the banded OCR arms (`OCRBandingTests`) and the mask differential arms (`MaskDifferentialTests`), run in their own gating jobs, `test-slow-banding` and `test-slow-mask`, beside the macOS `test` job, which now skips them (CHE-226). With them, `test` took 51 of its 60 minutes on main. `scripts/check-workflows.sh` fails when the skip list and those jobs differ, so a suite cannot drop out of CI or run twice.
 
 ## 0.6.6 (2026-11-30)
 
