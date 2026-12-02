@@ -330,4 +330,125 @@ final class PipelineTests: XCTestCase {
         try #"{"version": 2, "preset": "secrets-only", "disabled": ["SECRET"]}"#.write(to: v2, atomically: true, encoding: .utf8)
         XCTAssertEqual(try Pipeline.redactor(rules: .init(url: v2, named: true)) { warnings.append($0) }.rules.count, Rule.builtin.count)
     }
+
+    // MARK: - one entry point (CS-13)
+
+    /// A one-page PDF with a real text layer, so the PDF lane reads it rather than OCR.
+    func pdfFile(_ rows: [String], _ name: String = "doc.pdf") throws -> URL {
+        let url = tmp.appendingPathComponent(name)
+        var box = CGRect(x: 0, y: 0, width: 612, height: 792)
+        let ctx = try XCTUnwrap(CGContext(url as CFURL, mediaBox: &box, nil))
+        ctx.beginPDFPage(nil)
+        for (i, s) in rows.enumerated() {
+            let attr = NSAttributedString(string: s, attributes: [kCTFontAttributeName as NSAttributedString.Key:
+                                                                     CTFontCreateWithName("Helvetica" as CFString, 12, nil)])
+            ctx.textPosition = CGPoint(x: 72, y: 700 - CGFloat(i) * 20)
+            CTLineDraw(CTLineCreateWithAttributedString(attr), ctx)
+        }
+        ctx.endPDFPage()
+        ctx.closePDF()
+        return url
+    }
+
+    func textFile(_ body: String, _ name: String) throws -> URL {
+        let url = tmp.appendingPathComponent(name)
+        try body.write(to: url, atomically: true, encoding: .utf8)
+        return url
+    }
+
+    /// The rule the CLI uses for PDFs is the file's own type, so the same name decides it here:
+    /// .pdf is a PDF, an image type is an image, a text type is text, and nothing else is known.
+    func testKindOfPathFollowsTheContentType() throws {
+        XCTAssertEqual(Pipeline.kind(ofPath: tmp.appendingPathComponent("shot.png").path), .image)
+        XCTAssertEqual(Pipeline.kind(ofPath: tmp.appendingPathComponent("shot.PNG").path), .image)
+        XCTAssertEqual(Pipeline.kind(ofPath: tmp.appendingPathComponent("photo.jpeg").path), .image)
+        XCTAssertEqual(Pipeline.kind(ofPath: tmp.appendingPathComponent("doc.pdf").path), .pdf)
+        XCTAssertEqual(Pipeline.kind(ofPath: tmp.appendingPathComponent("DOC.PDF").path), .pdf)
+        XCTAssertEqual(Pipeline.kind(ofPath: tmp.appendingPathComponent("notes.txt").path), .text)
+        XCTAssertEqual(Pipeline.kind(ofPath: tmp.appendingPathComponent("README.md").path), .text)
+        XCTAssertEqual(Pipeline.kind(ofPath: tmp.appendingPathComponent("blob.bin").path), nil)
+        XCTAssertEqual(Pipeline.kind(ofPath: tmp.appendingPathComponent("no-extension").path), nil)
+    }
+
+    func testReadDispatchesAnImageToTheImageReader() throws {
+        let url = try pngFile(try textImage())
+        guard case .image(let r) = try Pipeline.read(path: url.path, redaction: .redact(Redactor()), minConfidence: 0.3) else {
+            return XCTFail("a .png must dispatch to the image reader")
+        }
+        XCTAssertTrue(r.redacted)
+        XCTAssertTrue(r.text.contains("[EMAIL]"), r.text)
+        XCTAssertFalse(r.text.contains(Self.fakeMail))
+        XCTAssertFalse(r.lines.isEmpty)
+        XCTAssertEqual(r.imageTokens, Tokens.image(width: r.width, height: r.height))
+    }
+
+    func testReadDispatchesAPDFToThePDFReader() throws {
+        let url = try pdfFile(["acct 12345678 on page one"])
+        guard case .pdf(let r) = try Pipeline.read(path: url.path, redaction: .redact(Redactor()), minConfidence: 0.3) else {
+            return XCTFail("a .pdf must dispatch to the PDF reader")
+        }
+        XCTAssertTrue(r.redacted)
+        XCTAssertTrue(r.text.contains("[BANK_ACCT]"), r.text)
+        XCTAssertEqual(r.document.pageCount, 1)
+    }
+
+    func testReadDispatchesTextToTheTextReader() throws {
+        let url = try textFile("mail \(Self.fakeMail)\n", "notes.txt")
+        guard case .text(let r) = try Pipeline.read(path: url.path, redaction: .redact(Redactor()), minConfidence: 0.3) else {
+            return XCTFail("a .txt must dispatch to the text reader")
+        }
+        XCTAssertEqual(r.text, "mail [EMAIL]", "one trailing newline is dropped, the rest redacted")
+        XCTAssertTrue(r.redacted)
+        XCTAssertEqual(r.textTokens, Tokens.text(r.text))
+        XCTAssertEqual(r.report.counts["EMAIL"], 1)
+    }
+
+    func testRawIsAskedForByNameThroughTheDispatcher() throws {
+        let url = try pngFile(try textImage())
+        guard case .image(let r) = try Pipeline.read(path: url.path, redaction: .raw, minConfidence: 0.3) else {
+            return XCTFail("a .png must dispatch to the image reader")
+        }
+        XCTAssertFalse(r.redacted)
+        XCTAssertTrue(r.text.contains(Self.fakeMail), "raw means the text as read: \(r.text)")
+    }
+
+    /// An unknown type is an error. It is never read as raw text just because nothing else fit.
+    func testUnknownTypeIsAnErrorAndIsNeverReadAsText() throws {
+        let url = try textFile("acct 12345678\n", "blob.bin")
+        XCTAssertThrowsError(try Pipeline.read(path: url.path, redaction: .redact(Redactor()), minConfidence: 0.3)) { error in
+            XCTAssertEqual(error as? Pipeline.ReadError, .unknownType)
+        }
+        let bare = try textFile("acct 12345678\n", "no-extension")
+        XCTAssertThrowsError(try Pipeline.read(path: bare.path, redaction: .redact(Redactor()), minConfidence: 0.3)) { error in
+            XCTAssertEqual(error as? Pipeline.ReadError, .unknownType)
+        }
+    }
+
+    /// A file whose type says image stays an image read even when it is really text: today's CLI
+    /// calls junk.png unreadable, and it must not turn into text here.
+    func testABrokenImageStaysAnErrorAndNeverFallsBackToText() throws {
+        let url = try textFile("not an image\n", "junk.png")
+        XCTAssertThrowsError(try Pipeline.read(path: url.path, redaction: .redact(Redactor()), minConfidence: 0.3)) { error in
+            XCTAssertEqual(error as? Pipeline.ReadError, .unreadableImage)
+        }
+    }
+
+    /// A text type that is not UTF-8 is an error too, not a lossy decode.
+    func testTextThatIsNotUTF8IsAnError() throws {
+        let url = tmp.appendingPathComponent("bad.txt")
+        try Data([0xff, 0xfe, 0x41]).write(to: url)
+        XCTAssertThrowsError(try Pipeline.read(path: url.path, redaction: .redact(Redactor()), minConfidence: 0.3)) { error in
+            XCTAssertEqual(error as? Pipeline.ReadError, .unreadableText)
+        }
+    }
+
+    /// The name decides, as it does in the CLI: a text file named .pdf is a PDF and fails as one,
+    /// it is not quietly read as text.
+    func testATextFileNamedPDFIsStillAPDF() throws {
+        let url = try textFile("acct 12345678\n", "fake.pdf")
+        XCTAssertThrowsError(try Pipeline.read(path: url.path, redaction: .redact(Redactor()), minConfidence: 0.3)) { error in
+            XCTAssertNotEqual(error as? Pipeline.ReadError, .unknownType)
+            XCTAssertNotEqual(error as? Pipeline.ReadError, .unreadableText)
+        }
+    }
 }

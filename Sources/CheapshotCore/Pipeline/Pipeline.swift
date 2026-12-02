@@ -8,6 +8,7 @@
 // results into its text or --json output, the app into a window.
 import Foundation
 import CoreGraphics
+import UniformTypeIdentifiers
 
 public enum Pipeline {
 
@@ -179,8 +180,16 @@ public enum Pipeline {
     public enum ReadError: Error, Equatable, CustomStringConvertible {
         /// The file or bytes are not an image ImageLoader can decode.
         case unreadableImage
+        /// ``kind(ofPath:)`` found no content type it reads (``read(path:redaction:minConfidence:pages:forceOCR:)``).
+        case unknownType
+        /// A text-typed file that is not UTF-8.
+        case unreadableText
         public var description: String {
-            switch self { case .unreadableImage: return "cannot read image" }
+            switch self {
+            case .unreadableImage: return "cannot read image"
+            case .unknownType: return "unknown file type"
+            case .unreadableText: return "cannot read text"
+            }
         }
     }
 
@@ -489,6 +498,66 @@ public enum Pipeline {
         let doc = redactPages(read, matching: text, with: redaction)
         return PDFRead(document: doc, text: text, report: report, imageTokens: it, textTokens: Tokens.text(text),
                        redacted: redaction.isRedacting)
+    }
+
+    // MARK: - one entry point: which reader
+
+    /// What a path holds, from its content type. This is the CLI's rule in one place: a `.pdf`
+    /// name is a PDF, an image type is an image, a text type is text (the CLI's --text lane), and
+    /// anything else is unknown.
+    ///
+    /// The type comes from the name, not from sniffing the bytes, which is what the CLI has always
+    /// done (its file lane chose PDFs by `.pdf`). So a file with no extension, or one whose
+    /// extension the system does not know, is unknown even when it holds an image. A name that
+    /// says image stays an image read even when the bytes are not one: that read then fails with
+    /// ``ReadError/unreadableImage`` instead of falling through to text, which is how a junk.png
+    /// has always failed.
+    public enum InputKind: Equatable {
+        case image, pdf, text
+    }
+
+    public static func kind(ofPath path: String) -> InputKind? {
+        let ext = (path as NSString).pathExtension.lowercased()
+        guard !ext.isEmpty, let type = UTType(filenameExtension: ext) else { return nil }
+        if type.conforms(to: .pdf) { return .pdf }
+        if type.conforms(to: .image) { return .image }
+        if type.conforms(to: .text) { return .text }
+        return nil
+    }
+
+    /// What ``read(path:redaction:minConfidence:pages:forceOCR:)`` read.
+    public enum ReadResult {
+        case image(ImageRead)
+        case pdf(PDFRead)
+        case text(TextRead)
+    }
+
+    /// The one entry point: reads `path` with the reader its content type calls for, so a caller
+    /// cannot pick the wrong one and the apps cannot drift from the CLI. An unknown type throws
+    /// ``ReadError/unknownType``; it is never read as raw text just because nothing else fit.
+    ///
+    /// `pages` and `forceOCR` apply to a PDF and are ignored for the other kinds, the way the CLI
+    /// refuses `--pages` on anything else before it gets here.
+    public static func read(path: String, redaction: Redaction, minConfidence: Float,
+                            pages: ClosedRange<Int>? = nil, forceOCR: Bool = false) throws -> ReadResult {
+        switch kind(ofPath: path) {
+        case .image:
+            return .image(try readImage(path: path, redaction: redaction, minConfidence: minConfidence))
+        case .pdf:
+            return .pdf(try readPDF(url: URL(fileURLWithPath: path), pages: pages,
+                                    minConfidence: minConfidence, forceOCR: forceOCR, redaction: redaction))
+        case .text:
+            return .text(try readTextFile(path: path, redaction: redaction))
+        case nil:
+            throw ReadError.unknownType
+        }
+    }
+
+    /// Redacts a text file, or throws ``ReadError/unreadableText`` when it is not UTF-8. The
+    /// CLI's --text lane refuses the same files with "cannot read".
+    public static func readTextFile(path: String, redaction: Redaction) throws -> TextRead {
+        guard let raw = try? String(contentsOfFile: path, encoding: .utf8) else { throw ReadError.unreadableText }
+        return readText(raw, redaction: redaction)
     }
 
     // MARK: - totals and the ledger
