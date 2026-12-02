@@ -46,7 +46,7 @@ final class RuleFileV2Tests: XCTestCase {
             XCTAssertEqual(c.version, 2)
             XCTAssertEqual(c.preset, "client-share")
             XCTAssertEqual(c.disabled, ["IPV4", "IBAN", "ROUTING", "CARD", "BANK_ACCT"])
-            XCTAssertEqual(c.userPresets, ["client-share": ["IPV4", "EMAIL"]])
+            XCTAssertEqual(c.userPresets, ["client-share": ["IPV6", "IPV4", "EMAIL"]])
             XCTAssertEqual(c.customRules.map(\.name), ["EMPLOYEE_ID", "PLAIN"], "enabled: false skips a rule; missing means on")
             XCTAssertEqual(w, [])
         }

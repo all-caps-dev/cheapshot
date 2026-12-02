@@ -85,6 +85,7 @@ public enum RuleCatalog {
         e("BANK_ACCT", .financial, "Bank account number", "Account numbers next to an account word or a routing number."),
         e("PHONE", .personal, "Phone number", "North American and international (+country) phone numbers."),
         e("TOKEN", .credentials, "Random-looking token", "Long mixed-case strings that look random, the catch-all for keys with no known prefix."),
+        e("IPV6", .network, "IPv6 address", "IPv6 addresses, full, compressed (fe80::1) and v4-mapped (::ffff:10.0.0.1)."),
         e("IPV4", .network, "IPv4 address", "IPv4 addresses, including ones OCR read with spaces or middle dots."),
     ]
 
