@@ -1,0 +1,8 @@
+inet 10.10.1.20 netmask 255.255.255.0
+inet6 2001:0db8:85a3:0000:0000:8a2e:0370:7334 prefixlen 64
+inet6 fe80::1c2b:3d4e:5f60:7182%en0 scopeid 0x6
+peer [2001:db8::42]:51820 handshake ok
+mapped ::ffff:192.168.1.10 from 100.101.102.103
+TrueNAS - 10.10.1....
+cheapshot version 1.2.3.4, build 10.0.19041.1, oid 1.3.6.1.4.1
+uptime 12:34:56, mac aa:bb:cc:dd:ee:ff, slice a[::2], loopback ::1

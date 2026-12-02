@@ -108,6 +108,15 @@ public struct Rule: Sendable {
         return key + gap + numericOnlyAfterPassword + value
     }
 
+    /// IPV6 candidates: a hex group or a lone colon, then one to seven `:group` (a group may be
+    /// empty, for `::`), then an optional dotted-quad tail right after a colon. Everything a real
+    /// address can be fits; ``Validators/ipv6(_:)`` throws out what is not one (12:34:56).
+    private static let ipv6Candidate: String = {
+        let octet = #"(?:25[0-5]|2[0-4]\d|1?\d?\d)"#
+        return #"(?<![\w.])(?<![0-9A-Fa-f:]:)(?:[0-9A-Fa-f]{1,4}|:)(?::[0-9A-Fa-f]{0,4}){1,7}"#
+            + "(?:(?<=:)" + octet + #"(?:\."# + octet + "){3})?" + #"(?![\w:]|\.\d)"#
+    }()
+
     /// Ordered most specific first, so a key is not eaten by a looser rule. The validators are
     /// passed as non-capturing closures: an unapplied reference to a static method is not a
     /// `@Sendable` function value, even when the method is pure.
@@ -283,7 +292,20 @@ public struct Rule: Sendable {
         Rule(name: "PHONE",       pattern: #"(?<![\w+])\+[1-9]\d{0,2}(?:[ \-.]?\(?\d{1,4}\)?){2,5}(?!\d)"#, options: [],
              validator: { Validators.internationalPhone($0) }, retryShorter: true),
         Rule(name: "TOKEN",       pattern: #"(?<![A-Za-z0-9_\-+/=.])(?=[A-Za-z0-9_\-+/=.]*[a-z])(?=[A-Za-z0-9_\-+/=.]*[A-Z])[A-Za-z0-9_\-+/=.]{20,}"#, options: [], validator: { Validators.looksLikeSecret($0) }),
-        Rule(name: "IPV4",        pattern: #"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b"#, options: []),
+        // IPv6 runs before IPv4, so a v4-mapped address (::ffff:192.168.1.10) goes whole as one
+        // IPV6 instead of leaving "::ffff:" in front of an IPV4 token (CHE-237). The pattern
+        // only finds candidates; Validators.ipv6 parses them. The left edge refuses a start
+        // right after a word character, a dot, or a colon that follows a hex digit or a colon,
+        // so a run of nine groups is never redacted from its second group and "IPv6:" glued to
+        // an address is a known miss. The right edge refuses a word character, a colon, or a
+        // dot before a digit; a sentence period and a "%en0" zone or "/64" prefix stay outside.
+        Rule(name: "IPV6",        pattern: ipv6Candidate, options: [], validator: { Validators.ipv6($0) }),
+        // Every complete dotted quad, public or private (Ryan, CHE-237: "a full ipv4 and ipv6
+        // should be redacted"). Not a quad that sits inside a longer dotted run (1.2.3.4.5, an
+        // OID, 10.0.19041.1) and not one right after a version word (version 1.2.3.4, build
+        // 10.0.0.1, ver=4.0.2.1); "v1.2.3.4" already fails the \b. An address cut off by OCR
+        // ("10.10.1....") has three parts and stays.
+        Rule(name: "IPV4",        pattern: #"\b(?=\d)(?<!\d\.)(?<!(?i:\b(?:v|ver|version|build|release|rev|firmware|fw))[ \t]{0,2}[:=]?[ \t]{0,2})(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b(?!\.\d)"#, options: []),
         // Vision reads the dots of a small-font address as single spaces or middle dots
         // ("100 102 55 50"). Same name so the counts merge. Octets are range-checked by the
         // regex; the validator refuses four single digits ("1 2 3 4"), which is prose or a

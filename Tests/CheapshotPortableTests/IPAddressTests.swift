@@ -1,0 +1,87 @@
+// Swift. CHE-237 (Ryan, 2026-12-01: "a full ipv4 and ipv6 should be redacted"): every complete
+// IPv4 and IPv6 address goes, public or private; a cut-off one stays; version strings stay.
+import XCTest
+@testable import CheapshotPortable
+
+final class IPAddressTests: XCTestCase {
+    private func r(_ s: String) -> String { Redactor().redact(s).text }
+
+    func testFullIPv4PublicAndPrivateIsRedacted() {
+        for ip in ["10.10.1.20", "172.16.0.1", "192.168.1.10", "100.101.102.103", "8.8.8.8", "203.0.113.7"] {
+            XCTAssertEqual(r("host \(ip) up"), "host [IPV4] up", ip)
+        }
+        XCTAssertEqual(r("ping 10.0.0.1."), "ping [IPV4].", "a sentence period after an address")
+        XCTAssertEqual(r("http://10.0.0.5:8080/ui"), "http://[IPV4]:8080/ui")
+    }
+
+    func testTruncatedIPv4IsLeftAlone() {
+        XCTAssertEqual(r("TrueNAS - 10.10.1...."), "TrueNAS - 10.10.1....")
+        XCTAssertEqual(r("TrueNAS - 10.10.1…"), "TrueNAS - 10.10.1…")
+        XCTAssertEqual(r("subnet 10.10.1"), "subnet 10.10.1")
+    }
+
+    func testVersionStringsAreNotIPv4() {
+        XCTAssertEqual(r("version 1.2.3.4"), "version 1.2.3.4")
+        XCTAssertEqual(r("Version: 1.2.3.4"), "Version: 1.2.3.4")
+        XCTAssertEqual(r("v1.2.3.4"), "v1.2.3.4")
+        XCTAssertEqual(r("build 10.0.0.1"), "build 10.0.0.1")
+        XCTAssertEqual(r("ver=4.0.2.1"), "ver=4.0.2.1")
+        // A dotted run longer than four parts is a version or an OID, not an address.
+        XCTAssertEqual(r("pkg 1.2.3.4.5"), "pkg 1.2.3.4.5")
+        XCTAssertEqual(r("oid 1.3.6.1.4.1.311"), "oid 1.3.6.1.4.1.311")
+        XCTAssertEqual(r("Windows 10.0.19041.1"), "Windows 10.0.19041.1")
+    }
+
+    func testFullIPv6IsRedacted() {
+        XCTAssertEqual(r("addr 2001:0db8:85a3:0000:0000:8a2e:0370:7334 up"), "addr [IPV6] up")
+        XCTAssertEqual(r("addr 2001:DB8:85A3:0:0:8A2E:370:7334"), "addr [IPV6]")
+        XCTAssertEqual(Redactor().redact("a 2001:db8:1:2:3:4:5:6").report.counts["IPV6"], 1)
+    }
+
+    func testCompressedIPv6IsRedacted() {
+        XCTAssertEqual(r("gw fe80::1"), "gw [IPV6]")
+        XCTAssertEqual(r("net 2001:db8::/32"), "net [IPV6]/32")
+        XCTAssertEqual(r("tailnet fd7a:115c:a1e0::1234:abcd ok"), "tailnet [IPV6] ok")
+        XCTAssertEqual(r("ll fe80::1c2b:3d4e:5f60:7182%en0"), "ll [IPV6]%en0")
+        XCTAssertEqual(r("peer [2001:db8::42]:51820"), "peer [[IPV6]]:51820")
+        XCTAssertEqual(r("route 2001:db8::"), "route [IPV6]")
+        XCTAssertEqual(r("dns ::ffff:abcd"), "dns [IPV6]")
+        XCTAssertEqual(r("addr:fe80::1"), "addr:[IPV6]")
+    }
+
+    func testV4MappedIPv6IsRedactedWhole() {
+        let (text, report) = Redactor().redact("from ::ffff:192.168.1.10 and 64:ff9b::203.0.113.7")
+        XCTAssertEqual(text, "from [IPV6] and [IPV6]")
+        XCTAssertEqual(report.counts["IPV6"], 2)
+        XCTAssertNil(report.counts["IPV4"], "the v4 tail is part of the IPv6 address")
+        XCTAssertEqual(r("x 0:0:0:0:0:ffff:10.1.2.3"), "x [IPV6]")
+    }
+
+    func testIPv6LookalikesAreLeftAlone() {
+        for s in ["uptime 12:34:56", "at 10:30", "12:34:56.789", "mac aa:bb:cc:dd:ee:ff",
+                  "a[::2]", "a[::-1]", "loopback ::1", "any ::", "std::vector", "Foo::Bar",
+                  "A::foo()", "1:2:3:4:5:6:7", "1::2::3", "2001:db8:::1",
+                  "12345::1", "fe80::1:2:3:4:5:6:7:8"] {
+            XCTAssertEqual(r(s), s, s)
+        }
+    }
+
+    func testIPv6StaysOnOneLine() {
+        XCTAssertEqual(r("fe80::\n1"), "fe80::\n1".replacingOccurrences(of: "fe80::", with: "[IPV6]"))
+        XCTAssertEqual(r("2001:db8:\n:1"), "2001:db8:\n:1")
+    }
+
+    func testValidatorIPv6() {
+        XCTAssertTrue(Validators.ipv6("::ffff:1.2.3.4"))
+        XCTAssertTrue(Validators.ipv6("1:2:3:4:5:6:7:8"))
+        XCTAssertTrue(Validators.ipv6("1::"))
+        XCTAssertTrue(Validators.ipv6("::1:2"))
+        XCTAssertFalse(Validators.ipv6("::1"), "a lone group after :: is too short to tell from a slice")
+        XCTAssertFalse(Validators.ipv6("::"))
+        XCTAssertFalse(Validators.ipv6("1:2:3:4:5:6:7:8:9"))
+        XCTAssertFalse(Validators.ipv6("1:2:3:4:5:6:7::8"))
+        XCTAssertFalse(Validators.ipv6("::ffff:256.1.1.1"))
+        XCTAssertFalse(Validators.ipv6("1:2:3:4:5:6:7:1.2.3.4"))
+        XCTAssertFalse(Validators.ipv6("12:34:56"))
+    }
+}
