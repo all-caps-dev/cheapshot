@@ -177,6 +177,11 @@ public struct Options: Equatable {
             return Options(command: .allow(path: args[1]))
         }
         if args.first == "mask" { return try parseMask(Array(args.dropFirst())) }
+        // `cheapshot redact` is not built yet (CHE-75): parseRedact below is its parser, tested on
+        // its own, and nothing runs it. Refuse the word plainly (audit P1 #1 and #2) instead of
+        // reading a file named "redact" or failing on --out-dir as an unknown option. A file
+        // named redact still reads after "--".
+        if args.first == "redact" { throw UsageError(message: redactNotBuilt) }
         if args.first == "--note-passthrough" {
             // Only a fixed set of reasons, never a path, so the ledger cannot collect file names.
             guard args.count == 2, LedgerEntry.passthroughReasons.contains(args[1]) else {
@@ -383,8 +388,13 @@ public struct RulesMark: Equatable {
 // Swift. The argument parser for `cheapshot redact`, built on its own here. The subcommand
 // is wired into `Options.parse` (and given a `Command` case) in the same PR as its Runner
 // dispatch (CHE-75), because Runner switches over every `Command` case: adding the case
-// here alone would not compile. Until then `cheapshot redact ...` reads files as before.
+// here alone would not compile. Until then `Options.parse` refuses `cheapshot redact ...`
+// with `redactNotBuilt`, so its flags (--out-dir, --beside, --on-clash, --dry-run, --quality)
+// are not part of the CLI yet and no doc names them.
 extension Options {
+    /// The usage error for `cheapshot redact ...` until CHE-75 wires the subcommand in.
+    static let redactNotBuilt = "redact is not available yet; for one image, cheapshot mask <image> writes a copy with every redacted line painted black"
+
     /// Where the redacted copies go. There is no default: the caller must pick one.
     public enum RedactDestination: Equatable {
         case outDir(String)   // every copy into this folder

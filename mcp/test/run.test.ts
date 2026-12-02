@@ -11,6 +11,7 @@ const fakeBin = path.resolve(here, "..", "..", "test", "fake-bin", "cheapshot");
 beforeEach(() => {
   process.env.CHEAPSHOT_BIN = fakeBin;
   delete process.env.FAKE_EXIT;
+  delete process.env.FAKE_SLEEP;
 });
 
 test("run: exit 0 resolves with the JSON on stdout", async () => {
@@ -94,5 +95,57 @@ test("run: a current binary takes --all-rules with no retry; other exit 2 errors
     delete process.env.FAKE_LOG;
     delete process.env.FAKE_STDERR;
     delete process.env.FAKE_EXIT;
+  }
+});
+
+test("run: a run past the timeout is stopped and says so (audit P1 #6)", async () => {
+  process.env.FAKE_SLEEP = "3";
+  const started = Date.now();
+  const r = await runCheapshot(["--json", "/tmp/shot.png"], 300);
+  assert.ok(Date.now() - started < 2500, "the run was not stopped at the timeout");
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /timed out after 0.3 s and was stopped/);
+});
+
+test("run: the timeout stops the child's own children too", async () => {
+  // The fake waits in a child `sleep`; FAKE_PIDS records both pids and "done" only if the sleep ran out.
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const pids = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "csmcp-")), "pids");
+  process.env.FAKE_SLEEP = "3";
+  process.env.FAKE_PIDS = pids;
+  try {
+    await runCheapshot(["--json", "/tmp/shot.png"], 300);
+    await new Promise((r) => setTimeout(r, 200));
+    const [, sleepPid] = fs.readFileSync(pids, "utf8").trim().split("\n")[0].split(" ").map(Number);
+    assert.throws(() => process.kill(sleepPid, 0), /ESRCH/, "the fake's sleep child outlived the timeout");
+  } finally {
+    delete process.env.FAKE_PIDS;
+  }
+});
+
+test("run: a timed-out binary that exits 0 on SIGTERM is still an error", async () => {
+  process.env.FAKE_SLEEP = "3";
+  process.env.FAKE_TERM_EXIT0 = "1";
+  try {
+    const r = await runCheapshot(["--json", "/tmp/shot.png"], 300);
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /timed out after 0.3 s/);
+  } finally {
+    delete process.env.FAKE_TERM_EXIT0;
+  }
+});
+
+test("run: a timed-out binary that ignores SIGTERM is killed after the grace period", async () => {
+  process.env.FAKE_SLEEP = "5";
+  process.env.FAKE_TERM_IGNORE = "1";
+  try {
+    const started = Date.now();
+    const r = await runCheapshot(["--json", "/tmp/shot.png"], 300, 300);
+    assert.ok(Date.now() - started < 3000, "SIGKILL did not follow the ignored SIGTERM");
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /timed out after 0.3 s/);
+  } finally {
+    delete process.env.FAKE_TERM_IGNORE;
   }
 });

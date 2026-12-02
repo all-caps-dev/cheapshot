@@ -1,0 +1,4 @@
+vault service hv⟦⟧s.E2MdEiOGb67qhIBUQiPGI0xa7WMawQYZStGuKua6iZ1ngzSqsFD8DzpDdZRFL6gcsk9fE731cX4ii7BsZvx7OYBt6cUOufB
+vault batch hv⟦⟧b.px8udlQ69h0G44GxwjgaKMQo9QXCix2IK6mVGTo1ubuSdSos7qlyad28EdiTEANBDJVJPgtAu3ORwY5w6dYdKQXyBV2pjZObQbg0
+vault recovery hv⟦⟧r.hhVEkiHCdvpEcMQqXe2DlDyX7QP80uhX4WjF2Vai6545Sl3DykfCHwNjrwZVdGmffwkTOJcs5i9repFsdnH3xO9B4oYG
+too short for the rule: hvs.abc and the bare prefix hvs. alone
