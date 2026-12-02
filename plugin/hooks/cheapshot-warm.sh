@@ -1,0 +1,58 @@
+#!/bin/sh
+# cheapshot warm-up hook (POSIX sh), for SessionStart and UserPromptSubmit. Argument: the event,
+# "session" or "prompt". Input: the hook JSON on stdin. Output: none, ever, and exit 0.
+#
+# Why: macOS Vision goes cold after a few idle minutes, and a cold read takes 25 to 41 s, more
+# than the Read hook's 25 s read budget (OCR.readBudget, CHE-201), so the first image read after
+# a pause can be refused as "took too long". A warm read takes 0.2 to 0.6 s. This hook reads one
+# small bundled image (warm-up.png, about 1.5 KB, one line of text) in the background, so Vision
+# has its models loaded before the agent reads a real image. The cold refusal in the Read hook
+# stays as the backstop.
+#
+# Ported from the cheapshot-paste mod (its warmUp and warmIfStale, 2026-11-22): at most one
+# warm-up every 90 s (measured there: warm after 30, 60 and 120 s idle, cold at 240 s), session
+# start and prompts share the throttle, and a prompt with an image skips it. Differences: the
+# throttle is one stamp file per user, not a per-session clock, so it holds across sessions; and
+# there is no lockf, so a warm-up that is still loading when the Read hook runs can make that read
+# slower (two cold runs take turns compiling), which the Read hook's refusal then covers.
+#
+# - The stamp is "$TMPDIR/cheapshot-<uid>/warm.stamp" (/tmp when TMPDIR is unset): epoch seconds
+#   of the last warm-up start. The folder is made 0700; a folder that is a symlink or not ours
+#   turns the warm-up off rather than writing through it.
+# - The run is `cheapshot --json --no-ledger <png>`, started in the background with every stream
+#   redirected, so this hook returns at once (Claude Code waits on a hook's open stdout, hooks.md)
+#   and the run never shows in the ledger. The binary's own 25 s read budget ends a hung run.
+# - A prompt counts as having an image when its text holds "[Image #" (a pasted image's
+#   placeholder) or "[Attached image" (T3 Code's attachment line). Matched on the raw JSON, so
+#   jq is not needed.
+# - CHEAPSHOT_NO_WARM=1 turns it off. No cheapshot on PATH also means no warm-up.
+set -u
+input=$(cat)
+[ "${CHEAPSHOT_NO_WARM:-0}" = "1" ] && exit 0
+if [ "${1:-}" = prompt ]; then
+  case "$input" in *'[Image #'*|*'[Attached image'*) exit 0 ;; esac
+fi
+command -v cheapshot >/dev/null 2>&1 || exit 0
+png="$(cd "$(dirname "$0")" && pwd)/warm-up.png"
+[ -f "$png" ] || exit 0
+
+every=90
+base=${TMPDIR:-/tmp}
+dir="${base%/}/cheapshot-$(id -u)"
+mkdir -m 700 "$dir" 2>/dev/null
+# Only a real folder owned by this user: never write the stamp through a link someone planted.
+{ [ -d "$dir" ] && [ ! -L "$dir" ] && [ -O "$dir" ]; } || exit 0
+stamp="$dir/warm.stamp"
+now=$(date +%s)
+last=$(cat "$stamp" 2>/dev/null)
+case "$last" in
+  ''|*[!0-9]*) ;;
+  # A stamp from the future (the clock went back) counts as stale.
+  *) [ "$last" -le "$now" ] && [ $((now - last)) -lt "$every" ] && exit 0 ;;
+esac
+printf '%s\n' "$now" > "$stamp" 2>/dev/null || exit 0
+
+# The subshell's background job is reparented when the subshell exits, so nothing here waits on
+# it; with stdin, stdout and stderr all on /dev/null, Claude Code is not held open by it either.
+( cheapshot --json --no-ledger "$png" </dev/null >/dev/null 2>&1 & ) </dev/null >/dev/null 2>&1
+exit 0

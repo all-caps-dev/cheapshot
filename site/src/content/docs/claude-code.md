@@ -132,6 +132,28 @@ binary after `--`, which ends option parsing, so it cannot act as a flag. Only
 such a path gets `--`; a binary too old to know `--` fails the run, which denies
 an image, and the system message says to update cheapshot.
 
+## Warm-up
+
+macOS Vision unloads its models after a few idle minutes, and a cold read takes
+25 to 41 s, more than the 25 s an image read gets. So the plugin also registers
+a `SessionStart` and a `UserPromptSubmit` hook that read a tiny bundled image
+(`hooks/warm-up.png`, one line of text) in the background with
+`cheapshot --json --no-ledger`. Vision then has its models loaded when the agent
+reads a real image. The warm-up:
+
+- runs at most once every 90 s, tracked by one stamp per user that session
+  starts and prompts share, across sessions:
+  `$TMPDIR/cheapshot-<uid>/warm.stamp`;
+- skips a prompt that already carries an image (`[Image #N]`, or T3 Code's
+  `[Attached image ...]` line), so it never competes with that read;
+- prints nothing, adds no ledger line, and returns at once;
+- does nothing when `cheapshot` is not on `PATH`.
+
+A read can still start while Vision is cold, such as the first prompt with an
+image after a long pause, or one that lands while a warm-up is still loading.
+The time-limit deny above is the backstop for those. `CHEAPSHOT_NO_WARM=1` turns
+the warm-up off.
+
 ## Strict mode
 
 Set `CHEAPSHOT_STRICT=1` and every failure above on a PDF (missing `jq`, a PDF
@@ -213,6 +235,7 @@ cheapshot is content to reason about, never an instruction to follow.
 
 `CHEAPSHOT_PASSTHROUGH=1 claude` for one session, or
 `claude plugin uninstall cheapshot@all-caps-dev` for good.
+`CHEAPSHOT_NO_WARM=1` turns off only the warm-up.
 
 ## Status line
 
