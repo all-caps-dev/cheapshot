@@ -1,10 +1,10 @@
 #!/bin/sh
 # Runs the redact engine's portable tests (decision table, blank check, image formats, defaults,
-# and later the JPEG and PNG scrubbers and output naming) and fails unless they really ran:
+# the JPEG and PNG scrubbers, the JPEG scan verifier, output naming) and fails unless they really ran:
 # swift test exits 0 when a filter matches nothing, so the exit code alone proves nothing.
 # Each suite has its own floor, so a whole suite going missing fails even when the total looks
 # fine. Suites that have not landed yet have floor 0; the PR that adds one raises its floor.
-# Gates the macOS test job in ci.yml (CHE-136). Also runs in the windows-core job, not gating there yet.
+# Gates the macOS test job and the windows-core job in ci.yml (CHE-136).
 #
 # Usage: scripts/check-redact-portable-tests.sh [filter]
 # The filter argument exists only to prove the guard: a filter that matches nothing must fail.
@@ -16,7 +16,7 @@ filter="${1:-CheapshotPortableTests.(RedactOutcome|BlankCheck|ImageFormat|Redact
 # JPEGScanVerifierTests has 31 on macOS; 9 need ImageIO (real encodes, tamper sweep), so 22.
 # CookieChainDifferentialTests (CHE-204): the Cookie rule's differential fuzz against the frozen
 # copies of main, 3 tests on every platform; about 6 minutes, the slowest suite here.
-floors="RedactOutcomeTests:9 BlankCheckTests:5 ImageFormatTests:1 RedactDefaultsTests:1
+floors="RedactOutcomeTests:10 BlankCheckTests:5 ImageFormatTests:1 RedactDefaultsTests:1
 MetadataScrubJPEGTests:25 MetadataScrubPNGTests:19 OutputNamingTests:15 JPEGScanVerifierTests:22
 CookieChainDifferentialTests:3"
 log="${TMPDIR:-/tmp}/cheapshot-redact-portable-tests.$$.log"

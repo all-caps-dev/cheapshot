@@ -325,6 +325,49 @@ note() {
 errf=$(mktemp "$tmp/cheapshot-err.XXXXXX") || errf=/dev/null
 trap '[ "$errf" = /dev/null ] || rm -f "$errf"' EXIT
 
+# CHE-240: " Its error: <line>." for the user message of a failed image read, so a fast failure (an
+# exit 1 in 0.3 s) is not silent through the hook: the binary's stderr was caught in $errf but never
+# quoted. The line is the first non-blank one that is not a `cheapshot: warning:` line (a broken
+# rules file warns before the read's own error) or the --stats line, with control characters
+# dropped, and it is shown only after the binary's own --text redaction (every built-in rule, no
+# ledger line; only a binary that says exactly "unknown option --all-rules", one older than 0.6.5,
+# runs it again without the flag, as cs_read does). The whole line goes to the redaction run and the
+# 300-character cap comes after it, so a secret that crosses the cap is still matched whole. A line
+# longer than 4096 characters is withheld with a fixed note and never redacted in part: a cut there
+# can split a key, and when redaction shrinks what comes before it (a long blob becomes one
+# placeholder) the cut piece would land inside the 300 shown. When the redaction run fails, the line
+# is withheld and a fixed note says so: an unredacted line is never shown.
+# Prints nothing with no stderr file or no line, or when the binary exited 0 (ed_none=1: its stderr
+# holds no error then). The model is never told any of it.
+err_detail() {
+  [ "$errf" = /dev/null ] && return 0
+  [ "${ed_none:-0}" = 1 ] && return 0
+  ed_l=$(tr -d '\000-\010\013-\037\177' < "$errf" 2>/dev/null | /usr/bin/grep -v -e '^[[:space:]]*$' -e '^try: cheapshot --help$' -e '^cheapshot: warning: ' -e '^cheapshot: [0-9][0-9]* [a-z()]*  [0-9][0-9]* image tokens -> ' | head -n 1 | cut -c 1-4097)
+  [ -n "$ed_l" ] || return 0
+  # Over 4096 characters: cut's own count, so the test means the same thing in every locale.
+  if [ "$(printf '%s\n' "$ed_l" | cut -c 1-4096)" != "$ed_l" ]; then
+    printf ' Its error line is too long to redact here, so it is not shown.'
+    return 0
+  fi
+  ed_r=""
+  if ed_f=$(mktemp "$tmp/cheapshot-errline.XXXXXX"); then
+    printf '%s\n' "$ed_l" > "$ed_f"
+    ed_e="$ed_f.err"
+    ed_r=$(bounded cheapshot --all-rules --no-ledger --text "$ed_f" 2>"$ed_e"); ed_rc=$?
+    if [ "$ed_rc" = 2 ] && /usr/bin/grep -qx 'cheapshot: unknown option --all-rules' "$ed_e" 2>/dev/null; then
+      ed_r=$(bounded cheapshot --no-ledger --text "$ed_f" 2>/dev/null); ed_rc=$?
+    fi
+    rm -f "$ed_f" "$ed_e"
+    [ "$ed_rc" = 0 ] || ed_r=""
+    ed_r=$(printf '%s' "$ed_r" | tr -d '\000-\037\177' | cut -c 1-300)
+  fi
+  if [ -n "$ed_r" ]; then
+    printf ' Its error: %s.' "$ed_r"
+  else
+    printf ' Its error could not be redacted, so it is not shown here.'
+  fi
+}
+
 # A failure: deny for an image in every mode (NOV-160), and in strict mode for a PDF too;
 # otherwise let the Read through with a visible hint. A rules file error denies in every mode,
 # since the pixels would also skip the built-in redaction. With no temp file the binary's stderr
@@ -370,7 +413,7 @@ failed() {
     # needs the binary to start, which a crash during OCR does not rule out.
     qpath=$(jq -rn --arg p "$cpath" '$p | @sh')
     deny "cheapshot could not read $path, so the pixels were kept out. Tell the user; do not retry another way." \
-         "cheapshot: $1 Denied the Read of $path. Fix the install (brew reinstall all-caps-dev/tap/cheapshot; run cheapshot $qpath in a terminal to see the error), or look at the image and, to show the agent the pixels, run in a terminal: cheapshot allow $qpath"
+         "cheapshot: $1$(err_detail) Denied the Read of $path. Fix the install (brew reinstall all-caps-dev/tap/cheapshot; run cheapshot $qpath in a terminal to see the error), or look at the image and, to show the agent the pixels, run in a terminal: cheapshot allow $qpath"
   elif [ "$strict" = 1 ]; then
     deny "cheapshot could not read $path, and strict mode keeps the pixels out. Tell the user; do not retry another way." \
          "cheapshot: $1 Strict mode denied the Read of $path."
@@ -629,6 +672,7 @@ code=$?
 case "$code" in 124) out_of_time hook ;; 125) out_of_time binary ;; esac
 [ "$code" = 0 ] || failed "could not read $path (exit $code)."
 
+ed_none=1   # exit 0: stderr holds no error for err_detail to quote
 printf '%s' "$out" | jq -e '.results | type == "array"' >/dev/null 2>&1 || failed "unreadable output for $path."
 
 text=$(printf '%s' "$out" | jq -r '[.results[] | .text // empty] | join("\n")' 2>/dev/null)

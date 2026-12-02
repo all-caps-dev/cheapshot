@@ -111,6 +111,38 @@ final class IPAddressTests: XCTestCase {
         }
     }
 
+    func testIPv6GluedToALabelIsRedacted() {
+        // CHE-239 gap 3: a label glued to the address with a colon, where the label ends in a
+        // hex digit or letter (IPv6, src, Source), used to hide the address.
+        XCTAssertEqual(r("IPv6:2001:db8::1"), "IPv6:[IPV6]")
+        XCTAssertEqual(r("ipv6:fe80::1c2b:3d4e:5f60:7182%en0"), "ipv6:[IPV6]%en0")
+        XCTAssertEqual(r("src:2001:db8:85a3::8a2e:370:7334 dst:fe80::1"), "src:[IPV6] dst:[IPV6]")
+        XCTAssertEqual(r("Source:2001:0db8:85a3:0000:0000:8a2e:0370:7334"), "Source:[IPV6]")
+        XCTAssertEqual(r("inet6:::ffff:192.168.1.10"), "inet6:[IPV6]")
+        XCTAssertEqual(r("Interface:fd7a:115c:a1e0::1234:abcd ok"), "Interface:[IPV6] ok")
+    }
+
+    func testGluedLabelKeepsTheRunGuards() {
+        // The label route needs a letter outside a-f in the word before the colon, so a run of
+        // nine hex groups still never redacts from its second group, and lookalikes stay.
+        for s in ["1:2:3:4:5:6:7:8:9", "ff:1:2:3:4:5:6:7:8", "abc:1:2:3:4:5:6:7:8",
+                  "time:12:34:56", "mac:aa:bb:cc:dd:ee:ff", "items:a::2", "Source::1",
+                  "case:Face::Add", "std::vector"] {
+            XCTAssertEqual(r(s), s, s)
+        }
+    }
+
+    func testEUI64StillRedacts() {
+        // CHE-239 gap 5, kept as a false positive on purpose: an EUI-64 has the shape of an
+        // address, and a modified EUI-64 (ff:fe in the middle) carries the device MAC, so
+        // exempting it would leak. An explicit label must not change that either.
+        XCTAssertEqual(r("eui 02:1a:2b:ff:fe:3c:4d:5e"), "eui [IPV6]")
+        XCTAssertEqual(r("IPv6:2a:1b:3c:4d:5e:6f:7a:8b"), "IPv6:[IPV6]")
+        XCTAssertEqual(r("a 2001:db8:1:2:3:4:5:6"), "a [IPV6]", "short groups are fine when one is long")
+        XCTAssertEqual(r("a 1:2:3:4:5:6:7:8"), "a [IPV6]", "single-digit groups are not an EUI-64")
+        XCTAssertEqual(r("a 2a:1b:3c:4d:5e:6f::1"), "a [IPV6]", "a :: makes it an address")
+    }
+
     func testIPv6StaysOnOneLine() {
         XCTAssertEqual(r("fe80::\n1"), "fe80::\n1".replacingOccurrences(of: "fe80::", with: "[IPV6]"))
         XCTAssertEqual(r("2001:db8:\n:1"), "2001:db8:\n:1")
@@ -132,5 +164,6 @@ final class IPAddressTests: XCTestCase {
         XCTAssertTrue(Validators.ipv6("2001::db8"))
         XCTAssertFalse(Validators.ipv6("1::2"), "two short groups read as a slice")
         XCTAssertFalse(Validators.ipv6("Face::Add"), "mixed case is code, not an address")
+        XCTAssertTrue(Validators.ipv6("02:1a:2b:ff:fe:3c:4d:5e"), "an EUI-64 is redacted: it can carry a MAC")
     }
 }

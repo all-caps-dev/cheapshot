@@ -1262,5 +1262,92 @@ o=$(input /tmp/report.pdf | FAKE_EXIT=1 FAKE_STDERR="cheapshot: /tmp/report.pdf:
   && pass "PDF failure path: same exit ($rc_other) and output as any other PDF failure" \
   || fail "PDF failure path changed by a band-limit line: rc $rc_band vs $rc_other, out $o_band vs $o"
 
+# 20. CHE-240: a fast binary failure on an image used to look silent through the hook: the binary's
+# stderr was caught but never quoted, so the user saw only "run cheapshot <path> in a terminal". The
+# user message now carries the binary's first stderr line after the binary's own --text redaction
+# (every built-in rule, no ledger line). The model's reason stays the usual line, word for word.
+fresh
+o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR='cheapshot: cannot read /tmp/shot.png' run_hook 2>/dev/null)
+fail_closed "fast failure, image" "brew reinstall"
+m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
+case "$m" in *'Its error: cheapshot: cannot read /tmp/shot.png.'*) pass "fast failure: user message quotes the binary's error";; *) fail "fast failure: user message lacks the error: $m";; esac
+r=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
+[ "$r" = "cheapshot could not read /tmp/shot.png, so the pixels were kept out. Tell the user; do not retry another way." ] \
+  && pass "fast failure: model reason unchanged" || fail "fast failure: model reason changed: $r"
+grep -q -- '--all-rules --no-ledger --text ' "$FAKE_LOG" && pass "fast failure: the line is redacted with every rule, no ledger line" || fail "fast failure: redaction call: $(cat "$FAKE_LOG")"
+# A secret in the error line is redacted before the user sees it. The fake key is built from parts
+# so no whole token sits in one literal (as PipelineParityTests does).
+fakekey="AKIA""ABCDEFGHIJKLMNOP"
+fresh
+o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR="cheapshot: /tmp/shot.png: vision: key $fakekey refused" run_hook 2>/dev/null)
+m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
+case "$m" in *"$fakekey"*) fail "error line: secret shown unredacted: $m";; *'key [AWS_KEY] refused'*) pass "error line: secret redacted";; *) fail "error line: redacted line missing: $m";; esac
+# Only the first non-blank line, capped at 300 characters, control characters dropped.
+fresh
+long=$(printf 'x%.0s' $(seq 1 400))
+o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR="$(printf '\ncheapshot: \033[31m%s\nsecond line' "$long")" run_hook 2>/dev/null)
+m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
+case "$m" in *"second line"*) fail "error line: more than the first line shown: $m";; *) pass "error line: first line only";; esac
+case "$m" in *"$(printf '\033')"*) fail "error line: control character kept";; *) pass "error line: control characters dropped";; esac
+q=$(printf '%s' "$m" | sed -n 's/.*Its error: \(cheapshot: [^ ]*\)\. Denied.*/\1/p')
+[ "${#q}" -le 300 ] && [ "${#q}" -ge 290 ] && pass "error line: capped at 300 characters (${#q})" || fail "error line cap: ${#q}: $m"
+# A secret that crosses character 300 is redacted whole: the cap comes after redaction, so the
+# rule sees the full key (a cut before it left "AKIAABCD" unmatched and shown).
+fresh
+pad=$(printf 'y%.0s' $(seq 1 280))
+o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR="cheapshot: $pad $fakekey" run_hook 2>/dev/null)
+m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
+case "$m" in *AKIA*) fail "error line: key across the cap shown in part: $m";; *"Its error: cheapshot: yyy"*) pass "error line: key across the cap redacted whole";; *) fail "error line: key across the cap: $m";; esac
+# A line longer than the 4096 characters the redaction run gets is withheld, not cut: a cut there
+# can split a key, and when redaction shrinks what comes before it (a long blob becomes one
+# placeholder) the cut piece lands inside the first 300 characters, unredacted.
+fresh
+pad=$(printf 'y%.0s' $(seq 1 4100))
+o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR="cheapshot: $pad $fakekey" run_hook 2>/dev/null)
+m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
+n=$(grep -c -- '--text' "$FAKE_LOG")
+case "$m" in *"Its error: "*) fail "error line over 4096 characters: shown after a cut: $m";; *"too long"*) pass "error line over 4096 characters: withheld";; *) fail "error line over 4096 characters: $m";; esac
+[ "$n" = 0 ] && pass "error line over 4096 characters: no redaction run" || fail "error line over 4096 characters: $n --text runs"
+# An exit 2 from the redaction run for another reason is not taken as a pre-0.6.5 binary: no
+# retry without --all-rules (which would let a rules file switch built-in rules off), line withheld.
+fresh
+o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_TEXT_EXIT=2 FAKE_STDERR='cheapshot: cannot read /tmp/shot.png' run_hook 2>/dev/null)
+m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
+n=$(grep -c -- '--text' "$FAKE_LOG")
+[ "$n" = 1 ] && pass "redaction exit 2, other cause: no retry without --all-rules" || fail "redaction exit 2, other cause: $n --text runs"
+case "$m" in *"could not be redacted"*) pass "redaction exit 2, other cause: line withheld";; *) fail "redaction exit 2, other cause: $m";; esac
+# The redaction run fails: the line is not shown at all (never unredacted), and the user is told so.
+fresh
+o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_TEXT_EXIT=1 FAKE_STDERR="cheapshot: /tmp/shot.png: vision: key $fakekey refused" run_hook 2>/dev/null)
+fail_closed "fast failure, redaction run fails" "brew reinstall"
+m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
+case "$m" in *AKIA*|*"refused"*) fail "redaction failed: line shown anyway: $m";; *"could not be redacted"*) pass "redaction failed: line withheld, user told";; *) fail "redaction failed: no note: $m";; esac
+# A binary older than 0.6.5 (no --all-rules): the redaction runs again without the flag.
+fresh
+o=$(input /tmp/shot.png | FAKE_OLD=1 FAKE_EXIT=1 FAKE_STDERR='cheapshot: cannot read /tmp/shot.png' run_hook 2>/dev/null)
+m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
+case "$m" in *'Its error: cheapshot: cannot read /tmp/shot.png.'*) pass "old binary: error line redacted without --all-rules";; *) fail "old binary: $m";; esac
+# No stderr at all: no "Its error" clause, the usual message.
+fresh
+o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR='' run_hook 2>/dev/null)
+m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
+case "$m" in *"Its error"*|*"could not be redacted"*) fail "empty stderr: clause added: $m";; *"brew reinstall"*) pass "empty stderr: the usual message";; *) fail "empty stderr: $m";; esac
+grep -q -- '--text' "$FAKE_LOG" && fail "empty stderr: redaction run made anyway" || pass "empty stderr: no redaction run"
+# A broken rules file warns before the read's own error: the warning is skipped, the error quoted.
+fresh
+o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR="$(printf 'cheapshot: warning: ignoring /h/rules.json: bad JSON; using built-in rules only\ncheapshot: cannot read /tmp/shot.png')" run_hook 2>/dev/null)
+m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
+case "$m" in *"warning"*) fail "rules warning quoted as the error: $m";; *'Its error: cheapshot: cannot read /tmp/shot.png.'*) pass "rules warning skipped, the real error quoted";; *) fail "rules warning case: $m";; esac
+# The --stats line is never quoted as the error.
+fresh
+o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR='cheapshot: 0 image(s)  0 image tokens -> 0 text tokens  (saved 0, 0%)' run_hook 2>/dev/null)
+m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
+case "$m" in *"Its error"*|*"could not be redacted"*) fail "stats line quoted as the error: $m";; *"brew reinstall"*) pass "stats line not quoted";; *) fail "stats line case: $m";; esac
+# Exit 0 with output the hook cannot use: stderr holds no error, so nothing is quoted.
+fresh
+o=$(input /tmp/shot.png | FAKE_RAW='not json' FAKE_RAW_STDERR='cheapshot: some note' run_hook 2>/dev/null)
+m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
+case "$m" in *"Its error"*|*"could not be redacted"*) fail "exit 0: stderr quoted as an error: $m";; *"unreadable output"*) pass "exit 0: nothing quoted";; *) fail "exit 0 case: $m";; esac
+
 echo "$fails failure(s)"
 [ "$fails" = 0 ]

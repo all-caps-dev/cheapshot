@@ -122,15 +122,16 @@ jobs:
         run: scripts/ci-test-gate.sh
 
   # CheapshotPortable on Windows (cheapshot Windows investigation, section 7, "first step").
-  # Gating: the portable target builds and the redaction tests pass under Windows ICU, so the
-  # same rules redact the same way on both platforms. Not gating: the other portable tests and
-  # a probe that tries Windows.Media.Ocr from a plain unpackaged exe.
+  # Gating: the portable target builds, and the redaction tests and the redact engine's per-suite
+  # floors pass under Windows ICU, so the same rules redact the same way on both platforms. Not
+  # gating: the other portable tests and a probe that tries Windows.Media.Ocr from a plain
+  # unpackaged exe.
   windows-core:
     runs-on: windows-latest
-    # A stuck toolchain install or build must not hold the runner for the 6-hour default. 45, not
-    # 30: the floors step runs the Cookie differential fuzz here too (CHE-204, about 6 minutes on
-    # macOS, unmeasured on Windows), capped at 20 minutes on its own step below.
-    timeout-minutes: 45
+    # A stuck toolchain install or build must not hold the runner for the 6-hour default. The
+    # floors step runs the Cookie differential fuzz here too (CHE-204): about 15 minutes for the
+    # whole job on its first Windows run, so 30 leaves room without hiding a hang.
+    timeout-minutes: 30
     defaults:
       run:
         shell: pwsh
@@ -156,13 +157,11 @@ jobs:
       - name: Redaction tests (golden cases, redactor, validators, rule files)
         shell: bash
         run: scripts/check-redaction-tests.sh
-      # The redact engine's portable decisions (CHE-56, CHE-57; later the JPEG and PNG scrubbers and
-      # output naming). Not gating until it has passed once on Windows; then drop continue-on-error.
-      # Its own time limit (CHE-204): continue-on-error absorbs a step that times out, but not the
-      # job's limit, so a slow Cookie fuzz on Windows must end here rather than fail windows-core.
-      - name: Redact engine portable tests, not gating yet
-        continue-on-error: true
-        timeout-minutes: 20
+      # The redact engine's portable decisions, JPEG and PNG scrubbers, JPEG scan verifier and
+      # output naming (CHE-56, CHE-57), with per-suite floors. Gating since it passed on Windows
+      # (CHE-136). A floor counts only tests that build on Windows too, so moving a test behind an
+      # Apple-only guard means lowering its floor in the script.
+      - name: Redact engine portable tests (per-suite floors)
         shell: bash
         run: scripts/check-redact-portable-tests.sh
       # Layout, token and ledger tests: expected to surface Windows path and file differences

@@ -146,7 +146,8 @@ final class PipelineParityTests: XCTestCase {
         let before = try await capture(env: env, stdin: stdin) { LegacyCLI.run(arguments: args, io: $0) }
         let after = try await capture(env: env, stdin: stdin) { await CLI.run(arguments: args, io: $0) }
         XCTAssertEqual(after.code, before.code, "exit code for \(args)", file: file, line: line)
-        XCTAssertEqual(after.out, before.out, "stdout for \(args)", file: file, line: line)
+        let (oldOut, newOut) = try withoutFalseThin(before.out, after.out, file: file, line: line)
+        XCTAssertEqual(newOut, oldOut, "stdout for \(args)", file: file, line: line)
         XCTAssertEqual(after.err, before.err, "stderr for \(args)", file: file, line: line)
         XCTAssertEqual(after.ledger, before.ledger, "ledger for \(args)", file: file, line: line)
         return after
@@ -165,14 +166,33 @@ final class PipelineParityTests: XCTestCase {
         XCTAssertEqual(after.code, before.code, "exit code for \(args)", file: file, line: line)
         XCTAssertEqual(after.err, before.err, "stderr for \(args)", file: file, line: line)
         XCTAssertEqual(after.ledger, before.ledger, "ledger for \(args)", file: file, line: line)
-        let (oldTexts, oldBlank) = try blankLineTexts(before.out, file: file, line: line)
-        let (newTexts, newBlank) = try blankLineTexts(after.out, file: file, line: line)
+        let (oldOut, newOut) = try withoutFalseThin(before.out, after.out, file: file, line: line)
+        let (oldTexts, oldBlank) = try blankLineTexts(oldOut, file: file, line: line)
+        let (newTexts, newBlank) = try blankLineTexts(newOut, file: file, line: line)
         XCTAssertEqual(newTexts.count, oldTexts.count, "line objects for \(args)", file: file, line: line)
         XCTAssertFalse(newTexts.isEmpty, "no line objects for \(args)", file: file, line: line)
         for (i, new) in newTexts.enumerated() where new != Pipeline.withheldLineText {
             XCTFail("line \(i) for \(args) is not withheld: \(new)", file: file, line: line)
         }
         XCTAssertEqual(newBlank, oldBlank, "stdout with lines[].text blanked for \(args)", file: file, line: line)
+    }
+
+    /// Swift. CHE-227 added `thin` to each --json image result; the frozen CLI predates it. When
+    /// today's stdout carries the key, drop every `thin: false` from it and re-serialize both
+    /// sides with Output.swift's options, so the rest still compares byte for byte. A `thin: true`
+    /// stays and fails the comparison: a parity fixture must read in full.
+    func withoutFalseThin(_ before: String, _ after: String, file: StaticString, line: UInt) throws -> (String, String) {
+        guard after.contains("\"thin\""),
+              var root = try? JSONSerialization.jsonObject(with: Data(after.utf8)) as? [String: Any],
+              var results = root["results"] as? [[String: Any]] else { return (before, after) }
+        for r in results.indices where results[r]["thin"] as? Bool == false { results[r]["thin"] = nil }
+        root["results"] = results
+        func serialize(_ object: Any) throws -> String {
+            let data = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
+            return String(decoding: data, as: UTF8.self)
+        }
+        let old = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(before.utf8)), file: file, line: line)
+        return (try serialize(old), try serialize(root))
     }
 
     /// Every line text of a --json stdout, in order (`results[].lines[]` for images,

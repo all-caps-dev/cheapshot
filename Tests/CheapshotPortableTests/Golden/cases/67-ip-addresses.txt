@@ -13,3 +13,4 @@ addr 2001:db8:85a3:0:0:8a2e:370:7334:
 tcp4 0 0 192.168.1.10.51234 17.253.144.10.443 ESTABLISHED
 ssh build 10.0.0.5, Firmware 192.168.1.1, upper fe80::1C2b:3d4e:5f60:7182
 Accepted connection from 2001:db8::1.51234.
+IPv6:2001:db8::1 src:fe80::1c2b:3d4e:5f60:7182, eui 02:1a:2b:ff:fe:3c:4d:5e, time:12:34:56

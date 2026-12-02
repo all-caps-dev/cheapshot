@@ -13,3 +13,4 @@ addr [IPV6]:
 tcp4 0 0 [IPV4].51234 [IPV4].443 ESTABLISHED
 ssh build [IPV4], Firmware [IPV4], upper [IPV6]
 Accepted connection from [IPV6].51234.
+IPv6:[IPV6] src:[IPV6], eui [IPV6], time:12:34:56
