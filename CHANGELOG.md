@@ -13,7 +13,7 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 
 ### OCR
 
-- Text layout no longer crashes on a box whose coordinates are finite but past the integer range (CHE-179). The row and indent counts are clamped before they become integers: such a row sorts after every in-range row (before, when it is that far up) and still ahead of a box with a NaN position, and such an indent caps at the usual 40 spaces. The read used to trap, so the page returned no lines and `cheapshot mask` refused it.
+- Text layout no longer crashes on a box whose coordinates are finite but past the integer range (CHE-179). The row and indent counts are clamped before they become integers: such a row sorts after every in-range row (before, when it is that far up) and still ahead of a box with a NaN position, and such an indent caps at the usual 40 spaces. Before, the integer conversion trapped and the whole process crashed: `cheapshot`, `cheapshot mask` and the MCP server stopped with a fatal error and no output.
 
 ## 0.6.6 (2026-11-30)
 
