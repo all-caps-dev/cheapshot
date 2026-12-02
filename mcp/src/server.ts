@@ -87,7 +87,7 @@ export function createServer(): McpServer {
       description:
         "Read the words in screenshots, images, or PDFs with on-device OCR. Secrets are redacted by default. " +
         "Returns the text and the cheapshot --json payload (results[].text, lines[] with bbox and confidence, " +
-        `PDF source and pages) as structuredContent. A PDF over ${PAGE_CAP} pages needs a pages range.`,
+        `PDF source and pages) as structuredContent. A PDF over ${PAGE_CAP} pages needs a pages range of at most ${PAGE_CAP} pages.`,
       inputSchema: {
         paths: z.array(z.string()).optional().describe("Absolute paths to png, jpg, jpeg, webp, gif, or pdf files"),
         newest: z.object({
@@ -96,7 +96,7 @@ export function createServer(): McpServer {
         }).optional().describe("Instead of paths: the newest image or PDF files in a folder"),
         raw: z.boolean().optional().describe("Skip redaction. Refused unless a person set CHEAPSHOT_ALLOW_RAW=1 for this server"),
         min_confidence: z.number().min(0).max(1).optional().describe("Confidence floor, default 0.3"),
-        pages: z.string().optional().describe('PDF page range, "N" or "N-M"'),
+        pages: z.string().optional().describe(`PDF page range, "N" or "N-M", at most ${PAGE_CAP} pages`),
       },
     },
     async (input: OcrInput): Promise<ToolResult> => {

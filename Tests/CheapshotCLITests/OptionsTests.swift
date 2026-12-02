@@ -264,9 +264,9 @@ final class OptionsTests: XCTestCase {
 
 // MARK: - cheapshot redact (CHE-74)
 //
-// Swift. These tests call Options.parseRedact directly. The parser exists on its own in this
-// PR; the `redact` subcommand is wired into Options.parse together with its Runner dispatch
-// in the next PR (CHE-75), so `cheapshot redact ...` still reads files until then.
+// Swift. These tests call Options.parseRedact directly. The parser exists on its own; the
+// `redact` subcommand is wired into Options.parse together with its Runner dispatch in CHE-75.
+// Until then Options.parse refuses the word (testRedactWordIsRefusedUntilBuilt).
 import CheapshotCore
 
 extension OptionsTests {
@@ -426,6 +426,17 @@ extension OptionsTests {
     func testRedactNotYetFlagsSayNotAvailable() {
         for flag in ["--preset", "--pages", "--max-pages", "--dpi"] {
             assertUsage(["--beside", flag, "1", "a.png"], contains: "redact: \(flag) is not available yet")
+        }
+    }
+
+    // Audit P1 #1 and #2: until CHE-75 wires redact in, the word is refused plainly, with and
+    // without its own flags, instead of `--out-dir` failing as an unknown option or "redact"
+    // being read as a file name.
+    func testRedactWordIsRefusedUntilBuilt() {
+        for args in [["redact"], ["redact", "a.png"], ["redact", "--out-dir", "o", "a.png"], ["redact", "--beside", "--dry-run", "a.png"]] {
+            XCTAssertThrowsError(try Options.parse(args), "\(args)") { error in
+                XCTAssertEqual((error as? UsageError)?.message, Options.redactNotBuilt, "\(args)")
+            }
         }
     }
 

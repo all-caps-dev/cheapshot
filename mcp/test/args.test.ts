@@ -114,3 +114,11 @@ test("args: every read passes --all-rules", () => {
   assert.ok(videoArgs({ path: "/tmp/s.mp4" }, {}).includes("--all-rules"));
   assert.ok(!ledgerArgs({}).includes("--all-rules"));
 });
+
+test("ocr: an explicit pages range wider than the cap is refused (audit P1 #5)", () => {
+  assert.throws(() => ocrArgs({ paths: ["/tmp/r.pdf"], pages: "1-21" }), /21 pages.*at most 20.*"1-20"/);
+  assert.throws(() => ocrArgs({ paths: ["/tmp/r.pdf"], pages: "1-500" }), /500 pages/);
+  // Exactly the cap is fine, wherever it starts.
+  assert.deepEqual(ocrArgs({ paths: ["/tmp/r.pdf"], pages: "31-50" }),
+    ["--json", "--all-rules", "--pages", "31-50", "/tmp/r.pdf"]);
+});
