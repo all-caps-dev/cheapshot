@@ -314,11 +314,11 @@ function emptyImage(fields: Record<string, unknown>): string {
   return JSON.stringify({ version: "0.6.5", results: [result], image_tokens: 1018, text_tokens: 0 });
 }
 
-async function ocrWithRaw(raw: string, paths: string[] = ["/tmp/blank.png"]): Promise<ToolResult> {
+async function ocrWithRaw(raw: string, paths: string[] = ["/tmp/blank.png"], extra: Record<string, unknown> = {}): Promise<ToolResult> {
   process.env.FAKE_RAW = raw;
   try {
     const c = await connected();
-    return (await c.callTool({ name: "cheapshot_ocr", arguments: { paths } })) as ToolResult;
+    return (await c.callTool({ name: "cheapshot_ocr", arguments: { paths, ...extra } })) as ToolResult;
   } finally {
     delete process.env.FAKE_RAW;
   }
@@ -337,6 +337,20 @@ test("cheapshot_ocr: a photo that read empty with no retry is plain no text", as
     assert.equal(r.isError ?? false, false, JSON.stringify(fields));
     assert.equal(r.content[0].text, "", JSON.stringify(fields));
   }
+});
+
+test("cheapshot_ocr: a min_confidence above the default can empty a good read, so empty is not a failure", async () => {
+  // The binary drops lines under the floor before it sets ocr_status, so a retried "empty" may be the floor.
+  const retried = emptyImage({ ocr_status: "empty", retried: true, screenshot_like: true });
+  const raised = await ocrWithRaw(retried, ["/tmp/blank.png"], { min_confidence: 0.99 });
+  assert.equal(raised.isError ?? false, false);
+  assert.equal(raised.content[0].text, "");
+  // At or below the default floor the retried empty read is still a likely OCR failure.
+  const atDefault = await ocrWithRaw(retried, ["/tmp/blank.png"], { min_confidence: 0.3 });
+  assert.equal(atDefault.isError, true);
+  // A raised floor does not excuse a binary that reports no ocr_status.
+  const legacy = await ocrWithRaw(emptyImage({}), ["/tmp/blank.png"], { min_confidence: 0.99 });
+  assert.equal(legacy.isError, true);
 });
 
 test("cheapshot_ocr: an empty image from a binary without ocr_status is unconfirmed", async () => {
