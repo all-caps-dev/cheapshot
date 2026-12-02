@@ -1,7 +1,7 @@
 #!/bin/sh
-# Decides whether a pull request needs the macOS `test` job (CHE-182).
+# Decides whether a pull request needs the macOS test jobs (CHE-182; test-core and test-slow-*, CHE-226).
 # Reads changed paths, one per line, on stdin and prints one line for $GITHUB_OUTPUT:
-#   code=false  every path is documentation, so `test` can be skipped
+#   code=false  every path is documentation, so the macOS test jobs can be skipped
 #   code=true   anything else, including no paths at all (fail open: when unsure, run the tests)
 #
 # Documentation means docs/**, site/** and any other *.md, with these exceptions, which always
