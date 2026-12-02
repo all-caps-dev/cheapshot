@@ -1,6 +1,6 @@
 #!/bin/sh
 # Runs the redact engine's portable tests (decision table, blank check, image formats, defaults,
-# and later the JPEG and PNG scrubbers and output naming) and fails unless they really ran:
+# the JPEG and PNG scrubbers, the JPEG scan verifier, output naming) and fails unless they really ran:
 # swift test exits 0 when a filter matches nothing, so the exit code alone proves nothing.
 # Each suite has its own floor, so a whole suite going missing fails even when the total looks
 # fine. Suites that have not landed yet have floor 0; the PR that adds one raises its floor.
