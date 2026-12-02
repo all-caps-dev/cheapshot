@@ -307,6 +307,33 @@ note() {
 errf=$(mktemp "$tmp/cheapshot-err.XXXXXX") || errf=/dev/null
 trap '[ "$errf" = /dev/null ] || rm -f "$errf"' EXIT
 
+# CHE-240: " Its error: <line>." for the user message of a failed image read, so a fast failure (an
+# exit 1 in 0.3 s) is not silent through the hook: the binary's stderr was caught in $errf but never
+# quoted. The line is the first non-blank one, with control characters dropped and capped at 300
+# characters, and it is shown only after the binary's own --text redaction (every built-in rule, no
+# ledger line; a binary older than 0.6.5 runs it again without --all-rules, as cs_read does). When
+# that run fails, the line is withheld and a fixed note says so: an unredacted line is never shown.
+# Prints nothing with no stderr file or no line. The model is never told any of it.
+err_detail() {
+  [ "$errf" = /dev/null ] && return 0
+  ed_l=$(tr -d '\000-\010\013-\037\177' < "$errf" 2>/dev/null | /usr/bin/grep -v -e '^[[:space:]]*$' -e '^try: cheapshot --help$' | head -n 1 | cut -c 1-300)
+  [ -n "$ed_l" ] || return 0
+  ed_r=""
+  if ed_f=$(mktemp "$tmp/cheapshot-errline.XXXXXX"); then
+    printf '%s\n' "$ed_l" > "$ed_f"
+    ed_r=$(bounded cheapshot --all-rules --no-ledger --text "$ed_f" 2>/dev/null); ed_rc=$?
+    if [ "$ed_rc" = 2 ]; then ed_r=$(bounded cheapshot --no-ledger --text "$ed_f" 2>/dev/null); ed_rc=$?; fi
+    rm -f "$ed_f"
+    [ "$ed_rc" = 0 ] || ed_r=""
+    ed_r=$(printf '%s' "$ed_r" | tr -d '\000-\037\177' | cut -c 1-300)
+  fi
+  if [ -n "$ed_r" ]; then
+    printf ' Its error: %s.' "$ed_r"
+  else
+    printf ' Its error could not be redacted, so it is not shown here.'
+  fi
+}
+
 # A failure: deny for an image in every mode (NOV-160), and in strict mode for a PDF too;
 # otherwise let the Read through with a visible hint. A rules file error denies in every mode,
 # since the pixels would also skip the built-in redaction. With no temp file the binary's stderr
@@ -350,7 +377,7 @@ failed() {
     # needs the binary to start, which a crash during OCR does not rule out.
     qpath=$(jq -rn --arg p "$cpath" '$p | @sh')
     deny "cheapshot could not read $path, so the pixels were kept out. Tell the user; do not retry another way." \
-         "cheapshot: $1 Denied the Read of $path. Fix the install (brew reinstall all-caps-dev/tap/cheapshot; run cheapshot $qpath in a terminal to see the error), or look at the image and, to show the agent the pixels, run in a terminal: cheapshot allow $qpath"
+         "cheapshot: $1$(err_detail) Denied the Read of $path. Fix the install (brew reinstall all-caps-dev/tap/cheapshot; run cheapshot $qpath in a terminal to see the error), or look at the image and, to show the agent the pixels, run in a terminal: cheapshot allow $qpath"
   elif [ "$strict" = 1 ]; then
     deny "cheapshot could not read $path, and strict mode keeps the pixels out. Tell the user; do not retry another way." \
          "cheapshot: $1 Strict mode denied the Read of $path."

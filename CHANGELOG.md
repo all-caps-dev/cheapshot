@@ -33,6 +33,7 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 
 ### Claude Code hook
 
+- A failed image Read now shows the user the binary's own error line, so a fast failure no longer looks silent (CHE-240). The hook caught the binary's stderr but only said "run cheapshot <path> in a terminal to see the error"; the user message now adds `Its error: <line>.`, the first non-blank stderr line with control characters dropped, capped at 300 characters and redacted by the binary's own `--text` run (every built-in rule, no ledger line). If that redaction run fails the line is withheld and the message says so; an unredacted line is never shown. The model's reason is unchanged, and PDF failures are unchanged. The cause of the 0.3 s exit 1 seen in CHE-225 is not proven: an image the binary cannot decode (empty, truncated or not an image) exits 1 in about 0.02 s with `cheapshot: cannot read <path>`, which now reaches the user.
 - A Read of an image taller than the 40-band limit (12,992 px) now tells the user the image is too tall and to crop or split it, instead of advising a reinstall (CHE-221). The hook still denies the Read with the same reason to the model, and still offers `cheapshot allow` for the pixels. Only the binary's own band-limit line for the path being read counts; any other error keeps the old message.
 
 ### OCR

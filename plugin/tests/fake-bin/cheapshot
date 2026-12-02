@@ -5,7 +5,7 @@
 # one and copy it over. --ledger --by-mode adds the modes array. Env: FAKE_PAGES (PDF page count, default 5), FAKE_EXIT (exit code, default 0),
 # FAKE_LOG (append argv here, one line per call), FAKE_RAW (print this on stdout verbatim, nothing if empty,
 # and exit 0, for malformed-output tests), FAKE_EMPTY_TEXT=1 (every result has text ""),
-# FAKE_PARTIAL=1 (one good result plus one {"file","error"} entry, exit 1), FAKE_STDERR (stderr line on failure),
+# FAKE_PARTIAL=1 (one good result plus one {"file","error"} entry, exit 1), FAKE_STDERR (stderr line on failure; set but empty prints none),
 # FAKE_OLD=1 (reject --all-rules like a pre-0.6.5 binary), FAKE_NOSESSION=1 (reject --session
 # like a binary from before the ledger session tag). A --newest run answers
 # with the PDF result when FAKE_PAGES is set, else the image result. FAKE_VERSION is the version
@@ -16,7 +16,9 @@
 # long in a child `sleep`, like a slow Vision pass, after a FAKE_OLD rejection (so only the retry
 # is slow). FAKE_PIDS names a file that gets this process's pid and the sleep's pid at the start,
 # and a "done" line only if the sleep finished, so a test can tell a run the hook killed (child
-# included) from one that ran out on its own.
+# included) from one that ran out on its own. A --text run (CHE-240) prints its file with AWS key ids
+# swapped for [AWS_KEY] and exits 0 whatever FAKE_EXIT says; FAKE_TEXT_EXIT=<n> makes it print
+# nothing and exit n instead.
 [ -n "$FAKE_LOG" ] && printf '%s\n' "$*" >> "$FAKE_LOG"
 v="${FAKE_VERSION:-0.6.1}"
 # FAKE_OLD=1: a binary older than 0.6.5, which rejects --all-rules the way the real parser does.
@@ -30,6 +32,11 @@ if [ "${FAKE_NOSESSION:-0}" = "1" ]; then
     printf '%s\n' "cheapshot: unknown option --session" "try: cheapshot --help" >&2; exit 2 ;;
   esac
 fi
+case " $* " in *" --text "*)
+  for t_last; do :; done
+  [ "${FAKE_TEXT_EXIT:-0}" = 0 ] || exit "$FAKE_TEXT_EXIT"
+  sed 's/AKIA[A-Z0-9]\{16\}/[AWS_KEY]/g' "$t_last"; exit 0 ;;
+esac
 case " $* " in
   *" --version "*|*" --note-passthrough "*) ;;
   *)
@@ -48,7 +55,8 @@ case " $* " in
 esac
 exit_code="${FAKE_EXIT:-0}"
 if [ "$exit_code" != "0" ]; then
-  echo "${FAKE_STDERR:-cheapshot: fake failure}" >&2
+  # Set but empty: no stderr at all (CHE-240).
+  [ -n "${FAKE_STDERR-x}" ] && echo "${FAKE_STDERR:-cheapshot: fake failure}" >&2
   exit "$exit_code"
 fi
 if [ -n "${FAKE_RAW+set}" ]; then
