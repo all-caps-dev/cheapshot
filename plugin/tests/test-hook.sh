@@ -962,7 +962,7 @@ o=$(input /tmp/report.pdf 1-2 | FAKE_EXIT=2 FAKE_STDERR='cheapshot: rules file: 
 
 # 17. CHE-144 (Ryan: "C. Fail closed only", "cheapshot can't read this [file format]. Send it
 # anyways [Y/N]"): Claude Code kills a hook at its 120 s timeout and then runs the Read raw, so
-# the hook keeps its own 100 s budget for every binary run together, kills the binary when it is
+# the hook keeps its own 30 s budget (CHE-201) for every binary run together, kills the binary when it is
 # spent, and asks the user (Y/N) instead of passing the pixels. Strict mode denies. The tests
 # shrink the budget with CHEAPSHOT_TEST_HOOK_BUDGET; the fake sleeps longer than that.
 slow=12
@@ -1021,12 +1021,13 @@ fresh
 t0=$(date +%s); o=$(input /tmp/report.pdf | CHEAPSHOT_STRICT=1 CHEAPSHOT_TEST_HOOK_BUDGET=$budget run_hook 2>/dev/null); el=$(($(date +%s) - t0))
 strict_timeout "strict slow PDF"
 case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"--pages"*) pass "strict slow PDF: names --pages";; *) fail "strict slow PDF --pages: $o";; esac
-# (d) the default budget is 100 s and, with the poll and kill grace, ends well inside hooks.json's
-# 120 s timeout. The test override can only shrink it (a whole number from 1 to 99, else 100);
-# a run at the real budget takes 100 s, so that clamp is read from the hook, not timed.
+# (d) the default budget is 30 s (CHE-201) and, with the poll and kill grace, ends well inside
+# hooks.json's 120 s timeout. The test override can only shrink it (a whole number from 1 to 29,
+# else 30); a run at the real budget takes 30 s, so that clamp is read from the hook, not timed.
+# VisionGateTests pins the other side: the binary's read budget plus its cancel grace ends first.
 dflt=$(sed -n 's/^budget=\([0-9][0-9]*\)$/\1/p' "$hook" | head -n 1)
 hto=$(jq -r '.hooks.PreToolUse[0].hooks[0].timeout' "$here/../hooks/hooks.json")
-[ "$dflt" = 100 ] && pass "default hook budget is 100 s" || fail "default hook budget: '$dflt'"
+[ "$dflt" = 30 ] && pass "default hook budget is 30 s" || fail "default hook budget: '$dflt'"
 [ -n "$dflt" ] && [ "$hto" = 120 ] && [ $((dflt + 10)) -le "$hto" ] && pass "budget plus grace stays under the ${hto} s hook timeout" || fail "budget '$dflt' vs timeout $hto"
 grep -q '"$CHEAPSHOT_TEST_HOOK_BUDGET" -lt "$budget"' "$hook" && pass "budget override can only shrink it" || fail "budget clamp not found in the hook"
 # (e) the binary and its child are killed, not left to run on.
@@ -1092,17 +1093,17 @@ fresh
 o=$(input /tmp/report.pdf | FAKE_EXIT=1 FAKE_STDERR='cheapshot: vision: an earlier request never returned, so no new one was started' run_hook 2>/dev/null); el=0
 asked "binary's stuck Vision, PDF probe" PDF
 fresh
-o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/shot.png: vision: the read used up its 100 s budget, so it was stopped' run_hook 2>/dev/null)
+o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/shot.png: vision: the read used up its 25 s budget, so it was stopped: the image took too long to read; retry, or crop it' run_hook 2>/dev/null)
 fail_closed "binary's spent budget, image" "cheapshot allow '/tmp/shot.png'"
 case "$(printf '%s' "$o" | jq -r '.systemMessage')" in *"in time"*) pass "binary budget, image: the user is told it ran out of time";; *) fail "binary budget, image message: $o";; esac
 fresh
 o=$(input /tmp/shot.heic | FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/shot.heic: vision: no answer after 50 s, so the read was stopped (the request did not stop when cancelled)' run_hook 2>/dev/null)
 fail_closed "binary's Vision deadline, HEIC" "cheapshot allow '/tmp/shot.heic'"
 fresh
-o=$(input /tmp/shot.png | TMPDIR=/nonexistent/cheapshot-test CHEAPSHOT_RULES=/x.json FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/shot.png: vision: the read used up its 100 s budget, so it was stopped' run_hook 2>/dev/null)
+o=$(input /tmp/shot.png | TMPDIR=/nonexistent/cheapshot-test CHEAPSHOT_RULES=/x.json FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/shot.png: vision: the read used up its 25 s budget, so it was stopped: the image took too long to read; retry, or crop it' run_hook 2>/dev/null)
 fail_closed "binary's spent budget, image, no temp file" "cheapshot allow '/tmp/shot.png'"
 fresh
-o=$(input /tmp/shot.png | CHEAPSHOT_STRICT=1 FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/shot.png: vision: the read used up its 100 s budget, so it was stopped' run_hook 2>/dev/null); el=0
+o=$(input /tmp/shot.png | CHEAPSHOT_STRICT=1 FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/shot.png: vision: the read used up its 25 s budget, so it was stopped: the image took too long to read; retry, or crop it' run_hook 2>/dev/null); el=0
 strict_timeout "strict, binary's spent budget"
 fresh
 o=$(input /tmp/report.pdf 1-2 | CHEAPSHOT_STRICT=1 FAKE_EXIT=1 FAKE_STDERR='cheapshot: vision: no answer after 50 s, so the read was stopped (the request stopped when cancelled)' run_hook 2>/dev/null); el=0
@@ -1143,13 +1144,17 @@ case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')
 # 18. CHE-147: an image's own Vision timeout in default mode is a timeout, not a broken install.
 # It is still denied (the pixels stay out), but the user is told it ran out of time, is given the
 # timeout remedy (run it again, or `cheapshot allow` in a terminal), and is never told to reinstall.
-# The model is told none of it. All three timeout lines, on PNG and HEIC.
+# The model is told none of it. All three timeout lines, on PNG and HEIC, plus the budget line of a
+# binary from before CHE-201 (100 s, no remedy after it), which the plugin's hook still meets.
 timeout_remedy() {
   # $1 label, $2 path; $o holds the hook output.
   denied "$1"
   m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
   case "$m" in *"did not finish reading $2 in time"*) pass "$1: user message says it ran out of time";; *) fail "$1: user message: $m";; esac
   case "$m" in *"Run it again"*) pass "$1: user message offers a retry";; *) fail "$1: no retry remedy: $m";; esac
+  # CHE-201: the user is told the image took too long to read, and to retry or crop it.
+  case "$m" in *"took too long to read"*) pass "$1: user message says it took too long";; *) fail "$1: no 'took too long': $m";; esac
+  case "$m" in *"retry, or crop it"*) pass "$1: user message says retry, or crop it";; *) fail "$1: no crop remedy: $m";; esac
   case "$m" in *"cheapshot allow '$2'"*) pass "$1: user message names cheapshot allow, quoted";; *) fail "$1: allow command: $m";; esac
   case "$m" in *"brew reinstall"*) fail "$1: user message still says reinstall: $m";; *) pass "$1: no reinstall advice";; esac
   r=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
@@ -1161,6 +1166,7 @@ timeout_remedy() {
 }
 for p in png heic; do
   for line in \
+    'vision: the read used up its 25 s budget, so it was stopped: the image took too long to read; retry, or crop it' \
     'vision: the read used up its 100 s budget, so it was stopped' \
     'vision: no answer after 50 s, so the read was stopped (the request did not stop when cancelled)' \
     'vision: an earlier request never returned, so no new one was started'
@@ -1173,12 +1179,12 @@ done
 # The no-temp-file case with CHEAPSHOT_RULES set is still denied, now with the timeout remedy
 # (a timeout line says what went wrong, so a broken rules file is not the only possibility left).
 fresh
-o=$(input /tmp/shot.png | TMPDIR=/nonexistent/cheapshot-test CHEAPSHOT_RULES=/x.json FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/shot.png: vision: the read used up its 100 s budget, so it was stopped' run_hook 2>/dev/null)
+o=$(input /tmp/shot.png | TMPDIR=/nonexistent/cheapshot-test CHEAPSHOT_RULES=/x.json FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/shot.png: vision: the read used up its 25 s budget, so it was stopped: the image took too long to read; retry, or crop it' run_hook 2>/dev/null)
 timeout_remedy "binary timeout, image, no temp file, CHEAPSHOT_RULES set" "/tmp/shot.png"
 # A broken rules file still wins over the timeout: the rules-file check comes first, even when the
 # binary's stderr carries both a rules error and a timeout line.
 fresh
-rules_both=$(printf 'cheapshot: cannot read rules file /x.json: missing\ncheapshot: /tmp/shot.png: vision: the read used up its 100 s budget, so it was stopped')
+rules_both=$(printf 'cheapshot: cannot read rules file /x.json: missing\ncheapshot: /tmp/shot.png: vision: the read used up its 25 s budget, so it was stopped: the image took too long to read; retry, or crop it')
 o=$(input /tmp/shot.png | FAKE_EXIT=2 FAKE_STDERR="$rules_both" run_hook 2>/dev/null)
 denied "broken rules plus a timeout line, image"
 case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"CHEAPSHOT_RULES"*) pass "broken rules wins over the timeout";; *) fail "broken rules over timeout message: $o";; esac

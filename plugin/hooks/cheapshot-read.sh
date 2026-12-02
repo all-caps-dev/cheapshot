@@ -32,13 +32,15 @@
 #
 # A read that does not finish in time (CHE-144) is never passed through: Claude Code kills a hook
 # at the 120 s timeout in hooks.json and then runs the Read raw, so the hook gives all its binary
-# runs together a 100 s budget and stops the binary (and its children) when that is spent. Then,
+# runs together a 30 s budget (CHE-201; it was 100 s) and stops the binary (and its children)
+# when that is spent. Then,
 # for an image or a PDF, and when the binary itself says Vision ran out of time on a PDF (its own
 # deadline or budget, PR #58), the hook answers "ask": Claude Code asks the user "cheapshot can't
 # read this PDF in time. Send it anyway?" (the real format name), and a system message says why
 # and how to run cheapshot directly. The binary's own timeout on an image keeps the image deny
-# above, but with a timeout remedy rather than the reinstall advice: retry, or look at the image
-# and run `cheapshot allow <path>` in a terminal (CHE-147). With CHEAPSHOT_STRICT=1 every timeout
+# above, but with a timeout remedy rather than the reinstall advice: the image took too long to
+# read, so retry or crop it (CHE-201), or look at the image and run `cheapshot allow <path>` in a
+# terminal (CHE-147). With CHEAPSHOT_STRICT=1 every timeout
 # is a plain deny with that hint. None is recorded as a pass-through.
 #
 # Every pass-through of an image or PDF is recorded in the ledger as a zero-token line with a
@@ -46,10 +48,13 @@
 set -u
 # CHE-144: Claude Code kills a hook that passes its 120 s timeout (hooks.json) and then runs the
 # Read as if the hook had said nothing, so the file goes to the model raw. The hook therefore keeps
-# its own budget for every binary run together (probe, read, old-binary retry), counted from here:
-# 100 s, which leaves room for the poll, the kill and the answer. CHEAPSHOT_TEST_HOOK_BUDGET is
-# for the tests and can only shrink it (a whole number from 1 to 99; anything else is ignored).
-budget=100
+# its own budget for every binary run together (probe, read, old-binary retry), counted from here.
+# CHE-201: 30 s, down from 100 s. It sits above the binary's own read budget plus its cancel grace
+# (25 + 2 s, OCR.readBudget), so a slow image read ends with the binary's own "took too long"
+# message, and far enough below the 120 s timeout for the poll, the kill and the answer.
+# VisionGateTests reads this line and pins both. CHEAPSHOT_TEST_HOOK_BUDGET is for the tests and
+# can only shrink it (a whole number from 1 to 29; anything else is ignored).
+budget=30
 case "${CHEAPSHOT_TEST_HOOK_BUDGET:-}" in
   ''|0*|*[!0-9]*) ;;
   *) [ "$CHEAPSHOT_TEST_HOOK_BUDGET" -lt "$budget" ] 2>/dev/null && budget=$CHEAPSHOT_TEST_HOOK_BUDGET ;;
@@ -275,7 +280,7 @@ out_of_time() {
     # (retry, or `cheapshot allow`) instead of the reinstall advice. The rules-file check in
     # failed() still comes first.
     timeout_hint=1
-    failed "Vision did not finish reading $path in time (cheapshot's own time limit)."
+    failed "Vision did not finish reading $path in time (cheapshot's own time limit): the image took too long to read."
   fi
   fmt=$(format_name)
   qpath=$(jq -rn --arg p "$cpath" '$p | @sh')
@@ -335,9 +340,11 @@ failed() {
     # CHE-147: the binary's own Vision timeout on an image (set in out_of_time). Nothing about
     # the install is broken: a retry may work, and the pixels still need a person's
     # `cheapshot allow`. So no reinstall advice here. The model is told neither.
+    # CHE-201: the read budget is 25 s, so a cold Vision start can run out of it; a retry then
+    # finds Vision warm, and a smaller crop reads faster.
     qpath=$(jq -rn --arg p "$cpath" '$p | @sh')
     deny "cheapshot could not read $path, so the pixels were kept out. Tell the user; do not retry another way." \
-         "cheapshot: $1 Denied the Read of $path. Run it again (a retry often works), or look at the image and, to show the agent the pixels, run in a terminal: cheapshot allow $qpath"
+         "cheapshot: $1 Denied the Read of $path. Run it again to retry, or crop it to the part you need and read that (a retry often works: the first read after a pause is the slowest). Or look at the image and, to show the agent the pixels, run in a terminal: cheapshot allow $qpath"
   elif [ "$ext" != pdf ] && band_msg=$(band_limit_line) && [ -n "$band_msg" ]; then
     # CHE-221: the image is taller than the bands cover (OCR.swift, Bands.maxBands). Nothing about
     # the install is broken and a retry or reinstall reads it no better, so name the size limit:
