@@ -130,11 +130,14 @@ The payload is one object: `version`, `results[]`, and the run totals
 `confidence` runs 0 to 1; lines under `--min-conf` (default `0.3`) are dropped,
 from `lines[]` and from `text` alike.
 
-Image results can also carry three more fields:
+Image results can also carry four more fields:
 
 - `ocr_status`: `ok` when the pass found text, `empty` otherwise.
 - `retried`: true when a second OCR pass ran (the cold start retry).
 - `screenshot_like`: the image heuristic that gated that retry.
+- `thin`: true when, even after the retry, the read left too much of the
+  text a fast probe saw unread. Some lines are missing. Newer than the other
+  three: a result without it comes from an older binary.
 
 Check for the fields, not the version number. Some dev builds report
 `0.6.0` without them, and `make build` reports `0.6.0+<sha>.<date>`. An image
@@ -165,14 +168,15 @@ be missing.
     ],
     "ocr_status": "ok",
     "retried": false,
-    "screenshot_like": true
+    "screenshot_like": true,
+    "thin": false
   }],
   "image_tokens": 1018,
   "text_tokens": 6
 }
 ```
 
-PDF results carry `source` and `pages[]` in place of `lines[]` and the three
+PDF results carry `source` and `pages[]` in place of `lines[]` and the four
 OCR status fields. `source` is an object: `path`, `sha256` and `pages` (the
 document's page count). Each `pages[]` entry has `n`, `lane` (`text` or
 `scan`), `width` and `height` (the page rendered at 2x, in pixels) and its own

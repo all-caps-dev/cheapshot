@@ -160,4 +160,68 @@ final class PipelineBandsGuardTests: XCTestCase {
         XCTAssertTrue(show(main: main, banded: banded))
         XCTAssertFalse(show(main: main, banded: [row(Self.pw + "hunter" + "22", 20), row("two parts", 40)]))
     }
+
+    // MARK: - CHE-227: the same spans hidden, not only the row altered
+
+    static let at = "@"
+    /// Two emails on main's row, both hidden. The banded reading of that row misreads the second
+    /// one (a space for the dot), so only the first is hidden there, and a band-only row elsewhere
+    /// writes the very line main wrote, so the string checks are met. The overlapping banded row
+    /// was altered, which was all the spatial check asked: main's page must be emitted.
+    func testABandedRowHidingFewerSpansThanMainsRowShowsMain() {
+        let main = [row("intro", 0), row("alice" + Self.at + "corp.com bob" + Self.at + "corp.com", 20)]
+        let banded = [row("intro", 0), row("alice" + Self.at + "corp.com bob" + Self.at + "corp com", 20),
+                      row("small", 40), row("carol" + Self.at + "x.io dave" + Self.at + "x.io", 60)]
+        let mainRed = Pipeline.redact(Layout.text(main), with: redaction).text
+        let bandedRed = Pipeline.redact(Layout.text(banded), with: redaction).text
+        XCTAssertNotEqual(mainRed, Layout.text(main), "both emails redact on main's row")
+        XCTAssertFalse(Pipeline.bandsShow(mainRaw: Layout.text(main), mainRedacted: mainRed, bandedRedacted: bandedRed),
+                       "the string checks alone miss it")
+        XCTAssertTrue(show(main: main, banded: banded))
+    }
+
+    /// The control: the banded row hides both emails too.
+    func testABandedRowHidingTheSameSpansIsFine() {
+        let main = [row("intro", 0), row("alice" + Self.at + "corp.com bob" + Self.at + "corp.com", 20)]
+        let banded = [row("intro", 0), row("alice" + Self.at + "corp.com bob" + Self.at + "corp.com", 21),
+                      row("small", 40)]
+        XCTAssertFalse(show(main: main, banded: banded))
+    }
+
+    /// One tall banded line over two of main's altered rows cannot pay for both rows' tokens.
+    func testOneBandedLineCannotStandInForTwoAlteredRows() {
+        let main = [row(Self.pw + "hunter" + "22", 20), row(Self.pw + "other" + "77x", 36)]
+        let tall = RenderedLine(n: 0, text: Self.pw + "hunter" + "22", bbox: CGRect(x: 10, y: 20, width: 300, height: 32),
+                                confidence: 0.9, fenced: false)
+        // A third, unrelated secret row far below meets the string checks' written-line count.
+        let banded = [tall, row(Self.pw + "third" + "99q", 200)]
+        XCTAssertFalse(Pipeline.bandsShow(mainRaw: Layout.text(main),
+                                          mainRedacted: Pipeline.redact(Layout.text(main), with: redaction).text,
+                                          bandedRedacted: Pipeline.redact(Layout.text(banded), with: redaction).text),
+                       "the string checks alone miss it")
+        XCTAssertTrue(show(main: main, banded: banded))
+    }
+
+    /// The pieces a redaction hid: the raw text between the literal parts the redacted line kept.
+    func testHiddenSpans() {
+        let names: Set<String> = ["EMAIL", "R"]
+        XCTAssertEqual(Pipeline.hiddenSpans(raw: "a x" + Self.at + "y.com b", redacted: "a [EMAIL] b", names: names),
+                       ["x" + Self.at + "y.com"])
+        XCTAssertEqual(Pipeline.hiddenSpans(raw: "key value", redacted: "[R]", names: names), ["key value"])
+        XCTAssertEqual(Pipeline.hiddenSpans(raw: "k1 v1 k2 v2", redacted: "k1 [R] k2 [R]", names: names), ["v1", "v2"])
+        XCTAssertNil(Pipeline.hiddenSpans(raw: "abc", redacted: "xyz [R]", names: names),
+                     "a kept literal missing from the raw line: no spans can be trusted")
+    }
+
+    /// A hidden span left verbatim on an overlapping banded row emits main's page, even when that
+    /// row carries as many tokens of each name as main's row.
+    func testAHiddenSpanShowingOnTheOverlappingBandedRowShowsMain() {
+        let names: Set<String> = ["R"]
+        XCTAssertTrue(Pipeline.spansShow(mainRaw: "k1 v1 k2 v2", mainOut: "k1 [R] k2 [R]",
+                                         bandedOuts: ["[R] v1 k2 [R]"], names: names))
+        XCTAssertFalse(Pipeline.spansShow(mainRaw: "k1 v1 k2 v2", mainOut: "k1 [R] k2 [R]",
+                                          bandedOuts: ["k1 [R] k2 [R]"], names: names))
+        XCTAssertTrue(Pipeline.spansShow(mainRaw: "k1 v1 k2 v2", mainOut: "k1 [R] k2 [R]",
+                                         bandedOuts: ["k1 [R] k2 v2"], names: names), "a token short")
+    }
 }

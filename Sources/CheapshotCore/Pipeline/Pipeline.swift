@@ -207,6 +207,11 @@ public enum Pipeline {
         /// treat the two alike.
         public var retried: Bool
         public var screenshotLike: Bool
+        /// The checked read was still thin after its retry (`OCR.CheckedLayout.thin`): the fast
+        /// recognizer saw text the kept pass left unread, so lines may be missing. `retried` alone
+        /// cannot say this: a retry also runs for a cold or short pass that then read in full
+        /// (CHE-227). Mask refuses such a read; the text path returns it and says so.
+        public var thin: Bool
         public var status: OCR.Status { lines.isEmpty ? .empty : .ok }
     }
 
@@ -253,7 +258,7 @@ public enum Pipeline {
                          width: size.width, height: size.height,
                          imageTokens: Tokens.image(width: size.width, height: size.height),
                          textTokens: Tokens.text(text), redacted: redaction.isRedacting,
-                         retried: checked.retried, screenshotLike: checked.screenshotLike)
+                         retried: checked.retried, screenshotLike: checked.screenshotLike, thin: checked.thin)
     }
 
     /// True when main's page must be emitted; in doubt it is. The string checks below first, then
@@ -262,7 +267,9 @@ public enum Pipeline {
     /// under banded lines, each overlapping it by at least half the smaller box, that the banded
     /// redaction altered too. A main line with no such banded line, an overlapping banded line
     /// left as read, or either page's lines failing to rebuild its redacted text (`redactLines`
-    /// would withhold them, so no line can be matched) emits main's page. Main's redaction
+    /// would withhold them, so no line can be matched) emits main's page. So does a row whose
+    /// banded lines were altered but did not hide the same spans (`spansShow`, CHE-227): fewer
+    /// tokens of a name than main wrote there, or a span main hid still standing as read. Main's redaction
     /// altering nothing never does: main's page then hides nothing.
     static func bandsShow(main: [RenderedLine], mainRedacted: String, banded: [RenderedLine], bandedRedacted: String,
                           redaction: Redaction) -> Bool {
@@ -271,11 +278,111 @@ public enum Pipeline {
         guard mainRaw != mainRedacted else { return false }
         let mainOut = redactLines(main, with: redaction), bandedOut = redactLines(banded, with: redaction)
         guard Layout.text(mainOut) == mainRedacted, Layout.text(bandedOut) == bandedRedacted else { return true }
+        let names = placeholderNames(redaction)
+        let bandedTexts = bandedOut.map(\.text)
+        var supply = bandedTexts.map { tokenCounts($0, names: names) }
         for (line, out) in zip(main, mainOut) where line.text != out.text {
-            let over = zip(banded, bandedOut).filter { overlapsHalf($0.0.bbox, line.bbox) }
-            if over.isEmpty || over.contains(where: { $0.0.text == $0.1.text }) { return true }
+            let over = banded.indices.filter { overlapsHalf(banded[$0].bbox, line.bbox) }
+            if over.isEmpty || over.contains(where: { banded[$0].text == bandedOut[$0].text }) { return true }
+            // CHE-227: altered is not enough; the banded lines must hide what main hid on this row.
+            if spansShow(mainRaw: line.text, mainOut: out.text, bandedOuts: bandedTexts, over: over,
+                         supply: &supply, names: names) { return true }
         }
         return false
+    }
+
+    // MARK: - CHE-227: the same spans hidden
+
+    /// The names a redaction writes as `[NAME]`: every rule of its redactor. Empty for `.raw`.
+    static func placeholderNames(_ redaction: Redaction) -> Set<String> {
+        if case .redact(let r) = redaction { return Set(r.rules.map(\.name)) }
+        return []
+    }
+
+    /// A redacted line cut into the literal text it kept and the `[NAME]` tokens it wrote, left to
+    /// right. At each place the longest token whose name is in `names` wins; anything else is
+    /// literal, so a raw `[X]` that names no rule stays literal.
+    static func pieces(_ line: String, names: Set<String>) -> [(literal: String, token: String?)] {
+        var out: [(literal: String, token: String?)] = []
+        var literal = "", i = line.startIndex
+        while i < line.endIndex {
+            if line[i] == "[", let close = line[i...].firstIndex(of: "]"),
+               names.contains(String(line[line.index(after: i)..<close])) {
+                out.append((literal, String(line[line.index(after: i)..<close])))
+                literal = ""
+                i = line.index(after: close)
+            } else {
+                literal.append(line[i])
+                i = line.index(after: i)
+            }
+        }
+        out.append((literal, nil))
+        return out
+    }
+
+    /// How many `[NAME]` tokens of each name a redacted line holds.
+    static func tokenCounts(_ line: String, names: Set<String>) -> [String: Int] {
+        var n: [String: Int] = [:]
+        for p in pieces(line, names: names) { if let t = p.token { n[t, default: 0] += 1 } }
+        return n
+    }
+
+    /// The raw text each token of `redacted` stands for: the raw line between the literal pieces
+    /// the redacted line kept, each found at its first place after the one before. nil when the
+    /// kept pieces cannot be laid over `raw` in order, end to end; the caller then trusts no span.
+    /// Two tokens side by side give one span (the text under both); an empty span is dropped.
+    static func hiddenSpans(raw: String, redacted: String, names: Set<String>) -> [String]? {
+        var spans: [String] = []
+        var cursor = raw.startIndex
+        var afterToken = false
+        for p in pieces(redacted, names: names) {
+            if !p.literal.isEmpty {
+                if afterToken {
+                    guard let r = raw.range(of: p.literal, range: cursor..<raw.endIndex) else { return nil }
+                    spans.append(String(raw[cursor..<r.lowerBound]))
+                    cursor = r.upperBound
+                } else {
+                    guard raw[cursor...].hasPrefix(p.literal) else { return nil }
+                    cursor = raw.index(cursor, offsetBy: p.literal.count)
+                }
+                afterToken = false
+            }
+            if p.token != nil { afterToken = true }
+        }
+        if afterToken { spans.append(String(raw[cursor...])); cursor = raw.endIndex }
+        guard cursor == raw.endIndex else { return nil }
+        return spans.filter { !$0.isEmpty }
+    }
+
+    /// Whitespace runs collapsed to one space and the ends trimmed (see the string checks).
+    static func squeeze(_ line: String) -> String { line.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+
+    /// True when the banded lines over one of main's altered rows may show what main hid there:
+    /// they hold fewer `[NAME]` tokens of some name than main's redacted row (a span main hid
+    /// that they left, a misread one included), or a raw span main hid stands in one of them as
+    /// read, whitespace aside. `supply` is each banded line's tokens not yet spent on an earlier
+    /// row, so one banded line over two rows cannot pay for both. `over` indexes `bandedOuts`.
+    static func spansShow(mainRaw: String, mainOut: String, bandedOuts: [String], over: [Int],
+                          supply: inout [[String: Int]], names: Set<String>) -> Bool {
+        var need = tokenCounts(mainOut, names: names)
+        for i in over {
+            for (name, n) in need where n > 0 {
+                let take = min(n, supply[i][name] ?? 0)
+                need[name] = n - take
+                supply[i][name, default: 0] -= take
+            }
+        }
+        if need.values.contains(where: { $0 > 0 }) { return true }
+        guard let hidden = hiddenSpans(raw: mainRaw, redacted: mainOut, names: names) else { return true }
+        let shown = over.map { squeeze(bandedOuts[$0]) }
+        return hidden.map(squeeze).contains { s in !s.isEmpty && shown.contains { $0.contains(s) } }
+    }
+
+    /// One row against banded lines that all overlap it, nothing spent yet.
+    static func spansShow(mainRaw: String, mainOut: String, bandedOuts: [String], names: Set<String>) -> Bool {
+        var supply = bandedOuts.map { tokenCounts($0, names: names) }
+        return spansShow(mainRaw: mainRaw, mainOut: mainOut, bandedOuts: bandedOuts, over: Array(bandedOuts.indices),
+                         supply: &supply, names: names)
     }
 
     /// Two boxes whose intersection is at least half the smaller one's area (`Bands.overlapsHalf`).
@@ -301,7 +408,6 @@ public enum Pipeline {
     /// one place and left as it was in another still counts; the written lines are the surplus the
     /// other way. Lines split on the Character "\n", as `redactLines` does.
     static func bandsShow(mainRaw: String, mainRedacted: String, bandedRedacted: String) -> Bool {
-        func squeeze(_ line: String) -> String { line.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
         func split(_ s: String) -> [String] { s.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) }
         let raw = split(mainRaw), red = split(mainRedacted)
         let altered: Set<String>
