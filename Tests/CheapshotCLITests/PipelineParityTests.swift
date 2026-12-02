@@ -121,15 +121,19 @@ final class PipelineParityTests: XCTestCase {
     }
 
     /// One run through `body`, with the ledger file read back (timestamps blanked) and removed,
-    /// so the next run starts from the same empty home.
-    func capture(env: [String: String], stdin: String, _ body: (CLIIO) async -> Int32) async throws -> Outcome {
+    /// so the next run starts from the same empty home. A run that passes
+    /// TestWatchdog.parityRunSeconds ends the test process with `label` in the log (CHE-135).
+    func capture(_ label: String, env: [String: String], stdin: String,
+                 _ body: (CLIIO) async -> Int32) async throws -> Outcome {
         final class Box { var out = "", err = "" }
         let box = Box()
         var env = env
         env["CHEAPSHOT_HOME"] = env["CHEAPSHOT_HOME"] ?? home.path
         let io = CLIIO(out: { box.out += $0 }, err: { box.err += $0 }, readStdin: { stdin },
                        environment: env, home: home.path, isInteractive: false)
+        let dog = TestWatchdog(seconds: TestWatchdog.parityRunSeconds, label: label)
         let code = await body(io)
+        dog.cancel()
         let ledgerURL = Ledger.resolveURL(environment: env, home: home.path)
         let body = (try? String(contentsOf: ledgerURL, encoding: .utf8)) ?? ""
         try? FileManager.default.removeItem(at: ledgerURL)
@@ -143,8 +147,8 @@ final class PipelineParityTests: XCTestCase {
     @discardableResult
     func assertSame(_ args: [String], env: [String: String] = [:], stdin: String = "",
                     file: StaticString = #filePath, line: UInt = #line) async throws -> Outcome {
-        let before = try await capture(env: env, stdin: stdin) { LegacyCLI.run(arguments: args, io: $0) }
-        let after = try await capture(env: env, stdin: stdin) { await CLI.run(arguments: args, io: $0) }
+        let before = try await capture("frozen CLI \(args)", env: env, stdin: stdin) { LegacyCLI.run(arguments: args, io: $0) }
+        let after = try await capture("current CLI \(args)", env: env, stdin: stdin) { await CLI.run(arguments: args, io: $0) }
         XCTAssertEqual(after.code, before.code, "exit code for \(args)", file: file, line: line)
         XCTAssertEqual(after.out, before.out, "stdout for \(args)", file: file, line: line)
         XCTAssertEqual(after.err, before.err, "stderr for \(args)", file: file, line: line)
@@ -160,8 +164,8 @@ final class PipelineParityTests: XCTestCase {
     /// so a revert on one input kind (image or PDF) alone fails.
     func assertSameExceptWithheldLines(_ args: [String], env: [String: String] = [:],
                                        file: StaticString = #filePath, line: UInt = #line) async throws {
-        let before = try await capture(env: env, stdin: "") { LegacyCLI.run(arguments: args, io: $0) }
-        let after = try await capture(env: env, stdin: "") { await CLI.run(arguments: args, io: $0) }
+        let before = try await capture("frozen CLI \(args)", env: env, stdin: "") { LegacyCLI.run(arguments: args, io: $0) }
+        let after = try await capture("current CLI \(args)", env: env, stdin: "") { await CLI.run(arguments: args, io: $0) }
         XCTAssertEqual(after.code, before.code, "exit code for \(args)", file: file, line: line)
         XCTAssertEqual(after.err, before.err, "stderr for \(args)", file: file, line: line)
         XCTAssertEqual(after.ledger, before.ledger, "ledger for \(args)", file: file, line: line)
