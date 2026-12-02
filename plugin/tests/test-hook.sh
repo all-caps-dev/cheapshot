@@ -1250,11 +1250,13 @@ r=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // em
 [ "$r" = "cheapshot could not read /tmp/shot.png, so the pixels were kept out. Tell the user; do not retry another way." ] \
   && pass "fast failure: model reason unchanged" || fail "fast failure: model reason changed: $r"
 grep -q -- '--all-rules --no-ledger --text ' "$FAKE_LOG" && pass "fast failure: the line is redacted with every rule, no ledger line" || fail "fast failure: redaction call: $(cat "$FAKE_LOG")"
-# A secret in the error line is redacted before the user sees it.
+# A secret in the error line is redacted before the user sees it. The fake key is built from parts
+# so no whole token sits in one literal (as PipelineParityTests does).
+fakekey="AKIA""ABCDEFGHIJKLMNOP"
 fresh
-o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/shot.png: vision: key AKIAABCDEFGHIJKLMNOP refused' run_hook 2>/dev/null)
+o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR="cheapshot: /tmp/shot.png: vision: key $fakekey refused" run_hook 2>/dev/null)
 m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
-case "$m" in *AKIAABCDEFGHIJKLMNOP*) fail "error line: secret shown unredacted: $m";; *'key [AWS_KEY] refused'*) pass "error line: secret redacted";; *) fail "error line: redacted line missing: $m";; esac
+case "$m" in *"$fakekey"*) fail "error line: secret shown unredacted: $m";; *'key [AWS_KEY] refused'*) pass "error line: secret redacted";; *) fail "error line: redacted line missing: $m";; esac
 # Only the first non-blank line, capped at 300 characters, control characters dropped.
 fresh
 long=$(printf 'x%.0s' $(seq 1 400))
@@ -1266,7 +1268,7 @@ q=$(printf '%s' "$m" | sed -n 's/.*Its error: \(cheapshot: [^ ]*\)\. Denied.*/\1
 [ "${#q}" -le 300 ] && [ "${#q}" -ge 290 ] && pass "error line: capped at 300 characters (${#q})" || fail "error line cap: ${#q}: $m"
 # The redaction run fails: the line is not shown at all (never unredacted), and the user is told so.
 fresh
-o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_TEXT_EXIT=1 FAKE_STDERR='cheapshot: /tmp/shot.png: vision: key AKIAABCDEFGHIJKLMNOP refused' run_hook 2>/dev/null)
+o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_TEXT_EXIT=1 FAKE_STDERR="cheapshot: /tmp/shot.png: vision: key $fakekey refused" run_hook 2>/dev/null)
 fail_closed "fast failure, redaction run fails" "brew reinstall"
 m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
 case "$m" in *AKIA*|*"refused"*) fail "redaction failed: line shown anyway: $m";; *"could not be redacted"*) pass "redaction failed: line withheld, user told";; *) fail "redaction failed: no note: $m";; esac
