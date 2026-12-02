@@ -39,10 +39,12 @@ function isPdfResult(r: Record<string, unknown>): boolean {
 /** CHE-210: why an image result with no text is not a trustworthy "no text", or undefined when it
  *  is. Mirrors the Claude Code Read hook (NOV-160): only a photo passes, meaning ocr_status
  *  "empty", retried false, text exactly "", and screenshot_like false or absent (null denies).
- *  A screenshot that read empty after the cold-start retry is a likely OCR failure; a binary that
+ *  An image that read empty even after the retry is a likely OCR failure; a binary that
  *  reports no ocr_status (before 0.6.0) cannot tell a photo from a failure; anything else is unclear.
- *  `raisedFloor`: the caller set min_confidence above the 0.3 default, and the binary drops lines
- *  under the floor before it sets ocr_status, so any "empty" status may be the floor at work and passes. */
+ *  `raisedFloor`: the caller set min_confidence above the 0.3 default. The binary drops lines under
+ *  the floor before it sets ocr_status, and an image that reads empty that way is retried, so a
+ *  retried "empty" read may be the floor at work and passes. Known cost: a real OCR failure under a
+ *  raised floor passes too. The other unconfirmed states stay errors. */
 function emptyReadProblem(r: Record<string, unknown>, raisedFloor = false): string | undefined {
   if (typeof r.error === "string" || isPdfResult(r)) return undefined;
   if (typeof r.text === "string" && r.text.length > 0) return undefined;
@@ -50,9 +52,9 @@ function emptyReadProblem(r: Record<string, unknown>, raisedFloor = false): stri
     return "no text, and this cheapshot binary does not report ocr_status (added in v0.6.0), so it cannot say whether OCR failed";
   }
   if (typeof r.ocr_status === "string" && typeof r.retried === "boolean") {
-    if (raisedFloor && r.ocr_status === "empty" && r.text === "") return undefined;
+    if (raisedFloor && r.ocr_status === "empty" && r.retried && r.text === "") return undefined;
     if (r.ocr_status === "empty" && r.retried) {
-      return "OCR read no text even after a retry, though it looks like a screenshot (a likely OCR failure)";
+      return "OCR read no text even after a retry (a likely OCR failure)";
     }
     if (r.ocr_status === "empty" && r.text === "" && (!("screenshot_like" in r) || r.screenshot_like === false)) {
       return undefined;

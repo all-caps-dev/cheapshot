@@ -348,9 +348,12 @@ test("cheapshot_ocr: a min_confidence above the default can empty a good read, s
   // At or below the default floor the retried empty read is still a likely OCR failure.
   const atDefault = await ocrWithRaw(retried, ["/tmp/blank.png"], { min_confidence: 0.3 });
   assert.equal(atDefault.isError, true);
-  // A raised floor does not excuse a binary that reports no ocr_status.
-  const legacy = await ocrWithRaw(emptyImage({}), ["/tmp/blank.png"], { min_confidence: 0.99 });
-  assert.equal(legacy.isError, true);
+  // A raised floor does not excuse a binary that reports no ocr_status, nor an unretried screenshot
+  // or a null screenshot_like, which the floor alone cannot produce.
+  for (const fields of [{}, { ocr_status: "empty", retried: false, screenshot_like: true }, { ocr_status: "empty", retried: false, screenshot_like: null }]) {
+    const r = await ocrWithRaw(emptyImage(fields), ["/tmp/blank.png"], { min_confidence: 0.99 });
+    assert.equal(r.isError, true, JSON.stringify(fields));
+  }
 });
 
 test("cheapshot_ocr: an empty image from a binary without ocr_status is unconfirmed", async () => {
