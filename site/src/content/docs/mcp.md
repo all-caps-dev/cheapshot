@@ -162,6 +162,12 @@ block. The model cannot change them mid-session.
   how many pages it has, and refuses a wider range.
 - One binary run that takes longer than 10 minutes is stopped and returned as
   an error.
+- An image that reads no text is an error result unless the binary confirms
+  it is a photo (`ocr_status` `"empty"`, `retried` false, `screenshot_like`
+  false or absent). A screenshot that still read empty after the retry, a
+  binary older than 0.6.0 (no `ocr_status`), or any other status gets a
+  `file: why` line in place of the empty text, so "no text" is never claimed
+  for a likely OCR failure. The payload is still in `structuredContent`.
 - Video needs ffmpeg on the host machine's PATH.
 - The binary must be on PATH, or `CHEAPSHOT_BIN` must point at it. When it is
   missing, every tool returns an error result that names the brew command.

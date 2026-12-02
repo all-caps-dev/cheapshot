@@ -26,21 +26,60 @@ function parsePayload(stdout: string): Payload | undefined {
   try { return JSON.parse(stdout) as Payload; } catch { return undefined; }
 }
 
+/** True for a result the binary wrote for a PDF: a whole page count of 1 or more under `source`,
+ *  no image OCR fields, and a .pdf name. The same test as the Read hook's "pdf" kind. */
+function isPdfResult(r: Record<string, unknown>): boolean {
+  const source = r.source as { pages?: unknown } | undefined;
+  const pages = source !== null && typeof source === "object" ? source.pages : undefined;
+  return typeof pages === "number" && Number.isInteger(pages) && pages >= 1
+    && !("ocr_status" in r) && !("retried" in r)
+    && String(r.file ?? "").toLowerCase().endsWith(".pdf");
+}
+
+/** CHE-210: why an image result with no text is not a trustworthy "no text", or undefined when it
+ *  is. Mirrors the Claude Code Read hook (NOV-160): only a photo passes, meaning ocr_status
+ *  "empty", retried false, text exactly "", and screenshot_like false or absent (null denies).
+ *  A screenshot that read empty after the cold-start retry is a likely OCR failure; a binary that
+ *  reports no ocr_status (before 0.6.0) cannot tell a photo from a failure; anything else is unclear. */
+function emptyReadProblem(r: Record<string, unknown>): string | undefined {
+  if (typeof r.error === "string" || isPdfResult(r)) return undefined;
+  if (typeof r.text === "string" && r.text.length > 0) return undefined;
+  if (!("ocr_status" in r) && !("retried" in r)) {
+    return "no text, and this cheapshot binary does not report ocr_status (added in v0.6.0), so it cannot say whether OCR failed";
+  }
+  if (typeof r.ocr_status === "string" && typeof r.retried === "boolean") {
+    if (r.ocr_status === "empty" && r.retried) {
+      return "OCR read no text even after a retry, though it looks like a screenshot (a likely OCR failure)";
+    }
+    if (r.ocr_status === "empty" && r.text === "" && (!("screenshot_like" in r) || r.screenshot_like === false)) {
+      return undefined;
+    }
+  }
+  return "no text, and cheapshot did not report a usable OCR status, so the read is unconfirmed";
+}
+
 /** The human text for an OCR or video payload: every result's text, with a file header when
- *  there is more than one, and the error line for a result that failed. */
-function textOf(payload: Payload): string {
+ *  there is more than one, and the error line for a result that failed. With `checkEmpty` (image
+ *  OCR only), an empty result that is not a confirmed "no text" also gets a `file: why` line in
+ *  place of its empty text, and `failed` is true. */
+function textOf(payload: Payload, checkEmpty = false): { text: string; failed: boolean } {
   const results = (payload.results as Array<Record<string, unknown>> | undefined) ?? [];
+  let failed = false;
   const parts = results.map((r) => {
     const head = results.length > 1 ? `== ${String(r.file ?? "")}\n` : "";
     if (typeof r.error === "string") return `${head}${String(r.file ?? "")}: ${r.error}`;
+    const problem = checkEmpty ? emptyReadProblem(r) : undefined;
+    if (problem !== undefined) { failed = true; return `${head}${String(r.file ?? "")}: ${problem}`; }
     return head + String(r.text ?? "");
   });
-  return parts.join("\n\n");
+  return { text: parts.join("\n\n"), failed };
 }
 
 /** Runs the binary and shapes an OCR or video result. Exit 2 (usage) or non-JSON stdout is an error
- *  result carrying stderr; exit 1 (partial failure) keeps the payload and marks the result an error. */
-async function runTool(args: string[]): Promise<ToolResult> {
+ *  result carrying stderr; exit 1 (partial failure) keeps the payload and marks the result an error.
+ *  `checkEmpty` (cheapshot_ocr) also marks it an error when an image read empty without the binary
+ *  confirming a photo (CHE-210); the payload is kept so the client can see ocr_status itself. */
+async function runTool(args: string[], checkEmpty = false): Promise<ToolResult> {
   let run;
   try { run = await runCheapshot(args); }
   catch (e) { return errorResult(e instanceof Error ? e.message : String(e)); }
@@ -48,10 +87,11 @@ async function runTool(args: string[]): Promise<ToolResult> {
   if (run.code === 2 || payload === undefined) {
     return errorResult(run.stderr.trim() || `cheapshot exited ${run.code} with no JSON`);
   }
+  const { text, failed } = textOf(payload, checkEmpty);
   return {
-    content: [{ type: "text", text: textOf(payload) }],
+    content: [{ type: "text", text }],
     structuredContent: payload,
-    isError: run.code !== 0 ? true : undefined,
+    isError: run.code !== 0 || failed ? true : undefined,
   };
 }
 
@@ -102,7 +142,7 @@ export function createServer(): McpServer {
     async (input: OcrInput): Promise<ToolResult> => {
       let args: string[];
       try { args = ocrArgs(input); } catch (e) { return errorResult(e instanceof Error ? e.message : String(e)); }
-      if (input.pages !== undefined) return runTool(args);
+      if (input.pages !== undefined) return runTool(args, true);
       try {
         if (input.newest !== undefined && !(input.paths && input.paths.length > 0)) {
           // A --newest selection is resolved to explicit paths first, so a newest PDF over the cap is
@@ -122,7 +162,7 @@ export function createServer(): McpServer {
           }
         }
       } catch (e) { return errorResult(e instanceof Error ? e.message : String(e)); }
-      return runTool(args);
+      return runTool(args, true);
     },
   );
 

@@ -305,3 +305,86 @@ test("cheapshot_ocr: raw with CHEAPSHOT_ALLOW_RAW=1 reaches the binary as --raw"
     delete process.env.CHEAPSHOT_ALLOW_RAW;
   }
 });
+
+// CHE-210: an empty image result is "no text" only when the binary says so for a photo, the same
+// rule as the Claude Code Read hook (NOV-160): ocr_status "empty", retried false, text "", and
+// screenshot_like false or absent. Every other empty image result is a failed or unconfirmed read.
+function emptyImage(fields: Record<string, unknown>): string {
+  const result = { file: "/tmp/blank.png", text: "", redactions: {}, image_tokens: 1018, text_tokens: 0, lines: [], ...fields };
+  return JSON.stringify({ version: "0.6.5", results: [result], image_tokens: 1018, text_tokens: 0 });
+}
+
+async function ocrWithRaw(raw: string, paths: string[] = ["/tmp/blank.png"]): Promise<ToolResult> {
+  process.env.FAKE_RAW = raw;
+  try {
+    const c = await connected();
+    return (await c.callTool({ name: "cheapshot_ocr", arguments: { paths } })) as ToolResult;
+  } finally {
+    delete process.env.FAKE_RAW;
+  }
+}
+
+test("cheapshot_ocr: a screenshot that read empty after a retry is a failed read, not no text", async () => {
+  const r = await ocrWithRaw(emptyImage({ ocr_status: "empty", retried: true, screenshot_like: true }));
+  assert.equal(r.isError, true);
+  assert.match(r.content[0].text ?? "", /\/tmp\/blank\.png: .*even after a retry.*likely OCR failure/);
+  assert.equal((r.structuredContent as { results: unknown[] }).results.length, 1);   // payload kept
+});
+
+test("cheapshot_ocr: a photo that read empty with no retry is plain no text", async () => {
+  for (const fields of [{ ocr_status: "empty", retried: false, screenshot_like: false }, { ocr_status: "empty", retried: false }]) {
+    const r = await ocrWithRaw(emptyImage(fields));
+    assert.equal(r.isError ?? false, false, JSON.stringify(fields));
+    assert.equal(r.content[0].text, "", JSON.stringify(fields));
+  }
+});
+
+test("cheapshot_ocr: an empty image from a binary without ocr_status is unconfirmed", async () => {
+  const r = await ocrWithRaw(emptyImage({}));
+  assert.equal(r.isError, true);
+  assert.match(r.content[0].text ?? "", /\/tmp\/blank\.png: .*does not report ocr_status/);
+});
+
+test("cheapshot_ocr: any other empty image status is unconfirmed", async () => {
+  const cases: Array<Record<string, unknown>> = [
+    { ocr_status: "empty", retried: false, screenshot_like: true },    // screenshot, never retried
+    { ocr_status: "empty", retried: false, screenshot_like: null },    // null is not absent
+    { ocr_status: "ok", retried: false, screenshot_like: false },      // "ok" yet no text
+    { ocr_status: "weird", retried: false },                           // unknown status
+    { ocr_status: "empty" },                                           // retried missing
+    { ocr_status: "empty", retried: "no" },                            // wrong type
+  ];
+  for (const fields of cases) {
+    const r = await ocrWithRaw(emptyImage(fields));
+    assert.equal(r.isError, true, JSON.stringify(fields));
+    assert.match(r.content[0].text ?? "", /\/tmp\/blank\.png: .*did not report a usable OCR status/, JSON.stringify(fields));
+  }
+});
+
+test("cheapshot_ocr: an empty pdf result stays plain no text", async () => {
+  const pdf = JSON.stringify({ version: "0.6.5", results: [{ file: "/tmp/scan.pdf", text: "", redactions: {}, image_tokens: 2200, text_tokens: 0,
+    source: { path: "/tmp/scan.pdf", sha256: "ab12", pages: 3 }, pages: [] }], image_tokens: 2200, text_tokens: 0 });
+  const r = await ocrWithRaw(pdf, ["/tmp/scan.pdf"]);
+  assert.equal(r.isError ?? false, false);
+  assert.equal(r.content[0].text, "");
+});
+
+test("cheapshot_ocr: one failed empty read among several marks the call an error and keeps the other text", async () => {
+  const good = { file: "/tmp/shot.png", text: "hello", redactions: {}, image_tokens: 10, text_tokens: 1, lines: [], ocr_status: "ok", retried: false, screenshot_like: true };
+  const bad = { file: "/tmp/blank.png", text: "", redactions: {}, image_tokens: 10, text_tokens: 0, lines: [], ocr_status: "empty", retried: true, screenshot_like: true };
+  const r = await ocrWithRaw(JSON.stringify({ version: "0.6.5", results: [good, bad], image_tokens: 20, text_tokens: 1 }), ["/tmp/shot.png", "/tmp/blank.png"]);
+  assert.equal(r.isError, true);
+  assert.match(r.content[0].text ?? "", /== \/tmp\/shot\.png\nhello/);
+  assert.match(r.content[0].text ?? "", /\/tmp\/blank\.png: .*likely OCR failure/);
+});
+
+test("cheapshot_video: an empty transcript is not judged by the image OCR status rule", async () => {
+  process.env.FAKE_RAW = JSON.stringify({ version: "0.6.5", results: [{ file: "/tmp/screen.mp4", text: "", segments: [], frames: 0, redactions: {}, image_tokens: 0, text_tokens: 0 }], image_tokens: 0, text_tokens: 0 });
+  try {
+    const c = await connected();
+    const r = (await c.callTool({ name: "cheapshot_video", arguments: { path: "/tmp/screen.mp4" } })) as ToolResult;
+    assert.equal(r.isError ?? false, false);
+  } finally {
+    delete process.env.FAKE_RAW;
+  }
+});

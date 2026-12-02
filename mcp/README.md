@@ -34,6 +34,8 @@ Resource `cheapshot://ledger` returns the same summary as JSON.
 
 A PDF over 20 pages needs a `pages` range of at most 20 pages; the tool refuses to dump the whole document, and refuses a wider range. One binary run that takes longer than 10 minutes is stopped and returned as an error.
 
+An image that reads no text is an error result unless the binary confirms it is a photo (`ocr_status` `"empty"`, `retried` false, `screenshot_like` false or absent), the same rule as the Claude Code Read hook. A screenshot that still read empty after the retry, a binary older than 0.6.0 (no `ocr_status`), or any other status gets a `file: why` line in place of the empty text. The payload stays in `structuredContent`.
+
 ## Environment
 
 Set these in the shell that starts the host, or in the server entry's `env` block. The model cannot change them mid-session.
