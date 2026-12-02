@@ -38,9 +38,9 @@ private func hasMalformedFacts(_ f: RedactFacts) -> Bool {
         || f.anyPassLineCount < f.checkedLineCount
 }
 
-/// Row 1's shape: screenshot-like, nothing in the checked read, nothing painted.
+/// Row 1's shape: screenshot-like or retried, nothing in the checked read, nothing painted.
 private func unreadShape(_ f: RedactFacts) -> Bool {
-    f.screenshotLike && f.checkedLineCount <= 0 && f.boxCount <= 0
+    (f.screenshotLike || f.retried) && f.checkedLineCount <= 0 && f.boxCount <= 0
 }
 
 /// Both named policies plus the other two combinations, so a policy switch cannot hide a hole.
@@ -203,8 +203,10 @@ final class RedactOutcomeTests: XCTestCase {
     /// means writable.
     func testMaskPolicyKeepsTheCHE24Gate() {
         let mask = RedactPolicy.mask
-        func refusesBlank(screenshotLike: Bool, ok: Bool, boxes: Int, anyPass: Int = 0) -> Bool {
-            let f = facts(checked: ok ? 2 : 0, anyPass: ok ? 2 : anyPass, screenshotLike: screenshotLike, boxes: boxes)
+        func refusesBlank(screenshotLike: Bool, ok: Bool, boxes: Int, anyPass: Int = 0,
+                          retried: Bool = false) -> Bool {
+            let f = facts(checked: ok ? 2 : 0, anyPass: ok ? 2 : anyPass, retried: retried,
+                          screenshotLike: screenshotLike, boxes: boxes)
             let outcome = RedactOutcome.decide(f, policy: mask)
             if outcome == .refused(.unread) { return true }
             XCTAssertTrue(outcome.isWritable, "\(outcome) for \(f)")
@@ -223,7 +225,14 @@ final class RedactOutcomeTests: XCTestCase {
         // 5. Clean lines from later passes but zero boxes after a cold checked read: still refuse.
         XCTAssertTrue(refusesBlank(screenshotLike: true, ok: false, boxes: 0, anyPass: 3),
                       "the gate keys on the checked read and boxes, not on lines from other passes")
-        // 6. The refusal is unread, never a claim that there was no text.
+        // 6. CHE-214: a retried read that is still empty is gated on a photo too, as Masker's
+        // `screenshotLike || retried` gate has done since CHE-64 (#91). Boxes still let it through,
+        // and a retried read with lines is confirmed.
+        XCTAssertTrue(refusesBlank(screenshotLike: false, ok: false, boxes: 0, retried: true))
+        XCTAssertTrue(refusesBlank(screenshotLike: false, ok: false, boxes: 0, anyPass: 3, retried: true))
+        XCTAssertFalse(refusesBlank(screenshotLike: false, ok: false, boxes: 1, retried: true))
+        XCTAssertFalse(refusesBlank(screenshotLike: false, ok: true, boxes: 0, retried: true))
+        // 7. The refusal is unread, never a claim that there was no text.
         let refusal = RedactOutcome.decide(facts(checked: 0, anyPass: 0), policy: mask)
         XCTAssertEqual(refusal.reason, "unread")
         XCTAssertNotEqual(refusal, .refused(.noText))
@@ -261,6 +270,21 @@ final class RedactOutcomeTests: XCTestCase {
         // Nor is a photo that had something painted.
         XCTAssertEqual(RedactOutcome.decide(facts(checked: 0, anyPass: 0, screenshotLike: false, boxes: 1),
                                             policy: refuseAll), .written(.masked))
+    }
+
+    /// CHE-214: a cold retried read of a photo that still came back empty is a likely OCR failure,
+    /// not an answer, so it is refused as unread under every policy, never written as no_text.
+    /// Only the blank exception (row 6) can write it, and only as blank.
+    func testRetriedEmptyPhotoIsUnread() {
+        let cold = facts(checked: 0, anyPass: 0, retried: true, screenshotLike: false)
+        for policy in allPolicies {
+            XCTAssertEqual(RedactOutcome.decide(cold, policy: policy), .refused(.unread), "\(policy)")
+            XCTAssertEqual(RedactOutcome.preflight(cold, policy: policy), .unread, "\(policy)")
+        }
+        var blank = cold
+        blank.blank = true
+        XCTAssertEqual(RedactOutcome.decide(blank, policy: writeAll), .written(.blank))
+        XCTAssertEqual(RedactOutcome.decide(blank, policy: .mask), .refused(.unread))
     }
 
     /// Rule 2: the only early return can only refuse. `preflight` returns rows 1 and 2 and nothing else,

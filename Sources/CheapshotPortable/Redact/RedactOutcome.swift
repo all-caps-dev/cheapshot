@@ -68,11 +68,14 @@ public enum RedactOutcome: Equatable, Sendable {
         }
     }
 
-    /// Row 1's shape: a screenshot-like image whose checked read is empty and where nothing was
-    /// painted. This is #29's gate: it keys on the checked read and on boxes, never on lines that
-    /// other passes saw, so a cold checked read followed by clean lines elsewhere still counts.
+    /// Row 1's shape: a screenshot-like or retried image whose checked read is empty and where
+    /// nothing was painted. This is #29's gate: it keys on the checked read and on boxes, never on
+    /// lines that other passes saw, so a cold checked read followed by clean lines elsewhere still
+    /// counts. `retried` is in it because Masker's gate (`refusesBlank`) has refused
+    /// `screenshotLike || retried` since CHE-64: a cold empty read is retried whatever the
+    /// classifier says, so a retried read still empty is a likely OCR failure on a photo too (CHE-214).
     private static func unreadShape(_ f: RedactFacts) -> Bool {
-        f.screenshotLike && f.checkedLineCount == 0 && f.boxCount == 0
+        (f.screenshotLike || f.retried) && f.checkedLineCount == 0 && f.boxCount == 0
     }
 
     /// Row 6's exception to row 1: the image is uniform, no OCR pass saw a single line anywhere, and
