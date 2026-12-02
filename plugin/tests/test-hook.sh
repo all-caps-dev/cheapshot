@@ -1190,5 +1190,41 @@ o=$(input /tmp/shot.png | timeout_hint=1 FAKE_EXIT=1 FAKE_STDERR='cheapshot: som
 denied "binary failure, image, timeout_hint in the environment"
 case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"brew reinstall"*) pass "timeout_hint from the environment is ignored";; *) fail "timeout_hint from the environment changed the message: $o";; esac
 
+# 19. CHE-221: an image over the 40-band limit is a size refusal, not a broken install. It is still
+# denied (the pixels stay out), and the user is told the image is too tall, given the binary's own
+# words and two remedies (crop or split it, or `cheapshot allow`), and never told to reinstall.
+# The model's reason is the usual image-failure line, word for word.
+band_line='vision: the image is 13500 px tall, over the 40-band limit (12992 px), so it was not read'
+for p in png heic; do
+  fresh
+  o=$(input "/tmp/tall.$p" | FAKE_EXIT=1 FAKE_STDERR="cheapshot: /tmp/tall.$p: $band_line" run_hook 2>/dev/null)
+  denied "band limit, $p"
+  m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
+  case "$m" in *"too tall"*"13500 px tall, over the 40-band limit (12992 px)"*) pass "band limit, $p: user message names the size limit";; *) fail "band limit, $p: user message: $m";; esac
+  case "$m" in *"crop"*|*"Crop"*) pass "band limit, $p: user message offers a crop";; *) fail "band limit, $p: no crop remedy: $m";; esac
+  case "$m" in *"cheapshot allow '/tmp/tall.$p'"*) pass "band limit, $p: user message names cheapshot allow, quoted";; *) fail "band limit, $p: allow command: $m";; esac
+  case "$m" in *"brew reinstall"*|*"Fix the install"*) fail "band limit, $p: user message still says reinstall: $m";; *) pass "band limit, $p: no reinstall advice";; esac
+  r=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
+  [ "$r" = "cheapshot could not read /tmp/tall.$p, so the pixels were kept out. Tell the user; do not retry another way." ] \
+    && pass "band limit, $p: model reason unchanged" || fail "band limit, $p: model reason changed: $r"
+  grep -q -- '--note-passthrough' "$FAKE_LOG" && fail "band limit, $p: a deny is not a pass-through" || pass "band limit, $p: not recorded as a pass-through"
+done
+# The line must carry the exact path the hook passed: a band-limit line for another file, or one
+# with no path, keeps the reinstall advice (a file name cannot steer the message).
+for err in "cheapshot: /tmp/other.png: $band_line" "cheapshot: $band_line"; do
+  fresh
+  o=$(input /tmp/tall.png | FAKE_EXIT=1 FAKE_STDERR="$err" run_hook 2>/dev/null)
+  denied "band limit line for another path: ${err%%:*}"
+  case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"brew reinstall"*) pass "band limit line without this path keeps the reinstall advice";; *) fail "band limit line without this path: $o";; esac
+done
+# A broken rules file still wins over the band limit.
+fresh
+o=$(input /tmp/tall.png | FAKE_EXIT=2 FAKE_STDERR="$(printf 'cheapshot: cannot read rules file /x.json: missing\ncheapshot: /tmp/tall.png: %s' "$band_line")" run_hook 2>/dev/null)
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"CHEAPSHOT_RULES"*) pass "broken rules wins over the band limit";; *) fail "broken rules over band limit: $o";; esac
+# A PDF is not banded: a band-limit line on a PDF does not change its failure path.
+fresh
+o=$(input /tmp/report.pdf | FAKE_EXIT=1 FAKE_STDERR="cheapshot: /tmp/report.pdf: $band_line" run_hook 2>/dev/null)
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"too tall"*) fail "band limit message on a PDF: $o";; *) pass "PDF failure path unchanged by a band-limit line";; esac
+
 echo "$fails failure(s)"
 [ "$fails" = 0 ]
