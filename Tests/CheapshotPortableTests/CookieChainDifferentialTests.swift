@@ -1,8 +1,9 @@
-// Swift. Differential fuzz for the Cookie rule (CHE-146, CHE-151, CHE-175, CHE-176 to CHE-178):
-// the live `CookieChain` against two frozen verbatim copies (Frozen/): `CookieChainMainCE8487D`,
-// main at ce8487d, and `CookieChainMain85B3121`, main at 85b3121 (after #79 and #80). Rule 10b
-// (a cue kept inside an accepted head reads its own value), rule 13 (loose pairs) and rule 14
-// (curl flags and call arguments) are all unioned with main's reading, so the live scanner
+// Swift. Differential fuzz for the Cookie rule (CHE-146, CHE-151, CHE-175, CHE-176 to CHE-178,
+// CHE-180, CHE-181): the live `CookieChain` against three frozen verbatim copies (Frozen/):
+// `CookieChainMainCE8487D`, main at ce8487d, `CookieChainMain85B3121`, main at 85b3121 (after
+// #79 and #80), and `CookieChainMain2B15CBE`, main at 2b15cbe (after #81). Rule 10b (a cue kept
+// inside an accepted head reads its own value), rule 13 (loose pairs, with 13g in every region
+// and 13h) and rule 14 (curl flags and call arguments) are all unioned with main's reading, so the live scanner
 // should hide everything either copy hid by construction; this file is the tripwire that proves
 // it on seeded input.
 //
@@ -44,6 +45,16 @@ final class CookieChainDifferentialTests: XCTestCase {
                     lateMatcher: { CookieChainMain85B3121.scannerRanges(in: $0) })
     }
 
+    /// Swift: the builtins with the Cookie rule's late hits read by the frozen copy of main at
+    /// 2b15cbe (after #81), so `Redactor(rules: base2bRules)` redacts exactly as that main did.
+    private static let base2bRules: [Rule] = Rule.builtin.map { r in
+        guard r.lateMatcher != nil else { return r }
+        return Rule(name: r.name, pattern: r.pattern, options: r.options, validator: r.validator,
+                    retryShorter: r.retryShorter, replacesCaptureGroup: r.replacesCaptureGroup,
+                    matcher: r.matcher, rescansValues: r.rescansValues,
+                    lateMatcher: { CookieChainMain2B15CBE.scannerRanges(in: $0) })
+    }
+
     /// Swift: one frozen copy to compare with: its two entry points and its whole redactor.
     private struct Oracle {
         let name: String
@@ -52,12 +63,14 @@ final class CookieChainDifferentialTests: XCTestCase {
         let redactor: Redactor
     }
 
-    /// Swift: both frozen copies, ce8487d first.
+    /// Swift: the three frozen copies, oldest first.
     private static func oracles() -> [Oracle] {
         [Oracle(name: "main ce8487d", scan: { CookieChainMainCE8487D.scannerRanges(in: $0) },
                 all: { CookieChainMainCE8487D.ranges(in: $0) }, redactor: Redactor(rules: mainRules)),
          Oracle(name: "main 85b3121", scan: { CookieChainMain85B3121.scannerRanges(in: $0) },
-                all: { CookieChainMain85B3121.ranges(in: $0) }, redactor: Redactor(rules: base85Rules))]
+                all: { CookieChainMain85B3121.ranges(in: $0) }, redactor: Redactor(rules: base85Rules)),
+         Oracle(name: "main 2b15cbe", scan: { CookieChainMain2B15CBE.scannerRanges(in: $0) },
+                all: { CookieChainMain2B15CBE.ranges(in: $0) }, redactor: Redactor(rules: base2bRules))]
     }
 
     /// Swift: the first range of `inner` that no single range of `outer` holds whole, if any.
@@ -152,7 +165,20 @@ final class CookieChainDifferentialTests: XCTestCase {
                            "\"cookie\",\"", "=' ", "=''", "=' '", "='\u{A0}", "'", "$",
                            " -b ^\"", "--cookie=", "')", "\")", "git checkout -b ", "'Cookie',\n '",
                            " -sb '", " -sSLb ", " -b'", "CURL ", "=' abc,", "cart{1}=", " a:b="]
-        let frags = chainFrags + lateFrags + looseFrags + missedFrags + accepted + refused
+        // CHE-180 and CHE-181: comma runs after a header and in an assignment, with URLs, paths,
+        // padding, short pieces, and runs past 13g's cap and past 4096 code points. A lone
+        // combining mark only where Foundation converts a range that starts on one: a value
+        // that starts with one after its quote gets a range that corelibs Foundation (Linux,
+        // Windows) will not convert, on main too (CHE-243); it joins every platform with that fix.
+        var commaFrags = [",", ",", ", ", "sid=abc,", "a=b,", "next=https://x,", "ret=https://z", ",https://y",
+                          "/a/b,", "abc,", "=x,", ",,", "document.cookie = \"", "'Cookie': '", "Cookie: a=b, ",
+                          "==", "=,", ",ret=https://z", "path=/", "/x9Kq2,", "~/a,", "<t>,", "${A},", "fn(),",
+                          "false, ", "light, ", String(repeating: "a=https://y,", count: 4),
+                          String(repeating: "x1,", count: 1400)]
+        #if canImport(Darwin)
+        commaFrags.append("\u{301}")
+        #endif
+        let frags = chainFrags + lateFrags + looseFrags + missedFrags + commaFrags + accepted + refused
 
         var state: UInt64 = 0xC00C_1E13_D1FF   // fixed seed
         func next(_ n: Int) -> Int {
@@ -161,7 +187,7 @@ final class CookieChainDifferentialTests: XCTestCase {
         }
 
         let count = Self.large ? 400_000 : 60_000
-        var ts = [Tally(), Tally()]
+        var ts = oracles.map { _ in Tally() }
         cases: for i in 0..<count {
             var s = ""
             for _ in 0..<(2 + next(15)) { s += frags[next(frags.count)] }   // 2 to 16 fragments
@@ -173,6 +199,7 @@ final class CookieChainDifferentialTests: XCTestCase {
         }
         XCTAssertGreaterThanOrEqual(ts[0].outputsWidened, 500, "too few strings where the live rule changed the output: the run proves nothing")
         XCTAssertGreaterThanOrEqual(ts[1].outputsWidened, 100, "too few strings where CHE-176 to CHE-178 changed the output: the run proves nothing")
+        XCTAssertGreaterThanOrEqual(ts[2].outputsWidened, 100, "too few strings where CHE-180 and CHE-181 changed the output: the run proves nothing")
     }
 
     /// Rule 10b's shapes (CHE-175): a cue, an opening and a value in a row, so an accepted head
@@ -206,7 +233,7 @@ final class CookieChainDifferentialTests: XCTestCase {
         }
 
         let count = Self.large ? 400_000 : 60_000
-        var ts = [Tally(), Tally()]
+        var ts = oracles.map { _ in Tally() }
         cases: for i in 0..<count {
             var s = ""
             for _ in 0..<(2 + next(15)) {   // 2 to 16 fragments
