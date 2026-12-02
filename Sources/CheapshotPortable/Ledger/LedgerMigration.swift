@@ -19,7 +19,10 @@ extension Ledger {
         var count = 0
         for f in files {
             let body = try String(contentsOf: dir.appendingPathComponent(f), encoding: .utf8)
-            for line in body.split(separator: "\n") {
+            // Swift reads "\r\n" as one Character, so split(separator: "\n") never split a file with
+            // Windows line ends and imported 0 lines from it (CHE-174). isNewline matches "\n",
+            // "\r\n" and a lone "\r" alike.
+            for line in body.split(whereSeparator: \.isNewline) {
                 let c = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
                 guard c.count >= 7, let inputs = Int(c[2]), let img = Int(c[3]), let txt = Int(c[4]), let red = Int(c[6]) else { continue }
                 try append(LedgerEntry(ts: c[0], mode: c[1], inputs: inputs, imageTokens: img, textTokens: txt, redactions: red))
