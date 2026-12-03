@@ -183,7 +183,7 @@ public enum Pipeline {
         /// ``kind(ofPath:)`` found no content type it reads and the image decoder could not open
         /// the file either (``read(path:redaction:minConfidence:pages:forceOCR:)``).
         case unknownType
-        /// A text-typed file that is not UTF-8.
+        /// A text-typed file that is neither UTF-8 nor UTF-16 with a byte order mark.
         case unreadableText
         public var description: String {
             switch self {
@@ -558,8 +558,9 @@ public enum Pipeline {
                                     minConfidence: minConfidence, forceOCR: forceOCR, redaction: redaction))
         case .text:
             // An image saved under a text name (shot.txt) has always read by its bytes in the CLI,
-            // so bytes that are not UTF-8 go to the image decoder before the read gives up. Both
-            // readers redact; the text error stands when the decoder cannot open them either.
+            // so bytes that are neither UTF-8 nor BOM-marked UTF-16 go to the image decoder before
+            // the read gives up. Both readers redact; the text error stands when the decoder
+            // cannot open them either.
             do { return .text(try readTextFile(path: path, redaction: redaction)) }
             catch ReadError.unreadableText {
                 do { return .image(try readImage(path: path, redaction: redaction, minConfidence: minConfidence)) }
