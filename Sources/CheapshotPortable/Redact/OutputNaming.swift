@@ -111,9 +111,11 @@ public enum OutputNaming {
     ///
     /// The bidi overrides and isolates (U+202A to U+202E, U+2066 to U+2069) reorder or hide the
     /// text around them: `invoice\u{202E}gnp.png` would show in the per-file report and JSON as a
-    /// name that reads differently from the file on disk. The deprecated format controls and the
-    /// tag characters are invisible and no real file name needs them; tag characters can spell out
-    /// hidden text in a name that a reader of the report or JSON never sees. Every other format
+    /// name that reads differently from the file on disk. The deprecated format controls are
+    /// invisible and no real file name needs them. Tag characters can spell out hidden text in a
+    /// name that a reader of the report or JSON never sees, so the whole block is refused. Known
+    /// limitation: the England, Scotland and Wales flag emoji are U+1F3F4 plus tag characters, so a
+    /// name holding one is refused too (it fails closed, as on main). Every other format
     /// character (General_Category Cf) is accepted (CHE-138, Ryan's pick A): none forges a line or
     /// overrides the direction of a run, and the real cases are a zero-width joiner in a joined
     /// emoji, a zero-width non-joiner in Persian script and the byte order mark. The direction
