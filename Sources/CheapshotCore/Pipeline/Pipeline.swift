@@ -135,17 +135,19 @@ public enum Pipeline {
     /// redaction that could disagree with the first: a rule keyed on, or rewriting, a fence line
     /// no longer withholds the image. When `text` does not split into exactly as many lines as the
     /// laid-out text had (a rule's match ate a newline, or a line's own text holds one), no slot
-    /// can be trusted and every line is withheld. `.raw` returns the lines unchanged.
+    /// can be trusted and every line is withheld. A line whose text ends in CR is withheld the same
+    /// way: CR and the LF after it are one Character, so that line break does not split.
+    /// `.raw` returns the lines unchanged.
     ///
-    /// The two cases cannot cancel out: a line holding a newline fails the raw count check below
-    /// before `text` is looked at, and a redaction token holds no newline, so redacting can only
-    /// remove line breaks, never add one back.
+    /// The two cases cannot cancel out: a line holding a newline or ending in CR fails the raw
+    /// check below before `text` is looked at, and a redaction token holds no newline, so
+    /// redacting can only remove line breaks, never add one back.
     static func redactLines(_ lines: [RenderedLine], matching text: String, with redaction: Redaction) -> [RenderedLine] {
         guard redaction.isRedacting else { return lines }
         let slots = Layout.textParts(lines).map(\.line)
-        // The slots must describe the raw laid-out text line for line; a line holding a newline
-        // breaks that, and then nothing is kept.
-        guard textLines(Layout.text(lines)).count == max(slots.count, 1) else { return withheld(lines) }
+        // The slots must describe the raw laid-out text line for line; a line holding a newline,
+        // or ending in CR, breaks that, and then nothing is kept.
+        guard !endsInCR(lines), textLines(Layout.text(lines)).count == max(slots.count, 1) else { return withheld(lines) }
         return fill(lines, slots: slots, from: textLines(text)[...]) ?? withheld(lines)
     }
 
@@ -159,8 +161,11 @@ public enum Pipeline {
     /// them line up with the page's slots. Any other page is withheld. A rule that eats a marker
     /// or crosses a page break so withholds the pages it touches, not the document.
     ///
-    /// Body text that reads like a marker can move a page boundary. Kept lines are still whole
-    /// lines of `text`, so that can misplace text against boxes but cannot show what `text` hides.
+    /// The per-page step trusts a marker in `text` only because no raw line reads as one: when any
+    /// line's text equals a marker of this document, every page is withheld instead, since such a
+    /// line could stand in for the real marker and place one page's text in another page's lines.
+    /// (Redaction always leaves a token, so a line of `text` that equals a marker is either a real
+    /// marker or an unchanged raw line.) The first page's marker is only taken at the top of `text`.
     static func redactPages(_ document: PDFDocumentResult, matching text: String, with redaction: Redaction) -> PDFDocumentResult {
         guard redaction.isRedacting else { return document }
         var out = document
@@ -172,7 +177,8 @@ public enum Pipeline {
         }
         let expected = pageSlots.reduce(0) { $0 + 1 + $1.count } + max(document.pages.count - 1, 0)
         // The slots must describe the raw document text line for line, or nothing is kept.
-        guard textLines(PDFSource.text(of: document)).count == expected else { return withheldPages(document) }
+        let rawLines = document.pages.flatMap(\.lines)
+        guard !endsInCR(rawLines), textLines(PDFSource.text(of: document)).count == expected else { return withheldPages(document) }
         if all.count == expected {
             var at = 0
             for (i, slots) in pageSlots.enumerated() {
@@ -182,13 +188,16 @@ public enum Pipeline {
             }
             return out
         }
-        // Per page: find each marker as written, in order.
+        // Per page: find each marker as written, in order. A raw line that reads as a marker could
+        // be taken for one, so then nothing is placed per page.
+        let markers = Set(document.pages.map { "--- page \($0.n) ---" })
+        guard !rawLines.contains(where: { markers.contains($0.text) }) else { return withheldPages(document) }
         var markerAt: [Int?] = []
         var from = 0
         for page in document.pages {
             let marker = "--- page \(page.n) ---"
             let hit = all.indices[from...].first { j in
-                all[j] == marker && (j == 0 ? markerAt.isEmpty : all[j - 1] == "")
+                all[j] == marker && (markerAt.isEmpty ? j == 0 : j > 0 && all[j - 1] == "")
             }
             markerAt.append(hit)
             if let hit { from = hit + 1 }
@@ -210,6 +219,9 @@ public enum Pipeline {
 
     /// `text` split on the Character "\n", the way `PDFSource.textLines` splits a page: a "\r\n"
     /// is one Character and stays inside its line.
+    /// True when a line's text ends in CR, which would join the LF written after it.
+    static func endsInCR(_ lines: [RenderedLine]) -> Bool { lines.contains { $0.text.unicodeScalars.last == "\r" } }
+
     static func textLines(_ text: String) -> [String] {
         text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
     }

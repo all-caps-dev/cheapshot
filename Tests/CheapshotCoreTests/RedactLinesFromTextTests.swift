@@ -217,4 +217,59 @@ final class RedactLinesFromTextTests: XCTestCase {
         XCTAssertEqual(out.pages.map { $0.lines.map(\.text) }, [["intro", "mail [EMAIL]"], ["second", "closing"]])
         for (o, i) in zip(out.pages, d.pages) { assertWholeLinesOf(text, o.lines); assertGeometryKept(o.lines, i.lines) }
     }
+    // MARK: - Neon review (PR #149): CR before a separator, raw lines that read as markers
+
+    /// A line ending in CR joins the LF separator after it into one Character, so the laid-out
+    /// text splits into fewer lines than the slots and the count can still match by accident.
+    /// Every line is withheld.
+    func testImageLineEndingInCRWithholdsEveryLine() throws {
+        let input = lines(["foo\r", "bar\nbaz"])
+        let text = Pipeline.redact(Layout.text(input), with: .redact(Redactor())).text
+        let out = Pipeline.redactLines(input, matching: text, with: .redact(Redactor()))
+        XCTAssertEqual(out.map(\.text), [Pipeline.withheldLineText, Pipeline.withheldLineText])
+        assertGeometryKept(out, input)
+    }
+
+    func testPDFLineEndingInCRWithholdsEveryPage() throws {
+        let d = doc([page(1, ["foo\r"]), page(2, ["bar\nbaz"])])
+        let text = Pipeline.redact(PDFSource.text(of: d), with: .redact(Redactor())).text
+        let out = Pipeline.redactPages(d, matching: text, with: .redact(Redactor()))
+        XCTAssertEqual(out.pages.flatMap(\.lines).map(\.text), [Pipeline.withheldLineText, Pipeline.withheldLineText])
+    }
+
+    /// A CRLF inside one line stays one line: a rule that ends on its CR takes the LF too
+    /// (CHE-243 widens hits to Character edges), so redaction cannot add a line there.
+    func testImageRuleEndingOnAnInLineCRKeepsTheLine() throws {
+        let r = try rules([["name": "TOKA", "pattern": "tok1\r"]])
+        let input = lines(["tok1\r\ntail", "next"])
+        let text = Pipeline.redact(Layout.text(input), with: .redact(r)).text
+        let out = Pipeline.redactLines(input, matching: text, with: .redact(r))
+        XCTAssertFalse(out.contains { $0.text.contains("tok1") }, "\(out.map(\.text))")
+        XCTAssertEqual(out[1].text, "next")
+        assertWholeLinesOf(text, out); assertGeometryKept(out, input)
+    }
+
+    /// A raw body line that equals a page marker lets the fallback place a page at the wrong
+    /// marker, which could keep one page's lines with another page's text. Every page is withheld.
+    func testPDFRawMarkerLineWithholdsEveryPageWhenLinesDoNotLineUp() throws {
+        let r = try rules([["name": "BLOCK", "pattern": "(?s)b-start.*?b-end"]])
+        let d = doc([page(1, ["intro", "", "--- page 2 ---", "page-1-text"]),
+                     page(2, ["b-start", "mid1", "mid2", "b-end"])])
+        let text = Pipeline.redact(PDFSource.text(of: d), with: .redact(r)).text
+        let out = Pipeline.redactPages(d, matching: text, with: .redact(r))
+        XCTAssertFalse(out.pages[1].lines.contains { $0.text == "page-1-text" }, "\(out.pages[1].lines.map(\.text))")
+        XCTAssertEqual(out.pages.flatMap(\.lines).map(\.text), Array(repeating: Pipeline.withheldLineText, count: 8))
+        for (o, i) in zip(out.pages, d.pages) { assertGeometryKept(o.lines, i.lines) }
+    }
+
+    /// Same for a raw line that equals the first page's marker: the first page is only ever found
+    /// at the top of `text`.
+    func testPDFRawFirstMarkerLineWithholdsEveryPageWhenLinesDoNotLineUp() throws {
+        let r = try rules([["name": "PAGEONE", "pattern": #"--- page 1 ---"#],
+                           ["name": "BLOCK", "pattern": "(?s)b-start.*?b-end"]])
+        let d = doc([page(1, ["b-start", "b-end"]), page(2, ["x", "", "--- page 1 ---", "y"]), page(3, ["z"])])
+        let text = Pipeline.redact(PDFSource.text(of: d), with: .redact(r)).text
+        let out = Pipeline.redactPages(d, matching: text, with: .redact(r))
+        XCTAssertEqual(out.pages.flatMap(\.lines).map(\.text), Array(repeating: Pipeline.withheldLineText, count: 7))
+    }
 }
