@@ -192,9 +192,22 @@ ruby -ryaml -e '
   end
   abort("ci.yml: " + bad.join("; ")) unless bad.empty?
 ' .github/workflows/ci.yml
-# The floors script must still list the suite and its floor, so macOS keeps running it there.
+# Run the floors script under a stub uname and a stub swift that prints its arguments: on Darwin
+# (macOS test-core) the suite must stay in the filter and keep its floor of 3; under Git Bash
+# (MINGW) it must be gone from both, since windows-cookie-fuzz runs it. A grep for the floor's
+# text alone would pass if the Windows case were widened to match Darwin.
+stub=$(mktemp -d "${TMPDIR:-/tmp}/check-workflows-stub.XXXXXX")
+printf '#!/bin/sh\necho "$STUB_UNAME"\n' >"$stub/uname"
+printf '#!/bin/sh\necho "STUB_SWIFT $*"\n' >"$stub/swift"
+chmod +x "$stub/uname" "$stub/swift"
 p=scripts/check-redact-portable-tests.sh
-grep -q 'CookieChainDifferentialTests:3' $p || { echo "$p must keep CookieChainDifferentialTests:3 in its floors (macOS runs it there)"; exit 1; }
+mac=$(STUB_UNAME=Darwin PATH="$stub:$PATH" sh $p 2>&1 || true)
+win=$(STUB_UNAME=MINGW64_NT-10.0 PATH="$stub:$PATH" sh $p 2>&1 || true)
+rm -rf "${stub:?}"
+echo "$mac" | grep -q 'STUB_SWIFT test --filter .*CookieChainDifferential' || { echo "$p: on macOS the default filter must keep CookieChainDifferential"; exit 1; }
+echo "$mac" | grep -q 'CookieChainDifferentialTests: ran 0, floor 3$' || { echo "$p: on macOS CookieChainDifferentialTests must keep its floor of 3"; exit 1; }
+echo "$win" | grep -q 'STUB_SWIFT test --filter' || { echo "$p: the Windows stub run never reached swift test"; exit 1; }
+if echo "$win" | grep -q 'CookieChainDifferential'; then echo "$p: on Windows CookieChainDifferential must be left to windows-cookie-fuzz"; exit 1; fi
 # CHE-182: ios-core runs after merge, daily and by hand, never on pull requests.
 i=.github/workflows/ios-core.yml
 test -f $i || { echo "$i missing"; exit 1; }
