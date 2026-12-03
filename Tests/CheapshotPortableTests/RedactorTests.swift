@@ -560,4 +560,113 @@ final class RedactorTests: XCTestCase {
             XCTAssertEqual(out.report.counts, ["ENDHEX": 1])
         }
     }
+
+    // MARK: CHE-243, hits that start or end inside a Character
+
+    /// Swift: true when `i` is on a Character boundary of `s`. The same check swift-corelibs
+    /// Foundation's `Range(_:in:)` makes (Linux, Windows), so it holds on every platform; Darwin's
+    /// `Range(_:in:)` also accepts a Unicode-scalar boundary, so it cannot be the check here.
+    private static func onCharacterBoundary(_ i: String.Index, _ s: String) -> Bool {
+        String.Index(i, within: s) != nil
+    }
+
+    /// CHE-243: a span that starts or ends inside a Character (`"` + U+0301, `=` + U+0301, CRLF,
+    /// an emoji ZWJ sequence, a flag, a surrogate pair) widens to the Character boundaries
+    /// around it: the start moves left, the end moves right, so it holds the original span and
+    /// converts with `Range(_:in:)` on every platform. A span already on boundaries stays.
+    func testCharacterAlignedWidensToCharacterBoundaries() throws {
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"   // one Character, 8 UTF-16 units
+        let flags = "\u{1F1FA}\u{1F1F8}\u{1F1EB}\u{1F1F7}"             // two Characters, 4 units each
+        let cases: [(text: String, span: NSRange, want: NSRange)] = [
+            ("sid=\"\u{301}abc", NSRange(location: 5, length: 4), NSRange(location: 4, length: 5)),  // starts on the mark
+            ("sid=\u{301}abc", NSRange(location: 4, length: 4), NSRange(location: 3, length: 5)),    // `=` + mark
+            ("abce\u{301}x", NSRange(location: 0, length: 4), NSRange(location: 0, length: 5)),      // ends before a mark
+            ("a\r\nb", NSRange(location: 2, length: 2), NSRange(location: 1, length: 3)),            // starts on CRLF's LF
+            ("a\r\nb", NSRange(location: 0, length: 2), NSRange(location: 0, length: 3)),            // ends on CRLF's CR
+            ("x" + family + "y", NSRange(location: 3, length: 1), NSRange(location: 1, length: 8)),  // the first ZWJ
+            ("x" + family + "y", NSRange(location: 1, length: 2), NSRange(location: 1, length: 8)),  // one person
+            (flags, NSRange(location: 2, length: 4), NSRange(location: 0, length: 8)),               // across two flags
+            (flags, NSRange(location: 4, length: 2), NSRange(location: 4, length: 4)),               // half a flag
+            ("\u{1F511}x", NSRange(location: 1, length: 2), NSRange(location: 0, length: 3)),        // half a pair
+            ("e\u{301}", NSRange(location: 1, length: 0), NSRange(location: 0, length: 2)),          // empty, inside
+            ("abc def", NSRange(location: 4, length: 3), NSRange(location: 4, length: 3)),           // already aligned
+            ("abc", NSRange(location: 0, length: 3), NSRange(location: 0, length: 3)),
+        ]
+        for c in cases {
+            let r = try XCTUnwrap(Redactor.characterAligned(c.span, in: c.text), "\(c.text.debugDescription) \(c.span)")
+            let got = NSRange(r, in: c.text)
+            XCTAssertEqual(got, c.want, "\(c.text.debugDescription) \(c.span)")
+            XCTAssertTrue(got.location <= c.span.location && NSMaxRange(got) >= NSMaxRange(c.span),
+                          "\(c.text.debugDescription): \(got) does not hold \(c.span)")
+            XCTAssertTrue(Self.onCharacterBoundary(r.lowerBound, c.text) && Self.onCharacterBoundary(r.upperBound, c.text),
+                          "\(c.text.debugDescription): \(got) is not on Character boundaries")
+            XCTAssertNotNil(Range(got, in: c.text))
+        }
+        // Out of bounds or NSNotFound: nil, never a range clamped to something else.
+        XCTAssertNil(Redactor.characterAligned(NSRange(location: 2, length: 2), in: "abc"))
+        XCTAssertNil(Redactor.characterAligned(NSRange(location: NSNotFound, length: 0), in: "abc"))
+    }
+
+    /// CHE-243: a Cookie value right after `=` or `"` that starts with a combining mark. The
+    /// scanner's range starts on the mark, inside the `=` or `"` Character; corelibs Foundation's
+    /// `Range(_:in:)` refused it, so on Windows and Linux the late hit (and the regex pass's own
+    /// hit for `sid="...`) was dropped and the value shown. The hit now widens to take the `=` or
+    /// `"` with it, on every platform: the cost is that one Character.
+    func testCookieValueThatStartsWithACombiningMarkIsRedacted() {
+        let v = GoldenTests.assemble("a1b2c3" + GoldenTests.joinMarker + "d4e5f6a7b8")
+        let cases: [(String, String)] = [
+            ("Cookie: a=b, sid=\u{301}\(v),x", "Cookie: a=b, sid[SECRET]"),              // late hit only
+            ("Cookie: a=b, sid=\"\u{301}\(v),x\"", "Cookie: a=b, sid=[SECRET]\""),       // late hit only
+            ("curl -b 'sid=\u{301}\(v)'", "curl -b 'sid[SECRET]'"),                      // late hit only
+            ("document.cookie = \"sid=\u{301}\(v)\"", "document.cookie = \"sid[SECRET]\""),
+            ("Cookie: sid=\"\u{301}\(v)\"", "Cookie: sid=[SECRET]\""),                   // the regex pass too
+        ]
+        for (input, want) in cases {
+            // The premise: the scanner's own range starts inside a Character.
+            let raw = CookieChain.scannerRanges(in: input)
+            XCTAssertTrue(raw.contains { Range($0, in: input).map { !Self.onCharacterBoundary($0.lowerBound, input) } ?? true },
+                          "premise: \(input.debugDescription) gives no range inside a Character: \(raw)")
+            let out = Redactor().redact(input)
+            XCTAssertFalse(out.text.contains(v), "\(input.debugDescription) shows its value: \(out.text.debugDescription)")
+            XCTAssertEqual(out.text, want, input.debugDescription)
+            XCTAssertEqual(out.report.counts, ["SECRET": 1], input.debugDescription)
+        }
+    }
+
+    /// CHE-243, the regex path: a match that ends before a combining mark (`[a-z]+` stops at
+    /// U+0301) widens to take the mark, so the value is never dropped where Foundation will not
+    /// convert the match. The validator still reads the match as the regex found it, so widening
+    /// never costs a hit: here it accepts ASCII only, and the widened `é` would fail it.
+    func testRegexHitEndingInsideACharacterWidensAndKeepsItsValidator() {
+        let ascii = Rule(name: "WORD", pattern: "[a-z]{5,}", options: [], validator: { $0.unicodeScalars.allSatisfy(\.isASCII) })
+        let r = Redactor(rules: [ascii])
+        XCTAssertEqual(r.redact("x abcde\u{301} y").text, "x [WORD] y")
+        XCTAssertEqual(r.redact("x abcde y").text, "x [WORD] y")
+        // A capture-group rule that rescans its values: the same, from the rescanning scan.
+        let kv = Rule(name: "KV", pattern: #"k=([a-z]{5,})"#, options: [], validator: { $0.unicodeScalars.allSatisfy(\.isASCII) },
+                      replacesCaptureGroup: true, rescansValues: true)
+        XCTAssertEqual(Redactor(rules: [kv]).redact("k=abcde\u{301} k=fghij").text, "k=[KV] k=[KV]")
+        // A capture-group rule without the rescan.
+        let kv1 = Rule(name: "KV", pattern: #"k=([a-z]{5,})"#, options: [], replacesCaptureGroup: true)
+        XCTAssertEqual(Redactor(rules: [kv1]).redact("k=abcde\u{301}!").text, "k=[KV]!")
+    }
+
+    /// CHE-243, the matcher path (`Rule.matcher`, as URL_CREDS uses): two spans inside one
+    /// Character widen to the same span and become one token, never two overlapping replaces.
+    func testMatcherSpansInsideOneCharacterBecomeOneToken() {
+        let rule = Rule(name: "M", pattern: "(matcher)", matcher: { s in
+            let at = (s as NSString).range(of: "e\u{301}", options: .literal)
+            return at.location == NSNotFound ? [] : [NSRange(location: at.location, length: 1),
+                                                      NSRange(location: at.location + 1, length: 1)]
+        })
+        let out = Redactor(rules: [rule]).redact("cafe\u{301} ok")
+        XCTAssertEqual(out.text, "caf[M] ok")
+        XCTAssertEqual(out.report.counts, ["M": 1])
+        // One span on the mark alone: the base letter goes with it.
+        let mark = Rule(name: "M", pattern: "(matcher)", matcher: { s in
+            let at = (s as NSString).range(of: "\u{301}", options: .literal)
+            return at.location == NSNotFound ? [] : [at]
+        })
+        XCTAssertEqual(Redactor(rules: [mark]).redact("cafe\u{301} ok").text, "caf[M] ok")
+    }
 }

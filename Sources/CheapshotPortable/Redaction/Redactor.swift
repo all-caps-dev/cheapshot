@@ -95,9 +95,14 @@ public struct Redactor {
             // plain hits and recorded the same way as the early fence-free hits above, so they
             // are replaced only at the end. Every later rule reads exactly the text it reads
             // without them, so the end result hides at least what the plain passes hide.
+            // Each one widens to Character boundaries first (``characterAligned(_:in:)``,
+            // CHE-243): a hit that starts inside a Character (`"` + U+0301) used to be dropped
+            // wherever Foundation will not convert it (Linux, Windows).
             if let late = c.rule.lateMatcher {
                 let plainNow = Set(plainHits.map { NSRange($0, in: text) })
-                let extra = late(text).filter { $0.length > 0 && !plainNow.contains($0) && Range($0, in: text) != nil }
+                let extra = late(text).filter { $0.length > 0 }
+                    .compactMap { Self.characterAligned($0, in: text).map { NSRange($0, in: text) } }
+                    .filter { !plainNow.contains($0) }
                 if !extra.isEmpty {
                     if track == nil { track = FenceTrack() }
                     for r in extra {
@@ -135,7 +140,7 @@ public struct Redactor {
                 // fence line, and one that only sees across it (a lookbehind such as
                 // `(?<=creds-begin\n)`, or `$`).
                 let plainNow = Set(hits(of: c, in: text))
-                let extra = hits(of: c, in: view.text).compactMap { view.originalRange(of: $0, in: text) }
+                let extra = Self.joiningOverlaps(hits(of: c, in: view.text).compactMap { view.originalRange(of: $0, in: text) })
                     .filter { !plainNow.contains($0) }
                 Self.replace(extra, with: c.rule.name, in: &text, report: &report, track: &track, keepLines: true)
             }
@@ -466,24 +471,28 @@ public struct Redactor {
         }
 
         /// `r`, a non-empty span in ``text``, as a span in `original`. A span that crosses a
-        /// removed fence line covers that line too. Nil for an empty span.
+        /// removed fence line covers that line too, and one whose edge lands inside a Character
+        /// of `original` (the end of a view that stops between a CR and its LF) widens to that
+        /// Character (``Redactor/characterAligned(_:in:)``, CHE-243). Nil for an empty span.
         func originalRange(of r: Range<String.Index>, in original: String) -> Range<String.Index>? {
             let ns = NSRange(r, in: text)
             guard ns.length > 0, let lo = originalOffset(ns.location, asEnd: false),
                   let hi = originalOffset(NSMaxRange(ns), asEnd: true) else { return nil }
-            return Range(NSRange(location: lo, length: hi - lo), in: original)
+            return Redactor.characterAligned(NSRange(location: lo, length: hi - lo), in: original)
         }
     }
 
     /// Swift: the spans one rule replaces in `text`, validated, left to right, not overlapping.
+    /// Every span is on Character boundaries (``characterAligned(_:in:)``, CHE-243); the
+    /// validator still reads the span as it was found (``foundText(_:_:in:)``).
     private func hits(of c: Compiled, in text: String) -> [Range<String.Index>] {
         let rule = c.rule
         if let matcher = rule.matcher {
-            return matcher(text).compactMap { ns in
-                guard let r = Range(ns, in: text) else { return nil }
-                if let v = rule.validator, !v(String(text[r])) { return nil }
-                return r
-            }
+            return Self.joiningOverlaps(matcher(text).compactMap { ns in
+                guard let a = Self.aligned(ns, in: text) else { return nil }
+                if let v = rule.validator, !v(Self.foundText(ns, a, in: text)) { return nil }
+                return a.range
+            })
         }
         if rule.rescansValues && rule.replacesCaptureGroup { return rescanningHits(c.re, rule, in: text) }
         var out: [Range<String.Index>] = []
@@ -495,13 +504,73 @@ public struct Redactor {
                 guard let g = Self.firstGroup(m) else { continue }
                 nsRange = g
             }
-            guard var r = Range(nsRange, in: text) else { continue }
-            let hit = String(text[r])
-            if let v = rule.validator, !v(hit) {
-                guard rule.retryShorter, let n = Self.shorterValidPrefix(of: hit, c.re, v) else { continue }
-                r = r.lowerBound..<text.index(r.lowerBound, offsetBy: n)
+            guard let a = Self.aligned(nsRange, in: text) else { continue }
+            var r = a.range
+            if let v = rule.validator {
+                let hit = Self.foundText(nsRange, a, in: text)
+                if !v(hit) {
+                    guard rule.retryShorter, let n = Self.shorterValidPrefix(of: hit, c.re, v),
+                          let short = Self.characterAligned(NSRange(location: nsRange.location, length: hit.prefix(n).utf16.count),
+                                                            in: text) else { continue }
+                    r = short
+                }
             }
             out.append(r)
+        }
+        return Self.joiningOverlaps(out)
+    }
+
+    /// Swift (CHE-243): `ns`, a span in `text` in UTF-16 units, as a `String` range widened to
+    /// the Character boundaries around it: the start moves left and the end moves right until
+    /// each is on one. Nil only when `ns` is not inside `text` (or is NSNotFound).
+    ///
+    /// Why: a span can start or end inside a Character, such as a Cookie value that starts with
+    /// a combining mark right after its `"` or `=` (`"` + U+0301 is one Character), a regex match
+    /// that stops before a combining mark, or the LF of a CRLF. swift-corelibs Foundation's
+    /// `Range(_:in:)` (Linux, Windows) returns nil for such a span, and every caller here read
+    /// nil as "no hit", so the value was shown; Darwin's accepts it. Widening makes the span
+    /// convert on every platform and can only hide more: at most the rest of the Character at
+    /// each edge (the `"` or `=` before the mark, the mark after a match, the other half of a
+    /// CRLF or a flag).
+    static func characterAligned(_ ns: NSRange, in text: String) -> Range<String.Index>? {
+        aligned(ns, in: text)?.range
+    }
+
+    /// Swift: ``characterAligned(_:in:)``, and whether it moved either edge.
+    private static func aligned(_ ns: NSRange, in text: String) -> (range: Range<String.Index>, widened: Bool)? {
+        let u = text.utf16
+        guard ns.location != NSNotFound, ns.location >= 0, ns.length >= 0,
+              let start = u.index(u.startIndex, offsetBy: ns.location, limitedBy: u.endIndex),
+              let end = u.index(start, offsetBy: ns.length, limitedBy: u.endIndex) else { return nil }
+        // `String.Index(_:within:)` is nil off a Character boundary: the check corelibs
+        // Foundation's `Range(_:in:)` makes. The start and end of the text are boundaries, so
+        // both loops stop, each after at most one Character's UTF-16 units.
+        var lo = start, hi = end
+        while String.Index(lo, within: text) == nil { lo = u.index(before: lo) }
+        while String.Index(hi, within: text) == nil { hi = u.index(after: hi) }
+        return (lo..<hi, lo != start || hi != end)
+    }
+
+    /// Swift: the text a validator reads for a span found at `ns`, given what ``aligned(_:in:)``
+    /// made of it: the span as found, not widened, so a Character taken in at an edge never makes
+    /// a validator refuse a hit it accepted before (CHE-243). `text[a.range]` when nothing moved.
+    private static func foundText(_ ns: NSRange, _ a: (range: Range<String.Index>, widened: Bool), in text: String) -> String {
+        a.widened ? (text as NSString).substring(with: ns) : String(text[a.range])
+    }
+
+    /// Swift: sorted spans (by start) with every run of overlapping spans joined into one, so
+    /// two hits that widened into each other (``characterAligned(_:in:)``) are one replace, never
+    /// two that overlap. Spans that only touch stay apart, so spans that never widened come back
+    /// as they went in.
+    static func joiningOverlaps(_ spans: [Range<String.Index>]) -> [Range<String.Index>] {
+        var out: [Range<String.Index>] = []
+        out.reserveCapacity(spans.count)
+        for r in spans {
+            if let last = out.last, r.lowerBound < last.upperBound {
+                out[out.count - 1] = last.lowerBound..<max(last.upperBound, r.upperBound)
+            } else {
+                out.append(r)
+            }
         }
         return out
     }
@@ -546,11 +615,14 @@ public struct Redactor {
             let foundByRescan = began < plainEnd
             let plainResume = plainEnd
             if !foundByRescan { plainEnd = end }
-            guard let cap = Self.firstGroup(m), let r = Range(cap, in: text) else { pos = end; continue }
+            // The scan keeps to the UTF-16 offsets as found; only the spans it hands back widen
+            // to Character boundaries (CHE-243), joined below where they then overlap.
+            guard let cap = Self.firstGroup(m), let a = Self.aligned(cap, in: text) else { pos = end; continue }
+            let r = a.range
             let capEnd = NSMaxRange(cap)
             // Already redacted as part of an earlier value.
             if capEnd <= redactedTo { pos = end; continue }
-            if let v = rule.validator, !v(String(text[r])) {
+            if let v = rule.validator, !v(Self.foundText(cap, a, in: text)) {
                 if cap.length <= 128 {
                     pos = cap.location           // short: read it again for keys inside
                 } else if foundByRescan {
@@ -567,14 +639,14 @@ public struct Redactor {
             } else {
                 // Overlaps the tail of the last span: redact the rest and read it again from
                 // there, so a key in the tail is still found.
-                if let tail = Range(NSRange(location: redactedTo, length: capEnd - redactedTo), in: text) {
+                if let tail = Self.characterAligned(NSRange(location: redactedTo, length: capEnd - redactedTo), in: text) {
                     out.append(tail)
                 }
                 pos = redactedTo
             }
             redactedTo = capEnd
         }
-        return out
+        return Self.joiningOverlaps(out)
     }
 
     /// Swift: the range of the first capture group that took part in `m`, or nil.
