@@ -78,6 +78,7 @@ final class LedgerEntryCodingTests: XCTestCase {
         XCTAssertEqual(object["saved"] as? Int, 0)
         XCTAssertNil(object["raw"], "an unset raw is absent, not null or false")
         XCTAssertNil(object["rules_off"], "an unset rules_off is absent, not null or 0")
+        XCTAssertNil(object["session"], "an unset session is absent, not null or empty")
         XCTAssertEqual(try JSONDecoder().decode(LedgerEntry.self, from: data), entry)
     }
 

@@ -69,6 +69,8 @@ final class LedgerEdgeCaseTests: XCTestCase {
         try ledger.append(LedgerEntry(ts: "garbage", mode: "image", inputs: 1, imageTokens: 100, textTokens: 50, redactions: 0))
         XCTAssertEqual(try ledger.summary().runs, 1, "an unreadable ts is still a run in the flat total")
         XCTAssertEqual(try ledger.summary(days: 7).runs, 0, "but it falls outside a day window")
+        // days counts distinct ts.prefix(10) values, so even an unreadable ts makes one day.
+        XCTAssertEqual(try ledger.summary().days, 1, "an unreadable ts still counts as one day")
         // The day count in the header comes from the summary it is handed, not from the window.
         let s = LedgerSummary(days: 2, runs: 1, inputs: 1, imageTokens: 100, textTokens: 50,
                               saved: 50, redactions: 0, percent: 50)

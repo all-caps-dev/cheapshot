@@ -47,9 +47,12 @@ final class LedgerMigrationOrderTests: XCTestCase {
     }
 
     /// The fixture above has its timestamps in file-name order too, so it cannot tell a sort by
-    /// name from a sort by time. Here the earlier file name holds the later time, the skipped line
-    /// has a valid timestamp (so only its non-integer inputs field can be why it is skipped), and
-    /// one row has more text than image tokens, so the max(0, ...) clamp is exercised.
+    /// name from a sort by time, and with only two files a directory listing often comes back in
+    /// name order anyway. Here the earlier file name holds the later time, four more files are
+    /// created out of name order (d, c, f, e) so an unsorted listing shows, the skipped line has a
+    /// valid timestamp (so only its non-integer inputs field can be why it is skipped), and one
+    /// row has more text than image tokens, so the max(0, ...) clamp is exercised.
+    /// The setUp fixture keeps its two files because CHE-155 pins its count at 2.
     func testFileNameOrderWinsOverTimestampAndSavedIsClampedAtZero() throws {
         let dir = tmp.appendingPathComponent("tsv2")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -57,12 +60,18 @@ final class LedgerMigrationOrderTests: XCTestCase {
             .write(to: dir.appendingPathComponent("a.tsv"), atomically: true, encoding: .utf8)
         try "2026-02-01T00:00:00Z\tpdf\t1\t300\t100\t200\t0\n"
             .write(to: dir.appendingPathComponent("b.tsv"), atomically: true, encoding: .utf8)
+        for letter in ["d", "c", "f", "e"] {
+            try "2026-01-01T00:00:00Z\t\(letter)\t1\t10\t1\t9\t0\n"
+                .write(to: dir.appendingPathComponent("\(letter).tsv"), atomically: true, encoding: .utf8)
+        }
         let ledger = makeLedger()
-        XCTAssertEqual(try ledger.migrate(fromTSVDirectory: dir), 2, "a non-integer inputs field skips the line even with a valid timestamp")
+        XCTAssertEqual(try ledger.migrate(fromTSVDirectory: dir), 6, "a non-integer inputs field skips the line even with a valid timestamp")
         let entries = try ledger.entries()
-        XCTAssertEqual(entries.map(\.ts), ["2026-03-01T00:00:00Z", "2026-02-01T00:00:00Z"],
+        XCTAssertEqual(entries.map(\.mode), ["image", "pdf", "c", "d", "e", "f"],
+                       "files import in name order, not creation or listing order")
+        XCTAssertEqual(entries.prefix(2).map(\.ts), ["2026-03-01T00:00:00Z", "2026-02-01T00:00:00Z"],
                        "a.tsv imports first although its timestamp is later")
-        XCTAssertEqual(entries.map(\.saved), [0, 200], "more text than image tokens saves 0, never a negative number")
+        XCTAssertEqual(entries.prefix(2).map(\.saved), [0, 200], "more text than image tokens saves 0, never a negative number")
     }
 
     func testWritesMigrationMarkerBesideTheLedgerThenEveryLaterMigrateIsANoOp() throws {
