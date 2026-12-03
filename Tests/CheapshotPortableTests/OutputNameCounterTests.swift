@@ -28,8 +28,12 @@ final class OutputNameCounterTests: XCTestCase {
         for counter in [1, 0, -1, -5] {
             XCTAssertNil(name("Shot 1.JPG", counter: counter), "counter \(counter)")
         }
-        // A nil counter is the base name, and an absent counter argument is the same thing.
-        XCTAssertEqual(name("Shot 1.JPG", counter: nil), name("Shot 1.JPG"))
+        // A nil counter is the base name, and leaving out outputName's own counter argument is the
+        // same thing (called directly, so the helper's default plays no part).
+        XCTAssertEqual(OutputNaming.outputName(forInputName: "Shot 1.JPG", counter: nil, sameFolder: false)?.name,
+                       "Shot 1-redacted.jpg")
+        XCTAssertEqual(OutputNaming.outputName(forInputName: "Shot 1.JPG", sameFolder: false)?.name,
+                       "Shot 1-redacted.jpg")
     }
 
     // MARK: original name
@@ -60,8 +64,10 @@ final class OutputNameCounterTests: XCTestCase {
         XCTAssertEqual(name("Shot 1.JPG", counter: 2, naming: .originalUnlessSameFolder, sameFolder: true),
                        "Shot 1-redacted-2.jpg")
         for counter in [1, 0] {
-            XCTAssertNil(name("Shot 1.JPG", counter: counter, naming: .originalUnlessSameFolder, sameFolder: true),
-                         "counter \(counter)")
+            for sameFolder in [false, true] {
+                XCTAssertNil(name("Shot 1.JPG", counter: counter, naming: .originalUnlessSameFolder,
+                                  sameFolder: sameFolder), "counter \(counter) sameFolder \(sameFolder)")
+            }
         }
     }
 
@@ -80,6 +86,10 @@ final class OutputNameCounterTests: XCTestCase {
         // Without refuse the same input converts under .originalName too: the policy, not the naming,
         // decides whether a name is made.
         XCTAssertEqual(name("a.webp", naming: .originalName), "a.png")
+        // .originalUnlessSameFolder converts the same way, with the marker only in the input's folder.
+        XCTAssertEqual(name("a.webp", naming: .originalUnlessSameFolder, sameFolder: false), "a.png")
+        XCTAssertEqual(name("a.webp", naming: .originalUnlessSameFolder, sameFolder: true), "a-redacted.png")
+        XCTAssertNil(name("a.webp", naming: .originalUnlessSameFolder, sameFolder: true, webP: .refuse))
     }
 
     func testDotsInTheStemAreKeptAndOnlyTheLastDotSplits() {
@@ -89,6 +99,7 @@ final class OutputNameCounterTests: XCTestCase {
         XCTAssertEqual(name("archive.tar.png", naming: .originalName), "archive.tar.png")
         // A real jpeg keeps its extension, lowercased.
         XCTAssertEqual(name("x.jpeg"), "x-redacted.jpeg")
+        XCTAssertEqual(name("x.JPEG"), "x-redacted.jpeg")
         let jpeg = OutputNaming.outputName(forInputName: "x.jpeg", sameFolder: false)
         XCTAssertEqual(jpeg?.output, ImageFormat.Output(format: .jpeg, fileExtension: "jpeg", converted: false))
     }
@@ -104,8 +115,10 @@ final class OutputNameCounterTests: XCTestCase {
             XCTAssertNil(name(input, naming: .originalUnlessSameFolder, sameFolder: true), input)
         }
         // Empty, "." and ".." never reach the split: the text check the planner shares refuses them first.
-        XCTAssertTrue(OutputNaming.isBadName(""))
-        XCTAssertTrue(OutputNaming.isBadName("."))
-        XCTAssertTrue(OutputNaming.isBadName(".."))
+        for input in ["", ".", ".."] {
+            XCTAssertTrue(OutputNaming.isBadName(input), input.debugDescription)
+            XCTAssertNil(name(input), input.debugDescription)
+            XCTAssertNil(name(input, naming: .originalName), input.debugDescription)
+        }
     }
 }
