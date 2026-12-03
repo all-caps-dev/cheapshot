@@ -214,6 +214,14 @@ final class MarkupDecodeTests: XCTestCase {
         assertNoKey("<p>AKIA<span class=\"x\"></span>IOSF\(Self.body)</p>", .markup, keys: 1)
     }
 
+    /// Headless review of 2ab5d8a: the joined view drops every break mark, so rendered attribute
+    /// values must not be glued onto the end of the body or onto each other there.
+    func testAttributeValueTextIsNotGluedOntoTheBody() {
+        assertNoKey("<a data-content=\"<b>Key</b>\">x:</a> <p>AKIA<div></div>IOSF\(Self.body)</p>", .markup, keys: 1)
+        assertNoKey("<p>user</p><div title='AKIA<div></div>IOSF\(Self.body)'>z</div>", .markup, keys: 1)
+        assertNoKey("<i title='<b>a</b>'></i><i title='AKIA<div></div>IOSF\(Self.body)'></i>", .markup, keys: 1)
+    }
+
     /// Claude bot review of #140, item 2: Word's `_GoBack` bookmark is a destination with text in
     /// it; a key split by it is one word to a reader, so the separated view must see it whole.
     func testRTFKeySplitByABookmarkWithText() {

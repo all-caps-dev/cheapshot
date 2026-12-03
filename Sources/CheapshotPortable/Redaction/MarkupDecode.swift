@@ -43,7 +43,7 @@ public enum MarkupDecode {
     /// Attribute values go with their tags; ``decodedSource(_:)`` is the view that keeps them. One
     /// exception: a quoted value that holds markup (`data-content="<b>Key:</b> ..."`, as tooltip
     /// and popover scripts render it) is rendered the same way and comes after the body, each
-    /// value set off by `breakMark` when separated.
+    /// value starting on a line break and set off by `breakMark` when separated.
     ///
     /// Joined (the default), every tag goes with nothing in its place, so `AK<b></b>IA` and
     /// `AK<div></div>IA` are each one word. Separated, only the inline HTML tags (`<b>`, `<span>`,
@@ -98,9 +98,12 @@ public enum MarkupDecode {
                 }
                 // A quoted value with markup in it (tooltip and popover HTML) is rendered too, as
                 // its own block after the body, so a key split by a tag inside it is one word
-                // there, and nothing new is glued into the body text around the tag.
+                // there, and nothing new is glued into the body text around the tag. Each value
+                // starts on a real line break, which a caller removing `breakMark` keeps, so the
+                // value is never glued onto the end of the body or onto the value before it.
                 for value in markupValues(u, from: i, to: end) {
                     let rendered = renderedText(value, separated: separated, breakMark: breakMark)
+                    aside.append("\n")
                     if separated { aside.append(contentsOf: breakMark.unicodeScalars) }
                     aside.append(contentsOf: rendered.unicodeScalars)
                     if separated { aside.append(contentsOf: breakMark.unicodeScalars) }
