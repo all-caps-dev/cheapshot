@@ -907,10 +907,15 @@ final class RunnerTests: XCTestCase {
         let untagged = await run([pdf.path])
         XCTAssertEqual(untagged.code, 0, untagged.err)
         let entries = try ledgerEntries()
-        XCTAssertEqual(entries.count, 2)
-        let first = try XCTUnwrap(entries.first), last = try XCTUnwrap(entries.last)
+        // Stop on a wrong count, so first and second never alias the one line that was written.
+        guard entries.count == 2 else {
+            return XCTFail("expected 2 ledger lines, got \(entries.count): \(tagged.err)\(untagged.err)")
+        }
+        let first = entries[0], second = entries[1]
+        XCTAssertEqual(first["mode"] as? String, "pdf", "the text lane, so no Vision read")
+        XCTAssertEqual(second["mode"] as? String, "pdf", "the text lane, so no Vision read")
         XCTAssertEqual(first["session"] as? String, "abc-123")
-        XCTAssertNil(last["session"])
+        XCTAssertNil(second["session"])
     }
 
     /// An empty --session is unset: no key on the line, the same as no flag.
