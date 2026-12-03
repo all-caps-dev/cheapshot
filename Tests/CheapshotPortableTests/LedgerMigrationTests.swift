@@ -71,8 +71,7 @@ final class LedgerMigrationTests: XCTestCase {
         XCTAssertFalse(entries.first?.ts.unicodeScalars.contains("\u{FEFF}") ?? true)
     }
 
-    /// Only a leading BOM is a BOM. A U+FEFF anywhere else is left alone (it is not ours to fix),
-    /// and every file's BOM is stripped, not only the first file's.
+    /// Every file's leading BOM is stripped, not only the first file's.
     func testBOMIsStrippedInEveryFile() throws {
         let tsv = tmp.appendingPathComponent("tsv")
         let bom = Data([0xEF, 0xBB, 0xBF])
@@ -89,6 +88,29 @@ final class LedgerMigrationTests: XCTestCase {
     func testTSVLinesDropALeadingBOMThemselves() {
         let rows = Ledger.tsvLines("\u{FEFF}2026-09-08T01:05:35Z\timage\r\nb\u{FEFF}\tx\n")
         XCTAssertEqual(rows, [["2026-09-08T01:05:35Z", "image"], ["b\u{FEFF}", "x"]])
+    }
+
+    /// Only the one leading U+FEFF goes: a second one, one starting a later line and one starting
+    /// a later field all stay.
+    func testTSVLinesKeepEveryOtherBOM() {
+        let rows = Ledger.tsvLines("\u{FEFF}\u{FEFF}a\tb\n\u{FEFF}c\t\u{FEFF}d\n")
+        XCTAssertEqual(rows, [["\u{FEFF}a", "b"], ["\u{FEFF}c", "\u{FEFF}d"]])
+    }
+
+    /// The file read keeps the BOM for `tsvLines` to drop, so a file starting with two BOMs
+    /// imports the same on every platform: the second stays, and the row's timestamp is not clean.
+    /// Before, Darwin's read dropped one and `tsvLines` the other.
+    func testFileReadKeepsTheBOMForTheSplit() throws {
+        let url = tmp.appendingPathComponent("two-boms.tsv")
+        try (Data([0xEF, 0xBB, 0xBF, 0xEF, 0xBB, 0xBF]) + Data("a\tb\n".utf8)).write(to: url)
+        XCTAssertEqual(try Ledger.readUTF8KeepingBOM(url), "\u{FEFF}\u{FEFF}a\tb\n")
+        XCTAssertEqual(Ledger.tsvLines(try Ledger.readUTF8KeepingBOM(url)), [["\u{FEFF}a", "b"]])
+    }
+
+    func testFileReadStillThrowsOnInvalidUTF8() throws {
+        let url = tmp.appendingPathComponent("bad.tsv")
+        try Data([0x61, 0xFF, 0x62]).write(to: url)
+        XCTAssertThrowsError(try Ledger.readUTF8KeepingBOM(url))
     }
 
     func testMixedLineEndsInOneFileAllImport() throws {
