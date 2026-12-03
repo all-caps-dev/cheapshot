@@ -15,7 +15,7 @@ filter="${1:-CheapshotPortableTests.(RedactOutcome|BlankCheck|ImageFormat|Redact
 # 26 on macOS, but testRealImageIOEncodesStripCleanly is #if canImport(ImageIO), so the floor is 25.
 # JPEGScanVerifierTests has 31 on macOS; 9 need ImageIO (real encodes, tamper sweep), so 22.
 # CookieChainDifferentialTests (CHE-204): the Cookie rule's differential fuzz against the frozen
-# copies of main, 4 tests on every platform; about 13 minutes, the slowest suite here.
+# copies of main, 4 tests on every platform; about 7 minutes on macOS, the slowest suite here.
 floors="RedactOutcomeTests:10 BlankCheckTests:5 ImageFormatTests:1 RedactDefaultsTests:1
 MetadataScrubJPEGTests:25 MetadataScrubPNGTests:19 OutputNamingTests:15 JPEGScanVerifierTests:22
 CookieChainDifferentialTests:4"

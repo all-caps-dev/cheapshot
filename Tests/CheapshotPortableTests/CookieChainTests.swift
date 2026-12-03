@@ -895,6 +895,20 @@ final class CookieChainTests: XCTestCase {
                        #"curl -H 'Cookie: theme=dark; prefs=[SECRET]' https://example.com/a"#)
         // JSON written inside a string literal, its quotes escaped (`\"`).
         XCTAssertEqual(redact(#"document.cookie = "prefs={\"sid\":\""# + S + #"\"}";"#), #"document.cookie = "prefs=[SECRET]";"#)
+        // Swift: in the literal, `\\\"` is JSON's escaped quote `\"`: a quote inside the string,
+        // whatever follows it, so a later key's secret is still inside the value (review of
+        // CHE-146 item 4b: a run of 3 used to end the value when WS, `;` or a closer followed).
+        for follow in [" b", "; b", ", b", ") b", "] b", "} b", ""] {
+            XCTAssertEqual(redact(#"document.cookie = "prefs={\"q\":\"a\\\""# + follow + #"\",\"sid\":\""# + S + #"\"}";"#),
+                           #"document.cookie = "prefs=[SECRET]";"#, follow.debugDescription)
+        }
+        // A run of 7 is JSON's `\\\"`: an escaped backslash, then the same escaped quote.
+        XCTAssertEqual(redact(#"document.cookie = "prefs={\"q\":\"a\\\\\\\" b\",\"sid\":\""# + S + #"\"}";"#),
+                       #"document.cookie = "prefs=[SECRET]";"#)
+        // A run of 5 is JSON's escaped backslash `\\` and then the string's closing quote: the
+        // value goes on to its `}`.
+        XCTAssertEqual(redact(#"document.cookie = "prefs={\"q\":\"a\\\\\",\"sid\":\""# + S + #"\"}; path=/";"#),
+                       #"document.cookie = "prefs=[SECRET]; path=/";"#)
         XCTAssertEqual(redact(#"{"Cookie": "prefs={\"sid\":\""# + S + #"\"}", "Accept": "*/*"}"#),
                        #"{"Cookie": "prefs=[SECRET]", "Accept": "*/*"}"#)
         XCTAssertEqual(redact(#"curl -b 'prefs={"sid":""# + S + #""}' https://example.com/a"#),

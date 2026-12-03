@@ -204,7 +204,8 @@ import Foundation
 ///    b. Value: from that bracket to its matching close bracket, counting `{` `[` against `}`
 ///       `]` outside JSON strings. A string opens with `"` (a backslash escapes the next unit)
 ///       or, written inside a string literal (`document.cookie = "p={\"a\":1}"`), with `\"`,
-///       closing at a `"` after a run of backslashes of length 1, 5, 9 and so on. The value may
+///       closing at a `"` after a run of backslashes of length 1, 5, 9 and so on; after a run of
+///       3, 7 and so on (`\\\"`) the `"` is an escaped quote inside it. The value may
 ///       run past the next cue's start. Unbalanced, it ends at a `;` outside a string, the
 ///       header's closing quote when Q is `'` or a backtick, an unescaped `"` that closes (13b)
 ///       inside an escaped string, the first WS for rule 14's unquoted flag, or the line end,
@@ -477,12 +478,13 @@ public enum CookieChain {
     /// Swift: 15b, where a JSON value that opens at `v` ends: just after its matching close
     /// bracket, counting `{` `[` against `}` `]` outside strings. A plain string opens with `"`
     /// and a backslash escapes the next unit in it; a string written inside a string literal
-    /// (`document.cookie = "p={\"a\":1}"`) opens with `\"` and closes at a `"` after a run of
-    /// backslashes whose length leaves remainder 1 by 4 (`\"` closes; `\\\"` is an escaped quote
-    /// inside it). Unbalanced, it ends at the first of: a `;` outside a string, the header's own
-    /// closing quote Q when it is `'` or a backtick, outside a string (or, inside an escaped
-    /// string, an unescaped `"` that closes as 13b says), the first WS for rule 14's unquoted
-    /// flag, or a line end. A `"` outside a string always opens one, even when Q is `"`, so a
+    /// (`document.cookie = "p={\"a\":1}"`) opens with `\"`. In it a run of backslashes before a
+    /// `"` is read whole: a length of 1, 5, 9 and so on closes the string (`\"`), 3, 7 and so on
+    /// is an escaped quote inside it (`\\\"`, skipped), and an even length leaves the `"` as the
+    /// literal's own quote, which ends the value only when it closes as 13b says. Unbalanced, it
+    /// ends at the first of: a `;` outside a string, the header's own closing quote Q when it
+    /// is `'` or a backtick, outside a string (or, inside an escaped string, an unescaped `"`
+    /// that closes as 13b says), the first WS for rule 14's unquoted flag, or a line end. A `"` outside a string always opens one, even when Q is `"`, so a
     /// string that never closes runs to the line end (fails closed). It never ends at the next
     /// cue's start.
     private static func jsonEnd(_ u: [UInt16], _ cue: Cue, from v: Int) -> Int {
@@ -498,7 +500,20 @@ public enum CookieChain {
                     if c == backslash {
                         var k = i
                         while k < n, u[k] == backslash { k += 1 }
-                        if k < n, u[k] == dq, (k - i) % 4 == 1 { inString = false; i = k + 1 } else { i = k }
+                        let run = k - i
+                        if k < n, u[k] == dq, run % 2 == 1 {
+                            // Swift: an odd run escapes the quote in the literal. Runs of 1, 5,
+                            // 9 leave an even number of JSON backslashes, so the quote closes the
+                            // JSON string; runs of 3, 7 leave an odd number (`\\\"` is JSON's
+                            // `\"`), so it is a quote inside the string and is skipped here,
+                            // never judged by the literal-end test below.
+                            if run % 4 == 1 { inString = false }
+                            i = k + 1
+                        } else {
+                            // An even run is backslashes only; a `"` after it is the literal's
+                            // own, judged below.
+                            i = k
+                        }
                         continue
                     }
                     // An unescaped `"` ends the string literal itself, and with it the value.
