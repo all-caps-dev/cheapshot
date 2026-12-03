@@ -71,8 +71,10 @@ final class UsageReverseDriftTests: XCTestCase {
         guard let cut = source.range(of: "// MARK: - cheapshot redact") else {
             return XCTFail("the redact MARK was renamed; update parsedFlags(in:)")
         }
-        guard let help = source.range(of: "\"--help\"") else { return XCTFail("main parser has no \"--help\"") }
-        XCTAssertLessThan(help.lowerBound, cut.lowerBound, "the redact section now sits above the main parser")
+        guard let parser = source.range(of: "public static func parse(") else {
+            return XCTFail("Options.parse was renamed; update this test")
+        }
+        XCTAssertLessThan(parser.lowerBound, cut.lowerBound, "the redact section now sits above the main parser")
     }
 
     func testInternalFlagsAreStillParsed() throws {
