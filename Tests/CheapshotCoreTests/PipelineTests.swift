@@ -534,6 +534,33 @@ final class PipelineTests: XCTestCase {
         }
     }
 
+    /// Only a real link is resolved. A path that is not one keeps its own name, so a dot path
+    /// never borrows the extension of the directory it names (a folder called docs.md).
+    func testOnlyALinkIsResolved() throws {
+        let dir = tmp.appendingPathComponent("docs.md")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        XCTAssertNil(Pipeline.kind(ofPath: dir.path + "/."))
+        XCTAssertNil(Pipeline.kind(ofPath: dir.path + "/sub/.."))
+        XCTAssertNil(Pipeline.kind(ofPath: ""))
+    }
+
+    /// A relative link resolves against its own folder, and an image behind a .txt name goes to
+    /// the image reader, with text files on or off.
+    func testRelativeLinkAndAnImageBehindATextName() throws {
+        let txt = try textFile("acct 12345678\n", "rel-target.txt")
+        let rel = tmp.appendingPathComponent("rel.png")
+        try FileManager.default.createSymbolicLink(atPath: rel.path, withDestinationPath: txt.lastPathComponent)
+        XCTAssertEqual(Pipeline.kind(ofPath: rel.path), .text)
+        let png = try pngFile(try textImage())
+        let link = try symlink("photo-link.txt", to: png)
+        for textFiles in [true, false] {
+            guard case .image = try Pipeline.read(path: link.path, redaction: .redact(Redactor()),
+                                                  minConfidence: 0.3, textFiles: textFiles) else {
+                return XCTFail("a link to a PNG must dispatch to the image reader (textFiles: \(textFiles))")
+            }
+        }
+    }
+
     /// The name decides, as it does in the CLI: a text file named .pdf is a PDF and fails as one,
     /// it is not quietly read as text.
     func testATextFileNamedPDFIsStillAPDF() throws {
