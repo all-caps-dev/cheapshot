@@ -137,9 +137,9 @@ public enum Pipeline {
     /// laid-out text had (a rule's match ate a newline, or a line's own text holds one), no slot
     /// can be trusted and every line is withheld. `.raw` returns the lines unchanged.
     ///
-    /// Known gap, no leak: an eaten newline and a line holding a newline on the same image cancel
-    /// out, so the count matches and some lines show a neighbour's text. Each is still a whole
-    /// line of `text`.
+    /// The two cases cannot cancel out: a line holding a newline fails the raw count check below
+    /// before `text` is looked at, and a redaction token holds no newline, so redacting can only
+    /// remove line breaks, never add one back.
     static func redactLines(_ lines: [RenderedLine], matching text: String, with redaction: Redaction) -> [RenderedLine] {
         guard redaction.isRedacting else { return lines }
         let slots = Layout.textParts(lines).map(\.line)
@@ -557,8 +557,9 @@ public enum Pipeline {
     // MARK: - PDFs
 
     public struct PDFRead {
-        /// The document as PDFSource read it, with every page's lines redacted like ``text``, or
-        /// every line on every page withheld when they cannot rebuild ``text`` (`redactPages`).
+        /// The document as PDFSource read it, with each page's lines taken from ``text``; a page
+        /// whose lines cannot be placed in ``text`` has every line withheld, and when the pages
+        /// as read do not lay out line for line, every page is (`redactPages`).
         public var document: PDFDocumentResult
         /// All pages' text, with page markers, redacted.
         public var text: String
