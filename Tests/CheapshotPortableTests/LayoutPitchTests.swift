@@ -57,9 +57,15 @@ final class LayoutPitchTests: XCTestCase {
     }
 
     func testIsTightIsFalseForANonPositiveMedian() {
-        XCTAssertFalse(Layout.isTight([0, 0]), "a zero median has no spread to measure against")
-        XCTAssertFalse(Layout.isTight([0]), "a single zero width is not tight: the median check comes first")
+        // These two pin the result only. Without the `m > 0` guard both compute 0 / 0, which is
+        // NaN, and NaN <= monospaceTolerance is false too, so they cannot see the guard.
+        XCTAssertFalse(Layout.isTight([0, 0]), "two zero widths are not tight")
+        XCTAssertFalse(Layout.isTight([0]), "a single zero width is not tight")
+        // These two need the guard. A negative median makes the spread ratio negative: 1 / -10.5.
         XCTAssertFalse(Layout.isTight([-10, -11]), "a negative median is not tight, though the spread is small")
+        // A zero median that only the guard rejects: the median here is -0.0, and without the
+        // guard the spread of 2 over -0.0 is -infinity, which is <= monospaceTolerance.
+        XCTAssertFalse(Layout.isTight([-1, -0.0, 1]), "a median of -0.0 is a zero median: not tight")
     }
 
     // MARK: - median
