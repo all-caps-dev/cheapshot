@@ -2,8 +2,9 @@ import XCTest
 @testable import CheapshotCLI
 
 /// Pins `CLI.writePrivateFile` as it behaves today: a new file only, mode 0600, O_EXCL so an
-/// existing path is refused rather than overwritten, O_NOFOLLOW so a symlink is refused rather
-/// than followed. Every case runs in a fresh temporary directory.
+/// existing path is refused rather than overwritten, and a final-path symlink refused rather than
+/// followed. That refusal is what O_CREAT|O_EXCL already guarantees (POSIX), so these tests do not
+/// tell O_NOFOLLOW apart from O_EXCL alone. Every case runs in a fresh temporary directory.
 final class PrivateFileWriteTests: XCTestCase {
     var tmp: URL!
 
@@ -46,8 +47,9 @@ final class PrivateFileWriteTests: XCTestCase {
         XCTAssertEqual(try mode(dest), 0o600)
     }
 
-    /// O_NOFOLLOW refuses a symlink even when its target does not exist yet, so the write never
-    /// creates the target through the link.
+    /// A symlink at the destination is refused even when its target does not exist yet, so the
+    /// write never creates the target through the link. O_CREAT|O_EXCL alone gives this, so the
+    /// test pins the refusal, not the O_NOFOLLOW flag specifically.
     func testSymlinkToMissingTargetIsRefusedAndTargetIsNotCreated() throws {
         let target = tmp.appendingPathComponent("missing-target.png")
         let dest = tmp.appendingPathComponent("copy.png")
