@@ -12,3 +12,12 @@ test("ledger: by_session combines with days and by_mode", () => {
   assert.deepEqual(ledgerArgs({ days: 7, by_mode: true, by_session: true }),
     ["--ledger", "--json", "--days", "7", "--by-mode", "--by-session"]);
 });
+
+test("quoteSessionId escapes what JSON.stringify leaves raw", async () => {
+  const { quoteSessionId } = await import("../src/server.js");
+  assert.equal(quoteSessionId("sess-a"), '"sess-a"');
+  assert.equal(quoteSessionId("a\nb"), '"a\\nb"');
+  assert.equal(quoteSessionId("a\u0085b\u009bc d e‮f​g﻿h"),
+    '"a\\u0085b\\u009bc\\u2028d\\u2029e\\u202ef\\u200bg\\ufeffh"');
+  assert.equal(quoteSessionId("café ✓"), '"café ✓"');
+});

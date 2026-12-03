@@ -134,6 +134,16 @@ function overCap(p: Probed): string | undefined {
   return `${p.file} has ${p.pages} pages. Pass pages (for example "1-5") to read a range; cheapshot_ocr does not dump more than ${PAGE_CAP} pages at once.`;
 }
 
+// TypeScript. A session id for the text view: JSON-quoted (escapes C0 controls, `"` and `\`),
+// then every character JSON.stringify leaves raw that can break a line or reorder text is
+// escaped as \uXXXX too: C1 controls (U+0080 to U+009F, NEL and CSI among them), the line and
+// paragraph separators U+2028 and U+2029, and format characters (\p{Cf}: bidi overrides, zero
+// width). The binary's own table drops C1 and Cf the same way (Ledger.displayLabel).
+export function quoteSessionId(id: string): string {
+  return JSON.stringify(id).replace(/[\u0080-\u009f\u2028\u2029\p{Cf}]/gu,
+    (c) => "\\u" + c.codePointAt(0)!.toString(16).padStart(4, "0"));
+}
+
 export function createServer(): McpServer {
   const server = new McpServer({ name: "cheapshot", version: VERSION });
 
@@ -248,12 +258,13 @@ export function createServer(): McpServer {
       // comes back above as an error result with its stderr. The split is still reported only when
       // `sessions` is really there. A null session is a run tagged with nothing, so it is labelled
       // rather than left blank. The rows sit under their own "by session:" line so they cannot be
-      // read as more mode rows, and a session id (any string the caller chose) is printed JSON-quoted,
-      // so a newline or a mode name inside it cannot pass for another summary line or a mode row.
+      // read as more mode rows, and a session id (any string the caller chose) is printed by
+      // quoteSessionId, so a line break or a mode name inside it cannot pass for another summary
+      // line or a mode row, and a bidi override cannot reorder its row.
       const sessions = payload.sessions as Array<Record<string, unknown>> | undefined;
       if (Array.isArray(sessions) && sessions.length > 0) {
         text += "\nby session:" + sessions
-          .map((m) => `\n  ${m.session == null ? "(untagged)" : JSON.stringify(String(m.session))}: ${Number(m.saved ?? 0)} tokens ` +
+          .map((m) => `\n  ${m.session == null ? "(untagged)" : quoteSessionId(String(m.session))}: ${Number(m.saved ?? 0)} tokens ` +
                       `(${Number(m.percent ?? 0)}%) over ${Number(m.runs ?? 0)} runs and ${Number(m.inputs ?? 0)} inputs`)
           .join("");
       }
