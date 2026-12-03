@@ -589,13 +589,16 @@ final class RunnerTests: XCTestCase {
         XCTAssertEqual(r.code, 0, r.err)
         var entries = try ledgerEntries()
         XCTAssertEqual(entries.map { $0["mode"] as? String }, ["pdf"])
-        XCTAssertEqual(entries[0]["inputs"] as? Int, 1)
+        XCTAssertEqual(try XCTUnwrap(entries.first, "no ledger line: \(r.err)")["inputs"] as? Int, 1)
 
         let png = try makeBlankPNG(name: "blank.png")
         let m = await run([pdf.path, png.path])
         XCTAssertEqual(m.code, 0, m.err)
         entries = try ledgerEntries()
         XCTAssertEqual(entries.map { $0["mode"] as? String }, ["pdf", "pdf", "image"], "a mixed run writes one line per kind")
+        // This test needs its PNG, so a cold Vision start can still drop the image line (CHE-326).
+        // Fail by name instead of trapping on entries[2].
+        guard entries.count == 3 else { return XCTFail("expected 3 ledger lines, got \(entries.count): \(m.err)") }
         XCTAssertEqual(entries[1]["inputs"] as? Int, 1)
         XCTAssertEqual(entries[2]["inputs"] as? Int, 1)
         XCTAssertEqual(entries[2]["image_tokens"] as? Int, 27, "the image line carries only the PNG")
