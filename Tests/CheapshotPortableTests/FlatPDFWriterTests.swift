@@ -159,8 +159,14 @@ final class FlatPDFWriterTests: XCTestCase {
     }
 
     func testFillByteDoesNotHideRGBAPP14() throws {
-        // FF FF EE ...: a fill byte must not shift the walk off the APP14.
-        let rgb = Self.withFillByte(Self.adobeJPEG(transform: 0))
+        // FF FF EE ...: a fill byte must not shift the walk off the APP14. A walk that misses the
+        // fill byte reads EE 00 (60928) as a length; a 65,000-byte COM after the APP14 makes the
+        // file big enough that the bad jump lands inside it instead of running off the end.
+        var bytes = [UInt8](Self.adobeJPEG(transform: 0))
+        let afterAPP14 = 20 + 4 + 12
+        bytes.insert(contentsOf: [0xFF, 0xFE, 0xFD, 0xEA] + [UInt8](repeating: 0x41, count: 65_000), at: afterAPP14)
+        let rgb = Self.withFillByte(Data(bytes))
+        XCTAssertGreaterThan(rgb.count, 0xEE00)
         XCTAssertNoThrow(try MetadataScrubJPEG.strip(rgb))
         XCTAssertThrowsError(try FlatPDFWriter.write(pages: [(jpeg: rgb, widthPt: 100, heightPt: 100)])) { error in
             XCTAssertEqual(error as? FlatPDFWriter.WriteError, .unsupportedColourTransform(page: 0))
