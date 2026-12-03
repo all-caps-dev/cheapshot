@@ -33,13 +33,15 @@ final class OCRBandingTests: XCTestCase {
     /// (PR #109 CI: the banded read stopped at 25 s), where Apple-silicon Vision reads it in
     /// under 10. A production read of that page on such a machine is refused as out of time and
     /// told to crop, which is the CHE-201 design; `VisionGateTests` pins the 25 s itself.
-    /// The iOS Simulator gets 600 s, like its missing wall-clock limit in `RedactorTests` (CHE-129):
+    /// The iOS Simulator gets 300 s, as it gets no wall-clock limit in `RedactorTests` (CHE-129):
     /// its Vision is slower again, and the first real ios-slow-banding run (PR #113, run
-    /// 47001733806) spent the 100 s budget on 1440x4840 and 1440x9640. Each request still has
-    /// `OCR.requestDeadline`, so a hung request fails as before.
+    /// 47001733806) spent the 100 s budget on 1440x4840 and 1440x9640. Not more than 300: the
+    /// budget is per read and the suite makes dozens, so a larger one could let a slow run reach
+    /// the job's 60-minute cap and be cancelled instead of failing here with a named error. Each
+    /// request still has `OCR.requestDeadline`, so a hung request fails as before.
     static func budget() -> ReadBudget {
         #if targetEnvironment(simulator)
-        ReadBudget(total: 600)
+        ReadBudget(total: 300)
         #else
         ReadBudget(total: 100)
         #endif
@@ -113,8 +115,9 @@ final class OCRBandingTests: XCTestCase {
 
     // MARK: - mask
 
-    /// `Masker.OCRSource.vision` with each read on `budget()` (100 s) instead of 25 s, for the same
-    /// reason as the coverage reads: these tests check what mask paints, not how fast. On the CI
+    /// `Masker.OCRSource.vision` with each read on `budget()` (100 s, 300 s on the Simulator)
+    /// instead of 25 s, for the same reason as the coverage reads: these tests check what mask
+    /// paints, not how fast. On the CI
     /// runner the 1920x1080 and 2880x5800 masks ran past 25 s (PR #109 CI, run 46848924597).
     /// Each closure starts a fresh budget, as `.vision` does with `ReadBudget()`.
     static let visionSource = Masker.OCRSource(
