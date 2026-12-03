@@ -89,7 +89,9 @@ final class MarkupDecodeTests: XCTestCase {
 
     func testRTFSeparatedSetsOffDestinationsOnly() {
         let rtf = "{\\rtf1{\\fonttbl{\\f0 Arial;}}AK{\\b IA}{\\*\\gen x}Y}"
-        XCTAssertEqual(MarkupDecode.rtfText(rtf, separated: true), "\n\nArial;\n\nAKIA\nx\nY")
+        // Separated, destination text (the font table, `{\*\gen x}`) moves after the body, each
+        // group set off; the formatting group `{\b IA}` stays in place and joins.
+        XCTAssertEqual(MarkupDecode.rtfText(rtf, separated: true), "AKIAY\n\nArial;\n\n\nx\n")
         XCTAssertEqual(MarkupDecode.rtfText(rtf), "Arial;AKIAxY")
     }
 
@@ -186,6 +188,34 @@ final class MarkupDecodeTests: XCTestCase {
     /// N1-1: the joined view must still see a block tag after the separated view has won.
     func testSecondSplitKeyAfterTheSeparatedViewWins() {
         assertNoKey("<p>AKIA<b></b>IOSF\(Self.body)</p><p>AKIA<div></div>IOSF\(Self.body)</p>", .markup, keys: 2)
+    }
+
+    /// Claude bot review of #140, item 1: a glued token that only the separated view finds must
+    /// not stop the joined view from rejoining a key split by a block tag elsewhere in the file.
+    func testGluedTokenAndBlockSplitKeyInOneFile() {
+        let tail = String(repeating: "aB3dE6", count: 6)
+        let src = "<table><tr><td>user</td><td>gh" + "p<i></i>_\(tail)</td></tr></table><p>AKIA<div></div>IOSF\(Self.body)</p>"
+        let r = Redactor().redactMarkup(src, format: .markup)
+        XCTAssertFalse(r.text.contains(tail), r.text)
+        XCTAssertEqual(r.report.counts["GITHUB_PAT"], 1, r.text)
+        assertNoKey(src, .markup, keys: 1)
+    }
+
+    /// Claude bot review of #140, item 2: Word's `_GoBack` bookmark is a destination with text in
+    /// it; a key split by it is one word to a reader, so the separated view must see it whole.
+    /// Claude second review on #140: the quote-aware tag end (N1-4) read a quoted attribute value
+    /// as markup, so a key split by a tag inside one (tooltip and popover HTML) went out whole.
+    func testTagSplitKeyInsideAQuotedAttributeValue() {
+        assertNoKey("<button data-content=\"<b>Key:</b> AKIA<wbr>IOSF\(Self.body)\">Show</button>", .markup, keys: 1)
+        assertNoKey("<div title='AKIA<b></b>IOSF\(Self.body)'>z</div>", .markup, keys: 1)
+        // A value with no markup in it adds nothing, and an inline-tag split beside it still joins.
+        assertNoKey("<p>AKIA<span class=\"x\"></span>IOSF\(Self.body)</p>", .markup, keys: 1)
+    }
+
+    func testRTFKeySplitByABookmarkWithText() {
+        assertNoKey("{\\rtf1\\ansi key AKIA{\\*\\bkmkstart _GoBack}{\\*\\bkmkend _GoBack}IOSF\(Self.body)\\par}", .rtf, keys: 1)
+        // A key inside a destination is still in the view, apart from the body.
+        assertNoKey("{\\rtf1\\ansi body{\\*\\comment \(Self.key)}more\\par}", .rtf, keys: 1)
     }
 
     /// N1-1: a decoded `&lt;!--` is text, not a comment that hides the rest of the file.
