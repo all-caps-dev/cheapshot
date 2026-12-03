@@ -125,6 +125,46 @@ final class RunnerTests: XCTestCase {
         XCTAssertEqual(entry["error"] as? String, "cannot read text")
     }
 
+    /// The MCP server passes --no-text-files (PR #116 review): a model's tool call must not turn
+    /// cheapshot into a reader for every text file it can open. A text name then goes to the image
+    /// decoder as it did before CS-13, and fails as an image the decoder could not open.
+    func testNoTextFilesKeepsTextOutOfTheFileLane() async throws {
+        let url = tmp.appendingPathComponent("credentials.json")
+        try "{\"mail\": \"\(Self.fakeMail)\"}\n".write(to: url, atomically: true, encoding: .utf8)
+        let r = await run(["--json", "--no-text-files", url.path])
+        XCTAssertEqual(r.code, 1)
+        XCTAssertFalse(r.out.contains("mail"), r.out)
+        let entry = try XCTUnwrap((try json(r.out)["results"] as? [[String: Any]])?.first)
+        XCTAssertEqual(entry["error"] as? String, "cannot read image")
+        XCTAssertNil(entry["text"])
+        let plain = await run(["--no-text-files", url.path])
+        XCTAssertEqual(plain.code, 1)
+        XCTAssertEqual(plain.out, "")
+        XCTAssertTrue(plain.err.contains("cannot read \(url.path)"), plain.err)
+    }
+
+    /// An image saved under a text name still reads by its bytes with --no-text-files, so the MCP
+    /// loses nothing it could read before.
+    func testNoTextFilesStillReadsAnImageUnderATextName() async throws {
+        let png = try makeBlankPNG(name: "b.png")
+        let shot = tmp.appendingPathComponent("shot.txt")
+        try FileManager.default.copyItem(at: png, to: shot)
+        let r = await run(["--json", "--no-text-files", "--no-ledger", shot.path])
+        XCTAssertEqual(r.code, 0, r.err)
+        let entry = try XCTUnwrap((try json(r.out)["results"] as? [[String: Any]])?.first)
+        XCTAssertNotNil(entry["ocr_status"], "an image entry, not a text one")
+        XCTAssertNil(entry["error"])
+    }
+
+    /// With --no-text-files a text name counts as an image in the --stats noun, since that is the
+    /// reader it gets.
+    func testNoTextFilesStatsNounCountsTextNamesAsImages() async throws {
+        let txt = tmp.appendingPathComponent("a.txt")
+        try "hello\n".write(to: txt, atomically: true, encoding: .utf8)
+        let r = await run(["--stats", "--no-ledger", "--no-text-files", txt.path])
+        XCTAssertTrue(r.err.contains(" image(s) "), r.err)
+    }
+
     /// --stats names the kinds it was given.
     func testStatsNounForTextAndMixedRuns() async throws {
         let txt = tmp.appendingPathComponent("a.txt")

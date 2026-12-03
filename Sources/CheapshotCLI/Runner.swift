@@ -575,7 +575,7 @@ public enum CLI {
             let read: Pipeline.ReadResult
             do {
                 read = try Pipeline.read(path: f, redaction: redaction(redactor), minConfidence: opts.minConfidence,
-                                         pages: opts.pages, forceOCR: opts.forceOCR)
+                                         pages: opts.pages, forceOCR: opts.forceOCR, textFiles: opts.textFiles)
             } catch Pipeline.ReadError.unreadableImage, Pipeline.ReadError.unknownType {
                 // An unknown name that is not an image either fails the way it always has here:
                 // as an image the decoder could not open.
@@ -633,8 +633,11 @@ public enum CLI {
         if opts.stats {
             // From the inputs asked for, not the ones that succeeded, so a PDF run that fails
             // entirely still says pdf(s). A name with no type goes to the image decoder, so it
-            // counts as an image.
-            let kinds = paths.map { Pipeline.kind(ofPath: $0) ?? .image }
+            // counts as an image, and so does a text name under --no-text-files.
+            let kinds = paths.map { p -> Pipeline.InputKind in
+                let k = Pipeline.kind(ofPath: p) ?? .image
+                return k == .text && !opts.textFiles ? .image : k
+            }
             let hasPDF = kinds.contains(.pdf), hasImage = kinds.contains(.image), hasText = kinds.contains(.text)
             let noun: String
             if hasText { noun = (hasPDF || hasImage) ? "input(s)" : "text(s)" }

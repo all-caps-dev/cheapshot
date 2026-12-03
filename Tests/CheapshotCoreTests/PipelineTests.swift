@@ -452,6 +452,22 @@ final class PipelineTests: XCTestCase {
         }
     }
 
+    /// textFiles: false (the MCP's --no-text-files) takes the text reader out: a text name is
+    /// handed to the image decoder like a name with no type, and real text fails as unknown.
+    func testTextFilesOffSendsTextNamesToTheDecoder() throws {
+        let txt = try textFile("mail \(Self.fakeMail)\n", "notes.txt")
+        XCTAssertThrowsError(try Pipeline.read(path: txt.path, redaction: .redact(Redactor()), minConfidence: 0.3,
+                                               textFiles: false)) { error in
+            XCTAssertEqual(error as? Pipeline.ReadError, .unknownType)
+        }
+        let dest = tmp.appendingPathComponent("shot.txt")
+        try FileManager.default.copyItem(at: try pngFile(try textImage()), to: dest)
+        guard case .image = try Pipeline.read(path: dest.path, redaction: .redact(Redactor()), minConfidence: 0.3,
+                                              textFiles: false) else {
+            return XCTFail("a PNG under a text name still reads as an image")
+        }
+    }
+
     /// A file whose type says image stays an image read even when it is really text: today's CLI
     /// calls junk.png unreadable, and it must not turn into text here.
     func testABrokenImageStaysAnErrorAndNeverFallsBackToText() throws {

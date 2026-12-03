@@ -45,6 +45,15 @@ export function assertRawAllowed(raw: boolean | undefined, env: NodeJS.ProcessEn
  *  runCheapshot then runs the read once more without it (see run.ts). */
 export const ALL_RULES = "--all-rules";
 
+/** Every cheapshot_ocr read of named paths passes this (PR #116 review). Since CS-13 the binary
+ *  reads a text file (.txt, .json, .yaml, source) named in its file lane, and a tool call must not
+ *  turn into a reader for every text file the server can open: Claude Code's Read deny rules would
+ *  not cover it, and CHEAPSHOT_ALLOW_RAW would grant raw text of all of them. With the flag a text
+ *  name goes to the image decoder, as before, so an image saved as shot.txt still reads. A binary
+ *  from before the text lane does not know the flag and cannot read text anyway; runCheapshot
+ *  then runs the read once more without it (see run.ts). */
+export const NO_TEXT_FILES = "--no-text-files";
+
 const PAGES = /^(\d+)(?:-(\d+))?$/;
 
 export function parsePages(s: string): { lo: number; hi: number } {
@@ -93,7 +102,7 @@ export function ocrArgs(input: OcrInput, env: NodeJS.ProcessEnv = process.env): 
     // No "--" marker is sent, because cheapshot binaries older than #290 reject "--" as an
     // unknown option, and the npm package and the brew binary update separately.
     for (const p of paths) assertNotOption("each path", p);
-    args.push(...paths);
+    args.push(NO_TEXT_FILES, ...paths);
   } else {
     const n = input.newest as { dir: string; count?: number };
     assertAbsoluteDir(n.dir);

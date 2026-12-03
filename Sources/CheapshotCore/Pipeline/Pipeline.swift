@@ -541,9 +541,16 @@ public enum Pipeline {
     ///
     /// `pages` and `forceOCR` apply to a PDF and are ignored for the other kinds, the way the CLI
     /// refuses `--pages` on anything else before it gets here.
+    ///
+    /// `textFiles: false` takes the text reader out (the CLI's `--no-text-files`, which the MCP
+    /// server always passes): a text name then goes to the image decoder like a name with no
+    /// type, as every read did before CS-13, so a model's tool call cannot read source or config.
     public static func read(path: String, redaction: Redaction, minConfidence: Float,
-                            pages: ClosedRange<Int>? = nil, forceOCR: Bool = false) throws -> ReadResult {
-        switch kind(ofPath: path) {
+                            pages: ClosedRange<Int>? = nil, forceOCR: Bool = false,
+                            textFiles: Bool = true) throws -> ReadResult {
+        var kind = kind(ofPath: path)
+        if kind == .text && !textFiles { kind = nil }
+        switch kind {
         case .image:
             return .image(try readImage(path: path, redaction: redaction, minConfidence: minConfidence))
         case .pdf:

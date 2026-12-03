@@ -98,6 +98,65 @@ test("run: a current binary takes --all-rules with no retry; other exit 2 errors
   }
 });
 
+// PR #116 review: a binary from before the text reader rejects --no-text-files. It has no text
+// reader, so the read without the flag is just as narrow; the retry drops it, and only it.
+test("run: a binary without the text reader is retried once without --no-text-files", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "cs-mcp-")), "argv.log");
+  process.env.FAKE_LOG = log;
+  process.env.FAKE_NOTEXT = "1";
+  try {
+    const r = await runCheapshot(["--json", "--all-rules", "--no-text-files", "/tmp/shot.png"]);
+    assert.equal(r.code, 0);
+    assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"),
+      ["--json --all-rules --no-text-files /tmp/shot.png", "--json --all-rules /tmp/shot.png"]);
+  } finally {
+    delete process.env.FAKE_LOG;
+    delete process.env.FAKE_NOTEXT;
+  }
+});
+
+test("run: a binary that rejects both flags is retried twice, dropping one flag each time", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "cs-mcp-")), "argv.log");
+  process.env.FAKE_LOG = log;
+  process.env.FAKE_OLD = "1";
+  process.env.FAKE_NOTEXT = "1";
+  try {
+    const r = await runCheapshot(["--json", "--all-rules", "--no-text-files", "/tmp/shot.png"]);
+    assert.equal(r.code, 0);
+    assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"), [
+      "--json --all-rules --no-text-files /tmp/shot.png",
+      "--json --no-text-files /tmp/shot.png",
+      "--json /tmp/shot.png",
+    ]);
+  } finally {
+    delete process.env.FAKE_LOG;
+    delete process.env.FAKE_OLD;
+    delete process.env.FAKE_NOTEXT;
+  }
+});
+
+test("run: an unknown-option error for a flag the read did not pass is not retried", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "cs-mcp-")), "argv.log");
+  process.env.FAKE_LOG = log;
+  process.env.FAKE_EXIT = "2";
+  process.env.FAKE_STDERR = "cheapshot: unknown option --no-text-files";
+  try {
+    const r = await runCheapshot(["--json", "--all-rules", "/tmp/shot.png"]);
+    assert.equal(r.code, 2);
+    assert.equal(fs.readFileSync(log, "utf8").trim().split("\n").length, 1);
+  } finally {
+    delete process.env.FAKE_LOG;
+    delete process.env.FAKE_STDERR;
+    delete process.env.FAKE_EXIT;
+  }
+});
+
 test("run: a run past the timeout is stopped and says so (audit P1 #6)", async () => {
   process.env.FAKE_SLEEP = "3";
   const started = Date.now();
