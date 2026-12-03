@@ -527,6 +527,28 @@ final class PipelineTests: XCTestCase {
         }
     }
 
+    /// A UTF-32LE mark (FF FE 00 00) starts with the UTF-16LE mark. It must not be read as
+    /// NUL-interleaved UTF-16, where the NULs would keep redaction patterns from matching.
+    func testUTF32LEWithAMarkIsAnError() throws {
+        let url = tmp.appendingPathComponent("u32.txt")
+        try (Data([0xff, 0xfe, 0x00, 0x00]) + XCTUnwrap(Self.fakeMail.data(using: .utf32LittleEndian))).write(to: url)
+        XCTAssertThrowsError(try Pipeline.read(path: url.path, redaction: .redact(Redactor()), minConfidence: 0.3)) { error in
+            XCTAssertEqual(error as? Pipeline.ReadError, .unreadableText)
+        }
+    }
+
+    /// A lone surrogate is not well-formed UTF-16: it fails as text instead of becoming U+FFFD.
+    func testUTF16WithALoneSurrogateIsAnError() throws {
+        for (name, bytes) in [("lo.txt", [0xff, 0xfe, 0x41, 0x00, 0x3d, 0xd8] as [UInt8]),
+                              ("hi.txt", [0xfe, 0xff, 0x00, 0x41, 0xde, 0x00])] {
+            let url = tmp.appendingPathComponent(name)
+            try Data(bytes).write(to: url)
+            XCTAssertThrowsError(try Pipeline.read(path: url.path, redaction: .redact(Redactor()), minConfidence: 0.3), name) { error in
+                XCTAssertEqual(error as? Pipeline.ReadError, .unreadableText, name)
+            }
+        }
+    }
+
     /// A UTF-16 file with no mark is not guessed at: it fails as text, as before. (The "é" makes
     /// the bytes invalid UTF-8; plain ASCII in UTF-16 is also valid UTF-8, NULs and all.)
     func testUTF16WithoutAMarkIsNotGuessed() throws {

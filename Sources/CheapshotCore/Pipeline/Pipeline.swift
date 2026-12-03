@@ -586,15 +586,33 @@ public enum Pipeline {
         return readText(raw, redaction: redaction)
     }
 
-    /// UTF-16 when the bytes open with a mark and the rest is whole 16-bit units, otherwise UTF-8.
-    /// Nil when neither fits.
+    /// UTF-16 when the bytes open with a mark and the rest is well-formed 16-bit units, otherwise
+    /// UTF-8. Nil when neither fits.
     static func decodeText(_ data: Data) -> String? {
-        let marks: [([UInt8], String.Encoding)] = [([0xff, 0xfe], .utf16LittleEndian), ([0xfe, 0xff], .utf16BigEndian)]
-        for (mark, encoding) in marks where data.starts(with: mark) {
-            let body = data.dropFirst(mark.count)
+        // A UTF-32LE mark (FF FE 00 00) opens with the UTF-16LE one; read as UTF-16 it would be
+        // NUL-interleaved text that redaction patterns cannot match, so it is refused.
+        if data.starts(with: [0xff, 0xfe, 0x00, 0x00]) { return nil }
+        let marks: [([UInt8], Bool)] = [([0xff, 0xfe], true), ([0xfe, 0xff], false)]
+        for (mark, littleEndian) in marks where data.starts(with: mark) {
+            let body = Array(data.dropFirst(mark.count))
             // An odd tail is not UTF-16; fall through to UTF-8, which rejects a leading FF or FE.
             guard body.count % 2 == 0 else { break }
-            return String(data: body, encoding: encoding)
+            let units = stride(from: 0, to: body.count, by: 2).map { i -> UInt16 in
+                littleEndian ? UInt16(body[i]) | UInt16(body[i + 1]) << 8
+                             : UInt16(body[i]) << 8 | UInt16(body[i + 1])
+            }
+            // Decode by hand so a lone surrogate fails on every platform instead of turning
+            // into U+FFFD, which some Foundation builds do.
+            var scalars = String.UnicodeScalarView()
+            var parser = Unicode.UTF16.ForwardParser()
+            var iterator = units.makeIterator()
+            while true {
+                switch parser.parseScalar(from: &iterator) {
+                case .valid(let encoded): scalars.append(Unicode.UTF16.decode(encoded))
+                case .emptyInput: return String(scalars)
+                case .error: return nil
+                }
+            }
         }
         return String(data: data, encoding: .utf8)
     }
