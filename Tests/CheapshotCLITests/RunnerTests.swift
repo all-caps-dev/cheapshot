@@ -896,23 +896,33 @@ final class RunnerTests: XCTestCase {
 
     /// The whole point of the flag: a run tagged with --session carries the id onto its ledger
     /// line, and an untagged run writes no session key at all.
+    ///
+    /// Both session tests read a text-layer PDF, not an image: the text lane never calls Vision,
+    /// so a cold Vision start (25 to 41 s, over `OCR.readBudget`) on a busy runner cannot fail the
+    /// run and leave the ledger empty. That is how this test's sibling once crashed on entries[0].
     func testSessionFlagIsRecordedOnTheLedgerLine() async throws {
-        let png = try makeBlankPNG(name: "shot.png")
-        _ = await run([png.path, "--session", "abc-123"])
-        _ = await run([png.path])
+        let pdf = try makeTextPDF(name: "doc.pdf")
+        let tagged = await run([pdf.path, "--session", "abc-123"])
+        XCTAssertEqual(tagged.code, 0, tagged.err)
+        let untagged = await run([pdf.path])
+        XCTAssertEqual(untagged.code, 0, untagged.err)
         let entries = try ledgerEntries()
         XCTAssertEqual(entries.count, 2)
-        XCTAssertEqual(entries[0]["session"] as? String, "abc-123")
-        XCTAssertNil(entries[1]["session"])
+        let first = try XCTUnwrap(entries.first), last = try XCTUnwrap(entries.last)
+        XCTAssertEqual(first["session"] as? String, "abc-123")
+        XCTAssertNil(last["session"])
     }
 
     /// An empty --session is unset: no key on the line, the same as no flag.
     func testEmptySessionFlagWritesNoKey() async throws {
-        let png = try makeBlankPNG(name: "shot.png")
-        _ = await run([png.path, "--session", ""])
+        let pdf = try makeTextPDF(name: "doc.pdf")
+        let r = await run([pdf.path, "--session", ""])
+        XCTAssertEqual(r.code, 0, r.err)
         let entries = try ledgerEntries()
         XCTAssertEqual(entries.count, 1)
-        XCTAssertNil(entries[0]["session"])
+        let entry = try XCTUnwrap(entries.first, "no ledger line: \(r.err)")
+        XCTAssertEqual(entry["mode"] as? String, "pdf", "the text lane, so no Vision read")
+        XCTAssertNil(entry["session"])
     }
 
     func testLedgerBySessionTextTable() async throws {
