@@ -104,27 +104,43 @@ public enum OutputNaming {
     }
 
     /// Rule 23: a name that is empty, `.` or `..`, or holds `/`, NUL, any other control character
-    /// (C0, DEL, C1), a Unicode line or paragraph separator, or a format character, is refused
-    /// outright. So are `\` and `:`, which are a path separator and a drive or alternate-data-stream
-    /// marker on Windows.
+    /// (C0, DEL, C1), a Unicode line or paragraph separator, or a bidi override or isolate, is
+    /// refused outright. So are `\` and `:`, which are a path separator and a drive or
+    /// alternate-data-stream marker on Windows.
     ///
-    /// Format characters (General_Category Cf) are invisible or reorder the text around them: the
-    /// bidi overrides and isolates (U+202A to U+202E, U+2066 to U+2069), the direction marks
-    /// (U+200E, U+200F), zero-width space and joiners (U+200B to U+200D) and the byte order mark
-    /// (U+FEFF), among others. `invoice\u{202E}gnp.png` would show in the per-file report and JSON
-    /// as a name that reads differently from the file on disk. Refusing all of Cf also refuses
-    /// emoji joined with U+200D and names that use U+200C in Persian script; those are badName.
-    /// The category comes from the standard library's Unicode tables, so this stays Foundation-free.
+    /// The bidi overrides and isolates (U+202A to U+202E, U+2066 to U+2069) reorder or hide the text
+    /// around them: `invoice\u{202E}gnp.png` would show in the per-file report and JSON as a name
+    /// that reads differently from the file on disk. Every other format character (General_Category
+    /// Cf) is accepted, because it neither reorders a name nor forges a line: a zero-width joiner in
+    /// a joined emoji, a zero-width non-joiner in Persian script, the byte order mark (CHE-138).
     static func isBadName(_ name: String) -> Bool {
         if name.isEmpty || name == "." || name == ".." { return true }
         return name.unicodeScalars.contains { scalar in
             switch scalar.value {
             case 0x2F: return true                 // "/"
             case 0x5C, 0x3A: return true           // backslash and colon (Windows separators and streams)
-            case 0x00...0x1F, 0x7F...0x9F: return true   // control characters, NUL included
             case 0x2028, 0x2029: return true       // line and paragraph separators
-            default: return scalar.properties.generalCategory == .format   // Cf: bidi and invisible
+            default: return isRefusedScalar(scalar)
             }
+        }
+    }
+
+    /// True when `text` holds a character the CLI refuses in a file name or in `--out-dir`: a
+    /// control character (C0, DEL, C1) or a bidi override or isolate (U+202A to U+202E, U+2066 to
+    /// U+2069). A control character could forge a `wrote:` or ledger line, and a bidi character
+    /// could reorder the text printed around it. Other format characters (Cf) are accepted, so a
+    /// joined emoji's U+200D, a U+200C or a U+FEFF does not make a file unredactable (CHE-138).
+    /// The same per-scalar rule is what `isBadName` uses.
+    public static func containsRefusedCharacter(_ text: String) -> Bool {
+        text.unicodeScalars.contains { isRefusedScalar($0) }
+    }
+
+    /// The per-scalar rule behind `containsRefusedCharacter` and `isBadName`.
+    static func isRefusedScalar(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x00...0x1F, 0x7F...0x9F: return true            // C0, DEL and C1
+        case 0x202A...0x202E, 0x2066...0x2069: return true    // bidi overrides and isolates
+        default: return false
         }
     }
 

@@ -467,6 +467,54 @@ extension OptionsTests {
         assertUsage(["--out-dir", "o", "--", "c\r.png"], contains: "control characters")
     }
 
+    // CHE-138: C0, DEL and C1 stay refused in a file name and in --out-dir. A control character can
+    // forge a `wrote:` or ledger line, so every one of them is a usage error, before or after "--".
+    func testRedactStillRefusesEveryControlCharacter() {
+        for bad in ["a\nb.png", "a\u{7}b.png", "a\rb.png", "a\u{0}b.png", "a\u{1B}b.png",
+                    "a\u{7F}b.png", "a\u{85}b.png", "a\u{9F}b.png"] {
+            assertUsage(["--beside", bad], contains: "control characters")
+            assertUsage(["--out-dir", "o" + bad, "a.png"], contains: "control characters")
+            assertUsage(["--out-dir", "o", "--", bad], contains: "control characters")
+        }
+    }
+
+    // CHE-138, Ryan's pick A: the bidi overrides and isolates reorder or hide the text around them,
+    // so they stay refused in a file name and in --out-dir, and the usage error names them. One case
+    // per scalar: U+202A to U+202E and U+2066 to U+2069.
+    func testRedactRefusesBidiOverridesAndIsolates() {
+        let refused: [UInt32] = [0x202A, 0x202B, 0x202C, 0x202D, 0x202E,
+                                 0x2066, 0x2067, 0x2068, 0x2069]
+        for value in refused {
+            let scalar = Unicode.Scalar(value)!
+            let name = "a" + String(scalar) + "b.png"
+            assertUsage(["--beside", name], contains: "bidi overrides")
+            assertUsage(["--out-dir", "/tmp/out" + String(scalar), "a.png"], contains: "bidi overrides")
+            assertUsage(["--out-dir", "o", "--", name], contains: "bidi overrides")
+        }
+    }
+
+    // CHE-138, Ryan's pick A: format characters that neither reorder a name nor forge a line are
+    // accepted, in a file name and in --out-dir. A zero-width joiner in a joined emoji is the
+    // common real case this unblocks; U+200C and U+FEFF are pinned the same way. One case each.
+    func testRedactAcceptsInvisibleFormatCharacters() throws {
+        let accepted: [UInt32] = [0x200C, 0x200D, 0xFEFF]
+        for value in accepted {
+            let scalar = Unicode.Scalar(value)!
+            let label = "U+" + String(value, radix: 16)
+            let name = "a" + String(scalar) + "b.png"
+            let r = try redact(["--beside", name])
+            XCTAssertEqual(r.redact.paths, [name], label)
+            XCTAssertEqual(r.redact.destination, .beside, label)
+            let dir = "/tmp/out" + String(scalar)
+            let o = try redact(["--out-dir", dir, "a.png"])
+            XCTAssertEqual(o.redact.destination, .outDir(dir), label)
+        }
+        // The real case: a name built from joined emoji, with the joiners kept in the path.
+        let joined = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}.png"
+        XCTAssertEqual(try redact(["--beside", joined]).redact.paths, [joined])
+        XCTAssertEqual(try redact(["--out-dir", "/tmp/" + joined, "a.png"]).redact.destination, .outDir("/tmp/" + joined))
+    }
+
     // Review fix: a repeated flag with a different value is a guess we refuse, like --out-dir.
     func testRedactRepeatedOnClashOrRulesMustAgree() throws {
         assertUsage(["--beside", "--on-clash", "skip", "--on-clash", "error", "a.png"],

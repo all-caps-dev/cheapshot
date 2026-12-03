@@ -569,21 +569,23 @@ final class OutputNamingTests: XCTestCase {
 
     // MARK: rule 23, format characters
 
-    func testFormatCharactersAreRefused() {
-        // General_Category Cf: bidi overrides and isolates, direction marks, zero-width space and
-        // joiners, the byte order mark. After U+202E the rest of a name displays right to left, so
-        // `invoice\u{202E}gnp.png` and its output name read differently from the bytes on disk.
-        let format: [Unicode.Scalar] = ["\u{202A}", "\u{202B}", "\u{202C}", "\u{202D}", "\u{202E}",
-                                        "\u{2066}", "\u{2067}", "\u{2068}", "\u{2069}", "\u{200E}", "\u{200F}",
-                                        "\u{200B}", "\u{200C}", "\u{200D}", "\u{FEFF}", "\u{00AD}", "\u{2060}"]
-        for scalar in format {
-            XCTAssertEqual(scalar.properties.generalCategory, .format, "U+\(String(scalar.value, radix: 16))")
+    /// The refused half of Cf (CHE-138, Ryan's pick A): every bidi override and isolate reorders or
+    /// hides the text around it, so `invoice\u{202E}gnp.png` reads differently from the bytes on
+    /// disk. One case per scalar, then the trap name under every clash policy and mode.
+    func testBidiOverridesAndIsolatesAreRefused() {
+        let bidi: [Unicode.Scalar] = ["\u{202A}", "\u{202B}", "\u{202C}", "\u{202D}", "\u{202E}",
+                                      "\u{2066}", "\u{2067}", "\u{2068}", "\u{2069}"]
+        for scalar in bidi {
+            let label = "U+" + String(scalar.value, radix: 16)
+            XCTAssertEqual(scalar.properties.generalCategory, .format, label)
             let name = "a" + String(scalar) + "b.png"
-            XCTAssertTrue(OutputNaming.isBadName(name), "U+\(String(scalar.value, radix: 16))")
-            XCTAssertNil(OutputNaming.outputName(forInputName: name, sameFolder: false), name.debugDescription)
+            XCTAssertTrue(OutputNaming.isBadName(name), label)
+            XCTAssertNil(OutputNaming.outputName(forInputName: name, sameFolder: false), label)
+            XCTAssertNil(OutputNaming.outputName(forInputName: name, naming: .originalName, sameFolder: false), label)
         }
         let trap = file("/in/invoice\u{202E}gnp.png")
         XCTAssertEqual(trap.lastPathComponent, "invoice\u{202E}gnp.png")
+        XCTAssertTrue(OutputNaming.isBadName("invoice\u{202E}gnp.png"))
         for policy in ClashPolicy.allCases {
             for mode in [OutputNaming.Mode.beside, .outDir(outDir)] {
                 XCTAssertEqual(checkedPlan([trap], mode, onClash: policy), [.fail(.badName)], "\(policy) \(mode)")
@@ -591,6 +593,25 @@ final class OutputNamingTests: XCTestCase {
             XCTAssertEqual(OutputNaming.candidates(for: trap, mode: .outDir(outDir), inputs: [trap], claimed: [:],
                                                    onClash: policy), .fail(.badName), "\(policy)")
         }
+    }
+
+    /// The accepted half of Cf (CHE-138, Ryan's pick A): format characters that neither reorder a
+    /// name nor forge a line. A zero-width joiner in a joined emoji, a zero-width non-joiner in
+    /// Persian script and the byte order mark are the real cases this unblocks. One case per scalar.
+    func testOtherFormatCharactersAreAccepted() {
+        let accepted: [Unicode.Scalar] = ["\u{200B}", "\u{200C}", "\u{200D}", "\u{FEFF}",
+                                          "\u{200E}", "\u{200F}", "\u{00AD}", "\u{2060}"]
+        for scalar in accepted {
+            let label = "U+" + String(scalar.value, radix: 16)
+            XCTAssertEqual(scalar.properties.generalCategory, .format, label)
+            let name = "a" + String(scalar) + "b.png"
+            XCTAssertFalse(OutputNaming.isBadName(name), label)
+            XCTAssertEqual(OutputNaming.outputName(forInputName: name, sameFolder: false)?.name,
+                           "a" + String(scalar) + "b-redacted.png", label)
+        }
+        // A joined emoji name plans a copy, with its joiners kept in the output name.
+        let joined = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}.png"
+        XCTAssertEqual(names(checkedPlan([file("/in/" + joined)], .outDir(outDir))), [joined.replacingOccurrences(of: ".png", with: "-redacted.png")])
         // Visible non-ASCII is still fine: letters, marks, symbols, an emoji with no joiner.
         for name in ["caf\u{E9}.png", "cafe\u{301}.png", "\u{05D0}\u{05D1}.png", "\u{1F600}.png", "\u{2192}.png"] {
             XCTAssertFalse(OutputNaming.isBadName(name), name.debugDescription)
