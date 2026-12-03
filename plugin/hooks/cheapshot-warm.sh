@@ -13,15 +13,23 @@
 # warm-up every 90 s (measured there: warm after 30, 60 and 120 s idle, cold at 240 s), session
 # start and prompts share the throttle, and a prompt with an image skips it. Differences: the
 # throttle is one stamp file per user, not a per-session clock, so it holds across sessions; and
-# there is no lockf, so a warm-up that is still loading when the Read hook runs can make that read
-# slower (two cold runs take turns compiling), which the Read hook's refusal then covers.
+# there is no lockf. Instead, while the run is going, warm.pid beside the stamp holds
+# "<pid> <start epoch>" (the epoch is the stamp's), and the Read hook waits up to 20 s for that
+# pid before its own read, so two cold runs do not take turns compiling (cheapshot-read.sh,
+# `warm_wait`). The run removes the file when it ends, only if it still holds its own line; the
+# Read hook ignores a file over 90 s old (`warm_stale`, equal to `every` here) or a dead pid.
 #
 # - The stamp is "$TMPDIR/cheapshot-<uid>/warm.stamp" (/tmp when TMPDIR is unset): epoch seconds
 #   of the last warm-up start. The folder is made 0700; a folder that is a symlink or not ours
 #   turns the warm-up off rather than writing through it.
-# - The run is `cheapshot --json --no-ledger <png>`, started in the background with every stream
-#   redirected, so this hook returns at once (Claude Code waits on a hook's open stdout, hooks.md)
-#   and the run never shows in the ledger. The binary's own 25 s read budget ends a hung run.
+# - The run is `cheapshot warm`, started in the background with every stream redirected, so this
+#   hook returns at once (Claude Code waits on a hook's open stdout, hooks.md). It reads only the
+#   binary's built-in copy of warm-up.png, under its own 60 s budget (OCR.warmBudget: a cold start
+#   can finish, where the 25 s read budget would stop it half way), prints nothing and writes no
+#   ledger line. Exit 3 means it failed. Any other failure means a binary older than `warm`
+#   ("no such file warm", exit 1, decided by exit status, not by its text), and the run falls back
+#   to `cheapshot --json --no-ledger <png>` under that binary's 25 s budget. It runs from inside
+#   the 0700 folder, so an older binary's "warm" can never be a user's file of that name.
 # - A prompt counts as having an image when its text holds "[Image #" (a pasted image's
 #   placeholder) or "[Attached image" (T3 Code's attachment line), or when it names an image or
 #   PDF file by extension (png, jpg, jpeg, heic, heif, gif, tif, tiff, webp, bmp, pdf, any case),
@@ -66,7 +74,21 @@ esac
 
 # The subshell's background job is reparented when the subshell exits, so nothing here waits on
 # it; with stdin, stdout and stderr all on /dev/null, Claude Code is not held open by it either.
-# A warm-up that fails (a cold start past the 25 s budget, say) removes the stamp, so the next
-# prompt tries again instead of waiting out the 90 s.
-( { cheapshot --json --no-ledger "$png" || rm -f "$stamp"; } </dev/null >/dev/null 2>&1 & ) </dev/null >/dev/null 2>&1
+# A warm-up that fails (exit 3, or an older binary's fallback read failing) removes the stamp, so
+# the next prompt tries again instead of waiting out the 90 s. The background sh writes warm.pid
+# itself, first thing (its own $$ and the stamp's epoch), so a run that ends at once cannot race
+# the write and leave a file behind, and it removes the file at the end only if it still holds
+# its own line, never a later run's. A Read that starts in the few milliseconds before the write
+# simply does not wait.
+( sh -c '
+    cd "$1" || exit 0
+    { printf "%s %s\n" "$$" "$3" > "$1/warm.pid"; } 2>/dev/null
+    cheapshot warm; rc=$?
+    case $rc in
+      0) ;;
+      3) rm -f "$1/warm.stamp" ;;
+      *) cheapshot --json --no-ledger "$2" || rm -f "$1/warm.stamp" ;;
+    esac
+    [ "$(cat "$1/warm.pid" 2>/dev/null)" = "$$ $3" ] && rm -f "$1/warm.pid"
+  ' sh "$dir" "$png" "$now" </dev/null >/dev/null 2>&1 & ) </dev/null >/dev/null 2>&1
 exit 0

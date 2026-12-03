@@ -1349,5 +1349,80 @@ o=$(input /tmp/shot.png | FAKE_RAW='not json' FAKE_RAW_STDERR='cheapshot: some n
 m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
 case "$m" in *"Its error"*|*"could not be redacted"*) fail "exit 0: stderr quoted as an error: $m";; *"unreadable output"*) pass "exit 0: nothing quoted";; *) fail "exit 0 case: $m";; esac
 
+# #109 follow-up (CHE-201 known residual): a Read that lands while the warm-up hook's run is still
+# loading Vision waits for it, in short sleeps, while $TMPDIR/cheapshot-<uid>/warm.pid names a live
+# process started under 90 s ago. The wait is two thirds of the image budget (20 of 30 s; 4 of the
+# 6 s test budget here) and comes out of that budget: the watchdog's deadline never moves, so a
+# read the wait leaves short still fails closed. No pid file, a dead pid, an old or malformed entry,
+# or a folder that is a link: no wait.
+wbudget=6
+wdir() { d="$T/cheapshot-$(id -u)"; mkdir -m 700 "$d" 2>/dev/null; printf '%s' "$d"; }
+# warm_hook <input json>: runs the hook under the test budget, sets $o and $el (whole seconds).
+warm_hook() {
+  t0=$(date +%s)
+  o=$(printf '%s' "$1" | CHEAPSHOT_TEST_HOOK_BUDGET=$wbudget run_hook 2>/dev/null)
+  el=$(($(date +%s) - t0))
+}
+read_done() {
+  # $1 label: the read ran after the wait and its text reached the model
+  r=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty' 2>/dev/null)
+  case "$r" in *"hello world"*) pass "$1: the read ran and was redacted";; *) fail "$1: read result: $o";; esac
+}
+# (a) a live warm-up past the bound: waits about 4 s, then reads
+fresh
+sleep 30 & wp=$!
+printf '%s %s\n' "$wp" "$(date +%s)" > "$(wdir)/warm.pid"
+warm_hook "$(input /tmp/shot.png)"
+kill "$wp" 2>/dev/null; wait "$wp" 2>/dev/null
+[ "$el" -ge 3 ] && [ "$el" -le 6 ] && pass "warm wait: a live warm-up holds the read up to the bound (${el}s)" || fail "warm wait: took ${el}s, want 3 to 6"
+read_done "warm wait: bound"
+# (b) the wait ends as soon as the warm-up does
+fresh
+sleep 1 & wp=$!
+printf '%s %s\n' "$wp" "$(date +%s)" > "$(wdir)/warm.pid"
+warm_hook "$(input /tmp/shot.png)"
+wait "$wp" 2>/dev/null
+[ "$el" -le 2 ] && pass "warm wait: stops when the warm-up ends (${el}s)" || fail "warm wait: took ${el}s after a 1 s warm-up"
+read_done "warm wait: ends early"
+# (c) no pid file: no wait
+fresh
+warm_hook "$(input /tmp/shot.png)"
+[ "$el" -le 1 ] && pass "warm wait: none without a pid file (${el}s)" || fail "warm wait: ${el}s without a pid file"
+read_done "warm wait: no file"
+# (d) a stale entry is ignored: a live pid but started 91 s ago (pid reuse, or a run that hung),
+# a dead pid, a malformed line, a 0-led epoch, a start time in the future
+sleep 30 & wp=$!
+sh -c 'exit 0' & dp=$!; wait "$dp" 2>/dev/null
+now=$(date +%s)
+for entry in "$wp $((now - 91))" "$dp $now" "x$wp $now" "$wp" "$wp 0$now" "$wp $((now + 600))" ""; do
+  fresh
+  printf '%s\n' "$entry" > "$(wdir)/warm.pid"
+  warm_hook "$(input /tmp/shot.png)"
+  [ "$el" -le 1 ] && pass "warm wait: stale entry '$entry' ignored (${el}s)" || fail "warm wait: stale entry '$entry' waited ${el}s"
+  read_done "warm wait: stale '$entry'"
+done
+# (e) a folder that is a link (planted, or not ours) is never trusted
+fresh
+mkdir "$T/elsewhere"
+printf '%s %s\n' "$wp" "$(date +%s)" > "$T/elsewhere/warm.pid"
+ln -s "$T/elsewhere" "$T/cheapshot-$(id -u)"
+warm_hook "$(input /tmp/shot.png)"
+[ "$el" -le 1 ] && pass "warm wait: a linked folder is ignored (${el}s)" || fail "warm wait: linked folder waited ${el}s"
+# (f) a PDF waits too, with the same bound
+fresh
+printf '%s %s\n' "$wp" "$(date +%s)" > "$(wdir)/warm.pid"
+warm_hook "$(input /tmp/report.pdf 1-2)"
+[ "$el" -ge 3 ] && [ "$el" -le 6 ] && pass "warm wait: a PDF waits up to the same bound (${el}s)" || fail "warm wait: PDF took ${el}s, want 3 to 6"
+r=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty' 2>/dev/null)
+case "$r" in *"Quarterly notes"*) pass "warm wait: the PDF read ran after the wait";; *) fail "warm wait: PDF result: $o";; esac
+# (g) the wait never extends the watchdog: a slow read after a full wait still ends inside the
+# budget, and an image fails closed with the timeout remedy
+fresh
+printf '%s %s\n' "$wp" "$(date +%s)" > "$(wdir)/warm.pid"
+t0=$(date +%s); o=$(input /tmp/slow.png | FAKE_SLEEP=12 CHEAPSHOT_TEST_HOOK_BUDGET=$wbudget run_hook 2>/dev/null); el=$(($(date +%s) - t0))
+cap=$((wbudget + 3))
+slow_image "warm wait then slow png" /tmp/slow.png
+kill "$wp" 2>/dev/null; wait "$wp" 2>/dev/null
+
 echo "$fails failure(s)"
 [ "$fails" = 0 ]
