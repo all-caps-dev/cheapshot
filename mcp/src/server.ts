@@ -247,11 +247,13 @@ export function createServer(): McpServer {
       // --by-session: a binary from before it refuses the flag as an unknown option (exit 2), which
       // comes back above as an error result with its stderr. The split is still reported only when
       // `sessions` is really there. A null session is a run tagged with nothing, so it is labelled
-      // rather than left blank.
+      // rather than left blank. The rows sit under their own "by session:" line so they cannot be
+      // read as more mode rows, and a session id (any string the caller chose) is printed JSON-quoted,
+      // so a newline or a mode name inside it cannot pass for another summary line or a mode row.
       const sessions = payload.sessions as Array<Record<string, unknown>> | undefined;
       if (Array.isArray(sessions) && sessions.length > 0) {
-        text += sessions
-          .map((m) => `\n  ${String(m.session ?? "(untagged)")}: ${Number(m.saved ?? 0)} tokens ` +
+        text += "\nby session:" + sessions
+          .map((m) => `\n  ${m.session == null ? "(untagged)" : JSON.stringify(String(m.session))}: ${Number(m.saved ?? 0)} tokens ` +
                       `(${Number(m.percent ?? 0)}%) over ${Number(m.runs ?? 0)} runs and ${Number(m.inputs ?? 0)} inputs`)
           .join("");
       }

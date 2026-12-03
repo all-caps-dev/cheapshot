@@ -137,6 +137,21 @@ test("cheapshot_ledger without by_mode is one line and carries no modes", async 
   assert.equal((r.structuredContent as Record<string, unknown>).modes, undefined);
 });
 
+test("cheapshot_ledger by_session adds a headed, quoted session split", async () => {
+  const c = await connected();
+  const r = (await c.callTool({ name: "cheapshot_ledger", arguments: { days: 7, by_session: true } })) as ToolResult;
+  assert.equal(r.isError ?? false, false);
+  const text = r.content[0].text ?? "";
+  assert.match(text, /\nby session:\n {2}"sess-a": 36000 tokens \(90%\) over 4 runs and 20 inputs/);
+  assert.match(text, /\n {2}\(untagged\): 4500 tokens \(64%\) over 26 runs and 10 inputs/);
+  // A newline inside a session id stays escaped inside its quotes: no fake summary line.
+  assert.match(text, /\n {2}"x\\ncheapshot saved 99 tokens": 700 tokens/);
+  assert.equal(text.split("\n").filter((l) => l.startsWith("cheapshot saved")).length, 1);
+  const sc = r.structuredContent as { sessions: Array<{ session: string | null }> };
+  assert.equal(sc.sessions.length, 3);
+  assert.equal(sc.sessions[1].session, null);
+});
+
 test("cheapshot_ledger by_mode reaches the binary as --by-mode", async () => {
   const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "cheapshot-mcp-")), "argv.log");
   process.env.FAKE_LOG = log;
