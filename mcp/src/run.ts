@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { ALL_RULES } from "./args.js";
+import { ALL_RULES, NO_TEXT_FILES } from "./args.js";
 
 export interface RunResult { code: number; stdout: string; stderr: string; }
 
@@ -17,19 +17,63 @@ const INSTALL = "Install it: brew install all-caps-dev/tap/cheapshot";
  *  on a non-zero exit; the caller reads `code`. Throws only when the binary cannot be found. Any other
  *  spawn failure (EACCES, a signal) resolves with code 1 and the failure message appended to stderr. */
 export async function runCheapshot(args: string[], timeoutMs: number = RUN_TIMEOUT_MS, graceMs: number = KILL_GRACE_MS): Promise<RunResult> {
-  const first = await runOnce(args, timeoutMs, graceMs);
-  // A binary older than 0.6.5 rejects --all-rules with exactly this line and exit 2. Run the same
-  // read once more without the flag: such a binary cannot switch a built-in rule off anyway (it
-  // reads only the array form of rules.json, which adds rules, and skips a version 2 file with a
-  // warning), so every built-in still runs. Any other failure is returned as it is.
-  if (first.code === 2 && args.includes(ALL_RULES) && first.stderr.split("\n").includes(OLD_BINARY_LINE)) {
-    return runOnce(args.filter((a) => a !== ALL_RULES), timeoutMs, graceMs);
+  let current = args;
+  let run = await runOnce(current, timeoutMs, graceMs);
+  // An older binary rejects a flag it does not know with exactly "cheapshot: unknown option <flag>"
+  // and exit 2. For the flags in DROPPABLE that is safe to answer by running the same read once
+  // more without it, because such a binary already behaves as the flag asks. Each flag is dropped
+  // at most once; any other failure is returned as it is.
+  for (let i = 0; i < DROPPABLE.length && run.code === 2; i++) {
+    const lines = run.stderr.split("\n");
+    const flag = DROPPABLE.find((f) => current.includes(f) && lines.includes(unknownOptionLine(f)));
+    if (flag === undefined) break;
+    current = current.filter((a) => a !== flag);
+    run = await runOnce(current, timeoutMs, graceMs);
   }
-  return first;
+  // Dropping --no-text-files rests on the binary having no text reader. A build that has the reader
+  // but not the flag (or a later rename) would break that, so check the shape too: after that drop,
+  // any result in the --text shape fails the whole run, and its stdout (the file's text) is dropped.
+  if (args.includes(NO_TEXT_FILES) && !current.includes(NO_TEXT_FILES)) {
+    const files = textShapedFiles(run.stdout);
+    if (files.length > 0) {
+      const lines = files.map((f) => `cheapshot: ${f} came back as a text file; this binary does not take ${NO_TEXT_FILES}, so the result was refused. Update cheapshot.`);
+      return { code: 1, stdout: "", stderr: appendLine(run.stderr, lines.join("\n")) };
+    }
+  }
+  return run;
+}
+
+/** The files whose result in a --json payload has the --text shape: not an error entry, not a PDF
+ *  (`source`), and not an image (`lines` or `ocr_status`). Output that is not a JSON payload gives
+ *  none here; the server already reports it as an error. */
+export function textShapedFiles(stdout: string): string[] {
+  let payload: unknown;
+  try { payload = JSON.parse(stdout); } catch { return []; }
+  const results = (payload as { results?: unknown } | null)?.results;
+  if (!Array.isArray(results)) return [];
+  // An entry that is not an object is refused too: the binary never writes one.
+  return results
+    .filter((r) => r === null || typeof r !== "object"
+      || (typeof r.error !== "string" && !("source" in r) && !("lines" in r) && !("ocr_status" in r)))
+    .map((r) => String((r as { file?: unknown } | null)?.file ?? "(unnamed)"));
+}
+
+/** Flags an older binary may reject that are safe to drop for it:
+ *  - --all-rules (before 0.6.5): such a binary cannot switch a built-in rule off anyway (it reads
+ *    only the array form of rules.json, which adds rules, and skips a version 2 file with a
+ *    warning), so every built-in still runs.
+ *  - --no-text-files (before the CS-13 text lane): such a binary has no text reader, so a text
+ *    name already goes to the image decoder. runCheapshot still checks the result shape after
+ *    dropping it (textShapedFiles), so a build that breaks this assumption fails closed. */
+export const DROPPABLE: readonly string[] = [ALL_RULES, NO_TEXT_FILES];
+
+/** The stderr line a binary prints for an option it does not know. */
+export function unknownOptionLine(flag: string): string {
+  return `cheapshot: unknown option ${flag}`;
 }
 
 /** The stderr line a pre-0.6.5 binary prints for --all-rules. */
-export const OLD_BINARY_LINE = "cheapshot: unknown option --all-rules";
+export const OLD_BINARY_LINE = unknownOptionLine(ALL_RULES);
 
 /** Process groups still running. A detached group does not get the host's terminal signals and
  *  does not die with this server, so the exit hook below stops whatever is left when the MCP host

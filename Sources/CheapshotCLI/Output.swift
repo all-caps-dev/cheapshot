@@ -79,6 +79,8 @@ public enum Output {
           --session <id>    tag this run's ledger line with an opaque caller id, so a later
                             tool can attribute the saving to whoever asked for it
           --no-ledger       do not record this run
+          --no-text-files   send text names (.txt, .json, ...) to the image decoder; the MCP
+                            server passes it, so its tool reads images and PDFs only
           --version
 
         EXIT CODES

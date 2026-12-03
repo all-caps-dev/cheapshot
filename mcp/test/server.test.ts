@@ -190,7 +190,7 @@ test("cheapshot_ocr newest: the real run gets the probed paths, not --newest", a
     const calls = fs.readFileSync(log, "utf8").trim().split("\n");
     assert.equal(calls.length, 2);
     assert.match(calls[0], /--no-ledger --pages 1-1 --newest \/tmp\/inbox 2$/);
-    assert.equal(calls[1], "--json --all-rules /tmp/report.pdf");
+    assert.equal(calls[1], "--json --all-rules --no-text-files /tmp/report.pdf");
   } finally {
     delete process.env.FAKE_PAGES;
     delete process.env.FAKE_LOG;
@@ -265,8 +265,8 @@ test("cheapshot_ocr: a pdf probe sends no -- marker, so older binaries still wor
     const c = await connected();
     await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/report.pdf"] } });
     const calls = fs.readFileSync(log, "utf8").trim().split("\n");
-    assert.equal(calls[0], "--json --all-rules --no-ledger --pages 1-1 /tmp/report.pdf");
-    assert.equal(calls[1], "--json --all-rules /tmp/report.pdf");
+    assert.equal(calls[0], "--json --all-rules --no-text-files --no-ledger --pages 1-1 /tmp/report.pdf");
+    assert.equal(calls[1], "--json --all-rules --no-text-files /tmp/report.pdf");
   } finally {
     delete process.env.FAKE_PAGES;
     delete process.env.FAKE_LOG;
@@ -299,7 +299,7 @@ test("cheapshot_ocr: raw with CHEAPSHOT_ALLOW_RAW=1 reaches the binary as --raw"
     const c = await connected();
     const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/shot.png"], raw: true } })) as ToolResult;
     assert.equal(r.isError ?? false, false);
-    assert.equal(fs.readFileSync(log, "utf8").trim(), "--json --all-rules --raw /tmp/shot.png");
+    assert.equal(fs.readFileSync(log, "utf8").trim(), "--json --all-rules --raw --no-text-files /tmp/shot.png");
   } finally {
     delete process.env.FAKE_LOG;
     delete process.env.CHEAPSHOT_ALLOW_RAW;
@@ -398,6 +398,22 @@ test("cheapshot_ocr: one failed empty read among several marks the call an error
   assert.equal(r.isError, true);
   assert.match(r.content[0].text ?? "", /== \/tmp\/shot\.png\nhello/);
   assert.match(r.content[0].text ?? "", /\/tmp\/blank\.png: .*likely OCR failure/);
+});
+
+test("cheapshot_ocr: a binary with a text reader but no --no-text-files flag cannot return a text file", async () => {
+  process.env.FAKE_NOTEXT = "1";
+  process.env.FAKE_RAW = JSON.stringify({ version: "0.7.0", results: [{ file: "/repo/.env.json", text: "SECRET=hunter2", redactions: {}, image_tokens: 0, text_tokens: 4 }], image_tokens: 0, text_tokens: 4 });
+  try {
+    const c = await connected();
+    const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/repo/.env.json"] } })) as ToolResult;
+    assert.equal(r.isError, true);
+    assert.equal(r.structuredContent, undefined);
+    assert.match(r.content[0].text ?? "", /came back as a text file/);
+    assert.doesNotMatch(JSON.stringify(r), /hunter2/);
+  } finally {
+    delete process.env.FAKE_NOTEXT;
+    delete process.env.FAKE_RAW;
+  }
 });
 
 test("cheapshot_video: an empty transcript is not judged by the image OCR status rule", async () => {
