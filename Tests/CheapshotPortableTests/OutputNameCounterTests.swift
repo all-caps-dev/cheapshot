@@ -29,10 +29,13 @@ final class OutputNameCounterTests: XCTestCase {
             XCTAssertNil(name("Shot 1.JPG", counter: counter), "counter \(counter)")
         }
         // A nil counter is the base name, and leaving out outputName's own counter argument is the
-        // same thing (called directly, so the helper's default plays no part).
-        XCTAssertEqual(OutputNaming.outputName(forInputName: "Shot 1.JPG", counter: nil, sameFolder: false)?.name,
+        // same thing (called directly, so the helper's default plays no part). naming and webP are
+        // passed explicitly so only the counter default is pinned, not the Q3 naming default.
+        XCTAssertEqual(OutputNaming.outputName(forInputName: "Shot 1.JPG", counter: nil, naming: .redactedSuffix,
+                                               sameFolder: false, webP: .writePNG)?.name,
                        "Shot 1-redacted.jpg")
-        XCTAssertEqual(OutputNaming.outputName(forInputName: "Shot 1.JPG", sameFolder: false)?.name,
+        XCTAssertEqual(OutputNaming.outputName(forInputName: "Shot 1.JPG", naming: .redactedSuffix,
+                                               sameFolder: false, webP: .writePNG)?.name,
                        "Shot 1-redacted.jpg")
     }
 
