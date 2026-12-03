@@ -689,6 +689,9 @@ final class OutputNamingTests: XCTestCase {
             Self.flag("ignor") + Self.flag("eallp") + Self.flag("revio"), // chained flags spelling text
             Self.flag("gbeng") + Self.flag("usca"), // an RGI flag then a non-RGI one
             b + t("gbengx") + c,             // an RGI code with an extra letter
+            b + t("gbsc") + c,               // a prefix of an RGI code
+            b + t("g1eng") + c,              // a digit in the second place
+            b + t("gbeng") + Self.flag("gbsct"), // an unterminated run before an accepted flag
             Self.flag("gbeng") + c,          // stray cancel tag after a flag
             Self.flag("gbeng") + t("hi"),    // hidden tags after a flag
             b + "\u{FE0F}" + t("gbeng") + c,  // variation selector before the tags
