@@ -454,6 +454,29 @@ final class MaskRereadTests: XCTestCase {
         XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [[line(tall)]], seen: seen, painted: [], site: .reread))
     }
 
+    /// PR #121 second review: a box from the next column that touches a line by a pixel or two on
+    /// the same row does not bring that line back. Seen: a label L, the secret field S beside it
+    /// (2 px shared), and two lines below. A re-read of L alone is one of four, so it proves
+    /// nothing; a word box inside S, the same line read a few pixels off, or one box over both
+    /// cells still brings S back.
+    func testABoxFromTheNextColumnDoesNotBringALineBack() {
+        let label = CGRect(x: 0, y: 0, width: 200, height: 20)
+        let field = CGRect(x: 198, y: 0, width: 202, height: 20)
+        let a = CGRect(x: 0, y: 40, width: 200, height: 20)
+        let b = CGRect(x: 0, y: 80, width: 200, height: 20)
+        let seen = [label, field, a, b]
+        func line(_ r: CGRect) -> OCRLine { OCRLine(text: "x", bbox: r, confidence: 0.9) }
+        func proves(_ read: [CGRect]) -> Bool {
+            Masker.rereadProvesNothing(layout: [], plain: [read.map(line)], seen: seen, painted: [], site: .reread)
+        }
+        XCTAssertEqual(Masker.distinctLines(seen).count, 4)
+        XCTAssertTrue(proves([label]), "the label touches the field by 2 px: one of four lines back")
+        XCTAssertTrue(proves([field]), "the field touches the label by 2 px: one of four lines back")
+        XCTAssertFalse(proves([label, CGRect(x: 260, y: 1, width: 60, height: 18)]), "a word box inside the field brings it back")
+        XCTAssertFalse(proves([label, field.offsetBy(dx: 3, dy: 1)]), "the field read a few pixels off brings it back")
+        XCTAssertFalse(proves([label.union(field)]), "one box over both cells brings both back")
+    }
+
     /// PR #121 review: a line seen once as a line box and again as word boxes inside it counts as
     /// one line, so one re-read box over it cannot bring back several "lines" at once. Seen: the
     /// four lines plus two word boxes inside the first; a re-read of the first alone is one of

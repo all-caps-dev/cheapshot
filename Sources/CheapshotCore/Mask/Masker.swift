@@ -780,6 +780,16 @@ public enum Masker {
         return i.height * 2 > a.height && i.height * 2 > b.height
     }
 
+    /// Whether read box `r` reads `line` for the re-read count (CHE-209, PR #121 second review):
+    /// the two sit in one text row (`sameRow`), and more than half the narrower box's width lies
+    /// inside the other. A box from the next column or table cell that touches the line by a
+    /// pixel or two shares far less, so it does not bring the line back. A word box inside the
+    /// line, the line read a few pixels off, or one box over the line and its neighbour all pass.
+    static func readsLine(_ r: CGRect, _ line: CGRect) -> Bool {
+        guard sameRow(r, line) else { return false }
+        return r.intersection(line).width * 2 > min(r.width, line.width)
+    }
+
     /// Intersection over union of two boxes, 0 when they share no area.
     static func overlapShare(_ a: CGRect, _ b: CGRect) -> CGFloat {
         let i = a.intersection(b)
@@ -799,8 +809,8 @@ public enum Masker {
     ///
     /// At the re-read site only (CHE-209): the unpainted lines are counted once each
     /// (`distinctLines`), and a line is back when some box of the read, from any layout or plain
-    /// pass, sits in its text row (`sameRow`): a neighbour's box that only grazes it does not
-    /// count (PR #121 review). The read proves nothing when fewer than half of the distinct
+    /// pass, reads it (`readsLine`): a neighbour's box that only grazes it, from the row above or
+    /// below or the next column, does not count (PR #121 reviews). The read proves nothing when fewer than half of the distinct
     /// unpainted lines are back: a speck read, or one of four lines. Exactly half is trusted,
     /// since real Vision drops a whole unpainted line on good images (a two-line Retina page
     /// read one of two). A read that keeps at least half and drops the rest still passes, so a
@@ -818,7 +828,7 @@ public enum Masker {
         guard site == .reread else { return false }
         let lines = distinctLines(unpainted)
         let read = layout.map(\.bbox) + plain.flatMap { $0.map(\.bbox) }
-        let back = lines.filter { line in read.contains { sameRow($0, line) } }.count
+        let back = lines.filter { line in read.contains { readsLine($0, line) } }.count
         return back * 2 < lines.count
     }
 
