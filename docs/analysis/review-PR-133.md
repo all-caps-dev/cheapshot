@@ -2,11 +2,11 @@
 
 Reviewed commit: `aad380e31b861e974c27124484e62ec5edc5f103`, "tests: pin Layout.rowPitch, isTight and median on finite inputs (CHE-157) (#133)", 2026-12-03.
 
-Scope: advisory only. This ships nothing and changes no source or test file. It reads the commit and the current tree at `bfe564e` (origin/main, the base of this review's branch). `git diff aad380e HEAD -- Sources/CheapshotPortable/OCR/Layout.swift Tests/CheapshotPortableTests/LayoutPitchTests.swift` is empty, so the line numbers below hold at both commits. One filtered run was made for evidence: `swift test --filter LayoutPitchTests` executed 8 tests with 0 failures on this Mac.
+Scope: advisory only. This ships nothing and changes no source or test file. It reads the commit and the current tree at origin/main `2f0e9d3` (the base of this review's branch). `git diff aad380e 2f0e9d3 -- Sources/CheapshotPortable/OCR/Layout.swift Tests/CheapshotPortableTests/LayoutPitchTests.swift scripts/check-redact-portable-tests.sh` is empty, so the line numbers below hold at both commits. `.github/workflows/ci.yml` changed after #133: #150 (`2f0e9d3`) added `LayoutPitchTests` to the Windows filter at `.github/workflows/ci.yml:172`; risk 5 reads the file at `2f0e9d3`. One filtered run was made for evidence: `swift test --filter LayoutPitchTests` executed 8 tests with 0 failures on this Mac.
 
 ## Summary
 
-PR #133 adds one file and changes nothing else: `Tests/CheapshotPortableTests/LayoutPitchTests.swift` (82 lines, 8 test methods). It gives `Layout.rowPitch`, `Layout.isTight` and `Layout.median` direct tests, which they did not have. `rowPitch` and `isTight` were previously reached only through `columns` (`Layout.swift:166`), `sorted` (`Layout.swift:222`) and `monospaceRuns` (`Layout.swift:327`), and `median` only through those and `OCR.swift:461`.
+PR #133 adds one file and changes nothing else: `Tests/CheapshotPortableTests/LayoutPitchTests.swift` (82 lines, 8 test methods). It gives `Layout.rowPitch`, `Layout.isTight` and `Layout.median` direct tests, which they did not have. `rowPitch` and `isTight` were previously reached only through `columns` (`Layout.swift:166`), `readingOrder` (`Layout.swift:222`) and `monospaceRuns` (`Layout.swift:327`), and `median` only through those and `OCR.swift:461`.
 
 The focus of this review was whether the pins assert exact values that would fail if the behaviour changed. They do. I walked every assertion against the implementation and against plausible mutations: a mean instead of a median, a midrange, the unsorted middle element, a missing sort, a pairwise or running-median tolerance check instead of the full spread, and a removed `m > 0` guard. The fixtures are skewed and unsorted where that matters (`LayoutPitchTests.swift:39-40`, `:74-75`, `:79-80`), and the guard cases are sharp: a negative median (`:65`) and a `-0.0` median (`:68`) are the two inputs that a guardless `isTight` would wrongly accept, and the file's own comment says so (`:60-68`). Every expected value is exactly representable in binary floating point (20, 15, 12, 11, 2, 2.5), so exact `XCTAssertEqual` on `CGFloat` is not flaky here.
 
@@ -20,11 +20,9 @@ No source changed, so these are risks in the pins, not in shipped behaviour.
 
 3. **The tolerance boundary is not pinned.** `Layout.swift:261` uses `<= monospaceTolerance`. No fixture sits exactly at 3 percent, so a `<` mutation would keep every assertion at `LayoutPitchTests.swift:45-57` green. The closest accepted case, 0.3 over 10.1 (`:49`), is about 2.97 percent, and the closest rejected case, 0.4 over 10.2 (`:53`), is about 3.92 percent, so both sides have slack that hides an inclusive/exclusive change.
 
-4. **`median([])` traps and no test states the precondition.** `Layout.swift:250` indexes `s[0]` when the count is even, which is out of range on an empty array. Today it is safe because both callers guard (`Layout.swift:108`, `Layout.swift:258`), but the pin at `LayoutPitchTests.swift:73-81` never exercises the empty input, and the doc comment at `Layout.swift:248` does not state that the array must be non-empty. A future caller would trap in release, not fail closed.
+4. **`median([])` traps and no test states the precondition.** An empty array has an even count, so `Layout.swift:250` takes the even arm and indexes `s[s.count / 2 - 1]`, which is `s[-1]`, out of range. Today it is safe because every caller guards: `rowPitch` (`Layout.swift:108`), `isTight` (`Layout.swift:258`), `emit` (`v.count >= minimumVotingLines`, which is 3, `Layout.swift:298`), the fence pass (`!voting.isEmpty`, `Layout.swift:359`) and `cellStatistics` (`cells.count >= 3`, `Sources/CheapshotCore/OCR/OCR.swift:457`). But the pin at `LayoutPitchTests.swift:73-81` never exercises the empty input, and `median` has no doc comment at all (`Layout.swift:248`), so nothing states that the array must be non-empty. A future caller would trap in release, not fail closed.
 
-5. **The pins do not reach Windows, and the per-suite floor does not name this suite.** On macOS the suite runs through the plain `swift test` job (`.github/workflows/ci.yml:58`), so a deletion or rename is caught there. On Windows it is outside the selected filter (`.github/workflows/ci.yml:172`, `CheapshotPortableTests.(LayoutTests|TokensTests|LedgerTests|LedgerMigrationTests)`) and outside the redact floor list (`scripts/check-redact-portable-tests.sh:12`, `:19-25`), so it never runs in CI there and the floor guard would not miss it if it vanished. Given the functions are portable and the file compiles from portable types, that is a coverage gap rather than a build risk.
-
-6. **One assertion does not distinguish the check it names.** The "interior outlier" case (`LayoutPitchTests.swift:55`) has its maximum at 10.4, so an ends-only implementation would reject it too; only the drift case (`:56`, steps of 0.2 that span 0.4) separates the full spread from a pairwise or running-median check. The comment at `:54` claims more than that single line proves. Not a defect, since `:56` covers it.
+5. **On Windows the pins run but do not gate, and no floor names this suite.** On macOS the suite runs inside the plain `swift test` step (`.github/workflows/ci.yml:58`). On Windows #133 left it out of the portable filter; #150 has since added it to the "Other portable tests" step (`.github/workflows/ci.yml:172`), which is `continue-on-error: true` (`.github/workflows/ci.yml:171`). It is outside the redact floor list (`scripts/check-redact-portable-tests.sh:12`, `:19-21`), so on either platform a rename or deletion leaves CI green: plain `swift test` passes with the suite gone, and the Windows step does not gate. A coverage gap, not a build risk.
 
 ## Test gaps
 
@@ -33,7 +31,7 @@ No source changed, so these are risks in the pins, not in shipped behaviour.
 3. No test of `rowPitch`'s `m > 0` arm (`Layout.swift:110`); it is unreachable and cannot be covered without a source change.
 4. No direct test of `median` on an empty array (it traps, `Layout.swift:250`), on one element, or on negative values; the odd/even pins at `LayoutPitchTests.swift:73-81` use only positive, small values.
 5. NaN ordering is out of scope by the file header (`LayoutPitchTests.swift:4-6`), deferred to CHE-140.
-6. The suite is absent from the Windows portable filter (`.github/workflows/ci.yml:172`) and from the per-suite floors (`scripts/check-redact-portable-tests.sh:19-25`), so its presence is checked on macOS only (`.github/workflows/ci.yml:58`).
+6. The suite runs on Windows only in a non-gating step (`.github/workflows/ci.yml:171-172`, since #150) and is absent from the per-suite floors (`scripts/check-redact-portable-tests.sh:19-21`), so nothing fails if it is renamed or deleted.
 
 ## Follow-ups
 
@@ -41,11 +39,11 @@ No source changed, so these are risks in the pins, not in shipped behaviour.
 2. Add `rowPitch(lines([-5, 10])) == 10` to pin the non-positive filter at `Layout.swift:107`.
 3. Either delete the unreachable `m > 0` arm at `Layout.swift:110` or leave it with a comment saying it cannot be tested; the PR's claim to pin `rowPitch` should not imply otherwise.
 4. State `median`'s non-empty precondition at `Layout.swift:248`, or return a defined value for empty input, so a future caller does not trap.
-5. Add `LayoutPitchTests` to the Windows portable filter at `.github/workflows/ci.yml:172` or to the floor list at `scripts/check-redact-portable-tests.sh:19-25`, so the suite's presence is guarded where it runs.
+5. If the suite's presence should be guarded, give it a floor (8) in a floor script; `scripts/check-redact-portable-tests.sh:19-21` is scoped to the redact engine, so a layout floor may belong in its own list.
 6. Optionally pin `median` on a single element and on negative values to close gap 4.
 
 ## Verdict
 
-sound with follow-ups
+sound with follow-ups.
 
 The pins are exact and would fail under the mutations they target, including the two guard cases that no other fixture reaches. No finding here needs a source fix; the follow-ups are extra cases and one dead branch to note or remove.
