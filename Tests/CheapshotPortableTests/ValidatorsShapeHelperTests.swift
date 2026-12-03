@@ -21,6 +21,7 @@ final class ValidatorsShapeHelperTests: XCTestCase {
     func testLooksLikeHyphenatedWords() {
         XCTAssertTrue(Validators.looksLikeHyphenatedWords("sk-cube-grid-container-wrapper"))
         XCTAssertTrue(Validators.looksLikeHyphenatedWords("abc-def-twelvechars"))
+        XCTAssertTrue(Validators.looksLikeHyphenatedWords("abc-def-abcdefghijkl"))  // exactly 12 letters
         XCTAssertFalse(Validators.looksLikeHyphenatedWords("a-b"))                  // two segments
         XCTAssertFalse(Validators.looksLikeHyphenatedWords("a--b-c"))               // empty segment
         XCTAssertFalse(Validators.looksLikeHyphenatedWords("Abc-def-ghi"))          // upper case
