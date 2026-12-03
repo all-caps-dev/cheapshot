@@ -17,10 +17,10 @@ filter="${1:-CheapshotPortableTests.(RedactOutcome|BlankCheck|ImageFormat|Redact
 # CookieChainDifferentialTests (CHE-204): the Cookie rule's differential fuzz against the frozen
 # copies of main, 3 tests on every platform; about 6 minutes, the slowest suite here.
 # FlatPDFWriterTests (CHE-54) has 24 on macOS; testPDFKitRoundTrip is #if canImport(PDFKit), so 23.
-# FlatPDFCheckTests (CHE-55) has 28 on macOS; testPDFKitReadsTheTableSizes is #if canImport(PDFKit), so 27.
+# FlatPDFCheckTests (CHE-55) has 31 on macOS; testPDFKitReadsTheTableSizes is #if canImport(PDFKit), so 30.
 floors="RedactOutcomeTests:10 BlankCheckTests:5 ImageFormatTests:1 RedactDefaultsTests:1
 MetadataScrubJPEGTests:25 MetadataScrubPNGTests:19 OutputNamingTests:15 JPEGScanVerifierTests:22
-FlatPDFWriterTests:23 FlatPDFCheckTests:27
+FlatPDFWriterTests:23 FlatPDFCheckTests:30
 CookieChainDifferentialTests:3"
 # On Windows the Cookie differential fuzz takes about 21 minutes (CHE-180 grew its inputs), which
 # pushed windows-core past its 30-minute limit, so there it runs in its own windows-cookie-fuzz job

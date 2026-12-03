@@ -131,7 +131,8 @@ final class FlatPDFCheckTests: XCTestCase {
 
     func testBrokenHexEscapeIsCaught() throws {
         let pdf = try Self.onePage()
-        for escaped in ["Inf#6", "Inf#zz", "#"] {
+        // #00 would decode to NUL, so /Info#00 would not match /Info: refused as broken.
+        for escaped in ["Inf#6", "Inf#zz", "#", "Info#00"] {
             let bad = Self.edit(pdf, "/Type /Catalog", "/Type /Catalog /\(escaped) 2 0 R")
             XCTAssertTrue(FlatPDFCheck.check(bad).contains(.malformedName), escaped)
         }
@@ -270,6 +271,61 @@ final class FlatPDFCheckTests: XCTestCase {
         // DCTDecode on a stream that is not an image XObject is not skipped: refused.
         let dctContent = Self.edit(pdf, "/Length \(content.utf8.count) >>", "/Filter /DCTDecode /Length \(content.utf8.count) >>")
         XCTAssertTrue(FlatPDFCheck.check(dctContent).contains(.filteredStream))
+        // A filter for an external file (/FFilter) is refused too.
+        let ffilter = Self.edit(pdf, "/Length \(content.utf8.count) >>", "/FFilter /FlateDecode /Length \(content.utf8.count) >>")
+        XCTAssertTrue(FlatPDFCheck.check(ffilter).contains(.filteredStream))
+    }
+
+    func testUnclosedStringIsCaught() throws {
+        // An unclosed ( or < would hide the rest of the file from the structure walk, so a
+        // compressed stream after it would go unflagged: refused instead.
+        let pdf = try Self.onePage()
+        let literal = Self.edit(pdf, "/Type /Catalog", "/Type /Catalog /X (")
+        XCTAssertTrue(FlatPDFCheck.check(literal).contains(.malformedString))
+        let hex = Self.edit(pdf, "/Type /Catalog", "/Type /Catalog /X <00")
+        XCTAssertTrue(FlatPDFCheck.check(hex).contains(.malformedString))
+        // A hex string holds only hex digits and white space.
+        let notHex = Self.edit(pdf, "/Type /Catalog", "/Type /Catalog /X <0g>")
+        XCTAssertTrue(FlatPDFCheck.check(notHex).contains(.malformedString))
+        // Closed strings still pass, nested parentheses and escapes included.
+        let fine = Self.edit(pdf, "/Type /Catalog", "/Type /Catalog /X (a (b) \\) c) /Y <0A b1>")
+        XCTAssertEqual(FlatPDFCheck.check(fine), [])
+    }
+
+    func testNestedDictionaryCannotPoseAsTheImage() throws {
+        // Only the object's own top-level entries count. An image dictionary nested under
+        // another key does not make the stream an image, so its body is name-scanned.
+        let body: [UInt8] = [0xFF, 0xD8] + Array(" /Info ".utf8) + [0xFF, 0xD9]
+        let nested = Array(("6 0 obj\n<< /X << /Type /XObject /Subtype /Image /Filter /DCTDecode >> "
+                            + "/Length \(body.count) >>\nstream\n").utf8) + body + Array("\nendstream\nendobj\n".utf8)
+        XCTAssertTrue(FlatPDFCheck.check(Self.insertingBytes(nested, into: try Self.onePage())).contains(.forbiddenName("Info")))
+        // A /Length inside a nested dictionary is not the stream's length.
+        let length = Array("6 0 obj\n<< /X << /Length 3 >> >>\nstream\nabc\nendstream\nendobj\n".utf8)
+        XCTAssertTrue(FlatPDFCheck.check(Self.insertingBytes(length, into: try Self.onePage())).contains(.badStreamLength))
+        // A page whose only /MediaBox sits in a nested dictionary has none.
+        var page = Self.edit(try Self.onePage(), "/MediaBox [0 0 612 792] ", "")
+        page = Self.edit(page, "/Resources << ", "/Resources << /MediaBox [0 0 612 792] ")
+        XCTAssertTrue(FlatPDFCheck.check(page).contains(.badMediaBox))
+    }
+
+    func testIncompleteFileIsCaught() throws {
+        // A header alone, or a file cut before its end marker, is not a finished PDF.
+        XCTAssertEqual(FlatPDFCheck.check(Data("%PDF-1.4\n".utf8)), [.incomplete])
+        let pdf = try Self.onePage()
+        XCTAssertEqual(FlatPDFCheck.check(Self.edit(pdf, "%%EOF\n", "")), [.incomplete])
+        let beforeXref = Data(pdf.prefix(Self.offset(of: "xref\n", in: pdf)))
+        XCTAssertTrue(FlatPDFCheck.check(beforeXref).contains(.incomplete))
+        // No catalog, or no page.
+        XCTAssertEqual(FlatPDFCheck.check(Self.edit(pdf, "/Type /Catalog", "/Type /Pages")), [.incomplete])
+        XCTAssertEqual(FlatPDFCheck.check(Self.edit(pdf, "/Type /Page /", "/Type /Pages /")), [.incomplete])
+        // The end marker may be followed by one end-of-line.
+        XCTAssertEqual(FlatPDFCheck.check(Self.edit(pdf, "%%EOF\n", "%%EOF\r\n")), [])
+        XCTAssertEqual(FlatPDFCheck.check(Self.edit(pdf, "%%EOF\n", "%%EOF")), [])
+    }
+
+    static func offset(of needle: String, in pdf: Data) -> Int {
+        let hay = [UInt8](pdf), n = Array(needle.utf8)
+        return (0...(hay.count - n.count)).first { hay[$0..<$0 + n.count].elementsEqual(n) }!
     }
 
     // MARK: - Stream lengths (fail closed)
@@ -307,5 +363,6 @@ final class FlatPDFCheckTests: XCTestCase {
         let long = V.disallowedType(String(repeating: "A", count: 100) + "\n").description
         XCTAssertLessThanOrEqual(long.count, 64)
         XCTAssertFalse(long.contains("\n"))
+        XCTAssertEqual(V.disallowedType("A\n\tB").description, "object type /A??B not allowed")
     }
 }

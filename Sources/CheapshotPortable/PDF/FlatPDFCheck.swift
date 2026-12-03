@@ -6,18 +6,25 @@
 // shape in the ways that could carry data or behaviour (CLI parity plan, section 5.3):
 //   - a forbidden name anywhere outside image data: /Info, /Metadata, /Annots, /AcroForm,
 //     /EmbeddedFiles, /JavaScript, /OpenAction, /Font, /AA. Names are compared after decoding
-//     #xx escapes, so /J#61vaScript is JavaScript. Strings and comments are scanned too (fail
-//     closed: a false alarm costs a refused write, a miss leaks).
+//     #xx escapes, so /J#61vaScript is JavaScript, and #00 is a broken escape. Strings and
+//     comments are scanned too (fail closed: a false alarm costs a refused write, a miss leaks).
+//   - an unclosed literal or hex string, or a hex string with a character that is not a hex
+//     digit: it would hide the rest of the file from the structure walk.
 //   - any object stream (/ObjStm), whose compressed objects a byte scan cannot see.
 //   - a /Type outside the writer's list, a /Subtype other than /Image.
-//   - a stream with a filter, except one /DCTDecode on an image XObject. A compressed content
-//     stream could hold anything.
+//   - a stream with a filter, except one /DCTDecode on an image XObject, or any /FFilter. A
+//     compressed content stream could hold anything.
 //   - a stream /Length that is missing, indirect, given twice, runs past the file or is not
 //     followed by endstream. Image bodies are skipped by their length, so a wrong length would
 //     let the scan skip the wrong bytes: it stops the structure walk and every byte after the
 //     bad stream is still name-scanned.
 //   - a page with no /MediaBox, or one that is not [0 0 w h] with w and h inside the writer's
 //     page side range.
+//   - a file with no catalog, no page, or no %%EOF at its end (a header alone, a cut file).
+//
+// Stream and page checks read only the object's own top-level dictionary entries, so a nested
+// dictionary (/X << /Type /XObject /Subtype /Image >>) cannot make a stream count as an image,
+// and a nested /Length or /MediaBox is not the object's own.
 //
 //   - an image XObject body that does not start FF D8 and end FF D9: it is flagged and
 //     name-scanned instead of skipped.
@@ -47,6 +54,8 @@ public enum FlatPDFCheck {
         case badImageData
         case badStreamLength
         case badMediaBox
+        case malformedString
+        case incomplete
 
         // Kinds only. A type or subtype name comes from the file, so it is cut to 32 characters
         // and anything outside printable ASCII becomes "?".
@@ -62,6 +71,8 @@ public enum FlatPDFCheck {
             case .badImageData: return "image stream is not JPEG data"
             case .badStreamLength: return "stream length missing, indirect or wrong"
             case .badMediaBox: return "page media box missing or out of range"
+            case .malformedString: return "unclosed or broken string"
+            case .incomplete: return "file incomplete: catalog, page or end marker missing"
             }
         }
 
@@ -78,8 +89,9 @@ public enum FlatPDFCheck {
         var found: [Violation] = []
         func add(_ v: Violation) { if !found.contains(v) { found.append(v) } }
 
-        let skip = walk(b, add)
+        let (skip, types) = walk(b, add)
         scanNames(b, skipping: skip, add)
+        if !types.contains("Catalog") || !types.contains("Page") || !endsWithEOF(b) { add(.incomplete) }
         return found
     }
 
@@ -91,18 +103,33 @@ public enum FlatPDFCheck {
         case open, close     // [ ]
         case dictOpen, dictClose
         case string          // literal or hex; its contents do not matter here
+        case badString       // unclosed, or a hex string with a non-hex character
+    }
+
+    /// True when the file ends with %%EOF, optionally followed by one end-of-line.
+    static func endsWithEOF(_ b: [UInt8]) -> Bool {
+        var end = b.count
+        if end >= 2, b[end - 2] == 0x0D, b[end - 1] == 0x0A { end -= 2 }
+        else if end >= 1, b[end - 1] == 0x0A || b[end - 1] == 0x0D { end -= 1 }
+        return b[..<end].suffix(5).elementsEqual(Array("%%EOF".utf8))
     }
 
     /// Walks the objects, checks types, streams and media boxes, and returns the byte ranges of
-    /// image data the name scan must skip. Stops at the first bad stream length.
-    static func walk(_ b: [UInt8], _ add: (Violation) -> Void) -> [Range<Int>] {
+    /// image data the name scan must skip, and every direct /Type value seen. Stops at the first
+    /// bad stream length or broken string.
+    static func walk(_ b: [UInt8], _ add: (Violation) -> Void) -> (skip: [Range<Int>], types: Set<String>) {
         var skip: [Range<Int>] = []
+        var types: Set<String> = []
         var objectTokens: [Token] = []   // tokens since the last "obj"
         var i = 0
         var previous: Token?
         var hadStream = false   // this object already had its stream
         while let (token, next) = nextToken(b, from: i) {
             i = next
+            if token == .badString {
+                add(.malformedString)
+                return (skip, types)   // the rest is name-scanned whole
+            }
             // Types and subtypes, wherever they appear.
             // Types and subtypes must be direct names the check can read: a reference ("7 0 R")
             // or any other token after /Type or /Subtype is reported as "?". A broken #xx escape
@@ -111,6 +138,7 @@ public enum FlatPDFCheck {
                 switch token {
                 case .name(let value?):
                     if key == "Type" {
+                        types.insert(value)
                         if value == "ObjStm" { add(.objectStream) }
                         else if !allowedTypes.contains(value) { add(.disallowedType(value)) }
                     } else if value != "Image" {
@@ -132,7 +160,7 @@ public enum FlatPDFCheck {
                 // One stream per object: a second one would reuse this dictionary and its skip.
                 guard !hadStream, let body = streamBody(b, after: i, dictionary: objectTokens) else {
                     add(.badStreamLength)
-                    return skip   // the rest is name-scanned whole
+                    return (skip, types)   // the rest is name-scanned whole
                 }
                 hadStream = true
                 let data = b[body.data]
@@ -154,7 +182,7 @@ public enum FlatPDFCheck {
             }
         }
         if pageLacksGoodMediaBox(objectTokens) { add(.badMediaBox) }   // a page cut off at the end
-        return skip
+        return (skip, types)
     }
 
     /// The next token from `i`, and the index after it. Nil at the end of the data.
@@ -175,15 +203,18 @@ public enum FlatPDFCheck {
                 var depth = 0, j = i
                 while j < b.count {
                     if b[j] == 0x5C { j += 2; continue }
-                    if b[j] == 0x28 { depth += 1 } else if b[j] == 0x29 { depth -= 1; if depth == 0 { break } }
+                    if b[j] == 0x28 { depth += 1 } else if b[j] == 0x29 { depth -= 1; if depth == 0 { return (.string, j + 1) } }
                     j += 1
                 }
-                return (.string, min(j + 1, b.count))
+                return (.badString, b.count)   // never closed
             case 0x3C:   // < hex string, or << dictionary
                 if i + 1 < b.count, b[i + 1] == 0x3C { return (.dictOpen, i + 2) }
                 var j = i + 1
-                while j < b.count, b[j] != 0x3E { j += 1 }
-                return (.string, min(j + 1, b.count))
+                while j < b.count, b[j] != 0x3E {
+                    guard isWhite(b[j]) || hex(b[j]) != nil else { return (.badString, j) }
+                    j += 1
+                }
+                return j < b.count ? (.string, j + 1) : (.badString, b.count)
             case 0x3E:
                 if i + 1 < b.count, b[i + 1] == 0x3E { return (.dictClose, i + 2) }
                 return (.word(">"), i + 1)
@@ -202,13 +233,11 @@ public enum FlatPDFCheck {
     /// Where a stream's data sits and where scanning resumes, from its dictionary's /Length.
     /// Nil when the length is missing, indirect, given twice or wrong.
     static func streamBody(_ b: [UInt8], after keyword: Int, dictionary: [Token]) -> (data: Range<Int>, end: Int)? {
-        let lengths = dictionary.indices.filter { dictionary[$0] == .name("Length") }
-        guard lengths.count == 1, lengths[0] + 1 < dictionary.count,
-              case .word(let text) = dictionary[lengths[0] + 1],
+        // One top-level /Length whose value is a single number; an indirect "9 0 R" is three tokens.
+        guard let lengths = entries(dictionary)?.filter({ $0.key == "Length" }), lengths.count == 1,
+              lengths[0].value.count == 1, case .word(let text)? = lengths[0].value.first,
               text.count <= 12, !text.isEmpty, text.allSatisfy({ $0.isASCII && $0.isNumber }),
               let length = Int(text) else { return nil }
-        // An indirect reference: "9 0 R".
-        if lengths[0] + 3 < dictionary.count, dictionary[lengths[0] + 3] == .word("R") { return nil }
         // "stream" is followed by CRLF or LF (ISO 32000-1, 7.3.8.1).
         var start = keyword
         if start + 1 < b.count, b[start] == 0x0D, b[start + 1] == 0x0A { start += 2 }
@@ -227,30 +256,83 @@ public enum FlatPDFCheck {
     enum StreamKind { case image, plain, filtered }
 
     /// An image XObject with exactly one /DCTDecode filter is image data; a stream with no filter
-    /// is plain; anything else is filtered.
+    /// is plain; anything else is filtered. Only the top-level entries count, except /FFilter
+    /// (a filter for an external file), which marks the stream filtered wherever it is.
     static func streamKind(_ dictionary: [Token]) -> StreamKind {
-        guard let f = dictionary.firstIndex(of: .name("Filter")) else { return .plain }
-        let isImage = dictionary.contains(.name("XObject")) && dictionary.contains(.name("Image"))
-            && adjacent(dictionary, .name("Type"), .name("XObject"))
-            && adjacent(dictionary, .name("Subtype"), .name("Image"))
-        let filters = dictionary.filter { $0 == .name("Filter") }.count
-        if isImage, filters == 1, f + 1 < dictionary.count, dictionary[f + 1] == .name("DCTDecode") { return .image }
+        guard !dictionary.contains(.name("FFilter")), let e = entries(dictionary) else { return .filtered }
+        func only(_ key: String) -> [Token]? {
+            let m = e.filter { $0.key == key }
+            return m.count == 1 ? Array(m[0].value) : nil
+        }
+        guard e.contains(where: { $0.key == "Filter" }) else { return .plain }
+        if only("Filter") == [.name("DCTDecode")], only("Type") == [.name("XObject")], only("Subtype") == [.name("Image")] {
+            return .image
+        }
         return .filtered
+    }
+
+    /// The top-level entries of the first dictionary in `tokens`, as key and value tokens (a value
+    /// is one token, a "n g R" reference, or a whole array or dictionary). Nil when there is no
+    /// dictionary or it does not read as key, value pairs closed by >>.
+    static func entries(_ tokens: [Token]) -> [(key: String, value: ArraySlice<Token>)]? {
+        guard let open = tokens.firstIndex(of: .dictOpen) else { return nil }
+        var out: [(key: String, value: ArraySlice<Token>)] = []
+        var i = open + 1
+        while i < tokens.count {
+            if tokens[i] == .dictClose { return out }
+            guard case .name(let key?) = tokens[i], let end = valueEnd(tokens, from: i + 1) else { return nil }
+            out.append((key, tokens[(i + 1)..<end]))
+            i = end
+        }
+        return nil   // never closed
+    }
+
+    /// The index after the value that starts at `i`, or nil when there is none or its brackets
+    /// do not match.
+    static func valueEnd(_ t: [Token], from i: Int) -> Int? {
+        guard i < t.count else { return nil }
+        switch t[i] {
+        case .open, .dictOpen:
+            var stack: [Token] = []
+            var j = i
+            while j < t.count {
+                switch t[j] {
+                case .open: stack.append(.close)
+                case .dictOpen: stack.append(.dictClose)
+                case .close, .dictClose:
+                    guard stack.popLast() == t[j] else { return nil }
+                default: break
+                }
+                j += 1
+                if stack.isEmpty { return j }
+            }
+            return nil
+        case .close, .dictClose:
+            return nil
+        case .word:
+            // "9 0 R" is one value.
+            if i + 2 < t.count, case .word = t[i + 1], t[i + 2] == .word("R") { return i + 3 }
+            return i + 1
+        default:
+            return i + 1
+        }
     }
 
     static func adjacent(_ tokens: [Token], _ a: Token, _ b: Token) -> Bool {
         tokens.indices.dropLast().contains { tokens[$0] == a && tokens[$0 + 1] == b }
     }
 
-    /// True for a /Type /Page object without exactly one /MediaBox [0 0 w h], w and h in range.
+    /// True for a /Type /Page object without exactly one top-level /MediaBox [0 0 w h], w and h in
+    /// range. An object whose dictionary does not parse counts as a page if /Type /Page appears
+    /// anywhere in it.
     static func pageLacksGoodMediaBox(_ tokens: [Token]) -> Bool {
-        guard adjacent(tokens, .name("Type"), .name("Page")) else { return false }
-        let boxes = tokens.indices.filter { tokens[$0] == .name("MediaBox") }
+        guard let e = entries(tokens) else { return adjacent(tokens, .name("Type"), .name("Page")) }
+        guard e.contains(where: { $0.key == "Type" && Array($0.value) == [.name("Page")] }) else { return false }
+        let boxes = e.filter { $0.key == "MediaBox" }
         guard boxes.count == 1 else { return true }
-        let k = boxes[0]
-        guard k + 6 < tokens.count, tokens[k + 1] == .open, tokens[k + 6] == .close,
-              tokens[k + 2] == .word("0"), tokens[k + 3] == .word("0"),
-              case .word(let w) = tokens[k + 4], case .word(let h) = tokens[k + 5],
+        let v = Array(boxes[0].value)
+        guard v.count == 6, v[0] == .open, v[5] == .close, v[1] == .word("0"), v[2] == .word("0"),
+              case .word(let w) = v[3], case .word(let h) = v[4],
               let width = pdfNumber(w), let height = pdfNumber(h) else { return true }
         return !FlatPDFWriter.pageSideRange.contains(width) || !FlatPDFWriter.pageSideRange.contains(height)
     }
@@ -298,7 +380,8 @@ public enum FlatPDFCheck {
         var k = start
         while k < j {
             if b[k] == 0x23 {   // # needs two hex digits, both inside the name
-                guard k + 2 < j, let hi = hex(b[k + 1]), let lo = hex(b[k + 2]) else { return (nil, j) }
+                // #00 would put a NUL in the name, so /Info#00 would slip past the list: broken.
+                guard k + 2 < j, let hi = hex(b[k + 1]), let lo = hex(b[k + 2]), hi | lo != 0 else { return (nil, j) }
                 bytes.append(hi << 4 | lo)
                 k += 3
             } else {
