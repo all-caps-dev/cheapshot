@@ -10,9 +10,14 @@ final class LayoutPitchTests: XCTestCase {
         OCRLine(text: "line", bbox: CGRect(x: 0, y: y, width: 40, height: height), confidence: 1)
     }
 
-    /// A line at the given y, so a fixture reads as a page rather than a pile of boxes.
+    /// The lines stacked top to bottom, each starting where the one above ends, so a fixture
+    /// reads as a page rather than a pile of overlapping boxes.
     func lines(_ heights: [CGFloat]) -> [OCRLine] {
-        heights.enumerated().map { i, h in line(h, y: CGFloat(i) * h) }
+        var y: CGFloat = 0
+        return heights.map { h in
+            defer { y += h }
+            return line(h, y: y)
+        }
     }
 
     // MARK: - rowPitch
@@ -29,6 +34,10 @@ final class LayoutPitchTests: XCTestCase {
         XCTAssertEqual(Layout.rowPitch(lines([10, 20, 30])), 20, "odd count: the middle height")
         XCTAssertEqual(Layout.rowPitch(lines([10, 20])), 15, "even count: the mean of the middle two")
         XCTAssertEqual(Layout.rowPitch(lines([0, 12])), 12, "a zero-height box does not vote, leaving one height")
+        // Skewed and unsorted, so the median differs from the mean, the midrange and the
+        // unsorted middle value: a mean, a midrange or a missing sort would all fail here.
+        XCTAssertEqual(Layout.rowPitch(lines([30, 10, 12])), 12, "odd count, unsorted: the middle of the sorted heights")
+        XCTAssertEqual(Layout.rowPitch(lines([10, 40, 12, 10])), 11, "even count, unsorted: the mean of the sorted middle two")
     }
 
     // MARK: - isTight
@@ -42,16 +51,26 @@ final class LayoutPitchTests: XCTestCase {
 
     func testIsTightRejectsWidthsOutsideTheTolerance() {
         XCTAssertFalse(Layout.isTight([10, 10.4]), "0.4 over a median of 10.2 exceeds monospaceTolerance")
+        // The whole spread counts, not just the ends or the steps between neighbours.
+        XCTAssertFalse(Layout.isTight([10, 10.4, 10.1]), "an interior outlier: 0.4 over a median of 10.1")
+        XCTAssertFalse(Layout.isTight([10, 10.2, 10.4]), "drift in 0.2 steps still spans 0.4 over a median of 10.2")
+    }
+
+    func testIsTightIsFalseForANonPositiveMedian() {
         XCTAssertFalse(Layout.isTight([0, 0]), "a zero median has no spread to measure against")
+        XCTAssertFalse(Layout.isTight([0]), "a single zero width is not tight: the median check comes first")
+        XCTAssertFalse(Layout.isTight([-10, -11]), "a negative median is not tight, though the spread is small")
     }
 
     // MARK: - median
 
     func testMedianOfAnOddCount() {
         XCTAssertEqual(Layout.median([3, 1, 2]), 2, "odd count: the middle value")
+        XCTAssertEqual(Layout.median([100, 1, 2]), 2, "skewed: the middle value, not the mean or the midrange")
     }
 
     func testMedianOfAnEvenCount() {
         XCTAssertEqual(Layout.median([4, 1, 3, 2]), 2.5, "even count: the mean of the middle two")
+        XCTAssertEqual(Layout.median([1, 100, 3, 2]), 2.5, "skewed: the middle two, not the mean or the midrange")
     }
 }
