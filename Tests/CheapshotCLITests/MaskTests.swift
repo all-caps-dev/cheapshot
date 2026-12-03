@@ -141,6 +141,36 @@ final class MaskTests: XCTestCase {
         XCTAssertFalse(allow.contains(fx.url.path), "the source must never be allowed by mask")
     }
 
+    /// CHE-65: mask decodes through ImageLoader, so check that its boxes land on the upright text
+    /// on all 8 EXIF orientations. Each file stores the upright fixture turned or mirrored the
+    /// other way and tags it with orientation `o`, so a viewer shows the upright fixture. The
+    /// copy must be that upright grid, the secret's ink fully black, the normal line untouched.
+    func testBoxesLandOnTheUprightTextOnEveryOrientation() async throws {
+        let normal = "Settings General Appearance"
+        let token = "token " + Self.fakeToken
+        let fx = try makeFixture(lines: [normal, token], name: "upright.png")
+        let upright = try XCTUnwrap(ImageLoader.decodeFile(path: fx.url.path)).image
+        let before = try pixels(fx.url)
+        for o in 1...8 {
+            // The stored pixels that orientation `o` turns into the upright fixture. 6 and 8 undo
+            // each other; every other orientation is its own inverse.
+            let inverse = o == 6 ? 8 : o == 8 ? 6 : o
+            let stored = try XCTUnwrap(ImageLoader.upright(upright, orientation: inverse))
+            let src = tmp.appendingPathComponent("o\(o).png")
+            let dest = try XCTUnwrap(CGImageDestinationCreateWithURL(src as CFURL, "public.png" as CFString, 1, nil))
+            CGImageDestinationAddImage(dest, stored, [kCGImagePropertyOrientation: o] as CFDictionary)
+            XCTAssertTrue(CGImageDestinationFinalize(dest))
+
+            let out = tmp.appendingPathComponent("o\(o)-masked.png")
+            let r = await run(["mask", "--out", out.path, src.path])
+            XCTAssertEqual(r.code, 0, "orientation \(o): \(r.err)")
+            let after = try pixels(out)
+            XCTAssertEqual([after.w, after.h], [fx.width, fx.height], "orientation \(o): copy is not upright")
+            XCTAssertEqual(blackFraction(after, in: try XCTUnwrap(fx.ink[token])), 1.0, accuracy: 0.0001, "orientation \(o)")
+            XCTAssertEqual(changed(before, after, in: try XCTUnwrap(fx.ink[normal])), 0, "orientation \(o)")
+        }
+    }
+
     func testCleanImageGetsNoBoxesAndIsUnchanged() async throws {
         let fx = try makeFixture(lines: ["Display Brightness", "Night Shift Schedule"])
         let out = tmp.appendingPathComponent("clean.png")
@@ -459,7 +489,7 @@ extension MaskTests {
     /// masked with zero boxes, so the "masked" copy was the original and it was allowed for Read.
     func testBlankScreenshotLikeImageFailsClosed() async throws {
         let blank = try makeBlankFixture(width: 480, height: 360, name: "blank-shot.png")
-        XCTAssertTrue(OCR.isScreenshotLike(try Masker.loadPixels(path: blank.path)),
+        XCTAssertTrue(OCR.isScreenshotLike(try XCTUnwrap(ImageLoader.decodeFile(path: blank.path)).image),
                       "the fixture must be screenshot-like or this test proves nothing")
         let r = await run(["mask", blank.path])
         XCTAssertEqual(r.code, 1, "blank screenshot-like input must fail closed: \(r.out)")
@@ -534,7 +564,7 @@ extension MaskTests {
     /// like a photo with no text, exit 0, copy written and allowed. Only screenshot-like blanks are gated.
     func testBlankSmallImageKeepsTheOldPath() async throws {
         let blank = try makeBlankFixture(width: 100, height: 100, name: "blank-small.png")
-        XCTAssertFalse(OCR.isScreenshotLike(try Masker.loadPixels(path: blank.path)))
+        XCTAssertFalse(OCR.isScreenshotLike(try XCTUnwrap(ImageLoader.decodeFile(path: blank.path)).image))
         let out = tmp.appendingPathComponent("small-masked.png")
         let r = await run(["mask", "--out", out.path, blank.path])
         XCTAssertEqual(r.code, 0, r.err)
@@ -560,7 +590,7 @@ extension MaskTests {
     /// now it fails closed like a blank screenshot: exit 1, no copy, no allow entry.
     func testColdBlankNonScreenshotImageFailsClosed() async throws {
         let blank = try makeBlankFixture(width: 100, height: 100, name: "blank-cold.png")
-        XCTAssertFalse(OCR.isScreenshotLike(try Masker.loadPixels(path: blank.path)))
+        XCTAssertFalse(OCR.isScreenshotLike(try XCTUnwrap(ImageLoader.decodeFile(path: blank.path)).image))
         let ocr = Masker.OCRSource(checked: { _, _ in OCR.CheckedLayout(lines: [], retried: true, screenshotLike: false, thin: false) },
                                    layout: { _ in [] }, plain: { _, _ in [] },
                                    // Never read: the image is under one band (CHE-133).
@@ -637,7 +667,7 @@ extension MaskTests {
     func testFaintTextUnderAHighFloorIsMaskedNotRefused() async throws {
         let lines = ["qzx7 Kp0w vrrt", "Jh8l mmq3 Zx"]          // nonsense, so Vision is unsure of it
         let url = try makeFaintFixture(lines: lines, grey: 0.95, name: "faint-shot.png")
-        let img = try Masker.loadPixels(path: url.path)
+        let img = try XCTUnwrap(ImageLoader.decodeFile(path: url.path)).image
         // The preconditions that make this the regression case, or the test proves nothing.
         XCTAssertTrue(OCR.isScreenshotLike(img))
         XCTAssertFalse(try OCR.recognizeLayout(image: img, minConfidence: 0).isEmpty, "Vision must see the faint text")

@@ -29,6 +29,16 @@ public enum ImageLoader {
         return appKitFallback(path: path)?.size
     }
 
+    /// The upright first image of a file through ImageIO only, and how many frames (pages) the
+    /// file holds, or nil when ImageIO cannot read it. `cheapshot mask` and `cheapshot allow` use
+    /// this (CHE-65): the same `decode` as ``load(path:)``, so they see the read path's pixels on
+    /// every orientation, but no AppKit fallback, so they still refuse an SVG. The file is opened
+    /// once: one source gives both the pixels and the frame count.
+    public static func decodeFile(path: String) -> (image: CGImage, frames: Int)? {
+        guard let src = source(path: path), let image = decode(src) else { return nil }
+        return (image, CGImageSourceGetCount(src))
+    }
+
     /// Same as ``pixelSize(path:)`` for an image held in memory.
     public static func pixelSize(data: Data) -> (width: Int, height: Int)? {
         CGImageSourceCreateWithData(data as CFData, nil).flatMap(orientedSize)
@@ -51,8 +61,9 @@ public enum ImageLoader {
     ///
     /// Upright files (every macOS screenshot) are ImageIO's own decode, untouched. A rotated or
     /// mirrored file is decoded the same way and then drawn into an upright bitmap. This matches
-    /// NSImage exactly. ImageIO's "thumbnail with transform" shortcut, which `Masker.loadPixels`
-    /// uses, decodes lossy HEIC slightly differently, so it is not used here.
+    /// NSImage exactly. ImageIO's "thumbnail with transform" shortcut decodes lossy HEIC slightly
+    /// differently, so it is not used here. This is the one decode path (CHE-65): the read path,
+    /// `cheapshot mask` and `cheapshot allow` all decode through it, so they see the same pixels.
     static func decode(_ src: CGImageSource) -> CGImage? {
         guard CGImageSourceGetCount(src) > 0, let raw = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
         let o = orientation(src)

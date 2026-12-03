@@ -103,6 +103,41 @@ final class ImageLoaderTests: XCTestCase {
         }
     }
 
+    /// CHE-65: one decode path. `cheapshot mask` and `cheapshot allow` decode through
+    /// `decodeFile`, a plain read through `load(path:)`; both must give the same pixels on every
+    /// orientation. The old mask loader used ImageIO's "thumbnail with transform" shortcut, which
+    /// decodes rotated lossy HEIC slightly differently.
+    func testDecodeFileMatchesLoadPathOnEveryOrientation() throws {
+        for type in Self.types {
+            for o in 1...8 {
+                let url = try fixture(type, orientation: o)
+                let file = try XCTUnwrap(ImageLoader.decodeFile(path: url.path), url.lastPathComponent)
+                let read = try XCTUnwrap(ImageLoader.load(path: url.path), url.lastPathComponent)
+                XCTAssertEqual(file.frames, 1, url.lastPathComponent)
+                XCTAssertEqual(file.image.width, read.width, url.lastPathComponent)
+                XCTAssertEqual(file.image.height, read.height, url.lastPathComponent)
+                // Count differing bytes rather than compare arrays, so a failure prints a number.
+                let a = try rgba(file.image), b = try rgba(read)
+                XCTAssertEqual(zip(a, b).filter { $0 != $1 }.count, 0, "\(url.lastPathComponent): mask and read decode different pixels")
+            }
+        }
+    }
+
+    func testDecodeFileCountsFramesAndRefusesJunk() throws {
+        // Two frames in one TIFF: `allow` keeps the first and says how many there were.
+        let url = tmp.appendingPathComponent("two.tiff")
+        let dest = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, UTType.tiff.identifier as CFString, 2, nil))
+        CGImageDestinationAddImage(dest, try storedImage(), nil)
+        CGImageDestinationAddImage(dest, try storedImage(), nil)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+        XCTAssertEqual(ImageLoader.decodeFile(path: url.path)?.frames, 2)
+
+        let junk = tmp.appendingPathComponent("junk.png")
+        try Data("not an image".utf8).write(to: junk)
+        XCTAssertNil(ImageLoader.decodeFile(path: junk.path))
+        XCTAssertNil(ImageLoader.decodeFile(path: tmp.appendingPathComponent("missing.png").path))
+    }
+
     func testUnreadableInputIsNil() throws {
         let junk = tmp.appendingPathComponent("junk.png")
         try Data("not an image".utf8).write(to: junk)
@@ -141,6 +176,8 @@ final class ImageLoaderTests: XCTestCase {
         XCTAssertEqual(image.width, 200)
         // NSImage reports an SVG's pixel size as 0x0, and the CLI has always used that.
         XCTAssertEqual(ImageLoader.pixelSize(path: svg.path)?.width, 0)
+        // mask and allow decode through ImageIO only, so they still refuse an SVG, as before.
+        XCTAssertNil(ImageLoader.decodeFile(path: svg.path))
     }
     #endif
 }
