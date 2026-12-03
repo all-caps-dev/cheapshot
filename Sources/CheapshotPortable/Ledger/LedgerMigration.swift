@@ -16,15 +16,22 @@ extension Ledger {
         guard FileManager.default.fileExists(atPath: dir.path) else { return 0 }
         guard !FileManager.default.fileExists(atPath: migrationMarker.path) else { return 0 }
         let files = try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasSuffix(".tsv") }.sorted()
-        var count = 0
+
+        // Decode and parse every file before the first append, so the import is all or nothing.
+        // Appending inside the loop left the earlier files' lines in ledger.jsonl when a later file
+        // threw, and the throw skipped the marker, so the rerun after the fix imported those lines
+        // again (CHE-246). The likely culprit is UTF-16LE from Windows PowerShell 5.1, which is still
+        // a throw: only UTF-8 is decoded.
+        var entries: [LedgerEntry] = []
         for f in files {
             let body = try Self.readUTF8KeepingBOM(dir.appendingPathComponent(f))
             for c in Self.tsvLines(body) {
                 guard c.count >= 7, let inputs = Int(c[2]), let img = Int(c[3]), let txt = Int(c[4]), let red = Int(c[6]) else { continue }
-                try append(LedgerEntry(ts: c[0], mode: c[1], inputs: inputs, imageTokens: img, textTokens: txt, redactions: red))
-                count += 1
+                entries.append(LedgerEntry(ts: c[0], mode: c[1], inputs: inputs, imageTokens: img, textTokens: txt, redactions: red))
             }
         }
+        for entry in entries { try append(entry) }
+        let count = entries.count
         // Only a real import gets a marker. Writing one after importing nothing locked out every
         // later `--migrate`, and the 0.4.x files may simply not be there yet the first time a
         // summary is asked for.
