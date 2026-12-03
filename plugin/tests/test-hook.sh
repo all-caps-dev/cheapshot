@@ -365,6 +365,27 @@ fresh
 mkdir -p "$TMPDIR/store.d"; printf 'px' > "$TMPDIR/store.d/blob"; ln -s "$TMPDIR/store.d/blob" "$TMPDIR/shot2.png"
 input "$TMPDIR/shot2.png" | run_hook >/dev/null 2>&1
 [ -s "$FAKE_LOG" ] && ! grep -q -- "--pages" "$FAKE_LOG" && pass "an image-named link to an extensionless file still runs the hook (image budget, no page probe)" || fail "extensionless target skipped the hook"
+# 8c. CHE-253 review N1: an image-named link to a .pdf-named file keeps the image's fail-closed
+# policy. The target may hold PNG bytes, so only the page probe and the longer budget come from
+# the target; a failure, a missing binary or a spent budget is a deny, never a pass or an ask.
+pdflink() { fresh; printf 'png' > "$TMPDIR/a.pdf"; ln -s "$TMPDIR/a.pdf" "$TMPDIR/x.png"; }
+pdflink
+o=$(input "$TMPDIR/x.png" | FAKE_EXIT=1 run_hook 2>/dev/null); denied "binary failure, image-named link to a .pdf"
+pdflink
+o=$(input "$TMPDIR/x.png" | PATH="$NOBIN_PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null); denied "missing binary, image-named link to a .pdf"
+pdflink
+o=$(input "$TMPDIR/x.png" | FAKE_SLEEP=5 CHEAPSHOT_TEST_HOOK_BUDGET=1 run_hook 2>/dev/null); denied "spent budget, image-named link to a .pdf"
+# N6: a long PDF behind an image-named link is denied in every mode: a Read with pages cannot
+# work on a .png name, so the user is pointed at the binary with --pages.
+pdflink
+# The fake picks its reply by the argv name, so the probe's PDF-shaped reply is given verbatim.
+o=$(input "$TMPDIR/x.png" | FAKE_RAW='{"version":"0.7.0","results":[{"file":"x","text":"","source":{"path":"x","pages":42}}],"image_tokens":0,"text_tokens":0}' run_hook 2>/dev/null); denied "42-page PDF behind an image-named link"
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"--pages 1-5"*) pass "long PDF link: the user is pointed at --pages";; *) fail "long PDF link systemMessage: $o";; esac
+# N2: only an image-named link resolves its target. A text-named link to a PDF is not ours.
+fresh
+: > "$TMPDIR/doc.pdf"; ln -s "$TMPDIR/doc.pdf" "$TMPDIR/notes.txt"
+out=$(input "$TMPDIR/notes.txt" | run_hook 2>/dev/null); code=$?
+[ "$code" = 0 ] && [ -z "$out" ] && [ ! -s "$FAKE_LOG" ] && pass "a text-named link to a PDF passes through" || fail "text-named link to a PDF entered the hook (code=$code out=$out log=$(cat "$FAKE_LOG"))"
 # 9. binary failure on an image: denied in default mode too (NOV-160), the reason and the fix on
 # stderr and in the systemMessage, nothing recorded as a pass-through
 fresh
@@ -1065,7 +1086,7 @@ pdflt=$(sed -n 's/^pdf_budget=\([0-9][0-9]*\)$/\1/p' "$hook" | head -n 1)
 grep -q '"$CHEAPSHOT_TEST_HOOK_BUDGET" -lt "$pdf_budget"' "$hook" && pass "PDF budget override can only shrink it" || fail "PDF budget clamp not found in the hook"
 # The PDF switch itself: set from the file type, after the type is known (the timed check
 # below, a 5 s override on a PDF, still asks, so the override shrinks the PDF budget too).
-grep -q 'if \[ "$ext" = pdf \]; then budget=$pdf_budget; deadline=$((start + budget)); fi' "$hook" && pass "PDF switches to its own budget" || fail "PDF budget switch not found in the hook"
+grep -q 'if \[ "$ext" = pdf \] || \[ -n "$tgt_pdf" \]; then budget=$pdf_budget; deadline=$((start + budget)); fi' "$hook" && pass "PDF switches to its own budget" || fail "PDF budget switch not found in the hook"
 # (e) the binary and its child are killed, not left to run on.
 fresh
 pids="$T/pids"; : > "$pids"
