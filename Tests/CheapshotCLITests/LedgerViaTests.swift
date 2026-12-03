@@ -178,6 +178,36 @@ final class LedgerViaTests: XCTestCase {
         XCTAssertEqual((o["saved_real"] as? Int ?? 0) + (o["saved_alongside"] as? Int ?? 0), o["saved"] as? Int)
     }
 
+    /// CHE-271: `percent_real` is the real savings rate, computed over the lines not marked
+    /// prompt_hook only, so text added beside a pasted image neither lifts nor drags it.
+    /// `percent` keeps its meaning (every line).
+    func testLedgerJSONPercentRealLeavesPromptHookLinesOut() async throws {
+        let ledger = Ledger(at: ledgerURL)
+        try ledger.append(LedgerEntry(mode: "image", inputs: 1, imageTokens: 1000, textTokens: 900, redactions: 0, via: "prompt_hook"))
+        try ledger.append(LedgerEntry(mode: "image", inputs: 1, imageTokens: 1000, textTokens: 100, redactions: 0, via: "read_hook"))
+        let r = await run(["--ledger", "--json"])
+        XCTAssertEqual(r.code, 0, r.err)
+        let o = try json(r.out)
+        XCTAssertEqual(o["percent"] as? Int, 50)
+        XCTAssertEqual(o["saved_real"] as? Int, 900)
+        XCTAssertEqual(o["percent_real"] as? Int, 90)
+    }
+
+    /// With no prompt_hook line, percent_real equals percent; with nothing but prompt_hook lines it is 0.
+    func testLedgerJSONPercentRealEdges() async throws {
+        let ledger = Ledger(at: ledgerURL)
+        try ledger.append(LedgerEntry(mode: "image", inputs: 1, imageTokens: 1000, textTokens: 300, redactions: 0, via: "prompt_hook"))
+        var o = try json(await run(["--ledger", "--json"]).out)
+        XCTAssertEqual(o["percent_real"] as? Int, 0)
+        XCTAssertEqual(o["saved_real"] as? Int, 0)
+
+        try FileManager.default.removeItem(at: ledgerURL)
+        try ledger.append(LedgerEntry(mode: "image", inputs: 1, imageTokens: 1000, textTokens: 300, redactions: 0))
+        o = try json(await run(["--ledger", "--json"]).out)
+        XCTAssertEqual(o["percent_real"] as? Int, 70)
+        XCTAssertEqual(o["percent_real"] as? Int, o["percent"] as? Int)
+    }
+
     func testLedgerTextNamesThePromptHookShareWhenPresent() async throws {
         let ledger = Ledger(at: ledgerURL)
         try ledger.append(LedgerEntry(mode: "image", inputs: 1, imageTokens: 1000, textTokens: 100, redactions: 0, via: "prompt_hook"))

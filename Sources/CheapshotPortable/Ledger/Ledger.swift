@@ -85,6 +85,10 @@ public struct LedgerSummary: Codable, Equatable {
     /// share (text added beside a pasted image); `savedReal` is everything else, unknown included,
     /// so the two add up to `saved`. `promptHookRuns` decides whether the text line is printed.
     public var savedReal: Int, savedAlongside: Int, promptHookRuns: Int
+    /// CHE-271: `savedReal` over the image tokens of the lines not marked prompt_hook, so the
+    /// rate a consumer shows is not moved by text added beside a pasted image. `percent` keeps
+    /// its meaning (every line).
+    public var percentReal: Int
     enum CodingKeys: String, CodingKey {
         case days, runs, inputs, saved, redactions, percent, passthroughs
         case imageTokens = "image_tokens"
@@ -93,14 +97,17 @@ public struct LedgerSummary: Codable, Equatable {
         case savedReal = "saved_real"
         case savedAlongside = "saved_alongside"
         case promptHookRuns = "prompt_hook_runs"
+        case percentReal = "percent_real"
     }
     public init(days: Int, runs: Int, inputs: Int, imageTokens: Int, textTokens: Int, saved: Int, redactions: Int, percent: Int,
                 rawRuns: Int = 0, passthroughs: Int = 0,
-                savedReal: Int = 0, savedAlongside: Int = 0, promptHookRuns: Int = 0) {
+                savedReal: Int = 0, savedAlongside: Int = 0, promptHookRuns: Int = 0, percentReal: Int? = nil) {
         self.days = days; self.runs = runs; self.inputs = inputs; self.imageTokens = imageTokens
         self.textTokens = textTokens; self.saved = saved; self.redactions = redactions; self.percent = percent
         self.rawRuns = rawRuns; self.passthroughs = passthroughs
         self.savedReal = savedReal; self.savedAlongside = savedAlongside; self.promptHookRuns = promptHookRuns
+        // No split given (callers from before CHE-271): every line counts as real, so it is percent.
+        self.percentReal = percentReal ?? percent
     }
 }
 
@@ -221,6 +228,7 @@ public struct Ledger {
         // is reported apart. Everything else, a nil via or an unknown one included, is real.
         let alongsideRows = all.filter { $0.via == "prompt_hook" }
         let alongside = alongsideRows.reduce(0) { $0 + $1.saved }
+        let realImg = img - alongsideRows.reduce(0) { $0 + $1.imageTokens }
         return LedgerSummary(days: dayCount, runs: all.count,
                              inputs: all.reduce(0) { $0 + $1.inputs },
                              imageTokens: img, textTokens: txt, saved: saved,
@@ -229,7 +237,8 @@ public struct Ledger {
                              rawRuns: all.filter { $0.raw == true }.count,
                              passthroughs: window.count - all.count,
                              savedReal: saved - alongside, savedAlongside: alongside,
-                             promptHookRuns: alongsideRows.count)
+                             promptHookRuns: alongsideRows.count,
+                             percentReal: realImg > 0 ? Int(Double(saved - alongside) / Double(realImg) * 100) : 0)
     }
 
     /// The same window split by mode, biggest saving first. Ties break on the mode name so the
