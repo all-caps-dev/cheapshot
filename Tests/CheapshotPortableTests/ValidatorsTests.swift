@@ -185,7 +185,13 @@ final class ValidatorsTests: XCTestCase {
                   "my_pass(1234", "hunter2(prod)",
                   "Blake2024", "Blake2024!", "Prime2024", "Curve2025", "Python2024", "Float2024",
                   "Salsa2024", "Base2024", "Http2024", "Node2024x", "Ed19870623", "Rs19850412",
-                  "x1234567", "ed123456", "md5abc12"] {
+                  "x1234567", "ed123456", "md5abc12",
+                  // CHE-131 Fable round 4: a technical word with a number it never takes, in
+                  // any case, a caps code with a year, and mixed-case values ending in `(`.
+                  "blake2024", "python2024", "prime2023", "salsa2024", "curve2025!", "float1999",
+                  "node2024x", "base1234abc", "http8080", "BLAKE2024", "PYTHON2024", "Blake1234",
+                  "Python123", "Blake24x", "Salsa007", "NYC2024-spring",
+                  "myS3cretPass(", "kqZp2x9m(", "ab1Xk9Qz7(", "abcD3fgh(ij"] {
             XCTAssertTrue(Validators.proseSecretValue(v), v)
         }
         for v in ["8characters", "3600seconds", "base64url", "utf8mb4", "sha256sum", "node18",
@@ -210,7 +216,12 @@ final class ValidatorsTests: XCTestCase {
                   "md5sum", "rsa2048", "RSA2048", "poly1305", "sha512", "prime256v1",
                   "$API_TOKEN_V2!", "${GITHUB_TOKEN_2}?", "{{api_token_2}}!",
                   "getV2Token(", "oauth2Client.getToken(", "base64Encode(token",
-                  "base64(hmac(key2", "sha256(hmac(secret"] {
+                  "base64(hmac(key2", "sha256(hmac(secret",
+                  // CHE-131 Fable round 4: real family numbers and tails, and a `v` or five-digit
+                  // caps code before a participle.
+                  "curve25519", "Curve25519", "X25519/Curve25519", "JWT/ES256K", "ES256K-signed",
+                  "UUIDv4-formatted", "ISO27001-compliant", "python3.12", "utf16le", "blake2b",
+                  "int64", "x86", "tls1.3", "brainpoolP256r1", "sect233k1", "Base58"] {
             XCTAssertFalse(Validators.proseSecretValue(v), v)
         }
     }
@@ -228,8 +239,7 @@ final class ValidatorsTests: XCTestCase {
 
     // PR #23 again: compile the prose veto's patterns strictly too.
     func testProseShapesAreValidICU() {
-        for p in Validators.proseVetoShapes + [Validators.proseTechnicalWord, Validators.proseAlgorithmName,
-                                                Validators.proseWordAndYear] {
+        for p in Validators.proseVetoShapes + [Validators.proseTechnicalWord, Validators.proseAlgorithmName] {
             XCTAssertNoThrow(try NSRegularExpression(pattern: p), p)
         }
     }

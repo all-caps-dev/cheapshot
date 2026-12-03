@@ -372,7 +372,6 @@ public enum Validators {
         if proseVetoShapes.contains(where: { fullMatch($0, v, caseInsensitive: false) }) { return false }
         func technical(_ p: Substring) -> Bool {
             let w = String(p)
-            if fullMatch(proseWordAndYear, w, caseInsensitive: false) { return false }
             return fullMatch(proseTechnicalWord, w, caseInsensitive: true)
                 || fullMatch(proseAlgorithmName, w, caseInsensitive: true)
                 || fullMatch(proseUnitWord, w, caseInsensitive: false)
@@ -406,7 +405,7 @@ public enum Validators {
     /// `base64Encode`), snake_case (`get_token`), plain letters (`env`) or a hash name
     /// (`sha256`). `hunter2`, `kq7` and `kT9` are not names, so `hunter2(prod` stays a secret.
     static let proseCallName =
-        #"(?:[a-z]{2,}\d*(?:[A-Z][a-z0-9]*)+|[a-z]{2,}(?:_[a-z0-9]+)+|[a-z]{2,}|sha(?:1|224|256|384|512)|md5|base(?:32|64)|crc32)"#
+        #"(?:[a-z]{2,}\d*(?:[A-Z](?:[a-z]{2,}\d*|\d+))+|[a-z]{2,}(?:_[a-z0-9]+)+|[a-z]{2,}|sha(?:1|224|256|384|512)|md5|base(?:32|64)|crc32)"#
 
     /// Whole-value shapes ``proseSecretValue(_:)`` refuses, matched case-sensitively.
     static let proseVetoShapes = [
@@ -418,7 +417,7 @@ public enum Validators {
             + #"(?:[a-z][A-Za-z]*\d*(?:\+[a-z][A-Za-z]*\d*)*|[A-Z][A-Z0-9_]*)?"#,
         #"id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?"#,             // ssh key file names
         #"[a-z0-9_\-]+\.(?:pem|key|pub|crt|cer|der|p12|pfx|jks|json|ya?ml|txt|toml|ini|conf)"#,
-        #"[A-Z]{1,6}\d{1,4}[a-z]?(?:-[a-z]{2,}(?:ed|ing|ant|ent|ible|able|ive))+"#, // PKCS8-encoded, SOC2-compliant
+        #"[A-Z]{1,6}v?(?!(?:19|20)\d\d(?!\d))\d{1,5}[a-z]?(?:-[a-z]{2,}(?:ed|ing|ant|ent|ible|able|ive))+"#, // PKCS8-encoded, SOC2-compliant
         #"[vV]?\d+(?:\.\d+){1,3}(?:[-+][0-9A-Za-z][0-9A-Za-z.\-]*)?"#, // v1.2.3-beta.1
     ]
 
@@ -437,16 +436,13 @@ public enum Validators {
 
     /// A format, algorithm, curve, encoding or runtime name and its number, as prose names them
     /// after "the token is" (`base64url`, `sha256sum`, `utf8mb4`, `node18`, `secp256k1`,
-    /// `prime256v1`, `chacha20`, `poly1305`, `oauth2.0`). After the number only one short tail
-    /// is allowed (up to 3 letters, then up to 2 digits: `url`, `mb4`, `k1`, `sum`), so a
-    /// password that starts like one (`v3ryS3cret`, `md5aK29fLqP`, `x9zq4821`) is not refused.
+    /// `prime256v1`, `chacha20`, `poly1305`, `oauth2.0`). Each family takes only the numbers it
+    /// really has (`sha256`, not `sha2024`) and one known tail (`url`, `mb4`, `k1`, `sum`), so a
+    /// password that starts like one (`v3ryS3cret`, `md5aK29fLqP`, `blake2024`, `http8080`) is
+    /// not refused. The lookahead makes `sha2` give way to `sha256`, as in ``proseUnitWord``.
     /// Used by ``proseSecretValue(_:)`` only; matched case-insensitively.
     static let proseTechnicalWord =
-        #"(?:(?:base|sha|utf|ucs|rsa|aes|des|crc|int|uint|float|ipv|http|tls|ssl|arm|node|python|secp|sect|prime|brainpoolp|curve|chacha|xchacha|poly|salsa|xsalsa|blake|oauth|pbkdf|argon)\d{1,4}(?:[a-z]{1,3}\d{0,2})?|(?:md|hs|rs|es|ps|ed|py|x|v)\d{1,4}(?:sum)?)(?:\.\d+)*"#
-
-    /// A capitalised word and a year (`Blake2024`, `Python2024x`): a password, even when the
-    /// word is a technical one.
-    static let proseWordAndYear = #"[A-Z][a-z]+(?:19|20)\d{2}[A-Za-z0-9]{0,3}"#
+        #"(?:base(?:16|32|36|58|62|64|85|91)|sha(?:1|2|3|224|256|384|512)|md[245]|utf(?:7|8|16|32)|ucs[24]|rsa(?:1024|2048|3072|4096|8192)|aes(?:128|192|256)|[hrep]s(?:256|384|512)|ed(?:25519|448)|crc(?:8|16|32|64)|u?int(?:8|16|32|64|128)|float(?:16|32|64|128)|ipv[46]|http[123]|tls1|ssl[23]|x(?:86|64|509|25519|448)|arm(?:32|64)|node\d{1,2}|py(?:thon)?[23]|v\d{1,2}|secp(?:112|128|160|192|224|256|384|521)|sect(?:113|131|163|193|233|239|283|409|571)|prime(?:192|239|256)|brainpoolp(?:160|192|224|256|320|384|512)|curve(?:25519|448)|x?chacha(?:8|12|20)|poly1305|x?salsa20|blake[23]|oauth[12]|pbkdf2|argon2)(?:url|mb[34]|sum|le|be|[krt]1|v[123]|id|[kbsid])?(?:\.\d{1,2})*(?![A-Za-z0-9])"#
 
     /// Shannon entropy, bits per character.
     public static func entropy(_ s: String) -> Double {
