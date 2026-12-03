@@ -251,9 +251,13 @@ final class LeakRegressionTests: XCTestCase {
     func testLongBearerRunDoesNotStopLaterBearer() {
         let m = "AbCdEfGhIjKl" + "MnOp/QrStUv+WxYz0123=="
         for n in [400_000, 2_000_000] {
-            let head = "Authorization: Bearer " + String(repeating: "aB3/x+9Z", count: n / 8)
-            let out = r.redact(head + "\nAuthorization: Bearer " + m).text
-            XCTAssertTrue(out.hasSuffix("\nAuthorization: [BEARER]"), "at \(n): \(out.suffix(60))")
+            // A long token run, and (Fable re-review) a long `=` run after a token: an unbounded
+            // `=*` kept one frame per `=` and failed the same way.
+            for head in ["Authorization: Bearer " + String(repeating: "aB3/x+9Z", count: n / 8),
+                         "Authorization: Bearer abcdefghijklmnop" + String(repeating: "=", count: n)] {
+                let out = r.redact(head + "\nAuthorization: Bearer " + m).text
+                XCTAssertTrue(out.hasSuffix("\nAuthorization: [BEARER]"), "at \(n): \(out.suffix(60))")
+            }
         }
     }
 
