@@ -1,0 +1,52 @@
+# Shared by scripts/check-redaction-tests.sh and scripts/check-redact-portable-tests.sh (sourced,
+# POSIX sh). Each suite's floor lives in its own file, scripts/test-floors/<group>/<Suite>: one
+# whole number from 1, the fewest tests that suite may run, plus optional # comment lines. One file
+# per suite means two PRs that raise different suites, or add new ones, never edit the same line,
+# so a merge to main does not make the open PRs conflict. A floor is a minimum: adding tests
+# without raising it still passes; raise it when you want the new tests guarded too.
+
+# floors_list <dir>: prints "Suite floor" per floor file, sorted by suite. Fails on a file name
+# that is not a test class name or a floor that is not a whole number from 1.
+floors_list() {
+  for f in "$1"/*Tests; do
+    [ -f "$f" ] || { echo "FAIL: no floor files in $1" >&2; return 1; }
+    s=$(basename "$f")
+    case "$s" in *[!A-Za-z0-9_]*) echo "FAIL: floor file name $s is not a test class name" >&2; return 1 ;; esac
+    n=$(sed 's/#.*//' "$f" | tr -d ' \t\r\n')
+    case "$n" in ''|0*|*[!0-9]*) echo "FAIL: $f must hold one whole number from 1, holds '$n'" >&2; return 1 ;; esac
+    echo "$s $n"
+  done
+}
+
+# floors_filter <module> <floors list>: the swift test --filter regex for every suite in the list.
+floors_filter() {
+  printf '%s.(%s)' "$1" "$(printf '%s\n' "$2" | sed 's/ .*//' | paste -sd '|' -)"
+}
+
+# suite_count <suite> <log>: how many tests one suite ran: the "Executed N tests" line right after
+# "Test Suite '<name>' passed|failed", less its "with M tests skipped" (CHE-204): XCTest counts a
+# skipped test as executed, so a suite whose tests XCTSkip would otherwise meet its floor without
+# running. 0 when the suite never ran. XCTest prints the same lines on macOS, Linux and Windows.
+suite_count() {
+  awk -v name="$1" '
+    $0 ~ ("Test Suite .?" name "\047 (passed|failed)") { want = 1; next }
+    want && /Executed [0-9]+ tests?,/ { match($0, /Executed [0-9]+/); n = substr($0, RSTART + 9, RLENGTH - 9) + 0
+                                        if (match($0, /with [0-9]+ tests? skipped/)) { k = substr($0, RSTART + 5); sub(/ .*/, "", k); n -= k + 0 }
+                                        if (n > best) best = n; want = 0 }
+    END { print best + 0 }' "$2"
+}
+
+# floors_short <floors list> <log>: prints each suite's count against its floor, then a last line
+# "short: <suites under their floor>" (empty after the colon when none is).
+floors_short() {
+  short=""
+  while read -r suite floor; do
+    [ -n "$suite" ] || continue
+    ran=$(suite_count "$suite" "$2")
+    echo "   $suite: ran $ran, floor $floor"
+    [ "$ran" -ge "$floor" ] || short="$short $suite($ran<$floor)"
+  done <<EOF
+$1
+EOF
+  echo "short:$short"
+}

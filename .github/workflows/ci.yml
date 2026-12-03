@@ -151,16 +151,16 @@ jobs:
       # On Windows, Package.swift declares only CheapshotPortable and its tests.
       - name: Build the portable target
         run: swift build --target CheapshotPortable
-      # The script fails unless exactly as many tests ran as its `expected=` line says and
-      # testGoldenCases passed: swift test exits 0 when its filter matches nothing. The count lives
-      # only in the script, so this comment cannot go stale again. Git Bash runs the POSIX sh script.
+      # The script fails unless every suite ran at least its floor from scripts/test-floors/redaction/
+      # and testGoldenCases passed: swift test exits 0 when its filter matches nothing. The floors
+      # live only in those files, so this comment cannot go stale again. Git Bash runs the POSIX sh script.
       - name: Redaction tests (golden cases, redactor, validators, rule files)
         shell: bash
         run: scripts/check-redaction-tests.sh
       # The redact engine's portable decisions, JPEG and PNG scrubbers, JPEG scan verifier and
       # output naming (CHE-56, CHE-57), with per-suite floors. Gating since it passed on Windows
       # (CHE-136). A floor counts only tests that build on Windows too, so moving a test behind an
-      # Apple-only guard means lowering its floor in the script. On Windows the script leaves out
+      # Apple-only guard means lowering its floor in scripts/test-floors/redact-portable/. On Windows the script leaves out
       # the Cookie differential fuzz, which windows-cookie-fuzz runs (CHE-251).
       - name: Redact engine portable tests (per-suite floors)
         shell: bash

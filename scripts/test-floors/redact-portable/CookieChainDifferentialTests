@@ -1,0 +1,4 @@
+# CHE-204: the Cookie rule's differential fuzz against the frozen copies of main, 3 tests on
+# every platform; about 6 minutes, the slowest suite here. Left out on Windows, where the
+# windows-cookie-fuzz job runs it (CHE-251).
+3
