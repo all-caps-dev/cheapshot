@@ -467,6 +467,10 @@ fresh
 o=$(input /tmp/shot.png | FAKE_RAW="$(ocr_result '"ok"' false 'hello')" run_hook 2>/dev/null); denied "ok, no thin key"
 reason=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
 case "$reason" in *"may be missing"*) fail "ok with no thin key must not be flagged: $reason";; *) pass "ok with no thin key is not flagged";; esac
+# Empty but thin (the fast probe saw text the read did not): never a photo, so it denies, even
+# with screenshot_like false. Today's binary only sets thin after a retry; this keeps the hook closed.
+fresh
+o=$(input /tmp/shot.png | FAKE_RAW="$(ocr_result '"empty"' false '' false true)" run_hook 2>/dev/null); denied "empty + thin, not screenshot-like"
 # A thin key of the wrong type fails closed like the other fields: unknown, so flagged.
 for bad in '"true"' 1 null; do
   fresh
