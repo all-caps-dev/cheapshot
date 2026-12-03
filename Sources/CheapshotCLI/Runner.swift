@@ -534,7 +534,10 @@ public enum CLI {
             }
             raw = s
         }
-        let read = Pipeline.readText(raw, redaction: redaction(redactor))
+        // A named RTF, HTML or XML file has its decoded text redacted too (CHE-254). Stdin has
+        // no name, so it reads as plain text.
+        let markup = path == "-" ? nil : Pipeline.markupFormat(ofPath: path)
+        let read = Pipeline.readText(raw, redaction: redaction(redactor), markup: markup)
         let (text, report, tt) = (read.text, read.report, read.textTokens)
         if opts.json {
             guard emit(payload([["file": path, "text": text, "redactions": report.counts,

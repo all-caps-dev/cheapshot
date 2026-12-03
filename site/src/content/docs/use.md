@@ -52,7 +52,13 @@ recording, and `cheapshot --text <file|->` redacts text that is already text
 or any extension macOS types as text) is read the same way, with no OCR; a
 name that is not a PDF or text still goes to the image decoder. macOS types
 `.ts` as an MPEG-2 transport stream, so a TypeScript file named `.ts` goes to
-the image decoder and fails; use `cheapshot --text` for it. `--no-text-files`
+the image decoder and fails; use `cheapshot --text` for it. An RTF, HTML or XML
+file read by name (either way) is also redacted as decoded text: when a secret
+in it is written with a character reference or an RTF escape, or split by a
+tag, comment, CDATA section or RTF group, the output is the redacted decoded
+text (for HTML and XML with an escape only, the source with its references
+decoded); otherwise it is the source, redacted as before. Stdin (`--text -`)
+has no name and reads as plain text. `--no-text-files`
 sends text names to the image decoder as well (cheapshot-mcp passes it, so its
 tool reads images and PDFs only). `--clipboard` keeps its own reader. `cheapshot --ledger [--json] [--migrate] [--days <n>]` reports instead of
 reading anything. Since 0.6.5, `cheapshot --clipboard` reads what you copied

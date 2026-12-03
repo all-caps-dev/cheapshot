@@ -1,0 +1,158 @@
+// Swift. CHE-254: the text-file lane (CHE-44) types RTF, HTML and XML as text, and used to redact
+// their source as written. A secret written with an escape (an HTML or XML character reference,
+// an RTF \'hh or \uN escape) or split by markup (two CDATA sections, an empty tag, an RTF group or
+// optional hyphen) never appears in the source as one token, so no rule saw it, and the reader of
+// the output (a model) decodes it straight back.
+//
+// Each case plants one fake AWS key, escaped or split the way its format allows, and checks the
+// key's body is gone from the read. On main before CHE-254 every one of these leaked.
+//
+// The fake secrets are built from parts so no scanner reads them as real; none is a credential.
+import XCTest
+@testable import CheapshotCore
+
+final class MarkupTextLeakTests: XCTestCase {
+    var tmp: URL!
+
+    override func setUpWithError() throws {
+        tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("cheapshot-markup-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+    }
+    override func tearDownWithError() throws { try? FileManager.default.removeItem(at: tmp) }
+
+    /// AWS's documented example key, in parts. `body` is what must never reach the output.
+    static let head = "AKIA", mid = "IOSF", body = "ODNN7EXAMPLE"
+    static var key: String { head + mid + body }
+    /// A GitHub token whose tail is lowercase only, so the generic TOKEN rule cannot catch the
+    /// tail alone: only GITHUB_PAT, which needs the `_`, can.
+    static let ghTail = "abcdefghijklmnopqrstuvwxyz0123456789"
+
+    func read(_ body: String, _ name: String, redaction: Pipeline.Redaction = .redact(Redactor())) throws -> Pipeline.TextRead {
+        let url = tmp.appendingPathComponent(name)
+        try body.write(to: url, atomically: true, encoding: .utf8)
+        guard case .text(let r) = try Pipeline.read(path: url.path, redaction: redaction, minConfidence: 0.3) else {
+            throw XCTSkip("\(name) did not dispatch to the text reader")
+        }
+        return r
+    }
+
+    /// The read must not hold the key's body in any piece the case split it into.
+    func assertMasked(_ body: String, _ name: String, leak: [String] = [MarkupTextLeakTests.body],
+                      file: StaticString = #filePath, line: UInt = #line) throws {
+        let r = try read(body, name)
+        for piece in leak {
+            XCTAssertFalse(r.text.contains(piece), "\(name) leaks \(piece):\n\(r.text)", file: file, line: line)
+        }
+        XCTAssertGreaterThan(r.report.total, 0, "\(name): no redaction counted", file: file, line: line)
+    }
+
+    // MARK: - HTML
+
+    func testHTMLHexCharacterReference() throws {
+        try assertMasked("<p>key &#x41;KIA\(Self.mid)\(Self.body)</p>\n", "page.html")
+    }
+
+    func testHTMLDecimalCharacterReference() throws {
+        try assertMasked("<p>key &#65;KIA\(Self.mid)\(Self.body)</p>\n", "page.htm")
+    }
+
+    func testHTMLReferenceWithoutSemicolonAndLeadingZeros() throws {
+        // Browsers decode a numeric reference without its `;`, and with leading zeros.
+        try assertMasked("<p>key &#x0041KIA\(Self.mid)\(Self.body)</p>\n", "page.html")
+    }
+
+    func testHTMLEveryCharacterEscaped() throws {
+        let escaped = Self.key.unicodeScalars.map { "&#\($0.value);" }.joined()
+        try assertMasked("<p>\(escaped)</p>\n", "page.html", leak: ["ODNN", "&#79;&#68;&#78;&#78;"])
+    }
+
+    func testHTMLNamedEntityInsideAToken() throws {
+        try assertMasked("<p>token ghp&lowbar;\(Self.ghTail)</p>\n", "page.html", leak: [Self.ghTail])
+    }
+
+    func testHTMLEscapedKeyInAnAttribute() throws {
+        try assertMasked("<input type=\"hidden\" value=\"&#x41;KIA\(Self.mid)\(Self.body)\">\n", "form.html")
+    }
+
+    func testHTMLTagSplittingAToken() throws {
+        // Renders as one word: the inline tag adds no space.
+        try assertMasked("<p>key \(Self.head)<b></b>\(Self.mid)\(Self.body)</p>\n", "page.html")
+    }
+
+    func testHTMLCommentSplittingAToken() throws {
+        try assertMasked("<p>key \(Self.head)\(Self.mid)<!-- x -->\(Self.body)</p>\n", "page.html")
+    }
+
+    // MARK: - XML
+
+    func testXMLCharacterReferences() throws {
+        try assertMasked("<?xml version=\"1.0\"?>\n<cfg><key>&#x41;&#x4B;IA\(Self.mid)\(Self.body)</key></cfg>\n", "cfg.xml")
+    }
+
+    func testXMLCDATASplittingAToken() throws {
+        try assertMasked("<cfg><key><![CDATA[\(Self.head)\(Self.mid)]]><![CDATA[\(Self.body)]]></key></cfg>\n", "cfg.xml")
+    }
+
+    func testXMLFamilyTypeIsDecodedToo() throws {
+        // .storyboard is typed as XML by macOS (it conforms to public.xml).
+        try assertMasked("<document><string key=\"k\">&#65;KIA\(Self.mid)\(Self.body)</string></document>\n", "Main.storyboard")
+    }
+
+    // MARK: - RTF
+
+    func testRTFHexEscape() throws {
+        try assertMasked("{\\rtf1\\ansi\\ansicpg1252 key \\'41KIA\(Self.mid)\(Self.body)\\par\n}\n", "notes.rtf")
+    }
+
+    func testRTFUnicodeEscapeWithFallback() throws {
+        // \u65 is A; the `?` after it is the fallback a reader skips (\uc1, the default).
+        try assertMasked("{\\rtf1\\ansi key \\u65?KIA\(Self.mid)\(Self.body)\\par\n}\n", "notes.rtf")
+    }
+
+    func testRTFGroupSplittingAToken() throws {
+        try assertMasked("{\\rtf1\\ansi key \(Self.head){\\b \(Self.mid)}\(Self.body)\\par\n}\n", "notes.rtf")
+    }
+
+    func testRTFOptionalHyphenSplittingAToken() throws {
+        try assertMasked("{\\rtf1\\ansi key \(Self.head)\\-\(Self.mid)\(Self.body)\\par\n}\n", "notes.rtf")
+    }
+
+    func testRTFLineBreakInSourceSplittingAToken() throws {
+        // A newline in RTF source is not text: readers drop it, so the key is one word.
+        try assertMasked("{\\rtf1\\ansi key \(Self.head)\(Self.mid)\n\(Self.body)\\par\n}\n", "notes.rtf")
+    }
+
+    // MARK: - never less, and unchanged when there is nothing new
+
+    /// A file with no hidden secret reads exactly as before CHE-254: its source, redacted.
+    func testNothingHiddenLeavesTheSourceAsItWas() throws {
+        let html = "<p>Tom &amp; Jerry &lt;3 &#x2014; key \(Self.key)</p>\n"
+        XCTAssertEqual(try read(html, "page.html").text, "<p>Tom &amp; Jerry &lt;3 &#x2014; key [AWS_KEY]</p>")
+        let rtf = "{\\rtf1\\ansi\\deff0 {\\fonttbl {\\f0 Helvetica;}} key \(Self.key)\\par\n}\n"
+        XCTAssertEqual(try read(rtf, "notes.rtf").text, "{\\rtf1\\ansi\\deff0 {\\fonttbl {\\f0 Helvetica;}} key [AWS_KEY]\\par\n}")
+        let xml = "<cfg><![CDATA[a < b]]><k>\(Self.key)</k></cfg>\n"
+        XCTAssertEqual(try read(xml, "cfg.xml").text, "<cfg><![CDATA[a < b]]><k>[AWS_KEY]</k></cfg>")
+    }
+
+    /// A literal secret the source pass masks stays masked when a hidden one is found too.
+    func testALiteralSecretStaysMaskedBesideAHiddenOne() throws {
+        let mail = "jane.doe" + "@example.com"
+        let r = try read("<p>\(mail) key &#65;KIA\(Self.mid)\(Self.body)</p>\n", "page.html")
+        XCTAssertFalse(r.text.contains(mail), r.text)
+        XCTAssertFalse(r.text.contains(Self.body), r.text)
+        XCTAssertEqual(r.report.counts["EMAIL"], 1)
+        XCTAssertEqual(r.report.counts["AWS_KEY"], 1)
+    }
+
+    /// --raw is still the text as written.
+    func testRawIsStillVerbatim() throws {
+        let html = "<p>&#65;KIA\(Self.mid)\(Self.body)</p>\n"
+        XCTAssertEqual(try read(html, "page.html", redaction: .raw).text, "<p>&#65;KIA\(Self.mid)\(Self.body)</p>")
+    }
+
+    /// A plain text type is not decoded: `&#65;` in a .txt is just those characters.
+    func testPlainTextIsNotDecoded() throws {
+        let txt = "see &#65; and \\'41 here\n"
+        XCTAssertEqual(try read(txt, "notes.txt").text, "see &#65; and \\'41 here")
+    }
+}

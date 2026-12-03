@@ -244,6 +244,19 @@ final class RunnerTests: XCTestCase {
         XCTAssertEqual(results[0]["image_tokens"] as? Int, 0)
     }
 
+    /// CHE-254: an HTML file whose key is written with a character reference. Both lanes that
+    /// read it by name (the file lane and --text <file>) must mask the decoded key.
+    func testEscapedKeyInAnHTMLFileIsMaskedInBothLanes() async throws {
+        let f = tmp.appendingPathComponent("page.html")
+        try "<p>key &#65;KIA\("IOSF")\("ODNN7EXAMPLE")</p>\n".write(to: f, atomically: true, encoding: .utf8)
+        for args in [[f.path], ["--text", f.path], ["--json", f.path], ["--json", "--text", f.path]] {
+            let r = await run(args)
+            XCTAssertEqual(r.code, 0, "\(args): \(r.err)")
+            XCTAssertFalse(r.out.contains("ODNN7EXAMPLE"), "\(args) leaks the key:\n\(r.out)")
+            XCTAssertTrue(r.out.contains("[AWS_KEY]"), "\(args):\n\(r.out)")
+        }
+    }
+
     func testTextRawSkipsRedaction() async {
         let r = await run(["--text", "-", "--raw"], stdin: "ryan@example.com")
         XCTAssertEqual(r.out, "ryan@example.com\n")
