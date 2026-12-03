@@ -193,7 +193,8 @@ public enum Pipeline {
             case .unknownType: return "unknown file type"
             case .unreadableText: return "cannot read text"
             case .textTooLarge(let bytes):
-                let mb = { (n: Int) in n / (1024 * 1024) }
+                // Rounded up, so a file just over the cap never reads as the cap's own size.
+                let mb = { (n: Int) in (n + 1024 * 1024 - 1) / (1024 * 1024) }
                 return "text file too large (\(mb(bytes)) MB, limit \(mb(Pipeline.textFileLimit)) MB); use cheapshot --text"
             }
         }
@@ -589,8 +590,10 @@ public enum Pipeline {
     /// CLI's --text lane refuses the same files with "cannot read".
     public static func readTextFile(path: String, redaction: Redaction) throws -> TextRead {
         // Checked before the read, so a huge file never lands in memory whole (CHE-252). A file
-        // whose size cannot be read goes on to the read, which fails as before.
-        if let size = (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? Int, size > textFileLimit {
+        // whose size cannot be read goes on to the read, which fails as before. attributesOfItem
+        // does not follow a final link, and the read does, so the size is the link target's.
+        let target = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        if let size = (try? FileManager.default.attributesOfItem(atPath: target))?[.size] as? Int, size > textFileLimit {
             throw ReadError.textTooLarge(bytes: size)
         }
         guard let raw = try? String(contentsOfFile: path, encoding: .utf8) else { throw ReadError.unreadableText }

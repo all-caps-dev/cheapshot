@@ -512,6 +512,23 @@ final class PipelineTests: XCTestCase {
         }
     }
 
+    /// A link to a file over the cap is held to the cap too: the size is the target's, not the
+    /// link's own few bytes (CHE-252 review).
+    func testALinkToATextFileOverTheCapIsRefused() throws {
+        let big = try sparseFile("big.log", bytes: Pipeline.textFileLimit + 1)
+        let link = tmp.appendingPathComponent("notes.log")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: big)
+        XCTAssertThrowsError(try Pipeline.readTextFile(path: link.path, redaction: .raw)) { error in
+            XCTAssertEqual(error as? Pipeline.ReadError, .textTooLarge(bytes: Pipeline.textFileLimit + 1))
+        }
+    }
+
+    /// A file one byte over the cap does not read as the cap's own size in the message.
+    func testTheOverCapMessageRoundsUp() {
+        let d = Pipeline.ReadError.textTooLarge(bytes: Pipeline.textFileLimit + 1).description
+        XCTAssertTrue(d.hasPrefix("text file too large (51 MB, limit 50 MB)"), d)
+    }
+
     /// The cap is 50 MB.
     func testTextFileLimitIs50MB() {
         XCTAssertEqual(Pipeline.textFileLimit, 50 * 1024 * 1024)
