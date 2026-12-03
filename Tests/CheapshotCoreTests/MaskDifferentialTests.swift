@@ -506,8 +506,8 @@ final class MaskDifferentialTests: XCTestCase {
     }
 
     /// `firstRerunBound` and `firstRerunHealthyBound` are the values measured on this arm's pinned
-    /// seed (CHE-215). They are pinned, not targets: a change that paints less than blanked main,
-    /// or returns where blanked main threw without main's own copy, may not grow them.
+    /// seed (CHE-215). They are pinned, not targets: a change may not grow the runs that paint less
+    /// than blanked main, or the runs that return main's own unblanked copy where blanked main threw.
     private func check(_ c: Counts, minimumRedacting: Int, firstRerunBound: Int, firstRerunHealthyBound: Int) {
         XCTAssertEqual(c.losses, 0, "the branch painted less than main")
         XCTAssertEqual(c.level1Mismatch, 0, "Masker.boxes differs from main")
@@ -581,8 +581,12 @@ final class MaskDifferentialTests: XCTestCase {
             return XCTFail("the branch must return where main does: \(live)")
         }
         XCTAssertGreaterThanOrEqual(liveRounds, 1, "the loop ran")
+        XCTAssertFalse(mainBoxes.isEmpty, "the page must give main something to paint")
         XCTAssertEqual(Self.losses(main: mainBoxes, branch: liveBoxes), 0,
                        "the branch painted less than main on a retried non-screenshot read")
+        // No phantom on this page, so the flags may change nothing else: as on the arm's
+        // no-phantom pages, the branch's copy equals main's, boxes and rounds alike.
+        XCTAssertEqual(live, main, "a retried non-screenshot read on a page with text differs from main")
     }
 
     // MARK: - CHE-133: banded passes that read more than main's
