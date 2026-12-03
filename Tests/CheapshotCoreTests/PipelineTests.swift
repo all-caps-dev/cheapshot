@@ -539,8 +539,8 @@ final class PipelineTests: XCTestCase {
 
     /// A lone surrogate is not well-formed UTF-16: it fails as text instead of becoming U+FFFD.
     func testUTF16WithALoneSurrogateIsAnError() throws {
-        for (name, bytes) in [("lo.txt", [0xff, 0xfe, 0x41, 0x00, 0x3d, 0xd8] as [UInt8]),
-                              ("hi.txt", [0xfe, 0xff, 0x00, 0x41, 0xde, 0x00])] {
+        for (name, bytes) in [("hi.txt", [0xff, 0xfe, 0x41, 0x00, 0x3d, 0xd8] as [UInt8]),
+                              ("lo.txt", [0xfe, 0xff, 0x00, 0x41, 0xde, 0x00])] {
             let url = tmp.appendingPathComponent(name)
             try Data(bytes).write(to: url)
             XCTAssertThrowsError(try Pipeline.read(path: url.path, redaction: .redact(Redactor()), minConfidence: 0.3), name) { error in

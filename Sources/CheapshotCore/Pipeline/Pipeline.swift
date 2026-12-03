@@ -579,7 +579,7 @@ public enum Pipeline {
     /// Redacts a text file, or throws ``ReadError/unreadableText`` when it is not text. UTF-8 is
     /// the default; a file that opens with a UTF-16 byte order mark (FF FE little-endian, FE FF
     /// big-endian, as Windows tools write) is decoded as UTF-16 (CHE-255). UTF-16 with no mark is
-    /// not guessed at. The CLI's --text lane still reads UTF-8 only.
+    /// not guessed at. The CLI's --text lane decodes a file the same way, through ``decodeText(_:)``.
     public static func readTextFile(path: String, redaction: Redaction) throws -> TextRead {
         guard let data = FileManager.default.contents(atPath: path),
               let raw = decodeText(data) else { throw ReadError.unreadableText }
@@ -588,7 +588,7 @@ public enum Pipeline {
 
     /// UTF-16 when the bytes open with a mark and the rest is well-formed 16-bit units, otherwise
     /// UTF-8. Nil when neither fits.
-    static func decodeText(_ data: Data) -> String? {
+    public static func decodeText(_ data: Data) -> String? {
         // A UTF-32LE mark (FF FE 00 00) opens with the UTF-16LE one; read as UTF-16 it would be
         // NUL-interleaved text that redaction patterns cannot match, so it is refused.
         if data.starts(with: [0xff, 0xfe, 0x00, 0x00]) { return nil }

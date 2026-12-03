@@ -527,7 +527,8 @@ public enum CLI {
         if path == "-" {
             raw = io.readStdin()
         } else {
-            guard let s = try? String(contentsOfFile: path, encoding: .utf8) else {
+            // A file decodes like the file lane's: UTF-8, or UTF-16 with a mark (CHE-255).
+            guard let data = FileManager.default.contents(atPath: path), let s = Pipeline.decodeText(data) else {
                 if opts.json { _ = emit(payload([["file": path, "error": "cannot read"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark), io) }
                 io.err("cheapshot: cannot read \(path)\n")
                 return 1

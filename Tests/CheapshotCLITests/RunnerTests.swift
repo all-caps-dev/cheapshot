@@ -139,6 +139,18 @@ final class RunnerTests: XCTestCase {
         XCTAssertFalse(r.out.contains(Self.fakeMail), r.out)
     }
 
+    /// --text <file> reads the same bytes as the file lane, so a UTF-16 file with a mark that macOS
+    /// does not type as text (a `.ts` file) still has a lane (CHE-255 bot review). Stdin stays UTF-8.
+    func testUTF16FileInTheTextLaneIsDecoded() async throws {
+        let ts = tmp.appendingPathComponent("config.ts")
+        try (Data([0xfe, 0xff]) + XCTUnwrap("mail \(Self.fakeMail)\n".data(using: .utf16BigEndian))).write(to: ts)
+        let r = await run(["--json", "--text", ts.path])
+        XCTAssertEqual(r.code, 0, r.err)
+        let entry = try XCTUnwrap((try json(r.out)["results"] as? [[String: Any]])?.first)
+        XCTAssertEqual(entry["text"] as? String, "mail [EMAIL]")
+        XCTAssertFalse(r.out.contains(Self.fakeMail), r.out)
+    }
+
     /// The MCP server passes --no-text-files (PR #116 review): a model's tool call must not turn
     /// cheapshot into a reader for every text file it can open. A text name then goes to the image
     /// decoder as it did before CS-13, and fails as an image the decoder could not open.
