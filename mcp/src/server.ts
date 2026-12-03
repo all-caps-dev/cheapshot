@@ -217,10 +217,13 @@ export function createServer(): McpServer {
         "Cumulative savings from the cheapshot ledger: runs, inputs, image tokens, text tokens, saved, redactions, percent. " +
         "Pass by_mode to split the same window into video, image and pdf. Do that before quoting the total as money: " +
         "a screenshot is spend that would really have been paid, a video frame is one of thousands nobody was going to " +
-        "upload individually, and in a typical ledger the video share is most of the total.",
+        "upload individually, and in a typical ledger the video share is most of the total. " +
+        "Pass by_session to split the same window by session, so work tagged with a session id is " +
+        "separated from untagged runs.",
       inputSchema: {
         days: z.number().int().min(1).optional().describe("Only the last n days; default all time"),
         by_mode: z.boolean().optional().describe("Also split the totals by mode (video, image, pdf), biggest saving first"),
+        by_session: z.boolean().optional().describe("Also split the totals by session id, biggest saving first; untagged runs are grouped as (untagged)"),
       },
     },
     async (input: LedgerInput): Promise<ToolResult> => {
@@ -239,6 +242,15 @@ export function createServer(): McpServer {
         text += modes
           .map((m) => `\n  ${String(m.mode ?? "?")}: ${Number(m.saved ?? 0)} tokens (${Number(m.percent ?? 0)}%) over ` +
                       `${Number(m.runs ?? 0)} runs and ${Number(m.inputs ?? 0)} inputs`)
+          .join("");
+      }
+      // Same rule for --by-session: an older binary ignores it and prints no `sessions`. A null
+      // session is a run tagged with nothing, so it is labelled rather than left blank.
+      const sessions = payload.sessions as Array<Record<string, unknown>> | undefined;
+      if (Array.isArray(sessions) && sessions.length > 0) {
+        text += sessions
+          .map((m) => `\n  ${String(m.session ?? "(untagged)")}: ${Number(m.saved ?? 0)} tokens ` +
+                      `(${Number(m.percent ?? 0)}%) over ${Number(m.runs ?? 0)} runs and ${Number(m.inputs ?? 0)} inputs`)
           .join("");
       }
       return { content: [{ type: "text", text }], structuredContent: payload };

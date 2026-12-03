@@ -1,0 +1,14 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { ledgerArgs } from "../src/args.js";
+
+// CHE-231: the CLI ledger can split a window by session (--by-session); the MCP tool passes it on.
+test("ledger: by_session adds the flag, and only when true", () => {
+  assert.deepEqual(ledgerArgs({ by_session: true }), ["--ledger", "--json", "--by-session"]);
+  assert.deepEqual(ledgerArgs({ by_session: false }), ["--ledger", "--json"]);
+});
+
+test("ledger: by_session combines with days and by_mode", () => {
+  assert.deepEqual(ledgerArgs({ days: 7, by_mode: true, by_session: true }),
+    ["--ledger", "--json", "--days", "7", "--by-mode", "--by-session"]);
+});
