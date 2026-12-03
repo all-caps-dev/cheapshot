@@ -57,6 +57,7 @@ run_hook() { read_json "$1" | PATH="$(dirname "$bin"):$PATH" sh "$hook" 2>/dev/n
 # drifts, the hook falls back to the reinstall advice and this check fails. A 1 x 13000 white PNG:
 # the refusal comes before any Vision request, so it costs no OCR time, and it runs before the
 # OCR steps, so a Vision timeout there cannot hide its result.
+# The 13000, 40 and 12992 below are Bands' numbers (maxBands, height): change them with Bands.
 cat > "$W/tall.swift" <<'SWIFT'
 import Foundation
 import CoreGraphics
