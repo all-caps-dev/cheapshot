@@ -11,6 +11,8 @@ stub=$(mktemp -d "${TMPDIR:-/tmp}/test-check-test-floors.XXXXXX")
 bad=scripts/test-floors/redaction/ZZTypoTests
 misnamed=scripts/test-floors/redaction/ZZMisnamedTest
 trap 'rm -rf "${stub:?}"; rm -f "${bad:?}" "${misnamed:?}"' EXIT
+# dash (/bin/sh on Ubuntu) skips the EXIT trap when a signal kills it; turn signals into an exit.
+trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 # The stub swift prints $STUB_LOG and exits $STUB_EXIT; the stub uname reports Darwin.
 printf '#!/bin/sh\ncat "$STUB_LOG"\nexit "${STUB_EXIT:-0}"\n' >"$stub/swift"
 printf '#!/bin/sh\necho Darwin\n' >"$stub/uname"
@@ -21,8 +23,8 @@ floor_of() { sed 's/#.*//' "$1" | tr -d ' \t\r\n'; }
 
 # make_log <group> <named case> <adjust>: one passing suite block per floor file, each with exactly
 # its floor of tests, plus the named test case passing. <adjust> changes one suite:
-# "Suite:+N" or "Suite:-N" changes its count, "Suite:drop" leaves it out, "Suite:skip" runs one
-# extra test that XCTest reports as skipped, "none" changes nothing.
+# "Suite:+N" or "Suite:-N" changes its count, "Suite:drop" leaves it out, "Suite:skip" reports one
+# of its floor's tests as skipped (so it really ran one under), "none" changes nothing.
 make_log() {
   group="$1"; named="$2"; adjust="$3"; total=0
   : >"$stub/log"
@@ -30,7 +32,7 @@ make_log() {
     s=$(basename "$f"); n=$(floor_of "$f"); skipped=0
     case "$adjust" in
       "$s:drop") continue ;;
-      "$s:skip") n=$((n + 1)); skipped=1 ;;
+      "$s:skip") skipped=1 ;;
       "$s:+"*) n=$((n + ${adjust#*:+})) ;;
       "$s:-"*) n=$((n - ${adjust#*:-})) ;;
     esac
@@ -68,24 +70,26 @@ make_log redact-portable "$gate" OutputNamingTests:-1;        expect fail "a sui
 make_log redact-portable "$gate" FlatPDFWriterTests:drop;     expect fail "a whole suite missing" $p
 make_log redact-portable "$gate" none;                        expect fail "swift test exited 1" $p 1
 make_log redact-portable "RedactOutcomeTests.testOther" none; expect fail "the three-gate test did not pass" $p
-# A skipped test does not count toward a floor: one extra test that skips, one real one missing.
+# A skipped test does not count toward a floor: XCTest reports floor tests executed, one skipped.
 make_log redact-portable "$gate" BlankCheckTests:skip
-sed "s/Executed 6 tests, with 1 tests skipped/Executed 5 tests, with 1 tests skipped/" "$stub/log" >"$stub/log2" && mv "$stub/log2" "$stub/log"
 expect fail "a skipped test counted toward a floor" $p
 
 # A floor file must hold one whole number, so a typo cannot turn a floor into 0.
 make_log redaction "$golden" none
 printf "Test Suite 'ZZTypoTests' passed at 2026-12-03 00:00:01.000.\n\t Executed 10 tests, with 0 failures (0 unexpected) in 1.0 (1.0) seconds\n" >>"$stub/log"
-for v in 1O '' '-3'; do
-  printf '%s\n' "$v" >"$bad"
+for v in 1O '' '-3' '1 5' '1\n5'; do
+  printf '%b\n' "$v" >"$bad"
   expect fail "a floor file holding '$v'" $r
 done
 rm -f "${bad:?}"
 
-# A floor file whose name does not end in Tests fails instead of dropping its suite silently.
+# A floor file whose name does not end in Tests fails instead of dropping its suite silently. The
+# log runs that suite in full, so only the name check can fail it.
 make_log redaction "$golden" none
+printf "Test Suite 'ZZMisnamedTest' passed at 2026-12-03 00:00:01.000.\n\t Executed 10 tests, with 0 failures (0 unexpected) in 1.0 (1.0) seconds\n" >>"$stub/log"
 printf '5\n' >"$misnamed"
 expect fail "a floor file named without the Tests ending" $r
+/usr/bin/grep -q 'not a test class name ending in Tests' "$stub/out" || { echo "FAIL: misnamed floor file failed for another reason"; fail=1; }
 rm -f "${misnamed:?}"
 
 [ "$fail" -eq 0 ] || exit 1

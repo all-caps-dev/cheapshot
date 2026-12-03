@@ -19,7 +19,9 @@ floors_list() {
       *) bad=1 ;;
     esac
     [ -z "$bad" ] || { echo "FAIL: floor file name $s is not a test class name ending in Tests" >&2; return 1; }
-    n=$(sed 's/#.*//' "$f" | tr -d ' \t\r\n')
+    # Blanks between two numbers stay as one space, so "1 5" or two number lines fail below
+    # instead of reading as 15.
+    n=$(sed 's/#.*//' "$f" | tr -s ' \t\r\n' '    ' | sed 's/^ //; s/ $//')
     case "$n" in ''|0*|*[!0-9]*) echo "FAIL: $f must hold one whole number from 1, holds '$n'" >&2; return 1 ;; esac
     echo "$s $n"
   done
@@ -44,13 +46,16 @@ suite_count() {
 }
 
 # floors_short <floors list> <log>: prints each suite's count against its floor, then a last line
-# "short: <suites under their floor>" (empty after the colon when none is).
+# "short: <suites under their floor>" (empty after the colon when none is). A suite over its floor
+# gets a note: until the floor is raised, its extra tests can be deleted without failing the gate.
 floors_short() {
   short=""
   while read -r suite floor; do
     [ -n "$suite" ] || continue
     ran=$(suite_count "$suite" "$2")
-    echo "   $suite: ran $ran, floor $floor"
+    note=""
+    [ "$ran" -le "$floor" ] || note=" (over: raise the floor to $ran to guard the new tests)"
+    echo "   $suite: ran $ran, floor $floor$note"
     [ "$ran" -ge "$floor" ] || short="$short $suite($ran<$floor)"
   done <<EOF
 $1
