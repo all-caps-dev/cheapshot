@@ -507,6 +507,23 @@ extension OptionsTests {
         }
     }
 
+    // CHE-274: an RGI flag tag sequence (U+1F3F4, gbeng, gbsct or gbwls in tag letters, U+E007F)
+    // is accepted in a file name and in --out-dir; a malformed one is still refused in all three spots.
+    func testRedactAcceptsFlagTagSequencesOnly() throws {
+        func tags(_ code: String) -> String {
+            String(String.UnicodeScalarView(code.unicodeScalars.map { Unicode.Scalar(0xE0000 + $0.value)! }))
+        }
+        let england = "\u{1F3F4}" + tags("gbeng") + "\u{E007F}"
+        let name = "team " + england + ".png"
+        XCTAssertEqual(try redact(["--beside", name]).redact.paths, [name])
+        XCTAssertEqual(try redact(["--out-dir", "/tmp/" + england, "a.png"]).redact.destination, .outDir("/tmp/" + england))
+        XCTAssertEqual(try redact(["--out-dir", "o", "--", name]).redact.paths, [name])
+        let unterminated = "\u{1F3F4}" + tags("gbeng")
+        assertUsage(["--beside", "a" + unterminated + ".png"], contains: "tag characters")
+        assertUsage(["--out-dir", "/tmp/" + unterminated, "a.png"], contains: "tag characters")
+        assertUsage(["--out-dir", "o", "--", "a" + unterminated + ".png"], contains: "tag characters")
+    }
+
     // CHE-138, Ryan's pick A: format characters other than the bidi overrides and isolates, the
     // deprecated format controls and the tag characters are accepted, in a file name and in --out-dir. A zero-width joiner in a joined emoji is the
     // common real case this unblocks; U+200C and U+FEFF are pinned the same way. One case each.
