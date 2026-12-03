@@ -5,3 +5,5 @@ DB_PASSWORD='qhp_8z8qw8KwXKoc⟦⟧QQP3RFsun9F0abcdEFGH1234 and-the-rest-of-it-9
 DB_PASSWORD='ghp_8z8qw8KwXKoc⟦⟧QQP3RFsun9F0abcdEFGH1234 and-the-rest-of-it-9'
 (token=ghp_8z8qw8KwXKoc⟦⟧QQP3RFsun9F0abcdEFGH1234)
 token: ghp_8z8qw8KwXKoc⟦⟧QQP3RFsun9F0abcdEFGH1234.
+password: "AKIAIOSF⟦⟧ODNN7EXAMPLE hunter2-Winter-2026"
+token="Bearer abcdefgh⟦⟧ijklmnop1234 hunter2-Winter-2026"

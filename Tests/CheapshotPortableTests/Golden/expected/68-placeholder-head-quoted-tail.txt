@@ -5,3 +5,5 @@ DB_PASSWORD='[SECRET]'
 DB_PASSWORD='[SECRET]'
 (token=[GITHUB_PAT])
 token: [GITHUB_PAT].
+password: "[SECRET]"
+token="[SECRET]"
