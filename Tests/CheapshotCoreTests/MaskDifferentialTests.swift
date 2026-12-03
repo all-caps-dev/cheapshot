@@ -431,10 +431,10 @@ final class MaskDifferentialTests: XCTestCase {
             // 2 holds to main's unblanked answer. Main, blanked, never read the original at
             // confidence 0: it painted the checked lines only, then read a copy only it made, where a
             // span across a faint line can match. So it can paint boxes its own healthy read never
-            // would. Those runs are counted and printed (`firstRerunLessThanBlankedMain`), not
-            // losses: against main's healthy read the branch paints the same. On phantom pages the
-            // branch may also lose no `.redacted` box against main's unblanked run. Against main
-            // blanked the count is printed and reported, not asserted: on seed 152 a fenced phantom
+            // would. Those runs are counted (`firstRerunLessThanBlankedMain`), not losses: against
+            // main's healthy read the branch paints the same. On phantom pages the branch may also
+            // lose no `.redacted` box against main's unblanked run. Against main blanked the count
+            // is held to its pinned bound in `check` (CHE-215), never required to be zero: on seed 152 a fenced phantom
             // page has blanked main paint the checked lines `.redacted` from the checked read alone,
             // boxes main's own unblanked read paints `.lowConfidence` or not at all, while the
             // branch equals main's unblanked copy exactly.
