@@ -51,7 +51,7 @@ final class JPEGExitTests: XCTestCase {
 
     /// The stripped encode the exit compares against.
     static func reference(_ canvas: CGImage, _ quality: Double) throws -> Data {
-        try MetadataScrubJPEG.strip(try JPEGExit.encode(canvas, quality: quality))
+        try MetadataScrubJPEG.strip(try JPEGExit.encode(canvas, quality: quality), keepingICC: false)
     }
 
     /// (marker, offset of its FF, one past its end) for each segment up to and including SOS.
@@ -66,11 +66,11 @@ final class JPEGExitTests: XCTestCase {
         return out
     }
 
-    /// The old gates, the most the engine's exit checks today plus the #76 walk: strip, then
-    /// `MetadataScrubJPEG.check`, then `JPEGScanVerifier.verify`. Returns the stripped bytes when
-    /// all three pass, else nil.
+    /// The old gates, the most the engine's exit checks today plus the #76 walk: strip (dropping
+    /// ICC, CHE-183), then `MetadataScrubJPEG.check`, then `JPEGScanVerifier.verify`. Returns the
+    /// stripped bytes when all three pass, else nil.
     static func oldGates(_ candidate: Data) -> Data? {
-        guard let s = try? MetadataScrubJPEG.strip(candidate), MetadataScrubJPEG.check(s).isEmpty,
+        guard let s = try? MetadataScrubJPEG.strip(candidate, keepingICC: false), MetadataScrubJPEG.check(s).isEmpty,
               (try? JPEGScanVerifier.verify(s)) != nil else { return nil }
         return s
     }
@@ -149,6 +149,51 @@ final class JPEGExitTests: XCTestCase {
             }
         }
         print("JPEGExit honest encodes accepted: \(checked)")
+    }
+
+    /// CHE-183 / CHE-200: the exit drops ICC APP2 before the scan walk. A candidate carrying a
+    /// whole ICC profile (here ImageIO's own gray profile, spliced in after JFIF) is accepted, and
+    /// what leaves is the reference: no APP2, no profile byte. The output decodes to the same
+    /// sRGB pixels as the raw ImageIO encode, so dropping the profile changes no colour.
+    func testCandidateWithICCProfileIsAcceptedWithTheProfileDropped() throws {
+        let gray = try Self.otherCanvas(64, 48, space: CGColorSpace.genericGrayGamma2_2, components: 1, bits: 8,
+                                        info: CGImageAlphaInfo.none.rawValue)
+        let grayStripped = [UInt8](try MetadataScrubJPEG.strip(try JPEGExit.encode(gray, quality: RedactDefaults.quality)))
+        let app2 = try XCTUnwrap(Self.segments(grayStripped).first { $0.marker == 0xE2 }, "ImageIO wrote no gray profile")
+        let profile = Array(grayStripped[app2.at..<app2.end])
+        for (w, h, seed) in [(1, 1, UInt32?.none), (37, 23, 145), (300, 200, 7)] {
+            let canvas = try Self.canvas(w, h, seed: seed, paint: [CGRect(x: 0, y: 0, width: w / 2, height: h / 2)])
+            let q = RedactDefaults.quality
+            let raw = try JPEGExit.encode(canvas, quality: q)
+            let reference = try Self.reference(canvas, q)
+            XCTAssertNil(reference.range(of: Data("ICC_PROFILE".utf8)), "\(w)x\(h): reference carries ICC")
+            var withICC = [UInt8](reference)
+            let jfif = try XCTUnwrap(Self.segments(withICC).first { $0.marker == 0xE0 })
+            withICC.insert(contentsOf: profile, at: jfif.end)
+            XCTAssertEqual(MetadataScrubJPEG.check(Data(withICC)), [], "\(w)x\(h): plain check should accept the spliced profile")
+            let out = try JPEGExit.sealed(Data(withICC), canvas: canvas, quality: q)
+            XCTAssertEqual(out, reference, "\(w)x\(h)")
+            XCTAssertNil(out.range(of: Data("ICC_PROFILE".utf8)), "\(w)x\(h): profile left")
+            XCTAssertNoThrow(try JPEGScanVerifier.verify(out), "\(w)x\(h)")
+            XCTAssertEqual(try Self.decodedSRGB(out), try Self.decodedSRGB(raw), "\(w)x\(h): colours changed")
+        }
+    }
+
+    /// The JPEG decoded by ImageIO and drawn into an 8-bit RGBX sRGB buffer.
+    static func decodedSRGB(_ jpeg: Data) throws -> [UInt8] {
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(jpeg as CFData, nil))
+        let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        var pixels = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        let drew = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let ctx = CGContext(data: buffer.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8,
+                                      bytesPerRow: image.width * 4, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            return true
+        }
+        XCTAssertTrue(drew)
+        return pixels
     }
 
     /// The canvas check permits premultiplied or skipped alpha in either position and leaves byte
@@ -286,8 +331,9 @@ final class JPEGExitTests: XCTestCase {
 
     // MARK: - The canvas and the quality
 
-    /// CHE-187: a gray canvas never reaches the APP2-refusing walk; it is refused first. So is
-    /// any canvas that is not 8-bit, 4-channel sRGB with premultiplied or no alpha.
+    /// CHE-187: a gray canvas is refused by name, as is any canvas that is not 8-bit, 4-channel
+    /// sRGB with premultiplied or no alpha (the engine's canvas is sRGB; CHE-183 drops ICC, so the
+    /// refusal is about the canvas, not the gray encode's profile).
     func testCanvasThatIsNotEightBitSRGBIsRefused() throws {
         let gray = try Self.otherCanvas(64, 48, space: CGColorSpace.genericGrayGamma2_2, components: 1, bits: 8,
                                         info: CGImageAlphaInfo.none.rawValue)

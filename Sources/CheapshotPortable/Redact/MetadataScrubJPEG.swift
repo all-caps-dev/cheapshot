@@ -54,15 +54,26 @@ public enum MetadataScrubJPEG {
     /// Removes what ImageIO adds. Throws on anything it does not fully understand; never returns
     /// its input for bad data. The bytes it returns always pass `check` (rule 16).
     public static func strip(_ data: Data) throws -> Data {
-        try strip(data, verifiedBy: check)
+        try strip(data, keepingICC: true, verifiedBy: check)
+    }
+
+    /// `strip`, and with `keepingICC: false` the one whole ICC profile plain `strip` keeps goes
+    /// too, so no APP2 segment is left at all (CHE-183, CHE-200). The redact lane's JPEG exit uses
+    /// this before `JPEGScanVerifier.verify`, which refuses any APP2: ImageIO writes an ICC
+    /// profile into gray (and Display P3) encodes, and its up to 8,192 bytes are checked only for
+    /// a size field and "acsp", so they are a free channel there. Dropping it removes bytes and
+    /// adds none; the output passes `check` like plain strip's. Colour: an untagged JPEG is read as
+    /// sRGB, so for the lane's sRGB canvas nothing changes (and ImageIO writes no profile there).
+    public static func strip(_ data: Data, keepingICC: Bool) throws -> Data {
+        try strip(data, keepingICC: keepingICC, verifiedBy: check)
     }
 
     /// The real strip. `verify` is `check` in production; tests pass a checker that always objects,
     /// to prove the self-check below is wired in and makes strip throw.
-    static func strip(_ data: Data, verifiedBy verify: (Data) -> [Violation]) throws -> Data {
+    static func strip(_ data: Data, keepingICC: Bool = true, verifiedBy verify: (Data) -> [Violation]) throws -> Data {
         let bytes = [UInt8](data)   // copy into an array so offsets start at 0 even for a Data slice
         var pieces: [Piece] = []
-        try walk(bytes, into: &pieces)
+        try walk(bytes, into: &pieces, keepingICC: keepingICC)
 
         // A fresh buffer built only from the kept pieces. Fill bytes between segments are not in
         // any piece, so they are not copied either.
@@ -137,7 +148,9 @@ public enum MetadataScrubJPEG {
 
     /// Walks the whole input, appending each piece as it is understood, and throws at the first
     /// thing outside the grammar. `pieces` is inout so `check` keeps what came before a throw.
-    static func walk(_ b: [UInt8], into pieces: inout [Piece]) throws {
+    /// `keepingICC: false` (strip only, never `check`) drops the ICC chunks even when they form one
+    /// profile.
+    static func walk(_ b: [UInt8], into pieces: inout [Piece], keepingICC: Bool = true) throws {
         guard b.count >= 2, b[0] == 0xFF, b[1] == 0xD8 else { throw ScrubError.notJPEG }
         pieces.append(Piece(range: 0..<2, marker: 0xD8, dropped: nil))
 
@@ -247,7 +260,7 @@ public enum MetadataScrubJPEG {
                 frames += 1
                 guard frames == 1 else { throw ScrubError.malformed(offset: at) }   // two frames
                 // No ICC chunk is kept after this point, so the set is complete: judge it whole.
-                if !isOneICCProfile(iccChunks, in: b) {
+                if !keepingICC || !isOneICCProfile(iccChunks, in: b) {
                     for chunk in iccChunks { pieces[chunk.piece].dropped = .segment }
                 }
                 // Nf components, at least 1; the header is 8 + 3 * Nf bytes long.
