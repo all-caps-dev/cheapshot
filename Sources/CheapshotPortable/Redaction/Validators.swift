@@ -336,40 +336,59 @@ public enum Validators {
     }
 
     /// The veto for SECRET's prose form (`the token is <v>`, CHE-131). With no `=` or `:` the key
-    /// word is weaker evidence, so on top of ``secretValue(_:)`` the value, less any trailing
-    /// sentence punctuation (`.,;:!?)`), needs 8 or more characters with a letter and a digit,
-    /// and technical words common in prose are refused:
-    /// - a number glued to a word: `86400s`, `12chars`, `8characters`;
-    /// - a word with hyphenated letter suffixes: `base64url-encoded`, `RS256-signed`, `2048-bit`;
-    /// - hyphen-joined parts that are each short (6 characters or fewer) or a technical word:
-    ///   `gpt-4o-mini`, `ChaCha20-Poly1305`;
+    /// word is weaker evidence, so on top of ``secretValue(_:)`` the value (the rule already
+    /// leaves trailing `.,;:)` outside it) needs 8 or more characters with a letter and a digit,
+    /// and technical words common in prose are refused. Each veto is narrow, so a password that
+    /// only looks like one (`v3ryS3cret`, `1234qwer`, `hupvEw-8nyrba-cyrqok`) is still caught:
+    /// - a short number glued to a lowercase word: `8characters`, `3600seconds`;
+    /// - lowercase words with hyphenated letter suffixes, or a technical word with them:
+    ///   `base64url-encoded`, `node18-compatible`, `RS256-signed`;
+    /// - parts joined by `-` or `/` that are all technical words (`ChaCha20-Poly1305`,
+    ///   `HS512/RS256`), or, with no uppercase letter, all 6 characters or fewer, technical or
+    ///   digits, with a letters-only part among them (`gpt-4o-mini`, `claude-3-5-sonnet-20241022`);
     /// - a format, algorithm, curve or version word: `base64url`, `utf8mb4`, `node18`,
     ///   `secp256k1`, `prime256v1`, `OAuth2.0`;
-    /// - a hex literal: `0x1234abcd`.
-    /// The redaction still covers the punctuation, as for SECRET (a password can end in ".").
-    public static func proseSecretValue(_ s: String) -> Bool {
-        guard secretValue(s) else { return false }
-        var t = Substring(s)
-        while let last = t.last, ".,;:!?)".contains(last) { t = t.dropLast() }
-        let v = String(t)
-        guard v.count >= 8,
+    /// - a short hex literal (`0x1234abcd`; 41 or more hex digits read as a key), a size such as
+    ///   `1024x768`, an ssh key file name (`id_ed25519`), a key or config file (`key1.pem`) or a function
+    ///   call (`getToken2()`, which reaches here as `getToken2(`).
+    public static func proseSecretValue(_ v: String) -> Bool {
+        guard secretValue(v), v.count >= 8,
               v.contains(where: { $0.isASCII && $0.isLetter }),
               v.contains(where: { $0.isASCII && $0.isNumber }) else { return false }
-        if fullMatch(#"\d+[A-Za-z]+"#, v) { return false }
-        if fullMatch(#"[A-Za-z0-9]+(?:-[A-Za-z]{2,})+"#, v) { return false }
+        if proseVetoShapes.contains(where: { fullMatch($0, v, caseInsensitive: false) }) { return false }
         if fullMatch(proseTechnicalWord, v, caseInsensitive: true) { return false }
-        if v.contains("-"), v.split(separator: "-").allSatisfy({
-            $0.count <= 6 || fullMatch(proseTechnicalWord, String($0), caseInsensitive: true)
-        }) { return false }
-        if fullMatch(#"0x[0-9A-Fa-f]+"#, v) { return false }
+        func technical(_ p: Substring) -> Bool { fullMatch(proseTechnicalWord, String(p), caseInsensitive: true) }
+        let hasUpper = v.contains(where: { $0.isASCII && $0.isUppercase })
+        if fullMatch(#"[A-Za-z0-9]+(?:-[A-Za-z]{2,})+"#, v),
+           !hasUpper || technical(v.split(separator: "-")[0]) { return false }
+        let parts = v.split(whereSeparator: { $0 == "-" || $0 == "/" })
+        if parts.count > 1, parts.allSatisfy(technical) { return false }
+        if !hasUpper, v.contains("-"), !v.contains("/") {
+            let hy = v.split(separator: "-")
+            if hy.allSatisfy({ $0.count <= 6 || technical($0) || $0.allSatisfy(\.isNumber) }),
+               hy.contains(where: { $0.allSatisfy(\.isLetter) }) { return false }
+        }
         return true
     }
 
+    /// Whole-value shapes ``proseSecretValue(_:)`` refuses, matched case-sensitively.
+    static let proseVetoShapes = [
+        #"\d{1,4}[a-z]{5,}"#,                                  // 8characters, 3600seconds
+        #"0x[0-9A-Fa-f]{1,40}"#,                                // a hex literal, not a 64-hex key
+        #"\d{2,5}x\d{2,5}"#,                                   // 1024x768
+        #"[A-Za-z_][A-Za-z0-9_.]*\("#,                          // a call, getToken2( from getToken2()
+        #"id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?"#,             // ssh key file names
+        #"[A-Za-z0-9_\-]+\.(?:pem|key|pub|crt|cer|der|p12|pfx|jks|json|ya?ml|txt|toml|ini|conf)"#,
+    ]
+
     /// A format, algorithm, curve, encoding or runtime name and its number, as prose names them
     /// after "the token is" (`base64url`, `sha256sum`, `utf8mb4`, `node18`, `secp256k1`,
-    /// `prime256v1`, `chacha20`, `poly1305`, `oauth2.0`). Used by ``proseSecretValue(_:)`` only.
-    private static let proseTechnicalWord =
-        #"(?:base|sha|md|utf|ucs|rsa|aes|des|hs|rs|es|ps|ed|crc|int|uint|float|ipv|http|tls|ssl|x|arm|node|python|py|v|secp|sect|prime|brainpoolp|curve|chacha|xchacha|poly|salsa|blake|oauth|pbkdf|argon)\d+(?:[A-Za-z]+\d*)*(?:\.\d+)*"#
+    /// `prime256v1`, `chacha20`, `poly1305`, `oauth2.0`). After the number only one short tail
+    /// is allowed (up to 3 letters and digits: `url`, `mb4`, `k1`, `sum`), so a password that
+    /// starts like one (`v3ryS3cret`, `md5aK29fLqP`, `x7Yq9Lm2pQ`) is not refused.
+    /// Used by ``proseSecretValue(_:)`` only; matched case-insensitively.
+    static let proseTechnicalWord =
+        #"(?:base|sha|md|utf|ucs|rsa|aes|des|hs|rs|es|ps|ed|crc|int|uint|float|ipv|http|tls|ssl|x|arm|node|python|py|v|secp|sect|prime|brainpoolp|curve|chacha|xchacha|poly|salsa|xsalsa|blake|oauth|pbkdf|argon)\d+(?:[a-z]{1,3}\d*)?(?:\.\d+)*"#
 
     /// Shannon entropy, bits per character.
     public static func entropy(_ s: String) -> Double {

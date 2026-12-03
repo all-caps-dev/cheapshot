@@ -160,4 +160,27 @@ final class ValidatorsTests: XCTestCase {
         XCTAssertTrue(Validators.secretValue("horse_battery.staple"))  // "_" alone: passphrase
         XCTAssertTrue(Validators.secretValue("my_secret.phrase"))
     }
+    // CHE-131 review: the prose veto refuses technical words, not passwords that resemble them.
+    func testProseSecretValue() {
+        for v in ["v3ryS3cret", "x7Yq9Lm2pQ", "es9fKw2LpZ", "md5aK29fLqP", "int8Xq9Lm2pQ7",
+                  "1234qwer", "2024Winter", "hupvEw-8nyrba-cyrqok", "Kq9-Lm2-Xp7-Wz4",
+                  "ab12-cd34-ef56-gh78", "Winter2024-rocks", "Tr0ub4dor-horse", "Summer1!",
+                  "0x4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318"] {
+            XCTAssertTrue(Validators.proseSecretValue(v), v)
+        }
+        for v in ["8characters", "3600seconds", "base64url", "utf8mb4", "sha256sum", "node18",
+                  "secp256k1", "OAuth2.0", "base64url-encoded", "RS256-signed", "node18-compatible",
+                  "gpt-4o-mini", "ChaCha20-Poly1305", "XSalsa20-Poly1305", "HS512/RS256",
+                  "claude-3-5-sonnet-20241022", "0x1234abcd5678", "1024x768", "id_ed25519",
+                  "key1.pem", "getToken2(", "abc12"] {
+            XCTAssertFalse(Validators.proseSecretValue(v), v)
+        }
+    }
+
+    // PR #23 again: compile the prose veto's patterns strictly too.
+    func testProseShapesAreValidICU() {
+        for p in Validators.proseVetoShapes + [Validators.proseTechnicalWord] {
+            XCTAssertNoThrow(try NSRegularExpression(pattern: p), p)
+        }
+    }
 }

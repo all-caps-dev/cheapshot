@@ -104,7 +104,8 @@ final class RedactionGapTests: XCTestCase {
         // Control: the same value after a separator is caught, with and without the period.
         XCTAssertEqual(Redactor().redact("token: \(value).").text, "token: [SECRET]")
         XCTAssertEqual(Redactor().redact("token: \(value)").text, "token: [SECRET]")
-        XCTAssertEqual(Redactor().redact("the token is \(value).").text, "the token is [SECRET]")
+        // The prose form leaves sentence punctuation outside the redaction (CHE-131 review).
+        XCTAssertEqual(Redactor().redact("the token is \(value).").text, "the token is [SECRET].")
         XCTAssertEqual(Redactor().redact("the token is \(value)").text, "the token is [SECRET]")
     }
 

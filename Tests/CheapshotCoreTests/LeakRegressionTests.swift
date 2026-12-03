@@ -393,4 +393,16 @@ final class LeakRegressionTests: XCTestCase {
             }
         }
     }
+    // CHE-131 review: the prose SECRET value has no length cap (a 256 cap leaked the tail of a
+    // longer value) and no counted loop, so a run of hundreds of thousands of characters after
+    // `the token is` neither leaks its tail nor overflows ICU's stack and silences later secrets.
+    func testLongProseSecretRunIsCoveredAndDoesNotStopLaterSecret() {
+        for n in [300, 400_000] {
+            let run = String(repeating: "aB3dE5fG7h", count: n / 10)
+            let later = "Tr0ub4" + "dor&3"
+            let out = r.redact("The token is " + run + " ok\nThe password is " + later).text
+            XCTAssertFalse(out.contains("aB3dE5fG7h"), "n=\(n): \(out.prefix(80))")
+            XCTAssertTrue(out.hasSuffix("\nThe password is [SECRET]"), "n=\(n): \(out.suffix(80))")
+        }
+    }
 }
