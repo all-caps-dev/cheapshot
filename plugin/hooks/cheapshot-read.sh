@@ -630,15 +630,16 @@ fi
 # cs_err never reaches the caller.
 cs_read() {
   # Flags an older binary may not know, dropped one at a time on its exact refusal: --all-rules
-  # (before 0.6.5) and --session (before the ledger session tag). Dropping --session only costs
-  # the ledger line its caller id.
-  cs_all=--all-rules cs_sess=$raw_sid
+  # (before 0.6.5), --session (before the ledger session tag) and --via (before CHE-94). Dropping
+  # --session only costs the ledger line its caller id; dropping --via only costs it its `via`,
+  # and a line with none counts as a real saving, which is what a Read hook line is (CHE-271).
+  cs_all=--all-rules cs_sess=$raw_sid cs_via=read_hook
   while :; do
     if [ "$errf" = /dev/null ]; then
-      { cs_err=$(bounded cheapshot ${cs_all:+"$cs_all"} ${cs_sess:+--session} ${cs_sess:+"$cs_sess"} "$@" 2>&1 >&3 3>&-); } 3>&1
+      { cs_err=$(bounded cheapshot ${cs_all:+"$cs_all"} ${cs_sess:+--session} ${cs_sess:+"$cs_sess"} ${cs_via:+--via} ${cs_via:+"$cs_via"} "$@" 2>&1 >&3 3>&-); } 3>&1
       rc=$?
     else
-      bounded cheapshot ${cs_all:+"$cs_all"} ${cs_sess:+--session} ${cs_sess:+"$cs_sess"} "$@" 2>"$errf"
+      bounded cheapshot ${cs_all:+"$cs_all"} ${cs_sess:+--session} ${cs_sess:+"$cs_sess"} ${cs_via:+--via} ${cs_via:+"$cs_via"} "$@" 2>"$errf"
       rc=$?
       cs_err=$(cat "$errf" 2>/dev/null)
     fi
@@ -648,6 +649,9 @@ cs_read() {
     fi
     if [ -n "$cs_sess" ] && printf '%s\n' "$cs_err" | /usr/bin/grep -qx 'cheapshot: unknown option --session'; then
       cs_sess=; continue
+    fi
+    if [ -n "$cs_via" ] && printf '%s\n' "$cs_err" | /usr/bin/grep -qx 'cheapshot: unknown option --via'; then
+      cs_via=; continue
     fi
     break
   done

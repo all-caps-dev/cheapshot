@@ -227,6 +227,7 @@ export function createServer(): McpServer {
       title: "Tokens saved so far",
       description:
         "Cumulative savings from the cheapshot ledger: runs, inputs, image tokens, text tokens, saved, redactions, percent. " +
+        "The text quotes real savings (saved_real, percent_real), which leave out text added beside a pasted image. " +
         "Pass by_mode to split the same window into video, image and pdf. Do that before quoting the total as money: " +
         "a screenshot is spend that would really have been paid, a video frame is one of thousands nobody was going to " +
         "upload individually, and in a typical ledger the video share is most of the total. " +
@@ -244,9 +245,15 @@ export function createServer(): McpServer {
       catch (e) { return errorResult(e instanceof Error ? e.message : String(e)); }
       const payload = parsePayload(run.stdout);
       if (run.code !== 0 || payload === undefined) return errorResult(run.stderr.trim() || `cheapshot exited ${run.code}`);
-      const s = payload as { saved?: number; percent?: number; runs?: number; inputs?: number; days?: number; window_days?: number };
+      const s = payload as { saved?: number; percent?: number; saved_real?: number; percent_real?: number;
+                             runs?: number; inputs?: number; days?: number; window_days?: number };
       const window = s.window_days !== undefined ? `last ${s.window_days} days` : "all time";
-      let text = `cheapshot saved ${s.saved ?? 0} tokens (${s.percent ?? 0}%) over ${s.runs ?? 0} runs and ${s.inputs ?? 0} inputs, ${window}.`;
+      // CHE-271: the headline is real savings. saved_real and percent_real leave out the text a
+      // prompt hook adds beside a pasted image (the pixels still went to the model). A binary
+      // from before the split prints neither, so fall back to saved and percent.
+      const saved = s.saved_real ?? s.saved ?? 0;
+      const percent = s.percent_real ?? s.percent ?? 0;
+      let text = `cheapshot saved ${saved} tokens (${percent}%) over ${s.runs ?? 0} runs and ${s.inputs ?? 0} inputs, ${window}.`;
       // An older binary ignores --by-mode and prints no `modes`, so the split is reported only
       // when it is really there rather than asserted from the flag.
       const modes = payload.modes as Array<Record<string, unknown>> | undefined;

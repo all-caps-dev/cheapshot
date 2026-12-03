@@ -259,3 +259,24 @@ test("run: a timed-out binary that ignores SIGTERM is killed after the grace per
     delete process.env.FAKE_TERM_IGNORE;
   }
 });
+
+// CHE-271: --via takes a value, so the retry drops the flag and its value together.
+test("run: a binary without --via is retried once without the --via pair", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "cs-mcp-")), "argv.log");
+  process.env.FAKE_LOG = log;
+  process.env.FAKE_NOVIA = "1";
+  process.env.FAKE_OLD = "1";
+  try {
+    const r = await runCheapshot(["--json", "--all-rules", "--via", "mcp", "/tmp/shot.png"]);
+    assert.equal(r.code, 0);
+    const calls = fs.readFileSync(log, "utf8").trim().split("\n");
+    assert.equal(calls.length, 3);
+    assert.equal(calls[2], "--json /tmp/shot.png");
+  } finally {
+    delete process.env.FAKE_LOG;
+    delete process.env.FAKE_NOVIA;
+    delete process.env.FAKE_OLD;
+  }
+});

@@ -216,7 +216,7 @@ test("cheapshot_ocr newest: the real run gets the probed paths, not --newest", a
     const calls = fs.readFileSync(log, "utf8").trim().split("\n");
     assert.equal(calls.length, 2);
     assert.match(calls[0], /--no-ledger --pages 1-1 --newest \/tmp\/inbox 2$/);
-    assert.equal(calls[1], "--json --all-rules --no-text-files /tmp/report.pdf");
+    assert.equal(calls[1], "--json --all-rules --via mcp --no-text-files /tmp/report.pdf");
   } finally {
     delete process.env.FAKE_PAGES;
     delete process.env.FAKE_LOG;
@@ -292,7 +292,7 @@ test("cheapshot_ocr: a pdf probe sends no -- marker, so older binaries still wor
     await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/report.pdf"] } });
     const calls = fs.readFileSync(log, "utf8").trim().split("\n");
     assert.equal(calls[0], "--json --all-rules --no-text-files --no-ledger --pages 1-1 /tmp/report.pdf");
-    assert.equal(calls[1], "--json --all-rules --no-text-files /tmp/report.pdf");
+    assert.equal(calls[1], "--json --all-rules --via mcp --no-text-files /tmp/report.pdf");
   } finally {
     delete process.env.FAKE_PAGES;
     delete process.env.FAKE_LOG;
@@ -325,7 +325,7 @@ test("cheapshot_ocr: raw with CHEAPSHOT_ALLOW_RAW=1 reaches the binary as --raw"
     const c = await connected();
     const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/shot.png"], raw: true } })) as ToolResult;
     assert.equal(r.isError ?? false, false);
-    assert.equal(fs.readFileSync(log, "utf8").trim(), "--json --all-rules --raw --no-text-files /tmp/shot.png");
+    assert.equal(fs.readFileSync(log, "utf8").trim(), "--json --all-rules --via mcp --raw --no-text-files /tmp/shot.png");
   } finally {
     delete process.env.FAKE_LOG;
     delete process.env.CHEAPSHOT_ALLOW_RAW;
@@ -450,5 +450,50 @@ test("cheapshot_video: an empty transcript is not judged by the image OCR status
     assert.equal(r.isError ?? false, false);
   } finally {
     delete process.env.FAKE_RAW;
+  }
+});
+
+// CHE-271: every read tags its ledger line --via mcp, and the probe (--no-ledger) carries none.
+test("cheapshot_ocr and cheapshot_video tag their run --via mcp", async () => {
+  const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "cheapshot-mcp-")), "argv.log");
+  process.env.FAKE_LOG = log;
+  try {
+    const c = await connected();
+    await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/shot.png"] } });
+    await c.callTool({ name: "cheapshot_video", arguments: { path: "/tmp/s.mp4" } });
+    assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"),
+      ["--json --all-rules --via mcp --no-text-files /tmp/shot.png", "--json --all-rules --via mcp --video /tmp/s.mp4"]);
+  } finally {
+    delete process.env.FAKE_LOG;
+  }
+});
+
+// CHE-271: a binary from before --via still reads; the run goes again without the --via pair.
+test("cheapshot_ocr on a binary without --via retries once without the pair", async () => {
+  const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "cheapshot-mcp-")), "argv.log");
+  process.env.FAKE_LOG = log;
+  process.env.FAKE_NOVIA = "1";
+  try {
+    const c = await connected();
+    const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/shot.png"] } })) as ToolResult;
+    assert.equal(r.isError ?? false, false);
+    assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"),
+      ["--json --all-rules --via mcp --no-text-files /tmp/shot.png", "--json --all-rules --no-text-files /tmp/shot.png"]);
+  } finally {
+    delete process.env.FAKE_LOG;
+    delete process.env.FAKE_NOVIA;
+  }
+});
+
+// CHE-271: the headline counts real savings only; text added beside a pasted image is left out.
+test("cheapshot_ledger text reports saved_real and percent_real when the binary has them", async () => {
+  process.env.FAKE_SPLIT = "1";
+  try {
+    const c = await connected();
+    const r = (await c.callTool({ name: "cheapshot_ledger", arguments: {} })) as ToolResult;
+    assert.match(r.content[0].text ?? "", /^cheapshot saved 30000 tokens \(79%\)/);
+    assert.equal((r.structuredContent as { saved: number }).saved, 41200);
+  } finally {
+    delete process.env.FAKE_SPLIT;
   }
 });

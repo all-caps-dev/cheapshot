@@ -11,6 +11,11 @@ fail() { echo "FAIL $1"; fails=$((fails + 1)); }
 out=$(printf '{"model":{"display_name":"Fable"}}' | PATH="$fake:$PATH" sh "$script" 2>/dev/null)
 [ "$out" = "cheapshot: 41.2k saved" ] && pass "formats thousands with one decimal" || fail "formats thousands: got '$out'"
 
+# CHE-271: a binary with the split shows saved_real (pixels really kept from the model), not saved,
+# which also counts text added beside a pasted image. An older binary has no saved_real: saved then.
+out=$(printf '{}' | PATH="$fake:$PATH" FAKE_SPLIT=1 sh "$script" 2>/dev/null)
+[ "$out" = "cheapshot: 30.0k saved" ] && pass "shows saved_real when the binary prints it" || fail "shows saved_real: got '$out'"
+
 log=$(mktemp)
 printf '{}' | PATH="$fake:$PATH" FAKE_LOG="$log" sh "$script" >/dev/null 2>&1
 grep -q -- '--ledger --json --days 7' "$log" && pass "asks for a 7 day window" || fail "asks for a 7 day window: $(cat "$log")"
