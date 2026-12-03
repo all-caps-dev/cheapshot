@@ -76,7 +76,8 @@ public enum JPEGExit {
     /// The premultiplied layouts are trusted to hold colour already scaled by alpha, and this is
     /// not checked: a hand-filled `premultipliedLast` buffer could hold (R,G,B,0) with non-zero
     /// RGB, and byte equality would not see the difference, because both encodes come from that
-    /// same canvas. CGContext-drawn canvases, the engine's, cannot produce it.
+    /// same canvas. Canvases whose pixels come only from CGContext drawing calls, as the engine's
+    /// do, cannot produce it; a buffer filled by hand and wrapped with `CGContext(data:)` can.
     static func isApprovedCanvas(_ canvas: CGImage) -> Bool {
         let alphaLayouts: [CGImageAlphaInfo] = [.premultipliedLast, .premultipliedFirst, .noneSkipLast, .noneSkipFirst]
         guard canvas.bitsPerComponent == 8, canvas.bitsPerPixel == 32, alphaLayouts.contains(canvas.alphaInfo),
