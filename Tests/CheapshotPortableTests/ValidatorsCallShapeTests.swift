@@ -20,7 +20,9 @@ final class ValidatorsCallShapeTests: XCTestCase {
         }
     }
 
-    // A dotted value that starts with a code root reads as a code path.
+    // A dotted value that starts with a code root reads as a code path. This pins the helper
+    // alone: ".env" and "Response.data" pass here (the empty first segment is dropped, the root
+    // check lowercases), but secretValue only asks after a lowercase-first regex they fail.
     func testLooksLikeCodePathAcceptsCodeRoots() {
         for s in ["process.env.DB_PASS", "Response.data", "req", ".env"] {
             XCTAssertTrue(Validators.looksLikeCodePath(s), s)
