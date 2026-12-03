@@ -343,6 +343,17 @@ out=$(input /tmp/report.pdf | FAKE_PAGES=42 run_hook 2>"$err")
 dec=$(printf '%s' "$out" | jq -r '.hookSpecificOutput // empty')
 [ -z "$dec" ] && pass "42 page pdf passes through" || fail "42 page pdf passes through: $out"
 grep -q 'pages' "$err" && grep -q '42' "$err" && pass "big pdf hint names the page count and pages" || fail "big pdf hint: $(cat "$err")"
+
+# 8b. CHE-253: a symlink is typed by its target, as the binary types it. An image-named link to a
+# PDF gets the page probe; an image-named link to a text file is left to the Read.
+fresh
+: > "$TMPDIR/big.pdf"; ln -s "$TMPDIR/big.pdf" "$TMPDIR/x.png"
+input "$TMPDIR/x.png" | FAKE_PAGES=42 run_hook >/dev/null 2>&1
+grep -q -- "--pages 1-1 $TMPDIR/x.png" "$FAKE_LOG" && pass "pdf behind an image-named link gets the page probe" || fail "pdf behind an image-named link: $(cat "$FAKE_LOG")"
+fresh
+printf 'notes' > "$TMPDIR/notes.txt"; ln -s "$TMPDIR/notes.txt" "$TMPDIR/shot.png"
+o=$(input "$TMPDIR/shot.png" | run_hook 2>/dev/null)
+[ -z "$o" ] && [ ! -s "$FAKE_LOG" ] && pass "text behind an image-named link is left to the Read" || fail "text behind an image-named link: out=$o log=$(cat "$FAKE_LOG")"
 grep -q -- '--all-rules --session s1 --json --stats' "$FAKE_LOG" && fail "big pdf never fully run" || pass "big pdf never fully run"
 # Ruling 2: the hint is a systemMessage on stdout and names the Bash escape hatch.
 msg=$(printf '%s' "$out" | jq -r '.systemMessage // empty')

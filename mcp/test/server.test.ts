@@ -257,6 +257,30 @@ test("cheapshot_ocr: flag-shaped paths are an error result and the binary never 
   }
 });
 
+// CHE-253: the binary types a link by its target, so a PDF behind an image-named link is probed
+// for the page cap too; before, x.png -> big.pdf skipped the probe and every page was read.
+// (The fake binary picks its PDF answer from a .pdf argument, so this checks that the probe runs.)
+test("cheapshot_ocr: a pdf behind an image-named link is probed for the page cap", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cheapshot-mcp-"));
+  fs.writeFileSync(path.join(dir, "big.pdf"), "");
+  const link = path.join(dir, "x.png");
+  fs.symlinkSync(path.join(dir, "big.pdf"), link);
+  const log = path.join(dir, "argv.log");
+  process.env.FAKE_LOG = log;
+  try {
+    const c = await connected();
+    await c.callTool({ name: "cheapshot_ocr", arguments: { paths: [link] } });
+    const calls = fs.readFileSync(log, "utf8").trim().split("\n");
+    assert.equal(calls[0], `--json --all-rules --no-text-files --no-ledger --pages 1-1 ${link}`);
+    // A plain image name with no link behind it is still not probed.
+    fs.writeFileSync(log, "");
+    await c.callTool({ name: "cheapshot_ocr", arguments: { paths: [path.join(dir, "plain.png")] } });
+    assert.doesNotMatch(fs.readFileSync(log, "utf8"), /--pages/);
+  } finally {
+    delete process.env.FAKE_LOG;
+  }
+});
+
 test("cheapshot_ocr: a pdf probe sends no -- marker, so older binaries still work", async () => {
   const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "cheapshot-mcp-")), "argv.log");
   process.env.FAKE_PAGES = "3";

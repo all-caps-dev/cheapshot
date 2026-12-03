@@ -97,7 +97,14 @@ path=$(printf '%s' "$input" | jq -r '.tool_input.file_path // empty')
 # .cwd is absent), so they look at the file the Read will open (PR #21 review).
 cwd=$(printf '%s' "$input" | jq -r '.cwd // empty')
 case "$path" in /*) rpath="$path" ;; *) rpath="${cwd:-$PWD}/$path" ;; esac
-ext=$(printf '%s' "${path##*.}" | tr 'A-Z' 'a-z')
+# A symlink is typed by its target, as the binary types it (CHE-253), so x.png -> big.pdf gets the
+# PDF budget and page probe, and shot.png -> notes.txt is left to the Read. A dangling link, or a
+# readlink without -f, falls back to the name, as the binary does.
+tname="$path"
+if [ -L "$rpath" ]; then
+  t=$(readlink -f -- "$rpath" 2>/dev/null) && [ -n "$t" ] && tname="$t"
+fi
+ext=$(printf '%s' "${tname##*.}" | tr 'A-Z' 'a-z')
 # The same image types `cheapshot allow` strips (NOV-117), so an allowed HEIC is rewritten too.
 case "$ext" in png|jpg|jpeg|webp|gif|heic|heif|tif|tiff|bmp|pdf) ;; *) exit 0 ;; esac
 if [ "$ext" = pdf ]; then budget=$pdf_budget; deadline=$((start + budget)); fi
@@ -720,7 +727,7 @@ mask_upgrade="For a copy with its text blacked out, first update cheapshot (brew
 # OCR status is unknown, so an empty one is denied in every mode and one with text is flagged. A
 # x.pdf holding an image result therefore gets the NOV-160 checks. A non-pdf name with a
 # PDF-shaped result never gets the PDF leniency: the binary picks its PDF path by extension
-# (Runner.swift), so a real image result never has .source.pages. That mismatch comes from an odd
+# (Runner.swift; for a symlink, the target's extension, which $ext above also uses, CHE-253), so a real image result never has .source.pages. That mismatch comes from an odd
 # or wrapped binary, not an old one, so it is ambiguous too: ocr=unknown, denied when empty with
 # the generic message (no upgrade advice), and flagged when it has text.
 kind=$(printf '%s' "$out" | jq -r '
@@ -810,7 +817,7 @@ tt=$(printf '%s' "$out" | jq -r '.text_tokens // 0')
 # carry spaces and U+202F.
 qpath=$(jq -rn --arg p "$cpath" '$p | @sh')
 # The result shape picks the checks above, but mask refuses any .pdf name (Runner.swift checks the
-# extension), so a .pdf with an image-shaped or ambiguous result still gets the ask-the-user line.
+# extension, of the link target for a symlink), so a .pdf with an image-shaped or ambiguous result still gets the ask-the-user line.
 if [ "$is_pdf" = pdf ] || [ "$ext" = pdf ]; then
   model_line="cheapshot: $it image tokens -> $tt text tokens. If you need the pixels for layout, ask the user to approve it."
 elif [ "$mask_ok" != 1 ]; then
