@@ -244,8 +244,10 @@ export function createServer(): McpServer {
                       `${Number(m.runs ?? 0)} runs and ${Number(m.inputs ?? 0)} inputs`)
           .join("");
       }
-      // Same rule for --by-session: an older binary ignores it and prints no `sessions`. A null
-      // session is a run tagged with nothing, so it is labelled rather than left blank.
+      // --by-session: a binary from before it refuses the flag as an unknown option (exit 2), which
+      // comes back above as an error result with its stderr. The split is still reported only when
+      // `sessions` is really there. A null session is a run tagged with nothing, so it is labelled
+      // rather than left blank.
       const sessions = payload.sessions as Array<Record<string, unknown>> | undefined;
       if (Array.isArray(sessions) && sessions.length > 0) {
         text += sessions
