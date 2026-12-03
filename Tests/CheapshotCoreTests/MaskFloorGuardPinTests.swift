@@ -114,7 +114,7 @@ final class MaskFloorGuardPinTests: XCTestCase {
 
     /// The floor read is what main does not have, but its answer is treated the same: an empty
     /// page leaves nothing fresh, so the round ends and the copy comes back with `alpha` still
-    /// showing (Masker.swift:117-121). Pins that the guard does not add a round of its own.
+    /// showing (see `Masker.OCRSource.floor` in Sources/CheapshotCore/Mask/Masker.swift). Pins that the guard does not add a round of its own.
     func testAnEmptyFloorReadEndsTheRound() throws {
         let calls = FloorCalls()
         let script = oneColumn(phantom: true)
