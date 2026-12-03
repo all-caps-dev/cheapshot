@@ -138,10 +138,12 @@ an image, and the system message says to update cheapshot.
 
 macOS Vision unloads its models after a few idle minutes, and a cold read takes
 25 to 41 s, more than the 25 s an image read gets. So the plugin also registers
-a `SessionStart` and a `UserPromptSubmit` hook that read a tiny bundled image
-(`hooks/warm-up.png`, one line of text) in the background with
-`cheapshot --json --no-ledger`. Vision then has its models loaded when the agent
-reads a real image. The warm-up:
+a `SessionStart` and a `UserPromptSubmit` hook that run `cheapshot warm` in the
+background. That command reads only an image built into the binary (the same as
+`hooks/warm-up.png`, one line of text) and takes no arguments, so it can never
+read one of your files. That is why it gets its own 60 s budget, enough for a
+cold start to finish loading Vision's models. Vision then has its models loaded
+when the agent reads a real image. The warm-up:
 
 - runs at most once every 90 s, tracked by one stamp per user that session
   starts and prompts share, across sessions:
@@ -150,12 +152,24 @@ reads a real image. The warm-up:
   `[Attached image ...]` line), or names an image or PDF file by extension
   (such as `read ~/Desktop/shot.png`), so it never competes with that read;
 - prints nothing, adds no ledger line, and returns at once;
-- does nothing when `cheapshot` is not on `PATH`.
+- does nothing when `cheapshot` is not on `PATH`;
+- on a binary older than `cheapshot warm`, reads `hooks/warm-up.png` the old
+  way (`cheapshot --json --no-ledger`, under the 25 s read budget).
+
+While a warm-up runs, it keeps its process id in `warm.pid` beside the stamp.
+When the agent reads an image or PDF, the Read hook waits in quarter-second
+steps while that process is alive, for at most 20 s from the start of the Read.
+The wait comes out of the Read's 30 s (100 s for a PDF), never on top of it: a
+warm read then takes well under a second, and a warm-up still loading after
+20 s means Vision is cold anyway, so the read goes ahead under the time limit
+above. The wait never lets pixels through. A `warm.pid` that is over
+90 s old, names a process that has ended, or sits in a folder that is a link or
+not yours is ignored.
 
 A read can still start while Vision is cold, such as the first prompt with an
-image after a long pause, or one that lands while a warm-up is still loading.
-The time-limit deny above is the backstop for those. `CHEAPSHOT_NO_WARM=1` turns
-the warm-up off, and `CHEAPSHOT_PASSTHROUGH=1` turns it off with the Read hook.
+image after a long pause. The time-limit deny above is the backstop for those.
+`CHEAPSHOT_NO_WARM=1` turns the warm-up off, and `CHEAPSHOT_PASSTHROUGH=1` turns
+it off with the Read hook.
 
 ## Strict mode
 

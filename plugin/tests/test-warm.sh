@@ -23,9 +23,11 @@ prompt() { printf '{"session_id":"s1","hook_event_name":"UserPromptSubmit","prom
 session() { printf '{"session_id":"s1","hook_event_name":"SessionStart","source":"startup"}'; }
 # $1 the event, $2 the hook JSON, then any VAR=value for the hook's environment. Not run in a
 # pipeline, so $out (stdout and stderr together) and $code stay set in this shell.
+# BIN, when set, is the folder whose cheapshot the hook finds first (the stubs below); else the
+# shared fake, which answers `warm` like a new binary (exit FAKE_EXIT, default 0).
 run() {
   ev=$1; json=$2; shift 2
-  out=$(printf '%s' "$json" | env PATH="$fake:$PATH" "$@" ${HOOK_SH:-sh} "$hook" "$ev" 2>&1); code=$?
+  out=$(printf '%s' "$json" | env PATH="${BIN:-$fake}:$PATH" "$@" ${HOOK_SH:-sh} "$hook" "$ev" 2>&1); code=$?
 }
 # The binary runs in the background: wait up to 5 s for the log to reach $1 lines.
 calls() { wc -l < "$FAKE_LOG" | tr -d ' '; }
@@ -36,16 +38,14 @@ await_calls() {
 # A case that expects no call still waits a moment, so a late background run would be seen.
 settle() { sleep 0.5; }
 
-# 1. a prompt with no image starts one warm-up: --json --no-ledger on the bundled PNG
+# 1. a prompt with no image starts one warm-up: `cheapshot warm`, nothing else on a binary that
+# knows it (#109 follow-up)
 fresh
 run prompt "$(prompt "fix the build")"
 await_calls 1
 [ "$code" = 0 ] && [ -z "$out" ] && pass "prompt: exit 0, no output" || fail "prompt: exit 0, no output (code=$code out=$out)"
-line=$(head -1 "$FAKE_LOG")
-case "$line" in
-  "--json --no-ledger "*/hooks/warm-up.png) pass "prompt: runs --json --no-ledger on warm-up.png" ;;
-  *) fail "prompt: runs --json --no-ledger on warm-up.png, got: $line" ;;
-esac
+settle
+[ "$(cat "$FAKE_LOG")" = warm ] && pass "prompt: runs cheapshot warm, once" || fail "prompt: runs cheapshot warm, once, got: $(cat "$FAKE_LOG")"
 [ -f "$here/../hooks/warm-up.png" ] && pass "warm-up.png is bundled" || fail "warm-up.png is bundled"
 [ -s "$stamp" ] && pass "prompt: writes the stamp" || fail "prompt: writes the stamp ($stamp)"
 m=$(stat -c %a "$(dirname "$stamp")" 2>/dev/null || stat -f %Lp "$(dirname "$stamp")")
@@ -124,15 +124,17 @@ run prompt "$(prompt "x")" FAKE_EXIT=1 FAKE_STDERR="cheapshot: boom"
 await_calls 1
 [ "$code" = 0 ] && [ -z "$out" ] && pass "failing binary: exit 0, no output" || fail "failing binary: exit 0, no output (code=$code out=$out)"
 
-# 11b. a failing warm-up removes the stamp, so the next prompt tries again
+# 11b. a failing warm-up removes the stamp, so the next prompt tries again. The shared fake's exit 1
+# reads as an older binary, so the failing warm-up is `warm` plus the fallback read (two calls);
+# the next one succeeds at `warm` (one call).
 fresh
 run prompt "$(prompt "x")" FAKE_EXIT=1
-await_calls 1
+await_calls 2
 i=0; while [ -e "$stamp" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
 [ ! -e "$stamp" ] && pass "failing binary: stamp removed" || fail "failing binary: stamp removed"
 run prompt "$(prompt "again")"
-await_calls 2
-[ "$(calls)" = 2 ] && pass "failing binary: next prompt warms again" || fail "failing binary: next prompt warms again ($(calls) calls)"
+await_calls 3
+[ "$(calls)" = 3 ] && [ "$(tail -n 1 "$FAKE_LOG")" = warm ] && pass "failing binary: next prompt warms again" || fail "failing binary: next prompt warms again ($(calls) calls)"
 
 # 11c. a stamp with a leading zero (08 is bad octal to $(( ))) is stale and silent
 fresh
@@ -172,6 +174,97 @@ ln -s "$T/elsewhere" "$(dirname "$stamp")"
 run prompt "$(prompt "x")"
 settle
 [ "$(calls)" = 0 ] && [ ! -e "$T/elsewhere/warm.stamp" ] && pass "symlinked stamp folder: off, nothing written" || fail "symlinked stamp folder: off, nothing written ($(calls) calls)"
+
+# 16 to 21: `cheapshot warm` and the fallback for an older binary (#109 follow-up), with two stubs.
+# "new" knows `warm`: it refuses any argument after it (exit 2) and exits WARM_EXIT (3 is the
+# binary's "warm-up failed"). "old" predates it: like the real older binary it reads `warm` as a
+# file name, says "no such file" and exits 1, and runs any other read with exit FAKE_EXIT. Both log
+# argv to FAKE_LOG and their working folder to FAKE_LOG.pwd, and sleep FAKE_SLEEP on `warm` (new)
+# or on every call (old).
+mkdir "$ROOT/new" "$ROOT/old"
+cat > "$ROOT/new/cheapshot" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" >> "$FAKE_LOG"; pwd -P >> "$FAKE_LOG.pwd"
+case "${1:-}" in
+  warm)
+    [ "$#" = 1 ] || { echo "cheapshot: warm takes no arguments" >&2; exit 2; }
+    [ -n "${FAKE_SLEEP:-}" ] && sleep "$FAKE_SLEEP"
+    exit "${WARM_EXIT:-0}" ;;
+esac
+exit "${FAKE_EXIT:-0}"
+STUB
+cat > "$ROOT/old/cheapshot" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" >> "$FAKE_LOG"; pwd -P >> "$FAKE_LOG.pwd"
+[ -n "${FAKE_SLEEP:-}" ] && sleep "$FAKE_SLEEP"
+for a; do
+  case "$a" in -*) ;; *) [ -e "$a" ] || { echo "cheapshot: no such file $a" >&2; exit 1; } ;; esac
+done
+exit "${FAKE_EXIT:-0}"
+STUB
+chmod +x "$ROOT/new/cheapshot" "$ROOT/old/cheapshot"
+
+# 16. a binary that knows `warm`: one call, no arguments, run from the private stamp folder
+fresh
+BIN="$ROOT/new" run prompt "$(prompt "x")"
+await_calls 1; settle
+[ "$(cat "$FAKE_LOG")" = warm ] && pass "new binary: one call, cheapshot warm" || fail "new binary: one call, cheapshot warm, got: $(cat "$FAKE_LOG")"
+[ "$(cat "$FAKE_LOG.pwd")" = "$(cd "$(dirname "$stamp")" && pwd -P)" ] && pass "new binary: runs in the private stamp folder" || fail "new binary: runs in $(cat "$FAKE_LOG.pwd")"
+[ -s "$stamp" ] && pass "new binary: stamp kept" || fail "new binary: stamp kept"
+
+# 17. an older binary: `warm` fails with its "no such file" exit 1, then today's read of the PNG
+fresh
+BIN="$ROOT/old" run prompt "$(prompt "x")"
+await_calls 2; settle
+l1=$(sed -n 1p "$FAKE_LOG"); l2=$(sed -n 2p "$FAKE_LOG")
+[ "$l1" = warm ] && pass "old binary: tries cheapshot warm first" || fail "old binary: first call: $l1"
+case "$l2" in "--json --no-ledger "*/hooks/warm-up.png) pass "old binary: falls back to --json --no-ledger warm-up.png" ;; *) fail "old binary: fallback call: $l2" ;; esac
+[ "$(calls)" = 2 ] && [ -s "$stamp" ] && [ -z "$out" ] && pass "old binary: two calls, stamp kept, silent" || fail "old binary: $(calls) calls, out=$out"
+
+# 18. an older binary whose fallback read fails: the stamp is removed
+fresh
+BIN="$ROOT/old" run prompt "$(prompt "x")" FAKE_EXIT=1
+await_calls 2
+i=0; while [ -e "$stamp" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+[ ! -e "$stamp" ] && pass "old binary, failed fallback: stamp removed" || fail "old binary, failed fallback: stamp removed"
+
+# 19. `warm` itself fails (exit 3): stamp removed, and no fallback read
+fresh
+BIN="$ROOT/new" run prompt "$(prompt "x")" WARM_EXIT=3
+await_calls 1
+i=0; while [ -e "$stamp" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+settle
+[ ! -e "$stamp" ] && pass "warm exit 3: stamp removed" || fail "warm exit 3: stamp removed"
+[ "$(calls)" = 1 ] && pass "warm exit 3: no fallback read" || fail "warm exit 3: no fallback read ($(calls) calls: $(cat "$FAKE_LOG"))"
+
+# 20. the pid file: "<pid> <start epoch>" of a live process while the warm-up runs, gone after
+fresh
+pidf="$(dirname "$stamp")/warm.pid"
+BIN="$ROOT/new" run prompt "$(prompt "x")" FAKE_SLEEP=2
+# The background run writes the file itself, a moment after the hook returns.
+i=0; while [ ! -s "$pidf" ] && [ "$i" -lt 20 ]; do sleep 0.05; i=$((i + 1)); done
+now=$(date +%s)
+pl=$(cat "$pidf" 2>/dev/null)
+pp=${pl%% *}; pa=${pl#* }
+case "$pp:$pa" in
+  *[!0-9:]*|:*|*:) fail "pid file: \"<pid> <epoch>\", got: $pl" ;;
+  *) kill -0 "$pp" 2>/dev/null && [ $((now - pa)) -le 1 ] && [ "$pa" = "$(cat "$stamp")" ] \
+       && pass "pid file: a live pid and the start epoch while it runs" || fail "pid file: pid $pp dead or epoch $pa off (now $now)" ;;
+esac
+m=$(stat -c %a "$(dirname "$pidf")" 2>/dev/null || stat -f %Lp "$(dirname "$pidf")")
+[ "$m" = 700 ] && pass "pid file: in the 0700 stamp folder" || fail "pid file: folder mode $m"
+i=0; while [ -e "$pidf" ] && [ "$i" -lt 60 ]; do sleep 0.1; i=$((i + 1)); done
+[ ! -e "$pidf" ] && pass "pid file: removed when the warm-up ends" || fail "pid file: still there after the run"
+[ -n "$pp" ] && kill -0 "$pp" 2>/dev/null && fail "pid file: warm-up still running" || pass "pid file: the warm-up process has ended"
+
+# 21. a pid file a later warm-up took over is not removed by the earlier one
+fresh
+pidf="$(dirname "$stamp")/warm.pid"
+BIN="$ROOT/new" run prompt "$(prompt "x")" FAKE_SLEEP=1
+i=0; while [ ! -s "$pidf" ] && [ "$i" -lt 20 ]; do sleep 0.05; i=$((i + 1)); done
+printf '1 %s\n' "$(date +%s)" > "$pidf"
+sleep 2
+[ "$(cut -d' ' -f1 "$pidf" 2>/dev/null)" = 1 ] && pass "pid file: another run's entry is left alone" || fail "pid file: another run's entry was removed or changed"
 
 # 15. hooks.json wires both events to this script, with a numeric timeout
 hj="$here/../hooks/hooks.json"
