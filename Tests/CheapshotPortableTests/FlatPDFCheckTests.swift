@@ -107,13 +107,14 @@ final class FlatPDFCheckTests: XCTestCase {
         let pdf = try Self.onePage()
         let info = Self.inserting("6 0 obj\n<< /Producer (canary) >>\nendobj\n", into:
             Self.edit(pdf, "/Root 1 0 R >>", "/Root 1 0 R /Info 6 0 R >>"))
-        XCTAssertEqual(FlatPDFCheck.check(info), [.forbiddenName("Info")])
+        // The (canary) literal string is refused as well (the walk stops there).
+        XCTAssertTrue(FlatPDFCheck.check(info).contains(.forbiddenName("Info")))
     }
 
     func testEveryForbiddenNameIsCaught() throws {
         let pdf = try Self.onePage()
         XCTAssertEqual(FlatPDFCheck.forbiddenNames,
-                       ["Info", "Metadata", "Annots", "AcroForm", "EmbeddedFiles", "JavaScript", "OpenAction", "Font", "AA"])
+                       ["Info", "Metadata", "Annots", "AcroForm", "EmbeddedFiles", "JavaScript", "OpenAction", "Font", "AA", "Encrypt"])
         for name in FlatPDFCheck.forbiddenNames {
             let bad = Self.edit(pdf, "/Type /Catalog", "/Type /Catalog /\(name) 2 0 R")
             XCTAssertEqual(FlatPDFCheck.check(bad), [.forbiddenName(name)], name)
@@ -148,7 +149,8 @@ final class FlatPDFCheckTests: XCTestCase {
         // Fail closed: the scan covers every byte outside image data, strings and comments too.
         let pdf = try Self.onePage()
         let inString = Self.inserting("6 0 obj\n(/JavaScript)\nendobj\n", into: pdf)
-        XCTAssertEqual(FlatPDFCheck.check(inString), [.forbiddenName("JavaScript")])
+        // A literal string is refused by itself too; the name inside it is still named.
+        XCTAssertEqual(Set(FlatPDFCheck.check(inString)), [.malformedString, .forbiddenName("JavaScript")])
         let inComment = Self.edit(pdf, "xref\n", "% /Metadata\nxref\n")
         XCTAssertEqual(FlatPDFCheck.check(inComment), [.forbiddenName("Metadata")])
     }
@@ -287,9 +289,32 @@ final class FlatPDFCheckTests: XCTestCase {
         // A hex string holds only hex digits and white space.
         let notHex = Self.edit(pdf, "/Type /Catalog", "/Type /Catalog /X <0g>")
         XCTAssertTrue(FlatPDFCheck.check(notHex).contains(.malformedString))
-        // Closed strings still pass, nested parentheses and escapes included.
-        let fine = Self.edit(pdf, "/Type /Catalog", "/Type /Catalog /X (a (b) \\) c) /Y <0A b1>")
+        // A closed literal string is refused too: it may span whole objects. Here it hides a
+        // compressed stream, closed by a ) byte inside that stream's body.
+        let closed = Self.edit(pdf, "/Type /Catalog", "/Type /Catalog /X (a (b) \\) c)")
+        XCTAssertTrue(FlatPDFCheck.check(closed).contains(.malformedString))
+        let spanning = Self.inserting("7 0 obj ( endobj\n8 0 obj << /Filter /FlateDecode /Length 5 >> stream\nxx)xx\nendstream\nendobj\n", into: pdf)
+        XCTAssertTrue(FlatPDFCheck.check(spanning).contains(.malformedString))
+        // A well-formed hex string still passes.
+        let fine = Self.edit(pdf, "/Type /Catalog", "/Type /Catalog /Y <0A b1>")
         XCTAssertEqual(FlatPDFCheck.check(fine), [])
+    }
+
+    func testInlineImageInContentStreamIsCaught() throws {
+        // BI ... ID ... EI would draw pixels from the content stream itself, filter and all.
+        let pdf = try Self.onePage()
+        let content = "q 612 0 0 792 0 0 cm /Im1 Do Q\n"
+        let inline = "q BI /W 1 /H 1 /CS /G /BPC 8 /F /Fl ID xx EI Q\n"
+        var bad = Self.edit(pdf, "/Length \(content.utf8.count) >>", "/Length \(inline.utf8.count) >>")
+        bad = Self.edit(bad, content, inline)
+        XCTAssertEqual(FlatPDFCheck.check(bad), [.inlineImage])
+    }
+
+    func testEncryptIsForbidden() throws {
+        // An encrypted file's strings and streams are ciphertext the name scan cannot read.
+        let pdf = try Self.onePage()
+        let bad = Self.edit(pdf, "/Root 1 0 R", "/Root 1 0 R /Encrypt 9 0 R")
+        XCTAssertEqual(FlatPDFCheck.check(bad), [.forbiddenName("Encrypt")])
     }
 
     func testNestedDictionaryCannotPoseAsTheImage() throws {

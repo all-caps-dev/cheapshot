@@ -5,15 +5,18 @@
 // and one DCTDecode image XObject. This check reads a PDF and lists every way it differs from that
 // shape in the ways that could carry data or behaviour (CLI parity plan, section 5.3):
 //   - a forbidden name anywhere outside image data: /Info, /Metadata, /Annots, /AcroForm,
-//     /EmbeddedFiles, /JavaScript, /OpenAction, /Font, /AA. Names are compared after decoding
+//     /EmbeddedFiles, /JavaScript, /OpenAction, /Font, /AA, /Encrypt. Names are compared after decoding
 //     #xx escapes, so /J#61vaScript is JavaScript, and #00 is a broken escape. Strings and
 //     comments are scanned too (fail closed: a false alarm costs a refused write, a miss leaks).
-//   - an unclosed literal or hex string, or a hex string with a character that is not a hex
-//     digit: it would hide the rest of the file from the structure walk.
+//   - any literal string, and an unclosed hex string or one with a character that is not a hex
+//     digit. The writer writes no strings, and a literal string may span any bytes, whole
+//     objects included, which would hide them from the structure walk.
 //   - any object stream (/ObjStm), whose compressed objects a byte scan cannot see.
 //   - a /Type outside the writer's list, a /Subtype other than /Image.
 //   - a stream with a filter, except one /DCTDecode on an image XObject, or any /FFilter. A
 //     compressed content stream could hold anything.
+//   - an inline image (BI, ID or EI) in an unfiltered stream: it could carry raw or compressed
+//     pixels, with any filter, inside the page's own content stream.
 //   - a stream /Length that is missing, indirect, given twice, runs past the file or is not
 //     followed by endstream. Image bodies are skipped by their length, so a wrong length would
 //     let the scan skip the wrong bytes: it stops the structure walk and every byte after the
@@ -21,13 +24,12 @@
 //   - a page with no /MediaBox, or one that is not [0 0 w h] with w and h inside the writer's
 //     page side range.
 //   - a file with no catalog, no page, or no %%EOF at its end (a header alone, a cut file).
+//   - an image XObject body that does not start FF D8 and end FF D9: it is flagged and
+//     name-scanned instead of skipped.
 //
 // Stream and page checks read only the object's own top-level dictionary entries, so a nested
 // dictionary (/X << /Type /XObject /Subtype /Image >>) cannot make a stream count as an image,
 // and a nested /Length or /MediaBox is not the object's own.
-//
-//   - an image XObject body that does not start FF D8 and end FF D9: it is flagged and
-//     name-scanned instead of skipped.
 //
 // Limits. It checks the writer's own output before publishing; it is not a validator for PDFs
 // from elsewhere. Names are a denylist: an extra object, an extra unfiltered stream or a key not
@@ -39,7 +41,7 @@ import Foundation
 public enum FlatPDFCheck {
     /// Names that must not appear anywhere outside image data.
     public static let forbiddenNames = ["Info", "Metadata", "Annots", "AcroForm", "EmbeddedFiles",
-                                        "JavaScript", "OpenAction", "Font", "AA"]
+                                        "JavaScript", "OpenAction", "Font", "AA", "Encrypt"]
     /// The only /Type values FlatPDFWriter writes.
     public static let allowedTypes: Set<String> = ["Catalog", "Pages", "Page", "XObject"]
 
@@ -56,6 +58,7 @@ public enum FlatPDFCheck {
         case badMediaBox
         case malformedString
         case incomplete
+        case inlineImage
 
         // Kinds only. A type or subtype name comes from the file, so it is cut to 32 characters
         // and anything outside printable ASCII becomes "?".
@@ -71,7 +74,8 @@ public enum FlatPDFCheck {
             case .badImageData: return "image stream is not JPEG data"
             case .badStreamLength: return "stream length missing, indirect or wrong"
             case .badMediaBox: return "page media box missing or out of range"
-            case .malformedString: return "unclosed or broken string"
+            case .malformedString: return "literal string or broken hex string"
+            case .inlineImage: return "inline image in a content stream"
             case .incomplete: return "file incomplete: catalog, page or end marker missing"
             }
         }
@@ -104,6 +108,16 @@ public enum FlatPDFCheck {
         case dictOpen, dictClose
         case string          // literal or hex; its contents do not matter here
         case badString       // unclosed, or a hex string with a non-hex character
+    }
+
+    /// True when a content stream holds an inline image operator (BI, ID or EI).
+    static func hasInlineImage(_ body: [UInt8]) -> Bool {
+        var i = 0
+        while let (token, next) = nextToken(body, from: i) {
+            if case .word(let w) = token, w == "BI" || w == "ID" || w == "EI" { return true }
+            i = next
+        }
+        return false
     }
 
     /// True when the file ends with %%EOF, optionally followed by one end-of-line.
@@ -172,7 +186,10 @@ public enum FlatPDFCheck {
                     } else {
                         add(.badImageData)   // and the name scan reads it
                     }
-                case .plain: break   // content-stream syntax: the name scan reads it
+                case .plain:
+                    // Content-stream syntax: the name scan reads it, but an inline image would
+                    // put pixels (and any filter) straight into the page.
+                    if hasInlineImage(Array(data)) { add(.inlineImage) }
                 case .filtered: add(.filteredStream); skip.append(body.data)   // opaque bytes
                 }
                 i = body.end
@@ -199,14 +216,9 @@ public enum FlatPDFCheck {
             case 0x2F:   // /
                 let (name, end) = readName(b, from: i + 1)
                 return (.name(name), end)
-            case 0x28:   // ( literal string, nested parentheses, backslash escapes
-                var depth = 0, j = i
-                while j < b.count {
-                    if b[j] == 0x5C { j += 2; continue }
-                    if b[j] == 0x28 { depth += 1 } else if b[j] == 0x29 { depth -= 1; if depth == 0 { return (.string, j + 1) } }
-                    j += 1
-                }
-                return (.badString, b.count)   // never closed
+            case 0x28:   // ( literal string: the writer writes none, and a closed one may still
+                         // span whole objects, so any literal string is refused
+                return (.badString, i + 1)
             case 0x3C:   // < hex string, or << dictionary
                 if i + 1 < b.count, b[i + 1] == 0x3C { return (.dictOpen, i + 2) }
                 var j = i + 1
