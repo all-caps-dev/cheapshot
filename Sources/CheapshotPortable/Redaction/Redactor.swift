@@ -543,11 +543,16 @@ public struct Redactor {
               let start = u.index(u.startIndex, offsetBy: ns.location, limitedBy: u.endIndex),
               let end = u.index(start, offsetBy: ns.length, limitedBy: u.endIndex) else { return nil }
         // `String.Index(_:within:)` is nil off a Character boundary: the check corelibs
-        // Foundation's `Range(_:in:)` makes. The start and end of the text are boundaries, so
-        // both loops stop, each after at most one Character's UTF-16 units.
+        // Foundation's `Range(_:in:)` makes. The Character view's `index(after:)` rounds an
+        // index inside a Character down to that Character's start before it moves, so each edge
+        // takes one step: after-then-before lands on the start of the Character holding `lo`,
+        // and after lands on the end of the one holding `hi`. Not a loop of UTF-16 steps: a
+        // Character has no length limit (a letter with thousands of combining marks), and that
+        // loop cost the square of its length (CHE-243 review). An index inside a Character is
+        // never the end of the text, so `index(after:)` is always valid here.
         var lo = start, hi = end
-        while String.Index(lo, within: text) == nil { lo = u.index(before: lo) }
-        while String.Index(hi, within: text) == nil { hi = u.index(after: hi) }
+        if String.Index(lo, within: text) == nil { lo = text.index(before: text.index(after: lo)) }
+        if String.Index(hi, within: text) == nil { hi = text.index(after: hi) }
         return (lo..<hi, lo != start || hi != end)
     }
 

@@ -669,4 +669,18 @@ final class RedactorTests: XCTestCase {
         })
         XCTAssertEqual(Redactor(rules: [mark]).redact("cafe\u{301} ok").text, "caf[M] ok")
     }
+
+    /// CHE-243 review: a Character has no length limit (a letter can carry any number of
+    /// combining marks). Widening walked it one UTF-16 unit at a time, with a boundary check that
+    /// rescans the cluster each step, so one hit before 16,000 marks took 15.9 s on Linux. Each
+    /// edge now moves in one step; this input must stay far under a second.
+    func testWideningAcrossAVeryLongCharacterIsFast() {
+        let rule = Rule(name: "T", pattern: "(tok[0-9]+)")
+        let text = "x tok123" + String(repeating: "\u{301}", count: 16_000) + " y"
+        let started = Date()
+        let out = Redactor(rules: [rule]).redact(text)
+        let took = Date().timeIntervalSince(started)
+        XCTAssertEqual(out.text, "x [T] y")
+        XCTAssertLessThan(took, 2, "widening one hit across a 16,000-mark Character took \(took) s")
+    }
 }
