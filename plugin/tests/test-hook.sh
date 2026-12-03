@@ -1376,12 +1376,19 @@ warm_hook "$(input /tmp/shot.png)"
 kill "$wp" 2>/dev/null; wait "$wp" 2>/dev/null
 [ "$el" -ge 3 ] && [ "$el" -le 6 ] && pass "warm wait: a live warm-up holds the read up to the bound (${el}s)" || fail "warm wait: took ${el}s, want 3 to 6"
 read_done "warm wait: bound"
-# (b) the wait ends as soon as the warm-up does
+# (b) the wait ends as soon as the warm-up does. The real warm-up is reaped the moment it exits
+# (its parent is gone, so init reaps it); a `sleep 1 &` child of this shell is not, and under dash
+# it stays a zombie that `kill -0` still finds until this shell waits for it. So the hook runs in
+# the background here while this shell waits on the stand-in, which reaps it when it ends.
 fresh
 sleep 1 & wp=$!
 printf '%s %s\n' "$wp" "$(date +%s)" > "$(wdir)/warm.pid"
-warm_hook "$(input /tmp/shot.png)"
+t0=$(date +%s)
+input /tmp/shot.png | CHEAPSHOT_TEST_HOOK_BUDGET=$wbudget run_hook > "$T/warm-b.out" 2>/dev/null & hp=$!
 wait "$wp" 2>/dev/null
+wait "$hp" 2>/dev/null
+el=$(($(date +%s) - t0))
+o=$(cat "$T/warm-b.out")
 [ "$el" -le 2 ] && pass "warm wait: stops when the warm-up ends (${el}s)" || fail "warm wait: took ${el}s after a 1 s warm-up"
 read_done "warm wait: ends early"
 # (c) no pid file: no wait
