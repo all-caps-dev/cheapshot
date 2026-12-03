@@ -6,26 +6,34 @@ import XCTest
 /// instead of copied from the TSV, and what the once-only marker holds (CHE-155).
 final class LedgerMigrationOrderTests: XCTestCase {
     var tmp: URL!
+    /// The TSV files and the ledger live in sibling folders, so "beside the ledger" and "the
+    /// imported directory" are two different paths and a mix-up between them shows.
+    var tsvDir: URL!
+    var ledgerDir: URL!
 
     override func setUpWithError() throws {
         tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("ledger-order-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        tsvDir = tmp.appendingPathComponent("tsv")
+        ledgerDir = tmp.appendingPathComponent("ledger")
+        try FileManager.default.createDirectory(at: tsvDir, withIntermediateDirectories: true)
         // b.tsv sorts after a.tsv on purpose: the import order has to come from the file name,
         // not from whatever order the directory listing hands back.
         try "2026-01-02T00:00:00Z\tpdf\t1\t300\t100\t999\t2\n"
-            .write(to: tmp.appendingPathComponent("b.tsv"), atomically: true, encoding: .utf8)
+            .write(to: tsvDir.appendingPathComponent("b.tsv"), atomically: true, encoding: .utf8)
         try "2026-01-01T00:00:00Z\timage\t1\t1000\t50\t0\t1\textra\nx\timage\tone\t1\t1\t1\t1\n"
-            .write(to: tmp.appendingPathComponent("a.tsv"), atomically: true, encoding: .utf8)
+            .write(to: tsvDir.appendingPathComponent("a.tsv"), atomically: true, encoding: .utf8)
         // Not a .tsv, so its valid-looking line must never be imported.
         try "2026-01-03T00:00:00Z\timage\t9\t900\t100\t800\t3\n"
-            .write(to: tmp.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+            .write(to: tsvDir.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
     }
 
     override func tearDownWithError() throws { try? FileManager.default.removeItem(at: tmp) }
 
+    private func makeLedger() -> Ledger { Ledger(at: ledgerDir.appendingPathComponent("ledger.jsonl")) }
+
     func testImportsTSVFilesInNameOrderAndSkipsNonTSVAndBadLines() throws {
-        let ledger = Ledger(at: tmp.appendingPathComponent("ledger.jsonl"))
-        XCTAssertEqual(try ledger.migrate(fromTSVDirectory: tmp), 2,
+        let ledger = makeLedger()
+        XCTAssertEqual(try ledger.migrate(fromTSVDirectory: tsvDir), 2,
                        "only the two valid .tsv lines import: notes.txt is not a .tsv and the line with a non-integer inputs field is skipped")
         let entries = try ledger.entries()
         XCTAssertEqual(entries.map(\.mode), ["image", "pdf"], "a.tsv imports before b.tsv")
@@ -38,23 +46,46 @@ final class LedgerMigrationOrderTests: XCTestCase {
         XCTAssertEqual(entries.map(\.saved), [950, 200], "saved is recomputed from the token columns")
     }
 
+    /// The fixture above has its timestamps in file-name order too, so it cannot tell a sort by
+    /// name from a sort by time. Here the earlier file name holds the later time, the skipped line
+    /// has a valid timestamp (so only its non-integer inputs field can be why it is skipped), and
+    /// one row has more text than image tokens, so the max(0, ...) clamp is exercised.
+    func testFileNameOrderWinsOverTimestampAndSavedIsClampedAtZero() throws {
+        let dir = tmp.appendingPathComponent("tsv2")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try "2026-03-01T00:00:00Z\timage\t1\t50\t120\t0\t0\n2026-03-01T00:00:01Z\timage\tone\t10\t1\t9\t0\n"
+            .write(to: dir.appendingPathComponent("a.tsv"), atomically: true, encoding: .utf8)
+        try "2026-02-01T00:00:00Z\tpdf\t1\t300\t100\t200\t0\n"
+            .write(to: dir.appendingPathComponent("b.tsv"), atomically: true, encoding: .utf8)
+        let ledger = makeLedger()
+        XCTAssertEqual(try ledger.migrate(fromTSVDirectory: dir), 2, "a non-integer inputs field skips the line even with a valid timestamp")
+        let entries = try ledger.entries()
+        XCTAssertEqual(entries.map(\.ts), ["2026-03-01T00:00:00Z", "2026-02-01T00:00:00Z"],
+                       "a.tsv imports first although its timestamp is later")
+        XCTAssertEqual(entries.map(\.saved), [0, 200], "more text than image tokens saves 0, never a negative number")
+    }
+
     func testWritesMigrationMarkerBesideTheLedgerThenEveryLaterMigrateIsANoOp() throws {
-        let ledger = Ledger(at: tmp.appendingPathComponent("ledger.jsonl"))
-        XCTAssertEqual(try ledger.migrate(fromTSVDirectory: tmp), 2)
+        let ledger = makeLedger()
+        XCTAssertEqual(try ledger.migrate(fromTSVDirectory: tsvDir), 2)
 
         XCTAssertEqual(ledger.migrationMarker.lastPathComponent, "migrated-tsv.json")
         XCTAssertEqual(ledger.migrationMarker.deletingLastPathComponent().standardizedFileURL.path,
-                       tmp.standardizedFileURL.path, "the marker sits next to the ledger")
+                       ledgerDir.standardizedFileURL.path, "the marker sits next to the ledger, not in the imported directory")
         XCTAssertTrue(FileManager.default.fileExists(atPath: ledger.migrationMarker.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tsvDir.appendingPathComponent("migrated-tsv.json").path))
 
         let data = try Data(contentsOf: ledger.migrationMarker)
         let marker = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         XCTAssertEqual(marker["count"] as? Int, 2)
-        XCTAssertEqual(marker["from"] as? String, tmp.path, "the marker records which directory was imported")
+        XCTAssertEqual(marker["from"] as? String, tsvDir.path, "the marker records which directory was imported")
         let at = try XCTUnwrap(marker["at"] as? String, "the marker records when the import ran")
         XCTAssertFalse(at.isEmpty)
 
-        XCTAssertEqual(try ledger.migrate(fromTSVDirectory: tmp), 0, "a marker makes every later migrate a no-op")
+        // New importable data arrives after the first run: only the marker can keep it out.
+        try "2026-01-04T00:00:00Z\timage\t1\t400\t40\t0\t0\n"
+            .write(to: tsvDir.appendingPathComponent("c.tsv"), atomically: true, encoding: .utf8)
+        XCTAssertEqual(try ledger.migrate(fromTSVDirectory: tsvDir), 0, "a marker makes every later migrate a no-op")
         XCTAssertEqual(try ledger.entries().count, 2, "the no-op import appends nothing")
     }
 }

@@ -51,6 +51,19 @@ final class LedgerEdgeCaseTests: XCTestCase {
         XCTAssertEqual(modes.map(\.saved), [50, 50])
     }
 
+    /// In the case above alpha also has the higher percent and the fewer tokens, so a tie-break
+    /// on any of those would order it the same way. Here alpha has the lower percent (25 vs 50)
+    /// and more tokens, so only the mode name puts it first.
+    func testSummaryByModeTieBreakIsTheModeNameNotPercentOrTokens() throws {
+        let ledger = Ledger(at: tmp.appendingPathComponent("ledger.jsonl"))
+        try ledger.append(LedgerEntry(mode: "zeta", inputs: 1, imageTokens: 100, textTokens: 50, redactions: 0))
+        try ledger.append(LedgerEntry(mode: "alpha", inputs: 1, imageTokens: 200, textTokens: 150, redactions: 0))
+        let modes = try ledger.summaryByMode()
+        XCTAssertEqual(modes.map(\.mode), ["alpha", "zeta"])
+        XCTAssertEqual(modes.map(\.saved), [50, 50])
+        XCTAssertEqual(modes.map(\.percent), [25, 50])
+    }
+
     func testUnparseableTimestampCountsAllTimeButNotInADayWindow() throws {
         let ledger = Ledger(at: tmp.appendingPathComponent("ledger.jsonl"))
         try ledger.append(LedgerEntry(ts: "garbage", mode: "image", inputs: 1, imageTokens: 100, textTokens: 50, redactions: 0))

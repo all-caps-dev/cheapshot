@@ -66,9 +66,29 @@ final class LedgerEntryCodingTests: XCTestCase {
         XCTAssertTrue(entry.isPassthrough)
     }
 
+    /// The on-disk shape of a pass-through line: its reason under passthrough_reason, and the
+    /// optional raw and rules_off keys left out entirely when unset, so old lines and new
+    /// default lines look the same.
+    func testPassthroughLineEncodesItsReasonAndOmitsUnsetOptionals() throws {
+        let entry = LedgerEntry.passthrough(reason: "error", ts: "2026-01-01T00:00:00Z")
+        let data = try Ledger.encoder.encode(entry)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(object["passthrough_reason"] as? String, "error")
+        XCTAssertEqual(object["mode"] as? String, "passthrough")
+        XCTAssertEqual(object["saved"] as? Int, 0)
+        XCTAssertNil(object["raw"], "an unset raw is absent, not null or false")
+        XCTAssertNil(object["rules_off"], "an unset rules_off is absent, not null or 0")
+        XCTAssertEqual(try JSONDecoder().decode(LedgerEntry.self, from: data), entry)
+    }
+
     func testDateParsesOnlyTheLedgerTimestampFormat() {
-        XCTAssertNil(LedgerEntry(ts: "garbage", mode: "image", inputs: 1, imageTokens: 1, textTokens: 0, redactions: 0).date)
-        XCTAssertNotNil(LedgerEntry(ts: "2026-01-01T00:00:00Z", mode: "image", inputs: 1, imageTokens: 1, textTokens: 0, redactions: 0).date)
+        func date(_ ts: String) -> Date? {
+            LedgerEntry(ts: ts, mode: "image", inputs: 1, imageTokens: 1, textTokens: 0, redactions: 0).date
+        }
+        XCTAssertNil(date("garbage"))
+        // Read as UTC whatever the machine's time zone: 2026-01-01T00:00:00Z is 1767225600.
+        XCTAssertEqual(date("2026-01-01T00:00:00Z"), Date(timeIntervalSince1970: 1_767_225_600))
+        XCTAssertNil(date("2026-01-01"), "a date with no time is not a ledger timestamp")
     }
 
     func testNowMatchesTheLedgerTimestampFormat() {
