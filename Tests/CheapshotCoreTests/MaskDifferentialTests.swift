@@ -180,11 +180,14 @@ final class MaskDifferentialTests: XCTestCase {
             return v
         }
 
-        var ocr: Masker.OCRSource {
+        /// The scripted source with the checked read's `retried` and `screenshotLike` flags as
+        /// given. The differential's own arm reads a warm screenshot-like page; CHE-215's case
+        /// feeds a retried non-screenshot one through the same loop.
+        func scripted(retried: Bool, screenshotLike: Bool) -> Masker.OCRSource {
             Masker.OCRSource(
                 checked: { img, f in
                     OCR.CheckedLayout(lines: Layout.render(visible(img, phantoms: false).filter { $0.confidence >= f }),
-                                      retried: false, screenshotLike: true, thin: thin)
+                                      retried: retried, screenshotLike: screenshotLike, thin: thin)
                 },
                 layout: { img in Layout.render(visible(img, phantoms: true)) },
                 plain: { img, _ in visible(img, phantoms: true) },
@@ -199,6 +202,9 @@ final class MaskDifferentialTests: XCTestCase {
                 // Main's unbanded page at the floor: the same page here, since nothing is band-only.
                 mainFloor: { img, f in Layout.render(visible(img, phantoms: false).filter { $0.confidence >= f }) })
         }
+
+        /// The differential's own arm: a warm, screenshot-like checked read.
+        var ocr: Masker.OCRSource { scripted(retried: false, screenshotLike: true) }
     }
 
     /// Swift: counts every OCR call one `mask` run makes, and blanks chosen pass sets (CHE-64).
@@ -499,7 +505,10 @@ final class MaskDifferentialTests: XCTestCase {
         return c
     }
 
-    private func check(_ c: Counts, minimumRedacting: Int) {
+    /// `firstRerunBound` and `firstRerunHealthyBound` are the values measured on this arm's pinned
+    /// seed (CHE-215). They are pinned, not targets: a change that paints less than blanked main,
+    /// or returns where blanked main threw without main's own copy, may not grow them.
+    private func check(_ c: Counts, minimumRedacting: Int, firstRerunBound: Int, firstRerunHealthyBound: Int) {
         XCTAssertEqual(c.losses, 0, "the branch painted less than main")
         XCTAssertEqual(c.level1Mismatch, 0, "Masker.boxes differs from main")
         XCTAssertEqual(c.plainEqual, c.plain, "a page with no phantom came out different from main")
@@ -516,16 +525,64 @@ final class MaskDifferentialTests: XCTestCase {
         XCTAssertGreaterThan(c.firstRerunAsUnblanked, 0, "a blank first read must be re-run to the unblanked answer")
         XCTAssertGreaterThan(c.firstRerunPhantom, 0, "the blank-first-read class must reach phantom pages")
         XCTAssertEqual(c.firstRerunPhantomRedactedLossHealthy, 0, "a blank first read on a phantom page lost a .redacted box main's unblanked run painted")
+        XCTAssertLessThanOrEqual(c.firstRerunLessThanBlankedMain, firstRerunBound,
+                                 "the blank-first-read class grew past its pinned \(firstRerunBound) on this seed")
+        XCTAssertLessThanOrEqual(c.firstRerunReturnsAsHealthyMain, firstRerunHealthyBound,
+                                 "returns where blanked main threw grew past its pinned \(firstRerunHealthyBound) on this seed")
     }
 
     func testDifferentialAgainstMain() throws {
-        check(try differential(seed: 152, pages: 3000), minimumRedacting: 600)
+        // Measured on seed 152 at 3,000 pages: 2 and 0 (CHE-215).
+        check(try differential(seed: 152, pages: 3000), minimumRedacting: 600,
+              firstRerunBound: 2, firstRerunHealthyBound: 0)
     }
 
     /// About 20,000 pages: runs when CHEAPSHOT_LARGE_FUZZ=1 is set.
     func testLargeDifferentialAgainstMain() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["CHEAPSHOT_LARGE_FUZZ"] == "1", "set CHEAPSHOT_LARGE_FUZZ=1")
-        check(try differential(seed: 2_026_152, pages: 20_000), minimumRedacting: 4000)
+        // Measured on seed 2_026_152 at 20,000 pages: 12 and 1 (CHE-215, from the card; the
+        // large arm is skipped by default, so this bound is not re-measured on every run).
+        check(try differential(seed: 2_026_152, pages: 20_000), minimumRedacting: 4000,
+              firstRerunBound: 12, firstRerunHealthyBound: 1)
+    }
+
+    // MARK: - CHE-215: a retried, non-screenshot checked read
+
+    /// A checked read that was `retried` and is not `screenshotLike`: a cold empty read on a
+    /// photo, which CHE-34 retries whatever the classifier says. The frozen main predates CHE-64,
+    /// so it keys the blank gate on `screenshotLike` alone and returns a copy of a page with
+    /// nothing to paint; the branch fails closed. That is the only direction the two may differ.
+    /// On a page with text the same read masks, so the cell is also driven through the loop.
+    func testRetriedNonScreenshotCheckedRead() throws {
+        // A text-free photo: the checked read is empty, and `retried` alone must refuse it.
+        let blankImage = Self.canvas(for: [])
+        let blankOCR = Script(lines: []).scripted(retried: true, screenshotLike: false)
+        let liveBlank = Self.run { try Masker.mask(blankImage, redactor: Redactor(), minConfidence: Self.floor, ocr: blankOCR) }
+        let mainBlank = Self.run { try MaskerMainCE8487D.mask(blankImage, redactor: Redactor(), minConfidence: Self.floor, ocr: blankOCR) }
+        XCTAssertEqual(liveBlank, .threw(.unconfirmed, Masker.blankRefusal),
+                       "a retried non-screenshot read that came back empty must fail closed")
+        guard case let .result(mainBlankBoxes, _) = mainBlank else {
+            return XCTFail("frozen main ignores `retried` and must return a copy: \(mainBlank)")
+        }
+        XCTAssertTrue(mainBlankBoxes.isEmpty, "there is nothing to paint on a text-free page")
+
+        // The same cell on a page with text: both read it, and the branch loses none of main's
+        // boxes while the loop runs.
+        let lines = [mono("alpha111", row: 0), prose(Self.password, row: 1)]
+        let image = Self.canvas(for: lines)
+        let ocr = Script(lines: lines).scripted(retried: true, screenshotLike: false)
+        let r = Redactor()
+        let live = Self.run { try Masker.mask(image, redactor: r, minConfidence: Self.floor, ocr: ocr) }
+        let main = Self.run { try MaskerMainCE8487D.mask(image, redactor: r, minConfidence: Self.floor, ocr: ocr) }
+        guard case let .result(mainBoxes, _) = main else {
+            return XCTFail("main must return on a page with text: \(main)")
+        }
+        guard case let .result(liveBoxes, liveRounds) = live else {
+            return XCTFail("the branch must return where main does: \(live)")
+        }
+        XCTAssertGreaterThanOrEqual(liveRounds, 1, "the loop ran")
+        XCTAssertEqual(Self.losses(main: mainBoxes, branch: liveBoxes), 0,
+                       "the branch painted less than main on a retried non-screenshot read")
     }
 
     // MARK: - CHE-133: banded passes that read more than main's
