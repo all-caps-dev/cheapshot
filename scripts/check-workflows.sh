@@ -161,6 +161,40 @@ ruby -ryaml -e '
   end
   abort("ci.yml: " + bad.join("; ")) unless bad.empty?
 ' .github/workflows/ci.yml
+# CHE-251: on Windows the Cookie differential fuzz (about 21 minutes there since CHE-180) runs in
+# its own windows-cookie-fuzz job beside windows-core, which held it in its floors step and ran
+# out its 30 minutes. scripts/check-redact-portable-tests.sh drops the suite from its default
+# filter and floors only under Git Bash on Windows, so macOS still runs it with its floor of 3;
+# the new job must run it with that floor, gate like windows-core, and have a time limit.
+ruby -ryaml -e '
+  y = begin; YAML.load_file(ARGV[0], aliases: true); rescue ArgumentError; YAML.load_file(ARGV[0]); end
+  bad = []
+  j = y.dig("jobs", "windows-cookie-fuzz")
+  if j.nil?
+    bad << "windows-cookie-fuzz: job missing"
+  else
+    bad << "windows-cookie-fuzz: must run on windows-latest" unless j["runs-on"] == "windows-latest"
+    bad << "windows-cookie-fuzz: job-level if: (the job could be skipped)" if j.key?("if")
+    bad << "windows-cookie-fuzz: job-level continue-on-error" if j.key?("continue-on-error") && j["continue-on-error"] != false
+    bad << "windows-cookie-fuzz: must not be a matrix" if j.key?("strategy")
+    t = j["timeout-minutes"]
+    bad << "windows-cookie-fuzz: needs timeout-minutes, a whole number from 1 to 60" unless t.is_a?(Integer) && t >= 1 && t <= 60
+    st = j["steps"] || []
+    bad << "windows-cookie-fuzz: must keep LF line endings (core.autocrlf false)" unless st.any? { |s| s["run"].to_s.strip == "git config --global core.autocrlf false" }
+    bad << "windows-cookie-fuzz: must not run swift test directly (use scripts/run-slow-suite.sh)" if st.any? { |s| s["run"].to_s.include?("swift test") }
+    runs = st.select { |s| s["run"].to_s.include?("run-slow-suite.sh") }
+    m = runs.size == 1 && runs[0]["run"].to_s.strip.match(/\Ascripts\/run-slow-suite\.sh CookieChainDifferentialTests ([0-9]+) CheapshotPortableTests\z/)
+    bad << "windows-cookie-fuzz: needs exactly one step that runs exactly scripts/run-slow-suite.sh CookieChainDifferentialTests <floor from 3> CheapshotPortableTests" unless m && m[1].to_i >= 3
+    runs.each do |s|
+      bad << "windows-cookie-fuzz: the run-slow-suite.sh step must gate (no continue-on-error, no if:)" if s.key?("if") || (s.key?("continue-on-error") && s["continue-on-error"] != false)
+      bad << "windows-cookie-fuzz: the run-slow-suite.sh step needs shell: bash" unless s["shell"] == "bash"
+    end
+  end
+  abort("ci.yml: " + bad.join("; ")) unless bad.empty?
+' .github/workflows/ci.yml
+# The floors script must still list the suite and its floor, so macOS keeps running it there.
+p=scripts/check-redact-portable-tests.sh
+grep -q 'CookieChainDifferentialTests:3' $p || { echo "$p must keep CookieChainDifferentialTests:3 in its floors (macOS runs it there)"; exit 1; }
 # CHE-182: ios-core runs after merge, daily and by hand, never on pull requests.
 i=.github/workflows/ios-core.yml
 test -f $i || { echo "$i missing"; exit 1; }
