@@ -3,3 +3,5 @@ API_KEY="[SECRET]"
 password: "[SECRET]"
 DB_PASSWORD='[SECRET]'
 DB_PASSWORD='[SECRET]'
+(token=[GITHUB_PAT])
+token: [GITHUB_PAT].

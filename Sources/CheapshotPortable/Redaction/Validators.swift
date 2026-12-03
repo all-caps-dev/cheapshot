@@ -151,8 +151,9 @@ public enum Validators {
     static let referenceShapes = [
         // Already replaced by a more specific rule. Only a value that is all placeholders: a
         // value with a visible tail, such as "[GITHUB_PAT] hunter2" after an OCR-misread token
-        // matched first, is still a secret (Fable review F1 of #110).
-        #"(?:\[[A-Z0-9_]+\][\s,;:|]*)+"#,
+        // matched first, is still a secret (Fable review F1 of #110). Separators and closing
+        // punctuation may follow, as in "(token=[GITHUB_PAT])": they show nothing.
+        #"(?:\[[A-Z0-9_]+\][\s,;:|.!?)\]}>]*)+"#,
         #"\$\{[^}]*\}"#,                       // ${DB_PASSWORD}
         #"\{\{.*\}\}"#,                        // {{ secrets.TOKEN }}
         #"\$[A-Z_][A-Z0-9_]*"#,                // $DB_PASSWORD
