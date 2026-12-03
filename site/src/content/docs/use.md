@@ -120,10 +120,15 @@ A run with any built-in rule off says so: one stderr line, a `rules` key in
 `--json` emits JSON instead of plain text. `--stats` prints the token savings
 to stderr, so it composes with either output form.
 
+The two totals count different things. The `--json` run totals add up every
+result, text files read in the file lane included. The token figures on the
+`--stats` line count only images and PDFs, the inputs where OCR saved image
+tokens, as the ledger does (the `--stats` input count still includes text files): a text file costs its text either way, so it saves nothing.
+
 ### JSON output
 
 The payload is one object: `version`, `results[]`, and the run totals
-`image_tokens` and `text_tokens`. Each `results[]` entry is one input:
+`image_tokens` and `text_tokens`, each the sum over `results[]`. Each `results[]` entry is one input:
 
 | Field | Meaning |
 |---|---|

@@ -128,9 +128,12 @@ final class RuleFileErrorTextTests: XCTestCase {
     }
 
     func testLoadMissingFileText() {
-        XCTAssertThrowsError(try RuleFile.load(URL(fileURLWithPath: "/nonexistent/rules.json"))) { error in
+        let url = URL(fileURLWithPath: "/nonexistent/rules.json")
+        XCTAssertThrowsError(try RuleFile.load(url)) { error in
             let text = "\(error)"
-            let prefix = "cannot read rules file /nonexistent/rules.json: "
+            // The path comes from url.path, which Windows Foundation may print with a drive
+            // letter, so build it the same way; the words around it are what the hook matches.
+            let prefix = "cannot read rules file \(url.path): "
             XCTAssertTrue(text.hasPrefix(prefix), text)
             let reason = text.dropFirst(prefix.count).trimmingCharacters(in: .whitespacesAndNewlines)
             XCTAssertFalse(reason.isEmpty, "the read error's reason follows the prefix: \(text)")

@@ -223,6 +223,30 @@ final class RunnerTests: XCTestCase {
         XCTAssertEqual(tokens(mixed.err), tokens(alone.err), mixed.err)
     }
 
+    /// The two totals mean different things on purpose (CHE-256): the --json run totals are the
+    /// sum of every result, text files included, while the --stats token figures above leave text
+    /// files out, as the ledger does. The --stats input count still includes text files; the
+    /// ledger records no line for one.
+    func testJSONRunTotalsSumEveryResultIncludingTextFiles() async throws {
+        let txt = tmp.appendingPathComponent("a.txt")
+        try "hello there, a few words of plain text\n".write(to: txt, atomically: true, encoding: .utf8)
+        let png = try makeBlankPNG(name: "b.png")
+        let r = await run(["--json", "--no-ledger", png.path, txt.path])
+        XCTAssertEqual(r.code, 0, r.err)
+        let payload = try json(r.out)
+        let results = try XCTUnwrap(payload["results"] as? [[String: Any]])
+        XCTAssertEqual(results.count, 2)
+        // Every result carries both fields; a missing one fails here rather than counting as 0.
+        let textSum = try results.map { try XCTUnwrap($0["text_tokens"] as? Int) }.reduce(0, +)
+        let imageSum = try results.map { try XCTUnwrap($0["image_tokens"] as? Int) }.reduce(0, +)
+        let fileText = try XCTUnwrap(results.first { ($0["file"] as? String) == txt.path }?["text_tokens"] as? Int)
+        let pngImage = try XCTUnwrap(results.first { ($0["file"] as? String) == png.path }?["image_tokens"] as? Int)
+        XCTAssertGreaterThan(fileText, 0)
+        XCTAssertGreaterThan(pngImage, 0)
+        XCTAssertEqual(payload["text_tokens"] as? Int, textSum)
+        XCTAssertEqual(payload["image_tokens"] as? Int, imageSum)
+    }
+
     func testMissingFileIsAnErrorEntryAndExit1() async throws {
         let r = await run(["--json", "missing.png"])
         XCTAssertEqual(r.code, 1)
