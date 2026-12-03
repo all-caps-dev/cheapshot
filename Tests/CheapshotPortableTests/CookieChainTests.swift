@@ -273,16 +273,25 @@ final class CookieChainTests: XCTestCase {
         return out
     }
 
-    /// Swift: sorted, disjoint, non-empty, no LF or CR, and each one a valid `String` range.
-    /// Internal, not private: CookieChainDifferentialTests checks the live output with it too.
+    /// Swift: sorted, disjoint, non-empty, no LF or CR, and each one a valid `String` range once
+    /// the redactor widens it to Character boundaries (`Redactor.characterAligned`, CHE-243).
+    /// A raw range may start or end inside a Character (a value that starts with a combining
+    /// mark after its `"`); corelibs Foundation (Linux, Windows) will not convert that as it
+    /// stands, and the redactor never asks it to, so the check is on the widened range, on
+    /// every platform. Internal, not private: CookieChainDifferentialTests checks the live
+    /// output with it too.
     static func shapeProblem(_ got: [NSRange], in s: String) -> String? {
         let u = Array(s.utf16)
         var prev = 0
         for r in got {
             if r.length <= 0 { return "empty range \(r)" }
             if r.location < prev { return "unsorted or overlapping at \(r)" }
-            if Range(r, in: s) == nil { return "range \(r) does not convert" }
-            if u[r.location..<NSMaxRange(r)].contains(where: { $0 == 0x0A || $0 == 0x0D }) { return "range \(r) holds a line break" }
+            guard let w = Redactor.characterAligned(r, in: s) else { return "range \(r) is outside the text" }
+            let wide = NSRange(w, in: s)
+            if Range(wide, in: s) == nil { return "range \(r) does not convert, even widened to \(wide)" }
+            if u[wide.location..<NSMaxRange(wide)].contains(where: { $0 == 0x0A || $0 == 0x0D }) {
+                return "range \(r), widened to \(wide), holds a line break"
+            }
             prev = NSMaxRange(r)
         }
         return nil

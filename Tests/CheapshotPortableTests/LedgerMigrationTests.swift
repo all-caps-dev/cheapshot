@@ -57,6 +57,62 @@ final class LedgerMigrationTests: XCTestCase {
         XCTAssertEqual(entries.last?.mode, "video")
     }
 
+    /// CHE-241: Windows PowerShell 5.1 (`-Encoding utf8`), Excel and older Notepad save UTF-8 with a leading BOM
+    /// (EF BB BF). It used to survive the read and land in the first entry's timestamp as U+FEFF.
+    func testUTF8BOMIsNotKeptInTheFirstTimestamp() throws {
+        let tsv = tmp.appendingPathComponent("tsv")
+        let body = "2026-09-08T01:05:35Z\timage\t1\t1550\t54\t1496\t10\r\n2026-09-08T02:00:00Z\tvideo\t12\t2000\t500\t1500\t0\r\n"
+        // Raw bytes, so the BOM is in the file whatever String.write does with one.
+        try (Data([0xEF, 0xBB, 0xBF]) + Data(body.utf8)).write(to: tsv.appendingPathComponent("20260908.tsv"))
+        let ledger = Ledger(at: tmp.appendingPathComponent("ledger.jsonl"))
+        XCTAssertEqual(try ledger.migrate(fromTSVDirectory: tsv), 2)
+        let entries = try ledger.entries()
+        XCTAssertEqual(entries.map(\.ts), ["2026-09-08T01:05:35Z", "2026-09-08T02:00:00Z"])
+        XCTAssertFalse(entries.first?.ts.unicodeScalars.contains("\u{FEFF}") ?? true)
+    }
+
+    /// Every file's leading BOM is stripped, not only the first file's.
+    func testBOMIsStrippedInEveryFile() throws {
+        let tsv = tmp.appendingPathComponent("tsv")
+        let bom = Data([0xEF, 0xBB, 0xBF])
+        try (bom + Data("2026-09-09T01:00:00Z\timage\t2\t100\t10\t90\t1\n".utf8)).write(to: tsv.appendingPathComponent("20260909.tsv"))
+        try (bom + Data("2026-09-10T01:00:00Z\timage\t3\t200\t20\t180\t2\r\n".utf8)).write(to: tsv.appendingPathComponent("20260910.tsv"))
+        let ledger = Ledger(at: tmp.appendingPathComponent("ledger.jsonl"))
+        XCTAssertEqual(try ledger.migrate(fromTSVDirectory: tsv), 2)
+        XCTAssertEqual(try ledger.entries().map(\.ts), ["2026-09-09T01:00:00Z", "2026-09-10T01:00:00Z"])
+    }
+
+    /// The file read above goes through Foundation, and whether Foundation drops a leading BOM
+    /// differs by platform and version (Darwin drops it). The line split is ours, so it must drop
+    /// one itself: a body that still starts with U+FEFF yields a clean first field.
+    func testTSVLinesDropALeadingBOMThemselves() {
+        let rows = Ledger.tsvLines("\u{FEFF}2026-09-08T01:05:35Z\timage\r\nb\u{FEFF}\tx\n")
+        XCTAssertEqual(rows, [["2026-09-08T01:05:35Z", "image"], ["b\u{FEFF}", "x"]])
+    }
+
+    /// Only the one leading U+FEFF goes: a second one, one starting a later line and one starting
+    /// a later field all stay.
+    func testTSVLinesKeepEveryOtherBOM() {
+        let rows = Ledger.tsvLines("\u{FEFF}\u{FEFF}a\tb\n\u{FEFF}c\t\u{FEFF}d\n")
+        XCTAssertEqual(rows, [["\u{FEFF}a", "b"], ["\u{FEFF}c", "\u{FEFF}d"]])
+    }
+
+    /// The file read keeps the BOM for `tsvLines` to drop, so a file starting with two BOMs
+    /// imports the same on every platform: the second stays, and the row's timestamp is not clean.
+    /// Before, Darwin's read dropped one and `tsvLines` the other.
+    func testFileReadKeepsTheBOMForTheSplit() throws {
+        let url = tmp.appendingPathComponent("two-boms.tsv")
+        try (Data([0xEF, 0xBB, 0xBF, 0xEF, 0xBB, 0xBF]) + Data("a\tb\n".utf8)).write(to: url)
+        XCTAssertEqual(try Ledger.readUTF8KeepingBOM(url), "\u{FEFF}\u{FEFF}a\tb\n")
+        XCTAssertEqual(Ledger.tsvLines(try Ledger.readUTF8KeepingBOM(url)), [["\u{FEFF}a", "b"]])
+    }
+
+    func testFileReadStillThrowsOnInvalidUTF8() throws {
+        let url = tmp.appendingPathComponent("bad.tsv")
+        try Data([0x61, 0xFF, 0x62]).write(to: url)
+        XCTAssertThrowsError(try Ledger.readUTF8KeepingBOM(url))
+    }
+
     func testMixedLineEndsInOneFileAllImport() throws {
         let tsv = tmp.appendingPathComponent("tsv")
         try "2026-09-09T01:00:00Z\timage\t2\t100\t10\t90\t1\r\n2026-09-09T02:00:00Z\timage\t3\t200\t20\t180\t2\n"
