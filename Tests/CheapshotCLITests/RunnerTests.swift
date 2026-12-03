@@ -197,6 +197,25 @@ final class RunnerTests: XCTestCase {
         XCTAssertEqual(tokens(mixed.err), tokens(alone.err), mixed.err)
     }
 
+    /// The two totals mean different things on purpose (CHE-256): the --json run totals are the
+    /// sum of every result, text files included, while the --stats line above leaves text files
+    /// out, as the ledger does.
+    func testJSONRunTotalsSumEveryResultIncludingTextFiles() async throws {
+        let txt = tmp.appendingPathComponent("a.txt")
+        try "hello there, a few words of plain text\n".write(to: txt, atomically: true, encoding: .utf8)
+        let png = try makeBlankPNG(name: "b.png")
+        let r = await run(["--json", "--no-ledger", png.path, txt.path])
+        let payload = try json(r.out)
+        let results = try XCTUnwrap(payload["results"] as? [[String: Any]])
+        XCTAssertEqual(results.count, 2)
+        let textSum = results.map { $0["text_tokens"] as? Int ?? 0 }.reduce(0, +)
+        let imageSum = results.map { $0["image_tokens"] as? Int ?? 0 }.reduce(0, +)
+        let fileText = try XCTUnwrap(results.first { ($0["file"] as? String) == txt.path }?["text_tokens"] as? Int)
+        XCTAssertGreaterThan(fileText, 0)
+        XCTAssertEqual(payload["text_tokens"] as? Int, textSum)
+        XCTAssertEqual(payload["image_tokens"] as? Int, imageSum)
+    }
+
     func testMissingFileIsAnErrorEntryAndExit1() async throws {
         let r = await run(["--json", "missing.png"])
         XCTAssertEqual(r.code, 1)
