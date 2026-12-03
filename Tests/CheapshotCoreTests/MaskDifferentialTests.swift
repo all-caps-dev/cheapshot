@@ -207,6 +207,11 @@ final class MaskDifferentialTests: XCTestCase {
         var set: Int { layout - 1 }
         func isBlank(_ k: Int) -> Bool { blank.contains(k) || blankFrom.map { k >= $0 } == true }
         func reset() { checked = 0; layout = 0; plain = 0; floor = 0 }
+        /// CHE-209: sets that come back with one stray speck in the corner and nothing else.
+        var speck: Set<Int> = []
+        /// CHE-209: sets that keep only the lines whose box passes the test (a partial read).
+        var keep: [Int: (CGRect) -> Bool] = [:]
+        static let speckLine = OCRLine(text: ".", bbox: CGRect(x: 1, y: 1, width: 3, height: 3), confidence: 0.2)
     }
 
     /// `base` with every call counted in `calls` and the sets `calls` names blanked.
@@ -216,11 +221,15 @@ final class MaskDifferentialTests: XCTestCase {
             layout: { img in
                 calls.layout += 1
                 let lines = try base.layout(img)
+                if calls.speck.contains(calls.set) { return Layout.render([Calls.speckLine]) }
+                if let k = calls.keep[calls.set] { return lines.filter { k($0.bbox) } }
                 return calls.isBlank(calls.set) ? [] : lines
             },
             plain: { img, c in
                 calls.plain += 1
                 let lines = try base.plain(img, c)
+                if calls.speck.contains(calls.set) { return [Calls.speckLine] }
+                if let k = calls.keep[calls.set] { return lines.filter { k($0.bbox) } }
                 return calls.isBlank(calls.set) ? [] : lines
             },
             // Banded reads pass through uncounted: B's call counts are for unbanded images (CHE-133).
