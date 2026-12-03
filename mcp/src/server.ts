@@ -139,9 +139,11 @@ function overCap(p: Probed): string | undefined {
 // escaped as \uXXXX too: C1 controls (U+0080 to U+009F, NEL and CSI among them), the line and
 // paragraph separators U+2028 and U+2029, and format characters (\p{Cf}: bidi overrides, zero
 // width). The binary's own table drops C1 and Cf the same way (Ledger.displayLabel).
+// A character above U+FFFF (the Cf tag block U+E0001 to U+E007F, U+1D173 to U+1D17A) is
+// escaped as its UTF-16 surrogate pair, so JSON.parse gives back the original id.
 export function quoteSessionId(id: string): string {
   return JSON.stringify(id).replace(/[\u0080-\u009f\u2028\u2029\p{Cf}]/gu,
-    (c) => "\\u" + c.codePointAt(0)!.toString(16).padStart(4, "0"));
+    (c) => c.split("").map((u) => "\\u" + u.charCodeAt(0).toString(16).padStart(4, "0")).join(""));
 }
 
 export function createServer(): McpServer {
