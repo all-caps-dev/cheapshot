@@ -518,8 +518,11 @@ public enum Pipeline {
         case image, pdf, text
     }
 
+    /// A symlink is typed by what it points at, through any chain of links (CHE-253): the link's
+    /// own name says nothing about the file, so `shot.png -> notes.txt` is text. A path that is
+    /// not a link, or does not exist, goes by its own name.
     public static func kind(ofPath path: String) -> InputKind? {
-        let ext = (path as NSString).pathExtension.lowercased()
+        let ext = URL(fileURLWithPath: path).resolvingSymlinksInPath().pathExtension.lowercased()
         guard !ext.isEmpty, let type = UTType(filenameExtension: ext) else { return nil }
         if type.conforms(to: .pdf) { return .pdf }
         if type.conforms(to: .image) { return .image }
