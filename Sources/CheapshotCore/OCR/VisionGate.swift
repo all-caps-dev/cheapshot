@@ -87,16 +87,24 @@ final class VisionGate: @unchecked Sendable {
 /// make the read outlast the hook. Made fresh per read, never shared between reads.
 final class ReadBudget: @unchecked Sendable {
     let total: TimeInterval
+    /// The most one request in this read may take before the cut to `remaining`. A user read
+    /// keeps `OCR.requestDeadline`; only the warm-up's budget (`WarmUp.budget()`) raises it.
+    let requestDeadline: TimeInterval
     private let now: () -> Double
     private let start: Double
 
     /// `now` is a monotonic clock in seconds (uptime, so a wall-clock change cannot stretch the
     /// budget). Tests pass a fake one.
-    init(total: TimeInterval = OCR.readBudget, now: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime }) {
+    init(total: TimeInterval = OCR.readBudget, requestDeadline: TimeInterval = OCR.requestDeadline,
+         now: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime }) {
         self.total = total
+        self.requestDeadline = requestDeadline
         self.now = now
         self.start = now()
     }
+
+    /// A request's deadline: the one it asked for, or this read's default.
+    func deadline(for requested: TimeInterval?) -> TimeInterval { requested ?? requestDeadline }
 
     /// Seconds left; zero or less once the budget is spent.
     var remaining: TimeInterval { total - (now() - start) }

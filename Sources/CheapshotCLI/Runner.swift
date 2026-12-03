@@ -5,6 +5,8 @@ import CheapshotCore
 
 public enum CLI {
     public static func run(arguments: [String], io: CLIIO = .standard) async -> Int32 {
+        // `cheapshot warm` takes no options and no path (Warm.swift), so it skips the parser.
+        if arguments.first == "warm" { return Warm.run(arguments: Array(arguments.dropFirst()), io: io) }
         var opts: Options
         do { opts = try Options.parse(arguments) }
         catch let e as UsageError { io.err("cheapshot: \(e.message)\ntry: cheapshot --help\n"); return 2 }
@@ -355,10 +357,17 @@ public enum CLI {
         return nil
     }
 
+    /// The flags `writePrivateFile` opens with. O_EXCL refuses an existing file and O_NOFOLLOW a
+    /// symlink. Through `open` the two overlap (O_CREAT|O_EXCL already refuses a symlink at the
+    /// path), so PrivateFileFlagsTests checks each flag here on its own.
+    static let privateFileFlags: Int32 = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW
+
     /// Writes `data` to a new file with mode 0600. O_EXCL refuses an existing file and O_NOFOLLOW
     /// a symlink, so nothing already there is overwritten or followed. nil means written.
     static func writePrivateFile(_ data: Data, to url: URL) -> String? {
-        let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+        // Must open with privateFileFlags, never inline flags: PrivateFileFlagsTests checks that
+        // constant, and no test through this function can tell O_NOFOLLOW from O_EXCL.
+        let fd = open(url.path, privateFileFlags, 0o600)
         guard fd >= 0 else { return String(cString: strerror(errno)) }
         let written = data.withUnsafeBytes { write(fd, $0.baseAddress, data.count) }
         close(fd)
@@ -531,7 +540,8 @@ public enum CLI {
         if path == "-" {
             raw = io.readStdin()
         } else {
-            guard let s = try? String(contentsOfFile: path, encoding: .utf8) else {
+            // A file decodes like the file lane's: UTF-8, or UTF-16 with a mark (CHE-255).
+            guard let data = FileManager.default.contents(atPath: path), let s = Pipeline.decodeText(data) else {
                 if opts.json { _ = emit(payload([["file": path, "error": "cannot read"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark), io) }
                 io.err("cheapshot: cannot read \(path)\n")
                 return 1

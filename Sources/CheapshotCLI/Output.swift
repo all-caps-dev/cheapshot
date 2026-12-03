@@ -43,6 +43,9 @@ public enum Output {
                                            the confidence floor, a rule across the ``` lines the text
                                            output puts around code), those lines in it too; 0.6.0 and
                                            earlier painted none of them
+          cheapshot warm                   load Vision's models by reading a built-in image, for the
+                                           Claude Code plugin's warm-up hook. Takes no arguments,
+                                           prints nothing, writes no ledger line; exit 3 if it fails
 
         OPTIONS
           --raw             do not redact (redaction is ON by default)
@@ -84,6 +87,7 @@ public enum Output {
           --no-ledger       do not record this run
           --no-text-files   send text names (.txt, .json, ...) to the image decoder; the MCP
                             server passes it, so its tool reads images and PDFs only
+          -h, --help        print this text
           --version
 
         EXIT CODES
