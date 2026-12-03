@@ -216,7 +216,9 @@ final class JPEGExitTests: XCTestCase {
 
     /// A same-length tamper: every scan byte replaced by a payload of exactly the same length, so a
     /// check that compared lengths with a fresh encode would pass it. The exit never compares
-    /// lengths; it refuses on bytes. (The DQT and coefficient-bit cases below are same-length too.)
+    /// lengths; it refuses on bytes. The scan walk (`JPEGScanVerifier`) stops this ASCII payload
+    /// first, with `jpeg:scan:runPastBlock`; the DQT and coefficient-bit cases below are the
+    /// same-length tampers that reach the byte comparison and prove it (`jpeg:rebuild`).
     func testSameLengthScanPayloadIsRefused() throws {
         let canvas = try Self.canvas(96, 64, seed: 17)
         let clean = [UInt8](try Self.reference(canvas, RedactDefaults.quality))
@@ -229,7 +231,7 @@ final class JPEGExitTests: XCTestCase {
                                                                                          quality: RedactDefaults.quality).count,
                        "same length as the exit's own encode")
         XCTAssertEqual(MetadataScrubJPEG.check(tampered), [])
-        assertRefused(tampered, canvas: canvas, "scan replaced by a same-length payload")
+        assertRefused(tampered, canvas: canvas, kind: "jpeg:scan:runPastBlock", "scan replaced by a same-length payload")
     }
 
     // MARK: - What the #76 walk cannot catch
@@ -259,7 +261,7 @@ final class JPEGExitTests: XCTestCase {
         let canvas = try Self.canvas(96, 64, seed: 11)
         var b = [UInt8](try Self.reference(canvas, RedactDefaults.quality))
         let dqt = try XCTUnwrap(Self.segments(b).first { $0.marker == 0xDB })
-        let k = dqt.at + 5 + 10                // tenth value of the first table (after FF DB, length, Pq/Tq)
+        let k = dqt.at + 5 + 10                // eleventh value of the first table (after FF DB, length, Pq/Tq)
         b[k] = b[k] == 255 ? 254 : b[k] + 1
         XCTAssertNotNil(Self.oldGates(Data(b)), "the old gates pass a changed DQT value")
         assertRefused(Data(b), canvas: canvas, kind: "jpeg:rebuild", "one DQT value +1")

@@ -72,6 +72,11 @@ public enum JPEGExit {
     /// see it, because both encodes come from the same canvas. Premultiplied colour is already
     /// scaled by alpha, and the skip layouts have no alpha at all. `.none` (no fourth channel) and
     /// `.alphaOnly` are not 4-channel RGB, so they are refused too.
+    ///
+    /// The premultiplied layouts are trusted to hold colour already scaled by alpha, and this is
+    /// not checked: a hand-filled `premultipliedLast` buffer could hold (R,G,B,0) with non-zero
+    /// RGB, and byte equality would not see the difference, because both encodes come from that
+    /// same canvas. CGContext-drawn canvases, the engine's, cannot produce it.
     static func isApprovedCanvas(_ canvas: CGImage) -> Bool {
         let alphaLayouts: [CGImageAlphaInfo] = [.premultipliedLast, .premultipliedFirst, .noneSkipLast, .noneSkipFirst]
         guard canvas.bitsPerComponent == 8, canvas.bitsPerPixel == 32, alphaLayouts.contains(canvas.alphaInfo),
