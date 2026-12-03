@@ -17,11 +17,14 @@ extension Ledger {
         guard !FileManager.default.fileExists(atPath: migrationMarker.path) else { return 0 }
         let files = try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasSuffix(".tsv") }.sorted()
 
-        // Decode and parse every file before the first append, so the import is all or nothing.
+        // Decode and parse every file before the first append, so a file that fails to decode leaves
+        // ledger.jsonl untouched.
         // Appending inside the loop left the earlier files' lines in ledger.jsonl when a later file
         // threw, and the throw skipped the marker, so the rerun after the fix imported those lines
         // again (CHE-246). The likely culprit is UTF-16LE from Windows PowerShell 5.1, which is still
-        // a throw: only UTF-8 is decoded.
+        // a throw: only UTF-8 is decoded. Still open (CHE-332): an append that fails part way, or a
+        // marker write that fails after every append, leaves rows with no marker, and the rerun
+        // imports them again.
         var entries: [LedgerEntry] = []
         for f in files {
             let body = try Self.readUTF8KeepingBOM(dir.appendingPathComponent(f))
