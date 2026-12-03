@@ -139,6 +139,57 @@ test("run: a binary that rejects both flags is retried twice, dropping one flag 
   }
 });
 
+// PR #116 second review: the retry above trusts that a binary rejecting --no-text-files has no text
+// reader. A build that has the reader but not the flag (or a renamed flag) would break that, so once
+// the flag was dropped, a result in the --text shape (no lines, no ocr_status, no source, no error)
+// is refused: the whole run fails and its stdout, which holds the file's text, is never returned.
+const TEXT_SHAPED = JSON.stringify({ version: "0.7.0", results: [{ file: "/repo/.env.json", text: "SECRET=hunter2", redactions: {}, image_tokens: 0, text_tokens: 4 }], image_tokens: 0, text_tokens: 4 });
+
+test("run: after dropping --no-text-files, a text-shaped result is refused and its text never returned", async () => {
+  process.env.FAKE_NOTEXT = "1";
+  process.env.FAKE_RAW = TEXT_SHAPED;
+  try {
+    const r = await runCheapshot(["--json", "--all-rules", "--no-text-files", "/repo/.env.json"]);
+    assert.equal(r.code, 1);
+    assert.equal(r.stdout, "");
+    assert.match(r.stderr, /\/repo\/\.env\.json came back as a text file/);
+    assert.doesNotMatch(r.stderr, /hunter2/);
+  } finally {
+    delete process.env.FAKE_NOTEXT;
+    delete process.env.FAKE_RAW;
+  }
+});
+
+test("run: after dropping --no-text-files, image, pdf and error entries still pass", async () => {
+  process.env.FAKE_NOTEXT = "1";
+  const mixed = { version: "0.6.4", results: [
+    { file: "/tmp/a.png", text: "hi", redactions: {}, image_tokens: 10, text_tokens: 1, lines: [] },
+    { file: "/tmp/b.png", text: "", redactions: {}, image_tokens: 10, text_tokens: 0, ocr_status: "empty", retried: false, lines: [] },
+    { file: "/tmp/c.pdf", text: "x", redactions: {}, image_tokens: 0, text_tokens: 1, source: { path: "/tmp/c.pdf", sha256: "ab", pages: 1 }, pages: [] },
+    { file: "/tmp/gone.png", error: "no such file" },
+  ], image_tokens: 20, text_tokens: 2 };
+  process.env.FAKE_RAW = JSON.stringify(mixed);
+  try {
+    const r = await runCheapshot(["--json", "--no-text-files", "/tmp/a.png", "/tmp/b.png", "/tmp/c.pdf", "/tmp/gone.png"]);
+    assert.equal(r.code, 0);
+    assert.deepEqual(JSON.parse(r.stdout), mixed);
+  } finally {
+    delete process.env.FAKE_NOTEXT;
+    delete process.env.FAKE_RAW;
+  }
+});
+
+test("run: a text-shaped result is left alone when --no-text-files was not dropped", async () => {
+  process.env.FAKE_RAW = TEXT_SHAPED;
+  try {
+    const r = await runCheapshot(["--json", "--no-text-files", "/repo/notes.png"]);
+    assert.equal(r.code, 0);
+    assert.equal(r.stdout.trim(), TEXT_SHAPED);
+  } finally {
+    delete process.env.FAKE_RAW;
+  }
+});
+
 test("run: an unknown-option error for a flag the read did not pass is not retried", async () => {
   const fs = await import("node:fs");
   const os = await import("node:os");

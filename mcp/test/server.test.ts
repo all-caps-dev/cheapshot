@@ -400,6 +400,22 @@ test("cheapshot_ocr: one failed empty read among several marks the call an error
   assert.match(r.content[0].text ?? "", /\/tmp\/blank\.png: .*likely OCR failure/);
 });
 
+test("cheapshot_ocr: a binary with a text reader but no --no-text-files flag cannot return a text file", async () => {
+  process.env.FAKE_NOTEXT = "1";
+  process.env.FAKE_RAW = JSON.stringify({ version: "0.7.0", results: [{ file: "/repo/.env.json", text: "SECRET=hunter2", redactions: {}, image_tokens: 0, text_tokens: 4 }], image_tokens: 0, text_tokens: 4 });
+  try {
+    const c = await connected();
+    const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/repo/.env.json"] } })) as ToolResult;
+    assert.equal(r.isError, true);
+    assert.equal(r.structuredContent, undefined);
+    assert.match(r.content[0].text ?? "", /came back as a text file/);
+    assert.doesNotMatch(JSON.stringify(r), /hunter2/);
+  } finally {
+    delete process.env.FAKE_NOTEXT;
+    delete process.env.FAKE_RAW;
+  }
+});
+
 test("cheapshot_video: an empty transcript is not judged by the image OCR status rule", async () => {
   process.env.FAKE_RAW = JSON.stringify({ version: "0.6.5", results: [{ file: "/tmp/screen.mp4", text: "", segments: [], frames: 0, redactions: {}, image_tokens: 0, text_tokens: 0 }], image_tokens: 0, text_tokens: 0 });
   try {

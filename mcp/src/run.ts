@@ -30,7 +30,32 @@ export async function runCheapshot(args: string[], timeoutMs: number = RUN_TIMEO
     current = current.filter((a) => a !== flag);
     run = await runOnce(current, timeoutMs, graceMs);
   }
+  // Dropping --no-text-files rests on the binary having no text reader. A build that has the reader
+  // but not the flag (or a later rename) would break that, so check the shape too: after that drop,
+  // any result in the --text shape fails the whole run, and its stdout (the file's text) is dropped.
+  if (args.includes(NO_TEXT_FILES) && !current.includes(NO_TEXT_FILES)) {
+    const files = textShapedFiles(run.stdout);
+    if (files.length > 0) {
+      const lines = files.map((f) => `cheapshot: ${f} came back as a text file; this binary does not take ${NO_TEXT_FILES}, so the result was refused. Update cheapshot.`);
+      return { code: 1, stdout: "", stderr: appendLine(run.stderr, lines.join("\n")) };
+    }
+  }
   return run;
+}
+
+/** The files whose result in a --json payload has the --text shape: not an error entry, not a PDF
+ *  (`source`), and not an image (`lines` or `ocr_status`). Output that is not a JSON payload gives
+ *  none here; the server already reports it as an error. */
+export function textShapedFiles(stdout: string): string[] {
+  let payload: unknown;
+  try { payload = JSON.parse(stdout); } catch { return []; }
+  const results = (payload as { results?: unknown } | null)?.results;
+  if (!Array.isArray(results)) return [];
+  // An entry that is not an object is refused too: the binary never writes one.
+  return results
+    .filter((r) => r === null || typeof r !== "object"
+      || (typeof r.error !== "string" && !("source" in r) && !("lines" in r) && !("ocr_status" in r)))
+    .map((r) => String((r as { file?: unknown } | null)?.file ?? "(unnamed)"));
 }
 
 /** Flags an older binary may reject that are safe to drop for it:
@@ -38,7 +63,8 @@ export async function runCheapshot(args: string[], timeoutMs: number = RUN_TIMEO
  *    only the array form of rules.json, which adds rules, and skips a version 2 file with a
  *    warning), so every built-in still runs.
  *  - --no-text-files (before the CS-13 text lane): such a binary has no text reader, so a text
- *    name already goes to the image decoder. */
+ *    name already goes to the image decoder. runCheapshot still checks the result shape after
+ *    dropping it (textShapedFiles), so a build that breaks this assumption fails closed. */
 export const DROPPABLE: readonly string[] = [ALL_RULES, NO_TEXT_FILES];
 
 /** The stderr line a binary prints for an option it does not know. */
