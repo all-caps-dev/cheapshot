@@ -24,20 +24,23 @@ public enum FlatPDFWriter {
         case invalidPageSize(page: Int)
         case badJPEG(page: Int, MetadataScrubJPEG.ScrubError)
         case unsupportedComponents(page: Int, Int)
+        case unsupportedColourTransform(page: Int)
 
-        // Page indexes and kinds only: never a byte of image content.
+        // `page` is the 0-based index into `pages`; the text numbers pages from 1, as the CLI does.
+        // Page numbers and kinds only: never a byte of image content.
         public var description: String {
             switch self {
             case .emptyDocument: return "no pages"
-            case .invalidPageSize(let p): return "page \(p): size outside 3 to 14400 points"
-            case .badJPEG(let p, let e): return "page \(p): \(e)"
-            case .unsupportedComponents(let p, let n): return "page \(p): \(n) colour components (only 1 or 3)"
+            case .invalidPageSize(let p): return "page \(p + 1): size outside 3 to 14400 points"
+            case .badJPEG(let p, let e): return "page \(p + 1): \(e)"
+            case .unsupportedComponents(let p, let n): return "page \(p + 1): \(n) colour components (only 1 or 3)"
+            case .unsupportedColourTransform(let p): return "page \(p + 1): colour stored as RGB, not YCbCr"
             }
         }
     }
 
     /// Builds the PDF. Throws `WriteError` for an empty list, a page size outside
-    /// `pageSideRange`, a JPEG the scrubber refuses, or a JPEG that is not grey or RGB.
+    /// `pageSideRange`, a JPEG the scrubber refuses, a JPEG that is not grey or YCbCr colour.
     public static func write(pages: [Page]) throws -> Data {
         guard !pages.isEmpty else { throw WriteError.emptyDocument }
 
@@ -55,6 +58,11 @@ public enum FlatPDFWriter {
             guard frame.components == 1 || frame.components == 3 else {
                 // 4 components means CMYK, whose Adobe APP14 the scrubber drops: it would print wrong.
                 throw WriteError.unsupportedComponents(page: index, frame.components)
+            }
+            if frame.components == 3, storesRGB(page.jpeg, frameIDs: frame.ids) {
+                // The scrubber drops the Adobe APP14 that says "no YCbCr transform", so a viewer
+                // would convert RGB samples as if they were YCbCr and print the wrong colours.
+                throw WriteError.unsupportedColourTransform(page: index)
             }
             prepared.append((clean, frame, width, height))
         }
@@ -111,7 +119,7 @@ public enum FlatPDFWriter {
 
     // MARK: - JPEG frame header
 
-    struct Frame: Equatable { let width: Int; let height: Int; let components: Int }
+    struct Frame: Equatable { let width: Int; let height: Int; let components: Int; let ids: [UInt8] }
 
     /// Reads the SOF0 or SOF2 header from scrubbed JPEG bytes (the only frame types the scrubber
     /// keeps). Returns nil for anything else; the caller refuses the page.
@@ -128,12 +136,36 @@ public enum FlatPDFWriter {
                 guard length >= 8 else { return nil }
                 let height = Int(b[i + 5]) << 8 | Int(b[i + 6])
                 let width = Int(b[i + 7]) << 8 | Int(b[i + 8])
-                guard width > 0, height > 0 else { return nil }
-                return Frame(width: width, height: height, components: Int(b[i + 9]))
+                let n = Int(b[i + 9])
+                guard width > 0, height > 0, length >= 8 + 3 * n else { return nil }
+                let ids = (0..<n).map { b[i + 10 + 3 * $0] }
+                return Frame(width: width, height: height, components: n, ids: ids)
             }
             i += 2 + length
         }
         return nil
+    }
+
+    /// True when a 3-component JPEG holds RGB samples rather than YCbCr: its original bytes carry
+    /// an Adobe APP14 whose transform flag is not 1 (YCbCr), or its components are named 'R',
+    /// 'G', 'B'. Reads the input before scrubbing, because the scrubber drops APP14.
+    static func storesRGB(_ original: Data, frameIDs: [UInt8]) -> Bool {
+        if frameIDs == Array("RGB".utf8) { return true }
+        let b = [UInt8](original)
+        let adobe = Array("Adobe".utf8)
+        var i = 2
+        while i + 3 < b.count, b[i] == 0xFF {
+            let marker = b[i + 1]
+            if marker == 0xDA || marker == 0xD9 { break }
+            let length = Int(b[i + 2]) << 8 | Int(b[i + 3])
+            guard length >= 2, i + 2 + length <= b.count else { return true }
+            // APP14 payload: "Adobe", version (2), flags0 (2), flags1 (2), transform (1).
+            if marker == 0xEE, length >= 2 + 12, Array(b[(i + 4)..<(i + 9)]) == adobe, b[i + 4 + 11] != 1 {
+                return true
+            }
+            i += 2 + length
+        }
+        return false
     }
 
     // MARK: - Numbers

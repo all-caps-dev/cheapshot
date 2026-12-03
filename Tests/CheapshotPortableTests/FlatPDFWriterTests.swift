@@ -95,6 +95,35 @@ final class FlatPDFWriterTests: XCTestCase {
         XCTAssertThrowsError(try FlatPDFWriter.write(pages: pages))
     }
 
+    /// The black JPEG with an Adobe APP14 straight after APP0, carrying `transform`.
+    static func adobeJPEG(transform: UInt8) -> Data {
+        let payload = Array("Adobe".utf8) + [0, 100, 0, 0, 0, 0, transform]
+        var bytes = [UInt8](blackJPEG)
+        bytes.insert(contentsOf: [0xFF, 0xEE, 0, UInt8(payload.count + 2)] + payload, at: 20)
+        return Data(bytes)
+    }
+
+    func testRGBStoredJPEGIsRefused() {
+        // transform 0 means RGB samples; the scrubber drops APP14, so the viewer would treat them
+        // as YCbCr. Refuse rather than print wrong colours.
+        let pages: [FlatPDFWriter.Page] = [(jpeg: Self.adobeJPEG(transform: 0), widthPt: 100, heightPt: 100)]
+        XCTAssertThrowsError(try FlatPDFWriter.write(pages: pages)) { error in
+            XCTAssertEqual(error as? FlatPDFWriter.WriteError, .unsupportedColourTransform(page: 0))
+        }
+    }
+
+    func testYCbCrAdobeJPEGIsAccepted() throws {
+        let pdf = try FlatPDFWriter.write(pages: [(jpeg: Self.adobeJPEG(transform: 1), widthPt: 100, heightPt: 100)])
+        XCTAssertFalse(Self.containsASCII("Adobe", in: pdf))
+    }
+
+    func testErrorTextNumbersPagesFromOne() {
+        XCTAssertEqual(FlatPDFWriter.WriteError.invalidPageSize(page: 1).description,
+                       "page 2: size outside 3 to 14400 points")
+        XCTAssertEqual(FlatPDFWriter.WriteError.badJPEG(page: 0, .notJPEG).description,
+                       "page 1: not a JPEG (no SOI at offset 0)")
+    }
+
     // MARK: - Metadata never reaches the PDF
 
     func testInputMetadataIsStripped() throws {
