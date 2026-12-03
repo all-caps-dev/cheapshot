@@ -467,6 +467,13 @@ fresh
 o=$(input /tmp/shot.png | FAKE_RAW="$(ocr_result '"ok"' false 'hello')" run_hook 2>/dev/null); denied "ok, no thin key"
 reason=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
 case "$reason" in *"may be missing"*) fail "ok with no thin key must not be flagged: $reason";; *) pass "ok with no thin key is not flagged";; esac
+# A thin key of the wrong type fails closed like the other fields: unknown, so flagged.
+for bad in '"true"' 1 null; do
+  fresh
+  o=$(input /tmp/shot.png | FAKE_RAW="$(ocr_result '"ok"' false 'hello' true "$bad")" run_hook 2>/dev/null); denied "ok + thin $bad"
+  reason=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
+  case "$reason" in "hello"*"may be missing"*) pass "ok + thin $bad (wrong type) is flagged";; *) fail "ok + thin $bad must be flagged: $reason";; esac
+done
 # 9d-d. ok, not retried: exactly the old deny, no flag
 fresh
 o=$(input /tmp/shot.png | FAKE_RAW="$(ocr_result '"ok"' false 'hello world')" run_hook 2>/dev/null)

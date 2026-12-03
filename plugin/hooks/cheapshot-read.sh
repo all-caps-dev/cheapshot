@@ -740,6 +740,8 @@ mask_upgrade="For a copy with its text blacked out, first update cheapshot (brew
 #   retried        text found, but a second pass ran (empty or short cold start): lines may be missing
 #   thin           text found, but the binary marked the result thin (CHE-227's field): some lines
 #                  may be missing. Same warning as retried, from a different cause
+#                  (a missing key is ok, as binaries before CHE-227 write none; a thin key that
+#                  is not a boolean is unknown, like the other fields)
 #   blank          empty with no retry, text exactly "", and screenshot_like false or absent
 #                  (null is not absent: it denies):
 #                  a photo or small image, the pixels are the content
@@ -785,6 +787,7 @@ elif [ "$is_pdf" = img ]; then
     [.results[] |
       if (has("ocr_status") or has("retried")) | not then "legacy"
       elif (.ocr_status | type) != "string" or (.retried | type) != "boolean" then "unknown"
+      elif has("thin") and (.thin | type) != "boolean" then "unknown"
       elif .ocr_status == "ok" then (if .retried then "retried" elif .thin == true then "thin" else "ok" end)
       elif .ocr_status == "empty" and .retried then "blank_retried"
       elif .ocr_status == "empty" and .text == "" and ((has("screenshot_like") | not) or .screenshot_like == false) then "blank"
