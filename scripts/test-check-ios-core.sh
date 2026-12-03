@@ -60,7 +60,8 @@ devices_17_18="== Devices ==
 -- watchOS 11.2 --
     Apple Watch Series 10 (46mm) (55555555-5555-5555-5555-555555555555) (Shutdown) "
 golden_line='Test Case '"'"'-[CheapshotPortableTests.GoldenTests testGoldenCases]'"'"' passed (0.412 seconds).'
-ok_out="$golden_line"'
+ok_out="Test Suite 'GoldenTests' started at 2026-11-25 15:59:59.000.
+$golden_line"'
 Test Suite '"'"'All tests'"'"' passed at 2026-11-25 16:00:00.000.
 	 Executed 190 tests, with 0 failures (0 unexpected) in 3.1 (3.2) seconds
 ** TEST EXECUTE SUCCEEDED **'
@@ -71,7 +72,8 @@ Test Suite '"'"'CheapshotPortableTests.xctest'"'"' passed at 2026-11-27 16:00:00
 Test Suite '"'"'CheapshotCoreTests.xctest'"'"' passed at 2026-11-27 16:00:03.000.
 	 Executed 85 tests, with 0 failures (0 unexpected) in 1.0 (1.0) seconds
 ** TEST EXECUTE SUCCEEDED **'
-one_bundle="$golden_line"'
+one_bundle="Test Suite 'GoldenTests' started at 2026-11-27 15:59:59.000.
+$golden_line"'
 Test Suite '"'"'CheapshotPortableTests.xctest'"'"' passed at 2026-11-27 16:00:00.000.
 	 Executed 99 tests, with 0 failures (0 unexpected) in 2.0 (2.0) seconds
 ** TEST EXECUTE SUCCEEDED **'
@@ -152,6 +154,10 @@ $ok_out"
 case_ "--skip fails when a skipped suite ran anyway" 1 true "$runtimes_17_18" "$devices_17_18" "$ran_anyway" 0 "OCRBandingTests ran although it was passed to --skip"
 ARGS="--skip MaskDifferentialTests"
 case_ "--skip passes when another suite ran" 0 true "$runtimes_17_18" "$devices_17_18" "$ran_anyway" 0 "ok: CheapshotCore builds for iOS"
+ARGS="--skip OCRBandingTests"
+parallel_out="Test suite 'GoldenTests' started on 'Clone 1 of iPhone 16 Pro'
+$(printf '%s\n' "$ok_out" | sed 1d)"
+case_ "--skip fails when the log has no Test Suite lines in the expected form" 1 true "$runtimes_17_18" "$devices_17_18" "$parallel_out" 0 "cannot check --skip"
 ARGS="--skip Bad.Name"
 case_ "--skip with a bad suite name is a usage error" 1 true "$runtimes_17_18" "$devices_17_18" "$ok_out" 0 "usage"
 

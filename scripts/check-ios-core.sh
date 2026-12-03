@@ -129,6 +129,11 @@ fi
 # xcodebuild ignores a -skip-testing identifier that matches nothing, so a wrong one would quietly
 # run the slow suite here too (PR #113 review). The floor cannot see that (it only raises the
 # count), so each skipped suite must not have started.
+# Positive control (PR #113 second review): with parallel testing XCTest prints "Test suite 'X'
+# started on 'Clone ...'", so first require GoldenTests' line in the form the check expects.
+if [ -n "$skip_names" ]; then
+  grep -q "Test Suite 'GoldenTests' started" "$log" || { echo "no Test Suite lines in the expected form; cannot check --skip"; exit 1; }
+fi
 for n in $skip_names; do
   if grep -q "Test Suite '$n' started" "$log"; then echo "$n ran although it was passed to --skip"; exit 1; fi
 done
