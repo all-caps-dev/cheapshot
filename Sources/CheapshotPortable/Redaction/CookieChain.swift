@@ -536,9 +536,13 @@ public enum CookieChain {
         return (m, j, jsonEnd(u, cue, from: j, opener: opener, widened: true))
     }
 
-    /// Swift: 15e, a value end at `j`, just after a JSON value's close bracket: the text end,
-    /// WS, `;`, `,` or the header's closing quote Q. A value that opened after `"` (or `\"`)
-    /// may close it first: `p="{...}"; ...`.
+    /// Swift: 15e, a value end at `j`, just after a JSON value's close bracket. After inline WS:
+    /// the text end, a line end, `;` or the header's closing quote Q; or a `,` and then (after
+    /// inline WS) one of those or a `name=` pair (``pairFollows``). WS alone, or a `,` before
+    /// anything else (more JSON, `sid:<v>`), is no end, so the value runs on as the tail (PR
+    /// #135 second review). For rule 14's unquoted flag the first WS still ends it: the shell
+    /// word ends there. A value that opened after `"` (or `\"`) may close it first:
+    /// `p="{...}"; ...`.
     private static func endsValue(_ u: [UInt16], _ cue: Cue, at j0: Int, opener: JSONOpener) -> Bool {
         let n = u.count
         var j = j0
@@ -547,8 +551,29 @@ public enum CookieChain {
         } else if opener == .escapedQuote, j + 1 < n, u[j] == backslash, u[j + 1] == dq {
             j += 2
         }
-        return j >= n || isWS(u[j]) || u[j] == semi || u[j] == comma || quoteCloses(u, cue, at: j)
+        if j < n, cue.bareWord, isWS(u[j]) { return true }
+        func hardEnd(_ k: Int) -> Bool { k >= n || isLineBreak(u[k]) || u[k] == semi || quoteCloses(u, cue, at: k) }
+        while j < n, isInlineWS(u[j]) { j += 1 }
+        if hardEnd(j) { return true }
+        guard u[j] == comma else { return false }
+        j += 1
+        while j < n, isInlineWS(u[j]) { j += 1 }
+        return hardEnd(j) || pairFollows(u, cue, at: j)
     }
+
+    /// Swift: 15e, a `name=` pair at `j`: 1 to 256 name units (no bracket, and not Q closing),
+    /// inline WS, then `=` not followed by `=`.
+    private static func pairFollows(_ u: [UInt16], _ cue: Cue, at j0: Int) -> Bool {
+        let n = u.count
+        var j = j0
+        while j < n, j - j0 <= 256, isNameUnit(u[j]), !isBracket(u[j]), !quoteCloses(u, cue, at: j) { j += 1 }
+        guard j > j0, j - j0 <= 256 else { return false }
+        while j < n, isInlineWS(u[j]) { j += 1 }
+        return j < n && u[j] == eq && !(j + 1 < n && u[j + 1] == eq)
+    }
+
+    /// Swift: `{`, `[`, `}` or `]`.
+    private static func isBracket(_ c: UInt16) -> Bool { c == 0x7B || c == 0x5B || c == 0x7D || c == 0x5D }
 
     /// Swift: 15b, where a JSON value that opens at `v` ends: just after its matching close
     /// bracket, counting `{` `[` against `}` `]` outside strings. A plain string opens with `"`

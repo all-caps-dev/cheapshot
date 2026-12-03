@@ -947,8 +947,9 @@ final class CookieChainTests: XCTestCase {
     }
 
     /// Swift: a value that goes on after its close bracket (PR #135 review). The close ends the
-    /// value only when a value end follows it (`;`, `,`, WS, the header's closing quote or the
-    /// line end); otherwise the value runs on as an unbalanced one does.
+    /// value only when a value end follows it (``endsValue``: `;`, the header's closing quote or
+    /// the line end, after optional spaces, or a `,` before a pair); otherwise the value runs on
+    /// as an unbalanced one does.
     func testJSONValueTailAfterTheCloseIsMasked() {
         XCTAssertEqual(redact(#"Cookie: p={"a":1}."# + S), "Cookie: p=[SECRET]")
         XCTAssertEqual(redact("Cookie: p=[1]\(S); t=1"), "Cookie: p=[SECRET]; t=1")
@@ -960,6 +961,37 @@ final class CookieChainTests: XCTestCase {
         // A value end after the close still ends it there.
         XCTAssertEqual(redact(#"Cookie: p={"a":1}, sid="# + S), "Cookie: p=[SECRET], sid=[SECRET]")
         XCTAssertEqual(redact(#"Cookie: p="{"a":1}"; t=1"#), #"Cookie: p="[SECRET]"; t=1"#)
+    }
+
+    /// Swift: after the close, a space ends the value only before `;`, the header's closing
+    /// quote or the line end, and a `,` only before those or a `name=` pair (PR #135 second
+    /// review); otherwise the value runs on as an unbalanced one does.
+    func testJSONValueCommaOrSpaceBeforeMoreJSONIsMasked() {
+        for line in [#"Cookie: p={"a":1},{"sid":""# + S + #""}"#,
+                     #"Cookie: p={"a":1}, {"sid":""# + S + #""}"#,
+                     #"Cookie: p={"a":1} {"sid":""# + S + #""}"#,
+                     #"Cookie: p=[1],[""# + S + #""]"#,
+                     "Cookie: p={\"a\":1},sid:\(S)"] {
+            XCTAssertEqual(redact(line), "Cookie: p=[SECRET]", line.debugDescription)
+        }
+        XCTAssertEqual(redact(#"Cookie: p={"a":1},{"sid":""# + S + #""}; t=1"#), "Cookie: p=[SECRET]; t=1")
+        XCTAssertEqual(redact(#"curl -H 'Cookie: p={"a":1} {"sid":""# + S + #""}' https://example.com/a"#),
+                       #"curl -H 'Cookie: p=[SECRET]' https://example.com/a"#)
+        XCTAssertEqual(redact(#"curl -b p={"a":1},{"sid":""# + S + #""} https://example.com/a"#),
+                       "curl -b p=[SECRET] https://example.com/a")
+        // A pair after a bare space runs on too: the chain would not read it.
+        XCTAssertEqual(redact(#"Cookie: p={"a":1} sid="# + S), "Cookie: p=[SECRET]")
+        // `;`, the closing quote or the line end after a space or `,`, and a pair after a `,`,
+        // still end it.
+        XCTAssertEqual(redact(#"Cookie: p={"a":1},sid = "# + S), "Cookie: p=[SECRET],sid = [SECRET]")
+        XCTAssertEqual(redact(#"Cookie: p={"a":1} ; t=1"#), "Cookie: p=[SECRET] ; t=1")
+        XCTAssertEqual(redact(#"curl -H 'Cookie: p={"a":1} ' https://example.com/a"#),
+                       #"curl -H 'Cookie: p=[SECRET] ' https://example.com/a"#)
+        XCTAssertEqual(redact("Cookie: p={\"a\":1}, \nnext line"), "Cookie: p=[SECRET], \nnext line")
+        // A name holding a bracket is not a pair: `{x=` runs on.
+        XCTAssertEqual(redact(#"Cookie: p={"a":1},{x="# + S + "}"), "Cookie: p=[SECRET]")
+        // curl's unquoted `-b` word still ends at the first space after the close.
+        XCTAssertEqual(redact(#"curl -b p={"a":1} https://example.com/a"#), "curl -b p=[SECRET] https://example.com/a")
     }
 
     /// Swift: curl's unquoted `-b` value is one shell word, but a space inside the JSON does not
