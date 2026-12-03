@@ -493,8 +493,22 @@ extension OptionsTests {
         }
     }
 
-    // CHE-138, Ryan's pick A: format characters other than the bidi overrides and isolates are
-    // accepted, in a file name and in --out-dir. A zero-width joiner in a joined emoji is the
+    // CHE-138 review: the deprecated format controls (U+206A to U+206F) and the tag block (U+E0000
+    // to U+E007F) are invisible and no real name needs them, so they are refused in a file name and in
+    // --out-dir too. Every scalar of both ranges, in all three spots.
+    func testRedactRefusesDeprecatedFormatControlsAndTagCharacters() {
+        let values = Array(UInt32(0x206A)...0x206F) + Array(UInt32(0xE0000)...0xE007F)
+        for value in values {
+            let scalar = Unicode.Scalar(value)!
+            let name = "a" + String(scalar) + "b.png"
+            assertUsage(["--beside", name], contains: "tag characters")
+            assertUsage(["--out-dir", "/tmp/out" + String(scalar), "a.png"], contains: "tag characters")
+            assertUsage(["--out-dir", "o", "--", name], contains: "tag characters")
+        }
+    }
+
+    // CHE-138, Ryan's pick A: format characters other than the bidi overrides and isolates, the
+    // deprecated format controls and the tag characters are accepted, in a file name and in --out-dir. A zero-width joiner in a joined emoji is the
     // common real case this unblocks; U+200C and U+FEFF are pinned the same way. One case each.
     func testRedactAcceptsInvisibleFormatCharacters() throws {
         let accepted: [UInt32] = [0x200C, 0x200D, 0xFEFF]

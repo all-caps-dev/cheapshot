@@ -104,17 +104,21 @@ public enum OutputNaming {
     }
 
     /// Rule 23: a name that is empty, `.` or `..`, or holds `/`, NUL, any other control character
-    /// (C0, DEL, C1), a Unicode line or paragraph separator, or a bidi override or isolate, is
+    /// (C0, DEL, C1), a Unicode line or paragraph separator, a bidi override or isolate, one of the
+    /// deprecated format controls (U+206A to U+206F) or a tag character (U+E0000 to U+E007F), is
     /// refused outright. So are `\` and `:`, which are a path separator and a drive or
     /// alternate-data-stream marker on Windows.
     ///
-    /// The bidi overrides and isolates (U+202A to U+202E, U+2066 to U+2069) reorder or hide the text
-    /// around them: `invoice\u{202E}gnp.png` would show in the per-file report and JSON as a name
-    /// that reads differently from the file on disk. Every other format character (General_Category
-    /// Cf) is accepted (CHE-138, Ryan's pick A): none forges a line or overrides the direction of a
-    /// run, and the real cases are a zero-width joiner in a joined emoji, a zero-width non-joiner in
-    /// Persian script and the byte order mark. The direction marks (U+200E, U+200F, U+061C) are
-    /// accepted too, though they can still move the neutrals and digits next to them on screen.
+    /// The bidi overrides and isolates (U+202A to U+202E, U+2066 to U+2069) reorder or hide the
+    /// text around them: `invoice\u{202E}gnp.png` would show in the per-file report and JSON as a
+    /// name that reads differently from the file on disk. The deprecated format controls and the
+    /// tag characters are invisible and no real file name needs them; tag characters can spell out
+    /// hidden text in a name that a reader of the report or JSON never sees. Every other format
+    /// character (General_Category Cf) is accepted (CHE-138, Ryan's pick A): none forges a line or
+    /// overrides the direction of a run, and the real cases are a zero-width joiner in a joined
+    /// emoji, a zero-width non-joiner in Persian script and the byte order mark. The direction
+    /// marks (U+200E, U+200F, U+061C) are accepted too, though they can still move the neutrals and
+    /// digits next to them on screen.
     static func isBadName(_ name: String) -> Bool {
         if name.isEmpty || name == "." || name == ".." { return true }
         return name.unicodeScalars.contains { scalar in
@@ -128,11 +132,12 @@ public enum OutputNaming {
     }
 
     /// True when `text` holds a character the CLI refuses in a file name or in `--out-dir`: a
-    /// control character (C0, DEL, C1) or a bidi override or isolate (U+202A to U+202E, U+2066 to
-    /// U+2069). A control character could forge a `wrote:` or ledger line, and a bidi character
-    /// could reorder the text printed around it. Other format characters (Cf) are accepted, so a
-    /// joined emoji's U+200D, a U+200C or a U+FEFF does not make a file unredactable (CHE-138).
-    /// The same per-scalar rule is what `isBadName` uses.
+    /// control character (C0, DEL, C1), a bidi override or isolate (U+202A to U+202E, U+2066 to
+    /// U+2069), a deprecated format control (U+206A to U+206F) or a tag character (U+E0000 to
+    /// U+E007F). A control character could forge a `wrote:` or ledger line, a bidi character could
+    /// reorder the text printed around it, and the last two are invisible. Other format characters
+    /// (Cf) are accepted, so a joined emoji's U+200D, a U+200C or a U+FEFF does not make a file
+    /// unredactable (CHE-138). The same per-scalar rule is what `isBadName` uses.
     public static func containsRefusedCharacter(_ text: String) -> Bool {
         text.unicodeScalars.contains { isRefusedScalar($0) }
     }
@@ -142,6 +147,8 @@ public enum OutputNaming {
         switch scalar.value {
         case 0x00...0x1F, 0x7F...0x9F: return true            // C0, DEL and C1
         case 0x202A...0x202E, 0x2066...0x2069: return true    // bidi overrides and isolates
+        case 0x206A...0x206F: return true                     // deprecated format controls
+        case 0xE0000...0xE007F: return true                   // the tag block
         default: return false
         }
     }
@@ -159,28 +166,41 @@ public enum OutputNaming {
 
     // MARK: paths
 
-    /// The comparison key for "same file name": standardized path, NFC, case-folded (see `fold`).
+    /// The comparison key for "same file name": standardized path, default-ignorable characters
+    /// dropped, NFC, case-folded (see `fold`).
     /// Calling two names the same when APFS would not only costs an extra -2; the reverse would plan
     /// two outputs onto one file, so the fold leans toward joining names.
     public static func key(_ url: URL) -> String {
         fold(url.standardizedFileURL.path)
     }
 
-    /// The text half of `key`: NFC, then lower, upper and lower case, then NFC again (case mapping
-    /// can produce decomposed text). Separate so it can be tested on plain strings: on macOS
-    /// `URL(fileURLWithPath:)` already hands back NFD paths, so a URL-only test could not tell whether
-    /// the NFC step is there. Windows and Linux do not do that.
+    /// The text half of `key`: default-ignorable characters dropped, then NFC, then lower, upper
+    /// and lower case, then NFC again (case mapping can produce decomposed text). Separate so it
+    /// can be tested on plain strings: on macOS `URL(fileURLWithPath:)` already hands back NFD
+    /// paths, so a URL-only test could not tell whether the NFC step is there. Windows and Linux do
+    /// not do that.
     ///
-    /// Why three case steps: upper then lower alone sends capital sharp s (U+1E9E) to "ß" but "ß" to
-    /// "ss", splitting a name APFS treats as one. Lowering first sends both to "ß", then "SS", then
-    /// "ss". Measured on this Mac on 2026-11-28 against APFS itself: of the 1,519 single-code-point
-    /// pairs APFS treats as one name, this fold gives every pair one key (upper-then-lower missed 1,
-    /// `folding(options: .caseInsensitive)` missed 10). APFS also joins "straße.png" and "strasse.png"
-    /// (one inode), and so does this fold. The only names the fold joins that APFS keeps apart are
-    /// dotless i (U+0131) with "i" and with "I", which only costs an extra -2. Multi-code-point names
-    /// were not swept beyond those, so publish's device and inode check stays the backstop.
+    /// Why three case steps: upper then lower alone sends capital sharp s (U+1E9E) to "ß" but "ß"
+    /// to "ss", splitting a name APFS treats as one. Lowering first sends both to "ß", then "SS",
+    /// then "ss". Measured on this Mac on 2026-11-28 against APFS itself: of the 1,519
+    /// single-code-point pairs APFS treats as one name, this fold gives every pair one key
+    /// (upper-then-lower missed 1, `folding(options: .caseInsensitive)` missed 10). APFS also joins
+    /// "straße.png" and "strasse.png" (one inode), and so does this fold. Apart from the
+    /// default-ignorable characters (below), the only names the fold joins that APFS keeps apart
+    /// are dotless i (U+0131) with "i" and with "I", which only costs an extra -2. Multi-code-point
+    /// names were not swept beyond those, so publish's device and inode check stays the backstop.
+    ///
+    /// Why drop the default-ignorable characters (Unicode Default_Ignorable_Code_Point, from the
+    /// standard library's tables): HFS+ ignores U+200C to U+200F, U+202A to U+202E, U+206A to U+206F
+    /// and U+FEFF when it compares names, and some of those are accepted in names (CHE-138). Without
+    /// this step `a\u{200C}-redacted.png` and `a-redacted.png` are one file on HFS+ but two keys, so
+    /// the plan would miss a collision with an input that publish then refuses. Default_Ignorable is a
+    /// superset of the HFS+ list (it adds U+200B, U+2060 to U+2064, the variation selectors and a few
+    /// fillers); joining those names where APFS keeps them apart only costs an extra -2.
     static func fold(_ text: String) -> String {
-        text.precomposedStringWithCanonicalMapping.lowercased().uppercased().lowercased()
+        var kept = String.UnicodeScalarView()
+        kept.append(contentsOf: text.unicodeScalars.filter { !$0.properties.isDefaultIgnorableCodePoint })
+        return String(kept).precomposedStringWithCanonicalMapping.lowercased().uppercased().lowercased()
             .precomposedStringWithCanonicalMapping
     }
 
