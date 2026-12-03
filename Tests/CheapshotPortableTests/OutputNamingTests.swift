@@ -569,21 +569,23 @@ final class OutputNamingTests: XCTestCase {
 
     // MARK: rule 23, format characters
 
-    func testFormatCharactersAreRefused() {
-        // General_Category Cf: bidi overrides and isolates, direction marks, zero-width space and
-        // joiners, the byte order mark. After U+202E the rest of a name displays right to left, so
-        // `invoice\u{202E}gnp.png` and its output name read differently from the bytes on disk.
-        let format: [Unicode.Scalar] = ["\u{202A}", "\u{202B}", "\u{202C}", "\u{202D}", "\u{202E}",
-                                        "\u{2066}", "\u{2067}", "\u{2068}", "\u{2069}", "\u{200E}", "\u{200F}",
-                                        "\u{200B}", "\u{200C}", "\u{200D}", "\u{FEFF}", "\u{00AD}", "\u{2060}"]
-        for scalar in format {
-            XCTAssertEqual(scalar.properties.generalCategory, .format, "U+\(String(scalar.value, radix: 16))")
+    /// The refused half of Cf (CHE-138, Ryan's pick A): every bidi override and isolate reorders or
+    /// hides the text around it, so `invoice\u{202E}gnp.png` reads differently from the bytes on
+    /// disk. One case per scalar, then the trap name under every clash policy and mode.
+    func testBidiOverridesAndIsolatesAreRefused() {
+        let bidi: [Unicode.Scalar] = ["\u{202A}", "\u{202B}", "\u{202C}", "\u{202D}", "\u{202E}",
+                                      "\u{2066}", "\u{2067}", "\u{2068}", "\u{2069}"]
+        for scalar in bidi {
+            let label = "U+" + String(scalar.value, radix: 16)
+            XCTAssertEqual(scalar.properties.generalCategory, .format, label)
             let name = "a" + String(scalar) + "b.png"
-            XCTAssertTrue(OutputNaming.isBadName(name), "U+\(String(scalar.value, radix: 16))")
-            XCTAssertNil(OutputNaming.outputName(forInputName: name, sameFolder: false), name.debugDescription)
+            XCTAssertTrue(OutputNaming.isBadName(name), label)
+            XCTAssertNil(OutputNaming.outputName(forInputName: name, sameFolder: false), label)
+            XCTAssertNil(OutputNaming.outputName(forInputName: name, naming: .originalName, sameFolder: false), label)
         }
         let trap = file("/in/invoice\u{202E}gnp.png")
         XCTAssertEqual(trap.lastPathComponent, "invoice\u{202E}gnp.png")
+        XCTAssertTrue(OutputNaming.isBadName("invoice\u{202E}gnp.png"))
         for policy in ClashPolicy.allCases {
             for mode in [OutputNaming.Mode.beside, .outDir(outDir)] {
                 XCTAssertEqual(checkedPlan([trap], mode, onClash: policy), [.fail(.badName)], "\(policy) \(mode)")
@@ -591,9 +593,83 @@ final class OutputNamingTests: XCTestCase {
             XCTAssertEqual(OutputNaming.candidates(for: trap, mode: .outDir(outDir), inputs: [trap], claimed: [:],
                                                    onClash: policy), .fail(.badName), "\(policy)")
         }
+    }
+
+    /// The accepted half of Cf (CHE-138, Ryan's pick A): every format character that is not a bidi
+    /// override or isolate, a deprecated format control or a tag character, direction marks included. A zero-width joiner in a joined emoji, a zero-width non-joiner in
+    /// Persian script and the byte order mark are the real cases this unblocks. One case per scalar.
+    func testOtherFormatCharactersAreAccepted() {
+        let accepted: [Unicode.Scalar] = ["\u{200B}", "\u{200C}", "\u{200D}", "\u{FEFF}",
+                                          "\u{200E}", "\u{200F}", "\u{00AD}", "\u{2060}"]
+        for scalar in accepted {
+            let label = "U+" + String(scalar.value, radix: 16)
+            XCTAssertEqual(scalar.properties.generalCategory, .format, label)
+            let name = "a" + String(scalar) + "b.png"
+            XCTAssertFalse(OutputNaming.isBadName(name), label)
+            XCTAssertEqual(OutputNaming.outputName(forInputName: name, sameFolder: false)?.name,
+                           "a" + String(scalar) + "b-redacted.png", label)
+        }
+        // A joined emoji name plans a copy, with its joiners kept in the output name.
+        let joined = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}.png"
+        XCTAssertEqual(names(checkedPlan([file("/in/" + joined)], .outDir(outDir))), [joined.replacingOccurrences(of: ".png", with: "-redacted.png")])
         // Visible non-ASCII is still fine: letters, marks, symbols, an emoji with no joiner.
         for name in ["caf\u{E9}.png", "cafe\u{301}.png", "\u{05D0}\u{05D1}.png", "\u{1F600}.png", "\u{2192}.png"] {
             XCTAssertFalse(OutputNaming.isBadName(name), name.debugDescription)
+        }
+    }
+
+    /// The deprecated format controls (U+206A to U+206F) and the tag block (U+E0000 to U+E007F) are
+    /// refused too (CHE-138 review): invisible, no real name needs them, and tag characters can spell
+    /// hidden text in a name. Every scalar of both ranges, as text and through the plan.
+    func testDeprecatedFormatControlsAndTagCharactersAreRefused() {
+        let values = Array(UInt32(0x206A)...0x206F) + Array(UInt32(0xE0000)...0xE007F)
+        for value in values {
+            let scalar = Unicode.Scalar(value)!
+            let label = "U+" + String(value, radix: 16)
+            let name = "a" + String(scalar) + "b.png"
+            XCTAssertTrue(OutputNaming.isBadName(name), label)
+            XCTAssertTrue(OutputNaming.containsRefusedCharacter(name), label)
+            XCTAssertNil(OutputNaming.outputName(forInputName: name, sameFolder: false), label)
+        }
+        // A name that spells "hi" in tag characters after a visible stem.
+        let hidden = file("/in/x\u{E0001}\u{E0068}\u{E0069}.png")
+        for mode in [OutputNaming.Mode.beside, .outDir(outDir)] {
+            XCTAssertEqual(checkedPlan([hidden], mode), [.fail(.badName)], "\(mode)")
+        }
+    }
+
+    /// HFS+ ignores U+200C to U+200F, U+202A to U+202E, U+206A to U+206F and U+FEFF when it compares
+    /// names, so the key drops default-ignorable characters before NFC and case (CHE-138 review).
+    /// Otherwise the plan misses a collision with an input that publish then refuses.
+    func testDefaultIgnorableCharactersFoldAway() {
+        for scalar in ["\u{200B}", "\u{200C}", "\u{200D}", "\u{200E}", "\u{200F}", "\u{FEFF}",
+                       "\u{2060}", "\u{206A}", "\u{202E}", "\u{FE0F}", "\u{00AD}"] as [Unicode.Scalar] {
+            let label = "U+" + String(scalar.value, radix: 16)
+            XCTAssertEqual(Array(OutputNaming.fold("a" + String(scalar) + ".PNG").utf8), Array("a.png".utf8), label)
+        }
+        XCTAssertEqual(OutputNaming.key(file("/x/a\u{200C}.png")), OutputNaming.key(file("/x/a.png")))
+        // Visible characters still keep names apart.
+        XCTAssertNotEqual(OutputNaming.key(file("/x/a\u{301}.png")), OutputNaming.key(file("/x/a.png")))
+
+        // Rule 24 under skip and error: the base output of a\u{200C}.png is a\u{200C}-redacted.png,
+        // one file with the input a-redacted.png on HFS+.
+        let inputs = [file("/in/a-redacted.png"), file("/in/a\u{200C}.png")]
+        for policy in [ClashPolicy.skip, .error] {
+            XCTAssertEqual(names(checkedPlan(inputs, .beside, onClash: policy)),
+                           ["a-redacted-redacted.png", "fail:collides_with_input"], "\(policy)")
+        }
+        // Under suffix the second input moves past the input's name.
+        XCTAssertEqual(names(checkedPlan(inputs, .beside)),
+                       ["a-redacted-redacted.png", "a\u{200C}-redacted-2.png"])
+
+        // a.png and a\u{FEFF}.png into one folder no longer both claim the same base output name.
+        let pair = [file("/a/a.png"), file("/b/a\u{FEFF}.png")]
+        XCTAssertEqual(names(checkedPlan(pair, .outDir(outDir))), ["a-redacted.png", "a\u{FEFF}-redacted-2.png"])
+        let first = OutputNaming.Target(url: file("/out/a-redacted.png"), format: .png, converted: false)
+        let second = OutputNaming.Target(url: file("/out/a\u{FEFF}-redacted.png"), format: .png, converted: false)
+        for policy in [ClashPolicy.skip, .error] {
+            XCTAssertEqual(OutputNaming.plan(inputs: pair, mode: .outDir(outDir), onClash: policy, exists: { _ in false }),
+                           [.write(first), .claimed(second, by: file("/a/a.png"))], "\(policy)")
         }
     }
 
