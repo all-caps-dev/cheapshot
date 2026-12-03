@@ -786,7 +786,7 @@ if { [ "$kind" != img ] && [ "$kind" != pdf ]; } || { [ "$kind" = pdf ] && [ "$i
 elif [ "$is_pdf" = img ]; then
   ocr=$(printf '%s' "$out" | jq -r '
     [.results[] |
-      if (has("ocr_status") or has("retried")) | not then "legacy"
+      if (has("ocr_status") or has("retried") or has("thin")) | not then "legacy"
       elif (.ocr_status | type) != "string" or (.retried | type) != "boolean" then "unknown"
       elif has("thin") and (.thin | type) != "boolean" then "unknown"
       elif .ocr_status == "ok" then (if .retried then "retried" elif .thin == true then "thin" else "ok" end)

@@ -478,6 +478,9 @@ for bad in '"true"' 1 null; do
   reason=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
   case "$reason" in "hello"*"may be missing"*) pass "ok + thin $bad (wrong type) is flagged";; *) fail "ok + thin $bad must be flagged: $reason";; esac
 done
+# A thin key with no ocr_status or retried is a malformed result, not a legacy binary: unknown, so denied.
+fresh
+o=$(input /tmp/shot.png | FAKE_RAW='{"version":"0.6.0","results":[{"file":"/tmp/shot.png","text":"hello","thin":true}]}' run_hook 2>/dev/null); denied "thin without ocr_status"
 # 9d-d. ok, not retried: exactly the old deny, no flag
 fresh
 o=$(input /tmp/shot.png | FAKE_RAW="$(ocr_result '"ok"' false 'hello world')" run_hook 2>/dev/null)
