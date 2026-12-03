@@ -58,8 +58,10 @@ public enum Validators {
     /// groups (::ffff:192.168.1.10). CHE-237. One extra rule on top of the RFC: a `::` at the
     /// start needs at least two groups after it, so a Python slice `a[::2]`, the loopback `::1`
     /// and the unspecified `::` stay (none of them names a host). Two more guards against code:
-    /// a two-group `x::y` needs a digit, a group of three or more characters and one letter
-    /// case, so a slice `x[1::2]` or a path `a::b` or `Face::Add` stays while `fe80::1` goes.
+    /// a two-group `x::y` needs a digit and a group of three or more characters (`fe80::1`, and
+    /// `fe80::1C2b` as OCR reads it), or, with no digit, two groups of three or more characters
+    /// in one letter case (`dead::beef`, CHE-244), so a slice `x[1::2]` or a path `a::b`,
+    /// `abc::de` or `Face::Add` stays.
     /// Longer forms are judged on structure alone, since Vision often reads `c` as `C`. An
     /// EUI-64 (`02:1a:2b:ff:fe:3c:4d:5e`) has the same shape as an address and is redacted too:
     /// a modified EUI-64 carries the device MAC, so letting it through would leak (CHE-239).
@@ -96,14 +98,38 @@ public enum Validators {
             if left == 0 && right2 < 2 { return false }
             if left == 1 && right2 == 1 {
                 let parts = [halves[0], halves[1]]
-                guard s.contains(where: \.isNumber), parts.contains(where: { $0.count >= 3 }) else { return false }
                 let mixedCase = s.contains(where: { $0.isASCII && $0.isLowercase }) && s.contains(where: { $0.isASCII && $0.isUppercase })
-                if mixedCase { return false }
+                if s.contains(where: \.isNumber) {
+                    // A digit and a long group: fe80::1, and fe80::1C2b as OCR reads small c (CHE-244).
+                    guard parts.contains(where: { $0.count >= 3 }) else { return false }
+                } else {
+                    // No digit: both groups long and one letter case, so dead::beef goes and
+                    // a::b, abc::de and Face::Add stay (CHE-244).
+                    guard parts.allSatisfy({ $0.count >= 3 }), !mixedCase else { return false }
+                }
             }
             return left + right2 <= 7
         default:
             return false
         }
+    }
+
+    /// A long dotted run (five or more parts) holds an address when four parts in a row are octets
+    /// as the `IPV4` pattern reads them (`25[0-5]|2[0-4]\d|1?\d?\d`: one or two digits, or three
+    /// starting with 1 or 2 up to 255): then that rule would redact part of the run, and the
+    /// whole run goes instead (CHE-244).
+    public static func dottedRunHoldsQuad(_ s: String) -> Bool {
+        let parts = s.split(separator: ".", omittingEmptySubsequences: false)
+        func octet(_ p: Substring) -> Bool {
+            guard !p.isEmpty, p.count <= 3, p.allSatisfy({ $0.isASCII && $0.isNumber }) else { return false }
+            return p.count < 3 || ((p.first == "1" || p.first == "2") && Int(p)! <= 255)
+        }
+        var run = 0
+        for p in parts {
+            run = octet(p) ? run + 1 : 0
+            if run >= 4 { return true }
+        }
+        return false
     }
 
     /// True when the number of digits in `s` is inside `range`.
