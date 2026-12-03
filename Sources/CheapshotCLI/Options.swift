@@ -36,6 +36,9 @@ public struct Options: Equatable {
     public var preset: String? = nil
     /// --all-rules: ignore every toggle and preset in the rules file; all built-in rules run.
     public var allRules = false
+    /// --no-text-files clears it: a text name in the file lane goes to the image decoder, as it
+    /// did before CS-13. The MCP server passes it so a tool call reads images and PDFs only.
+    public var textFiles = true
     /// Set by the runner once the rules are loaded, never by the parser: which built-ins are off
     /// this run. Nil on a run with every built-in on, which is every default run.
     public var rulesMark: RulesMark? = nil
@@ -257,6 +260,7 @@ public struct Options: Equatable {
             case "--rules":     o.rulesPath = try value(a)
             case "--preset":    o.preset = try value(a)
             case "--all-rules": o.allRules = true
+            case "--no-text-files": o.textFiles = false
             case "--list-rules": listRules = true
             case "--session":   let v = try value(a); o.session = v.isEmpty ? nil : v  // empty is unset
             case "--pages":     o.pages = try parsePages(try value(a))
