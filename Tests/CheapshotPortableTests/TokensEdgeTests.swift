@@ -25,8 +25,12 @@ final class TokensEdgeTests: XCTestCase {
     }
 
     func testImageDownscaleAtAndBeyondTheLongEdge() {
-        // A square already at the 1568 cap is not scaled.
+        // A square at the 1568 cap is 1568*1568/750. This does not pin `>` against `>=` in the
+        // cap check: at the cap the scale is exactly 1.0, so both give 3278 and no input can
+        // tell them apart. It does pin the cap itself (a cap of 1567 would give 3274).
         XCTAssertEqual(Tokens.image(width: 1568, height: 1568), 3278)
+        // One pixel over the cap scales back to 1568: unscaled it would be 1569*1569/750 = 3282.
+        XCTAssertEqual(Tokens.image(width: 1569, height: 1569), 3278)
         // Portrait and landscape of the same pixel count scale the same way.
         XCTAssertEqual(Tokens.image(width: 3000, height: 1000), 1093)
         XCTAssertEqual(Tokens.image(width: 1000, height: 3000), 1093)
