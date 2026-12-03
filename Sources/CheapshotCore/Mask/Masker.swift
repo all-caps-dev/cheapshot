@@ -713,8 +713,9 @@ public enum Masker {
         (screenshotLike || retried) && status != .ok && boxes.isEmpty
     }
 
-    /// The refusal `mask` throws when a re-read of the masked copy comes back blank after its one
-    /// re-run (CHE-64). Never names the allow command.
+    /// The refusal `mask` throws when a re-read of the masked copy comes back blank, or with under
+    /// half of the unpainted lines, after its one re-run (CHE-64, CHE-209). Never names the allow
+    /// command.
     static let blankRereadRefusal = "OCR read the masked copy as blank, even after a re-read, though an earlier read saw text outside the painted boxes, so nothing was written; a person can approve the original from a terminal"
 
     /// The refusal `mask` throws when its first confidence-0 read of the original comes back
@@ -722,39 +723,94 @@ public enum Masker {
     /// allow command.
     static let blankFirstReadRefusal = "OCR's full read of the image came back blank, even after a re-read, though the checked read saw text, so nothing was masked or written; a person can approve the original from a terminal"
 
-    /// CHE-64: a read whose layout and plain passes are all empty, while some line an earlier
-    /// read saw lies outside every painted rect, proves nothing. That line was not painted, so it
-    /// still shows; a blank read of it is a failed Vision request, not a clean copy. Pure, so a
-    /// test can pin it. A zero-size or empty rect is skipped, painted rects or not, so it never
-    /// trips this.
+    /// Where a confidence-0 read is checked (CHE-209): the first read of the original, before
+    /// anything is painted, or a re-read of a masked copy in `settle`.
+    enum ReadSite { case first, reread }
+
+    /// The share of a line two boxes must overlap to count as one line in `distinctLines`:
+    /// intersection over union at or above this. Exact duplicates score 1, and a box a pixel or
+    /// two off on a text line still scores well above it (a 120x16 line nudged by a pixel on each
+    /// edge scores about 0.93). A word box inside its line, or a neighbouring line that shares
+    /// only part of its height, scores far below it, so those stay separate lines.
+    static let sameLineOverlap: CGFloat = 0.8
+
+    /// `rects` with near-identical boxes counted once (CHE-209). `seen` gathers boxes from every
+    /// pass of every read, so one line shows up many times: once per layout and plain pass, again
+    /// each round, often a pixel or two apart. Two boxes are the same line when their
+    /// intersection over union is at least `sameLineOverlap`. Greedy, in order: a box is kept
+    /// unless it is the same line as a box already kept, so the first box seen for a line stands
+    /// for it. A chain of boxes that each drift a little (A like B, B like C, A not like C) can
+    /// keep both A and C; that only happens to boxes that are not near-identical, which are
+    /// fairly counted as more than one line. Zero-size and empty rects are dropped.
+    static func distinctLines(_ rects: [CGRect]) -> [CGRect] {
+        var kept: [CGRect] = []
+        for r in rects where r.width > 0 && r.height > 0 && !kept.contains(where: { overlapShare(r, $0) >= sameLineOverlap }) {
+            kept.append(r)
+        }
+        return kept
+    }
+
+    /// Intersection over union of two boxes, 0 when they share no area.
+    static func overlapShare(_ a: CGRect, _ b: CGRect) -> CGFloat {
+        let i = a.intersection(b)
+        guard !i.isNull, i.width > 0, i.height > 0 else { return 0 }
+        let inter = i.width * i.height
+        return inter / (a.width * a.height + b.width * b.height - inter)
+    }
+
+    /// CHE-64 and CHE-209: when a confidence-0 read proves nothing, so it must be re-run, then
+    /// refused. A line an earlier read saw that lies outside every painted rect was not painted,
+    /// so it still shows; a read that misses it is a failed or degraded Vision request, not a
+    /// clean copy. Pure, so a test can pin it. A zero-size or empty seen rect is skipped, so it
+    /// never trips this.
     ///
-    /// Only an all-empty read is caught, at both call sites: the first read of the original and
-    /// each re-read. A partial read (one stray speck, or one of several unpainted lines) passes as
-    /// it did before CHE-64, even when other unpainted lines it should have seen are missing from
-    /// it; a per-line check at both sites is a follow-up (CHE-209).
-    static func rereadProvesNothing(layout: [RenderedLine], plain: [[OCRLine]], seen: [CGRect], painted: [CGRect]) -> Bool {
-        layout.isEmpty && plain.allSatisfy(\.isEmpty)
-            && seen.contains { r in r.width > 0 && r.height > 0 && !painted.contains { covered(r, by: $0) } }
+    /// At both sites (CHE-64): a read whose layout and plain passes are all empty proves nothing
+    /// while any such unpainted line exists.
+    ///
+    /// At the re-read site only (CHE-209): the unpainted lines are counted once each
+    /// (`distinctLines`), and a line is back when some box of the read, from any layout or plain
+    /// pass, shares area with it. The read proves nothing when fewer than half of the distinct
+    /// unpainted lines are back: a speck read, or one of four lines. Exactly half is trusted,
+    /// since real Vision drops a whole unpainted line on good images (a two-line Retina page
+    /// read one of two). A read that keeps at least half and drops the rest still passes, so a
+    /// secret on a dropped line can stay readable when the re-reads keep missing it.
+    ///
+    /// At the first read of the original only the all-empty rule applies, as before CHE-209:
+    /// the checked read's lines and the confidence-0 passes see different boxes there, so a
+    /// partial first read is common on good images. Both rules together fire wherever the
+    /// all-empty rule alone fires, so the re-read site never trusts a read the old rule refused.
+    static func rereadProvesNothing(layout: [RenderedLine], plain: [[OCRLine]], seen: [CGRect], painted: [CGRect],
+                                    site: ReadSite) -> Bool {
+        let unpainted = seen.filter { r in r.width > 0 && r.height > 0 && !painted.contains { covered(r, by: $0) } }
+        guard !unpainted.isEmpty else { return false }
+        if layout.isEmpty && plain.allSatisfy(\.isEmpty) { return true }
+        guard site == .reread else { return false }
+        let lines = distinctLines(unpainted)
+        let read = layout.map(\.bbox) + plain.flatMap { $0.map(\.bbox) }
+        let back = lines.filter { line in read.contains { overlapShare($0, line) > 0 } }.count
+        return back * 2 < lines.count
     }
 
     /// One round's confidence-0 passes on `image`: the first read of the original (nothing
-    /// painted yet, `refusal` = `blankFirstReadRefusal`) or a re-read of a masked copy. A blank
-    /// read that proves nothing is re-run once per `mask` call (`rerunLeft`, shared by every
-    /// round, the first included); still blank, or blank again after the re-run is spent, throws
-    /// `.unconfirmed` with `refusal`. The bound: at most one extra pass set per `mask` call.
-    /// Only an all-empty read is re-run, on the first read as on a re-read; a partial read is
-    /// accepted (`rereadProvesNothing`; per-line follow-up CHE-209). `kind` picks the pass sets
-    /// (`passes`); with more than one (`.all` on a banded image), the read proves nothing when
-    /// every set is empty, or when the banded set alone is (Neon N1-3): merge rule 1 makes the
-    /// banded read a superset of main's, so a blank banded set beside a non-blank main set is a
-    /// failed banded request, and main's set, which cannot see small text, must not vouch for it.
-    /// Main's set alone reading blank is not checked: on some tall pages it legitimately does.
-    static func confirmedPasses(_ image: CGImage, ocr: OCRSource, kind: PassKind, seen: [CGRect], painted: [CGRect],
-                                rerunLeft: inout Bool, refusal: String) throws -> [PassSet] {
+    /// painted yet, `site` = `.first`, `refusal` = `blankFirstReadRefusal`) or a re-read of a
+    /// masked copy (`site` = `.reread`). A read that proves nothing (`rereadProvesNothing`) is
+    /// re-run once per `mask` call (`rerunLeft`, shared by every round, the first included); still
+    /// proving nothing, or proving nothing again after the re-run is spent, throws `.unconfirmed`
+    /// with `refusal`. The bound: at most one extra pass set per `mask` call. On the first read
+    /// only an all-empty read is re-run; on a re-read, also one that brings back under half of
+    /// the distinct unpainted lines (CHE-209). `kind` picks the pass sets (`passes`); with more
+    /// than one (`.all` on a banded image), the read proves nothing when every set together
+    /// does, or when the banded set alone is empty (Neon N1-3): merge rule 1 makes the banded
+    /// read a superset of main's, so a blank banded set beside a non-blank main set is a failed
+    /// banded request, and main's set, which cannot see small text, must not vouch for it. The
+    /// banded set alone is held to the all-empty rule only, not the CHE-209 share. Main's set
+    /// alone reading blank is not checked: on some tall pages it legitimately does.
+    static func confirmedPasses(_ image: CGImage, ocr: OCRSource, kind: PassKind, site: ReadSite, seen: [CGRect],
+                                painted: [CGRect], rerunLeft: inout Bool, refusal: String) throws -> [PassSet] {
         func provesNothing(_ sets: [PassSet]) -> Bool {
-            rereadProvesNothing(layout: sets.flatMap(\.layout), plain: sets.flatMap(\.plain), seen: seen, painted: painted)
+            rereadProvesNothing(layout: sets.flatMap(\.layout), plain: sets.flatMap(\.plain), seen: seen, painted: painted, site: site)
                 || (kind == .all && sets.count > 1
-                    && rereadProvesNothing(layout: sets[1].layout, plain: sets[1].plain, seen: seen, painted: painted))
+                    && rereadProvesNothing(layout: sets[1].layout, plain: sets[1].plain, seen: seen, painted: painted, site: .first))
         }
         let read = try passes(image, ocr: ocr, kind: kind)
         guard provesNothing(read) else { return read }
@@ -774,7 +830,8 @@ public enum Masker {
     /// added and painted too, up to `maxRounds`. If the last re-read still finds something new,
     /// this throws rather than hand back a copy that may still show a secret. A read that comes
     /// back all blank while unpainted text was seen (the first read included, against the checked
-    /// read's lines) is re-run once per call, then refused (CHE-64).
+    /// read's lines), or a re-read that brings back under half of the distinct unpainted lines,
+    /// is re-run once per call, then refused (CHE-64, CHE-209).
     ///
     /// CHE-133: on an image taller than one band this runs in two phases. Phase 1 is main's own
     /// loop: main's unbanded passes only, from main's unbanded page, with main's floor read, so it
@@ -803,7 +860,7 @@ public enum Masker {
         // fence lines as the text the read path redacts (a faint line in the warm passes can
         // reorder them).
         var rerunLeft = true
-        let firstSets = try confirmedPasses(image, ocr: ocr, kind: .main, seen: mainShown.map(\.bbox), painted: [],
+        let firstSets = try confirmedPasses(image, ocr: ocr, kind: .main, site: .first, seen: mainShown.map(\.bbox), painted: [],
                                             rerunLeft: &rerunLeft, refusal: blankFirstReadRefusal)
         let firstBoxes = union(firstSets, textOutput: mainShown, redactor: redactor, minConfidence: minConfidence)
         // The blank gate on both pages: the checked one, and main's (the same page with no bands).
@@ -839,7 +896,7 @@ public enum Masker {
 
         // Phase 2: the banded passes and the banded page, read on the original as main's set was.
         seen += checked.lines.map(\.bbox)
-        let bandSets = try confirmedPasses(image, ocr: ocr, kind: .banded, seen: checked.lines.map(\.bbox), painted: [],
+        let bandSets = try confirmedPasses(image, ocr: ocr, kind: .banded, site: .first, seen: checked.lines.map(\.bbox), painted: [],
                                            rerunLeft: &rerunLeft, refusal: blankFirstReadRefusal)
         seen += bboxes(bandSets)
         let onePainted = one.boxes.map { painted($0.rect, width: image.width, height: image.height) }
@@ -867,7 +924,7 @@ public enum Masker {
         var masked = try paint(image, boxes: boxes)
         for round in 1...maxRounds {
             let paintedRects = boxes.map { painted($0.rect, width: image.width, height: image.height) }
-            let sets = try confirmedPasses(masked, ocr: ocr, kind: kind, seen: seen, painted: paintedRects,
+            let sets = try confirmedPasses(masked, ocr: ocr, kind: kind, site: .reread, seen: seen, painted: paintedRects,
                                            rerunLeft: &rerunLeft, refusal: blankRereadRefusal)
             seen += bboxes(sets)
             func freshBoxes(textOutput: [RenderedLine], extra: [MaskBox] = []) -> [MaskBox] {
