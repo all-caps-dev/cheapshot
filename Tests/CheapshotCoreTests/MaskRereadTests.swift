@@ -419,12 +419,55 @@ final class MaskRereadTests: XCTestCase {
         let backRepeated = fourLines + [b, nudged(b), b, b, nudged(b)]
         XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [onLines([b])], seen: backRepeated, painted: [], site: .reread))
         XCTAssertEqual(Masker.distinctLines(backRepeated).count, 4)
-        // A word box inside its line, or two lines that only share an edge band, are distinct.
+        // A word box inside its line is that line (PR #121 review); two lines that share only
+        // half their height or less are distinct.
         let word = CGRect(x: a.minX, y: a.minY, width: 30, height: a.height)
-        XCTAssertEqual(Masker.distinctLines([a, word]).count, 2)
+        XCTAssertEqual(Masker.distinctLines([a, word]).count, 1)
+        XCTAssertEqual(Masker.distinctLines([word, a]).count, 1)
         XCTAssertEqual(Masker.distinctLines([a, a.offsetBy(dx: 0, dy: 8)]).count, 2)
         // Order of `seen` does not change the count for exact and one-pixel duplicates.
         XCTAssertEqual(Masker.distinctLines(missedRepeated.reversed()).count, 4)
+    }
+
+    /// PR #121 review: a neighbour's box that only grazes a line (ascenders and descenders make
+    /// tightly set line boxes overlap by a few pixels) does not bring that line back. Top, secret
+    /// and bottom overlap by 2 px each; a re-read of top alone is one of three, not two.
+    func testANeighboursSliverDoesNotBringALineBack() {
+        let top = CGRect(x: 10, y: 0, width: 120, height: 20)
+        let secret = CGRect(x: 10, y: 18, width: 120, height: 20)
+        let bottom = CGRect(x: 10, y: 36, width: 120, height: 20)
+        let seen = [top, secret, bottom]
+        func line(_ r: CGRect) -> OCRLine { OCRLine(text: "x", bbox: r, confidence: 0.9) }
+        XCTAssertEqual(Masker.distinctLines(seen).count, 3)
+        XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [[line(top)]], seen: seen, painted: [], site: .reread),
+                      "top alone is one of three lines back")
+        XCTAssertTrue(Masker.rereadProvesNothing(layout: Layout.render([line(top)]), plain: [[line(top)], [line(top)]], seen: seen,
+                                                 painted: [], site: .reread),
+                      "top on every pass is still one line back")
+        XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: [[line(top), line(bottom)]], seen: seen, painted: [], site: .reread),
+                       "top and bottom are two of three back")
+        // A word box inside the secret's row brings the secret back.
+        let word = CGRect(x: 40, y: 19, width: 30, height: 18)
+        XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: [[line(top), line(word)]], seen: seen, painted: [], site: .reread))
+        // One tall box over all three rows is no one row's line: it vouches for none of them.
+        let tall = CGRect(x: 10, y: 0, width: 120, height: 56)
+        XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [[line(tall)]], seen: seen, painted: [], site: .reread))
+    }
+
+    /// PR #121 review: a line seen once as a line box and again as word boxes inside it counts as
+    /// one line, so one re-read box over it cannot bring back several "lines" at once. Seen: the
+    /// four lines plus two word boxes inside the first; a re-read of the first alone is one of
+    /// four, whichever order `seen` lists them in.
+    func testWordBoxesInSeenCountAsTheirLine() {
+        let a = fourLines[0]
+        let words = [CGRect(x: a.minX, y: a.minY, width: 40, height: a.height),
+                     CGRect(x: a.minX + 50, y: a.minY + 1, width: 40, height: a.height - 2)]
+        for seen in [fourLines + words, words + fourLines, words.reversed() + fourLines.reversed()] {
+            XCTAssertEqual(Masker.distinctLines(seen).count, 4, "\(seen)")
+            XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [onLines([a])], seen: seen, painted: [], site: .reread), "\(seen)")
+            XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: [onLines([a, fourLines[2]])], seen: seen, painted: [],
+                                                      site: .reread), "\(seen)")
+        }
     }
 
     /// The first read of the original keeps main's rule: a speck, or one of four lines, is an

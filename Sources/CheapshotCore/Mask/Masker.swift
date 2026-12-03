@@ -734,20 +734,50 @@ public enum Masker {
     /// only part of its height, scores far below it, so those stay separate lines.
     static let sameLineOverlap: CGFloat = 0.8
 
-    /// `rects` with near-identical boxes counted once (CHE-209). `seen` gathers boxes from every
-    /// pass of every read, so one line shows up many times: once per layout and plain pass, again
-    /// each round, often a pixel or two apart. Two boxes are the same line when their
-    /// intersection over union is at least `sameLineOverlap`. Greedy, in order: a box is kept
-    /// unless it is the same line as a box already kept, so the first box seen for a line stands
-    /// for it. A chain of boxes that each drift a little (A like B, B like C, A not like C) can
-    /// keep both A and C; that only happens to boxes that are not near-identical, which are
-    /// fairly counted as more than one line. Zero-size and empty rects are dropped.
+    /// `rects` with each line counted once (CHE-209). `seen` gathers boxes from every pass of
+    /// every read, so one line shows up many times: once per layout and plain pass, again each
+    /// round, often a pixel or two apart, and sometimes as word or fragment boxes inside its line
+    /// box. Two boxes are the same line when their intersection over union is at least
+    /// `sameLineOverlap`, or when they sit in one text row (`sameRow`) and the narrower one lies
+    /// at least `sameLineOverlap` of its width inside the wider one (a word box inside its line,
+    /// PR #121 review). Greedy, largest area first (ties in input order), so a line box is kept
+    /// before the word boxes inside it and the count does not depend on the order of `seen`. A
+    /// chain of boxes that each drift a little (A like B, B like C, A not like C) can keep both A
+    /// and C; that only happens to boxes that are not near-identical, which are fairly counted as
+    /// more than one line. Two word boxes side by side with no line box over them stay two.
+    /// Zero-size and empty rects are dropped.
     static func distinctLines(_ rects: [CGRect]) -> [CGRect] {
+        let sized = rects.enumerated().filter { $0.element.width > 0 && $0.element.height > 0 }
+        let ordered = sized.sorted { a, b in
+            let (x, y) = (a.element.width * a.element.height, b.element.width * b.element.height)
+            return x != y ? x > y : a.offset < b.offset
+        }.map(\.element)
         var kept: [CGRect] = []
-        for r in rects where r.width > 0 && r.height > 0 && !kept.contains(where: { overlapShare(r, $0) >= sameLineOverlap }) {
+        for r in ordered where !kept.contains(where: { sameLine(r, $0) }) {
             kept.append(r)
         }
         return kept
+    }
+
+    /// Whether two boxes are one line for `distinctLines`: near-identical, or one row with the
+    /// narrower box inside the wider one.
+    static func sameLine(_ a: CGRect, _ b: CGRect) -> Bool {
+        if overlapShare(a, b) >= sameLineOverlap { return true }
+        guard sameRow(a, b) else { return false }
+        let i = a.intersection(b)
+        return i.width >= sameLineOverlap * min(a.width, b.width)
+    }
+
+    /// Whether two boxes sit in one text row (CHE-209, PR #121 review): they overlap
+    /// horizontally, and their shared height is more than half of each box's height. A
+    /// neighbouring line that grazes this one by a few pixels of ascender or descender shares
+    /// far less, and a tall box spanning several rows shares under half of its own height with
+    /// any one of them, so neither counts. A word box inside its line, or the same line read a
+    /// few pixels off, shares nearly all of it.
+    static func sameRow(_ a: CGRect, _ b: CGRect) -> Bool {
+        let i = a.intersection(b)
+        guard !i.isNull, i.width > 0, i.height > 0 else { return false }
+        return i.height * 2 > a.height && i.height * 2 > b.height
     }
 
     /// Intersection over union of two boxes, 0 when they share no area.
@@ -769,7 +799,8 @@ public enum Masker {
     ///
     /// At the re-read site only (CHE-209): the unpainted lines are counted once each
     /// (`distinctLines`), and a line is back when some box of the read, from any layout or plain
-    /// pass, shares area with it. The read proves nothing when fewer than half of the distinct
+    /// pass, sits in its text row (`sameRow`): a neighbour's box that only grazes it does not
+    /// count (PR #121 review). The read proves nothing when fewer than half of the distinct
     /// unpainted lines are back: a speck read, or one of four lines. Exactly half is trusted,
     /// since real Vision drops a whole unpainted line on good images (a two-line Retina page
     /// read one of two). A read that keeps at least half and drops the rest still passes, so a
@@ -787,7 +818,7 @@ public enum Masker {
         guard site == .reread else { return false }
         let lines = distinctLines(unpainted)
         let read = layout.map(\.bbox) + plain.flatMap { $0.map(\.bbox) }
-        let back = lines.filter { line in read.contains { overlapShare($0, line) > 0 } }.count
+        let back = lines.filter { line in read.contains { sameRow($0, line) } }.count
         return back * 2 < lines.count
     }
 
