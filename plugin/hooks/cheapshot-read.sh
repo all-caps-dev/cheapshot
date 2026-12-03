@@ -66,6 +66,22 @@ case "${CHEAPSHOT_TEST_HOOK_BUDGET:-}" in
 esac
 start=$(date +%s)
 deadline=$((start + budget))
+# A warm-up still loading Vision when an image or PDF Read arrives (#109 follow-up): the warm-up
+# hook keeps "<pid> <start epoch>" in warm.pid beside its stamp while `cheapshot warm` runs, and
+# this hook waits for that run to end before its own read, in quarter-second sleeps, so two cold
+# runs do not take turns compiling Vision's models. The wait comes out of the budget above and
+# never moves `deadline`: it is capped at two thirds of the image budget (20 s), leaving 10 s for
+# the read itself, which a warm Vision does in 0.2 to 0.6 s. If the warm-up is still going at
+# 20 s, Vision is cold anyway: the read then runs, and a slow one ends in the usual "took too
+# long" deny or ask, never a pass-through. PDFs wait the same 20 s (out of their 100 s), so a
+# scanned PDF does not hit "Send it anyway?" because of a warm-up. Fixed here, before the PDF
+# budget is chosen; the test override shrinks it with the budget (6 gives 4).
+warm_wait=$((budget * 2 / 3))
+warm_until=$((start + warm_wait))
+# A pid file older than this is stale, whatever pid it names (a crashed run, or the pid reused
+# by another process): the throttle in cheapshot-warm.sh (`every`), which a warm-up (60 s
+# budget plus 2 s grace, OCR.warmBudget) ends well inside. WarmUpTests pins the three numbers.
+warm_stale=90
 input=$(cat)
 strict=0
 [ "${CHEAPSHOT_STRICT:-0}" = "1" ] && strict=1
@@ -638,6 +654,30 @@ cs_read() {
   case "$rc" in 0|124) ;; *) printf '%s\n' "$cs_err" | said_out_of_time && rc=125 ;; esac
   return "$rc"
 }
+
+# The warm-up wait (set up at the top, by `warm_wait`). Only after the pass-through, allow and
+# file-type exits, so a Read the hook does not OCR never waits. warm.pid counts only when the
+# folder is a real folder we own (as the warm-up hook checks), the line is "<pid> <epoch>" in
+# plain digits, the epoch is not in the future and is under `warm_stale` seconds old, and the
+# pid is alive. A reused pid inside that window costs an unneeded wait, never a skipped
+# redaction: the read after the wait is the same either way.
+warm_dir="${tmp%/}/cheapshot-$(id -u)"
+warm_running() {
+  { [ -d "$warm_dir" ] && [ ! -L "$warm_dir" ] && [ -O "$warm_dir" ]; } || return 1
+  w_line=$(cat "$warm_dir/warm.pid" 2>/dev/null) || return 1
+  case "$w_line" in *' '*) ;; *) return 1 ;; esac
+  w_pid=${w_line%% *} w_at=${w_line#* }
+  # 0* too: $(( )) would read 08 as bad octal; a pid or epoch never starts with 0.
+  case "$w_pid" in ''|0*|*[!0-9]*) return 1 ;; esac
+  case "$w_at" in ''|0*|*[!0-9]*) return 1 ;; esac
+  w_now=$(date +%s)
+  { [ "$w_at" -le "$w_now" ] && [ $((w_now - w_at)) -lt "$warm_stale" ]; } 2>/dev/null || return 1
+  kill -0 "$w_pid" 2>/dev/null
+}
+# `sleep 0.25` is not POSIX; a sleep that refuses it sleeps 1 s instead.
+while [ "$(date +%s)" -lt "$warm_until" ] && warm_running; do
+  sleep 0.25 2>/dev/null || sleep 1
+done
 
 pages=$(printf '%s' "$input" | jq -r '.tool_input.pages // empty')
 if [ "$ext" = pdf ] && [ -z "$pages" ]; then
