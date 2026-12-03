@@ -7,7 +7,7 @@
 # The filter argument exists only to prove the guard: a filter that matches nothing must fail.
 cd "$(dirname "$0")/.." || exit 1
 filter="${1:-CheapshotPortableTests.(CookieChainTests|GoldenTests|GoldenRulesTests|RedactorTests|ValidatorsTests|RuleFileTests|RuleFileV2Tests|RuleCatalogTests|OCRConfusableTests|IPAddressTests)}"
-expected=147   # 33 CookieChain + 3 Golden + 11 GoldenRules + 32 Redactor + 15 Validators + 6 RuleFile + 17 RuleFileV2 + 6 RuleCatalog + 7 OCRConfusable + 17 IPAddress; change when tests are added
+expected=150   # 33 CookieChain + 3 Golden + 11 GoldenRules + 32 Redactor + 15 Validators + 6 RuleFile + 17 RuleFileV2 + 6 RuleCatalog + 7 OCRConfusable + 20 IPAddress; change when tests are added
 log="${TMPDIR:-/tmp}/cheapshot-redaction-tests.$$.log"
 
 swift test --filter "$filter" >"$log" 2>&1
