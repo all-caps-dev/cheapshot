@@ -493,7 +493,7 @@ extension OptionsTests {
         }
     }
 
-    // CHE-138, Ryan's pick A: format characters that neither reorder a name nor forge a line are
+    // CHE-138, Ryan's pick A: format characters other than the bidi overrides and isolates are
     // accepted, in a file name and in --out-dir. A zero-width joiner in a joined emoji is the
     // common real case this unblocks; U+200C and U+FEFF are pinned the same way. One case each.
     func testRedactAcceptsInvisibleFormatCharacters() throws {

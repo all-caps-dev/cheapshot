@@ -111,8 +111,10 @@ public enum OutputNaming {
     /// The bidi overrides and isolates (U+202A to U+202E, U+2066 to U+2069) reorder or hide the text
     /// around them: `invoice\u{202E}gnp.png` would show in the per-file report and JSON as a name
     /// that reads differently from the file on disk. Every other format character (General_Category
-    /// Cf) is accepted, because it neither reorders a name nor forges a line: a zero-width joiner in
-    /// a joined emoji, a zero-width non-joiner in Persian script, the byte order mark (CHE-138).
+    /// Cf) is accepted (CHE-138, Ryan's pick A): none forges a line or overrides the direction of a
+    /// run, and the real cases are a zero-width joiner in a joined emoji, a zero-width non-joiner in
+    /// Persian script and the byte order mark. The direction marks (U+200E, U+200F, U+061C) are
+    /// accepted too, though they can still move the neutrals and digits next to them on screen.
     static func isBadName(_ name: String) -> Bool {
         if name.isEmpty || name == "." || name == ".." { return true }
         return name.unicodeScalars.contains { scalar in

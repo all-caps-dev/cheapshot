@@ -595,8 +595,8 @@ final class OutputNamingTests: XCTestCase {
         }
     }
 
-    /// The accepted half of Cf (CHE-138, Ryan's pick A): format characters that neither reorder a
-    /// name nor forge a line. A zero-width joiner in a joined emoji, a zero-width non-joiner in
+    /// The accepted half of Cf (CHE-138, Ryan's pick A): every format character that is not a bidi
+    /// override or isolate, direction marks included. A zero-width joiner in a joined emoji, a zero-width non-joiner in
     /// Persian script and the byte order mark are the real cases this unblocks. One case per scalar.
     func testOtherFormatCharactersAreAccepted() {
         let accepted: [Unicode.Scalar] = ["\u{200B}", "\u{200C}", "\u{200D}", "\u{FEFF}",
