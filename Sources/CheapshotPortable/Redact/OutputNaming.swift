@@ -114,7 +114,7 @@ public enum OutputNaming {
     /// name that reads differently from the file on disk. The deprecated format controls are
     /// invisible and no real file name needs them. Tag characters can spell out hidden text in a
     /// name that a reader of the report or JSON never sees, so the block is refused, except inside
-    /// a well-formed flag tag sequence (`flagTagSequenceScalars`): the England, Scotland and Wales
+    /// an RGI flag tag sequence (`flagTagSequenceScalars`): the England, Scotland and Wales
     /// flag emoji are U+1F3F4 plus tag characters, and those are accepted (CHE-274). Every other format
     /// character (General_Category Cf) is accepted (CHE-138, Ryan's pick A): none forges a line or
     /// overrides the direction of a run, and the real cases are a zero-width joiner in a joined
@@ -136,7 +136,7 @@ public enum OutputNaming {
     /// True when `text` holds a character the CLI refuses in a file name or in `--out-dir`: a
     /// control character (C0, DEL, C1), a bidi override or isolate (U+202A to U+202E, U+2066 to
     /// U+2069), a deprecated format control (U+206A to U+206F) or a tag character (U+E0000 to
-    /// U+E007F) outside a well-formed flag tag sequence. A control character could forge a `wrote:` or ledger line, a bidi character could
+    /// U+E007F) outside an RGI flag tag sequence. A control character could forge a `wrote:` or ledger line, a bidi character could
     /// reorder the text printed around it, and the last two are invisible. Other format characters
     /// (Cf) are accepted, so a joined emoji's U+200D, a U+200C or a U+FEFF does not make a file
     /// unredactable (CHE-138). The same per-scalar rule is what `isBadName` uses.
@@ -145,7 +145,7 @@ public enum OutputNaming {
     }
 
     /// True when a scalar of `text` is refused by `isRefusedScalar` or by `extra`, leaving out the
-    /// tag characters of each well-formed flag tag sequence.
+    /// tag characters of each RGI flag tag sequence.
     static func containsRefusedScalar(_ text: String, extra: (Unicode.Scalar) -> Bool) -> Bool {
         let scalars = Array(text.unicodeScalars)
         let flagTags = flagTagSequenceScalars(scalars)
@@ -154,25 +154,25 @@ public enum OutputNaming {
         }
     }
 
-    /// The indices of the tag characters that belong to a well-formed flag tag sequence (CHE-274):
-    /// the black flag U+1F3F4, then a subdivision code in tag characters, then the cancel tag
-    /// U+E007F. The code has the shape of a CLDR subdivision id: two tag letters (U+E0061 to
-    /// U+E007A, the region), then one to four tag letters or tag digits (U+E0030 to U+E0039). So
-    /// at most six hidden letters or digits can ride on a flag, always rendered as a flag. Any
-    /// other tag character, an empty, uppercase, too short, too long or unterminated code, and a
-    /// stray cancel tag stay refused.
+    /// The indices of the tag characters that belong to an RGI flag tag sequence (CHE-274):
+    /// the black flag U+1F3F4, then one of the three RGI subdivision codes in tag letters
+    /// (`gbeng`, `gbsct`, `gbwls`: England, Scotland, Wales, the only flag tag sequences in
+    /// Unicode's emoji-sequences.txt), then the cancel tag U+E007F. Only those three are
+    /// accepted: any well-formed code would let chained flags spell hidden lowercase text, which
+    /// a model reading the name decodes, while other codes render as a plain black flag anyway.
+    /// Any other code, uppercase, unterminated or extra tag characters, and a stray cancel tag
+    /// stay refused.
     static func flagTagSequenceScalars(_ scalars: [Unicode.Scalar]) -> Set<Int> {
-        func isTagLetter(_ s: Unicode.Scalar) -> Bool { (0xE0061...0xE007A).contains(s.value) }
-        func isTagDigit(_ s: Unicode.Scalar) -> Bool { (0xE0030...0xE0039).contains(s.value) }
+        // Each tag letter is its ASCII letter plus 0xE0000, so the codes compare as ASCII.
+        let rgiCodes = Set(["gbeng", "gbsct", "gbwls"].map { $0.unicodeScalars.map { $0.value + 0xE0000 } })
         var out = Set<Int>()
         var i = 0
         while i < scalars.count {
             guard scalars[i].value == 0x1F3F4 else { i += 1; continue }
             var j = i + 1
-            while j < scalars.count, isTagLetter(scalars[j]) || isTagDigit(scalars[j]) { j += 1 }
-            let code = scalars[(i + 1) ..< j]
-            if j < scalars.count, scalars[j].value == 0xE007F, (3...6).contains(code.count),
-               code.prefix(2).allSatisfy(isTagLetter) {
+            while j < scalars.count, (0xE0000...0xE007E).contains(scalars[j].value) { j += 1 }
+            let code = scalars[(i + 1) ..< j].map(\.value)
+            if j < scalars.count, scalars[j].value == 0xE007F, rgiCodes.contains(code) {
                 out.formUnion((i + 1)...j)
                 i = j + 1
             } else {

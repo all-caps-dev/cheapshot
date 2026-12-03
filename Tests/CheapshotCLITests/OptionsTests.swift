@@ -507,7 +507,7 @@ extension OptionsTests {
         }
     }
 
-    // CHE-274: a well-formed flag tag sequence (U+1F3F4, a tag-spelled subdivision code, U+E007F)
+    // CHE-274: an RGI flag tag sequence (U+1F3F4, gbeng, gbsct or gbwls in tag letters, U+E007F)
     // is accepted in a file name and in --out-dir; a malformed one is still refused in all three spots.
     func testRedactAcceptsFlagTagSequencesOnly() throws {
         func tags(_ code: String) -> String {

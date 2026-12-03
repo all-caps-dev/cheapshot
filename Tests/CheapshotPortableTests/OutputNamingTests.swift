@@ -639,9 +639,10 @@ final class OutputNamingTests: XCTestCase {
     }
 
     /// CHE-274: a flag tag sequence is the black flag U+1F3F4, a subdivision code spelled in tag
-    /// characters (two tag letters, then one to four tag letters or digits, as CLDR subdivision ids
-    /// are), and the cancel tag U+E007F. That sequence is accepted everywhere the tag block is
-    /// refused, so the England, Scotland and Wales flags no longer make a name unredactable.
+    /// letters, and the cancel tag U+E007F. The three RGI ones (England `gbeng`, Scotland `gbsct`,
+    /// Wales `gbwls`) are accepted everywhere the tag block is refused, so those flags no longer
+    /// make a name unredactable. Other codes stay refused (PR #151 review): chained, they would
+    /// spell hidden text.
     static func tags(_ code: String) -> String {
         String(String.UnicodeScalarView(code.unicodeScalars.map { Unicode.Scalar(0xE0000 + $0.value)! }))
     }
@@ -649,8 +650,8 @@ final class OutputNamingTests: XCTestCase {
     static func flag(_ code: String) -> String { flagBase + tags(code) + cancelTag }
 
     func testFlagTagSequencesAreAccepted() {
-        let flags = ["gbeng", "gbsct", "gbwls", "usca", "jp13"].map(Self.flag)
-        for flag in flags + [flags[0] + flags[1]] {
+        let flags = ["gbeng", "gbsct", "gbwls"].map(Self.flag)
+        for flag in flags + [flags[0] + flags[1], flags[2] + "x" + flags[2]] {
             let name = "team " + flag + ".png"
             let label = name.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: " ")
             XCTAssertFalse(OutputNaming.isBadName(name), label)
@@ -668,8 +669,9 @@ final class OutputNamingTests: XCTestCase {
 
     /// Every other use of a tag character stays refused: tags with no black flag before them, a
     /// sequence with no cancel tag or an empty one, uppercase or space or language tags, a code too
-    /// short or too long, digits in the region part, a stray cancel tag, tags after a well-formed
-    /// flag, and a variation selector between the flag and its tags.
+    /// short or too long, a well-formed but non-RGI code (`usca`, `jp13`), chained non-RGI flags
+    /// spelling text, a stray cancel tag, tags after an accepted flag, and a variation selector
+    /// between the flag and its tags.
     func testMalformedTagSequencesAreRefused() {
         let b = Self.flagBase, c = Self.cancelTag, t = Self.tags
         let bad = [
@@ -682,6 +684,11 @@ final class OutputNamingTests: XCTestCase {
             b + t("gb") + c,                 // too short
             b + t("gbengxx") + c,            // too long
             b + t("1beng") + c,              // digit in the region part
+            Self.flag("usca"),               // well-formed, but not an RGI flag
+            Self.flag("jp13"),               // well-formed with a digit, not RGI
+            Self.flag("ignor") + Self.flag("eallp") + Self.flag("revio"), // chained flags spelling text
+            Self.flag("gbeng") + Self.flag("usca"), // an RGI flag then a non-RGI one
+            b + t("gbengx") + c,             // an RGI code with an extra letter
             Self.flag("gbeng") + c,          // stray cancel tag after a flag
             Self.flag("gbeng") + t("hi"),    // hidden tags after a flag
             b + "\u{FE0F}" + t("gbeng") + c,  // variation selector before the tags
