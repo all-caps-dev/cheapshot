@@ -113,9 +113,9 @@ public enum OutputNaming {
     /// text around them: `invoice\u{202E}gnp.png` would show in the per-file report and JSON as a
     /// name that reads differently from the file on disk. The deprecated format controls are
     /// invisible and no real file name needs them. Tag characters can spell out hidden text in a
-    /// name that a reader of the report or JSON never sees, so the whole block is refused. Known
-    /// limitation: the England, Scotland and Wales flag emoji are U+1F3F4 plus tag characters, so a
-    /// name holding one is refused too (it fails closed, as on main). Every other format
+    /// name that a reader of the report or JSON never sees, so the block is refused, except inside
+    /// a well-formed flag tag sequence (`flagTagSequenceScalars`): the England, Scotland and Wales
+    /// flag emoji are U+1F3F4 plus tag characters, and those are accepted (CHE-274). Every other format
     /// character (General_Category Cf) is accepted (CHE-138, Ryan's pick A): none forges a line or
     /// overrides the direction of a run, and the real cases are a zero-width joiner in a joined
     /// emoji, a zero-width non-joiner in Persian script and the byte order mark. The direction
@@ -123,12 +123,12 @@ public enum OutputNaming {
     /// digits next to them on screen.
     static func isBadName(_ name: String) -> Bool {
         if name.isEmpty || name == "." || name == ".." { return true }
-        return name.unicodeScalars.contains { scalar in
+        return containsRefusedScalar(name) { scalar in
             switch scalar.value {
             case 0x2F: return true                 // "/"
             case 0x5C, 0x3A: return true           // backslash and colon (Windows separators and streams)
             case 0x2028, 0x2029: return true       // line and paragraph separators
-            default: return isRefusedScalar(scalar)
+            default: return false
             }
         }
     }
@@ -136,12 +136,50 @@ public enum OutputNaming {
     /// True when `text` holds a character the CLI refuses in a file name or in `--out-dir`: a
     /// control character (C0, DEL, C1), a bidi override or isolate (U+202A to U+202E, U+2066 to
     /// U+2069), a deprecated format control (U+206A to U+206F) or a tag character (U+E0000 to
-    /// U+E007F). A control character could forge a `wrote:` or ledger line, a bidi character could
+    /// U+E007F) outside a well-formed flag tag sequence. A control character could forge a `wrote:` or ledger line, a bidi character could
     /// reorder the text printed around it, and the last two are invisible. Other format characters
     /// (Cf) are accepted, so a joined emoji's U+200D, a U+200C or a U+FEFF does not make a file
     /// unredactable (CHE-138). The same per-scalar rule is what `isBadName` uses.
     public static func containsRefusedCharacter(_ text: String) -> Bool {
-        text.unicodeScalars.contains { isRefusedScalar($0) }
+        containsRefusedScalar(text) { _ in false }
+    }
+
+    /// True when a scalar of `text` is refused by `isRefusedScalar` or by `extra`, leaving out the
+    /// tag characters of each well-formed flag tag sequence.
+    static func containsRefusedScalar(_ text: String, extra: (Unicode.Scalar) -> Bool) -> Bool {
+        let scalars = Array(text.unicodeScalars)
+        let flagTags = flagTagSequenceScalars(scalars)
+        return scalars.indices.contains { i in
+            extra(scalars[i]) || (isRefusedScalar(scalars[i]) && !flagTags.contains(i))
+        }
+    }
+
+    /// The indices of the tag characters that belong to a well-formed flag tag sequence (CHE-274):
+    /// the black flag U+1F3F4, then a subdivision code in tag characters, then the cancel tag
+    /// U+E007F. The code has the shape of a CLDR subdivision id: two tag letters (U+E0061 to
+    /// U+E007A, the region), then one to four tag letters or tag digits (U+E0030 to U+E0039). So
+    /// at most six hidden letters or digits can ride on a flag, always rendered as a flag. Any
+    /// other tag character, an empty, uppercase, too short, too long or unterminated code, and a
+    /// stray cancel tag stay refused.
+    static func flagTagSequenceScalars(_ scalars: [Unicode.Scalar]) -> Set<Int> {
+        func isTagLetter(_ s: Unicode.Scalar) -> Bool { (0xE0061...0xE007A).contains(s.value) }
+        func isTagDigit(_ s: Unicode.Scalar) -> Bool { (0xE0030...0xE0039).contains(s.value) }
+        var out = Set<Int>()
+        var i = 0
+        while i < scalars.count {
+            guard scalars[i].value == 0x1F3F4 else { i += 1; continue }
+            var j = i + 1
+            while j < scalars.count, isTagLetter(scalars[j]) || isTagDigit(scalars[j]) { j += 1 }
+            let code = scalars[(i + 1) ..< j]
+            if j < scalars.count, scalars[j].value == 0xE007F, (3...6).contains(code.count),
+               code.prefix(2).allSatisfy(isTagLetter) {
+                out.formUnion((i + 1)...j)
+                i = j + 1
+            } else {
+                i += 1
+            }
+        }
+        return out
     }
 
     /// The per-scalar rule behind `containsRefusedCharacter` and `isBadName`.
@@ -198,10 +236,15 @@ public enum OutputNaming {
     /// this step `a\u{200C}-redacted.png` and `a-redacted.png` are one file on HFS+ but two keys, so
     /// the plan would miss a collision with an input that publish then refuses. Default_Ignorable is a
     /// superset of the HFS+ list (it adds U+200B, U+2060 to U+2064, the variation selectors and a few
-    /// fillers); joining those names where APFS keeps them apart only costs an extra -2.
+    /// fillers); joining those names where APFS keeps them apart only costs an extra -2. The tag
+    /// block (U+E0000 to U+E007F) is kept, though Default_Ignorable: HFS+ does not ignore it, tags
+    /// reach a name only inside a flag tag sequence (CHE-274), and dropping them would fold the
+    /// England, Scotland and Wales flags to one key.
     static func fold(_ text: String) -> String {
         var kept = String.UnicodeScalarView()
-        kept.append(contentsOf: text.unicodeScalars.filter { !$0.properties.isDefaultIgnorableCodePoint })
+        kept.append(contentsOf: text.unicodeScalars.filter {
+            (0xE0000...0xE007F).contains($0.value) || !$0.properties.isDefaultIgnorableCodePoint
+        })
         return String(kept).precomposedStringWithCanonicalMapping.lowercased().uppercased().lowercased()
             .precomposedStringWithCanonicalMapping
     }
