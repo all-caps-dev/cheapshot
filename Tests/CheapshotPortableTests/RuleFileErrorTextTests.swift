@@ -36,8 +36,14 @@ final class RuleFileErrorTextTests: XCTestCase {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
         let hook = try String(contentsOf: root.appendingPathComponent("plugin/hooks/cheapshot-read.sh"), encoding: .utf8)
-        XCTAssertTrue(hook.contains("grep -Eq '\(Self.hookPattern)'"),
-                      "the Read hook's broken-rules pattern changed; update hookPattern and the doc comment")
+        // Match only the live `if` line in failed(), not a copy left in a `#` comment: a substring
+        // search over the whole file would still pass if the real grep were narrowed and the old
+        // text kept as a "was:" note.
+        let want = "if /usr/bin/grep -Eq '\(Self.hookPattern)'"
+        let lines = hook.split(separator: "\n", omittingEmptySubsequences: false)
+        let live = lines.filter { $0.drop(while: { $0 == " " || $0 == "\t" }).hasPrefix(want) }
+        XCTAssertEqual(live.count, 1,
+                       "the Read hook's broken-rules pattern changed; update hookPattern and the doc comment")
     }
 
     /// The text of a version 1 parse failure, or nil when it parses.
