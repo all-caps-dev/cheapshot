@@ -161,18 +161,75 @@ final class FlatPDFCheckTests: XCTestCase {
         XCTAssertEqual(FlatPDFCheck.check(bad), [.forbiddenName("Font")])
     }
 
+    /// The writer's output with raw bytes inserted before the xref table.
+    static func insertingBytes(_ bytes: [UInt8], into pdf: Data) -> Data {
+        let hay = [UInt8](pdf), needle = Array("xref\n".utf8)
+        let at = (0...(hay.count - needle.count)).last { hay[$0..<$0 + needle.count].elementsEqual(needle) }!
+        var out = hay
+        out.insert(contentsOf: bytes, at: at)
+        return Data(out)
+    }
+
+    /// A DCT image XObject (object 6) holding `body` as its stream data.
+    static func imageObject(_ body: [UInt8]) -> [UInt8] {
+        Array(("6 0 obj\n<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray "
+               + "/BitsPerComponent 8 /Filter /DCTDecode /Length \(body.count) >>\nstream\n").utf8)
+            + body + Array("\nendstream\nendobj\n".utf8)
+    }
+
     func testNameBytesInsideImageDataAreSkipped() throws {
         // JPEG entropy data is binary and may hold "/Info" by chance: a DCT image body is not
         // scanned. The same body declared as an unfiltered stream is scanned and flagged.
-        let body = "\u{FF}\u{D8} /Info/JavaScript \u{FF}\u{D9}"
-        let length = Array(body.utf8).count   // two-byte UTF-8 for FF; the check counts bytes
-        let image = "6 0 obj\n<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray "
-            + "/BitsPerComponent 8 /Filter /DCTDecode /Length \(length) >>\nstream\n\(body)\nendstream\nendobj\n"
-        XCTAssertEqual(FlatPDFCheck.check(Self.inserting(image, into: try Self.onePage())), [])
+        let body: [UInt8] = [0xFF, 0xD8] + Array(" /Info/JavaScript ".utf8) + [0xFF, 0xD9]
+        XCTAssertEqual(FlatPDFCheck.check(Self.insertingBytes(Self.imageObject(body), into: try Self.onePage())), [])
 
-        let plain = "6 0 obj\n<< /Length \(length) >>\nstream\n\(body)\nendstream\nendobj\n"
-        XCTAssertEqual(FlatPDFCheck.check(Self.inserting(plain, into: try Self.onePage())),
+        let plain = Array("6 0 obj\n<< /Length \(body.count) >>\nstream\n".utf8) + body + Array("\nendstream\nendobj\n".utf8)
+        XCTAssertEqual(FlatPDFCheck.check(Self.insertingBytes(plain, into: try Self.onePage())),
                        [.forbiddenName("Info"), .forbiddenName("JavaScript")])
+    }
+
+    func testImageBodyThatIsNotAJPEGIsScanned() throws {
+        // An image dictionary alone does not buy a skip: the body must start FF D8 and end FF D9,
+        // or it is flagged and name-scanned like any other byte.
+        for body in [Array("abc /Info".utf8), [0xFF, 0xD8] + Array(" /Info ".utf8), Array(" /Info ".utf8) + [0xFF, 0xD9]] {
+            let found = FlatPDFCheck.check(Self.insertingBytes(Self.imageObject(body), into: try Self.onePage()))
+            XCTAssertTrue(found.contains(.badImageData), "\(body)")
+            XCTAssertTrue(found.contains(.forbiddenName("Info")), "\(body)")
+        }
+    }
+
+    func testSecondStreamInOneObjectIsCaught() throws {
+        // One stream per object. A second "stream" would reuse the first one's dictionary (and its
+        // image skip), so it stops the walk instead.
+        let jpeg: [UInt8] = [0xFF, 0xD8, 0x20, 0xFF, 0xD9]
+        let two = Array(Self.imageObject(jpeg).dropLast("endobj\n".utf8.count))
+            + Array("stream\n".utf8) + jpeg + Array("\nendstream\nendobj\n".utf8)
+        XCTAssertTrue(FlatPDFCheck.check(Self.insertingBytes(two, into: try Self.onePage())).contains(.badStreamLength))
+    }
+
+    func testNameScanAfterABadLengthIsLinear() throws {
+        // After a bad length the rest of the file is name-scanned whole; a slash-dense tail (about
+        // one JPEG byte in 256 is "/") must not make the scan quadratic. 1 MiB of slashes.
+        let tail = Array(repeating: UInt8(0x2F), count: 1 << 20)
+        let bad = Array("6 0 obj\n<< /Length 99999999 >>\nstream\n".utf8) + tail
+        let start = Date()
+        XCTAssertTrue(FlatPDFCheck.check(Self.insertingBytes(bad, into: try Self.onePage())).contains(.badStreamLength))
+        XCTAssertLessThan(Date().timeIntervalSince(start), 10)
+    }
+
+    func testIndirectTypeIsCaught() throws {
+        // /Type must be a direct name the check can read; a reference could point at anything.
+        let pdf = Self.edit(try Self.onePage(), "/Type /Catalog", "/Type 7 0 R")
+        XCTAssertTrue(FlatPDFCheck.check(pdf).contains(.disallowedType("?")))
+        let sub = Self.edit(try Self.onePage(), "/Subtype /Image", "/Subtype 7 0 R")
+        XCTAssertTrue(FlatPDFCheck.check(sub).contains(.disallowedSubtype("?")))
+    }
+
+    func testPageWithoutEndobjIsStillChecked() throws {
+        // The media box check runs when the next object starts or the file ends, not only at endobj.
+        var pdf = Self.edit(try Self.onePage(), "/MediaBox [0 0 612 792]", "/MediaBox [0 0 99999 792]")
+        pdf = Self.edit(pdf, "/Contents 4 0 R >>\nendobj\n", "/Contents 4 0 R >>\n")
+        XCTAssertTrue(FlatPDFCheck.check(pdf).contains(.badMediaBox))
     }
 
     // MARK: - Object types and streams

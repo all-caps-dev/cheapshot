@@ -19,7 +19,14 @@
 //   - a page with no /MediaBox, or one that is not [0 0 w h] with w and h inside the writer's
 //     page side range.
 //
-// It does not prove the file renders; PDFKit round trips do that on macOS.
+//   - an image XObject body that does not start FF D8 and end FF D9: it is flagged and
+//     name-scanned instead of skipped.
+//
+// Limits. It checks the writer's own output before publishing; it is not a validator for PDFs
+// from elsewhere. Names are a denylist: an extra object, an extra unfiltered stream or a key not
+// on the list (/Outlines, /URI) passes. It trusts the xref table and does not check that it
+// points outside image bodies. It does not prove the file renders; PDFKit round trips do that on
+// macOS.
 import Foundation
 
 public enum FlatPDFCheck {
@@ -37,6 +44,7 @@ public enum FlatPDFCheck {
         case disallowedType(String)
         case disallowedSubtype(String)
         case filteredStream
+        case badImageData
         case badStreamLength
         case badMediaBox
 
@@ -51,6 +59,7 @@ public enum FlatPDFCheck {
             case .disallowedType(let n): return "object type /\(Self.printable(n)) not allowed"
             case .disallowedSubtype(let n): return "subtype /\(Self.printable(n)) not allowed"
             case .filteredStream: return "stream filter other than DCTDecode on an image"
+            case .badImageData: return "image stream is not JPEG data"
             case .badStreamLength: return "stream length missing, indirect or wrong"
             case .badMediaBox: return "page media box missing or out of range"
             }
@@ -91,32 +100,50 @@ public enum FlatPDFCheck {
         var objectTokens: [Token] = []   // tokens since the last "obj"
         var i = 0
         var previous: Token?
+        var hadStream = false   // this object already had its stream
         while let (token, next) = nextToken(b, from: i) {
             i = next
             // Types and subtypes, wherever they appear.
-            if case .name(let key)? = previous, case .name(let value) = token, let value {
-                if key == "Type" {
-                    if value == "ObjStm" { add(.objectStream) }
-                    else if !allowedTypes.contains(value) { add(.disallowedType(value)) }
-                } else if key == "Subtype", value != "Image" {
-                    add(.disallowedSubtype(value))
+            // Types and subtypes must be direct names the check can read: a reference ("7 0 R")
+            // or any other token after /Type or /Subtype is reported as "?". A broken #xx escape
+            // is left to the name scan (.malformedName).
+            if case .name(let key)? = previous, key == "Type" || key == "Subtype" {
+                switch token {
+                case .name(let value?):
+                    if key == "Type" {
+                        if value == "ObjStm" { add(.objectStream) }
+                        else if !allowedTypes.contains(value) { add(.disallowedType(value)) }
+                    } else if value != "Image" {
+                        add(.disallowedSubtype(value))
+                    }
+                case .name(nil): break
+                default: add(key == "Type" ? .disallowedType("?") : .disallowedSubtype("?"))
                 }
             }
             previous = token
             guard case .word(let word) = token else { objectTokens.append(token); continue }
             switch word {
-            case "obj":
-                objectTokens = []
-            case "endobj":
+            case "obj", "endobj":
+                // Check the object that just ended, also when its endobj is missing.
                 if pageLacksGoodMediaBox(objectTokens) { add(.badMediaBox) }
                 objectTokens = []
+                hadStream = false
             case "stream":
-                guard let body = streamBody(b, after: i, dictionary: objectTokens) else {
+                // One stream per object: a second one would reuse this dictionary and its skip.
+                guard !hadStream, let body = streamBody(b, after: i, dictionary: objectTokens) else {
                     add(.badStreamLength)
                     return skip   // the rest is name-scanned whole
                 }
+                hadStream = true
+                let data = b[body.data]
                 switch streamKind(objectTokens) {
-                case .image: skip.append(body.data)
+                case .image:
+                    // The dictionary alone does not buy a skip: the body must look like a JPEG.
+                    if data.starts(with: [0xFF, 0xD8]), data.count >= 4, data.suffix(2).elementsEqual([0xFF, 0xD9]) {
+                        skip.append(body.data)
+                    } else {
+                        add(.badImageData)   // and the name scan reads it
+                    }
                 case .plain: break   // content-stream syntax: the name scan reads it
                 case .filtered: add(.filteredStream); skip.append(body.data)   // opaque bytes
                 }
@@ -126,6 +153,7 @@ public enum FlatPDFCheck {
                 objectTokens.append(token)
             }
         }
+        if pageLacksGoodMediaBox(objectTokens) { add(.badMediaBox) }   // a page cut off at the end
         return skip
     }
 
@@ -248,7 +276,7 @@ public enum FlatPDFCheck {
             guard b[i] == 0x2F else { i += 1; continue }
             // A name never runs into image data: cut it at the next skipped range.
             let limit = r < ranges.count ? ranges[r].lowerBound : b.count
-            let (name, end) = readName(Array(b[..<limit]), from: i + 1)
+            let (name, end) = readName(b, from: i + 1, end: limit)
             if let name {
                 if forbiddenNames.contains(name) { add(.forbiddenName(name)) }
                 if name == "ObjStm" { add(.objectStream) }
@@ -261,9 +289,11 @@ public enum FlatPDFCheck {
 
     /// Reads a name's characters from `start` (just after the slash) and decodes #xx escapes.
     /// Returns nil for a broken escape, and the index after the name.
-    static func readName(_ b: [UInt8], from start: Int) -> (String?, Int) {
+    /// `end` bounds the name (the start of the next skipped range) without copying the bytes.
+    static func readName(_ b: [UInt8], from start: Int, end: Int? = nil) -> (String?, Int) {
+        let stop = min(end ?? b.count, b.count)
         var j = start
-        while j < b.count, !isWhite(b[j]), !isDelimiter(b[j]) { j += 1 }
+        while j < stop, !isWhite(b[j]), !isDelimiter(b[j]) { j += 1 }
         var bytes: [UInt8] = []
         var k = start
         while k < j {
