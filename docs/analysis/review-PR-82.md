@@ -1,0 +1,57 @@
+# Advisory review: PR #82, image Vision timeout message (CHE-147)
+
+Reviewed commit: `5b5157fa8b258988d2d837fe3a826eb9ee4890da`, "hook: an image's Vision timeout says it ran out of time, not to reinstall (CHE-147) (#82)", committed 2026-11-30 15:06 -0500. Scope: advisory only, it ships nothing. It reads the commit diff and the hook and test files at that commit, plus the current tree where later work changed the same paths. It is not a pre-push-review. Line numbers are from `5b5157f` unless marked `HEAD`.
+
+I also ran `sh plugin/tests/test-hook.sh` at HEAD. It printed `0 failure(s)`, so the current tree's hook cases, including the CHE-147 block, are green. That run does not rebuild the commit's tree, and the block changed after CHE-201 (it now also asserts the crop remedy and covers the 25 s budget wording), but its timeout assertions and the env-leak case are the same shape as at `5b5157f`.
+
+## Summary
+
+The commit is message-only. When cheapshot's own binary reports a Vision timeout on an image (`vision: the read used up its N s budget`, `vision: no answer after N s`, or `vision: an earlier request never returned`), the Read is still denied in default mode, but the user's `systemMessage` no longer says `brew reinstall`; it says the read did not finish in time and offers a retry or `cheapshot allow <path>` in a terminal (`plugin/hooks/cheapshot-read.sh:315-321` at `5b5157f`). The model's `permissionDecisionReason` is the same image-failure line as before (`cheapshot-read.sh:320`), so it names no fix or bypass. Strict mode and the rules-file precedence are unchanged (`cheapshot-read.sh:270-276, 296-298`). The tests add nine timeout cases: six binary-timeout cases over PNG and HEIC, the no-temp-file plus `CHEAPSHOT_RULES` case, a rules-error-plus-timeout case, and an environment `timeout_hint` case (`plugin/tests/test-hook.sh:1138-1186` at `5b5157f`).
+
+The change meets its stated goal: no timeout path that denied before now passes, and the timeout message cannot fire for a non-timeout failure. The focus questions resolve as follows. Every binary-reported image timeout still blocks the read. The one image timeout path that does not deny at this commit is the hook's own budget path, which asks the user; that path is pre-existing and PR #82 does not touch it, and HEAD later changed it to deny (risk 4). The message is gated on a timeout-specific flag, so a non-timeout failure keeps the reinstall advice (risks 2 and 3).
+
+## Correctness risks
+
+1. **The deny is preserved; only the user-facing text changes.** At `5b5157f`, a binary-reported image timeout still reaches `failed()` from `out_of_time` (`cheapshot-read.sh:254-260`), and the new branch ends in `deny` with the same model reason as the generic image branch (`cheapshot-read.sh:315-321` versus `cheapshot-read.sh:322-327`). Both branches exit through the same `deny` helper (`cheapshot-read.sh:114-120`). No path changes from deny to ask or to a pass. The `CHANGELOG.md:9` claim, "still denied in default mode", matches the code.
+
+2. **The timeout message is gated on a timeout-only flag.** `timeout_hint` is initialised to 0 at `cheapshot-read.sh:252`, set to 1 only inside `out_of_time`'s binary image branch at `cheapshot-read.sh:254-259`, and consumed by `failed` at `cheapshot-read.sh:315`. `failed` exits on every branch (`cheapshot-read.sh:343`), so the flag cannot leak into a later failure. A value inherited from the environment is overwritten at line 252, and the test pins that a stray `timeout_hint=1` does not turn a non-timeout image failure into the timeout message (`plugin/tests/test-hook.sh:1181-1186` at `5b5157f`). Non-timeout errors keep the reinstall advice, as the "timeout words in the file name", "other Vision error" and newline tests show (`plugin/tests/test-hook.sh:1114-1127` at `5b5157f`).
+
+3. **Precedence is correct for the cases that can co-occur.** The rules-file check comes first (`cheapshot-read.sh:296-298`), then the missing-file branch (`cheapshot-read.sh:299-308`), then the dash-path branch (`cheapshot-read.sh:309-314`), then the timeout branch. A broken rules file plus a timeout line still denies with the rules message, and the test asserts both the `CHEAPSHOT_RULES` wording and the absence of `brew reinstall` (`plugin/tests/test-hook.sh:1174-1180` at `5b5157f`). The no-temp-file plus `CHEAPSHOT_RULES` case is denied with the timeout remedy because the timeout branch sits before the generic "could not check rules" branch (`cheapshot-read.sh:331`), which is right: the timeout line says what went wrong (`plugin/tests/test-hook.sh:1168-1172` at `5b5157f`).
+
+4. **The hook-budget image timeout does not deny at this commit; it asks.** `out_of_time` sets `timeout_hint` and calls `failed` only for `$1 = binary` (`cheapshot-read.sh:254`). An image whose hook budget ran out falls through to the ask at `cheapshot-read.sh:263-276`, which Claude Code shows as "cheapshot can't read this PNG in time. Send it anyway?"; the existing tests assert that ask (`plugin/tests/test-hook.sh:1002-1010, 1042-1044` at `5b5157f`). So at `5b5157f`, not every image timeout blocks the read: the hook's own budget path asks, and pixels pass only if the user says yes. This is pre-existing (CHE-144), not introduced by #82, and the commit's header comment is accurate for the binary path (`cheapshot-read.sh:40-44`). But the `out_of_time` comment still says "An image's timeout, its own or the hook's, keeps the image deny in failed()" (`cheapshot-read.sh:246-248`), which contradicts the code at this commit. At HEAD that sentence is now true: CHE-201 made both image timeout cases deny (`plugin/hooks/cheapshot-read.sh:288-297` at HEAD), and the current tests pin the deny for the hook-budget path (`plugin/tests/test-hook.sh:984-994, 1022-1027` at HEAD).
+
+5. **A real timeout on a path containing a newline still gets the reinstall message.** `said_out_of_time` refuses to treat any stderr line as a timeout when `$rpath` holds a newline (`cheapshot-read.sh:213-215`), so such a binary timeout is mapped to a plain failure (`cheapshot-read.sh:549`) and reaches the generic image branch with `brew reinstall` (`cheapshot-read.sh:322-327`). The decision still blocks, so this is a message-accuracy gap, not a leak. The existing newline test covers a non-timeout error, not a genuine timeout (`plugin/tests/test-hook.sh:1121-1127` at `5b5157f`). A path-free `cheapshot: vision: ...` line on an image is likewise a plain failure, which is correct because an image's line always carries its path (`cheapshot-read.sh:219-222`; test at `plugin/tests/test-hook.sh:1105-1111` at `5b5157f`).
+
+6. **No redaction or masking change.** The commit edits only the user message and the decision plumbing. The model's reason text is byte-identical between the timeout branch and the generic image branch (`cheapshot-read.sh:320` and `cheapshot-read.sh:326`), and the test asserts that exact line (`plugin/tests/test-hook.sh:1152-1154` at `5b5157f`). Nothing in the diff widens what reaches the model or narrows what is hidden.
+
+## Test gaps
+
+1. **No new test for the hook-budget image timeout at this commit.** The added tests all drive the binary's own timeout with `FAKE_EXIT=1` and `FAKE_STDERR` (`plugin/tests/test-hook.sh:1157-1167` at `5b5157f`). The hook-budget path is covered only by the older ask test (`plugin/tests/test-hook.sh:1005` at `5b5157f`), so the new timeout message is not asserted on that path because it does not apply there. At HEAD the path is covered (`plugin/tests/test-hook.sh:984-994, 1022-1027` at HEAD), but that test belongs to CHE-201, not #82.
+
+2. **A genuine binary timeout on a newline path is untested.** The newline test at `5b5157f` feeds `cannot decode` (`plugin/tests/test-hook.sh:1125-1127`), so it proves a forged timeout line is ignored, not that a real timeout on such a path falls back to the reinstall message. Adding a case with the path carrying a newline and stderr carrying that path's timeout line would pin `cheapshot-read.sh:213-215`.
+
+3. **Uppercase extensions are untested for the new message.** The loop covers `png` and `heic` only (`plugin/tests/test-hook.sh:1157` at `5b5157f`). The extension is lowercased at `cheapshot-read.sh:89`, so `.PNG` works, but no test says so for this branch.
+
+4. **Path quoting in the new branch is untested.** `timeout_remedy` uses `/tmp/shot.png` and `/tmp/shot.heic` (`plugin/tests/test-hook.sh:1148, 1157-1167` at `5b5157f`). The branch builds the `cheapshot allow` argument with `jq -rn --arg p "$cpath" '$p | @sh'` (`cheapshot-read.sh:319`), the same helper used elsewhere, but a path with spaces or U+202F is not exercised here.
+
+5. **A timeout line with exit status 0 is untested.** `cs_read` only consults `said_out_of_time` when the exit status is neither 0 nor 124 (`cheapshot-read.sh:549`), so a binary that printed a timeout line and exited 0 would be read as a success. That matches the binary's contract today, but no test pins the exit-status gate.
+
+6. **The missing-file branch outranking the timeout hint is untested.** If stderr carried both `cheapshot: no such file` and a timeout line, the branch at `cheapshot-read.sh:299-308` wins before the timeout branch at `cheapshot-read.sh:315`. The combination is unlikely, but a one-line test would pin the order.
+
+## Follow-ups
+
+1. **Fix the stale comment at `cheapshot-read.sh:246-248`.** It says an image's timeout, its own or the hook's, keeps the deny, but at `5b5157f` the hook-budget case asks. HEAD's CHE-201 made the sentence true (`plugin/hooks/cheapshot-read.sh:288-297` at HEAD), so this matters only if the CHE-147 message is backported to a branch that still has the ask path. Either way the comment should say "the binary's own timeout" if the ask remains.
+
+2. **Decide whether the hook-budget image timeout should carry the same remedy at this commit.** HEAD already denies it with a timeout message (`plugin/tests/test-hook.sh:984-994` at HEAD), so no action is needed if #82 is not backported. If it is, the message branch could be widened from `$1 = binary` to both cases, which would also make the comment true.
+
+3. **Optionally detect a newline-path timeout.** `said_out_of_time` could fall back to the binary's exit status or a path-free form when the path holds a newline, so a genuine timeout does not get the reinstall message. This is a message fix only; the deny already holds.
+
+4. **Add the tests in gaps 2 to 6.** The newline-path timeout, an uppercase extension, a quoted path with spaces, a timeout line with exit 0, and the missing-file ordering are each a few lines in the existing harness.
+
+5. **Keep `CHANGELOG.md:9` scoped to binary-reported timeouts.** It is accurate for this commit. If the message later covers the hook-budget path, add a line rather than widening this bullet.
+
+## Verdict
+
+sound with follow-ups.
+
+The change is message-only and keeps every binary-reported image timeout denied, with the same model reason and no redaction change. The timeout remedy is gated on a flag that only `out_of_time`'s binary branch sets, so a non-timeout failure keeps the reinstall advice, and the rules-file and strict-mode paths are unchanged. The follow-ups are comment accuracy for the hook-budget ask path at this commit, a message-accuracy edge for newline paths, and test pinning for a few untested cases. None of them lets an unredacted pixel reach the model, and none needs a code fix to make #82 safe as merged.
