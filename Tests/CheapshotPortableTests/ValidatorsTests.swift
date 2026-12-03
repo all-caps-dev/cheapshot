@@ -175,7 +175,17 @@ final class ValidatorsTests: XCTestCase {
                   // capitalised key file name, a value ending in `(`, trailing punctuation.
                   "123password", "1qazxswedc", "0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
                   "Hunter22.key", "Secr3t.pem", "Ocx7ZMSdx(", "Tr0ub4dor&3...", "Hunter2024;)",
-                  "pa55word,"] {
+                  "pa55word,",
+                  // CHE-131 Fable round 3: a password with a hyphenated word after it, a value
+                  // with a `(` that is no call, and a capitalised word or short prefix with a
+                  // year or a long number stay secrets.
+                  "Winter2024-spring", "Dragon42-king", "Coffee99-table", "Tiger2024-elephant",
+                  "Passw0rd-changed", "Hunter2-red", "Qx7Lm2-bed", "P4ssw0rd-ring",
+                  "kT9(xQ2m", "tq(8Kd#mP2x", "kq7(mZp2x9", "abc(123456", "p(ssw0rd123",
+                  "my_pass(1234", "hunter2(prod)",
+                  "Blake2024", "Blake2024!", "Prime2024", "Curve2025", "Python2024", "Float2024",
+                  "Salsa2024", "Base2024", "Http2024", "Node2024x", "Ed19870623", "Rs19850412",
+                  "x1234567", "ed123456", "md5abc12"] {
             XCTAssertTrue(Validators.proseSecretValue(v), v)
         }
         for v in ["8characters", "3600seconds", "base64url", "utf8mb4", "sha256sum", "node18",
@@ -192,14 +202,34 @@ final class ValidatorsTests: XCTestCase {
                   "getToken(userId2", "hmacSha256(secret", "sha256(password+salt", "env(API_KEY_2",
                   "4096bits", "3600secs", "32bytes/256bits", "bcrypt/12rounds",
                   // CHE-131 second review: `!` and `?` after a refused word are dropped first.
-                  "3600seconds?", "base64url-encoded!", "getToken(userId2)."] {
+                  "3600seconds?", "base64url-encoded!", "getToken(userId2).",
+                  // CHE-131 Fable round 3: the tightened vetoes still refuse these, a reference
+                  // shape keeps its veto behind `!` or `?`, and calls with digits or a nested
+                  // call in the name are calls.
+                  "UTF8-encoded", "SHA256-hashed", "X509-signed", "Base64-encoded",
+                  "md5sum", "rsa2048", "RSA2048", "poly1305", "sha512", "prime256v1",
+                  "$API_TOKEN_V2!", "${GITHUB_TOKEN_2}?", "{{api_token_2}}!",
+                  "getV2Token(", "oauth2Client.getToken(", "base64Encode(token",
+                  "base64(hmac(key2", "sha256(hmac(secret"] {
             XCTAssertFalse(Validators.proseSecretValue(v), v)
+        }
+    }
+
+    // CHE-131 Fable round 3: trimming sentence punctuation is linear, so a value that ends in a
+    // long run of `.` or `)` cannot stall the redactor.
+    func testProseSecretValueTrimIsLinear() {
+        for tail in [".", ")"] {
+            let v = "Xq9Lm2pQ" + String(repeating: tail, count: 400_000)
+            let start = Date()
+            XCTAssertTrue(Validators.proseSecretValue(v))
+            XCTAssertLessThan(Date().timeIntervalSince(start), 2.0, "tail \(tail)")
         }
     }
 
     // PR #23 again: compile the prose veto's patterns strictly too.
     func testProseShapesAreValidICU() {
-        for p in Validators.proseVetoShapes + [Validators.proseTechnicalWord, Validators.proseAlgorithmName] {
+        for p in Validators.proseVetoShapes + [Validators.proseTechnicalWord, Validators.proseAlgorithmName,
+                                                Validators.proseWordAndYear] {
             XCTAssertNoThrow(try NSRegularExpression(pattern: p), p)
         }
     }

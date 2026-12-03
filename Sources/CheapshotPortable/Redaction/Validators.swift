@@ -343,33 +343,36 @@ public enum Validators {
     /// `x7k2-mfqz-91ab`) is still caught:
     /// - a number and a unit: `8characters`, `3600seconds`, `4096bits`;
     /// - a word with hyphenated letter suffixes when it has no uppercase letter or starts with a
-    ///   technical word (`base64url-encoded`, `RS256-signed`), or a participle suffix
-    ///   (`PKCS8-encoded`, `SOC2-compliant`);
+    ///   technical word (`base64url-encoded`, `RS256-signed`), or a short capitals code and a
+    ///   participle suffix (`PKCS8-encoded`, `SOC2-compliant`; `Winter2024-spring` is a secret);
     /// - parts joined by `-` or `/` that are all technical words, algorithm names, units or
     ///   digits (`ChaCha20-Poly1305`, `HS512/RS256`, `RSA-2048`, `AES-256-GCM`, `bcrypt/12rounds`),
     ///   or, with no uppercase letter, all 6 characters or fewer, technical or digits, with a
     ///   letters-only part among them (`gpt-4o-mini`, `claude-3-5-sonnet-20241022`), unless they
     ///   are three or more groups of one length from 4 to 6 with digits in two (a recovery code);
-    /// - a format, algorithm, curve or version word: `base64url`, `utf8mb4`, `node18`,
-    ///   `secp256k1`, `prime256v1`, `OAuth2.0`, `v1.2.3-beta.1`;
+    /// - a format, algorithm, curve or version word with up to 4 digits: `base64url`, `utf8mb4`,
+    ///   `node18`, `secp256k1`, `prime256v1`, `OAuth2.0`, `v1.2.3-beta.1` (`Python2024`, a
+    ///   capitalised word and a year, and `ed123456` are secrets);
     /// - a hex literal of 16 digits or fewer (`0x1234abcd`; longer reads as a key), a size such
     ///   as `1024x768`, an ssh key file name (`id_ed25519`), a key or config file with a lowercase
-    ///   name (`key1.pem`; `Hunter22.key` is a secret) or a function call with a lowercase name
-    ///   (`getToken2()`, `getToken(userId2)`; `Ocx7ZMSdx(` is a secret).
+    ///   name (`key1.pem`; `Hunter22.key` is a secret) or a function call (``proseCallName``)
+    ///   with a lowercase or capitals argument (`getToken2()`, `getToken(userId2)`,
+    ///   `env(API_KEY_2)`; `Ocx7ZMSdx(`, `hunter2(prod` and `my_pass(1234` are secrets).
     public static func proseSecretValue(_ raw: String) -> Bool {
         // Sentence punctuation after the value is not part of it. `!` and `?` can be (`Summer1!`),
         // so they count toward the length but not toward the vetoes (`3600seconds?`).
-        var cut = Substring(raw)
-        while let last = cut.last, ".,;:)".contains(last) { cut = cut.dropLast() }
-        let core = String(cut)
+        // Trimmed on the UTF-8 bytes from the end, so a long run of `.` or `)` costs linear time.
+        let core = trimmingTrailing(raw, Array(".,;:)".utf8))
         guard secretValue(core), core.count >= 8,
               core.contains(where: { $0.isASCII && $0.isLetter }),
               core.contains(where: { $0.isASCII && $0.isNumber }) else { return false }
-        while let last = cut.last, ".,;:)!?".contains(last) { cut = cut.dropLast() }
-        let v = String(cut)
+        let v = trimmingTrailing(core, Array(".,;:)!?".utf8))
+        // A reference such as `$API_TOKEN_V2!` is still a reference without its `!`.
+        if v != core, !secretValue(v) { return false }
         if proseVetoShapes.contains(where: { fullMatch($0, v, caseInsensitive: false) }) { return false }
         func technical(_ p: Substring) -> Bool {
             let w = String(p)
+            if fullMatch(proseWordAndYear, w, caseInsensitive: false) { return false }
             return fullMatch(proseTechnicalWord, w, caseInsensitive: true)
                 || fullMatch(proseAlgorithmName, w, caseInsensitive: true)
                 || fullMatch(proseUnitWord, w, caseInsensitive: false)
@@ -391,15 +394,31 @@ public enum Validators {
         return true
     }
 
+    /// `s` without the trailing bytes in `set` (all ASCII), found by one backward scan.
+    private static func trimmingTrailing(_ s: String, _ set: [UInt8]) -> String {
+        let bytes = Array(s.utf8)
+        var end = bytes.count
+        while end > 0, set.contains(bytes[end - 1]) { end -= 1 }
+        return end == bytes.count ? s : String(decoding: bytes[..<end], as: UTF8.self)
+    }
+
+    /// A function name as prose writes one: camelCase (`getToken2`, `getV2Token`,
+    /// `base64Encode`), snake_case (`get_token`), plain letters (`env`) or a hash name
+    /// (`sha256`). `hunter2`, `kq7` and `kT9` are not names, so `hunter2(prod` stays a secret.
+    static let proseCallName =
+        #"(?:[a-z]{2,}\d*(?:[A-Z][a-z0-9]*)+|[a-z]{2,}(?:_[a-z0-9]+)+|[a-z]{2,}|sha(?:1|224|256|384|512)|md5|base(?:32|64)|crc32)"#
+
     /// Whole-value shapes ``proseSecretValue(_:)`` refuses, matched case-sensitively.
     static let proseVetoShapes = [
         proseUnitWord,                                          // 8characters, 3600seconds
         #"0x[0-9A-Fa-f]{1,16}"#,                                // a hex literal, not a key
         #"\d{2,5}x\d{2,5}"#,                                   // 1024x768
-        #"[a-z_][A-Za-z_.]*\d*\([^()\s]*"#,                     // getToken2( from getToken2(), env(API_KEY
+        // getToken2( from getToken2(), env(API_KEY_2, sha256(password+salt, base64(hmac(key2
+        "\(proseCallName)(?:\\.\(proseCallName))*\\((?:\(proseCallName)\\()*"
+            + #"(?:[a-z][A-Za-z]*\d*(?:\+[a-z][A-Za-z]*\d*)*|[A-Z][A-Z0-9_]*)?"#,
         #"id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?"#,             // ssh key file names
         #"[a-z0-9_\-]+\.(?:pem|key|pub|crt|cer|der|p12|pfx|jks|json|ya?ml|txt|toml|ini|conf)"#,
-        #"[A-Za-z0-9]+(?:-[a-z]+(?:ed|ing|ant|ent|ible|able|ive))+"#, // PKCS8-encoded, SOC2-compliant
+        #"[A-Z]{1,6}\d{1,4}[a-z]?(?:-[a-z]{2,}(?:ed|ing|ant|ent|ible|able|ive))+"#, // PKCS8-encoded, SOC2-compliant
         #"[vV]?\d+(?:\.\d+){1,3}(?:[-+][0-9A-Za-z][0-9A-Za-z.\-]*)?"#, // v1.2.3-beta.1
     ]
 
@@ -423,7 +442,11 @@ public enum Validators {
     /// password that starts like one (`v3ryS3cret`, `md5aK29fLqP`, `x9zq4821`) is not refused.
     /// Used by ``proseSecretValue(_:)`` only; matched case-insensitively.
     static let proseTechnicalWord =
-        #"(?:base|sha|md|utf|ucs|rsa|aes|des|hs|rs|es|ps|ed|crc|int|uint|float|ipv|http|tls|ssl|x|arm|node|python|py|v|secp|sect|prime|brainpoolp|curve|chacha|xchacha|poly|salsa|xsalsa|blake|oauth|pbkdf|argon)\d+(?:[a-z]{1,3}\d{0,2})?(?:\.\d+)*"#
+        #"(?:(?:base|sha|utf|ucs|rsa|aes|des|crc|int|uint|float|ipv|http|tls|ssl|arm|node|python|secp|sect|prime|brainpoolp|curve|chacha|xchacha|poly|salsa|xsalsa|blake|oauth|pbkdf|argon)\d{1,4}(?:[a-z]{1,3}\d{0,2})?|(?:md|hs|rs|es|ps|ed|py|x|v)\d{1,4}(?:sum)?)(?:\.\d+)*"#
+
+    /// A capitalised word and a year (`Blake2024`, `Python2024x`): a password, even when the
+    /// word is a technical one.
+    static let proseWordAndYear = #"[A-Z][a-z]+(?:19|20)\d{2}[A-Za-z0-9]{0,3}"#
 
     /// Shannon entropy, bits per character.
     public static func entropy(_ s: String) -> Double {
