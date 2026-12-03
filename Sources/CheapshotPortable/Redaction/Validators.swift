@@ -350,9 +350,9 @@ public enum Validators {
     ///   or, with no uppercase letter, all 6 characters or fewer, technical or digits, with a
     ///   letters-only part among them (`gpt-4o-mini`, `claude-3-5-sonnet-20241022`), unless they
     ///   are three or more groups of one length from 4 to 6 with digits in two (a recovery code);
-    /// - a format, algorithm, curve or version word with up to 4 digits: `base64url`, `utf8mb4`,
-    ///   `node18`, `secp256k1`, `prime256v1`, `OAuth2.0`, `v1.2.3-beta.1` (`Python2024`, a
-    ///   capitalised word and a year, and `ed123456` are secrets);
+    /// - a format, algorithm, curve or version word with a number its family really has
+    ///   (``proseTechnicalWord``): `base64url`, `utf8mb4`, `node18`, `secp256k1`, `aes256gcm`,
+    ///   `OAuth2.0`, `v1.2.3-beta.1` (`python2024`, `http8080` and `ed123456` are secrets);
     /// - a hex literal of 16 digits or fewer (`0x1234abcd`; longer reads as a key), a size such
     ///   as `1024x768`, an ssh key file name (`id_ed25519`), a key or config file with a lowercase
     ///   name (`key1.pem`; `Hunter22.key` is a secret) or a function call (``proseCallName``)
@@ -437,12 +437,12 @@ public enum Validators {
     /// A format, algorithm, curve, encoding or runtime name and its number, as prose names them
     /// after "the token is" (`base64url`, `sha256sum`, `utf8mb4`, `node18`, `secp256k1`,
     /// `prime256v1`, `chacha20`, `poly1305`, `oauth2.0`). Each family takes only the numbers it
-    /// really has (`sha256`, not `sha2024`) and one known tail (`url`, `mb4`, `k1`, `sum`), so a
+    /// really has (`sha256`, not `sha2024`) and one known tail (`url`, `mb4`, `k1`, `sum`, `gcm`, `hex`), so a
     /// password that starts like one (`v3ryS3cret`, `md5aK29fLqP`, `blake2024`, `http8080`) is
     /// not refused. The lookahead makes `sha2` give way to `sha256`, as in ``proseUnitWord``.
     /// Used by ``proseSecretValue(_:)`` only; matched case-insensitively.
     static let proseTechnicalWord =
-        #"(?:base(?:16|32|36|58|62|64|85|91)|sha(?:1|2|3|224|256|384|512)|md[245]|utf(?:7|8|16|32)|ucs[24]|rsa(?:1024|2048|3072|4096|8192)|aes(?:128|192|256)|[hrep]s(?:256|384|512)|ed(?:25519|448)|crc(?:8|16|32|64)|u?int(?:8|16|32|64|128)|float(?:16|32|64|128)|ipv[46]|http[123]|tls1|ssl[23]|x(?:86|64|509|25519|448)|arm(?:32|64)|node\d{1,2}|py(?:thon)?[23]|v\d{1,2}|secp(?:112|128|160|192|224|256|384|521)|sect(?:113|131|163|193|233|239|283|409|571)|prime(?:192|239|256)|brainpoolp(?:160|192|224|256|320|384|512)|curve(?:25519|448)|x?chacha(?:8|12|20)|poly1305|x?salsa20|blake[23]|oauth[12]|pbkdf2|argon2)(?:url|mb[34]|sum|le|be|[krt]1|v[123]|id|[kbsid])?(?:\.\d{1,2})*(?![A-Za-z0-9])"#
+        #"(?:base(?:16|32|36|58|62|64|85|91)|sha(?:1|2|3|224|256|384|512)|md[245]|utf(?:7|8|16|32)|ucs[24]|rsa(?:1024|2048|3072|4096|8192)|aes(?:128|192|256)|[hrep]s(?:256|384|512)|ed(?:25519|448)|crc(?:8|16|32|64)|u?int(?:8|16|32|64|128)|float(?:16|32|64|128)|ipv[46]|http[123]|tls1|ssl[23]|x(?:86|64|509|25519|448)|arm(?:32|64)|node\d{1,2}|py(?:thon)?[23]|v\d{1,2}|secp(?:112|128|160|192|224|256|384|521)|sect(?:113|131|163|193|233|239|283|409|571)|prime(?:192|239|256)|brainpoolp(?:160|192|224|256|320|384|512)|curve(?:25519|448)|x?chacha(?:8|12|20)|poly1305|x?salsa20|blake[23]|oauth[12]|pbkdf2|argon2)(?:url|mb[34]|sum|le|be|gcm|cbc|ctr|hex|pss|bp|[krt]1|v[123]|id|[kbsid])?(?:\.\d{1,2})*(?![A-Za-z0-9])"#
 
     /// Shannon entropy, bits per character.
     public static func entropy(_ s: String) -> Double {

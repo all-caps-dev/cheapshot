@@ -221,7 +221,8 @@ final class ValidatorsTests: XCTestCase {
                   // caps code before a participle.
                   "curve25519", "Curve25519", "X25519/Curve25519", "JWT/ES256K", "ES256K-signed",
                   "UUIDv4-formatted", "ISO27001-compliant", "python3.12", "utf16le", "blake2b",
-                  "int64", "x86", "tls1.3", "brainpoolP256r1", "sect233k1", "Base58"] {
+                  "int64", "x86", "tls1.3", "brainpoolP256r1", "sect233k1", "Base58",
+                  "aes128gcm", "aes256cbc", "aes256ctr", "base32hex", "sha256hex", "rsa2048pss", "blake2bp"] {
             XCTAssertFalse(Validators.proseSecretValue(v), v)
         }
     }
