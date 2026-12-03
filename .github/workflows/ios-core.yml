@@ -39,7 +39,10 @@ permissions:
 jobs:
   ios-core:
     runs-on: macos-latest
-    timeout-minutes: 35
+    # 50, not 35 (PR #113): after the split, run 47122863634 still ran its tests 32 minutes and
+    # was cancelled at 35. The check script streams each test as it runs, so a timeout names the
+    # slow suite.
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
       - name: Xcode version

@@ -98,15 +98,18 @@ else
 fi
 log="$dd/ios-core-test.log"
 mkdir -p "$dd"
-# No pipe, so xcodebuild's own exit code is kept (POSIX sh has no pipefail). $filter is unquoted
-# on purpose: it holds zero or more -skip-testing/-only-testing words, checked above to have no
-# spaces or glob characters.
+# The output streams to the job log as the tests run, through tee (PR #113, run 47122863634):
+# writing to a file and printing it at the end showed nothing when the job hit its time limit, so
+# the log could not name the slow suite. POSIX sh has no pipefail, so xcodebuild's own exit code
+# goes through a file. $filter is unquoted on purpose: it holds zero or more
+# -skip-testing/-only-testing words, checked above to have no spaces or glob characters.
+rcfile="$dd/ios-core-test.rc"
+rm -f "$rcfile"
 set +e
 # shellcheck disable=SC2086
-xcodebuild test-without-building -scheme "$scheme" -destination "id=$udid" -derivedDataPath "$dd" $filter > "$log" 2>&1
-rc=$?
+{ xcodebuild test-without-building -scheme "$scheme" -destination "id=$udid" -derivedDataPath "$dd" $filter 2>&1; echo "$?" > "$rcfile"; } | tee "$log"
 set -e
-cat "$log"
+rc="$(cat "$rcfile" 2>/dev/null || echo 1)"
 [ "$rc" -eq 0 ] || { echo "xcodebuild test failed (exit $rc)"; exit 1; }
 
 if [ -n "$suite" ]; then
