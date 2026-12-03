@@ -46,6 +46,12 @@ final class MarkupDecodeTests: XCTestCase {
         XCTAssertEqual(MarkupDecode.renderedText("&lt;b&gt;x"), "<b>x")
     }
 
+    func testSeparatedRenderingBreaksAtBlockTagsOnly() {
+        // Block tags and XML elements are line breaks; inline tags and comments still join.
+        XCTAssertEqual(MarkupDecode.renderedText("<td>ID</td><td>AK<b></b>IA<!-- c -->X</td>", separated: true), "\nID\n\nAKIAX\n")
+        XCTAssertEqual(MarkupDecode.renderedText("<k>ID</k><V>x<SPAN>y</SPAN></V>", separated: true), "\nID\n\nxy\n")
+    }
+
     // MARK: - RTF view
 
     func testRTFEscapes() {
@@ -74,6 +80,19 @@ final class MarkupDecodeTests: XCTestCase {
         XCTAssertEqual(MarkupDecode.rtfText("{\\bin3 xyzA}"), "A")
     }
 
+    func testRTFControlWordOrSymbolIsOneFallbackCharacter() {
+        // A reader takes the control word (or symbol) after \uN as its fallback, not the next letter.
+        XCTAssertEqual(MarkupDecode.rtfText("{\\u65\\b0 KIA}"), "AKIA")
+        XCTAssertEqual(MarkupDecode.rtfText("{\\u65\\-KIA}"), "AKIA")
+        XCTAssertEqual(MarkupDecode.rtfText("{\\uc2\\u65\\b\\'3fKIA}"), "AKIA")
+    }
+
+    func testRTFSeparatedSetsOffDestinationsOnly() {
+        let rtf = "{\\rtf1{\\fonttbl{\\f0 Arial;}}AK{\\b IA}{\\*\\gen x}Y}"
+        XCTAssertEqual(MarkupDecode.rtfText(rtf, separated: true), "\n\nArial;\n\nAKIA\nx\nY")
+        XCTAssertEqual(MarkupDecode.rtfText(rtf), "Arial;AKIAxY")
+    }
+
     // MARK: - redactMarkup
 
     /// A replacement token never matches again, so a view built from redacted text finds only
@@ -96,7 +115,21 @@ final class MarkupDecodeTests: XCTestCase {
 
     func testTagSplitKeyComesOutAsText() {
         let r = Redactor().redactMarkup("<p>AKIA<i></i>IOSF\(Self.body)</p>", format: .markup)
-        XCTAssertEqual(r.text, "[AWS_KEY]")
+        XCTAssertEqual(r.text, "\n[AWS_KEY]\n")
+        XCTAssertEqual(r.report.counts, ["AWS_KEY": 1])
+    }
+
+    /// A removed tag must not glue a split key onto the cell before it: `IDAKIA...` has no word
+    /// boundary for AWS_KEY. The separated view keeps the cells apart.
+    func testTagSplitKeyGluedToTheCellBeforeIsStillFound() {
+        let r = Redactor().redactMarkup("<tr><td>ID</td><td>AKIA<b></b>IOSF\(Self.body)</td></tr>", format: .markup)
+        XCTAssertFalse(r.text.contains(Self.body), r.text)
+        XCTAssertEqual(r.report.counts, ["AWS_KEY": 1])
+    }
+
+    func testRTFKeyGluedToTheFontTableIsStillFound() {
+        let r = Redactor().redactMarkup("{\\rtf1{\\fonttbl{\\f0 Arial}}AKIA{\\b}IOSF\(Self.body)\\par}", format: .rtf)
+        XCTAssertFalse(r.text.contains(Self.body), r.text)
         XCTAssertEqual(r.report.counts, ["AWS_KEY": 1])
     }
 

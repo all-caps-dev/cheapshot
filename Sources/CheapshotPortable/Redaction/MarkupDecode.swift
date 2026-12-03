@@ -28,13 +28,18 @@ public enum MarkupDecode {
         decodeReferencesToFixedPoint(removeCDATAMarkers(text))
     }
 
-    /// The text a reader sees: comments removed, tags removed (with no space put in their place,
-    /// so `AK<b></b>IA` is one word, as it renders), CDATA content kept, references decoded.
+    /// The text a reader sees: comments removed, CDATA content kept, references decoded.
     /// Attribute values go with their tags; ``decodedSource(_:)`` is the view that keeps them.
-    public static func renderedText(_ text: String) -> String {
+    ///
+    /// Joined (the default), every tag goes with nothing in its place, so `AK<b></b>IA` and
+    /// `AK<div></div>IA` are each one word. Separated, only the inline HTML tags (`<b>`, `<span>`,
+    /// `<a>` and the like) go that way; every other tag, block HTML and every XML element, becomes
+    /// a line break, as it renders, so `<td>ID</td><td>AKIA...` is not glued into `IDAKIA...`,
+    /// where a rule anchored on a word boundary cannot see the key.
+    public static func renderedText(_ text: String, separated: Bool = false) -> String {
         var s = removeComments(text)
         s = removeCDATAMarkers(s)
-        s = removeTags(s)
+        s = removeTags(s, separated: separated)
         return decodeReferencesToFixedPoint(s)
     }
 
@@ -58,9 +63,33 @@ public enum MarkupDecode {
     /// A tag starts with `<` and a letter, `/`, `!` or `?`, and runs to the next `>`. `a < b` and
     /// `<3` are text, as in a browser.
     private static let tag = try! NSRegularExpression(pattern: "<[A-Za-z/!?][^>]*>")
+    /// The tag name: letters and digits after `<` or `</`.
+    private static let tagName = try! NSRegularExpression(pattern: "^</?([A-Za-z][A-Za-z0-9]*)")
 
-    static func removeTags(_ s: String) -> String {
-        tag.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: "")
+    /// HTML's inline (phrasing) elements: text on either side renders as one run.
+    static let inlineTags: Set<String> = [
+        "a", "abbr", "b", "bdi", "bdo", "cite", "code", "data", "del", "dfn", "em", "font", "i",
+        "ins", "kbd", "mark", "q", "rp", "rt", "ruby", "s", "samp", "small", "span", "strike",
+        "strong", "sub", "sup", "time", "tt", "u", "var", "wbr",
+    ]
+
+    static func removeTags(_ s: String, separated: Bool = false) -> String {
+        let ns = s as NSString
+        guard separated else {
+            return tag.stringByReplacingMatches(in: s, range: NSRange(location: 0, length: ns.length), withTemplate: "")
+        }
+        var out = "", last = 0
+        for m in tag.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
+            out += ns.substring(with: NSRange(location: last, length: m.range.location - last))
+            let t = ns.substring(with: m.range)
+            var name = ""
+            if let n = tagName.firstMatch(in: t, range: NSRange(location: 0, length: (t as NSString).length)) {
+                name = (t as NSString).substring(with: n.range(at: 1)).lowercased()
+            }
+            out += inlineTags.contains(name) ? "" : "\n"
+            last = m.range.location + m.range.length
+        }
+        return out + ns.substring(from: last)
     }
 
     static func decodeReferencesToFixedPoint(_ s: String) -> String {
@@ -161,10 +190,16 @@ public enum MarkupDecode {
     /// no-break space; braces go; a raw newline in the source is not text. Text inside
     /// destinations (font tables, `{\*\...}` groups) is kept: a view may hold more than a reader
     /// shows, never less.
-    public static func rtfText(_ text: String) -> String {
+    ///
+    /// Separated, a destination group (`{\*...}`, the font and colour tables, `\info` and the
+    /// like, and every group inside one) is set off by line breaks, so text kept from it (a font
+    /// name) is not glued onto the body text after it; formatting groups such as `{\b ...}` still
+    /// join, as they render. Joined (the default), every brace goes with nothing in its place.
+    public static func rtfText(_ text: String, separated: Bool = false) -> String {
         let u = Array(text.unicodeScalars)
         var out = String.UnicodeScalarView()
         var ucStack: [Int] = []
+        var sepStack: [Bool] = []   // per group: set off by line breaks (separated view only)
         var uc = 1            // fallback characters to skip after each \uN
         var skip = 0          // fallback characters still to skip
         var highSurrogate: UInt32? = nil
@@ -179,9 +214,12 @@ public enum MarkupDecode {
             let c = u[i]
             switch c {
             case "{":
-                ucStack.append(uc); skip = 0; i += 1
+                let sep = separated && ((sepStack.last ?? false) || opensDestination(u, at: i))
+                ucStack.append(uc); sepStack.append(sep); skip = 0; i += 1
+                if sep { out.append("\n") }
             case "}":
                 if let last = ucStack.popLast() { uc = last }
+                if sepStack.popLast() == true { out.append("\n") }
                 skip = 0; i += 1
             case "\r", "\n":
                 i += 1
@@ -202,6 +240,13 @@ public enum MarkupDecode {
                     if negative { param = -param }
                     if j < u.count && u[j] == " " { j += 1 }
                     i = j
+                    // A control word inside a \uN fallback counts as one fallback character and
+                    // is skipped whole (its \bin bytes with it), as an RTF reader does.
+                    if skip > 0 {
+                        skip -= 1
+                        if word == "bin" && hasParam { i = min(u.count, i + max(0, param)) }
+                        continue
+                    }
                     switch word {
                     case "par", "line", "sect", "page", "row": skip = 0; out.append("\n")
                     case "tab", "cell": skip = 0; out.append("\t")
@@ -246,7 +291,7 @@ public enum MarkupDecode {
                     case "~": emit("\u{00A0}")
                     case "_": emit("-")
                     case "\r", "\n": skip = 0; out.append("\n")   // `\` then a newline is \par
-                    default: break                                // \- \* \| \: and the rest
+                    default: if skip > 0 { skip -= 1 }            // \- \* \| \: and the rest; one fallback character
                     }
                 }
             default:
@@ -254,6 +299,23 @@ public enum MarkupDecode {
             }
         }
         return String(out)
+    }
+
+    /// RTF destinations whose text a reader does not show in the body.
+    static let destinations: Set<String> = [
+        "fonttbl", "colortbl", "stylesheet", "info", "pict", "listtable", "listoverridetable",
+        "revtbl", "rsidtbl", "generator", "title", "subject", "author", "operator", "keywords",
+        "comment", "doccomm", "company", "header", "footer", "footnote", "fldinst", "object",
+        "themedata", "colorschememapping", "latentstyles", "datastore", "xmlnstbl", "filetbl",
+    ]
+
+    /// Whether the group opening at `i` (a `{`) is a destination: `{\*` or `{\<destination word>`.
+    private static func opensDestination(_ u: [Unicode.Scalar], at i: Int) -> Bool {
+        guard i + 2 < u.count, u[i + 1] == "\\" else { return false }
+        if u[i + 2] == "*" { return true }
+        var j = i + 2
+        while j < u.count, isLetter(u[j]) { j += 1 }
+        return destinations.contains(String(String.UnicodeScalarView(u[(i + 2)..<j])))
     }
 
     /// Windows-1252 bytes 0x80 to 0x9F; the five it leaves undefined, and every other byte,
@@ -275,9 +337,14 @@ extension Redactor {
     /// The source is redacted first, exactly as a plain text file is. When a decoded view of that
     /// output holds a match the source pass could not see, the redacted view replaces it:
     /// - HTML and XML: first the decoded source (tags kept), then the rendered text of whatever
-    ///   stands at that point (tags and comments removed), so a secret hidden by an escape keeps
-    ///   its markup around it, and one split by a tag or comment comes out as plain text.
-    /// - RTF: the text a reader shows.
+    ///   stands at that point (tags and comments removed), separated and then joined, so a secret
+    ///   hidden by an escape keeps its markup around it, and one split by a tag or comment comes
+    ///   out as plain text.
+    /// - RTF: the text a reader shows, separated and then joined.
+    ///
+    /// Separated goes first: it renders block boundaries as line breaks, so a secret glued to its
+    /// neighbour's text by a removed tag still meets rules anchored on a word boundary. Joined then
+    /// catches a secret split across any tag or group.
     ///
     /// When no view finds anything new, the result is the source pass, unchanged. A view is built
     /// from already redacted text, so a secret the source pass masked stays masked, and the report
@@ -294,8 +361,10 @@ extension Redactor {
         switch format {
         case .markup:
             tryView(MarkupDecode.decodedSource(text))
+            tryView(MarkupDecode.renderedText(text, separated: true))
             tryView(MarkupDecode.renderedText(text))
         case .rtf:
+            tryView(MarkupDecode.rtfText(text, separated: true))
             tryView(MarkupDecode.rtfText(text))
         }
         return (text, report)

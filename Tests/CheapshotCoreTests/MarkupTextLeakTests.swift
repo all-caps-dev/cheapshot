@@ -83,6 +83,15 @@ final class MarkupTextLeakTests: XCTestCase {
         try assertMasked("<p>key \(Self.head)\(Self.mid)<!-- x -->\(Self.body)</p>\n", "page.html")
     }
 
+    func testHTMLTagSplitKeyGluedToTheCellBefore() throws {
+        // With every tag removed this reads IDAKIA...: no word boundary before the key.
+        try assertMasked("<table><tr><td>ID</td><td>\(Self.head)<b></b>\(Self.mid)\(Self.body)</td></tr></table>\n", "page.html")
+    }
+
+    func testHTMLSplitTokenGluedToTheCellBefore() throws {
+        try assertMasked("<table><tr><td>user</td><td>ghp<i></i>_\(Self.ghTail)</td></tr></table>\n", "page.html", leak: [Self.ghTail])
+    }
+
     // MARK: - XML
 
     func testXMLCharacterReferences() throws {
@@ -115,6 +124,15 @@ final class MarkupTextLeakTests: XCTestCase {
 
     func testRTFOptionalHyphenSplittingAToken() throws {
         try assertMasked("{\\rtf1\\ansi key \(Self.head)\\-\(Self.mid)\(Self.body)\\par\n}\n", "notes.rtf")
+    }
+
+    func testRTFControlWordAsTheUnicodeFallback() throws {
+        // \b0 is \u65's one fallback character; the K after it is text.
+        try assertMasked("{\\rtf1\\ansi key \\u65\\b0 KIA\(Self.mid)\(Self.body)\\par\n}\n", "notes.rtf")
+    }
+
+    func testRTFSplitKeyGluedToTheFontTable() throws {
+        try assertMasked("{\\rtf1\\ansi{\\fonttbl{\\f0 Arial}}\(Self.head){\\b}\(Self.mid)\(Self.body)\\par\n}\n", "notes.rtf")
     }
 
     func testRTFLineBreakInSourceSplittingAToken() throws {
