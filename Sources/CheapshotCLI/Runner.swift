@@ -158,9 +158,20 @@ public enum CLI {
     static func lineJSON(alreadyRedacted lines: [RenderedLine]) -> [[String: Any]] {
         lines.map { l in
             ["n": l.n, "text": l.text,
-             "bbox": [Int(l.bbox.minX.rounded()), Int(l.bbox.minY.rounded()), Int(l.bbox.maxX.rounded()), Int(l.bbox.maxY.rounded())],
+             "bbox": [jsonEdge(l.bbox.minX), jsonEdge(l.bbox.minY), jsonEdge(l.bbox.maxX), jsonEdge(l.bbox.maxY)],
              "confidence": Double(l.confidence)]
         }
+    }
+
+    /// A bbox edge as a JSON-safe Int. `Int(_:)` traps on a NaN, an infinity, or a finite value
+    /// past the Int range, and the PDF text lane's `PDFSelection.bounds(for:)` boxes reach here
+    /// unfiltered (CHE-229, the same crash class as CHE-179 in `Layout.readingOrder`). NaN has no
+    /// side of the box to belong to, so it becomes 0; every other value is rounded and clamped to
+    /// the Int32 ends as a CGFloat before the conversion, which is exact and cannot trap.
+    static func jsonEdge(_ v: CGFloat) -> Int {
+        guard !v.isNaN else { return 0 }
+        let rounded = v.rounded()
+        return Int(min(max(rounded, CGFloat(Int32.min)), CGFloat(Int32.max)))
     }
 
     /// Redacts `lines` the way the document text is redacted, then formats them as above.
