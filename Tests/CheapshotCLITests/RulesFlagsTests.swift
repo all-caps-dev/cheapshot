@@ -139,7 +139,9 @@ final class RulesFlagsTests: XCTestCase {
         XCTAssertEqual(text, "mail ryan@example.com password=hunter2x9q db https://bob:pw4x9@db.example.com ref [OP_REF]")
         let mark = try XCTUnwrap(j["rules"] as? [String: Any])
         XCTAssertEqual(mark["preset"] as? String, "secrets-only")
-        XCTAssertEqual(Set(try XCTUnwrap(mark["disabled"] as? [String])), Set(Self.secretsOnlyOff + ["SECRET", "URL_CREDS"]))
+        // Exact array, catalog order: a reorder or a duplicate fails here, not only a missing name.
+        let off = Set(Self.secretsOnlyOff + ["SECRET", "URL_CREDS"])
+        XCTAssertEqual(mark["disabled"] as? [String], RuleCatalog.names.filter { off.contains($0) })
 
         // The ledger counts both toggles on top of the preset.
         let f = await run(["--rules", toggled, try textPDF()])
