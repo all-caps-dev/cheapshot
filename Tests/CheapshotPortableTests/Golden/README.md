@@ -18,3 +18,10 @@ push protection. So inside each such token the input file carries the marker
 
 When adding a case with a secret-shaped token, put `⟦⟧` inside the token, then
 check with `gitleaks dir Tests/CheapshotPortableTests/Golden`.
+
+## Numbering
+
+Take the next free number. `testGoldenCaseNumbersAreUnique` fails when two cases share a
+number, which happens when two open PRs each add the same `NN` (git merges them with no
+conflict). The PR that merges main second renumbers its case, in both `cases/` and `expected/`.
+`testGoldenCases` checks a minimum case count, so adding a case needs no count edit.
