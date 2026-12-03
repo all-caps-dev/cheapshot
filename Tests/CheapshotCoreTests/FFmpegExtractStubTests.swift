@@ -52,7 +52,8 @@ final class FFmpegExtractStubTests: XCTestCase {
         XCTAssertEqual(frames.map { $0.1.lastPathComponent }, ["f_00001.jpg", "f_00002.jpg", "f_00003.jpg"],
                        "notes.txt is not a frame")
 
-        let dir = frames[0].1.deletingLastPathComponent().path
+        let first = try XCTUnwrap(frames.first, "extract returned no frames")
+        let dir = first.1.deletingLastPathComponent().path
         let expected = ["-hide_banner", "-nostdin", "-loglevel", "error", "-i", "/v.mp4",
                         "-an", "-sn",
                         "-vf", FFmpegFrameSource.filterChain(threshold: 0.3),

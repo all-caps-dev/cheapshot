@@ -71,6 +71,7 @@ final class FFmpegSeekStubTests: XCTestCase {
 
         XCTAssertEqual(frames.map { $0.0 }, [0.5, 2.5])
         XCTAssertEqual(frames.map { $0.1.lastPathComponent }, ["s_00000.jpg", "s_00001.jpg"])
+        guard frames.count >= 2 else { return XCTFail("expected 2 frames, got \(frames.count)") }
         XCTAssertTrue(FileManager.default.fileExists(atPath: frames[0].1.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: frames[1].1.path))
         let log = try String(contentsOf: dir.appendingPathComponent("ss.txt"), encoding: .utf8)
