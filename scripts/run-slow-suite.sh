@@ -1,20 +1,23 @@
 #!/bin/sh
-# Runs one slow macOS suite for a test-slow-* job in ci.yml (CHE-226) and fails unless at least
+# Runs one slow suite for a test-slow-* job (or windows-cookie-fuzz) in ci.yml (CHE-226) and fails unless at least
 # <floor> of its tests ran, skipped tests not counted: swift test exits 0 when its filter matches
 # nothing, so a suite that is renamed, moved or compiled out would otherwise pass green with no
 # tests. Raise the floor in ci.yml when tests are added to the suite.
 #
-# Usage: scripts/run-slow-suite.sh <Suite> <floor>   (Suite is a class in CheapshotCoreTests)
+# Usage: scripts/run-slow-suite.sh <Suite> <floor> [Module]
+# Suite is a test class in Module, which defaults to CheapshotCoreTests. The windows-cookie-fuzz
+# job passes CheapshotPortableTests (CHE-251).
 cd "$(dirname "$0")/.." || exit 1
-suite="$1"; floor="$2"
-case "$suite" in ''|*[!A-Za-z0-9_]*) echo "usage: $0 <Suite> <floor>"; exit 2 ;; esac
-case "$floor" in ''|0|*[!0-9]*) echo "usage: $0 <Suite> <floor>, floor a whole number from 1"; exit 2 ;; esac
+suite="$1"; floor="$2"; module="${3:-CheapshotCoreTests}"
+case "$suite" in ''|*[!A-Za-z0-9_]*) echo "usage: $0 <Suite> <floor> [Module]"; exit 2 ;; esac
+case "$floor" in ''|0|*[!0-9]*) echo "usage: $0 <Suite> <floor> [Module], floor a whole number from 1"; exit 2 ;; esac
+case "$module" in ''|*[!A-Za-z0-9_]*) echo "usage: $0 <Suite> <floor> [Module], Module letters, digits and _"; exit 2 ;; esac
 log="${TMPDIR:-/tmp}/cheapshot-slow-suite.$$.log"
 
 # The trailing / keeps a longer class name that starts with this one (OCRBandingMeasurementTests)
 # out. tee keeps the log live in CI; the exit status comes back through a file because a pipe
 # would report tee's.
-{ swift test --filter "CheapshotCoreTests\\.$suite/" 2>&1; echo $? >"$log.status"; } | tee "$log"
+{ swift test --filter "$module\\.$suite/" 2>&1; echo $? >"$log.status"; } | tee "$log"
 status=$(cat "$log.status" 2>/dev/null || echo 1)
 
 # The "Executed N tests" line right after "Test Suite '<Suite>' passed|failed", less its

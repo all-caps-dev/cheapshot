@@ -210,6 +210,8 @@ public enum CLI {
         if let mark = opts.rulesMark { entry.rulesOff = mark.disabled.count }
         // --session: the caller's opaque id, on every line this run writes. Empty counts as unset.
         if let id = opts.session, !id.isEmpty { entry.session = id }
+        // --via: how the run was asked for, on every line this run writes (CS-89). Absent when unset.
+        if let via = opts.via { entry.via = via }
         do { try ledger(io).append(entry) } catch { io.err("cheapshot: ledger not written: \(error)\n") }
     }
 
@@ -237,7 +239,9 @@ public enum CLI {
                 var o: [String: Any] = ["days": s.days, "runs": s.runs, "inputs": s.inputs, "image_tokens": s.imageTokens,
                                         "text_tokens": s.textTokens, "saved": s.saved, "redactions": s.redactions,
                                         "percent": s.percent, "path": l.url.path,
-                                        "raw_runs": s.rawRuns, "passthroughs": s.passthroughs]
+                                        "raw_runs": s.rawRuns, "passthroughs": s.passthroughs,
+                                        // CS-89: the prompt_hook share apart from real savings.
+                                        "saved_real": s.savedReal, "saved_alongside": s.savedAlongside]
                 if let days = days { o["window_days"] = days }
                 if byMode {
                     o["modes"] = try l.summaryByMode(days: days).map { m in
@@ -351,10 +355,17 @@ public enum CLI {
         return nil
     }
 
+    /// The flags `writePrivateFile` opens with. O_EXCL refuses an existing file and O_NOFOLLOW a
+    /// symlink. Through `open` the two overlap (O_CREAT|O_EXCL already refuses a symlink at the
+    /// path), so PrivateFileFlagsTests checks each flag here on its own.
+    static let privateFileFlags: Int32 = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW
+
     /// Writes `data` to a new file with mode 0600. O_EXCL refuses an existing file and O_NOFOLLOW
     /// a symlink, so nothing already there is overwritten or followed. nil means written.
     static func writePrivateFile(_ data: Data, to url: URL) -> String? {
-        let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+        // Must open with privateFileFlags, never inline flags: PrivateFileFlagsTests checks that
+        // constant, and no test through this function can tell O_NOFOLLOW from O_EXCL.
+        let fd = open(url.path, privateFileFlags, 0o600)
         guard fd >= 0 else { return String(cString: strerror(errno)) }
         let written = data.withUnsafeBytes { write(fd, $0.baseAddress, data.count) }
         close(fd)
@@ -527,7 +538,8 @@ public enum CLI {
         if path == "-" {
             raw = io.readStdin()
         } else {
-            guard let s = try? String(contentsOfFile: path, encoding: .utf8) else {
+            // A file decodes like the file lane's: UTF-8, or UTF-16 with a mark (CHE-255).
+            guard let data = FileManager.default.contents(atPath: path), let s = Pipeline.decodeText(data) else {
                 if opts.json { _ = emit(payload([["file": path, "error": "cannot read"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark), io) }
                 io.err("cheapshot: cannot read \(path)\n")
                 return 1
