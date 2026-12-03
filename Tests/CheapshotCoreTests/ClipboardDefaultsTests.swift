@@ -4,7 +4,8 @@ import Foundation
 
 /// Pins the `ClipboardSource` protocol extension defaults (CHE-170). A conformer that supplies only
 /// the required members inherits `fileItemCount`, `holdsFileItems` and `readFileURL()`; these tests
-/// prove those defaults derive from `readFileURLs()` and are never shadowed by an override here.
+/// prove those defaults derive from `readFileURLs()`. `MinimalClipboard` overrides none of them;
+/// `GoneFileClipboard` overrides only `fileItemCount`, to pin the guard in `readFileURL()`.
 final class ClipboardDefaultsTests: XCTestCase {
     /// A minimal conformer: it declares only the protocol requirements and overrides none of the
     /// extension defaults. `readFileURLs()` is the one input the defaults are allowed to derive from.
