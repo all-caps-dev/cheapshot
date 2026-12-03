@@ -523,6 +523,29 @@ final class PipelineTests: XCTestCase {
         }
     }
 
+    /// A file exactly at the cap is read.
+    func testATextFileAtTheCapIsRead() throws {
+        let url = try sparseFile("edge.log", bytes: Pipeline.textFileLimit)
+        XCTAssertNoThrow(try Pipeline.readTextFile(path: url.path, redaction: .raw))
+    }
+
+    #if !os(Windows)
+    /// The read is bounded, not only the size check: a link to a device reports size 0 and never
+    /// ends, and is stopped one byte past the cap (CHE-252 Neon review).
+    func testAnEndlessSourceStopsAtTheCap() throws {
+        let link = tmp.appendingPathComponent("dump.txt")
+        try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: "/dev/zero")
+        XCTAssertThrowsError(try Pipeline.readTextFile(path: link.path, redaction: .raw)) { error in
+            XCTAssertEqual(error as? Pipeline.ReadError, .textTooLarge(bytes: Pipeline.textFileLimit + 1))
+        }
+    }
+    #endif
+
+    /// The MB figure cannot overflow, even for the largest size.
+    func testTheOverCapMessageDoesNotOverflow() {
+        XCTAssertTrue(Pipeline.ReadError.textTooLarge(bytes: Int.max).description.hasPrefix("text file too large ("))
+    }
+
     /// A file one byte over the cap does not read as the cap's own size in the message.
     func testTheOverCapMessageRoundsUp() {
         let d = Pipeline.ReadError.textTooLarge(bytes: Pipeline.textFileLimit + 1).description

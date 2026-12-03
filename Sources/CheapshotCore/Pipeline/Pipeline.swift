@@ -194,7 +194,8 @@ public enum Pipeline {
             case .unreadableText: return "cannot read text"
             case .textTooLarge(let bytes):
                 // Rounded up, so a file just over the cap never reads as the cap's own size.
-                let mb = { (n: Int) in (n + 1024 * 1024 - 1) / (1024 * 1024) }
+                let unit = 1024 * 1024
+                let mb = { (n: Int) in n / unit + (n % unit > 0 ? 1 : 0) }
                 return "text file too large (\(mb(bytes)) MB, limit \(mb(Pipeline.textFileLimit)) MB); use cheapshot --text"
             }
         }
@@ -587,16 +588,22 @@ public enum Pipeline {
 
     /// Redacts a text file, or throws ``ReadError/unreadableText`` when it is not UTF-8 and
     /// ``ReadError/textTooLarge(bytes:)`` when it is over ``textFileLimit``. The
-    /// CLI's --text lane refuses the same files with "cannot read".
+    /// CLI's --text lane refuses non-UTF-8 files with "cannot read", and has no size cap.
     public static func readTextFile(path: String, redaction: Redaction) throws -> TextRead {
-        // Checked before the read, so a huge file never lands in memory whole (CHE-252). A file
-        // whose size cannot be read goes on to the read, which fails as before. attributesOfItem
-        // does not follow a final link, and the read does, so the size is the link target's.
+        // A file the size check already sees as too big is refused without a read (CHE-252).
+        // attributesOfItem does not follow a final link, and the read does, so the size is the
+        // link target's.
         let target = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
         if let size = (try? FileManager.default.attributesOfItem(atPath: target))?[.size] as? Int, size > textFileLimit {
             throw ReadError.textTooLarge(bytes: size)
         }
-        guard let raw = try? String(contentsOfFile: path, encoding: .utf8) else { throw ReadError.unreadableText }
+        // The read itself is bounded too, so a file that grows after the check, a FIFO or a link to
+        // a device (sizes the check sees as small or 0) still stops one byte past the cap.
+        guard let handle = FileHandle(forReadingAtPath: path) else { throw ReadError.unreadableText }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: textFileLimit + 1) ?? Data() else { throw ReadError.unreadableText }
+        if data.count > textFileLimit { throw ReadError.textTooLarge(bytes: data.count) }
+        guard let raw = String(data: data, encoding: .utf8) else { throw ReadError.unreadableText }
         return readText(raw, redaction: redaction)
     }
 
