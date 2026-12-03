@@ -1,0 +1,157 @@
+// Swift. Image-only PDF writer (CHE-54, CS-23a). Foundation only, so it builds on Windows.
+//
+// The output holds a catalog, a page tree and, per page, a page object, a one-line content
+// stream and one DCTDecode image XObject, then a classic xref table and a trailer. Nothing else:
+// no /Info, /Metadata, /ID, annotations, forms, fonts, actions or object streams, so the PDF has
+// no text layer and no metadata. The same input always gives the same bytes.
+//
+// Fail closed: every page JPEG goes through MetadataScrubJPEG.strip first, so Exif, XMP and
+// thumbnails from the encoder never land in the PDF, and a JPEG the scrubber does not fully
+// understand is refused. Every page is checked before a byte is written, so a refusal never
+// leaves a partial document.
+import Foundation
+
+public enum FlatPDFWriter {
+    /// One output page: a JPEG and its page size in PDF points (1/72 inch).
+    public typealias Page = (jpeg: Data, widthPt: Double, heightPt: Double)
+
+    /// Smallest and largest page side the writer accepts, in points. 3 to 14 400 is the range
+    /// the PDF specification gives viewers (ISO 32000-1, Annex C.2).
+    public static let pageSideRange: ClosedRange<Double> = 3...14_400
+
+    public enum WriteError: Error, Equatable, CustomStringConvertible {
+        case emptyDocument
+        case invalidPageSize(page: Int)
+        case badJPEG(page: Int, MetadataScrubJPEG.ScrubError)
+        case unsupportedComponents(page: Int, Int)
+
+        // Page indexes and kinds only: never a byte of image content.
+        public var description: String {
+            switch self {
+            case .emptyDocument: return "no pages"
+            case .invalidPageSize(let p): return "page \(p): size outside 3 to 14400 points"
+            case .badJPEG(let p, let e): return "page \(p): \(e)"
+            case .unsupportedComponents(let p, let n): return "page \(p): \(n) colour components (only 1 or 3)"
+            }
+        }
+    }
+
+    /// Builds the PDF. Throws `WriteError` for an empty list, a page size outside
+    /// `pageSideRange`, a JPEG the scrubber refuses, or a JPEG that is not grey or RGB.
+    public static func write(pages: [Page]) throws -> Data {
+        guard !pages.isEmpty else { throw WriteError.emptyDocument }
+
+        // Check and prepare every page before writing anything.
+        var prepared: [(jpeg: Data, frame: Frame, width: String, height: String)] = []
+        for (index, page) in pages.enumerated() {
+            guard let width = number(page.widthPt), let height = number(page.heightPt) else {
+                throw WriteError.invalidPageSize(page: index)
+            }
+            let clean: Data
+            do { clean = try MetadataScrubJPEG.strip(page.jpeg) } catch let e as MetadataScrubJPEG.ScrubError {
+                throw WriteError.badJPEG(page: index, e)
+            }
+            guard let frame = frameHeader(clean) else { throw WriteError.badJPEG(page: index, .missingFrame) }
+            guard frame.components == 1 || frame.components == 3 else {
+                // 4 components means CMYK, whose Adobe APP14 the scrubber drops: it would print wrong.
+                throw WriteError.unsupportedComponents(page: index, frame.components)
+            }
+            prepared.append((clean, frame, width, height))
+        }
+
+        // Object numbers: 1 catalog, 2 page tree, then per page: page, content, image.
+        let objectCount = 2 + pages.count * 3
+        var out = Data()
+        var offsets: [Int] = []
+        func text(_ s: String) { out.append(contentsOf: Array(s.utf8)) }
+        func object(_ number: Int, _ body: () -> Void) {
+            offsets.append(out.count)
+            text("\(number) 0 obj\n")
+            body()
+            text("endobj\n")
+        }
+
+        // Header, then the comment with four high bytes that marks the file as binary.
+        text("%PDF-1.4\n")
+        out.append(contentsOf: [0x25, 0xE2, 0xE3, 0xCF, 0xD3, 0x0A])
+
+        let pageNumbers = (0..<pages.count).map { 3 + $0 * 3 }
+        object(1) { text("<< /Type /Catalog /Pages 2 0 R >>\n") }
+        object(2) {
+            let kids = pageNumbers.map { "\($0) 0 R" }.joined(separator: " ")
+            text("<< /Type /Pages /Kids [\(kids)] /Count \(pages.count) >>\n")
+        }
+        for (index, page) in prepared.enumerated() {
+            let n = pageNumbers[index]
+            object(n) {
+                text("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 \(page.width) \(page.height)] "
+                     + "/Resources << /XObject << /Im1 \(n + 2) 0 R >> >> /Contents \(n + 1) 0 R >>\n")
+            }
+            // One line: scale the unit image square to the page box and draw it.
+            let content = "q \(page.width) 0 0 \(page.height) 0 0 cm /Im1 Do Q\n"
+            object(n + 1) {
+                text("<< /Length \(content.utf8.count) >>\nstream\n\(content)endstream\n")
+            }
+            object(n + 2) {
+                let colour = page.frame.components == 1 ? "DeviceGray" : "DeviceRGB"
+                text("<< /Type /XObject /Subtype /Image /Width \(page.frame.width) /Height \(page.frame.height) "
+                     + "/ColorSpace /\(colour) /BitsPerComponent 8 /Filter /DCTDecode /Length \(page.jpeg.count) >>\nstream\n")
+                out.append(page.jpeg)
+                text("\nendstream\n")
+            }
+        }
+
+        // Classic xref: the free head entry, then one 20-byte entry per object.
+        let xref = out.count
+        text("xref\n0 \(objectCount + 1)\n0000000000 65535 f \n")
+        for offset in offsets { text(pad10(offset) + " 00000 n \n") }
+        text("trailer\n<< /Size \(objectCount + 1) /Root 1 0 R >>\nstartxref\n\(xref)\n%%EOF\n")
+        return out
+    }
+
+    // MARK: - JPEG frame header
+
+    struct Frame: Equatable { let width: Int; let height: Int; let components: Int }
+
+    /// Reads the SOF0 or SOF2 header from scrubbed JPEG bytes (the only frame types the scrubber
+    /// keeps). Returns nil for anything else; the caller refuses the page.
+    static func frameHeader(_ data: Data) -> Frame? {
+        let b = [UInt8](data)
+        var i = 2
+        while i + 3 < b.count, b[i] == 0xFF {
+            let marker = b[i + 1]
+            if marker == 0xDA || marker == 0xD9 { return nil }
+            let length = Int(b[i + 2]) << 8 | Int(b[i + 3])
+            guard length >= 2, i + 2 + length <= b.count else { return nil }
+            if marker == 0xC0 || marker == 0xC2 {
+                // Payload: precision (1), height (2), width (2), component count (1).
+                guard length >= 8 else { return nil }
+                let height = Int(b[i + 5]) << 8 | Int(b[i + 6])
+                let width = Int(b[i + 7]) << 8 | Int(b[i + 8])
+                guard width > 0, height > 0 else { return nil }
+                return Frame(width: width, height: height, components: Int(b[i + 9]))
+            }
+            i += 2 + length
+        }
+        return nil
+    }
+
+    // MARK: - Numbers
+
+    /// A page side as a PDF number: at most four decimals, trailing zeros trimmed, never an
+    /// exponent, and the same text in every locale (integer arithmetic, no formatter).
+    /// Nil when the value is not finite or falls outside `pageSideRange`.
+    static func number(_ value: Double) -> String? {
+        guard value.isFinite, pageSideRange.contains(value) else { return nil }
+        let scaled = Int((value * 10_000).rounded())
+        var fraction = String(scaled % 10_000)
+        fraction = String(repeating: "0", count: 4 - fraction.count) + fraction
+        while fraction.hasSuffix("0") { fraction.removeLast() }
+        return fraction.isEmpty ? "\(scaled / 10_000)" : "\(scaled / 10_000).\(fraction)"
+    }
+
+    private static func pad10(_ n: Int) -> String {
+        let s = String(n)
+        return String(repeating: "0", count: max(0, 10 - s.count)) + s
+    }
+}

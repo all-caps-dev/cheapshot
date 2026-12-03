@@ -9,15 +9,17 @@
 # Usage: scripts/check-redact-portable-tests.sh [filter]
 # The filter argument exists only to prove the guard: a filter that matches nothing must fail.
 cd "$(dirname "$0")/.." || exit 1
-filter="${1:-CheapshotPortableTests.(RedactOutcome|BlankCheck|ImageFormat|RedactDefaults|MetadataScrubJPEG|MetadataScrubPNG|OutputNaming|JPEGScanVerifier|CookieChainDifferential)Tests}"
+filter="${1:-CheapshotPortableTests.(RedactOutcome|BlankCheck|ImageFormat|RedactDefaults|MetadataScrubJPEG|MetadataScrubPNG|OutputNaming|JPEGScanVerifier|FlatPDFWriter|CookieChainDifferential)Tests}"
 # Suite:floor pairs. Raise a floor when tests are added to that suite. A floor counts only the
 # tests that build on every platform this runs on (Windows included): MetadataScrubJPEGTests has
 # 26 on macOS, but testRealImageIOEncodesStripCleanly is #if canImport(ImageIO), so the floor is 25.
 # JPEGScanVerifierTests has 31 on macOS; 9 need ImageIO (real encodes, tamper sweep), so 22.
 # CookieChainDifferentialTests (CHE-204): the Cookie rule's differential fuzz against the frozen
 # copies of main, 3 tests on every platform; about 6 minutes, the slowest suite here.
+# FlatPDFWriterTests (CHE-54) has 16 on macOS; testPDFKitRoundTrip is #if canImport(PDFKit), so 15.
 floors="RedactOutcomeTests:10 BlankCheckTests:5 ImageFormatTests:1 RedactDefaultsTests:1
 MetadataScrubJPEGTests:25 MetadataScrubPNGTests:19 OutputNamingTests:15 JPEGScanVerifierTests:22
+FlatPDFWriterTests:15
 CookieChainDifferentialTests:3"
 # On Windows the Cookie differential fuzz takes about 21 minutes (CHE-180 grew its inputs), which
 # pushed windows-core past its 30-minute limit, so there it runs in its own windows-cookie-fuzz job
