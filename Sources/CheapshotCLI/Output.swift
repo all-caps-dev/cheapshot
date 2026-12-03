@@ -84,6 +84,7 @@ public enum Output {
           --no-ledger       do not record this run
           --no-text-files   send text names (.txt, .json, ...) to the image decoder; the MCP
                             server passes it, so its tool reads images and PDFs only
+          -h, --help        print this text
           --version
 
         EXIT CODES
