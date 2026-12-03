@@ -30,15 +30,17 @@ final class PDFLayerMissTests: XCTestCase {
                        "three of four pairs are missing, which is over the share")
     }
 
-    /// The layer is read line by line, so pairs never cross a line break: the layer's own line
-    /// order is irrelevant, and a pair the layer has in two separate lines is not a pair it has.
-    func testLayerPairsDoNotCrossLineBreaks() {
+    /// The layer's lines are joined into one word stream before pairing (`flatMap` in
+    /// `layerMisses`), so a pair can span a layer line break. Per-line pairing would score the
+    /// first case below as a miss (two of three pairs missing); the flattened layer holds
+    /// "beta gamma" across its break, so only one of three is missing and the line is kept.
+    func testLayerPairsCrossLayerLineBreaks() {
         XCTAssertEqual(PDFSource.layerMisses(layer: "alpha beta\ngamma delta",
-                                             ocrLines: ["alpha beta gamma delta"]), 0,
-                       "every OCR pair is one the layer holds on one of its lines")
+                                             ocrLines: ["alpha beta gamma zeta"]), 0,
+                       "'beta gamma' spans the layer's line break and still counts as known")
         XCTAssertEqual(PDFSource.layerMisses(layer: "alpha\ngamma beta delta",
                                              ocrLines: ["alpha beta gamma delta"]), 1,
-                       "the layer holds 'alpha', 'gamma beta' and 'delta', so 'alpha beta' is missing")
+                       "the flattened layer holds 'alpha gamma', 'gamma beta' and 'beta delta', so all three OCR pairs miss")
     }
 
     #if os(macOS)
