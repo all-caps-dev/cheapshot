@@ -46,6 +46,17 @@ public enum OCR {
     /// is its own read: a PDF page, a video frame and each of the mask's passes get a fresh budget.
     static let readBudget: TimeInterval = 25
 
+    /// The budget, and the per-request deadline, of `cheapshot warm` only (#109 follow-up): long
+    /// enough for a cold start (25 to 41 s) to finish loading Vision's models, which is the whole
+    /// point of a warm-up, where `readBudget` would stop it half way. Safe where 60 s would not be
+    /// for a user read, because `WarmUp` reads only its built-in image (embedded bytes, no path
+    /// and no input), so this budget can never reach a user's image, and nothing waits on it: the
+    /// plugin's warm-up hook runs it detached and the Read hook waits on it at most
+    /// `warm_wait` seconds (`plugin/hooks/cheapshot-read.sh`) before going ahead on its own clock.
+    /// It ends (plus one cancel grace) before the Read hook stops trusting the run's pid file
+    /// (`warm_stale`, 90 s); `WarmUpTests` pins that. No environment override, like `readBudget`.
+    static let warmBudget: TimeInterval = 60
+
     /// Vision text recognition on one image. Boxes come back in pixels with a top-left origin.
     /// Banded by default (CHE-133): an image taller than `Bands.height` is also read as
     /// full-width bands at native scale, so small text on a tall capture is read.
@@ -354,10 +365,12 @@ public enum OCR {
     /// and fails with `Failure.timedOut` when Vision has no answer in time, or `outOfBudget` when
     /// the read's `budget` is spent (CHE-135). `budget` has no default on purpose: every request
     /// must name the read it belongs to, so a new call site cannot silently get a fresh budget.
+    /// `deadline` nil means the budget's own per-request deadline (`ReadBudget.requestDeadline`:
+    /// `requestDeadline` for a user read, `warmBudget` for the warm-up).
     static func perform(_ request: VNRecognizeTextRequest, on image: CGImage, minConfidence: Float, roi: CGRect?,
-                        deadline: TimeInterval = requestDeadline, gate: VisionGate = .shared,
+                        deadline: TimeInterval? = nil, gate: VisionGate = .shared,
                         budget: ReadBudget) throws -> [OCRLine] {
-        try bounded(budget: budget, deadline: deadline, gate: gate, cancel: { request.cancel() }) {
+        try bounded(budget: budget, deadline: budget.deadline(for: deadline), gate: gate, cancel: { request.cancel() }) {
             try performUnbounded(request, on: image, minConfidence: minConfidence, roi: roi)
         }
     }

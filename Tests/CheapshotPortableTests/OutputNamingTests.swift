@@ -638,6 +638,74 @@ final class OutputNamingTests: XCTestCase {
         }
     }
 
+    /// CHE-274: a flag tag sequence is the black flag U+1F3F4, a subdivision code spelled in tag
+    /// letters, and the cancel tag U+E007F. The three RGI ones (England `gbeng`, Scotland `gbsct`,
+    /// Wales `gbwls`) are accepted everywhere the tag block is refused, so those flags no longer
+    /// make a name unredactable. Other codes stay refused (PR #151 review): chained, they would
+    /// spell hidden text.
+    static func tags(_ code: String) -> String {
+        String(String.UnicodeScalarView(code.unicodeScalars.map { Unicode.Scalar(0xE0000 + $0.value)! }))
+    }
+    static let flagBase = "\u{1F3F4}", cancelTag = "\u{E007F}"
+    static func flag(_ code: String) -> String { flagBase + tags(code) + cancelTag }
+
+    func testFlagTagSequencesAreAccepted() {
+        let flags = ["gbeng", "gbsct", "gbwls"].map(Self.flag)
+        for flag in flags + [flags[0] + flags[1], flags[2] + "x" + flags[2]] {
+            let name = "team " + flag + ".png"
+            let label = name.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: " ")
+            XCTAssertFalse(OutputNaming.isBadName(name), label)
+            XCTAssertFalse(OutputNaming.containsRefusedCharacter(name), label)
+            XCTAssertEqual(OutputNaming.outputName(forInputName: name, sameFolder: false)?.name,
+                           "team " + flag + "-redacted.png", label)
+        }
+        XCTAssertEqual(names(checkedPlan([file("/in/" + flags[0] + ".png")], .outDir(outDir))), [flags[0] + "-redacted.png"])
+        // Two flags are two names: the collision key keeps the tag characters of a flag, so the
+        // England and Scotland names do not fold to the same key (no file system ignores them).
+        XCTAssertNotEqual(OutputNaming.fold(flags[0] + ".png"), OutputNaming.fold(flags[1] + ".png"))
+        XCTAssertEqual(names(checkedPlan([file("/in/" + flags[0] + ".png"), file("/in/" + flags[1] + ".png")], .outDir(outDir))),
+                       [flags[0] + "-redacted.png", flags[1] + "-redacted.png"])
+    }
+
+    /// Every other use of a tag character stays refused: tags with no black flag before them, a
+    /// sequence with no cancel tag or an empty one, uppercase or space or language tags, a code too
+    /// short or too long, a well-formed but non-RGI code (`usca`, `jp13`), chained non-RGI flags
+    /// spelling text, a stray cancel tag, tags after an accepted flag, and a variation selector
+    /// between the flag and its tags.
+    func testMalformedTagSequencesAreRefused() {
+        let b = Self.flagBase, c = Self.cancelTag, t = Self.tags
+        let bad = [
+            "x" + t("gbeng") + c,            // no base
+            b + t("gbeng"),                  // unterminated
+            b + c,                           // empty code
+            b + t("GBENG") + c,              // uppercase tag letters (U+E0041 to U+E005A)
+            b + t("gb eng") + c,             // tag space
+            b + "\u{E0001}" + t("gbeng") + c, // language tag
+            b + t("gb") + c,                 // too short
+            b + t("gbengxx") + c,            // too long
+            b + t("1beng") + c,              // digit in the region part
+            Self.flag("usca"),               // well-formed, but not an RGI flag
+            Self.flag("jp13"),               // well-formed with a digit, not RGI
+            Self.flag("ignor") + Self.flag("eallp") + Self.flag("revio"), // chained flags spelling text
+            Self.flag("gbeng") + Self.flag("usca"), // an RGI flag then a non-RGI one
+            b + t("gbengx") + c,             // an RGI code with an extra letter
+            b + t("gbsc") + c,               // a prefix of an RGI code
+            b + t("g1eng") + c,              // a digit in the second place
+            b + t("gbeng") + Self.flag("gbsct"), // an unterminated run before an accepted flag
+            Self.flag("gbeng") + c,          // stray cancel tag after a flag
+            Self.flag("gbeng") + t("hi"),    // hidden tags after a flag
+            b + "\u{FE0F}" + t("gbeng") + c,  // variation selector before the tags
+            c,                               // lone cancel tag
+        ]
+        for core in bad {
+            let name = "a" + core + "b.png"
+            let label = name.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: " ")
+            XCTAssertTrue(OutputNaming.isBadName(name), label)
+            XCTAssertTrue(OutputNaming.containsRefusedCharacter(name), label)
+            XCTAssertNil(OutputNaming.outputName(forInputName: name, sameFolder: false), label)
+        }
+    }
+
     /// HFS+ ignores U+200C to U+200F, U+202A to U+202E, U+206A to U+206F and U+FEFF when it compares
     /// names, so the key drops default-ignorable characters before NFC and case (CHE-138 review).
     /// Otherwise the plan misses a collision with an input that publish then refuses.

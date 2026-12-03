@@ -1,0 +1,289 @@
+// Swift. CHE-254: the decoded views of HTML, XML and RTF source, and the redaction pass that uses
+// them. Portable, so it runs on Windows too (scripts/check-redaction-tests.sh).
+//
+// The fake secrets are built from parts so no scanner reads them as real; none is a credential.
+import XCTest
+@testable import CheapshotPortable
+
+final class MarkupDecodeTests: XCTestCase {
+    static let key = "AKIA" + "IOSF" + "ODNN7EXAMPLE"
+    static let body = "ODNN7EXAMPLE"
+
+    // MARK: - references
+
+    func testNumericReferences() {
+        XCTAssertEqual(MarkupDecode.decodeReferences("&#65;&#x42;&#X43;&#0068;&#x0045"), "ABCDE")
+        // Greedy over the digits, as a browser: &#x41BC is one reference, not A then BC.
+        XCTAssertEqual(MarkupDecode.decodeReferences("&#x41BC;"), "\u{41BC}")
+        // Out of range, NUL and surrogates render as U+FFFD; no digits is not a reference.
+        XCTAssertEqual(MarkupDecode.decodeReferences("&#0;&#xD800;&#x110000;&#99999999999;"), "\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}")
+        XCTAssertEqual(MarkupDecode.decodeReferences("&#; &#x; & &&"), "&#; &#x; & &&")
+    }
+
+    func testNamedReferences() {
+        XCTAssertEqual(MarkupDecode.decodeReferences("a&lowbar;b&equals;c&colon;&sol;&period;&commat;&Tab;"), "a_b=c:/.@\t")
+        // Only the legacy names decode with no `;`; the rest need it.
+        XCTAssertEqual(MarkupDecode.decodeReferences("&amp &lt &lowbar x &unknown;"), "& < &lowbar x &unknown;")
+        // Case-sensitive, as in HTML.
+        XCTAssertEqual(MarkupDecode.decodeReferences("&AMP;&Amp;"), "&&Amp;")
+    }
+
+    func testDoubleEscapesDecodeToTheEnd() {
+        XCTAssertEqual(MarkupDecode.decodedSource("&amp;#65;&amp;amp;#66;"), "AB")
+    }
+
+    // MARK: - HTML and XML views
+
+    func testDecodedSourceKeepsTagsAndDropsCDATAMarkers() {
+        XCTAssertEqual(MarkupDecode.decodedSource("<a href=\"&#x41;\"><![CDATA[x]]><![CDATA[y]]></a>"), "<a href=\"A\">xy</a>")
+    }
+
+    func testRenderedTextDropsTagsAndComments() {
+        XCTAssertEqual(MarkupDecode.renderedText("<p>AK<b></b>IA<!-- c --> &lt;3 a < b</p>"), "AKIA <3 a < b")
+        // An unclosed comment: a browser hides the rest, the view keeps it (Neon N1-3).
+        XCTAssertEqual(MarkupDecode.renderedText("keep<!-- shown"), "keep shown")
+        // An escaped tag is text, not a tag: tags go before references decode.
+        XCTAssertEqual(MarkupDecode.renderedText("&lt;b&gt;x"), "<b>x")
+    }
+
+    func testSeparatedRenderingBreaksAtBlockTagsOnly() {
+        // Block tags and XML elements are line breaks; inline tags and comments still join.
+        XCTAssertEqual(MarkupDecode.renderedText("<td>ID</td><td>AK<b></b>IA<!-- c -->X</td>", separated: true), "\nID\n\nAKIAX\n")
+        XCTAssertEqual(MarkupDecode.renderedText("<k>ID</k><V>x<SPAN>y</SPAN></V>", separated: true), "\nID\n\nxy\n")
+    }
+
+    // MARK: - RTF view
+
+    func testRTFEscapes() {
+        let rtf = "{\\rtf1\\ansi\\ansicpg1252 \\'41\\u66?\\u-4064?C\\\\\\{\\}\\~\\_D\\-E\\par F\\tab G}"
+        // \u-4064 is the signed form of U+F020; its `?` fallback is skipped.
+        XCTAssertEqual(MarkupDecode.rtfText(rtf), "AB\u{F020}C\\{}\u{00A0}-DE\nF\tG")
+    }
+
+    func testRTFUnicodeSkipCountAndSurrogates() {
+        // \uc2: two fallback characters after each \uN, an \'hh counting as one.
+        XCTAssertEqual(MarkupDecode.rtfText("{\\uc2\\u65\\'3f\\'3fB}"), "AB")
+        // \uc0: nothing to skip.
+        XCTAssertEqual(MarkupDecode.rtfText("{\\uc0\\u65 B}"), "AB")
+        // A surrogate pair in two \uN joins to one character.
+        XCTAssertEqual(MarkupDecode.rtfText("{\\u-10179?\\u-8704?}"), "\u{1F600}")
+        // The skip count is per group.
+        XCTAssertEqual(MarkupDecode.rtfText("{{\\uc0 x}\\u65?B}"), "xAB")
+    }
+
+    func testRTFWindows1252AndRawNewlines() {
+        XCTAssertEqual(MarkupDecode.rtfText("{\\'80\\'93\\'e9\\'81}"), "\u{20AC}\u{201C}\u{00E9}\u{0081}")
+        XCTAssertEqual(MarkupDecode.rtfText("{AK\r\nIA\\\nB}"), "AKIA\nB")
+    }
+
+    func testRTFBinarySkipsItsBytes() {
+        XCTAssertEqual(MarkupDecode.rtfText("{\\bin3 xyzA}"), "A")
+    }
+
+    func testRTFControlWordOrSymbolIsOneFallbackCharacter() {
+        // A reader takes the control word (or symbol) after \uN as its fallback, not the next letter.
+        XCTAssertEqual(MarkupDecode.rtfText("{\\u65\\b0 KIA}"), "AKIA")
+        XCTAssertEqual(MarkupDecode.rtfText("{\\u65\\-KIA}"), "AKIA")
+        XCTAssertEqual(MarkupDecode.rtfText("{\\uc2\\u65\\b\\'3fKIA}"), "AKIA")
+    }
+
+    func testRTFSeparatedSetsOffDestinationsOnly() {
+        let rtf = "{\\rtf1{\\fonttbl{\\f0 Arial;}}AK{\\b IA}{\\*\\gen x}Y}"
+        XCTAssertEqual(MarkupDecode.rtfText(rtf, separated: true), "\n\nArial;\n\nAKIA\nx\nY")
+        XCTAssertEqual(MarkupDecode.rtfText(rtf), "Arial;AKIAxY")
+    }
+
+    // MARK: - redactMarkup
+
+    /// A replacement token never matches again, so a view built from redacted text finds only
+    /// what the source pass could not see. Every builtin rule's token, alone and inside markup.
+    func testTokensAreStableUnderASecondPass() {
+        let r = Redactor()
+        for rule in Rule.builtin {
+            let t = "[\(rule.name)]"
+            XCTAssertEqual(r.redact(t).text, t, rule.name)
+            XCTAssertEqual(r.redactMarkup("<p>\(t)</p>", format: .markup).text, "<p>\(t)</p>", rule.name)
+            XCTAssertEqual(r.redactMarkup("{\\rtf1 \(t)\\par}", format: .rtf).text, "{\\rtf1 \(t)\\par}", rule.name)
+        }
+    }
+
+    func testEscapedKeyKeepsItsMarkup() {
+        let r = Redactor().redactMarkup("<p class=\"k\">&#65;KIA\("IOSF")\(Self.body)</p>", format: .markup)
+        XCTAssertEqual(r.text, "<p class=\"k\">[AWS_KEY]</p>")
+        XCTAssertEqual(r.report.counts, ["AWS_KEY": 1])
+    }
+
+    func testTagSplitKeyComesOutAsText() {
+        let r = Redactor().redactMarkup("<p>AKIA<i></i>IOSF\(Self.body)</p>", format: .markup)
+        XCTAssertEqual(r.text, "\n[AWS_KEY]\n")
+        XCTAssertEqual(r.report.counts, ["AWS_KEY": 1])
+    }
+
+    /// A removed tag must not glue a split key onto the cell before it: `IDAKIA...` has no word
+    /// boundary for AWS_KEY. The separated view keeps the cells apart.
+    func testTagSplitKeyGluedToTheCellBeforeIsStillFound() {
+        let r = Redactor().redactMarkup("<tr><td>ID</td><td>AKIA<b></b>IOSF\(Self.body)</td></tr>", format: .markup)
+        XCTAssertFalse(r.text.contains(Self.body), r.text)
+        XCTAssertEqual(r.report.counts, ["AWS_KEY": 1])
+    }
+
+    func testRTFKeyGluedToTheFontTableIsStillFound() {
+        let r = Redactor().redactMarkup("{\\rtf1{\\fonttbl{\\f0 Arial}}AKIA{\\b}IOSF\(Self.body)\\par}", format: .rtf)
+        XCTAssertFalse(r.text.contains(Self.body), r.text)
+        XCTAssertEqual(r.report.counts, ["AWS_KEY": 1])
+    }
+
+    func testRTFKeyComesOutAsText() {
+        let r = Redactor().redactMarkup("{\\rtf1 \\'41KIAIOSF\(Self.body)\\par}", format: .rtf)
+        XCTAssertEqual(r.text, "[AWS_KEY]\n")
+        XCTAssertEqual(r.report.counts, ["AWS_KEY": 1])
+    }
+
+    func testNothingHiddenIsTheSourcePassExactly() {
+        let r = Redactor()
+        for (src, f) in [("<p>Tom &amp; Jerry &#x2014; \(Self.key)</p>", MarkupDecode.Format.markup),
+                         ("{\\rtf1\\ansi {\\fonttbl {\\f0 Helvetica;}} \(Self.key)\\par}", .rtf),
+                         ("no markup at all, \(Self.key)", .markup)] {
+            let plain = r.redact(src), marked = r.redactMarkup(src, format: f)
+            XCTAssertEqual(marked.text, plain.text, src)
+            XCTAssertEqual(marked.report, plain.report, src)
+        }
+    }
+
+    /// Never less: whatever the source pass masks stays masked, for markup built every way the
+    /// views decode. Each case is a literal secret beside markup and escapes; the plain pass's
+    /// output has no secret, and neither may the markup pass's.
+    func testNeverMasksLessThanTheSourcePass() {
+        let r = Redactor()
+        let mail = "jane.doe" + "@example.com"
+        let wrappers: [(String) -> String] = [
+            { "<p>\($0)</p>" }, { "<a title=\"\($0)\">x</a>" }, { "<![CDATA[\($0)]]>" },
+            { "<!-- \($0) -->" }, { "&lt;\($0)&gt;" }, { "{\\rtf1 {\\b \($0)}\\par}" },
+            { "{\\rtf1 \\'41 \($0) \\u66?}" }, { "\($0)<br>\($0)" },
+        ]
+        for secret in [Self.key, mail] {
+            for w in wrappers {
+                let src = w(secret)
+                XCTAssertFalse(r.redact(src).text.contains(secret), "plain pass leaks: \(src)")
+                for f in [MarkupDecode.Format.markup, .rtf] {
+                    let out = r.redactMarkup(src, format: f)
+                    XCTAssertFalse(out.text.contains(secret), "\(f) leaks: \(src) -> \(out.text)")
+                    XCTAssertGreaterThanOrEqual(out.report.total, r.redact(src).report.total, src)
+                }
+            }
+        }
+    }
+
+    // MARK: - Neon review of #140 (N1-1 to N1-8): each input leaked before its fix
+
+    func assertNoKey(_ src: String, _ f: MarkupDecode.Format, keys: Int, leak: String = MarkupDecodeTests.body,
+                     file: StaticString = #filePath, line: UInt = #line) {
+        let r = Redactor().redactMarkup(src, format: f)
+        XCTAssertFalse(r.text.contains(leak), "leaks: \(src) -> \(r.text)", file: file, line: line)
+        XCTAssertEqual(r.report.counts["AWS_KEY"], keys, "\(src) -> \(r.text)", file: file, line: line)
+    }
+
+    /// N1-1: the joined view must still see a block tag after the separated view has won.
+    func testSecondSplitKeyAfterTheSeparatedViewWins() {
+        assertNoKey("<p>AKIA<b></b>IOSF\(Self.body)</p><p>AKIA<div></div>IOSF\(Self.body)</p>", .markup, keys: 2)
+    }
+
+    /// Claude bot review of #140, item 1: a glued token that only the separated view finds must
+    /// not stop the joined view from rejoining a key split by a block tag elsewhere in the file.
+    func testGluedTokenAndBlockSplitKeyInOneFile() {
+        let tail = String(repeating: "aB3dE6", count: 6)
+        let src = "<table><tr><td>user</td><td>gh" + "p<i></i>_\(tail)</td></tr></table><p>AKIA<div></div>IOSF\(Self.body)</p>"
+        let r = Redactor().redactMarkup(src, format: .markup)
+        XCTAssertFalse(r.text.contains(tail), r.text)
+        XCTAssertEqual(r.report.counts["GITHUB_PAT"], 1, r.text)
+        assertNoKey(src, .markup, keys: 1)
+    }
+
+    /// Claude second review on #140: the quote-aware tag end (N1-4) read a quoted attribute value
+    /// as markup, so a key split by a tag inside one (tooltip and popover HTML) went out whole.
+    /// Headless review of e39d5e8: the same markup written as references (`&lt;wbr&gt;`), as such
+    /// values are usually serialised, was not rendered.
+    func testTagSplitKeyInsideAQuotedAttributeValue() {
+        assertNoKey("<button data-content=\"<b>Key:</b> AKIA<wbr>IOSF\(Self.body)\">Show</button>", .markup, keys: 1)
+        assertNoKey("<div title='AKIA<b></b>IOSF\(Self.body)'>z</div>", .markup, keys: 1)
+        assertNoKey("<button data-content=\"&lt;b&gt;Key:&lt;/b&gt; AKIA&lt;wbr&gt;IOSF\(Self.body)\">Show</button>", .markup, keys: 1)
+        assertNoKey("<div title=\"AKIA&lt;b&gt;&lt;/b&gt;IOSF\(Self.body)\">z</div>", .markup, keys: 1)
+        // A value with no markup in it adds nothing, and an inline-tag split beside it still joins.
+        assertNoKey("<p>AKIA<span class=\"x\"></span>IOSF\(Self.body)</p>", .markup, keys: 1)
+    }
+
+    /// Headless review of 2ab5d8a: the joined view drops every break mark, so rendered attribute
+    /// values must not be glued onto the end of the body or onto each other there.
+    func testAttributeValueTextIsNotGluedOntoTheBody() {
+        assertNoKey("<a data-content=\"<b>Key</b>\">x:</a> <p>AKIA<div></div>IOSF\(Self.body)</p>", .markup, keys: 1)
+        assertNoKey("<p>user</p><div title='AKIA<div></div>IOSF\(Self.body)'>z</div>", .markup, keys: 1)
+        assertNoKey("<i title='<b>a</b>'></i><i title='AKIA<div></div>IOSF\(Self.body)'></i>", .markup, keys: 1)
+    }
+
+    /// Headless review of 3e85f9b: destination text stays where it is in the separated view, set
+    /// off by breaks, so a split key in a footnote is not glued onto the destination before it,
+    /// and an escaped key right after a footnote is not glued onto the body word before it. (A key
+    /// split by a destination with text in it, such as Word's `_GoBack` bookmark, is a follow-up.)
+    func testRTFDestinationTextKeepsItsBreaks() {
+        assertNoKey("{\\rtf1\\ansi{\\*\\generator Riched20 10.0.19041}\\pard Note {\\footnote AK{\\b IA}IOSF\(Self.body)}\\par}", .rtf, keys: 1)
+        assertNoKey("{\\rtf1\\ansi see{\\footnote n}\\'41KIAIOSF\(Self.body)\\par}", .rtf, keys: 1)
+        // An escaped key inside a destination is still in the view.
+        assertNoKey("{\\rtf1\\ansi body{\\*\\comment \\'41KIAIOSF\(Self.body)}more\\par}", .rtf, keys: 1)
+    }
+
+    /// N1-1: a decoded `&lt;!--` is text, not a comment that hides the rest of the file.
+    func testDecodedCommentOpenerHidesNothing() {
+        assertNoKey("<p>&#65;KIAIOSF\(Self.body)</p><p>&lt;!--</p><p>AKIA<b></b>IOSF\(Self.body)</p>", .markup, keys: 2)
+    }
+
+    /// N1-1: a decoded `\\` must not turn the next letters into a control word.
+    func testRTFDecodedBackslashHidesNoKey() {
+        assertNoKey("{\\rtf1\\ansi \\'41KIAIOSF\(Self.body)\\par \\\\AKIA{\\*\\x}IOSF\(Self.body)}", .rtf, keys: 2)
+    }
+
+    /// N1-2: a tag or comment ends a reference with no `;`, as in a browser.
+    func testTagEndsAReferenceWithoutSemicolon() {
+        assertNoKey("<p>AKIAIOSFODNN&#x37<b></b>EXAMPLE</p>", .markup, keys: 1, leak: "ODNN")
+        assertNoKey("<p>AKIAIOSFODNN&#x37<!-- c -->EXAMPLE</p>", .markup, keys: 1, leak: "ODNN")
+    }
+
+    /// N1-3: HTML5 comment closers, and `<!--` inside an attribute or CDATA.
+    func testCommentClosersAndCommentOpenersThatAreText() {
+        for c in ["<!-->", "<!--->", "<!-- x --!>"] {
+            assertNoKey("<p>AKIA\(c)IOSF\(Self.body)</p>", .markup, keys: 1)
+        }
+        assertNoKey("<div data-x=\"<!--\"></div><p>AKIA<b></b>IOSF\(Self.body)</p>", .markup, keys: 1)
+        assertNoKey("<cfg><![CDATA[<!--]]><k>AKIA<b/>IOSF\(Self.body)</k></cfg>", .markup, keys: 1)
+    }
+
+    /// N1-4: a quoted `>` is part of the attribute value, not the end of the tag.
+    func testQuotedGreaterThanInAnAttribute() {
+        assertNoKey("<p>AKIA<span title=\">\"></span>IOSF\(Self.body)</p>", .markup, keys: 1)
+        assertNoKey("<p>AKIA<span title='>'></span>IOSF\(Self.body)</p>", .markup, keys: 1)
+    }
+
+    /// N1-5: a legacy name with no `;` decodes even when letters follow it.
+    func testLegacyNameWithoutSemicolonBeforeAKey() {
+        XCTAssertEqual(MarkupDecode.decodeReferences("&quotAB &nbspC &ampD"), "\"AB \u{00A0}C &D")
+        assertNoKey("<p>&quotAKIAIOSF\(Self.body)</p>", .markup, keys: 1)
+        assertNoKey("<p>&nbspAKIAIOSF\(Self.body)</p>", .markup, keys: 1)
+    }
+
+    /// N1-6: every digit of a long control-word parameter belongs to the word.
+    func testRTFLongParameterIsAllDigits() {
+        XCTAssertEqual(MarkupDecode.rtfText("{\\insrsid123456789AB}"), "AB")
+        assertNoKey("{\\rtf1\\ansi\\insrsid123456789AKIA{\\b}IOSF\(Self.body)}", .rtf, keys: 1)
+    }
+
+    /// N1-7: a group holding one character after \uN is that \uN's fallback; a group holding
+    /// more is text, as before.
+    func testRTFFallbackGroup() {
+        assertNoKey("{\\rtf1\\ansi \\u65{\\f0 ?}KIAIOSF\(Self.body)}", .rtf, keys: 1)
+        assertNoKey("{\\rtf1\\ansi \\u65{\\b KIAIOSF}\(Self.body)}", .rtf, keys: 1)
+    }
+
+    /// N1-8: a raw newline between `{` and the destination word.
+    func testRTFDestinationAfterARawNewline() {
+        assertNoKey("{\\rtf1\\ansi{\n\\fonttbl{\\f0 Arial}}AKIA{\\b}IOSF\(Self.body)}", .rtf, keys: 1)
+    }
+}
