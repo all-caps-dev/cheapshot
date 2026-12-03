@@ -133,9 +133,12 @@ public enum PDFSource {
 
     /// How many OCR lines the text layer does not account for. A line counts when it has at
     /// least `minimumLinePairs` word pairs and more than `missingLineShare` of them appear
-    /// nowhere in the layer. Pairs are compared within a line only, so the layer's line order
-    /// (two columns, reading order) does not matter, and one misread word costs at most two
-    /// pairs, which a line of ordinary length absorbs.
+    /// nowhere in the layer. The two sides pair words differently. Each OCR line makes its own
+    /// pairs, so no OCR pair spans two lines. The layer is one word stream: its lines are joined
+    /// in layer order, so its pairs also span each line break (last word of one line, first word
+    /// of the next). Each OCR pair is looked up anywhere in that set, so the layer's line order
+    /// (two columns, reading order) only adds or drops those few boundary pairs, and one
+    /// misread word costs at most two pairs, which a line of ordinary length absorbs.
     static func layerMisses(layer: String, ocrLines: [String]) -> Int {
         let known = Set(wordPairs(layer.split(whereSeparator: \.isNewline).flatMap { words(String($0)) }))
         return ocrLines.filter { line in
