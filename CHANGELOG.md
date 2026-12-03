@@ -32,6 +32,7 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 ### Ledger
 
 - `cheapshot --ledger --migrate` imports 0.4.x TSV files saved with Windows line ends (CRLF). It used to import 0 lines from them, because Swift reads `\r\n` as one character and the split on `\n` never matched (CHE-174). Known limit: a directory that was already migrated is not re-read. When some files there had LF line ends and some CRLF, the LF lines imported and the migration marker was written, so `--migrate` still reports "ledger already migrated" and the CRLF files stay unread; deleting the marker would import the LF lines a second time. A directory never migrated before, or one whose earlier migrate imported 0 lines (all files CRLF, so no marker), now imports every line.
+- `cheapshot --ledger --migrate` drops a leading UTF-8 byte order mark from each 0.4.x TSV file (CHE-241). Windows PowerShell 5.1 with `-Encoding utf8` (its default `>` writes UTF-16), Excel and older Notepad save one, and where Foundation's read keeps it the first imported entry's timestamp started with U+FEFF, so it sorted and matched wrong. Darwin's Foundation already dropped it, so a file with one BOM imports on macOS as before. The file is now read as raw UTF-8 and the line split drops the one leading BOM itself, so every platform imports alike; a file that starts with two BOMs (Darwin's read used to drop one) now keeps the second in its first timestamp, as any other U+FEFF in a file is left as it is. Invalid UTF-8 still fails the migrate, as before.
 
 ### Tests and CI
 
