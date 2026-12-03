@@ -1219,6 +1219,8 @@ case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"brew reinstall
 # denied (the pixels stay out), and the user is told the image is too tall, given the binary's own
 # words and two remedies (crop or split it, or `cheapshot allow`), and never told to reinstall.
 # The model's reason is the usual image-failure line, word for word.
+# band_line is a handwritten copy of OCR.swift's refusal; scripts/check-mask.sh checks the real
+# binary's stderr against the hook (CHE-242).
 band_line='vision: the image is 13500 px tall, over the 40-band limit (12992 px), so it was not read'
 for p in png heic; do
   fresh

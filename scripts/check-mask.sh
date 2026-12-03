@@ -7,6 +7,8 @@
 # (`updatedInput`), and a second Read is denied again. NOV-117: a JPEG of the same page tagged with
 # a fake GPS position, camera, date, IPTC and XMP is masked, and exiftool must find none of it in
 # the copy.
+# CHE-242: a 1 x 13000 PNG is refused by the binary with the band-limit line, and the hook turns
+# that into its too-tall message, not the reinstall advice.
 #
 # Usage: scripts/check-mask.sh <path to a cheapshot binary>   (default ./cheapshot)
 # Needs: Google Chrome, jq, swift, exiftool. Writes only to a temp dir it removes on exit.
@@ -87,6 +89,45 @@ f=$(printf '%s' "$o" | jq -r 'select(.hookSpecificOutput.permissionDecision == "
 [ -n "$f" ] && [ "$f" != "$masked" ] && cmp -s "$f" "$masked" && pass "hook allows the masked copy once, via a fresh copy with the same bytes" || fail "hook on masked copy: $o"
 d=$(run_hook "$masked" | jq -r '.hookSpecificOutput.permissionDecision // empty')
 [ "$d" = deny ] && pass "second Read of the masked copy is denied (one-shot)" || fail "second Read: $d"
+
+# CHE-242: the hook's too-tall message (band_limit_line in cheapshot-read.sh) matches the binary's
+# stderr text, and test-hook.sh only feeds it a handwritten copy. Here the real binary refuses a
+# real image over the 40-band limit (12992 px), so if OCR.swift's wording, prefix or path ever
+# drifts, the hook falls back to the reinstall advice and this check fails. A 1 x 13000 white PNG:
+# the refusal comes before any Vision request, so it costs no OCR time.
+cat > "$W/tall.swift" <<'SWIFT'
+import Foundation
+import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
+let w = 1, h = 13000
+var px = [UInt8](repeating: 255, count: w * h * 4)
+let ctx = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                    space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+let url = URL(fileURLWithPath: CommandLine.arguments[1]) as CFURL
+let dest = CGImageDestinationCreateWithURL(url, UTType.png.identifier as CFString, 1, nil)!
+CGImageDestinationAddImage(dest, ctx.makeImage()!, nil)
+exit(CGImageDestinationFinalize(dest) ? 0 : 1)
+SWIFT
+tall="$W/tall.png"
+if swift "$W/tall.swift" "$tall" && [ -s "$tall" ]; then
+  "$bin" --no-ledger "$tall" >/dev/null 2>"$W/tall.err"; te=$?
+  [ "$te" != 0 ] && pass "binary refuses the 13000 px image (exit $te)" || fail "binary read the 13000 px image"
+  want="cheapshot: $tall: vision: the image is 13000 px tall, over the 40-band limit (12992 px), so it was not read"
+  /usr/bin/grep -qxF -- "$want" "$W/tall.err" && pass "binary's band-limit line is the text the hook matches" \
+    || fail "binary's band-limit stderr: $(cat "$W/tall.err")"
+  o=$(run_hook "$tall")
+  [ "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty')" = deny ] \
+    && pass "hook denies the too-tall image" || fail "hook on the too-tall image: $o"
+  m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
+  case "$m" in *"too tall to read: the image is 13000 px tall, over the 40-band limit (12992 px), so it was not read."*)
+    pass "hook names the size limit in the binary's own words";; *) fail "hook too-tall message: $m";; esac
+  case "$m" in *"brew reinstall"*|*"Fix the install"*) fail "hook gave reinstall advice for a too-tall image: $m";;
+    *) pass "hook gives no reinstall advice for a too-tall image";; esac
+else
+  fail "could not write the 1 x 13000 PNG"
+fi
 
 # NOV-117: location and device metadata. A JPEG of the page, tagged with fake values, then masked.
 sips -s format jpeg "$W/page.png" --out "$W/photo.jpg" >/dev/null 2>&1 || fail "sips could not make a JPEG"
