@@ -55,7 +55,13 @@ name that is not a PDF or text still goes to the image decoder. macOS types
 the image decoder and fails; use `cheapshot --text` for it. Text is read as
 UTF-8, or as UTF-16 when the file opens with a byte order mark, as Windows
 tools write it, and `--text <file>` reads it the same way (stdin is read as
-UTF-8). `--no-text-files`
+UTF-8). An RTF, HTML or XML
+file read by name (either way) is also redacted as decoded text: when a secret
+in it is written with a character reference or an RTF escape, or split by a
+tag, comment, CDATA section or RTF group, the output is the redacted decoded
+text (for HTML and XML with an escape only, the source with its references
+decoded); otherwise it is the source, redacted as before. Stdin (`--text -`)
+has no name and reads as plain text. `--no-text-files`
 sends text names to the image decoder as well (cheapshot-mcp passes it, so its
 tool reads images and PDFs only). `--clipboard` keeps its own reader. `cheapshot --ledger [--json] [--migrate] [--days <n>]` reports instead of
 reading anything. Since 0.6.5, `cheapshot --clipboard` reads what you copied
