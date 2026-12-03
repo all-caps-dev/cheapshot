@@ -28,6 +28,15 @@
 // the same count against blanked main is reported, not asserted (its degraded path marks lines
 // `.redacted` that main's healthy read does not).
 //
+// CHE-218, banded arm: the old yardstick (frozen main fed the banded checked page, a read main
+// never made) can paint a box the branch does not, because its later rounds read a page its own
+// first round painted. Each such loss is classified (`classifyLoss`): order-dependent when every
+// match that paints it spans original lines that sat apart, with a line painted out between them,
+// and main reading the original page whole does not paint it. Order-dependent losses are counted
+// and printed; any other loss fails. Its refusals where the branch returned are printed only,
+// with the verdicts of the boxes its last round still found (`lastRoundFresh`), and counted as
+// order-dependent when every one of those is.
+//
 // 3,000 pages by default; 20,000 when CHEAPSHOT_LARGE_FUZZ=1 (the switch MaskFenceLayoutTests uses).
 import XCTest
 import CoreGraphics
@@ -233,12 +242,15 @@ final class MaskDifferentialTests: XCTestCase {
 
     /// Main boxes the branch does not cover, or covers only with `.lowConfidence` when main
     /// painted them `.redacted`.
-    static func losses(main: [MaskBox], branch: [MaskBox]) -> Int {
+    static func losses(main: [MaskBox], branch: [MaskBox]) -> Int { lostBoxes(main: main, branch: branch).count }
+
+    /// The main boxes `losses` counts, for a caller that needs to look at each one (CHE-218).
+    static func lostBoxes(main: [MaskBox], branch: [MaskBox]) -> [MaskBox] {
         main.filter { m in
             let cover = branch.filter { Masker.covered(m.rect, by: $0.rect) }
             if cover.isEmpty { return true }
             return m.reason == .redacted && !cover.contains { $0.reason == .redacted }
-        }.count
+        }
     }
 
     enum Outcome: Equatable {
@@ -564,6 +576,10 @@ final class MaskDifferentialTests: XCTestCase {
         var bandedUnconfirmed = 0, mainThrewBranchReturned = 0, other = 0
         var smallLines = 0, alternatePages = 0, alternatePaintedOnlyByBranch = 0
         var legacyLosses = 0, legacyThrewBranchReturned = 0
+        /// CHE-218: the old yardstick's losses split by `classifyLoss`. Order-dependent ones are
+        /// counted, never failed; every other verdict is unexplained and fails `check`.
+        var legacyOrderDependent = 0, legacyUnexplained = 0, legacyThrewOrderDependent = 0
+        var legacyVerdicts: [String: Int] = [:]
         var roundsMain: [Int: Int] = [:], roundsBranch: [Int: Int] = [:]
         var description: String {
             "\(pages) pages, losses \(losses); unbanded pages \(unbanded), equal to main \(unbandedEqual); "
@@ -572,25 +588,278 @@ final class MaskDifferentialTests: XCTestCase {
                 + "main threw and branch returned \(mainThrewBranchReturned), other \(other); "
                 + "lines only the bands read \(smallLines); pages with alternates \(alternatePages), "
                 + "alternate painted only by the branch \(alternatePaintedOnlyByBranch); "
-                + "against main fed the banded checked page: losses \(legacyLosses), "
-                + "it threw and the branch returned \(legacyThrewBranchReturned); "
+                + "against main fed the banded checked page: losses \(legacyLosses) "
+                + "(order-dependent \(legacyOrderDependent), unexplained \(legacyUnexplained), "
+                + "verdicts \(legacyVerdicts.sorted { $0.key < $1.key })), "
+                + "it threw and the branch returned \(legacyThrewBranchReturned) "
+                + "(order-dependent \(legacyThrewOrderDependent)); "
                 + "rounds on banded pages both returned, main \(roundsMain.sorted { $0.key < $1.key }), "
                 + "branch \(roundsBranch.sorted { $0.key < $1.key })"
         }
     }
 
+    // MARK: - CHE-218: old-yardstick losses that only paint order makes
+
+    /// Swift: one OCR read the old yardstick (frozen main fed the banded checked page) made in its
+    /// loop: the image it read and what came back. A rendered read (the checked page, the layout
+    /// pass) is read as main reads it, with its ``` fence lines; a plain pass is read sorted.
+    struct YardstickRead {
+        let image: CGImage
+        let rendered: [RenderedLine]?
+        let plain: [OCRLine]?
+    }
+
+    final class ReadLog { var reads: [YardstickRead] = [] }
+
+    /// `base` with every checked, layout and plain read logged in `log`. Those are the only reads
+    /// frozen main makes (it predates the banded and floor reads).
+    static func recorded(_ base: Masker.OCRSource, _ log: ReadLog) -> Masker.OCRSource {
+        var s = base
+        s.checked = { img, f in
+            let c = try base.checked(img, f)
+            log.reads.append(YardstickRead(image: img, rendered: c.lines, plain: nil))
+            return c
+        }
+        s.layout = { img in
+            let l = try base.layout(img)
+            log.reads.append(YardstickRead(image: img, rendered: l, plain: nil))
+            return l
+        }
+        s.plain = { img, c in
+            let l = try base.plain(img, c)
+            log.reads.append(YardstickRead(image: img, rendered: nil, plain: l))
+            return l
+        }
+        return s
+    }
+
+    /// How one lost box was judged. Only `.orderDependent` is tolerated; every other verdict is
+    /// a loss that fails the test.
+    enum LossVerdict: Equatable {
+        /// Every match that paints the box spans original lines that sat apart on the original
+        /// page, with a line painted out between them, and main reading the original page whole
+        /// does not paint the box.
+        case orderDependent
+        /// A line could not be tied to exactly one line of the original page.
+        case unknownLine
+        /// No window of any read redacts in a way that paints the box (a `.lowConfidence` box,
+        /// or a paint path the classifier does not model, such as the backstop).
+        case noWitness
+        /// A match that paints the box holds one line only.
+        case singleLine
+        /// A match that paints the box spans lines that are in a row on the original page.
+        case consecutive
+        /// The lines between the match's lines were unread, not painted, in the read it came from.
+        case notPaintedBetween
+        /// Main reading the original page whole paints the box: the secret is on the page.
+        case onOriginalPage
+    }
+
+    /// One line of a read as main reads it: a page line (its index in the original page) or a
+    /// ``` fence line, which carries the page lines main paints when a hit touches it.
+    private struct Entry {
+        let text: String
+        let line: Int?
+        let confidence: Float
+        let fenceNeighbours: [Int]
+    }
+
+    /// The sequences frozen main's `boxes` reads for one read: a rendered read with its fence
+    /// lines (`renderedBoxes`), a plain pass sorted (`readSorted`), and either again sorted
+    /// without its faint lines when it has any. Nil when a line maps to no page line, or to more
+    /// than one.
+    private static func sequences(_ read: YardstickRead, index: (CGRect) -> Int?, minConfidence: Float) -> [[Entry]]? {
+        func sortedSequence(_ ls: [OCRLine]) -> [Entry]? {
+            var out: [Entry] = []
+            for l in Layout.sorted(ls) {
+                guard let i = index(l.bbox) else { return nil }
+                out.append(Entry(text: l.text, line: i, confidence: l.confidence, fenceNeighbours: []))
+            }
+            return out
+        }
+        var seqs: [[Entry]] = []
+        if let r = read.rendered {
+            let parts = Layout.textParts(r)
+            // `renderedBoxes.nearestPart`: the nearest page line on one side of part `k`.
+            func nearest(_ k: Int, before: Bool, floorOnly: Bool) -> Int? {
+                var j = before ? k - 1 : k + 1
+                while j >= 0 && j < parts.count {
+                    if let i = parts[j].line, !floorOnly || r[i].confidence >= minConfidence { return i }
+                    j += before ? -1 : 1
+                }
+                return nil
+            }
+            var seq: [Entry] = []
+            for (k, p) in parts.enumerated() {
+                if let i = p.line {
+                    guard let line = index(r[i].bbox) else { return nil }
+                    seq.append(Entry(text: p.text, line: line, confidence: r[i].confidence, fenceNeighbours: []))
+                } else {
+                    var near: [Int] = []
+                    for floorOnly in [false, true] {
+                        for before in [true, false] {
+                            if let i = nearest(k, before: before, floorOnly: floorOnly) {
+                                guard let line = index(r[i].bbox) else { return nil }
+                                near.append(line)
+                            }
+                        }
+                    }
+                    seq.append(Entry(text: p.text, line: nil, confidence: 1, fenceNeighbours: near))
+                }
+            }
+            seqs.append(seq)
+            if r.contains(where: { $0.confidence < minConfidence }) {
+                guard let s = sortedSequence(r.filter { $0.confidence >= minConfidence }
+                    .map { OCRLine(text: $0.text, bbox: $0.bbox, confidence: $0.confidence) }) else { return nil }
+                seqs.append(s)
+            }
+        }
+        if let p = read.plain {
+            guard let s = sortedSequence(p) else { return nil }
+            seqs.append(s)
+            if p.contains(where: { $0.confidence < minConfidence }) {
+                guard let s = sortedSequence(p.filter { $0.confidence >= minConfidence }) else { return nil }
+                seqs.append(s)
+            }
+        }
+        return seqs
+    }
+
+    /// `flag`'s readings of one sequence: every line, blank lines taken out, lines under the
+    /// floor taken out (fence lines count as confidence 1, as in `renderedBoxes`), and both.
+    private static func readings(count: Int, text: (Int) -> String, confidence: (Int) -> Float,
+                                 minConfidence: Float) -> [[Int]] {
+        let all = Array(0..<count)
+        let nonBlank = all.filter { !MaskerMainCE8487D.isBlank(text($0)) }
+        let shown = all.filter { confidence($0) >= minConfidence }
+        let shownNonBlank = shown.filter { !MaskerMainCE8487D.isBlank(text($0)) }
+        var out = [all]
+        for r in [nonBlank, shown, shownNonBlank] where !out.contains(r) { out.append(r) }
+        return out
+    }
+
+    /// The matches in one reading that paint page line `target`, each as the page lines it
+    /// spans. A match is a smallest window of the reading (no smaller window inside it also
+    /// paints `target`) whose text the redactor changes so that, line by line (`spanLines`), it
+    /// touches `target`, or touches a fence line that main paints `target` for. Its lines are
+    /// every page line in the window, plus the lines a touched fence paints.
+    private static func matches(painting target: Int, in seq: [Entry], reading: [Int], redactor: Redactor) -> [Set<Int>] {
+        var found: [(lo: Int, hi: Int, lines: Set<Int>)] = []
+        let n = reading.count
+        guard n > 0 else { return [] }
+        for len in 1...n {
+            for lo in 0...(n - len) {
+                let hi = lo + len - 1
+                if found.contains(where: { $0.lo >= lo && $0.hi <= hi }) { continue }
+                let window = reading[lo...hi].map { seq[$0] }
+                // Only a window that holds the target or a fence that paints it can paint it.
+                guard window.contains(where: { $0.line == target || $0.fenceNeighbours.contains(target) }) else { continue }
+                let texts = window.map(\.text)
+                let joined = texts.joined(separator: "\n")
+                let redacted = redactor.redact(joined).text
+                guard redacted != joined else { continue }
+                var paints = Set<Int>()
+                for k in MaskerMainCE8487D.spanLines(texts, redacted) where window.indices.contains(k) {
+                    if let l = window[k].line { paints.insert(l) } else { paints.formUnion(window[k].fenceNeighbours) }
+                }
+                guard paints.contains(target) else { continue }
+                let fenceLines = paints.subtracting(window.compactMap(\.line))
+                found.append((lo, hi, Set(window.compactMap(\.line)).union(fenceLines)))
+            }
+        }
+        return found.map(\.lines)
+    }
+
+    /// CHE-218: judges one old-yardstick loss, a box the yardstick painted and the branch did not.
+    /// The box is order-dependent only when all of these hold, so a doubt keeps it a loss:
+    /// 1. it is one line of the original page, and every line of every read maps to exactly one;
+    /// 2. some read holds a match that paints it, and every such match, in every read and every
+    ///    `flag` reading, spans two or more page lines;
+    /// 3. in every reading of the original page (every line, sorted as main sorts it, and again
+    ///    without the faint lines; each with and without blank and faint lines) that holds all of
+    ///    a match's lines, some page line the match does not include sits between two of them,
+    ///    and at least one of those lines was painted out in the image the match was read from;
+    /// 4. frozen main reading the original page whole (its layout, both plain orders and the
+    ///    text output's lines) does not paint the box.
+    /// So the match exists only on a page that earlier paint made: lines apart on the original
+    /// came together once the lines between were painted.
+    static func classifyLoss(_ box: MaskBox, page: [OCRLine], reads: [YardstickRead], redactor: Redactor,
+                             minConfidence: Float, isPainted: (CGImage, CGRect) -> Bool) -> LossVerdict {
+        func index(_ r: CGRect) -> Int? {
+            let hits = page.indices.filter { page[$0].bbox == r }
+            return hits.count == 1 ? hits[0] : nil
+        }
+        guard let target = index(box.rect) else { return .unknownLine }
+        // The original page's readings, as page-line indices.
+        var originals: [[Int]] = []
+        for base in [page, page.filter { $0.confidence >= minConfidence }] {
+            var order: [Int] = []
+            for l in Layout.sorted(base) {
+                guard let i = index(l.bbox) else { return .unknownLine }
+                order.append(i)
+            }
+            for r in readings(count: order.count, text: { page[order[$0]].text }, confidence: { page[order[$0]].confidence },
+                              minConfidence: minConfidence) {
+                let o = r.map { order[$0] }
+                if !originals.contains(o) { originals.append(o) }
+            }
+        }
+        var witnesses: [(lines: Set<Int>, image: CGImage)] = []
+        for read in reads {
+            guard let seqs = sequences(read, index: index, minConfidence: minConfidence) else { return .unknownLine }
+            for seq in seqs {
+                for r in readings(count: seq.count, text: { seq[$0].text }, confidence: { seq[$0].confidence },
+                                  minConfidence: minConfidence) {
+                    for m in matches(painting: target, in: seq, reading: r, redactor: redactor) { witnesses.append((m, read.image)) }
+                }
+            }
+        }
+        guard !witnesses.isEmpty else { return .noWitness }
+        for w in witnesses {
+            if w.lines.count < 2 { return .singleLine }
+            for o in originals where w.lines.isSubset(of: o) {
+                let at = o.indices.filter { w.lines.contains(o[$0]) }
+                let between = o[at.first!...at.last!].filter { !w.lines.contains($0) }
+                if between.isEmpty { return .consecutive }
+                if !between.contains(where: { isPainted(w.image, page[$0].bbox) }) { return .notPaintedBetween }
+            }
+        }
+        let whole = MaskerMainCE8487D.boxes(layout: Layout.render(page), plain: [page, page.reversed()],
+                                            textOutput: Layout.render(page.filter { $0.confidence >= minConfidence }),
+                                            redactor: redactor, minConfidence: minConfidence)
+        if whole.contains(where: { Masker.covered(box.rect, by: $0.rect) }) { return .onOriginalPage }
+        return .orderDependent
+    }
+
+    /// CHE-218: the boxes the old yardstick's last re-read still found, the ones that made it
+    /// refuse after its last round. A re-read round reads the painted image once with the layout
+    /// pass and both plain passes (`findBoxes`, no text output), so its reads are the last three
+    /// logged, all of one image that is not the original. A painted-out line is not read back,
+    /// so the boxes left unpainted on that image are the round's fresh ones. Nil when the log
+    /// does not have that shape (a refusal before any re-read).
+    static func lastRoundFresh(_ reads: [YardstickRead], redactor: Redactor, minConfidence: Float,
+                               isPainted: (CGImage, CGRect) -> Bool) -> [MaskBox]? {
+        guard reads.count >= 4 else { return nil }
+        let last = Array(reads.suffix(3))
+        guard let layout = last[0].rendered, let first = last[1].plain, let second = last[2].plain,
+              last.allSatisfy({ $0.image === last[0].image }), last[0].image !== reads[0].image else { return nil }
+        return MaskerMainCE8487D.boxes(layout: layout, plain: [first, second], redactor: redactor, minConfidence: minConfidence)
+            .filter { !isPainted(last[0].image, $0.rect) }
+    }
+
     private func bandedDifferential(seed: UInt64, pages: Int) throws -> BandedCounts {
         var g = LCG(s: seed)
         var c = BandedCounts()
-        for _ in 0..<pages {
+        for p in 0..<pages {
             // Three pages in four are tall: a second generated page below the first, past one band.
             var lines = page(&g)
             if g.below(4) != 0 {
                 let offset = CGFloat(500 + g.below(700))
                 lines += page(&g).map { var l = $0; l.bbox.origin.y += offset; return l }
             }
-            let r: Redactor = g.below(2) == 0 ? Redactor() : Redactor(customRules: try RuleFile.parse(try JSONSerialization.data(
-                withJSONObject: [["name": "SPAN", "pattern": g.pick(Self.patterns)]])))
+            // Same generator calls as before: the pattern is picked only for a custom-rule page.
+            let pattern: String? = g.below(2) == 0 ? nil : g.pick(Self.patterns)
+            let r: Redactor = try pattern.map { try span($0) } ?? Redactor()
             var script = BandedScript(lines: lines)
             // One line in three is one main's unbanded passes miss.
             for i in lines.indices where g.below(3) == 0 { script.small.insert(i) }
@@ -607,10 +876,38 @@ final class MaskDifferentialTests: XCTestCase {
             let live = Self.run { try Masker.mask(image, redactor: r, minConfidence: Self.floor, ocr: ocr) }
             let main = Self.run { try MaskerMainCE8487D.mask(image, redactor: r, minConfidence: Self.floor, ocr: script.mainOCR) }
             if case let .result(mb, _) = main, case let .result(lb, _) = live { c.losses += Self.losses(main: mb, branch: lb) }
-            // The old yardstick, reported only: frozen main fed the banded checked page.
-            let legacy = Self.run { try MaskerMainCE8487D.mask(image, redactor: r, minConfidence: Self.floor, ocr: ocr) }
-            if case let .result(mb, _) = legacy, case let .result(lb, _) = live { c.legacyLosses += Self.losses(main: mb, branch: lb) }
-            if case .threw = legacy, case .result = live { c.legacyThrewBranchReturned += 1 }
+            // The old yardstick: frozen main fed the banded checked page, a read main never made, so
+            // its later rounds read pages main never painted. CHE-218: each box it paints that the
+            // branch does not is classified from the reads it made (logged here); only a loss whose
+            // every match exists because paint brought apart lines together is let through.
+            let log = ReadLog()
+            let legacy = Self.run { try MaskerMainCE8487D.mask(image, redactor: r, minConfidence: Self.floor,
+                                                               ocr: Self.recorded(ocr, log)) }
+            if case let .result(mb, _) = legacy, case let .result(lb, _) = live {
+                for lost in Self.lostBoxes(main: mb, branch: lb) {
+                    c.legacyLosses += 1
+                    let verdict = Self.classifyLoss(lost, page: lines, reads: log.reads, redactor: r,
+                                                    minConfidence: Self.floor, isPainted: script.pixels.isBlack)
+                    c.legacyVerdicts["\(verdict)", default: 0] += 1
+                    if verdict == .orderDependent { c.legacyOrderDependent += 1 } else { c.legacyUnexplained += 1 }
+                    print("old yardstick loss: page \(p), rule \(pattern ?? "default"), box \(lost.rect) \(lost.reason), "
+                          + "verdict \(verdict)")
+                }
+            }
+            if case let .threw(kind, why) = legacy, case .result = live {
+                // Reported, never failed, as before. Classified the same way when the boxes its
+                // last round still found are each order-dependent: then paint order is also why
+                // it never settled.
+                c.legacyThrewBranchReturned += 1
+                let fresh = Self.lastRoundFresh(log.reads, redactor: r, minConfidence: Self.floor, isPainted: script.pixels.isBlack)
+                let verdicts = (fresh ?? []).map {
+                    Self.classifyLoss($0, page: lines, reads: log.reads, redactor: r, minConfidence: Self.floor,
+                                      isPainted: script.pixels.isBlack)
+                }
+                if !verdicts.isEmpty, verdicts.allSatisfy({ $0 == .orderDependent }) { c.legacyThrewOrderDependent += 1 }
+                print("old yardstick refused where the branch returned: page \(p), rule \(pattern ?? "default"), \(kind): \(why); "
+                      + "last round still found \(fresh.map { $0.map(\.rect) }.map { "\($0)" } ?? "unknown"), verdicts \(verdicts)")
+            }
             if Bands.plan(height: image.height).isEmpty {
                 // No bands: the banded passes are never read, so the loop is main's exactly.
                 c.unbanded += 1
@@ -647,6 +944,7 @@ final class MaskDifferentialTests: XCTestCase {
 
     private func check(_ c: BandedCounts) {
         XCTAssertEqual(c.losses, 0, "the banded branch painted less than main")
+        XCTAssertEqual(c.legacyUnexplained, 0, "the branch painted less than the old yardstick, and paint order does not explain it")
         XCTAssertEqual(c.unbandedEqual, c.unbanded, "a page with no bands came out different from main")
         XCTAssertEqual(c.mainThrewBranchReturned, 0, "the branch returned a copy where main refused")
         XCTAssertEqual(c.other, 0, "a banded page differed in a way that is neither more paint nor a fail-closed throw")
@@ -692,6 +990,83 @@ final class MaskDifferentialTests: XCTestCase {
     func testLargeBandedDifferentialAgainstMain() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["CHEAPSHOT_LARGE_FUZZ"] == "1", "set CHEAPSHOT_LARGE_FUZZ=1")
         check(try bandedDifferential(seed: 2_026_133, pages: 20_000))
+    }
+
+    // MARK: - CHE-218: the classifier for old-yardstick losses
+
+    /// Swift: one prose line at a free position, so rows can sit far enough apart that paint
+    /// padding never reaches the next row's centre.
+    private func at(_ text: String, y: CGFloat) -> OCRLine {
+        OCRLine(text: text, bbox: CGRect(x: 0, y: y, width: max(7, CGFloat(text.count) * 7.5), height: 16),
+                confidence: 0.95, cellWidth: 7, cellVariation: 0.2)
+    }
+
+    /// One plain read of `page` with the lines at `paintedOut` painted black: what the yardstick's
+    /// re-read of its masked copy sees.
+    private func readAfterPainting(_ page: [OCRLine], paintedOut: [Int]) throws -> YardstickRead {
+        let image = try Masker.paint(Self.canvas(for: page), boxes: paintedOut.map { MaskBox(rect: page[$0].bbox, reason: .redacted) })
+        let shown = page.indices.filter { !paintedOut.contains($0) }.map { page[$0] }
+        return YardstickRead(image: image, rendered: nil, plain: shown)
+    }
+
+    private func span(_ pattern: String) throws -> Redactor {
+        Redactor(customRules: try RuleFile.parse(try JSONSerialization.data(withJSONObject: [["name": "SPAN", "pattern": pattern]])))
+    }
+
+    /// The 13131 shape: `alpha` and `charlie1` have two lines between them on the original page,
+    /// so `alpha\n[^\n]*\ncharlie` never matches there. With `mid` painted out, the re-read puts
+    /// `alpha`, `bravo head` and `charlie1` in a row and the rule matches across the gap.
+    func testYardstickLossAcrossPaintedLineIsOrderDependent() throws {
+        let page = [at("alpha", y: 0), at("mid", y: 40), at("bravo head", y: 80), at("charlie1", y: 120)]
+        let read = try readAfterPainting(page, paintedOut: [1])
+        let pixels = Pixels()
+        let v = Self.classifyLoss(MaskBox(rect: page[3].bbox, reason: .redacted), page: page, reads: [read],
+                                  redactor: try span(#"alpha\n[^\n]*\ncharlie"#), minConfidence: Self.floor, isPainted: pixels.isBlack)
+        XCTAssertEqual(v, .orderDependent)
+    }
+
+    /// The same match on a page where its three lines are already in a row: the secret is on the
+    /// original page, so the loss is real whatever was painted before the read.
+    func testYardstickLossOnConsecutiveLinesIsNotTagged() throws {
+        let page = [at("alpha", y: 0), at("bravo head", y: 40), at("charlie1", y: 80), at("zz123", y: 120)]
+        let read = try readAfterPainting(page, paintedOut: [3])
+        let pixels = Pixels()
+        let v = Self.classifyLoss(MaskBox(rect: page[2].bbox, reason: .redacted), page: page, reads: [read],
+                                  redactor: try span(#"alpha\n[^\n]*\ncharlie"#), minConfidence: Self.floor, isPainted: pixels.isBlack)
+        XCTAssertEqual(v, .consecutive)
+    }
+
+    /// A secret on one line is a real loss, even when the read it was found in had paint in it.
+    func testYardstickLossOnOneLineIsNotTagged() throws {
+        let page = [at("alpha", y: 0), at("x", y: 40), at(Self.password, y: 80)]
+        let read = try readAfterPainting(page, paintedOut: [1])
+        let pixels = Pixels()
+        let v = Self.classifyLoss(MaskBox(rect: page[2].bbox, reason: .redacted), page: page, reads: [read],
+                                  redactor: Redactor(), minConfidence: Self.floor, isPainted: pixels.isBlack)
+        XCTAssertEqual(v, .singleLine)
+    }
+
+    /// Lines merely unread between the matched ones (nothing painted) are not paint order: the
+    /// read that formed the match saw an unpainted page, so the loss is not tagged.
+    func testYardstickLossAcrossUnreadLineIsNotTagged() throws {
+        let page = [at("alpha", y: 0), at("mid", y: 40), at("bravo head", y: 80), at("charlie1", y: 120)]
+        let read = YardstickRead(image: Self.canvas(for: page), rendered: nil, plain: [page[0], page[2], page[3]])
+        let pixels = Pixels()
+        let v = Self.classifyLoss(MaskBox(rect: page[3].bbox, reason: .redacted), page: page, reads: [read],
+                                  redactor: try span(#"alpha\n[^\n]*\ncharlie"#), minConfidence: Self.floor, isPainted: pixels.isBlack)
+        XCTAssertEqual(v, .notPaintedBetween)
+    }
+
+    /// A box no read can account for (here a faint line the yardstick painted `.lowConfidence`)
+    /// has no witness and stays a loss.
+    func testYardstickLossWithNoMatchIsNotTagged() throws {
+        var page = [at("alpha", y: 0), at("mid", y: 40), at("bravo", y: 80)]
+        page[1].confidence = 0.1
+        let read = try readAfterPainting(page, paintedOut: [0])
+        let pixels = Pixels()
+        let v = Self.classifyLoss(MaskBox(rect: page[1].bbox, reason: .lowConfidence), page: page, reads: [read],
+                                  redactor: try span(#"alpha\nbravo"#), minConfidence: Self.floor, isPainted: pixels.isBlack)
+        XCTAssertEqual(v, .noWitness)
     }
 
     // MARK: - CHE-133: the thin refusal only adds refusals
