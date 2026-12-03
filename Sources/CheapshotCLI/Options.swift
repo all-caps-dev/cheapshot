@@ -43,6 +43,9 @@ public struct Options: Equatable {
     public var clipboardOut = false
     /// Opaque caller id recorded on the ledger line. Never interpreted here.
     public var session: String? = nil
+    /// How this run was asked for, recorded on its ledger line (CS-89): one of
+    /// ``LedgerEntry/viaValues``, or nil when the caller did not say.
+    public var via: String? = nil
     public var pages: ClosedRange<Int>? = nil
 
     public init(command: Command) { self.command = command }
@@ -259,6 +262,15 @@ public struct Options: Equatable {
             case "--all-rules": o.allRules = true
             case "--list-rules": listRules = true
             case "--session":   let v = try value(a); o.session = v.isEmpty ? nil : v  // empty is unset
+            case "--via":
+                let v = try value(a)
+                // Only the four ways a run can be asked for; anything else (including empty) is
+                // a typo, not a fifth source, so it is a usage error rather than an unknown value
+                // on the ledger line.
+                guard LedgerEntry.viaValues.contains(v) else {
+                    throw UsageError(message: "--via takes " + LedgerEntry.viaValues.joined(separator: ", ") + ": \(v)")
+                }
+                o.via = v
             case "--pages":     o.pages = try parsePages(try value(a))
             case "--text":      text = try value(a)
             case "--video":     video = try value(a)
@@ -308,6 +320,7 @@ public struct Options: Equatable {
             // Report a clash instead of dropping the other flag (the rule for modes above).
             let other: [(Bool, String)] = [(ledger, "--ledger"), (text != nil, "--text"), (video != nil, "--video"),
                                            (newest != nil, "--newest"), (cleanshot != nil, "--cleanshot"), (o.session != nil, "--session"),
+                                           (o.via != nil, "--via"),
                                            (o.frameTimes != nil, "--frames-at or --chapters"), (migrate, "--migrate"),
                                            (days != nil, "--days"), (byMode, "--by-mode"), (bySession, "--by-session"), (!o.redact, "--raw"),
                                            (clipboard, "--clipboard"), (o.clipboardOut, "--clipboard-out")]
@@ -337,8 +350,9 @@ public struct Options: Equatable {
         }
 
         if o.clipboardOut { throw UsageError(message: "--clipboard-out needs --clipboard") }
-        // --session tags the lines a run writes; --ledger only reads them, so refuse it there.
+        // --session and --via tag the lines a run writes; --ledger only reads them, so refuse both.
         if ledger, o.session != nil { throw UsageError(message: "--session cannot be combined with --ledger") }
+        if ledger, o.via != nil { throw UsageError(message: "--via cannot be combined with --ledger") }
         if ledger { o.command = .ledger(json: o.json, migrate: migrate, days: days, byMode: byMode, bySession: bySession); return o }
         if migrate { throw UsageError(message: "--migrate needs --ledger") }
         if days != nil { throw UsageError(message: "--days needs --ledger") }

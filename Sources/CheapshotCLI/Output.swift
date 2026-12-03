@@ -78,6 +78,9 @@ public enum Output {
                             runs with no id group under (untagged)
           --session <id>    tag this run's ledger line with an opaque caller id, so a later
                             tool can attribute the saving to whoever asked for it
+          --via <how>       with a run: record how it was asked for on the ledger line, one of
+                            read_hook, prompt_hook, mcp or cli. prompt_hook marks text added
+                            beside a pasted image, reported apart from real savings
           --no-ledger       do not record this run
           --version
 

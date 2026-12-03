@@ -26,14 +26,21 @@ public struct LedgerEntry: Codable, Equatable {
     /// without cheapshot itself knowing anything about any harness. Absent when unset, which
     /// keeps every line written before this field byte-identical.
     public var session: String?
+    /// How this run was asked for (CS-89): one of ``LedgerEntry/viaValues``. Absent on lines
+    /// written before the field existed and on runs whose caller did not say, which reads as
+    /// unknown and counts as real savings.
+    public var via: String?
 
     /// The reasons the hook may record. "allow" is a one-shot `cheapshot allow`, "passthrough_env"
     /// is CHEAPSHOT_PASSTHROUGH=1, "error" is any hook or binary failure, "over_cap" a PDF over the
     /// page cap, "no_text" an image with nothing recognised.
     public static let passthroughReasons = ["allow", "passthrough_env", "error", "over_cap", "no_text"]
 
+    /// The ways a run can be asked for, recorded as `via` on a ledger line (CS-89).
+    public static let viaValues = ["read_hook", "prompt_hook", "mcp", "cli"]
+
     enum CodingKeys: String, CodingKey {
-        case ts, mode, inputs, saved, redactions, raw, session
+        case ts, mode, inputs, saved, redactions, raw, session, via
         case imageTokens = "image_tokens"
         case textTokens = "text_tokens"
         case passthroughReason = "passthrough_reason"
@@ -41,12 +48,14 @@ public struct LedgerEntry: Codable, Equatable {
     }
 
     public init(ts: String = LedgerEntry.now(), mode: String, inputs: Int, imageTokens: Int, textTokens: Int, redactions: Int,
-                raw: Bool? = nil, passthroughReason: String? = nil, rulesOff: Int? = nil, session: String? = nil) {
+                raw: Bool? = nil, passthroughReason: String? = nil, rulesOff: Int? = nil, session: String? = nil,
+                via: String? = nil) {
         self.ts = ts; self.mode = mode; self.inputs = inputs
         self.imageTokens = imageTokens; self.textTokens = textTokens
         self.saved = max(0, imageTokens - textTokens); self.redactions = redactions
         self.raw = raw; self.passthroughReason = passthroughReason; self.rulesOff = rulesOff
         self.session = (session?.isEmpty ?? true) ? nil : session
+        self.via = (via?.isEmpty ?? true) ? nil : via
     }
 
     /// A zero-token line that records one hook pass-through. Kept out of the savings totals.
@@ -72,17 +81,26 @@ public struct LedgerSummary: Codable, Equatable {
     public var days: Int, runs: Int, inputs: Int, imageTokens: Int, textTokens: Int, saved: Int, redactions: Int, percent: Int
     /// Runs with redaction off, and Read hook pass-throughs (pixels reached the model). #290 item 4.
     public var rawRuns: Int, passthroughs: Int
+    /// CS-89: `saved` split by how the run was asked for. `savedAlongside` is the prompt_hook
+    /// share (text added beside a pasted image); `savedReal` is everything else, unknown included,
+    /// so the two add up to `saved`. `promptHookRuns` decides whether the text line is printed.
+    public var savedReal: Int, savedAlongside: Int, promptHookRuns: Int
     enum CodingKeys: String, CodingKey {
         case days, runs, inputs, saved, redactions, percent, passthroughs
         case imageTokens = "image_tokens"
         case textTokens = "text_tokens"
         case rawRuns = "raw_runs"
+        case savedReal = "saved_real"
+        case savedAlongside = "saved_alongside"
+        case promptHookRuns = "prompt_hook_runs"
     }
     public init(days: Int, runs: Int, inputs: Int, imageTokens: Int, textTokens: Int, saved: Int, redactions: Int, percent: Int,
-                rawRuns: Int = 0, passthroughs: Int = 0) {
+                rawRuns: Int = 0, passthroughs: Int = 0,
+                savedReal: Int = 0, savedAlongside: Int = 0, promptHookRuns: Int = 0) {
         self.days = days; self.runs = runs; self.inputs = inputs; self.imageTokens = imageTokens
         self.textTokens = textTokens; self.saved = saved; self.redactions = redactions; self.percent = percent
         self.rawRuns = rawRuns; self.passthroughs = passthroughs
+        self.savedReal = savedReal; self.savedAlongside = savedAlongside; self.promptHookRuns = promptHookRuns
     }
 }
 
@@ -199,13 +217,19 @@ public struct Ledger {
         let img = all.reduce(0) { $0 + $1.imageTokens }
         let txt = all.reduce(0) { $0 + $1.textTokens }
         let saved = all.reduce(0) { $0 + $1.saved }
+        // CS-89: prompt_hook is text added beside a pasted image, not pixels never sent, so it
+        // is reported apart. Everything else, a nil via or an unknown one included, is real.
+        let alongsideRows = all.filter { $0.via == "prompt_hook" }
+        let alongside = alongsideRows.reduce(0) { $0 + $1.saved }
         return LedgerSummary(days: dayCount, runs: all.count,
                              inputs: all.reduce(0) { $0 + $1.inputs },
                              imageTokens: img, textTokens: txt, saved: saved,
                              redactions: all.reduce(0) { $0 + $1.redactions },
                              percent: img > 0 ? Int(Double(saved) / Double(img) * 100) : 0,
                              rawRuns: all.filter { $0.raw == true }.count,
-                             passthroughs: window.count - all.count)
+                             passthroughs: window.count - all.count,
+                             savedReal: saved - alongside, savedAlongside: alongside,
+                             promptHookRuns: alongsideRows.count)
     }
 
     /// The same window split by mode, biggest saving first. Ties break on the mode name so the
@@ -302,8 +326,14 @@ public struct Ledger {
 
     public func summaryText(_ s: LedgerSummary) -> String {
         // The two #290 counters print only when non-zero, so a ledger with neither reads as before.
-        let extra = s.rawRuns + s.passthroughs > 0
+        var extra = s.rawRuns + s.passthroughs > 0
             ? "  raw runs       \(s.rawRuns)\n  passthroughs   \(s.passthroughs)\n" : ""
+        // CS-89: the prompt_hook share gets one line only when such a line exists, so a ledger
+        // with none prints exactly what it printed before.
+        if s.promptHookRuns > 0 {
+            // The label pads to the same column as the rows above; the value is part of "saved".
+            extra += "  prompt_hook    \(s.savedAlongside)  (of saved: text added beside a pasted image)\n"
+        }
         return """
         cheapshot ledger  (\(s.days) day\(s.days == 1 ? "" : "s"))
           runs           \(s.runs)

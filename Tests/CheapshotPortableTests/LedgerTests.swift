@@ -234,4 +234,62 @@ final class LedgerTests: XCTestCase {
         XCTAssertFalse(text.contains("passthroughs"))
         XCTAssertTrue(text.hasSuffix("redactions     0\n"))
     }
+
+    // MARK: - CS-89: the via field and the savings split
+
+    /// An old line has no via key and still decodes, with a nil via (read as unknown). A line
+    /// written with a via round-trips it.
+    func testViaIsOptionalAndOldLinesStillDecode() throws {
+        let ledger = Ledger(at: tmp.appendingPathComponent("ledger.jsonl"))
+        try Data((#"{"image_tokens":100,"inputs":1,"mode":"image","redactions":0,"saved":90,"text_tokens":10,"ts":"2026-09-01T00:00:00Z"}"# + "\n").utf8)
+            .write(to: ledger.url)
+        try ledger.append(LedgerEntry(ts: "2026-09-02T00:00:00Z", mode: "image", inputs: 1, imageTokens: 200, textTokens: 20, redactions: 0, via: "read_hook"))
+        let e = try ledger.entries()
+        XCTAssertEqual(e.count, 2)
+        XCTAssertNil(e[0].via)
+        XCTAssertEqual(e[1].via, "read_hook")
+        XCTAssertTrue(try String(contentsOf: ledger.url, encoding: .utf8).contains(#""via":"read_hook""#))
+    }
+
+    /// A run with no via writes no key, so its line stays byte-identical to today's encoding.
+    func testViaIsOmittedWhenUnset() throws {
+        let ledger = Ledger(at: tmp.appendingPathComponent("ledger.jsonl"))
+        try ledger.append(LedgerEntry(ts: "2026-09-08T01:05:35Z", mode: "image", inputs: 1, imageTokens: 1550, textTokens: 54, redactions: 10))
+        let body = try String(contentsOf: ledger.url, encoding: .utf8)
+        XCTAssertEqual(body, #"{"image_tokens":1550,"inputs":1,"mode":"image","redactions":10,"saved":1496,"text_tokens":54,"ts":"2026-09-08T01:05:35Z"}"# + "\n")
+        XCTAssertNil(try ledger.entries()[0].via)
+    }
+
+    /// prompt_hook savings are split out; every other line (a known via, an unknown one, no via)
+    /// counts as real savings, and the two halves add up to the flat total.
+    func testSummarySplitsSavedRealAndAlongside() throws {
+        let ledger = Ledger(at: tmp.appendingPathComponent("ledger.jsonl"))
+        try ledger.append(LedgerEntry(mode: "image", inputs: 1, imageTokens: 1000, textTokens: 100, redactions: 0, via: "prompt_hook"))
+        try ledger.append(LedgerEntry(mode: "image", inputs: 1, imageTokens: 2000, textTokens: 100, redactions: 0, via: "read_hook"))
+        try ledger.append(LedgerEntry(mode: "image", inputs: 1, imageTokens: 500, textTokens: 100, redactions: 0))
+        try ledger.append(LedgerEntry(mode: "image", inputs: 1, imageTokens: 300, textTokens: 100, redactions: 0, via: "mcp"))
+        let s = try ledger.summary()
+        XCTAssertEqual(s.saved, 3400)
+        XCTAssertEqual(s.savedAlongside, 900)
+        XCTAssertEqual(s.savedReal, 2500, "unknown via counts as real savings")
+        XCTAssertEqual(s.savedReal + s.savedAlongside, s.saved)
+        XCTAssertEqual(s.promptHookRuns, 1)
+    }
+
+    func testSummaryTextAddsThePromptHookLineOnlyWhenPresent() throws {
+        let ledger = Ledger(at: tmp.appendingPathComponent("ledger.jsonl"))
+        try ledger.append(LedgerEntry(mode: "image", inputs: 1, imageTokens: 1000, textTokens: 100, redactions: 0, via: "prompt_hook"))
+        let text = ledger.summaryText(try ledger.summary())
+        XCTAssertEqual(text, """
+        cheapshot ledger  (1 day)
+          runs           1
+          inputs         1
+          image tokens   1000
+          text tokens    100
+          saved          900  (90%)
+          redactions     0
+          prompt_hook    900  (of saved: text added beside a pasted image)
+
+        """)
+    }
 }

@@ -210,6 +210,8 @@ public enum CLI {
         if let mark = opts.rulesMark { entry.rulesOff = mark.disabled.count }
         // --session: the caller's opaque id, on every line this run writes. Empty counts as unset.
         if let id = opts.session, !id.isEmpty { entry.session = id }
+        // --via: how the run was asked for, on every line this run writes (CS-89). Absent when unset.
+        if let via = opts.via { entry.via = via }
         do { try ledger(io).append(entry) } catch { io.err("cheapshot: ledger not written: \(error)\n") }
     }
 
@@ -237,7 +239,9 @@ public enum CLI {
                 var o: [String: Any] = ["days": s.days, "runs": s.runs, "inputs": s.inputs, "image_tokens": s.imageTokens,
                                         "text_tokens": s.textTokens, "saved": s.saved, "redactions": s.redactions,
                                         "percent": s.percent, "path": l.url.path,
-                                        "raw_runs": s.rawRuns, "passthroughs": s.passthroughs]
+                                        "raw_runs": s.rawRuns, "passthroughs": s.passthroughs,
+                                        // CS-89: the prompt_hook share apart from real savings.
+                                        "saved_real": s.savedReal, "saved_alongside": s.savedAlongside]
                 if let days = days { o["window_days"] = days }
                 if byMode {
                     o["modes"] = try l.summaryByMode(days: days).map { m in
