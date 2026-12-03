@@ -1,8 +1,10 @@
 // Swift. Differential fuzz for the Cookie rule (CHE-146, CHE-151, CHE-175, CHE-176 to CHE-178,
-// CHE-180, CHE-181, CHE-146 item 4b): the live `CookieChain` against four frozen verbatim copies
+// CHE-180, CHE-181, CHE-146 item 4b): the live `CookieChain` against three frozen verbatim copies
 // (Frozen/): `CookieChainMainCE8487D`, main at ce8487d, `CookieChainMain85B3121`, main at 85b3121
-// (after #79 and #80), `CookieChainMain2B15CBE`, main at 2b15cbe (after #81), and
-// `CookieChainMainAF48CE4`, main at af48ce4 (after #112), which only the JSON test checks. Rule 10b (a cue kept
+// (after #79 and #80), and `CookieChainMainAF48CE4`, main at af48ce4 (after #112, so with
+// CHE-180 and CHE-181's 13g and 13h), which every test checks; the JSON test checks only it.
+// (`CookieChainMain2B15CBE`, main at 2b15cbe, before CHE-180, is no longer an oracle: af48ce4
+// took its place in PR #135's review, so 13g and 13h are guarded too.) Rule 10b (a cue kept
 // inside an accepted head reads its own value), rule 13 (loose pairs, with 13g in every region
 // and 13h), rule 14 (curl flags and call arguments) and rule 15 (JSON values) are all unioned with main's reading, so the live scanner
 // should hide everything either copy hid by construction; this file is the tripwire that proves
@@ -47,16 +49,6 @@ final class CookieChainDifferentialTests: XCTestCase {
     }
 
     /// Swift: the builtins with the Cookie rule's late hits read by the frozen copy of main at
-    /// 2b15cbe (after #81), so `Redactor(rules: base2bRules)` redacts exactly as that main did.
-    private static let base2bRules: [Rule] = Rule.builtin.map { r in
-        guard r.lateMatcher != nil else { return r }
-        return Rule(name: r.name, pattern: r.pattern, options: r.options, validator: r.validator,
-                    retryShorter: r.retryShorter, replacesCaptureGroup: r.replacesCaptureGroup,
-                    matcher: r.matcher, rescansValues: r.rescansValues,
-                    lateMatcher: { CookieChainMain2B15CBE.scannerRanges(in: $0) })
-    }
-
-    /// Swift: the builtins with the Cookie rule's late hits read by the frozen copy of main at
     /// af48ce4 (after #112), so `Redactor(rules: baseAFRules)` redacts exactly as that main did.
     private static let baseAFRules: [Rule] = Rule.builtin.map { r in
         guard r.lateMatcher != nil else { return r }
@@ -74,19 +66,20 @@ final class CookieChainDifferentialTests: XCTestCase {
         let redactor: Redactor
     }
 
-    /// Swift: the three older frozen copies, oldest first. The original fuzz tests check these.
+    /// Swift: the three frozen copies, oldest first. The original fuzz tests check these. The
+    /// third was main at 2b15cbe until PR #135's review: that copy predates CHE-180 and CHE-181,
+    /// so 13g and 13h went unguarded on the comma-run and nested-cue arms. af48ce4 holds both.
     private static func oracles() -> [Oracle] {
         [Oracle(name: "main ce8487d", scan: { CookieChainMainCE8487D.scannerRanges(in: $0) },
                 all: { CookieChainMainCE8487D.ranges(in: $0) }, redactor: Redactor(rules: mainRules)),
          Oracle(name: "main 85b3121", scan: { CookieChainMain85B3121.scannerRanges(in: $0) },
                 all: { CookieChainMain85B3121.ranges(in: $0) }, redactor: Redactor(rules: base85Rules)),
-         Oracle(name: "main 2b15cbe", scan: { CookieChainMain2B15CBE.scannerRanges(in: $0) },
-                all: { CookieChainMain2B15CBE.ranges(in: $0) }, redactor: Redactor(rules: base2bRules))]
+         newestOracle()]
     }
 
-    /// Swift: main at af48ce4, the copy right before rule 15. Only the JSON test checks it: the
-    /// older copies already guard rules 1 to 14 in the other tests, and each oracle more on
-    /// every test cost CI about 2 minutes (CHE-146 item 4b review).
+    /// Swift: main at af48ce4, the copy right before rule 15. The JSON test checks only it; the
+    /// other tests check it as their third oracle (each oracle more on every test costs CI
+    /// about 2 minutes, CHE-146 item 4b review).
     private static func newestOracle() -> Oracle {
         Oracle(name: "main af48ce4", scan: { CookieChainMainAF48CE4.scannerRanges(in: $0) },
                all: { CookieChainMainAF48CE4.ranges(in: $0) }, redactor: Redactor(rules: baseAFRules))
@@ -218,7 +211,7 @@ final class CookieChainDifferentialTests: XCTestCase {
         }
         XCTAssertGreaterThanOrEqual(ts[0].outputsWidened, 500, "too few strings where the live rule changed the output: the run proves nothing")
         XCTAssertGreaterThanOrEqual(ts[1].outputsWidened, 100, "too few strings where CHE-176 to CHE-178 changed the output: the run proves nothing")
-        XCTAssertGreaterThanOrEqual(ts[2].outputsWidened, 100, "too few strings where CHE-180 and CHE-181 changed the output: the run proves nothing")
+        XCTAssertGreaterThanOrEqual(ts[2].outputsWidened, 700, "too few strings where rule 15 changed the output against af48ce4: the run proves nothing")
     }
 
     /// Rule 15's shapes (CHE-146 item 4b): cues, pair openings and JSON pieces (brackets,
@@ -255,6 +248,7 @@ final class CookieChainDifferentialTests: XCTestCase {
         // hold CI time; CHE-146 item 4b review); 400,000 with CHEAPSHOT_LARGE_FUZZ=1.
         let count = Self.large ? 400_000 : 40_000
         var ts = oracles.map { _ in Tally() }
+        var run3 = 0
         cases: for i in 0..<count {
             var s = ""
             for _ in 0..<(2 + next(15)) {   // 2 to 16 fragments
@@ -263,8 +257,19 @@ final class CookieChainDifferentialTests: XCTestCase {
                 // later key holding a value; one time in three a cue, an opening and a value.
                 let pick = next(6)
                 if pick == 0 {
-                    s += "document.cookie = \"prefs={\\\"q\\\":\\\"a" + String(repeating: "\\", count: next(9)) + "\""
-                        + follows[next(follows.count)] + "\\\",\\\"sid\\\":\\\"" + accepted[next(accepted.count)] + "\\\"}\";"
+                    // Drawn in the order the corpus has always used: run, follower, value.
+                    let run = next(9), follow = follows[next(follows.count)], value = accepted[next(accepted.count)]
+                    let frag = "document.cookie = \"prefs={\\\"q\\\":\\\"a" + String(repeating: "\\", count: run) + "\""
+                        + follow + "\\\",\\\"sid\\\":\\\"" + value + "\\\"}\";"
+                    // Swift: a run of 3, 7 is JSON's escaped quote, so `sid`'s value is inside the
+                    // JSON and must go. The af48ce4 oracle masks nothing here, so the differential
+                    // alone would pass a regression; this checks the live redactor directly
+                    // (PR #135 review).
+                    if run % 4 == 3 {
+                        run3 += 1
+                        XCTAssertFalse(live.redact(frag).text.contains(value), "case \(i): run \(run) showed the value: \(frag.debugDescription)")
+                    }
+                    s += frag
                 } else if pick < 3 {
                     s += cues[next(cues.count)] + openings[next(openings.count)] + accepted[next(accepted.count)]
                 } else {
@@ -278,6 +283,8 @@ final class CookieChainDifferentialTests: XCTestCase {
             XCTAssertEqual(ts[k].losses, 0)
         }
         XCTAssertGreaterThanOrEqual(ts[0].outputsWidened, count / 20, "too few strings where rule 15 changed the output: the run proves nothing")
+        print("cookie JSON differential: \(run3) backslash runs of 3 or 7 checked directly")
+        XCTAssertGreaterThanOrEqual(run3, count / 100, "too few backslash runs of 3 or 7: the direct check proves nothing")
     }
 
     /// Rule 10b's shapes (CHE-175): a cue, an opening and a value in a row, so an accepted head

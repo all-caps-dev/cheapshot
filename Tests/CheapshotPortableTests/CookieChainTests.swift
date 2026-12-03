@@ -937,6 +937,72 @@ final class CookieChainTests: XCTestCase {
         }
     }
 
+    /// Swift: a value that goes on after its close bracket (PR #135 review). The close ends the
+    /// value only when a value end follows it (`;`, `,`, WS, the header's closing quote or the
+    /// line end); otherwise the value runs on as an unbalanced one does.
+    func testJSONValueTailAfterTheCloseIsMasked() {
+        XCTAssertEqual(redact(#"Cookie: p={"a":1}."# + S), "Cookie: p=[SECRET]")
+        XCTAssertEqual(redact("Cookie: p=[1]\(S); t=1"), "Cookie: p=[SECRET]; t=1")
+        XCTAssertEqual(redact(#"Cookie: p={"a":"]"}"# + S), "Cookie: p=[SECRET]")
+        XCTAssertEqual(redact(#"Cookie: prefs={"a":1}{"sid":""# + S + #""}"#), "Cookie: prefs=[SECRET]")
+        XCTAssertEqual(redact(#"document.cookie = "p={\"a\":1}"# + S + #"; path=/""#), #"document.cookie = "p=[SECRET]; path=/""#)
+        XCTAssertEqual(redact(#"curl -H 'Cookie: p={"a":1}"# + S + #"' https://example.com/a"#),
+                       #"curl -H 'Cookie: p=[SECRET]' https://example.com/a"#)
+        // A value end after the close still ends it there.
+        XCTAssertEqual(redact(#"Cookie: p={"a":1}, sid="# + S), "Cookie: p=[SECRET], sid=[SECRET]")
+        XCTAssertEqual(redact(#"Cookie: p="{"a":1}"; t=1"#), #"Cookie: p="[SECRET]"; t=1"#)
+    }
+
+    /// Swift: curl's unquoted `-b` value is one shell word, but a space inside the JSON does not
+    /// end it (PR #135 review). Balanced, it ends after the close; unbalanced, at the line end.
+    func testJSONValueInABareCurlFlagCrossesSpaces() {
+        XCTAssertEqual(redact(#"curl -b p={"sid": ""# + S + #""} https://example.com/a"#),
+                       "curl -b p=[SECRET] https://example.com/a")
+        XCTAssertEqual(redact(#"curl -b p={"sid": ""# + S + #"" https://example.com/a"#), "curl -b p=[SECRET]")
+    }
+
+    /// Swift: express's cookie-parser writes a JSON cookie as `j:` and the JSON (PR #135 review).
+    func testJSONValueAfterTheExpressPrefix() {
+        XCTAssertEqual(redact(#"Cookie: prefs=j:{"sid":""# + S + #""}; t=1"#), "Cookie: prefs=[SECRET]; t=1")
+        XCTAssertEqual(redact(#"Cookie: prefs=j:[""# + S + #""]"#), "Cookie: prefs=[SECRET]")
+        XCTAssertEqual(redact("Cookie: prefs=j:{}; t=1"), "Cookie: prefs=j:{}; t=1")
+    }
+
+    /// Swift: a cue inside a JSON string does not take over the region (PR #135 review, N1-1):
+    /// a value that runs past later cues leaves the outer cue reading to its own region end.
+    func testJSONCueInsideAStringKeepsTheOuterRegion() {
+        XCTAssertEqual(redact(#"Cookie: a={"hdr":"Cookie: "}; b="foo"; c={"sid":""# + S + #""}"#),
+                       #"Cookie: a=[SECRET]; b="foo"; c=[SECRET]"#)
+    }
+
+    /// Swift: a close bracket that does not match its opener (`]` for `{`) never ends the value;
+    /// it fails closed (PR #135 review, N1-2).
+    func testJSONMismatchedBracketFailsClosed() {
+        XCTAssertEqual(redact(#"Cookie: prefs={"a":1],"sid":""# + S + #""}"#), "Cookie: prefs=[SECRET]")
+        XCTAssertEqual(redact(#"Cookie: prefs=[1},""# + S + #""]; t=1"#), "Cookie: prefs=[SECRET]; t=1")
+    }
+
+    /// Swift: a pair value that opens with an escaped quote before its JSON (PR #135 review,
+    /// N1-3), as a quoted cookie value written inside a string literal.
+    func testJSONValueAfterAnEscapedQuote() {
+        // The JSON's own quotes are escaped twice here (`\\\"`), which 15b reads as quotes inside
+        // one string, so the value runs to the line end: an over-mask, pinned.
+        XCTAssertEqual(redact(#"document.cookie = "prefs=\"{\\\"sid\\\":\\\""# + S + #"\\\"}\"""#),
+                       #"document.cookie = "prefs=\"[SECRET]"#)
+        XCTAssertEqual(redact(#"{"Cookie": "prefs=\"{\\\"sid\\\":\\\""# + S + #"\\\"}\""}"#),
+                       #"{"Cookie": "prefs=\"[SECRET]"#)
+        // Escaped once, the value ends at its close bracket and the escaped quote stays.
+        XCTAssertEqual(redact(#"curl -H 'Cookie: prefs=\"{"sid":""# + S + #""}\"; t=1' https://example.com/a"#),
+                       #"curl -H 'Cookie: prefs=\"[SECRET]\"; t=1' https://example.com/a"#)
+    }
+
+    /// Swift: inside an escaped JSON string, a bare `"` ends the value only when the cue or the
+    /// pair opened with `"` (PR #135 review, N1-4); under a `'` header it is text in the string.
+    func testJSONEscapedStringIgnoresAStrayQuote() {
+        XCTAssertEqual(redact(#"curl -H 'Cookie: prefs={\"a\":\"x" y\",\"sid\":\""# + S + #"\"}' https://example.com/a"#),
+                       #"curl -H 'Cookie: prefs=[SECRET]' https://example.com/a"#)
+    }
+
     /// Swift: rule 15 is linear, measured as testLoosePassIsLinear measures rule 13.
     func testJSONValuePassIsLinear() {
         func fastest(_ s: String) -> Double {
@@ -950,7 +1016,11 @@ final class CookieChainTests: XCTestCase {
         }
         for (unit, prefix) in [("a={", "Cookie: "), ("a=[\"", "Cookie: "), ("Cookie: a={", ""), ("{\"a\":", "Cookie: p="),
                                ("\\\"", "Cookie: p={"), ("\\\\\\\"", "document.cookie = \"p={\\\""), ("a={}; ", "Cookie: "),
-                               ("-b 'a={", "curl "), (" a ", "Cookie: ")] {
+                               ("-b 'a={", "curl "), (" a ", "Cookie: "),
+                               // PR #135 review: a tail after the close, a mismatched close, the
+                               // `j:` prefix, a bare curl value across spaces, and swallowed cues.
+                               ("a={}x ", "Cookie: "), ("a={]", "Cookie: "), ("a=j:{", "Cookie: "),
+                               ("{\"a\": ", "curl -b p="), ("a={\"Cookie: \"} ", "Cookie: ")] {
             let reps = { (units: Int) in prefix + String(repeating: unit, count: units / unit.utf16.count) }
             let r = fastest(reps(400_000)) / max(fastest(reps(100_000)), 1e-6)
             XCTAssertLessThan(r, 8, "\(unit.debugDescription) repeated: 400k/100k time ratio \(r)")
