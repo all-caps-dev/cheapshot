@@ -25,14 +25,30 @@ final class RuleFileErrorTextTests: XCTestCase {
         }
     }
 
+    /// The same rules as a plain array and inside a version 2 object.
+    private func bothForms(_ rules: String) -> [String] {
+        [rules, #"{"version":2,"rules":"# + rules + "}"]
+    }
+
     func testDuplicateRuleNameText() {
-        let json = #"[{"name":"host","pattern":"a"},{"name":"HOST","pattern":"b"}]"#
-        XCTAssertEqual(parseError(json), "duplicate rule name HOST")
+        let rules = #"[{"name":"host","pattern":"a"},{"name":"HOST","pattern":"b"}]"#
+        XCTAssertEqual(parseError(rules), "duplicate rule name HOST")
+        for json in bothForms(rules) {
+            for strict in [true, false] {
+                XCTAssertEqual(contentsError(json, strict: strict), "duplicate rule name HOST", json)
+            }
+        }
     }
 
     func testBadRuleNameText() {
-        let json = #"[{"name":"a b","pattern":"x"}]"#
-        XCTAssertEqual(parseError(json), #"rule name "a b" must be letters, digits, _ or - only"#)
+        let rules = #"[{"name":"a b","pattern":"x"}]"#
+        let want = #"rule name "a b" must be letters, digits, _ or - only"#
+        XCTAssertEqual(parseError(rules), want)
+        for json in bothForms(rules) {
+            for strict in [true, false] {
+                XCTAssertEqual(contentsError(json, strict: strict), want, json)
+            }
+        }
     }
 
     func testInvalidPatternTextInArray() {
@@ -68,9 +84,10 @@ final class RuleFileErrorTextTests: XCTestCase {
     func testLoadMissingFileText() {
         XCTAssertThrowsError(try RuleFile.load(URL(fileURLWithPath: "/nonexistent/rules.json"))) { error in
             let text = "\(error)"
-            XCTAssertTrue(text.hasPrefix("cannot read rules file /nonexistent/rules.json: "), text)
-            XCTAssertGreaterThan(text.count, "cannot read rules file /nonexistent/rules.json: ".count,
-                                 "the read error text follows the prefix: \(text)")
+            let prefix = "cannot read rules file /nonexistent/rules.json: "
+            XCTAssertTrue(text.hasPrefix(prefix), text)
+            let reason = text.dropFirst(prefix.count).trimmingCharacters(in: .whitespacesAndNewlines)
+            XCTAssertFalse(reason.isEmpty, "the read error's reason follows the prefix: \(text)")
         }
     }
 
@@ -78,7 +95,12 @@ final class RuleFileErrorTextTests: XCTestCase {
         for strict in [true, false] {
             let text = contentsError(#"{"rules": 5}"#, strict: strict)
             XCTAssertNotNil(text)
-            XCTAssertTrue(text?.hasPrefix("rules file object is malformed: rules") == true, text ?? "nil")
+            // The coding path, then ": " and the decoder's reason. The reason's wording comes from
+            // Foundation and may differ by platform, so only its presence is pinned.
+            let prefix = "rules file object is malformed: rules: "
+            XCTAssertTrue(text?.hasPrefix(prefix) == true, text ?? "nil")
+            let reason = (text ?? "").dropFirst(prefix.count).trimmingCharacters(in: .whitespacesAndNewlines)
+            XCTAssertFalse(reason.isEmpty, text ?? "nil")
         }
     }
 }
