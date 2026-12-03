@@ -539,6 +539,24 @@ final class PipelineTests: XCTestCase {
             XCTAssertEqual(error as? Pipeline.ReadError, .textTooLarge(bytes: Pipeline.textFileLimit + 1))
         }
     }
+
+    /// A FIFO under a text name, or a link to one, is refused before it is opened: opening it would
+    /// wait for a writer forever. The file lane does not hand it to the image decoder either, which
+    /// would open it again and hang there (CHE-252 bot review).
+    func testAFIFOUnderATextNameIsRefusedWithoutOpeningIt() throws {
+        let fifo = tmp.appendingPathComponent("out.log")
+        XCTAssertEqual(mkfifo(fifo.path, 0o600), 0)
+        let link = tmp.appendingPathComponent("pipe.txt")
+        try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: fifo.path)
+        for path in [fifo.path, link.path] {
+            XCTAssertThrowsError(try Pipeline.readTextFile(path: path, redaction: .raw)) { error in
+                XCTAssertEqual(error as? Pipeline.ReadError, .notAFile, path)
+            }
+            XCTAssertThrowsError(try Pipeline.read(path: path, redaction: .raw, minConfidence: 0)) { error in
+                XCTAssertEqual(error as? Pipeline.ReadError, .notAFile, path)
+            }
+        }
+    }
     #endif
 
     /// The MB figure cannot overflow, even for the largest size.

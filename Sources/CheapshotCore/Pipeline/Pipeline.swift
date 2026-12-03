@@ -187,11 +187,15 @@ public enum Pipeline {
         case unreadableText
         /// A text-typed file bigger than ``Pipeline/textFileLimit``, refused before it is read.
         case textTooLarge(bytes: Int)
+        /// A text-typed name that is a FIFO or a socket (or a link to one), refused before it is
+        /// opened, since opening it waits for a writer.
+        case notAFile
         public var description: String {
             switch self {
             case .unreadableImage: return "cannot read image"
             case .unknownType: return "unknown file type"
             case .unreadableText: return "cannot read text"
+            case .notAFile: return "not a regular file (a FIFO or socket)"
             case .textTooLarge(let bytes):
                 // Rounded up, so a file just over the cap never reads as the cap's own size.
                 let unit = 1024 * 1024
@@ -594,11 +598,20 @@ public enum Pipeline {
         // attributesOfItem does not follow a final link, and the read does, so the size is the
         // link target's.
         let target = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
-        if let size = (try? FileManager.default.attributesOfItem(atPath: target))?[.size] as? Int, size > textFileLimit {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: target)
+        // A FIFO or socket is refused before the open, which would wait for a writer. It is not
+        // unreadableText, because read(path:) would then hand it to the image decoder, which opens
+        // it again and hangs there.
+        // FileAttributeType has no FIFO case, so this asks stat(2), which follows links.
+        var info = stat()
+        if stat(path, &info) == 0, [S_IFIFO, S_IFSOCK].contains(info.st_mode & S_IFMT) {
+            throw ReadError.notAFile
+        }
+        if let size = attributes?[.size] as? Int, size > textFileLimit {
             throw ReadError.textTooLarge(bytes: size)
         }
-        // The read itself is bounded too, so a file that grows after the check, a FIFO or a link to
-        // a device (sizes the check sees as small or 0) still stops one byte past the cap.
+        // The read itself is bounded too, so a file that grows after the check or a link to a
+        // device (sizes the check sees as small or 0) still stops one byte past the cap.
         guard let handle = FileHandle(forReadingAtPath: path) else { throw ReadError.unreadableText }
         defer { try? handle.close() }
         guard let data = try? handle.read(upToCount: textFileLimit + 1) ?? Data() else { throw ReadError.unreadableText }
