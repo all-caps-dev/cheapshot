@@ -292,4 +292,27 @@ final class LedgerTests: XCTestCase {
 
         """)
     }
+
+    /// The by-mode and by-session tables print a combined TOTAL, so they name the prompt_hook
+    /// share under it too, and only when such a line exists.
+    func testTableViewsAddThePromptHookLineOnlyWhenPresent() throws {
+        let row = "  prompt_hook    900  (of saved: text added beside a pasted image)"
+        let ledger = Ledger(at: tmp.appendingPathComponent("ledger.jsonl"))
+        try ledger.append(LedgerEntry(mode: "image", inputs: 1, imageTokens: 2000, textTokens: 100, redactions: 0, via: "read_hook"))
+        for text in [ledger.summaryTextByMode(try ledger.summary(), try ledger.summaryByMode()),
+                     ledger.summaryTextBySession(try ledger.summary(), try ledger.summaryBySession())] {
+            let lines = text.components(separatedBy: "\n")
+            XCTAssertEqual(lines.count, 6, text)
+            XCTAssertTrue(lines[3].contains("TOTAL"), text)
+            XCTAssertEqual(Array(lines[4...]), ["", ""], text)
+        }
+        try ledger.append(LedgerEntry(mode: "image", inputs: 1, imageTokens: 1000, textTokens: 100, redactions: 0, via: "prompt_hook"))
+        for text in [ledger.summaryTextByMode(try ledger.summary(), try ledger.summaryByMode()),
+                     ledger.summaryTextBySession(try ledger.summary(), try ledger.summaryBySession())] {
+            let lines = text.components(separatedBy: "\n")
+            XCTAssertEqual(lines.count, 7, text)
+            XCTAssertTrue(lines[3].contains("TOTAL") && lines[3].contains("2800"), text)
+            XCTAssertEqual(Array(lines[4...]), [row, "", ""], text)
+        }
+    }
 }

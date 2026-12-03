@@ -291,8 +291,8 @@ public struct Ledger {
                         "\(m.textTokens)", "\(m.saved)", "\(m.percent)", "\(m.redactions)"]) + "\n"
         }
         out += row(["TOTAL", "\(s.runs)", "\(s.inputs)", "\(s.imageTokens)",
-                    "\(s.textTokens)", "\(s.saved)", "\(s.percent)", "\(s.redactions)"]) + "\n\n"
-        return out
+                    "\(s.textTokens)", "\(s.saved)", "\(s.percent)", "\(s.redactions)"]) + "\n"
+        return out + Ledger.promptHookLine(s) + "\n"
     }
 
     /// The session id as the terminal table shows it: control characters (C0, DEL, C1) and format
@@ -320,20 +320,22 @@ public struct Ledger {
                         "\(m.textTokens)", "\(m.saved)", "\(m.percent)", "\(m.redactions)"]) + "\n"
         }
         out += row(["TOTAL", "\(s.runs)", "\(s.inputs)", "\(s.imageTokens)",
-                    "\(s.textTokens)", "\(s.saved)", "\(s.percent)", "\(s.redactions)"]) + "\n\n"
-        return out
+                    "\(s.textTokens)", "\(s.saved)", "\(s.percent)", "\(s.redactions)"]) + "\n"
+        return out + Ledger.promptHookLine(s) + "\n"
+    }
+
+    /// CS-89: the prompt_hook share of `saved`, one line, printed under every text view (plain,
+    /// by mode, by session) only when such a line exists, so a ledger with none prints exactly
+    /// what it printed before. The label pads to the plain view's 15-column labels.
+    static func promptHookLine(_ s: LedgerSummary) -> String {
+        s.promptHookRuns > 0 ? "  prompt_hook    \(s.savedAlongside)  (of saved: text added beside a pasted image)\n" : ""
     }
 
     public func summaryText(_ s: LedgerSummary) -> String {
         // The two #290 counters print only when non-zero, so a ledger with neither reads as before.
         var extra = s.rawRuns + s.passthroughs > 0
             ? "  raw runs       \(s.rawRuns)\n  passthroughs   \(s.passthroughs)\n" : ""
-        // CS-89: the prompt_hook share gets one line only when such a line exists, so a ledger
-        // with none prints exactly what it printed before.
-        if s.promptHookRuns > 0 {
-            // The label pads to the same column as the rows above; the value is part of "saved".
-            extra += "  prompt_hook    \(s.savedAlongside)  (of saved: text added beside a pasted image)\n"
-        }
+        extra += Ledger.promptHookLine(s)
         return """
         cheapshot ledger  (\(s.days) day\(s.days == 1 ? "" : "s"))
           runs           \(s.runs)
