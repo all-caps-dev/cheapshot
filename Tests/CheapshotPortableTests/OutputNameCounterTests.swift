@@ -1,6 +1,6 @@
 // Swift. Tests for the counter and naming-mode arms of OutputNaming.outputName (CHE-161). The
-// function is never called with `counter:` or `.originalUnlessSameFolder` by the planner, so these
-// arms are pinned here directly, as pure text. Nothing touches the disk: the name is a string in,
+// planner reaches these arms through its suffix candidates (-2 to -999) and the --out-dir naming;
+// here they are pinned directly, as pure text. Nothing touches the disk: the name is a string in,
 // a string out. Fixture names are ASCII only, so CHE-138's format-character naming change cannot
 // move them.
 import XCTest
