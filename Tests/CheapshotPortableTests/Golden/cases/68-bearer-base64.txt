@@ -3,3 +3,5 @@ curl -H "Authorization: Bearer Ab/cd+efghijk⟦⟧lmnopqrst=" https://api.exampl
 Bearer Zm9vYmFyYmF6cXV4⟦⟧cXV1eDEyMzQ1Ng==.
 The Bearer token scheme is in RFC 6750; send a Bearer header with each call.
 Bearer and/or Basic both work.
+token_file: Bearer /run/secrets/api_token and bearer ~/.config/gcloud/token stay.
+Bearer /x9Kq2mZ8⟦⟧pL4vR7tY1wQ+

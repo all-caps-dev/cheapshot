@@ -230,8 +230,10 @@ public struct Rule: Sendable {
         // `--json` line array and left the token in the clear there.
         // The token class is RFC 6750's b64token (letters, digits, `-._~+/`, then `=` padding), so
         // a base64 token is not cut at its first `/` or `+` and is caught even when that comes
-        // within its first 16 characters (CHE-250).
-        Rule(name: "BEARER",      pattern: #"\bBearer[ \t]+[A-Za-z0-9._~+/\-]{16,}={0,2}"#),
+        // within its first 16 characters (CHE-250). A file path is not a token: a run that starts
+        // with `/` or `~/` and has a second `/` stays (`Bearer /run/secrets/api_token`), as in
+        // `Validators.secretValue`; `/x9Kq2...` alone is still a token.
+        Rule(name: "BEARER",      pattern: #"\bBearer[ \t]+(?!~?/[^\s/]*/)[A-Za-z0-9._~+/\-]{16,}={0,2}"#),
         // HTTP Basic credentials: base64 of user:password. The validator decodes the match and
         // requires a colon, so the English word "basic" followed by a word never fires.
         Rule(name: "BASIC_AUTH",  pattern: #"\bBasic[ \t]+[A-Za-z0-9+/]{6,}={0,2}"#,
