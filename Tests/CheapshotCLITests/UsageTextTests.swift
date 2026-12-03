@@ -8,10 +8,10 @@ import Foundation
 /// would go unnoticed, so this pins the whole surface. Containment only: adding a
 /// flag never breaks these tests, removing one does.
 final class UsageTextTests: XCTestCase {
-    /// Every flag and subcommand the usage text must name, in the order it lists them.
+    /// Every flag and subcommand the usage text must name (grouped loosely, not in usage order).
     let required: [String] = [
         "--raw", "--json", "--stats", "--no-ledger", "--force-ocr", "--ledger",
-        "--migrate", "--by-mode", "--days", "--min-conf", "--scene", "--max-frames",
+        "--migrate", "--by-mode", "--by-session", "--session", "--days", "--min-conf", "--scene", "--max-frames",
         "--dedupe", "--rules", "--preset", "--all-rules", "--list-rules", "--pages",
         "--text", "--video", "--clipboard", "--clipboard-out", "--frames-at",
         "--chapters", "--newest", "--cleanshot", "--version", "--out",
