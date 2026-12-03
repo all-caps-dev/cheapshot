@@ -89,9 +89,7 @@ final class MarkupDecodeTests: XCTestCase {
 
     func testRTFSeparatedSetsOffDestinationsOnly() {
         let rtf = "{\\rtf1{\\fonttbl{\\f0 Arial;}}AK{\\b IA}{\\*\\gen x}Y}"
-        // Separated, destination text (the font table, `{\*\gen x}`) moves after the body, each
-        // group set off; the formatting group `{\b IA}` stays in place and joins.
-        XCTAssertEqual(MarkupDecode.rtfText(rtf, separated: true), "AKIAY\n\nArial;\n\n\nx\n")
+        XCTAssertEqual(MarkupDecode.rtfText(rtf, separated: true), "\n\nArial;\n\nAKIA\nx\nY")
         XCTAssertEqual(MarkupDecode.rtfText(rtf), "Arial;AKIAxY")
     }
 
@@ -222,12 +220,14 @@ final class MarkupDecodeTests: XCTestCase {
         assertNoKey("<i title='<b>a</b>'></i><i title='AKIA<div></div>IOSF\(Self.body)'></i>", .markup, keys: 1)
     }
 
-    /// Claude bot review of #140, item 2: Word's `_GoBack` bookmark is a destination with text in
-    /// it; a key split by it is one word to a reader, so the separated view must see it whole.
-    func testRTFKeySplitByABookmarkWithText() {
-        assertNoKey("{\\rtf1\\ansi key AKIA{\\*\\bkmkstart _GoBack}{\\*\\bkmkend _GoBack}IOSF\(Self.body)\\par}", .rtf, keys: 1)
-        // A key inside a destination is still in the view, apart from the body. Escaped, so only
-        // a decoded view can find it, and only if the moved destination text is kept.
+    /// Headless review of 3e85f9b: destination text stays where it is in the separated view, set
+    /// off by breaks, so a split key in a footnote is not glued onto the destination before it,
+    /// and an escaped key right after a footnote is not glued onto the body word before it. (A key
+    /// split by a destination with text in it, such as Word's `_GoBack` bookmark, is a follow-up.)
+    func testRTFDestinationTextKeepsItsBreaks() {
+        assertNoKey("{\\rtf1\\ansi{\\*\\generator Riched20 10.0.19041}\\pard Note {\\footnote AK{\\b IA}IOSF\(Self.body)}\\par}", .rtf, keys: 1)
+        assertNoKey("{\\rtf1\\ansi see{\\footnote n}\\'41KIAIOSF\(Self.body)\\par}", .rtf, keys: 1)
+        // An escaped key inside a destination is still in the view.
         assertNoKey("{\\rtf1\\ansi body{\\*\\comment \\'41KIAIOSF\(Self.body)}more\\par}", .rtf, keys: 1)
     }
 

@@ -341,17 +341,13 @@ public enum MarkupDecode {
     /// destinations (font tables, `{\*\...}` groups) is kept: a view may hold more than a reader
     /// shows, never less.
     ///
-    /// Separated, the text of a destination group (`{\*...}`, the font and colour tables, `\info`
-    /// and the like, and every group inside one) moves out of the body to after it, each group set
-    /// off by `breakMark` (a line break unless the caller asks for another mark). So a font name is
-    /// not glued onto the body text after it, and a key split by a destination with text in it
-    /// (Word's `{\*\bkmkstart _GoBack}`) is one word in the body, as a reader shows it; the
-    /// destination text is still in the view. Formatting groups such as `{\b ...}` stay in place
-    /// and join, as they render. Joined (the default), every brace goes with nothing in its place.
+    /// Separated, a destination group (`{\*...}`, the font and colour tables, `\info` and the
+    /// like, and every group inside one) is set off by line breaks, so text kept from it (a font
+    /// name) is not glued onto the body text after it; formatting groups such as `{\b ...}` still
+    /// join, as they render. Joined (the default), every brace goes with nothing in its place.
     public static func rtfText(_ text: String, separated: Bool = false, breakMark: String = "\n") -> String {
         let u = Array(text.unicodeScalars)
         var out = String.UnicodeScalarView()
-        var aside = String.UnicodeScalarView()   // destination text, separated view only
         var ucStack: [Int] = []
         var sepStack: [Bool] = []   // per group: set off by line breaks (separated view only)
         var uc = 1            // fallback characters to skip after each \uN
@@ -359,14 +355,9 @@ public enum MarkupDecode {
         var highSurrogate: UInt32? = nil
         var i = 0
 
-        // Separated, text inside a destination goes to `aside`, which follows the body.
-        func put(_ c: Unicode.Scalar) {
-            if sepStack.last == true { aside.append(c) } else { out.append(c) }
-        }
-        func put(_ s: String) { s.unicodeScalars.forEach { put($0) } }
         func emit(_ c: Unicode.Scalar) {
             if skip > 0 { skip -= 1; return }
-            put(c)
+            out.append(c)
         }
 
         while i < u.count {
@@ -383,10 +374,10 @@ public enum MarkupDecode {
                 }
                 let sep = separated && ((sepStack.last ?? false) || opensDestination(u, at: i))
                 ucStack.append(uc); sepStack.append(sep); skip = 0; i += 1
-                if sep { aside.append(contentsOf: breakMark.unicodeScalars) }
+                if sep { out.append(contentsOf: breakMark.unicodeScalars) }
             case "}":
                 if let last = ucStack.popLast() { uc = last }
-                if sepStack.popLast() == true { aside.append(contentsOf: breakMark.unicodeScalars) }
+                if sepStack.popLast() == true { out.append(contentsOf: breakMark.unicodeScalars) }
                 skip = 0; i += 1
             case "\r", "\n":
                 i += 1
@@ -418,8 +409,8 @@ public enum MarkupDecode {
                         continue
                     }
                     switch word {
-                    case "par", "line", "sect", "page", "row": skip = 0; put("\n")
-                    case "tab", "cell": skip = 0; put("\t")
+                    case "par", "line", "sect", "page", "row": skip = 0; out.append("\n")
+                    case "tab", "cell": skip = 0; out.append("\t")
                     case "uc": uc = max(0, param)
                     case "u" where hasParam:
                         let v = UInt32(truncatingIfNeeded: param < 0 ? param + 65536 : param) & 0xFFFF
@@ -428,22 +419,22 @@ public enum MarkupDecode {
                             highSurrogate = v
                         } else if (0xDC00...0xDFFF).contains(v), let hi = highSurrogate {
                             let full = 0x10000 + ((hi - 0xD800) << 10) + (v - 0xDC00)
-                            if let s = Unicode.Scalar(full) { put(s) }
+                            if let s = Unicode.Scalar(full) { out.append(s) }
                             highSurrogate = nil
                         } else if let s = Unicode.Scalar(v) {
-                            put(s); highSurrogate = nil
+                            out.append(s); highSurrogate = nil
                         }
                         skip = uc
                     case "bin" where hasParam:
                         i = min(u.count, i + max(0, param))
-                    case "emspace", "enspace", "qmspace": put(" ")
-                    case "lquote": put("\u{2018}")
-                    case "rquote": put("\u{2019}")
-                    case "ldblquote": put("\u{201C}")
-                    case "rdblquote": put("\u{201D}")
-                    case "emdash": put("\u{2014}")
-                    case "endash": put("\u{2013}")
-                    case "bullet": put("\u{2022}")
+                    case "emspace", "enspace", "qmspace": out.append(" ")
+                    case "lquote": out.append("\u{2018}")
+                    case "rquote": out.append("\u{2019}")
+                    case "ldblquote": out.append("\u{201C}")
+                    case "rdblquote": out.append("\u{201D}")
+                    case "emdash": out.append("\u{2014}")
+                    case "endash": out.append("\u{2013}")
+                    case "bullet": out.append("\u{2022}")
                     default: break
                     }
                 } else if n == "'" {
@@ -460,7 +451,7 @@ public enum MarkupDecode {
                     case "\\", "{", "}": emit(n)
                     case "~": emit("\u{00A0}")
                     case "_": emit("-")
-                    case "\r", "\n": skip = 0; put("\n")   // `\` then a newline is \par
+                    case "\r", "\n": skip = 0; out.append("\n")   // `\` then a newline is \par
                     default: if skip > 0 { skip -= 1 }            // \- \* \| \: and the rest; one fallback character
                     }
                 }
@@ -468,7 +459,7 @@ public enum MarkupDecode {
                 emit(c); i += 1
             }
         }
-        return String(out) + String(aside)
+        return String(out)
     }
 
     /// RTF destinations whose text a reader does not show in the body.
