@@ -3,5 +3,10 @@ curl -H "Authorization: Bearer Ab/cd+efghijk⟦⟧lmnopqrst=" https://api.exampl
 Bearer Zm9vYmFyYmF6cXV4⟦⟧cXV1eDEyMzQ1Ng==.
 The Bearer token scheme is in RFC 6750; send a Bearer header with each call.
 Bearer and/or Basic both work.
-token_file: Bearer /run/secrets/api_token and bearer ~/.config/gcloud/token stay.
+token_file: Bearer /run/secrets/api_token is hidden too, as a path after Bearer reads as a token.
 Bearer /x9Kq2mZ8⟦⟧pL4vR7tY1wQ+
+{"Authorization":"Bearer /x9Kq2mZ8⟦⟧pL4vR7tY1wQ+","url":"https://api.example.com/v1"}
+Authorization: Bearer /9j/4AAQSkZJ⟦⟧RgABAQAAAQABAAD2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8
+Authorization: Bearer /x9Kq2mZ8pL4v⟦⟧R7tY1wQ/aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3z==
+bearer	~/x9Kq2mZ8⟦⟧pL4vR7tY1wQ/aB3dE5fG7hJ9k
+Authorization: Bearer abcdefghijklmnop/qrst⟦⟧uv+wxyz0123===

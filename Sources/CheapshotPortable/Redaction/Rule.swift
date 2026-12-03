@@ -230,10 +230,13 @@ public struct Rule: Sendable {
         // `--json` line array and left the token in the clear there.
         // The token class is RFC 6750's b64token (letters, digits, `-._~+/`, then `=` padding), so
         // a base64 token is not cut at its first `/` or `+` and is caught even when that comes
-        // within its first 16 characters (CHE-250). A file path is not a token: a run that starts
-        // with `/` or `~/` and has a second `/` stays (`Bearer /run/secrets/api_token`), as in
-        // `Validators.secretValue`; `/x9Kq2...` alone is still a token.
-        Rule(name: "BEARER",      pattern: #"\bBearer[ \t]+(?!~?/[^\s/]*/)[A-Za-z0-9._~+/\-]{16,}={0,2}"#),
+        // within its first 16 characters (CHE-250). `Bearer` has already named the run a
+        // credential, so a run that looks like a path (`Bearer /run/secrets/api_token`) goes too:
+        // about 1 in 64 base64 tokens starts with `/`, and a path test let those leak whole.
+        // The run is written `{15}` then `+`, never `{16,}`: ICU keeps a backtrack frame per
+        // iteration of a counted loop, so a run of ~400,000 characters overflowed its stack and
+        // every later Bearer token in the document went unredacted (see `assignment`).
+        Rule(name: "BEARER",      pattern: #"\bBearer[ \t]+[A-Za-z0-9._~+/\-]{15}[A-Za-z0-9._~+/\-]+=*"#),
         // HTTP Basic credentials: base64 of user:password. The validator decodes the match and
         // requires a colon, so the English word "basic" followed by a word never fires.
         Rule(name: "BASIC_AUTH",  pattern: #"\bBasic[ \t]+[A-Za-z0-9+/]{6,}={0,2}"#,
