@@ -1,0 +1,5 @@
+Authorization: Bearer abcdefghijklmnop/qrst⟦⟧uv+wxyz0123==
+curl -H "Authorization: Bearer Ab/cd+efghijk⟦⟧lmnopqrst=" https://api.example.com/v1
+Bearer Zm9vYmFyYmF6cXV4⟦⟧cXV1eDEyMzQ1Ng==.
+The Bearer token scheme is in RFC 6750; send a Bearer header with each call.
+Bearer and/or Basic both work.

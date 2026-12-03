@@ -228,7 +228,10 @@ public struct Rule: Sendable {
         // `[ \t]+`, never `\s+`: a builtin that can cross a newline redacts a joined document
         // differently from the lines it was joined from, which changed the line count in the
         // `--json` line array and left the token in the clear there.
-        Rule(name: "BEARER",      pattern: #"\bBearer[ \t]+[A-Za-z0-9._\-]{16,}"#),
+        // The token class is RFC 6750's b64token (letters, digits, `-._~+/`, then `=` padding), so
+        // a base64 token is not cut at its first `/` or `+` and is caught even when that comes
+        // within its first 16 characters (CHE-250).
+        Rule(name: "BEARER",      pattern: #"\bBearer[ \t]+[A-Za-z0-9._~+/\-]{16,}={0,2}"#),
         // HTTP Basic credentials: base64 of user:password. The validator decodes the match and
         // requires a colon, so the English word "basic" followed by a word never fires.
         Rule(name: "BASIC_AUTH",  pattern: #"\bBasic[ \t]+[A-Za-z0-9+/]{6,}={0,2}"#,
