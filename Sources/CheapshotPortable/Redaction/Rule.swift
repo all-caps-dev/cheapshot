@@ -134,11 +134,13 @@ public struct Rule: Sendable {
     /// are gone. The left edge refuses a start inside a run of groups,
     /// spaced or not, unless a label word with a letter outside a-f sits before the colon
     /// ("addr: fe80 :: 1"). The end never stops on a space or a single colon, and refuses
-    /// another group after a colon (` : 9`), a word character, or more dotted parts.
+    /// another group after a colon (` : 9`), a word character, or more dotted parts. It takes
+    /// up to sixteen groups, so a port or a time beside an eight-group address stays in the
+    /// candidate and the validator can find the address inside it (`Validators.spacedIPv6`).
     private static let ipv6SpacedCandidate: String = {
         let octet = #"(?:25[0-5]|2[0-4]\d|1?\d?\d)"#
         return #"(?<![\w.])(?:(?<![0-9A-Fa-f:][ ]?:[ ]?)|(?<=[G-Zg-z_][0-9A-Fa-f]{0,15}[ ]?:[ ]?))"#
-            + #"(?:[0-9A-Fa-f]{1,4}|:)(?:[ ]?:[ ]?[0-9A-Fa-f]{0,4}){1,7}"#
+            + #"(?:[0-9A-Fa-f]{1,4}|:)(?:[ ]?:[ ]?[0-9A-Fa-f]{0,4}){1,15}"#
             + "(?:(?<=[: ])" + octet + #"(?:\."# + octet + "){3})?"
             + #"(?<![ ]|[^:]:)(?!\w|[ ]?:[ ]?[0-9A-Fa-f]{1,4}(?!\w)|[ ]?::|\.\d+\.\d+\.\d)"#
     }()
@@ -347,10 +349,7 @@ public struct Rule: Sendable {
         // OCR-spaced IPv6 first, so the plain rule below cannot take the unspaced tail of
         // `2001:db8: 85a3::1` and leave its head in the clear (CHE-244).
         Rule(name: "IPV6",        pattern: ipv6SpacedCandidate, options: [],
-             validator: { m in
-                 let joined = m.replacingOccurrences(of: " ", with: "")
-                 return m.contains(" ") && joined.split(separator: ":").count >= 2 && Validators.ipv6(joined)
-             }),
+             validator: { Validators.spacedIPv6($0) }),
         Rule(name: "IPV6",        pattern: ipv6Candidate, options: [], validator: { Validators.ipv6($0) }),
         // A dotted run of six or more parts (an OID, a long version) goes whole when it holds
         // a quad the rule below would take (CHE-244). Read four parts at a time from the start,

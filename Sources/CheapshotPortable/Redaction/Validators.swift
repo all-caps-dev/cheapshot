@@ -114,6 +114,41 @@ public enum Validators {
         }
     }
 
+    /// An OCR-spaced IPv6 candidate (`2001:db8: 85a3::1`; CHE-244) holds an address: it has a
+    /// space, two groups, and parses once the spaces are gone. When the whole match fails, an
+    /// inner span from one group boundary to another is tried too, and if one passes the whole
+    /// match goes. The spaced pattern never stops before a ` : group` neighbour, so a port or a
+    /// time beside the address (`...:370: 7334 : 443`, `10:42:17 : 2001:db8:0:1: 85a3::1`) can
+    /// push the joined form past eight groups or add a second `::`; without this the address
+    /// stayed in the clear, whole or in part. The neighbour is hidden with it, the same cost as
+    /// the `: 404` join. An inner span must also hold a `::` or a group of three or more
+    /// characters, so a run of small numbers (`1 : 2 : 3 : 4 : 5 : 6 : 7 : 8 : 9`) still stays.
+    public static func spacedIPv6(_ m: String) -> Bool {
+        func holds(_ s: Substring) -> Bool {
+            let joined = s.replacingOccurrences(of: " ", with: "")
+            return s.contains(" ") && joined.split(separator: ":").count >= 2 && ipv6(joined)
+        }
+        if holds(Substring(m)) { return true }
+        func addressLike(_ s: Substring) -> Bool {
+            let joined = s.replacingOccurrences(of: " ", with: "")
+            return joined.contains("::") || joined.split(separator: ":").contains(where: { $0.count >= 3 && !$0.contains(".") })
+        }
+        // Group boundaries: a span starts on a non-space after the start, a space or a colon,
+        // and ends on a non-space before the end, a space or a colon. The candidate holds at
+        // most eight groups and a quad, so this is a few dozen checks, and only on a refusal.
+        let chars = Array(m)
+        func sep(_ c: Character) -> Bool { c == " " || c == ":" }
+        let starts = chars.indices.filter { i in chars[i] != " " && (i == 0 || sep(chars[i - 1])) }
+        let ends = chars.indices.map { $0 + 1 }.filter { j in chars[j - 1] != " " && (j == chars.count || sep(chars[j])) }
+        for a in starts {
+            for b in ends where b > a && b - a < chars.count {
+                let span = Substring(String(chars[a..<b]))
+                if addressLike(span) && holds(span) { return true }
+            }
+        }
+        return false
+    }
+
     /// A long dotted run (five or more parts) holds an address when four parts in a row are octets
     /// as the `IPV4` pattern reads them (`25[0-5]|2[0-4]\d|1?\d?\d`: one or two digits, or three
     /// starting with 1 or 2 up to 255): then that rule would redact part of the run, and the

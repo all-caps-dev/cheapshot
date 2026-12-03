@@ -191,6 +191,12 @@ final class IPAddressTests: XCTestCase {
         XCTAssertEqual(r("a 2001 : db8 : 85a3 : 0 : 0 : 8a2e : 370 : 7334"), "a [IPV6]")
         XCTAssertEqual(r("from ::ffff: 192.168.1.10"), "from [IPV6]")
         XCTAssertEqual(r("from fe80 :: 1: closed"), "from [IPV6]: closed")
+        // A neighbour group that pushes the joined form past eight groups, or adds a second
+        // "::", no longer leaves the address in the clear: the whole match goes.
+        XCTAssertEqual(r("addr 2001:db8:85a3:0:0:8a2e:370: 7334 : 443"), "addr [IPV6]")
+        XCTAssertEqual(r("addr 2001:db8: 85a3::1 : 1 : 2 : 3 : 4"), "addr [IPV6]")
+        XCTAssertEqual(r("10:42:17 : 2001:db8:0:1: 85a3::1"), "[IPV6]")
+        XCTAssertEqual(r("src :: 2001:db8: 85a3::1"), "src [IPV6]")
         // Spaced lookalikes still parse as nothing.
         for s in ["x ? 1 : 2", "uptime 12 : 34 : 56", "a[1 :: 2]", "std :: vector", "Foo :: Bar",
                   "a :: b", "x :: Int", "loopback :: 1", "case 0x1 : break", "dead :: Beef",
