@@ -820,9 +820,16 @@ public enum Masker {
     /// the checked read's lines and the confidence-0 passes see different boxes there, so a
     /// partial first read is common on good images. Both rules together fire wherever the
     /// all-empty rule alone fires, so the re-read site never trusts a read the old rule refused.
+    ///
+    /// CHE-220: each seen rect is clipped to `bounds` (the image) first. Vision can return a box
+    /// that starts a few pixels outside the image, while `painted` clips its paint to the image,
+    /// so unclipped, a fully painted line read as unpainted and a correct blank re-read was
+    /// refused (the 1440 px tall pages). The part outside the image has no pixels, so it cannot
+    /// still show; inside the image the coverage test is unchanged.
     static func rereadProvesNothing(layout: [RenderedLine], plain: [[OCRLine]], seen: [CGRect], painted: [CGRect],
-                                    site: ReadSite) -> Bool {
-        let unpainted = seen.filter { r in r.width > 0 && r.height > 0 && !painted.contains { covered(r, by: $0) } }
+                                    site: ReadSite, bounds: CGRect = .infinite) -> Bool {
+        let unpainted = seen.map { $0.intersection(bounds) }
+            .filter { r in !r.isNull && r.width > 0 && r.height > 0 && !painted.contains { covered(r, by: $0) } }
         guard !unpainted.isEmpty else { return false }
         if layout.isEmpty && plain.allSatisfy(\.isEmpty) { return true }
         guard site == .reread else { return false }
@@ -848,10 +855,13 @@ public enum Masker {
     /// alone reading blank is not checked: on some tall pages it legitimately does.
     static func confirmedPasses(_ image: CGImage, ocr: OCRSource, kind: PassKind, site: ReadSite, seen: [CGRect],
                                 painted: [CGRect], rerunLeft: inout Bool, refusal: String) throws -> [PassSet] {
+        let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         func provesNothing(_ sets: [PassSet]) -> Bool {
-            rereadProvesNothing(layout: sets.flatMap(\.layout), plain: sets.flatMap(\.plain), seen: seen, painted: painted, site: site)
+            rereadProvesNothing(layout: sets.flatMap(\.layout), plain: sets.flatMap(\.plain), seen: seen, painted: painted, site: site,
+                                bounds: bounds)
                 || (kind == .all && sets.count > 1
-                    && rereadProvesNothing(layout: sets[1].layout, plain: sets[1].plain, seen: seen, painted: painted, site: .first))
+                    && rereadProvesNothing(layout: sets[1].layout, plain: sets[1].plain, seen: seen, painted: painted, site: .first,
+                                           bounds: bounds))
         }
         let read = try passes(image, ocr: ocr, kind: kind)
         guard provesNothing(read) else { return read }
