@@ -168,6 +168,10 @@ final class MaskTests: XCTestCase {
             XCTAssertEqual([after.w, after.h], [fx.width, fx.height], "orientation \(o): copy is not upright")
             XCTAssertEqual(blackFraction(after, in: try XCTUnwrap(fx.ink[token])), 1.0, accuracy: 0.0001, "orientation \(o)")
             XCTAssertEqual(changed(before, after, in: try XCTUnwrap(fx.ink[normal])), 0, "orientation \(o)")
+            // The copy is already upright, so it must not carry the tag: a viewer would turn it twice.
+            let props = try XCTUnwrap(CGImageSourceCreateWithURL(out as CFURL, nil)
+                .flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] })
+            XCTAssertEqual(props[kCGImagePropertyOrientation] as? Int ?? 1, 1, "orientation \(o): tag kept on the copy")
         }
     }
 

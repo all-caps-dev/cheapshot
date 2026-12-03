@@ -123,6 +123,32 @@ final class ImageLoaderTests: XCTestCase {
         }
     }
 
+    /// An EXIF orientation outside 1 to 8 is read as upright by both paths (the CHANGELOG says
+    /// mask and allow used to refuse such a file). ImageIO will not write such a tag, so the test
+    /// writes a JPEG tagged 6 and patches the tag's value in the EXIF bytes (JPEG has no checksum).
+    func testOutOfRangeOrientationIsUprightOnBothPaths() throws {
+        for o in [0, 9] {
+            var bytes = [UInt8](try Data(contentsOf: try fixture(.jpeg, orientation: 6)))
+            // TIFF entry: tag 0x0112, type 3 (SHORT), count 1, value 6, in either byte order.
+            let be: [UInt8] = [0x01, 0x12, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01, 0x00, 0x06]
+            let le: [UInt8] = [0x12, 0x01, 0x03, 0x00, 0x01, 0x00, 0x00, 0x00, 0x06, 0x00]
+            let at = try XCTUnwrap((0..<(bytes.count - 10)).first { i in
+                Array(bytes[i..<(i + 10)]) == be || Array(bytes[i..<(i + 10)]) == le
+            }, "no orientation entry in the JPEG")
+            if bytes[at] == 0x01 { bytes[at + 9] = UInt8(o) } else { bytes[at + 8] = UInt8(o) }
+            let url = tmp.appendingPathComponent("out\(o).jpg")
+            try Data(bytes).write(to: url)
+            let src = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
+            let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
+            XCTAssertNotEqual(props?[kCGImagePropertyOrientation] as? Int, 6, "orientation \(o): patch did not take")
+
+            let file = try XCTUnwrap(ImageLoader.decodeFile(path: url.path), "orientation \(o) refused")
+            let read = try XCTUnwrap(ImageLoader.load(path: url.path))
+            XCTAssertEqual([file.image.width, file.image.height], [Self.width, Self.height], "orientation \(o): not upright")
+            XCTAssertEqual(try rgba(file.image), try rgba(read), "orientation \(o)")
+        }
+    }
+
     func testDecodeFileCountsFramesAndRefusesJunk() throws {
         // Two frames in one TIFF: `allow` keeps the first and says how many there were.
         let url = tmp.appendingPathComponent("two.tiff")
