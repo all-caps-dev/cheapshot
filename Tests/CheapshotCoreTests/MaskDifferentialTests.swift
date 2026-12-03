@@ -1305,6 +1305,30 @@ final class MaskDifferentialTests: XCTestCase {
                                         minConfidence: Self.floor), .notModelled)
     }
 
+    /// Second review: `.notModelled` worked out by `classifyLoss` itself, end to end. The first
+    /// read is the 13131 shape, order-dependent on its own. In the second read `charlie1` is
+    /// faint, so `flag`'s `shown` reading puts `bravo head` and `omega` together: the gap pair
+    /// matches `PAIR` and paints the lines between, `charlie1` too. No window of that read that
+    /// holds `charlie1` matches a rule, so frozen main paints the box there through a path the
+    /// window model does not follow, and the loss must stay a failure.
+    func testYardstickLossPaintedThroughAFaintGapPairIsNotModelled() throws {
+        let page = [at("alpha", y: 0), at("mid", y: 40), at("bravo head", y: 80), at("charlie1", y: 120), at("omega", y: 160)]
+        let first = try readAfterPainting(page, paintedOut: [1])
+        var faint = page[3]
+        faint.confidence = 0.1
+        let second = YardstickRead(image: Self.canvas(for: page), rendered: nil, plain: [page[2], faint, page[4]])
+        let r = try rules([("SPAN", #"alpha\n[^\n]*\ncharlie"#), ("PAIR", #"bravo head\nomega"#)])
+        let box = MaskBox(rect: page[3].bbox, reason: .redacted)
+        let pixels = Pixels()
+        XCTAssertTrue(Self.frozenPaints(box, read: second, redactor: r, minConfidence: Self.floor, backstop: false),
+                      "frozen main must paint the box from the second read, or the page proves nothing")
+        XCTAssertEqual(Self.classifyLoss(box, page: page, reads: [first], redactor: r, minConfidence: Self.floor,
+                                         isPainted: pixels.isBlack), .orderDependent,
+                       "the first read alone must be order-dependent, or the second read proves nothing")
+        XCTAssertEqual(Self.classifyLoss(box, page: page, reads: [first, second], redactor: r, minConfidence: Self.floor,
+                                         isPainted: pixels.isBlack), .notModelled)
+    }
+
     /// Bot comment 2: a box whose own text holds the rule's placeholder can be painted by
     /// `flag`'s placeholder-neighbour path, which the window model does not follow.
     func testYardstickLossOnAPlaceholderLineIsNotTagged() throws {
