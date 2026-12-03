@@ -18,12 +18,8 @@ extension Ledger {
         let files = try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasSuffix(".tsv") }.sorted()
         var count = 0
         for f in files {
-            let body = try String(contentsOf: dir.appendingPathComponent(f), encoding: .utf8)
-            // Swift reads "\r\n" as one Character, so split(separator: "\n") never split a file with
-            // Windows line ends and imported 0 lines from it (CHE-174). isNewline matches "\n",
-            // "\r\n" and a lone "\r" alike.
-            for line in body.split(whereSeparator: \.isNewline) {
-                let c = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+            let body = try Self.readUTF8KeepingBOM(dir.appendingPathComponent(f))
+            for c in Self.tsvLines(body) {
                 guard c.count >= 7, let inputs = Int(c[2]), let img = Int(c[3]), let txt = Int(c[4]), let red = Int(c[6]) else { continue }
                 try append(LedgerEntry(ts: c[0], mode: c[1], inputs: inputs, imageTokens: img, textTokens: txt, redactions: red))
                 count += 1
@@ -38,5 +34,36 @@ extension Ledger {
             try JSONSerialization.data(withJSONObject: marker, options: [.sortedKeys]).write(to: migrationMarker)
         }
         return count
+    }
+
+    /// Reads a file as UTF-8 with any byte order mark still in the text, so `tsvLines` is the one
+    /// place a BOM is dropped on every platform. Darwin's `String(contentsOf:encoding:)` drops a
+    /// leading BOM itself and other Foundations may not, which would make a file starting with two
+    /// BOMs import differently by platform. Invalid UTF-8 still throws, as the old read did.
+    static func readUTF8KeepingBOM(_ url: URL) throws -> String {
+        let data = try Data(contentsOf: url)
+        guard String(data: data, encoding: .utf8) != nil else {
+            throw CocoaError(.fileReadInapplicableStringEncoding, userInfo: [NSFilePathErrorKey: url.path])
+        }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    /// Splits a TSV body into lines of tab-separated fields.
+    ///
+    /// Swift reads "\r\n" as one Character, so split(separator: "\n") never split a file with
+    /// Windows line ends and imported 0 lines from it (CHE-174). isNewline matches "\n", "\r\n"
+    /// and a lone "\r" alike.
+    ///
+    /// A file saved by Windows PowerShell 5.1 (`-Encoding utf8`), Excel or older Notepad starts with a UTF-8 BOM.
+    /// Left in, it would sit in the first entry's timestamp as U+FEFF (CHE-241), so one leading
+    /// U+FEFF is dropped here. A U+FEFF anywhere else (a second one, the start of a later line or
+    /// field) is left as it is.
+    static func tsvLines(_ body: String) -> [[String]] {
+        // Compared as a scalar, not a Character, so a BOM is found whatever follows it.
+        var text = Substring(body)
+        if text.unicodeScalars.first == "\u{FEFF}" { text = Substring(text.unicodeScalars.dropFirst()) }
+        return text.split(whereSeparator: \.isNewline).map {
+            $0.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+        }
     }
 }
