@@ -24,7 +24,8 @@
 //   4. A JPEG then goes through `JPEGExit.sealed` (CHE-145): what leaves is the exit's own
 //      encode of the canvas, and only when the candidate matches it byte for byte. A PNG, TIFF
 //      or BMP goes through `sealLossless`: decoded and drawn into the canvas layout, it must equal
-//      the canvas byte for byte. HEIC (lossy) and GIF (palette) cannot match the canvas exactly
+//      the canvas byte for byte, and a TIFF or BMP must also be ImageIO's own encode of the
+//      canvas byte for byte (hidden straight-alpha colour, header bytes). HEIC (lossy) and GIF (palette) cannot match the canvas exactly
 //      and leave after step 3 alone (known limit).
 //
 // Core code: ImageIO and CoreGraphics only, no AppKit, so it builds for iOS too.
@@ -62,7 +63,7 @@ public enum ImageEncoder {
         let checked = try scrubAndCheck(raw, as: format, width: canvas.width, height: canvas.height)
         switch format {
         case .jpeg: return try sealJPEG(raw, checked: checked, canvas: canvas, quality: q)
-        case .png, .tiff, .bmp: return try sealLossless(checked, as: format, canvas: canvas)
+        case .png, .tiff, .bmp: return try sealLossless(checked, as: format, canvas: canvas, quality: q)
         case .heic, .gif: return checked
         }
     }
@@ -71,11 +72,17 @@ public enum ImageEncoder {
     /// are decoded with ImageIO and drawn into the canvas layout (8-bit premultipliedLast sRGB),
     /// and the result must equal the canvas drawn the same way, byte for byte; anything else is
     /// "<format>:pixels". This catches a raw encoder that writes different pixels (the unpainted
-    /// original, low bits carrying data) and, for BMP, any header or padding byte that changes
-    /// what a decoder shows. HEIC is lossy and GIF is palette-quantized, so neither can match
-    /// the canvas exactly and neither gets this check (known limit, with the note in
-    /// `scrubAndCheck`).
-    static func sealLossless(_ checked: Data, as format: ImageFormat, canvas: CGImage) throws -> Data {
+    /// original, low bits carrying data in opaque pixels).
+    ///
+    /// The comparison is premultiplied, so on its own it cannot see straight-alpha colour that a
+    /// decoder hides: any colour under alpha 0, and the rounding slack at partial alpha. PNG has
+    /// none left, because `rebuildPNG` already made its colour canonical. A TIFF or BMP leaves
+    /// as the raw encoder wrote it, so it must also be ImageIO's own encode of the canvas
+    /// (`rawEncode`), byte for byte, or the encode fails with "<format>:rebuild". That closes the
+    /// hidden colour and every header, padding or DIB byte with it. HEIC is lossy and GIF is
+    /// palette-quantized, so neither can match the canvas exactly and neither gets this check
+    /// (known limit, with the note in `scrubAndCheck`).
+    static func sealLossless(_ checked: Data, as format: ImageFormat, canvas: CGImage, quality: Double) throws -> Data {
         let kind = format.rawValue + ":pixels"
         guard let source = CGImageSourceCreateWithData(checked as CFData, nil),
               CGImageSourceGetCount(source) == 1,
@@ -83,6 +90,12 @@ public enum ImageEncoder {
               decoded.width == canvas.width, decoded.height == canvas.height,
               let got = premultipliedBytes(decoded), let want = premultipliedBytes(canvas), got == want else {
             throw Failure.metadataCheck([kind])
+        }
+        if format == .tiff || format == .bmp {
+            // The real encoder, never the `rawEncoder` seam: the bytes a clean exit would write.
+            guard let own = try? rawEncode(canvas, as: format, quality: quality), own == checked else {
+                throw Failure.metadataCheck([format.rawValue + ":rebuild"])
+            }
         }
         return checked
     }
@@ -191,9 +204,11 @@ public enum ImageEncoder {
         case .bmp:
             kinds += bmpViolations(bytes)
         case .heic, .tiff, .gif:
-            // No byte-level parser; the ImageIO allowlist below is the whole check. Known limit
-            // (follow-up): bytes appended after a HEIC, TIFF or GIF, and unknown GIF application
-            // extensions, are invisible to ImageIO's parsed view and are not detected here.
+            // No byte-level parser; the ImageIO allowlist below is the whole check here. A TIFF
+            // is then held to the exit's own encode by `sealLossless`, which closes appended or
+            // unreferenced bytes for it. Known limit (follow-up): bytes appended after a HEIC or
+            // GIF, and unknown GIF application extensions, are invisible to ImageIO's parsed
+            // view and are not detected.
             break
         }
         kinds += ImageMetadata.violations(in: bytes, format: format, width: width, height: height)
@@ -203,9 +218,9 @@ public enum ImageEncoder {
     }
 
     /// A BMP starts "BM" and declares its own file size (bytes 2 to 5, little-endian). Anything
-    /// else, such as bytes appended after the pixels, is "bmp:filesize". Known limit: the
-    /// reserved bytes 6 to 9 and DIB header fields that change nothing a decoder shows (such as
-    /// biXPelsPerMeter) are not checked; ImageIO writes zeros or constants there.
+    /// else, such as bytes appended after the pixels, is "bmp:filesize". The reserved bytes 6 to 9
+    /// and DIB header fields that change nothing a decoder shows (such as biXPelsPerMeter) are
+    /// not checked here; `sealLossless` covers them by requiring the exit's own encode.
     static func bmpViolations(_ bytes: Data) -> [String] {
         let b = [UInt8](bytes)
         guard b.count >= 6, b[0] == 0x42, b[1] == 0x4D else { return ["bmp:filesize"] }

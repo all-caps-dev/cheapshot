@@ -1027,6 +1027,68 @@ final class ImageEncoderTests: XCTestCase {
         }
     }
 
+    /// A 256 x 256 premultiplied ramp: row a has alpha a, and column c has colour min(c, a) in
+    /// red, its mirror in green and a mix in blue, so every alpha from 0 to 255 appears with
+    /// every colour value that alpha allows. The soft edge of a window shadow, in one picture.
+    static func alphaRamp() throws -> CGImage {
+        var bytes = [UInt8](repeating: 0, count: 256 * 256 * 4)
+        for a in 0..<256 {
+            for c in 0..<256 {
+                let i = (a * 256 + c) * 4
+                bytes[i] = UInt8(min(c, a)); bytes[i + 1] = UInt8(min(255 - c, a)); bytes[i + 2] = UInt8(min((c * 7) & 255, a))
+                bytes[i + 3] = UInt8(a)
+            }
+        }
+        return try image(rgba: bytes, width: 256, height: 256)
+    }
+
+    func testLosslessPartialAlphaPassesTheSeal() throws {
+        // A screenshot with soft transparent edges must still encode: the writer's unpremultiply
+        // and the reader's premultiply have to round trip for every alpha 1 to 254, in all three
+        // lossless formats.
+        let ramp = try Self.alphaRamp()
+        for format in [ImageFormat.png, .tiff, .bmp] {
+            XCTAssertNoThrow(try ImageEncoder.encode(ramp, as: format), format.rawValue)
+        }
+    }
+
+    func testTIFFAndBMPWithColourUnderTransparencyAreRefused() throws {
+        // A straight-alpha TIFF or BMP can carry any colour under alpha 0, and every such pixel
+        // still premultiplies to 0,0,0,0, so the pixel comparison alone passes it. The file must
+        // be the exit's own encode of the canvas, byte for byte: "<format>:rebuild".
+        let image = try Self.canvas(transparent: true)
+        try withRawEncoder({ canvas, format, q in
+            // The canvas in straight alpha, with 0x5A in every colour byte under alpha 0.
+            let w = canvas.width, h = canvas.height
+            var bytes = try XCTUnwrap(ImageEncoder.premultipliedBytes(canvas))
+            for i in stride(from: 0, to: bytes.count, by: 4) where bytes[i + 3] == 0 {
+                bytes[i] = 0x5A; bytes[i + 1] = 0x5A; bytes[i + 2] = 0x5A
+            }
+            let straight = try XCTUnwrap(CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
+                                                 space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+                                                 bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+                                                 provider: try XCTUnwrap(CGDataProvider(data: Data(bytes) as CFData)),
+                                                 decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+            return try Self.imageIO(straight, format, ImageEncoder.destinationProperties(for: format, quality: q))
+        }) {
+            for format in [ImageFormat.tiff, .bmp] {
+                assertMetadataCheck([format.rawValue + ":rebuild"], format) { try ImageEncoder.encode(image, as: format) }
+            }
+        }
+    }
+
+    func testTIFFAndBMPOutputIsTheExitsOwnEncodeOfTheCanvas() throws {
+        // What leaves as TIFF or BMP is ImageIO's own encode of the redrawn canvas, so two
+        // encodes of the same picture are the same bytes.
+        for image in [try Self.canvas(transparent: true), try Self.alphaRamp()] {
+            for format in [ImageFormat.tiff, .bmp] {
+                let canvas = try ImageEncoder.sRGBCanvas(image)
+                let own = try ImageEncoder.rawEncode(canvas, as: format, quality: RedactDefaults.quality)
+                XCTAssertEqual(try ImageEncoder.encode(image, as: format), own, format.rawValue)
+            }
+        }
+    }
+
     func testJPEGOutputIsTheExitsOwnEncodeOfTheCanvas() throws {
         // What leaves is JPEGExit's own stripped encode of the redrawn canvas, at the clamped
         // quality, never the raw encoder's bytes.
