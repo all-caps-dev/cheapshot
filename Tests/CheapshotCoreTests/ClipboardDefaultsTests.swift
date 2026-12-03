@@ -34,12 +34,33 @@ final class ClipboardDefaultsTests: XCTestCase {
         XCTAssertEqual(source.readFileURL(), url)
     }
 
-    /// Two copied files: the defaults count both and refuse to pick one, so the URL is nil. This is
-    /// also what proves `readFileURL()` is the default and not an override returning the first URL.
+    /// Two copied files: the defaults count both and refuse to pick one, so the URL is nil.
     func testTwoURLsGiveCountTwoAndNoSingleURL() {
         let source = MinimalClipboard()
         source.urls = [URL(fileURLWithPath: "/a.png"), URL(fileURLWithPath: "/b.png")]
         XCTAssertEqual(source.fileItemCount, 2)
+        XCTAssertTrue(source.holdsFileItems)
+        XCTAssertNil(source.readFileURL())
+    }
+
+    /// A conformer whose pasteboard holds more file items than resolve to URLs (one copied file
+    /// is gone). It overrides only `fileItemCount`.
+    private final class GoneFileClipboard: ClipboardSource {
+        var urls: [URL] = []
+        var items = 2
+        var changeCount = 0
+        var fileItemCount: Int { items }
+        func readImage() -> Data? { nil }
+        func readFileURLs() -> [URL] { urls }
+        @discardableResult func replace(with payload: ClipboardPayload) -> Bool { true }
+    }
+
+    /// Two file items, one URL: `readFileURL()` must not hand out the survivor. This pins the
+    /// `fileItemCount == 1` half of its guard, which the minimal conformer cannot tell apart.
+    func testOneURLButTwoFileItemsGivesNoSingleURL() {
+        let source = GoneFileClipboard()
+        source.urls = [URL(fileURLWithPath: "/a.png")]
+        XCTAssertEqual(source.readFileURLs().count, 1)
         XCTAssertTrue(source.holdsFileItems)
         XCTAssertNil(source.readFileURL())
     }
