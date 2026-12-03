@@ -199,7 +199,8 @@ final class RunnerTests: XCTestCase {
 
     /// The two totals mean different things on purpose (CHE-256): the --json run totals are the
     /// sum of every result, text files included, while the --stats token figures above leave text
-    /// files out, as the ledger does (its input count keeps them).
+    /// files out, as the ledger does. The --stats input count still includes text files; the
+    /// ledger records no line for one.
     func testJSONRunTotalsSumEveryResultIncludingTextFiles() async throws {
         let txt = tmp.appendingPathComponent("a.txt")
         try "hello there, a few words of plain text\n".write(to: txt, atomically: true, encoding: .utf8)
