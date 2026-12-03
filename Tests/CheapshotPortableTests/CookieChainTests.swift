@@ -37,9 +37,9 @@ final class CookieChainTests: XCTestCase {
     }
 
     func testChainContinuesPastAJSONOrQuotedValue() {
-        XCTAssertEqual(redact(#"Cookie: prefs={"theme":"dark","n":1}; sid="# + S),
-                       #"Cookie: prefs={"theme":"dark","n":1}; sid=[SECRET]"#)
-        XCTAssertEqual(redact(#"Cookie: prefs={"a":"x;y"}; sid="# + S), #"Cookie: prefs={"a":"x;y"}; sid=[SECRET]"#)
+        // A JSON value is masked whole since CHE-146 item 4b (rule 15); the chain still reads past it.
+        XCTAssertEqual(redact(#"Cookie: prefs={"theme":"dark","n":1}; sid="# + S), #"Cookie: prefs=[SECRET]; sid=[SECRET]"#)
+        XCTAssertEqual(redact(#"Cookie: prefs={"a":"x;y"}; sid="# + S), #"Cookie: prefs=[SECRET]; sid=[SECRET]"#)
         XCTAssertEqual(redact(#"Cookie: a="unclosed; sid="# + S), #"Cookie: a="unclosed; sid=[SECRET]"#)
         XCTAssertEqual(redact(#"Cookie: a="x"y; sid="# + S), #"Cookie: a="x"y; sid=[SECRET]"#)
         XCTAssertEqual(redact(#"Cookie: a=b" ; sid="# + S), #"Cookie: a=b" ; sid=[SECRET]"#)
@@ -843,5 +843,103 @@ final class CookieChainTests: XCTestCase {
         // before it is not judged again, which keeps 13h linear (CHE-180 review).
         XCTAssertEqual(redact(#"document.cookie = "p=/a/b,x=,"# + S + #",ret=https://z""#),
                        #"document.cookie = "p=/a/b,x=,"# + S + #",ret=https://z""#)
+    }
+
+    // MARK: Rule 15, JSON values (CHE-146 item 4b)
+    //
+    // Each leak row below left the secret in the clear on main af48ce4: the verdict refuses a
+    // value holding `{`, `"` or `:`, so a JSON value inside a Cookie pair was never judged.
+
+    /// Swift: the leak rows. A value that opens with `{` or `[` is masked whole.
+    func testJSONValueInACookieIsMaskedWhole() {
+        XCTAssertEqual(redact(#"Cookie: prefs={"sid":""# + S + #""}"#), "Cookie: prefs=[SECRET]")
+        XCTAssertEqual(redact(#"Cookie: prefs={"session":""# + S + #""}"#), "Cookie: prefs=[SECRET]")
+        XCTAssertEqual(redact(#"Cookie: theme=dark; prefs={"sid":""# + S + #""}"#), "Cookie: theme=dark; prefs=[SECRET]")
+        XCTAssertEqual(redact(#"Cookie: prefs={"sid":""# + S + #"","t":1}"#), "Cookie: prefs=[SECRET]")
+        XCTAssertEqual(redact(#"Cookie: prefs={"x":""# + S + #""}"#), "Cookie: prefs=[SECRET]")
+        XCTAssertEqual(redact(#"Cookie: a=1, prefs={"sid":""# + S + #""}"#), "Cookie: a=1, prefs=[SECRET]")
+        // Spaces inside the JSON, and spaces around `=` (rule 13d's shape).
+        XCTAssertEqual(redact(#"Cookie: prefs={"sid": ""# + S + #"", "t": 1}; theme=dark"#), "Cookie: prefs=[SECRET]; theme=dark")
+        XCTAssertEqual(redact(#"Cookie: prefs = {"sid":""# + S + #""}"#), "Cookie: prefs = [SECRET]")
+        // The accepted cost, pinned so a change to it is a decision: harmless JSON is masked too.
+        XCTAssertEqual(redact(#"Cookie: prefs={"theme":"dark","lang":"en"}"#), "Cookie: prefs=[SECRET]")
+    }
+
+    /// Swift: rows main already redacted stay redacted, and in a multi-pair cookie only the
+    /// JSON pair widens.
+    func testJSONValueKeepsWhatWasAlreadyRedacted() {
+        XCTAssertEqual(redact("Cookie: sid=\(S)"), "Cookie: sid=[SECRET]")
+        XCTAssertEqual(redact("Cookie: prefs=%7B%22sid%22%3A%22\(S)%22%7D"), "Cookie: prefs=[SECRET]")
+        let b64 = Data((#"{"sid":""# + S + #""}"#).utf8).base64EncodedString()
+        XCTAssertEqual(redact("Cookie: data=\(b64)"), "Cookie: data=[SECRET]")
+        XCTAssertEqual(redact(#"Cookie: a=1; prefs={"theme":"dark"}; b=2; sid="# + S),
+                       "Cookie: a=1; prefs=[SECRET]; b=2; sid=[SECRET]")
+        XCTAssertEqual(redact(#"Cookie: theme=dark; prefs=["a"]; lang=en"#), "Cookie: theme=dark; prefs=[SECRET]; lang=en")
+    }
+
+    /// Swift: where a JSON value ends. At its matching close bracket, reading strings and their
+    /// escapes, so a `"`, `;`, `}` or `]` inside a string does not end it.
+    func testJSONValueEndsAtItsMatchingBracket() {
+        XCTAssertEqual(redact(#"Cookie: prefs={"u":{"sid":""# + S + #""},"t":[1,[2]]}; theme=dark"#),
+                       "Cookie: prefs=[SECRET]; theme=dark")
+        XCTAssertEqual(redact(#"Cookie: prefs={"a":"x;\"y}]","sid":""# + S + #""}; theme=dark"#),
+                       "Cookie: prefs=[SECRET]; theme=dark")
+        XCTAssertEqual(redact(#"Cookie: ids=[""# + S + #"",""# + S2 + #""]; theme=dark"#), "Cookie: ids=[SECRET]; theme=dark")
+        // A quoted pair value (`prefs="{...}"`): the quotes stay.
+        XCTAssertEqual(redact(#"Cookie: prefs="{\"sid\":\""# + S + #"\"}"; theme=dark"#), #"Cookie: prefs="[SECRET]"; theme=dark"#)
+        // A header in quotes whose JSON holds the same quote: the header's own quote closes only
+        // outside the JSON value.
+        XCTAssertEqual(redact(#"curl -H "Cookie: prefs={"sid":""# + S + #""}" https://example.com/a"#),
+                       #"curl -H "Cookie: prefs=[SECRET]" https://example.com/a"#)
+        XCTAssertEqual(redact(#"curl -H 'Cookie: theme=dark; prefs={"sid":""# + S + #""}' https://example.com/a"#),
+                       #"curl -H 'Cookie: theme=dark; prefs=[SECRET]' https://example.com/a"#)
+        // JSON written inside a string literal, its quotes escaped (`\"`).
+        XCTAssertEqual(redact(#"document.cookie = "prefs={\"sid\":\""# + S + #"\"}";"#), #"document.cookie = "prefs=[SECRET]";"#)
+        XCTAssertEqual(redact(#"{"Cookie": "prefs={\"sid\":\""# + S + #"\"}", "Accept": "*/*"}"#),
+                       #"{"Cookie": "prefs=[SECRET]", "Accept": "*/*"}"#)
+        XCTAssertEqual(redact(#"curl -b 'prefs={"sid":""# + S + #""}' https://example.com/a"#),
+                       #"curl -b 'prefs=[SECRET]' https://example.com/a"#)
+    }
+
+    /// Swift: an unbalanced value fails closed. A `{` that never closes runs to the next `;`
+    /// outside a string, or to the end of the cookie run; a string that never closes runs to the
+    /// line end. Length has no cap: a value past 4096 code points is masked whole.
+    func testUnbalancedOrLongJSONValues() {
+        XCTAssertEqual(redact(#"Cookie: prefs={"sid":""# + S + #""; theme=dark"#), "Cookie: prefs=[SECRET]; theme=dark")
+        XCTAssertEqual(redact(#"Cookie: prefs={"sid":""# + S + #"""#), "Cookie: prefs=[SECRET]")
+        XCTAssertEqual(redact(#"Cookie: prefs={"sid":""# + S + "; theme=dark"), "Cookie: prefs=[SECRET]")
+        XCTAssertEqual(redact(#"Cookie: prefs={"sid":""# + S + "\nnext line"), "Cookie: prefs=[SECRET]\nnext line")
+        let pad = String(repeating: "x", count: 5000)
+        XCTAssertEqual(redact(#"Cookie: prefs={"pad":""# + pad + #"","sid":""# + S + #""}; theme=dark"#),
+                       "Cookie: prefs=[SECRET]; theme=dark")
+        // Brackets with nothing in them, and text that is not a pair, stay.
+        for line in ["Cookie: prefs={}; ids=[]; x=[{}]",
+                     "Cookie: the list [a, b] is empty",
+                     "Cookie: n == [1]"] {
+            XCTAssertEqual(redact(line), line)
+        }
+        for s in [#"Cookie: prefs={"a":"x\"#, #"curl -H "Cookie: p={"a":"x"#, "Cookie: p=[\r\nq=1", #"document.cookie = "p={\\\"a"#] {
+            XCTAssertNil(Self.shapeProblem(CookieChain.scannerRanges(in: s), in: s), s.debugDescription)
+        }
+    }
+
+    /// Swift: rule 15 is linear, measured as testLoosePassIsLinear measures rule 13.
+    func testJSONValuePassIsLinear() {
+        func fastest(_ s: String) -> Double {
+            var best = Double.infinity
+            for _ in 0..<5 {
+                let t0 = Date()
+                _ = CookieChain.scannerRanges(in: s)
+                best = min(best, Date().timeIntervalSince(t0))
+            }
+            return best
+        }
+        for (unit, prefix) in [("a={", "Cookie: "), ("a=[\"", "Cookie: "), ("Cookie: a={", ""), ("{\"a\":", "Cookie: p="),
+                               ("\\\"", "Cookie: p={"), ("\\\\\\\"", "document.cookie = \"p={\\\""), ("a={}; ", "Cookie: "),
+                               ("-b 'a={", "curl "), (" a ", "Cookie: ")] {
+            let reps = { (units: Int) in prefix + String(repeating: unit, count: units / unit.utf16.count) }
+            let r = fastest(reps(400_000)) / max(fastest(reps(100_000)), 1e-6)
+            XCTAssertLessThan(r, 8, "\(unit.debugDescription) repeated: 400k/100k time ratio \(r)")
+        }
     }
 }

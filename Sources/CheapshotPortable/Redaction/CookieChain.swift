@@ -10,9 +10,8 @@ import Foundation
 ///   `;`, so a segment with no `=` (`HttpOnly`), an empty segment (`;;`), a JSON value or a value
 ///   with a space ends it, and the regex alone leaves every later value on the line in the clear.
 /// - This hand-written scanner (rules 1 to 11 below with rule 10b, ``chainRanges(in:)``, plus
-///   rule 13's loose pairs and rule 14's other sources, together ``scannerRanges(in:)``) reads
-///   past those
-///   segments. Its ranges are the rule's late hits (`Rule.lateMatcher`): the redactor replaces
+///   rule 13's loose pairs, rule 14's other sources and rule 15's JSON values, together
+///   ``scannerRanges(in:)``) reads past those segments. Its ranges are the rule's late hits (`Rule.lateMatcher`): the redactor replaces
 ///   them only after every other rule has run. So every later rule reads exactly the text it
 ///   reads with the regex alone, and a value or tail the scanner takes never hides another
 ///   rule's cue word (`sid=<v> account; <number>`: BANK_ACCT still finds the number). Through the
@@ -22,10 +21,11 @@ import Foundation
 /// The scanner judges the same head the regex judged and widens a hit from there. That alone is
 /// not always a superset of the regex (rule 12 names the case); in the redactor the regex pass
 /// covers that case. `CookieChainTests.testScannerCoversTheChainedRegex` checks rules 1 to 11
-/// against the regex on seeded input. Rule 10b's second reading and rules 13 and 14 are passes
-/// whose ranges are unioned with rules 1 to 11, so they can only add hits;
+/// against the regex on seeded input. Rule 10b's second reading and rules 13, 14 and 15 are
+/// passes whose ranges are unioned with rules 1 to 11, so they can only add hits;
 /// `CookieChainDifferentialTests` checks the result against frozen copies of the scanner before
-/// any of them (ce8487d) and before rule 14 (85b3121).
+/// any of them (ce8487d), before rule 14 (85b3121), after #81 (2b15cbe) and before rule 15
+/// (af48ce4).
 ///
 /// Terms, all on UTF-16 units:
 /// - WS: Unicode White_Space (U+0009 to U+000D, U+0020, U+0085, U+00A0, U+1680, U+2000 to
@@ -195,6 +195,23 @@ import Foundation
 ///       quote on both sides, SP*, `,`, SP* with at most one line end, an opening quote Q
 ///       (`'`, `"` or a backtick): `setRequestHeader('Cookie', '<pairs>')`, `Header.Set("Cookie", "<pairs>")`. The region
 ///       is rule 13b's for that Q.
+/// 15. JSON values (CHE-146 item 4b), one more pass over rule 13's cues and over rule 14's,
+///    unioned with the rest, so it only adds. Main judged `prefs={"sid":"<v>"}` as one head
+///    that the validator refused, and the chain read on past it, so the secret inside stayed.
+///    a. Pair: in a cue's region (13b), at the region start or after `;`, `,` or inline WS, 1 to
+///       256 name units, inline WS, `=` not followed by `=`, inline WS, an optional `"`, then
+///       `{` or `[`.
+///    b. Value: from that bracket to its matching close bracket, counting `{` `[` against `}`
+///       `]` outside JSON strings. A string opens with `"` (a backslash escapes the next unit)
+///       or, written inside a string literal (`document.cookie = "p={\"a\":1}"`), with `\"`,
+///       closing at a `"` after a run of backslashes of length 1, 5, 9 and so on. The value may
+///       run past the next cue's start. Unbalanced, it ends at a `;` outside a string, the
+///       header's closing quote when Q is `'` or a backtick, an unescaped `"` that closes (13b)
+///       inside an escaped string, the first WS for rule 14's unquoted flag, or the line end,
+///       whichever comes first; a string that never closes runs to the line end (fails closed).
+///    c. Hit: the value whole, with no verdict, trailing inline WS dropped, when it holds an
+///       ASCII letter, digit or `_` or a non-ASCII unit that is not WS (`{}` and `[]` stay).
+///       The cost: a value with nothing secret in it goes too (`prefs={"theme":"dark"}`).
 ///
 /// Linear: one forward pass over the precomputed cue list. Rule 3 reads a name's end from a
 /// table built in one backward pass, so a run of cues with no space between them
@@ -212,7 +229,9 @@ import Foundation
 /// 13f's second reading reads ahead from a pair once, over a run of quotes and inline WS and
 /// then one value, only at a hard boundary whose first value was empty or refused. Rule 14 finds
 /// its cues in one forward pass (a line's last unit is carried forward, never looked back for)
-/// and reads its own disjoint regions the same way.
+/// and reads its own disjoint regions the same way. Rule 15 walks each region forward and reads
+/// each JSON value once; a value that runs past the next cue moves that region's start to the
+/// value's end, so no unit is read again.
 /// 13h lists a refused run's pieces once and judges at most one prefix per pair, only when its
 /// end moves past the last one's (each stop piece's cut worked out once); a prefix ends before
 /// the next pair's piece, so prefixes barely overlap and its verdicts read each unit a constant
@@ -371,18 +390,148 @@ public enum CookieChain {
     }
 
     /// Swift: rule 13 over rule 1's cues and the assignment cues, unioned with rule 14 over its
-    /// own cues. Rule 14 is a separate pass so its cues never cut a rule 13 region: rule 13's
-    /// output is exactly what it is without rule 14, and the union only adds.
+    /// own cues, and rule 15 over both cue lists. Rule 14 is a separate pass so its cues never
+    /// cut a rule 13 region: rule 13's output is exactly what it is without rule 14, and the
+    /// union only adds. Rule 15 is unioned the same way, so it only adds too.
     private static func looseAndSourceRanges(_ u: [UInt16], _ cues: [Cue]) -> [NSRange] {
         let looseCues = withAssignmentCues(u, cues)
-        let loose = looseCues.isEmpty ? [] : looseRanges(u, looseCues)
+        var loose: [NSRange] = []
+        if !looseCues.isEmpty { loose = union(looseRanges(u, looseCues), jsonRanges(u, looseCues)) }
         let (all, kept) = sourceCues(in: u)
         if all.isEmpty { return loose }
         // Two readings, unioned, so each can only add: `all` cuts a region at the next cue (a
         // later flag on the line is always read), `kept` lets a quoted value hold a flag whole.
         // `kept` alone loses later flags when regionEnd overshoots the shell value
         // (`curl -b "a=1"&& curl --cookie "sid=<v>"`, or a quote that never closes).
-        return union(union(loose, looseRanges(u, all)), looseRanges(u, kept))
+        let source = union(union(looseRanges(u, all), looseRanges(u, kept)), union(jsonRanges(u, all), jsonRanges(u, kept)))
+        return union(loose, source)
+    }
+
+    /// Swift: rule 15 (CHE-146 item 4b), JSON values, over the given cues (sorted by start, as
+    /// ``withAssignmentCues(_:_:)`` and ``sourceCues(in:)`` return them). Inside a cue's region,
+    /// a pair whose value opens with `{` or `[` has that value masked whole, with no verdict.
+    /// `pos` is the furthest unit a JSON value reached; a value may run past the next cue's
+    /// start, and the next region then starts there, so every unit is read a constant number
+    /// of times.
+    private static func jsonRanges(_ u: [UInt16], _ cues: [Cue]) -> [NSRange] {
+        let n = u.count
+        var out: [NSRange] = []
+        var pos = 0
+        for (k, cue) in cues.enumerated() {
+            let limit = k + 1 < cues.count ? cues[k + 1].start : n
+            var p = max(cue.end, pos)
+            while p < limit, !regionCloses(u, cue, at: p) {
+                // 15a: a pair may start at the region start or after `;`, `,` or inline WS.
+                let atBoundary = p == cue.end || u[p - 1] == semi || u[p - 1] == comma || isInlineWS(u[p - 1])
+                if atBoundary, let (v, e) = jsonValue(u, cue, at: p, limit: limit) {
+                    // 15c: drop trailing inline WS (an unbalanced value cut at `;` or a quote),
+                    // and skip a value with nothing in it but brackets and punctuation (`{}`).
+                    var b = e
+                    while b > v, isInlineWS(u[b - 1]) { b -= 1 }
+                    if (v..<b).contains(where: { isASCIIWord(u[$0]) || (u[$0] >= 0x80 && !isWS(u[$0])) }) {
+                        out.append(NSRange(location: v, length: b - v))
+                    }
+                    p = e
+                    pos = max(pos, e)
+                    continue
+                }
+                p += 1
+            }
+            pos = max(pos, p)
+        }
+        return out
+    }
+
+    /// Swift: 13b's region end test at one unit, outside a JSON value: a line end, the first WS
+    /// for rule 14's unquoted flag, or the header's own closing quote Q (as ``regionEnd``).
+    private static func regionCloses(_ u: [UInt16], _ cue: Cue, at i: Int) -> Bool {
+        if isLineBreak(u[i]) { return true }
+        if cue.bareWord { return isWS(u[i]) }
+        return quoteCloses(u, cue, at: i)
+    }
+
+    /// Swift: `u[i]` is the cue's Q, not right after a backslash, and the next unit is the end,
+    /// WS, `;` or a closer (13b).
+    private static func quoteCloses(_ u: [UInt16], _ cue: Cue, at i: Int) -> Bool {
+        guard let q = cue.quote, u[i] == q, i == 0 || u[i - 1] != backslash else { return false }
+        return i + 1 >= u.count || isWS(u[i + 1]) || u[i + 1] == semi || isCloser(u[i + 1])
+    }
+
+    /// Swift: 15a, a pair at `p` whose value is JSON: 1 to 256 name units, inline WS, `=` not
+    /// followed by `=`, inline WS, an optional `"`, then `{` or `[`. Returns the value's start
+    /// (the bracket) and its end (15b), or nil when the pair is not there.
+    private static func jsonValue(_ u: [UInt16], _ cue: Cue, at p: Int, limit: Int) -> (Int, Int)? {
+        let n = u.count
+        var j = p
+        while j < limit, j - p <= 256, isNameUnit(u[j]), !quoteCloses(u, cue, at: j) { j += 1 }
+        guard j > p, j - p <= 256 else { return nil }
+        while j < limit, isInlineWS(u[j]) { j += 1 }
+        guard j < limit, u[j] == eq, !(j + 1 < n && u[j + 1] == eq) else { return nil }
+        j += 1
+        while j < limit, isInlineWS(u[j]) { j += 1 }
+        if j + 1 < limit, u[j] == dq, u[j + 1] == 0x7B || u[j + 1] == 0x5B { j += 1 }
+        guard j < limit, u[j] == 0x7B || u[j] == 0x5B else { return nil }
+        return (j, jsonEnd(u, cue, from: j))
+    }
+
+    /// Swift: 15b, where a JSON value that opens at `v` ends: just after its matching close
+    /// bracket, counting `{` `[` against `}` `]` outside strings. A plain string opens with `"`
+    /// and a backslash escapes the next unit in it; a string written inside a string literal
+    /// (`document.cookie = "p={\"a\":1}"`) opens with `\"` and closes at a `"` after a run of
+    /// backslashes whose length leaves remainder 1 by 4 (`\"` closes; `\\\"` is an escaped quote
+    /// inside it). Unbalanced, it ends at the first of: a `;` outside a string, the header's own
+    /// closing quote Q when it is `'` or a backtick, outside a string (or, inside an escaped
+    /// string, an unescaped `"` that closes as 13b says), the first WS for rule 14's unquoted
+    /// flag, or a line end. A `"` outside a string always opens one, even when Q is `"`, so a
+    /// string that never closes runs to the line end (fails closed). It never ends at the next
+    /// cue's start.
+    private static func jsonEnd(_ u: [UInt16], _ cue: Cue, from v: Int) -> Int {
+        let n = u.count
+        let open1: UInt16 = 0x7B, open2: UInt16 = 0x5B, close1: UInt16 = 0x7D, close2: UInt16 = 0x5D
+        var depth = 0, i = v
+        var inString = false, escaped = false
+        while i < n {
+            let c = u[i]
+            if isLineBreak(c) { return i }
+            if inString {
+                if escaped {
+                    if c == backslash {
+                        var k = i
+                        while k < n, u[k] == backslash { k += 1 }
+                        if k < n, u[k] == dq, (k - i) % 4 == 1 { inString = false; i = k + 1 } else { i = k }
+                        continue
+                    }
+                    // An unescaped `"` ends the string literal itself, and with it the value.
+                    if c == dq, i + 1 >= n || isWS(u[i + 1]) || u[i + 1] == semi || isCloser(u[i + 1]) { return i }
+                } else {
+                    // A backslash escapes the next unit, but never a line end (rule 11).
+                    if c == backslash, i + 1 < n, !isLineBreak(u[i + 1]) { i += 2; continue }
+                    if c == dq { inString = false }
+                }
+                i += 1
+                continue
+            }
+            switch c {
+            case open1, open2:
+                depth += 1
+            case close1, close2:
+                depth -= 1
+                if depth == 0 { return i + 1 }
+            case dq:
+                inString = true; escaped = false
+            case backslash where i + 1 < n && u[i + 1] == dq:
+                inString = true; escaped = true
+                i += 2
+                continue
+            case semi:
+                return i
+            default:
+                if cue.bareWord, isWS(c) { return i }
+                if quoteCloses(u, cue, at: i) { return i }
+            }
+            i += 1
+        }
+        return n
     }
 
     /// Swift: rules 1 to 11 with rule 10b, and no rule 13, kept reachable so
