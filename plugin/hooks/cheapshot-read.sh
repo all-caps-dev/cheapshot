@@ -97,14 +97,21 @@ path=$(printf '%s' "$input" | jq -r '.tool_input.file_path // empty')
 # .cwd is absent), so they look at the file the Read will open (PR #21 review).
 cwd=$(printf '%s' "$input" | jq -r '.cwd // empty')
 case "$path" in /*) rpath="$path" ;; *) rpath="${cwd:-$PWD}/$path" ;; esac
-# A symlink is typed by its target, as the binary types it (CHE-253), so x.png -> big.pdf gets the
-# PDF budget and page probe, and shot.png -> notes.txt is left to the Read. A dangling link, or a
-# readlink without -f, falls back to the name, as the binary does.
-tname="$path"
+# The Read goes by the name it was given, so the name decides whether the hook runs. A link's
+# target can only move it from the image budget to the PDF one (CHE-253): x.png -> big.pdf gets
+# the page probe and its cap. Any other target keeps the name's type, text-named ones included: a
+# target's name says nothing sure about its bytes (payload.json can be a PNG, clip.ts is not text
+# to the binary), and the binary, which types the link by its target, still reads real text as
+# text, so the deny carries that text. The extension is taken from the last path component only,
+# so a dotted folder (my.project/blob) is not mistaken for one. A dangling link, or a readlink
+# without -f, keeps the name too.
+b="${path##*/}"; ext=
+case "$b" in *.*) ext=$(printf '%s' "${b##*.}" | tr 'A-Z' 'a-z') ;; esac
 if [ -L "$rpath" ]; then
-  t=$(readlink -f -- "$rpath" 2>/dev/null) && [ -n "$t" ] && tname="$t"
+  t=$(readlink -f -- "$rpath" 2>/dev/null) || t=
+  tb="${t##*/}"
+  case "$tb" in *.[Pp][Dd][Ff]) ext=pdf ;; esac
 fi
-ext=$(printf '%s' "${tname##*.}" | tr 'A-Z' 'a-z')
 # The same image types `cheapshot allow` strips (NOV-117), so an allowed HEIC is rewritten too.
 case "$ext" in png|jpg|jpeg|webp|gif|heic|heif|tif|tiff|bmp|pdf) ;; *) exit 0 ;; esac
 if [ "$ext" = pdf ]; then budget=$pdf_budget; deadline=$((start + budget)); fi

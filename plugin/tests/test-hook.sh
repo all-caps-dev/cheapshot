@@ -344,21 +344,27 @@ dec=$(printf '%s' "$out" | jq -r '.hookSpecificOutput // empty')
 [ -z "$dec" ] && pass "42 page pdf passes through" || fail "42 page pdf passes through: $out"
 grep -q 'pages' "$err" && grep -q '42' "$err" && pass "big pdf hint names the page count and pages" || fail "big pdf hint: $(cat "$err")"
 
-# 8b. CHE-253: a symlink is typed by its target, as the binary types it. An image-named link to a
-# PDF gets the page probe; an image-named link to a text file is left to the Read.
+grep -q -- '--all-rules --session s1 --json --stats' "$FAKE_LOG" && fail "big pdf never fully run" || pass "big pdf never fully run"
+# Ruling 2: the hint is a systemMessage on stdout and names the Bash escape hatch.
+msg=$(printf '%s' "$out" | jq -r '.systemMessage // empty')
+case "$msg" in *"42"*"--all-rules --pages 1-5 /tmp/report.pdf"*"unknown option --all-rules"*) pass "big pdf systemMessage names --all-rules --pages 1-5 and the old-binary fallback";; *) fail "big pdf systemMessage: $out";; esac
+
+# 8b. CHE-253: an image-named link to a PDF gets the page probe. Any other target, text-named or
+# with no extension, keeps the name's type: the Read opens the link as an image, so the hook runs.
 fresh
 : > "$TMPDIR/big.pdf"; ln -s "$TMPDIR/big.pdf" "$TMPDIR/x.png"
 input "$TMPDIR/x.png" | FAKE_PAGES=42 run_hook >/dev/null 2>&1
 grep -q -- "--pages 1-1 $TMPDIR/x.png" "$FAKE_LOG" && pass "pdf behind an image-named link gets the page probe" || fail "pdf behind an image-named link: $(cat "$FAKE_LOG")"
 fresh
 printf 'notes' > "$TMPDIR/notes.txt"; ln -s "$TMPDIR/notes.txt" "$TMPDIR/shot.png"
-o=$(input "$TMPDIR/shot.png" | run_hook 2>/dev/null)
-[ -z "$o" ] && [ ! -s "$FAKE_LOG" ] && pass "text behind an image-named link is left to the Read" || fail "text behind an image-named link: out=$o log=$(cat "$FAKE_LOG")"
-grep -q -- '--all-rules --session s1 --json --stats' "$FAKE_LOG" && fail "big pdf never fully run" || pass "big pdf never fully run"
-# Ruling 2: the hint is a systemMessage on stdout and names the Bash escape hatch.
-msg=$(printf '%s' "$out" | jq -r '.systemMessage // empty')
-case "$msg" in *"42"*"--all-rules --pages 1-5 /tmp/report.pdf"*"unknown option --all-rules"*) pass "big pdf systemMessage names --all-rules --pages 1-5 and the old-binary fallback";; *) fail "big pdf systemMessage: $out";; esac
-
+input "$TMPDIR/shot.png" | run_hook >/dev/null 2>&1
+[ -s "$FAKE_LOG" ] && ! grep -q -- "--pages" "$FAKE_LOG" && pass "a text-named target behind an image-named link still runs the hook (image budget, no page probe)" || fail "text-named target skipped the hook"
+# A target the hook cannot place keeps the link name's type: the Read would open shot2.png as an
+# image, so the hook must still run (pre-push review of CHE-253).
+fresh
+mkdir -p "$TMPDIR/store.d"; printf 'px' > "$TMPDIR/store.d/blob"; ln -s "$TMPDIR/store.d/blob" "$TMPDIR/shot2.png"
+input "$TMPDIR/shot2.png" | run_hook >/dev/null 2>&1
+[ -s "$FAKE_LOG" ] && ! grep -q -- "--pages" "$FAKE_LOG" && pass "an image-named link to an extensionless file still runs the hook (image budget, no page probe)" || fail "extensionless target skipped the hook"
 # 9. binary failure on an image: denied in default mode too (NOV-160), the reason and the fix on
 # stderr and in the systemMessage, nothing recorded as a pass-through
 fresh
