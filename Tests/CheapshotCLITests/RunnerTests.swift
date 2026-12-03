@@ -77,6 +77,152 @@ final class RunnerTests: XCTestCase {
         return png
     }
 
+    // MARK: - text files in the file lane (CS-13)
+
+    static let fakeMail = "jane.doe" + "@example.com"
+
+    /// A text file named on the command line is read as text now, and goes through the same
+    /// redaction as --text: the secret never reaches stdout.
+    func testTextFileInTheFileLaneIsRedacted() async throws {
+        let url = tmp.appendingPathComponent("notes.txt")
+        try "mail \(Self.fakeMail)\nacct 12345678\n".write(to: url, atomically: true, encoding: .utf8)
+        let r = await run([url.path])
+        XCTAssertEqual(r.code, 0, r.err)
+        XCTAssertEqual(r.out, "mail [EMAIL]\nacct [BANK_ACCT]\n")
+        XCTAssertFalse(r.out.contains(Self.fakeMail))
+        XCTAssertTrue(try ledgerEntries().isEmpty, "text has no ledger mode, as --text writes none")
+    }
+
+    /// The --json entry has the --text shape, and its redaction counts are the --text lane's.
+    func testTextFileInTheFileLaneMatchesTheTextLaneJSON() async throws {
+        let url = tmp.appendingPathComponent("notes.md")
+        try "mail \(Self.fakeMail)\n".write(to: url, atomically: true, encoding: .utf8)
+        let lane = try json(await run(["--json", url.path]).out)
+        let text = try json(await run(["--json", "--text", url.path]).out)
+        let a = try XCTUnwrap((lane["results"] as? [[String: Any]])?.first)
+        let b = try XCTUnwrap((text["results"] as? [[String: Any]])?.first)
+        XCTAssertEqual(a["text"] as? String, b["text"] as? String)
+        XCTAssertEqual(a["redactions"] as? [String: Int], b["redactions"] as? [String: Int])
+        XCTAssertEqual(a["text_tokens"] as? Int, b["text_tokens"] as? Int)
+        XCTAssertEqual(lane["text_tokens"] as? Int, text["text_tokens"] as? Int)
+    }
+
+    /// --raw is the only way to see the text as written, the same as for an image.
+    func testTextFileInTheFileLaneRawIsVerbatim() async throws {
+        let url = tmp.appendingPathComponent("notes.txt")
+        try "mail \(Self.fakeMail)\n".write(to: url, atomically: true, encoding: .utf8)
+        let r = await run(["--raw", url.path])
+        XCTAssertEqual(r.out, "mail \(Self.fakeMail)\n")
+    }
+
+    /// A text file that is not UTF-8 fails as one input: exit 1, an error entry, nothing printed.
+    func testNonUTF8TextFileInTheFileLaneIsAnErrorEntry() async throws {
+        let url = tmp.appendingPathComponent("bad.txt")
+        // Not UTF-8 and no UTF-16 mark (ff fe 41 00 is now UTF-16 "A", CHE-255).
+        try Data([0x41, 0xff, 0x80, 0x41]).write(to: url)
+        let r = await run(["--json", url.path])
+        XCTAssertEqual(r.code, 1)
+        let entry = try XCTUnwrap((try json(r.out)["results"] as? [[String: Any]])?.first)
+        XCTAssertEqual(entry["error"] as? String, "cannot read text")
+    }
+
+    /// A UTF-16 file with a byte order mark reads in the file lane like UTF-8 text (CHE-255),
+    /// with the mark dropped.
+    func testUTF16TextFileInTheFileLaneIsDecoded() async throws {
+        let txt = tmp.appendingPathComponent("export.txt")
+        try (Data([0xff, 0xfe]) + XCTUnwrap("mail \(Self.fakeMail)\r\n".data(using: .utf16LittleEndian))).write(to: txt)
+        let r = await run(["--json", txt.path])
+        XCTAssertEqual(r.code, 0, r.err)
+        let entry = try XCTUnwrap((try json(r.out)["results"] as? [[String: Any]])?.first)
+        XCTAssertNil(entry["error"])
+        XCTAssertEqual((entry["text"] as? String)?.hasPrefix("mail [EMAIL]"), true, "\(entry)")
+        XCTAssertFalse(r.out.contains(Self.fakeMail), r.out)
+    }
+
+    /// --text <file> reads the same bytes as the file lane, so a UTF-16 file with a mark that macOS
+    /// does not type as text (a `.ts` file) still has a lane (CHE-255 bot review). Stdin stays UTF-8.
+    func testUTF16FileInTheTextLaneIsDecoded() async throws {
+        let ts = tmp.appendingPathComponent("config.ts")
+        try (Data([0xfe, 0xff]) + XCTUnwrap("mail \(Self.fakeMail)\n".data(using: .utf16BigEndian))).write(to: ts)
+        let r = await run(["--json", "--text", ts.path])
+        XCTAssertEqual(r.code, 0, r.err)
+        let entry = try XCTUnwrap((try json(r.out)["results"] as? [[String: Any]])?.first)
+        XCTAssertEqual(entry["text"] as? String, "mail [EMAIL]")
+        XCTAssertFalse(r.out.contains(Self.fakeMail), r.out)
+    }
+
+    /// The MCP server passes --no-text-files (PR #116 review): a model's tool call must not turn
+    /// cheapshot into a reader for every text file it can open. A text name then goes to the image
+    /// decoder as it did before CS-13, and fails as an image the decoder could not open.
+    func testNoTextFilesKeepsTextOutOfTheFileLane() async throws {
+        let url = tmp.appendingPathComponent("credentials.json")
+        try "{\"mail\": \"\(Self.fakeMail)\"}\n".write(to: url, atomically: true, encoding: .utf8)
+        let r = await run(["--json", "--no-text-files", url.path])
+        XCTAssertEqual(r.code, 1)
+        XCTAssertFalse(r.out.contains("mail"), r.out)
+        let entry = try XCTUnwrap((try json(r.out)["results"] as? [[String: Any]])?.first)
+        XCTAssertEqual(entry["error"] as? String, "cannot read image")
+        XCTAssertNil(entry["text"])
+        let plain = await run(["--no-text-files", url.path])
+        XCTAssertEqual(plain.code, 1)
+        XCTAssertEqual(plain.out, "")
+        XCTAssertTrue(plain.err.contains("cannot read \(url.path)"), plain.err)
+    }
+
+    /// An image saved under a text name still reads by its bytes with --no-text-files, so the MCP
+    /// loses nothing it could read before.
+    func testNoTextFilesStillReadsAnImageUnderATextName() async throws {
+        let png = try makeBlankPNG(name: "b.png")
+        let shot = tmp.appendingPathComponent("shot.txt")
+        try FileManager.default.copyItem(at: png, to: shot)
+        let r = await run(["--json", "--no-text-files", "--no-ledger", shot.path])
+        XCTAssertEqual(r.code, 0, r.err)
+        let entry = try XCTUnwrap((try json(r.out)["results"] as? [[String: Any]])?.first)
+        XCTAssertNotNil(entry["ocr_status"], "an image entry, not a text one")
+        XCTAssertNil(entry["error"])
+    }
+
+    /// With --no-text-files a text name counts as an image in the --stats noun, since that is the
+    /// reader it gets.
+    func testNoTextFilesStatsNounCountsTextNamesAsImages() async throws {
+        let txt = tmp.appendingPathComponent("a.txt")
+        try "hello\n".write(to: txt, atomically: true, encoding: .utf8)
+        let r = await run(["--stats", "--no-ledger", "--no-text-files", txt.path])
+        XCTAssertTrue(r.err.contains(" image(s) "), r.err)
+    }
+
+    /// --stats names the kinds it was given.
+    func testStatsNounForTextAndMixedRuns() async throws {
+        let txt = tmp.appendingPathComponent("a.txt")
+        try "hello\n".write(to: txt, atomically: true, encoding: .utf8)
+        let one = await run(["--stats", txt.path])
+        XCTAssertTrue(one.err.contains(" text(s) "), one.err)
+        let png = try makeBlankPNG(name: "b.png")
+        let mixed = await run(["--stats", "--no-ledger", txt.path, png.path])
+        XCTAssertTrue(mixed.err.contains(" input(s) "), mixed.err)
+        // A name with no type is read as an image, so it counts as one in the noun.
+        let bare = tmp.appendingPathComponent("capture")
+        try FileManager.default.copyItem(at: png, to: bare)
+        let unknown = await run(["--stats", "--no-ledger", bare.path, txt.path])
+        XCTAssertTrue(unknown.err.contains(" input(s) "), unknown.err)
+    }
+
+    /// The --stats savings line measures what OCR saved, as the ledger does: a text file has no
+    /// image cost, so its tokens never eat into the images' savings.
+    func testStatsSavingsLeaveTextFilesOut() async throws {
+        let txt = tmp.appendingPathComponent("a.txt")
+        try "hello there, a few words of plain text\n".write(to: txt, atomically: true, encoding: .utf8)
+        let png = try makeBlankPNG(name: "b.png")
+        func tokens(_ err: String) -> String? {
+            guard let m = err.firstMatch(of: #/(\d+) image tokens -> (\d+) text tokens/#) else { return nil }
+            return "\(m.1) -> \(m.2)"
+        }
+        let alone = await run(["--stats", "--no-ledger", png.path])
+        let mixed = await run(["--stats", "--no-ledger", png.path, txt.path])
+        XCTAssertNotNil(tokens(alone.err), alone.err)
+        XCTAssertEqual(tokens(mixed.err), tokens(alone.err), mixed.err)
+    }
+
     func testMissingFileIsAnErrorEntryAndExit1() async throws {
         let r = await run(["--json", "missing.png"])
         XCTAssertEqual(r.code, 1)

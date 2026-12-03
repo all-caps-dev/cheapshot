@@ -6,12 +6,12 @@ import { ocrArgs, videoArgs, ledgerArgs, PAGE_CAP, rawAllowed } from "../src/arg
 const OPTED_IN = { CHEAPSHOT_ALLOW_RAW: "1" };
 
 test("ocr: paths with defaults", () => {
-  assert.deepEqual(ocrArgs({ paths: ["/tmp/a.png", "/tmp/b.jpg"] }), ["--json", "--all-rules", "/tmp/a.png", "/tmp/b.jpg"]);
+  assert.deepEqual(ocrArgs({ paths: ["/tmp/a.png", "/tmp/b.jpg"] }), ["--json", "--all-rules", "--no-text-files", "/tmp/a.png", "/tmp/b.jpg"]);
 });
 
 test("ocr: raw, min_confidence, pages", () => {
   assert.deepEqual(ocrArgs({ paths: ["/tmp/r.pdf"], raw: true, min_confidence: 0.5, pages: "3-5" }, OPTED_IN),
-    ["--json", "--all-rules", "--raw", "--min-conf", "0.5", "--pages", "3-5", "/tmp/r.pdf"]);
+    ["--json", "--all-rules", "--raw", "--min-conf", "0.5", "--pages", "3-5", "--no-text-files", "/tmp/r.pdf"]);
 });
 
 test("ocr: newest with dir and count", () => {
@@ -64,7 +64,7 @@ test("ocr: a path that starts with a dash is refused", () => {
 // path from parsing as a flag.
 test("ocr: paths are sent without an end-of-options marker", () => {
   const args = ocrArgs({ paths: ["/tmp/a.png", "/tmp/b.jpg"] });
-  assert.deepEqual(args, ["--json", "--all-rules", "/tmp/a.png", "/tmp/b.jpg"]);
+  assert.deepEqual(args, ["--json", "--all-rules", "--no-text-files", "/tmp/a.png", "/tmp/b.jpg"]);
   assert.ok(!args.includes("--"), "older binaries reject --");
   assert.ok(!args.includes("--raw"), "redaction stays on by default");
 });
@@ -101,7 +101,7 @@ test("raw: refused unless CHEAPSHOT_ALLOW_RAW=1 is in the server environment", (
 });
 
 test("raw: false or absent never needs the opt-in", () => {
-  assert.deepEqual(ocrArgs({ paths: ["/tmp/a.png"], raw: false }, {}), ["--json", "--all-rules", "/tmp/a.png"]);
+  assert.deepEqual(ocrArgs({ paths: ["/tmp/a.png"], raw: false }, {}), ["--json", "--all-rules", "--no-text-files", "/tmp/a.png"]);
   assert.deepEqual(videoArgs({ path: "/tmp/s.mp4" }, {}), ["--json", "--all-rules", "--video", "/tmp/s.mp4"]);
 });
 
@@ -120,5 +120,17 @@ test("ocr: an explicit pages range wider than the cap is refused (audit P1 #5)",
   assert.throws(() => ocrArgs({ paths: ["/tmp/r.pdf"], pages: "1-500" }), /500 pages/);
   // Exactly the cap is fine, wherever it starts.
   assert.deepEqual(ocrArgs({ paths: ["/tmp/r.pdf"], pages: "31-50" }),
-    ["--json", "--all-rules", "--pages", "31-50", "/tmp/r.pdf"]);
+    ["--json", "--all-rules", "--pages", "31-50", "--no-text-files", "/tmp/r.pdf"]);
+});
+
+// PR #116 review: a text reader in the CLI must not widen what the model's tool call can read.
+// Every paths read passes --no-text-files, raw or not, so .txt/.json/source names go to the image
+// decoder and fail as before. --newest only picks image and PDF names, so it needs no flag.
+test("args: every paths read passes --no-text-files, right before the paths", () => {
+  for (const a of [ocrArgs({ paths: ["/tmp/a.json"] }, {}),
+                   ocrArgs({ paths: ["/tmp/a.png"], raw: true, pages: "1-2" }, OPTED_IN)]) {
+    assert.equal(a[a.indexOf("--no-text-files") + 1], a[a.length - 1]);
+  }
+  assert.ok(!ocrArgs({ newest: { dir: "/tmp/shots" } }, {}).includes("--no-text-files"));
+  assert.ok(!videoArgs({ path: "/tmp/s.mp4" }, {}).includes("--no-text-files"));
 });

@@ -115,6 +115,41 @@ final class RulesFlagsTests: XCTestCase {
         XCTAssertEqual(try json(line)["rules_off"] as? Int, n)
     }
 
+    /// CHE-15 done-when: a rules.json with a preset and two toggled-off rules changes CLI output
+    /// accordingly. The preset alone turns EMAIL off; the two toggles then turn off SECRET and
+    /// URL_CREDS, which secrets-only keeps on. OP_REF is a credential nobody switched off, so it
+    /// still masks. Values are made-up and not secret-shaped.
+    func testPresetAndTwoToggledOffRulesChangeOutput() async throws {
+        let input = "mail ryan@example.com password=hunter2x9q db https://bob:pw4x9@db.example.com ref op://Dev/app/field"
+        let presetOnly = try file("p.json", #"{"version": 2, "preset": "secrets-only"}"#)
+        let toggled = try file("t.json", #"{"version": 2, "preset": "secrets-only", "disabled": ["SECRET", "URL_CREDS"]}"#)
+        let n = Self.secretsOnlyOff.count
+
+        // The preset alone: only the non-credential rules are off.
+        let p = await run(["--rules", presetOnly, "--text", "-"], stdin: input)
+        XCTAssertEqual(p.code, 0)
+        XCTAssertEqual(p.out, "mail ryan@example.com password=[SECRET] db https://[URL_CREDS]@db.example.com ref [OP_REF]\n")
+
+        // Preset plus two toggles: those two credentials pass through as well, the rest still mask.
+        let t = await run(["--rules", toggled, "--json", "--text", "-"], stdin: input)
+        XCTAssertEqual(t.code, 0)
+        XCTAssertEqual(t.err, "cheapshot: \(n + 2) built-in rules are off (preset secrets-only)\n")
+        let j = try json(t.out)
+        let text = try XCTUnwrap((j["results"] as? [[String: Any]])?.first?["text"] as? String)
+        XCTAssertEqual(text, "mail ryan@example.com password=hunter2x9q db https://bob:pw4x9@db.example.com ref [OP_REF]")
+        let mark = try XCTUnwrap(j["rules"] as? [String: Any])
+        XCTAssertEqual(mark["preset"] as? String, "secrets-only")
+        // Exact array, catalog order: a reorder or a duplicate fails here, not only a missing name.
+        let off = Set(Self.secretsOnlyOff + ["SECRET", "URL_CREDS"])
+        XCTAssertEqual(mark["disabled"] as? [String], RuleCatalog.names.filter { off.contains($0) })
+
+        // The ledger counts both toggles on top of the preset.
+        let f = await run(["--rules", toggled, try textPDF()])
+        XCTAssertEqual(f.code, 0, f.err)
+        let line = try XCTUnwrap(try ledgerLines().last)
+        XCTAssertEqual(try json(line)["rules_off"] as? Int, n + 2)
+    }
+
     func testPresetFlagWithNoFile() async throws {
         let r = await run(["--preset", "secrets-only", "--json", "--text", "-"], stdin: sample)
         XCTAssertEqual(r.code, 0)

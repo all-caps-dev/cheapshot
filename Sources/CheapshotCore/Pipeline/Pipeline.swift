@@ -8,6 +8,7 @@
 // results into its text or --json output, the app into a window.
 import Foundation
 import CoreGraphics
+import UniformTypeIdentifiers
 
 public enum Pipeline {
 
@@ -179,8 +180,17 @@ public enum Pipeline {
     public enum ReadError: Error, Equatable, CustomStringConvertible {
         /// The file or bytes are not an image ImageLoader can decode.
         case unreadableImage
+        /// ``kind(ofPath:)`` found no content type it reads and the image decoder could not open
+        /// the file either (``read(path:redaction:minConfidence:pages:forceOCR:)``).
+        case unknownType
+        /// A text-typed file that is neither UTF-8 nor UTF-16 with a byte order mark.
+        case unreadableText
         public var description: String {
-            switch self { case .unreadableImage: return "cannot read image" }
+            switch self {
+            case .unreadableImage: return "cannot read image"
+            case .unknownType: return "unknown file type"
+            case .unreadableText: return "cannot read text"
+            }
         }
     }
 
@@ -489,6 +499,122 @@ public enum Pipeline {
         let doc = redactPages(read, matching: text, with: redaction)
         return PDFRead(document: doc, text: text, report: report, imageTokens: it, textTokens: Tokens.text(text),
                        redacted: redaction.isRedacting)
+    }
+
+    // MARK: - one entry point: which reader
+
+    /// What a path holds, from its content type. This is the CLI's rule in one place: a `.pdf`
+    /// name is a PDF, an image type is an image, a text type is text (the CLI's --text lane), and
+    /// anything else is unknown.
+    ///
+    /// The type comes from the name, not from sniffing the bytes, which is what the CLI has always
+    /// done (its file lane chose PDFs by `.pdf`). A file with no extension, or one whose extension
+    /// the system does not know, is nil here; ``read(path:redaction:minConfidence:pages:forceOCR:)``
+    /// still offers it to the image decoder, as the CLI did, and calls it unknown only when that
+    /// fails. A text name whose bytes are not UTF-8 is offered to the decoder the same way. A name that says image stays an image read even when the bytes are not one: that
+    /// read then fails with ``ReadError/unreadableImage`` instead of falling through to text,
+    /// which is how a junk.png has always failed.
+    public enum InputKind: Equatable {
+        case image, pdf, text
+    }
+
+    public static func kind(ofPath path: String) -> InputKind? {
+        let ext = (path as NSString).pathExtension.lowercased()
+        guard !ext.isEmpty, let type = UTType(filenameExtension: ext) else { return nil }
+        if type.conforms(to: .pdf) { return .pdf }
+        if type.conforms(to: .image) { return .image }
+        if type.conforms(to: .text) { return .text }
+        return nil
+    }
+
+    /// What ``read(path:redaction:minConfidence:pages:forceOCR:)`` read.
+    public enum ReadResult {
+        case image(ImageRead)
+        case pdf(PDFRead)
+        case text(TextRead)
+    }
+
+    /// The one entry point: reads `path` with the reader its content type calls for, so a caller
+    /// cannot pick the wrong one and the apps cannot drift from the CLI. A name with no known type
+    /// that the image decoder cannot open either throws ``ReadError/unknownType``; it is never read
+    /// as text just because nothing else fit.
+    ///
+    /// `pages` and `forceOCR` apply to a PDF and are ignored for the other kinds, the way the CLI
+    /// refuses `--pages` on anything else before it gets here.
+    ///
+    /// `textFiles: false` takes the text reader out (the CLI's `--no-text-files`, which the MCP
+    /// server always passes): a text name then goes to the image decoder like a name with no
+    /// type, as every read did before CS-13, so a model's tool call cannot read source or config.
+    public static func read(path: String, redaction: Redaction, minConfidence: Float,
+                            pages: ClosedRange<Int>? = nil, forceOCR: Bool = false,
+                            textFiles: Bool = true) throws -> ReadResult {
+        var kind = kind(ofPath: path)
+        if kind == .text && !textFiles { kind = nil }
+        switch kind {
+        case .image:
+            return .image(try readImage(path: path, redaction: redaction, minConfidence: minConfidence))
+        case .pdf:
+            return .pdf(try readPDF(url: URL(fileURLWithPath: path), pages: pages,
+                                    minConfidence: minConfidence, forceOCR: forceOCR, redaction: redaction))
+        case .text:
+            // An image saved under a text name (shot.txt) has always read by its bytes in the CLI,
+            // so bytes that are neither UTF-8 nor BOM-marked UTF-16 go to the image decoder before
+            // the read gives up. Both readers redact; the text error stands when the decoder
+            // cannot open them either.
+            do { return .text(try readTextFile(path: path, redaction: redaction)) }
+            catch ReadError.unreadableText {
+                do { return .image(try readImage(path: path, redaction: redaction, minConfidence: minConfidence)) }
+                catch ReadError.unreadableImage { throw ReadError.unreadableText }
+            }
+        case nil:
+            // The CLI has always handed a name that is not a PDF to the image decoder, which goes
+            // by the bytes, so an image saved with no extension (or one the system has no type
+            // for) still reads. Anything the decoder cannot open is unknown: it is never read as
+            // text just because nothing else fit.
+            do { return .image(try readImage(path: path, redaction: redaction, minConfidence: minConfidence)) }
+            catch ReadError.unreadableImage { throw ReadError.unknownType }
+        }
+    }
+
+    /// Redacts a text file, or throws ``ReadError/unreadableText`` when it is not text. UTF-8 is
+    /// the default; a file that opens with a UTF-16 byte order mark (FF FE little-endian, FE FF
+    /// big-endian, as Windows tools write) is decoded as UTF-16 (CHE-255). UTF-16 with no mark is
+    /// not guessed at. The CLI's --text lane decodes a file the same way, through ``decodeText(_:)``.
+    public static func readTextFile(path: String, redaction: Redaction) throws -> TextRead {
+        guard let data = FileManager.default.contents(atPath: path),
+              let raw = decodeText(data) else { throw ReadError.unreadableText }
+        return readText(raw, redaction: redaction)
+    }
+
+    /// UTF-16 when the bytes open with a mark and the rest is well-formed 16-bit units, otherwise
+    /// UTF-8. Nil when neither fits.
+    public static func decodeText(_ data: Data) -> String? {
+        // A UTF-32LE mark (FF FE 00 00) opens with the UTF-16LE one; read as UTF-16 it would be
+        // NUL-interleaved text that redaction patterns cannot match, so it is refused.
+        if data.starts(with: [0xff, 0xfe, 0x00, 0x00]) { return nil }
+        let marks: [([UInt8], Bool)] = [([0xff, 0xfe], true), ([0xfe, 0xff], false)]
+        for (mark, littleEndian) in marks where data.starts(with: mark) {
+            let body = Array(data.dropFirst(mark.count))
+            // An odd tail is not UTF-16; fall through to UTF-8, which rejects a leading FF or FE.
+            guard body.count % 2 == 0 else { break }
+            let units = stride(from: 0, to: body.count, by: 2).map { i -> UInt16 in
+                littleEndian ? UInt16(body[i]) | UInt16(body[i + 1]) << 8
+                             : UInt16(body[i]) << 8 | UInt16(body[i + 1])
+            }
+            // Decode by hand so a lone surrogate fails on every platform instead of turning
+            // into U+FFFD, which some Foundation builds do.
+            var scalars = String.UnicodeScalarView()
+            var parser = Unicode.UTF16.ForwardParser()
+            var iterator = units.makeIterator()
+            while true {
+                switch parser.parseScalar(from: &iterator) {
+                case .valid(let encoded): scalars.append(Unicode.UTF16.decode(encoded))
+                case .emptyInput: return String(scalars)
+                case .error: return nil
+                }
+            }
+        }
+        return String(data: data, encoding: .utf8)
     }
 
     // MARK: - totals and the ledger
