@@ -57,7 +57,7 @@ final class LedgerMigrationTests: XCTestCase {
         XCTAssertEqual(entries.last?.mode, "video")
     }
 
-    /// CHE-241: Windows PowerShell 5.1, Excel and older Notepad save UTF-8 with a leading BOM
+    /// CHE-241: Windows PowerShell 5.1 (`-Encoding utf8`), Excel and older Notepad save UTF-8 with a leading BOM
     /// (EF BB BF). It used to survive the read and land in the first entry's timestamp as U+FEFF.
     func testUTF8BOMIsNotKeptInTheFirstTimestamp() throws {
         let tsv = tmp.appendingPathComponent("tsv")

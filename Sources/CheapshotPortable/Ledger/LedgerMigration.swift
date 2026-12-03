@@ -54,7 +54,7 @@ extension Ledger {
     /// Windows line ends and imported 0 lines from it (CHE-174). isNewline matches "\n", "\r\n"
     /// and a lone "\r" alike.
     ///
-    /// A file saved by Windows PowerShell 5.1, Excel or older Notepad starts with a UTF-8 BOM.
+    /// A file saved by Windows PowerShell 5.1 (`-Encoding utf8`), Excel or older Notepad starts with a UTF-8 BOM.
     /// Left in, it would sit in the first entry's timestamp as U+FEFF (CHE-241), so one leading
     /// U+FEFF is dropped here. A U+FEFF anywhere else (a second one, the start of a later line or
     /// field) is left as it is.
