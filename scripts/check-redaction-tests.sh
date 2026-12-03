@@ -26,7 +26,7 @@ executed=$(sed -n 's/.*Executed \([0-9][0-9]*\) tests\{0,1\},.*/\1/p' "$log" | s
 # XCTest names the case "-[Module.GoldenTests testGoldenCases]" on macOS and
 # "GoldenTests.testGoldenCases" on Windows and Linux; accept both.
 if grep -Eq "Test Case '.*GoldenTests[ .]testGoldenCases\]?' passed" "$log"; then golden=yes; else golden=no; fi
-counts=$(floors_short "$floors" "$log")
+counts=$(floors_short "$floors" "$log" scripts/test-floors/redaction)
 rm -f "$log"
 printf '%s\n' "$counts" | sed '$d'
 short=$(printf '%s\n' "$counts" | sed -n '$s/^short://p')

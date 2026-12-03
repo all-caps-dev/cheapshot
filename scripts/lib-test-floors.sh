@@ -45,17 +45,20 @@ suite_count() {
     END { print best + 0 }' "$2"
 }
 
-# floors_short <floors list> <log>: prints each suite's count against its floor, then a last line
-# "short: <suites under their floor>" (empty after the colon when none is). A suite over its floor
-# gets a note: until the floor is raised, its extra tests can be deleted without failing the gate.
+# floors_short <floors list> <log> [<floor dir>]: prints each suite's count against its floor, then
+# a last line "short: <suites under their floor>" (empty after the colon when none is). With a
+# floor dir, a suite over its floor also prints a GitHub ::warning:: (shown on the PR's checks
+# page): until the floor is raised, its extra tests can be deleted without failing the gate. A
+# caller passes no dir where its floors are not this platform's count (the portable gate on macOS).
 floors_short() {
   short=""
   while read -r suite floor; do
     [ -n "$suite" ] || continue
     ran=$(suite_count "$suite" "$2")
-    note=""
-    [ "$ran" -le "$floor" ] || note=" (over: raise the floor to $ran to guard the new tests)"
-    echo "   $suite: ran $ran, floor $floor$note"
+    echo "   $suite: ran $ran, floor $floor"
+    if [ -n "${3:-}" ] && [ "$ran" -gt "$floor" ]; then
+      echo "::warning::$suite ran $ran tests, floor $floor. If this PR added tests to it, raise $3/$suite to guard them."
+    fi
     [ "$ran" -ge "$floor" ] || short="$short $suite($ran<$floor)"
   done <<EOF
 $1

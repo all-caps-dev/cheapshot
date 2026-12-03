@@ -56,6 +56,9 @@ r=scripts/check-redaction-tests.sh
 golden="-[CheapshotPortableTests.GoldenTests testGoldenCases]"
 make_log redaction "$golden" none;                     expect pass "every suite at its floor" $r
 make_log redaction "$golden" RedactorTests:+3;          expect pass "a suite over its floor (floors are minimums)" $r
+/usr/bin/grep -q '^::warning::RedactorTests ran 35 tests, floor 32\. .*scripts/test-floors/redaction/RedactorTests' "$stub/out" || { echo "FAIL: a redaction suite over its floor printed no ::warning::"; fail=1; }
+make_log redaction "$golden" none;                     expect pass "every suite at its floor, again" $r
+if /usr/bin/grep -q '::warning::' "$stub/out"; then echo "FAIL: a ::warning:: with every suite at its floor"; fail=1; fi
 make_log redaction "$golden" RedactorTests:-1;          expect fail "a suite one under its floor" $r
 make_log redaction "$golden" IPAddressTests:drop;       expect fail "a whole suite missing" $r
 make_log redaction "$golden" none;                      expect fail "swift test exited 1" $r 1
@@ -66,6 +69,8 @@ p=scripts/check-redact-portable-tests.sh
 gate="-[CheapshotPortableTests.RedactOutcomeTests testNoWritableOutcomeWithoutAllThreeGates]"
 make_log redact-portable "$gate" none;                        expect pass "every suite at its floor" $p
 make_log redact-portable "$gate" OutputNamingTests:+2;        expect pass "a suite over its floor (floors are minimums)" $p
+# On macOS (the stub uname) the portable floors leave out the Apple-only tests: no warning there.
+if /usr/bin/grep -q '::warning::' "$stub/out"; then echo "FAIL: the portable gate warned on macOS"; fail=1; fi
 make_log redact-portable "$gate" OutputNamingTests:-1;        expect fail "a suite one under its floor" $p
 make_log redact-portable "$gate" FlatPDFWriterTests:drop;     expect fail "a whole suite missing" $p
 make_log redact-portable "$gate" none;                        expect fail "swift test exited 1" $p 1
