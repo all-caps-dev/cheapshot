@@ -15,8 +15,8 @@ final class ScratchPathTests: XCTestCase {
                      environment: environment, home: "/nonexistent-cheapshot-home", isInteractive: false)
     }
 
-    /// The hook resolves ${TMPDIR:-/tmp}, so an unset or empty TMPDIR must land on /tmp, and a
-    /// set one is used as given, trailing slash included.
+    /// The hook resolves ${TMPDIR:-/tmp}, so an unset or empty TMPDIR must land on /tmp. A set one
+    /// is used as the base; a trailing slash collapses, which names the same file as the hook's "$tmp/".
     func testAllowFileFallsBackToTmpWhenTMPDIRIsUnsetOrEmpty() {
         XCTAssertEqual(CLI.allowFile(io(tmpdir: nil)).path, "/tmp/cheapshot-allow")
         XCTAssertEqual(CLI.allowFile(io(tmpdir: "")).path, "/tmp/cheapshot-allow")
