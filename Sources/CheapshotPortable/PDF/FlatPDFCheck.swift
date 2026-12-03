@@ -106,18 +106,20 @@ public enum FlatPDFCheck {
         case word(String)    // number, keyword, true, false, null
         case open, close     // [ ]
         case dictOpen, dictClose
-        case string          // literal or hex; its contents do not matter here
-        case badString       // unclosed, or a hex string with a non-hex character
+        case string          // a well-formed hex string; its contents do not matter here
+        case badString       // any literal string, or an unclosed or non-hex hex string
     }
 
-    /// True when a content stream holds an inline image operator (BI, ID or EI).
-    static func hasInlineImage(_ body: [UInt8]) -> Bool {
+    /// What is wrong with an unfiltered stream body, if anything: a string (a literal one could
+    /// hide a % that comments out the rest of the line), or an inline image operator.
+    static func contentViolation(_ body: [UInt8]) -> Violation? {
         var i = 0
         while let (token, next) = nextToken(body, from: i) {
-            if case .word(let w) = token, w == "BI" || w == "ID" || w == "EI" { return true }
+            if token == .badString { return .malformedString }
+            if case .word(let w) = token, w == "BI" || w == "ID" || w == "EI" { return .inlineImage }
             i = next
         }
-        return false
+        return nil
     }
 
     /// True when the file ends with %%EOF, optionally followed by one end-of-line.
@@ -189,7 +191,7 @@ public enum FlatPDFCheck {
                 case .plain:
                     // Content-stream syntax: the name scan reads it, but an inline image would
                     // put pixels (and any filter) straight into the page.
-                    if hasInlineImage(Array(data)) { add(.inlineImage) }
+                    if let v = contentViolation(Array(data)) { add(v) }
                 case .filtered: add(.filteredStream); skip.append(body.data)   // opaque bytes
                 }
                 i = body.end

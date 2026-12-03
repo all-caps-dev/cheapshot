@@ -278,9 +278,9 @@ final class FlatPDFCheckTests: XCTestCase {
         XCTAssertTrue(FlatPDFCheck.check(ffilter).contains(.filteredStream))
     }
 
-    func testUnclosedStringIsCaught() throws {
-        // An unclosed ( or < would hide the rest of the file from the structure walk, so a
-        // compressed stream after it would go unflagged: refused instead.
+    func testStringsThatCouldHideObjectsAreCaught() throws {
+        // A literal string (closed or not) or an unclosed < could hide objects from the
+        // structure walk, so a compressed stream after it would go unflagged: refused instead.
         let pdf = try Self.onePage()
         let literal = Self.edit(pdf, "/Type /Catalog", "/Type /Catalog /X (")
         XCTAssertTrue(FlatPDFCheck.check(literal).contains(.malformedString))
@@ -308,6 +308,12 @@ final class FlatPDFCheckTests: XCTestCase {
         var bad = Self.edit(pdf, "/Length \(content.utf8.count) >>", "/Length \(inline.utf8.count) >>")
         bad = Self.edit(bad, content, inline)
         XCTAssertEqual(FlatPDFCheck.check(bad), [.inlineImage])
+        // A literal string holding % would comment out the rest of the line for a naive
+        // tokenizer, hiding BI from it: any string in a content stream is refused.
+        let hidden = "q (%) BI /W 1 /H 1 /CS /G /BPC 8 /F /Fl ID xx EI Q\n"
+        var masked = Self.edit(pdf, "/Length \(content.utf8.count) >>", "/Length \(hidden.utf8.count) >>")
+        masked = Self.edit(masked, content, hidden)
+        XCTAssertEqual(FlatPDFCheck.check(masked), [.malformedString])
     }
 
     func testEncryptIsForbidden() throws {
