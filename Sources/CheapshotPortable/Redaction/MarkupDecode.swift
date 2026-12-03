@@ -100,8 +100,7 @@ public enum MarkupDecode {
                 // its own block after the body, so a key split by a tag inside it is one word
                 // there, and nothing new is glued into the body text around the tag.
                 for value in markupValues(u, from: i, to: end) {
-                    let rendered = renderedText(String(String.UnicodeScalarView(value)),
-                                                separated: separated, breakMark: breakMark)
+                    let rendered = renderedText(value, separated: separated, breakMark: breakMark)
                     if separated { aside.append(contentsOf: breakMark.unicodeScalars) }
                     aside.append(contentsOf: rendered.unicodeScalars)
                     if separated { aside.append(contentsOf: breakMark.unicodeScalars) }
@@ -116,20 +115,21 @@ public enum MarkupDecode {
     }
 
     /// The quoted attribute values of the tag in `u[from..<to]` that hold a tag start (`<` and a
-    /// letter, `/`, `!` or `?`), quote marks left out. A value counts only when it is quoted right
-    /// after `=` and its quote closes inside the tag, as ``tagEnd(_:from:)`` reads it.
-    private static func markupValues(_ u: [Unicode.Scalar], from: Int, to: Int) -> [ArraySlice<Unicode.Scalar>] {
-        var values: [ArraySlice<Unicode.Scalar>] = []
+    /// letter, `/`, `!` or `?`), quote marks left out and references decoded, as a browser reads
+    /// the value before a script renders it, so `&lt;wbr&gt;` counts as a tag. A value counts only
+    /// when it is quoted right after `=` and its quote closes inside the tag, as
+    /// ``tagEnd(_:from:)`` reads it.
+    private static func markupValues(_ u: [Unicode.Scalar], from: Int, to: Int) -> [String] {
+        var values: [String] = []
         var j = from + 1
         var lastNonSpace: Unicode.Scalar = "<"
         while j < to {
             let c = u[j]
             if (c == "\"" || c == "'") && lastNonSpace == "=" {
                 guard let close = u[(j + 1)..<to].firstIndex(of: c) else { break }
-                let value = u[(j + 1)..<close]
-                if value.indices.contains(where: { k in
-                    u[k] == "<" && k + 1 < close && isTagStart(u[k + 1])
-                }) {
+                let value = decodeReferencesToFixedPoint(String(String.UnicodeScalarView(u[(j + 1)..<close])))
+                let v = Array(value.unicodeScalars)
+                if v.indices.contains(where: { k in v[k] == "<" && k + 1 < v.count && isTagStart(v[k + 1]) }) {
                     values.append(value)
                 }
                 lastNonSpace = c; j = close + 1; continue

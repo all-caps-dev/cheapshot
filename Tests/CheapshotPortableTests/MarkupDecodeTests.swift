@@ -201,21 +201,26 @@ final class MarkupDecodeTests: XCTestCase {
         assertNoKey(src, .markup, keys: 1)
     }
 
-    /// Claude bot review of #140, item 2: Word's `_GoBack` bookmark is a destination with text in
-    /// it; a key split by it is one word to a reader, so the separated view must see it whole.
     /// Claude second review on #140: the quote-aware tag end (N1-4) read a quoted attribute value
     /// as markup, so a key split by a tag inside one (tooltip and popover HTML) went out whole.
+    /// Headless review of e39d5e8: the same markup written as references (`&lt;wbr&gt;`), as such
+    /// values are usually serialised, was not rendered.
     func testTagSplitKeyInsideAQuotedAttributeValue() {
         assertNoKey("<button data-content=\"<b>Key:</b> AKIA<wbr>IOSF\(Self.body)\">Show</button>", .markup, keys: 1)
         assertNoKey("<div title='AKIA<b></b>IOSF\(Self.body)'>z</div>", .markup, keys: 1)
+        assertNoKey("<button data-content=\"&lt;b&gt;Key:&lt;/b&gt; AKIA&lt;wbr&gt;IOSF\(Self.body)\">Show</button>", .markup, keys: 1)
+        assertNoKey("<div title=\"AKIA&lt;b&gt;&lt;/b&gt;IOSF\(Self.body)\">z</div>", .markup, keys: 1)
         // A value with no markup in it adds nothing, and an inline-tag split beside it still joins.
         assertNoKey("<p>AKIA<span class=\"x\"></span>IOSF\(Self.body)</p>", .markup, keys: 1)
     }
 
+    /// Claude bot review of #140, item 2: Word's `_GoBack` bookmark is a destination with text in
+    /// it; a key split by it is one word to a reader, so the separated view must see it whole.
     func testRTFKeySplitByABookmarkWithText() {
         assertNoKey("{\\rtf1\\ansi key AKIA{\\*\\bkmkstart _GoBack}{\\*\\bkmkend _GoBack}IOSF\(Self.body)\\par}", .rtf, keys: 1)
-        // A key inside a destination is still in the view, apart from the body.
-        assertNoKey("{\\rtf1\\ansi body{\\*\\comment \(Self.key)}more\\par}", .rtf, keys: 1)
+        // A key inside a destination is still in the view, apart from the body. Escaped, so only
+        // a decoded view can find it, and only if the moved destination text is kept.
+        assertNoKey("{\\rtf1\\ansi body{\\*\\comment \\'41KIAIOSF\(Self.body)}more\\par}", .rtf, keys: 1)
     }
 
     /// N1-1: a decoded `&lt;!--` is text, not a comment that hides the rest of the file.
