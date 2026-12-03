@@ -50,13 +50,23 @@ public struct FFmpegFrameSource: FrameSource {
     /// When set, ffmpeg seeks to these seconds instead of running scene detection. One frame per
     /// timestamp, reported at the time that was asked for rather than the container's pts.
     public let times: [TimeInterval]?
+    /// Where a warning line goes (no trailing newline). The default writes it to stderr with a
+    /// newline; a test passes its own sink to read what was said.
+    public let warn: @Sendable (String) -> Void
 
     public init(ffmpegPath: String? = nil, sceneThreshold: Double = 0.25,
                 times: [TimeInterval]? = nil,
-                tempBase: URL = URL(fileURLWithPath: NSTemporaryDirectory())) {
+                tempBase: URL = URL(fileURLWithPath: NSTemporaryDirectory()),
+                warn: @escaping @Sendable (String) -> Void = FFmpegFrameSource.standardErrorWarning) {
         self.ffmpegPath = ffmpegPath; self.sceneThreshold = sceneThreshold
         self.times = times.map { Array(Set($0)).sorted() }
         self.tempBase = tempBase
+        self.warn = warn
+    }
+
+    /// The default warning sink: the line plus a newline, on stderr.
+    @Sendable public static func standardErrorWarning(_ line: String) {
+        FileHandle.standardError.write(Data((line + "\n").utf8))
     }
 
     /// The user's PATH first; then the usual install locations.
@@ -128,7 +138,7 @@ public struct FFmpegFrameSource: FrameSource {
         // A short timestamp list means the fallback below invents seconds. Say so rather than
         // handing back plausible-looking times nobody can tell from measured ones.
         if times.count < files.count {
-            FileHandle.standardError.write(Data("cheapshot: ffmpeg printed \(times.count) timestamps for \(files.count) frames; later frames use their index as seconds\n".utf8))
+            warn("cheapshot: ffmpeg printed \(times.count) timestamps for \(files.count) frames; later frames use their index as seconds")
         }
         return files.enumerated().map { i, f in (i < times.count ? times[i] : TimeInterval(i), dir.appendingPathComponent(f)) }
     }
