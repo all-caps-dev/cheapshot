@@ -45,3 +45,14 @@ Every pin that asserts today's behaviour passes on main. One pin asserts the ite
 The two marker-rule tests assert today's all-lines withhold. When item 4 lands, those two expected arrays become a deliberate test change: the body lines should come from the redacted `text`, and the gap pin should pass with its skip guard removed.
 
 In the newline control only the page 2 assertion changes (it is marked as today's behaviour: a correct fix may keep page 2, which has no hit). Its page 1 assertions and the body-eating pin do not change. When a rule's match eats the newline or a body line, that line is merged into the marker in `text`, so a kept copy of it would not be a whole line of `text`, and per-page `redactLines` would show text the document view hides (the CHE-132 invariant). Both must keep asserting an all-lines withhold for page 1 after the fix; a fix that makes either fail is unsafe, not a pin to update. Until then the pins make the current cost visible and keep it from changing silently.
+
+## Item 4 landed (CHE-142, 2026-12-03)
+
+`Pipeline.redactPages` now takes each line's text from the redacted document `text` at its slot, skipping the marker, fence and page-separator slots, so a marker rule no longer touches the body lines. The deliberate test changes made with it:
+
+- The two marker-rule tests are renamed `testTwoPageDocumentWithMarkerRuleKeepsBodyLines` and `testThreePageDocumentWithMarkerRuleKeepsBodyLines`, and assert the body lines with the address redacted.
+- The gap pin `testMarkerRuleKeepsBodyLinesFromTheRedactedText` runs with its `CHEAPSHOT_PIN_GAPS` guard removed, and passes.
+- The newline control is renamed `testMarkerRuleThatEatsTheNewlineWithholdsItsPage`. Its page 1 assertions are unchanged (all lines withheld, no page 1 text kept); page 2, which has no hit and whose marker is intact, is now kept.
+- `testMarkerRuleThatEatsABodyLineNeverKeepsThatLine` passes unchanged: page 1 is still fully withheld.
+
+When the document's line count does not match its slots, each page is placed by its marker as written in `text` (found in order, each after a blank line). A page is kept only when its own marker and the next page's marker, or the end of text, are both found and its line count matches its slots; any other page is withheld. A marker forged in body text can move a page boundary, which only withholds lines; it cannot put another page's text in a kept line, since every kept line is still a whole line of `text`.
