@@ -235,7 +235,11 @@ public enum Validators {
     /// rejects, and a rejected pattern silently never matches (PR #23: `\u{2022}` made every
     /// mask such as `xxxx-xxxx` count as a secret on Windows). ValidatorsTests compiles them all.
     static let referenceShapes = [
-        #"\[[A-Z0-9_]+\].*"#,                  // already replaced by a more specific rule
+        // Already replaced by a more specific rule. Only a value that is all placeholders: a
+        // value with a visible tail, such as "[GITHUB_PAT] hunter2" after an OCR-misread token
+        // matched first, is still a secret (Fable review F1 of #110). Separators and closing
+        // punctuation may follow, as in "(token=[GITHUB_PAT])": they show nothing.
+        #"(?:\[[A-Z0-9_]+\][\s,;:|.!?)\]}>]*)+"#,
         #"\$\{[^}]*\}"#,                       // ${DB_PASSWORD}
         #"\{\{.*\}\}"#,                        // {{ secrets.TOKEN }}
         #"\$[A-Z_][A-Z0-9_]*"#,                // $DB_PASSWORD
