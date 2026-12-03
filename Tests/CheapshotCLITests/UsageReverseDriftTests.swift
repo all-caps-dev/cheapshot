@@ -1,5 +1,6 @@
-// Swift. The reverse of the usage-text containment check: every flag the parser accepts must be
-// named in `Output.usage()`. A forward list (flags the text must name) never notices a flag that
+// Swift. The reverse of the usage-text containment check: every flag the parser accepts, as an
+// exact string literal ("--x"), must be named in `Output.usage()`. A flag matched another way
+// (a `hasPrefix("--x=")` check, or a name built from parts) is not seen here. A forward list (flags the text must name) never notices a flag that
 // was added to the parser and left out of both the list and the text, as -h/--help was. This test
 // reads the flags straight out of Options.swift, so a new `case "--x":` fails here until the
 // usage text names it or it is listed below as internal, with a reason.
@@ -63,6 +64,17 @@ final class UsageReverseDriftTests: XCTestCase {
     }
 
     /// An internal flag must still be one the parser accepts, so this list cannot go stale.
+    /// The cut-off must exist and come after the main parser, or the redact flags would be counted
+    /// (renamed MARK) or the main parser's flags dropped (redact section moved above it).
+    func testRedactCutOffComesAfterTheMainParser() throws {
+        let source = try Self.optionsSource()
+        guard let cut = source.range(of: "// MARK: - cheapshot redact") else {
+            return XCTFail("the redact MARK was renamed; update parsedFlags(in:)")
+        }
+        guard let help = source.range(of: "\"--help\"") else { return XCTFail("main parser has no \"--help\"") }
+        XCTAssertLessThan(help.lowerBound, cut.lowerBound, "the redact section now sits above the main parser")
+    }
+
     func testInternalFlagsAreStillParsed() throws {
         let flags = Self.parsedFlags(in: try Self.optionsSource())
         for f in Self.internalFlags.keys { XCTAssertTrue(flags.contains(f), "\(f) is listed as internal but no longer parsed") }

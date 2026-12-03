@@ -359,6 +359,8 @@ public enum CLI {
     /// Writes `data` to a new file with mode 0600. O_EXCL refuses an existing file and O_NOFOLLOW
     /// a symlink, so nothing already there is overwritten or followed. nil means written.
     static func writePrivateFile(_ data: Data, to url: URL) -> String? {
+        // Must open with privateFileFlags, never inline flags: PrivateFileFlagsTests checks that
+        // constant, and no test through this function can tell O_NOFOLLOW from O_EXCL.
         let fd = open(url.path, privateFileFlags, 0o600)
         guard fd >= 0 else { return String(cString: strerror(errno)) }
         let written = data.withUnsafeBytes { write(fd, $0.baseAddress, data.count) }
