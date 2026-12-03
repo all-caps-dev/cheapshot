@@ -129,21 +129,46 @@ public enum Validators {
             return s.contains(" ") && joined.split(separator: ":").count >= 2 && ipv6(joined)
         }
         if holds(Substring(m)) { return true }
-        func addressLike(_ s: Substring) -> Bool {
-            let joined = s.replacingOccurrences(of: " ", with: "")
-            return joined.contains("::") || joined.split(separator: ":").contains(where: { $0.count >= 3 && !$0.contains(".") })
-        }
         // Group boundaries: a span starts on a non-space after the start, a space or a colon,
-        // and ends on a non-space before the end, a space or a colon. The candidate holds at
-        // most eight groups and a quad, so this is a few dozen checks, and only on a refusal.
+        // and ends on a non-space before the end, a space or a colon. An address has at most
+        // eight groups, so a span is only tried while it holds at most eight group tokens (a
+        // quad tail is one token): about a dozen spans per start, so the search stays linear in
+        // the run. A span must also hold a space and a `::` or a group of three or more
+        // characters (so `1 : 2 : 3 : 4 : 5 : 6 : 7 : 8 : 9` still stays); those are checked
+        // from counts first, and only a span that passes them is joined and parsed.
         let chars = Array(m)
         func sep(_ c: Character) -> Bool { c == " " || c == ":" }
+        // Prefix counts up to index i: group tokens that start, long tokens (three or more
+        // characters, no dot) that start, and spaces.
+        var tokensBefore = [Int](repeating: 0, count: chars.count + 1)
+        var longBefore = tokensBefore, spacesBefore = tokensBefore
+        for i in chars.indices {
+            var long = 0, startsToken = 0
+            if !sep(chars[i]) && (i == 0 || sep(chars[i - 1])) {
+                startsToken = 1
+                var j = i
+                while j < chars.count && !sep(chars[j]) { j += 1 }
+                long = (j - i >= 3 && !chars[i..<j].contains(".")) ? 1 : 0
+            }
+            tokensBefore[i + 1] = tokensBefore[i] + startsToken
+            longBefore[i + 1] = longBefore[i] + long
+            spacesBefore[i + 1] = spacesBefore[i] + (chars[i] == " " ? 1 : 0)
+        }
+        // A `::` once joined: two colons with only spaces between them, as (first, second).
+        var doubleColons: [(Int, Int)] = []
+        for i in chars.indices where chars[i] == ":" {
+            var j = i + 1
+            while j < chars.count && chars[j] == " " { j += 1 }
+            if j < chars.count && chars[j] == ":" { doubleColons.append((i, j)) }
+        }
         let starts = chars.indices.filter { i in chars[i] != " " && (i == 0 || sep(chars[i - 1])) }
         let ends = chars.indices.map { $0 + 1 }.filter { j in chars[j - 1] != " " && (j == chars.count || sep(chars[j])) }
         for a in starts {
             for b in ends where b > a && b - a < chars.count {
-                let span = Substring(String(chars[a..<b]))
-                if addressLike(span) && holds(span) { return true }
+                if tokensBefore[b] - tokensBefore[a] > 8 { break }
+                guard spacesBefore[b] > spacesBefore[a] else { continue }
+                guard longBefore[b] > longBefore[a] || doubleColons.contains(where: { $0.0 >= a && $0.1 < b }) else { continue }
+                if holds(Substring(String(chars[a..<b]))) { return true }
             }
         }
         return false
