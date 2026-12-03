@@ -10,10 +10,18 @@ final class TokensEdgeTests: XCTestCase {
         // Any non-positive dimension means no image tokens at all.
         XCTAssertEqual(Tokens.image(width: -5, height: 10), 0)
         XCTAssertEqual(Tokens.image(width: 10, height: 0), 0)
+        // Either axis, and both at once: a product check would let -100x-100 through as 13.
+        XCTAssertEqual(Tokens.image(width: 0, height: 10), 0)
+        XCTAssertEqual(Tokens.image(width: 10, height: -5), 0)
+        XCTAssertEqual(Tokens.image(width: -100, height: -100), 0)
         // 1x1 is 1/750, which rounds to zero rather than the text floor of one.
         XCTAssertEqual(Tokens.image(width: 1, height: 1), 0)
         // 27x28 is 756/750, just over one, so it rounds to one.
         XCTAssertEqual(Tokens.image(width: 27, height: 28), 1)
+        // Exact halves round away from zero, as text does: 375/750 is 0.5 and 1875/750 is 2.5.
+        // Half to even would give 0 and 2.
+        XCTAssertEqual(Tokens.image(width: 15, height: 25), 1)
+        XCTAssertEqual(Tokens.image(width: 25, height: 75), 3)
     }
 
     func testImageDownscaleAtAndBeyondTheLongEdge() {
@@ -25,7 +33,12 @@ final class TokensEdgeTests: XCTestCase {
     }
 
     func testTextCountsAndRounding() {
+        // The floor of one: "" and "a" would round to zero without it.
+        XCTAssertEqual(Tokens.text(""), 1)
+        XCTAssertEqual(Tokens.text("a"), 1)
         XCTAssertEqual(Tokens.text("abc"), 1)
+        // Five characters is 1.25, which rounds down: a ceiling would give two.
+        XCTAssertEqual(Tokens.text("12345"), 1)
         // Six characters is 1.5 tokens, which rounds up to two.
         XCTAssertEqual(Tokens.text("123456"), 2)
         XCTAssertEqual(Tokens.text("1234567890ab"), 3)
