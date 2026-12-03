@@ -24,8 +24,7 @@ import Foundation
 /// against the regex on seeded input. Rule 10b's second reading and rules 13, 14 and 15 are
 /// passes whose ranges are unioned with rules 1 to 11, so they can only add hits;
 /// `CookieChainDifferentialTests` checks the result against frozen copies of the scanner before
-/// any of them (ce8487d), before rule 14 (85b3121), after #81 (2b15cbe) and before rule 15
-/// (af48ce4).
+/// any of them (ce8487d), before rule 14 (85b3121) and before rule 15 (af48ce4).
 ///
 /// Terms, all on UTF-16 units:
 /// - WS: Unicode White_Space (U+0009 to U+000D, U+0020, U+0085, U+00A0, U+1680, U+2000 to
@@ -405,7 +404,7 @@ public enum CookieChain {
         return union(union(chainRanges(u, cues), loose), referenceValues(in: text))
     }
 
-    /// Swift: rules 1 to 11 (and 10b), 13 and 14, with no floor: the Cookie rule's late hits
+    /// Swift: rules 1 to 11 (and 10b), 13, 14 and 15, with no floor: the Cookie rule's late hits
     /// (its own regex pass already holds the floor's values).
     static func scannerRanges(in text: String) -> [NSRange] {
         let u = Array(text.utf16)
