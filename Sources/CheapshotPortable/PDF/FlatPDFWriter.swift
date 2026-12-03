@@ -133,7 +133,8 @@ public enum FlatPDFWriter {
             guard length >= 2, i + 2 + length <= b.count else { return nil }
             if marker == 0xC0 || marker == 0xC2 {
                 // Payload: precision (1), height (2), width (2), component count (1).
-                guard length >= 8 else { return nil }
+                // Precision must be 8: the image dictionary says /BitsPerComponent 8.
+                guard length >= 8, b[i + 4] == 8 else { return nil }
                 let height = Int(b[i + 5]) << 8 | Int(b[i + 6])
                 let width = Int(b[i + 7]) << 8 | Int(b[i + 8])
                 let n = Int(b[i + 9])
@@ -149,23 +150,30 @@ public enum FlatPDFWriter {
     /// True when a 3-component JPEG holds RGB samples rather than YCbCr: its original bytes carry
     /// an Adobe APP14 whose transform flag is not 1 (YCbCr), or its components are named 'R',
     /// 'G', 'B'. Reads the input before scrubbing, because the scrubber drops APP14.
+    /// Walks the segments the way the scrubber does (fill bytes skipped one at a time), and
+    /// answers true (refuse) if the walk cannot reach the scan.
     static func storesRGB(_ original: Data, frameIDs: [UInt8]) -> Bool {
         if frameIDs == Array("RGB".utf8) { return true }
         let b = [UInt8](original)
         let adobe = Array("Adobe".utf8)
         var i = 2
-        while i + 3 < b.count, b[i] == 0xFF {
-            let marker = b[i + 1]
-            if marker == 0xDA || marker == 0xD9 { break }
-            let length = Int(b[i + 2]) << 8 | Int(b[i + 3])
-            guard length >= 2, i + 2 + length <= b.count else { return true }
-            // APP14 payload: "Adobe", version (2), flags0 (2), flags1 (2), transform (1).
-            if marker == 0xEE, length >= 2 + 12, Array(b[(i + 4)..<(i + 9)]) == adobe, b[i + 4 + 11] != 1 {
+        while i < b.count, b[i] == 0xFF {
+            // Any number of FF fill bytes may come before the marker code (T.81 B.1.1.2).
+            var m = i + 1
+            while m < b.count && b[m] == 0xFF { m += 1 }
+            guard m + 2 < b.count else { return true }
+            let marker = b[m]
+            if marker == 0xDA || marker == 0xD9 { return false }   // reached the scan: no RGB APP14
+            let length = Int(b[m + 1]) << 8 | Int(b[m + 2])
+            let end = m + 1 + length   // one past the segment
+            guard length >= 2, end <= b.count else { return true }
+            // APP14 payload (from m + 3): "Adobe", version (2), flags0 (2), flags1 (2), transform (1).
+            if marker == 0xEE, length >= 2 + 12, Array(b[(m + 3)..<(m + 8)]) == adobe, b[m + 3 + 11] != 1 {
                 return true
             }
-            i += 2 + length
+            i = end
         }
-        return false
+        return true   // the walk stopped before the scan: cannot vouch for the colour, so refuse
     }
 
     // MARK: - Numbers
