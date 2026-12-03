@@ -165,21 +165,41 @@ final class ValidatorsTests: XCTestCase {
         for v in ["v3ryS3cret", "x7Yq9Lm2pQ", "es9fKw2LpZ", "md5aK29fLqP", "int8Xq9Lm2pQ7",
                   "1234qwer", "2024Winter", "hupvEw-8nyrba-cyrqok", "Kq9-Lm2-Xp7-Wz4",
                   "ab12-cd34-ef56-gh78", "Winter2024-rocks", "Tr0ub4dor-horse", "Summer1!",
-                  "0x4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318"] {
+                  "0x4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318",
+                  // CHE-131 Fable round 2: a number glued to a word, a 128-bit 0x key, a narrow
+                  // technical-looking shape, and lowercase grouped recovery codes stay secrets.
+                  "1234qwerty", "2024winter", "007jamesbond", "1234abcde",
+                  "0x9f8e7d6c5b4a39281706f5e4d3c2b1a0", "v2abc1234", "x9zq4821",
+                  "x7k2-mfqz-91ab", "abcd-1234-efgh-5678",
+                  // CHE-131 second review: more number-and-word passwords, a 40-hex key, a
+                  // capitalised key file name, a value ending in `(`, trailing punctuation.
+                  "123password", "1qazxswedc", "0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "Hunter22.key", "Secr3t.pem", "Ocx7ZMSdx(", "Tr0ub4dor&3...", "Hunter2024;)",
+                  "pa55word,"] {
             XCTAssertTrue(Validators.proseSecretValue(v), v)
         }
         for v in ["8characters", "3600seconds", "base64url", "utf8mb4", "sha256sum", "node18",
                   "secp256k1", "OAuth2.0", "base64url-encoded", "RS256-signed", "node18-compatible",
                   "gpt-4o-mini", "ChaCha20-Poly1305", "XSalsa20-Poly1305", "HS512/RS256",
                   "claude-3-5-sonnet-20241022", "0x1234abcd5678", "1024x768", "id_ed25519",
-                  "key1.pem", "getToken2(", "abc12"] {
+                  "key1.pem", "getToken2(", "abc12",
+                  // CHE-131 Fable round 2: upper-case algorithm names, a word with a hyphenated
+                  // participle, versions, calls with arguments (the rule leaves the `)` out),
+                  // number-plus-unit words, and a 40-hex address are not secrets.
+                  "RSA-2048", "AES-256-GCM", "AES-128-CBC", "HMAC-SHA256", "ECDSA-P256",
+                  "PBKDF2-HMAC-SHA256", "JWT/HS256", "PKCS8-encoded", "SOC2-compliant",
+                  "K8s-managed", "ISO8601-formatted", "v1.2.3-beta.1", "v2.0.0-rc1",
+                  "getToken(userId2", "hmacSha256(secret", "sha256(password+salt", "env(API_KEY_2",
+                  "4096bits", "3600secs", "32bytes/256bits", "bcrypt/12rounds",
+                  // CHE-131 second review: `!` and `?` after a refused word are dropped first.
+                  "3600seconds?", "base64url-encoded!", "getToken(userId2)."] {
             XCTAssertFalse(Validators.proseSecretValue(v), v)
         }
     }
 
     // PR #23 again: compile the prose veto's patterns strictly too.
     func testProseShapesAreValidICU() {
-        for p in Validators.proseVetoShapes + [Validators.proseTechnicalWord] {
+        for p in Validators.proseVetoShapes + [Validators.proseTechnicalWord, Validators.proseAlgorithmName] {
             XCTAssertNoThrow(try NSRegularExpression(pattern: p), p)
         }
     }

@@ -292,12 +292,14 @@ public struct Rule: Sendable {
         // word after `_` or `-` counts, so `DB_PASSWORD is <v>` and `X-Auth-Token is <v>` go too,
         // and so does a short `_`/`-` suffix after it (`GITHUB_TOKEN_PROD is <v>`), `is:` and
         // `api  key`. The value has no length cap (a cap leaked the tail of a longer value) and
-        // is written `{7}`, a plain run, then one last character that is not `.,;:)`, never a
-        // counted loop such as `{8,}`: ICU keeps a backtrack frame per iteration of one, and a
-        // long run overflowed its stack (see `assignment`). So trailing sentence punctuation
-        // stays outside the redaction, and the validator judges the value without it.
+        // is written `{8}` then a plain run, never a counted loop such as `{8,}`: ICU keeps a
+        // backtrack frame per iteration of one, and a long run overflowed its stack (see
+        // `assignment`). The value runs to the next space or quote, so punctuation after it
+        // (`Tr0ub4dor&3...`, `Hunter2024;)`) is redacted with it, as the `token:` form does; the
+        // validator drops a trailing `.,;:)!?` run before it judges the value. Known limit: a
+        // quote ends the value, so `Tr0ub4dor"xyz` shows `"xyz`.
         Rule(name: "SECRET",
-             pattern: #"(?<![A-Za-z0-9])(?:pass(?:word|wd|phrase|code)|secret|token|credential|apikey|(?:api|access|secret|private|auth|refresh|session|client)[ \t_\-]{0,2}(?:key|token|secret))(?:[_\-][A-Za-z0-9]{1,12})?[ \t]+(?:is|was):?[ \t]+["'`]?([^\s"'`]{7}[^\s"'`]*[^\s"'`.,;:)])"#,
+             pattern: #"(?<![A-Za-z0-9])(?:pass(?:word|wd|phrase|code)|secret|token|credential|apikey|(?:api|access|secret|private|auth|refresh|session|client)[ \t_\-]{0,2}(?:key|token|secret))(?:[_\-][A-Za-z0-9]{1,12})?[ \t]+(?:is|was):?[ \t]+["'`]?([^\s"'`]{8}[^\s"'`]*)"#,
              validator: { Validators.proseSecretValue($0) }, replacesCaptureGroup: true),
 
         // OPENAI_KEY's shape right after a key word, with no CSS-class veto (CS-05 gap 5). A

@@ -104,9 +104,17 @@ final class RedactionGapTests: XCTestCase {
         // Control: the same value after a separator is caught, with and without the period.
         XCTAssertEqual(Redactor().redact("token: \(value).").text, "token: [SECRET]")
         XCTAssertEqual(Redactor().redact("token: \(value)").text, "token: [SECRET]")
-        // The prose form leaves sentence punctuation outside the redaction (CHE-131 review).
-        XCTAssertEqual(Redactor().redact("the token is \(value).").text, "the token is [SECRET].")
+        // The prose form redacts punctuation after the value with it, as the `token:` form does: a
+        // final `.` or `!` can be the value's own last character (CHE-131 second review).
+        XCTAssertEqual(Redactor().redact("the token is \(value).").text, "the token is [SECRET]")
         XCTAssertEqual(Redactor().redact("the token is \(value)").text, "the token is [SECRET]")
+    }
+
+    // Known limit, pinned (CHE-131 second review): a quote ends the prose value, so the part of a
+    // password after a quote inside it is shown. Change this expectation when the gap is closed.
+    func testProseValueWithEmbeddedQuoteKeepsTheTail() {
+        let value = Self.assemble("Tr0ub4" + Self.m + "dor")
+        XCTAssertEqual(Redactor().redact("the password is \(value)\"xyz").text, "the password is [SECRET]\"xyz")
     }
 
     // Gap 4, fixed: the text field path. Runner builds `Redactor(customRules: RuleFile.load(...))` and
