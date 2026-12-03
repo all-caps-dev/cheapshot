@@ -1,5 +1,6 @@
 // Swift. CHE-237 (Ryan, 2026-12-01: "a full ipv4 and ipv6 should be redacted"): every complete
-// IPv4 and IPv6 address goes, public or private; a cut-off one stays; version strings stay.
+// IPv4 and IPv6 address goes, public or private; a cut-off one stays. CHE-244 drops the version
+// shield and takes long dotted runs whole, OCR-spaced IPv6 and more two-group forms.
 import XCTest
 @testable import CheapshotPortable
 
@@ -20,11 +21,20 @@ final class IPAddressTests: XCTestCase {
         XCTAssertEqual(r("subnet 10.10.1"), "subnet 10.10.1")
     }
 
-    func testVersionStringsAreNotIPv4() {
-        XCTAssertEqual(r("version 1.2.3.4"), "version 1.2.3.4")
-        XCTAssertEqual(r("Version: 1.2.3.4"), "Version: 1.2.3.4")
+    func testVersionWordsDoNotShieldAnAddress() {
+        // CHE-244 gap 1: "version" or "ver" before a dotted quad used to keep it, so a server
+        // banner leaked its address. A four-part version string now redacts too (a false
+        // positive, accepted: a leaked address costs more).
+        XCTAssertEqual(r("Server version: 10.0.0.1"), "Server version: [IPV4]")
+        XCTAssertEqual(r("version 1.2.3.4"), "version [IPV4]")
+        XCTAssertEqual(r("Version: 1.2.3.4"), "Version: [IPV4]")
+        XCTAssertEqual(r("ver=4.0.2.1"), "ver=[IPV4]")
+        // The old shield moved the quad one part right, so main hid parts two to five of a
+        // five-part run after the word; a run there goes whole, so nothing main hid shows now.
+        XCTAssertEqual(r("version 255.127.50.3.115%en0"), "version [IPV4]%en0")
+        XCTAssertEqual(r("Version: 3.5.122.4.5.1.240.7.5.6x"), "Version: [IPV4]x")
+        // Not a quad: a glued "v" and a part over 255 still keep the string.
         XCTAssertEqual(r("v1.2.3.4"), "v1.2.3.4")
-        XCTAssertEqual(r("ver=4.0.2.1"), "ver=4.0.2.1")
         XCTAssertEqual(r("Windows 10.0.19041.1"), "Windows 10.0.19041.1", "19041 is no octet")
     }
 
@@ -33,10 +43,25 @@ final class IPAddressTests: XCTestCase {
         for s in ["ssh build 10.0.0.5", "Build: 10.20.30.40", "release=10.1.2.3", "Firmware 192.168.1.1"] {
             XCTAssertTrue(r(s).contains("[IPV4]"), s)
         }
-        // A longer dotted run loses its first four parts: an OID or a 5-part version is a
-        // false positive, and a leaked address would be worse.
-        XCTAssertEqual(r("10.0.0.1.80.1"), "[IPV4].80.1")
+        // A five-part run loses its first four parts (address.port, or a 5-part version as a
+        // false positive).
         XCTAssertEqual(r("pkg 1.2.3.4.5"), "pkg [IPV4].5")
+    }
+
+    func testLongDottedRunIsRedactedWhole() {
+        // CHE-244 gap 2: a run of six or more dotted parts goes whole. Read four parts at a
+        // time from its start, an address later in the run (an SNMP OID indexed by address)
+        // was split across two quads and left partly in the clear.
+        XCTAssertEqual(r("oid 1.3.6.1.4.1"), "oid [IPV4]")
+        XCTAssertEqual(r("10.0.0.1.80.1"), "[IPV4]")
+        XCTAssertEqual(r("ipAdEntAddr 1.3.6.1.2.1.4.20.1.1.192.168.1.10 up"), "ipAdEntAddr [IPV4] up")
+        XCTAssertEqual(r("a.1.3.6.1.4.1.311.21.20"), "a.[IPV4]")
+        XCTAssertEqual(r("x 999.1.2.3.4.5."), "x [IPV4].", "a sentence period stays outside")
+        // netstat's address.port keeps its port.
+        XCTAssertEqual(r("tcp4 10.0.0.5.443 ESTABLISHED"), "tcp4 [IPV4].443 ESTABLISHED")
+        // A run with no complete quad in it is not an address, as before.
+        XCTAssertEqual(r("ver 999.999.999.999.999.999"), "ver 999.999.999.999.999.999")
+        XCTAssertEqual(r("v1.2.3.4.5.6.7"), "v1.[IPV4].6.7", "a glued v: the run is read as before")
     }
 
     func testIPv4WithDottedPortIsRedacted() {
@@ -106,7 +131,7 @@ final class IPAddressTests: XCTestCase {
                   "a[::2]", "a[::-1]", "loopback ::1", "any ::", "std::vector", "Foo::Bar",
                   "A::foo()", "1:2:3:4:5:6:7", "1::2::3", "2001:db8:::1",
                   "12345::1", "fe80::1:2:3:4:5:6:7:8",
-                  "x[1::2]", "arr[0::3]", "a::b", "A::B", "Face::Add", "dead::beef"] {
+                  "x[1::2]", "arr[0::3]", "a::b", "A::B", "Face::Add", "Dead::Beef", "abc::de"] {
             XCTAssertEqual(r(s), s, s)
         }
     }
@@ -143,6 +168,43 @@ final class IPAddressTests: XCTestCase {
         XCTAssertEqual(r("a 2a:1b:3c:4d:5e:6f::1"), "a [IPV6]", "a :: makes it an address")
     }
 
+    func testTwoGroupShortFormsThatAreAddresses() {
+        // CHE-244 gap 4: two hex words of three or more characters in one letter case
+        // (dead::beef) and a mixed-case form with a digit and a long group (OCR reads small c
+        // as C: fe80::1C2b) are redacted. A slice (1::2), short code paths (a::b) and mixed
+        // case with no digit (Face::Add) stay, as before.
+        XCTAssertEqual(r("addr dead::beef up"), "addr [IPV6] up")
+        XCTAssertEqual(r("addr DEAD::BEEF"), "addr [IPV6]")
+        XCTAssertEqual(r("gw fe80::1C2b"), "gw [IPV6]")
+        XCTAssertEqual(r("gw Fe80::1"), "gw [IPV6]")
+        for s in ["x[1::2]", "1::2", "a::b", "Face::Add", "Dead::Beef", "abc::de", "fe::1"] {
+            XCTAssertEqual(r(s), s, s)
+        }
+    }
+
+    func testIPv6ReadWithSpacesIsRedacted() {
+        // CHE-244 gap 3: OCR reads a space beside a colon. One space either side of a colon is
+        // taken; the address must still parse once the spaces are gone.
+        XCTAssertEqual(r("addr 2001:db8: 85a3::1"), "addr [IPV6]")
+        XCTAssertEqual(r("gw fe80 :: 1c2b:3d4e:5f60:7182%en0"), "gw [IPV6]%en0")
+        XCTAssertEqual(r("inet6 addr: fe80 :: 1 Scope:Link"), "inet6 addr: [IPV6] Scope:Link")
+        XCTAssertEqual(r("a 2001 : db8 : 85a3 : 0 : 0 : 8a2e : 370 : 7334"), "a [IPV6]")
+        XCTAssertEqual(r("from ::ffff: 192.168.1.10"), "from [IPV6]")
+        XCTAssertEqual(r("from fe80 :: 1: closed"), "from [IPV6]: closed")
+        // A neighbour group that pushes the joined form past eight groups, or adds a second
+        // "::", no longer leaves the address in the clear: the whole match goes.
+        XCTAssertEqual(r("addr 2001:db8:85a3:0:0:8a2e:370: 7334 : 443"), "addr [IPV6]")
+        XCTAssertEqual(r("addr 2001:db8: 85a3::1 : 1 : 2 : 3 : 4"), "addr [IPV6]")
+        XCTAssertEqual(r("10:42:17 : 2001:db8:0:1: 85a3::1"), "[IPV6]")
+        XCTAssertEqual(r("src :: 2001:db8: 85a3::1"), "src [IPV6]")
+        // Spaced lookalikes still parse as nothing.
+        for s in ["x ? 1 : 2", "uptime 12 : 34 : 56", "a[1 :: 2]", "std :: vector", "Foo :: Bar",
+                  "a :: b", "x :: Int", "loopback :: 1", "case 0x1 : break", "dead :: Beef",
+                  "1 : 2 : 3 : 4 : 5 : 6 : 7 : 8 : 9", "a :: makes it", "cafe :: menu", "Base:: cafe"] {
+            XCTAssertEqual(r(s), s, s)
+        }
+    }
+
     func testIPv6StaysOnOneLine() {
         XCTAssertEqual(r("fe80::\n1"), "fe80::\n1".replacingOccurrences(of: "fe80::", with: "[IPV6]"))
         XCTAssertEqual(r("2001:db8:\n:1"), "2001:db8:\n:1")
@@ -163,7 +225,10 @@ final class IPAddressTests: XCTestCase {
         XCTAssertTrue(Validators.ipv6("fe80::1"))
         XCTAssertTrue(Validators.ipv6("2001::db8"))
         XCTAssertFalse(Validators.ipv6("1::2"), "two short groups read as a slice")
-        XCTAssertFalse(Validators.ipv6("Face::Add"), "mixed case is code, not an address")
+        XCTAssertFalse(Validators.ipv6("Face::Add"), "mixed case with no digit is code, not an address")
+        XCTAssertTrue(Validators.ipv6("dead::beef"), "two long single-case hex words (CHE-244)")
+        XCTAssertTrue(Validators.ipv6("fe80::1C2b"), "OCR's C for c (CHE-244)")
+        XCTAssertFalse(Validators.ipv6("abc::de"), "no digit needs both groups long")
         XCTAssertTrue(Validators.ipv6("02:1a:2b:ff:fe:3c:4d:5e"), "an EUI-64 is redacted: it can carry a MAC")
     }
 }

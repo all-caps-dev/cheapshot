@@ -17,8 +17,10 @@
 //
 // 60,000 strings per fuzz test by default (40,000 for the JSON test, which checks only
 // af48ce4); 400,000 with CHEAPSHOT_LARGE_FUZZ=1 (the size PR #72's review used).
-// Runs under scripts/check-redact-portable-tests.sh with a floor of 4 (CHE-204), so macOS and Windows CI
-// fail when this suite stops running (both gate, CHE-136); scripts/check-redaction-tests.sh names CookieChainTests exactly and skips it.
+// Floor of 4 in two places, so CI fails when this suite stops running: on macOS in
+// scripts/check-redact-portable-tests.sh (CHE-204), and on Windows in ci.yml's windows-cookie-fuzz
+// job through scripts/run-slow-suite.sh (CHE-251), since that script leaves it out on Windows.
+// Rename the suite in both. scripts/check-redaction-tests.sh names CookieChainTests exactly and skips it.
 import XCTest
 @testable import CheapshotPortable
 

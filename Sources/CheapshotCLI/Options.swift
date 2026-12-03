@@ -36,6 +36,9 @@ public struct Options: Equatable {
     public var preset: String? = nil
     /// --all-rules: ignore every toggle and preset in the rules file; all built-in rules run.
     public var allRules = false
+    /// --no-text-files clears it: a text name in the file lane goes to the image decoder, as it
+    /// did before CS-13. The MCP server passes it so a tool call reads images and PDFs only.
+    public var textFiles = true
     /// Set by the runner once the rules are loaded, never by the parser: which built-ins are off
     /// this run. Nil on a run with every built-in on, which is every default run.
     public var rulesMark: RulesMark? = nil
@@ -43,6 +46,9 @@ public struct Options: Equatable {
     public var clipboardOut = false
     /// Opaque caller id recorded on the ledger line. Never interpreted here.
     public var session: String? = nil
+    /// How this run was asked for, recorded on its ledger line (CS-89): one of
+    /// ``LedgerEntry/viaValues``, or nil when the caller did not say.
+    public var via: String? = nil
     public var pages: ClosedRange<Int>? = nil
 
     public init(command: Command) { self.command = command }
@@ -257,8 +263,18 @@ public struct Options: Equatable {
             case "--rules":     o.rulesPath = try value(a)
             case "--preset":    o.preset = try value(a)
             case "--all-rules": o.allRules = true
+            case "--no-text-files": o.textFiles = false
             case "--list-rules": listRules = true
             case "--session":   let v = try value(a); o.session = v.isEmpty ? nil : v  // empty is unset
+            case "--via":
+                let v = try value(a)
+                // Only the four ways a run can be asked for; anything else (including empty) is
+                // a typo, not a fifth source, so it is a usage error rather than an unknown value
+                // on the ledger line.
+                guard LedgerEntry.viaValues.contains(v) else {
+                    throw UsageError(message: "--via takes " + LedgerEntry.viaValues.joined(separator: ", ") + ": \(v)")
+                }
+                o.via = v
             case "--pages":     o.pages = try parsePages(try value(a))
             case "--text":      text = try value(a)
             case "--video":     video = try value(a)
@@ -308,6 +324,7 @@ public struct Options: Equatable {
             // Report a clash instead of dropping the other flag (the rule for modes above).
             let other: [(Bool, String)] = [(ledger, "--ledger"), (text != nil, "--text"), (video != nil, "--video"),
                                            (newest != nil, "--newest"), (cleanshot != nil, "--cleanshot"), (o.session != nil, "--session"),
+                                           (o.via != nil, "--via"),
                                            (o.frameTimes != nil, "--frames-at or --chapters"), (migrate, "--migrate"),
                                            (days != nil, "--days"), (byMode, "--by-mode"), (bySession, "--by-session"), (!o.redact, "--raw"),
                                            (clipboard, "--clipboard"), (o.clipboardOut, "--clipboard-out")]
@@ -337,8 +354,9 @@ public struct Options: Equatable {
         }
 
         if o.clipboardOut { throw UsageError(message: "--clipboard-out needs --clipboard") }
-        // --session tags the lines a run writes; --ledger only reads them, so refuse it there.
+        // --session and --via tag the lines a run writes; --ledger only reads them, so refuse both.
         if ledger, o.session != nil { throw UsageError(message: "--session cannot be combined with --ledger") }
+        if ledger, o.via != nil { throw UsageError(message: "--via cannot be combined with --ledger") }
         if ledger { o.command = .ledger(json: o.json, migrate: migrate, days: days, byMode: byMode, bySession: bySession); return o }
         if migrate { throw UsageError(message: "--migrate needs --ledger") }
         if days != nil { throw UsageError(message: "--days needs --ledger") }
@@ -489,9 +507,11 @@ extension Options {
                 // An empty folder resolves to the current directory: an unset $OUT in
                 // `--out-dir "$OUT"` would quietly write wherever the caller happens to be.
                 guard !v.isEmpty else { throw UsageError(message: "redact: --out-dir must not be empty") }
-                // A control character could forge `wrote:` lines or a ledger line.
-                guard !v.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
-                    throw UsageError(message: "redact: --out-dir must not contain control characters")
+                // A control character could forge `wrote:` lines or a ledger line, and a bidi
+                // override or isolate could reorder them. Other invisible format characters (a
+                // joined emoji's U+200D, U+200C, U+FEFF) are accepted (CHE-138).
+                guard !OutputNaming.containsRefusedCharacter(v) else {
+                    throw UsageError(message: "redact: --out-dir must not contain control characters, bidi overrides or tag characters")
                 }
                 // Repeating the same folder is harmless; two different folders is a guess we refuse.
                 if let earlier = outDir, earlier != v {
@@ -566,9 +586,10 @@ extension Options {
         // would resolve to the current directory. Checked after the loop so "--" is covered too.
         guard !positional.contains("") else { throw UsageError(message: "redact: a file name must not be empty") }
         // Same reason as --out-dir: with --beside every output path comes from the source name, and a
-        // control character in it could forge a `wrote:` or ledger line.
-        guard !positional.contains(where: { $0.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) }) else {
-            throw UsageError(message: "redact: a file name must not contain control characters")
+        // control character in it could forge a `wrote:` or ledger line, while a bidi override or
+        // isolate could reorder it. The same set as --out-dir, so a joined emoji name is accepted.
+        guard !positional.contains(where: { OutputNaming.containsRefusedCharacter($0) }) else {
+            throw UsageError(message: "redact: a file name must not contain control characters, bidi overrides or tag characters")
         }
 
         var r = RedactOptions(paths: positional, destination: destination)

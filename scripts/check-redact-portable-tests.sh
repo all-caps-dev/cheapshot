@@ -19,6 +19,17 @@ filter="${1:-CheapshotPortableTests.(RedactOutcome|BlankCheck|ImageFormat|Redact
 floors="RedactOutcomeTests:10 BlankCheckTests:5 ImageFormatTests:1 RedactDefaultsTests:1
 MetadataScrubJPEGTests:25 MetadataScrubPNGTests:19 OutputNamingTests:15 JPEGScanVerifierTests:22
 CookieChainDifferentialTests:4"
+# On Windows the Cookie differential fuzz takes about 21 minutes (CHE-180 grew its inputs), which
+# pushed windows-core past its 30-minute limit, so there it runs in its own windows-cookie-fuzz job
+# through scripts/run-slow-suite.sh (CHE-251). macOS still runs it here. Only the default filter
+# changes; a filter given on the command line is used as is.
+if [ -z "${1:-}" ]; then
+  case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*)
+      filter=$(printf '%s' "$filter" | sed 's/|CookieChainDifferential//')
+      floors=$(printf '%s\n' "$floors" | sed 's/CookieChainDifferentialTests:[0-9]*//') ;;
+  esac
+fi
 log="${TMPDIR:-/tmp}/cheapshot-redact-portable-tests.$$.log"
 
 swift test --filter "$filter" >"$log" 2>&1
