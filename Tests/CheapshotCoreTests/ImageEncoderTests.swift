@@ -490,7 +490,11 @@ final class ImageEncoderTests: XCTestCase {
         let gps: [CFString: Any] = [kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 40.7557,
                                                                     kCGImagePropertyGPSLatitudeRef: "N"]]
         let formats = Self.writable()
-        try withRawEncoder({ canvas, format, _ in try Self.imageIO(canvas, format, gps) }) {
+        // The leak rides on the encoder's own properties (quality included), so a JPEG whose
+        // scrub drops the leak is the exit's own encode and passes the JPEGExit seal.
+        try withRawEncoder({ canvas, format, q in
+            try Self.imageIO(canvas, format, ImageEncoder.destinationProperties(for: format, quality: q).merging(gps) { $1 })
+        }) {
             for format in formats {
                 switch format {
                 case .tiff, .gif, .heic:
@@ -513,8 +517,10 @@ final class ImageEncoderTests: XCTestCase {
     func testRawEncoderThatAddsAThumbnailIsAMetadataCheckFailure() throws {
         let image = try Self.canvas(width: 640, height: 480)
         let formats = Self.writable()
-        try withRawEncoder({ canvas, format, _ in
-            try Self.imageIO(canvas, format, [kCGImageDestinationEmbedThumbnail: true])
+        try withRawEncoder({ canvas, format, q in
+            var props = ImageEncoder.destinationProperties(for: format, quality: q)
+            props[kCGImageDestinationEmbedThumbnail] = true
+            return try Self.imageIO(canvas, format, props)
         }) {
             if formats.contains(.heic) {
                 // HEIC keeps an embedded thumbnail as a second item; the check must refuse it.
@@ -995,8 +1001,29 @@ final class ImageEncoderTests: XCTestCase {
         let other = try Self.noise(width: image.width, height: image.height)
         try withRawEncoder({ _, format, q in try ImageEncoder.rawEncode(try ImageEncoder.sRGBCanvas(other), as: format, quality: q) }) {
             assertMetadataCheck(["jpeg:rebuild"], .jpeg) { try ImageEncoder.encode(image, as: .jpeg) }
-            // The other five formats are not routed through the JPEG exit.
-            XCTAssertNoThrow(try ImageEncoder.encode(image, as: .png))
+        }
+    }
+
+    func testLosslessFileFromAnotherPictureIsRefusedOnItsPixels() throws {
+        // The lossless twin of the JPEG exit: a raw encoder that hands back a clean, same-size
+        // PNG, TIFF or BMP of a different picture passes every chunk, size and allowlist check.
+        // The file is decoded and drawn into the canvas layout, and it must match the canvas
+        // byte for byte: "<format>:pixels".
+        let image = try Self.canvas()
+        let other = try Self.noise(width: image.width, height: image.height)
+        try withRawEncoder({ _, format, q in try ImageEncoder.rawEncode(try ImageEncoder.sRGBCanvas(other), as: format, quality: q) }) {
+            for format in [ImageFormat.png, .tiff, .bmp] {
+                assertMetadataCheck([format.rawValue + ":pixels"], format) { try ImageEncoder.encode(image, as: format) }
+            }
+        }
+    }
+
+    func testLosslessOutputDecodesToTheCanvas() throws {
+        // A clean encode of each lossless format passes the pixel comparison, opaque or not.
+        for image in [try Self.canvas(), try Self.canvas(transparent: true), try Self.noise(width: 120, height: 80)] {
+            for format in [ImageFormat.png, .tiff, .bmp] {
+                XCTAssertNoThrow(try ImageEncoder.encode(image, as: format), format.rawValue)
+            }
         }
     }
 

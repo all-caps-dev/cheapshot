@@ -17,12 +17,15 @@
 //      (libpng's minimum-sum heuristic), and written into fresh IHDR, sRGB, IDAT and IEND
 //      chunks. Its bytes are then a function of the canvas size and the premultiplied pixels a
 //      decoder shows, nothing else; those pixel values themselves are not compared with the
-//      canvas, so a raw encoder that changes visible pixels is not caught. A JPEG must name the canvas size in its
+//      canvas here (step 4 does that). A JPEG must name the canvas size in its
 //      frame header and hold no APP2. Then every format goes through ImageMetadata's allowlist
 //      of what ImageIO parses back out of the bytes (rule 18). Any violation throws, with kind
 //      names only, never a value from the file.
 //   4. A JPEG then goes through `JPEGExit.sealed` (CHE-145): what leaves is the exit's own
-//      encode of the canvas, and only when the candidate matches it byte for byte.
+//      encode of the canvas, and only when the candidate matches it byte for byte. A PNG, TIFF
+//      or BMP goes through `sealLossless`: decoded and drawn into the canvas layout, it must equal
+//      the canvas byte for byte. HEIC (lossy) and GIF (palette) cannot match the canvas exactly
+//      and leave after step 3 alone (known limit).
 //
 // Core code: ImageIO and CoreGraphics only, no AppKit, so it builds for iOS too.
 import Foundation
@@ -57,8 +60,47 @@ public enum ImageEncoder {
         let q = clamped(quality)
         let raw = try rawEncoder(canvas, format, q)
         let checked = try scrubAndCheck(raw, as: format, width: canvas.width, height: canvas.height)
-        guard format == .jpeg else { return checked }
-        return try sealJPEG(raw, checked: checked, canvas: canvas, quality: q)
+        switch format {
+        case .jpeg: return try sealJPEG(raw, checked: checked, canvas: canvas, quality: q)
+        case .png, .tiff, .bmp: return try sealLossless(checked, as: format, canvas: canvas)
+        case .heic, .gif: return checked
+        }
+    }
+
+    /// The lossless exit: a PNG, TIFF or BMP must decode to the canvas exactly. The checked bytes
+    /// are decoded with ImageIO and drawn into the canvas layout (8-bit premultipliedLast sRGB),
+    /// and the result must equal the canvas drawn the same way, byte for byte; anything else is
+    /// "<format>:pixels". This catches a raw encoder that writes different pixels (the unpainted
+    /// original, low bits carrying data) and, for BMP, any header or padding byte that changes
+    /// what a decoder shows. HEIC is lossy and GIF is palette-quantized, so neither can match
+    /// the canvas exactly and neither gets this check (known limit, with the note in
+    /// `scrubAndCheck`).
+    static func sealLossless(_ checked: Data, as format: ImageFormat, canvas: CGImage) throws -> Data {
+        let kind = format.rawValue + ":pixels"
+        guard let source = CGImageSourceCreateWithData(checked as CFData, nil),
+              CGImageSourceGetCount(source) == 1,
+              let decoded = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              decoded.width == canvas.width, decoded.height == canvas.height,
+              let got = premultipliedBytes(decoded), let want = premultipliedBytes(canvas), got == want else {
+            throw Failure.metadataCheck([kind])
+        }
+        return checked
+    }
+
+    /// The image drawn into a fresh 8-bit premultipliedLast sRGB bitmap with tightly packed rows,
+    /// as raw bytes, or nil when the bitmap cannot be made.
+    static func premultipliedBytes(_ image: CGImage) -> [UInt8]? {
+        let w = image.width, h = image.height
+        var bytes = [UInt8](repeating: 0, count: w * h * 4)
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        let drawn: Bool = bytes.withUnsafeMutableBytes { buffer in
+            guard let ctx = CGContext(data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            ctx.interpolationQuality = .none
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        return drawn ? bytes : nil
     }
 
     /// The JPEG exit (CHE-145): `JPEGExit.sealed` returns its own stripped encode of `canvas`, and
@@ -161,7 +203,9 @@ public enum ImageEncoder {
     }
 
     /// A BMP starts "BM" and declares its own file size (bytes 2 to 5, little-endian). Anything
-    /// else, such as bytes appended after the pixels, is "bmp:filesize".
+    /// else, such as bytes appended after the pixels, is "bmp:filesize". Known limit: the
+    /// reserved bytes 6 to 9 and DIB header fields that change nothing a decoder shows (such as
+    /// biXPelsPerMeter) are not checked; ImageIO writes zeros or constants there.
     static func bmpViolations(_ bytes: Data) -> [String] {
         let b = [UInt8](bytes)
         guard b.count >= 6, b[0] == 0x42, b[1] == 0x4D else { return ["bmp:filesize"] }
