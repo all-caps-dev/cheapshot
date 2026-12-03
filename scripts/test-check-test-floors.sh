@@ -7,7 +7,10 @@ set -e
 cd "$(dirname "$0")/.."
 
 stub=$(mktemp -d "${TMPDIR:-/tmp}/test-check-test-floors.XXXXXX")
-trap 'rm -rf "${stub:?}"' EXIT
+# Floor files this test writes into the real tree go too, even when the run is interrupted.
+bad=scripts/test-floors/redaction/ZZTypoTests
+misnamed=scripts/test-floors/redaction/ZZMisnamedTest
+trap 'rm -rf "${stub:?}"; rm -f "${bad:?}" "${misnamed:?}"' EXIT
 # The stub swift prints $STUB_LOG and exits $STUB_EXIT; the stub uname reports Darwin.
 printf '#!/bin/sh\ncat "$STUB_LOG"\nexit "${STUB_EXIT:-0}"\n' >"$stub/swift"
 printf '#!/bin/sh\necho Darwin\n' >"$stub/uname"
@@ -73,12 +76,17 @@ expect fail "a skipped test counted toward a floor" $p
 # A floor file must hold one whole number, so a typo cannot turn a floor into 0.
 make_log redaction "$golden" none
 printf "Test Suite 'ZZTypoTests' passed at 2026-12-03 00:00:01.000.\n\t Executed 10 tests, with 0 failures (0 unexpected) in 1.0 (1.0) seconds\n" >>"$stub/log"
-bad=scripts/test-floors/redaction/ZZTypoTests
 for v in 1O '' '-3'; do
   printf '%s\n' "$v" >"$bad"
   expect fail "a floor file holding '$v'" $r
 done
 rm -f "${bad:?}"
+
+# A floor file whose name does not end in Tests fails instead of dropping its suite silently.
+make_log redaction "$golden" none
+printf '5\n' >"$misnamed"
+expect fail "a floor file named without the Tests ending" $r
+rm -f "${misnamed:?}"
 
 [ "$fail" -eq 0 ] || exit 1
 echo "ok: test floors are per-suite minimums from scripts/test-floors/"

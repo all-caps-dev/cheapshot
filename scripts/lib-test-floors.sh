@@ -8,10 +8,17 @@
 # floors_list <dir>: prints "Suite floor" per floor file, sorted by suite. Fails on a file name
 # that is not a test class name or a floor that is not a whole number from 1.
 floors_list() {
-  for f in "$1"/*Tests; do
+  for f in "$1"/*; do
     [ -f "$f" ] || { echo "FAIL: no floor files in $1" >&2; return 1; }
     s=$(basename "$f")
-    case "$s" in *[!A-Za-z0-9_]*) echo "FAIL: floor file name $s is not a test class name" >&2; return 1 ;; esac
+    # Every file here is a floor: a misnamed one (RuleFileV3Test, Foo.txt) fails instead of
+    # leaving its suite out of the filter unnoticed.
+    case "$s" in
+      *[!A-Za-z0-9_]*|Tests|[!A-Za-z]*) bad=1 ;;
+      *Tests) bad= ;;
+      *) bad=1 ;;
+    esac
+    [ -z "$bad" ] || { echo "FAIL: floor file name $s is not a test class name ending in Tests" >&2; return 1; }
     n=$(sed 's/#.*//' "$f" | tr -d ' \t\r\n')
     case "$n" in ''|0*|*[!0-9]*) echo "FAIL: $f must hold one whole number from 1, holds '$n'" >&2; return 1 ;; esac
     echo "$s $n"
