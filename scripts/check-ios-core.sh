@@ -28,10 +28,10 @@
 set -e
 usage() { echo "usage: $0 [--skip <Suite>]... | --suite <Suite> <floor from 1>"; exit 2; }
 valid_suite() { case "$1" in ''|*[!A-Za-z0-9_]*) usage ;; esac; }
-suite=""; floor=""; skips=""
+suite=""; floor=""; skips=""; skip_names=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --skip) [ $# -ge 2 ] || usage; valid_suite "$2"; skips="$skips -skip-testing:CheapshotCoreTests/$2"; shift 2 ;;
+    --skip) [ $# -ge 2 ] || usage; valid_suite "$2"; skips="$skips -skip-testing:CheapshotCoreTests/$2"; skip_names="$skip_names $2"; shift 2 ;;
     --suite)
       [ $# -ge 3 ] && [ -z "$suite" ] || usage
       valid_suite "$2"; case "$3" in ''|0|*[!0-9]*) usage ;; esac
@@ -124,6 +124,13 @@ if [ -n "$suite" ]; then
   echo "ok: $suite ran $ran tests on iOS $runtime and passed"
   exit 0
 fi
+
+# xcodebuild ignores a -skip-testing identifier that matches nothing, so a wrong one would quietly
+# run the slow suite here too (PR #113 review). The floor cannot see that (it only raises the
+# count), so each skipped suite must not have started.
+for n in $skip_names; do
+  if grep -q "Test Suite '$n' started" "$log"; then echo "$n ran although it was passed to --skip"; exit 1; fi
+done
 
 # XCTest prints "Executed N tests, ..." per suite, per bundle and sometimes once for the whole
 # run. With two bundles there may be no whole-run line, so add up the line that follows each

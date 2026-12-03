@@ -147,6 +147,11 @@ if grep -q -- "-skip-testing:CheapshotCoreTests/OCRBandingTests -skip-testing:Ch
   pass=$((pass+1)); echo "ok    --skip passes each suite to xcodebuild as -skip-testing"
 else fail=$((fail+1)); echo "FAIL  --skip test args were: $(cat "$LAST_DIR/test-args")"; fi
 case_ "--skip with too few tests still fails" 1 true "$runtimes_17_18" "$devices_17_18" "$one_bundle" 0 "ran 99 tests"
+ran_anyway="Test Suite 'OCRBandingTests' started at 2026-12-02 23:00:00.000.
+$ok_out"
+case_ "--skip fails when a skipped suite ran anyway" 1 true "$runtimes_17_18" "$devices_17_18" "$ran_anyway" 0 "OCRBandingTests ran although it was passed to --skip"
+ARGS="--skip MaskDifferentialTests"
+case_ "--skip passes when another suite ran" 0 true "$runtimes_17_18" "$devices_17_18" "$ran_anyway" 0 "ok: CheapshotCore builds for iOS"
 ARGS="--skip Bad.Name"
 case_ "--skip with a bad suite name is a usage error" 1 true "$runtimes_17_18" "$devices_17_18" "$ok_out" 0 "usage"
 
