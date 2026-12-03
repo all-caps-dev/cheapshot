@@ -8,21 +8,22 @@
 //     missed precondition is printed with its ratio and the banded assertions still run.
 //   - Then: the banded read covers every drawn row, every token row and both rows of every
 //     two-line pair (R1, R2), and the checked read the hook and mask use is not thin.
-//   - Mask: on retina and Menlo every planted token's row is under paint, counted on the padded
-//     rects `Masker.painted` blacks out, not the box edges (plan 2 test 3, here in core so the
-//     painted boxes are visible); timings are printed, and a fixture over 60 s warm is reported.
-//     On the two 1440 px pages the bar is real main's, on the same Vision in the same process
-//     (`maskHoldsMainsBar`): where main's mask throws, mask throws; where main's returns, mask may
-//     return or throw, and a returned copy paints every token row. On Apple-silicon Vision real
-//     main 5b1767c refuses both pages with `blankRereadRefusal` (its unbanded read sees one line,
-//     then reads the masked copy as blank), and mask's first phase is main's loop, whose throw
-//     passes straight through (Ryan, 2026-11-30: "A. Expect main's refusal (Recommended)";
-//     reading those pages is follow-up CHE-220). The CI runner's Vision reads them differently,
-//     which is why the bar is main's answer there and not a fixed refusal.
+//   - Mask: on every fixture mask returns a copy and every planted token's row is under paint,
+//     counted on the padded rects `Masker.painted` blacks out, not the box edges (plan 2 test 3,
+//     here in core so the painted boxes are visible); timings are printed, and a fixture over
+//     60 s warm is reported. Tokens whose row crosses an interior edge of the production band plan
+//     (`Bands.plan`) are counted apart: each banded fixture must hold some, and every one must be
+//     painted (CHE-220: a secret on a band seam is still found and masked).
+//   - The two 1440 px pages: real main 5b1767c refused both with `blankRereadRefusal` on
+//     Apple-silicon Vision, and until CHE-220 so did mask (Ryan, 2026-11-30: "A. Expect main's
+//     refusal (Recommended)"). The cause was not the read: Vision boxed the headline from x=-2.66,
+//     `Masker.painted` clips paint to the image, so the painted headline counted as unpainted and
+//     the correct blank re-read was refused. `Masker.rereadProvesNothing` now clips seen boxes to
+//     the image first (`MaskRereadTests`, CHE-220), and both pages return with every token row
+//     painted, so they take the same bar as retina and Menlo.
 // Exact token text is not asserted: Vision misreads some tokens at 15 px (CHE-207).
 import XCTest
 import CoreGraphics
-import CryptoKit
 @testable import CheapshotCore
 
 final class OCRBandingTests: XCTestCase {
@@ -130,142 +131,28 @@ final class OCRBandingTests: XCTestCase {
                      fx.name, result.boxes.count, result.rounds, fx.tokens.count - unpainted.count, fx.tokens.count, seconds,
                      seconds > 60 ? " (over 60 s warm: report)" : ""))
         XCTAssertEqual(unpainted.map { "token row y=\(Int($0.row.minY))" }, [], "\(fx.name): token rows left unpainted")
+        // CHE-220: tokens on a band seam. The fixture plants a token on every row that crosses a
+        // band edge for each height in `edgeHeights`; these are the rows that cross an edge of the
+        // plan production uses, the ones a band read sees cut.
+        let seams = Self.seamEdges(height: fx.image.height)
+        guard !seams.isEmpty else { return }
+        let onSeam = fx.tokens.filter { t in seams.contains { CGFloat($0) > t.row.minY && CGFloat($0) < t.row.maxY } }
+        let seamUnpainted = onSeam.filter { !ReadCoverage.unread(probe: [$0.row], read: paint).isEmpty }
+        print("banding mask \(fx.name): \(onSeam.count - seamUnpainted.count)/\(onSeam.count) seam token rows painted")
+        XCTAssertFalse(onSeam.isEmpty, "\(fx.name): no planted token crosses a band edge, so the seam case is untested")
+        XCTAssertEqual(seamUnpainted.map { "seam token row y=\(Int($0.row.minY))" }, [], "\(fx.name): a token on a band seam left unpainted")
     }
 
-    /// Real main 5b1767c's `mask` on this Vision, as an `OCRSource` for the live `Masker.mask`.
-    ///
-    /// Main read everything unbanded, so every reader here is unbanded: `layout`, `plain` and the
-    /// floor reads are the unbanded production readers (main's own; the unbanded read is byte for
-    /// byte main's, `OCR.recognize`). `checked` is main's checked read: one unbanded layout pass,
-    /// retried once only when main's frozen trigger (`ShouldRetryMain5B1767C`, fed the fast
-    /// recognizer's count) says so, keeping the longer pass, and never thin (main had no thin
-    /// gate). Main's mask used its checked page as its text output page, so `mainFloor` answers the
-    /// original with that same page. With these, mask's phase 1 is main's loop step for step: the
-    /// same first read and CHE-64 check against main's page, main's blank gate (twice on one page),
-    /// no thin refusal, and main's re-read rounds with main's floor read; a throw passes through.
-    ///
-    /// Phase 2 cannot be switched off on a tall image, so it is made a replay: from the first
-    /// banded call on, every reader answers an image it already read with its last phase-1 answer
-    /// (keyed by the pixels), and the banded readers give the unbanded answers. Phase 2 then reads
-    /// the original as phase 1's first read did, adds nothing, paints phase 1's boxes again (the
-    /// same pixels as phase 1's last copy) and reads phase 1's last round back, so it returns
-    /// phase 1's boxes. The result is main's, on this Vision.
-    final class MainModel {
-        var replay = false
-        var answers: [String: Any] = [:]
-
-        static func key(_ img: CGImage, _ what: String) -> String {
-            let bytes = img.dataProvider?.data.map { Data(referencing: $0 as NSData) } ?? Data()
-            return "\(img.width)x\(img.height):\(SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()):\(what)"
-        }
-
-        /// Phase 1 asks Vision and records the answer; the replay returns the last one recorded.
-        func answer<T>(_ img: CGImage, _ what: String, _ read: () throws -> T) rethrows -> T {
-            let k = Self.key(img, what)
-            if replay, let a = answers[k] as? T { return a }
-            let a = try read()
-            answers[k] = a
-            return a
-        }
-
-        var source: Masker.OCRSource {
-            Masker.OCRSource(
-                checked: { [unowned self] img, f in
-                    let shot = OCR.isScreenshotLike(img)
-                    let budget = ReadBudget()
-                    let run = { try OCR.recognizeLayout(image: img, minConfidence: f, banded: false, budget: budget) }
-                    let t0 = Date()
-                    let first = try run()
-                    let elapsed = Date().timeIntervalSince(t0)
-                    var lines = first, retried = false
-                    if try ShouldRetryMain5B1767C.shouldRetry(firstCount: first.count, elapsed: elapsed, screenshotLike: shot,
-                                                             probe: { try OCR.fastBoxes(image: img, minConfidence: f, budget: budget)?.count }) {
-                        let second: [RenderedLine]
-                        do { second = try run() } catch let e as OCR.Failure where e.outOfBudget { throw e } catch { second = [] }
-                        lines = second.count > first.count ? second : first
-                        retried = true
-                    }
-                    self.answers[Self.key(img, "floor \(f)")] = lines
-                    return OCR.CheckedLayout(lines: lines, retried: retried, screenshotLike: shot, thin: false)
-                },
-                layout: { [unowned self] img in
-                    try self.answer(img, "layout") { try OCR.recognizeLayout(image: img, minConfidence: 0, banded: false) }
-                },
-                plain: { [unowned self] img, c in
-                    try self.answer(img, "plain \(c)") {
-                        try OCR.recognize(image: img, minConfidence: 0, languageCorrection: c, banded: false).lines
-                    }
-                },
-                bandedLayout: { [unowned self] img in
-                    self.replay = true
-                    return try self.answer(img, "layout") { try OCR.recognizeLayout(image: img, minConfidence: 0, banded: false) }
-                },
-                bandedPlain: { [unowned self] img, c in
-                    self.replay = true
-                    let lines = try self.answer(img, "plain \(c)") {
-                        try OCR.recognize(image: img, minConfidence: 0, languageCorrection: c, banded: false).lines
-                    }
-                    return OCRResult(lines: lines, width: img.width, height: img.height)
-                },
-                floor: { [unowned self] img, f in
-                    try self.answer(img, "floor \(f)") { try OCR.recognizeLayout(image: img, minConfidence: f, banded: false) }
-                },
-                mainFloor: { [unowned self] img, f in
-                    try self.answer(img, "floor \(f)") { try OCR.recognizeLayout(image: img, minConfidence: f, banded: false) }
-                })
-        }
-    }
-
-    /// Real main's mask on `img`, through `MainModel`.
-    static func mainMask(_ img: CGImage) -> Result<MaskResult, Error> {
-        let model = MainModel()
-        return Result { try Masker.mask(img, redactor: Redactor(), minConfidence: floor, ocr: model.source) }
-    }
-
-    /// Token rows the paint of `result` leaves showing (padded, as `Masker.paint` blacks out).
-    func unpaintedTokens(_ fx: BandingFixture, _ result: MaskResult) -> [String] {
-        let paint = result.boxes.map { Masker.painted($0.rect, width: fx.image.width, height: fx.image.height) }
-        return fx.tokens.filter { !ReadCoverage.unread(probe: [$0.row], read: paint).isEmpty }.map { "token row y=\(Int($0.row.minY))" }
-    }
-
-    static func describe(_ r: Result<MaskResult, Error>, _ fx: BandingFixture, unpainted: (MaskResult) -> [String]) -> String {
-        switch r {
-        case .success(let m): return "returned, \(m.boxes.count) boxes, \(fx.tokens.count - unpainted(m).count)/\(fx.tokens.count) token rows painted"
-        case .failure(let e): return "threw: \((e as? Masker.Failure)?.message ?? String(describing: e))"
-        }
-    }
-
-    /// Real main's bar on this Vision: where main's mask throws, mask throws; where main's returns,
-    /// mask may return or throw, and a returned copy paints every token row.
-    func maskHoldsMainsBar(_ spec: BandingFixtures.Spec) throws {
-        let fx = BandingFixtures.make(spec)
-        _ = try OCR.recognize(image: fx.image, minConfidence: Self.floor, banded: false)   // warm
-        let t0 = Date()
-        let main = Self.mainMask(fx.image)
-        let mainSeconds = Date().timeIntervalSince(t0)
-        let t1 = Date()
-        let branch = Result { try Masker.mask(fx.image, redactor: Redactor(), minConfidence: Self.floor) }
-        let branchSeconds = Date().timeIntervalSince(t1)
-        let which: String
-        switch (main, branch) {
-        case (.failure, .failure): which = "main threw, mask threw"
-        case (.failure, .success): which = "main threw, mask returned: FAIL"
-        case (.success, .failure): which = "main returned, mask threw (allowed)"
-        case (.success, .success): which = "main returned, mask returned"
-        }
-        print(String(format: "banding mask vs main %@: %@; main %@ (%.1fs); mask %@ (%.1fs)", fx.name, which,
-                     Self.describe(main, fx) { self.unpaintedTokens(fx, $0) }, mainSeconds,
-                     Self.describe(branch, fx) { self.unpaintedTokens(fx, $0) }, branchSeconds))
-        if case .failure = main {
-            if case .success = branch { XCTFail("\(fx.name): real main's mask throws on this page and mask returned a copy") }
-        }
-        if case .success(let m) = branch {
-            XCTAssertEqual(unpaintedTokens(fx, m), [], "\(fx.name): token rows left unpainted")
-        }
+    /// Interior edges of the production band plan for an image `height` tall: each band's top
+    /// (bar the first) and each band's bottom (bar the last). Empty when the image is one band.
+    static func seamEdges(height: Int) -> [Int] {
+        let tops = Bands.plan(height: height)
+        guard tops.count > 1 else { return [] }
+        return tops.dropFirst() + tops.dropLast().map { $0 + Bands.height }
     }
 
     func testMaskRetina2880x5800() throws { try maskCheck(BandingFixtures.specs[0]) }
-    func testMaskPage1440x4840() throws { try maskHoldsMainsBar(BandingFixtures.specs[1]) }
-    func testMaskPage1440x9640() throws { try maskHoldsMainsBar(BandingFixtures.specs[2]) }
+    func testMaskPage1440x4840() throws { try maskCheck(BandingFixtures.specs[1]) }
+    func testMaskPage1440x9640() throws { try maskCheck(BandingFixtures.specs[2]) }
     func testMaskMenlo1920x1080() throws { try maskCheck(BandingFixtures.specs[3]) }
 }
