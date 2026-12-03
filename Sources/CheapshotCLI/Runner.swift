@@ -5,6 +5,8 @@ import CheapshotCore
 
 public enum CLI {
     public static func run(arguments: [String], io: CLIIO = .standard) async -> Int32 {
+        // `cheapshot warm` takes no options and no path (Warm.swift), so it skips the parser.
+        if arguments.first == "warm" { return Warm.run(arguments: Array(arguments.dropFirst()), io: io) }
         var opts: Options
         do { opts = try Options.parse(arguments) }
         catch let e as UsageError { io.err("cheapshot: \(e.message)\ntry: cheapshot --help\n"); return 2 }
@@ -546,7 +548,10 @@ public enum CLI {
             }
             raw = s
         }
-        let read = Pipeline.readText(raw, redaction: redaction(redactor))
+        // A named RTF, HTML or XML file has its decoded text redacted too (CHE-254). Stdin has
+        // no name, so it reads as plain text.
+        let markup = path == "-" ? nil : Pipeline.markupFormat(ofPath: path)
+        let read = Pipeline.readText(raw, redaction: redaction(redactor), markup: markup)
         let (text, report, tt) = (read.text, read.report, read.textTokens)
         if opts.json {
             guard emit(payload([["file": path, "text": text, "redactions": report.counts,

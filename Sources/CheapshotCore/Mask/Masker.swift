@@ -819,10 +819,26 @@ public enum Masker {
     /// At the first read of the original only the all-empty rule applies, as before CHE-209:
     /// the checked read's lines and the confidence-0 passes see different boxes there, so a
     /// partial first read is common on good images. Both rules together fire wherever the
-    /// all-empty rule alone fires, so the re-read site never trusts a read the old rule refused.
+    /// all-empty rule alone fires, so the re-read site never trusts a read the old rule refused,
+    /// counted on the same seen boxes (since CHE-220 those are clipped to the image, below).
+    ///
+    /// CHE-220: each seen rect is clipped to `bounds` (the image) first. Vision can return a box
+    /// that starts a few pixels outside the image, while `painted` clips its paint to the image,
+    /// so unclipped, a fully painted line read as unpainted and a correct blank re-read was
+    /// refused (the 1440 px tall pages). The part outside the image has no pixels, so it cannot
+    /// still show; inside the image the coverage test is unchanged. Only the overshoot is
+    /// clipped: a seen rect with no area inside the image (wholly outside, or only touching the
+    /// edge) is kept as it is, so it stays unpainted and a blank read still proves nothing. Such
+    /// a box can only come from a coordinate bug (a band offset, a normalized or point-space
+    /// box), and that has to fail closed.
     static func rereadProvesNothing(layout: [RenderedLine], plain: [[OCRLine]], seen: [CGRect], painted: [CGRect],
-                                    site: ReadSite) -> Bool {
-        let unpainted = seen.filter { r in r.width > 0 && r.height > 0 && !painted.contains { covered(r, by: $0) } }
+                                    site: ReadSite, bounds: CGRect = .infinite) -> Bool {
+        let unpainted = seen.map { r -> CGRect in
+            guard !bounds.isInfinite else { return r }   // no bounds given: unchanged, bit for bit
+            let clipped = r.intersection(bounds)
+            return clipped.isNull || clipped.width <= 0 || clipped.height <= 0 ? r : clipped
+        }
+        .filter { r in !r.isNull && r.width > 0 && r.height > 0 && !painted.contains { covered(r, by: $0) } }
         guard !unpainted.isEmpty else { return false }
         if layout.isEmpty && plain.allSatisfy(\.isEmpty) { return true }
         guard site == .reread else { return false }
@@ -848,10 +864,13 @@ public enum Masker {
     /// alone reading blank is not checked: on some tall pages it legitimately does.
     static func confirmedPasses(_ image: CGImage, ocr: OCRSource, kind: PassKind, site: ReadSite, seen: [CGRect],
                                 painted: [CGRect], rerunLeft: inout Bool, refusal: String) throws -> [PassSet] {
+        let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         func provesNothing(_ sets: [PassSet]) -> Bool {
-            rereadProvesNothing(layout: sets.flatMap(\.layout), plain: sets.flatMap(\.plain), seen: seen, painted: painted, site: site)
+            rereadProvesNothing(layout: sets.flatMap(\.layout), plain: sets.flatMap(\.plain), seen: seen, painted: painted, site: site,
+                                bounds: bounds)
                 || (kind == .all && sets.count > 1
-                    && rereadProvesNothing(layout: sets[1].layout, plain: sets[1].plain, seen: seen, painted: painted, site: .first))
+                    && rereadProvesNothing(layout: sets[1].layout, plain: sets[1].plain, seen: seen, painted: painted, site: .first,
+                                           bounds: bounds))
         }
         let read = try passes(image, ocr: ocr, kind: kind)
         guard provesNothing(read) else { return read }

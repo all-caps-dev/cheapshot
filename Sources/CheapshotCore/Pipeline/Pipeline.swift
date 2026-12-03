@@ -169,9 +169,20 @@ public enum Pipeline {
 
     /// Redacts plain text. One trailing newline is dropped first, so text read from a file or a
     /// pipe ends where its last line ends.
-    public static func readText(_ raw: String, redaction: Redaction) -> TextRead {
+    ///
+    /// `markup` names the source format of a file whose name says it is RTF, HTML or XML
+    /// (``markupFormat(ofPath:)``). Its decoded views are redacted too, and a view that holds a
+    /// secret the source hid behind an escape or markup replaces the output
+    /// (`Redactor.redactMarkup(_:format:)`, CHE-254). With nothing hidden the output is the
+    /// source, redacted, as for any text. `.raw` reads stay verbatim either way.
+    public static func readText(_ raw: String, redaction: Redaction, markup: MarkupDecode.Format? = nil) -> TextRead {
         let input = raw.hasSuffix("\n") ? String(raw.dropLast()) : raw
-        let (text, report) = redact(input, with: redaction)
+        let (text, report): (String, RedactionReport)
+        if let markup, case .redact(let redactor) = redaction {
+            (text, report) = redactor.redactMarkup(input, format: markup)
+        } else {
+            (text, report) = redact(input, with: redaction)
+        }
         return TextRead(text: text, report: report, textTokens: Tokens.text(text), redacted: redaction.isRedacting)
     }
 
@@ -538,6 +549,17 @@ public enum Pipeline {
         return nil
     }
 
+    /// The markup a text-typed name holds, by its content type: RTF, or HTML and the XML family
+    /// (XHTML, storyboards, RSS and the rest that conform to public.xml). Nil for every other
+    /// name, which reads as plain text (CHE-254).
+    public static func markupFormat(ofPath path: String) -> MarkupDecode.Format? {
+        let ext = (path as NSString).pathExtension.lowercased()
+        guard !ext.isEmpty, let type = UTType(filenameExtension: ext) else { return nil }
+        if type.conforms(to: .rtf) { return .rtf }
+        if type.conforms(to: .html) || type.conforms(to: .xml) { return .markup }
+        return nil
+    }
+
     /// What ``read(path:redaction:minConfidence:pages:forceOCR:)`` read.
     public enum ReadResult {
         case image(ImageRead)
@@ -621,7 +643,7 @@ public enum Pipeline {
         guard let data = try? handle.read(upToCount: textFileLimit + 1) ?? Data() else { throw ReadError.unreadableText }
         if data.count > textFileLimit { throw ReadError.textTooLarge(bytes: data.count) }
         guard let raw = decodeText(data) else { throw ReadError.unreadableText }
-        return readText(raw, redaction: redaction)
+        return readText(raw, redaction: redaction, markup: markupFormat(ofPath: path))
     }
 
     /// UTF-16 when the bytes open with a mark and the rest is well-formed 16-bit units, otherwise
