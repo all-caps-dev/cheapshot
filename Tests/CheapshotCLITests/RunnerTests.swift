@@ -118,11 +118,25 @@ final class RunnerTests: XCTestCase {
     /// A text file that is not UTF-8 fails as one input: exit 1, an error entry, nothing printed.
     func testNonUTF8TextFileInTheFileLaneIsAnErrorEntry() async throws {
         let url = tmp.appendingPathComponent("bad.txt")
-        try Data([0xff, 0xfe, 0x41, 0x00]).write(to: url)
+        // Not UTF-8 and no UTF-16 mark (ff fe 41 00 is now UTF-16 "A", CHE-255).
+        try Data([0x41, 0xff, 0x80, 0x41]).write(to: url)
         let r = await run(["--json", url.path])
         XCTAssertEqual(r.code, 1)
         let entry = try XCTUnwrap((try json(r.out)["results"] as? [[String: Any]])?.first)
         XCTAssertEqual(entry["error"] as? String, "cannot read text")
+    }
+
+    /// A UTF-16 file with a byte order mark reads in the file lane like UTF-8 text (CHE-255),
+    /// with the mark dropped.
+    func testUTF16TextFileInTheFileLaneIsDecoded() async throws {
+        let txt = tmp.appendingPathComponent("export.txt")
+        try (Data([0xff, 0xfe]) + XCTUnwrap("mail \(Self.fakeMail)\r\n".data(using: .utf16LittleEndian))).write(to: txt)
+        let r = await run(["--json", txt.path])
+        XCTAssertEqual(r.code, 0, r.err)
+        let entry = try XCTUnwrap((try json(r.out)["results"] as? [[String: Any]])?.first)
+        XCTAssertNil(entry["error"])
+        XCTAssertEqual((entry["text"] as? String)?.hasPrefix("mail [EMAIL]"), true, "\(entry)")
+        XCTAssertFalse(r.out.contains(Self.fakeMail), r.out)
     }
 
     /// The MCP server passes --no-text-files (PR #116 review): a model's tool call must not turn

@@ -575,11 +575,27 @@ public enum Pipeline {
         }
     }
 
-    /// Redacts a text file, or throws ``ReadError/unreadableText`` when it is not UTF-8. The
-    /// CLI's --text lane refuses the same files with "cannot read".
+    /// Redacts a text file, or throws ``ReadError/unreadableText`` when it is not text. UTF-8 is
+    /// the default; a file that opens with a UTF-16 byte order mark (FF FE little-endian, FE FF
+    /// big-endian, as Windows tools write) is decoded as UTF-16 (CHE-255). UTF-16 with no mark is
+    /// not guessed at. The CLI's --text lane still reads UTF-8 only.
     public static func readTextFile(path: String, redaction: Redaction) throws -> TextRead {
-        guard let raw = try? String(contentsOfFile: path, encoding: .utf8) else { throw ReadError.unreadableText }
+        guard let data = FileManager.default.contents(atPath: path),
+              let raw = decodeText(data) else { throw ReadError.unreadableText }
         return readText(raw, redaction: redaction)
+    }
+
+    /// UTF-16 when the bytes open with a mark and the rest is whole 16-bit units, otherwise UTF-8.
+    /// Nil when neither fits.
+    static func decodeText(_ data: Data) -> String? {
+        let marks: [([UInt8], String.Encoding)] = [([0xff, 0xfe], .utf16LittleEndian), ([0xfe, 0xff], .utf16BigEndian)]
+        for (mark, encoding) in marks where data.starts(with: mark) {
+            let body = data.dropFirst(mark.count)
+            // An odd tail is not UTF-16; fall through to UTF-8, which rejects a leading FF or FE.
+            guard body.count % 2 == 0 else { break }
+            return String(data: body, encoding: encoding)
+        }
+        return String(data: data, encoding: .utf8)
     }
 
     // MARK: - totals and the ledger

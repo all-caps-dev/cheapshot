@@ -52,7 +52,9 @@ recording, and `cheapshot --text <file|->` redacts text that is already text
 or any extension macOS types as text) is read the same way, with no OCR; a
 name that is not a PDF or text still goes to the image decoder. macOS types
 `.ts` as an MPEG-2 transport stream, so a TypeScript file named `.ts` goes to
-the image decoder and fails; use `cheapshot --text` for it. `--no-text-files`
+the image decoder and fails; use `cheapshot --text` for it. Text is read as
+UTF-8, or as UTF-16 when the file opens with a byte order mark, as Windows
+tools write it; `--text` reads UTF-8 only. `--no-text-files`
 sends text names to the image decoder as well (cheapshot-mcp passes it, so its
 tool reads images and PDFs only). `--clipboard` keeps its own reader. `cheapshot --ledger [--json] [--migrate] [--days <n>]` reports instead of
 reading anything. Since 0.6.5, `cheapshot --clipboard` reads what you copied

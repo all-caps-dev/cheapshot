@@ -486,6 +486,55 @@ final class PipelineTests: XCTestCase {
         }
     }
 
+    // MARK: - UTF-16 text (CHE-255)
+
+    /// A UTF-16 file with a byte order mark (Windows exports, .reg files) is decoded, little- or
+    /// big-endian, and redacted like any other text file. The mark is not part of the text.
+    func testUTF16TextWithABOMIsDecoded() throws {
+        let body = "mail \(Self.fakeMail)\n"
+        let cases: [(String, [UInt8], String.Encoding)] = [
+            ("le.txt", [0xff, 0xfe], .utf16LittleEndian),
+            ("be.txt", [0xfe, 0xff], .utf16BigEndian),
+        ]
+        for (name, bom, enc) in cases {
+            let url = tmp.appendingPathComponent(name)
+            try (Data(bom) + XCTUnwrap(body.data(using: enc))).write(to: url)
+            guard case .text(let r) = try Pipeline.read(path: url.path, redaction: .redact(Redactor()), minConfidence: 0.3) else {
+                return XCTFail("\(name) is UTF-16 text and must dispatch to the text reader")
+            }
+            XCTAssertEqual(r.text, "mail [EMAIL]", name)
+            XCTAssertEqual(r.report.counts["EMAIL"], 1, name)
+            XCTAssertEqual(r.textTokens, Tokens.text(r.text), name)
+        }
+    }
+
+    /// Raw keeps the decoded text as written, minus the mark.
+    func testUTF16TextRawIsTheDecodedText() throws {
+        let url = tmp.appendingPathComponent("raw.log")
+        try (Data([0xff, 0xfe]) + XCTUnwrap("caf\u{e9} \(Self.fakeMail)".data(using: .utf16LittleEndian))).write(to: url)
+        guard case .text(let r) = try Pipeline.read(path: url.path, redaction: .raw, minConfidence: 0.3) else {
+            return XCTFail("UTF-16 text must dispatch to the text reader")
+        }
+        XCTAssertEqual(r.text, "caf\u{e9} \(Self.fakeMail)")
+    }
+
+    /// A UTF-16 mark followed by an odd number of bytes is not UTF-16: it still fails as text.
+    func testUTF16MarkWithAnOddTailIsAnError() throws {
+        let url = tmp.appendingPathComponent("odd.txt")
+        try Data([0xfe, 0xff, 0x00, 0x41, 0x00]).write(to: url)
+        XCTAssertThrowsError(try Pipeline.read(path: url.path, redaction: .redact(Redactor()), minConfidence: 0.3)) { error in
+            XCTAssertEqual(error as? Pipeline.ReadError, .unreadableText)
+        }
+    }
+
+    /// A UTF-16 file with no mark is not guessed at: it fails as text, as before. (The "é" makes
+    /// the bytes invalid UTF-8; plain ASCII in UTF-16 is also valid UTF-8, NULs and all.)
+    func testUTF16WithoutAMarkIsNotGuessed() throws {
+        let url = tmp.appendingPathComponent("nobom.txt")
+        try XCTUnwrap("caf\u{e9} acct 12345678".data(using: .utf16LittleEndian)).write(to: url)
+        XCTAssertThrowsError(try Pipeline.read(path: url.path, redaction: .redact(Redactor()), minConfidence: 0.3))
+    }
+
     /// The name decides, as it does in the CLI: a text file named .pdf is a PDF and fails as one,
     /// it is not quietly read as text.
     func testATextFileNamedPDFIsStillAPDF() throws {
