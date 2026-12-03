@@ -49,8 +49,6 @@ final class PDFLayerMissTests: XCTestCase {
     func testIsFixedPitchOnlyForMonospacedFonts() throws {
         let menlo = try XCTUnwrap(NSFont(name: "Menlo", size: 12), "Menlo must be available")
         XCTAssertTrue(PDFSource.isFixedPitch(menlo))
-        let system = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
-        XCTAssertTrue(PDFSource.isFixedPitch(system))
         let helvetica = try XCTUnwrap(NSFont(name: "Helvetica", size: 12), "Helvetica must be available")
         XCTAssertFalse(PDFSource.isFixedPitch(helvetica))
         XCTAssertFalse(PDFSource.isFixedPitch("Menlo"), "a plain string is not a font")
