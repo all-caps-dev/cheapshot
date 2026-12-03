@@ -183,7 +183,7 @@ public enum Pipeline {
         /// ``kind(ofPath:)`` found no content type it reads and the image decoder could not open
         /// the file either (``read(path:redaction:minConfidence:pages:forceOCR:)``).
         case unknownType
-        /// A text-typed file that is not UTF-8.
+        /// A text-typed file that is neither UTF-8 nor UTF-16 with a byte order mark.
         case unreadableText
         public var description: String {
             switch self {
@@ -568,8 +568,9 @@ public enum Pipeline {
                                     minConfidence: minConfidence, forceOCR: forceOCR, redaction: redaction))
         case .text:
             // An image saved under a text name (shot.txt) has always read by its bytes in the CLI,
-            // so bytes that are not UTF-8 go to the image decoder before the read gives up. Both
-            // readers redact; the text error stands when the decoder cannot open them either.
+            // so bytes that are neither UTF-8 nor BOM-marked UTF-16 go to the image decoder before
+            // the read gives up. Both readers redact; the text error stands when the decoder
+            // cannot open them either.
             do { return .text(try readTextFile(path: path, redaction: redaction)) }
             catch ReadError.unreadableText {
                 do { return .image(try readImage(path: path, redaction: redaction, minConfidence: minConfidence)) }
@@ -585,11 +586,45 @@ public enum Pipeline {
         }
     }
 
-    /// Redacts a text file, or throws ``ReadError/unreadableText`` when it is not UTF-8. The
-    /// CLI's --text lane refuses the same files with "cannot read".
+    /// Redacts a text file, or throws ``ReadError/unreadableText`` when it is not text. UTF-8 is
+    /// the default; a file that opens with a UTF-16 byte order mark (FF FE little-endian, FE FF
+    /// big-endian, as Windows tools write) is decoded as UTF-16 (CHE-255). UTF-16 with no mark is
+    /// not guessed at. The CLI's --text lane decodes a file the same way, through ``decodeText(_:)``.
     public static func readTextFile(path: String, redaction: Redaction) throws -> TextRead {
-        guard let raw = try? String(contentsOfFile: path, encoding: .utf8) else { throw ReadError.unreadableText }
+        guard let data = FileManager.default.contents(atPath: path),
+              let raw = decodeText(data) else { throw ReadError.unreadableText }
         return readText(raw, redaction: redaction)
+    }
+
+    /// UTF-16 when the bytes open with a mark and the rest is well-formed 16-bit units, otherwise
+    /// UTF-8. Nil when neither fits.
+    public static func decodeText(_ data: Data) -> String? {
+        // A UTF-32LE mark (FF FE 00 00) opens with the UTF-16LE one; read as UTF-16 it would be
+        // NUL-interleaved text that redaction patterns cannot match, so it is refused.
+        if data.starts(with: [0xff, 0xfe, 0x00, 0x00]) { return nil }
+        let marks: [([UInt8], Bool)] = [([0xff, 0xfe], true), ([0xfe, 0xff], false)]
+        for (mark, littleEndian) in marks where data.starts(with: mark) {
+            let body = Array(data.dropFirst(mark.count))
+            // An odd tail is not UTF-16; fall through to UTF-8, which rejects a leading FF or FE.
+            guard body.count % 2 == 0 else { break }
+            let units = stride(from: 0, to: body.count, by: 2).map { i -> UInt16 in
+                littleEndian ? UInt16(body[i]) | UInt16(body[i + 1]) << 8
+                             : UInt16(body[i]) << 8 | UInt16(body[i + 1])
+            }
+            // Decode by hand so a lone surrogate fails on every platform instead of turning
+            // into U+FFFD, which some Foundation builds do.
+            var scalars = String.UnicodeScalarView()
+            var parser = Unicode.UTF16.ForwardParser()
+            var iterator = units.makeIterator()
+            while true {
+                switch parser.parseScalar(from: &iterator) {
+                case .valid(let encoded): scalars.append(Unicode.UTF16.decode(encoded))
+                case .emptyInput: return String(scalars)
+                case .error: return nil
+                }
+            }
+        }
+        return String(data: data, encoding: .utf8)
     }
 
     // MARK: - totals and the ledger
