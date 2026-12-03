@@ -40,8 +40,8 @@ final class MarkupDecodeTests: XCTestCase {
 
     func testRenderedTextDropsTagsAndComments() {
         XCTAssertEqual(MarkupDecode.renderedText("<p>AK<b></b>IA<!-- c --> &lt;3 a < b</p>"), "AKIA <3 a < b")
-        // An unclosed comment runs to the end, as in a browser.
-        XCTAssertEqual(MarkupDecode.renderedText("keep<!-- gone"), "keep")
+        // An unclosed comment: a browser hides the rest, the view keeps it (Neon N1-3).
+        XCTAssertEqual(MarkupDecode.renderedText("keep<!-- shown"), "keep shown")
         // An escaped tag is text, not a tag: tags go before references decode.
         XCTAssertEqual(MarkupDecode.renderedText("&lt;b&gt;x"), "<b>x")
     }
@@ -172,5 +172,75 @@ final class MarkupDecodeTests: XCTestCase {
                 }
             }
         }
+    }
+
+    // MARK: - Neon review of #140 (N1-1 to N1-8): each input leaked before its fix
+
+    func assertNoKey(_ src: String, _ f: MarkupDecode.Format, keys: Int, leak: String = MarkupDecodeTests.body,
+                     file: StaticString = #filePath, line: UInt = #line) {
+        let r = Redactor().redactMarkup(src, format: f)
+        XCTAssertFalse(r.text.contains(leak), "leaks: \(src) -> \(r.text)", file: file, line: line)
+        XCTAssertEqual(r.report.counts["AWS_KEY"], keys, "\(src) -> \(r.text)", file: file, line: line)
+    }
+
+    /// N1-1: the joined view must still see a block tag after the separated view has won.
+    func testSecondSplitKeyAfterTheSeparatedViewWins() {
+        assertNoKey("<p>AKIA<b></b>IOSF\(Self.body)</p><p>AKIA<div></div>IOSF\(Self.body)</p>", .markup, keys: 2)
+    }
+
+    /// N1-1: a decoded `&lt;!--` is text, not a comment that hides the rest of the file.
+    func testDecodedCommentOpenerHidesNothing() {
+        assertNoKey("<p>&#65;KIAIOSF\(Self.body)</p><p>&lt;!--</p><p>AKIA<b></b>IOSF\(Self.body)</p>", .markup, keys: 2)
+    }
+
+    /// N1-1: a decoded `\\` must not turn the next letters into a control word.
+    func testRTFDecodedBackslashHidesNoKey() {
+        assertNoKey("{\\rtf1\\ansi \\'41KIAIOSF\(Self.body)\\par \\\\AKIA{\\*\\x}IOSF\(Self.body)}", .rtf, keys: 2)
+    }
+
+    /// N1-2: a tag or comment ends a reference with no `;`, as in a browser.
+    func testTagEndsAReferenceWithoutSemicolon() {
+        assertNoKey("<p>AKIAIOSFODNN&#x37<b></b>EXAMPLE</p>", .markup, keys: 1, leak: "ODNN")
+        assertNoKey("<p>AKIAIOSFODNN&#x37<!-- c -->EXAMPLE</p>", .markup, keys: 1, leak: "ODNN")
+    }
+
+    /// N1-3: HTML5 comment closers, and `<!--` inside an attribute or CDATA.
+    func testCommentClosersAndCommentOpenersThatAreText() {
+        for c in ["<!-->", "<!--->", "<!-- x --!>"] {
+            assertNoKey("<p>AKIA\(c)IOSF\(Self.body)</p>", .markup, keys: 1)
+        }
+        assertNoKey("<div data-x=\"<!--\"></div><p>AKIA<b></b>IOSF\(Self.body)</p>", .markup, keys: 1)
+        assertNoKey("<cfg><![CDATA[<!--]]><k>AKIA<b/>IOSF\(Self.body)</k></cfg>", .markup, keys: 1)
+    }
+
+    /// N1-4: a quoted `>` is part of the attribute value, not the end of the tag.
+    func testQuotedGreaterThanInAnAttribute() {
+        assertNoKey("<p>AKIA<span title=\">\"></span>IOSF\(Self.body)</p>", .markup, keys: 1)
+        assertNoKey("<p>AKIA<span title='>'></span>IOSF\(Self.body)</p>", .markup, keys: 1)
+    }
+
+    /// N1-5: a legacy name with no `;` decodes even when letters follow it.
+    func testLegacyNameWithoutSemicolonBeforeAKey() {
+        XCTAssertEqual(MarkupDecode.decodeReferences("&quotAB &nbspC &ampD"), "\"AB \u{00A0}C &D")
+        assertNoKey("<p>&quotAKIAIOSF\(Self.body)</p>", .markup, keys: 1)
+        assertNoKey("<p>&nbspAKIAIOSF\(Self.body)</p>", .markup, keys: 1)
+    }
+
+    /// N1-6: every digit of a long control-word parameter belongs to the word.
+    func testRTFLongParameterIsAllDigits() {
+        XCTAssertEqual(MarkupDecode.rtfText("{\\insrsid123456789AB}"), "AB")
+        assertNoKey("{\\rtf1\\ansi\\insrsid123456789AKIA{\\b}IOSF\(Self.body)}", .rtf, keys: 1)
+    }
+
+    /// N1-7: a group holding one character after \uN is that \uN's fallback; a group holding
+    /// more is text, as before.
+    func testRTFFallbackGroup() {
+        assertNoKey("{\\rtf1\\ansi \\u65{\\f0 ?}KIAIOSF\(Self.body)}", .rtf, keys: 1)
+        assertNoKey("{\\rtf1\\ansi \\u65{\\b KIAIOSF}\(Self.body)}", .rtf, keys: 1)
+    }
+
+    /// N1-8: a raw newline between `{` and the destination word.
+    func testRTFDestinationAfterARawNewline() {
+        assertNoKey("{\\rtf1\\ansi{\n\\fonttbl{\\f0 Arial}}AKIA{\\b}IOSF\(Self.body)}", .rtf, keys: 1)
     }
 }

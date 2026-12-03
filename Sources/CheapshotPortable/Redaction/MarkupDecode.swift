@@ -21,11 +21,22 @@ public enum MarkupDecode {
 
     // MARK: - HTML and XML
 
+    /// The mark a separated view puts where it sets text apart (a block tag, an RTF destination),
+    /// for ``Redactor/redactMarkup(_:format:)``. U+2029 PARAGRAPH SEPARATOR: whitespace and a line
+    /// end to every rule, so no rule's value runs across it, and rare enough in a source file that
+    /// removing every one of them gives the joined view without parsing the source again.
+    public static let viewBreak = "\u{2029}"
+
     /// The source with every character reference decoded and CDATA markers removed; tags,
     /// comments and attributes stay where they are. Decoding repeats (up to three rounds) so a
     /// doubly escaped `&amp;#65;` comes out as `A` too.
+    ///
+    /// The tags stay exactly the tags of the source: a reference that decodes to `<`, `>`, `"` or
+    /// `'`, and those characters inside CDATA, come out as references (`&lt;` and the like), so a
+    /// decoded `&lt;!--` never opens a comment that hides the rest of the file from the rendered
+    /// views built after this one.
     public static func decodedSource(_ text: String) -> String {
-        decodeReferencesToFixedPoint(removeCDATAMarkers(text))
+        decodeReferencesToFixedPoint(escapingCDATA(text), keepMarkup: true)
     }
 
     /// The text a reader sees: comments removed, CDATA content kept, references decoded.
@@ -34,37 +45,141 @@ public enum MarkupDecode {
     /// Joined (the default), every tag goes with nothing in its place, so `AK<b></b>IA` and
     /// `AK<div></div>IA` are each one word. Separated, only the inline HTML tags (`<b>`, `<span>`,
     /// `<a>` and the like) go that way; every other tag, block HTML and every XML element, becomes
-    /// a line break, as it renders, so `<td>ID</td><td>AKIA...` is not glued into `IDAKIA...`,
-    /// where a rule anchored on a word boundary cannot see the key.
-    public static func renderedText(_ text: String, separated: Bool = false) -> String {
-        var s = removeComments(text)
-        s = removeCDATAMarkers(s)
-        s = removeTags(s, separated: separated)
-        return decodeReferencesToFixedPoint(s)
+    /// `breakMark` (a line break unless the caller asks for another mark), as it renders, so
+    /// `<td>ID</td><td>AKIA...` is not glued into `IDAKIA...`, where a rule anchored on a word
+    /// boundary cannot see the key.
+    ///
+    /// One pass, as a browser tokenizes: a comment (`<!-- -->`, closing on `-->`, `--!>`, or at
+    /// once as `<!-->` and `<!--->`), a CDATA section and a tag (a quoted attribute value may hold
+    /// `>`) are each read whole, so `<!--` inside an attribute or CDATA is not a comment. The text
+    /// between them is decoded on its own, so a tag ends a reference with no `;` (`&#x37<b>` is
+    /// `7`). An unclosed comment hides the rest of the file in a browser; here only its `<!--`
+    /// goes, so the view keeps what follows.
+    public static func renderedText(_ text: String, separated: Bool = false, breakMark: String = "\n") -> String {
+        let u = Array(text.unicodeScalars)
+        var out = String.UnicodeScalarView()
+        var segment = String.UnicodeScalarView()
+        func flush() {
+            guard !segment.isEmpty else { return }
+            out.append(contentsOf: decodeReferencesToFixedPoint(String(segment)).unicodeScalars)
+            segment.removeAll()
+        }
+        var i = 0
+        while i < u.count {
+            guard u[i] == "<" else { segment.append(u[i]); i += 1; continue }
+            if starts(u, at: i, with: "<!--") {
+                flush()
+                let j = i + 4
+                if starts(u, at: j, with: ">") { i = j + 1; continue }
+                if starts(u, at: j, with: "->") { i = j + 2; continue }
+                // The first `-->` or `--!>` closes it; none, and only the `<!--` goes.
+                let close = find(u, from: j, "-->").map { $0 + 3 }
+                let bang = find(u, from: j, "--!>").map { $0 + 4 }
+                i = [close, bang].compactMap { $0 }.min() ?? j
+                continue
+            }
+            if starts(u, at: i, with: "<![CDATA[") {
+                flush()
+                let j = i + 9
+                let close = find(u, from: j, "]]>")
+                segment.append(contentsOf: u[j..<(close ?? u.count)])
+                flush()
+                i = close.map { $0 + 3 } ?? u.count
+                continue
+            }
+            if i + 1 < u.count, isTagStart(u[i + 1]), let end = tagEnd(u, from: i) {
+                flush()
+                if separated && !inlineTags.contains(tagName(u, at: i)) {
+                    out.append(contentsOf: breakMark.unicodeScalars)
+                }
+                i = end
+                continue
+            }
+            segment.append(u[i]); i += 1
+        }
+        flush()
+        return String(out)
     }
 
-    /// `<!-- ... -->`, removed whole. An unclosed comment runs to the end, as in a browser.
-    static func removeComments(_ s: String) -> String {
+    /// `<![CDATA[ ... ]]>` replaced by its content, with `<`, `>`, `"` and `'` in it written as
+    /// references, so the content reads as text and leaves the tags as they were. An unclosed
+    /// section runs to the end.
+    static func escapingCDATA(_ s: String) -> String {
+        guard s.contains("<![CDATA[") else { return s }
         var out = "", rest = s[...]
-        while let open = rest.range(of: "<!--") {
+        while let open = rest.range(of: "<![CDATA[") {
             out += rest[..<open.lowerBound]
             let after = rest[open.upperBound...]
-            guard let close = after.range(of: "-->") else { return out }
-            rest = after[close.upperBound...]
+            let close = after.range(of: "]]>")
+            for c in after[..<(close?.lowerBound ?? after.endIndex)].unicodeScalars {
+                out += markupEscape[c] ?? String(c)
+            }
+            rest = close.map { after[$0.upperBound...] } ?? after[after.endIndex...]
         }
         return out + rest
     }
 
-    /// `<![CDATA[` and `]]>` removed, their content kept as is.
-    static func removeCDATAMarkers(_ s: String) -> String {
-        s.replacingOccurrences(of: "<![CDATA[", with: "").replacingOccurrences(of: "]]>", with: "")
+    /// The characters that would change the tags if a decoded reference wrote them raw.
+    static let markupEscape: [Unicode.Scalar: String] = ["<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"]
+
+    private static func starts(_ u: [Unicode.Scalar], at i: Int, with p: String) -> Bool {
+        var j = i
+        for c in p.unicodeScalars {
+            guard j < u.count, u[j] == c else { return false }
+            j += 1
+        }
+        return true
     }
 
-    /// A tag starts with `<` and a letter, `/`, `!` or `?`, and runs to the next `>`. `a < b` and
-    /// `<3` are text, as in a browser.
-    private static let tag = try! NSRegularExpression(pattern: "<[A-Za-z/!?][^>]*>")
-    /// The tag name: letters and digits after `<` or `</`.
-    private static let tagName = try! NSRegularExpression(pattern: "^</?([A-Za-z][A-Za-z0-9]*)")
+    /// Where `p` next starts at or after `from`.
+    private static func find(_ u: [Unicode.Scalar], from: Int, _ p: String) -> Int? {
+        var i = from
+        while i < u.count {
+            if starts(u, at: i, with: p) { return i }
+            i += 1
+        }
+        return nil
+    }
+
+    /// A tag starts with `<` and a letter, `/`, `!` or `?`. `a < b` and `<3` are text, as in a
+    /// browser.
+    private static func isTagStart(_ c: Unicode.Scalar) -> Bool {
+        isLetter(c) || c == "/" || c == "!" || c == "?"
+    }
+
+    /// Where the tag opening at `i` ends (just past its `>`), or nil when no `>` follows. A value
+    /// quoted right after `=` may hold `>`; when its quote never closes, the tag ends at the first
+    /// `>` instead, so one stray quote cannot swallow the rest of the file.
+    private static func tagEnd(_ u: [Unicode.Scalar], from i: Int) -> Int? {
+        var j = i + 1
+        var quote: Unicode.Scalar? = nil
+        var lastNonSpace: Unicode.Scalar = "<"
+        while j < u.count {
+            let c = u[j]
+            if let q = quote {
+                if c == q { quote = nil; lastNonSpace = c }
+            } else if c == ">" {
+                return j + 1
+            } else if (c == "\"" || c == "'") && lastNonSpace == "=" {
+                quote = c
+            } else if !(c == " " || c == "\t" || c == "\n" || c == "\r" || c == "\u{0C}") {
+                lastNonSpace = c
+            }
+            j += 1
+        }
+        guard quote != nil, let gt = u[(i + 1)...].firstIndex(of: ">") else { return nil }
+        return gt + 1
+    }
+
+    /// The tag name, lowercased: letters and digits after `<` or `</`.
+    private static func tagName(_ u: [Unicode.Scalar], at i: Int) -> String {
+        var j = i + 1
+        if j < u.count && u[j] == "/" { j += 1 }
+        guard j < u.count, isLetter(u[j]) else { return "" }
+        var k = j
+        while k < u.count, isAlnum(u[k]) { k += 1 }
+        return String(String.UnicodeScalarView(u[j..<k])).lowercased()
+    }
 
     /// HTML's inline (phrasing) elements: text on either side renders as one run.
     static let inlineTags: Set<String> = [
@@ -73,29 +188,10 @@ public enum MarkupDecode {
         "strong", "sub", "sup", "time", "tt", "u", "var", "wbr",
     ]
 
-    static func removeTags(_ s: String, separated: Bool = false) -> String {
-        let ns = s as NSString
-        guard separated else {
-            return tag.stringByReplacingMatches(in: s, range: NSRange(location: 0, length: ns.length), withTemplate: "")
-        }
-        var out = "", last = 0
-        for m in tag.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
-            out += ns.substring(with: NSRange(location: last, length: m.range.location - last))
-            let t = ns.substring(with: m.range)
-            var name = ""
-            if let n = tagName.firstMatch(in: t, range: NSRange(location: 0, length: (t as NSString).length)) {
-                name = (t as NSString).substring(with: n.range(at: 1)).lowercased()
-            }
-            out += inlineTags.contains(name) ? "" : "\n"
-            last = m.range.location + m.range.length
-        }
-        return out + ns.substring(from: last)
-    }
-
-    static func decodeReferencesToFixedPoint(_ s: String) -> String {
+    static func decodeReferencesToFixedPoint(_ s: String, keepMarkup: Bool = false) -> String {
         var cur = s
         for _ in 0..<3 {
-            let next = decodeReferences(cur)
+            let next = decodeReferences(cur, keepMarkup: keepMarkup)
             if next == cur { break }
             cur = next
         }
@@ -119,11 +215,18 @@ public enum MarkupDecode {
     static let legacyNoSemicolon: Set<String> = ["amp", "AMP", "lt", "LT", "gt", "GT", "quot", "QUOT", "nbsp"]
 
     /// One pass of reference decoding: `&#65;`, `&#x41;` (either with no `;` and with leading
-    /// zeros, as browsers accept), and the named references above.
-    static func decodeReferences(_ s: String) -> String {
+    /// zeros, as browsers accept), and the named references above. A legacy name with no `;`
+    /// decodes even with letters after it (`&quotAKIA` is `"AKIA`), as in browser text.
+    ///
+    /// `keepMarkup` writes a decoded `<`, `>`, `"` or `'` back as a reference
+    /// (``decodedSource(_:)``), so decoding never adds a tag or ends an attribute value.
+    static func decodeReferences(_ s: String, keepMarkup: Bool = false) -> String {
         guard s.contains("&") else { return s }
         let u = Array(s.unicodeScalars)
         var out = String.UnicodeScalarView()
+        func put(_ c: Unicode.Scalar) {
+            if keepMarkup, let e = markupEscape[c] { out.append(contentsOf: e.unicodeScalars) } else { out.append(c) }
+        }
         var i = 0
         while i < u.count {
             guard u[i] == "&", i + 1 < u.count else { out.append(u[i]); i += 1; continue }
@@ -141,7 +244,7 @@ public enum MarkupDecode {
                 if j > start {
                     if j < u.count && u[j] == ";" { j += 1 }
                     // Out of range, a surrogate or NUL renders as U+FFFD in a browser.
-                    out.append(Unicode.Scalar(value).flatMap { value == 0 ? nil : $0 } ?? "\u{FFFD}")
+                    put(Unicode.Scalar(value).flatMap { value == 0 ? nil : $0 } ?? "\u{FFFD}")
                     i = j
                     continue
                 }
@@ -152,11 +255,16 @@ public enum MarkupDecode {
                 let name = String(String.UnicodeScalarView(u[(i + 1)..<j]))
                 if let v = named[name] {
                     if j < u.count && u[j] == ";" {
-                        out.append(contentsOf: v.unicodeScalars); i = j + 1; continue
+                        v.unicodeScalars.forEach(put); i = j + 1; continue
                     }
                     if legacyNoSemicolon.contains(name) {
-                        out.append(contentsOf: v.unicodeScalars); i = j; continue
+                        v.unicodeScalars.forEach(put); i = j; continue
                     }
+                }
+                // A legacy name with letters glued after it (Neon N1-5): the longest such prefix.
+                if let legacy = legacyNoSemicolon.filter({ name.count > $0.count && name.hasPrefix($0) })
+                    .max(by: { $0.count < $1.count }), let v = named[legacy] {
+                    v.unicodeScalars.forEach(put); i += 1 + legacy.unicodeScalars.count; continue
                 }
             }
             out.append(u[i]); i += 1
@@ -195,7 +303,7 @@ public enum MarkupDecode {
     /// like, and every group inside one) is set off by line breaks, so text kept from it (a font
     /// name) is not glued onto the body text after it; formatting groups such as `{\b ...}` still
     /// join, as they render. Joined (the default), every brace goes with nothing in its place.
-    public static func rtfText(_ text: String, separated: Bool = false) -> String {
+    public static func rtfText(_ text: String, separated: Bool = false, breakMark: String = "\n") -> String {
         let u = Array(text.unicodeScalars)
         var out = String.UnicodeScalarView()
         var ucStack: [Int] = []
@@ -214,12 +322,20 @@ public enum MarkupDecode {
             let c = u[i]
             switch c {
             case "{":
+                // A group as a \uN fallback (`\u65{\f0 ?}`) counts as one fallback character and
+                // goes whole, as an RTF reader skips it (Neon N1-7). Only a short closed group
+                // that shows at most one character: a longer one keeps its text in the view, so
+                // this never hides more than one character.
+                if skip > 0, let end = groupEnd(u, from: i), end - i <= 256,
+                   rtfText(String(String.UnicodeScalarView(u[i..<end]))).unicodeScalars.count <= 1 {
+                    skip -= 1; i = end; continue
+                }
                 let sep = separated && ((sepStack.last ?? false) || opensDestination(u, at: i))
                 ucStack.append(uc); sepStack.append(sep); skip = 0; i += 1
-                if sep { out.append("\n") }
+                if sep { out.append(contentsOf: breakMark.unicodeScalars) }
             case "}":
                 if let last = ucStack.popLast() { uc = last }
-                if sepStack.popLast() == true { out.append("\n") }
+                if sepStack.popLast() == true { out.append(contentsOf: breakMark.unicodeScalars) }
                 skip = 0; i += 1
             case "\r", "\n":
                 i += 1
@@ -233,8 +349,11 @@ public enum MarkupDecode {
                     let word = String(String.UnicodeScalarView(u[(i + 1)..<j]))
                     var negative = false, hasParam = false, param = 0
                     if j < u.count && u[j] == "-" { negative = true; j += 1 }
-                    while j < u.count, (0x30...0x39).contains(u[j].value), param < 10_000_000 {
-                        param = param * 10 + Int(u[j].value - 0x30); hasParam = true; j += 1
+                    // Every digit belongs to the word, however long (Neon N1-6); the value stops
+                    // growing past ten million.
+                    while j < u.count, (0x30...0x39).contains(u[j].value) {
+                        if param < 10_000_000 { param = param * 10 + Int(u[j].value - 0x30) }
+                        hasParam = true; j += 1
                     }
                     if negative && !hasParam { j -= 1 }    // a lone `-` is not part of the word
                     if negative { param = -param }
@@ -310,12 +429,31 @@ public enum MarkupDecode {
     ]
 
     /// Whether the group opening at `i` (a `{`) is a destination: `{\*` or `{\<destination word>`.
+    /// A raw newline after the `{` is not text, so it is skipped first (Neon N1-8).
     private static func opensDestination(_ u: [Unicode.Scalar], at i: Int) -> Bool {
-        guard i + 2 < u.count, u[i + 1] == "\\" else { return false }
-        if u[i + 2] == "*" { return true }
-        var j = i + 2
+        var b = i + 1
+        while b < u.count, u[b] == "\r" || u[b] == "\n" { b += 1 }
+        guard b + 1 < u.count, u[b] == "\\" else { return false }
+        if u[b + 1] == "*" { return true }
+        var j = b + 1
         while j < u.count, isLetter(u[j]) { j += 1 }
-        return destinations.contains(String(String.UnicodeScalarView(u[(i + 2)..<j])))
+        return destinations.contains(String(String.UnicodeScalarView(u[(b + 1)..<j])))
+    }
+
+    /// Just past the `}` that closes the group opening at `i`, or nil when it never closes. A
+    /// backslash takes the character after it, so `\{` and `\}` do not count.
+    private static func groupEnd(_ u: [Unicode.Scalar], from i: Int) -> Int? {
+        var depth = 0, j = i
+        while j < u.count {
+            switch u[j] {
+            case "\\": j += 2; continue
+            case "{": depth += 1
+            case "}": depth -= 1; if depth == 0 { return j + 1 }
+            default: break
+            }
+            j += 1
+        }
+        return nil
     }
 
     /// Windows-1252 bytes 0x80 to 0x9F; the five it leaves undefined, and every other byte,
@@ -334,39 +472,52 @@ public enum MarkupDecode {
 extension Redactor {
     /// Redacts markup source, then each decoded view of it, and keeps the most masked result.
     ///
-    /// The source is redacted first, exactly as a plain text file is. When a decoded view of that
-    /// output holds a match the source pass could not see, the redacted view replaces it:
-    /// - HTML and XML: first the decoded source (tags kept), then the rendered text of whatever
-    ///   stands at that point (tags and comments removed), separated and then joined, so a secret
-    ///   hidden by an escape keeps its markup around it, and one split by a tag or comment comes
-    ///   out as plain text.
+    /// The source is redacted first, exactly as a plain text file is. When a decoded view holds a
+    /// match the pass before it could not see, the redacted view replaces the output:
+    /// - HTML and XML: first the decoded source (references decoded, tags kept), so a secret
+    ///   hidden by an escape keeps its markup around it; then the rendered text (tags and comments
+    ///   removed), separated and then joined, so one split by a tag or comment comes out as text.
     /// - RTF: the text a reader shows, separated and then joined.
     ///
-    /// Separated goes first: it renders block boundaries as line breaks, so a secret glued to its
-    /// neighbour's text by a removed tag still meets rules anchored on a word boundary. Joined then
-    /// catches a secret split across any tag or group.
+    /// Separated goes first: it marks block boundaries with ``MarkupDecode/viewBreak``, so a secret
+    /// glued to its neighbour's text by a removed tag still meets rules anchored on a word
+    /// boundary. The joined view is the redacted separated view with those marks removed, never a
+    /// second parse of decoded text, so what the separated view decoded (`\\`, a `&lt;` written
+    /// out) cannot turn back into markup that hides the rest. The decoded source keeps every tag
+    /// of the source (it writes decoded `<`, `>` and quotes back as references), so the rendered
+    /// views see the same structure the source has. In the output a mark is a line break.
     ///
-    /// When no view finds anything new, the result is the source pass, unchanged. A view is built
-    /// from already redacted text, so a secret the source pass masked stays masked, and the report
+    /// When no view finds anything new, the result is the source pass, unchanged. Each view is
+    /// built from already redacted text, so a secret masked earlier stays masked, and the report
     /// counts each find once: the source pass's counts plus each view's new ones.
     public func redactMarkup(_ input: String, format: MarkupDecode.Format) -> (text: String, report: RedactionReport) {
-        var (text, report) = redact(input)
-        func tryView(_ view: String) {
-            guard view != text else { return }
-            let (masked, found) = redact(view)
-            guard masked != view else { return }
-            text = masked
-            for (k, v) in found.counts { report.counts[k, default: 0] += v }
+        var (current, report) = redact(input)
+        var output = current
+        /// The view redacted, when that masks something; its counts go into the report.
+        func found(_ view: String) -> String? {
+            let (masked, more) = redact(view)
+            guard masked != view else { return nil }
+            for (k, v) in more.counts { report.counts[k, default: 0] += v }
+            return masked
         }
+        let mark = MarkupDecode.viewBreak
+        let separatedView: String
         switch format {
         case .markup:
-            tryView(MarkupDecode.decodedSource(text))
-            tryView(MarkupDecode.renderedText(text, separated: true))
-            tryView(MarkupDecode.renderedText(text))
+            let decoded = MarkupDecode.decodedSource(current)
+            if decoded != current, let masked = found(decoded) { current = masked; output = masked }
+            separatedView = MarkupDecode.renderedText(current, separated: true, breakMark: mark)
         case .rtf:
-            tryView(MarkupDecode.rtfText(text, separated: true))
-            tryView(MarkupDecode.rtfText(text))
+            separatedView = MarkupDecode.rtfText(current, separated: true, breakMark: mark)
         }
-        return (text, report)
+        guard separatedView != current else { return (output, report) }
+        var separated = separatedView
+        if let masked = found(separatedView) {
+            separated = masked
+            output = masked.replacingOccurrences(of: mark, with: "\n")
+        }
+        let joined = separated.replacingOccurrences(of: mark, with: "")
+        if joined != separated, let masked = found(joined) { output = masked }
+        return (output, report)
     }
 }

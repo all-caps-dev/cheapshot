@@ -27,11 +27,17 @@ final class MarkupTextLeakTests: XCTestCase {
     /// tail alone: only GITHUB_PAT, which needs the `_`, can.
     static let ghTail = "abcdefghijklmnopqrstuvwxyz0123456789"
 
+    struct NotText: Error, CustomStringConvertible {
+        let name: String
+        var description: String { "\(name) did not dispatch to the text reader" }
+    }
+
     func read(_ body: String, _ name: String, redaction: Pipeline.Redaction = .redact(Redactor())) throws -> Pipeline.TextRead {
         let url = tmp.appendingPathComponent(name)
         try body.write(to: url, atomically: true, encoding: .utf8)
         guard case .text(let r) = try Pipeline.read(path: url.path, redaction: redaction, minConfidence: 0.3) else {
-            throw XCTSkip("\(name) did not dispatch to the text reader")
+            // A failure, not a skip: a routing regression must not hide the leak cases (Neon N1-9).
+            throw NotText(name: name)
         }
         return r
     }
