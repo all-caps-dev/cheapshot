@@ -79,6 +79,7 @@ public enum Output {
           --session <id>    tag this run's ledger line with an opaque caller id, so a later
                             tool can attribute the saving to whoever asked for it
           --no-ledger       do not record this run
+          -h, --help        print this text
           --version
 
         EXIT CODES
