@@ -168,7 +168,7 @@ jobs:
       # (the ledger location and the WinSDK append path), so they report without failing the job.
       - name: Other portable tests (layout, tokens, ledger), not gating
         continue-on-error: true
-        run: swift test --filter "CheapshotPortableTests.(LayoutTests|TokensTests|LedgerTests|LedgerMigrationTests)"
+        run: swift test --filter "CheapshotPortableTests.(LayoutTests|LayoutPitchTests|TokensTests|TokensEdgeTests|LedgerTests|LedgerMigrationTests|LedgerEdgeCaseTests|LedgerEntryCodingTests|LedgerMigrationOrderTests)"
       # Not gating either: a failed .NET install must not fail the job.
       - uses: actions/setup-dotnet@v4
         continue-on-error: true
