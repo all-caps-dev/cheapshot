@@ -1,13 +1,13 @@
 # Advisory review: PR #132, Tokens edge pins (CHE-156)
 
 Reviewed commit: `e3b0681206780c39aac618c9b1bb0368cc196282`, "tests: pin Tokens edge cases: non-positive sizes, downscale, half rounding, graphemes (CHE-156) (#132)", 2026-12-03.
-Scope: advisory only. This is not a pre-push-review and it ships nothing. It reads the commit and the tree at HEAD `bfe564e` (this review's branch base). `git diff e3b0681 HEAD` is empty for `Sources/CheapshotPortable/Tokens.swift`, `Tests/CheapshotPortableTests/TokensEdgeTests.swift` and `Tests/CheapshotPortableTests/TokensTests.swift`, so the line numbers below hold at both commits. `swift build` succeeds and `swift test --filter 'CheapshotPortableTests.TokensEdgeTests'` ran the four new tests with 0 failures on this tree, so the pins are measured, not inferred.
+Scope: advisory only. This is not a pre-push-review and it ships nothing. It reads the commit and the tree at origin/main `2f0e9d3` (the base of this review's branch). `git diff e3b0681 2f0e9d3` is empty for `Sources/CheapshotPortable/Tokens.swift`, `Tests/CheapshotPortableTests/TokensEdgeTests.swift` and `Tests/CheapshotPortableTests/TokensTests.swift`, so the line numbers below hold at both commits. It is a static read: no build or test was run for it, and every expected value below was recomputed by hand from `Tokens.swift`.
 
 ## Summary
 
 PR #132 adds one file, `Tests/CheapshotPortableTests/TokensEdgeTests.swift` (71 lines, four tests), and changes no source. It pins the current output of `Tokens.image` and `Tokens.text` at selected edges: non-positive dimensions, tiny sizes, the 1568 px long-edge downscale, half rounding, and grapheme counting.
 
-The pins do assert exact values, not ranges or properties, and every asserted value matches the implementation as it stands. `Tokens.image` guards on both dimensions at `Sources/CheapshotPortable/Tokens.swift:6`, downscales the long edge at `Tokens.swift:8-9`, and rounds at `Tokens.swift:10`; `Tokens.text` divides a grapheme count by four with a floor of one at `Tokens.swift:14`. I recomputed each expected value against that code and found none wrong. The 0.5 and 2.5 image halves at `Tests/CheapshotPortableTests/TokensEdgeTests.swift:23-24`, the 1.5 and 2.5 text halves at `TokensEdgeTests.swift:47` and `TokensEdgeTests.swift:51`, and the grapheme pins at `TokensEdgeTests.swift:56-69` all hit the current branch's values, and the run above confirms it.
+The pins do assert exact values, not ranges or properties, and every asserted value matches the implementation as it stands. `Tokens.image` guards on both dimensions at `Sources/CheapshotPortable/Tokens.swift:6`, downscales the long edge at `Tokens.swift:8-9`, and rounds at `Tokens.swift:10`; `Tokens.text` divides a grapheme count by four with a floor of one at `Tokens.swift:14`. I recomputed each expected value against that code and found none wrong. The 0.5 and 2.5 image halves at `Tests/CheapshotPortableTests/TokensEdgeTests.swift:23-24`, the 1.5 and 2.5 text halves at `TokensEdgeTests.swift:47` and `TokensEdgeTests.swift:51`, and the grapheme pins at `TokensEdgeTests.swift:56-69` all hit the values the current code returns.
 
 The weakness is coverage, not accuracy. The file header claims guard rails so "a later refactor cannot quietly start charging more or less than main" (`TokensEdgeTests.swift:4-7`). That is stronger than the pins deliver: the downscale is only pinned on squares and on a far-from-cap aspect pair, the just-below-half and just-above-half boundaries are not pinned, extreme aspect ratios and very large dimensions are not pinned, and several grapheme shapes are not pinned. None of these is a defect in the PR; they are the edges a future refactor can still move without a red test.
 
@@ -27,7 +27,7 @@ The weakness is coverage, not accuracy. The file header claims guard rails so "a
 
 ## Test gaps
 
-1. **Just below and just above the image half boundary.** `TokensEdgeTests.swift:23-24` pins exactly 375/750 and 1875/750. `Tokens.image(width: 374, height: 1)` is 0.4987 and rounds to 0; `Tokens.image(width: 376, height: 1)` is 0.5013 and rounds to 1. A refactor to a ceiling would pass both half pins and give 1 for the 0.4987 input; nothing catches it (`Tokens.swift:10`).
+1. **Just below and just above the image half boundary.** `TokensEdgeTests.swift:23-24` pins exactly 375/750 and 1875/750. `Tokens.image(width: 374, height: 1)` is 0.4987 and rounds to 0; `Tokens.image(width: 376, height: 1)` is 0.5013 and rounds to 1. A plain ceiling is already caught (1x1 would give 1 against the pin of 0 at `TokensEdgeTests.swift:18`, and 27x28 would give 2 against 1 at `TokensEdgeTests.swift:20`), so these two inputs only guard against a rounding threshold that drifts near the half, such as an added epsilon or a `>= 0.5` comparison on a value computed in a different order (`Tokens.swift:10`). Low value; listed for completeness.
 
 2. **Image 1.5.** No image pin lands on 1.5. The text suite pins 1.5 at `TokensEdgeTests.swift:47`, but the image path has only 0.5 and 2.5 at `TokensEdgeTests.swift:23-24`, so 45x25 (1125/750) is unpinned (`Tokens.swift:10`).
 
@@ -37,13 +37,13 @@ The weakness is coverage, not accuracy. The file header claims guard rails so "a
 
 5. **Very large dimensions.** `TokensEdgeTests.swift:11-36` never exceeds 3000. `Tokens.image(width: Int.max, height: Int.max)` (3278) and `Tokens.image(width: Int.max, height: 1)` (0) are unpinned, so the overflow-safety of the `Double` route at `Tokens.swift:7-10` has no test.
 
-6. **Text rounding above 2.5.** `TokensEdgeTests.swift:47` and `TokensEdgeTests.swift:51` pin 1.5 and 2.5 only. Seven characters (1.75, so 2), eleven (2.75, so 3) and fourteen (3.5, so 4) are unpinned, and the exact 1.0 case at four characters is unpinned too (`TokensEdgeTests.swift:43` covers three characters, `Tokens.swift:14`).
+6. **Text fractions of .75 and halves above 2.5.** `TokensEdgeTests.swift:45`, `:47`, `:48` and `:51` pin 1.25, 1.5, 3.0 and 2.5; no .75 fraction and no half above 2.5 is pinned. Seven characters (1.75, so 2), eleven (2.75, so 3) and fourteen (3.5, so 4) are unpinned, and the exact 1.0 case at four characters is unpinned too (`TokensEdgeTests.swift:43` covers three characters, `Tokens.swift:14`).
 
 7. **Text at 0.5 is unpinned by construction.** Two characters give 0.5, and `Tokens.swift:14` floors at 1, so `Tokens.text("12")` returns 1 whether 0.5 rounds up or down. The pins at `TokensEdgeTests.swift:41-45` do not include a two-character string, and the lowest discriminating text pin is 1.5 at `TokensEdgeTests.swift:47`. This is a real limit of the floor, not a missing fixture that could distinguish the modes.
 
 8. **Grapheme shapes.** Beyond the combining acute and the ZWJ family at `TokensEdgeTests.swift:56-69`, no pin covers a flag (two regional indicators), a skin-tone modifier, a keycap sequence, a combining-mark-only string, or the 4-grapheme/8-scalar case that would fail under scalar counting (`Tokens.swift:14`).
 
-9. **The Windows portable job never runs the file.** `.github/workflows/ci.yml:172` filters `CheapshotPortableTests.(LayoutTests|TokensTests|LedgerTests|LedgerMigrationTests)`, so `TokensEdgeTests` compiles there (the filter build compiles the whole test target) but never executes. The macOS job runs the full suite at `.github/workflows/ci.yml:58`, so the pins are green on macOS only. The file is portable Swift, so the Windows gap is avoidable (`Tests/CheapshotPortableTests/TokensEdgeTests.swift:1-2`).
+9. **On Windows the file runs but does not gate.** At the merge, the Windows filter left `TokensEdgeTests` out, so it compiled there but never ran. `2f0e9d3` (CHE-272, #150) added it to the filter at `.github/workflows/ci.yml:172`, but that step is `continue-on-error: true` (`.github/workflows/ci.yml:170-171`), so a red pin on Windows does not fail the job. The macOS job runs it in the full suite at `.github/workflows/ci.yml:58` and does gate.
 
 10. **No suite floor protects the file.** `scripts/check-redact-portable-tests.sh:12` filters a fixed class list that does not include `TokensEdgeTests`, and `.github/workflows/ci.yml:58` runs the whole suite without a count. If the file is deleted or renamed, CI stays green and the guard rails are gone with no red step.
 
@@ -51,7 +51,7 @@ The weakness is coverage, not accuracy. The file header claims guard rails so "a
 
 1. **Add the discriminating pins** named in gaps 1, 2, 3, 4, 5, 6 and 8: 374x1 and 376x1, 45x25, 1568x1569 and 1569x1568, 100000x1 and 1568x1, `Int.max` pairs, 7, 11 and 14 characters, and a 4-grapheme/8-scalar or flag string. They are cheap and they close the "cannot quietly move" claim in the header at `TokensEdgeTests.swift:4-7`.
 
-2. **Add `TokensEdgeTests` to the Windows filter** at `.github/workflows/ci.yml:172`, so the portable claim is proven on Windows and not only on macOS.
+2. **Done on main for the Windows filter.** `2f0e9d3` (CHE-272, #150) added `TokensEdgeTests` to `.github/workflows/ci.yml:172`. Making that step gate is a separate decision for the whole layout, token and ledger group, not for this file.
 
 3. **Decide whether a zero-token image is intended.** `Tokens.image(width: 1, height: 1)` and `Tokens.image(width: 100000, height: 1)` both return 0 (`Tokens.swift:6-10`, `TokensEdgeTests.swift:18`). If the lane sums image tokens and expects a positive cost per image, the image path needs a floor like the text path, and the pins should say which behavior is wanted.
 
@@ -63,4 +63,4 @@ The weakness is coverage, not accuracy. The file header claims guard rails so "a
 
 sound with follow-ups.
 
-The pins are exact, every asserted value matches the implementation at `Sources/CheapshotPortable/Tokens.swift:5-14`, and all four tests pass on this tree. Nothing here is wrong and nothing needs a fix. The follow-ups are the unpinned edges that a future refactor can still move: the just-below-half boundaries, non-square downscale just over the cap, extreme aspect ratios, very large dimensions, several grapheme shapes, and the Windows and suite-floor gaps that leave the file unrun and unprotected on part of CI.
+The pins are exact, and every asserted value matches the implementation at `Sources/CheapshotPortable/Tokens.swift:5-14`. Nothing here is wrong and nothing needs a fix. The follow-ups are the unpinned edges that a future refactor can still move: image 1.5, non-square downscale just over the cap, extreme aspect ratios, very large dimensions, several grapheme shapes, and the missing suite floor (Windows now runs the file but does not gate on it).
