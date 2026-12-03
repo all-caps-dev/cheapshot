@@ -27,6 +27,21 @@ final class UsageTextTests: XCTestCase {
         XCTAssertTrue(missing.isEmpty, "usage text is missing: \(missing.joined(separator: ", "))")
     }
 
+    /// Ties the list to the parser as well as the text: every listed flag must be one
+    /// `Options.parse` knows, so a flag renamed in the parser fails here too. A dummy value
+    /// follows each flag; any error other than "unknown option <flag>" is fine. `--out` exists
+    /// only under `mask`. The reverse drift (a parser flag the text never names) is not checked.
+    func testEveryListedFlagIsKnownToTheParser() {
+        for flag in required where flag.hasPrefix("--") {
+            let args = flag == "--out" ? ["mask", "--out", "x.png", "img.png"] : [flag, "1", "f.png"]
+            do { _ = try Options.parse(args) } catch {
+                let message = (error as? UsageError)?.message ?? "\(error)"
+                XCTAssertFalse(message.contains("unknown option \(flag)"),
+                               "\(flag) is in the usage list but the parser refuses it: \(message)")
+            }
+        }
+    }
+
     /// True when `token` appears as a whole token, not only inside a longer one: a plain
     /// `contains` would let "--clipboard-out" stand in for a dropped "--clipboard", "--all-rules"
     /// for "--rules", and "--no-ledger" for "--ledger". A subcommand must follow "cheapshot ",

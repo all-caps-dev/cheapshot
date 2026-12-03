@@ -74,13 +74,23 @@ final class ChapterMidpointsTests: XCTestCase {
         XCTAssertEqual(try Options.chapterMidpoints(metaPath: path), [15, 60])
     }
 
+    /// The duration replaces the fallback only when it is strictly after the last start: a
+    /// duration equal to it keeps the 60 s fallback, so `>` turning into `>=` fails here.
+    func testDurationEqualToLastStartIsIgnored() throws {
+        let body = "{\"chapters\": [{\"t\": 0}, {\"t\": 30}], \"duration_string\": \"0:30\"}"
+        let path = try meta(body)
+        XCTAssertEqual(try Options.chapterMidpoints(metaPath: path), [15, 60])
+    }
+
     func testUnparsableDurationIsIgnored() throws {
         let body = "{\"chapters\": [{\"t\": 0}, {\"t\": 30}], \"duration_string\": \"bogus\"}"
         let path = try meta(body)
         XCTAssertEqual(try Options.chapterMidpoints(metaPath: path), [15, 60])
     }
 
-    func testNonNumericStartIsSkipped() throws {
+    /// A string start is skipped. Only strings: a JSON boolean bridges to NSNumber, so
+    /// `{"t": true}` is read as a start at 1.0 today; that quirk is not pinned here.
+    func testStringStartIsSkipped() throws {
         let body = "{\"chapters\": [{\"t\": \"x\"}, {\"t\": 10}]}"
         let path = try meta(body)
         XCTAssertEqual(try Options.chapterMidpoints(metaPath: path), [40])
