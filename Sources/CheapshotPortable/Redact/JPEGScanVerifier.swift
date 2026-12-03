@@ -3,7 +3,7 @@
 // MetadataScrubJPEG proves a JPEG's segment structure but never decodes the entropy-coded scan,
 // so any bytes inside a scan pass it (the card's probe: 5,900 text bytes before EOI, and a file
 // whose "scan" was only text). This file is the second gate for the redact lane's JPEG exit
-// (`JPEGExit.sealed`), run on `MetadataScrubJPEG.strip(_:keepingICC: false)`'s output.
+// (`JPEGExit.sealed`), run on `MetadataScrubJPEG.strip`'s output.
 //
 // Design: option 1c of docs/analysis/CHE-145-jpeg-scan-exit.md (branch dsn2/CHE-145), with every
 // correction from the card's review comment and the build plan (che-open PLAN.md, group D).
@@ -25,9 +25,11 @@ import Foundation
 /// - A JFIF APP0, if present, is exactly the 14-byte payload ImageIO writes.
 /// - There is no ICC profile: an APP2 segment is refused (`.icc`), even the one whole profile
 ///   plain `MetadataScrubJPEG.strip` keeps, since its up to 8,192 bytes are checked only for a
-///   size field and "acsp". ImageIO writes a profile into every gray encode, so the caller strips
-///   with `MetadataScrubJPEG.strip(_:keepingICC: false)` before `verify` (CHE-183, CHE-200);
-///   `JPEGExit.sealed` does. Plain strip, then `verify`, still refuses a gray encode.
+///   size field and "acsp". ImageIO writes a profile into every gray encode, so plain strip, then
+///   `verify`, refuses one; a caller that admits gray strips with
+///   `MetadataScrubJPEG.strip(_:keepingICC: false)` first (CHE-183, CHE-200). `JPEGExit.sealed`
+///   admits only an sRGB canvas (CHE-187), whose encode carries no profile, so it keeps plain strip
+///   and a candidate that carries a profile is refused there (`jpeg:scan:icc`).
 ///
 /// So a pass proves "no appended or out-of-structure bytes", not "no extra bytes". Every byte sits
 /// in a field a baseline decode reads, but some of those fields are bounded free channels: DQT
@@ -155,7 +157,7 @@ public enum JPEGScanVerifier {
                 guard length - 2 == jfifAPP0Payload.count,
                       jfifAPP0Payload.indices.allSatisfy({ b[p + $0] == jfifAPP0Payload[$0] })
                 else { throw ScanError(.jfif, at: i) }
-            case 0xE2:   // ICC: plain strip keeps one whole profile; the lane's strip drops it; this gate refuses it
+            case 0xE2:   // ICC: plain strip keeps one whole profile, strip(keepingICC: false) drops it; this gate refuses it
                 throw ScanError(.icc, at: i)
             case 0xDB:   // DQT: 8-bit tables only (the scrubber checked), so 1 + 64 bytes each
                 var k = p

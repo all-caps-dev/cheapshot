@@ -37,14 +37,13 @@ public enum JPEGExit {
     /// The JPEG bytes to write for `canvas`, or a `Refusal`.
     ///
     /// In order, cheapest refusals first:
-    /// 1. The canvas must be 8-bit, 4-channel sRGB with premultiplied or no alpha (CHE-187: the
-    ///    engine's canvas is sRGB, so a gray or other canvas is refused here, by name; straight
-    ///    alpha would encode the colour under a mask, see `isApprovedCanvas`).
+    /// 1. The canvas must be 8-bit, 4-channel sRGB with premultiplied or no alpha (CHE-187: a gray
+    ///    canvas would carry an ICC APP2 that the scan walk refuses, so it is refused here, by
+    ///    name; straight alpha would encode the colour under a mask, see `isApprovedCanvas`).
     /// 2. `quality` must be finite and inside `RedactDefaults.qualityRange` (refused, not clamped).
-    /// 3. `MetadataScrubJPEG.strip(_:keepingICC: false)`, then `check`, on the candidate. The
-    ///    strip drops every ICC APP2 (CHE-183), which the scan walk would refuse.
+    /// 3. `MetadataScrubJPEG.strip`, then `check`, on the candidate.
     /// 4. `JPEGScanVerifier.verify` on the stripped candidate.
-    /// 5. Our own ImageIO encode of `canvas` at `quality`, stripped the same way. The stripped candidate must
+    /// 5. Our own ImageIO encode of `canvas` at `quality`, stripped. The stripped candidate must
     ///    equal it byte for byte, else `jpeg:rebuild`.
     /// 6. Return our own stripped encode, never the candidate's bytes.
     public static func sealed(_ candidate: Data, canvas: CGImage, quality: Double) throws -> Data {
@@ -52,14 +51,14 @@ public enum JPEGExit {
         guard quality.isFinite, RedactDefaults.qualityRange.contains(quality) else { throw Refusal("jpeg:quality") }
 
         let stripped: Data
-        do { stripped = try MetadataScrubJPEG.strip(candidate, keepingICC: false) } catch { throw Refusal("jpeg:unparsable") }
+        do { stripped = try MetadataScrubJPEG.strip(candidate) } catch { throw Refusal("jpeg:unparsable") }
         if let first = MetadataScrubJPEG.check(stripped).first { throw Refusal("jpeg:" + first.kind.rawValue) }
         do { _ = try JPEGScanVerifier.verify(stripped) } catch let e as JPEGScanVerifier.ScanError {
             throw Refusal("jpeg:scan:" + e.kind.rawValue)
         } catch { throw Refusal("jpeg:scan") }
 
         let reference: Data
-        do { reference = try MetadataScrubJPEG.strip(try encode(canvas, quality: quality), keepingICC: false) } catch { throw Refusal("jpeg:encode") }
+        do { reference = try MetadataScrubJPEG.strip(try encode(canvas, quality: quality)) } catch { throw Refusal("jpeg:encode") }
         guard stripped == reference else { throw Refusal("jpeg:rebuild") }
         return reference
     }

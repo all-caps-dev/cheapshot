@@ -58,12 +58,14 @@ public enum MetadataScrubJPEG {
     }
 
     /// `strip`, and with `keepingICC: false` the one whole ICC profile plain `strip` keeps goes
-    /// too, so no APP2 segment is left at all (CHE-183, CHE-200). The redact lane's JPEG exit uses
-    /// this before `JPEGScanVerifier.verify`, which refuses any APP2: ImageIO writes an ICC
+    /// too, so no APP2 segment is left at all (CHE-183, CHE-200). For a caller that admits a gray
+    /// or Display P3 canvas, before `JPEGScanVerifier.verify`, which refuses any APP2: ImageIO writes an ICC
     /// profile into gray (and Display P3) encodes, and its up to 8,192 bytes are checked only for
     /// a size field and "acsp", so they are a free channel there. Dropping it removes bytes and
     /// adds none; the output passes `check` like plain strip's. Colour: an untagged JPEG is read as
-    /// sRGB, so for the lane's sRGB canvas nothing changes (and ImageIO writes no profile there).
+    /// sRGB, so for an sRGB canvas nothing changes (and ImageIO writes no profile there).
+    /// `JPEGExit.sealed` admits only sRGB (CHE-187) and keeps plain strip, so a candidate carrying
+    /// a profile stays a refusal there rather than being accepted with the profile dropped.
     public static func strip(_ data: Data, keepingICC: Bool) throws -> Data {
         try strip(data, keepingICC: keepingICC, verifiedBy: check)
     }
