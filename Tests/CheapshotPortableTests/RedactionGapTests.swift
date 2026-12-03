@@ -93,23 +93,19 @@ final class RedactionGapTests: XCTestCase {
         XCTAssertEqual(Redactor().redact("password: \(value). Next").text, "password: [SECRET] Next")
     }
 
-    // Gap 3b, CHE-20's own wording, still open: a value named in prose with no separator after
-    // the keyword ("the token is abc...", no `=`, `:` or lone tab) is not redacted, with or
-    // without the period. SECRET needs a separator after the keyword, and the TOKEN catch-all
-    // needs 20 or more characters with both cases. The period plays no part: each form has its
-    // own strict wrapper, so a fix for one form alone turns that one red. Behaviour is unchanged
-    // until a fix is picked. Confirmed red 2026-11-28.
+    // Gap 3b, fixed for the safe subset (CHE-131): a value named in prose with no separator
+    // after the keyword ("the token is abc...", no `=`, `:` or lone tab) is now redacted, with
+    // or without the period. A SECRET rule takes `<key word> is|was <value>` when the value has
+    // 8 or more characters with a letter and a digit. Letters-only, digits-only and shorter
+    // values after `is` are still kept (a product call, CHE-131); GoldenTests case 69 pins the
+    // prose that must stay.
     func testTokenNamedInProseWithoutSeparatorIsRedacted() {
         let value = Self.assemble("abc123" + Self.m + "xyz")
         // Control: the same value after a separator is caught, with and without the period.
         XCTAssertEqual(Redactor().redact("token: \(value).").text, "token: [SECRET]")
         XCTAssertEqual(Redactor().redact("token: \(value)").text, "token: [SECRET]")
-        for s in ["the token is \(value).", "the token is \(value)"] {
-            XCTExpectFailure("CS-05 gap 3b: a token named in prose with no separator is kept", strict: true) {
-                let out = Redactor().redact(s).text
-                XCTAssertFalse(out.contains(value), "the value should not survive: \(out.debugDescription)")
-            }
-        }
+        XCTAssertEqual(Redactor().redact("the token is \(value).").text, "the token is [SECRET]")
+        XCTAssertEqual(Redactor().redact("the token is \(value)").text, "the token is [SECRET]")
     }
 
     // Gap 4, fixed: the text field path. Runner builds `Redactor(customRules: RuleFile.load(...))` and

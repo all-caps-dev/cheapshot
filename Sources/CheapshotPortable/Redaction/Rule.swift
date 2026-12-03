@@ -281,6 +281,17 @@ public struct Rule: Sendable {
         Rule(name: "SECRET",
              pattern: #"\bSet-Cookie["']?[ \t]*:[ \t]*["']?[^\s=;,"]{1,256}="# + CookieChain.valuePattern,
              validator: { Validators.secretValue($0) }, replacesCaptureGroup: true),
+        // A value named in prose with no separator: `the token is <v>`, `my password was <v>`
+        // (CHE-131). Only `is` or `was` after the key word, then one bare or quoted word. This is
+        // the safe subset of the gap: the value needs 8 or more characters with a letter and a
+        // digit, so prose such as "the password is incorrect", "the token is valid" or "the token
+        // is ERC721" stays, and a number with a unit or a word with a hyphenated suffix
+        // ("86400s", "12chars", "base64url-encoded", "2048-bit") is refused by the validator.
+        // Letters-only, digits-only and shorter values after `is` are still missed: catching
+        // those is a product call (CHE-131). Plural keys (`max tokens is 4096`) never match.
+        Rule(name: "SECRET",
+             pattern: #"(?<![A-Za-z0-9_\-])(?:pass(?:word|wd|phrase|code)|secret|token|credential|apikey|(?:api|access|secret|private|auth|refresh|session|client)[ _\-]?(?:key|token|secret))[ \t]+(?:is|was)[ \t]+["'`]?([^\s"'`]{8,256})"#,
+             validator: { Validators.proseSecretValue($0) }, replacesCaptureGroup: true),
 
         // OPENAI_KEY's shape right after a key word, with no CSS-class veto (CS-05 gap 5). A
         // proxy key the user names can be short lowercase words joined by hyphens
