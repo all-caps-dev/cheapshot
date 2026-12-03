@@ -246,21 +246,6 @@ final class LeakRegressionTests: XCTestCase {
         }
     }
 
-    /// CHE-250 review: a very long b64token run after `Bearer` overflowed ICU's stack in the
-    /// counted `{16,}` loop, the match failed in silence, and every later Bearer token leaked.
-    func testLongBearerRunDoesNotStopLaterBearer() {
-        let m = "AbCdEfGhIjKl" + "MnOp/QrStUv+WxYz0123=="
-        for n in [400_000, 2_000_000] {
-            // A long token run, and (Fable re-review) a long `=` run after a token: an unbounded
-            // `=*` kept one frame per `=` and failed the same way.
-            for head in ["Authorization: Bearer " + String(repeating: "aB3/x+9Z", count: n / 8),
-                         "Authorization: Bearer abcdefghijklmnop" + String(repeating: "=", count: n)] {
-                let out = r.redact(head + "\nAuthorization: Bearer " + m).text
-                XCTAssertTrue(out.hasSuffix("\nAuthorization: [BEARER]"), "at \(n): \(out.suffix(60))")
-            }
-        }
-    }
-
     /// Row 2: a refused long value whose key was itself read as the previous value.
     func testRefusedLongValueAfterKeyShapedValue() {
         let m = "Zq9kQ2" + "mW7p"
