@@ -20,7 +20,11 @@
 //     `Masker.painted` clips paint to the image, so the painted headline counted as unpainted and
 //     the correct blank re-read was refused. `Masker.rereadProvesNothing` now clips seen boxes to
 //     the image first (`MaskRereadTests`, CHE-220), and both pages return with every token row
-//     painted, so they take the same bar as retina and Menlo.
+//     painted, so they take the same bar as retina and Menlo. The CI runner's Vision never hit
+//     that refusal: there main returned painting 2 of 83 and 2 of 169 token rows, and mask
+//     returned with all of them painted when its reads had time (runs 46796724423, 46811762426);
+//     on the 25 s production budget its reads run out and mask refuses the page as too slow
+//     (run 46997269080), the CHE-201 design, which is why `maskCheck` reads on `budget()`.
 // Exact token text is not asserted: Vision misreads some tokens at 15 px (CHE-207).
 import XCTest
 import CoreGraphics
