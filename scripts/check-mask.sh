@@ -7,6 +7,8 @@
 # (`updatedInput`), and a second Read is denied again. NOV-117: a JPEG of the same page tagged with
 # a fake GPS position, camera, date, IPTC and XMP is masked, and exiftool must find none of it in
 # the copy.
+# CHE-242: a 1 x 13000 PNG is refused by the binary with the band-limit line, and the hook turns
+# that into its too-tall message, not the reinstall advice.
 #
 # Usage: scripts/check-mask.sh <path to a cheapshot binary>   (default ./cheapshot)
 # Needs: Google Chrome, jq, swift, exiftool. Writes only to a temp dir it removes on exit.
@@ -43,6 +45,56 @@ HTML
 
 export TMPDIR="$W"   # the allow file and the default mask folder land in the temp dir
 export CHEAPSHOT_HOME="$W"   # the hook's ledger notes too, never the real ledger
+
+# The real hook, with this binary first on PATH.
+hook="$here/../plugin/hooks/cheapshot-read.sh"
+read_json() { printf '{"session_id":"e2e","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"%s"}}' "$1"; }
+run_hook() { read_json "$1" | PATH="$(dirname "$bin"):$PATH" sh "$hook" 2>/dev/null; }
+
+# CHE-242: the hook's too-tall message (band_limit_line in cheapshot-read.sh) matches the binary's
+# stderr text, and test-hook.sh only feeds it a handwritten copy. Here the real binary refuses a
+# real image over the 40-band limit (12992 px), so if OCR.swift's wording, prefix or path ever
+# drifts, the hook falls back to the reinstall advice and this check fails. A 1 x 13000 white PNG:
+# the refusal comes before any Vision request, so it costs no OCR time, and it runs before the
+# OCR steps, so a Vision timeout there cannot hide its result.
+# The 13000, 40 and 12992 below are Bands' numbers (maxBands, height): change them with Bands.
+cat > "$W/tall.swift" <<'SWIFT'
+import Foundation
+import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
+let w = 1, h = 13000
+// data: nil, so CoreGraphics owns the pixel buffer for the context's whole life.
+let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                    space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+ctx.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+let url = URL(fileURLWithPath: CommandLine.arguments[1]) as CFURL
+let dest = CGImageDestinationCreateWithURL(url, UTType.png.identifier as CFString, 1, nil)!
+CGImageDestinationAddImage(dest, ctx.makeImage()!, nil)
+exit(CGImageDestinationFinalize(dest) ? 0 : 1)
+SWIFT
+tall="$W/tall.png"
+if swift "$W/tall.swift" "$tall" && [ -s "$tall" ]; then
+  "$bin" --no-ledger "$tall" >/dev/null 2>"$W/tall.err"; te=$?
+  [ "$te" != 0 ] && pass "binary refuses the 13000 px image (exit $te)" || fail "binary read the 13000 px image"
+  want="cheapshot: $tall: vision: the image is 13000 px tall, over the 40-band limit (12992 px), so it was not read"
+  /usr/bin/grep -qxF -- "$want" "$W/tall.err" && pass "binary's band-limit line is the text the hook matches" \
+    || fail "binary's band-limit stderr: $(cat "$W/tall.err")"
+  he=0; o=$(run_hook "$tall") || he=$?
+  [ "$he" = 0 ] && pass "hook exits 0 on the too-tall image, so its JSON is used" || fail "hook exit $he on the too-tall image"
+  [ "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty')" = deny ] \
+    && pass "hook denies the too-tall image" || fail "hook on the too-tall image: $o"
+  m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
+  case "$m" in *"too tall to read: the image is 13000 px tall, over the 40-band limit (12992 px), so it was not read."*)
+    pass "hook names the size limit in the binary's own words";; *) fail "hook too-tall message: $m";; esac
+  case "$m" in *"brew reinstall"*|*"Fix the install"*) fail "hook gave reinstall advice for a too-tall image: $m";;
+    *) pass "hook gives no reinstall advice for a too-tall image";; esac
+else
+  fail "could not write the 1 x 13000 PNG"
+fi
+
 orig=$("$bin" --json --no-ledger "$W/page.png") || { echo "OCR of the original failed"; exit 1; }
 echo "original redactions: $(printf '%s' "$orig" | jq -c '.results[0].redactions')"
 
@@ -76,10 +128,6 @@ done
 again=$("$bin" --json --no-ledger "$masked" | jq -c '.results[0].redactions')
 [ "$again" = "{}" ] && pass "re-OCR of the masked copy finds no redactions" || fail "masked copy still redacts: $again"
 
-# The real hook, with this binary first on PATH.
-hook="$here/../plugin/hooks/cheapshot-read.sh"
-read_json() { printf '{"session_id":"e2e","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"%s"}}' "$1"; }
-run_hook() { read_json "$1" | PATH="$(dirname "$bin"):$PATH" sh "$hook" 2>/dev/null; }
 r=$(run_hook "$W/page.png" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
 case "$r" in *"cheapshot mask "*) pass "hook denies the original and points at cheapshot mask";; *) fail "hook reason: $r";; esac
 o=$(run_hook "$masked")

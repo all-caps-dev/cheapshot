@@ -166,18 +166,15 @@ final class CookieChainDifferentialTests: XCTestCase {
                            " -b ^\"", "--cookie=", "')", "\")", "git checkout -b ", "'Cookie',\n '",
                            " -sb '", " -sSLb ", " -b'", "CURL ", "=' abc,", "cart{1}=", " a:b="]
         // CHE-180 and CHE-181: comma runs after a header and in an assignment, with URLs, paths,
-        // padding, short pieces, and runs past 13g's cap and past 4096 code points. A lone
-        // combining mark only where Foundation converts a range that starts on one: a value
-        // that starts with one after its quote gets a range that corelibs Foundation (Linux,
-        // Windows) will not convert, on main too (CHE-243); it joins every platform with that fix.
-        var commaFrags = [",", ",", ", ", "sid=abc,", "a=b,", "next=https://x,", "ret=https://z", ",https://y",
+        // padding, short pieces, runs past 13g's cap and past 4096 code points, and a lone
+        // combining mark: a value that starts with one after its quote gets a range that starts
+        // inside a Character, which the redactor widens to the quote (CHE-243), so it runs on
+        // every platform.
+        let commaFrags = [",", ",", ", ", "sid=abc,", "a=b,", "next=https://x,", "ret=https://z", ",https://y",
                           "/a/b,", "abc,", "=x,", ",,", "document.cookie = \"", "'Cookie': '", "Cookie: a=b, ",
                           "==", "=,", ",ret=https://z", "path=/", "/x9Kq2,", "~/a,", "<t>,", "${A},", "fn(),",
                           "false, ", "light, ", String(repeating: "a=https://y,", count: 4),
-                          String(repeating: "x1,", count: 1400)]
-        #if canImport(Darwin)
-        commaFrags.append("\u{301}")
-        #endif
+                          String(repeating: "x1,", count: 1400), "\u{301}"]
         let frags = chainFrags + lateFrags + looseFrags + missedFrags + commaFrags + accepted + refused
 
         var state: UInt64 = 0xC00C_1E13_D1FF   // fixed seed
