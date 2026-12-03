@@ -20,7 +20,8 @@ final class FFmpegSeekStubTests: XCTestCase {
 
     /// Writes the stub to tmp/ffmpeg and returns its path. It finds the -ss value, appends it
     /// to ss.txt beside the output file, and touches the output file only when that value is under
-    /// 10. `dirname` keeps the log next to the frames seek() was told to write.
+    /// 10. From 5 up to 10 it writes the file and then exits 1, a failed run that left a file
+    /// behind. `dirname` keeps the log next to the frames seek() was told to write.
     @discardableResult
     func makeStub() throws -> String {
         let path = tmp.appendingPathComponent("ffmpeg")
@@ -37,6 +38,9 @@ final class FFmpegSeekStubTests: XCTestCase {
             printf '%s\\n' "$ss" >> "$(dirname "$last")/ss.txt"
             if awk -v s="$ss" 'BEGIN{exit !(s<10)}'; then
               : > "$last"
+            fi
+            if awk -v s="$ss" 'BEGIN{exit !(s>=5 && s<10)}'; then
+              exit 1
             fi
             """
         try script.write(to: path, atomically: true, encoding: .utf8)
@@ -76,6 +80,21 @@ final class FFmpegSeekStubTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: frames[1].1.path))
         let log = try String(contentsOf: dir.appendingPathComponent("ss.txt"), encoding: .utf8)
         XCTAssertEqual(log, "0.500\n2.500\n12.000\n")
+    }
+
+    /// A non-zero exit drops the entry even when ffmpeg left a file: the stub writes s_00001.jpg
+    /// for 7 and exits 1, so only the exit status keeps it out of the result.
+    func testSeekDropsNonZeroExitEvenWhenAFileWasWritten() throws {
+        let stub = try makeStub()
+        let video = tmp.appendingPathComponent("clip.mp4")
+        let source = FFmpegFrameSource(ffmpegPath: stub, tempBase: tmp)
+
+        let frames = try source.seek(ffmpeg: stub, video: video, into: dir, times: [0.5, 7, 2.5])
+
+        XCTAssertEqual(frames.map { $0.0 }, [0.5, 2.5])
+        XCTAssertEqual(frames.map { $0.1.lastPathComponent }, ["s_00000.jpg", "s_00002.jpg"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("s_00001.jpg").path),
+                      "the stub must have written the file, or this test does not reach the exit check")
     }
 
     // MARK: findFFmpeg

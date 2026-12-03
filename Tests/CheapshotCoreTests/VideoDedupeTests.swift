@@ -29,7 +29,7 @@ final class VideoDedupeTests: XCTestCase {
     }
 
     /// Fake OCR that hands back the scripted text for each frame in arrival order.
-    final class Sequence {
+    final class Script {
         private var n = 0
         func next(_ texts: [String]) -> String {
             defer { n += 1 }
@@ -38,7 +38,7 @@ final class VideoDedupeTests: XCTestCase {
     }
 
     static func ocr(_ texts: [String]) -> VideoTranscriber.OCRFunction {
-        let seq = Sequence()
+        let seq = Script()
         return { _, _ in [line(seq.next(texts))] }
     }
 
