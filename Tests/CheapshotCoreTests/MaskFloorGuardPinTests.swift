@@ -15,7 +15,7 @@ import CoreGraphics
 final class MaskFloorGuardPinTests: XCTestCase {
     private static let floor: Float = 0.3
 
-    // MARK: - fixtures, copied from MaskRereadTests (:59-104)
+    // MARK: - fixtures, copied from MaskRereadTests (its redactor helper and CHE-152 fixtures)
 
     private func redactor(_ rules: [[String: Any]]) throws -> Redactor {
         Redactor(customRules: try RuleFile.parse(try JSONSerialization.data(withJSONObject: rules)))
