@@ -1,7 +1,7 @@
 # Advisory review: PR #116, text files in the CLI file lane (CHE-44)
 
 Reviewed commit: `2f6689c1d745106977915ea03ae26353ea06e9c2`, "Read text files as text in the CLI file lane; keep cheapshot_ocr to images and PDFs (CHE-44) (#116)", 2026-12-02 22:33:43 -0500.
-Scope: advisory only. This is not a pre-push-review and it ships nothing. It is a static read: no build and no test was run for it. The reviewed source, test and site files are unchanged between `2f6689c` and the current tree `3e67687` (`git log 2f6689c..HEAD -- <those files>` is empty), so the line numbers below hold at both. `CHANGELOG.md` changed after the commit; its citations are to the current tree.
+Scope: advisory only. This is not a pre-push-review and it ships nothing. It reads the commit and the tree at origin/main `2f0e9d3` (the base of this review's branch). Line numbers are from `2f6689c` unless marked HEAD (`2f0e9d3`): since the commit, #128 (`616cd65`), #146 (`5df3435`, UTF-16 text with a byte order mark) and #138 (`b6960e0`) changed `Pipeline.swift`, `Runner.swift` and `Options.swift`, and risks and gaps that #146 changed say so. `CHANGELOG.md` is cited at HEAD. Mostly a static read; the file-type and byte-order-mark behaviour quoted in risks 4 and 9 was measured with `cheapshot` built from `2f0e9d3` on macOS.
 
 ## Summary
 
@@ -33,17 +33,17 @@ So binary and mislabelled files fail closed; the one case that is not refused is
 
 3. **The MCP refusal drops the whole run's stdout.** When any entry is text-shaped after a drop, `runCheapshot` returns `{ code: 1, stdout: "" }` (`mcp/src/run.ts:40`), so in a mixed image-plus-text run the good image text is discarded with the text. This is deliberate fail-closed, but coarse: a per-entry refusal, or returning the non-text entries, would keep the image results.
 
-4. **Classification is extension-only and depends on the system UTI database.** `kind(ofPath:)` trusts `UTType(filenameExtension:)` (`Sources/CheapshotCore/Pipeline/Pipeline.swift:521-528`), so a text file whose extension macOS does not register as text is `nil` and goes to the image decoder, then `unknownType` (`Pipeline.swift:568-575`). `CHANGELOG.md:28` and `site/src/content/docs/use.md:51-55` name `.log`, `.json`, `.yaml` and source code as text, but the only positively pinned text extensions are `.txt` and `.md` (`Tests/CheapshotCoreTests/PipelineTests.swift:361-371`, `PipelineTests.swift:395`). If `.log` or `.yaml` is not a registered text type on a given host, the doc claim is wrong and the file is refused. That is fail-closed, not a leak, but it is a usability gap; a person's `.env` is refused today.
+4. **Classification is extension-only and depends on the system UTI database.** `kind(ofPath:)` trusts `UTType(filenameExtension:)` (`Sources/CheapshotCore/Pipeline/Pipeline.swift:521-528`), so a text file whose extension macOS does not register as text is `nil` and goes to the image decoder, then `unknownType` (`Pipeline.swift:568-575`). `CHANGELOG.md:28` and `site/src/content/docs/use.md:51-55` name `.log`, `.json`, `.yaml` and source code as text, but the only positively pinned text extensions are `.txt` and `.md` (`Tests/CheapshotCoreTests/PipelineTests.swift:361-371`, `PipelineTests.swift:395`). Measured on the review Mac: `.log`, `.json`, `.yaml`, `.yml`, `.csv`, `.swift`, `.html`, `.sh` and `.toml` read as redacted text, while `.env` and `.ts` are refused with `cannot read` (no text type, and not an image). So the doc claim holds on this host, but nothing pins it on the CI runner or a future macOS. Fail-closed, not a leak; a person's `.env` is refused.
 
 5. **`readTextFile` collapses every failure into `unreadableText`.** The `try? String(contentsOfFile:)` (`Sources/CheapshotCore/Pipeline/Pipeline.swift:581`) maps a permission error, a directory, and invalid UTF-8 to the same error, and the `.text` branch then offers the same path to the image decoder (`Pipeline.swift:563-567`), so the final message is content-shaped for what may be a filesystem problem. Minor: the error misleads.
 
-6. **`--stats` hides the text tokens it just counted.** The stats line passes `totalText - textTokens` (`Sources/CheapshotCLI/Runner.swift:647`), so a text-only run prints `0 image tokens -> 0 text tokens` even though the `--json` payload reports the real text tokens (`Runner.swift:628-629`). The `--text` lane reports them (`Runner.swift:545`). A person running `cheapshot --stats notes.txt` sees zero text tokens while the JSON shows the real count. Reporting gap, not a data defect.
+6. **`--stats` hides the text tokens it just counted.** The stats line passes `totalText - textTokens` (`Sources/CheapshotCLI/Runner.swift:647`), so a text-only run prints `0 image tokens -> 0 text tokens` even though the `--json` payload reports the real text tokens (`Runner.swift:628-629`). The `--text` lane reports them (`Runner.swift:545`). A person running `cheapshot --stats notes.txt` sees zero text tokens while the JSON shows the real count. The exclusion is deliberate ("a text file has no image cost, so its tokens stay out of both sides", `Runner.swift:645-646`), so this is a wording gap in the stats line, not a data defect.
 
 7. **`--no-text-files` is silently ignored by `--text` and `--clipboard`.** The flag is parsed into `opts.textFiles` (`Sources/CheapshotCLI/Options.swift:263`) and read only in `runImages` (`Runner.swift:578`); `runText` (`Runner.swift:525-547`) and the clipboard lane (`Runner.swift:763`) never consult it. Harmless because `--text` explicitly asks for text, but a caller combining them gets text anyway.
 
 8. **The MCP protection depends on the MCP package shipping with the binary.** The binary's text lane is on by default (`Sources/CheapshotCLI/Options.swift:41`), and the guard against text reaching a model is a flag only the new MCP package adds (`mcp/src/args.ts:105`). The binary and the MCP package ship separately: `plugin/.mcp.json:5` pins `cheapshot-mcp@0.1.4`, and `mcp/package.json:3` is still 0.1.4 in this commit. A new binary installed by brew with the pinned older MCP would read a `.txt` or `.json` named in `cheapshot_ocr` as text, redacted but outside the "images and PDFs only" promise, because the retry and shape check at `mcp/src/run.ts:26-42` exist only in the new MCP. A binary-side default of text-off would make the guarantee independent of the MCP version; the current design makes it a release-coordination requirement.
 
-9. **UTF-16 and BOM text files are mishandled.** Only UTF-8 is accepted (`Pipeline.swift:581`); a UTF-16 text file is `unreadableText` and then refused as an image, and a UTF-8 BOM survives as U+FEFF in the output. The same limit exists in `--text` (`Runner.swift:530`), but the file lane widens it to every text name.
+9. **At merge, only UTF-8 text was accepted.** `readTextFile` used `String(contentsOfFile:encoding: .utf8)` (`Pipeline.swift:581`), so a UTF-16 text file was `unreadableText` and then refused as an image; `--text` had the same limit (`Runner.swift:530`). #146 has since closed most of this: HEAD decodes a file that opens with a UTF-16 byte order mark in both lanes (HEAD `Pipeline.swift:579-587`, `decodeText`), and refuses UTF-16 without a mark and UTF-32. Measured at HEAD, a UTF-8 byte order mark does not reach the output. What remains is UTF-16 with no mark, refused by design.
 
 ## Test gaps
 
@@ -59,9 +59,9 @@ So binary and mislabelled files fail closed; the one case that is not refused is
 
 6. **No test for a huge text file.** Nothing pins the absence of a cap (`Sources/CheapshotCore/Pipeline/Pipeline.swift:581`), so a later cap, or a regression that loads a multi-GB file, is invisible.
 
-7. **No test for a valid UTF-16 text file.** `testTextThatIsNotUTF8IsAnError` (`Tests/CheapshotCoreTests/PipelineTests.swift:481`) uses invalid bytes, not a UTF-16 file, and no test covers a UTF-8 BOM.
+7. **No test for a valid UTF-16 text file at merge.** `testTextThatIsNotUTF8IsAnError` (`Tests/CheapshotCoreTests/PipelineTests.swift:481`) uses invalid bytes, not a UTF-16 file. #146 added the UTF-16 cases (HEAD `PipelineTests.swift:493-554`); a UTF-8 byte order mark is still not pinned.
 
-8. **No test for an uppercase text extension.** `.PNG` and `.PDF` are pinned (`PipelineTests.swift:363, 367`), but `.TXT` is not, though `kind` lowercases the extension (`Pipeline.swift:522`).
+8. **No test for an uppercase text extension.** `.PNG` and `.PDF` are pinned (`PipelineTests.swift:363, 366`), but `.TXT` is not, though `kind` lowercases the extension (`Pipeline.swift:522`).
 
 9. **`textShapedFiles` has no direct unit test.** It is exercised only through `mcp/test/run.test.ts`; the `(unnamed)` and non-object branches (`mcp/src/run.ts:54-58`) are not pinned.
 
@@ -76,7 +76,7 @@ So binary and mislabelled files fail closed; the one case that is not refused is
 5. **Make the `unknownType` message actionable** for `.env` and other config names, for example by naming `cheapshot --text`, or add a text allow-list.
 6. **Report text tokens in `--stats`** for a text-only run, or say plainly that a text file has no savings line (`Sources/CheapshotCLI/Runner.swift:647`).
 7. **Decide what `--no-text-files` means with `--text`**: refuse the combination, or document that `--text` wins (`Sources/CheapshotCLI/Options.swift:263`, `Runner.swift:525-547`).
-8. **Detect UTF-16 or give a clear error** for a text-typed file that is not UTF-8 (`Sources/CheapshotCore/Pipeline/Pipeline.swift:581`), and strip a UTF-8 BOM before redaction.
+8. **Pin the UTF-8 byte order mark case** with a test, now that #146 decodes UTF-16 with a mark (HEAD `Pipeline.swift:579-587`).
 9. **Add a kind marker to the text JSON entry** if callers must distinguish a text-named image from a text read (`Sources/CheapshotCLI/Runner.swift:614-623`).
 10. **Ship the MCP change with the binary**, or default the binary to text-off and opt in with a flag, so a new brew binary paired with the old pinned MCP cannot read text (`plugin/.mcp.json:5`, `mcp/package.json:3`, `Sources/CheapshotCLI/Options.swift:41`).
 
