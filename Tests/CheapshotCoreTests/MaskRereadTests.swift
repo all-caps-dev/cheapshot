@@ -374,9 +374,16 @@ final class MaskRereadTests: XCTestCase {
         for site in [Masker.ReadSite.first, .reread] {
             XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [pastLeft], painted: [paint],
                                                       site: site, bounds: bounds), "\(site)")
-            // A box wholly outside the image is no line at all.
-            XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [CGRect(x: -50, y: 10, width: 40, height: 16)],
-                                                      painted: [], site: site, bounds: bounds), "\(site)")
+            // A box wholly outside the image, or only touching its edge, is not clipped away: it
+            // can only come from a coordinate bug (a band offset, a normalized box), so it stays
+            // unpainted and a blank read still proves nothing (fails closed, as before CHE-220).
+            for outside in [CGRect(x: -50, y: 10, width: 40, height: 16), CGRect(x: -40, y: 10, width: 40, height: 16),
+                            CGRect(x: 20, y: 140, width: 60, height: 16)] {
+                XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [outside], painted: [],
+                                                         site: site, bounds: bounds), "\(site) \(outside)")
+                XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [pastLeft, outside], painted: [paint],
+                                                         site: site, bounds: bounds), "\(site) \(outside) beside a clipped line")
+            }
             // Inside the image the rule is unchanged: a line sticking out of its paint by a
             // pixel, or not painted at all, still makes a blank read prove nothing.
             let inside = CGRect(x: 20, y: 10, width: 120, height: 40)

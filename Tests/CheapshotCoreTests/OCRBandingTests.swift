@@ -12,8 +12,9 @@
 //     counted on the padded rects `Masker.painted` blacks out, not the box edges (plan 2 test 3,
 //     here in core so the painted boxes are visible); timings are printed, and a fixture over
 //     60 s warm is reported. Tokens whose row crosses an interior edge of the production band plan
-//     (`Bands.plan`) are counted apart: each banded fixture must hold some, and every one must be
-//     painted (CHE-220: a secret on a band seam is still found and masked).
+//     (`Bands.plan`) are counted apart: each banded fixture must hold some, and every one, like the
+//     headline, must be fully under paint (CHE-220: a secret on a band seam is still found and
+//     masked, all of it).
 //   - The two 1440 px pages: real main 5b1767c refused both with `blankRereadRefusal` on
 //     Apple-silicon Vision, and until CHE-220 so did mask (Ryan, 2026-11-30: "A. Expect main's
 //     refusal (Recommended)"). The cause was not the read: Vision boxed the headline from x=-2.66,
@@ -29,6 +30,7 @@
 import XCTest
 import CoreGraphics
 @testable import CheapshotCore
+@testable import CheapshotPortable
 
 final class OCRBandingTests: XCTestCase {
     static let floor: Float = 0.3
@@ -135,16 +137,35 @@ final class OCRBandingTests: XCTestCase {
                      fx.name, result.boxes.count, result.rounds, fx.tokens.count - unpainted.count, fx.tokens.count, seconds,
                      seconds > 60 ? " (over 60 s warm: report)" : ""))
         XCTAssertEqual(unpainted.map { "token row y=\(Int($0.row.minY))" }, [], "\(fx.name): token rows left unpainted")
-        // CHE-220: tokens on a band seam. The fixture plants a token on every row that crosses a
-        // band edge for each height in `edgeHeights`; these are the rows that cross an edge of the
-        // plan production uses, the ones a band read sees cut.
+        // CHE-220: the headline and the tokens on a band seam must be fully under paint, not
+        // just half (`ReadCoverage.boxShare`): half a row painted can leave half the secret
+        // showing. The headline is the secret every band cuts (240 px ink, 192 px overlap); the
+        // fixture plants a token on every row that crosses a band edge for each height in
+        // `edgeHeights`, and these are the rows that cross an edge of the plan production uses,
+        // the ones a band read sees cut. Measured on Apple-silicon Vision, every one is 1.00.
+        if let headline = fx.headline {
+            XCTAssertGreaterThanOrEqual(Self.paintedShare(headline.row, paint), Self.fullShare, "\(fx.name): the headline secret not fully painted")
+        }
         let seams = Self.seamEdges(height: fx.image.height)
         guard !seams.isEmpty else { return }
         let onSeam = fx.tokens.filter { t in seams.contains { CGFloat($0) > t.row.minY && CGFloat($0) < t.row.maxY } }
-        let seamUnpainted = onSeam.filter { !ReadCoverage.unread(probe: [$0.row], read: paint).isEmpty }
-        print("banding mask \(fx.name): \(onSeam.count - seamUnpainted.count)/\(onSeam.count) seam token rows painted")
+        let seamShort = onSeam.filter { Self.paintedShare($0.row, paint) < Self.fullShare }
+        print("banding mask \(fx.name): \(onSeam.count - seamShort.count)/\(onSeam.count) seam token rows fully painted")
         XCTAssertFalse(onSeam.isEmpty, "\(fx.name): no planted token crosses a band edge, so the seam case is untested")
-        XCTAssertEqual(seamUnpainted.map { "seam token row y=\(Int($0.row.minY))" }, [], "\(fx.name): a token on a band seam left unpainted")
+        XCTAssertEqual(seamShort.map { String(format: "seam token row y=%d painted %.2f", Int($0.row.minY), Self.paintedShare($0.row, paint)) }, [],
+                       "\(fx.name): a token on a band seam not fully painted")
+    }
+
+    /// The share a row must have under paint to count as fully painted: 1 less rounding.
+    static let fullShare: CGFloat = 0.99
+
+    /// The share of `row`'s area under the union of `paint`.
+    static func paintedShare(_ row: CGRect, _ paint: [CGRect]) -> CGFloat {
+        let parts = paint.compactMap { p -> CGRect? in
+            let i = p.intersection(row)
+            return i.isNull || i.width <= 0 || i.height <= 0 ? nil : i
+        }
+        return ReadCoverage.unionArea(parts) / (row.width * row.height)
     }
 
     /// Interior edges of the production band plan for an image `height` tall: each band's top
