@@ -5,8 +5,9 @@ import Foundation
 
 /// CHE-164: `Output.usage()` is the only help a caller gets, and until now only
 /// --clipboard-out was pinned (ClipboardOutTests). A dropped flag or subcommand line
-/// would go unnoticed, so this pins the whole surface. Containment only: adding a
-/// flag never breaks these tests, removing one does.
+/// would go unnoticed, so this pins every flag on the list below, in the text and in the
+/// parser. Containment only: adding a flag never breaks these tests, removing one does, and
+/// a parser flag missing from both the list and the text (such as -h/--help) is not caught.
 final class UsageTextTests: XCTestCase {
     /// Every flag and subcommand the usage text must name (grouped loosely, not in usage order).
     let required: [String] = [
