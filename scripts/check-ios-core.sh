@@ -34,7 +34,7 @@ while [ $# -gt 0 ]; do
     --skip) [ $# -ge 2 ] || usage; valid_suite "$2"; skips="$skips -skip-testing:CheapshotCoreTests/$2"; skip_names="$skip_names $2"; shift 2 ;;
     --suite)
       [ $# -ge 3 ] && [ -z "$suite" ] || usage
-      valid_suite "$2"; case "$3" in ''|0|*[!0-9]*) usage ;; esac
+      valid_suite "$2"; case "$3" in ''|0*|*[!0-9]*) usage ;; esac
       suite=$2; floor=$3; shift 3 ;;
     *) usage ;;
   esac
@@ -115,6 +115,7 @@ if [ -n "$suite" ]; then
   # renamed suite runs nothing and exits 0, and a skipped test is not a run test. 0 when absent.
   ran="$(awk -v name="$suite" '
     $0 ~ ("Test Suite .?" name "\047 (passed|failed)") { want = 1; next }
+    /Test Suite / { want = 0 }
     want && /Executed [0-9]+ tests?,/ {
       match($0, /Executed [0-9]+/); n = substr($0, RSTART + 9, RLENGTH - 9) + 0
       if (match($0, /with [0-9]+ tests? skipped/)) { k = substr($0, RSTART + 5); sub(/ .*/, "", k); n -= k + 0 }

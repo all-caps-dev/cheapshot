@@ -182,6 +182,15 @@ ARGS="--suite OCRBandingTests 8"
 case_ "--suite with xcodebuild failing fails" 1 true "$runtimes_17_18" "$devices_17_18" "$suite_out" 65 "exit 65"
 ARGS="--suite OCRBandingTests 0"
 case_ "--suite with floor 0 is a usage error" 1 true "$runtimes_17_18" "$devices_17_18" "$suite_out" 0 "usage"
+ARGS="--suite OCRBandingTests 00"
+case_ "--suite with floor 00 is a usage error" 1 true "$runtimes_17_18" "$devices_17_18" "$suite_out" 0 "usage"
+# A later suite's count is never credited to <Suite> when its own Executed line is missing.
+no_exec="Test Suite 'OCRBandingTests' passed at 2026-12-02 23:30:00.000.
+Test Suite 'CheapshotCoreTests.xctest' passed at 2026-12-02 23:30:00.001.
+	 Executed 8 tests, with 0 failures (0 unexpected) in 1200.0 (1200.1) seconds
+** TEST EXECUTE SUCCEEDED **"
+ARGS="--suite OCRBandingTests 8"
+case_ "--suite does not take a later suite's count" 1 true "$runtimes_17_18" "$devices_17_18" "$no_exec" 0 "ran 0 tests"
 ARGS="--suite OCRBandingTests 8 --skip MaskDifferentialTests"
 case_ "--suite and --skip together is a usage error" 1 true "$runtimes_17_18" "$devices_17_18" "$suite_out" 0 "usage"
 unset ARGS
