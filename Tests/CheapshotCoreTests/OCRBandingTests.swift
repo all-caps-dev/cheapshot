@@ -33,7 +33,17 @@ final class OCRBandingTests: XCTestCase {
     /// (PR #109 CI: the banded read stopped at 25 s), where Apple-silicon Vision reads it in
     /// under 10. A production read of that page on such a machine is refused as out of time and
     /// told to crop, which is the CHE-201 design; `VisionGateTests` pins the 25 s itself.
-    static func budget() -> ReadBudget { ReadBudget(total: 100) }
+    /// The iOS Simulator gets 600 s, like its missing wall-clock limit in `RedactorTests` (CHE-129):
+    /// its Vision is slower again, and the first real ios-slow-banding run (PR #113, run
+    /// 47001733806) spent the 100 s budget on 1440x4840 and 1440x9640. Each request still has
+    /// `OCR.requestDeadline`, so a hung request fails as before.
+    static func budget() -> ReadBudget {
+        #if targetEnvironment(simulator)
+        ReadBudget(total: 600)
+        #else
+        ReadBudget(total: 100)
+        #endif
+    }
 
     struct Read {
         var whole: [OCRLine], probe: [CGRect]?, banded: OCRResult, checked: OCR.CheckedLayout
