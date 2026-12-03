@@ -185,11 +185,16 @@ public enum Pipeline {
         case unknownType
         /// A text-typed file that is not UTF-8.
         case unreadableText
+        /// A text-typed file bigger than ``Pipeline/textFileLimit``, refused before it is read.
+        case textTooLarge(bytes: Int)
         public var description: String {
             switch self {
             case .unreadableImage: return "cannot read image"
             case .unknownType: return "unknown file type"
             case .unreadableText: return "cannot read text"
+            case .textTooLarge(let bytes):
+                let mb = { (n: Int) in n / (1024 * 1024) }
+                return "text file too large (\(mb(bytes)) MB, limit \(mb(Pipeline.textFileLimit)) MB); use cheapshot --text"
             }
         }
     }
@@ -575,9 +580,19 @@ public enum Pipeline {
         }
     }
 
-    /// Redacts a text file, or throws ``ReadError/unreadableText`` when it is not UTF-8. The
+    /// The largest text file the file lane reads: 50 MB (CHE-252, Ryan's pick). Far above any
+    /// paste-sized text; it bounds memory and redaction time.
+    public static let textFileLimit = 50 * 1024 * 1024
+
+    /// Redacts a text file, or throws ``ReadError/unreadableText`` when it is not UTF-8 and
+    /// ``ReadError/textTooLarge(bytes:)`` when it is over ``textFileLimit``. The
     /// CLI's --text lane refuses the same files with "cannot read".
     public static func readTextFile(path: String, redaction: Redaction) throws -> TextRead {
+        // Checked before the read, so a huge file never lands in memory whole (CHE-252). A file
+        // whose size cannot be read goes on to the read, which fails as before.
+        if let size = (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? Int, size > textFileLimit {
+            throw ReadError.textTooLarge(bytes: size)
+        }
         guard let raw = try? String(contentsOfFile: path, encoding: .utf8) else { throw ReadError.unreadableText }
         return readText(raw, redaction: redaction)
     }

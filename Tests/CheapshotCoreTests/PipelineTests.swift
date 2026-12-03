@@ -486,6 +486,37 @@ final class PipelineTests: XCTestCase {
         }
     }
 
+    // MARK: - text size cap (CHE-252)
+
+    /// A sparse file of `bytes` bytes: as big as the size check sees, nothing written to disk.
+    private func sparseFile(_ name: String, bytes: Int) throws -> URL {
+        let url = tmp.appendingPathComponent(name)
+        XCTAssertTrue(FileManager.default.createFile(atPath: url.path, contents: nil))
+        let h = try FileHandle(forWritingTo: url)
+        try h.truncate(atOffset: UInt64(bytes))
+        try h.close()
+        return url
+    }
+
+    /// A text file over the cap is refused before it is read, and is not handed to the image
+    /// decoder either.
+    func testTextFileOverTheCapIsRefused() throws {
+        let url = try sparseFile("big.log", bytes: Pipeline.textFileLimit + 1)
+        XCTAssertThrowsError(try Pipeline.read(path: url.path, redaction: .redact(Redactor()), minConfidence: 0.3)) { error in
+            XCTAssertEqual(error as? Pipeline.ReadError, .textTooLarge(bytes: Pipeline.textFileLimit + 1))
+            XCTAssertTrue("\(error)".hasPrefix("text file too large"), "\(error)")
+            XCTAssertTrue("\(error)".contains("--text"), "\(error)")
+        }
+        XCTAssertThrowsError(try Pipeline.readTextFile(path: url.path, redaction: .raw)) { error in
+            XCTAssertEqual(error as? Pipeline.ReadError, .textTooLarge(bytes: Pipeline.textFileLimit + 1))
+        }
+    }
+
+    /// The cap is 50 MB.
+    func testTextFileLimitIs50MB() {
+        XCTAssertEqual(Pipeline.textFileLimit, 50 * 1024 * 1024)
+    }
+
     /// The name decides, as it does in the CLI: a text file named .pdf is a PDF and fails as one,
     /// it is not quietly read as text.
     func testATextFileNamedPDFIsStillAPDF() throws {

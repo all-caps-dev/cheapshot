@@ -125,6 +125,22 @@ final class RunnerTests: XCTestCase {
         XCTAssertEqual(entry["error"] as? String, "cannot read text")
     }
 
+    /// A text file over the 50 MB cap is an error entry with exit 1, and the message points at
+    /// --text (CHE-252).
+    func testTextFileOverTheCapIsAnErrorEntry() async throws {
+        let url = tmp.appendingPathComponent("big.txt")
+        XCTAssertTrue(FileManager.default.createFile(atPath: url.path, contents: nil))
+        let h = try FileHandle(forWritingTo: url)
+        try h.truncate(atOffset: UInt64(Pipeline.textFileLimit + 1))
+        try h.close()
+        let r = await run(["--json", "--no-ledger", url.path])
+        XCTAssertEqual(r.code, 1)
+        let entry = try XCTUnwrap((try json(r.out)["results"] as? [[String: Any]])?.first)
+        let error = try XCTUnwrap(entry["error"] as? String)
+        XCTAssertTrue(error.hasPrefix("text file too large"), error)
+        XCTAssertTrue(r.err.contains("--text"), r.err)
+    }
+
     /// The MCP server passes --no-text-files (PR #116 review): a model's tool call must not turn
     /// cheapshot into a reader for every text file it can open. A text name then goes to the image
     /// decoder as it did before CS-13, and fails as an image the decoder could not open.
