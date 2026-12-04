@@ -8,9 +8,9 @@
 //       line inside paint cannot hide a hit the text output page would show.
 //   21. The decoded image must be the canvas size, with exactly one frame.
 //
-// Known gap, left to the engine (CHE-68): a re-read that comes back blank (a cold Vision) returns
-// `.clean(lineCount: 0)`. The engine must compare `lineCount` with what preflight saw, or keep the
-// mask loop's confirmed-pass logic, before it trusts a clean result.
+// A re-read that comes back blank (a cold Vision) returns `.clean(lineCount: 0)`. Verify alone
+// cannot tell that from a clean page, so the engine never trusts `.clean` on its own: it checks the
+// line count against preflight first (`Redact.rereadLostLines`, which refuses as re_read_unread).
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -27,7 +27,9 @@ enum Verify {
         /// The bytes do not decode, decode at another size, or hold more than one frame: verify_failed.
         case undecodable, wrongSize, extraFrames
 
-        /// The value `RedactFacts.verifyClean` takes.
+        /// No new risky text and every rectangle proven. Not enough on its own for
+        /// `RedactFacts.verifyClean`: a blank re-read is also `.clean`, so the engine first rules it
+        /// out with `Redact.rereadLostLines`.
         var isClean: Bool { if case .clean = self { return true } else { return false } }
     }
 
@@ -118,7 +120,13 @@ enum Verify {
         // An inset that would swallow a thin clipped sliver keeps its centre row and column.
         let dx = min(inset, max(0, (r.width - 1) / 2).rounded(.down))
         let dy = min(inset, max(0, (r.height - 1) / 2).rounded(.down))
-        return r.insetBy(dx: dx, dy: dy)
+        // Lossy rim bleed comes from the neighbouring pixels, so a side `Masker.painted` clipped to
+        // the image edge has none and keeps its full width: a re-read box flush with the edge
+        // (text flush left, a full-width box) can still be covered there.
+        let left = r.minX <= 0 ? 0 : dx, right = r.maxX >= CGFloat(width) ? 0 : dx
+        let top = r.minY <= 0 ? 0 : dy, bottom = r.maxY >= CGFloat(height) ? 0 : dy
+        return CGRect(x: r.minX + left, y: r.minY + top,
+                      width: r.width - left - right, height: r.height - top - bottom)
     }
 
     /// The number of painted rectangles with any pixel that is not opaque, or brighter than the

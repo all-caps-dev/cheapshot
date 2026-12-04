@@ -245,6 +245,25 @@ final class VerifyTests: XCTestCase {
     /// Neon review (CHE-67), rule 20: in a lossy format the proof skips a 2 px rim inside the
     /// painted rectangle, so only the inset proof area covers a re-read hit. A hit that reaches
     /// into the rim is fresh; the same hit on PNG, which proves the whole rectangle, is covered.
+    /// A lossy proof area skips the rim only where a neighbour pixel could bleed in: a side clipped
+    /// to the image edge keeps its full extent, so an edge-flush re-read box can still be covered.
+    func testTheLossyInsetSkipsOnlySidesInsideTheImage() {
+        let w = 200, h = 100
+        let inside = MaskBox(rect: CGRect(x: 20, y: 20, width: 60, height: 20), reason: .redacted)
+        let r = Masker.painted(inside.rect, width: w, height: h)
+        XCTAssertEqual(Verify.proofArea(inside, width: w, height: h, format: .jpeg), r.insetBy(dx: 2, dy: 2))
+        let corner = MaskBox(rect: CGRect(x: -10, y: -10, width: 60, height: 20), reason: .redacted)
+        let c = Masker.painted(corner.rect, width: w, height: h)
+        XCTAssertEqual(c.minX, 0); XCTAssertEqual(c.minY, 0)
+        XCTAssertEqual(Verify.proofArea(corner, width: w, height: h, format: .jpeg),
+                       CGRect(x: 0, y: 0, width: c.width - 2, height: c.height - 2))
+        let full = MaskBox(rect: CGRect(x: -5, y: 30, width: 300, height: 20), reason: .redacted)
+        let f = Masker.painted(full.rect, width: w, height: h)
+        XCTAssertEqual(Verify.proofArea(full, width: w, height: h, format: .heic),
+                       CGRect(x: 0, y: f.minY + 2, width: CGFloat(w), height: f.height - 4))
+        XCTAssertEqual(Verify.proofArea(corner, width: w, height: h, format: .png), c, "lossless: no inset")
+    }
+
     func testOnlyTheProvedAreaCoversAHitInALossyFormat() throws {
         let box = Self.boxes[0]
         let rim = Masker.painted(box.rect, width: Self.w, height: Self.h)
