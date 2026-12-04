@@ -137,10 +137,10 @@ jobs:
         run: scripts/ci-test-gate.sh
 
   # CheapshotPortable on Windows (cheapshot Windows investigation, section 7, "first step").
-  # Gating: the portable target builds, and the redaction tests and the redact engine's per-suite
-  # floors pass under Windows ICU, so the same rules redact the same way on both platforms. Not
-  # gating: the other portable tests and a probe that tries Windows.Media.Ocr from a plain
-  # unpackaged exe.
+  # Gating: the portable target builds, the redaction and ledger tests and the redact engine's
+  # per-suite floors pass under Windows ICU, so the same rules redact the same way on both
+  # platforms and the ledger reads and writes on Windows (CHE-48). Not gating: the layout and
+  # token tests and a probe that tries Windows.Media.Ocr from a plain unpackaged exe.
   windows-core:
     runs-on: windows-latest
     # A stuck toolchain install or build must not hold the runner for the 6-hour default. The

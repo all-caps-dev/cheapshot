@@ -265,7 +265,7 @@ ruby -ryaml -e '
 ' $i .github/workflows/ci.yml
 # CHE-48: the ledger suites gate windows-core through check-redaction-tests.sh (each has a floor
 # file in scripts/test-floors/redaction/), and the not-gating step no longer names them.
-for s in LedgerTests LedgerMigrationTests LedgerEdgeCaseTests LedgerEntryCodingTests LedgerMigrationOrderTests; do
+for s in LedgerTests LedgerMigrationTests LedgerEdgeCaseTests LedgerEntryCodingTests LedgerMigrationOrderTests LedgerMigrationAtomicTests; do
   [ -f "scripts/test-floors/redaction/$s" ] || { echo "FAIL: scripts/test-floors/redaction/$s missing: the ledger suites must gate windows-core (CHE-48)"; exit 1; }
 done
 ruby -e '
