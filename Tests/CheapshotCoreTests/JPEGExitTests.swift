@@ -151,6 +151,31 @@ final class JPEGExitTests: XCTestCase {
         print("JPEGExit honest encodes accepted: \(checked)")
     }
 
+    /// CHE-183 / CHE-200 (PR #148 review): the exit keeps plain strip, so a candidate carrying a
+    /// whole ICC profile (ImageIO's own gray profile, spliced in after JFIF) is refused at the scan
+    /// walk, not accepted with the profile dropped. Plain `check` accepts the splice, so the
+    /// refusal is the verifier's. The sRGB reference itself carries no profile.
+    func testCandidateWithICCProfileIsRefused() throws {
+        let gray = try Self.otherCanvas(64, 48, space: CGColorSpace.genericGrayGamma2_2, components: 1, bits: 8,
+                                        info: CGImageAlphaInfo.none.rawValue)
+        let grayStripped = [UInt8](try MetadataScrubJPEG.strip(try JPEGExit.encode(gray, quality: RedactDefaults.quality)))
+        let app2 = try XCTUnwrap(Self.segments(grayStripped).first { $0.marker == 0xE2 }, "ImageIO wrote no gray profile")
+        let profile = Array(grayStripped[app2.at..<app2.end])
+        for (w, h, seed) in [(1, 1, UInt32?.none), (37, 23, 145), (300, 200, 7)] {
+            let canvas = try Self.canvas(w, h, seed: seed, paint: [CGRect(x: 0, y: 0, width: w / 2, height: h / 2)])
+            let q = RedactDefaults.quality
+            let reference = try Self.reference(canvas, q)
+            XCTAssertNil(reference.range(of: Data("ICC_PROFILE".utf8)), "\(w)x\(h): reference carries ICC")
+            var withICC = [UInt8](reference)
+            let jfif = try XCTUnwrap(Self.segments(withICC).first { $0.marker == 0xE0 })
+            withICC.insert(contentsOf: profile, at: jfif.end)
+            XCTAssertEqual(MetadataScrubJPEG.check(Data(withICC)), [], "\(w)x\(h): plain check should accept the spliced profile")
+            XCTAssertThrowsError(try JPEGExit.sealed(Data(withICC), canvas: canvas, quality: q), "\(w)x\(h)") {
+                XCTAssertEqual(($0 as? JPEGExit.Refusal)?.kind, "jpeg:scan:icc", "\(w)x\(h)")
+            }
+        }
+    }
+
     /// The canvas check permits premultiplied or skipped alpha in either position and leaves byte
     /// order to the caller, so every 32-bpp sRGB layout it permits must round-trip too: macOS-native BGRA (premultiplied first, 32-bit
     /// little endian), RGBX (none, skip last) and XRGB (none, skip first). For each: the honest
