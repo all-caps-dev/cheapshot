@@ -824,6 +824,16 @@ final class CookieChainTests: XCTestCase {
         XCTAssertEqual(redact("curl -b${JAR} https://example.com"), "curl -b${JAR} https://example.com")
     }
 
+    /// CHE-473 (review of CHE-405): a value that opens with an escaped quote, as a header
+    /// pasted from a string literal writes it, is read up to its `\"`, `;` or WS.
+    func testEscapedQuoteValuesAreRead() {
+        XCTAssertEqual(redact("Cookie: uid=\\\"\(S); t=\\\"\(S2)\\\""), "Cookie: uid=\\\"[SECRET]; t=\\\"[SECRET]\\\"")
+        XCTAssertEqual(redact("curl -H \"Cookie: uid=\\\"\(S); t=\\\"\(S2)\\\"\" https://example.com"),
+                       "curl -H \"Cookie: uid=\\\"[SECRET]; t=\\\"[SECRET]\\\"\" https://example.com")
+        // Short plain values stay, as everywhere else.
+        XCTAssertEqual(redact("Cookie: theme=\\\"dark\\\"; lang=\\\"en\\\""), "Cookie: theme=\\\"dark\\\"; lang=\\\"en\\\"")
+    }
+
     /// CHE-177: the header name and value as two quoted call arguments.
     func testCookieAsACallArgument() {
         XCTAssertEqual(redact("xhr.setRequestHeader('Cookie', 'sid=\(S)')"), "xhr.setRequestHeader('Cookie', 'sid=[SECRET]')")

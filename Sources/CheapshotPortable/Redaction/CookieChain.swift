@@ -437,7 +437,9 @@ public enum CookieChain {
     private static func looseAndSourceRanges(_ u: [UInt16], _ cues: [Cue]) -> [NSRange] {
         let looseCues = withAssignmentCues(u, cues)
         var loose: [NSRange] = []
-        if !looseCues.isEmpty { loose = union(looseRanges(u, looseCues), jsonRanges(u, looseCues)) }
+        if !looseCues.isEmpty {
+            loose = union(union(looseRanges(u, looseCues), jsonRanges(u, looseCues)), escapedQuoteRanges(u, looseCues))
+        }
         // CHE-199's cues (an attached `-bsid=<v>`, curl's digit flags in a cluster) are a second
         // cue list, read on its own and unioned, so a new cue never cuts a region the first list
         // reads (`("Cookie", "note='' -bsid=` keeps main's hit): differential fuzz, case 49834.
@@ -451,6 +453,7 @@ public enum CookieChain {
             // (`curl -b "a=1"&& curl --cookie "sid=<v>"`, or a quote that never closes).
             source = union(source, union(union(looseRanges(u, all), looseRanges(u, kept)),
                                          union(jsonRanges(u, all), jsonRanges(u, kept))))
+            source = union(source, union(escapedQuoteRanges(u, all), escapedQuoteRanges(u, kept)))
         }
         return union(loose, source)
     }
@@ -1026,6 +1029,35 @@ public enum CookieChain {
             loosePairs(u, from: cue.end, to: regionEnd(u, cue, limit: limit), assigned: cue.assigned, into: &out)
         }
         // 13f's second reading (CHE-178) can add a hit that a later pair's hit overlaps: merge.
+        return union(out, [])
+    }
+
+    /// Swift: rule 13i (CHE-473), unioned with rule 13, so it only adds. Inside each cue's region
+    /// (13b), a pair at the region start or after `;`, `,` or inline WS whose value opens with an
+    /// escaped quote, `name=\"<v>`, as a header pasted from a string literal writes it: the
+    /// value runs from after the `\"` to the first `\"`, `;`, `"`, WS or the region end, and is
+    /// judged by the verdict (rule 5). Rule 13c reads such a value as `\` alone. Each unit
+    /// starts at most one name read of up to 256 units, so the pass stays linear.
+    private static func escapedQuoteRanges(_ u: [UInt16], _ cues: [Cue]) -> [NSRange] {
+        let n = u.count
+        var out: [NSRange] = []
+        for (k, cue) in cues.enumerated() {
+            let limit = k + 1 < cues.count ? cues[k + 1].start : n
+            let r1 = regionEnd(u, cue, limit: limit)
+            var p = cue.end
+            while p < r1 {
+                defer { p += 1 }
+                guard p == cue.end || u[p - 1] == semi || u[p - 1] == comma || isInlineWS(u[p - 1]) else { continue }
+                var j = p
+                while j < r1, j - p <= 256, isNameUnit(u[j]), u[j] != backslash { j += 1 }
+                guard j > p, j - p <= 256, j + 2 < r1, u[j] == eq, u[j + 1] == backslash, u[j + 2] == dq else { continue }
+                let a = j + 3
+                var b = a
+                while b < r1, isValueUnit(u[b]), !(u[b] == backslash && b + 1 < r1 && u[b + 1] == dq) { b += 1 }
+                if b > a, accepts(u, a, b) { out.append(NSRange(location: a, length: b - a)) }
+                p = max(p, b - 1)
+            }
+        }
         return union(out, [])
     }
 
