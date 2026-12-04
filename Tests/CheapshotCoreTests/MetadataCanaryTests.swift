@@ -86,15 +86,17 @@ final class MetadataCanaryTests: XCTestCase {
     static func canarySource(_ image: CGImage, _ format: ImageFormat) throws -> Data {
         let type = ImageEncoder.typeIdentifier(for: format) as CFString
         let first = NSMutableData()
-        let d1 = try XCTUnwrap(CGImageDestinationCreateWithData(first, type, 1, nil))
+        // Plain throws, not XCTUnwrap: the HEIC probe in `formats` calls this and must get an
+        // ImageEncoder.Failure that isHEICSkip can judge, not a recorded test failure.
+        guard let d1 = CGImageDestinationCreateWithData(first, type, 1, nil) else { throw ImageEncoder.Failure.encode("canary source \(format.rawValue): no destination") }
         CGImageDestinationAddImage(d1, image, props as CFDictionary)
         guard CGImageDestinationFinalize(d1) else { throw ImageEncoder.Failure.encode("canary source \(format.rawValue): first pass") }
-        let src = try XCTUnwrap(CGImageSourceCreateWithData(first, nil))
+        guard let src = CGImageSourceCreateWithData(first, nil) else { throw ImageEncoder.Failure.encode("canary source \(format.rawValue): first pass unreadable") }
         let tree = CGImageSourceCopyMetadataAtIndex(src, 0, nil).flatMap { CGImageMetadataCreateMutableCopy($0) }
             ?? CGImageMetadataCreateMutable()
         _ = CGImageMetadataSetValueWithPath(tree, nil, "photoshop:Headline" as CFString, xmp as CFString)
         let out = NSMutableData()
-        let d2 = try XCTUnwrap(CGImageDestinationCreateWithData(out, type, 1, nil))
+        guard let d2 = CGImageDestinationCreateWithData(out, type, 1, nil) else { throw ImageEncoder.Failure.encode("canary source \(format.rawValue): no destination") }
         CGImageDestinationAddImageAndMetadata(d2, image, tree, [kCGImageDestinationEmbedThumbnail: true] as CFDictionary)
         guard CGImageDestinationFinalize(d2) else { throw ImageEncoder.Failure.encode("canary source \(format.rawValue): second pass") }
         return out as Data
@@ -191,6 +193,17 @@ final class MetadataCanaryTests: XCTestCase {
         return images.contains { (($0["ThumbnailImages"] as? [Any])?.count ?? 0) > 0 }
     }
 
+    /// The canaries in the metadata tree ImageIO parses out of `data`, serialized as XMP. This
+    /// catches what a raw byte search cannot: a value stored compressed (a PNG zTXt or iTXt
+    /// chunk) or reformatted (an XMP date, 2001-02-03T04:05:06, or a GPS coordinate as text).
+    static func canariesInMetadataTree(_ data: Data) throws -> [String] {
+        guard let tree = CGImageSourceCopyMetadataAtIndex(try ImageEncoderTests.source(data), 0, nil),
+              let xmpData = CGImageMetadataCreateXMPData(tree, nil) else { return [] }
+        let xmp = xmpData as Data
+        let reformatted = ["2001-02-03T04:05:06", "12,20.736N", "45,40.734W"].filter { xmp.range(of: Data($0.utf8)) != nil }
+        return canariesIn(xmp) + reformatted.map { "\($0)/xmp" }
+    }
+
     // MARK: - Sources are real canaries
 
     func testEachSourceCarriesItsCanaries() throws {
@@ -238,10 +251,12 @@ final class MetadataCanaryTests: XCTestCase {
                 XCTAssertEqual(Self.canariesIn(out), [], "\(name): canary in the output bytes")
                 XCTAssertFalse(try Self.hasThumbnail(out, width: 400, height: 300), "\(name): embedded thumbnail")
                 XCTAssertEqual(try Self.magentaPixels(out), 0, "\(name): the magenta thumbnail reached the picture")
+                XCTAssertEqual(CGImageSourceGetCount(try ImageEncoderTests.source(out)), 1, "\(name): a second image in the output")
+                XCTAssertEqual(try Self.canariesInMetadataTree(out), [], "\(name): canary in the parsed metadata tree")
                 let p = try ImageEncoderTests.properties(out)
                 for key in ["{GPS}", "{IPTC}", "{ExifAux}", "{MakerApple}"] { XCTAssertNil(p[key], "\(name): \(key) in the output") }
-                XCTAssertNil((p["{TIFF}"] as? [String: Any])?["Make"], "\(name): TIFF Make in the output")
-                XCTAssertNil((p["{Exif}"] as? [String: Any])?["UserComment"], "\(name): EXIF UserComment in the output")
+                for key in ["Make", "Model", "Software"] { XCTAssertNil((p["{TIFF}"] as? [String: Any])?[key], "\(name): TIFF \(key) in the output") }
+                for key in ["UserComment", "DateTimeOriginal"] { XCTAssertNil((p["{Exif}"] as? [String: Any])?[key], "\(name): EXIF \(key) in the output") }
                 if to == .jpeg { XCTAssertEqual(ImageEncoderTests.soiCount(out), 1, "\(name): a second SOI is a second picture (M12)") }
             }
         }
@@ -290,18 +305,26 @@ final class MetadataCanaryTests: XCTestCase {
             let bytes = try ImageEncoder.encode(decoded, as: format)
             let published = try Redact.publish(bytes, to: final, inputs: [input])
             XCTAssertEqual(try Data(contentsOf: published.url), bytes, "\(format.rawValue): published bytes")
-            XCTAssertLessThan(getxattr(final.path, attr, nil, 0, 0, 0), 0, "\(format.rawValue): WhereFroms on the published file")
-            let names = Self.xattrNames(final.path)
+            let path = published.url.path
+            let got = getxattr(path, attr, nil, 0, 0, 0)
+            let why = errno
+            XCTAssertLessThan(got, 0, "\(format.rawValue): WhereFroms on the published file")
+            XCTAssertEqual(why, ENOATTR, "\(format.rawValue): getxattr failed for a reason other than no attribute: errno \(why)")
+            let names = try Self.xattrNames(path)
             XCTAssertEqual(names.filter { $0.hasPrefix("com.apple.metadata:") }, [], "\(format.rawValue): \(names)")
         }
     }
 
-    /// The extended attribute names on `path`.
-    static func xattrNames(_ path: String) -> [String] {
+    /// The extended attribute names on `path`. Throws when listxattr fails, so an unreadable
+    /// file cannot pass as one with no attributes.
+    static func xattrNames(_ path: String) throws -> [String] {
+        struct ListFailed: Error { let errno: Int32 }
         let n = listxattr(path, nil, 0, 0)
+        if n < 0 { throw ListFailed(errno: errno) }
         guard n > 0 else { return [] }
         var buf = [CChar](repeating: 0, count: n)
-        _ = listxattr(path, &buf, n, 0)
-        return buf.split(separator: 0).map { String(decoding: $0.map { UInt8(bitPattern: $0) }, as: UTF8.self) }
+        let m = listxattr(path, &buf, n, 0)
+        if m < 0 { throw ListFailed(errno: errno) }
+        return buf.prefix(m).split(separator: 0).map { String(decoding: $0.map { UInt8(bitPattern: $0) }, as: UTF8.self) }
     }
 }
