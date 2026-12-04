@@ -105,8 +105,8 @@ final class CookieChainDifferentialTests: XCTestCase {
     }
 
     /// Swift: the live side of `s`, or nil after a shape problem (already reported with XCTFail
-    /// and counted as a loss on every oracle's tally, as each per-oracle check used to do for
-    /// the first oracle before stopping).
+    /// and counted as one loss on the first oracle's tally, as the per-oracle check did before it
+    /// stopped at the first oracle).
     private static func live(_ s: String, _ i: Int, live: Redactor, token: NSRegularExpression,
                              _ ts: inout [Tally]) -> Live? {
         let liveScan = CookieChain.scannerRanges(in: s), liveAll = CookieChain.ranges(in: s)
