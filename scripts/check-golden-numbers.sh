@@ -7,7 +7,8 @@
 # (CHE-388). GitHub does not rerun a PR's CI when main moves, so this script rebuilds the file list
 # the merge would produce, from the base ref as it is now plus what this branch changed since the
 # merge base, and fails when one number names two different files in cases/ or expected/.
-# It reads git only (no Swift build), so run it right before merging, after a fresh fetch:
+# It reads git only (no Swift build), so run it right before merging, after a fresh fetch, with the
+# PR's current head checked out (it checks HEAD; from main it has nothing to compare):
 #   git fetch origin main && scripts/check-golden-numbers.sh
 # Exit 0: no clash. Exit 1: a clash (renumber this branch's case, in both folders). Exit 2: usage.
 # scripts/test-check-golden-numbers.sh tests it.
@@ -48,5 +49,9 @@ if [ "$clash" = 1 ]; then
   echo "check-golden-numbers: merging into $base would leave golden cases sharing a number;" \
     "renumber this branch's case to the next free number, in both cases/ and expected/." >&2
   exit 1
+fi
+if [ -z "$(git diff --name-only "$mb" HEAD -- Tests/CheapshotPortableTests/Golden/cases Tests/CheapshotPortableTests/Golden/expected)" ]; then
+  # Nothing to compare: HEAD added no case since the merge base (run from main, or a stale branch).
+  echo "check-golden-numbers: note: HEAD changes no golden case since $base; only $base's own list was checked"
 fi
 echo "check-golden-numbers: ok against $base ($(git rev-parse --short "$base"))"

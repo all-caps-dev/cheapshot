@@ -83,5 +83,16 @@ if [ "$got" != 2 ]; then echo "FAIL (missing base ref): want exit 2, got $got"; 
 new_repo; add 100-x; commit x; git checkout -q pr; add 100-y; commit y
 expect 1 "three-digit clash" "100"
 
+# 9. Run from a branch that adds no case (main itself, or a stale branch): passes, but says it had
+# nothing to compare, so a merger on the wrong checkout is not told "ok" alone (review nit).
+new_repo; add 03-x; commit x
+expect 0 "no golden change on HEAD" "HEAD changes no golden case"
+# And a branch that does add a case gets no such note.
+new_repo; git checkout -q pr; add 03-c; commit c
+git checkout -q pr; out=$(sh scripts/check-golden-numbers.sh main 2>&1); cd "$OLDPWD_ROOT"
+if printf '%s\n' "$out" | /usr/bin/grep -q 'HEAD changes no golden case'; then
+  echo "FAIL (note on a real change): $out"; fail=1
+fi
+
 [ "$fail" = 0 ] && echo "test-check-golden-numbers: ok ($n repos)"
 exit "$fail"
