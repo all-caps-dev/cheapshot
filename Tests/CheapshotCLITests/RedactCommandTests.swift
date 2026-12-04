@@ -343,6 +343,26 @@ final class RedactCommandTests: XCTestCase {
         XCTAssertEqual(CLI.redactExitCode(refused: 1, failed: 5), 3)
     }
 
+    /// Pre-push review (CHE-75): a box wholly outside the canvas clips to CGRect.null, whose edges
+    /// are infinite, and `Int(_:)` on them trapped. The row now goes through jsonBBox (all zeros),
+    /// and its bytes and hash come from the slim row, which holds no encoded data.
+    func testResultJSONZeroesABoxThatClipsToNothing() throws {
+        var row = CLI.RedactRow(file: "/x/a.png", status: .wouldWrite, reason: "masked")
+        row.image = CLI.RedactRow.Made(format: .png, sourceFormat: "png", width: 100, height: 50, frames: 1,
+                                       boxes: [MaskBox(rect: CGRect(x: 500, y: 500, width: 20, height: 10), reason: .redacted),
+                                               MaskBox(rect: CGRect(x: 10, y: 10, width: 20, height: 10), reason: .redacted)],
+                                       report: RedactionReport(counts: ["token": 2]), ocrStatus: .ok, retried: false,
+                                       screenshotLike: true, rounds: 1, metadataFound: [], bytes: 123, sha256: "ab")
+        let o = CLI.redactResultJSON(row)
+        let boxes = try XCTUnwrap(o["boxes"] as? [[String: Any]])
+        XCTAssertEqual(boxes.count, 2)
+        XCTAssertEqual(boxes[0]["bbox"] as? [Int], [0, 0, 0, 0])
+        XCTAssertEqual((boxes[1]["bbox"] as? [Int])?.count, 4)
+        XCTAssertNotEqual(boxes[1]["bbox"] as? [Int], [0, 0, 0, 0])
+        XCTAssertEqual(o["bytes"] as? Int, 123)
+        XCTAssertEqual(o["sha256"] as? String, "ab")
+    }
+
     // MARK: - Never overwrite
 
     /// M9, Q2: an existing output name keeps its bytes under all three policies.

@@ -53,8 +53,10 @@ extension CLI {
         var output: String? = nil
         /// A sentence for a failure, skip or refusal. Never recognized text.
         var message: String? = nil
-        /// The engine's result for written and would_write rows.
-        var image: Redact.Image? = nil
+        /// The engine's result for written and would_write rows, without the encoded bytes: a batch
+        /// keeps every row until the end of the run, so holding `Redact.Image.data` here would keep
+        /// every copy in memory at once.
+        var image: Made? = nil
         /// The engine's refusal for refused rows.
         var refusal: Redact.Refusal? = nil
         /// The container written differs from the source's sniffed container (a WebP written as
@@ -65,6 +67,18 @@ extension CLI {
 
         init(file: String, status: Status, reason: String) {
             self.file = file; self.status = status; self.reason = reason
+        }
+
+        /// What the summary, the ledger and the JSON need from a `Redact.Image`: every field but
+        /// `data`, plus its byte count and hash, taken once when the row is made.
+        struct Made {
+            let format: ImageFormat, sourceFormat: String
+            let width: Int, height: Int, frames: Int
+            let boxes: [MaskBox]
+            let report: RedactionReport
+            let ocrStatus: OCR.Status, retried: Bool, screenshotLike: Bool, rounds: Int
+            let metadataFound: [String]
+            let bytes: Int, sha256: String
         }
     }
 
@@ -321,7 +335,7 @@ extension CLI {
                            _ target: OutputNaming.Target, published: Redact.Published?) -> RedactRow {
         var row = RedactRow(file: file, status: status, reason: image.reason.rawValue)
         row.output = target.url.path
-        row.image = image
+        row.image = RedactRow.Made(image, published: published)
         row.converted = image.converted   // the engine's view: written container vs sniffed source
         row.published = published
         return row
@@ -524,7 +538,8 @@ extension CLI {
             // What was painted, padded and clipped the way Masker paints it, in source pixels.
             o["boxes"] = image.boxes.map { b -> [String: Any] in
                 let r = Masker.painted(b.rect, width: image.width, height: image.height)
-                return ["reason": b.reason.rawValue, "bbox": [Int(r.minX), Int(r.minY), Int(r.maxX), Int(r.maxY)]]
+                // jsonBBox, not Int(_:): a non-finite or huge edge would trap the conversion.
+                return ["reason": b.reason.rawValue, "bbox": jsonBBox(r)]
             }
             o["box_count"] = image.boxes.count
             o["redactions"] = image.report.counts      // rule name -> count
@@ -533,8 +548,8 @@ extension CLI {
             o["screenshot_like"] = image.screenshotLike
             o["rounds"] = image.rounds
             o["metadata_found"] = image.metadataFound  // kinds only
-            o["bytes"] = row.published?.bytes ?? image.data.count
-            o["sha256"] = row.published?.sha256 ?? image.sha256
+            o["bytes"] = image.bytes
+            o["sha256"] = image.sha256
         case .refused:
             o["error"] = row.message ?? row.reason
             if let r = row.refusal {
@@ -545,5 +560,20 @@ extension CLI {
             if let out = row.output { o["output"] = out }
         }
         return o
+    }
+}
+
+// In an extension, so Made keeps its memberwise init (the JSON tests build one directly).
+extension CLI.RedactRow.Made {
+    init(_ image: Redact.Image, published: Redact.Published?) {
+        format = image.format; sourceFormat = image.sourceFormat
+        width = image.width; height = image.height; frames = image.frames
+        boxes = image.boxes; report = image.report
+        ocrStatus = image.ocrStatus; retried = image.retried
+        screenshotLike = image.screenshotLike; rounds = image.rounds
+        metadataFound = image.metadataFound
+        // A written row reports what landed on disk; a dry run reports the planned copy.
+        bytes = published?.bytes ?? image.data.count
+        sha256 = published?.sha256 ?? image.sha256
     }
 }
