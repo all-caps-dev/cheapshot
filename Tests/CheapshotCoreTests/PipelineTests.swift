@@ -611,7 +611,8 @@ final class PipelineTests: XCTestCase {
         let link = tmp.appendingPathComponent("dump.txt")
         try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: "/dev/zero")
         XCTAssertThrowsError(try Pipeline.readTextFile(path: link.path, redaction: .raw)) { error in
-            // The size is unknown here, so the message gives none (CHE-354).
+            // The size is unknown here, so the case carries nil and the message gives none (CHE-354).
+            XCTAssertEqual(error as? Pipeline.ReadError, .textTooLarge(bytes: nil))
             XCTAssertEqual("\(error)", "text file too large (over the 50 MB limit); use cheapshot --text")
         }
     }
