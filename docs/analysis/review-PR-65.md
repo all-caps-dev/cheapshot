@@ -12,7 +12,7 @@ found by the overnight review of #55 and checked against the source (card CHE-14
 
 Commit b23bfca (PR #65, merged 2026-11-28) fixes undefined behaviour in four test helpers that
 built a bitmap context over a caller-owned Swift array with `CGContext(data: &buf, ...)` and
-then drew into it after the initializer returned. The pointer Swift hands over for `&buf` is
+then painted into it after the initializer returned. The pointer Swift hands over for `&buf` is
 only guaranteed for the duration of that call, so the later `ctx.draw` wrote through a pointer
 Swift no longer vouched for. Each helper now creates the context, draws, and (in one helper)
 reads the pixel inside a single `buf.withUnsafeMutableBytes` closure:
