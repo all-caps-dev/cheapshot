@@ -106,7 +106,13 @@ if ! command -v jq >/dev/null 2>&1; then
   exit 0
 fi
 
-path=$(printf '%s' "$input" | jq -r '.tool_input.file_path // empty')
+# CHE-396: a failing jq here must not read as "no file_path" (exit 0, Read runs raw). jq's own
+# status decides: a failure is a fixed deny; only a good parse with no file_path passes.
+if ! path=$(printf '%s' "$input" | jq -r '.tool_input.file_path // empty'); then
+  echo "cheapshot: jq failed while reading the hook input, so the Read was denied." >&2
+  printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot could not parse this Read, so it was denied. Tell the user; do not retry another way."},"systemMessage":"cheapshot: jq failed while reading the hook input, so the Read was denied. See the hook'"'"'s stderr."}'
+  exit 0
+fi
 [ -n "$path" ] || exit 0
 # Read resolves a relative file_path against the session's working directory, which the hook
 # input carries as .cwd. Checks and printed commands use that base (the hook's own $PWD only when
@@ -720,7 +726,12 @@ case "$code" in 124) out_of_time hook ;; 125) out_of_time binary ;; esac
 ed_none=1   # exit 0: stderr holds no error for err_detail to quote
 printf '%s' "$out" | jq -e '.results | type == "array"' >/dev/null 2>&1 || failed "unreadable output for $path."
 
-text=$(printf '%s' "$out" | jq -r '[.results[] | .text // empty] | join("\n")' 2>/dev/null)
+# CHE-396: empty text from a failing jq would pass a PDF or a blank-OCR image as pixels: deny.
+if ! text=$(printf '%s' "$out" | jq -r '[.results[] | .text // empty] | join("\n")' 2>/dev/null); then
+  deny "cheapshot read $path but could not pull out its text, so the Read was denied. Tell the user; do not retry another way." \
+       "cheapshot: jq failed while pulling the text out of the read of $path, so the Read was denied."
+  exit 0
+fi
 
 # Whether this binary's `cheapshot mask` is safe to name (CHANGELOG 0.6.1 Security, first bullet).
 # A v0.6.0 mask runs its own OCR without the cold-start retry; when that reads blank it paints

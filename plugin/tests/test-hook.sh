@@ -1417,6 +1417,41 @@ fresh
 o=$(input /tmp/big.png | PATH="$jqbad:$bigbin:$PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null)
 denied "3 MB of redacted text with a failing jq"
 case "$o" in *BIGSTART*|*"line 000001"*) fail "3 MB of redacted text with a failing jq: text in the reply";; *) pass "3 MB of redacted text with a failing jq: no text in the reply";; esac
+# CHE-396: jq failing while the hook reads its own input must deny, not exit 0 with an empty
+# path or empty text (which let the Read through as pixels). $jqpath fails only the file_path
+# parse; $jqtext only the text extract after a good read.
+jqpath=$(mktemp -d "$ROOT/jqpath.XXXXXX")
+cat > "$jqpath/jq" <<JQ
+#!/bin/sh
+for a in "\$@"; do case "\$a" in '.tool_input.file_path // empty') exit 5 ;; esac; done
+exec "$(command -v jq)" "\$@"
+JQ
+chmod +x "$jqpath/jq"
+jqtext=$(mktemp -d "$ROOT/jqtext.XXXXXX")
+cat > "$jqtext/jq" <<JQ
+#!/bin/sh
+for a in "\$@"; do case "\$a" in *'.text // empty] | join('*) exit 5 ;; esac; done
+exec "$(command -v jq)" "\$@"
+JQ
+chmod +x "$jqtext/jq"
+for f in /tmp/shot.png /tmp/doc.pdf; do
+  fresh
+  o=$(input "$f" | PATH="$jqpath:$fake:$PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null)
+  denied "path parse with a failing jq ($f)"
+  r=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
+  case "$r" in *"cheapshot allow"*|*"brew "*|*"CHEAPSHOT_PASSTHROUGH"*) fail "path parse with a failing jq ($f): model reason names a fix or bypass: $r";; "") fail "path parse with a failing jq ($f): no reason: $o";; *) pass "path parse with a failing jq ($f): fixed reason";; esac
+done
+for f in /tmp/shot.png /tmp/doc.pdf; do
+  fresh
+  o=$(input "$f" | PATH="$jqtext:$fake:$PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null)
+  denied "text extract with a failing jq ($f)"
+  r=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
+  case "$r" in *"cheapshot allow"*|*"brew "*|*"CHEAPSHOT_PASSTHROUGH"*) fail "text extract with a failing jq ($f): model reason names a fix or bypass: $r";; "") fail "text extract with a failing jq ($f): no reason: $o";; *) pass "text extract with a failing jq ($f): fixed reason";; esac
+done
+# A Read with no file_path at all (jq succeeds, prints nothing) still passes untouched.
+fresh
+o=$(printf '%s' '{"tool_name":"Read","tool_input":{}}' | run_hook 2>/dev/null)
+[ -z "$o" ] && pass "no file_path: no reply" || fail "no file_path: replied: $o"
 # An exit 2 from the redaction run for another reason is not taken as a pre-0.6.5 binary: no
 # retry without --all-rules (which would let a rules file switch built-in rules off), line withheld.
 fresh
