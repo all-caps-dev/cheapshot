@@ -480,6 +480,58 @@ final class CookieChainTests: XCTestCase {
         }
     }
 
+    /// CHE-149: two dropped closing quotes on one line. The first quoted head runs to the second
+    /// pair's opening quote (`alpha beta; b=`), so that quote looked like its closing one and the
+    /// second pair's value after it was never judged: `delta` leaked on main (d45b3f1). The values
+    /// are low-entropy words with a digit, so only the Cookie rule can catch them.
+    func testTwoDroppedClosingQuotesOnOneLine() {
+        let a = Self.assemble("alpha9" + Self.m + "pass"), b = Self.assemble("beta9" + Self.m + "pass")
+        let g = Self.assemble("gamma9" + Self.m + "pass"), d = Self.assemble("delta9" + Self.m + "pass")
+        let e = Self.assemble("epsilon9" + Self.m + "pass")
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t=\"\(g) \(d); c=\(e)"),
+                       "Cookie: uid=\"[SECRET]\"[SECRET]; c=[SECRET]")
+        // The second value's own closing quote is there; and no space inside the first value.
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t=\"\(g) \(d)\""), "Cookie: uid=\"[SECRET]\"[SECRET]\"")
+        XCTAssertEqual(redact("Cookie: uid=\"\(a)\(b); t=\"\(g) \(d)"), "Cookie: uid=\"[SECRET]\"[SECRET]")
+        // Inline WS after the quote stays; the value stops at the next cue, which reads its own pair.
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t=\" \(g) \(d); c=1"), "Cookie: uid=\"[SECRET]\" [SECRET]; c=1")
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t=\"\(g) \(d) Cookie: z=\(e)"),
+                       "Cookie: uid=\"[SECRET]\"[SECRET] Cookie: z=[SECRET]")
+        // A refused value after the quote stays, and so does a quoted head that is not `; name=`.
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t=\"hello world"), "Cookie: uid=\"[SECRET]\"hello world")
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b)\" then words"), "Cookie: uid=\"[SECRET]\" then words")
+        // Under a single-quoted curl header the tail stops at the header's own closing quote.
+        XCTAssertEqual(redact("curl -H 'Cookie: uid=\"\(a) \(b); t=\"\(g) \(d)' https://example.com/x"),
+                       "curl -H 'Cookie: uid=\"[SECRET]\"[SECRET]' https://example.com/x")
+        XCTAssertEqual(redact("curl -H 'Cookie: uid=\"\(a) \(b); t=\"\(g) \(d)' -X POST api.example.com/login"),
+                       "curl -H 'Cookie: uid=\"[SECRET]\"[SECRET]' -X POST api.example.com/login")
+        // A first value the validator refuses (short, empty, words) still lets the second be judged
+        // (Neon review); a refused second value still stays.
+        XCTAssertEqual(redact("Cookie: a=\"1; t=\"\(g) \(d)"), "Cookie: a=\"1; t=\"[SECRET]")
+        XCTAssertEqual(redact("Cookie: a=\"; t=\"\(g) \(d)"), "Cookie: a=\"; t=\"[SECRET]")
+        XCTAssertEqual(redact("Cookie: msg=\"hello world; t=\"\(g) \(d)"), "Cookie: msg=\"[SECRET]\"[SECRET]")
+        XCTAssertEqual(redact("Cookie: a=\"1; t=\"\(g) \(d)\""), "Cookie: a=\"1; t=\"[SECRET]\"")
+        XCTAssertEqual(redact("Cookie: a=\"1; t=\"hello world"), "Cookie: a=\"1; t=\"hello world")
+        // A doubled opening quote on the second pair (CHE-146 item 6's `sid="" <v>`; Neon review).
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t=\"\" \(g) \(d)"), "Cookie: uid=\"[SECRET]\"\" [SECRET]")
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t=\"\"\(g) \(d)"), "Cookie: uid=\"[SECRET]\"\"[SECRET]")
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t=\"\"; c=1"), "Cookie: uid=\"[SECRET]\"\"; c=1")
+        // Each word of the tail is judged alone, so a URL later on the line does not drop the hit
+        // (bot review), and neither does a short or placeholder first word (second bot review).
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t=\"\(g) \(d) via https://example.com"), "Cookie: uid=\"[SECRET]\"[SECRET]")
+        let k = Self.assemble("7Lmz2" + Self.m + "Kp4")
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t=\"Xq9 \(k)"), "Cookie: uid=\"[SECRET]\"[SECRET]")
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t=\"secret \(d)"), "Cookie: uid=\"[SECRET]\"[SECRET]")
+        XCTAssertEqual(redact("Cookie: a=\"1; t=\"Xq9 \(k); c=1"), "Cookie: a=\"1; t=\"[SECRET]; c=1")
+        // OCR slips rule 13 already takes: WS around `=`, and `,` for `;` (bot review).
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t= \"\(g) \(d)"), "Cookie: uid=\"[SECRET]\"[SECRET]")
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t =\"\(g) \(d)"), "Cookie: uid=\"[SECRET]\"[SECRET]")
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b), t=\"\(g) \(d)"), "Cookie: uid=\"[SECRET]\"[SECRET]")
+        // Prose stays, as `Cookie: t="see RFC ...` does with one dropped quote (Fable review).
+        XCTAssertEqual(redact("Cookie: a=\"1; t=\"see RFC 6265 section 4.1"), "Cookie: a=\"1; t=\"see RFC 6265 section 4.1")
+        XCTAssertEqual(redact("Cookie: a=\"1; t=\"\" see RFC 6265 section 4.1"), "Cookie: a=\"1; t=\"\" see RFC 6265 section 4.1")
+    }
+
     /// A `,` inside a value in an assignment cue's region (bot review): rule 13 stops the value at
     /// the comma, so the whole run is judged too, as rules 1 to 11 judge a `Cookie:` head.
     func testCommaInsideAnAssignedValue() {
@@ -656,6 +708,19 @@ final class CookieChainTests: XCTestCase {
 
     /// CHE-176: curl's `-b` and `--cookie` flags. Chrome's "Copy as cURL" writes
     /// `-b '<pairs>'` on its own continuation line, `$'...'` when the text needs escapes.
+    /// CHE-199's attached cue never cuts another cue's region: differential fuzz case 49834,
+    /// where `-bsid=` inside the call argument's value cut it and lost main's hit.
+    func testAttachedCurlCueKeepsMainReading() {
+        for s in ["CURL \":\"ret=https://z-cookie=\"30000ms -sSLb (\"Cookie\", \"note='' -bsid=",
+                  "curl -sSLb (\"Cookie\", \"note='' -bsid="] {
+            let main = CookieChainMainAF48CE4.scannerRanges(in: s), live = CookieChain.scannerRanges(in: s)
+            XCTAssertFalse(main.isEmpty, s)
+            for w in main {
+                XCTAssertTrue(live.contains { $0.location <= w.location && NSMaxRange($0) >= NSMaxRange(w) }, "\(s): \(w) not in \(live)")
+            }
+        }
+    }
+
     func testCurlCookieFlags() {
         XCTAssertEqual(redact("curl -b 'sid=\(S)'"), "curl -b 'sid=[SECRET]'")
         XCTAssertEqual(redact("curl --cookie \"sid=\(S)\""), "curl --cookie \"sid=[SECRET]\"")
@@ -690,6 +755,50 @@ final class CookieChainTests: XCTestCase {
         XCTAssertEqual(redact("curl -sSLb 'sid=\(S)' https://example.com"), "curl -sSLb 'sid=[SECRET]' https://example.com")
         XCTAssertEqual(redact("curl -b'sid=\(S)'"), "curl -b'sid=[SECRET]'")
         XCTAssertEqual(redact("CURL -b sid=\(S)"), "CURL -b sid=[SECRET]")
+        // CHE-199: an unquoted value attached to the flag, alone or after a cluster.
+        XCTAssertEqual(redact("curl -bsid=\(S) https://example.com"), "curl -bsid=[SECRET] https://example.com")
+        XCTAssertEqual(redact("curl -sSLbsid=\(S)"), "curl -sSLbsid=[SECRET]")
+        XCTAssertEqual(redact("curl -bsid=\(S);t=\(S2)"), "curl -bsid=[SECRET];t=[SECRET]")
+        XCTAssertEqual(redact("curl -b_ga=\(S)"), "curl -b_ga=[SECRET]")
+        // A name that ends in `b`: the value still starts after the first `b` (pre-push review).
+        XCTAssertEqual(redact("curl -bweb=\(S)"), "curl -bweb=[SECRET]")
+        XCTAssertEqual(redact("curl -bb=\(S)"), "curl -bb=[SECRET]")
+        XCTAssertEqual(redact("curl -sSLbsub=\(S)"), "curl -sSLbsub=[SECRET]")
+        XCTAssertEqual(redact("curl https://example.com \\\n  -bsid=\(S)"), "curl https://example.com \\\n  -bsid=[SECRET]")
+        // curl's no-value short flags that are not letters (`-4`, `-6`, `-#`, `-0` to `-3`, `-:`)
+        // may come before the `b` too, and a cookie name may start with `-` (Neon review).
+        XCTAssertEqual(redact("curl -s4bsid=\(S) https://example.com"), "curl -s4bsid=[SECRET] https://example.com")
+        XCTAssertEqual(redact("curl -sSL6bsid=\(S)"), "curl -sSL6bsid=[SECRET]")
+        XCTAssertEqual(redact("curl -s#bsid=\(S)"), "curl -s#bsid=[SECRET]")
+        XCTAssertEqual(redact("curl -4bsid=\(S)"), "curl -4bsid=[SECRET]")
+        XCTAssertEqual(redact("curl -4b 'sid=\(S)'"), "curl -4b 'sid=[SECRET]'")
+        XCTAssertEqual(redact("curl -b-sid=\(S) https://example.com"), "curl -b-sid=[SECRET] https://example.com")
+        XCTAssertEqual(redact("curl -:bsid=\(S)"), "curl -:bsid=[SECRET]")
+        XCTAssertEqual(redact("curl -0bsid=\(S)"), "curl -0bsid=[SECRET]")
+        XCTAssertEqual(redact("curl -3bsid=\(S)"), "curl -3bsid=[SECRET]")
+        XCTAssertEqual(redact("curl -bsid=\"\(S)\""), "curl -bsid=\"[SECRET]\"")
+        // A quoted or escaped `;` or `|` does not end curl's command, and a new `curl` after a
+        // separator starts its own (Fable review).
+        XCTAssertEqual(redact("curl -H 'X-A: 1; b|c' -bsid=\(S)"), "curl -H 'X-A: 1; b|c' -bsid=[SECRET]")
+        XCTAssertEqual(redact("curl -H \"X-A: 1 && 2\" -bsid=\(S)"), "curl -H \"X-A: 1 && 2\" -bsid=[SECRET]")
+        XCTAssertEqual(redact("curl -d a\\;b -bsid=\(S)"), "curl -d a\\;b -bsid=[SECRET]")
+        XCTAssertEqual(redact("cd /tmp; curl -bsid=\(S)"), "cd /tmp; curl -bsid=[SECRET]")
+        XCTAssertEqual(redact("curl -sO https://example.com/x && curl -bsid=\(S)"), "curl -sO https://example.com/x && curl -bsid=[SECRET]")
+        // Quoting the gate does not model keeps the reading on, so a doubt masks (second review):
+        // `$'...'` with `\'`, PowerShell's backtick before `"`, and `$( )` or backtick substitutions.
+        for line in ["curl -d $'it\\'s; x' -bsid=\(S)", "curl -H $'X-Note: O\\'Brien; ok' -bsid=\(S)",
+                     "curl.exe -H \"X-A: a`\"b; c\" -bsid=\(S)", "curl -H X-T:$(date;echo) -bsid=\(S)",
+                     "curl -H \"X-T: `date;echo`\" -bsid=\(S)", "curl -H X-T:`date;echo` -bsid=\(S)",
+                     "curl -u admin:$(cat pw | base64) -bsid=\(S)",
+                     "curl -H \"X: $(jq -r \".a | tostring\" f)\" -bsid=\(S)",
+                     "curl <(echo a; echo b) -bsid=\(S)",
+                     "curl -H \"X-Date: `date`\" -A \"Mozilla/5.0 (X11; Linux x86_64)\" -bsid=\(S)",
+                     "curl -d \"a=`id`\" -d \"a=1;b=2\" -bsid=\(S)",
+                     "curl -d \\$'a\\'b' ; x' -bsid=\(S)"] {
+            let out = redact(line)
+            XCTAssertFalse(out.contains(S), line)
+            XCTAssertTrue(out.hasSuffix("-bsid=[SECRET]"), out)
+        }
         // A flag inside another flag's quoted value does not cut that value (pre-push review).
         XCTAssertEqual(redact("curl --cookie 'note=a -b x; sid=\(S)'"), "curl --cookie 'note=a -b x; sid=[SECRET]'")
         // ...and a later flag is still read when the first value's end is misjudged (second review).
@@ -746,6 +855,19 @@ final class CookieChainTests: XCTestCase {
                      "git checkout -b feature/sid=\(S)",
                      "git checkout -sb 'feat=\(S)'",       // a cluster ending in b needs curl too
                      "git log -b'x=\(S)'",
+                     "git checkout -buid=\(S)",           // attached, but no curl (CHE-199)
+                     "curl -obuid=\(S)",                  // `-o` takes `buid=...` as its file name
+                     "curl -ob_ga=\(S)",                  // ...and `b_ga=...` too (pre-push review)
+                     "curl -4ob_ga=\(S)",                 // a digit flag first changes nothing (Neon review)
+                     "curl -5bsid=\(S)",                  // `-5` is not a curl flag
+                     // curl's value-taking flags each own the rest of the word (Fable review).
+                     "curl -sAbsid=\(S)", "curl -szbsid=\(S)", "curl -sTbsid=\(S)", "curl -ubsid=\(S)",
+                     // Another command after `&&`, `|` or `;` is not curl's (Fable review).
+                     "curl -LO https://example.com/f.json && go test -bench=BenchmarkDecodeJSON -benchmem",
+                     "curl -s https://example.com/s.tf -o main.tf && terraform init -backend-config=bucket=tf-state-prod",
+                     "curl -sL https://example.com/install.sh | bash -s -- -branch=release-1.2.3",
+                     "curl -sO https://example.com/x; git checkout -buid=\(S)",
+                     "curl -bcookies.txt https://example.com",
                      // A Markdown line ending in inline code is not a PowerShell continuation.
                      "Install it with `curl`\ngit checkout -b rel=2024.11.29",
                      "curl -b cookies.txt https://example.com",
