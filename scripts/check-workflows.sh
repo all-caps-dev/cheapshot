@@ -167,13 +167,15 @@ ruby -ryaml -e '
 ruby -ryaml -e '
   y = begin; YAML.load_file(ARGV[0], aliases: true); rescue ArgumentError; YAML.load_file(ARGV[0]); end
   # Ruby: collect the class names from the test sources, then the names in the Windows filter.
-  # The class regex allows attributes (@MainActor, @available(...)) and access or final modifiers
-  # before "class" on the same line, so "@MainActor public final class LedgerFooTests:" counts too.
+  # The class regex allows attributes (@MainActor, @available(...)) and access, final or
+  # nonisolated modifiers before "class" on the same line, so
+  # "@MainActor public final class LedgerFooTests:" counts too.
   classes = Dir.glob("Tests/CheapshotPortableTests/**/*.swift").flat_map { |f|
-    File.read(f, encoding: "UTF-8").scrub.scan(/^\s*(?:@\w+(?:\([^)\n]*\))?\s+)*(?:(?:public|internal|package|fileprivate|private|open|final)\s+)*class\s+(Ledger[A-Za-z0-9_]*Tests)\s*:/).flatten
+    File.read(f, encoding: "UTF-8").scrub.scan(/^\s*(?:@\w+(?:\([^)\n]*\))?\s+)*(?:(?:public|internal|package|fileprivate|private|open|final|nonisolated)\s+)*class\s+(Ledger[A-Za-z0-9_]*Tests)\s*:/).flatten
   }.uniq
   abort("check-workflows: found no Ledger*Tests classes in Tests/CheapshotPortableTests") if classes.empty?
-  runs = (y.dig("jobs", "windows-core", "steps") || []).map { |s| s["run"].to_s }
+  # Shell comment lines in a run block do not count as coverage, so a commented-out filter fails.
+  runs = (y.dig("jobs", "windows-core", "steps") || []).map { |s| s["run"].to_s.gsub(/^\s*#.*$/, "") }
   listed = runs.flat_map { |r| r.scan(/swift test --filter "CheapshotPortableTests\.\(([A-Za-z0-9_|]+)\)"/).flatten.flat_map { |a| a.split("|") } }
   missing = classes - listed
   abort("ci.yml: windows-core: add to the portable tests filter: " + missing.sort.join(", ")) unless missing.empty?
