@@ -20,7 +20,7 @@ result-shape gate itself.
 
 **What was run.** The builder ran `sh plugin/tests/test-hook.sh` and `dash plugin/tests/test-hook.sh`,
 both ending `0 failure(s)`. The suite runs the hook through `${HOOK_SH:-sh}` (`test-hook.sh:28-30`), so on this
-Mac the hook ran under `sh` in both runs; CI's `HOOK_SH=dash` run covers the hook under dash. No
+Mac the hook ran under `sh` in both runs. No CI job sets `HOOK_SH`; the `plugin-and-mcp` job runs the suite with plain `sh` on ubuntu-latest, where `sh` is dash, so CI covers the hook under dash only by that default. No
 build and no `swift test` were run for this review.
 
 **TLDR:** The gate is monotone. It never lets a read through that main denied: a pass now needs
