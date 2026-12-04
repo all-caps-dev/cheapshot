@@ -398,4 +398,24 @@ final class MarkupDecodeTests: XCTestCase {
         let masked = u("k [PRIVATE_KEY]\n")
         XCTAssertEqual(MarkupDecode.alignMasked(pem, masked)?[pem.count - 1] ?? nil, masked.count - 1)
     }
+
+    /// Neon review of int-288 (N1-1): a mask the earlier view already made that the later pass
+    /// widens still aligns, and a widened mask must be a real `[NAME]` (pre-push review).
+    func testAlignMaskedWidenedMask() {
+        func u(_ s: String) -> [Unicode.Scalar] { Array(s.unicodeScalars) }
+        let key = "AKIA_GoBack_GoBack" + "IOSF" + "ODNN7EXAMPLE"
+        let a = u("Cookie: sid=[SECRET]N7890\n" + key), b = u("Cookie: sid=[SECRET]\n" + key)
+        guard let map = MarkupDecode.alignMasked(a, b) else { return XCTFail("no map") }
+        XCTAssertEqual(map[12], 12)          // the mask starts where it did
+        XCTAssertNil(map[20])                // N7890 is inside the wider mask
+        XCTAssertEqual(map[25], 20)          // the line break after it
+        XCTAssertEqual(map[a.count], b.count)
+
+        // Text deleted at a literal `[` that starts no mask: no map.
+        XCTAssertNil(MarkupDecode.alignMasked(u("abSECRET[ foo"), u("ab[ foo")))
+        // Two new masks one short gap apart, ahead of one an earlier view made: still aligns.
+        let m3 = MarkupDecode.alignMasked(u("KEY1\nKEY2\n[AWS_KEY]\n"), u("[AWS_KEY]\n[AWS_KEY]\n[AWS_KEY]\n"))
+        XCTAssertEqual(m3?[4] ?? nil, 9)
+        XCTAssertEqual(m3?[9] ?? nil, 19)
+    }
 }
