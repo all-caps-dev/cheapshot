@@ -17,8 +17,12 @@ The plugin does not ship the binary. Install it once:
 brew install all-caps-dev/tap/cheapshot
 ```
 
-With the plugin installed, a `Read` of a png, jpg, jpeg, webp, gif, or pdf path is intercepted:
-the hook returns the redacted text and one savings line, and the pixels never enter context.
+With the plugin installed, a `Read` of an image or pdf path is intercepted (png, jpg, webp, gif,
+heic, avif, jxl, jp2, tiff, bmp, ico, psd, camera raw and the other types listed under "Known
+limits"; not svg, which Read shows as text): the hook returns the redacted text and one savings
+line, and the pixels never enter context. An image with no text that does not look like a
+screenshot (a photo) is handed to the Read as a copy of its pixels with no location, camera or
+date metadata.
 The user can turn that off for a session with `CHEAPSHOT_PASSTHROUGH=1`.
 
 ## Commands
@@ -112,8 +116,13 @@ not a hostile agent.
   `cheapshot allow` makes of an image, are re-encoded PNGs with no EXIF, GPS, TIFF Make, Model
   or Software, IPTC, XMP, MakerNote or orientation tag: ImageIO's own eXIf chunk (colour space
   and size) is dropped too. EXIF-rotated photos (iPhone JPEG and HEIC) are turned upright first.
-- The hook intercepts png, jpg, jpeg, webp, gif, heic, heif, tif, tiff, bmp and pdf Reads, the
-  same image types `allow` strips, so a Read of an allowed HEIC is rewritten to its copy.
+- The hook intercepts png, jpg, jpeg, jpe, webp, gif, heic, heif, heics, hif, avif, jxl, jp2,
+  j2k, tif, tiff, bmp, ico, icns, psd, tga, exr, the camera raws dng, cr2, cr3, nef, nrw, arw,
+  orf, rw2, raf, pef and srw, and pdf Reads, the same image types `allow` strips, so a Read of an
+  allowed HEIC is rewritten to its copy. SVG is not intercepted: Read shows it as XML text.
+- A photo (no text, not screenshot-like) is not passed through: the hook runs `cheapshot mask`
+  and points the Read at that metadata-free PNG copy. If no copy can be made the Read is denied;
+  it never falls back to the original file (CHE-464).
 - The copies are private: `$TMPDIR/cheapshot-allowed` must be a 0700 directory owned by the user
   (`allow` refuses anything else, symlinks included) and each copy is 0600. The hook deletes an
   allow copy as soon as its entry is used or expires, and every hook run removes its own

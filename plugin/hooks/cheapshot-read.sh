@@ -119,7 +119,15 @@ case "$path" in /*) rpath="$path" ;; *) rpath="${cwd:-$PWD}/$path" ;; esac
 b="${path##*/}"; ext=
 case "$b" in *.*) ext=$(printf '%s' "${b##*.}" | tr 'A-Z' 'a-z') ;; esac
 # The same image types `cheapshot allow` strips (NOV-117), so an allowed HEIC is rewritten too.
-case "$ext" in png|jpg|jpeg|webp|gif|heic|heif|tif|tiff|bmp|pdf) ;; *) exit 0 ;; esac
+# CHE-464: every name the binary reads as an image (its UTType conforms to public.image), not
+# only the first ten. Claude Code's Read shows a .jxl, .jp2, .heics or camera raw as raw bytes,
+# EXIF strings included, so each is read here first. SVG is left out on purpose: Read shows it as
+# XML text, its own source, which OCR of a render would only replace with less.
+case "$ext" in
+  png|jpg|jpeg|jpe|webp|gif|heic|heif|heics|hif|avif|jxl|jp2|j2k|tif|tiff|bmp|ico|icns|psd|tga|exr) ;;
+  dng|cr2|cr3|nef|nrw|arw|orf|rw2|raf|pef|srw|pdf) ;;
+  *) exit 0 ;;
+esac
 # CHE-253: the binary types a link by its target, so an image-named link to a .pdf-named file
 # (x.png -> big.pdf) is read as a PDF. $tgt_pdf gives it the page probe and the PDF budget, and
 # nothing else: the target's name says nothing sure about its bytes (a.pdf can hold a PNG), so

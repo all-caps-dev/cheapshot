@@ -315,8 +315,14 @@ public enum CLI {
     }
 
     /// Image types `allow` re-encodes into a metadata-free copy (NOV-117). Anything else (a PDF)
-    /// is allowed as the file itself, as before.
-    static let strippedExtensions: Set<String> = ["png", "jpg", "jpeg", "webp", "gif", "heic", "heif", "tif", "tiff", "bmp"]
+    /// is allowed as the file itself, as before. CHE-464: the same names the Read hook gates
+    /// (`cheapshot-read.sh`), every one an image type ImageIO decodes, so an allowed AVIF, JPEG
+    /// 2000 or camera raw gets the stripped copy too instead of a plain entry the hook refuses.
+    static let strippedExtensions: Set<String> = [
+        "png", "jpg", "jpeg", "jpe", "webp", "gif", "heic", "heif", "heics", "hif", "avif", "jxl",
+        "jp2", "j2k", "tif", "tiff", "bmp", "ico", "icns", "psd", "tga", "exr",
+        "dng", "cr2", "cr3", "nef", "nrw", "arw", "orf", "rw2", "raf", "pef", "srw",
+    ]
 
     static func runAllow(path: String, io: CLIIO) -> Int32 {
         // #290 item 3: allow is a person's decision. An agent's shell tool has no terminal on stdin,

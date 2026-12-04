@@ -55,6 +55,21 @@ NOBIN_PATH="$nobin:/usr/bin:/bin"
 fresh
 out=$(input /tmp/main.swift | run_hook 2>/dev/null); code=$?
 [ "$code" = 0 ] && [ -z "$out" ] && pass "non-image passes through" || fail "non-image passes through (code=$code out=$out)"
+# 1a. CHE-464: every image name the binary reads as an image is gated, not only the ten the hook
+# first knew. Claude Code's Read shows a .jxl, a .jp2 or a camera raw as raw bytes (EXIF strings
+# included) and refuses a .avif, .ico or .psd; either way the hook now reads it first.
+for e in avif AVIF heics hif jxl jp2 j2k jpe ico icns psd tga exr dng cr2 cr3 nef nrw arw orf rw2 raf pef srw; do
+  fresh
+  o=$(input "/tmp/shot.$e" | run_hook 2>/dev/null)
+  case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty'):$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in
+    "deny:hello world"*) pass ".$e is gated" ;;
+    *) fail ".$e is gated: $o" ;;
+  esac
+done
+# An SVG is not: Read shows it as XML text (its source), which OCR of a render would replace.
+fresh
+out=$(input /tmp/logo.svg | run_hook 2>/dev/null); code=$?
+[ "$code" = 0 ] && [ -z "$out" ] && [ ! -s "$FAKE_LOG" ] && pass ".svg passes through as text" || fail ".svg passes through (code=$code out=$out)"
 
 # 2. a png is denied with the text and the savings line, on stdout and stderr
 fresh
