@@ -87,6 +87,15 @@ final class OptionsMaskParseTests: XCTestCase {
         }
     }
 
+    /// Accepted on purpose, as redact names accept them (CHE-138): the bidi marks and zero-width
+    /// characters. Allow paths are compared byte for byte, so they unlock nothing (CHE-349 review).
+    func testMaskOutAcceptsBidiMarksAndZeroWidthOnPurpose() throws {
+        for name in ["/t/a\u{200E}b.png", "/t/a\u{200F}b.png", "/t/a\u{061C}b.png", "/t/a\u{200B}b.png"] {
+            XCTAssertEqual(try mask(["--out", name, "a.png"]).command, .mask(path: "a.png", out: name),
+                           name.debugDescription)
+        }
+    }
+
     /// The characters that could forge or reorder an allow line are still refused.
     func testMaskOutStillRefusesForgingCharacters() {
         let msg = "mask: --out must not contain control characters, bidi overrides or tag characters"
