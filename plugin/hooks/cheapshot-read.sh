@@ -115,9 +115,7 @@ sniff_img() {
 # every mode), "pdf" (a .pdf name whose link target is also .pdf-named) or nothing (not ours).
 # Every "file_path" string in the raw JSON is checked, and the strictest answer wins, so a second
 # file_path key elsewhere in the JSON cannot hide the real one. A string is decoded for \" \\ and
-# \/ only; any other escape (\u, \n...) leaves a name the hook cannot open, so it is typed by its
-# extension alone, and one with no extension or a .pdf name is "img": it cannot be sniffed or
-# its link resolved. A relative path is resolved against every "cwd" string, and against $PWD
+# \/ only; any other escape (\u, \n...) leaves a name the hook cannot open or type, so it is "img". A relative path is resolved against every "cwd" string, and against $PWD
 # when there is none, the way Read resolves it against .cwd. Static JSON keys only; no jq.
 raw_strings() {
   # $1 the key. One raw (still escaped) string value per line, without its quotes. Shell only past
@@ -143,6 +141,10 @@ raw_decode() {
   done
 }
 raw_kind() {
+  # Both callers run this in $(...), so set -f stays in the subshell: the loops below split on
+  # newlines only, and a name holding * ? or [...] must not glob to a look-alike file beside it
+  # (pre-push review).
+  set -f
   rk_out=
   rk_bases=$(raw_strings cwd)
   rk_nl='
@@ -152,8 +154,10 @@ raw_kind() {
   for rk_raw in $(raw_strings file_path); do
     IFS=$rk_old_ifs
     rk_d=$(raw_decode "$rk_raw")
+    # A name with any other escape (\u, \n...) cannot be opened or trusted by its raw extension
+    # (shot.p\u006eg is shot.png to Read), so it is typed as an image (pre-push review).
+    [ "$rk_d" = - ] && { echo img; return; }
     rk_p=${rk_d#?}
-    [ "$rk_d" = - ] && rk_p=$rk_raw
     rk_b="${rk_p##*/}" rk_e=
     case "$rk_b" in *.*) rk_e=$(printf '%s' "${rk_b##*.}" | tr 'A-Z' 'a-z') ;; esac
     case "$rk_e" in
@@ -161,7 +165,6 @@ raw_kind() {
       ''|pdf) ;;
       *) IFS=$rk_nl; continue ;;
     esac
-    [ "$rk_d" = - ] && { echo img; return; }
     # Every base this path may be read against.
     case "$rk_p" in
       /*) rk_list=$rk_p ;;

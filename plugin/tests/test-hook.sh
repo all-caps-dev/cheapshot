@@ -585,6 +585,25 @@ EOF
 {"session_id":"s1","tool_name":"Read","tool_input":{"file_path":"$TMPDIR/bl\\u006fb"}}
 EOF
   denied "$mode: undecodable extensionless name"
+  # Pre-push review: a glob character in the name is not expanded, so a look-alike file beside it
+  # cannot stand in for the real one.
+  noext 'scan[1]' '\211PNG\r\n\032\nxxxxxxxx'; printf 'text\n' > "$TMPDIR/scan1"
+  fb x "$mp" FAKE_X=1 <<EOF
+$(input "$TMPDIR/scan[1]")
+EOF
+  denied "$mode: bracketed extensionless PNG beside a text look-alike"
+  fresh; printf '\211PNG\r\n\032\nxxxxxxxx' > "$TMPDIR/shot.png"; ln -s "$TMPDIR/shot.png" "$TMPDIR/d[1].pdf"
+  printf '%%PDF-1.4\n' > "$TMPDIR/d1.pdf"
+  fb x "$mp" FAKE_X=1 <<EOF
+$(input "$TMPDIR/d[1].pdf")
+EOF
+  denied "$mode: bracketed .pdf link to an image beside a real .pdf"
+  # Pre-push review: an undecodable name is denied whatever its raw extension looks like.
+  fresh
+  fb x "$mp" FAKE_X=1 <<EOF
+{"session_id":"s1","tool_name":"Read","tool_input":{"file_path":"$TMPDIR/shot.p\\u006eg"}}
+EOF
+  denied "$mode: undecodable image name (\\u in the extension)"
   # Unchanged: non-image names, extensionless text, a missing path, and CHEAPSHOT_PASSTHROUGH=1.
   noext Makefile 'all:\n\tmake build\n'
   fb x "$mp" FAKE_X=1 <<EOF
