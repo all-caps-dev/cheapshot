@@ -96,7 +96,10 @@ strict=0
 # would block the hook, or eat a writer's first bytes.
 sniff_img() {
   [ -f "$1" ] || return 1
-  si_mg=$(head -c 12 "$1" 2>/dev/null | od -An -tx1 | tr -d ' \n')
+  # Absolute tools, as for grep and tr elsewhere, so a thin PATH cannot blank the sniff; if one
+  # is missing, a regular file cannot be typed and counts as an image (fail closed, Neon review).
+  [ -x /usr/bin/head ] && [ -x /usr/bin/od ] && [ -x /usr/bin/tr ] || return 0
+  si_mg=$(/usr/bin/head -c 12 "$1" 2>/dev/null | /usr/bin/od -An -tx1 | /usr/bin/tr -d ' \n')
   case "$si_mg" in
     89504e470d0a1a0a*|ffd8ff*|474946383761*|474946383961*|52494646????????57454250|49492a00*|4d4d002a*) return 0 ;;
     # HEIC/HEIF: an ftyp box whose major brand is heic, heix, heim, heis, hevc, hevx, hevm, hevs,
@@ -167,7 +170,7 @@ raw_kind() {
     [ "$rk_d" = - ] && { echo img; return; }
     rk_p=${rk_d#?}
     rk_b="${rk_p##*/}" rk_e=
-    case "$rk_b" in *.*) rk_e=$(printf '%s' "${rk_b##*.}" | tr 'A-Z' 'a-z') ;; esac
+    case "$rk_b" in ?*.*) rk_e=$(printf '%s' "${rk_b##*.}" | /usr/bin/tr 'A-Z' 'a-z') ;; esac
     case "$rk_e" in
       png|jpg|jpeg|webp|gif|heic|heif|tif|tiff|bmp) echo img; return ;;
       ''|pdf) ;;
@@ -192,9 +195,7 @@ raw_kind() {
     for rk_r in $rk_list; do
       IFS=$rk_old_ifs
       if [ -z "$rk_e" ]; then
-        # No head or od on a thin PATH: a regular file cannot be sniffed, so it is treated as an
-        # image (fail closed, as an image is in every other broken-install case).
-        [ -f "$rk_r" ] && ! { command -v head && command -v od; } >/dev/null 2>&1 && { echo img; return; }
+        # sniff_img counts a regular file it cannot sniff (no head, od or tr) as an image.
         sniff_img "$rk_r" && { echo img; return; }
       else
         # A .pdf name: a link whose target is not .pdf-named is read as an image (CHE-356).
@@ -203,7 +204,10 @@ raw_kind() {
           command -v readlink >/dev/null 2>&1 || { echo img; return; }
           rk_t=$(readlink -f -- "$rk_r" 2>/dev/null) || rk_t=
           rk_tb="${rk_t##*/}" rk_te=
-          case "$rk_tb" in *.*) rk_te=$(printf '%s' "${rk_tb##*.}" | tr 'A-Z' 'a-z') ;; esac
+          case "$rk_tb" in ?*.*) rk_te=$(printf '%s' "${rk_tb##*.}" | /usr/bin/tr 'A-Z' 'a-z') ;; esac
+          # A live link whose target readlink could not give (no -f, an error) is an image too;
+          # only a dangling link falls through (Neon review).
+          [ -z "$rk_t" ] && [ -e "$rk_r" ] && { echo img; return; }
           [ -n "$rk_t" ] && [ "$rk_te" != pdf ] && { echo img; return; }
         fi
         rk_out=pdf
@@ -260,7 +264,8 @@ case "$path" in /*) rpath="$path" ;; *) rpath="${cwd:-$PWD}/$path" ;; esac
 # policy applies: $ext is always the name's type. The extension is taken from the last path
 # component only, so a dotted folder (my.project/blob) is not mistaken for one.
 b="${path##*/}"; ext=
-case "$b" in *.*) ext=$(printf '%s' "${b##*.}" | tr 'A-Z' 'a-z') ;; esac
+# ?*.*, not *.*: a dotfile (.avatar) has no extension, as Read and the binary see it (Neon review).
+case "$b" in ?*.*) ext=$(printf '%s' "${b##*.}" | /usr/bin/tr 'A-Z' 'a-z') ;; esac
 # CHE-399: Read sniffs a name with no extension and sends image bytes as pixels (measured
 # 2026-12-04: an extensionless PNG, JPEG or GIF, link or not, came back as an image; a PDF came back
 # as text, and so did a .txt name over image bytes). The binary hands such a name to its image
@@ -296,7 +301,9 @@ tgt_pdf= tgt_img= tgt_txt= te=
 if [ -L "$rpath" ]; then
   t=$(readlink -f -- "$rpath" 2>/dev/null) || t=
   tb="${t##*/}"; te=
-  case "$tb" in *.*) te=$(printf '%s' "${tb##*.}" | tr 'A-Z' 'a-z') ;; esac
+  case "$tb" in ?*.*) te=$(printf '%s' "${tb##*.}" | /usr/bin/tr 'A-Z' 'a-z') ;; esac
+  # A live .pdf-named link whose target readlink could not give keeps the image rules (Neon review).
+  [ -z "$t" ] && [ "$ext" = pdf ] && [ -e "$rpath" ] && tgt_img=1
   [ -n "$t" ] && case "$ext:$te" in
     pdf:pdf) ;;
     pdf:png|pdf:jpg|pdf:jpeg|pdf:webp|pdf:gif|pdf:heic|pdf:heif|pdf:tif|pdf:tiff|pdf:bmp|pdf:) tgt_img=1 ;;
@@ -312,10 +319,12 @@ pdf_name=
 [ "$ext" = pdf ] && [ -z "$tgt_img" ] && pdf_name=1
 qp() { if [ -n "$tgt_img" ]; then jq -rn --arg p "$t" '$p | @sh'; else jq -rn --arg p "$cpath" '$p | @sh'; fi; }
 img_allow=" (This .pdf name links to an image, so the allow command above names the image itself: run it, then Read that path. An allow made through the .pdf name is not honoured.)"
+txt_allow=" (This .pdf name links to a file that is neither an image nor a PDF: Read the target by its own name instead; the allow command above is not needed.)"
 noext_allow=" (This file has no extension, so cheapshot allow cannot strip its location and camera metadata and an allow for it is not honoured: copy it to a name ending .png or .jpg, allow that copy, and Read it.)"
 with_img_allow() {
   case "$1" in *"cheapshot allow "*)
     # An extensionless image target (doc.pdf -> blob) cannot be allowed by name either (review).
+    [ -n "$tgt_txt" ] && [ -n "$tgt_img" ] && { printf '%s%s' "$1" "$txt_allow"; return; }
     [ -n "$tgt_img" ] && [ -z "$te" ] && { printf '%s%s' "$1" "$noext_allow"; return; }
     [ -n "$tgt_img" ] && { printf '%s%s' "$1" "$img_allow"; return; }
     [ -n "$noext_img" ] && { printf '%s%s' "$1" "$noext_allow"; return; } ;;

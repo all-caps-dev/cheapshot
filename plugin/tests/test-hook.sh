@@ -486,6 +486,19 @@ noext blob '\211PNG\r\n\032\nxxxxxxxx'
 o=$(input "$TMPDIR/blob" | PATH="$NOBIN_PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null); denied "missing binary, extensionless PNG"
 noext blob '\211PNG\r\n\032\nxxxxxxxx'
 o=$(input "$TMPDIR/blob" | FAKE_SLEEP=5 CHEAPSHOT_TEST_HOOK_BUDGET=1 run_hook 2>/dev/null); denied "spent budget, extensionless PNG"
+# Neon review: a dotfile (.avatar) has no extension to Read or the binary, so its bytes decide.
+noext .avatar '\211PNG\r\n\032\nxxxxxxxx'
+o=$(input "$TMPDIR/.avatar" | FAKE_EXIT=1 run_hook 2>/dev/null); denied "binary failure, dotfile PNG"
+fresh; printf '\211PNG\r\n\032\nxxxxxxxx' > "$TMPDIR/.pdf"; ln -s "$TMPDIR/.pdf" "$TMPDIR/doc.pdf"
+o=$(input "$TMPDIR/doc.pdf" | FAKE_EXIT=1 run_hook 2>/dev/null); denied "binary failure, .pdf-named link to a dotfile named .pdf"
+# Neon review: a live .pdf-named link whose target readlink cannot give keeps the image rules.
+rlbad=$(mktemp -d "$ROOT/rlbad.XXXXXX"); printf '#!/bin/sh\nexit 1\n' > "$rlbad/readlink"; chmod +x "$rlbad/readlink"
+fresh; printf '\211PNG\r\n\032\nxxxxxxxx' > "$TMPDIR/shot.png"; ln -s "$TMPDIR/shot.png" "$TMPDIR/doc.pdf"
+o=$(input "$TMPDIR/doc.pdf" | PATH="$rlbad:$fake:$PATH" FAKE_EXIT=1 ${HOOK_SH:-sh} "$hook" 2>/dev/null); denied "binary failure, .pdf link to an image, readlink failing"
+# Neon review: a .pdf-named link to a text file is told to Read the target, not to allow an image.
+fresh; printf 'hello\n' > "$TMPDIR/notes.txt"; ln -s "$TMPDIR/notes.txt" "$TMPDIR/doc.pdf"
+m=$(input "$TMPDIR/doc.pdf" | FAKE_EXIT=1 run_hook 2>/dev/null | jq -r '.systemMessage // empty')
+case "$m" in *"links to an image"*) fail ".pdf link to a text file: image allow advice: $m";; *"neither an image nor a PDF"*) pass ".pdf link to a text file: Read-the-target advice";; *) fail ".pdf link to a text file: advice: $m";; esac
 for mg in 'jpeg:\377\330\377\340xxxxxxxx' 'gif:GIF89axxxxxx' 'webp:RIFF\000\000\000\000WEBPVP8 ' 'tiff:II*\000xxxxxxxx' 'heic:\000\000\000\030ftypheicxxxx'; do
   noext blob "${mg#*:}"
   o=$(input "$TMPDIR/blob" | FAKE_EXIT=1 run_hook 2>/dev/null); denied "binary failure, extensionless ${mg%%:*}"
@@ -556,6 +569,20 @@ JQ
 chmod +x "$jqpathfb/jq"
 # $1 unused label slot, $2 PATH, then env assignments; the hook JSON on stdin. Sets $o.
 fb() { fb_p=$2; shift 2; o=$(env PATH="$fb_p" "$@" "$fbsh" "$hook" 2>/dev/null); }
+# Neon review: with no jq and no tr, head or od on PATH, an image still fails closed and text
+# with an extension still passes (the hook calls them by absolute path).
+fbthin=$(mktemp -d "$ROOT/fbthin.XXXXXX")
+for t in cat date mktemp mv rm cut readlink sed awk; do ln -s "$(command -v "$t")" "$fbthin/$t"; done
+noext blob '\211PNG\r\n\032\nxxxxxxxx'
+fb x "$fbthin" FAKE_X=1 <<EOF
+$(input "$TMPDIR/blob")
+EOF
+denied "nojq, no tr/head/od on PATH: extensionless PNG"
+fresh; printf 'hello\n' > "$TMPDIR/notes.txt"
+fb x "$fbthin" FAKE_X=1 <<EOF
+$(input "$TMPDIR/notes.txt")
+EOF
+[ -z "$o" ] && pass "nojq, no tr/head/od on PATH: .txt passes" || fail "nojq, no tr/head/od on PATH: .txt: $o"
 for mode in nojq badjq; do
   case "$mode" in nojq) mp="$fbjq" ;; badjq) mp="$jqpathfb:$fake:$PATH" ;; esac
   noext blob '\211PNG\r\n\032\nxxxxxxxx'
@@ -615,6 +642,11 @@ EOF
 {"session_id":"s1","tool_name":"Read","tool_input":{"file_path":"$TMPDIR/shot.p\\u006eg"}}
 EOF
   denied "$mode: undecodable image name (\\u in the extension)"
+  noext .avatar '\211PNG\r\n\032\nxxxxxxxx'
+  fb x "$mp" FAKE_X=1 <<EOF
+$(input "$TMPDIR/.avatar")
+EOF
+  denied "$mode: dotfile PNG"
   # Unchanged: non-image names, extensionless text, a missing path, and CHEAPSHOT_PASSTHROUGH=1.
   noext Makefile 'all:\n\tmake build\n'
   fb x "$mp" FAKE_X=1 <<EOF
