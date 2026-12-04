@@ -1,8 +1,8 @@
 name: iOS core
 
 # CheapshotCore on iOS: build for device and Simulator, run the Core tests on a Simulator.
-# Moved out of ci.yml and off pull requests (CHE-182): it runs after each merge to main, once a
-# day, and by hand. An iOS break shows up after merge, as a failed run here; GitHub's default
+# Moved out of ci.yml and off pull requests (CHE-182): it runs after merges to main (only the
+# newest pending one is kept, see concurrency below), once a day, and by hand. An iOS break shows up after merge, as a failed run here; GitHub's default
 # notification for a failed scheduled run goes to whoever last changed the cron line.
 on:
   push:
