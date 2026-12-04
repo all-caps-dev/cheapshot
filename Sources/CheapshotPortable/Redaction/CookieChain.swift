@@ -229,7 +229,7 @@ import Foundation
 ///       ASCII letter, digit or `_` or a non-ASCII unit that is not WS (`{}` and `[]` stay).
 ///       The cost: a value with nothing secret in it goes too (`prefs={"theme":"dark"}`).
 ///    d. Two readings, unioned (PR #135 review): 15a to 15c as written above, and the same with
-///       15e's widenings. The first is rule 15 as it first landed, so the second only adds.
+///       15e's widenings. Both share 15f; the second only adds to the first.
 ///    e. Widened reading. Each change ends a value later or finds one more pair:
 ///       1. The close ends the value only when a value end follows it: the text or line end, WS,
 ///          `;`, `,` or the header's closing quote Q (as 13b reads it), after the pair's own
@@ -250,11 +250,13 @@ import Foundation
 ///          bracket, so `j:{}` stays.
 ///    f. Swallowed cues, in both readings (CHE-327; 15e.6 before it covered only the widened
 ///       reading, and only up to the value's end). A value that runs past later cues leaves its
-///       own cue reading on to the first cue past the value, and a cue that starts inside a
+///       own cue reading on to the first cue past the value, and a cue that lies wholly inside a
 ///       value an earlier cue read reads nothing: a cue inside a JSON string
 ///       (`a={"h":"Cookie: "}; b="x"; c={...}`) never takes over the region with its own Q, and
 ///       never reads past the header's closing quote
-///       (`-H 'Cookie: a={"h":"Cookie: x"}' -d data={...}` keeps the `-d` payload).
+///       (`-H 'Cookie: a={"h":"Cookie: x"}' -d data={...}` keeps the `-d` payload). A cue that
+///       starts inside the value but ends past it is not swallowed (as rule 9): it reads its own
+///       region from its end (`'Cookie: a={"k":1,Cookie' : sid={...}` still masks `sid`).
 ///
 /// Linear: one forward pass over the precomputed cue list. Rule 3 reads a name's end from a
 /// table built in one backward pass, so a run of cues with no space between them
@@ -273,8 +275,8 @@ import Foundation
 /// then one value, only at a hard boundary whose first value was empty or refused. Rule 14 finds
 /// its cues in one forward pass (a line's last unit is carried forward, never looked back for)
 /// and reads its own disjoint regions the same way. Rule 15 walks each region forward and reads
-/// each JSON value once; a value that runs past the next cue moves that region's start to the
-/// value's end, so no unit is read again. Its two readings (15d) make that twice; 15e's tail
+/// each JSON value once; a value that runs past later cues carries its own cue on to the first
+/// cue past the value (15f), so no unit is read again. Its two readings (15d) make that twice; 15e's tail
 /// and bracket stack are read in the same forward walk, and 15f moves the region's end only
 /// forward and skips a swallowed cue without reading it.
 /// 13h lists a refused run's pieces once and judges at most one prefix per pair, only when its
@@ -461,8 +463,8 @@ public enum CookieChain {
 
     /// Swift: rule 15 (CHE-146 item 4b), JSON values, over the given cues (sorted by start, as
     /// ``withAssignmentCues(_:_:)`` and ``sourceCues(in:)`` return them): two readings, unioned
-    /// (15d). The first is rule 15 as it first landed; the second adds 15e's widenings. Each
-    /// only adds, so the second can never cost a value the first masked.
+    /// (15d). Both share 15f; the second adds 15e's widenings, so it can never cost a value the
+    /// first masked.
     private static func jsonRanges(_ u: [UInt16], _ cues: [Cue]) -> [NSRange] {
         union(jsonPass(u, cues, widened: false), jsonPass(u, cues, widened: true))
     }
@@ -470,7 +472,7 @@ public enum CookieChain {
     /// Swift: one reading of rule 15. Inside a cue's region, a pair whose value opens with `{`
     /// or `[` has that value masked whole, with no verdict. `pos` is the furthest unit a JSON
     /// value reached; a value may run past later cues' starts, and this cue then reads on to the
-    /// first cue past the value while the cues it swallowed read nothing (15f), so a cue inside
+    /// first cue past the value while the cues wholly inside it read nothing (15f), so a cue inside
     /// a JSON string (`a={"h":"Cookie: "}`) never takes over the region or reads past its end.
     /// Every unit is read a constant number of times.
     private static func jsonPass(_ u: [UInt16], _ cues: [Cue], widened: Bool) -> [NSRange] {
@@ -478,10 +480,12 @@ public enum CookieChain {
         var out: [NSRange] = []
         var pos = 0
         for (k, cue) in cues.enumerated() {
-            // 15f: a cue that starts inside a JSON value an earlier cue read (`a={"h":"Cookie: x"}`)
-            // reads nothing. The earlier cue read on past the value to its own region end, so this
-            // cue's own Q never carries the reading past that header's closing quote (CHE-327).
-            if cue.start < pos { continue }
+            // 15f: a cue that lies wholly inside a JSON value an earlier cue read
+            // (`a={"h":"Cookie: x"}`) reads nothing. The earlier cue read on past the value to its
+            // own region end, so this cue's own Q never carries the reading past that header's
+            // closing quote (CHE-327). A cue that only starts inside the value and ends past it is
+            // not swallowed (as rule 9) and reads its own region from its end.
+            if cue.end <= pos { continue }
             var next = k + 1
             var limit = next < cues.count ? cues[next].start : n
             var p = max(cue.end, pos)

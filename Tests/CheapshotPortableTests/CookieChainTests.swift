@@ -1148,6 +1148,16 @@ final class CookieChainTests: XCTestCase {
                        #"curl -H 'Cookie: a=[SECRET]; c=[SECRET]' -d data={"k":"v"}"#)
     }
 
+    /// Swift: a cue that starts inside an earlier JSON value but ends past it is not swallowed
+    /// (15f, as rule 9): it still reads its own region (CHE-327 pre-push review).
+    func testJSONCueStraddlingTheValueEndStillReads() {
+        for input in [#"'Cookie: a={"k":1,Cookie' : sid={"t":""# + S + #""}"#,
+                      #"h['Cookie'] = 'a={"k":h['cookie'] = 'sid={"t":""# + S + #""}'"#] {
+            let out = redact(input)
+            XCTAssertFalse(out.contains(S), "\(input.debugDescription) -> \(out.debugDescription)")
+        }
+    }
+
     /// Swift: a close bracket that does not match its opener (`]` for `{`) never ends the value;
     /// it fails closed (PR #135 review, N1-2).
     func testJSONMismatchedBracketFailsClosed() {
