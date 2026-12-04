@@ -5,8 +5,9 @@
 // at 144 DPI (the Q6 default) and 200 DPI, JPEG quality 0.85. Writes a markdown report to
 // CHEAPSHOT_MEASURE_OUT when it is set; the Verify command writes docs/measurements/pdf-redact-2026-11.md.
 //
-// OCR is stubbed (it reads nothing), so the times are render, mask paint, JPEG encode, the flat
-// writer and the allowlist check, without Vision. Vision OCR on the measuring host failed (e5rt
+// OCR is stubbed (it reads nothing), so the times are the whole page loop (render, text-layer boxes,
+// PNG round trip, mask paint, JPEG encode, verification decodes, writer, read-back, allowlist check)
+// without Vision. Vision OCR on the measuring host failed (e5rt
 // error 13), so the Vision share is named as not measured in the report instead of guessed.
 //
 // Timing is never asserted. Skipped unless CHEAPSHOT_MEASURE_OUT is set, so a normal `swift test`
@@ -193,7 +194,7 @@ final class PDFRedactMeasurementTests: XCTestCase {
         let git = Self.run("/usr/bin/git", ["rev-parse", "--short", "HEAD"]) ?? "unknown"
         let os = Self.run("/usr/bin/sw_vers", ["-productVersion"]) ?? ProcessInfo.processInfo.operatingSystemVersionString
         let chip = Self.run("/usr/sbin/sysctl", ["-n", "machdep.cpu.brand_string"]) ?? "unknown"
-        var md = "# PDF redact size and time, 2026-11\n\n"
+        var md = "# PDF redact size and time\n\n"
         md += "CHE-81 (CS-64). Measured \(ISO8601DateFormatter().string(from: Date())).\n\n"
         md += "- macOS: \(os)\n"
         md += "- CPU: \(chip), \(ProcessInfo.processInfo.activeProcessorCount) active processors\n"
@@ -203,7 +204,7 @@ final class PDFRedactMeasurementTests: XCTestCase {
         md += "- Rerun: CHEAPSHOT_MEASURE_OUT=$PWD/docs/measurements/pdf-redact-2026-11.md swift test --filter PDFRedactMeasurementTests\n"
         md += "- Measured: `Redact.pdf` with the builtin rules, JPEG quality \(Self.quality), one cold run discarded, then best of 3 warm runs.\n"
         md += "- Build: debug (`swift test`), so absolute times are above release times; compare rows, not absolutes.\n"
-        md += "- OCR: stubbed to read nothing. The times cover render, the text-layer mask paint, JPEG encode, the flat writer and the allowlist check. **Vision OCR time is not measured**: Vision failed on the measuring host (e5rt error 13), so the plan's estimate of about 3 to 6 seconds a page warm with Vision (roughly six OCR passes) is still unchecked. Rerun on a host where Vision works to fill it in.\n"
+        md += "- OCR: stubbed to read nothing. The times cover the whole `Redact.pdf` page loop except Vision: render, text-layer boxes, the PNG round trip into the image engine, mask paint, JPEG encode, the verification decodes, the flat writer, the read-back and the allowlist check. **Vision OCR time is not measured**: Vision failed on the measuring host (e5rt error 13), so the plan's estimate of about 3 to 6 seconds a page warm with Vision (roughly six OCR passes) is still unchecked. Rerun on a host where Vision works to fill it in.\n"
         md += "- Output size does not depend on OCR: the page picture is the same JPEG whether or not Vision boxes anything, apart from the black boxes it adds.\n\n"
         md += "## Fixtures\n\n"
         md += "Three pages each, US Letter, built in the test (no committed binaries):\n\n"
@@ -224,10 +225,14 @@ final class PDFRedactMeasurementTests: XCTestCase {
         if let lo = at144.min(), let hi = at144.max(), let lo2 = at200.min(), let hi2 = at200.max() {
             md += String(format: "Measured: %.0f to %.0f KB a page at 144 DPI, %.0f to %.0f KB at 200 DPI. ", lo, hi, lo2, hi2)
         }
-        if let hi = at144.max() {
-            md += hi > 400
-                ? "The guess is low: the largest page here is over 400 KB at 144 DPI. "
-                : "Every page here is inside the guess at 144 DPI. "
+        if let lo = at144.min(), let hi = at144.max() {
+            if hi > 400 {
+                md += "The guess is low: the largest page here is over 400 KB at 144 DPI. "
+            } else if lo < 150 {
+                md += "The guess is high: the smallest page here is under 150 KB at 144 DPI. "
+            } else {
+                md += "Every page here is inside the guess at 144 DPI. "
+            }
         }
         md += "The scanned fixture's grain is denser than most real scans, so its row is near a worst case for JPEG. "
         md += "Whether 144 DPI stays the default is a call for the Q6 owner with this table in hand; this report changes no default. "
