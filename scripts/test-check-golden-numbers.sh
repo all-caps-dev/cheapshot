@@ -118,5 +118,14 @@ expect 0 "clash only on main" "already clashes on main"
 new_repo; add 02-x; commit x; git branch -f pr; git checkout -q pr; add 02-y; commit y
 expect 1 "branch adds to a clash on main" "02-y.txt"
 
+# 14. A clash on main that the branch only renames inside, or whose case main already has from a
+# squash of this branch, is main's clash, not the branch's (second review).
+new_repo; add 02-x; commit x; git branch -f pr; git checkout -q pr
+git mv "$g/cases/02-b.txt" "$g/cases/02-bee.txt"; git mv "$g/expected/02-b.txt" "$g/expected/02-bee.txt"; commit rename
+expect 0 "rename inside a clash on main" "already clashes on main"
+new_repo; git checkout -q pr; add 02-y; commit y; git checkout -q main; add 02-y; commit squash
+git checkout -q pr; echo more >>"$g/cases/02-y.txt"; commit edit
+expect 0 "case already squash-merged into a clash on main" "already clashes on main"
+
 [ "$fail" = 0 ] && echo "test-check-golden-numbers: ok ($n repos)"
 exit "$fail"
