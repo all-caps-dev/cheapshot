@@ -97,7 +97,7 @@ if ! command -v jq >/dev/null 2>&1; then
   # The path pattern allows JSON escapes (\" and friends), so a quote in a file name cannot
   # end the match early and slip past the deny. The model's reason names neither the fix nor
   # the bypass; the user's systemMessage (and stderr) carries both.
-  if printf '%s' "$input" | /usr/bin/grep -Eiq '"file_path" *: *"([^"\\]|\\.)*\.(png|jpe?g|jpe|webp|gif|heic|heif|heics|hif|avif|jxl|jp2|j2k|jpf|jpx|j2c|heifs|avci|mpo|tiff?|bmp|ico|icns|psd|tga|exr|pbm|pgm|ppm|hdr|sgi|pict|qtif|dng|cr2|cr3|crw|nef|nrw|arw|orf|rw2|raf|pef|srw|sr2|srf|3fr|erf|mrw|dcr|mos|iiq|rwl)"'; then
+  if printf '%s' "$input" | /usr/bin/grep -Eiq '"file_path" *: *"([^"\\]|\\.)*\.(png|jpg|jpeg|jpe|webp|gif|heic|heif|heics|hif|avif|jxl|jp2|j2k|jpf|jpx|j2c|heifs|avci|mpo|tif|tiff|bmp|ico|icns|psd|tga|exr|pbm|pgm|ppm|hdr|sgi|pict|qtif|dib|dds|ktx|ktx2|astc|atx|pvr|dcm|dicom|pfm|pct|pic|dng|cr2|cr3|crw|nef|nrw|arw|orf|rw2|raf|pef|srw|sr2|srf|3fr|erf|mrw|dcr|mos|iiq|rwl|fff|dxo|nefx|axr|raw)"'; then
     echo "cheapshot: jq is missing, so the image Read was denied. Install it: brew install jq (or set CHEAPSHOT_PASSTHROUGH=1 for the session to read images as pixels)." >&2
     printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot: jq is missing, so this image was not read. Tell the user."},"systemMessage":"cheapshot: jq is missing, so the image Read was denied. Install it: brew install jq (or set CHEAPSHOT_PASSTHROUGH=1 for the session to read images as pixels)."}'
   elif [ "$strict" = 1 ] && printf '%s' "$input" | /usr/bin/grep -Eiq '"file_path" *: *"([^"\\]|\\.)*\.pdf"'; then
@@ -120,12 +120,14 @@ b="${path##*/}"; ext=
 case "$b" in *.*) ext=$(printf '%s' "${b##*.}" | tr 'A-Z' 'a-z') ;; esac
 # The same image types `cheapshot allow` strips (NOV-117), so an allowed HEIC is rewritten too.
 # CHE-464: every name the binary reads as an image (its UTType conforms to public.image), not
-# only the first ten. Claude Code's Read shows a .jxl, .jp2, .heics or camera raw as raw bytes,
+# only the first ten. Parity with ImageIO's readable types and with allow's list is tested in
+# StripMetadataTests. Claude Code's Read shows a .jxl, .jp2, .heics or camera raw as raw bytes,
 # EXIF strings included, so each is read here first. SVG is left out on purpose: Read shows it as
 # XML text, its own source, which OCR of a render would only replace with less.
 case "$ext" in
   png|jpg|jpeg|jpe|webp|gif|heic|heif|heics|hif|avif|jxl|jp2|j2k|tif|tiff|bmp|ico|icns|psd|tga|exr|jpf|jpx|j2c|heifs|avci|mpo|pbm|pgm|ppm|hdr|sgi|pict|qtif) ;;
-  dng|cr2|cr3|nef|nrw|arw|orf|rw2|raf|pef|srw|crw|sr2|srf|3fr|erf|mrw|dcr|mos|iiq|rwl|pdf) ;;
+  dib|dds|ktx|ktx2|astc|atx|pvr|dcm|dicom|pfm|pct|pic) ;;
+  dng|cr2|cr3|nef|nrw|arw|orf|rw2|raf|pef|srw|crw|sr2|srf|3fr|erf|mrw|dcr|mos|iiq|rwl|fff|dxo|nefx|axr|raw|pdf) ;;
   *) exit 0 ;;
 esac
 # CHE-253: the binary types a link by its target, so an image-named link to a .pdf-named file
@@ -831,55 +833,9 @@ if [ -z "$text" ]; then
   # Nothing recognised. For a PDF, or an image the binary says read empty without a retry (a
   # photo), there are no tokens to save and the pixels are the content: not a failure, so strict
   # mode lets it through too (documented), but it is still a pass-through and is recorded.
-  if [ "$is_pdf" = pdf ]; then
+  if [ "$is_pdf" = pdf ] || [ "$ocr" = blank ]; then
     note no_text
     echo "cheapshot: no text in $path, reading it as pixels." >&2
-    exit 0
-  fi
-  # CHE-464: a photo's pixels go to the agent, but never the original file, which carries its GPS
-  # position, camera and capture date. `cheapshot mask --out` re-encodes the pixels as a PNG with
-  # no metadata (painting any line its own read finds) into a private folder of ours, and the Read
-  # is pointed at that copy, as an allowed image is (updatedInput). Fail closed: no copy, no Read.
-  # Only a binary whose mask is safe to run (0.6.1 or later, $mask_ok above), and never on a .pdf
-  # name, which mask refuses. A binary older than 0.6.5 refuses --all-rules: run once more without.
-  if [ "$ocr" = blank ]; then
-    qpath=$(jq -rn --arg p "$cpath" '$p | @sh')
-    nocopy="cheapshot: no text in $path, but its pixels could not be copied without the file's metadata (location, camera, date), so the Read was denied."
-    if [ "$mask_ok" != 1 ]; then
-      deny "$path has no text, and cheapshot could not show its pixels without the file's metadata. Tell the user; do not retry another way." \
-           "$nocopy First update cheapshot (brew upgrade all-caps-dev/tap/cheapshot). To show the agent the pixels now, run in a terminal: cheapshot allow $qpath"
-      exit 0
-    fi
-    mrc=1 rd= pf=
-    if [ "$ext" != pdf ] && rd=$(mktemp -d "$tmp/cheapshot-read.XXXXXX"); then
-      # A fixed name: the original's stem can hold characters mask refuses in a path (a ZWJ, a tab).
-      pf="$rd/copy.png" m_all=--all-rules
-      while :; do
-        m_err=$(bounded cheapshot mask ${m_all:+"$m_all"} --out "$pf" -- "$rpath" 2>&1 >/dev/null)
-        mrc=$?
-        if [ "$mrc" = 2 ] && [ -n "$m_all" ] && printf '%s\n' "$m_err" | /usr/bin/grep -qx 'cheapshot: unknown option --all-rules'; then
-          m_all=; continue
-        fi
-        break
-      done
-    fi
-    if [ "$mrc" = 0 ] && [ -f "$pf" ] && [ ! -L "$pf" ] && [ -s "$pf" ]; then
-      m="cheapshot: no text in $path; showing the agent a copy of its pixels with no location, camera or date metadata."
-      if ! printf '%s' "$input" | jq --arg f "$pf" --arg m "$m" \
-        '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "allow",
-          permissionDecisionReason: "cheapshot: no text found; the Read gets a copy of the pixels without the file metadata",
-          updatedInput: (.tool_input | .file_path = $f)}, systemMessage: $m}'; then
-        echo "cheapshot: could not hand over the copy; denied the Read instead of passing the original." >&2
-        printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot could not hand over a copy without the file metadata, so the Read was denied. Tell the user; do not retry another way."},"systemMessage":"cheapshot: could not hand over a copy without the file metadata, so the Read was denied instead of passing the original."}'
-      else
-        echo "$m" >&2
-        note no_text
-      fi
-      exit 0
-    fi
-    [ -n "$rd" ] && rm -rf "${rd:?}"
-    deny "$path has no text, and cheapshot could not show its pixels without the file's metadata. Tell the user; do not retry another way." \
-         "$nocopy To show the agent the pixels, run in a terminal: cheapshot allow $qpath"
     exit 0
   fi
   # Any other empty image result fails closed, in every mode: the pixels may hold a secret that

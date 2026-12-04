@@ -324,6 +324,8 @@ public enum CLI {
         "dng", "cr2", "cr3", "nef", "nrw", "arw", "orf", "rw2", "raf", "pef", "srw",
         "jpf", "jpx", "j2c", "heifs", "avci", "mpo", "pbm", "pgm", "ppm", "hdr", "sgi", "pict", "qtif",
         "crw", "sr2", "srf", "3fr", "erf", "mrw", "dcr", "mos", "iiq", "rwl",
+        "dib", "dds", "ktx", "ktx2", "astc", "atx", "pvr", "dcm", "dicom", "pfm", "pct", "pic",
+        "fff", "dxo", "nefx", "axr", "raw",
     ]
 
     static func runAllow(path: String, io: CLIIO) -> Int32 {

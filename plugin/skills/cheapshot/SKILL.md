@@ -20,9 +20,7 @@ brew install all-caps-dev/tap/cheapshot
 With the plugin installed, a `Read` of an image or pdf path is intercepted (png, jpg, webp, gif,
 heic, avif, jxl, jp2, tiff, bmp, ico, psd, camera raw and the other types listed under "Known
 limits"; not svg, which Read shows as text): the hook returns the redacted text and one savings
-line, and the pixels never enter context. An image with no text that does not look like a
-screenshot (a photo) is handed to the Read as a copy of its pixels with no location, camera or
-date metadata.
+line, and the pixels never enter context.
 The user can turn that off for a session with `CHEAPSHOT_PASSTHROUGH=1`.
 
 ## Commands
@@ -119,11 +117,9 @@ not a hostile agent.
 - The hook intercepts png, jpg, jpeg, jpe, webp, gif, heic, heif, heics, hif, avif, jxl, jp2,
   j2k, jpf, jpx, j2c, heifs, avci, mpo, tif, tiff, bmp, ico, icns, psd, tga, exr, pbm, pgm, ppm,
   hdr, sgi, pict, qtif, the camera raws dng, cr2, cr3, crw, nef, nrw, arw, orf, rw2, raf, pef, srw,
-  sr2, srf, 3fr, erf, mrw, dcr, mos, iiq and rwl, and pdf Reads, the same image types `allow` strips, so a Read of an
+  sr2, srf, 3fr, erf, mrw, dcr, mos, iiq, rwl, fff, dxo, nefx, axr and raw, dib, dds, ktx, ktx2,
+  astc, atx, pvr, dcm, dicom, pfm, pct, pic, and pdf Reads, the same image types `allow` strips, so a Read of an
   allowed HEIC is rewritten to its copy. SVG is not intercepted: Read shows it as XML text.
-- A photo (no text, not screenshot-like) is not passed through: the hook runs `cheapshot mask`
-  and points the Read at that metadata-free PNG copy. If no copy can be made the Read is denied;
-  it never falls back to the original file (CHE-464).
 - The copies are private: `$TMPDIR/cheapshot-allowed` must be a 0700 directory owned by the user
   (`allow` refuses anything else, symlinks included) and each copy is 0600. The hook deletes an
   allow copy as soon as its entry is used or expires, and every hook run removes its own

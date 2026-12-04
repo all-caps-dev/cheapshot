@@ -226,11 +226,47 @@ final class StripMetadataTests: XCTestCase {
         for ext in ["avif", "heics", "hif", "jxl", "jp2", "j2k", "jpe", "ico", "icns", "psd", "tga", "exr",
                     "dng", "cr2", "cr3", "nef", "nrw", "arw", "orf", "rw2", "raf", "pef", "srw",
                     "jpf", "jpx", "j2c", "heifs", "avci", "mpo", "pbm", "pgm", "ppm", "hdr", "sgi", "pict", "qtif",
-                    "crw", "sr2", "srf", "3fr", "erf", "mrw", "dcr", "mos", "iiq", "rwl"] {
+                    "crw", "sr2", "srf", "3fr", "erf", "mrw", "dcr", "mos", "iiq", "rwl",
+                    "dib", "dds", "ktx", "ktx2", "astc", "atx", "pvr", "dcm", "dicom", "pfm", "pct", "pic",
+                    "fff", "dxo", "nefx", "axr", "raw"] {
             XCTAssertTrue(CLI.strippedExtensions.contains(ext), ext)
         }
         XCTAssertFalse(CLI.strippedExtensions.contains("svg"))
         XCTAssertFalse(CLI.strippedExtensions.contains("pdf"))
+    }
+
+    /// CHE-464 (Neon N1-4): the lists are checked against the system, not only against a literal.
+    /// Every extension of a type ImageIO on this Mac decodes and that conforms to public.image
+    /// (svg and pdf aside) must be in `allow`'s list, and the Read hook's two lists (its `case`
+    /// and its missing-jq pattern) must name exactly that list, plus pdf in the `case`. A newer
+    /// macOS that decodes a new type fails here until the type is added to all three.
+    func testStrippedExtensionsCoverImageIOAndMatchTheReadHook() throws {
+        var imageIO = Set<String>()
+        for id in (CGImageSourceCopyTypeIdentifiers() as? [String]) ?? [] {
+            guard let t = UTType(id), t.conforms(to: .image), !t.conforms(to: .svg), !t.conforms(to: .pdf) else { continue }
+            imageIO.formUnion((t.tags[.filenameExtension] ?? []).map { $0.lowercased() })
+        }
+        XCTAssertTrue(imageIO.contains("png") && imageIO.contains("avif"), "ImageIO list looks empty: \(imageIO)")
+        let missing = imageIO.subtracting(CLI.strippedExtensions)
+        XCTAssertTrue(missing.isEmpty, "ImageIO image types missing from strippedExtensions: \(missing.sorted())")
+
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let hook = try String(contentsOf: root.appendingPathComponent("plugin/hooks/cheapshot-read.sh"), encoding: .utf8)
+        // The `case "$ext" in` block: every arm before `*) exit 0 ;;` is a gated name.
+        let caseBody = try XCTUnwrap(hook.components(separatedBy: "case \"$ext\" in\n").dropFirst().first?
+            .components(separatedBy: "  *) exit 0 ;;").first, "case block not found")
+        var gated = Set<String>()
+        for line in caseBody.split(separator: "\n") {
+            let arm = line.trimmingCharacters(in: .whitespaces)
+            guard arm.hasSuffix(") ;;") else { continue }
+            gated.formUnion(arm.dropLast(4).split(separator: "|").map(String.init))
+        }
+        XCTAssertEqual(gated, CLI.strippedExtensions.union(["pdf"]), "hook case vs strippedExtensions")
+        // The missing-jq pattern: the alternation after `\.(` on the image line.
+        let jqLine = try XCTUnwrap(hook.split(separator: "\n").first { $0.contains("grep -Eiq") && $0.contains("\\.(png|") })
+        let alt = try XCTUnwrap(jqLine.components(separatedBy: "\\.(").last?.components(separatedBy: ")").first)
+        XCTAssertEqual(Set(alt.split(separator: "|").map(String.init)), CLI.strippedExtensions, "missing-jq pattern vs strippedExtensions")
     }
 
     /// NOV-117 review: the copy is unredacted pixels, so it is 0600 in a 0700 folder, a stale
