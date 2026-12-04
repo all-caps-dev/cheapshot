@@ -1,0 +1,12 @@
+Authorization: [BEARER]
+curl -H "Authorization: [BEARER]" https://api.example.com/v1
+[BEARER].
+The Bearer token scheme is in RFC 6750; send a Bearer header with each call.
+Bearer and/or Basic both work.
+token_file: [BEARER] is hidden too, as a path after Bearer reads as a token.
+[BEARER]
+{"Authorization":"[BEARER]","url":"https://api.example.com/v1"}
+Authorization: [BEARER]
+Authorization: [BEARER]
+[BEARER]
+Authorization: [BEARER]
