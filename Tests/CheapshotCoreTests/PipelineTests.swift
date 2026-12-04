@@ -561,6 +561,95 @@ final class PipelineTests: XCTestCase {
         }
     }
 
+    // MARK: - text size cap (CHE-252)
+
+    /// A sparse file of `bytes` bytes: as big as the size check sees, nothing written to disk.
+    private func sparseFile(_ name: String, bytes: Int) throws -> URL {
+        let url = tmp.appendingPathComponent(name)
+        XCTAssertTrue(FileManager.default.createFile(atPath: url.path, contents: nil))
+        let h = try FileHandle(forWritingTo: url)
+        try h.truncate(atOffset: UInt64(bytes))
+        try h.close()
+        return url
+    }
+
+    /// A text file over the cap is refused before it is read, and is not handed to the image
+    /// decoder either.
+    func testTextFileOverTheCapIsRefused() throws {
+        let url = try sparseFile("big.log", bytes: Pipeline.textFileLimit + 1)
+        XCTAssertThrowsError(try Pipeline.read(path: url.path, redaction: .redact(Redactor()), minConfidence: 0.3)) { error in
+            XCTAssertEqual(error as? Pipeline.ReadError, .textTooLarge(bytes: Pipeline.textFileLimit + 1))
+            XCTAssertTrue("\(error)".hasPrefix("text file too large"), "\(error)")
+            XCTAssertTrue("\(error)".contains("--text"), "\(error)")
+        }
+        XCTAssertThrowsError(try Pipeline.readTextFile(path: url.path, redaction: .raw)) { error in
+            XCTAssertEqual(error as? Pipeline.ReadError, .textTooLarge(bytes: Pipeline.textFileLimit + 1))
+        }
+    }
+
+    /// A link to a file over the cap is held to the cap too: the size is the target's, not the
+    /// link's own few bytes (CHE-252 review).
+    func testALinkToATextFileOverTheCapIsRefused() throws {
+        let big = try sparseFile("big.log", bytes: Pipeline.textFileLimit + 1)
+        let link = tmp.appendingPathComponent("notes.log")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: big)
+        XCTAssertThrowsError(try Pipeline.readTextFile(path: link.path, redaction: .raw)) { error in
+            XCTAssertEqual(error as? Pipeline.ReadError, .textTooLarge(bytes: Pipeline.textFileLimit + 1))
+        }
+    }
+
+    /// A file exactly at the cap is read.
+    func testATextFileAtTheCapIsRead() throws {
+        let url = try sparseFile("edge.log", bytes: Pipeline.textFileLimit)
+        XCTAssertNoThrow(try Pipeline.readTextFile(path: url.path, redaction: .raw))
+    }
+
+    #if !os(Windows)
+    /// The read is bounded, not only the size check: a link to a device reports size 0 and never
+    /// ends, and is stopped one byte past the cap (CHE-252 Neon review).
+    func testAnEndlessSourceStopsAtTheCap() throws {
+        let link = tmp.appendingPathComponent("dump.txt")
+        try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: "/dev/zero")
+        XCTAssertThrowsError(try Pipeline.readTextFile(path: link.path, redaction: .raw)) { error in
+            XCTAssertEqual(error as? Pipeline.ReadError, .textTooLarge(bytes: Pipeline.textFileLimit + 1))
+        }
+    }
+
+    /// A FIFO under a text name, or a link to one, is refused before it is opened: opening it would
+    /// wait for a writer forever. The file lane does not hand it to the image decoder either, which
+    /// would open it again and hang there (CHE-252 bot review).
+    func testAFIFOUnderATextNameIsRefusedWithoutOpeningIt() throws {
+        let fifo = tmp.appendingPathComponent("out.log")
+        XCTAssertEqual(mkfifo(fifo.path, 0o600), 0)
+        let link = tmp.appendingPathComponent("pipe.txt")
+        try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: fifo.path)
+        for path in [fifo.path, link.path] {
+            XCTAssertThrowsError(try Pipeline.readTextFile(path: path, redaction: .raw)) { error in
+                XCTAssertEqual(error as? Pipeline.ReadError, .notAFile, path)
+            }
+            XCTAssertThrowsError(try Pipeline.read(path: path, redaction: .raw, minConfidence: 0)) { error in
+                XCTAssertEqual(error as? Pipeline.ReadError, .notAFile, path)
+            }
+        }
+    }
+    #endif
+
+    /// The MB figure cannot overflow, even for the largest size.
+    func testTheOverCapMessageDoesNotOverflow() {
+        XCTAssertTrue(Pipeline.ReadError.textTooLarge(bytes: Int.max).description.hasPrefix("text file too large ("))
+    }
+
+    /// A file one byte over the cap does not read as the cap's own size in the message.
+    func testTheOverCapMessageRoundsUp() {
+        let d = Pipeline.ReadError.textTooLarge(bytes: Pipeline.textFileLimit + 1).description
+        XCTAssertTrue(d.hasPrefix("text file too large (51 MB, limit 50 MB)"), d)
+    }
+
+    /// The cap is 50 MB.
+    func testTextFileLimitIs50MB() {
+        XCTAssertEqual(Pipeline.textFileLimit, 50 * 1024 * 1024)
+    }
+
     // MARK: - UTF-16 text (CHE-255)
 
     /// A UTF-16 file with a byte order mark (Windows exports, .reg files) is decoded, little- or

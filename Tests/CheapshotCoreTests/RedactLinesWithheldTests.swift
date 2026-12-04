@@ -6,10 +6,11 @@
 // above) in clear. Now every line of such a page is withheld: its number, box, confidence and
 // fence stay, and its text is `Pipeline.withheldLineText`.
 //
-// A read's lines are also checked against its redacted `text`: laid out again (fences for an
-// image, page markers and fences for a PDF) they must rebuild that text exactly, or every line
-// is withheld. That covers a hit `text` sees and the lines cannot, such as a rule that crosses a
-// PDF page break or one keyed on a fence line that only the layout inserts.
+// A read's lines are taken from its redacted `text` slot by slot (CHE-142): laid out again
+// (fences for an image, page markers and fences for a PDF) each line is the line of `text` at
+// its slot, or every line (on a PDF, every line of the pages whose slots do not line up) is
+// withheld. A rule keyed on a fence line that only the layout inserts is so kept as redacted,
+// and a rule that crosses a PDF page break withholds the pages it touches.
 //
 // Rules come from `RuleFile.parse`, which is what `--rules` produces. Secret-shaped strings are
 // joined at runtime from parts around a marker (the same marker as GoldenTests.joinMarker), so no
@@ -122,7 +123,7 @@ final class RedactLinesWithheldTests: XCTestCase {
         ])))
     }
 
-    func testImageLinesAreWithheldWhenARuleKeysOnAnInsertedFence() throws {
+    func testImageLinesAreKeptWhenARuleKeysOnAnInsertedFence() throws {
         let r = try fenceRedactor()
         var input = lines(["intro", Self.hex, "outro"])
         input[1].fenced = true; input[0].fenced = false; input[2].fenced = false
@@ -130,7 +131,10 @@ final class RedactLinesWithheldTests: XCTestCase {
         XCTAssertFalse(text.contains(Self.hex), "fixture: the document text must redact the hex: \(text)")
         let out = Pipeline.redactLines(input, matching: text, with: .redact(r))
         XCTAssertFalse(out.contains { $0.text.contains(Self.hex) }, "hex leaked: \(out.map(\.text))")
-        XCTAssertEqual(out.map(\.text), Array(repeating: Pipeline.withheldLineText, count: input.count))
+        // CHE-142 item 1: the line texts come from `text` itself, so the fence-keyed hit is kept
+        // as redacted instead of withholding the image.
+        XCTAssertEqual(out.map(\.text), ["intro", "[AFTERFENCE]", "outro"])
+        XCTAssertEqual(Layout.text(out), text)
         assertGeometryKept(out, input)
     }
 
@@ -143,7 +147,7 @@ final class RedactLinesWithheldTests: XCTestCase {
         XCTAssertEqual(Layout.text(out), text)
     }
 
-    func testPDFPageLinesAreWithheldWhenARuleKeysOnAnInsertedFence() throws {
+    func testPDFPageLinesAreKeptWhenARuleKeysOnAnInsertedFence() throws {
         let r = try fenceRedactor()
         var page2 = lines(["intro", Self.hex])
         page2[0].fenced = false; page2[1].fenced = true
@@ -155,7 +159,8 @@ final class RedactLinesWithheldTests: XCTestCase {
         let out = Pipeline.redactPages(doc, matching: text, with: .redact(r))
         let all = out.pages.flatMap(\.lines)
         XCTAssertFalse(all.contains { $0.text.contains(Self.hex) || $0.text.contains(Self.fakeMail) }, "\(all.map(\.text))")
-        XCTAssertEqual(all.map(\.text), Array(repeating: Pipeline.withheldLineText, count: 3), "every page is withheld")
+        XCTAssertEqual(all.map(\.text), ["mail [EMAIL]", "intro", "[AFTERFENCE]"], "CHE-142 item 1: lines come from text")
+        XCTAssertEqual(PDFSource.text(of: out), text)
         for (o, i) in zip(out.pages, doc.pages) { assertGeometryKept(o.lines, i.lines) }
     }
 

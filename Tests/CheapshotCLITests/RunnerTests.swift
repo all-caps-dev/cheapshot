@@ -126,6 +126,22 @@ final class RunnerTests: XCTestCase {
         XCTAssertEqual(entry["error"] as? String, "cannot read text")
     }
 
+    /// A text file over the 50 MB cap is an error entry with exit 1, and the message points at
+    /// --text (CHE-252).
+    func testTextFileOverTheCapIsAnErrorEntry() async throws {
+        let url = tmp.appendingPathComponent("big.txt")
+        XCTAssertTrue(FileManager.default.createFile(atPath: url.path, contents: nil))
+        let h = try FileHandle(forWritingTo: url)
+        try h.truncate(atOffset: UInt64(Pipeline.textFileLimit + 1))
+        try h.close()
+        let r = await run(["--json", "--no-ledger", url.path])
+        XCTAssertEqual(r.code, 1)
+        let entry = try XCTUnwrap((try json(r.out)["results"] as? [[String: Any]])?.first)
+        let error = try XCTUnwrap(entry["error"] as? String)
+        XCTAssertTrue(error.hasPrefix("text file too large"), error)
+        XCTAssertTrue(r.err.contains("--text"), r.err)
+    }
+
     /// A UTF-16 file with a byte order mark reads in the file lane like UTF-8 text (CHE-255),
     /// with the mark dropped.
     func testUTF16TextFileInTheFileLaneIsDecoded() async throws {
