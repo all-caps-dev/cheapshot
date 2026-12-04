@@ -612,5 +612,8 @@ final class MarkupDecodeTests: XCTestCase {
         noLeak("{\\rtf1\\ansi \\uc3\\u65[1] ID{\\b AKIA}IOSF\(Self.body)\\par}", .rtf, Self.body)
         noLeak("<!-- [1] [2] --><p><span>ID</span>AKIA<b></b>IOSF\(Self.body)<span></span>AKIA<b></b>IOSF<b></b>\(Self.body)</p>",
                .markup, Self.body)
+        // A word with an escaped letter beside a destination (an escaped é in a title) reads whole
+        // only in the separated view; the backstop must count it as shown (Fable review).
+        noLeak("{\\rtf1\\ansi{\\info{\\title Caf\\'e9}{\\author Ren\\'e9 Dupont}} ID{\\b AKIA}IOSF\(Self.body)\\par}", .rtf, "IOSF\(Self.body)")
     }
 }

@@ -921,7 +921,8 @@ extension Redactor {
             // The views after the separated one run again on the split view's masks; the source
             // pass and every view count as in that run, plus the split views' own finds.
             let again = redactMarkupViews(input, format: .rtf, separated: split.text)
-            guard again.text != pass.text, Self.showsNothingMasked(again.text, before: [pass.text, MarkupDecode.rtfText(pass.text)]) else {
+            guard again.text != pass.text, Self.showsNothingMasked(again.text, before: [pass.text, MarkupDecode.rtfText(pass.text),
+                                                                    MarkupDecode.rtfText(pass.text, separated: true)]) else {
                 return (pass.text, pass.report)
             }
             var report = again.report
