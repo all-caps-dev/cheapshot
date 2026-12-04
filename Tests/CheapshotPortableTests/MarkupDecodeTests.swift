@@ -526,6 +526,15 @@ final class MarkupDecodeTests: XCTestCase {
         assertNoKey(html, .markup, keys: 2)
     }
 
+    /// The shown check looks for the key's piece next to where the runs meet, not the whole
+    /// changed stretch: a second secret an earlier view already masked, later in the same pair,
+    /// is not in the output as written, so the glued key's edit was dropped and the key showed.
+    func testGluedKeyBesideASecretAnEarlierViewMasked() {
+        let mail = "jane.doe" + "@exam\nple.com"
+        assertNoKey("{\\rtf1\\ansi ID{\\b AKIA}IOSF\(Self.body) and \(mail)\\par}", .rtf, keys: 1)
+        assertNoKey("{\\rtf1\\ansi ID{\\b AKIA}IOSF\(Self.body) and \\'41KIAIOSF\(Self.body)\\par}", .rtf, keys: 2)
+    }
+
     /// The split views read many keys the views before already masked in about the time those
     /// views take: each is looked for in the output once per pass, not one scan of the output per key.
     func testSplitViewsReadManyMaskedKeysInLinearTime() {

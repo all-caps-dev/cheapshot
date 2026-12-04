@@ -1173,8 +1173,9 @@ extension Redactor {
     /// goes where the change starts, and what is left of the second run after the change stays in
     /// the second run, so text after a mask (the start of another key, say) keeps its place next
     /// to whatever follows that run. Nil for a run that stays as it is. `piece` is the longer part
-    /// of what was masked, cut where the runs meet, for the shown check; a piece too short to
-    /// look for (under four scalars) is left empty, which every text holds.
+    /// of what was masked, cut where the runs meet and kept to its ``shownPieceLimit`` scalars
+    /// beside the meeting, for the shown check; a piece too short to look for (under four
+    /// scalars) is left empty, which every text holds.
     static func splitPairEdit(_ s: [Unicode.Scalar], _ m: [Unicode.Scalar], cutAt: Int) -> SplitPairEdit {
         var head = 0
         while head < min(s.count, m.count), s[head] == m[head] { head += 1 }
@@ -1184,7 +1185,13 @@ extension Redactor {
         let masked = Array(m[head..<(m.count - tail)])
         let pieces = [head..<max(head, min(cutAt, end)), max(head, cutAt)..<max(max(head, cutAt), end)]
         let longest = pieces.max { $0.count < $1.count } ?? head..<end
-        let piece = longest.count < 4 ? [] : Array(s[longest])
+        // Only the scalars beside the meeting (at most 8): the stretch past them can hold a second
+        // secret that an earlier view already masked, which the output no longer shows as written,
+        // so the whole stretch would never be found and this key's edit would be dropped.
+        let near = longest.lowerBound >= cutAt
+            ? longest.lowerBound..<min(longest.upperBound, longest.lowerBound + Self.shownPieceLimit)
+            : max(longest.lowerBound, longest.upperBound - Self.shownPieceLimit)..<longest.upperBound
+        let piece = near.count < 4 ? [] : Array(s[near])
         let firstRun = Array(s[..<cutAt]), secondRun = Array(s[cutAt...])
         var first: [Unicode.Scalar], second: [Unicode.Scalar]
         if head >= cutAt {
@@ -1199,6 +1206,10 @@ extension Redactor {
         }
         return SplitPairEdit(first: first == firstRun ? nil : first, second: second == secondRun ? nil : second, piece: piece)
     }
+
+    /// How many scalars beside the meeting a split view looks for in the output (CHE-434 review).
+    /// A shorter piece is found more often, which only masks more.
+    static let shownPieceLimit = 8
 
     /// `edits` (ranges that do not overlap) written into `scalars` in one pass.
     static func applying(_ edits: [(range: Range<Int>, text: [Unicode.Scalar])], to scalars: [Unicode.Scalar]) -> [Unicode.Scalar] {
