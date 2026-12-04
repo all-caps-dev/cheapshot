@@ -223,7 +223,7 @@ final class MarkupDecodeTests: XCTestCase {
     /// Headless review of 3e85f9b: destination text stays where it is in the separated view, set
     /// off by breaks, so a split key in a footnote is not glued onto the destination before it,
     /// and an escaped key right after a footnote is not glued onto the body word before it. (A key
-    /// split by a destination with text in it, such as Word's `_GoBack` bookmark, is a follow-up.)
+    /// split by Word's `_GoBack` bookmark: CHE-288, `testRTFKeySplitByABookmark`.)
     func testRTFDestinationTextKeepsItsBreaks() {
         assertNoKey("{\\rtf1\\ansi{\\*\\generator Riched20 10.0.19041}\\pard Note {\\footnote AK{\\b IA}IOSF\(Self.body)}\\par}", .rtf, keys: 1)
         assertNoKey("{\\rtf1\\ansi see{\\footnote n}\\'41KIAIOSF\(Self.body)\\par}", .rtf, keys: 1)
@@ -330,5 +330,68 @@ final class MarkupDecodeTests: XCTestCase {
         let t = seconds { out = MarkupDecode.rtfText(src) }
         XCTAssertEqual(out, String(repeating: "A", count: 20_000))
         XCTAssertLessThan(t, Self.linearBound, "unclosed RTF groups took \(t) s")
+    }
+
+    // MARK: - CHE-288: a key split by a bookmark, or straddling a destination and the body
+
+    /// Word's `_GoBack` bookmark (and any other bookmark) sits inside a key wherever the writer
+    /// last edited it. A reader shows no bookmark text, so the key reads whole on screen.
+    func testRTFKeySplitByABookmark() {
+        assertNoKey("{\\rtf1\\ansi key AKIA{\\*\\bkmkstart _GoBack}{\\*\\bkmkend _GoBack}IOSF\(Self.body)\\par}", .rtf, keys: 1)
+        assertNoKey("{\\rtf1\\ansi AKIAIO{\\*\\bkmkstart a1}SF{\\*\\bkmkend a1}\(Self.body)\\par}", .rtf, keys: 1)
+        // Glued to a footnote before it, the separated reader view still finds it: the footnote
+        // keeps its breaks there (no lowercase in the glued run, so the catch-all TOKEN rule does
+        // not mask it first in the joined view).
+        assertNoKey("{\\rtf1\\ansi see {\\footnote N}AKIA{\\*\\bkmkstart BM1}{\\*\\bkmkend BM1}IOSF\(Self.body)\\par}", .rtf, keys: 1)
+        // Beside a key that only the old views find (an escape), both are masked.
+        assertNoKey("{\\rtf1\\ansi \\'41KIAIOSF\(Self.body)\\par AKIA{\\*\\bkmkstart _GoBack}{\\*\\bkmkend _GoBack}IOSF\(Self.body)\\par}", .rtf, keys: 2)
+        // Beside a key the joined view finds across a footnote break, both are masked.
+        assertNoKey("{\\rtf1\\ansi Note {\\footnote AK{\\b IA}IOSF\(Self.body)}\\par x AKIA{\\*\\bkmkstart _GoBack}{\\*\\bkmkend _GoBack}IOSF\(Self.body)\\par}", .rtf, keys: 2)
+    }
+
+    /// Never less: a key split across bookmark text and the body, which only the joined view
+    /// (bookmark text in place) can see, is still masked; and an escaped key inside a bookmark
+    /// name is still in a view.
+    func testRTFBookmarkTextStaysInAView() {
+        assertNoKey("{\\rtf1\\ansi x AKIA{\\*\\bkmkstart IOSF}\(Self.body)\\par}", .rtf, keys: 1)
+        assertNoKey("{\\rtf1\\ansi x {\\*\\bkmkstart \\'41KIAIOSF\(Self.body)}y\\par}", .rtf, keys: 1)
+        // Two bookmarks: one inside a key the joined view finds, one splitting another key.
+        assertNoKey("{\\rtf1\\ansi x AKIA{\\*\\bkmkstart IOSF}\(Self.body)\\par y AKIA{\\*\\bkmkstart _GoBack}IOSF\(Self.body)\\par}", .rtf, keys: 2)
+    }
+
+    /// A key that starts in a destination (a field instruction) and ends in the body.
+    func testRTFKeyStraddlingADestinationAndTheBody() {
+        assertNoKey("{\\rtf1\\ansi {\\field{\\*\\fldinst AKIA}IOSF\(Self.body)}\\par}", .rtf, keys: 1)
+        assertNoKey("{\\rtf1\\ansi x {\\*\\fldinst AKIA}IOSF\(Self.body)\\par}", .rtf, keys: 1)
+    }
+
+    /// The separated view keeps every destination in place with its breaks; only the reader view
+    /// moves bookmark text out of the body.
+    func testRTFViewsKeepBookmarkTextInPlace() {
+        let rtf = "{\\rtf1 AK{\\*\\bkmkstart g}IA}"
+        XCTAssertEqual(MarkupDecode.rtfText(rtf, separated: true), "AK\ng\nIA")
+        XCTAssertEqual(MarkupDecode.rtfText(rtf), "AKgIA")
+    }
+
+    /// The aligner behind the reader view: boundaries before, after and between masks keep their
+    /// place, a boundary inside a masked stretch has none, and text that is not plain `[NAME]`
+    /// masks gives no map at all (the reader view is then skipped).
+    func testAlignMaskedPlacesBoundaries() {
+        func u(_ s: String) -> [Unicode.Scalar] { Array(s.unicodeScalars) }
+        let a = u("x AKIA" + "IOSF" + "ODNN7EXAMPLE y AKIA" + "IOSF" + "ODNN7EXAMPLE")
+        let b = u("x [AWS_KEY] y [AWS_KEY]")
+        guard let map = MarkupDecode.alignMasked(a, b) else { return XCTFail("no map") }
+        XCTAssertEqual(map[2], 2)            // the first mask starts here
+        XCTAssertNil(map[6])                 // inside the first masked key
+        XCTAssertEqual(map[22], 11)          // just after it
+        XCTAssertEqual(map[a.count], b.count)
+        XCTAssertNil(map[a.count - 1])
+        // Two masks back to back, and a mask that is the whole text.
+        XCTAssertNotNil(MarkupDecode.alignMasked(u("aa bbb ccc dd"), u("aa [X][Y] dd")))
+        XCTAssertEqual(MarkupDecode.alignMasked(u("secret"), u("[T]"))?.first ?? nil, 0)
+        // A mask kept over two lines, or text that changed some other way: no map.
+        XCTAssertNil(MarkupDecode.alignMasked(u("a\nb\nc"), u("a\n[X]\n[X]x")))
+        XCTAssertNil(MarkupDecode.alignMasked(u("abc"), u("abd")))
+        XCTAssertNil(MarkupDecode.alignMasked(u("abc"), u("")))
     }
 }
