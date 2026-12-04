@@ -175,16 +175,18 @@ ruby -ryaml -e '
   }.uniq
   abort("check-workflows: found no Ledger*Tests classes in Tests/CheapshotPortableTests") if classes.empty?
   # Shell comment lines in a run block do not count as coverage, so a commented-out filter fails.
-  # A step switched off with if: false runs nothing, so its filter does not count either.
-  steps = (y.dig("jobs", "windows-core", "steps") || []).reject { |s| s.key?("if") && s["if"].to_s.gsub(/\s/, "").match?(/\A(false|\$\{\{false\}\})\z/) }
+  # A step with any if: does not count: always-false forms (if: false, ${{ false && true }},
+  # ${{ 0 }}) are too many to recognise, so the filter step must have no if: at all (CHE-333
+  # second review). It fails closed: a step with an if: leaves its classes missing below.
+  steps = (y.dig("jobs", "windows-core", "steps") || []).reject { |s| s.key?("if") }
   runs = steps.map { |s| s["run"].to_s.gsub(/^\s*#.*$/, "") }
-  listed = runs.flat_map { |r| r.scan(/swift test --filter "CheapshotPortableTests\.\(([A-Za-z0-9_|]+)\)"/).flatten.flat_map { |a| a.split("|") } }
+  pat = /swift test --filter "CheapshotPortableTests\.\(([A-Za-z0-9_|]+)\)"/
+  listed = runs.flat_map { |r| r.scan(pat).flatten.flat_map { |a| a.split("|") } }
   missing = classes - listed
-  abort("ci.yml: windows-core: add to the portable tests filter: " + missing.sort.join(", ")) unless missing.empty?
-  # A --skip that names a listed class drops it again, so that fails too.
-  skips = runs.flat_map { |r| r.scan(/--skip[\s=]+"?([^\s"]+)"?/).flatten }
-  skipped = classes.select { |c| skips.any? { |k| k.include?(c) } }
-  abort("ci.yml: windows-core: --skip drops a Ledger class the filter must run: " + skipped.sort.join(", ")) unless skipped.empty?
+  abort("ci.yml: windows-core: add to the portable tests filter, in a step with no if: " + missing.sort.join(", ")) unless missing.empty?
+  # swift test --skip takes a regular expression, so a literal name check misses skips such as
+  # --skip Ledger. Any --skip in a step that holds the filter fails instead (CHE-333 second review).
+  abort("ci.yml: windows-core: the step with the portable tests filter must not use --skip") if runs.any? { |r| r.match?(pat) && r.match?(/--skip\b/) }
 ' .github/workflows/ci.yml
 # CHE-251: on Windows the Cookie differential fuzz (about 21 minutes there since CHE-180) runs in
 # its own windows-cookie-fuzz job beside windows-core, which held it in its floors step and ran
