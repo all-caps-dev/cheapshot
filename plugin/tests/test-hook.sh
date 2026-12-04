@@ -386,6 +386,45 @@ fresh
 : > "$TMPDIR/doc.pdf"; ln -s "$TMPDIR/doc.pdf" "$TMPDIR/notes.txt"
 out=$(input "$TMPDIR/notes.txt" | run_hook 2>/dev/null); code=$?
 [ "$code" = 0 ] && [ -z "$out" ] && [ ! -s "$FAKE_LOG" ] && pass "a text-named link to a PDF passes through" || fail "text-named link to a PDF entered the hook (code=$code out=$out log=$(cat "$FAKE_LOG"))"
+# 8d. CHE-356 item 1: a .pdf-named link to an image-named file (doc.pdf -> shot.png) is read by the
+# binary as an image, so it gets the image's fail-closed policy: a failure, a missing binary or a
+# spent budget is a deny (never the PDF's pass or ask), no page probe, and a plain (hashless)
+# allow entry, which would pass the original with its metadata, is not honoured.
+imglink() { fresh; printf 'png' > "$TMPDIR/shot.png"; ln -s "$TMPDIR/shot.png" "$TMPDIR/doc.pdf"; }
+imglink
+o=$(input "$TMPDIR/doc.pdf" | FAKE_EXIT=1 run_hook 2>/dev/null); denied "binary failure, .pdf-named link to an image"
+imglink
+o=$(input "$TMPDIR/doc.pdf" 1-2 | FAKE_EXIT=1 run_hook 2>/dev/null); denied "binary failure with pages, .pdf-named link to an image"
+imglink
+o=$(input "$TMPDIR/doc.pdf" | PATH="$NOBIN_PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null); denied "missing binary, .pdf-named link to an image"
+imglink
+o=$(input "$TMPDIR/doc.pdf" | FAKE_SLEEP=5 CHEAPSHOT_TEST_HOOK_BUDGET=1 run_hook 2>/dev/null); denied "spent budget, .pdf-named link to an image"
+imglink
+input "$TMPDIR/doc.pdf" | run_hook >/dev/null 2>&1
+[ -s "$FAKE_LOG" ] && ! grep -q -- "--pages" "$FAKE_LOG" && pass ".pdf-named link to an image gets no page probe" || fail ".pdf-named link to an image: $(cat "$FAKE_LOG")"
+imglink
+printf '%s\t%s\n' "$(( $(date +%s) + 300 ))" "$TMPDIR/doc.pdf" > "$TMPDIR/cheapshot-allow"
+o=$(input "$TMPDIR/doc.pdf" | run_hook 2>/dev/null); denied "plain allow entry, .pdf-named link to an image"
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"links to an image"*) pass "plain allow on a link to an image: the user is told why";; *) fail "plain allow on a link to an image systemMessage: $o";; esac
+# A .pdf-named link to a .pdf keeps the PDF default: a failure still passes, visibly.
+fresh
+printf 'pdf' > "$TMPDIR/real.pdf"; ln -s "$TMPDIR/real.pdf" "$TMPDIR/doc.pdf"
+out=$(input "$TMPDIR/doc.pdf" 1-2 | FAKE_EXIT=1 run_hook 2>/dev/null)
+[ -z "$(printf '%s' "$out" | jq -r '.hookSpecificOutput // empty')" ] && pass ".pdf-named link to a .pdf keeps the PDF failure pass" || fail ".pdf-named link to a .pdf: $out"
+# 8e. CHE-356 item 2: an image-named link to an empty text file (shot.png -> empty.txt) comes back
+# as text with no ocr_status. That is not an old binary, so the deny must not say to upgrade, and
+# must not name allow or mask (both decode the link's .png name as an image and would fail).
+fresh
+: > "$TMPDIR/empty.txt"; ln -s "$TMPDIR/empty.txt" "$TMPDIR/shot.png"
+o=$(input "$TMPDIR/shot.png" | FAKE_EMPTY_TEXT=1 run_hook 2>/dev/null); denied "image-named link to an empty text file"
+m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
+case "$m" in *upgrade*|*"update "*|*"ocr_status"*) fail "link to an empty text file: wrong upgrade advice: $m";; *) pass "link to an empty text file: no upgrade advice";; esac
+case "$m" in *"cheapshot allow"*|*"cheapshot mask"*) fail "link to an empty text file: names allow or mask: $m";; *) pass "link to an empty text file: names neither allow nor mask";; esac
+case "$m" in *"read as text"*) pass "link to an empty text file: the user is told it was read as text";; *) fail "link to an empty text file: message: $m";; esac
+# The same empty legacy result on a plain image still says to upgrade.
+fresh
+o=$(input /tmp/blank.png | FAKE_EMPTY_TEXT=1 run_hook 2>/dev/null)
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"brew upgrade"*) pass "empty legacy image keeps the upgrade advice";; *) fail "empty legacy image: $o";; esac
 # 9. binary failure on an image: denied in default mode too (NOV-160), the reason and the fix on
 # stderr and in the systemMessage, nothing recorded as a pass-through
 fresh
@@ -1123,7 +1162,7 @@ pdflt=$(sed -n 's/^pdf_budget=\([0-9][0-9]*\)$/\1/p' "$hook" | head -n 1)
 grep -q '"$CHEAPSHOT_TEST_HOOK_BUDGET" -lt "$pdf_budget"' "$hook" && pass "PDF budget override can only shrink it" || fail "PDF budget clamp not found in the hook"
 # The PDF switch itself: set from the file type, after the type is known (the timed check
 # below, a 5 s override on a PDF, still asks, so the override shrinks the PDF budget too).
-grep -q 'if \[ "$ext" = pdf \] || \[ -n "$tgt_pdf" \]; then budget=$pdf_budget; deadline=$((start + budget)); fi' "$hook" && pass "PDF switches to its own budget" || fail "PDF budget switch not found in the hook"
+grep -q 'if \[ -n "$pdf_name" \] || \[ -n "$tgt_pdf" \]; then budget=$pdf_budget; deadline=$((start + budget)); fi' "$hook" && pass "PDF switches to its own budget" || fail "PDF budget switch not found in the hook"
 # (e) the binary and its child are killed, not left to run on.
 fresh
 pids="$T/pids"; : > "$pids"
