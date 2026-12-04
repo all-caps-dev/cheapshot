@@ -516,9 +516,12 @@ final class CookieChainTests: XCTestCase {
         XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t=\"\" \(g) \(d)"), "Cookie: uid=\"[SECRET]\"\" [SECRET]")
         XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t=\"\"\(g) \(d)"), "Cookie: uid=\"[SECRET]\"\"[SECRET]")
         XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t=\"\"; c=1"), "Cookie: uid=\"[SECRET]\"\"; c=1")
-        // The tail's first word is judged alone too, as 6f does, so a URL later on the line does
-        // not drop the hit (bot review).
+        // Each word of the tail is judged alone, so a URL later on the line does not drop the hit
+        // (bot review), and neither does a short or placeholder first word (second bot review).
         XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t=\"\(g) \(d) via https://example.com"), "Cookie: uid=\"[SECRET]\"[SECRET]")
+        XCTAssertEqual(redact("Cookie: uid=\"alpha9pass beta9pass; t=\"Xq9 7Lmz2Kp4"), "Cookie: uid=\"[SECRET]\"[SECRET]")
+        XCTAssertEqual(redact("Cookie: uid=\"alpha9pass beta9pass; t=\"secret delta9pass"), "Cookie: uid=\"[SECRET]\"[SECRET]")
+        XCTAssertEqual(redact("Cookie: a=\"1; t=\"Xq9 7Lmz2Kp4; c=1"), "Cookie: a=\"1; t=\"[SECRET]; c=1")
         // OCR slips rule 13 already takes: WS around `=`, and `,` for `;` (bot review).
         XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t= \"\(g) \(d)"), "Cookie: uid=\"[SECRET]\"[SECRET]")
         XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t =\"\(g) \(d)"), "Cookie: uid=\"[SECRET]\"[SECRET]")

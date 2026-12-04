@@ -78,8 +78,9 @@ import Foundation
 ///    (`sid="<v> <v>; b="<v2> <v3>`, CHE-149: two dropped closing quotes, so the head's closing
 ///    quote is b's opening one) also adds b's value: after the closing quote, inline WS and
 ///    further `"`, up to the first `;`, line end, next cue start, `"` that closes, or the header's
-///    own `'` or backtick as 6f stops at it; a hit when its first value run is accepted, as 6f
-///    judges (trailing WS dropped). The reading then goes on as above, so this only adds a hit.
+///    own `'` or backtick as 6f stops at it; a hit on that whole stretch (trailing WS dropped)
+///    when any of its value runs is accepted, so a short first word from an OCR space does not
+///    save the rest. The reading then goes on as above, so this only adds a hit.
 /// 8. Resync: from s, look for a `;` before the next cue start and the line end. Found: read a
 ///    pair after it and SP*. Not found: the chain ends, and a cue at or after s starts its own.
 ///    A pair is read only right after a cue or a `;`, so prose after a refused value stays.
@@ -1278,12 +1279,19 @@ public enum CookieChain {
                                    t1 + 1 >= n || isWS(u[t1 + 1]) || isCloser(u[t1 + 1]) { break }
                                 t1 += 1
                             }
-                            // Judged as 6f judges: by its first value run, so a URL later on the
-                            // line keeps nothing (`t="<v> <v> via https://...`: bot review) and
-                            // prose stays (`t="see RFC 6265 section 4.1`: Fable review).
+                            // A hit when any value run in the tail is accepted: a short or
+                            // placeholder first word (an OCR space inside the value) does not
+                            // save the rest (`t="Xq9 7Lmz2Kp4`: second bot review), a URL later
+                            // on the line keeps nothing (`t="<v> <v> via https://...`: bot
+                            // review), and prose, every word refused, stays (`t="see RFC 6265
+                            // section 4.1`: Fable review).
                             var w = t0
-                            while w < t1, isValueUnit(u[w]) { w += 1 }
-                            if w > t0, accepts(u, t0, w) { hit(t0, t1) }
+                            while w < t1 {
+                                while w < t1, !isValueUnit(u[w]) { w += 1 }
+                                let r0 = w
+                                while w < t1, isValueUnit(u[w]) { w += 1 }
+                                if w > r0, accepts(u, r0, w) { hit(t0, t1); break }
+                            }
                         }
                         // CHE-146 item 6: `sid=""<value>`, a doubled opening quote with no closing
                         // quote after it. The empty pair is refused above; when a value unit follows
