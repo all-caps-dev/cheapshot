@@ -10,7 +10,8 @@
 # It reads git only (no Swift build), so run it right before merging, after a fresh fetch, with the
 # PR's current head checked out (it checks HEAD; from main it has nothing to compare):
 #   git fetch origin main && scripts/check-golden-numbers.sh
-# Exit 0: no clash. Exit 1: a clash (renumber this branch's case, in both folders). Exit 2: usage.
+# Exit 0: no clash this branch causes (a clash already on the base is a note). Exit 1: a clash
+# (renumber this branch's case, in both folders). Exit 2: usage.
 # scripts/test-check-golden-numbers.sh tests it.
 set -e
 cd "$(dirname "$0")/.."
@@ -27,6 +28,7 @@ trap 'rm -rf "${tmp:?}"' EXIT
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 
 clash=0
+basenote=0
 for d in Tests/CheapshotPortableTests/Golden/cases Tests/CheapshotPortableTests/Golden/expected; do
   # The base ref's files now (main may have moved since this branch forked).
   # core.quotePath=false keeps non-ASCII names unquoted, so they are not dropped below (Neon N1-1).
@@ -42,9 +44,17 @@ for d in Tests/CheapshotPortableTests/Golden/cases Tests/CheapshotPortableTests/
   { /usr/bin/grep -vxF -f "$tmp/del" "$tmp/base" || true; cat "$tmp/add"; } | sort -u >"$tmp/merged"
   # Numbers the way testGoldenCaseNumbersAreUnique reads them: the leading digits of NN-name.txt.
   sed -n 's/^\([0-9][0-9]*\)-.*\.txt$/\1/p' "$tmp/merged" | sort | uniq -d >"$tmp/dups"
+  # Clashes already on the base: GoldenTests fails on main for those, and this branch did not
+  # cause them, so they are a note pointing at main, not this branch's failure (bot review).
+  sed -n 's/^\([0-9][0-9]*\)-.*\.txt$/\1/p' "$tmp/base" | sort | uniq -d >"$tmp/basedups"
   while read -r num; do
-    clash=1
     names=$(/usr/bin/grep -E "^$num-.*\\.txt\$" "$tmp/merged" | tr '\n' ' ')
+    if /usr/bin/grep -qxF "$num" "$tmp/basedups" && ! /usr/bin/grep -qE "^$num-.*\\.txt\$" "$tmp/add"; then
+      basenote=1
+      echo "check-golden-numbers: note: $d: number $num already clashes on $base ($names); fix $base, not this branch" >&2
+      continue
+    fi
+    clash=1
     echo "check-golden-numbers: $d: number $num is used by: $names" >&2
   done <"$tmp/dups"
 done
@@ -58,4 +68,5 @@ if [ -z "$(git diff --name-only "$mb" HEAD -- Tests/CheapshotPortableTests/Golde
   # Nothing to compare: HEAD added no case since the merge base (run from main, or a stale branch).
   echo "check-golden-numbers: note: HEAD changes no golden case since $base; only $base's own list was checked"
 fi
+[ "$basenote" = 1 ] && echo "check-golden-numbers: $base itself has a golden number clash (see the note above)"
 echo "check-golden-numbers: ok against $base ($(git rev-parse --short "$base"))"

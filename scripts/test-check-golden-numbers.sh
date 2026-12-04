@@ -111,5 +111,12 @@ expect 0 "subfolder files ignored"
 new_repo; add 03-x; commit x; git checkout -q pr; mkdir -p "$g/cases/sub"; echo y >"$g/cases/sub/03-y.txt"; commit y
 expect 0 "subfolder add does not clash"
 
+# 13. A clash already on main (the CHE-388 aftermath) does not fail a branch that adds no case
+# with that number; the note points at main. A branch that adds a third one still fails (bot review).
+new_repo; add 02-x; commit x; git branch -f pr; git checkout -q pr; add 03-c; commit c
+expect 0 "clash only on main" "already clashes on main"
+new_repo; add 02-x; commit x; git branch -f pr; git checkout -q pr; add 02-y; commit y
+expect 1 "branch adds to a clash on main" "02-y.txt"
+
 [ "$fail" = 0 ] && echo "test-check-golden-numbers: ok ($n repos)"
 exit "$fail"
