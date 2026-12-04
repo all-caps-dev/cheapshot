@@ -137,13 +137,18 @@ case "$b" in *.*) ext=$(printf '%s' "${b##*.}" | tr 'A-Z' 'a-z') ;; esac
 # leniency. Only image magic counts, so a Makefile or README still passes untouched; head follows
 # a link, so an extensionless link is typed by its target's bytes. An unreadable or missing path
 # reads as nothing and passes: Read reports it. BMP's two-byte "BM" is left out, since plain text
-# can start with it.
+# can start with it. Only a regular file is sniffed ([ -f ] follows links): opening a FIFO would
+# block the hook, or eat a writer's first bytes.
 noext_img=
-if [ -z "$ext" ]; then
+if [ -z "$ext" ] && [ -f "$rpath" ]; then
   mg=$(head -c 12 "$rpath" 2>/dev/null | od -An -tx1 | tr -d ' \n')
   case "$mg" in
     89504e470d0a1a0a*|ffd8ff*|474946383761*|474946383961*|52494646????????57454250|49492a00*|4d4d002a*) noext_img=1 ;;
-    ????????66747970686569[63786d73]*|????????667479706d696631*|????????667479706d736631*|????????66747970686576[63]*) noext_img=1 ;;
+    # HEIC/HEIF: an ftyp box whose major brand is heic, heix, heim, heis, hevc, hevx, hevm, hevs,
+    # mif1 or msf1.
+    ????????6674797068656963*|????????6674797068656978*|????????667479706865696d*|????????6674797068656973*) noext_img=1 ;;
+    ????????6674797068657663*|????????6674797068657678*|????????667479706865766d*|????????6674797068657673*) noext_img=1 ;;
+    ????????667479706d696631*|????????667479706d736631*) noext_img=1 ;;
   esac
 fi
 # The same image types `cheapshot allow` strips (NOV-117), so an allowed HEIC is rewritten too.

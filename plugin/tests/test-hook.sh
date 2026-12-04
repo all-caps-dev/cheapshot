@@ -479,11 +479,28 @@ m=$(input "$TMPDIR/blob" | FAKE_EXIT=1 run_hook 2>/dev/null | jq -r '.systemMess
 case "$m" in *"no extension"*) pass "failure on an extensionless image: the allow hint explains the copy";; *) fail "failure on an extensionless image: $m";; esac
 case "$m" in *"brew upgrade"*|*"older cheapshot"*) fail "extensionless image: upgrade advice: $m";; *) pass "extensionless image: no upgrade advice";; esac
 # Anything else with no extension passes untouched, link or not.
-for body in 'all:\n\tmake build\n' 'BMW service notes\n' '%PDF-1.4\n%%EOF\n' ''; do
+for body in 'all:\n\tmake build\n' 'BMW service notes\n' '%%PDF-1.4\n%%%%EOF\n' ''; do
   noext Makefile "$body"
   out=$(input "$TMPDIR/Makefile" | run_hook 2>/dev/null); code=$?
-  [ "$code" = 0 ] && [ -z "$out" ] && [ ! -s "$FAKE_LOG" ] && pass "extensionless non-image passes ($(printf '%.6s' "$body"))" || fail "extensionless non-image entered the hook (code=$code out=$out)"
+  [ "$code" = 0 ] && [ -z "$out" ] && [ ! -s "$FAKE_LOG" ] && pass "extensionless non-image passes ($(printf '%.7s' "$body"))" || fail "extensionless non-image entered the hook (code=$code out=$out)"
 done
+# The PDF body above really holds %PDF bytes (review: a bare % in the printf format wrote nothing).
+noext Makefile '%%PDF-1.4\n'
+[ "$(head -c 4 "$TMPDIR/Makefile")" = "%PDF" ] && pass "extensionless PDF fixture holds PDF bytes" || fail "extensionless PDF fixture: $(od -c "$TMPDIR/Makefile" | head -1)"
+# The other HEIF brands are sniffed too.
+for br in heix hevc hevx mif1 msf1; do
+  noext blob "\000\000\000\030ftyp${br}xxxx"
+  o=$(input "$TMPDIR/blob" | FAKE_EXIT=1 run_hook 2>/dev/null); denied "binary failure, extensionless HEIF brand $br"
+done
+# A FIFO with no extension is not opened: the hook passes at once instead of blocking on it.
+fresh; mkfifo "$TMPDIR/pipe"
+input "$TMPDIR/pipe" | run_hook >"$TMPDIR/fifo.out" 2>/dev/null & hp=$!
+i=0; while kill -0 "$hp" 2>/dev/null && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+if kill -0 "$hp" 2>/dev/null; then
+  : > "$TMPDIR/pipe" & kill "$hp" 2>/dev/null; wait "$hp" 2>/dev/null; fail "extensionless FIFO blocked the hook"
+else
+  wait "$hp"; [ ! -s "$TMPDIR/fifo.out" ] && pass "extensionless FIFO passes without being opened" || fail "extensionless FIFO: $(cat "$TMPDIR/fifo.out")"
+fi
 fresh; printf 'hello\n' > "$TMPDIR/notes.md"; ln -s "$TMPDIR/notes.md" "$TMPDIR/README"
 out=$(input "$TMPDIR/README" | run_hook 2>/dev/null)
 [ -z "$out" ] && [ ! -s "$FAKE_LOG" ] && pass "extensionless link to a text file passes" || fail "extensionless link to text: $out"
