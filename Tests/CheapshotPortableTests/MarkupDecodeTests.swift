@@ -398,4 +398,78 @@ final class MarkupDecodeTests: XCTestCase {
         let masked = u("k [PRIVATE_KEY]\n")
         XCTAssertEqual(MarkupDecode.alignMasked(pem, masked)?[pem.count - 1] ?? nil, masked.count - 1)
     }
+
+    // MARK: - CHE-403: decode leaks found in the review of #140 (CHE-338), each leaked before its fix
+
+    /// Item 1: `&fjlig;` stands for ASCII `fj`, like the other names in the table.
+    func testFjligDecodes() {
+        XCTAssertEqual(MarkupDecode.decodeReferences("a&fjlig;b"), "afjb")
+        let tail = "abcde&fjlig;klmnopqrstuvwxyz0123456789abc"
+        let r = Redactor().redactMarkup("<p>token " + "gh" + "p_" + tail + "</p>", format: .markup)
+        XCTAssertFalse(r.text.contains("klmnopqrstuvwxyz"), r.text)
+        XCTAssertEqual(r.report.counts["GITHUB_PAT"], 1, r.text)
+    }
+
+    /// Item 2: a soft hyphen renders as nothing (unless a line breaks there), so it goes from
+    /// every view, written as a reference or raw.
+    func testSoftHyphenGoes() {
+        XCTAssertEqual(MarkupDecode.decodeReferences("a&shy;b&#173;c&#xAD;d\u{AD}e&shyf"), "abcdef")
+        XCTAssertEqual(MarkupDecode.renderedText("A\u{AD}B"), "AB")
+        assertNoKey("<p>AKIA&shy;IOSF\(Self.body)</p>", .markup, keys: 1)
+        assertNoKey("<p>AKIA&#173;IOSF\(Self.body)</p>", .markup, keys: 1)
+        assertNoKey("<p>AKIA&#xad;IOSF\(Self.body)</p>", .markup, keys: 1)
+        assertNoKey("<p>AKIA\u{AD}IOSF\(Self.body)</p>", .markup, keys: 1)
+    }
+
+    /// Item 3: a key split by markup whose first half is glued to a word before it (through an
+    /// inline tag, a comment, or a block tag that the joined view removes) is found, and the
+    /// tags around it stay.
+    func testSplitKeyGluedToTheWordBefore() {
+        assertNoKey("<p><span>ID</span>AKIA<b></b>IOSF\(Self.body)</p>", .markup, keys: 1)
+        assertNoKey("<p>ID<!-- x -->AKIA<b></b>IOSF\(Self.body)</p>", .markup, keys: 1)
+        assertNoKey("<table><tr><td>ID</td><td>AKIA<div></div>IOSF\(Self.body)</td></tr></table>", .markup, keys: 1)
+        assertNoKey("<p>user<i>AKIA</i>IOSF\(Self.body)</p>", .markup, keys: 1)
+        XCTAssertEqual(Redactor().redactMarkup("<p><span>ID</span>AKIA<b></b>IOSF\(Self.body)</p>", format: .markup).text,
+                       "<p><span>ID</span>[AWS_KEY]<b></b></p>")
+        // A space before the first half was already caught by the joined view: unchanged.
+        XCTAssertEqual(Redactor().redactMarkup("<p> AKIA<div></div>IOSF\(Self.body)</p>", format: .markup).text, " [AWS_KEY]")
+    }
+
+    /// Item 4: a tag still open at the end of the file, and a key split between a quoted
+    /// attribute value and the body. A browser shows neither as one word, but a model reading
+    /// the output reads both halves.
+    func testTagOpenAtEOFAndAttributeToBodySplit() {
+        assertNoKey("<p>AKIA<b IOSF\(Self.body)\n", .markup, keys: 1)
+        assertNoKey("<p>AKIA</b IOSF\(Self.body)", .markup, keys: 1)
+        assertNoKey("<input type=\"hidden\" value=\"AKIA\"><span>IOSF\(Self.body)</span>", .markup, keys: 1)
+        assertNoKey("<p>AKIA<span title='IOSF\(Self.body)'></span></p>", .markup, keys: 1)
+        XCTAssertEqual(
+            Redactor().redactMarkup("<input type=\"hidden\" value=\"AKIA\"><span>IOSF\(Self.body)</span>", format: .markup).text,
+            "<input type=\"hidden\" value=\"[AWS_KEY]\"><span></span>")
+    }
+
+    /// Item 5, as documented on `redactMarkup`: the report counts a mask that only an earlier
+    /// view made, even when the view that wins does not show that text at all.
+    func testReportCountsAMaskTheWinningViewDrops() {
+        let mail = "jane.doe" + "@" + "example.com"
+        let r = Redactor().redactMarkup("<p><!-- \(mail) --></p><p>AKIA<b></b>IOSF\(Self.body)</p>", format: .markup)
+        XCTAssertEqual(r.text, "\n\n\n[AWS_KEY]\n")
+        XCTAssertEqual(r.report.counts["EMAIL"], 1)
+        XCTAssertEqual(r.report.counts["AWS_KEY"], 1)
+    }
+
+    /// CHE-289 holds for the split views' runs too: ``MarkupDecode/textUnits(_:)`` reads a file
+    /// of unclosed comments or unclosed tags in one pass, as the rendered views do.
+    func testTextUnitsReadUnclosedOpenersInLinearTime() {
+        let cases: [(String, [String])] = [
+            (String(repeating: "<!--", count: 20_000) + "AKIA", ["AKIA"]),
+            (String(repeating: "<a", count: 20_000), []),
+        ]
+        for (src, want) in cases {
+            var units: [MarkupDecode.TextUnit] = []
+            let t = seconds { units = MarkupDecode.textUnits(src) }
+            XCTAssertEqual(units.map(\.text), want)
+            XCTAssertLessThan(t, Self.linearBound, "textUnits took \(t) s")
+        }
+    }
 }

@@ -283,6 +283,104 @@ public enum MarkupDecode {
         "strong", "sub", "sup", "time", "tt", "u", "var", "wbr",
     ]
 
+    /// A run of text in markup source, for the split views (CHE-403): where it sits in the
+    /// source, in Unicode scalars, and what it reads as, references decoded.
+    struct TextUnit: Equatable {
+        var range: Range<Int>
+        var text: String
+    }
+
+    /// The source cut into the runs of text between its markup, read as ``renderedText(_:separated:breakMark:)``
+    /// reads it: comments, CDATA markers and tags are markup, CDATA content is text. Two places
+    /// it reads more text than a browser shows, because a model reading the output sees them:
+    /// a quoted attribute value with no tag in it is a run of its own (`value="AKIA..."`), and a
+    /// tag still open at the end of the file (no `>` after it) is markup only up to its name and
+    /// the space after it, so what follows (`<b IOSF...`) is text. A run that decodes to nothing
+    /// is left out; ``viewBreak`` in a run reads as a line break.
+    static func textUnits(_ text: String) -> [TextUnit] {
+        let u = Array(text.unicodeScalars)
+        var units: [TextUnit] = []
+        var start = 0
+        func cut(_ end: Int) {
+            guard end > start else { return }
+            let t = decodeReferencesToFixedPoint(String(String.UnicodeScalarView(u[start..<end])))
+            if !t.isEmpty { units.append(TextUnit(range: start..<end, text: t.replacingOccurrences(of: viewBreak, with: "\n"))) }
+        }
+        // As in renderedText (CHE-289): each closer is looked for once and remembered, so a file
+        // of unclosed openers is read in one pass.
+        var commentClose = Finder("-->"), commentBang = Finder("--!>")
+        var tags = TagScanner(count: u.count)
+        var i = 0
+        while i < u.count {
+            guard u[i] == "<" else { i += 1; continue }
+            if starts(u, at: i, with: "<!--") {
+                // As in renderedText: the first `-->` or `--!>` closes it; none, and only the `<!--` goes.
+                cut(i)
+                let j = i + 4
+                if starts(u, at: j, with: ">") { i = j + 1 } else if starts(u, at: j, with: "->") { i = j + 2 } else {
+                    let close = commentClose.next(u, from: j).map { $0 + 3 }
+                    let bang = commentBang.next(u, from: j).map { $0 + 4 }
+                    i = [close, bang].compactMap { $0 }.min() ?? j
+                }
+                start = i
+                continue
+            }
+            if starts(u, at: i, with: "<![CDATA[") {
+                cut(i)
+                start = i + 9
+                let close = find(u, from: start, "]]>")
+                cut(close ?? u.count)
+                i = close.map { $0 + 3 } ?? u.count
+                start = i
+                continue
+            }
+            if i + 1 < u.count, isTagStart(u[i + 1]) {
+                cut(i)
+                if let end = tags.end(u, from: i) {
+                    for value in plainValues(u, from: i, to: end) { start = value.lowerBound; cut(value.upperBound) }
+                    i = end
+                } else {
+                    var j = i + 1
+                    if j < u.count && u[j] == "/" { j += 1 }
+                    while j < u.count, isAlnum(u[j]) { j += 1 }
+                    while j < u.count, isMarkupSpace(u[j]) { j += 1 }
+                    i = j
+                }
+                start = i
+                continue
+            }
+            i += 1
+        }
+        cut(u.count)
+        return units
+    }
+
+    /// Where the quoted attribute values of the tag in `u[from..<to]` sit, quote marks left out,
+    /// when no tag starts inside them (those are ``markupValues(_:from:to:)``). Quoted right after
+    /// `=`, with the quote closing inside the tag, as ``TagScanner/end(_:from:)`` reads it.
+    private static func plainValues(_ u: [Unicode.Scalar], from: Int, to: Int) -> [Range<Int>] {
+        var values: [Range<Int>] = []
+        var j = from + 1
+        var lastNonSpace: Unicode.Scalar = "<"
+        while j < to {
+            let c = u[j]
+            if (c == "\"" || c == "'") && lastNonSpace == "=" {
+                guard let close = u[(j + 1)..<to].firstIndex(of: c) else { break }
+                if !((j + 1)..<close).contains(where: { k in u[k] == "<" && k + 1 < close && isTagStart(u[k + 1]) }) {
+                    values.append((j + 1)..<close)
+                }
+                lastNonSpace = c; j = close + 1; continue
+            }
+            if !isMarkupSpace(c) { lastNonSpace = c }
+            j += 1
+        }
+        return values
+    }
+
+    static func isMarkupSpace(_ c: Unicode.Scalar) -> Bool {
+        c == " " || c == "\t" || c == "\n" || c == "\r" || c == "\u{0C}"
+    }
+
     static func decodeReferencesToFixedPoint(_ s: String, keepMarkup: Bool = false) -> String {
         var cur = s
         for _ in 0..<3 {
@@ -294,7 +392,8 @@ public enum MarkupDecode {
     }
 
     /// Named references that decode to an ASCII character (the ones a secret can be written
-    /// with), plus the space-like `nbsp`. Names are case-sensitive, as in HTML.
+    /// with, `fjlig` to two), plus the space-like `nbsp` and the soft hyphen `shy`, which renders
+    /// as nothing. Names are case-sensitive, as in HTML.
     static let named: [String: String] = [
         "Tab": "\t", "NewLine": "\n", "excl": "!", "quot": "\"", "QUOT": "\"", "num": "#",
         "dollar": "$", "percnt": "%", "amp": "&", "AMP": "&", "apos": "'", "lpar": "(", "rpar": ")",
@@ -304,10 +403,10 @@ public enum MarkupDecode {
         "rbrack": "]", "Hat": "^", "lowbar": "_", "UnderBar": "_", "grave": "`",
         "DiacriticalGrave": "`", "lcub": "{", "lbrace": "{", "verbar": "|", "vert": "|",
         "VerticalLine": "|", "rcub": "}", "rbrace": "}", "nbsp": "\u{00A0}",
-        "NonBreakingSpace": "\u{00A0}",
+        "NonBreakingSpace": "\u{00A0}", "fjlig": "fj", "shy": "",
     ]
     /// The names a browser still decodes with no `;` after them.
-    static let legacyNoSemicolon: Set<String> = ["amp", "AMP", "lt", "LT", "gt", "GT", "quot", "QUOT", "nbsp"]
+    static let legacyNoSemicolon: Set<String> = ["amp", "AMP", "lt", "LT", "gt", "GT", "quot", "QUOT", "nbsp", "shy"]
 
     /// One pass of reference decoding: `&#65;`, `&#x41;` (either with no `;` and with leading
     /// zeros, as browsers accept), and the named references above. A legacy name with no `;`
@@ -315,16 +414,23 @@ public enum MarkupDecode {
     ///
     /// `keepMarkup` writes a decoded `<`, `>`, `"` or `'` back as a reference
     /// (``decodedSource(_:)``), so decoding never adds a tag or ends an attribute value.
+    ///
+    /// A soft hyphen (U+00AD), raw or as a reference, goes: a browser shows it only where it
+    /// breaks a line, so `AKIA&shy;IOSF...` reads as one word.
     static func decodeReferences(_ s: String, keepMarkup: Bool = false) -> String {
-        guard s.contains("&") else { return s }
+        guard s.contains("&") || s.unicodeScalars.contains(softHyphen) else { return s }
         let u = Array(s.unicodeScalars)
         var out = String.UnicodeScalarView()
         func put(_ c: Unicode.Scalar) {
+            if c == softHyphen { return }
             if keepMarkup, let e = markupEscape[c] { out.append(contentsOf: e.unicodeScalars) } else { out.append(c) }
         }
         var i = 0
         while i < u.count {
-            guard u[i] == "&", i + 1 < u.count else { out.append(u[i]); i += 1; continue }
+            guard u[i] == "&", i + 1 < u.count else {
+                if u[i] != softHyphen { out.append(u[i]) }
+                i += 1; continue
+            }
             if u[i + 1] == "#" {
                 // Numeric: decimal, or hex after x/X. Greedy over the digits, like a browser.
                 var j = i + 2
@@ -366,6 +472,8 @@ public enum MarkupDecode {
         }
         return String(out)
     }
+
+    private static let softHyphen: Unicode.Scalar = "\u{00AD}"
 
     private static func digit(_ c: Unicode.Scalar, hex: Bool) -> UInt32? {
         switch c.value {
@@ -750,10 +858,44 @@ extension Redactor {
     /// of the source (it writes decoded `<`, `>` and quotes back as references), so the rendered
     /// views see the same structure the source has. In the output a mark is a line break.
     ///
+    /// HTML and XML get two more views last, the split views (CHE-403), for a key the views above
+    /// cannot see: one whose first half is glued to the word before it (`<span>ID</span>AKIA<b></b>IOSF...`
+    /// renders as `IDAKIAIOSF...`, where a rule anchored on a word boundary finds nothing), one
+    /// split between a quoted attribute value and the body, and one split by a tag left open at
+    /// the end of the file. See ``splitViewEdits(_:shown:)``. When they mask text the output above
+    /// still shows, the masks go into the source (tags kept) and the views above run again on it.
+    /// Not covered: a key split in three or more pieces after a glued word, and a half in an
+    /// unquoted attribute value.
+    ///
     /// When no view finds anything new, the result is the source pass, unchanged. Each view is
     /// built from already redacted text, so a secret masked earlier stays masked, and the report
     /// counts each find once: the source pass's counts plus each view's new ones.
+    ///
+    /// The report counts every mask a view made, including one the output does not show: a view
+    /// that wins replaces the text of the views before it, so an email masked in a comment by the
+    /// source pass counts as `EMAIL` even when the rendered text, which drops comments, is the
+    /// output (`<p><!-- jane.doe@... --></p><p>AKIA<b></b>IOSF...</p>` comes out as
+    /// `\n\n\n[AWS_KEY]\n` with one `EMAIL` and one `AWS_KEY`). A caller must not read the counts
+    /// as the number of placeholders in the text.
     public func redactMarkup(_ input: String, format: MarkupDecode.Format) -> (text: String, report: RedactionReport) {
+        let pass = redactMarkupViews(input, format: format)
+        guard format == .markup, let split = splitViewEdits(pass.source, shown: pass.text) else {
+            return (pass.text, pass.report)
+        }
+        // The split views' masks are in the source now; the views run again on it. Their counts
+        // replace the first run's rendered counts, which counted finds the second run makes again.
+        let again = redactMarkupViews(split.text, format: .markup)
+        var report = pass.sourceReport
+        for (k, v) in split.counts { report.counts[k, default: 0] += v }
+        for (k, v) in again.report.counts { report.counts[k, default: 0] += v }
+        return (again.text, report)
+    }
+
+    /// The source pass and the decoded views of ``redactMarkup(_:format:)``, without the split
+    /// views. `source` is the source as the rendered views read it (the decoded source when that
+    /// found something, else the source pass), and `sourceReport` the counts up to that point.
+    private func redactMarkupViews(_ input: String, format: MarkupDecode.Format)
+        -> (text: String, report: RedactionReport, source: String, sourceReport: RedactionReport) {
         var (current, report) = redact(input)
         var output = current
         /// The view redacted, when that masks something; its counts go into the report.
@@ -778,7 +920,8 @@ extension Redactor {
             bookmarks = view.bookmarks
             marks = view.marks
         }
-        guard separatedView != current else { return (output, report) }
+        let source = current, sourceReport = report
+        guard separatedView != current else { return (output, report, source, sourceReport) }
         var separated = separatedView
         if let masked = found(separatedView) {
             separated = masked
@@ -800,6 +943,79 @@ extension Redactor {
             let readerJoined = readerSeparated.replacingOccurrences(of: mark, with: "")
             if readerJoined != readerSeparated, let masked = found(readerJoined) { output = masked }
         }
-        return (output, report)
+        return (output, report, source, sourceReport)
+    }
+
+    /// The split views (CHE-403) of `source`, markup source the rendered views have already read;
+    /// `shown` is their output. Nil when they mask nothing new.
+    ///
+    /// The source is cut into runs of text (``MarkupDecode/textUnits(_:)``). Where two runs meet
+    /// word to word (no space on either side), the first view joins every other meeting and the
+    /// second view the rest; every other place between runs is a ``MarkupDecode/viewBreak``. So
+    /// each joined pair is read on its own, starting on a word boundary, and every meeting is
+    /// joined in one of the two views. A pair whose redaction masks text that `shown` still has
+    /// is written back into the source: its masked text, written so it cannot add a tag or end an
+    /// attribute value, in place of the first run, and nothing in place of the second. Tags and
+    /// comments stay. A pair the views before already masked is left as they wrote it.
+    private func splitViewEdits(_ source: String, shown: String) -> (text: String, counts: [String: Int])? {
+        let mark = MarkupDecode.viewBreak
+        let shownDecoded = MarkupDecode.decodeReferencesToFixedPoint(shown)
+        var text = source
+        var counts: [String: Int] = [:]
+        for parity in 0..<2 {
+            let units = MarkupDecode.textUnits(text)
+            guard let first = units.first else { return nil }
+            // Each segment is one run, or two runs joined where they meet word to word.
+            var segments: [[Int]] = [[0]]
+            var meeting = 0
+            var previous = first.text.unicodeScalars.last ?? " "
+            for k in 1..<max(1, units.count) {
+                let next = units[k].text.unicodeScalars
+                let wordToWord = !MarkupDecode.isMarkupSpace(previous) && !MarkupDecode.isMarkupSpace(next.first ?? " ")
+                previous = next.last ?? " "
+                if wordToWord {
+                    meeting += 1
+                    if meeting % 2 == parity { segments[segments.count - 1].append(k); continue }
+                }
+                segments.append([k])
+            }
+            let texts = segments.map { $0.map { units[$0].text }.joined() }
+            let view = texts.joined(separator: mark)
+            let masked = redact(view).text
+            guard masked != view else { continue }
+            let maskedParts = masked.components(separatedBy: mark)
+            guard maskedParts.count == texts.count else { continue }
+            var edits: [(range: Range<Int>, text: String)] = []
+            for (n, segment) in segments.enumerated() where maskedParts[n] != texts[n] {
+                // Redacted alone, so its counts are this segment's own.
+                let (alone, more) = redact(texts[n])
+                guard alone != texts[n] else { continue }
+                // New only when the output above still shows the longer piece of what was masked,
+                // cut where the two runs meet; a piece too short to look for counts as shown.
+                let s = Array(texts[n].unicodeScalars), m = Array(alone.unicodeScalars)
+                var head = 0
+                while head < min(s.count, m.count), s[head] == m[head] { head += 1 }
+                var tail = 0
+                while tail < min(s.count, m.count) - head, s[s.count - 1 - tail] == m[m.count - 1 - tail] { tail += 1 }
+                let cutAt = segment.count == 2 ? units[segment[0]].text.unicodeScalars.count : s.count
+                let end = s.count - tail
+                let pieces = [head..<max(head, min(cutAt, end)), max(head, cutAt)..<max(max(head, cutAt), end)]
+                let longest = pieces.max { $0.count < $1.count } ?? head..<end
+                let piece = String(String.UnicodeScalarView(s[longest]))
+                guard piece.unicodeScalars.count < 4 || shown.contains(piece) || shownDecoded.contains(piece) else { continue }
+                for (k, v) in more.counts { counts[k, default: 0] += v }
+                var escaped = ""
+                for c in alone.unicodeScalars { escaped += MarkupDecode.markupEscape[c] ?? String(c) }
+                edits.append((units[segment[0]].range, escaped))
+                for k in segment.dropFirst() { edits.append((units[k].range, "")) }
+            }
+            guard !edits.isEmpty else { continue }
+            var u = Array(text.unicodeScalars)
+            for edit in edits.sorted(by: { $0.range.lowerBound > $1.range.lowerBound }) {
+                u.replaceSubrange(edit.range, with: Array(edit.text.unicodeScalars))
+            }
+            text = String(String.UnicodeScalarView(u))
+        }
+        return counts.isEmpty ? nil : (text, counts)
     }
 }
