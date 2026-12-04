@@ -53,7 +53,9 @@ public struct Rule: Sendable {
         // split a redacted line, and with `--json` the line count and the text stopped matching.
         // `RuleFile` refuses such a name with an error before it gets here; this covers a library
         // caller. Replacing, not refusing, keeps the rule redacting. A plain name is unchanged.
-        self.name = name.allSatisfy(Self.isPlainNameCharacter)
+        // An empty name becomes `_`: `[]` is not the already-redacted shape, so a later rule
+        // could redact the placeholder again.
+        self.name = name.isEmpty ? "_" : name.allSatisfy(Self.isPlainNameCharacter)
             ? name : String(name.map { Self.isPlainNameCharacter($0) ? $0 : "_" })
         self.pattern = pattern; self.options = options; self.validator = validator
         self.retryShorter = retryShorter; self.replacesCaptureGroup = replacesCaptureGroup

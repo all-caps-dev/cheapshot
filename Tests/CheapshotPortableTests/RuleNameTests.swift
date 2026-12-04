@@ -17,6 +17,7 @@ final class RuleNameTests: XCTestCase {
             ("A]B", "A_B"),             // would end the placeholder early
             ("my rule", "my_rule"),
             ("über", "_ber"),
+            ("", "_"),                  // `[]` is not the already-redacted shape
         ]
         for (raw, want) in cases {
             XCTAssertEqual(Rule(name: raw, pattern: "x").name, want, "name \(raw.debugDescription)")
