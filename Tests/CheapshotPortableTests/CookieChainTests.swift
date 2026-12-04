@@ -505,6 +505,17 @@ final class CookieChainTests: XCTestCase {
                        "curl -H 'Cookie: uid=\"[SECRET]\"[SECRET]' https://example.com/x")
         XCTAssertEqual(redact("curl -H 'Cookie: uid=\"\(a) \(b); t=\"\(g) \(d)' -X POST api.example.com/login"),
                        "curl -H 'Cookie: uid=\"[SECRET]\"[SECRET]' -X POST api.example.com/login")
+        // A first value the validator refuses (short, empty, words) still lets the second be judged
+        // (Neon review); a refused second value still stays.
+        XCTAssertEqual(redact("Cookie: a=\"1; t=\"\(g) \(d)"), "Cookie: a=\"1; t=\"[SECRET]")
+        XCTAssertEqual(redact("Cookie: a=\"; t=\"\(g) \(d)"), "Cookie: a=\"; t=\"[SECRET]")
+        XCTAssertEqual(redact("Cookie: msg=\"hello world; t=\"\(g) \(d)"), "Cookie: msg=\"[SECRET]\"[SECRET]")
+        XCTAssertEqual(redact("Cookie: a=\"1; t=\"\(g) \(d)\""), "Cookie: a=\"1; t=\"[SECRET]\"")
+        XCTAssertEqual(redact("Cookie: a=\"1; t=\"hello world"), "Cookie: a=\"1; t=\"hello world")
+        // A doubled opening quote on the second pair (CHE-146 item 6's `sid="" <v>`; Neon review).
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t=\"\" \(g) \(d)"), "Cookie: uid=\"[SECRET]\"\" [SECRET]")
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t=\"\"\(g) \(d)"), "Cookie: uid=\"[SECRET]\"\"[SECRET]")
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t=\"\"; c=1"), "Cookie: uid=\"[SECRET]\"\"; c=1")
     }
 
     /// A `,` inside a value in an assignment cue's region (bot review): rule 13 stops the value at

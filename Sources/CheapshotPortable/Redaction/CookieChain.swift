@@ -1258,10 +1258,12 @@ public enum CookieChain {
                         // (`sid="<v> <v>; b="<v2> <v3>`, both closing quotes dropped). The head
                         // ends in `; b=`, so the text after that quote is b's value: an accepted
                         // one is a hit up to rule 6f's tail end. Only a hit is added; the reading
-                        // goes on below as before, so nothing hidden before shows now.
-                        if quotedAccepted, !(cutAccepted && cueInside < i1), endsWithPairName(i0, i1) {
+                        // goes on below as before, so nothing hidden before shows now. The head need
+                        // not be accepted itself (`a="1; t="<v> <v>`: Neon review); a doubled opening
+                        // quote is skipped as CHE-146 item 6 skips it (`t="" <v>`).
+                        if !(cutAccepted && cueInside < i1), endsWithPairName(i0, i1) {
                             var t0 = i1 + 1
-                            while t0 < n, isInlineWS(u[t0]) { t0 += 1 }
+                            while t0 < n, isInlineWS(u[t0]) || u[t0] == dq { t0 += 1 }
                             let stop = nextCueStart(t0)
                             var t1 = t0
                             while t1 < stop, !isLineBreak(u[t1]), u[t1] != semi {
