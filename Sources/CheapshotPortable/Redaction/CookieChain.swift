@@ -202,15 +202,25 @@ import Foundation
 ///       the word's first `b` a tight pair (as below) opens a one-word region (`-bsid=<v>`,
 ///       `-sSLbsid=<v>`, `-b_ga=<v>`, and `-b-sid=<v>`, where the name may start with `-`), unless
 ///       one of curl's value-taking short flags (`-o`, `-d`, `-H`, `-u` and the rest) comes before
-///       that `b`, and unless an unquoted `|`, `&&` or `;` came between `curl` and the word
-///       (`curl -O <url> && go test -bench=<v>` stays; a doubt about the quoting
+///       that `b`, and unless an unquoted `|`, `&&`, `;` or background `&` came between `curl`
+///       and the word (`curl -O <url> && go test -bench=<v>` stays; a doubt about the quoting
 ///       around a separator keeps the reading on, and a quote open on a line that is not blank
-///       stays open past its end). CHE-402: the name may start with `^`, `[`, `:` or a backtick
+///       stays open past its end). CHE-402: a `&` glued to a word (`curl <url>&&tool`, `&tool`)
+///       separates too, but not one inside a word (`?a=1&b=2`) or a redirect (`2>&1`, `&>log`);
+///       nor does any of them once a shell quote opened or closed since `curl` (its parity may be
+///       wrong). A `curl` inside a quote that opened outside curl's command (`sh -c '... curl
+///       ... | tool -bx=<v>'`) also ends at that quote's `|`, `&&` or background `&`, unless any
+///       other quoting unit (the other quote, `\`, a backtick, `$`, `^`, `(`) came inside that
+///       quote. `curl/` or `curl\` is a directory in a path, not the command, unless `curl` came
+///       as any text earlier on the line; `curl` right after cmd's `>&<digit>` is the command.
+///       CHE-402: the name may start with `^`, `[`, `:` or a backtick
 ///       (`-b^sid=<v>`); the whole flag word may be quoted (`"-bsid=<v>; t=<v2>"`, then the
 ///       region is rule 13b's for that quote); the flag may end its line with `\` (`-b\⏎sid=<v>`,
 ///       read as a value after SP+ is); and the attached word's region, and one after `\` and
 ///       a line break, also ends at an unquoted `|` (`-bsid=<v>|jq .`). curl's no-value short flags that are not letters (`0` to `4`, `6`, `#`, `:`)
-///       count as letters in a short-flag word (`-s4bsid=<v>`, `-4b '<pairs>'`). These CHE-199 cues are a second cue list, read on its own and
+///       count as letters in a short-flag word (`-s4bsid=<v>`, `-4b '<pairs>'`), only in curl's
+///       own simple command as cmd reads it: `;` does not end it there, while `|`, `&&` and a
+///       background `&` do, unless a quote opened or closed since `curl` (CHE-402). These CHE-199 cues are a second cue list, read on its own and
 ///       unioned, so they never cut a region the first list reads. Without `curl`, only a lone `-b` and
 ///       SP+ counts, the value must be quoted, and it must open with a tight pair (1 to 256 name units, none of
 ///       `/ : ? @ \ ' $ ( ) [ ] { } < >`, the first not `-`, then `=` not followed by `=`).
@@ -464,7 +474,7 @@ public enum CookieChain {
         // reads (`("Cookie", "note='' -bsid=` keeps main's hit): differential fuzz, case 49834.
         var source: [NSRange] = []
         for attached in [false, true] {
-            let (all, kept) = sourceCues(in: u, attached: attached)
+            let (all, kept, keptWord) = sourceCues(in: u, attached: attached)
             if all.isEmpty { continue }
             // Two readings, unioned, so each can only add: `all` cuts a region at the next cue (a
             // later flag on the line is always read), `kept` lets a quoted value hold a flag whole.
@@ -472,6 +482,10 @@ public enum CookieChain {
             // (`curl -b "a=1"&& curl --cookie "sid=<v>"`, or a quote that never closes).
             source = union(source, union(union(looseRanges(u, all), looseRanges(u, kept)),
                                          union(jsonRanges(u, all), jsonRanges(u, kept))))
+            // A third, only when it differs: `kept` as main built it (see sourceCues).
+            if !keptWord.isEmpty {
+                source = union(source, union(looseRanges(u, keptWord), jsonRanges(u, keptWord)))
+            }
         }
         return union(loose, source)
     }
@@ -813,7 +827,7 @@ public enum CookieChain {
     /// lists rules 1 to 11 or rule 13 read.
     /// `attached` adds CHE-199's cues: the attached `-bsid=<v>` and curl's digit and symbol
     /// flags in a short-flag cluster. Without it the list is main's; the caller reads both.
-    private static func sourceCues(in u: [UInt16], attached: Bool) -> (all: [Cue], kept: [Cue]) {
+    private static func sourceCues(in u: [UInt16], attached: Bool) -> (all: [Cue], kept: [Cue], keptWord: [Cue]) {
         var out: [Cue] = []
         let n = u.count
         let word = Array("cookie".utf16), curl = Array("curl".utf16)
@@ -823,8 +837,6 @@ public enum CookieChain {
         func isASCIILetter(_ x: UInt16) -> Bool { (x >= 0x41 && x <= 0x5A) || (x >= 0x61 && x <= 0x7A) }
         // curl's no-value short flags that are not letters: `-0` to `-4`, `-6`, `-#`, `-:`.
         let curlOtherFlags = Set("012346#:".utf16)
-        /// A unit of a curl short-flag word (a letter, or one of curl's other short flags).
-        func isCurlFlagUnit(_ x: UInt16) -> Bool { isASCIILetter(x) || (attached && curlOtherFlags.contains(x)) }
         /// `u[i..<i+w.count]` is `w` exactly (ASCII, case as given).
         func at(_ i: Int, _ w: [UInt16]) -> Bool {
             guard i >= 0, i + w.count <= n else { return false }
@@ -897,8 +909,16 @@ public enum CookieChain {
         }
         var curlInCommand = false   // `curl` seen earlier in this command (14a's bare `-b`)
         // CHE-199's attached reading also needs `curl` in the same simple command: an unquoted
-        // `|`, `&&` or `;` ends it (`curl ... && go test -bench=<v>` stays: Fable review).
+        // `|`, `&&`, `;` or background `&` ends it (`curl ... && go test -bench=<v>` stays: Fable review).
         var curlInSimple = false
+        // CHE-402: the same, as cmd reads it, where `;` ends nothing (`curl <url>; tool -4b '<v>'`
+        // may all be curl's command there). The new readings below go by this one.
+        var curlInCmdSimple = false
+        // CHE-402: a shell quote opened or closed since the last `curl`. Its parity may be wrong (a
+        // stray `'`), so a later `|`, `&&` or `&` may sit inside a quote: a doubt for the new readings.
+        var quoteSinceCurl = false
+        // CHE-402: `curl` as text anywhere earlier on the line (`2>&1curl`: cmd reads a `curl` there).
+        var curlTextOnLine = false
         var shellQuote: UInt16 = 0  // the shell quote open on this line (`'` or `"`; 0: none)
         var escaped = false         // the unit before was an escape (`\`)
         var ansiQuote = false       // the open `'` is ANSI-C quoting (`$'...'`), where `\` escapes
@@ -906,6 +926,17 @@ public enum CookieChain {
         var inBackticks = false     // an unquoted backtick is open (a substitution, or PowerShell's escape)
         var lastOnLine: UInt16 = 0  // the line's last unit that is not SP so far (0: none)
         var spaceBeforeLast = false // that unit starts a word (line start or SP before it)
+        // CHE-402: a `curl` that starts inside a quote (`bash -c "curl ..."`), where the quote
+        // opened outside curl's simple command. Its separators end that inner command, unless
+        // other quoting came anywhere inside that quote so far (`innerDoubt`).
+        var outerSimpleAtOpen = false
+        var innerCurl = false
+        var innerDoubt = false
+        /// A unit of a curl short-flag word: a letter, or (CHE-199, only in curl's own simple
+        /// command as cmd reads it, CHE-402) one of curl's other short flags.
+        func isCurlFlagUnit(_ x: UInt16) -> Bool {
+            isASCIILetter(x) || (attached && curlInCmdSimple && curlOtherFlags.contains(x))
+        }
         var i = 0
         while i < n {
             let c = u[i]
@@ -927,8 +958,10 @@ public enum CookieChain {
                     if carried, !continues {
                         inSubst = true
                     } else if !continues {
-                        curlInCommand = false; curlInSimple = false
+                        curlInCommand = false; curlInSimple = false; curlInCmdSimple = false
+                        quoteSinceCurl = false; curlTextOnLine = false
                         shellQuote = 0; ansiQuote = false; inSubst = false; inBackticks = false
+                        innerCurl = false
                     }
                     lastOnLine = 0
                     escaped = false
@@ -949,7 +982,14 @@ public enum CookieChain {
             if escaped {
                 escaped = false
             } else if shellQuote != 0 {
-                if c == shellQuote { shellQuote = 0; ansiQuote = false }
+                // CHE-402: any unit inside the quote that changes quoting (the other quote, `\`, a
+                // backtick, `$`, `^`, `(`) is a doubt for the rest of this quote, a later inner
+                // `curl` included (a `'` before it may still be open as the inner shell reads it).
+                if c != shellQuote,
+                   c == (shellQuote == sq ? dq : sq) || c == backslash || c == backtick || c == dollar || c == 0x5E || c == 0x28 {
+                    innerDoubt = true
+                }
+                if c == shellQuote { shellQuote = 0; ansiQuote = false; innerCurl = false; quoteSinceCurl = true }
                 else if c == backslash, ansiQuote { escaped = true; inSubst = true }
                 else if c == backslash, shellQuote == dq {
                     escaped = true
@@ -960,9 +1000,21 @@ public enum CookieChain {
                 // the closing `"`).
                 else if c == backtick, shellQuote == dq { inSubst = true }
                 else if c == 0x28, shellQuote == dq, i > 0, u[i - 1] == dollar { inSubst = true }
+                // The inner `curl` and this separator share their quoting, whatever the real
+                // parity: either both are unquoted (the separator ends curl's command) or both are
+                // inside one quote (an inner shell splits there, or curl is only text). Not `;`:
+                // cmd reads `'` as text and does not split there. Not after `>` (bash's `>|`).
+                else if innerCurl, !innerDoubt, !inSubst, !(i > 0 && u[i - 1] == 0x3E),
+                        c == 0x7C || (c == 0x26 && ((i + 1 < n && u[i + 1] == 0x26) || ampSeparates(u, i))) {
+                    curlInSimple = false; curlInCmdSimple = false; innerCurl = false
+                }
             } else if c == sq || c == dq {
                 shellQuote = c
                 ansiQuote = c == sq && i > 0 && u[i - 1] == dollar
+                // As cmd reads it: a quote after `;` is still inside curl's command (review).
+                outerSimpleAtOpen = curlInCmdSimple
+                innerDoubt = false
+                quoteSinceCurl = true
             } else if c == backslash {
                 escaped = true
             } else if c == backtick {
@@ -975,16 +1027,40 @@ public enum CookieChain {
                 // Quotes inside a substitution nest on their own, so its end is not tracked: once
                 // one opens, separators stop counting for the rest of the line.
                 inSubst = true
-            } else if !inSubst, !inBackticks,
-                      c == 0x7C || c == semi || (c == 0x26 && i + 1 < n && u[i + 1] == 0x26) {
+            } else if !inSubst, !inBackticks, c == semi {
                 curlInSimple = false
+            } else if !inSubst, !inBackticks, c == 0x7C || (c == 0x26 && i + 1 < n && u[i + 1] == 0x26) {
+                curlInSimple = false
+                // Not bash's `>|` (a redirect) nor cmd's escaped `^|`, `^&&` (review).
+                if !quoteSinceCurl, !(i > 0 && (u[i - 1] == 0x3E || u[i - 1] == 0x5E)) { curlInCmdSimple = false }
+            } else if !inSubst, !inBackticks, !quoteSinceCurl, c == 0x26, ampSeparates(u, i) {
+                // CHE-402: a single `&` that runs the command in the background (`curl <url> &
+                // tool -bx=<v>`). One inside a word (`?a=1&b=2`) or a redirect (`2>&1`, `&>log`)
+                // changes nothing.
+                curlInSimple = false; curlInCmdSimple = false
             }
             // `curl` as a whole word in any case (`CURL`, `curl.exe`; not `libcurl`, `curl-config`).
-            if asciiLower(c) == curl[0], i + 4 <= n, (0..<4).allSatisfy({ asciiLower(u[i + $0]) == curl[$0] }),
-               !(i > 0 && (isASCIIWord(u[i - 1]) || u[i - 1] == minus)),
+            let curlText = asciiLower(c) == curl[0] && i + 4 <= n && (0..<4).allSatisfy({ asciiLower(u[i + $0]) == curl[$0] })
+            defer { if curlText { curlTextOnLine = true } }
+            // CHE-402: also right after cmd's handle redirect (`2>&1curl`), which takes one digit.
+            let afterHandle = i >= 3 && u[i - 1] >= 0x30 && u[i - 1] <= 0x39 && u[i - 2] == 0x26 && u[i - 3] == 0x3E
+            if curlText,
+               afterHandle || !(i > 0 && (isASCIIWord(u[i - 1]) || u[i - 1] == minus)),
                i + 4 >= n || !(isASCIIWord(u[i + 4]) || u[i + 4] == minus) {
+                // CHE-402: `curl/` or `curl\` (not a line continuation) is a directory in a path
+                // (`~/src/curl/build/tool`), not the command: main's bare `-b` reading keeps it,
+                // the CHE-199 readings do not. After `curl` as any text earlier on the line it still
+                // counts as before: cmd does not split at `;`, so `curl <url>; C:\curl\ -bx=<v>` may
+                // all be curl's command there.
+                let asDirectory = i + 4 < n && (u[i + 4] == 0x2F || (u[i + 4] == backslash && continuationEnd(i + 4) == nil))
+                // `quoteSinceCurl` is not cleared here: a `curl` inside a stretch whose quote
+                // parity is in doubt (`it's: curl -d 'see curl & x'`) may itself be quoted, so the
+                // doubt holds for the rest of the line (pre-push review).
+                if !asDirectory || curlTextOnLine {
+                    curlInSimple = true; curlInCmdSimple = true
+                }
+                if !asDirectory, shellQuote != 0, !outerSimpleAtOpen { innerCurl = true }
                 curlInCommand = true
-                curlInSimple = true
             }
             // 14a: `-b` and `--cookie` (`--cookie=` too), each starting a shell word. With `curl`
             // earlier in the command a short-flag cluster ending in `b` (`-sSLb`) counts too, the
@@ -1069,22 +1145,27 @@ public enum CookieChain {
         // 13a drops an assignment cue inside a header: cutting the region there would leave the
         // rest of the value in no region. Kept regions are disjoint, so this is linear. `all`
         // keeps every cue; the caller reads both and unions them.
-        // A bare word's drop span is main's (its first WS), not CHE-402's wider word: a quote
-        // opened in the word (`-b a=it's --cookie '...'`) must not drop a later quoted flag that
-        // only `kept` reads whole (pre-push review). The wider word is still read in both lists.
-        var kept: [Cue] = []
-        var keptEnd = 0
-        for cue in out where cue.start >= keptEnd {
-            kept.append(cue)
-            if cue.bareWord {
-                var e = cue.end
-                while e < n, !isLineBreak(u[e]), !isWS(u[e]) { e += 1 }
-                keptEnd = e
-            } else {
-                keptEnd = regionEnd(u, cue, limit: n)
+        // `keptWord` is the same list with main's bare-word end, the first WS: a quote opened in a
+        // bare word runs past later flags (`--cookie=a'b --cookie '...`), and dropping them would
+        // let a later cue in `all` cut their region short (differential fuzz, case 53080). Empty
+        // when it equals `kept`, so the caller reads it only when it differs.
+        var kept: [Cue] = [], keptWord: [Cue] = []
+        var keptEnd = 0, wordEnd = 0
+        for cue in out {
+            if cue.start >= keptEnd { kept.append(cue); keptEnd = regionEnd(u, cue, limit: n) }
+            if cue.start >= wordEnd {
+                keptWord.append(cue)
+                if cue.bareWord {
+                    var e = cue.end
+                    while e < n, !isWS(u[e]) { e += 1 }
+                    wordEnd = e
+                } else {
+                    wordEnd = regionEnd(u, cue, limit: n)
+                }
             }
         }
-        return (out, kept)
+        if keptWord.map(\.start) == kept.map(\.start) { keptWord = [] }
+        return (out, kept, keptWord)
     }
 
     /// Swift: rule 13, loose pairs, over the given cues (sorted by start and disjoint, as
@@ -1102,6 +1183,29 @@ public enum CookieChain {
         return union(out, [])
     }
 
+    /// CHE-402: the `&` at `p` (a single one, or the first of `&&`) is the shell's separator: no
+    /// `&`, `|`, `<`, `>`, backtick or `^` before it (a redirect such as `2>&1`, or an escape),
+    /// no `>` after it or its pair (`&>log`), and then SP, a line end, the text end, or a
+    /// lowercase command word of 1 to 16 units (`[a-z_-]`) followed by WS or the text end. Any
+    /// other `&` may be part of a value (`?a=1&b=2`, `-bsid=abc&tok=<v>`).
+    private static func ampSeparates(_ u: [UInt16], _ p: Int) -> Bool {
+        let n = u.count
+        guard p < n, u[p] == 0x26 else { return false }
+        if p > 0 {
+            switch u[p - 1] {
+            case 0x26, 0x7C, 0x3C, 0x3E, backtick, 0x5E: return false
+            default: break
+            }
+        }
+        var j = p + 1
+        if j < n, u[j] == 0x26 { j += 1 }
+        if j >= n || isSP(u[j]) || isLineBreak(u[j]) { return true }
+        if u[j] == 0x3E { return false }
+        let w = j
+        while j < n, j - w < 17, (u[j] >= 0x61 && u[j] <= 0x7A) || u[j] == 0x2D || u[j] == 0x5F { j += 1 }
+        return j > w && j - w <= 16 && (j >= n || isWS(u[j]))
+    }
+
     /// Swift: 13b, where a cue's region ends: the first line end before `limit` (the next cue's
     /// start), or the header's own closing quote Q (a Q with a backslash before it is an escaped
     /// quote inside the value, `"a=\"x\"; ..."`, and does not close); `limit` when neither.
@@ -1116,7 +1220,8 @@ public enum CookieChain {
             // starts a pipe: one with no backtick or `^` before it (PowerShell's and cmd's
             // escapes) and SP or a lowercase command word after it (`|jq .`, `| tee x`). Any
             // other `|` may be part of the value (`-bremember=1`|<v>`, `-bsid=abc|<v>`) and
-            // stays in the region, as on main (Fable review).
+            // stays in the region, as on main (Fable review). So does a `&` or `&&` unless
+            // ``ampSeparates(_:_:)`` holds (`-bsid=<v>&& echo hi`, CHE-402).
             func pipeStarts(_ p: Int) -> Bool {
                 if p > 0, u[p - 1] == backtick || u[p - 1] == 0x5E { return false }
                 var j = p + 1
@@ -1131,7 +1236,7 @@ public enum CookieChain {
                     if x == q { q = 0 } else if x == backslash, q == dq, end + 1 < limit, !isLineBreak(u[end + 1]) { end += 1 }
                 } else if x == backslash {
                     if end + 1 < limit, !isLineBreak(u[end + 1]) { end += 1 }
-                } else if isWS(x) || (cue.attachedWord && x == 0x7C && pipeStarts(end)) {
+                } else if isWS(x) || (cue.attachedWord && ((x == 0x7C && pipeStarts(end)) || (x == 0x26 && ampSeparates(u, end)))) {
                     break
                 } else if x == sq || x == dq {
                     q = x
