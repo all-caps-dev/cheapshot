@@ -100,6 +100,35 @@ final class RedactLinesWithheldTests: XCTestCase {
         assertGeometryKept(out, input)
     }
 
+    // CHE-202: a line holding "\n" adds a part and a line ending in CR joins the LF after it
+    // ("\r\n" is one Character), so the two cancel out and the split still gives one part per
+    // line, each shifted onto the wrong line. The raw lines must split back too, or none is kept.
+    func testANewlineAndATrailingCRCannotCancelOut() throws {
+        let input = lines(["alpha\nbeta", "gamma\r", "delta \(Self.fakeMail)"])
+        let joined = input.map(\.text).joined(separator: "\n")
+        XCTAssertEqual(joined.split(separator: "\n", omittingEmptySubsequences: false).count, input.count,
+                       "precondition: the count alone passes")
+        let out = Pipeline.redactLines(input, with: .redact(try redactor()))
+        XCTAssertEqual(out.map(\.text), Array(repeating: Pipeline.withheldLineText, count: input.count))
+        assertGeometryKept(out, input)
+    }
+
+    // A line ending in CR on its own: the count already comes back short and withholds; pinned
+    // so the raw check cannot loosen it.
+    func testALineEndingInCRIsWithheld() throws {
+        let input = lines(["gamma\r", "delta"])
+        let out = Pipeline.redactLines(input, with: .redact(try redactor()))
+        XCTAssertEqual(out.map(\.text), Array(repeating: Pipeline.withheldLineText, count: input.count))
+        assertGeometryKept(out, input)
+    }
+
+    // A CR inside a line, not at its end, joins nothing and is kept as read.
+    func testACRInsideALineIsNotWithheld() throws {
+        let input = lines(["left\rright", "mail \(Self.fakeMail)"])
+        let out = Pipeline.redactLines(input, with: .redact(try redactor()))
+        XCTAssertEqual(out.map(\.text), ["left\rright", "mail [EMAIL]"])
+    }
+
     // MARK: - .raw
 
     // Pins the `.raw` early return: under .raw a line whose own text holds a newline would not
