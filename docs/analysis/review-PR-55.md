@@ -51,13 +51,13 @@ the measured statements are gated as the commit message says.
 
 1. **The table predates a fix to the code that produced it.** The report records c334a04 as the
    measured commit (docs/measurements/loader-diff-2026-11.md:5). At 56fb168:151 the pixel-read
-   helper passed `&buf` to `CGContext(data:)` and drew after the initialiser call returned. The
+   helper passed `&buf` to `CGContext(data:)` and painted after the initialiser call returned. The
    repo documents that hazard in its own words at ImageLoaderTests.swift:54, "CGContext keeps the
    pointer past init, so create and draw inside one access to buf", and the later commit b23bfca4
    (#65) changed the helper to `withUnsafeMutableBytes` (current tree
    LoaderDiffMeasurementTests.swift:149-159). No commit after `56fb168` touches
    docs/measurements/loader-diff-2026-11.md, so the checked-in 114, 94 and 76 figures have not
-   been reproduced on the helper now in main. The values are plausible and the grey rows are all
+   been reproduced on the helper now in main. The values are reasonable and the grey rows are all
    0, but a rerun is the only check.
 
 2. **The provenance line is hand-edited and a rerun overwrites it.** docs:5 says "c334a04, on the
