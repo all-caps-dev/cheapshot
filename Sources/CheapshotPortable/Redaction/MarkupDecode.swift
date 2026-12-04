@@ -619,7 +619,7 @@ public enum MarkupDecode {
     /// text and moves stretches of it, so it never shows a masked character again.
     ///
     /// Nil when there is nothing to move, or when the marks cannot be placed for certain (a mask
-    /// swallowed a mark, the source holds the mark character, a mask is not a plain `[NAME]`):
+    /// swallowed a mark, a mask is not a plain `[NAME]`):
     /// the caller then keeps the views it has, exactly as before this view existed.
     static func bookmarkReaderView(separated: String, joinedMasked: String?,
                                    bookmarks: [(open: Int, close: Int)], marks: Int,

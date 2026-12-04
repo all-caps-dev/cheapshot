@@ -359,10 +359,11 @@ final class MarkupDecodeTests: XCTestCase {
         assertNoKey("{\\rtf1\\ansi Note {\\footnote AK{\\b IA}IOSF\(Self.body)}\\par x AKIA{\\*\\bkmkstart _GoBack}{\\*\\bkmkend _GoBack}IOSF\(Self.body)\\par}", .rtf, keys: 2)
     }
 
-    /// A paragraph or line separator elsewhere in the file (as `\u8233?`, `\u8232?` or raw) is a
-    /// line break in the separated view, so it never counts as one of the view's marks and the
-    /// reader view still runs (Claude review of #198); and Word's comment anchors split a key the
-    /// way a bookmark does.
+    /// A paragraph or line separator elsewhere in the file (as `\u8233?`, `\u8232?` or raw) does
+    /// not stop the reader view (Claude review of #198): a decoded paragraph separator stays a mark
+    /// in the separated view and is counted as one, so a key it splits still joins (Fable review),
+    /// and a line separator is plain text. Word's comment anchors split a key the way a bookmark
+    /// does.
     func testRTFReaderViewSurvivesSeparatorsAndCommentAnchors() {
         let key = "AKIA{\\*\\bkmkstart _GoBack}{\\*\\bkmkend _GoBack}IOSF\(Self.body)"
         assertNoKey("{\\rtf1\\ansi para\\u8233?x \(key)\\par}", .rtf, keys: 1)
