@@ -24,4 +24,7 @@ check with `gitleaks dir Tests/CheapshotPortableTests/Golden`.
 Take the next free number. `testGoldenCaseNumbersAreUnique` fails when two cases share a
 number, which happens when two open PRs each add the same `NN` (git merges them with no
 conflict). The PR that merges main second renumbers its case, in both `cases/` and `expected/`.
+GitHub does not rerun a PR's CI when main moves, so a green PR can still clash. Right before
+merging a PR that adds a case, run `git fetch origin main && scripts/check-golden-numbers.sh`:
+it rebuilds the file list the merge would produce and fails on a shared number (CHE-390).
 `testGoldenCases` checks a minimum case count, so adding a case needs no count edit.

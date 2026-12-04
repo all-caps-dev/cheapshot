@@ -1,0 +1,52 @@
+#!/bin/sh
+# Pre-merge check for golden case number clashes (CHE-390). Usage:
+#   scripts/check-golden-numbers.sh [base-ref]      (default origin/main)
+#
+# Two open PRs can each add a golden case with the same NN; git merges them with no conflict, each
+# PR's CI was green on its own, and testGoldenCaseNumbersAreUnique fails only on main afterwards
+# (CHE-388). GitHub does not rerun a PR's CI when main moves, so this script rebuilds the file list
+# the merge would produce, from the base ref as it is now plus what this branch changed since the
+# merge base, and fails when one number names two different files in cases/ or expected/.
+# It reads git only (no Swift build), so run it right before merging, after a fresh fetch:
+#   git fetch origin main && scripts/check-golden-numbers.sh
+# Exit 0: no clash. Exit 1: a clash (renumber this branch's case, in both folders). Exit 2: usage.
+# scripts/test-check-golden-numbers.sh tests it.
+set -e
+cd "$(dirname "$0")/.."
+
+base="${1:-origin/main}"
+if ! git rev-parse -q --verify "$base^{commit}" >/dev/null; then
+  echo "check-golden-numbers: base ref '$base' not found (fetch it first: git fetch origin main)" >&2
+  exit 2
+fi
+mb=$(git merge-base "$base" HEAD) || { echo "check-golden-numbers: no merge base with '$base' (shallow clone? fetch more history)" >&2; exit 2; }
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/check-golden-numbers.XXXXXX")
+trap 'rm -rf "${tmp:?}"' EXIT
+trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+
+clash=0
+for d in Tests/CheapshotPortableTests/Golden/cases Tests/CheapshotPortableTests/Golden/expected; do
+  # The base ref's files now (main may have moved since this branch forked).
+  git ls-tree --name-only "$base" -- "$d/" | sed 's#.*/##' >"$tmp/base"
+  # This branch's own adds and deletes since the merge base; a rename is a delete plus an add.
+  git diff --no-renames --name-status "$mb" HEAD -- "$d/" >"$tmp/diff"
+  sed -n 's#^D[[:space:]].*/##p' "$tmp/diff" >"$tmp/del"
+  sed -n 's#^A[[:space:]].*/##p' "$tmp/diff" >"$tmp/add"
+  # The merged list: base minus this branch's deletes, plus its adds, each name once.
+  { /usr/bin/grep -vxF -f "$tmp/del" "$tmp/base" || true; cat "$tmp/add"; } | sort -u >"$tmp/merged"
+  # Numbers the way testGoldenCaseNumbersAreUnique reads them: the leading digits of NN-name.txt.
+  sed -n 's/^\([0-9][0-9]*\)-.*\.txt$/\1/p' "$tmp/merged" | sort | uniq -d >"$tmp/dups"
+  while read -r num; do
+    clash=1
+    names=$(/usr/bin/grep -E "^$num-.*\\.txt\$" "$tmp/merged" | tr '\n' ' ')
+    echo "check-golden-numbers: $d: number $num is used by: $names" >&2
+  done <"$tmp/dups"
+done
+
+if [ "$clash" = 1 ]; then
+  echo "check-golden-numbers: merging into $base would leave golden cases sharing a number;" \
+    "renumber this branch's case to the next free number, in both cases/ and expected/." >&2
+  exit 1
+fi
+echo "check-golden-numbers: ok against $base ($(git rev-parse --short "$base"))"
