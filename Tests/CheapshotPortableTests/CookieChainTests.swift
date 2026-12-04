@@ -656,6 +656,19 @@ final class CookieChainTests: XCTestCase {
 
     /// CHE-176: curl's `-b` and `--cookie` flags. Chrome's "Copy as cURL" writes
     /// `-b '<pairs>'` on its own continuation line, `$'...'` when the text needs escapes.
+    /// CHE-199's attached cue never cuts another cue's region: differential fuzz case 49834,
+    /// where `-bsid=` inside the call argument's value cut it and lost main's hit.
+    func testAttachedCurlCueKeepsMainReading() {
+        for s in ["CURL \":\"ret=https://z-cookie=\"30000ms -sSLb (\"Cookie\", \"note='' -bsid=",
+                  "curl -sSLb (\"Cookie\", \"note='' -bsid="] {
+            let main = CookieChainMainAF48CE4.scannerRanges(in: s), live = CookieChain.scannerRanges(in: s)
+            XCTAssertFalse(main.isEmpty, s)
+            for w in main {
+                XCTAssertTrue(live.contains { $0.location <= w.location && NSMaxRange($0) >= NSMaxRange(w) }, "\(s): \(w) not in \(live)")
+            }
+        }
+    }
+
     func testCurlCookieFlags() {
         XCTAssertEqual(redact("curl -b 'sid=\(S)'"), "curl -b 'sid=[SECRET]'")
         XCTAssertEqual(redact("curl --cookie \"sid=\(S)\""), "curl --cookie \"sid=[SECRET]\"")
@@ -708,6 +721,17 @@ final class CookieChainTests: XCTestCase {
         XCTAssertEqual(redact("curl -4bsid=\(S)"), "curl -4bsid=[SECRET]")
         XCTAssertEqual(redact("curl -4b 'sid=\(S)'"), "curl -4b 'sid=[SECRET]'")
         XCTAssertEqual(redact("curl -b-sid=\(S) https://example.com"), "curl -b-sid=[SECRET] https://example.com")
+        XCTAssertEqual(redact("curl -:bsid=\(S)"), "curl -:bsid=[SECRET]")
+        XCTAssertEqual(redact("curl -0bsid=\(S)"), "curl -0bsid=[SECRET]")
+        XCTAssertEqual(redact("curl -3bsid=\(S)"), "curl -3bsid=[SECRET]")
+        XCTAssertEqual(redact("curl -bsid=\"\(S)\""), "curl -bsid=\"[SECRET]\"")
+        // A quoted or escaped `;` or `|` does not end curl's command, and a new `curl` after a
+        // separator starts its own (Fable review).
+        XCTAssertEqual(redact("curl -H 'X-A: 1; b|c' -bsid=\(S)"), "curl -H 'X-A: 1; b|c' -bsid=[SECRET]")
+        XCTAssertEqual(redact("curl -H \"X-A: 1 && 2\" -bsid=\(S)"), "curl -H \"X-A: 1 && 2\" -bsid=[SECRET]")
+        XCTAssertEqual(redact("curl -d a\\;b -bsid=\(S)"), "curl -d a\\;b -bsid=[SECRET]")
+        XCTAssertEqual(redact("cd /tmp; curl -bsid=\(S)"), "cd /tmp; curl -bsid=[SECRET]")
+        XCTAssertEqual(redact("curl -sO https://example.com/x && curl -bsid=\(S)"), "curl -sO https://example.com/x && curl -bsid=[SECRET]")
         // A flag inside another flag's quoted value does not cut that value (pre-push review).
         XCTAssertEqual(redact("curl --cookie 'note=a -b x; sid=\(S)'"), "curl --cookie 'note=a -b x; sid=[SECRET]'")
         // ...and a later flag is still read when the first value's end is misjudged (second review).
@@ -769,6 +793,13 @@ final class CookieChainTests: XCTestCase {
                      "curl -ob_ga=\(S)",                  // ...and `b_ga=...` too (pre-push review)
                      "curl -4ob_ga=\(S)",                 // a digit flag first changes nothing (Neon review)
                      "curl -5bsid=\(S)",                  // `-5` is not a curl flag
+                     // curl's value-taking flags each own the rest of the word (Fable review).
+                     "curl -sAbsid=\(S)", "curl -szbsid=\(S)", "curl -sTbsid=\(S)", "curl -ubsid=\(S)",
+                     // Another command after `&&`, `|` or `;` is not curl's (Fable review).
+                     "curl -LO https://example.com/f.json && go test -bench=BenchmarkDecodeJSON -benchmem",
+                     "curl -s https://example.com/s.tf -o main.tf && terraform init -backend-config=bucket=tf-state-prod",
+                     "curl -sL https://example.com/install.sh | bash -s -- -branch=release-1.2.3",
+                     "curl -sO https://example.com/x; git checkout -buid=\(S)",
                      "curl -bcookies.txt https://example.com",
                      // A Markdown line ending in inline code is not a PowerShell continuation.
                      "Install it with `curl`\ngit checkout -b rel=2024.11.29",
