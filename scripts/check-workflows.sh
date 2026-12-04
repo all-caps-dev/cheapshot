@@ -263,6 +263,19 @@ ruby -ryaml -e '
   bad << "ios-slow-* floors (#{floors.sort.to_h}) must match ci.yml test-slow floors (#{slow_floors.sort.to_h})" unless floors == slow_floors
   abort("ios-core.yml: " + bad.join("; ")) unless bad.empty?
 ' $i .github/workflows/ci.yml
+# CHE-46: every action in windows-core is pinned to a full 40-character commit SHA with its
+# release tag in a trailing comment (`uses: owner/repo@<sha> # vX.Y.Z`), so a moved tag cannot
+# change what the Windows job runs. YAML drops comments, so this reads the job's text: from its
+# `  windows-core:` key to the next job key at the same indent.
+ruby -e '
+  lines = File.readlines(ARGV[0])
+  start = lines.index { |l| l.rstrip == "  windows-core:" } or abort("ci.yml: windows-core: job missing")
+  stop = ((start + 1)...lines.size).find { |i| lines[i] =~ /\A  [A-Za-z0-9_-]+:\s*\z/ } || lines.size
+  uses = lines[start...stop].map(&:strip).select { |l| l =~ /\A(- )?uses:/ }
+  bad = uses.reject { |l| l =~ /\A(- )?uses: [A-Za-z0-9_.-]+\/[A-Za-z0-9_.\/-]+@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+\z/ }
+  abort("ci.yml: windows-core: no uses: lines found") if uses.empty?
+  abort("ci.yml: windows-core: pin each action to a 40-character SHA with a # vX.Y.Z comment: " + bad.join("; ")) unless bad.empty?
+' .github/workflows/ci.yml
 sh scripts/test-ci-changes.sh
 sh scripts/test-ci-test-gate.sh
 sh scripts/test-check-test-floors.sh
