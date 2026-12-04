@@ -220,6 +220,20 @@ final class MetadataCanaryTests: XCTestCase {
             // Measured on macOS only: another ImageIO (the iOS Simulator) may write another subset.
             if ImageEncoderTests.isMac {
                 XCTAssertTrue(want.isSubset(of: found), "\(format.rawValue) source lost canaries: \(want.subtracting(found).sorted())")
+                // The parsed-tree search must find something in each source, or its clean result
+                // on the outputs proves nothing. Measured on macOS 27.2: ImageIO writes the XMP date
+                // into every format but BMP, and the GPS coordinates as XMP text into all but GIF.
+                let tree = Set(try Self.canariesInMetadataTree(data))
+                if format != .bmp {
+                    XCTAssertFalse(tree.isEmpty, "\(format.rawValue) source: the metadata tree search finds nothing")
+                }
+                let treeWant: Set<String>
+                switch format {
+                case .jpeg, .tiff, .png, .heic: treeWant = ["2001-02-03T04:05:06/xmp", "12,20.736N/xmp", "45,40.734W/xmp"]
+                case .gif: treeWant = ["2001-02-03T04:05:06/xmp"]
+                default: treeWant = []
+                }
+                XCTAssertTrue(treeWant.isSubset(of: tree), "\(format.rawValue) source: tree lacks \(treeWant.subtracting(tree).sorted())")
             }
             print("canary source \(format.rawValue): \(data.count) bytes, carries \(found.sorted())")
         }
@@ -310,7 +324,10 @@ final class MetadataCanaryTests: XCTestCase {
             let got = getxattr(path, attr, nil, 0, 0, 0)
             let why = errno
             XCTAssertLessThan(got, 0, "\(format.rawValue): WhereFroms on the published file")
-            XCTAssertEqual(why, ENOATTR, "\(format.rawValue): getxattr failed for a reason other than no attribute: errno \(why)")
+            // errno is only meaningful after a failed call; on success it holds a stale value.
+            if got < 0 {
+                XCTAssertEqual(why, ENOATTR, "\(format.rawValue): getxattr failed for a reason other than no attribute: errno \(why)")
+            }
             let names = try Self.xattrNames(path)
             XCTAssertEqual(names.filter { $0.hasPrefix("com.apple.metadata:") }, [], "\(format.rawValue): \(names)")
         }
