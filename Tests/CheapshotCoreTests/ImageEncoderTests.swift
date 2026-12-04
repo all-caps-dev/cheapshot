@@ -318,6 +318,66 @@ final class ImageEncoderTests: XCTestCase {
         XCTAssertEqual(Array(got[0..<4]), [0, 0, 0, 0], "a transparent pixel is stored as zeros")
     }
 
+    /// A 33 x 16 premultiplied image with invalid pixels, and the same image made valid by
+    /// clamping each colour byte to its alpha byte. Rows 0 to 3: colour under alpha 0. Rows 4 to
+    /// 7: colour above a partial alpha (each channel over 0x80 at alpha 0x80). Rows 8 to 11: colour
+    /// above alpha 1. Rows 12 to 15: opaque white. Every pixel is valid in the clamped copy. An
+    /// odd width, so the encoder's canvas rows carry padding past `width * 4`.
+    static func invalidPremultiplied() throws -> (invalid: CGImage, clamped: CGImage) {
+        let w = 33, h = 16
+        var bytes = [UInt8](repeating: 255, count: w * h * 4)
+        let rows: [(ClosedRange<Int>, [UInt8])] = [(0...3, [0xC3, 0x5A, 0xA5, 0x00]),
+                                                   (4...7, [0xFA, 0xC8, 0xE6, 0x80]),
+                                                   (8...11, [0x9C, 0xD7, 0x3E, 0x01])]
+        for (range, pixel) in rows {
+            for i in (range.lowerBound * w)..<((range.upperBound + 1) * w) {
+                bytes.replaceSubrange((i * 4)..<(i * 4 + 4), with: pixel)
+            }
+        }
+        var clamped = bytes
+        for i in stride(from: 0, to: clamped.count, by: 4) {
+            for c in 0..<3 { clamped[i + c] = min(clamped[i + c], clamped[i + 3]) }
+        }
+        return (try image(rgba: bytes, width: w, height: h), try image(rgba: clamped, width: w, height: h))
+    }
+
+    func testColourAbovePartialAlphaNeverReachesAnyExit() throws {
+        // CHE-465. Redrawing drops colour under alpha 0 but keeps colour above a partial alpha
+        // ((250,0,0,128) stays (250,0,0,128)), and a writer that unpremultiplies, or stores
+        // associated alpha as is, then carries colour the alpha says is not there. Every exit must
+        // write exactly what it writes for the valid (clamped) copy of the picture, and a lossless
+        // file must decode with no colour byte above its alpha byte.
+        let (invalid, clamped) = try Self.invalidPremultiplied()
+        let formats = Self.writable().filter { $0 != .heic }   // HEIC refuses any transparency (test above)
+        XCTAssertTrue(formats.contains(.jpeg) && formats.contains(.png) && formats.contains(.tiff) && formats.contains(.bmp))
+        for format in formats {
+            let name = format.rawValue
+            let got: Data, want: Data
+            do { got = try ImageEncoder.encode(invalid, as: format) } catch {
+                XCTFail("\(name): the invalid picture was refused (\(error)); it must encode as its clamped copy")
+                continue
+            }
+            want = try ImageEncoder.encode(clamped, as: format)
+            XCTAssertEqual(got, want, "\(name): the bytes differ from the encode of the clamped picture")
+            for hidden in [[0xC3, 0x5A, 0xA5], [0xFA, 0xC8, 0xE6], [0x9C, 0xD7, 0x3E]] as [[UInt8]]
+            where format == .tiff || format == .bmp {
+                XCTAssertNil(got.range(of: Data(hidden)), "\(name): a hidden colour reached the file bytes")
+            }
+            guard [ImageFormat.png, .tiff, .bmp].contains(format) else { continue }
+            let back = try Self.rgba(try XCTUnwrap(CGImageSourceCreateImageAtIndex(try Self.source(got), 0, nil)))
+            var above = 0, unclear = 0
+            for i in stride(from: 0, to: back.count, by: 4) {
+                if back[i] > back[i + 3] || back[i + 1] > back[i + 3] || back[i + 2] > back[i + 3] { above += 1 }
+                if back[i + 3] == 0, back[i] | back[i + 1] | back[i + 2] != 0 { unclear += 1 }
+            }
+            XCTAssertEqual(above, 0, "\(name): \(above) decoded pixels hold colour above their alpha")
+            XCTAssertEqual(unclear, 0, "\(name): \(unclear) decoded pixels hold colour under alpha 0")
+            let wantPixels = try Self.rgba(clamped)
+            let differ = zip(back, wantPixels).filter { $0 != $1 }.count
+            XCTAssertEqual(differ, 0, "\(name): \(differ) decoded bytes differ from the clamped picture")
+        }
+    }
+
     func testTightenedScrubbersAcceptImageIOLayouts() throws {
         // The Portable scrubbers were tightened after review (exact PNG chunks and order; JPEG
         // SOF0/SOF2 only, checked DQT and DHT payloads). These are the layouts ImageIO really
