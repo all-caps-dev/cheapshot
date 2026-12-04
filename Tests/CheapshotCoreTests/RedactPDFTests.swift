@@ -11,6 +11,10 @@
 //   P7 ignore rotation                             -> testQuarterTurnedPageKeepsItsTurn
 //   P8 keep annotations                            -> testNothingFromTheSourceCarriesOver
 //
+// CHE-80 (CS-63) adds the card fixture with stub OCR, the layer-only pale key, the attachment,
+// JavaScript, form and Info canaries, and the failed-page run that leaves no file. The fixtures
+// that are long to build inline are in Fixtures/PDFFixtures.swift.
+//
 // The fake key is built from parts and is not a real credential. Canary strings are made up.
 import XCTest
 import CoreGraphics
@@ -74,8 +78,10 @@ final class RedactPDFTests: XCTestCase {
             ctx.beginPDFPage([kCGPDFContextMediaBox: box] as CFDictionary)
             for line in spec.lines {
                 let font = CTFontCreateWithName("Helvetica" as CFString, line.size, nil)
+                // CoreText draws in its own foreground colour (black) unless told to use the context's.
                 let attr = NSAttributedString(string: line.text,
-                                              attributes: [kCTFontAttributeName as NSAttributedString.Key: font])
+                                              attributes: [kCTFontAttributeName as NSAttributedString.Key: font,
+                                                           kCTForegroundColorFromContextAttributeName as NSAttributedString.Key: true])
                 ctx.setFillColor(CGColor(gray: line.grey, alpha: 1))
                 ctx.textPosition = CGPoint(x: line.x, y: line.y)
                 CTLineDraw(CTLineCreateWithAttributedString(attr), ctx)
@@ -578,5 +584,110 @@ final class RedactPDFTests: XCTestCase {
         XCTAssertEqual(seen.map(\.0), [.jpeg, .jpeg])
         XCTAssertEqual(seen.map(\.1), [0.85, 0.85])
         XCTAssertEqual(calls.checkedFloors, [0.5, 0.5])
+    }
+
+    // MARK: - CHE-80 (CS-63): the card fixture, the pale layer key, carry-over canaries, no file
+
+    /// The card's page with OCR stubbed: the stub reports the picture-only key where the page puts
+    /// it, the text layer gives the plain and the pale key. All three come out black, ordinary
+    /// lines are left alone, and nothing in the copy can be selected or extracted.
+    func testCardFixtureKeyInLayerAndPictureBothBlackAndNoText() throws {
+        let card = try PDFFixtures.cardPage(in: tmp)
+        let source = try XCTUnwrap(PDFDocument(data: card.data)); docs.append(source)
+        XCTAssertTrue((source.string ?? "").contains(Self.key), "fixture: the key is in the source's text layer")
+        XCTAssertEqual((source.string ?? "").components(separatedBy: Self.key).count - 1, 2,
+                       "fixture: only the two layer keys are text; the picture key is not")
+
+        let pictureBox = MaskBox(rect: Self.expectedPixels(card.pictureToken, crop: card.media, rotation: 0), reason: .redacted)
+        let copy = try written(try run(card.data) { _ in Self.textPage(boxes: [pictureBox]) })
+        try assertPicturesOnly(copy.data, pages: 1)
+        XCTAssertEqual(copy.pages.first?.layerBoxes, 2, "both layer keys boxed from the text layer")
+        XCTAssertEqual(copy.pages.first?.boxCount, 3)
+        for canary in [Self.key, "ghp_", "Quarterly"] {
+            XCTAssertNil(copy.data.range(of: Data(canary.utf8)), "\(canary) must not be in the bytes")
+        }
+
+        let pixels = try RedactEngineTests.Pixels(try rendered(copy.data, page: 1))
+        for (name, rect) in [("layer key", Self.glyphRect(card.layerKey)), ("pale key", Self.glyphRect(card.paleKey)),
+                             ("picture key", card.pictureToken)] {
+            XCTAssertLessThanOrEqual(pixels.worst(in: Self.expectedPixels(rect, crop: card.media, rotation: 0)).brightest, 60,
+                                     "\(name) must be black")
+        }
+        let normalPx = Self.expectedPixels(Self.glyphRect(Self.normalLines[0]), crop: card.media, rotation: 0)
+        XCTAssertLessThan(pixels.worst(in: normalPx).darkShare, 0.5, "an ordinary line is left alone")
+    }
+
+    /// A pale key (grey 0.85) that OCR does not see at all: the text layer is the only source, and
+    /// its box alone makes the key black. Without the layer box the key would stay pale grey.
+    func testLayerOnlyPaleKeyIsBlack() throws {
+        let pale = Self.keyLine(grey: 0.85)
+        let data = try makePDF([PageSpec(lines: Self.normalLines + [pale])])
+        let crop = CGRect(x: 0, y: 0, width: 612, height: 792)
+        let rect = Self.expectedPixels(Self.glyphRect(pale), crop: crop, rotation: 0)
+
+        // The fixture's key really is pale before redaction: no pixel in its glyph box is dark.
+        let sourceDoc = try XCTUnwrap(PDFDocument(data: data)); docs.append(sourceDoc)
+        let before = try RedactEngineTests.Pixels(try XCTUnwrap(PDFSource.renderCropBox(page: try XCTUnwrap(sourceDoc.page(at: 0)), dpi: Self.dpi)))
+        XCTAssertEqual(before.worst(in: rect).darkShare, 0, "fixture: the pale key has no dark pixels")
+
+        let copy = try written(try run(data) { _ in Self.textPage() })
+        try assertPicturesOnly(copy.data, pages: 1)
+        XCTAssertEqual(copy.pages.first?.layerBoxes, 1)
+        XCTAssertEqual(copy.pages.first?.boxCount, 1)
+        XCTAssertEqual(copy.pages.first?.reason, .masked)
+        let after = try RedactEngineTests.Pixels(try rendered(copy.data, page: 1))
+        XCTAssertLessThanOrEqual(after.worst(in: rect).brightest, 60, "the pale layer key must be black")
+    }
+
+    /// An attachment (annotation and EmbeddedFiles), document and page-open JavaScript, an
+    /// /OpenAction, a form field and an Info dictionary in the source: no canary string and none
+    /// of those PDF structures is anywhere in the copy's bytes.
+    func testAttachmentScriptFormAndInfoCanariesAreAbsent() throws {
+        let data = PDFFixtures.carryOverCanaryPDF()
+        // The fixture is a real, readable PDF that holds every canary.
+        let source = try XCTUnwrap(PDFDocument(data: data), "fixture must open"); docs.append(source)
+        XCTAssertTrue((source.string ?? "").contains("Quarterly revenue"), "fixture: the text layer reads back")
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(source.page(at: 0)).annotations.count, 2, "fixture: attachment and widget")
+        for canary in PDFFixtures.carryOverCanaries + PDFFixtures.carryOverNames {
+            XCTAssertNotNil(data.range(of: Data(canary.utf8)), "fixture must hold \(canary)")
+        }
+
+        let copy = try written(try run(data) { _ in Self.textPage() })
+        try assertPicturesOnly(copy.data, pages: 1)
+        for canary in PDFFixtures.carryOverCanaries + PDFFixtures.carryOverNames + ["Canary", "canary", "Xq", "app.alert"] {
+            XCTAssertNil(copy.data.range(of: Data(canary.utf8)), "\(canary) must not be in the bytes")
+        }
+        let doc = try XCTUnwrap(PDFDocument(data: copy.data)); docs.append(doc)
+        XCTAssertNil(doc.outlineRoot)
+    }
+
+    /// Page 2 of 3 fails in stub OCR, run the way the CLI runs it: Redact.pdf, then publish only a
+    /// written copy. The output folder is left empty: no copy, no partial file, no temp.
+    func testOCRFailingOnPageTwoOfThreeLeavesNoFile() throws {
+        let data = try makePDF([PageSpec(lines: Self.normalLines), PageSpec(lines: Self.normalLines), PageSpec(lines: Self.normalLines)])
+        let input = tmp.appendingPathComponent("three.pdf")
+        try data.write(to: input)
+        let outDir = tmp.appendingPathComponent("out", isDirectory: true)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+        let final = outDir.appendingPathComponent("three-redacted.pdf")
+        struct Boom: Error {}
+        var asked: [Int] = []
+        var threw: Error?
+        do {
+            let r = try run(data) { n in
+                asked.append(n)
+                guard n == 2 else { return Self.textPage() }
+                return RedactOCR(checked: { _, _ in throw Boom() }, scan: { _, _, _ in throw Boom() }, fast: { _, _ in nil })
+            }
+            if case .written(let copy) = r { _ = try Redact.publish(copy.data, to: final, inputs: [input]) }
+        } catch {
+            threw = error
+        }
+        guard case .page(2, _)? = threw as? Redact.PDFFailure else {
+            return XCTFail("expected a page 2 failure, got \(String(describing: threw))")
+        }
+        XCTAssertEqual(asked, [1, 2], "page 3 is never read")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: outDir.path), [], "no file is left behind")
+        XCTAssertEqual(try Data(contentsOf: input), data, "the input is untouched")
     }
 }
