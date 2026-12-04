@@ -128,20 +128,24 @@ public struct FFmpegFrameSource: FrameSource {
         }
 
         // metadata=print emits "frame:N  pts:... pts_time:SECONDS" per kept frame, frame 0 included.
-        // Double() also parses "nan" and "inf"; a non-finite time is dropped like "N/A" (CHE-412).
-        var times: [TimeInterval] = []
+        // Double() also parses "nan" and "inf"; a non-finite time counts as unreadable like "N/A"
+        // (CHE-412). An unreadable time keeps its slot as nil so later frames stay paired with
+        // their own line instead of shifting onto a neighbour's time.
+        var times: [TimeInterval?] = []
         for line in (String(data: outData, encoding: .utf8) ?? "").split(separator: "\n") {
             guard let r = line.range(of: "pts_time:") else { continue }
-            if let t = Double(line[r.upperBound...].prefix(while: { $0 != " " })), t.isFinite { times.append(t) }
+            let t = Double(line[r.upperBound...].prefix(while: { $0 != " " }))
+            times.append(t.flatMap { $0.isFinite ? $0 : nil })
         }
         let files = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [])
             .filter { $0.hasSuffix(".jpg") }.sorted()
         // A short timestamp list means the fallback below invents seconds. Say so rather than
         // handing back plausible-looking times nobody can tell from measured ones.
-        if times.count < files.count {
-            warn("cheapshot: ffmpeg printed \(times.count) timestamps for \(files.count) frames; later frames use their index as seconds")
+        let measured = files.indices.filter { $0 < times.count && times[$0] != nil }.count
+        if measured < files.count {
+            warn("cheapshot: ffmpeg printed \(measured) timestamps for \(files.count) frames; later frames use their index as seconds")
         }
-        return files.enumerated().map { i, f in (i < times.count ? times[i] : TimeInterval(i), dir.appendingPathComponent(f)) }
+        return files.enumerated().map { i, f in ((i < times.count ? times[i] : nil) ?? TimeInterval(i), dir.appendingPathComponent(f)) }
     }
 
     /// One ffmpeg run per requested second: `-ss` before `-i` is an input seek, which jumps

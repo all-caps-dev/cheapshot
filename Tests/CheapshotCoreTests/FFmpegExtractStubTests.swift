@@ -92,6 +92,30 @@ final class FFmpegExtractStubTests: XCTestCase {
         XCTAssertTrue(frames.allSatisfy { $0.0.isFinite })
     }
 
+    /// A bad pts line in the middle keeps its slot, so later frames keep their own measured
+    /// times instead of shifting onto a neighbour's (CHE-412 pre-push review).
+    func testBadPtsInMiddleKeepsLaterFramesAligned() throws {
+        let stub = try makeStub("""
+        #!/bin/sh
+        for last; do :; done
+        d=$(dirname "$last")
+        : > "$d/f_00001.jpg"
+        : > "$d/f_00002.jpg"
+        : > "$d/f_00003.jpg"
+        : > "$d/f_00004.jpg"
+        printf 'frame:0 pts:0 pts_time:0\\n'
+        printf 'frame:1 pts:0 pts_time:nan\\n'
+        printf 'frame:2 pts:0 pts_time:N/A\\n'
+        printf 'frame:3 pts:0 pts_time:12.5\\n'
+        """)
+        var warnings: [String] = []
+        let source = FFmpegFrameSource(sceneThreshold: 0.3, warn: { warnings.append($0) })
+        let frames = try source.extract(ffmpeg: stub.path, video: URL(fileURLWithPath: "/v.mp4"),
+                                        into: tmp, maxFrames: 7)
+        XCTAssertEqual(frames.map { $0.0 }, [0, 1, 2, 12.5])
+        XCTAssertEqual(warnings.count, 1, "unmeasured frames are still reported")
+    }
+
     func testNonZeroExitKeepsLastSixStderrLines() throws {
         let stub = try makeStub("""
         #!/bin/sh
