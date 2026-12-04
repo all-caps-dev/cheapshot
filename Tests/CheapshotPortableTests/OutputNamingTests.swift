@@ -744,6 +744,9 @@ final class OutputNamingTests: XCTestCase {
             "\u{1820}\u{180B}\u{180C}",         // a run of Mongolian selectors after a letter
             "x\u{180B}",                        // a Mongolian selector after a Latin letter
             "\u{180F}",                         // a Mongolian selector after "a"
+            "\u{1885}\u{180B}",                 // after a Mongolian nonspacing mark (bot review)
+            "\u{1886}\u{180C}",                 // after the other baluda mark
+            "\u{18A9}\u{180D}",                 // after the dagalga mark
         ]
         for core in bad {
             let name = "a" + core + "b.png"
@@ -793,6 +796,7 @@ final class OutputNamingTests: XCTestCase {
             "*\u{FE0E}\u{20E3}",                         // keycap asterisk, text style
             "\u{182A}\u{180B}\u{1820}",                  // Mongolian letter with a free variation selector
             "\u{1820}\u{180F}",                          // the fourth Mongolian selector (U+180F)
+            "\u{1887}\u{180B}",                          // an Ali Gali letter in the U+1880 block
         ]
         for core in cores {
             let name = "team " + core + ".png"

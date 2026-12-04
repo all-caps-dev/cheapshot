@@ -191,14 +191,17 @@ public enum OutputNaming {
 
     /// The indices of the Mongolian free variation selectors (U+180B to U+180D, U+180F) that pick
     /// a letter's written form (CHE-348, Neon's review): one right after a Mongolian letter
-    /// (U+1820 to U+1878, and the Todo, Sibe, Manchu and Ali Gali letters U+1880 to U+18AA), which
+    /// (the letters in U+1820 to U+1878 and the Todo, Sibe, Manchu and Ali Gali block U+1880 to U+18AA), which
     /// is how Mongolian names are spelled. They are Variation_Selector=Yes and invisible, so a run
     /// of them, or one after anything else, would carry two hidden bits each and stays refused.
     static func mongolianVariationSelectorScalars(_ scalars: [Unicode.Scalar]) -> Set<Int> {
         var out = Set<Int>()
         for i in scalars.indices.dropFirst() where isMongolianFreeVariationSelector(scalars[i]) {
-            switch scalars[i - 1].value {
-            case 0x1820...0x1878, 0x1880...0x18AA: out.insert(i)
+            // The ranges also hold nonspacing marks (U+1885, U+1886, U+18A9): only a letter counts.
+            let prev = scalars[i - 1]
+            let isLetter = prev.properties.generalCategory == .otherLetter || prev.properties.generalCategory == .modifierLetter
+            switch prev.value {
+            case 0x1820...0x1878, 0x1880...0x18AA where isLetter: out.insert(i)
             default: break
             }
         }
