@@ -120,6 +120,27 @@ final class FFmpegExtractStubTests: XCTestCase {
         XCTAssertEqual(warnings, ["cheapshot: 2 of 5 frames have no readable timestamp from ffmpeg; each takes the previous frame's time, or its index after the last timed frame"])
     }
 
+    /// Frames after the last measured pts fall back to their index, but never earlier than the
+    /// last measured time (CHE-412 second review): `10, 40` over four files used to give
+    /// `[10, 40, 2, 3]`.
+    func testTrailingFramesNeverRunBackwards() throws {
+        let stub = try makeStub("""
+        #!/bin/sh
+        for last; do :; done
+        d=$(dirname "$last")
+        : > "$d/f_00001.jpg"
+        : > "$d/f_00002.jpg"
+        : > "$d/f_00003.jpg"
+        : > "$d/f_00004.jpg"
+        printf 'frame:0 pts:0 pts_time:10\\n'
+        printf 'frame:1 pts:0 pts_time:40\\n'
+        """)
+        let source = FFmpegFrameSource(sceneThreshold: 0.3, warn: { _ in })
+        let frames = try source.extract(ffmpeg: stub.path, video: URL(fileURLWithPath: "/v.mp4"),
+                                        into: tmp, maxFrames: 7)
+        XCTAssertEqual(frames.map { $0.0 }, [10, 40, 40, 40])
+    }
+
     func testNonZeroExitKeepsLastSixStderrLines() throws {
         let stub = try makeStub("""
         #!/bin/sh

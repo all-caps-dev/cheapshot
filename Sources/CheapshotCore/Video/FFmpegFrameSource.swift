@@ -141,8 +141,8 @@ public struct FFmpegFrameSource: FrameSource {
             .filter { $0.hasSuffix(".jpg") }.sorted()
         // Frames are picked by scene change, so an index is not seconds. A frame with no readable
         // time takes the previous measured time (0 before the first), so times never run
-        // backwards; only frames after the last measured one fall back to their index. Say how
-        // many were guessed rather than handing back times nobody can tell from measured ones.
+        // backwards; frames after the last measured one fall back to their index, never below the
+        // last measured time (CHE-412 second review). Say how many were guessed rather than handing back times nobody can tell from measured ones.
         let lastMeasured = times.lastIndex { $0 != nil }
         var previous: TimeInterval = 0
         var missing = 0
@@ -153,7 +153,7 @@ public struct FFmpegFrameSource: FrameSource {
                 t = measured; previous = measured
             } else {
                 missing += 1
-                t = (lastMeasured.map { i < $0 } ?? false) ? previous : TimeInterval(i)
+                t = (lastMeasured.map { i < $0 } ?? false) ? previous : max(previous, TimeInterval(i))
             }
             result.append((t, dir.appendingPathComponent(f)))
         }
