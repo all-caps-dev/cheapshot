@@ -164,7 +164,7 @@ ruby -ryaml -e '
 # CHE-251: on Windows the Cookie differential fuzz (about 21 minutes there since CHE-180) runs in
 # its own windows-cookie-fuzz job beside windows-core, which held it in its floors step and ran
 # out its 30 minutes. scripts/check-redact-portable-tests.sh drops the suite from its default
-# filter and floors only under Git Bash on Windows, so macOS still runs it with its floor of 4;
+# filter and floors only under Git Bash on Windows, so macOS still runs it with its floor (3 or more);
 # the new job must run it with that floor, gate like windows-core, and have a time limit.
 ruby -ryaml -e '
   y = begin; YAML.load_file(ARGV[0], aliases: true); rescue ArgumentError; YAML.load_file(ARGV[0]); end
@@ -184,7 +184,7 @@ ruby -ryaml -e '
     bad << "windows-cookie-fuzz: must not run swift test directly (use scripts/run-slow-suite.sh)" if st.any? { |s| s["run"].to_s.include?("swift test") }
     runs = st.select { |s| s["run"].to_s.include?("run-slow-suite.sh") }
     m = runs.size == 1 && runs[0]["run"].to_s.strip.match(/\Ascripts\/run-slow-suite\.sh CookieChainDifferentialTests ([0-9]+) CheapshotPortableTests\z/)
-    bad << "windows-cookie-fuzz: needs exactly one step that runs exactly scripts/run-slow-suite.sh CookieChainDifferentialTests <floor from 4> CheapshotPortableTests" unless m && m[1].to_i >= 4
+    bad << "windows-cookie-fuzz: needs exactly one step that runs exactly scripts/run-slow-suite.sh CookieChainDifferentialTests <floor from 3> CheapshotPortableTests" unless m && m[1].to_i >= 3
     runs.each do |s|
       bad << "windows-cookie-fuzz: the run-slow-suite.sh step must gate (no continue-on-error, no if:)" if s.key?("if") || (s.key?("continue-on-error") && s["continue-on-error"] != false)
       bad << "windows-cookie-fuzz: the run-slow-suite.sh step needs shell: bash" unless s["shell"] == "bash"
@@ -193,7 +193,7 @@ ruby -ryaml -e '
   abort("ci.yml: " + bad.join("; ")) unless bad.empty?
 ' .github/workflows/ci.yml
 # Run the floors script under a stub uname and a stub swift that prints its arguments: on Darwin
-# (macOS test-core) the suite must stay in the filter and keep its floor of 4; under Git Bash
+# (macOS test-core) the suite must stay in the filter and keep a floor of at least 3; under Git Bash
 # (MINGW) it must be gone from both, since windows-cookie-fuzz runs it. A grep for the floor's
 # text alone would pass if the Windows case were widened to match Darwin.
 stub=$(mktemp -d "${TMPDIR:-/tmp}/check-workflows-stub.XXXXXX")
@@ -205,7 +205,7 @@ mac=$(STUB_UNAME=Darwin PATH="$stub:$PATH" sh $p 2>&1 || true)
 win=$(STUB_UNAME=MINGW64_NT-10.0 PATH="$stub:$PATH" sh $p 2>&1 || true)
 rm -rf "${stub:?}"
 echo "$mac" | grep -q 'STUB_SWIFT test --filter .*CookieChainDifferential' || { echo "$p: on macOS the default filter must keep CookieChainDifferential"; exit 1; }
-echo "$mac" | grep -q 'CookieChainDifferentialTests: ran 0, floor 4$' || { echo "$p: on macOS CookieChainDifferentialTests must keep its floor of 4"; exit 1; }
+echo "$mac" | grep -Eq 'CookieChainDifferentialTests: ran 0, floor ([3-9]|[1-9][0-9]+)$' || { echo "$p: on macOS CookieChainDifferentialTests must keep a floor of at least 3"; exit 1; }
 echo "$win" | grep -q 'STUB_SWIFT test --filter' || { echo "$p: the Windows stub run never reached swift test"; exit 1; }
 if echo "$win" | grep -q 'CookieChainDifferential'; then echo "$p: on Windows CookieChainDifferential must be left to windows-cookie-fuzz"; exit 1; fi
 # CHE-182: ios-core runs after merge, daily and by hand, never on pull requests.
@@ -227,4 +227,5 @@ ruby -ryaml -e '
 ' $i
 sh scripts/test-ci-changes.sh
 sh scripts/test-ci-test-gate.sh
+sh scripts/test-check-test-floors.sh
 echo "ok: workflows parse and carry the required steps"

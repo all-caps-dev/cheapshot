@@ -80,10 +80,25 @@ jobs:
   # the job when fewer tests ran than the floor: `swift test --filter` passes with no tests when
   # a suite is renamed or compiled out. Skipped tests do not count: the mask floor is 4 because
   # three of its seven tests skip unless CHEAPSHOT_LARGE_FUZZ=1. Raise a floor with its suite.
+  # Both test-slow jobs run on GitHub's macos-latest unless the repo variable MACOS_RUNNER holds a
+  # JSON label list, for example ["self-hosted","macOS","cheapshot-mini"] for the temporary
+  # self-hosted runners on the mini. Deleting the variable switches them back. Pull requests from
+  # forks always stay on macos-latest, so their code never runs on that Mac. test-core stays on
+  # macos-latest: its mask end-to-end step times out in Vision OCR on the mini (macOS 27).
+  # While the variable is set:
+  # - A green `test` mixes two OS builds: test-core ran on macos-latest, these two suites ran on
+  #   the mini's macOS (27), so a banding or mask regression that shows only on macos-latest's
+  #   Vision can pass.
+  # - The mini's three runners are persistent (not --ephemeral), share one OS user and run at the
+  #   same time. A job from any branch in this repo can change a job running now on another
+  #   runner (its _work checkout or build products), leave code that keeps running between jobs
+  #   (the runner binaries, its .env and .path, ~/Library/LaunchAgents, shell rc files), and fill
+  #   the SwiftPM caches later runs use, main included. The gate trusts everyone who can push a
+  #   branch here, not only main.
   test-slow-banding:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
-    runs-on: macos-latest
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.MACOS_RUNNER || '"macos-latest"') }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -95,7 +110,7 @@ jobs:
   test-slow-mask:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
-    runs-on: macos-latest
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.MACOS_RUNNER || '"macos-latest"') }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -151,16 +166,16 @@ jobs:
       # On Windows, Package.swift declares only CheapshotPortable and its tests.
       - name: Build the portable target
         run: swift build --target CheapshotPortable
-      # The script fails unless exactly as many tests ran as its `expected=` line says and
-      # testGoldenCases passed: swift test exits 0 when its filter matches nothing. The count lives
-      # only in the script, so this comment cannot go stale again. Git Bash runs the POSIX sh script.
+      # The script fails unless every suite ran at least its floor from scripts/test-floors/redaction/
+      # and testGoldenCases passed: swift test exits 0 when its filter matches nothing. The floors
+      # live only in those files, so this comment cannot go stale again. Git Bash runs the POSIX sh script.
       - name: Redaction tests (golden cases, redactor, validators, rule files)
         shell: bash
         run: scripts/check-redaction-tests.sh
       # The redact engine's portable decisions, JPEG and PNG scrubbers, JPEG scan verifier and
       # output naming (CHE-56, CHE-57), with per-suite floors. Gating since it passed on Windows
       # (CHE-136). A floor counts only tests that build on Windows too, so moving a test behind an
-      # Apple-only guard means lowering its floor in the script. On Windows the script leaves out
+      # Apple-only guard means lowering its floor in scripts/test-floors/redact-portable/. On Windows the script leaves out
       # the Cookie differential fuzz, which windows-cookie-fuzz runs (CHE-251).
       - name: Redact engine portable tests (per-suite floors)
         shell: bash
