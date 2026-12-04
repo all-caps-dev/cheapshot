@@ -78,7 +78,7 @@ Answers to the two focus questions:
 
 4. **Pin the first reading.** Either freeze the first reading as a second oracle, or add an exact test per JSON shape that asserts the first reading's output as well as the union's. The comment at `Sources/CheapshotPortable/Redaction/CookieChain.swift:437-438` is the only record that the first reading is unchanged, and the differential against main cannot prove it.
 
-5. **Record the two undocumented leaks** (the quote plus space, the no-separator pair) in `CHANGELOG.md:24` so the next review does not have to rediscover them, or fix them in follow-up 1.
+5. **Record the four undocumented leaks** (the quote plus space, the no-separator pair, `j:` plus a space, and a secret after a raw line break inside a JSON string, risks 2, 3, 4 and 9) in `CHANGELOG.md:24` so the next review does not have to rediscover them, or fix them in follow-up 1.
 
 6. **Leave the commit message as it is.** Its "floors 4 and 123" is from an intermediate commit, and merged history is not rewritten; the floor files (`scripts/test-floors/redact-portable/CookieChainDifferentialTests:4`, `scripts/test-floors/redaction/CookieChainTests:1`) are the record, and they say 4 and 46.
 

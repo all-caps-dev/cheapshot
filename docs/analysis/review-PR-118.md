@@ -14,8 +14,9 @@ excludes `[`, so nothing measured below depends on that change (read, not rerun)
 provider rules it interacts with (Rule.swift:151-296), golden case 68, the redaction gate floor,
 and the TestWatchdog comment update.
 
-**TLDR:** The change can only redact more than main, because every value the new placeholder
-pattern matches also matched the old one, so it is safe to keep. It closes the quoted-assignment
+**TLDR:** The change redacts no less than main for any value that holds a secret, because every
+value the new placeholder pattern matches also matched the old one, except an all-placeholder
+value with a line terminator other than CR or LF (see Summary), so it is safe to keep. It closes the quoted-assignment
 case in golden case 68. A visible tail is still shown after an unquoted value that holds a space
 (SECRET's unquoted value ends at the space for every value, placeholder or not) and in the
 `Authorization: Bearer` path (the placeholder head plus tail is skipped). Benign trailing
@@ -46,7 +47,13 @@ The change is monotone. Any string matching the new pattern starts with `\[[A-Z0
 continues with characters in `[\s,;:|.!?)\]}>]`, so it also matches the old `\[[A-Z0-9_]+\].*`.
 The new pattern therefore matches a subset of what the old one matched, `secretValue` refuses a
 subset of the values it refused before, and redaction can only widen. That satisfies the rule
-that this change may never redact or paint less than main.
+that this change may never redact or paint less than main, with one exception: `fullMatch`
+(Validators.swift:212-217) sets no dot-all option, so the old pattern's `.` stops at a line
+terminator, while the new class's `\s` matches one. SECRET's quoted branch `[^"\r\n]`
+(Rule.swift:107) admits form feed, U+0085 and U+2028, so a quoted value such as
+`"[GITHUB_PAT]<U+2028>[AWS_KEY]"` was accepted on main and became `[SECRET]`, and is now refused
+and left as is. The value is all placeholders, so nothing secret is shown, but the subset claim
+does not hold for that input (read, not measured).
 
 The commit also adds OCRConfusableTests and IPAddressTests to the redaction gate filter and
 raises the expected total from 177 to 204 (scripts/check-redaction-tests.sh:9-10 at `08a69f1a`;
@@ -118,7 +125,9 @@ the current tree.
 2. Golden case 68 covers quoted assignment values (cases/68:1-5, 8-9) and two closing-punctuation
    cases (cases/68:6-7). It does not cover the unquoted-with-space case (Correctness risk 1),
    the Authorization/Bearer case (risk 2), a benign trailing character outside the class such as
-   `-` or `_` (risk 3), or a leading `(` (risk 4).
+   `-` (risk 3), or a leading `(` (risk 4). A trailing `_` cannot be produced by the builtin
+   provider rules: GITHUB_PAT's body class absorbs it (Rule.swift:154) and AWS_KEY's closing `\b`
+   fails before it (Rule.swift:153), so it is not a useful case.
 
 3. The separator class is pinned only for `)` and `.`. Expected case 68 lines 6-7 assert those
    two characters (expected/68:6-7); no test pins `]`, `}`, `>`, `,`, `;`, `:`, `|`, `!`, `?` or
@@ -141,7 +150,7 @@ the current tree.
    and cover each separator in the class. This closes Test gaps 1 and 3.
 
 2. **Add golden-case lines for the uncovered shapes:** an unquoted value with a space, the
-   Authorization/Bearer value, a `-` or `_` trailing character, and a leading `(`. This
+   Authorization/Bearer value, a `-` trailing character, and a leading `(`. This
    closes Test gap 2.
 
 3. **Widen the reference-shape check so benign punctuation does not re-redact a placeholder.**
@@ -150,7 +159,9 @@ the current tree.
    remains is punctuation. Characters such as `-`, `_` and `#` need care: `[GITHUB_PAT]-dev` may
    be a real suffix rather than decoration, so widening the class trades a lost label for a
    possible shown character. This addresses Correctness risks 3 and 4. Keep the change monotone: the new set
-   must still be a subset of the old `\[[A-Z0-9_]+\].*` match, so redaction never shrinks.
+   must still be a subset of the old `\[[A-Z0-9_]+\].*` match, so redaction never shrinks. The
+   current class already breaks this for a line terminator other than CR or LF (see Summary), so
+   either drop those from `\s` here or accept the all-placeholder exception explicitly.
 
 4. **Decide the unquoted-with-space policy.** Either accept that the space ends the value and
    record it in RedactionGapTests with `XCTExpectFailure(strict: true)` (RedactionGapTests.swift:9-19),
@@ -176,8 +187,9 @@ the current tree.
 
 sound with follow-ups
 
-The change closes the reported F1 case for quoted assignments and is monotone: it never redacts
-less than main, because the new pattern matches a subset of the old one. Golden case 68 pins the
+The change closes the reported F1 case for quoted assignments and is monotone for any value that
+holds a secret: it never redacts less than main, because the new pattern matches a subset of the
+old one, apart from an all-placeholder value with a line terminator other than CR or LF. Golden case 68 pins the
 quoted assignment, the exact and misread GitHub heads, AWS_KEY, BEARER, and the two closing
 punctuation shapes. The remaining gaps are an unquoted value with a space (risk 1), the
 Authorization/Bearer path (risk 2), benign trailing punctuation outside the class (risk 3), and

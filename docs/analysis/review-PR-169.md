@@ -58,7 +58,7 @@ The change is additive. The hit is appended to `out` at `CookieChain.swift:1293`
 
 5. **Consider extending `endsWithPairName` to a bare `;` or `,` before the quote**, for the dropped-name shape in risk 5. It is a small widening and it only adds a hit.
 
-6. **Keep the floor in step.** `scripts/test-floors/redaction/CookieChainTests:1` is 47 and the class has 47 tests at `f1c78e07`; a later test must raise it.
+6. **Raise the floor.** `scripts/test-floors/redaction/CookieChainTests:1` is 47, which matched the 47 tests at `f1c78e07`, but PR #170 added a 48th test without raising it, so on the current tree the floor is already one behind. Raise it to 48 now; until then one `CookieChainTests` test can be deleted or stop being discovered and the gate still passes.
 
 ## Verdict
 
