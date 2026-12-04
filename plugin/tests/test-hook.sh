@@ -690,6 +690,19 @@ case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')
 fresh
 : > "$T/corrupt.png"
 o=$(input "$T/corrupt.png" | FAKE_EXIT=1 FAKE_STDERR="cheapshot: cannot read $T/corrupt.png" run_hook 2>/dev/null); denied "undecodable image that exists"
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"brew reinstall"*) pass "undecodable .png keeps the install advice";; *) fail "undecodable .png message: $o";; esac
+# CHE-464: a newly gated name that will not decode is often not an image (an ENVI .hdr header, a
+# .raw dump). Still denied, but pointed at the redacted text route, not a reinstall or allow.
+for e in hdr raw dcm; do
+  fresh
+  printf 'ENVI\n' > "$T/scan.$e"
+  o=$(input "$T/scan.$e" | FAKE_EXIT=1 FAKE_STDERR="cheapshot: cannot read $T/scan.$e" run_hook 2>/dev/null); denied "undecodable .$e that exists"
+  r=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')
+  m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
+  case "$r|$m" in *"brew reinstall"*|*"cheapshot allow"*) fail ".$e decode failure: dead-end advice: $m";;
+    *"cheapshot --text '$T/scan.$e'"*"cheapshot --text '$T/scan.$e'"*) pass ".$e decode failure names the --text route";;
+    *) fail ".$e decode failure: $r | $m";; esac
+done
 # A normal path is called exactly as before, with no "--", so older binaries keep working.
 fresh
 o=$(input /tmp/shot.png | run_hook 2>/dev/null)

@@ -130,6 +130,9 @@ case "$ext" in
   dng|cr2|cr3|nef|nrw|arw|orf|rw2|raf|pef|srw|crw|sr2|srf|3fr|erf|mrw|dcr|mos|iiq|rwl|fff|dxo|nefx|axr|raw|pdf) ;;
   *) exit 0 ;;
 esac
+# The ten names gated before CHE-464 are always images; a newer name may not be (see failed()).
+older_type=
+case "$ext" in png|jpg|jpeg|webp|gif|heic|heif|tif|tiff|bmp) older_type=1 ;; esac
 # CHE-253: the binary types a link by its target, so an image-named link to a .pdf-named file
 # (x.png -> big.pdf) is read as a PDF. $tgt_pdf gives it the page probe and the PDF budget, and
 # nothing else: the target's name says nothing sure about its bytes (a.pdf can hold a PNG), so
@@ -450,6 +453,15 @@ failed() {
     qpath=$(jq -rn --arg p "$cpath" '$p | @sh')
     deny "cheapshot could not read $path, so the pixels were kept out. Tell the user; do not retry another way." \
          "cheapshot: $path is too tall to read: $band_msg. Denied the Read of $path. Crop or split it into shorter images and read those, or look at the image and, to show the agent the pixels, run in a terminal: cheapshot allow $qpath"
+  elif [ "$ext" != pdf ] && [ -z "$older_type" ] && { [ -e "$rpath" ] || [ -e "$path" ]; } \
+       && /usr/bin/grep -qxF "cheapshot: cannot read $cpath" "$errf" 2>/dev/null; then
+    # CHE-464: a name gated since CHE-464 (.raw, .hdr, .pic, .dcm ...) is often not an image at
+    # all, and a file under it that will not decode cannot be allowed either (`cheapshot allow`
+    # needs a decodable image). A reinstall does not help, so name the redacted text route,
+    # which reads it with the rules applied. Still a deny: the pixels, if any, stay out.
+    qpath=$(jq -rn --arg p "$cpath" '$p | @sh')
+    deny "cheapshot could not read $path as an image, so it was kept out. If it is not an image, read its redacted text with: cheapshot --text $qpath. Otherwise tell the user; do not retry another way." \
+         "cheapshot: $path will not decode as an image. Denied the Read of $path. If it is not an image, its text can be read with redaction: cheapshot --text $qpath. If it is an image, convert it to PNG and read that copy."
   elif [ "$ext" != pdf ]; then
     # The user can fix the install, or look at the image and allow it once. `cheapshot allow`
     # needs the binary to start, which a crash during OCR does not rule out.
