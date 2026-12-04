@@ -66,9 +66,12 @@ public enum Bands {
     /// 4. two added lines from different bands that overlap at least half the smaller box are one
     ///    line: the reading whose centre is farther from its band's edges is kept, and the other,
     ///    when its text differs, goes to `alternates` (a duplicate between two lines of a
-    ///    multi-line secret would break the cross-line match). Any two bands, not only adjacent
-    ///    ones: the last band is anchored to the bottom, so it can sit a few pixels below the band
-    ///    before it and one line can be held by three bands (BandsDifferentialTests found it);
+    ///    multi-line secret would break the cross-line match). When a band line overlaps several
+    ///    added lines (another band read the row as pieces), it replaces all of them only when it
+    ///    beats every one, else the pieces stay and it is the alternate (CHE-223). Any two bands,
+    ///    not only adjacent ones: the last band is anchored to the bottom, so it can sit a few
+    ///    pixels below the band before it and one line can be held by three bands
+    ///    (BandsDifferentialTests found it);
     /// 5. a cut line that no kept line covers by at least half (a line taller than the overlap,
     ///    which is cut in every band) is kept with confidence 0, so mask paints it and the text
     ///    path drops it at the floor.
@@ -94,12 +97,21 @@ public enum Bands {
                     continue
                 }
                 let this: Added = (line, k, min(line.bbox.midY - top, bottom - line.bbox.midY))
-                if let j = added.firstIndex(where: { $0.band != k && overlapsHalf($0.line.bbox, line.bbox) }) {
-                    // Ties keep the earlier band's reading, so the result does not depend on
+                // Every added line this one overlaps, not only the first (CHE-223): another band may
+                // have read the same row as several pieces, and replacing one piece left the rest
+                // as duplicate lines.
+                let matches = added.indices.filter { added[$0].band != k && overlapsHalf(added[$0].line.bbox, line.bbox) }
+                if let first = matches.first {
+                    // This reading replaces the matches only when it beats every one of them; ties
+                    // keep the earlier band's reading, so the result does not depend on
                     // floating-point noise in the margins.
-                    let (keep, drop): (Added, Added) = this.margin > added[j].margin ? (this, added[j]) : (added[j], this)
-                    if drop.line.text != keep.line.text { alternates.append(drop.line) }
-                    added[j] = keep
+                    if matches.allSatisfy({ this.margin > added[$0].margin }) {
+                        for j in matches where added[j].line.text != line.text { alternates.append(added[j].line) }
+                        added[first] = this
+                        for j in matches.dropFirst().reversed() { added.remove(at: j) }
+                    } else if !matches.contains(where: { added[$0].line.text == line.text }) {
+                        alternates.append(line)
+                    }
                     continue
                 }
                 added.append(this)

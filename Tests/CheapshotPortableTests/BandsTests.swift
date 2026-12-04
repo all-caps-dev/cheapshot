@@ -193,6 +193,43 @@ final class BandsTests: XCTestCase {
         }
     }
 
+    /// CHE-223: band 0 reads a row as two boxes, band 1 (farther from its edges) as one line. The
+    /// one line replaces both pieces; replacing only the first left `secret` as a duplicate line.
+    func testARowSplitIntoPiecesIsReplacedWhole() {
+        let imageHeight = 3 * h
+        let tops = Bands.plan(height: imageHeight)
+        let y = CGFloat(tops[1]) + 150            // inside bands 0 and 1, nearer band 0's bottom edge
+        let key = line("key=", y: y, x: 40, width: 200)
+        let secret = line("secret", y: y, x: 260, width: 300)
+        let whole = line("key=secret", y: y + 1, x: 40, width: 520)
+        let margin0 = CGFloat(tops[0] + h) - key.bbox.midY, margin1 = whole.bbox.midY - CGFloat(tops[1])
+        XCTAssertGreaterThan(margin1, margin0)
+        let m = Bands.merge(whole: [], bands: [(top: tops[0], lines: [key, secret]), (top: tops[1], lines: [whole])],
+                            imageHeight: imageHeight)
+        XCTAssertEqual(m.lines, [whole])
+        XCTAssertEqual(m.alternates, [key, secret])
+    }
+
+    /// The one line replaces the pieces only when it beats every one of them: a piece read
+    /// farther from its band's edges stays, the pieces stay together, and the line is an alternate.
+    func testARowSplitIntoPiecesStaysSplitWhenAPieceHasTheBetterMargin() {
+        let imageHeight = 4 * Bands.stride + Bands.overlap + 33        // last two tops 33 px apart
+        let tops = Bands.plan(height: imageHeight)
+        let n = tops.count
+        let y = CGFloat(tops[n - 3] + h) - 30                          // inside bands n-3, n-2 and n-1
+        let key = line("key=", y: y, x: 40, width: 200)
+        let secret = line("secret", y: y, x: 260, width: 300)
+        let whole = line("key=secret", y: y, x: 40, width: 520)
+        func margin(_ top: Int) -> CGFloat { min(key.bbox.midY - CGFloat(top), CGFloat(top + h) - key.bbox.midY) }
+        // The whole line, read last, beats the `key=` piece but not the `secret` piece.
+        XCTAssertGreaterThan(margin(tops[n - 1]), margin(tops[n - 3]))
+        XCTAssertLessThan(margin(tops[n - 1]), margin(tops[n - 2]))
+        let m = Bands.merge(whole: [], bands: [(top: tops[n - 3], lines: [key]), (top: tops[n - 2], lines: [secret]),
+                                               (top: tops[n - 1], lines: [whole])], imageHeight: imageHeight)
+        XCTAssertEqual(m.lines, [key, secret])
+        XCTAssertEqual(m.alternates, [whole])
+    }
+
     /// The image's own top and bottom are not seams: a line touching them is not cut.
     func testImageEdgesDoNotCut() {
         let imageHeight = 3 * h
