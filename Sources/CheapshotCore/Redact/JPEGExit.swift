@@ -79,9 +79,9 @@ public enum JPEGExit {
     /// The allowlist alone does not prove premultiplied colour is scaled by alpha: a hand-filled
     /// buffer, a write through `ctx.data`, a `CGImage` over a raw `CGDataProvider`, or a crafted
     /// premultiplied source drawn under `.copy` (or under `.normal` onto a cleared canvas, as
-    /// `Masker.paint` does) can leave colour above alpha. Measured on macOS, `.copy` carries it at
-    /// every alpha and `.normal` carries it at alpha 1, the value the committed test measures (it
-    /// skips alpha-0 pixels).
+    /// `Masker.paint` does) can leave colour above alpha. Measured on macOS by the committed test
+    /// (alpha 0 and 1): `.copy` carries it at both, and `.normal` carries it at alpha 1 (it skips
+    /// alpha-0 pixels).
     /// `holdsLegalPremultipliedColour` checks the pixels (CHE-362).
     static func isApprovedCanvas(_ canvas: CGImage) -> Bool {
         let alphaLayouts: [CGImageAlphaInfo] = [.premultipliedLast, .premultipliedFirst, .noneSkipLast, .noneSkipFirst]
