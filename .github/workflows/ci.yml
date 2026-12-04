@@ -181,8 +181,8 @@ jobs:
         shell: bash
         run: scripts/check-redact-portable-tests.sh
       # Layout and token tests report without failing the job. The ledger suites gate the job
-      # through the redaction step above since they passed here (run 47326627788, CHE-48): their
-      # floors are in scripts/test-floors/redaction/.
+      # through the redaction step above (CHE-48); all six, LedgerMigrationAtomicTests included,
+      # passed here in run 47434686631. Their floors are in scripts/test-floors/redaction/.
       - name: Other portable tests (layout, tokens), not gating
         continue-on-error: true
         run: swift test --filter "CheapshotPortableTests.(LayoutTests|LayoutPitchTests|TokensTests|TokensEdgeTests)"

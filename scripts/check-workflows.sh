@@ -268,14 +268,13 @@ ruby -ryaml -e '
 for s in LedgerTests LedgerMigrationTests LedgerEdgeCaseTests LedgerEntryCodingTests LedgerMigrationOrderTests LedgerMigrationAtomicTests; do
   [ -f "scripts/test-floors/redaction/$s" ] || { echo "FAIL: scripts/test-floors/redaction/$s missing: the ledger suites must gate windows-core (CHE-48)"; exit 1; }
 done
-ruby -e '
-  lines = File.readlines(ARGV[0])
-  start = lines.index { |l| l.rstrip == "  windows-core:" } or abort("ci.yml: windows-core: job missing")
-  stop = ((start + 1)...lines.size).find { |i| lines[i] =~ /\A  [A-Za-z0-9_-]+:\s*\z/ } || lines.size
-  # Only check-redaction-tests.sh may run them: a run: line naming a Ledger suite is the old
+ruby -ryaml -e '
+  # Parsed, not line-scanned (Neon review): block scalars, unnamed steps and comments all count right.
+  steps = (YAML.load_file(ARGV[0]).dig("jobs", "windows-core", "steps") or abort("ci.yml: windows-core: job or steps missing"))
+  # Only check-redaction-tests.sh may run them: a run: step naming a Ledger suite is the old
   # not-gating step (continue-on-error) coming back.
-  bad = lines[start...stop].select { |l| l =~ /\A\s*run:.*Ledger/ }
-  abort("ci.yml: windows-core: a step runs ledger tests outside check-redaction-tests.sh (CHE-48): " + bad.map(&:strip).join("; ")) unless bad.empty?
+  bad = steps.select { |st| st["run"].to_s =~ /Ledger/ }.map { |st| st["name"] || st["run"].to_s.lines.first.to_s.strip }
+  abort("ci.yml: windows-core: a step runs ledger tests outside check-redaction-tests.sh (CHE-48): " + bad.join("; ")) unless bad.empty?
 ' .github/workflows/ci.yml || exit 1
 
 sh scripts/test-ci-changes.sh
