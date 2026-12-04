@@ -74,10 +74,17 @@ public enum JPEGExit {
     /// `.alphaOnly` are not 4-channel RGB, so they are refused too.
     ///
     /// The premultiplied layouts are trusted to hold colour already scaled by alpha, and this is
-    /// not checked: a hand-filled `premultipliedLast` buffer could hold (R,G,B,0) with non-zero
-    /// RGB, and byte equality would not see the difference, because both encodes come from that
-    /// same canvas. Canvases whose pixels come only from CGContext drawing calls, as the engine's
-    /// do, cannot produce it; a buffer filled by hand and wrapped with `CGContext(data:)` can.
+    /// not checked: a hand-filled `premultipliedLast` or `premultipliedFirst` buffer could hold
+    /// (R,G,B,0) with non-zero RGB, and byte equality would not see the difference, because both
+    /// encodes come from that same canvas. Nothing here rules that out. Fills and strokes in a
+    /// `CGContext(data: nil, ...)` canvas (as in `Masker` and `PDFSource` today) write valid
+    /// premultiplied colour, but drawing a source `CGImage` whose own premultiplied data is
+    /// invalid (colour above alpha, say from a crafted file) can carry those bytes through under
+    /// `.copy`, or under `.normal` onto a cleared canvas. Any route that writes raw bytes can too:
+    /// a hand-filled buffer wrapped with `CGContext(data:)`, a write through `ctx.data` after the
+    /// context is made, or a `CGImage` built over a raw `CGDataProvider`. Closing this needs a
+    /// pixel check (no colour channel above alpha) here; until then the engine rebase must keep
+    /// untrusted pixels out of premultiplied canvases.
     static func isApprovedCanvas(_ canvas: CGImage) -> Bool {
         let alphaLayouts: [CGImageAlphaInfo] = [.premultipliedLast, .premultipliedFirst, .noneSkipLast, .noneSkipFirst]
         guard canvas.bitsPerComponent == 8, canvas.bitsPerPixel == 32, alphaLayouts.contains(canvas.alphaInfo),
