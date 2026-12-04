@@ -750,13 +750,14 @@ final class RedactEngineTests: XCTestCase {
             case .ranOutOfRounds: return "ranOutOfRounds"
             case .verifyFailed: return "verifyFailed"
             case .metadataFailed: return "metadataFailed"
+            case .reReadUnread: return "reReadUnread"
             }
         }
         let cases: [(Redact.LoopEnd, RefusedReason?)] = [
             (.approved(Data([1])), nil), (.ranOutOfRounds, .unstableMask), (.verifyFailed, .verifyFailed),
-            (.metadataFailed, .metadataCheckFailed),
+            (.metadataFailed, .metadataCheckFailed), (.reReadUnread, .unread),
         ]
-        XCTAssertEqual(Set(cases.map { name($0.0) }).count, 4)
+        XCTAssertEqual(Set(cases.map { name($0.0) }).count, 5)
         for (end, reason) in cases { XCTAssertEqual(Redact.refusal(for: end), reason, name(end)) }
     }
 
@@ -954,6 +955,69 @@ final class RedactEngineTests: XCTestCase {
         var refusedDump = ""
         dump(r, to: &refusedDump)
         XCTAssertFalse(refusedDump.contains(Self.fakeToken))
+    }
+
+    // MARK: - A re-read that reads less than preflight (CHE-68 commit b)
+
+    /// Preflight saw lines (the checked read 2, the first scan 3) and every re-read of the encoded
+    /// bytes reads nothing: a cold or failed Vision request, not a clean copy. `Verify` calls that
+    /// `.clean(lineCount: 0)`; the engine refuses it as `unread`, after one round, with no bytes.
+    func testBlankReReadAfterPreflightSawLinesIsUnreadAndReturnsNoBytes() throws {
+        let lines = [Self.line("Settings General", CGRect(x: 44, y: 140, width: 200, height: 12)),
+                     Self.line("Display Brightness", CGRect(x: 44, y: 170, width: 200, height: 12))]
+        let scans = [Masker.Scan(boxes: [Self.tokenBox], lineCount: 3), Self.none]
+        let calls = Calls()
+        let r = try run(try Self.png(try Self.canvas()),
+                        ocr: Self.stub(checkedLines: lines, screenshotLike: true, scans: scans, calls: calls), calls: calls)
+        let refused = try XCTUnwrap(refusal(r))
+        XCTAssertEqual(refused.reason, .unread)
+        XCTAssertEqual(refused.rounds, 1)
+        XCTAssertEqual(calls.raw, 1)
+        XCTAssertEqual(calls.verifyScans, 1)
+        // The same with only the first scan seeing lines (an empty checked read of a photo).
+        let photo = Calls()
+        let r2 = try run(try Self.png(try Self.canvas()),
+                         ocr: Self.stub(screenshotLike: false, scans: [Masker.Scan(boxes: [], lineCount: 2), Self.none], calls: photo),
+                         calls: photo)
+        XCTAssertEqual(refusal(r2)?.reason, .unread)
+    }
+
+    /// Four distinct checked lines outside every painted box, and a re-read that reads one line:
+    /// fewer than half of the lines that still show came back, so the read proves nothing
+    /// (mask's CHE-209 rule, refused here instead of re-run). Two of four (exactly half) is
+    /// trusted, since real Vision drops a whole line on good pictures.
+    func testReReadThatReadsFewerThanHalfTheVisibleLinesIsUnread() throws {
+        let lines = (0..<4).map { Self.line("Line \($0)", CGRect(x: 44, y: 110 + 30 * $0, width: 200, height: 12)) }
+        for (reread, expected) in [(1, RefusedReason?.some(.unread)), (2, nil)] {
+            let calls = Calls()
+            let scans = [Masker.Scan(boxes: [Self.tokenBox], lineCount: 5), Masker.Scan(boxes: [], lineCount: reread)]
+            let r = try run(try Self.png(try Self.canvas()),
+                            ocr: Self.stub(checkedLines: lines, screenshotLike: true, scans: scans, calls: calls), calls: calls)
+            if let expected {
+                XCTAssertEqual(refusal(r)?.reason, expected, "re-read \(reread) of 4")
+            } else {
+                XCTAssertEqual(try written(r).reason, .masked, "re-read \(reread) of 4")
+            }
+        }
+    }
+
+    /// The rule itself, pure: zero after a preflight that saw lines, and under half of the lines
+    /// that still show. Lines covered by paint are not expected back.
+    func testReReadLostLinesRule() {
+        let w = 320, h = 240
+        let a = CGRect(x: 44, y: 20, width: 200, height: 12), b = CGRect(x: 44, y: 60, width: 200, height: 12)
+        let painted = [MaskBox(rect: a, reason: .redacted)]
+        XCTAssertTrue(Redact.rereadLostLines(lineCount: 0, preflight: 1, seen: [], painted: [], width: w, height: h))
+        XCTAssertFalse(Redact.rereadLostLines(lineCount: 0, preflight: 0, seen: [], painted: [], width: w, height: h))
+        XCTAssertTrue(Redact.rereadLostLines(lineCount: 0, preflight: 2, seen: [a], painted: painted, width: w, height: h),
+                      "zero is refused even when every seen line is painted (the minimum, fail closed)")
+        XCTAssertFalse(Redact.rereadLostLines(lineCount: 1, preflight: 2, seen: [a, b], painted: [], width: w, height: h), "half is trusted")
+        XCTAssertTrue(Redact.rereadLostLines(lineCount: 1, preflight: 3, seen: [a, b, CGRect(x: 44, y: 100, width: 200, height: 12)],
+                                              painted: [], width: w, height: h))
+        XCTAssertFalse(Redact.rereadLostLines(lineCount: 1, preflight: 3, seen: [a, b, CGRect(x: 44, y: 100, width: 200, height: 12)],
+                                               painted: painted, width: w, height: h), "a painted line is not expected back")
+        XCTAssertFalse(Redact.rereadLostLines(lineCount: 1, preflight: 2, seen: [b, b.offsetBy(dx: 2, dy: 0)], painted: [], width: w, height: h),
+                       "the same line read twice counts once")
     }
 
     // MARK: - URL input

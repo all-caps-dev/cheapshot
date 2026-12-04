@@ -18,7 +18,9 @@
 //   4. Up to `maxRounds` rounds: paint (zero boxes still redraws), encode (the encoder runs the
 //      metadata allowlist and, for JPEG, its exit), then `Verify.encoded` on those exact bytes.
 //      `.clean` sets the three gates and keeps those bytes; `.fresh` adds boxes and goes again;
-//      anything else stops.
+//      anything else stops. A re-read that read nothing after preflight saw lines, or fewer than
+//      half of the lines that still show, stops as `unread` (`rereadLostLines`), whatever Verify
+//      called it.
 //   5. A loop that ended without approved bytes is the refusal its end names. Approved bytes
 //      set the three gates and go to `RedactOutcome.decide`; `.written` builds the `Image` from
 //      those bytes (rule 3); anything else is a refusal and the bytes are dropped.
@@ -250,6 +252,9 @@ extension Redact {
                                                     width: width, height: height))
         }
         var anyPass = max(checked.lines.count, first.lineCount)
+        // What the re-reads are measured against (`rereadLostLines`): the white composite's own
+        // reads, the picture that is encoded. The alternates over black and coverage are not.
+        let preflightLines = anyPass
         if input.hasAlpha {
             for alternate in [try onBlack(input.decoded), try coverage(input.decoded)] {
                 let extra = try ocrCall { try ocr.scan(alternate, redactor, paintFloor) }
@@ -298,7 +303,22 @@ extension Redact {
             let call = VerifyCall(bytes: bytes, format: input.format, width: width, height: height,
                                   painted: boxes, minConfidence: paintFloor)
             let verdict = try ocrCall { try verifier(call, redactor, ocr) }
-            switch step(for: verdict) {
+            let next = step(for: verdict)
+            // A re-read that lost the lines preflight saw proves nothing, clean or not: a cold or
+            // failed Vision request reads a blank page as clean (Verify's known gap, CHE-67).
+            let reread: Int?
+            switch next {
+            case .approve(let n), .again(_, let n): reread = n
+            case .verifyFailed: reread = nil
+            }
+            if let n = reread,
+               rereadLostLines(lineCount: n, preflight: preflightLines, seen: checked.lines.map(\.bbox),
+                               painted: boxes, width: width, height: height) {
+                facts.anyPassLineCount = max(facts.anyPassLineCount, n)
+                end = .reReadUnread
+                break rounds
+            }
+            switch next {
             case .approve(let lineCount):
                 facts.anyPassLineCount = max(facts.anyPassLineCount, lineCount)
                 end = .approved(bytes)   // these exact bytes, and no others, may be written
@@ -342,7 +362,41 @@ extension Redact {
         case .ranOutOfRounds: return .unstableMask
         case .verifyFailed: return .verifyFailed
         case .metadataFailed: return .metadataCheckFailed
+        case .reReadUnread: return .unread
         }
+    }
+
+    /// CHE-68: whether a re-read of the encoded bytes read too little to vouch for them, so the
+    /// loop refuses as `unread` instead of trusting `.clean` (or acting on `.fresh`). Pure, so a
+    /// test can pin it. Two rules, either one refuses:
+    ///   1. `preflight` (the most lines the checked read or the first scan saw on the white
+    ///      composite) is above 0 and the re-read read 0 lines. This is the minimum, and it holds
+    ///      even when every seen line was painted: an all-black copy of a page that had text is
+    ///      refused, where `mask` would write it. Fail closed: a blank re-read is what a cold or
+    ///      failed Vision request returns, and nothing here can tell the two apart.
+    ///   2. Fewer than half of the lines that still show came back: `lineCount * 2 <` the
+    ///      distinct checked lines (`Masker.distinctLines`, each clipped to the image) that no
+    ///      painted rect covers. Mask's CHE-209 re-read rule, counted on line counts (not on
+    ///      where the read boxes are, which `Verify.Result` does not carry) and refused here,
+    ///      never re-run. Exactly half is trusted: real Vision drops a whole line on good pictures
+    ///      (a two-line page read one of two), and `lineCount` is the most lines one pass read,
+    ///      so jitter between passes can only raise it. A line count kept by misreading other
+    ///      lines still passes; rule 2 is a floor, not a proof.
+    /// `anyPassLineCount` stays the most lines any pass saw (c9ab69ae) and is never lowered; this
+    /// is a separate refusal, so `RedactOutcome` rows that read it are unchanged.
+    static func rereadLostLines(lineCount: Int, preflight: Int, seen: [CGRect], painted: [MaskBox],
+                                width: Int, height: Int) -> Bool {
+        if preflight > 0 && lineCount == 0 { return true }
+        let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+        let paint = painted.map { Masker.painted($0.rect, width: width, height: height) }
+        let showing = seen.map { r -> CGRect in
+            // Only the overshoot is clipped (CHE-220); a box with no area inside the image stays
+            // as it is, unpainted, so a coordinate bug fails closed.
+            let clipped = r.intersection(bounds)
+            return clipped.isNull || clipped.width <= 0 || clipped.height <= 0 ? r : clipped
+        }
+        .filter { r in !r.isNull && r.width > 0 && r.height > 0 && !paint.contains { Masker.covered(r, by: $0) } }
+        return lineCount * 2 < Masker.distinctLines(showing).count
     }
 
     /// Boxes from the fast recognizer's lines: every line the checked read leaves unread
@@ -401,6 +455,8 @@ extension Redact {
     /// How the paint, encode and verify loop ended.
     enum LoopEnd: Equatable {
         case approved(Data), ranOutOfRounds, verifyFailed, metadataFailed
+        /// A re-read read too little to vouch for the bytes (`rereadLostLines`).
+        case reReadUnread
     }
 
     // MARK: - Step 1: input
