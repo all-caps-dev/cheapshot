@@ -208,23 +208,61 @@ echo "$mac" | grep -q 'STUB_SWIFT test --filter .*CookieChainDifferential' || { 
 echo "$mac" | grep -Eq 'CookieChainDifferentialTests: ran 0, floor ([3-9]|[1-9][0-9]+)$' || { echo "$p: on macOS CookieChainDifferentialTests must keep a floor of at least 3"; exit 1; }
 echo "$win" | grep -q 'STUB_SWIFT test --filter' || { echo "$p: the Windows stub run never reached swift test"; exit 1; }
 if echo "$win" | grep -q 'CookieChainDifferential'; then echo "$p: on Windows CookieChainDifferential must be left to windows-cookie-fuzz"; exit 1; fi
-# CHE-182: ios-core runs after merge, daily and by hand, never on pull requests.
+# CHE-182: ios-core runs after merge, daily and by hand, never on pull requests. Its one test run
+# outgrew the timeout, so it is split like ci.yml's test-slow jobs: ios-core skips the slow suites,
+# and each ios-slow-* job runs one of them against a floor, the same suites as ci.yml's test-slow
+# jobs, so none drops out of the iOS run or runs twice.
 i=.github/workflows/ios-core.yml
 test -f $i || { echo "$i missing"; exit 1; }
 ruby -ryaml -e '
   y = YAML.load_file(ARGV[0])
+  ci = YAML.load_file(ARGV[1])
   on = y["on"] || y[true]
   bad = []
   bad << "must not run on pull_request" if on.key?("pull_request") || on.key?("pull_request_target")
   bad << "must run on push to main" unless on.dig("push", "branches") == ["main"]
   bad << "needs a schedule" unless on["schedule"].is_a?(Array) && !on["schedule"].empty?
   bad << "needs workflow_dispatch" unless on.key?("workflow_dispatch")
-  steps = (y.dig("jobs", "ios-core", "steps") || []).map { |s| s["run"].to_s }
-  bad << "must run scripts/check-ios-core.sh" unless steps.include?("scripts/check-ios-core.sh")
+  jobs = y["jobs"] || {}
+  jobs.each do |name, j|
+    t = j["timeout-minutes"]
+    bad << "#{name}: needs timeout-minutes, a whole number from 1 to 60" unless t.is_a?(Integer) && t >= 1 && t <= 60
+  end
+  core = jobs["ios-core"] || {}
+  bad << "ios-core: job must gate (no if:, no continue-on-error)" if core.key?("if") || (core.key?("continue-on-error") && core["continue-on-error"] != false)
+  steps = (y.dig("jobs", "ios-core", "steps") || []).map { |s| s["run"].to_s.strip }
   bad << "must run the check-ios-core self-test" unless steps.include?("sh scripts/test-check-ios-core.sh")
-  bad << "ios-core job needs timeout-minutes" unless y.dig("jobs", "ios-core", "timeout-minutes").is_a?(Integer)
+  main = steps.select { |r| r.start_with?("scripts/check-ios-core.sh") }
+  (core["steps"] || []).select { |s| s["run"].to_s.strip.start_with?("scripts/check-ios-core.sh") }.each do |s|
+    bad << "ios-core: the check-ios-core.sh step must gate (no continue-on-error, no if:)" if s.key?("if") || (s.key?("continue-on-error") && s["continue-on-error"] != false)
+  end
+  m = main.size == 1 && main[0].match(/\Ascripts\/check-ios-core\.sh((?: --skip [A-Za-z0-9_]+)*)\z/)
+  skips = m ? m[1].scan(/--skip ([A-Za-z0-9_]+)/).flatten : nil
+  bad << "ios-core: needs exactly one step that runs scripts/check-ios-core.sh [--skip <Suite>]..." unless skips
+  suites = []
+  floors = {}
+  jobs.keys.select { |k| k.start_with?("ios-slow") }.each do |name|
+    st = (jobs[name]["steps"] || []).select { |s| s["run"].to_s.include?("check-ios-core.sh") }
+    sm = st.size == 1 && st[0]["run"].to_s.strip.match(/\Ascripts\/check-ios-core\.sh --suite ([A-Za-z0-9_]+) ([1-9][0-9]*)\z/)
+    if sm then suites << sm[1]; floors[sm[1]] = sm[2].to_i else bad << "#{name}: needs exactly one step that runs exactly scripts/check-ios-core.sh --suite <Suite> <floor from 1>" end
+    st.each { |s| bad << "#{name}: the check-ios-core.sh step must gate (no continue-on-error, no if:)" if s.key?("if") || (s.key?("continue-on-error") && s["continue-on-error"] != false) }
+    # PR #113 review: a job-level if: false would drop the suite from iOS while ios-core still skips it.
+    bad << "#{name}: job if: must be absent or exactly ${{ github.event_name != \x27push\x27 }}" if jobs[name].key?("if") && jobs[name]["if"] != "${{ github.event_name != \x27push\x27 }}"
+    bad << "#{name}: job must not set continue-on-error" if jobs[name].key?("continue-on-error") && jobs[name]["continue-on-error"] != false
+  end
+  bad << "ios-slow-*: each suite once" unless suites.uniq.size == suites.size
+  bad << "ios-core: --skip list (#{(skips || []).sort.join(", ")}) must match the ios-slow-* suites (#{suites.sort.join(", ")})" unless skips && skips.sort == suites.sort
+  slow = []
+  slow_floors = {}
+  (ci["jobs"] || {}).each do |k, j|
+    next unless k.start_with?("test-slow")
+    (j["steps"] || []).each { |s| (mm = s["run"].to_s.strip.match(/\Ascripts\/run-slow-suite\.sh ([A-Za-z0-9_]+) ([0-9]+)/)) && (slow << mm[1]; slow_floors[mm[1]] = mm[2].to_i) }
+  end
+  bad << "ios-slow-* suites (#{suites.sort.join(", ")}) must match ci.yml test-slow suites (#{slow.sort.join(", ")})" unless suites.sort == slow.sort
+  # Neon review on PR #113: the same floor as the macOS job, not only the same names.
+  bad << "ios-slow-* floors (#{floors.sort.to_h}) must match ci.yml test-slow floors (#{slow_floors.sort.to_h})" unless floors == slow_floors
   abort("ios-core.yml: " + bad.join("; ")) unless bad.empty?
-' $i
+' $i .github/workflows/ci.yml
 sh scripts/test-ci-changes.sh
 sh scripts/test-ci-test-gate.sh
 sh scripts/test-check-test-floors.sh

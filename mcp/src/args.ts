@@ -18,7 +18,7 @@ export interface VideoInput {
   raw?: boolean;
 }
 
-export interface LedgerInput { days?: number; by_mode?: boolean; }
+export interface LedgerInput { days?: number; by_mode?: boolean; by_session?: boolean; }
 
 /** The environment variable a person sets to let the model ask for unredacted text (#290 item 3).
  *  It is read from the MCP server's own environment, which the model cannot change mid-session:
@@ -128,5 +128,6 @@ export function ledgerArgs(input: LedgerInput): string[] {
   const args = ["--ledger", "--json"];
   if (input.days !== undefined) args.push("--days", String(input.days));
   if (input.by_mode) args.push("--by-mode");
+  if (input.by_session) args.push("--by-session");
   return args;
 }
