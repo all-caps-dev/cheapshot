@@ -113,6 +113,21 @@ final class RedactLinesWithheldTests: XCTestCase {
         assertGeometryKept(out, input)
     }
 
+    // The same cancel-out with no CR anywhere: a line holding "\n" adds a part and MYCREDS eats
+    // one, so only the raw split check catches it (Neon review). Without it the lines would come
+    // back as "alpha", "beta", "[MYCREDS]", each on the wrong line.
+    func testANewlineAndAnEatenNewlineCannotCancelOut() throws {
+        let r = try redactor()
+        let input = lines(["alpha\nbeta", "creds-begin", Self.hex])
+        let joined = input.map(\.text).joined(separator: "\n")
+        XCTAssertEqual(Pipeline.redact(joined, with: .redact(r)).text
+                           .split(separator: "\n", omittingEmptySubsequences: false).count, input.count,
+                       "precondition: the redacted count alone passes")
+        let out = Pipeline.redactLines(input, with: .redact(r))
+        XCTAssertEqual(out.map(\.text), Array(repeating: Pipeline.withheldLineText, count: input.count))
+        assertGeometryKept(out, input)
+    }
+
     // A line ending in CR on its own: the count already comes back short and withholds; pinned
     // so the raw check cannot loosen it.
     func testALineEndingInCRIsWithheld() throws {
