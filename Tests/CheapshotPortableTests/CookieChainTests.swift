@@ -500,6 +500,11 @@ final class CookieChainTests: XCTestCase {
         // A refused value after the quote stays, and so does a quoted head that is not `; name=`.
         XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t=\"hello world"), "Cookie: uid=\"[SECRET]\"hello world")
         XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b)\" then words"), "Cookie: uid=\"[SECRET]\" then words")
+        // Under a single-quoted curl header the tail stops at the header's own closing quote.
+        XCTAssertEqual(redact("curl -H 'Cookie: uid=\"\(a) \(b); t=\"\(g) \(d)' https://example.com/x"),
+                       "curl -H 'Cookie: uid=\"[SECRET]\"[SECRET]' https://example.com/x")
+        XCTAssertEqual(redact("curl -H 'Cookie: uid=\"\(a) \(b); t=\"\(g) \(d)' -X POST api.example.com/login"),
+                       "curl -H 'Cookie: uid=\"[SECRET]\"[SECRET]' -X POST api.example.com/login")
     }
 
     /// A `,` inside a value in an assignment cue's region (bot review): rule 13 stops the value at

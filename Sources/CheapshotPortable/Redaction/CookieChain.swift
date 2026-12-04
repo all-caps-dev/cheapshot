@@ -1266,6 +1266,9 @@ public enum CookieChain {
                             var t1 = t0
                             while t1 < stop, !isLineBreak(u[t1]), u[t1] != semi {
                                 if u[t1] == dq, closes(after: t1 + 1) { break }
+                                // 6f's stop at the header's own `'` or backtick (pre-push review).
+                                if let qq = q, qq != dq, u[t1] == qq,
+                                   t1 + 1 >= n || isWS(u[t1 + 1]) || isCloser(u[t1 + 1]) { break }
                                 t1 += 1
                             }
                             if t1 > t0, accepts(u, t0, t1) { hit(t0, t1) }
