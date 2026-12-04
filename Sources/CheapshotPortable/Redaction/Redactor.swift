@@ -110,6 +110,9 @@ public struct Redactor {
                     }
                 }
             }
+            if c.rule.absorbsPlaceholder {
+                for r in plainHits { Self.takeBackPlaceholders(in: text[r], report: &report) }
+            }
             Self.replace(plainHits, with: c.rule.name, in: &text, report: &report, track: &track)
         }
         // Second reading, for rules that may span lines: the text with its code-fence lines
@@ -287,6 +290,20 @@ public struct Redactor {
     /// OCR'd fence line the same way.
     public static func isCodeFenceLine(_ line: String) -> Bool {
         FenceFreeView.isFence(ArraySlice(Array(line.utf16)))
+    }
+
+    /// Swift: for a ``Rule/absorbsPlaceholder`` hit, takes back one count for each `[NAME]` in
+    /// `covered` that the report has counted, as ``FenceTrack`` does for tokens a hit swallows.
+    /// A bracketed word no rule counted (user text) changes nothing.
+    private static func takeBackPlaceholders(in covered: Substring, report: inout RedactionReport) {
+        var rest = covered[...]
+        while let open = rest.firstIndex(of: "["), let close = rest[open...].firstIndex(of: "]") {
+            let n = String(rest[rest.index(after: open)..<close])
+            if let c = report.counts[n], c > 0 {
+                report.counts[n] = c == 1 ? nil : c - 1
+            }
+            rest = rest[rest.index(after: close)...]
+        }
     }
 
     /// Swift: replaces each span in `hits` (sorted, not overlapping) with `[name]` and counts it

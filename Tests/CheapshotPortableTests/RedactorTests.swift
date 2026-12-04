@@ -97,6 +97,12 @@ final class RedactorTests: XCTestCase {
         XCTAssertEqual(Redactor().redact("Authorization: Bearer \(pat).x/y+z==").text, "Authorization: [BEARER]")
         XCTAssertEqual(Redactor().redact("Authorization: Bearer \(pat)").text, "Authorization: Bearer [GITHUB_PAT]")
         XCTAssertEqual(Redactor().redact("Authorization: Bearer \(pat), next").text, "Authorization: Bearer [GITHUB_PAT], next")
+        // The swallowed placeholder is not counted twice: one token in the text, one count.
+        XCTAssertEqual(Redactor().redact("Authorization: Bearer \(pat)-tail").report.counts, ["BEARER": 1])
+        // A sentence-ending period is not a tail, and a lowercase or prose bracket is no placeholder.
+        XCTAssertEqual(Redactor().redact("I sent Bearer \(pat).").text, "I sent Bearer [GITHUB_PAT].")
+        XCTAssertEqual(Redactor().redact("tokens are sent as Bearer [RFC6750].").text, "tokens are sent as Bearer [RFC6750].")
+        XCTAssertEqual(Redactor().redact("the bearer [token]x. Next").text, "the bearer [token]x. Next")
     }
 
     // Hex is a secret only with a keyword: a bare digest stays readable for code screenshots.

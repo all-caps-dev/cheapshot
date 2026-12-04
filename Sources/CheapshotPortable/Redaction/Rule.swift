@@ -39,6 +39,10 @@ public struct Rule: Sendable {
     /// theirs is lost to a token placed here first. A hit equal to one of the rule's own hits
     /// is skipped. Not validated.
     public let lateMatcher: (@Sendable (String) -> [NSRange])?
+    /// A hit may cover a `[NAME]` placeholder an earlier rule put in the text. When true, the
+    /// count of each placeholder a hit covers is taken back, so the report counts the one
+    /// token left in the text once (CHE-475).
+    public let absorbsPlaceholder: Bool
 
     public init(name: String, pattern: String,
                 options: NSRegularExpression.Options = [.caseInsensitive],
@@ -47,10 +51,12 @@ public struct Rule: Sendable {
                 replacesCaptureGroup: Bool = false,
                 matcher: (@Sendable (String) -> [NSRange])? = nil,
                 rescansValues: Bool = false,
-                lateMatcher: (@Sendable (String) -> [NSRange])? = nil) {
+                lateMatcher: (@Sendable (String) -> [NSRange])? = nil,
+                absorbsPlaceholder: Bool = false) {
         self.name = name; self.pattern = pattern; self.options = options; self.validator = validator
         self.retryShorter = retryShorter; self.replacesCaptureGroup = replacesCaptureGroup
         self.matcher = matcher; self.rescansValues = rescansValues; self.lateMatcher = lateMatcher
+        self.absorbsPlaceholder = absorbsPlaceholder
     }
 
     /// Keywords that mark the value after them as a credential: `password=`, `api_key:`,
@@ -242,8 +248,12 @@ public struct Rule: Sendable {
         // CHE-475: a token whose head an earlier rule already replaced (`ghp_<36>-tail` reads
         // `[GITHUB_PAT]-tail` here) is still one b64token, so the placeholder and the tail glued
         // to it go together; BEARER above cannot read past the `[`. A bare placeholder, or one
-        // followed by a space or `,`, keeps its specific label.
-        Rule(name: "BEARER",      pattern: #"\bBearer[ \t]+\[[A-Z][A-Z0-9_]{0,63}\][A-Za-z0-9._~+/\-]+={0,64}"#),
+        // followed by a space or `,`, keeps its specific label. The label is matched case-
+        // sensitively, as every placeholder is upper case, and the tail needs a letter or digit,
+        // so prose (`the bearer [token].`) and a sentence-ending `.` never match. The swallowed
+        // placeholder's count is taken back (`absorbsPlaceholder`): one token, one count.
+        Rule(name: "BEARER",      pattern: #"\bBearer[ \t]+(?-i:\[[A-Z][A-Z0-9_]{0,63}\])[._~+/\-]{0,64}[A-Za-z0-9][A-Za-z0-9._~+/\-]*={0,64}"#,
+             absorbsPlaceholder: true),
         // HTTP Basic credentials: base64 of user:password. The validator decodes the match and
         // requires a colon, so the English word "basic" followed by a word never fires.
         Rule(name: "BASIC_AUTH",  pattern: #"\bBasic[ \t]+[A-Za-z0-9+/]{6,}={0,2}"#,
