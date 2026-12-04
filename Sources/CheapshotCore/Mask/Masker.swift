@@ -129,6 +129,28 @@ public enum Masker {
         return union(sets, textOutput: textOutput, redactor: redactor, minConfidence: minConfidence)
     }
 
+    /// `findBoxes`' boxes plus how much text the passes saw (CHE-67): `lineCount` is the most
+    /// lines any one pass returned, so a caller can tell a re-read that saw the page from one
+    /// that came back blank.
+    public struct Scan: Equatable {
+        public var boxes: [MaskBox]
+        public var lineCount: Int
+        public init(boxes: [MaskBox], lineCount: Int) { self.boxes = boxes; self.lineCount = lineCount }
+    }
+
+    /// The same passes and union as `findBoxes`, with the line count. `boxes` equals what
+    /// `findBoxes` returns for the same image and source.
+    public static func scan(in image: CGImage, redactor: Redactor, minConfidence: Float) throws -> Scan {
+        try scan(in: image, redactor: redactor, minConfidence: minConfidence, ocr: .vision)
+    }
+
+    static func scan(in image: CGImage, redactor: Redactor, minConfidence: Float, ocr: OCRSource) throws -> Scan {
+        let sets = try passes(image, ocr: ocr)
+        let counts = sets.flatMap { [$0.layout.count] + $0.plain.map(\.count) }
+        return Scan(boxes: union(sets, textOutput: [], redactor: redactor, minConfidence: minConfidence),
+                    lineCount: counts.max() ?? 0)
+    }
+
     /// One set of confidence-0 passes: the layout pass, then plain recognition with and without
     /// language correction.
     struct PassSet {
