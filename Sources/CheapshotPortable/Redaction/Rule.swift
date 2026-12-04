@@ -239,6 +239,11 @@ public struct Rule: Sendable {
         // padding is bounded, `{0,64}`, for the same reason: an unbounded `=*` on a literal kept
         // one frame per `=`, and a run of ~400,000 `=` after a token failed the same way.
         Rule(name: "BEARER",      pattern: #"\bBearer[ \t]+[A-Za-z0-9._~+/\-]{15}[A-Za-z0-9._~+/\-]+={0,64}"#),
+        // CHE-475: a token whose head an earlier rule already replaced (`ghp_<36>-tail` reads
+        // `[GITHUB_PAT]-tail` here) is still one b64token, so the placeholder and the tail glued
+        // to it go together; BEARER above cannot read past the `[`. A bare placeholder, or one
+        // followed by a space or `,`, keeps its specific label.
+        Rule(name: "BEARER",      pattern: #"\bBearer[ \t]+\[[A-Z][A-Z0-9_]{0,63}\][A-Za-z0-9._~+/\-]+={0,64}"#),
         // HTTP Basic credentials: base64 of user:password. The validator decodes the match and
         // requires a colon, so the English word "basic" followed by a word never fires.
         Rule(name: "BASIC_AUTH",  pattern: #"\bBasic[ \t]+[A-Za-z0-9+/]{6,}={0,2}"#,

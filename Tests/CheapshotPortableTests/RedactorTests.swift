@@ -88,6 +88,17 @@ final class RedactorTests: XCTestCase {
         XCTAssertEqual(Redactor().redact("AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE").text, "AWS_ACCESS_KEY_ID=[AWS_KEY]")
     }
 
+    /// CHE-475 (review of CHE-411): a token that starts with a known shape (`ghp_<36>`) and
+    /// runs on is one Bearer token, so its tail goes with it; BEARER alone stopped at the
+    /// placeholder's `[`. A placeholder with nothing glued to it keeps the specific label.
+    func testBearerTokenTailAfterASpecificRuleIsMasked() {
+        let pat = "ghp_" + String(repeating: "a", count: 36)
+        XCTAssertEqual(Redactor().redact("Authorization: Bearer \(pat)-tail").text, "Authorization: [BEARER]")
+        XCTAssertEqual(Redactor().redact("Authorization: Bearer \(pat).x/y+z==").text, "Authorization: [BEARER]")
+        XCTAssertEqual(Redactor().redact("Authorization: Bearer \(pat)").text, "Authorization: Bearer [GITHUB_PAT]")
+        XCTAssertEqual(Redactor().redact("Authorization: Bearer \(pat), next").text, "Authorization: Bearer [GITHUB_PAT], next")
+    }
+
     // Hex is a secret only with a keyword: a bare digest stays readable for code screenshots.
     func testHexSecretNeedsKeyword() {
         let hex = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
