@@ -27,7 +27,7 @@ It also cannot hide a real unread result. The mask step refuses a thin read (`So
 
 6. **No shell bug found in the retry loop.** `scripts/check-mask.sh:15` sets `-u` but not `-e`; `rc` is assigned in the else branch before the echo at `:106`, and the `[ "$try" -lt 3 ] && sleep 2` at `:107` returns 1 on the last iteration without aborting (measured under sh and dash with a stub that exits 3: three `failed (exit 3)` lines, then the script goes on). A warm failure is echoed to stdout, which is the CI log, and is not counted as a script failure. No change needed.
 
-7. **The CI comment about the mini is now stale.** `.github/workflows/ci.yml:86-87` still says test-core stays on macos-latest because its mask end-to-end step times out in Vision OCR on the mini (macOS 27). The warm step addresses that cause, but `ci.yml` was not in the commit's files, so the comment was not updated. Documentation only.
+7. **The CI comment about the self-hosted runner is now stale.** `.github/workflows/ci.yml:86-87` still says test-core stays on macos-latest because its mask end-to-end step times out in Vision OCR on the self-hosted macOS 27 runner. The warm step addresses that cause, but `ci.yml` was not in the commit's files, so the comment was not updated. Documentation only.
 
 ## Test gaps
 
@@ -45,7 +45,7 @@ It also cannot hide a real unread result. The mask step refuses a thin read (`So
 
 1. Add a cheap test pinning `OCRBandingTests.budget()` (total 100, request deadline 100 on macOS; total 300 with the default request deadline on the iOS Simulator) so the macOS 25 s cliff cannot return silently.
 2. Add a script-level test for `check-mask`'s warm loop, or a check in `scripts/check-workflows.sh`, with a stub binary that fails twice then succeeds and one that always fails, asserting the read still runs.
-3. Update `.github/workflows/ci.yml:86-87` if the warm step makes test-core viable on the mini's macOS 27; otherwise say why it stays.
+3. Update `.github/workflows/ci.yml:86-87` if the warm step makes test-core viable on the self-hosted macOS 27 runner; otherwise say why it stays.
 4. Consider honoring `CHEAPSHOT_NO_WARM` in `check-mask` (`plugin/hooks/cheapshot-warm.sh:42`), or document why the test script ignores it.
 5. Consider a higher try count or a longer backoff for the warm under sustained load, or make a failed warm fatal with a clear message; today it is non-fatal by design (`scripts/check-mask.sh:103`).
 6. Keep the banding suite's per-request deadline equal to its total on macOS. Each read builds its own budget (`Tests/CheapshotCoreTests/OCRBandingTests.swift:83-89`), so a cold request cannot starve a later read, and a deadline below a cold start would bring back the stuck-gate refusal this commit fixes. If the suite moves to a slower cold machine, raise both together. The iOS Simulator branch added by `566127e3` keeps the 25 s request deadline on purpose (`:46-51`), so this follow-up covers macOS only.
