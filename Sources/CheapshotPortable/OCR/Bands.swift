@@ -66,9 +66,12 @@ public enum Bands {
     /// 4. two added lines from different bands that overlap at least half the smaller box are one
     ///    line: the reading whose centre is farther from its band's edges is kept, and the other,
     ///    when its text differs, goes to `alternates` (a duplicate between two lines of a
-    ///    multi-line secret would break the cross-line match). When a band line overlaps several
-    ///    added lines (another band read the row as pieces), it replaces all of them only when it
-    ///    beats every one, else the pieces stay and it is the alternate (CHE-223). Any two bands,
+    ///    multi-line secret would break the cross-line match). When either band read the row as
+    ///    pieces, the row is decided whole: the later band's lines replace every added line they
+    ///    overlap only when each of them beats each line it overlaps, else the earlier reading
+    ///    stays and the later lines are the alternates (CHE-223 for an earlier band's pieces,
+    ///    CHE-397 for a later band's: a lone winning piece left the losing piece's text off the
+    ///    page). Any two bands,
     ///    not only adjacent ones: the last band is anchored to the bottom, so it can sit a few
     ///    pixels below the band before it and one line can be held by three bands
     ///    (BandsDifferentialTests found it);
@@ -85,6 +88,8 @@ public enum Bands {
         var cut: [OCRLine] = []
         for (k, band) in bands.enumerated() {
             let top = CGFloat(band.top), bottom = CGFloat(band.top + bandHeight)
+            // This band's lines that rules 2 and 3 let through, in reading order.
+            var fresh: [Added] = []
             for line in band.lines {
                 if isCut(line.bbox, top: band.top, bandHeight: bandHeight, imageHeight: imageHeight) {
                     cut.append(line)
@@ -96,25 +101,53 @@ public enum Bands {
                     }
                     continue
                 }
-                let this: Added = (line, k, min(line.bbox.midY - top, bottom - line.bbox.midY))
-                // Every added line this one overlaps, not only the first (CHE-223): another band may
-                // have read the same row as several pieces, and replacing one piece left the rest
-                // as duplicate lines.
-                let matches = added.indices.filter { added[$0].band != k && overlapsHalf(added[$0].line.bbox, line.bbox) }
-                if let first = matches.first {
-                    // This reading replaces the matches only when it beats every one of them; ties
-                    // keep the earlier band's reading, so the result does not depend on
-                    // floating-point noise in the margins.
-                    if matches.allSatisfy({ this.margin > added[$0].margin }) {
-                        for j in matches where added[j].line.text != line.text { alternates.append(added[j].line) }
-                        added[first] = this
-                        for j in matches.dropFirst().reversed() { added.remove(at: j) }
-                    } else if !matches.contains(where: { added[$0].line.text == line.text }) {
-                        alternates.append(line)
+                fresh.append((line, k, min(line.bbox.midY - top, bottom - line.bbox.midY)))
+            }
+            // Rule 4, one row at a time. A row is this band's lines and the earlier bands' added
+            // lines linked by half-overlaps, decided together: either band may have read the row
+            // as pieces. Every added line a band line overlaps counts, not only the first
+            // (CHE-223: replacing one piece left the rest as duplicate lines), and every piece of
+            // this band counts (CHE-397: a later band's piece that beat a one-line reading on its
+            // own replaced it, and the losing piece's text left the page).
+            func matches(_ p: Int) -> [Int] {
+                added.indices.filter { added[$0].band != k && overlapsHalf(added[$0].line.bbox, fresh[p].line.bbox) }
+            }
+            var decided = Set<Int>()
+            for i in fresh.indices where !decided.contains(i) {
+                // Grow the row: this band's lines (`P`) and the earlier bands' added lines they
+                // overlap (`M`). Indices in `M` hold until this row is decided.
+                var P: Set<Int> = [i], M = Set(matches(i)), grown = true
+                while grown {
+                    grown = false
+                    for p in fresh.indices where !P.contains(p) && !decided.contains(p)
+                        && M.contains(where: { overlapsHalf(added[$0].line.bbox, fresh[p].line.bbox) }) {
+                        P.insert(p)
+                        M.formUnion(matches(p))
+                        grown = true
                     }
+                }
+                decided.formUnion(P)
+                let pieces = P.sorted(), olds = M.sorted()
+                guard let first = olds.first else {
+                    added.append(fresh[i])
                     continue
                 }
-                added.append(this)
+                func pairs(_ p: Int, _ j: Int) -> Bool { overlapsHalf(added[j].line.bbox, fresh[p].line.bbox) }
+                // This band's reading replaces the row only when every one of its lines beats every
+                // added line it overlaps; ties keep the earlier band's reading, so the result does
+                // not depend on floating-point noise in the margins. A reading that loses goes to
+                // `alternates` unless a line it overlaps on the page carries its exact text.
+                if pieces.allSatisfy({ p in olds.allSatisfy { j in !pairs(p, j) || fresh[p].margin > added[j].margin } }) {
+                    for j in olds where !pieces.contains(where: { pairs($0, j) && fresh[$0].line.text == added[j].line.text }) {
+                        alternates.append(added[j].line)
+                    }
+                    for j in olds.dropFirst().reversed() { added.remove(at: j) }
+                    added.replaceSubrange(first...first, with: pieces.map { fresh[$0] })
+                } else {
+                    for p in pieces where !olds.contains(where: { pairs(p, $0) && added[$0].line.text == fresh[p].line.text }) {
+                        alternates.append(fresh[p].line)
+                    }
+                }
             }
         }
         var lines = whole + added.map(\.line)

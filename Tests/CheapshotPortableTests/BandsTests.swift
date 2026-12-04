@@ -230,6 +230,37 @@ final class BandsTests: XCTestCase {
         XCTAssertEqual(m.alternates, [whole])
     }
 
+    /// CHE-397, the reverse of CHE-223: band 0 reads the row as one line first, then band 1 reads
+    /// it as pieces whose margins straddle the line's. The pieces are decided together: they
+    /// replace the line only when every one beats it, so `secret` alone never replaces
+    /// `key=secret` and leaves `key=` off the page.
+    func testPiecesReadAfterTheOneLineReplaceItOnlyWhenEveryPieceBeatsIt() {
+        let imageHeight = 3 * h
+        let tops = Bands.plan(height: imageHeight)
+        let bottom0 = CGFloat(tops[0] + h), top1 = CGFloat(tops[1])
+        let whole = line("key=secret", y: bottom0 - 105, x: 40, width: 520)    // margin 97 in band 0
+        func margin0(_ l: OCRLine) -> CGFloat { bottom0 - l.bbox.midY }
+        func margin1(_ l: OCRLine) -> CGFloat { l.bbox.midY - top1 }
+        // Straddling: `key=` loses to the one line, `secret` beats it.
+        let key = line("key=", y: whole.bbox.minY + 1.5, x: 40, width: 200)
+        let secret = line("secret", y: whole.bbox.minY + 3, x: 260, width: 300)
+        XCTAssertLessThan(margin1(key), margin0(whole))
+        XCTAssertGreaterThan(margin1(secret), margin0(whole))
+        let m = Bands.merge(whole: [], bands: [(top: tops[0], lines: [whole]), (top: tops[1], lines: [key, secret])],
+                            imageHeight: imageHeight)
+        XCTAssertEqual(m.lines, [whole])
+        XCTAssertEqual(m.alternates, [key, secret])
+
+        // Both pieces beat the one line: the pieces replace it, in their band's order.
+        let key2 = line("key=", y: whole.bbox.minY + 3, x: 40, width: 200)
+        let secret2 = line("secret", y: whole.bbox.minY + 4, x: 260, width: 300)
+        XCTAssertGreaterThan(margin1(key2), margin0(whole))
+        let m2 = Bands.merge(whole: [], bands: [(top: tops[0], lines: [whole]), (top: tops[1], lines: [key2, secret2])],
+                             imageHeight: imageHeight)
+        XCTAssertEqual(m2.lines, [key2, secret2])
+        XCTAssertEqual(m2.alternates, [whole])
+    }
+
     /// The image's own top and bottom are not seams: a line touching them is not cut.
     func testImageEdgesDoNotCut() {
         let imageHeight = 3 * h
