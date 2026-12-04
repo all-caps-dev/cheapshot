@@ -321,14 +321,18 @@ final class ImageEncoderTests: XCTestCase {
     /// A 33 x 16 premultiplied image with invalid pixels, and the same image made valid by
     /// clamping each colour byte to its alpha byte. Rows 0 to 3: colour under alpha 0. Rows 4 to
     /// 7: colour above a partial alpha (each channel over 0x80 at alpha 0x80). Rows 8 to 11: colour
-    /// above alpha 1. Rows 12 to 15: opaque white. Every pixel is valid in the clamped copy. An
-    /// odd width, so the encoder's canvas rows carry padding past `width * 4`.
+    /// above alpha 1. Rows 12 and 13: valid translucent colour, which must survive unchanged. Row
+    /// 14: only one channel above a partial alpha, so the others must survive. Row 15: opaque
+    /// white. Every pixel is valid in the clamped copy. An odd width, so the encoder's canvas rows
+    /// carry padding past `width * 4`.
     static func invalidPremultiplied() throws -> (invalid: CGImage, clamped: CGImage) {
         let w = 33, h = 16
         var bytes = [UInt8](repeating: 255, count: w * h * 4)
         let rows: [(ClosedRange<Int>, [UInt8])] = [(0...3, [0xC3, 0x5A, 0xA5, 0x00]),
                                                    (4...7, [0xFA, 0xC8, 0xE6, 0x80]),
-                                                   (8...11, [0x9C, 0xD7, 0x3E, 0x01])]
+                                                   (8...11, [0x9C, 0xD7, 0x3E, 0x01]),
+                                                   (12...13, [0x20, 0x50, 0x70, 0x80]),
+                                                   (14...14, [0xFA, 0x40, 0x20, 0x80])]
         for (range, pixel) in rows {
             for i in (range.lowerBound * w)..<((range.upperBound + 1) * w) {
                 bytes.replaceSubrange((i * 4)..<(i * 4 + 4), with: pixel)
@@ -361,7 +365,9 @@ final class ImageEncoderTests: XCTestCase {
             XCTAssertEqual(got, want, "\(name): the bytes differ from the encode of the clamped picture")
             for hidden in [[0xC3, 0x5A, 0xA5], [0xFA, 0xC8, 0xE6], [0x9C, 0xD7, 0x3E]] as [[UInt8]]
             where format == .tiff || format == .bmp {
+                // BMP stores pixels as BGR(A), so look for the triple reversed there too.
                 XCTAssertNil(got.range(of: Data(hidden)), "\(name): a hidden colour reached the file bytes")
+                XCTAssertNil(got.range(of: Data(hidden.reversed())), "\(name): a hidden colour reached the file bytes (BGR)")
             }
             guard [ImageFormat.png, .tiff, .bmp].contains(format) else { continue }
             let back = try Self.rgba(try XCTUnwrap(CGImageSourceCreateImageAtIndex(try Self.source(got), 0, nil)))
