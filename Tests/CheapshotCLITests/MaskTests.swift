@@ -253,6 +253,18 @@ final class MaskTests: XCTestCase {
         XCTAssertTrue(errors.allSatisfy { $0 == "cheapshot: refusing to allow a path with a control character, bidi override or tag character in it\n" }, errors.joined())
     }
 
+    /// CHE-349 (second review): the allow writer accepts the bidi marks (LRM, RLM, ALM) and the
+    /// zero-width space, as the --out parser does, so tightening one call site alone fails here.
+    func testAllowEntryAcceptsBidiMarksAndZeroWidthLikeMaskOut() throws {
+        let io = CLIIO(out: { _ in }, err: { _ in }, readStdin: { "" }, environment: ["TMPDIR": tmp.path], home: tmp.path)
+        for mark in ["\u{200E}", "\u{200F}", "\u{061C}", "\u{200B}"] {
+            let path = tmp.appendingPathComponent("a\(mark)b.png").path
+            XCTAssertEqual(CLI.writeAllowEntry(path, io, sha256: "ab", copy: path), path, path.debugDescription)
+        }
+        let entry = try String(contentsOf: tmp.appendingPathComponent("cheapshot-allow"), encoding: .utf8)
+        XCTAssertEqual(entry.split(separator: "\n").count, 4, entry)
+    }
+
     /// CHE-349 end to end: mask --out with a flag name writes the copy and its allow line.
     func testMaskOutWithFlagNameWritesCopyAndAllowLine() async throws {
         let fx = try makeFixture(lines: ["call " + Self.fakePhone])
