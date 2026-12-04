@@ -125,10 +125,26 @@ fi
 # .cwd is absent), so they look at the file the Read will open (PR #21 review).
 cwd=$(printf '%s' "$input" | jq -r '.cwd // empty')
 case "$path" in /*) rpath="$path" ;; *) rpath="${cwd:-$PWD}/$path" ;; esac
-ext=$(printf '%s' "${path##*.}" | tr 'A-Z' 'a-z')
+# The Read goes by the name it was given, so the name decides whether the hook runs and which
+# policy applies: $ext is always the name's type. The extension is taken from the last path
+# component only, so a dotted folder (my.project/blob) is not mistaken for one.
+b="${path##*/}"; ext=
+case "$b" in *.*) ext=$(printf '%s' "${b##*.}" | tr 'A-Z' 'a-z') ;; esac
 # The same image types `cheapshot allow` strips (NOV-117), so an allowed HEIC is rewritten too.
 case "$ext" in png|jpg|jpeg|webp|gif|heic|heif|tif|tiff|bmp|pdf) ;; *) exit 0 ;; esac
-if [ "$ext" = pdf ]; then budget=$pdf_budget; deadline=$((start + budget)); fi
+# CHE-253: the binary types a link by its target, so an image-named link to a .pdf-named file
+# (x.png -> big.pdf) is read as a PDF. $tgt_pdf gives it the page probe and the PDF budget, and
+# nothing else: the target's name says nothing sure about its bytes (a.pdf can hold a PNG), so
+# every failure, a missing binary and a spent budget keep the image's fail-closed deny, and it
+# never gets the PDF leniency or a plain allow entry's pass. Only image names resolve: any other
+# name keeps its own type, whatever the target. A dangling link, or a readlink without -f, keeps
+# the name.
+tgt_pdf=
+if [ "$ext" != pdf ] && [ -L "$rpath" ]; then
+  t=$(readlink -f -- "$rpath" 2>/dev/null) || t=
+  case "${t##*/}" in *.[Pp][Dd][Ff]) tgt_pdf=1 ;; esac
+fi
+if [ "$ext" = pdf ] || [ -n "$tgt_pdf" ]; then budget=$pdf_budget; deadline=$((start + budget)); fi
 
 tmp="${TMPDIR:-/tmp}"
 # Fresh copies made for an earlier Read (below) are needed only until that Read ran, which is
@@ -261,7 +277,7 @@ said_out_of_time() {
       "cheapshot: $rpath: vision: "*) so_r=${so_l#"cheapshot: $rpath: vision: "} ;;
       "cheapshot: vision: "*)
         # The path-free form is a PDF page's; an image's line always carries its path.
-        [ "$ext" = pdf ] || continue
+        { [ "$ext" = pdf ] || [ -n "$tgt_pdf" ]; } || continue
         so_r=${so_l#"cheapshot: vision: "} ;;
       *) continue ;;
     esac
@@ -334,7 +350,7 @@ out_of_time() {
     why="cheapshot: could not read $path in time: the read passed the hook's $budget s budget, so the hook stopped it before Claude Code's 120 s hook timeout (which would send the file unredacted)."
   fi
   run="cheapshot $qpath"
-  [ "$ext" = pdf ] && run="$run (for a big PDF, a page range at a time: cheapshot --pages 1-5 $qpath)"
+  { [ "$ext" = pdf ] || [ -n "$tgt_pdf" ]; } && run="$run (for a big PDF, a page range at a time: cheapshot --pages 1-5 $qpath)"
   if [ "$strict" = 1 ]; then
     deny "cheapshot could not read $path in time, and strict mode keeps the pixels out. Tell the user; do not retry another way." \
          "$why Strict mode denied the Read. For the redacted text, run cheapshot directly in a terminal: $run"
@@ -697,7 +713,7 @@ while [ "$(date +%s)" -lt "$warm_until" ] && warm_running; do
 done
 
 pages=$(printf '%s' "$input" | jq -r '.tool_input.pages // empty')
-if [ "$ext" = pdf ] && [ -z "$pages" ]; then
+if { [ "$ext" = pdf ] || [ -n "$tgt_pdf" ]; } && [ -z "$pages" ]; then
   # Cheap probe: one page, no ledger line, just to learn the page count.
   probe=$(cs_read --json --no-ledger --pages 1-1 ${sep:+"$sep"} "$rpath")
   pc=$?
@@ -709,7 +725,12 @@ if [ "$ext" = pdf ] && [ -z "$pages" ]; then
   esac
   count=$(printf '%s' "$probe" | jq -r '.results[0].source.pages // 0')
   if [ "$count" -gt 20 ] 2>/dev/null; then
-    if [ "$strict" = 1 ]; then
+    if [ -n "$tgt_pdf" ]; then
+      # A Read with pages cannot range an image name, and the raw read would send the whole PDF,
+      # so a long PDF behind an image-named link is denied in every mode.
+      deny "$path links to a PDF with $count pages. Tell the user; do not retry another way." \
+           "cheapshot: $path links to a PDF with $count pages, too long to read as-is. For redacted text of a range, run from Bash: cheapshot --all-rules --pages 1-5 $path"
+    elif [ "$strict" = 1 ]; then
       deny "$path has $count pages. Read it again with pages (for example pages: \"1-5\") to get redacted text of a range." \
            "cheapshot: $path has $count pages; strict mode asked the agent for a page range."
     else
@@ -786,10 +807,12 @@ mask_upgrade="For a copy with its text blacked out, first update cheapshot (brew
 # checks. A mix, any "bad", an empty array or a jq error is ambiguous: handled as an image whose
 # OCR status is unknown, so an empty one is denied in every mode and one with text is flagged. A
 # x.pdf holding an image result therefore gets the NOV-160 checks. A non-pdf name with a
-# PDF-shaped result never gets the PDF leniency: the binary picks its PDF path by extension
-# (Runner.swift), so a real image result never has .source.pages. That mismatch comes from an odd
-# or wrapped binary, not an old one, so it is ambiguous too: ocr=unknown, denied when empty with
-# the generic message (no upgrade advice), and flagged when it has text.
+# PDF-shaped result never gets the PDF leniency. The binary picks its PDF path by extension, of the
+# link target for a symlink (CHE-253), so an image-named link to a .pdf (tgt_pdf) can return a
+# PDF-shaped result: it stays ambiguous on purpose, since the target's bytes may be an image.
+# Otherwise a real image result never has .source.pages, so that mismatch comes from an odd or
+# wrapped binary, not an old one. Either way: ocr=unknown, denied when empty with the generic
+# message (no upgrade advice), and flagged when it has text.
 kind=$(printf '%s' "$out" | jq -r '
   [.results[] |
     if type != "object" then "bad"
@@ -843,12 +866,14 @@ if [ -z "$text" ]; then
       why="no text in $path, and cheapshot did not report a usable OCR status" ;;
   esac
   # mask refuses PDFs (Runner.swift), so a .pdf name never gets the mask hint, whatever its result.
+  # A link to a .pdf (tgt_pdf) gets none either: mask checks the link's own name, so it would try
+  # to decode PDF bytes as an image.
   # Below 0.6.1, or on an unknown version, the user is told to update before masking, and the
   # mask command is not named (see mask_ok above).
   maskhint=" (or cheapshot mask $qpath for a copy with any text it finds blacked out)"
   [ "$mask_ok" = 1 ] || maskhint=""
-  [ "$ext" = pdf ] && maskhint=""
-  if [ "$mask_ok" != 1 ] && [ "$ext" != pdf ]; then
+  { [ "$ext" = pdf ] || [ -n "$tgt_pdf" ]; } && maskhint=""
+  if [ "$mask_ok" != 1 ] && [ "$ext" != pdf ] && [ -z "$tgt_pdf" ]; then
     # The legacy line already says to update; one upgrade command is enough.
     case " $ocr " in
       *" legacy "*) extra=" Or update cheapshot (brew upgrade all-caps-dev/tap/cheapshot): a release that reports ocr_status can tell a photo from a failed read, and its masked copy is safe to use." ;;
@@ -878,8 +903,10 @@ tt=$(printf '%s' "$out" | jq -r '.text_tokens // 0')
 # carry spaces and U+202F.
 qpath=$(jq -rn --arg p "$cpath" '$p | @sh')
 # The result shape picks the checks above, but mask refuses any .pdf name (Runner.swift checks the
-# extension), so a .pdf with an image-shaped or ambiguous result still gets the ask-the-user line.
-if [ "$is_pdf" = pdf ] || [ "$ext" = pdf ]; then
+# path's own extension, with no link resolution), so a .pdf with an image-shaped or ambiguous
+# result still gets the ask-the-user line. So does an image-named link to a .pdf: mask would pass
+# its name check and then fail on the PDF bytes.
+if [ "$is_pdf" = pdf ] || [ "$ext" = pdf ] || [ -n "$tgt_pdf" ]; then
   model_line="cheapshot: $it image tokens -> $tt text tokens. If you need the pixels for layout, ask the user to approve it."
 elif [ "$mask_ok" != 1 ]; then
   # An image on a binary below 0.6.1 (or an unknown version): its mask runs a second OCR pass
@@ -893,7 +920,7 @@ else
   model_line="cheapshot: $it image tokens -> $tt text tokens. If you need the layout, run in Bash: cheapshot mask $qpath, then Read the path it prints after \"masked: \" (a copy with redacted and low-confidence lines blacked out). The raw pixels still need the user's approval."
 fi
 user_line="cheapshot: $it image tokens -> $tt text tokens. To show the agent the pixels, run in a terminal: cheapshot allow $qpath"
-[ "$mask_ok" != 1 ] && [ "$is_pdf" != pdf ] && [ "$ext" != pdf ] && user_line="$user_line $mask_upgrade"
+[ "$mask_ok" != 1 ] && [ "$is_pdf" != pdf ] && [ "$ext" != pdf ] && [ -z "$tgt_pdf" ] && user_line="$user_line $mask_upgrade"
 # A plain allow line for an image was refused above: it came from an older binary, so another
 # `cheapshot allow` from that binary would loop. Say so (PR #19 second review).
 [ "${stale:-0}" = 1 ] && user_line="$user_line (The allow entry for this file came from an older cheapshot binary and was not honoured; update cheapshot, then run allow again.)"
