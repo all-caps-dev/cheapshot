@@ -56,7 +56,8 @@ r=scripts/check-redaction-tests.sh
 golden="-[CheapshotPortableTests.GoldenTests testGoldenCases]"
 make_log redaction "$golden" none;                     expect pass "every suite at its floor" $r
 make_log redaction "$golden" RedactorTests:+3;          expect pass "a suite over its floor (floors are minimums)" $r
-/usr/bin/grep -q '^::warning::RedactorTests ran 35 tests, floor 32\. .*scripts/test-floors/redaction/RedactorTests' "$stub/out" || { echo "FAIL: a redaction suite over its floor printed no ::warning::"; fail=1; }
+rf=$(floor_of scripts/test-floors/redaction/RedactorTests)   # read, not written in, so raising that floor never breaks this test
+/usr/bin/grep -q "^::warning::RedactorTests ran $((rf + 3)) tests, floor $rf\\. .*scripts/test-floors/redaction/RedactorTests" "$stub/out" || { echo "FAIL: a redaction suite over its floor printed no ::warning::"; fail=1; }
 make_log redaction "$golden" none;                     expect pass "every suite at its floor, again" $r
 if /usr/bin/grep -q '::warning::' "$stub/out"; then echo "FAIL: a ::warning:: with every suite at its floor"; fail=1; fi
 make_log redaction "$golden" RedactorTests:-1;          expect fail "a suite one under its floor" $r

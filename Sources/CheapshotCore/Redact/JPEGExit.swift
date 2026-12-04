@@ -17,9 +17,8 @@
 //   `JPEGExitTests.testImageIOEncodeIsDeterministic`). If an OS update breaks that, every JPEG is
 //   refused, which fails closed.
 //
-// Nothing calls it yet: the redact engine (branches redact/che-65..76) is not on main. On the
-// engine rebase, `ImageEncoder.encode` calls `sealed` for JPEG in place of the JPEG case of its
-// scrub-and-check, and maps a `Refusal` to its metadata check failure.
+// Called by `ImageEncoder.encode` for every JPEG, after its scrub-and-check (CS-42, CHE-66); a
+// `Refusal` becomes the encoder's metadata check failure with the refusal's kind.
 import Foundation
 import CoreGraphics
 import ImageIO
