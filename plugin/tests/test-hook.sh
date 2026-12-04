@@ -1756,6 +1756,30 @@ o=$(input /repo/src/main.swift | PATH="$jqpath:$fake:$PATH" ${HOOK_SH:-sh} "$hoo
 fresh
 o=$(input /tmp/shot.png | CHEAPSHOT_PASSTHROUGH=1 PATH="$jqpath:$fake:$PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null)
 case "$o" in *'"deny"'*) fail "path parse with a failing jq: CHEAPSHOT_PASSTHROUGH=1 still denied";; *) pass "path parse with a failing jq: CHEAPSHOT_PASSTHROUGH=1 passes";; esac
+# Neon review: the raw-input match on a failing path parse is byte-wise and takes any JSON
+# whitespace around the colon, so a tab, a line break or a non-UTF-8 byte in the name still denies.
+fresh
+o=$(printf '{"tool_name":"Read","tool_input":{"file_path":\t"/tmp/shot.png"}}' | PATH="$jqpath:$fake:$PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null)
+denied "path parse with a failing jq: tab before the value"
+fresh
+o=$(printf '{"tool_name":"Read","tool_input":{"file_path":\n  "/tmp/SHOT.GIF"}}' | PATH="$jqpath:$fake:$PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null)
+denied "path parse with a failing jq: line break before the value"
+fresh
+o=$(printf '{"tool_name":"Read","tool_input":{"file_path":"/tmp/caf\351.png"}}' | LC_ALL=en_US.UTF-8 PATH="$jqpath:$fake:$PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null)
+denied "path parse with a failing jq: non-UTF-8 byte in the name"
+# Neon review: deny() buffers jq, so a jq that prints part of its reply and then fails leaves
+# only the fixed deny on stdout, as one valid JSON object.
+jqhalf=$(mktemp -d "$ROOT/jqhalf.XXXXXX")
+cat > "$jqhalf/jq" <<JQ
+#!/bin/sh
+for a in "\$@"; do case "\$a" in *'permissionDecision: "deny"'*) printf '{"hookSpecificOutput":'; exit 1 ;; esac; done
+exec "$(command -v jq)" "\$@"
+JQ
+chmod +x "$jqhalf/jq"
+fresh
+o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR='cheapshot: cannot read /tmp/shot.png' PATH="$jqhalf:$fake:$PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null)
+denied "deny with a jq that fails part-way"
+[ "$(printf '%s' "$o" | jq -s 'length' 2>/dev/null)" = 1 ] && pass "deny with a jq that fails part-way: one valid JSON reply" || fail "deny with a jq that fails part-way: reply is not one JSON object: $o"
 # A Read with no file_path at all (jq succeeds, prints nothing) still passes untouched.
 fresh
 o=$(printf '%s' '{"tool_name":"Read","tool_input":{}}' | run_hook 2>/dev/null)

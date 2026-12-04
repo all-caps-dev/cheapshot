@@ -120,7 +120,14 @@ sniff_img() {
 raw_strings() {
   # $1 the key. One raw (still escaped) string value per line, without its quotes. Shell only past
   # the grep, so a broken install's thin PATH (no sed or awk) still types the Read.
-  printf '%s' "$input" | /usr/bin/grep -Eo '"'"$1"'" *: *"([^"\\]|\\.)*"' | while IFS= read -r rs_l; do
+  # Byte-wise (LC_ALL=C: a non-UTF-8 name still matches), any JSON whitespace around the colon,
+  # line breaks flattened first. A grep error (exit 2 or more) prints \u, an escape raw_decode
+  # refuses, so the caller types the Read as an image and fails closed (Neon review).
+  rs_all=$(printf '%s' "$input" | LC_ALL=C /usr/bin/tr '\r\n\t' '   ' \
+    | LC_ALL=C /usr/bin/grep -Eo '"'"$1"'"[[:space:]]*:[[:space:]]*"([^"\\]|\\.)*"')
+  [ $? -gt 1 ] && { printf '%s\n' '\u'; return; }
+  printf '%s\n' "$rs_all" | while IFS= read -r rs_l; do
+    [ -n "$rs_l" ] || continue
     rs_l=${rs_l#\""$1"\"}; rs_l=${rs_l#*\"}; printf '%s\n' "${rs_l%\"}"
   done
 }
@@ -343,9 +350,13 @@ deny() {
   # A refused old mask entry (set in the allowlist loop) is explained on every deny path.
   dm=$(with_img_allow "$2"); [ -n "${mask_note:-}" ] && dm="$dm $mask_note"
   echo "$dm" >&2
-  jq -n --arg r "$1" --arg m "$dm" \
-    '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}, systemMessage: $m}' \
-    || printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot denied this Read, but its reason could not be written. Tell the user."},"systemMessage":"cheapshot: denied the Read; jq failed while writing the reason, so see the hook'"'"'s stderr for it."}'
+  # Buffered, so a jq that fails part-way prints none of its output before the fixed deny, and an
+  # empty reply never stands in for one (Neon review).
+  if dr=$(jq -n --arg r "$1" --arg m "$dm" \
+    '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}, systemMessage: $m}') \
+    && [ -n "$dr" ]; then printf '%s\n' "$dr"
+  else printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot denied this Read, but its reason could not be written. Tell the user."},"systemMessage":"cheapshot: denied the Read; jq failed while writing the reason, so see the hook'"'"'s stderr for it."}'
+  fi
 }
 
 # An ask (CHE-144): Claude Code shows the user $1 as a yes/no question; $2 is the user's message.
