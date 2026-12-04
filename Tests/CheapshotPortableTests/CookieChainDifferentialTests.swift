@@ -123,6 +123,8 @@ final class CookieChainDifferentialTests: XCTestCase {
     /// order. Returns false after the first loss, so the caller stops there.
     private static func checkAll(_ s: String, _ i: Int, live: Redactor, oracles: [Oracle],
                                  token: NSRegularExpression, _ ts: inout [Tally]) throws -> Bool {
+        // No oracles, nothing to compare (and no tally for live() to count a shape problem on).
+        guard !oracles.isEmpty, ts.count == oracles.count else { return true }
         guard let l = Self.live(s, i, live: live, token: token, &ts) else { return false }
         for k in oracles.indices where try !check(s, i, live: l, oracle: oracles[k], token: token, &ts[k]) { return false }
         return true

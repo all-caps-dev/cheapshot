@@ -204,9 +204,10 @@ jobs:
   # 4 tests ran, skipped tests not counted.
   windows-cookie-fuzz:
     runs-on: windows-latest
-    # About 24 minutes in all (toolchain, build, fuzz), so 45 leaves room without hiding a hang.
-    # A slower live chain later ran it past 45 (run 47326627788). CHE-402 runs the live redaction
-    # once per string instead of once per oracle: same inputs and tallies, locally 1227s to 750s.
+    # Once about 24 minutes in all (toolchain, build, fuzz); a slower live chain later ran it past
+    # 45 (run 47326627788). CHE-402 runs the live redaction once per string instead of once per
+    # oracle: same inputs and tallies, locally 1227s to 750s. The windows-latest time after that
+    # change is not yet measured: read it off the first green run before touching this limit.
     timeout-minutes: 45
     defaults:
       run:
