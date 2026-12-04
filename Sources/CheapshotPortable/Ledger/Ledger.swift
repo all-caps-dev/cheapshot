@@ -164,9 +164,39 @@ public struct Ledger {
     static let encoder: JSONEncoder = { let e = JSONEncoder(); e.outputFormatting = [.sortedKeys]; return e }()
 
     public func append(_ entry: LedgerEntry) throws {
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         var data = try Ledger.encoder.encode(entry)
         data.append(0x0A)
+        try appendBytes(data)
+    }
+
+    /// Appends every entry in one write, so the lines land together or (on a failed open) not at
+    /// all (CHE-332). Nothing to append writes nothing and creates no file. A file whose last line
+    /// was cut off with no newline gets one first, so the first new line is not glued to the
+    /// fragment. The check and the write are two steps: a run that appends between them ends its
+    /// line with a newline, so the worst case is one blank line, which `entries()` skips.
+    public func append(contentsOf entries: [LedgerEntry]) throws {
+        guard !entries.isEmpty else { return }
+        var data = Data()
+        if Self.lastByte(of: url).map({ $0 != 0x0A }) ?? false { data.append(0x0A) }
+        for entry in entries {
+            data.append(try Ledger.encoder.encode(entry))
+            data.append(0x0A)
+        }
+        try appendBytes(data)
+    }
+
+    /// The last byte of the file, or nil when it is missing or empty.
+    static func lastByte(of url: URL) -> UInt8? {
+        guard let h = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? h.close() }
+        guard let end = try? h.seekToEnd(), end > 0 else { return nil }
+        try? h.seek(toOffset: end - 1)
+        return (try? h.read(upToCount: 1))?.first
+    }
+
+    /// One write(2) on an O_APPEND descriptor (FILE_APPEND_DATA on Windows).
+    private func appendBytes(_ data: Data) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         #if os(Windows)
         // Windows has no POSIX open(2) that Swift can call with a mode (the CRT's _open is
         // variadic). FILE_APPEND_DATA without FILE_WRITE_DATA makes every WriteFile land at the
