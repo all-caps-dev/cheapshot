@@ -1448,6 +1448,14 @@ for f in /tmp/shot.png /tmp/doc.pdf; do
   r=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
   case "$r" in *"cheapshot allow"*|*"brew "*|*"CHEAPSHOT_PASSTHROUGH"*) fail "text extract with a failing jq ($f): model reason names a fix or bypass: $r";; "") fail "text extract with a failing jq ($f): no reason: $o";; *) pass "text extract with a failing jq ($f): fixed reason";; esac
 done
+# Like the jq-missing branch: a failing path parse spares names the hook never reads, and
+# CHEAPSHOT_PASSTHROUGH=1 still lets an image through as pixels (pre-push review, CHE-396).
+fresh
+o=$(input /repo/src/main.swift | PATH="$jqpath:$fake:$PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null)
+[ -z "$o" ] && pass "path parse with a failing jq: a .swift Read passes" || fail "path parse with a failing jq: a .swift Read got: $o"
+fresh
+o=$(input /tmp/shot.png | CHEAPSHOT_PASSTHROUGH=1 PATH="$jqpath:$fake:$PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null)
+case "$o" in *'"deny"'*) fail "path parse with a failing jq: CHEAPSHOT_PASSTHROUGH=1 still denied";; *) pass "path parse with a failing jq: CHEAPSHOT_PASSTHROUGH=1 passes";; esac
 # A Read with no file_path at all (jq succeeds, prints nothing) still passes untouched.
 fresh
 o=$(printf '%s' '{"tool_name":"Read","tool_input":{}}' | run_hook 2>/dev/null)

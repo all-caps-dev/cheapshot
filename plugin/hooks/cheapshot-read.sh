@@ -107,10 +107,16 @@ if ! command -v jq >/dev/null 2>&1; then
 fi
 
 # CHE-396: a failing jq here must not read as "no file_path" (exit 0, Read runs raw). jq's own
-# status decides: a failure is a fixed deny; only a good parse with no file_path passes.
+# status decides; only a good parse with no file_path passes. On a failure the hook does what the
+# jq-missing branch above does: CHEAPSHOT_PASSTHROUGH=1 still passes, other names (which the hook
+# never reads) pass, and an image or PDF name, found by the same raw-input match, gets a fixed
+# deny. A PDF is denied in every mode here, not only strict: jq works, so it would have been read.
 if ! path=$(printf '%s' "$input" | jq -r '.tool_input.file_path // empty'); then
-  echo "cheapshot: jq failed while reading the hook input, so the Read was denied." >&2
-  printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot could not parse this Read, so it was denied. Tell the user; do not retry another way."},"systemMessage":"cheapshot: jq failed while reading the hook input, so the Read was denied. See the hook'"'"'s stderr."}'
+  [ "${CHEAPSHOT_PASSTHROUGH:-0}" = "1" ] && exit 0
+  if printf '%s' "$input" | /usr/bin/grep -Eiq '"file_path" *: *"([^"\\]|\\.)*\.(png|jpe?g|webp|gif|heic|heif|tiff?|bmp|pdf)"'; then
+    echo "cheapshot: jq failed while reading the hook input, so the Read was denied." >&2
+    printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot could not parse this Read, so it was denied. Tell the user; do not retry another way."},"systemMessage":"cheapshot: jq failed while reading the hook input, so the Read was denied. See the hook'"'"'s stderr."}'
+  fi
   exit 0
 fi
 [ -n "$path" ] || exit 0
