@@ -89,10 +89,12 @@ jobs:
   # - A green `test` mixes two OS builds: test-core ran on macos-latest, these two suites ran on
   #   the mini's macOS (27), so a banding or mask regression that shows only on macos-latest's
   #   Vision can pass.
-  # - The mini's runners are persistent (not --ephemeral) and share one OS user. A job from any
-  #   branch in this repo can leave files behind (the runner's .env and .path, the other runners'
-  #   folders, SwiftPM caches) that later runs, main included, pick up. The gate trusts everyone
-  #   who can push a branch here, not only main.
+  # - The mini's three runners are persistent (not --ephemeral), share one OS user and run at the
+  #   same time. A job from any branch in this repo can change a job running now on another
+  #   runner (its _work checkout or build products), leave code that keeps running between jobs
+  #   (the runner binaries, its .env and .path, ~/Library/LaunchAgents, shell rc files), and fill
+  #   the SwiftPM caches later runs use, main included. The gate trusts everyone who can push a
+  #   branch here, not only main.
   test-slow-banding:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
