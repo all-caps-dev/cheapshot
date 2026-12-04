@@ -289,8 +289,10 @@ public enum Pipeline {
         case unknownType
         /// A text-typed file that is neither UTF-8 nor UTF-16 with a byte order mark.
         case unreadableText
-        /// A text-typed file bigger than ``Pipeline/textFileLimit``, refused before it is read.
-        case textTooLarge(bytes: Int)
+        /// A text-typed file bigger than ``Pipeline/textFileLimit``. `bytes` is the size from the
+        /// file's attributes, refused before any read; nil when only the bounded read found it
+        /// over the cap, so the size is unknown (CHE-354).
+        case textTooLarge(bytes: Int?)
         /// A text-typed name that is a FIFO or a socket (or a link to one), refused before it is
         /// opened, since opening it waits for a writer.
         case notAFile
@@ -304,7 +306,9 @@ public enum Pipeline {
                 // Rounded up, so a file just over the cap never reads as the cap's own size.
                 let unit = 1024 * 1024
                 let mb = { (n: Int) in n / unit + (n % unit > 0 ? 1 : 0) }
-                return "text file too large (\(mb(bytes)) MB, limit \(mb(Pipeline.textFileLimit)) MB); use cheapshot --text"
+                let limit = mb(Pipeline.textFileLimit)
+                let over = bytes.map { "\(mb($0)) MB, limit \(limit) MB" } ?? "over the \(limit) MB limit"
+                return "text file too large (\(over)); use cheapshot --text"
             }
         }
     }
@@ -735,7 +739,7 @@ public enum Pipeline {
         guard let handle = FileHandle(forReadingAtPath: path) else { throw ReadError.unreadableText }
         defer { try? handle.close() }
         guard let data = try? handle.read(upToCount: textFileLimit + 1) ?? Data() else { throw ReadError.unreadableText }
-        if data.count > textFileLimit { throw ReadError.textTooLarge(bytes: data.count) }
+        if data.count > textFileLimit { throw ReadError.textTooLarge(bytes: nil) }
         guard let raw = decodeText(data) else { throw ReadError.unreadableText }
         return readText(raw, redaction: redaction, markup: markupFormat(ofPath: path))
     }
