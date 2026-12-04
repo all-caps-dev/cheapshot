@@ -579,4 +579,25 @@ final class MarkupDecodeTests: XCTestCase {
         XCTAssertEqual(m3?[4] ?? nil, 9)
         XCTAssertEqual(m3?[9] ?? nil, 19)
     }
+    /// Neon review of int-rtf-glued: a pair the split views join masks only the stretch that
+    /// crosses the meeting (N1-1, N1-2), and a split view that masks a key wins even when the
+    /// text before it held bracketed text the output drops (N1-4). None of these may leak.
+    func testSplitViewsNeverUnmaskOrDropAKey() {
+        func noLeak(_ src: String, _ f: MarkupDecode.Format, _ leak: String, file: StaticString = #filePath, line: UInt = #line) {
+            let out = Redactor().redactMarkup(src, format: f).text
+            XCTAssertFalse(out.contains(leak), "leaks \(leak): \(src) -> \(out)", file: file, line: line)
+        }
+        // N1-1: a bookmark-split key the views masked stays masked when a pair beside it is joined.
+        noLeak("{\\rtf1\\ansi \\'41KIAIOSFODNN7EXAMP1E x AKIA{\\*\\bkmkstart :hello world \\'41KIAIOSFODNN7EXAMP2E}"
+               + "{\\*\\bkmkend _GoBack}IOSF\(Self.body)\\par ID{\\b AKIA}IOSF\(Self.body)\\par ID{\\b AKIA}IOSF\(Self.body)\\par}",
+               .rtf, "IOSF\(Self.body)")
+        // N1-2: a glued key beside a secret the views already masked is still found.
+        noLeak("{\\rtf1\\ansi ID{\\b AKIAIOSFODNN7EXA}MPLE jane.doe@exam\nple.com\\par}", .rtf, "IOSFODNN7EXA")
+        noLeak("{\\rtf1\\ansi ID{\\b AKIAIOSFODNN7EXA}MPLE, \\'41KIAIOSFODNN7EXAMP2E\\par}", .rtf, "IOSFODNN7EXA")
+        noLeak("<p><span>ID</span><b>AKIAIOSFODNN7EXA</b>MPLE jane.doe@example.com</p>", .markup, "IOSFODNN7EXA")
+        // N1-4: bracketed text the split views' output drops does not hold back their masks.
+        noLeak("{\\rtf1\\ansi \\uc3\\u65[1] ID{\\b AKIA}IOSF\(Self.body)\\par}", .rtf, Self.body)
+        noLeak("<!-- [1] [2] --><p><span>ID</span>AKIA<b></b>IOSF\(Self.body)<span></span>AKIA<b></b>IOSF<b></b>\(Self.body)</p>",
+               .markup, Self.body)
+    }
 }
