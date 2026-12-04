@@ -642,13 +642,16 @@ final class RunnerTests: XCTestCase {
         XCTAssertEqual(r.code, 0, r.err)
         var entries = try ledgerEntries()
         XCTAssertEqual(entries.map { $0["mode"] as? String }, ["pdf"])
-        XCTAssertEqual(entries[0]["inputs"] as? Int, 1)
+        XCTAssertEqual(try XCTUnwrap(entries.first, "no ledger line: \(r.err)")["inputs"] as? Int, 1)
 
         let png = try makeBlankPNG(name: "blank.png")
         let m = await run([pdf.path, png.path])
         XCTAssertEqual(m.code, 0, m.err)
         entries = try ledgerEntries()
         XCTAssertEqual(entries.map { $0["mode"] as? String }, ["pdf", "pdf", "image"], "a mixed run writes one line per kind")
+        // This test needs its PNG, so a cold Vision start can still drop the image line (CHE-326).
+        // Fail by name instead of trapping on entries[2].
+        guard entries.count == 3 else { return XCTFail("expected 3 ledger lines, got \(entries.count): \(m.err)") }
         XCTAssertEqual(entries[1]["inputs"] as? Int, 1)
         XCTAssertEqual(entries[2]["inputs"] as? Int, 1)
         XCTAssertEqual(entries[2]["image_tokens"] as? Int, 27, "the image line carries only the PNG")
@@ -949,23 +952,38 @@ final class RunnerTests: XCTestCase {
 
     /// The whole point of the flag: a run tagged with --session carries the id onto its ledger
     /// line, and an untagged run writes no session key at all.
+    ///
+    /// Both session tests read a text-layer PDF, not an image: the text lane never calls Vision,
+    /// so a cold Vision start (25 to 41 s, over `OCR.readBudget`) on a busy runner cannot fail the
+    /// run and leave the ledger empty. That is how this test's sibling once crashed on entries[0].
     func testSessionFlagIsRecordedOnTheLedgerLine() async throws {
-        let png = try makeBlankPNG(name: "shot.png")
-        _ = await run([png.path, "--session", "abc-123"])
-        _ = await run([png.path])
+        let pdf = try makeTextPDF(name: "doc.pdf")
+        let tagged = await run([pdf.path, "--session", "abc-123"])
+        XCTAssertEqual(tagged.code, 0, tagged.err)
+        let untagged = await run([pdf.path])
+        XCTAssertEqual(untagged.code, 0, untagged.err)
         let entries = try ledgerEntries()
-        XCTAssertEqual(entries.count, 2)
-        XCTAssertEqual(entries[0]["session"] as? String, "abc-123")
-        XCTAssertNil(entries[1]["session"])
+        // Stop on a wrong count, so first and second never alias the one line that was written.
+        guard entries.count == 2 else {
+            return XCTFail("expected 2 ledger lines, got \(entries.count): \(tagged.err)\(untagged.err)")
+        }
+        let first = entries[0], second = entries[1]
+        XCTAssertEqual(first["mode"] as? String, "pdf", "the text lane, so no Vision read")
+        XCTAssertEqual(second["mode"] as? String, "pdf", "the text lane, so no Vision read")
+        XCTAssertEqual(first["session"] as? String, "abc-123")
+        XCTAssertNil(second["session"])
     }
 
     /// An empty --session is unset: no key on the line, the same as no flag.
     func testEmptySessionFlagWritesNoKey() async throws {
-        let png = try makeBlankPNG(name: "shot.png")
-        _ = await run([png.path, "--session", ""])
+        let pdf = try makeTextPDF(name: "doc.pdf")
+        let r = await run([pdf.path, "--session", ""])
+        XCTAssertEqual(r.code, 0, r.err)
         let entries = try ledgerEntries()
         XCTAssertEqual(entries.count, 1)
-        XCTAssertNil(entries[0]["session"])
+        let entry = try XCTUnwrap(entries.first, "no ledger line: \(r.err)")
+        XCTAssertEqual(entry["mode"] as? String, "pdf", "the text lane, so no Vision read")
+        XCTAssertNil(entry["session"])
     }
 
     func testLedgerBySessionTextTable() async throws {
