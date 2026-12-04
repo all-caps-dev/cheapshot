@@ -770,7 +770,13 @@ public enum Masker {
     /// A box with a NaN or infinite coordinate or size, other than the null rect (CHE-353). Its
     /// geometry means nothing: NaN compares false, so size and coverage tests pass it either way.
     static func nonFinite(_ r: CGRect) -> Bool {
-        !r.isNull && ![r.origin.x, r.origin.y, r.size.width, r.size.height].allSatisfy(\.isFinite)
+        !isNullRect(r) && ![r.origin.x, r.origin.y, r.size.width, r.size.height].allSatisfy(\.isFinite)
+    }
+
+    /// `CGRect.null` exactly: origin (+inf, +inf), size zero. Not `isNull` or `== .null`, which
+    /// are true for any rect with a +infinity x or y (CHE-353).
+    static func isNullRect(_ r: CGRect) -> Bool {
+        r.origin.x == .infinity && r.origin.y == .infinity && r.size == .zero
     }
 
     /// CHE-64 and CHE-209: when a confidence-0 read proves nothing, so it must be re-run, then
@@ -810,7 +816,8 @@ public enum Masker {
     /// CHE-353: the same holds for a seen rect with a NaN or infinite coordinate or size. It is
     /// not clipped (a NaN x clipped to a full-width strip, which full-image paint covered) and
     /// not dropped as zero-size (NaN compares false): it always counts as unpainted. The null
-    /// rect is empty and still never trips the rule.
+    /// rect itself is empty and still never trips the rule; a box with a +infinity x or y and a
+    /// real size, which CoreGraphics also calls null (`isNull`, and `== .null`), does.
     static func rereadProvesNothing(layout: [RenderedLine], plain: [[OCRLine]], seen: [CGRect], painted: [CGRect],
                                     site: ReadSite, bounds: CGRect = .infinite) -> Bool {
         let checked = !bounds.isInfinite   // no bounds given: unchanged, bit for bit

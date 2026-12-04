@@ -410,7 +410,9 @@ final class MaskRereadTests: XCTestCase {
         let line = CGRect(x: 20, y: 10, width: 120, height: 16)
         let nonFinite = [CGRect(x: CGFloat.nan, y: 10, width: 120, height: 16), CGRect(x: 20, y: CGFloat.nan, width: 120, height: 16),
                          CGRect(x: 20, y: 10, width: CGFloat.nan, height: 16), CGRect(x: 20, y: 10, width: 120, height: CGFloat.nan),
-                         CGRect(x: -CGFloat.infinity, y: 10, width: 120, height: 16), CGRect(x: 20, y: 10, width: CGFloat.infinity, height: 16)]
+                         CGRect(x: -CGFloat.infinity, y: 10, width: 120, height: 16), CGRect(x: 20, y: 10, width: CGFloat.infinity, height: 16),
+                         // CoreGraphics calls these two null (isNull, == .null) though they have a size.
+                         CGRect(x: CGFloat.infinity, y: 10, width: 120, height: 16), CGRect(x: 20, y: CGFloat.infinity, width: 120, height: 16)]
         for site in [Masker.ReadSite.first, .reread] {
             for r in nonFinite {
                 XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [r], painted: [bounds],
