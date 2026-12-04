@@ -232,8 +232,8 @@ public struct Ledger {
         return #"\\?\"# + n
     }
 
-    /// An absolute Windows path (`C:\...` or `\\server\share\...`) with `.`, `..` and empty
-    /// segments resolved the way Win32 would, `..` never climbing above the root. Nil when the path
+    /// An absolute Windows path (`C:\...` or `\\server\share\...`) with `.`, `..`, empty segments
+    /// and a single trailing period resolved the way Win32 would, `..` never climbing above the root. Nil when the path
     /// is not absolute (drive-relative `C:x` and plain relative paths included).
     static func windowsNormalized(_ path: String) -> String? {
         let p = path.replacingOccurrences(of: "/", with: "\\")
@@ -252,6 +252,9 @@ public struct Ledger {
         for seg in rest.split(separator: "\\", omittingEmptySubsequences: true) {
             if seg == "." { continue }
             if seg == ".." { _ = out.popLast(); continue }
+            // Win32 drops a single trailing period from a segment ("dir." is "dir"); "..." and
+            // "a.." keep theirs ("File path formats on Windows", Trim characters).
+            if seg.hasSuffix("."), !seg.hasSuffix("..") { out.append(seg.dropLast()); continue }
             out.append(seg)
         }
         return root + "\\" + out.joined(separator: "\\")

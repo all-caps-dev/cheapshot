@@ -80,6 +80,9 @@ final class LedgerTests: XCTestCase {
         XCTAssertEqual(Ledger.windowsExtended(#"C:\work\..\"# + d + #"\.\x"#), #"\\?\C:\"# + d + #"\x"#)
         XCTAssertEqual(Ledger.windowsExtended(#"D:\a\\b\"# + d), #"\\?\D:\a\b\"# + d)
         XCTAssertEqual(Ledger.windowsExtended(#"\\srv\share\..\..\"# + d), #"\\?\UNC\srv\share\"# + d)
+        // A single trailing period goes, as Win32 drops it; "..." stays.
+        XCTAssertEqual(Ledger.windowsExtended(#"C:\long\dir.\"# + d), #"\\?\C:\long\dir\"# + d)
+        XCTAssertEqual(Ledger.windowsExtended(#"C:\long\...\"# + d), #"\\?\C:\long\...\"# + d)
         // `..` past the root stays at the root, as Win32 does.
         XCTAssertEqual(Ledger.windowsExtended(#"C:\..\..\"# + d), #"\\?\C:\"# + d)
         // Normalising below MAX_PATH needs no prefix at all.
