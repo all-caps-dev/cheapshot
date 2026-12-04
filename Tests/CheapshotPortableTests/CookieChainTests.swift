@@ -700,6 +700,14 @@ final class CookieChainTests: XCTestCase {
         XCTAssertEqual(redact("curl -bb=\(S)"), "curl -bb=[SECRET]")
         XCTAssertEqual(redact("curl -sSLbsub=\(S)"), "curl -sSLbsub=[SECRET]")
         XCTAssertEqual(redact("curl https://example.com \\\n  -bsid=\(S)"), "curl https://example.com \\\n  -bsid=[SECRET]")
+        // curl's no-value short flags that are not letters (`-4`, `-6`, `-#`, `-0` to `-3`, `-:`)
+        // may come before the `b` too, and a cookie name may start with `-` (Neon review).
+        XCTAssertEqual(redact("curl -s4bsid=\(S) https://example.com"), "curl -s4bsid=[SECRET] https://example.com")
+        XCTAssertEqual(redact("curl -sSL6bsid=\(S)"), "curl -sSL6bsid=[SECRET]")
+        XCTAssertEqual(redact("curl -s#bsid=\(S)"), "curl -s#bsid=[SECRET]")
+        XCTAssertEqual(redact("curl -4bsid=\(S)"), "curl -4bsid=[SECRET]")
+        XCTAssertEqual(redact("curl -4b 'sid=\(S)'"), "curl -4b 'sid=[SECRET]'")
+        XCTAssertEqual(redact("curl -b-sid=\(S) https://example.com"), "curl -b-sid=[SECRET] https://example.com")
         // A flag inside another flag's quoted value does not cut that value (pre-push review).
         XCTAssertEqual(redact("curl --cookie 'note=a -b x; sid=\(S)'"), "curl --cookie 'note=a -b x; sid=[SECRET]'")
         // ...and a later flag is still read when the first value's end is misjudged (second review).
@@ -759,6 +767,8 @@ final class CookieChainTests: XCTestCase {
                      "git checkout -buid=\(S)",           // attached, but no curl (CHE-199)
                      "curl -obuid=\(S)",                  // `-o` takes `buid=...` as its file name
                      "curl -ob_ga=\(S)",                  // ...and `b_ga=...` too (pre-push review)
+                     "curl -4ob_ga=\(S)",                 // a digit flag first changes nothing (Neon review)
+                     "curl -5bsid=\(S)",                  // `-5` is not a curl flag
                      "curl -bcookies.txt https://example.com",
                      // A Markdown line ending in inline code is not a PowerShell continuation.
                      "Install it with `curl`\ngit checkout -b rel=2024.11.29",
