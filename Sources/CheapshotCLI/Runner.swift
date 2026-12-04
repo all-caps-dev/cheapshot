@@ -159,37 +159,41 @@ public enum CLI {
         lines.map { l in
             ["n": l.n, "text": l.text,
              "bbox": jsonBBox(l.bbox),
-             "confidence": Double(l.confidence)]
+             "confidence": jsonConfidence(l.confidence)]
         }
+    }
+
+    /// A confidence as JSON: the number, or null when it is NaN or infinite. JSONSerialization
+    /// rejects a non-finite number, so one such line made the whole --json payload fail and the
+    /// run exit 1 with no results (CHE-412). Null, not 0: the line passed --min-conf, so a 0
+    /// would read as a real score that should have dropped it.
+    static func jsonConfidence(_ c: Float) -> Any {
+        c.isFinite ? Double(c) : NSNull()
     }
 
     /// A bbox as four JSON-safe Ints. `Int(_:)` traps on a NaN, an infinity, or a finite value
     /// past the Int range, and the PDF text lane's `PDFSelection.bounds(for:)` boxes reach here
     /// unfiltered (CHE-229, the same crash class as CHE-179 in `Layout.readingOrder`). The rect is
-    /// judged whole: if any edge is non-finite, or finite but at or past an Int32 end, it has no
-    /// usable bounds and comes out as `[0, 0, 0, 0]`, the `.zero` that `PDFLayerBoxes` and
-    /// `PDFSource` already use for that, so a NaN width never turns into an inverted box that looks
-    /// placed and a 1e300 edge is never reported as a clamped coordinate. Any other box keeps its
-    /// edges.
+    /// judged whole: if any rounded edge has no Int value (NaN, an infinity, or a finite value past
+    /// the Int range), it has no usable bounds and comes out as `[0, 0, 0, 0]`, the `.zero` that
+    /// `PDFLayerBoxes` and `PDFSource` already use for that, so a NaN width never turns into an
+    /// inverted box that looks placed and a 1e300 edge is never reported as a clamped coordinate.
+    /// Any other box keeps its edges exactly, including a finite edge past Int32 (CHE-412).
     static func jsonBBox(_ r: CGRect) -> [Int] {
-        let edges = [r.minX, r.minY, r.maxX, r.maxY]
-        guard edges.allSatisfy({ $0.isFinite && abs($0) < CGFloat(Int32.max) }) else {
-            return [0, 0, 0, 0]
-        }
-        return edges.map(jsonEdge)
+        let edges = [r.minX, r.minY, r.maxX, r.maxY].compactMap { Int(exactly: $0.rounded()) }
+        return edges.count == 4 ? edges : [0, 0, 0, 0]
     }
 
-    /// A bbox edge as a JSON-safe Int: rounded, and anything at or past an Int32 end returns that
-    /// end directly, so `Int(_:)` only ever sees a value strictly inside the Int32 range and cannot
-    /// trap, even where CGFloat is 32-bit and `CGFloat(Int32.max)` rounds up past it. `jsonBBox`
-    /// zeroes non-finite and out-of-range boxes first, so the clamp and the NaN-to-0 line are
-    /// backstops for direct callers.
-    static func jsonEdge(_ v: CGFloat) -> Int {
-        guard !v.isNaN else { return 0 }
-        let rounded = v.rounded()
-        if rounded >= CGFloat(Int32.max) { return Int(Int32.max) }
-        if rounded <= CGFloat(Int32.min) { return Int(Int32.min) }
-        return Int(rounded)
+    /// `cheapshot mask --json` boxes: each painted rect (padded, clipped to the image) with its
+    /// reason. A box that clips to nothing (wholly off the canvas gives CGRect.null, whose origin
+    /// is infinite) is left out, as `Masker.paint` skips it, instead of trapping in Int(_:)
+    /// (CHE-412). `box_count` still counts every box found, so it can exceed `boxes.count`.
+    static func maskBoxesJSON(_ boxes: [MaskBox], width: Int, height: Int) -> [[String: Any]] {
+        boxes.compactMap { b in
+            let r = Masker.painted(b.rect, width: width, height: height)
+            guard !r.isEmpty, [r.minX, r.minY, r.maxX, r.maxY].allSatisfy(\.isFinite) else { return nil }
+            return ["reason": b.reason.rawValue, "bbox": jsonBBox(r)]
+        }
     }
 
     /// Redacts `lines` the way the document text is redacted, then formats them as above.
@@ -542,11 +546,7 @@ public enum CLI {
         let redacted = result.boxes.filter { $0.reason == .redacted }.count
         let low = result.boxes.count - redacted
         if opts.json {
-            let boxes: [[String: Any]] = result.boxes.map { b in
-                let r = Masker.painted(b.rect, width: result.image.width, height: result.image.height)
-                return ["reason": b.reason.rawValue,
-                        "bbox": [Int(r.minX), Int(r.minY), Int(r.maxX), Int(r.maxY)]]
-            }
+            let boxes = maskBoxesJSON(result.boxes, width: result.image.width, height: result.image.height)
             var object: [String: Any] = ["version": cheapshotVersion, "file": path, "masked": allowed, "boxes": boxes,
                                          "box_count": result.boxes.count, "redactions": result.report.counts,
                                          "width": result.image.width, "height": result.image.height,
