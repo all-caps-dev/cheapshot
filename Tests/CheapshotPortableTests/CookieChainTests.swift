@@ -516,6 +516,16 @@ final class CookieChainTests: XCTestCase {
         XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t=\"\" \(g) \(d)"), "Cookie: uid=\"[SECRET]\"\" [SECRET]")
         XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t=\"\"\(g) \(d)"), "Cookie: uid=\"[SECRET]\"\"[SECRET]")
         XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t=\"\"; c=1"), "Cookie: uid=\"[SECRET]\"\"; c=1")
+        // The tail's first word is judged alone too, as 6f does, so a URL later on the line does
+        // not drop the hit (bot review).
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t=\"\(g) \(d) via https://example.com"), "Cookie: uid=\"[SECRET]\"[SECRET]")
+        // OCR slips rule 13 already takes: WS around `=`, and `,` for `;` (bot review).
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t= \"\(g) \(d)"), "Cookie: uid=\"[SECRET]\"[SECRET]")
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t =\"\(g) \(d)"), "Cookie: uid=\"[SECRET]\"[SECRET]")
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b), t=\"\(g) \(d)"), "Cookie: uid=\"[SECRET]\"[SECRET]")
+        // Prose stays, as `Cookie: t="see RFC ...` does with one dropped quote (Fable review).
+        XCTAssertEqual(redact("Cookie: a=\"1; t=\"see RFC 6265 section 4.1"), "Cookie: a=\"1; t=\"see RFC 6265 section 4.1")
+        XCTAssertEqual(redact("Cookie: a=\"1; t=\"\" see RFC 6265 section 4.1"), "Cookie: a=\"1; t=\"\" see RFC 6265 section 4.1")
     }
 
     /// A `,` inside a value in an assignment cue's region (bot review): rule 13 stops the value at
