@@ -74,6 +74,11 @@ import Foundation
 ///    An empty pair, or one holding only inline WS, followed (after any inline WS and further
 ///    `"`) by a value unit (`sid=""<v>`, `sid="" <v>`, `sid="""<v>`, `sid=" "<v>`, CHE-146
 ///    item 6) instead reads that value as rule 4's unquoted head.
+///    An accepted head whose inside ends with `;`, SP*, a name and `=` (`sid="<v> <v>; b="<v2>
+///    <v3>`, CHE-149: two dropped closing quotes, so the head's closing quote is b's opening
+///    one) also adds b's value: after the closing quote and inline WS, up to the first `;`,
+///    line end, next cue start or `"` that closes, a hit if accepted (trailing WS dropped).
+///    The reading then goes on as above, so this only adds a hit.
 /// 8. Resync: from s, look for a `;` before the next cue start and the line end. Found: read a
 ///    pair after it and SP*. Not found: the chain ends, and a cue at or after s starts its own.
 ///    A pair is read only right after a cue or a `;`, so prose after a refused value stays.
@@ -1184,6 +1189,16 @@ public enum CookieChain {
             while e > a, isWS(u[e - 1]) { e -= 1 }
             if e > a { out.append(NSRange(location: a, length: e - a)) }
         }
+        /// Rule 7's CHE-149 test: does `u[a..<b]` end with `;`, SP*, one or more name units
+        /// and `=`?
+        func endsWithPairName(_ a: Int, _ b: Int) -> Bool {
+            guard b - a >= 3, u[b - 1] == eq else { return false }
+            var k = b - 1
+            while k > a, isNameUnit(u[k - 1]) { k -= 1 }
+            guard k < b - 1 else { return false }
+            while k > a, isSP(u[k - 1]) { k -= 1 }
+            return k > a && u[k - 1] == semi
+        }
         /// Rule 8. The position to read the next pair at, or nil when the chain ends (p then
         /// moves to where the search stopped: no cue starts before it).
         func resync(_ s: Int) -> Int? {
@@ -1239,6 +1254,22 @@ public enum CookieChain {
                             p = cueInside; continue chains
                         }
                         if let k = straddler(i0, i1) { ci = k; p = cues[k].start; continue chains }
+                        // CHE-149: the closing quote was the next pair's opening one
+                        // (`sid="<v> <v>; b="<v2> <v3>`, both closing quotes dropped). The head
+                        // ends in `; b=`, so the text after that quote is b's value: an accepted
+                        // one is a hit up to rule 6f's tail end. Only a hit is added; the reading
+                        // goes on below as before, so nothing hidden before shows now.
+                        if quotedAccepted, !(cutAccepted && cueInside < i1), endsWithPairName(i0, i1) {
+                            var t0 = i1 + 1
+                            while t0 < n, isInlineWS(u[t0]) { t0 += 1 }
+                            let stop = nextCueStart(t0)
+                            var t1 = t0
+                            while t1 < stop, !isLineBreak(u[t1]), u[t1] != semi {
+                                if u[t1] == dq, closes(after: t1 + 1) { break }
+                                t1 += 1
+                            }
+                            if t1 > t0, accepts(u, t0, t1) { hit(t0, t1) }
+                        }
                         // CHE-146 item 6: `sid=""<value>`, a doubled opening quote with no closing
                         // quote after it. The empty pair is refused above; when a value unit follows
                         // the second quote, that value is read as an unquoted head (fall through).

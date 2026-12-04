@@ -480,6 +480,28 @@ final class CookieChainTests: XCTestCase {
         }
     }
 
+    /// CHE-149: two dropped closing quotes on one line. The first quoted head runs to the second
+    /// pair's opening quote (`alpha beta; b=`), so that quote looked like its closing one and the
+    /// second pair's value after it was never judged: `delta` leaked on main (d45b3f1). The values
+    /// are low-entropy words with a digit, so only the Cookie rule can catch them.
+    func testTwoDroppedClosingQuotesOnOneLine() {
+        let a = Self.assemble("alpha9" + Self.m + "pass"), b = Self.assemble("beta9" + Self.m + "pass")
+        let g = Self.assemble("gamma9" + Self.m + "pass"), d = Self.assemble("delta9" + Self.m + "pass")
+        let e = Self.assemble("epsilon9" + Self.m + "pass")
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t=\"\(g) \(d); c=\(e)"),
+                       "Cookie: uid=\"[SECRET]\"[SECRET]; c=[SECRET]")
+        // The second value's own closing quote is there; and no space inside the first value.
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t=\"\(g) \(d)\""), "Cookie: uid=\"[SECRET]\"[SECRET]\"")
+        XCTAssertEqual(redact("Cookie: uid=\"\(a)\(b); t=\"\(g) \(d)"), "Cookie: uid=\"[SECRET]\"[SECRET]")
+        // Inline WS after the quote stays; the value stops at the next cue, which reads its own pair.
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t=\" \(g) \(d); c=1"), "Cookie: uid=\"[SECRET]\" [SECRET]; c=1")
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t=\"\(g) \(d) Cookie: z=\(e)"),
+                       "Cookie: uid=\"[SECRET]\"[SECRET] Cookie: z=[SECRET]")
+        // A refused value after the quote stays, and so does a quoted head that is not `; name=`.
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t=\"hello world"), "Cookie: uid=\"[SECRET]\"hello world")
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b)\" then words"), "Cookie: uid=\"[SECRET]\" then words")
+    }
+
     /// A `,` inside a value in an assignment cue's region (bot review): rule 13 stops the value at
     /// the comma, so the whole run is judged too, as rules 1 to 11 judge a `Cookie:` head.
     func testCommaInsideAnAssignedValue() {
