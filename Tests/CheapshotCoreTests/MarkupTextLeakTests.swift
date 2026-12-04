@@ -226,12 +226,41 @@ final class MarkupTextLeakTests: XCTestCase {
                                               redaction: .redact(Redactor()))
             XCTAssertFalse(r.text.contains(Self.body), "\(name) leaks the key:\n\(r.text)")
             XCTAssertEqual(r.report.counts["AWS_KEY"], 1, name)
+            // The file lane types these by their target, which is not text, so they go to the
+            // image decoder and fail closed; pin that so a change to `kind` cannot start reading
+            // them as plain text without the decode.
+            XCTAssertThrowsError(try Pipeline.read(path: tmp.appendingPathComponent(name).path,
+                                                   redaction: .redact(Redactor()), minConfidence: 0.3), name) { error in
+                XCTAssertEqual(error as? Pipeline.ReadError, .unknownType, name)
+            }
         }
         let dangling = tmp.appendingPathComponent("gone.html")
         try FileManager.default.createSymbolicLink(at: dangling, withDestinationURL: tmp.appendingPathComponent("missing.txt"))
         XCTAssertEqual(Pipeline.markupFormat(ofPath: dangling.path), .markup)
         XCTAssertEqual(Pipeline.markupFormat(ofPath: tmp.appendingPathComponent("absent.rtf").path), .rtf)
         XCTAssertNil(Pipeline.markupFormat(ofPath: txt.path))
+    }
+
+    /// A markup name in the middle of a chain counts too: `a.txt -> b.html -> c.txt` is typed as
+    /// text by c.txt, and b.html's name gives the decode, in both lanes. A link loop ends.
+    func testAMarkupNameMidChainIsDecoded() throws {
+        let c = tmp.appendingPathComponent("c.txt")
+        try "<p>key &#65;KIA\(Self.mid)\(Self.body)</p>\n".write(to: c, atomically: true, encoding: .utf8)
+        let b = tmp.appendingPathComponent("b.html")
+        try FileManager.default.createSymbolicLink(atPath: b.path, withDestinationPath: "c.txt")
+        let a = tmp.appendingPathComponent("a.txt")
+        try FileManager.default.createSymbolicLink(atPath: a.path, withDestinationPath: "b.html")
+        XCTAssertEqual(Pipeline.markupFormat(ofPath: a.path), .markup)
+        guard case .text(let r) = try Pipeline.read(path: a.path, redaction: .redact(Redactor()), minConfidence: 0.3) else {
+            throw NotText(name: a.path)
+        }
+        XCTAssertFalse(r.text.contains(Self.body), "file lane leaks the key:\n\(r.text)")
+        let t = try Pipeline.readTextFile(path: a.path, redaction: .redact(Redactor()))
+        XCTAssertFalse(t.text.contains(Self.body), "--text leaks the key:\n\(t.text)")
+        let x = tmp.appendingPathComponent("x.txt"), y = tmp.appendingPathComponent("y.txt")
+        try FileManager.default.createSymbolicLink(atPath: x.path, withDestinationPath: "y.txt")
+        try FileManager.default.createSymbolicLink(atPath: y.path, withDestinationPath: "x.txt")
+        XCTAssertNil(Pipeline.markupFormat(ofPath: x.path))
     }
 
     /// A plain text type is not decoded: `&#65;` in a .txt is just those characters.
