@@ -952,8 +952,10 @@ extension Redactor {
     /// The source is cut into runs of text (``MarkupDecode/textUnits(_:)``). Where two runs meet
     /// word to word (no space on either side), the first view joins every other meeting and the
     /// second view the rest; every other place between runs is a ``MarkupDecode/viewBreak``. So
-    /// each joined pair is read on its own, starting on a word boundary, and every meeting is
-    /// joined in one of the two views. A pair whose redaction masks text that `shown` still has
+    /// each joined pair is read on its own, starting on a word boundary. An edit removes a run,
+    /// which moves every later meeting to the other view, so the two views take turns until two
+    /// in a row edit nothing: then every meeting of the text as it stands was joined in one of
+    /// them. A pair whose redaction masks text that `shown` still has
     /// is written back into the source: its masked text, written so it cannot add a tag or end an
     /// attribute value, in place of the first run, and nothing in place of the second. Tags and
     /// comments stay. A pair the views before already masked is left as they wrote it.
@@ -962,9 +964,15 @@ extension Redactor {
         let shownDecoded = MarkupDecode.decodeReferencesToFixedPoint(shown)
         var text = source
         var counts: [String: Int] = [:]
-        for parity in 0..<2 {
+        // `quiet` counts passes in a row that edited nothing; two means both views saw this text.
+        // An edit that joins two runs removes one, so the passes end; the cap is a backstop.
+        var parity = 0, quiet = 0
+        var passes = 2 * MarkupDecode.textUnits(source).count + 2
+        while quiet < 2, passes > 0 {
+            passes -= 1
+            defer { parity ^= 1 }
             let units = MarkupDecode.textUnits(text)
-            guard let first = units.first else { return nil }
+            guard let first = units.first else { break }
             // Each segment is one run, or two runs joined where they meet word to word.
             var segments: [[Int]] = [[0]]
             var meeting = 0
@@ -982,9 +990,9 @@ extension Redactor {
             let texts = segments.map { $0.map { units[$0].text }.joined() }
             let view = texts.joined(separator: mark)
             let masked = redact(view).text
-            guard masked != view else { continue }
+            guard masked != view else { quiet += 1; continue }
             let maskedParts = masked.components(separatedBy: mark)
-            guard maskedParts.count == texts.count else { continue }
+            guard maskedParts.count == texts.count else { quiet += 1; continue }
             var edits: [(range: Range<Int>, text: String)] = []
             for (n, segment) in segments.enumerated() where maskedParts[n] != texts[n] {
                 // Redacted alone, so its counts are this segment's own.
@@ -1009,7 +1017,8 @@ extension Redactor {
                 edits.append((units[segment[0]].range, escaped))
                 for k in segment.dropFirst() { edits.append((units[k].range, "")) }
             }
-            guard !edits.isEmpty else { continue }
+            guard !edits.isEmpty else { quiet += 1; continue }
+            quiet = 0
             var u = Array(text.unicodeScalars)
             for edit in edits.sorted(by: { $0.range.lowerBound > $1.range.lowerBound }) {
                 u.replaceSubrange(edit.range, with: Array(edit.text.unicodeScalars))

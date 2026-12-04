@@ -472,4 +472,14 @@ final class MarkupDecodeTests: XCTestCase {
             XCTAssertLessThan(t, Self.linearBound, "textUnits took \(t) s")
         }
     }
+
+    /// Pre-push review of CHE-403: an edit by the first split view removes a run, which shifts
+    /// which meetings the second view joins, so a later glued key in the same file was joined in
+    /// neither view and showed.
+    func testSecondGluedKeyAfterAnEditShiftsTheMeetings() {
+        let row = "<tr><td>ID</td><td>AKIA<div></div>IOSF\(Self.body)</td></tr>"
+        assertNoKey("<table>\(row)\(row)</table>", .markup, keys: 2)
+        assertNoKey("<p><span>ID</span>AKIA<b></b>IOSF\(Self.body)</p>\n<p><span>Key</span><span>ID</span>AKIA<b></b>IOSF\(Self.body)</p>",
+                    .markup, keys: 2)
+    }
 }
