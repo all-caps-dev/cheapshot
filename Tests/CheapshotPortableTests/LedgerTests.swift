@@ -62,24 +62,52 @@ final class LedgerTests: XCTestCase {
         }
     }
 
+    /// The path `append` hands CreateFileW: the location, then the long-path form.
+    private static func ext(environment: [String: String], home: String?) throws -> String {
+        Ledger.windowsExtended(try Ledger.location(platform: .windows, environment: environment, home: home))
+    }
+
+    func testLocationNeverReturnsTheExtendedForm() throws {
+        // CHE-47 bot review: the \\?\ form stays at the syscall; location() is a plain path.
+        let base = #"C:\"# + String(repeating: "d", count: 300)
+        XCTAssertEqual(try Ledger.location(platform: .windows, environment: ["LOCALAPPDATA": base], home: nil),
+                       base + #"\cheapshot\ledger.jsonl"#)
+    }
+
+    func testLongPathIsNormalisedBeforeThePrefix() {
+        // \\?\ turns off Win32 normalisation, so `..`, `.` and doubled separators must go first.
+        let d = String(repeating: "d", count: 270)
+        XCTAssertEqual(Ledger.windowsExtended(#"C:\work\..\"# + d + #"\.\x"#), #"\\?\C:\"# + d + #"\x"#)
+        XCTAssertEqual(Ledger.windowsExtended(#"D:\a\\b\"# + d), #"\\?\D:\a\b\"# + d)
+        XCTAssertEqual(Ledger.windowsExtended(#"\\srv\share\..\..\"# + d), #"\\?\UNC\srv\share\"# + d)
+        // `..` past the root stays at the root, as Win32 does.
+        XCTAssertEqual(Ledger.windowsExtended(#"C:\..\..\"# + d), #"\\?\C:\"# + d)
+        // Normalising below MAX_PATH needs no prefix at all.
+        let shrinks = #"C:\"# + String(repeating: "z", count: 200) + #"\..\"# + String(repeating: "y", count: 60)
+        XCTAssertEqual(Ledger.windowsExtended(shrinks), #"C:\"# + String(repeating: "y", count: 60))
+        // Drive-relative and plain relative paths: never prefixed or rewritten.
+        XCTAssertEqual(Ledger.windowsExtended("C:" + d), "C:" + d)
+        XCTAssertEqual(Ledger.windowsExtended(#"..\"# + d), #"..\"# + d)
+    }
+
     func testLocationWindowsLongPathGetsExtendedPrefix() throws {
         // MAX_PATH is 260 with the terminating NUL, so a path of 260 characters or more needs \\?\.
         let base = #"C:\"# + String(repeating: "d", count: 240)
-        let long = try Ledger.location(platform: .windows, environment: ["LOCALAPPDATA": base], home: nil)
+        let long = try Self.ext(environment: ["LOCALAPPDATA": base], home: nil)
         XCTAssertEqual(long, #"\\?\"# + base + #"\cheapshot\ledger.jsonl"#)
-        let unc = try Ledger.location(platform: .windows, environment: ["LOCALAPPDATA": #"\\srv\share\"# + String(repeating: "e", count: 250)], home: nil)
+        let unc = try Self.ext(environment: ["LOCALAPPDATA": #"\\srv\share\"# + String(repeating: "e", count: 250)], home: nil)
         XCTAssertTrue(unc.hasPrefix(#"\\?\UNC\srv\share\"#), unc)
         // Already extended: left alone. Short: no prefix.
         let pre = #"\\?\C:\"# + String(repeating: "f", count: 260)
-        XCTAssertEqual(try Ledger.location(platform: .windows, environment: ["CHEAPSHOT_HOME": pre], home: nil), pre + #"\ledger.jsonl"#)
-        let short = try Ledger.location(platform: .windows, environment: ["LOCALAPPDATA": #"C:\L"#], home: nil)
+        XCTAssertEqual(try Self.ext(environment: ["CHEAPSHOT_HOME": pre], home: nil), pre + #"\ledger.jsonl"#)
+        let short = try Self.ext(environment: ["LOCALAPPDATA": #"C:\L"#], home: nil)
         XCTAssertEqual(short, #"C:\L\cheapshot\ledger.jsonl"#)
         // The boundary: 259 characters stays plain, 260 gets the prefix.
         let tail = #"\cheapshot\ledger.jsonl"#
         let b259 = #"C:\"# + String(repeating: "g", count: 259 - 3 - tail.count)
-        XCTAssertEqual(try Ledger.location(platform: .windows, environment: ["LOCALAPPDATA": b259], home: nil).count, 259)
-        XCTAssertFalse(try Ledger.location(platform: .windows, environment: ["LOCALAPPDATA": b259], home: nil).hasPrefix(#"\\?\"#))
-        XCTAssertTrue(try Ledger.location(platform: .windows, environment: ["LOCALAPPDATA": b259 + "g"], home: nil).hasPrefix(#"\\?\"#))
+        XCTAssertEqual(try Self.ext(environment: ["LOCALAPPDATA": b259], home: nil).count, 259)
+        XCTAssertFalse(try Self.ext(environment: ["LOCALAPPDATA": b259], home: nil).hasPrefix(#"\\?\"#))
+        XCTAssertTrue(try Self.ext(environment: ["LOCALAPPDATA": b259 + "g"], home: nil).hasPrefix(#"\\?\"#))
     }
 
     func testLocationWindowsLengthIsUTF16AndOnlyAbsolutePathsArePrefixed() throws {
@@ -87,12 +115,12 @@ final class LedgerTests: XCTestCase {
         // path is under 260 Characters and over 260 units, and must get the prefix.
         let tail = #"\cheapshot\ledger.jsonl"#
         let base = #"C:\"# + String(repeating: "e\u{301}", count: (262 - 3 - tail.utf16.count) / 2)
-        let p = try Ledger.location(platform: .windows, environment: ["LOCALAPPDATA": base], home: nil)
+        let p = try Self.ext(environment: ["LOCALAPPDATA": base], home: nil)
         XCTAssertLessThan(p.count, 260)
         XCTAssertTrue(p.hasPrefix(#"\\?\"#), p)
         // A relative path is never prefixed: \\?\ would make it an invalid name.
         let rel = String(repeating: "r", count: 270)
-        XCTAssertFalse(try Ledger.location(platform: .windows, environment: ["CHEAPSHOT_HOME": rel], home: nil).hasPrefix(#"\\?\"#))
+        XCTAssertFalse(try Self.ext(environment: ["CHEAPSHOT_HOME": rel], home: nil).hasPrefix(#"\\?\"#))
     }
 
     func testAppendWritesOneSortedJSONLine() throws {

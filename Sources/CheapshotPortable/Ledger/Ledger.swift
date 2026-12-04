@@ -181,8 +181,8 @@ public struct Ledger {
     /// 1. CHEAPSHOT_HOME, when set and non-empty, on either platform.
     /// 2. macOS: `<home>/Library/Application Support/cheapshot/ledger.jsonl` (unchanged).
     /// 3. Windows: `%LOCALAPPDATA%\cheapshot\ledger.jsonl`. It never falls back to the macOS rule.
-    /// A missing home (macOS) or LOCALAPPDATA (Windows) is an error. An absolute Windows path of
-    /// 260 UTF-16 units or more gets `\\?\` (`\\?\UNC\` for a share); a relative one is left as is.
+    /// A missing home (macOS) or LOCALAPPDATA (Windows) is an error. The result is a plain path on
+    /// both platforms: the `\\?\` long-path form is added only at the CreateFileW call in `append`.
     public static func location(platform: Platform = .current,
                                 environment: [String: String] = ProcessInfo.processInfo.environment,
                                 home: String?) throws -> String {
@@ -203,7 +203,7 @@ public struct Ledger {
             } else {
                 throw LedgerError(message: "cannot find the ledger: LOCALAPPDATA and CHEAPSHOT_HOME are both unset")
             }
-            return windowsExtended(joined)
+            return joined
         }
     }
 
@@ -220,16 +220,41 @@ public struct Ledger {
     }
 
     /// Adds the extended-length prefix to a Windows path that MAX_PATH would refuse. An already
-    /// prefixed path (`\\?\` or `\\.\`) and a short path come back unchanged.
+    /// prefixed path (`\\?\` or `\\.\`) and a short path come back unchanged. The prefix turns off
+    /// Win32 normalisation, so the path is normalised first (`.`, `..` and empty segments removed);
+    /// a relative path is never prefixed, since it would become an invalid name.
     static func windowsExtended(_ path: String) -> String {
         // MAX_PATH counts UTF-16 code units (what CreateFileW gets), not Characters.
         guard path.utf16.count >= windowsMaxPath, !path.hasPrefix(#"\\?\"#), !path.hasPrefix(#"\\.\"#) else { return path }
-        if path.hasPrefix(#"\\"#) { return #"\\?\UNC\"# + path.dropFirst(2) }
-        // Only a drive-absolute path (`C:\...`): the prefix turns off normalisation, so a relative
-        // path would become an invalid name instead of resolving against the current directory.
-        let u = Array(path.utf16.prefix(3))
-        guard u.count == 3, (65...90).contains(u[0] & ~0x20), u[1] == 58, u[2] == 92 else { return path }
-        return #"\\?\"# + path
+        guard let n = windowsNormalized(path) else { return path }
+        if n.utf16.count < windowsMaxPath { return n }
+        if n.hasPrefix(#"\\"#) { return #"\\?\UNC\"# + n.dropFirst(2) }
+        return #"\\?\"# + n
+    }
+
+    /// An absolute Windows path (`C:\...` or `\\server\share\...`) with `.`, `..` and empty
+    /// segments resolved the way Win32 would, `..` never climbing above the root. Nil when the path
+    /// is not absolute (drive-relative `C:x` and plain relative paths included).
+    static func windowsNormalized(_ path: String) -> String? {
+        let p = path.replacingOccurrences(of: "/", with: "\\")
+        let root: String, rest: Substring
+        let u = Array(p.utf16.prefix(3))
+        if u.count == 3, (65...90).contains(u[0] & ~0x20), u[1] == 58, u[2] == 92 {
+            root = String(p.prefix(2)); rest = p.dropFirst(3)
+        } else if p.hasPrefix(#"\\"#) {
+            let parts = p.dropFirst(2).split(separator: "\\", maxSplits: 2, omittingEmptySubsequences: false)
+            guard parts.count >= 2, !parts[0].isEmpty, !parts[1].isEmpty else { return nil }
+            root = #"\\"# + parts[0] + "\\" + parts[1]; rest = parts.count == 3 ? parts[2] : ""
+        } else {
+            return nil
+        }
+        var out: [Substring] = []
+        for seg in rest.split(separator: "\\", omittingEmptySubsequences: true) {
+            if seg == "." { continue }
+            if seg == ".." { _ = out.popLast(); continue }
+            out.append(seg)
+        }
+        return root + "\\" + out.joined(separator: "\\")
     }
 
     static let encoder: JSONEncoder = { let e = JSONEncoder(); e.outputFormatting = [.sortedKeys]; return e }()
