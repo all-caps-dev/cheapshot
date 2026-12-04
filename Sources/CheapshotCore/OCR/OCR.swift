@@ -109,10 +109,15 @@ public enum OCR {
             let lines = try read(crop)
             bands.append((top, lines.map { var l = $0; l.bbox = l.bbox.offsetBy(dx: 0, dy: CGFloat(top)); return l }))
         }
-        let merged = Bands.merge(whole: whole, bands: bands, imageHeight: image.height)
-        // Every Vision line already passed the floor, so only rule 5's confidence-0 fragments can
-        // fall under it.
-        return OCRResult(lines: merged.lines.filter { $0.confidence >= minConfidence }, width: image.width,
+        // CHE-71: unread boxes (`observationLine`, empty text at confidence 0) stay out of the
+        // merge, where a box with no text could stand in for a read line in the same place, and
+        // are kept beside it: the floor below drops them on any read above 0.
+        let unread = whole.filter(isUnread) + bands.flatMap { $0.lines.filter(isUnread) }
+        let merged = Bands.merge(whole: readLines(whole), bands: bands.map { ($0.top, readLines($0.lines)) },
+                                 imageHeight: image.height)
+        // Every Vision line already passed the floor, so only rule 5's confidence-0 fragments and
+        // the unread boxes can fall under it.
+        return OCRResult(lines: (merged.lines + unread).filter { $0.confidence >= minConfidence }, width: image.width,
                          height: image.height, alternates: merged.alternates)
     }
 
@@ -139,7 +144,7 @@ public enum OCR {
         // A banded image re-reads its runs on a crop through the banded reader; any other image
         // keeps the region-of-interest request exactly as before.
         let cropRuns = banded && !Bands.plan(height: image.height).isEmpty
-        var lines = Layout.sorted(first.lines)
+        var lines = Layout.sorted(readLines(first.lines))
         // Detected once, on the first pass, and then used verbatim for the render. Re-detecting
         // after the replacement would judge different strings: the uncorrected text has different
         // character counts, so a region that was worth re-OCR'ing could come back unfenced.
@@ -165,7 +170,7 @@ public enum OCR {
                 request.regionOfInterest = normalized(region, width: image.width, height: image.height)
                 attempt = { try perform(request, on: image, minConfidence: minConfidence, roi: request.regionOfInterest, budget: budget) }
             }
-            guard let replacement = try regionLines(attempt), replacement.count == run.count else { continue }
+            guard let replacement = try regionLines(attempt).map(readLines), replacement.count == run.count else { continue }
             lines.replaceSubrange(run, with: Layout.sorted(replacement))
         }
         return Layout.render(lines, runs: runs)
@@ -408,23 +413,55 @@ public enum OCR {
         do { try handler.perform([request]) } catch { throw Failure(message: "vision: \(error.localizedDescription)") }
         var lines: [OCRLine] = []
         for o in request.results ?? [] {
-            guard let top = o.topCandidates(1).first, top.confidence >= minConfidence else { continue }
-            // With a regionOfInterest, Vision reports boxes relative to that region.
-            var box = o.boundingBox
-            if let roi = roi {
-                box = CGRect(x: roi.minX + box.minX * roi.width, y: roi.minY + box.minY * roi.height,
-                             width: box.width * roi.width, height: box.height * roi.height)
+            let top = o.topCandidates(1).first
+            guard var line = observationLine(box: o.boundingBox, candidate: top.map { ($0.string, $0.confidence) },
+                                             minConfidence: minConfidence, roi: roi,
+                                             width: image.width, height: image.height) else { continue }
+            if let top {
+                let cells = wordCells(top, lineWidth: line.bbox.width, roi: roi, width: image.width, height: image.height)
+                line.cellWidth = cells?.width
+                line.cellVariation = cells?.variation
             }
-            // The layout arithmetic quantizes rows with Int(minY / pitch), which traps on a
-            // non-finite value. Vision never gets to feed one in.
-            let bbox = pixels(box, width: image.width, height: image.height)
-            guard bbox.origin.x.isFinite, bbox.origin.y.isFinite, bbox.width.isFinite, bbox.height.isFinite else { continue }
-            let cells = wordCells(top, lineWidth: bbox.width, roi: roi, width: image.width, height: image.height)
-            lines.append(OCRLine(text: top.string, bbox: bbox, confidence: top.confidence,
-                                 cellWidth: cells?.width, cellVariation: cells?.variation))
+            lines.append(line)
         }
         return lines
     }
+
+    /// One Vision observation as a line, Vision taken out so a test can drive it with a stub.
+    /// `box` is Vision's normalized, bottom-left box, relative to `roi` when there is one;
+    /// `candidate` is its top candidate's string and confidence.
+    ///
+    /// CHE-71 (CS-48): an observation with a box and no candidate is text Vision found and could
+    /// not read. It used to be dropped, so the mask never painted it. It is now a line with empty
+    /// text at confidence 0: under every read path's floor (0.3 by default, so the text output
+    /// is unchanged), and kept by mask's confidence-0 passes, which paint it as low confidence.
+    /// `readLines` keeps it out of the text output even at `--min-confidence 0`.
+    static func observationLine(box normalizedBox: CGRect, candidate: (text: String, confidence: Float)?,
+                                minConfidence: Float, roi: CGRect?, width: Int, height: Int) -> OCRLine? {
+        let text = candidate?.text ?? ""
+        let confidence = candidate?.confidence ?? 0
+        guard confidence >= minConfidence else { return nil }
+        // With a regionOfInterest, Vision reports boxes relative to that region.
+        var box = normalizedBox
+        if let roi = roi {
+            box = CGRect(x: roi.minX + box.minX * roi.width, y: roi.minY + box.minY * roi.height,
+                         width: box.width * roi.width, height: box.height * roi.height)
+        }
+        // The layout arithmetic quantizes rows with Int(minY / pitch), which traps on a
+        // non-finite value. Vision never gets to feed one in.
+        let bbox = pixels(box, width: width, height: height)
+        guard bbox.origin.x.isFinite, bbox.origin.y.isFinite, bbox.width.isFinite, bbox.height.isFinite else { return nil }
+        return OCRLine(text: text, bbox: bbox, confidence: confidence)
+    }
+
+    /// True for a line from an observation with no text candidate (`observationLine`): empty text
+    /// at confidence 0. A line Vision read as empty at a real confidence is not one, and keeps the
+    /// treatment it had before CHE-71.
+    static func isUnread(_ line: OCRLine) -> Bool { line.text.isEmpty && line.confidence == 0 }
+
+    /// The lines the text output lays out: every line but the unread boxes (CHE-71), so a read
+    /// at `--min-confidence 0` prints no empty line and its fences and indents are as before.
+    static func readLines(_ lines: [OCRLine]) -> [OCRLine] { lines.filter { !isUnread($0) } }
 
     /// The per-character cell width measured from Vision's word boxes, and how much those words
     /// disagree. `boundingBox(for:)` resolves at word granularity, which is the only estimate

@@ -699,4 +699,32 @@ final class MaskRereadTests: XCTestCase {
         XCTAssertTrue(Masker.blankRereadRefusal.contains("nothing was written"))
         XCTAssertTrue(Masker.blankRereadRefusal.contains("a person can approve the original from a terminal"))
     }
+    // MARK: - Unread boxes (CHE-71, CS-48)
+
+    /// A box Vision found and could not read (empty text, confidence 0, `OCR.observationLine`)
+    /// is painted as low confidence by the confidence-0 passes, and a read line beside it that
+    /// matches nothing is not.
+    func testAnUnreadBoxIsPaintedAsLowConfidence() {
+        let unread = OCRLine(text: "", bbox: CGRect(x: 10, y: 40, width: 120, height: 16), confidence: 0)
+        let plainLine = OCRLine(text: "hello there", bbox: CGRect(x: 10, y: 10, width: 120, height: 16), confidence: 0.9)
+        let boxes = Masker.boxes(layout: [], plain: [[plainLine, unread]], redactor: Redactor(), minConfidence: 0.3)
+        XCTAssertEqual(boxes, [MaskBox(rect: unread.bbox, reason: .lowConfidence)])
+    }
+
+    /// An unread box is no evidence that a pass read anything: a pass set holding only unread
+    /// boxes proves nothing, exactly as a blank one did before CHE-71, and an unread box does not
+    /// count as reading a line back on a re-read.
+    func testAnUnreadBoxIsNotEvidenceOfARead() {
+        let line = CGRect(x: 10, y: 10, width: 80, height: 16)
+        let unread = OCRLine(text: "", bbox: line, confidence: 0)
+        for site in [Masker.ReadSite.first, .reread] {
+            XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [[unread], []], seen: [line], painted: [], site: site),
+                          "\(site)")
+        }
+        let other = CGRect(x: 10, y: 40, width: 80, height: 16)
+        let read = OCRLine(text: "x", bbox: other, confidence: 0.9)
+        XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [[unread, read]], seen: [line, other, CGRect(x: 10, y: 70, width: 80, height: 16)],
+                                                 painted: [], site: .reread),
+                      "one of three lines read back is under half; the unread box on the first does not count")
+    }
 }

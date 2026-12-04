@@ -795,6 +795,11 @@ public enum Masker {
         }
         .filter { r in !r.isNull && r.width > 0 && r.height > 0 && !painted.contains { covered(r, by: $0) } }
         guard !unpainted.isEmpty else { return false }
+        // CHE-71: a box Vision found and could not read (`OCR.isUnread`) is painted, but it is no
+        // evidence that the pass read anything, so it counts neither against the all-empty rule
+        // nor as a line read back. The layout passes never hold one (`recognizeLayout` lays out
+        // `OCR.readLines` only).
+        let plain = plain.map(OCR.readLines)
         if layout.isEmpty && plain.allSatisfy(\.isEmpty) { return true }
         guard site == .reread else { return false }
         let lines = distinctLines(unpainted)
