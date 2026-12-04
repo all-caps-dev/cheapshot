@@ -887,6 +887,19 @@ if [ -n "$flag" ]; then
   user_line="cheapshot: $flag ${user_line#cheapshot: }"
 fi
 echo "$user_line" >&2
-jq -n --arg text "$text" --arg line "$model_line" --arg m "$user_line" \
-  '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: ($text + "\n\n" + $line)}, systemMessage: $m}'
+# CHE-394: this deny carries the redacted text, and it fails closed like deny() and ask(). The
+# text goes to jq on stdin (-R -s reads it as one raw string), never as an argument: a big PDF's
+# text passed as --arg could pass ARG_MAX (or Linux's 128 KB per-argument cap), jq would never
+# start, and the hook would print nothing, which lets the Read through unredacted. The reply is
+# built in full before any of it is printed, so a jq that fails part way prints nothing of it, and
+# then a fixed deny with none of the text goes out instead. printf is a shell builtin, so a big
+# reply hits no argument limit.
+if reply=$(printf '%s' "$text" | jq -R -s --arg line "$model_line" --arg m "$user_line" \
+     '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: (. + "\n\n" + $line)}, systemMessage: $m}') \
+   && [ -n "$reply" ]; then
+  printf '%s\n' "$reply"
+else
+  echo "cheapshot: read $path, but could not write the redacted text, so the Read was denied." >&2
+  printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot read this file but could not write its redacted text, so the Read was denied. Tell the user; do not retry another way."},"systemMessage":"cheapshot: read the file, but jq failed while writing the redacted text, so the Read was denied. See the hook'"'"'s stderr."}'
+fi
 exit 0

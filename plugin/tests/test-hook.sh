@@ -1386,6 +1386,37 @@ o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR='cheapshot: cannot read /tmp/s
 denied "deny with a failing jq"
 r=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
 case "$r" in *"cheapshot allow"*|*"brew "*|*"CHEAPSHOT_PASSTHROUGH"*) fail "deny with a failing jq: model reason names a fix or bypass: $r";; "") fail "deny with a failing jq: no reason: $o";; *) pass "deny with a failing jq: model reason names no fix or bypass";; esac
+# CHE-394: the deny that carries the redacted text after a good read must fail closed too. If jq
+# fails there, a fixed deny goes out with none of the text: an empty reply would let the Read
+# through unredacted. $jqbad (above) fails only for a deny filter.
+fresh
+o=$(input /tmp/shot.png | PATH="$jqbad:$fake:$PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null)
+denied "redacted-text deny with a failing jq"
+r=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
+case "$r" in *"hello world"*|*"AWS_KEY"*) fail "redacted-text deny with a failing jq: reason carries text: $r";; "") fail "redacted-text deny with a failing jq: no reason: $o";; *) pass "redacted-text deny with a failing jq: fixed reason, no text";; esac
+case "$r" in *"cheapshot allow"*|*"brew "*|*"CHEAPSHOT_PASSTHROUGH"*) fail "redacted-text deny with a failing jq: model reason names a fix or bypass: $r";; *) pass "redacted-text deny with a failing jq: model reason names no fix or bypass";; esac
+# CHE-394: an oversized result (3 MB of text, past macOS ARG_MAX and Linux's 128 KB per-argument
+# cap) is delivered whole: the text reaches jq on stdin, not as an argument. A fake binary that
+# prints a canned file stands in, since a 3 MB FAKE_RAW would itself overflow the environment.
+bigbin=$(mktemp -d "$ROOT/bigbin.XXXXXX")
+big="$bigbin/out.json"
+awk 'BEGIN { printf "{\"version\":\"0.6.1\",\"results\":[{\"file\":\"/tmp/big.png\",\"text\":\"BIGSTART"; for (i = 0; i < 60000; i++) printf "line %06d of fifty-byte padding text here ok\\n", i; printf "BIGEND\",\"image_tokens\":9,\"text_tokens\":9}],\"image_tokens\":9,\"text_tokens\":9}\n" }' > "$big"
+cat > "$bigbin/cheapshot" <<BIG
+#!/bin/sh
+case " \$* " in *" --version "*) echo 0.6.1; exit 0 ;; *" --note-passthrough "*) exit 0 ;; esac
+cat "$big"
+BIG
+chmod +x "$bigbin/cheapshot"
+fresh
+o=$(input /tmp/big.png | PATH="$bigbin:$PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null)
+denied "3 MB of redacted text"
+r=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
+case "$r" in BIGSTART*"BIGEND"*"image tokens -> "*) pass "3 MB of redacted text: delivered whole";; *) fail "3 MB of redacted text: reason starts '$(printf '%s' "$r" | cut -c 1-80)'";; esac
+# Both at once: oversized and a failing jq still deny, with none of the text.
+fresh
+o=$(input /tmp/big.png | PATH="$jqbad:$bigbin:$PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null)
+denied "3 MB of redacted text with a failing jq"
+case "$o" in *BIGSTART*|*"line 000001"*) fail "3 MB of redacted text with a failing jq: text in the reply";; *) pass "3 MB of redacted text with a failing jq: no text in the reply";; esac
 # An exit 2 from the redaction run for another reason is not taken as a pre-0.6.5 binary: no
 # retry without --all-rules (which would let a rules file switch built-in rules off), line withheld.
 fresh
