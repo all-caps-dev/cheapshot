@@ -1,18 +1,19 @@
 // Swift. CHE-198: pins for two `--json` line shapes that had no test.
 //
-// 1. A custom rule that matches a `--- page N ---` marker. `Pipeline.redactPages` redacts the
-//    document text (where the marker is a token) but rebuilds the page markers from `page.n`
-//    when it checks the lines, so the rebuild never equals the redacted text and every line of
-//    every page is withheld (CHE-143-followups item 4).
+// 1. A custom rule that matches a `--- page N ---` marker. Before CHE-142 `Pipeline.redactPages`
+//    rebuilt the page markers from `page.n` when it checked the lines, so the rebuild never
+//    equalled the redacted text and every line of every page was withheld (CHE-143-followups
+//    item 4). Since CHE-142 each line is taken from the redacted text at its slot, so the body
+//    lines are kept; the marker slot is skipped.
 // 2. A custom rule named REDACTED. Its replacement is `[REDACTED]`, the same string
 //    `Pipeline.withheldLineText` uses, so a kept line can be indistinguishable from a withheld
 //    one in the line array (CHE-142). In the pinned fixture the plain sibling lines show the page
 //    was not replaced by `Pipeline.withheld`; a page where every line redacts to `[REDACTED]`
 //    would look the same either way, and no check here can tell those apart.
 //
-// These tests pin today's behaviour. They are not a fix: no file under Sources changes here.
-// The one pin that asserts the item 4 fix rather than today's behaviour is guarded by
-// CHEAPSHOT_PIN_GAPS and named in docs/analysis/withhold-page-marker-pins.md.
+// Written as pins in CHE-198; CHE-142 changed the marker-rule expectations on purpose (see
+// docs/analysis/withhold-page-marker-pins.md) and removed the CHEAPSHOT_PIN_GAPS guard from the
+// item 4 pin, which now passes.
 //
 // Rules come from RuleFile.parse, which is what --rules produces. Secret-shaped strings are
 // joined at runtime from parts around a marker (the same marker as GoldenTests.joinMarker), so
@@ -80,7 +81,7 @@ final class RedactLinesPageMarkerPinTests: XCTestCase {
 
     // MARK: - a rule that matches a page marker
 
-    func testTwoPageDocumentWithMarkerRuleWithholdsEveryLine() throws {
+    func testTwoPageDocumentWithMarkerRuleKeepsBodyLines() throws {
         let r = try markerRedactor()
         let doc = document([["intro one", "mail \(Self.fakeMail)"],
                             ["second page", "closing"]])
@@ -92,14 +93,14 @@ final class RedactLinesPageMarkerPinTests: XCTestCase {
         XCTAssertEqual(out.pages.count, 2)
         let all = out.pages.flatMap(\.lines)
         XCTAssertEqual(all.count, 4)
-        XCTAssertEqual(all.map(\.text), Array(repeating: Pipeline.withheldLineText, count: all.count),
-                       "a marker rule withholds every line of every page today")
+        XCTAssertEqual(all.map(\.text), ["intro one", "mail [EMAIL]", "second page", "closing"],
+                       "CHE-142 item 4: a marker rule keeps the body lines")
         XCTAssertFalse(all.contains { $0.text.contains(Self.fakeMail) }, "address leaked: \(all.map(\.text))")
         XCTAssertFalse(all.contains { $0.text.contains("--- page 1 ---") }, "the marker leaked into a line")
         for (o, i) in zip(out.pages, doc.pages) { assertGeometryKept(o.lines, i.lines) }
     }
 
-    func testThreePageDocumentWithMarkerRuleWithholdsEveryLine() throws {
+    func testThreePageDocumentWithMarkerRuleKeepsBodyLines() throws {
         let r = try markerRedactor()
         let doc = document([["intro one", "first page body"],
                             ["mail \(Self.fakeMail)", "second page body"],
@@ -112,14 +113,14 @@ final class RedactLinesPageMarkerPinTests: XCTestCase {
         XCTAssertEqual(out.pages.count, 3)
         let all = out.pages.flatMap(\.lines)
         XCTAssertEqual(all.count, 6)
-        XCTAssertEqual(all.map(\.text), Array(repeating: Pipeline.withheldLineText, count: all.count),
-                       "a marker rule withholds every line of every page today")
+        XCTAssertEqual(all.map(\.text), ["intro one", "first page body", "mail [EMAIL]", "second page body", "third page", "closing"],
+                       "CHE-142 item 4: a marker rule keeps the body lines")
         XCTAssertFalse(all.contains { $0.text.contains(Self.fakeMail) }, "address leaked: \(all.map(\.text))")
         XCTAssertFalse(all.contains { $0.text.contains("--- page 1 ---") }, "the marker leaked into a line")
         for (o, i) in zip(out.pages, doc.pages) { assertGeometryKept(o.lines, i.lines) }
     }
 
-    func testMarkerRuleThatEatsTheNewlineWithholdsEveryLine() throws {
+    func testMarkerRuleThatEatsTheNewlineWithholdsItsPage() throws {
         let r = try markerEaterRedactor()
         let doc = document([["intro one", "mail \(Self.fakeMail)"],
                             ["second page", "closing"]])
@@ -135,9 +136,9 @@ final class RedactLinesPageMarkerPinTests: XCTestCase {
                        "page 1 must stay fully withheld when the rule eats its marker's newline")
         XCTAssertFalse(all.contains { $0.text.contains(Self.fakeMail) || $0.text.contains("intro one") },
                        "page 1 text leaked: \(all.map(\.text))")
-        // Today's behaviour, expected to change with item 4: page 2 has no hit and is withheld too.
-        XCTAssertEqual(out.pages.last?.lines.map(\.text), Array(repeating: Pipeline.withheldLineText, count: 2),
-                       "today page 2 is withheld as well; an item 4 fix may keep it")
+        // CHE-142 item 2: page 2 has no hit and its marker is intact, so it is kept.
+        XCTAssertEqual(out.pages.last?.lines.map(\.text), ["second page", "closing"],
+                       "page 2 lines up between its marker and the end of text, so it is kept")
         for (o, i) in zip(out.pages, doc.pages) { assertGeometryKept(o.lines, i.lines) }
     }
 
@@ -187,11 +188,8 @@ final class RedactLinesPageMarkerPinTests: XCTestCase {
 
     // MARK: - the item 4 gap pin
 
-    /// This pin asserts the item 4 fix, so it fails on main and is skipped by default. Set
-    /// CHEAPSHOT_PIN_GAPS=1 to run it and see the gap.
+    /// This pin asserted the item 4 fix and was skipped until CHE-142 landed it.
     func testMarkerRuleKeepsBodyLinesFromTheRedactedText() throws {
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["CHEAPSHOT_PIN_GAPS"] == "1",
-                          "item 4 is not fixed on main: a marker rule withholds every line; set CHEAPSHOT_PIN_GAPS=1 to run this pin")
         let r = try markerRedactor()
         let doc = document([["intro one", "mail \(Self.fakeMail)"],
                             ["second page", "closing"]])

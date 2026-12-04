@@ -383,10 +383,14 @@ out=$(input /tmp/report.pdf 1-2 | FAKE_RAW='not json' run_hook 2>/dev/null)
 # retried false): a photo or a small image, so the pixels are the content. Pass through, recorded.
 # (Before NOV-160 this case used FAKE_EMPTY_TEXT, which has no ocr_status: see 9d-b for that now.)
 ocr_result() {
-  # $1 ocr_status JSON value, $2 retried JSON value, $3 text (JSON-escaped), $4 screenshot_like.
+  # $1 ocr_status JSON value, $2 retried JSON value, $3 text (JSON-escaped), $4 screenshot_like,
+  # $5 optional thin JSON value (left out of the result when empty, as a binary without the key
+  # writes it; CHE-227 added the key).
   # The "version" field is $OCR_VER, default 0.6.1 (the first binary whose mask the hook names).
-  printf '{"version":"%s","results":[{"file":"/tmp/shot.png","text":"%s","redactions":{},"image_tokens":1018,"text_tokens":%s,"lines":[],"ocr_status":%s,"retried":%s,"screenshot_like":%s}],"image_tokens":1018,"text_tokens":%s}' \
-    "${OCR_VER:-0.6.1}" "$3" "${#3}" "$1" "$2" "${4:-true}" "${#3}"
+  thin=""
+  [ -n "${5:-}" ] && thin=",\"thin\":$5"
+  printf '{"version":"%s","results":[{"file":"/tmp/shot.png","text":"%s","redactions":{},"image_tokens":1018,"text_tokens":%s,"lines":[],"ocr_status":%s,"retried":%s,"screenshot_like":%s%s}],"image_tokens":1018,"text_tokens":%s}' \
+    "${OCR_VER:-0.6.1}" "$3" "${#3}" "$1" "$2" "${4:-true}" "$thin" "${#3}"
 }
 fresh
 err=$(mktemp "$ROOT/err.XXXXXX")
@@ -446,6 +450,39 @@ case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')
 # Unknown status with no text: denied, never pixels.
 fresh
 o=$(input /tmp/shot.png | FAKE_RAW="$(ocr_result '"short"' true '')" run_hook 2>/dev/null); denied "unknown status, empty text"
+# 9d-c2. CHE-248: a thin result (the binary says some lines may be missing) is flagged like a
+# retried one even with retried false. The text is still there, so the Read is denied with it.
+fresh
+o=$(input /tmp/shot.png | FAKE_RAW="$(ocr_result '"ok"' false 'hello' true true)" run_hook 2>/dev/null); denied "ok + thin, not retried"
+reason=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
+msg=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
+case "$reason" in "hello"*"may be missing"*) pass "ok + thin: text plus a may-be-missing flag for the model";; *) fail "ok + thin reason: $reason";; esac
+case "$msg" in *"may be missing"*) pass "ok + thin: the user sees the flag too";; *) fail "ok + thin user message: $msg";; esac
+# thin false, and no thin key at all: no flag, exactly as before.
+fresh
+o=$(input /tmp/shot.png | FAKE_RAW="$(ocr_result '"ok"' false 'hello' true false)" run_hook 2>/dev/null); denied "ok + thin false"
+reason=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
+case "$reason" in *"may be missing"*) fail "ok + thin false must not be flagged: $reason";; *) pass "ok + thin false is not flagged";; esac
+fresh
+o=$(input /tmp/shot.png | FAKE_RAW="$(ocr_result '"ok"' false 'hello')" run_hook 2>/dev/null); denied "ok, no thin key"
+reason=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
+case "$reason" in *"may be missing"*) fail "ok with no thin key must not be flagged: $reason";; *) pass "ok with no thin key is not flagged";; esac
+# Empty but thin (the fast probe saw text the read did not): never a photo, so it denies, even
+# with screenshot_like false. Today's binary only sets thin after a retry; this keeps the hook closed.
+fresh
+o=$(input /tmp/shot.png | FAKE_RAW="$(ocr_result '"empty"' false '' false true)" run_hook 2>/dev/null); denied "empty + thin, not screenshot-like"
+# A thin key of the wrong type fails closed like the other fields: unknown, so flagged.
+for bad in '"true"' 1 null; do
+  fresh
+  o=$(input /tmp/shot.png | FAKE_RAW="$(ocr_result '"ok"' false 'hello' true "$bad")" run_hook 2>/dev/null); denied "ok + thin $bad"
+  reason=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
+  case "$reason" in "hello"*"may be missing"*) pass "ok + thin $bad (wrong type) is flagged";; *) fail "ok + thin $bad must be flagged: $reason";; esac
+done
+# A thin key with no ocr_status or retried is a malformed result, not a legacy binary: unknown, so denied.
+fresh
+o=$(input /tmp/shot.png | FAKE_RAW='{"version":"0.6.0","results":[{"file":"/tmp/shot.png","text":"hello","thin":true}]}' run_hook 2>/dev/null); denied "thin without ocr_status"
+reason=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
+case "$reason" in "hello"*"may be missing"*) pass "thin without ocr_status is flagged (unknown, not legacy)";; *) fail "thin without ocr_status must be flagged: $reason";; esac
 # 9d-d. ok, not retried: exactly the old deny, no flag
 fresh
 o=$(input /tmp/shot.png | FAKE_RAW="$(ocr_result '"ok"' false 'hello world')" run_hook 2>/dev/null)

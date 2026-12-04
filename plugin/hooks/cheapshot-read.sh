@@ -738,8 +738,13 @@ mask_upgrade="For a copy with its text blacked out, first update cheapshot (brew
 # result (cheapshot 0.6.0 and later). One word per distinct verdict, space separated:
 #   ok             text found on the first pass
 #   retried        text found, but a second pass ran (empty or short cold start): lines may be missing
-#   blank          empty with no retry, text exactly "", and screenshot_like false or absent
-#                  (null is not absent: it denies):
+#   thin           text found, but the binary marked the result thin (CHE-227's field): some lines
+#                  may be missing. Same warning as retried, from a different cause
+#                  (a missing key is ok, as binaries before CHE-227 write none; a thin key that
+#                  is not a boolean is unknown, like the other fields)
+#   blank          empty with no retry, text exactly "", not thin, and screenshot_like false or
+#                  absent (null is not absent: it denies; thin true means the fast probe saw
+#                  text, so it is unknown and denies too):
 #                  a photo or small image, the pixels are the content
 #   blank_retried  a screenshot-like image that still read empty after the retry: a likely OCR failure
 #   legacy         neither field present: a binary without them (any build before v0.6.0's
@@ -781,11 +786,12 @@ if { [ "$kind" != img ] && [ "$kind" != pdf ]; } || { [ "$kind" = pdf ] && [ "$i
 elif [ "$is_pdf" = img ]; then
   ocr=$(printf '%s' "$out" | jq -r '
     [.results[] |
-      if (has("ocr_status") or has("retried")) | not then "legacy"
+      if (has("ocr_status") or has("retried") or has("thin")) | not then "legacy"
       elif (.ocr_status | type) != "string" or (.retried | type) != "boolean" then "unknown"
-      elif .ocr_status == "ok" then (if .retried then "retried" else "ok" end)
+      elif has("thin") and (.thin | type) != "boolean" then "unknown"
+      elif .ocr_status == "ok" then (if .retried then "retried" elif .thin == true then "thin" else "ok" end)
       elif .ocr_status == "empty" and .retried then "blank_retried"
-      elif .ocr_status == "empty" and .text == "" and ((has("screenshot_like") | not) or .screenshot_like == false) then "blank"
+      elif .ocr_status == "empty" and .text == "" and .thin != true and ((has("screenshot_like") | not) or .screenshot_like == false) then "blank"
       else "unknown" end
     ] | unique | join(" ")' 2>/dev/null)
 fi
@@ -838,8 +844,8 @@ fi
 flag=""
 if [ "$is_pdf" = img ]; then
   case " $ocr " in
-    *" retried "*|*" blank_retried "*|*" unknown "*|"  ")
-      flag="OCR on this image was retried or reported no clear status, so some lines may be missing." ;;
+    *" retried "*|*" thin "*|*" blank_retried "*|*" unknown "*|"  ")
+      flag="OCR on this image was retried, came back thin, or reported no clear status, so some lines may be missing." ;;
   esac
 fi
 it=$(printf '%s' "$out" | jq -r '.image_tokens // 0')
