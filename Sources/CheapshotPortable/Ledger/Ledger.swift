@@ -173,7 +173,10 @@ public struct Ledger {
     /// all or nothing: a failed open writes nothing, but a short write on a full disk can land some
     /// lines and end on a fragment with no newline, and it throws. The rerun's newline guard below
     /// and migrate's dedupe then add only the rows that are missing; the fragment stays in the file
-    /// and every read skips it. Nothing to append writes nothing and creates no file. A file whose last line
+    /// and only `entriesSkippingUndecodable()` skips it. `entries()` still reads the file as strict
+    /// UTF-8, so a fragment cut inside a multibyte character makes it throw, and the `--ledger`
+    /// summaries and the MCP tokens tool fail on that file (pre-existing, not changed here).
+    /// Nothing to append writes nothing and creates no file. A file whose last line
     /// was cut off with no newline gets one first, so the first new line is not glued to the
     /// fragment. The check and the write are two steps: a run that appends between them ends its
     /// line with a newline, so the worst case is one blank line, which `entries()` skips.
