@@ -753,6 +753,18 @@ public enum Masker {
         return inter / (a.width * a.height + b.width * b.height - inter)
     }
 
+    /// `r` with only its overshoot past `bounds` (the image) cut off (CHE-220, CHE-351). `painted`
+    /// clips its paint to the image, so a box Vision starts a few pixels outside the image must be
+    /// clipped the same way before `covered` compares it with paint, or a fully painted line reads
+    /// as unpainted. A box with no area inside `bounds` (wholly outside, or only touching the edge)
+    /// is returned as it is, so it stays unpainted and fails closed: such a box can only come from
+    /// a coordinate bug. Infinite `bounds` returns `r` unchanged, bit for bit.
+    static func clipped(_ r: CGRect, to bounds: CGRect) -> CGRect {
+        guard !bounds.isInfinite else { return r }
+        let c = r.intersection(bounds)
+        return c.isNull || c.width <= 0 || c.height <= 0 ? r : c
+    }
+
     /// CHE-64 and CHE-209: when a confidence-0 read proves nothing, so it must be re-run, then
     /// refused. A line an earlier read saw that lies outside every painted rect was not painted,
     /// so it still shows; a read that misses it is a failed or degraded Vision request, not a
@@ -788,11 +800,7 @@ public enum Masker {
     /// box), and that has to fail closed.
     static func rereadProvesNothing(layout: [RenderedLine], plain: [[OCRLine]], seen: [CGRect], painted: [CGRect],
                                     site: ReadSite, bounds: CGRect = .infinite) -> Bool {
-        let unpainted = seen.map { r -> CGRect in
-            guard !bounds.isInfinite else { return r }   // no bounds given: unchanged, bit for bit
-            let clipped = r.intersection(bounds)
-            return clipped.isNull || clipped.width <= 0 || clipped.height <= 0 ? r : clipped
-        }
+        let unpainted = seen.map { clipped($0, to: bounds) }
         .filter { r in !r.isNull && r.width > 0 && r.height > 0 && !painted.contains { covered(r, by: $0) } }
         guard !unpainted.isEmpty else { return false }
         if layout.isEmpty && plain.allSatisfy(\.isEmpty) { return true }
@@ -915,8 +923,11 @@ public enum Masker {
                                            rerunLeft: &rerunLeft, refusal: blankFirstReadRefusal)
         seen += bboxes(bandSets)
         let onePainted = one.boxes.map { painted($0.rect, width: image.width, height: image.height) }
+        // Clipped to the image as phase 1's paint is (CHE-351), so a line Vision boxed from just
+        // left of the image is not added a second time.
+        let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         let added = union(bandSets, textOutput: checked.lines, redactor: redactor, minConfidence: minConfidence)
-            .filter { b in !onePainted.contains(where: { covered(b.rect, by: $0) }) }
+            .filter { b in !onePainted.contains(where: { covered(clipped(b.rect, to: bounds), by: $0) }) }
         // Main's page of each masked copy is read in the floor round too, as phase 1 read it.
         func mainPage(_ img: CGImage) throws -> [MaskBox] {
             renderedBoxes(try ocr.mainFloor(img, minConfidence), redactor: redactor, minConfidence: minConfidence)
@@ -937,6 +948,7 @@ public enum Masker {
                        extra: (CGImage) throws -> [MaskBox]) throws -> (boxes: [MaskBox], masked: CGImage, rounds: Int) {
         var boxes = start
         var masked = try paint(image, boxes: boxes)
+        let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         for round in 1...maxRounds {
             let paintedRects = boxes.map { painted($0.rect, width: image.width, height: image.height) }
             let sets = try confirmedPasses(masked, ocr: ocr, kind: kind, site: .reread, seen: seen, painted: paintedRects,
@@ -945,7 +957,10 @@ public enum Masker {
             func freshBoxes(textOutput: [RenderedLine], extra: [MaskBox] = []) -> [MaskBox] {
                 let read = union(sets, textOutput: textOutput, redactor: redactor, minConfidence: minConfidence)
                 return (extra.isEmpty ? read : dedupe(read + extra))
-                    .filter { b in !paintedRects.contains(where: { covered(b.rect, by: $0) }) }
+                    // Clipped to the image as the paint is (CHE-351): a box that starts past the
+                    // edge is otherwise never covered, so it is painted again every round until
+                    // `maxRounds` refuses.
+                    .filter { b in !paintedRects.contains(where: { covered(clipped(b.rect, to: bounds), by: $0) }) }
             }
             var fresh = freshBoxes(textOutput: [])
             // CHE-152: nothing fresh, but a pass held a line under the floor. Every such line

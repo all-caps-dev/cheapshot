@@ -413,6 +413,57 @@ final class MaskRereadTests: XCTestCase {
         XCTAssertEqual(result.boxes.map(\.reason), [.redacted])
     }
 
+    // MARK: - CHE-351: the same clip in settle's `freshBoxes` and phase 2's `added` filter
+
+    /// The email line 3 px left of the image, and once it is painted a faint read inside its
+    /// paint that also starts left of the image (Vision reading the black bar). Clipped to the
+    /// image, the faint box lies inside the paint, so it is not fresh: one box, one round.
+    /// Before CHE-351 `freshBoxes` compared it unclipped, so every round painted it again (a
+    /// duplicate box) until `maxRounds` ran out and `mask` refused.
+    func testAFaintReadPastTheLeftEdgeInsidePaintIsNotFresh() throws {
+        let mail = OCRLine(text: MaskDifferentialTests.mail, bbox: CGRect(x: -3, y: 10, width: 200, height: 16),
+                           confidence: 0.95, cellWidth: 7, cellVariation: 0.2)
+        var script = MaskDifferentialTests.Script(lines: [mail])
+        script.phantom = OCRLine(text: "zz zzz zz", bbox: CGRect(x: -2, y: 12, width: 150, height: 12),
+                                 confidence: 0.1, cellWidth: 9, cellVariation: 0.5)
+        script.phantomHome = mail.bbox
+        let (result, showing, bad) = try run(script, Redactor())
+        XCTAssertEqual(showing, []); XCTAssertEqual(bad, [])
+        XCTAssertEqual(result.boxes.map(\.reason), [.redacted], "no duplicate box for the faint read")
+        XCTAssertEqual(result.rounds, 1, "no extra round")
+    }
+
+    /// The same email line on a page taller than one band, so `mask` runs phase 2. The banded
+    /// passes read the line phase 1 already painted; clipped to the image, its box lies inside
+    /// that paint, so phase 2 adds nothing. Before CHE-351 the `added` filter compared it
+    /// unclipped and painted it a second time.
+    func testPhaseTwoDoesNotAddALinePastTheLeftEdgeAgain() throws {
+        let mail = OCRLine(text: MaskDifferentialTests.mail, bbox: CGRect(x: -3, y: 10, width: 200, height: 16),
+                           confidence: 0.95, cellWidth: 7, cellVariation: 0.2)
+        let script = MaskDifferentialTests.Script(lines: [mail, prose("plain words far down", row: 0, dy: CGFloat(Bands.height) + 40)])
+        let image = MaskDifferentialTests.canvas(for: script.lines)
+        XCTAssertFalse(Bands.plan(height: image.height).isEmpty, "the page must be banded to reach phase 2")
+        let (result, showing, bad) = try run(script, Redactor())
+        XCTAssertEqual(showing, ["plain words far down"]); XCTAssertEqual(bad, [])
+        XCTAssertEqual(result.boxes.map(\.reason), [.redacted], "no duplicate box from phase 2")
+        XCTAssertEqual(result.rounds, 2, "one round in each phase")
+    }
+
+    /// Clipped exactly as `rereadProvesNothing` clips (CHE-220): a fresh box with no area inside
+    /// the image is kept as it is, so it reads as unpainted and is painted (fails closed).
+    func testClippedToImageKeepsABoxWithNoAreaInside() {
+        let bounds = CGRect(x: 0, y: 0, width: 200, height: 100)
+        XCTAssertEqual(Masker.clipped(CGRect(x: -2.66, y: 10, width: 120, height: 40), to: bounds),
+                       CGRect(x: 0, y: 10, width: 117.34, height: 40))
+        for outside in [CGRect(x: -50, y: 10, width: 40, height: 16), CGRect(x: -40, y: 10, width: 40, height: 16),
+                        CGRect(x: 20, y: 140, width: 60, height: 16)] {
+            XCTAssertEqual(Masker.clipped(outside, to: bounds), outside)
+        }
+        let inside = CGRect(x: 20, y: 10, width: 120, height: 40)
+        XCTAssertEqual(Masker.clipped(inside, to: bounds), inside)
+        XCTAssertEqual(Masker.clipped(inside, to: .infinite), inside)
+    }
+
     // MARK: - CHE-209: under half the distinct unpainted lines back, at the re-read site
 
     /// Four unpainted lines, one under the other, and reads that land on some of them.
