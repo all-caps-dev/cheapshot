@@ -58,7 +58,7 @@ out=$(input /tmp/main.swift | run_hook 2>/dev/null); code=$?
 # 1a. CHE-464: every image name the binary reads as an image is gated, not only the ten the hook
 # first knew. Claude Code's Read shows a .jxl, a .jp2 or a camera raw as raw bytes (EXIF strings
 # included) and refuses a .avif, .ico or .psd; either way the hook now reads it first.
-for e in avif AVIF heics hif jxl jp2 j2k jpe ico icns psd tga exr dng cr2 cr3 nef nrw arw orf rw2 raf pef srw; do
+for e in avif AVIF heics hif jxl jp2 j2k jpe ico icns psd tga exr dng cr2 cr3 nef nrw arw orf rw2 raf pef srw jpf jpx j2c heifs avci mpo pbm pgm ppm hdr sgi pict qtif crw sr2 srf 3fr erf mrw dcr mos iiq rwl; do
   fresh
   o=$(input "/tmp/shot.$e" | run_hook 2>/dev/null)
   case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty'):$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in
@@ -471,7 +471,7 @@ photo_copy "empty text (photo, not retried)"
 grep -qF "cheapshot: no text in $ph; showing the agent a copy of its pixels with no location, camera or date metadata." "$err" && pass "photo: user told on stderr" || fail "photo: stderr: $(cat "$err")"
 [ "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" = "cheapshot: no text in $ph; showing the agent a copy of its pixels with no location, camera or date metadata." ] && pass "photo: user told in systemMessage" || fail "photo: systemMessage: $o"
 grep -qx -- '--note-passthrough no_text' "$FAKE_LOG" && pass "empty text recorded in the ledger" || fail "empty text recorded: $(cat "$FAKE_LOG")"
-grep -q -- "^mask --all-rules --out $TMPDIR/cheapshot-read\..*/IMG_0001\.png -- $ph\$" "$FAKE_LOG" && pass "photo: copy made with cheapshot mask --all-rules --out" || fail "photo: mask argv: $(cat "$FAKE_LOG")"
+grep -q -- "^mask --all-rules --out $TMPDIR/cheapshot-read\..*/copy\.png -- $ph\$" "$FAKE_LOG" && pass "photo: copy made with cheapshot mask --all-rules --out" || fail "photo: mask argv: $(cat "$FAKE_LOG")"
 # Other Read fields are kept.
 fresh
 photo_file IMG_0002.jpg
@@ -514,6 +514,13 @@ fresh
 photo_file IMG_0007.jpg
 o=$(input "$ph" | CHEAPSHOT_STRICT=1 FAKE_RAW="$(ocr_result '"empty"' false '' false)" run_hook 2>/dev/null)
 photo_copy "strict: photo"
+# A name whose stem holds a tab (mask refuses control characters in --out): the copy has a fixed name.
+fresh
+photo_file "$(printf 'IMG\t0008.jpg')"
+# input() writes the path into JSON unescaped, so build this one with jq.
+o=$(jq -nc --arg p "$ph" '{session_id:"s1",hook_event_name:"PreToolUse",tool_name:"Read",tool_input:{file_path:$p}}' | FAKE_RAW="$(ocr_result '"empty"' false '' false)" run_hook 2>/dev/null)
+photo_copy "photo whose name holds a tab"
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.updatedInput.file_path // empty')" in */copy.png) pass "photo whose name holds a tab: copy named copy.png";; *) fail "photo whose name holds a tab: copy name: $o";; esac
 
 # 9d. NOV-160: OCR that is still empty after the cold-start retry must never fall through to the
 # pixel path. Deny in every mode, tell the user about `cheapshot allow` and `cheapshot mask`, and
@@ -795,6 +802,10 @@ r=${o#*permissionDecisionReason\":\"}; r=${r%%\"*}
 case "$r" in *brew*|*CHEAPSHOT_PASSTHROUGH*|*"cheapshot allow"*) fail "missing jq: model reason names a fix or bypass: $r";; "$o") fail "missing jq: no reason found: $o";; *) pass "missing jq: model reason names no fix or bypass";; esac
 o=$(printf '%s' '{"session_id":"s1","tool_name":"Read","tool_input":{"file_path":"/tmp/a\"b.JPEG"}}' | PATH="$nojq" /bin/sh "$hook" 2>/dev/null)
 case "$o" in *'"permissionDecision":"deny"'*) pass "default: missing jq denies an image with a quote in its name";; *) fail "default missing jq, quoted name: $o";; esac
+for e in dng AVIF jxl pbm rwl; do
+  o=$(input "/tmp/shot.$e" | PATH="$nojq" /bin/sh "$hook" 2>/dev/null)
+  case "$o" in *'"permissionDecision":"deny"'*) pass "default: missing jq denies a .$e";; *) fail "default: missing jq, .$e: $o";; esac
+done
 o=$(input /tmp/report.pdf | PATH="$nojq" /bin/sh "$hook" 2>/dev/null)
 [ -z "$o" ] && pass "default: missing jq still passes a PDF through" || fail "default: missing jq, PDF: $o"
 o=$(input /tmp/report.pdf | CHEAPSHOT_STRICT=1 PATH="$nojq" /bin/sh "$hook" 2>/dev/null)

@@ -97,7 +97,7 @@ if ! command -v jq >/dev/null 2>&1; then
   # The path pattern allows JSON escapes (\" and friends), so a quote in a file name cannot
   # end the match early and slip past the deny. The model's reason names neither the fix nor
   # the bypass; the user's systemMessage (and stderr) carries both.
-  if printf '%s' "$input" | /usr/bin/grep -Eiq '"file_path" *: *"([^"\\]|\\.)*\.(png|jpe?g|webp|gif|heic|heif|tiff?|bmp)"'; then
+  if printf '%s' "$input" | /usr/bin/grep -Eiq '"file_path" *: *"([^"\\]|\\.)*\.(png|jpe?g|jpe|webp|gif|heic|heif|heics|hif|avif|jxl|jp2|j2k|jpf|jpx|j2c|heifs|avci|mpo|tiff?|bmp|ico|icns|psd|tga|exr|pbm|pgm|ppm|hdr|sgi|pict|qtif|dng|cr2|cr3|crw|nef|nrw|arw|orf|rw2|raf|pef|srw|sr2|srf|3fr|erf|mrw|dcr|mos|iiq|rwl)"'; then
     echo "cheapshot: jq is missing, so the image Read was denied. Install it: brew install jq (or set CHEAPSHOT_PASSTHROUGH=1 for the session to read images as pixels)." >&2
     printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot: jq is missing, so this image was not read. Tell the user."},"systemMessage":"cheapshot: jq is missing, so the image Read was denied. Install it: brew install jq (or set CHEAPSHOT_PASSTHROUGH=1 for the session to read images as pixels)."}'
   elif [ "$strict" = 1 ] && printf '%s' "$input" | /usr/bin/grep -Eiq '"file_path" *: *"([^"\\]|\\.)*\.pdf"'; then
@@ -124,8 +124,8 @@ case "$b" in *.*) ext=$(printf '%s' "${b##*.}" | tr 'A-Z' 'a-z') ;; esac
 # EXIF strings included, so each is read here first. SVG is left out on purpose: Read shows it as
 # XML text, its own source, which OCR of a render would only replace with less.
 case "$ext" in
-  png|jpg|jpeg|jpe|webp|gif|heic|heif|heics|hif|avif|jxl|jp2|j2k|tif|tiff|bmp|ico|icns|psd|tga|exr) ;;
-  dng|cr2|cr3|nef|nrw|arw|orf|rw2|raf|pef|srw|pdf) ;;
+  png|jpg|jpeg|jpe|webp|gif|heic|heif|heics|hif|avif|jxl|jp2|j2k|tif|tiff|bmp|ico|icns|psd|tga|exr|jpf|jpx|j2c|heifs|avci|mpo|pbm|pgm|ppm|hdr|sgi|pict|qtif) ;;
+  dng|cr2|cr3|nef|nrw|arw|orf|rw2|raf|pef|srw|crw|sr2|srf|3fr|erf|mrw|dcr|mos|iiq|rwl|pdf) ;;
   *) exit 0 ;;
 esac
 # CHE-253: the binary types a link by its target, so an image-named link to a .pdf-named file
@@ -852,8 +852,8 @@ if [ -z "$text" ]; then
     fi
     mrc=1 rd= pf=
     if [ "$ext" != pdf ] && rd=$(mktemp -d "$tmp/cheapshot-read.XXXXXX"); then
-      stem=${b%.*}; [ -n "$stem" ] || stem=copy
-      pf="$rd/$stem.png" m_all=--all-rules
+      # A fixed name: the original's stem can hold characters mask refuses in a path (a ZWJ, a tab).
+      pf="$rd/copy.png" m_all=--all-rules
       while :; do
         m_err=$(bounded cheapshot mask ${m_all:+"$m_all"} --out "$pf" -- "$rpath" 2>&1 >/dev/null)
         mrc=$?

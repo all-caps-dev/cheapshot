@@ -117,8 +117,9 @@ not a hostile agent.
   or Software, IPTC, XMP, MakerNote or orientation tag: ImageIO's own eXIf chunk (colour space
   and size) is dropped too. EXIF-rotated photos (iPhone JPEG and HEIC) are turned upright first.
 - The hook intercepts png, jpg, jpeg, jpe, webp, gif, heic, heif, heics, hif, avif, jxl, jp2,
-  j2k, tif, tiff, bmp, ico, icns, psd, tga, exr, the camera raws dng, cr2, cr3, nef, nrw, arw,
-  orf, rw2, raf, pef and srw, and pdf Reads, the same image types `allow` strips, so a Read of an
+  j2k, jpf, jpx, j2c, heifs, avci, mpo, tif, tiff, bmp, ico, icns, psd, tga, exr, pbm, pgm, ppm,
+  hdr, sgi, pict, qtif, the camera raws dng, cr2, cr3, crw, nef, nrw, arw, orf, rw2, raf, pef, srw,
+  sr2, srf, 3fr, erf, mrw, dcr, mos, iiq and rwl, and pdf Reads, the same image types `allow` strips, so a Read of an
   allowed HEIC is rewritten to its copy. SVG is not intercepted: Read shows it as XML text.
 - A photo (no text, not screenshot-like) is not passed through: the hook runs `cheapshot mask`
   and points the Read at that metadata-free PNG copy. If no copy can be made the Read is denied;
