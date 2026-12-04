@@ -640,12 +640,7 @@ public enum Pipeline {
     /// dot path (`docs.md/.`) never borrows the name of the folder it points into. A dangling
     /// link cannot be resolved and also goes by its own name; the read then fails as not found.
     public static func kind(ofPath path: String) -> InputKind? {
-        var name = path
-        // attributesOfItem does not follow a final link, so this asks about the path itself.
-        if (try? FileManager.default.attributesOfItem(atPath: path))?[.type] as? FileAttributeType == .typeSymbolicLink {
-            name = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
-        }
-        let ext = (name as NSString).pathExtension.lowercased()
+        let ext = (typedName(ofPath: path) as NSString).pathExtension.lowercased()
         guard !ext.isEmpty, let type = UTType(filenameExtension: ext) else { return nil }
         if type.conforms(to: .pdf) { return .pdf }
         if type.conforms(to: .image) { return .image }
@@ -653,11 +648,23 @@ public enum Pipeline {
         return nil
     }
 
+    /// The name a path is typed by: the end of its link chain when the path is itself a link,
+    /// otherwise the path as given (see ``kind(ofPath:)``). A dangling link resolves to itself.
+    static func typedName(ofPath path: String) -> String {
+        // attributesOfItem does not follow a final link, so this asks about the path itself.
+        if (try? FileManager.default.attributesOfItem(atPath: path))?[.type] as? FileAttributeType == .typeSymbolicLink {
+            return URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        }
+        return path
+    }
+
     /// The markup a text-typed name holds, by its content type: RTF, or HTML and the XML family
     /// (XHTML, storyboards, RSS and the rest that conform to public.xml). Nil for every other
-    /// name, which reads as plain text (CHE-254).
+    /// name, which reads as plain text (CHE-254). A link takes its target's format, as
+    /// ``kind(ofPath:)`` takes its target's kind, so `notes.txt -> page.html` is decoded
+    /// (CHE-463): the link's own name used to skip the decode and print an escaped secret.
     public static func markupFormat(ofPath path: String) -> MarkupDecode.Format? {
-        let ext = (path as NSString).pathExtension.lowercased()
+        let ext = (typedName(ofPath: path) as NSString).pathExtension.lowercased()
         guard !ext.isEmpty, let type = UTType(filenameExtension: ext) else { return nil }
         if type.conforms(to: .rtf) { return .rtf }
         if type.conforms(to: .html) || type.conforms(to: .xml) { return .markup }

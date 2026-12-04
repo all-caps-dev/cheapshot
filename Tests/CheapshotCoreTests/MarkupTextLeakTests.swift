@@ -174,6 +174,43 @@ final class MarkupTextLeakTests: XCTestCase {
         XCTAssertEqual(try read(html, "page.html", redaction: .raw).text, "<p>&#65;KIA\(Self.mid)\(Self.body)</p>")
     }
 
+    // MARK: - symlinks take the markup format of their target (CHE-463)
+
+    /// `notes.txt -> page.html` is typed as text by its target (CHE-253), so the markup format
+    /// must come from the target too: the link's own name used to skip the decode, and a key
+    /// written with a character reference printed whole. A chain resolves to the end.
+    func testALinkToMarkupIsDecodedByItsTarget() throws {
+        let page = tmp.appendingPathComponent("page.html")
+        try "<p>key &#65;KIA\(Self.mid)\(Self.body)</p>\n".write(to: page, atomically: true, encoding: .utf8)
+        let link = tmp.appendingPathComponent("notes.txt")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: page)
+        let hop = tmp.appendingPathComponent("chain.log")
+        try FileManager.default.createSymbolicLink(at: hop, withDestinationURL: link)
+        XCTAssertEqual(Pipeline.markupFormat(ofPath: link.path), .markup)
+        XCTAssertEqual(Pipeline.markupFormat(ofPath: hop.path), .markup)
+        for path in [link.path, hop.path] {
+            guard case .text(let r) = try Pipeline.read(path: path, redaction: .redact(Redactor()), minConfidence: 0.3) else {
+                throw NotText(name: path)
+            }
+            XCTAssertFalse(r.text.contains(Self.body), "\(path) leaks the key:\n\(r.text)")
+            XCTAssertEqual(r.report.counts["AWS_KEY"], 1, path)
+        }
+    }
+
+    /// The other way round: `page.html -> notes.txt` points at plain text, so it is not decoded.
+    /// A dangling link and a path that is not a link keep their own name, as kind(ofPath:) does.
+    func testALinkToPlainTextIsNotDecoded() throws {
+        let txt = tmp.appendingPathComponent("notes.txt")
+        try "see &#65; here\n".write(to: txt, atomically: true, encoding: .utf8)
+        let link = tmp.appendingPathComponent("page.html")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: txt)
+        XCTAssertNil(Pipeline.markupFormat(ofPath: link.path))
+        let dangling = tmp.appendingPathComponent("gone.html")
+        try FileManager.default.createSymbolicLink(at: dangling, withDestinationURL: tmp.appendingPathComponent("missing.txt"))
+        XCTAssertEqual(Pipeline.markupFormat(ofPath: dangling.path), .markup)
+        XCTAssertEqual(Pipeline.markupFormat(ofPath: tmp.appendingPathComponent("absent.rtf").path), .rtf)
+    }
+
     /// A plain text type is not decoded: `&#65;` in a .txt is just those characters.
     func testPlainTextIsNotDecoded() throws {
         let txt = "see &#65; and \\'41 here\n"

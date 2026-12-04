@@ -323,6 +323,21 @@ final class RunnerTests: XCTestCase {
         }
     }
 
+    /// CHE-463: a .txt-named link to an HTML file is decoded by its target in both lanes, so a
+    /// key written with a character reference is masked, not printed.
+    func testEscapedKeyBehindALinkIsMaskedInBothLanes() async throws {
+        let f = tmp.appendingPathComponent("page.html")
+        try "<p>key &#65;KIA\("IOSF")\("ODNN7EXAMPLE")</p>\n".write(to: f, atomically: true, encoding: .utf8)
+        let link = tmp.appendingPathComponent("notes.txt")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: f)
+        for args in [[link.path], ["--text", link.path], ["--json", link.path], ["--json", "--text", link.path]] {
+            let r = await run(args)
+            XCTAssertEqual(r.code, 0, "\(args): \(r.err)")
+            XCTAssertFalse(r.out.contains("ODNN7EXAMPLE"), "\(args) leaks the key:\n\(r.out)")
+            XCTAssertTrue(r.out.contains("[AWS_KEY]"), "\(args):\n\(r.out)")
+        }
+    }
+
     func testTextRawSkipsRedaction() async {
         let r = await run(["--text", "-", "--raw"], stdin: "ryan@example.com")
         XCTAssertEqual(r.out, "ryan@example.com\n")
