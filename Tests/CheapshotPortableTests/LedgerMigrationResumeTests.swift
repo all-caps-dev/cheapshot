@@ -81,7 +81,7 @@ final class LedgerMigrationResumeTests: XCTestCase {
         XCTAssertEqual(try ledger.entries().count, 2)
     }
 
-    func testImportIsOneAppendOfEveryRow() throws {
+    func testAppendContentsOfWritesEveryRowInOrder() throws {
         let entries = [Self.first, LedgerEntry(ts: "2026-09-08T02:00:00Z", mode: "video", inputs: 12, imageTokens: 2000, textTokens: 500, redactions: 0)]
         try ledger.append(contentsOf: entries)
         XCTAssertEqual(try ledger.entries(), entries)
@@ -98,6 +98,21 @@ final class LedgerMigrationResumeTests: XCTestCase {
         try writeRows()
         try FileManager.default.createDirectory(at: tsv.appendingPathComponent("old.tsv"), withIntermediateDirectories: true)
         XCTAssertEqual(try ledger.migrate(fromTSVDirectory: tsv), 3)
+    }
+
+    /// Only directories are skipped. A dangling *.tsv symlink is read and throws, so the import
+    /// stops with nothing written and no marker, instead of marking the directory without it.
+    func testDanglingTSVSymlinkThrowsAndWritesNoMarker() throws {
+        #if os(Windows)
+        throw XCTSkip("creating a symlink needs a privilege Windows runners may not grant")
+        #else
+        try writeRows()
+        try FileManager.default.createSymbolicLink(atPath: tsv.appendingPathComponent("20260909.tsv").path,
+                                                   withDestinationPath: tmp.appendingPathComponent("gone.tsv").path)
+        XCTAssertThrowsError(try ledger.migrate(fromTSVDirectory: tsv))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: ledger.url.path))
+        XCTAssertFalse(ledger.isMigrated(from: tsv))
+        #endif
     }
 
     /// Rows that do not parse were dropped with no word. The report counts them.

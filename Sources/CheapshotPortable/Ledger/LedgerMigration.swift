@@ -50,12 +50,14 @@ extension Ledger {
         var report = MigrationReport()
         guard FileManager.default.fileExists(atPath: dir.path) else { return report }
         guard !isMigrated(from: dir) else { return report }
-        // Only regular files: one directory named *.tsv used to abort the whole import (CHE-332).
+        // Skip directories: one named *.tsv used to abort the whole import (CHE-332). Only an entry
+        // that exists and is a directory is skipped; anything else, a dangling symlink included, is
+        // read and throws, so a missing file never ends in a marker that locks it out.
         let files = try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { name in
+            guard name.hasSuffix(".tsv") else { return false }
             var isDir: ObjCBool = false
-            return name.hasSuffix(".tsv")
-                && FileManager.default.fileExists(atPath: dir.appendingPathComponent(name).path, isDirectory: &isDir)
-                && !isDir.boolValue
+            let exists = FileManager.default.fileExists(atPath: dir.appendingPathComponent(name).path, isDirectory: &isDir)
+            return !(exists && isDir.boolValue)
         }.sorted()
 
         // Decode and parse every file before the first append, so a file that fails to decode leaves
