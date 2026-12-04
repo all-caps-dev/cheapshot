@@ -37,7 +37,8 @@ final class MetadataCanaryTests: XCTestCase {
     /// The GPS latitude as bytes. ImageIO keeps no GPS text field in JPEG, TIFF or HEIC (measured
     /// on macOS 27.2: ProcessingMethod and AreaInformation are both dropped), so the coordinates
     /// get their own byte canary: 12.3456 is written as three unsigned rationals, 12/1 20/1
-    /// 4416/100, which is 24 bytes no picture holds by chance. Searched in both byte orders.
+    /// 4416/100, which is 24 bytes no picture holds by chance. Searched in both byte orders. Those
+    /// rationals were measured too: ImageIO on macOS 27.2 writes 12.3456 as exactly 12/1 20/1 4416/100.
     /// 12.3456 N, 45.6789 W is open Atlantic ocean, not a place anyone lives.
     static let latitude = 12.3456, longitude = 45.6789, gpsLatitude = "gps-latitude"
     static let latitudeRationals: [UInt32] = [12, 1, 20, 1, 4416, 100]
