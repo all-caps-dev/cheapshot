@@ -80,7 +80,8 @@ public enum JPEGExit {
     /// buffer, a write through `ctx.data`, a `CGImage` over a raw `CGDataProvider`, or a crafted
     /// premultiplied source drawn under `.copy` (or under `.normal` onto a cleared canvas, as
     /// `Masker.paint` does) can leave colour above alpha. Measured on macOS, `.copy` carries it at
-    /// every alpha and `.normal` at alpha 1 to 254 (it skips alpha-0 pixels).
+    /// every alpha and `.normal` carries it at alpha 1, the value the committed test measures (it
+    /// skips alpha-0 pixels).
     /// `holdsLegalPremultipliedColour` checks the pixels (CHE-362).
     static func isApprovedCanvas(_ canvas: CGImage) -> Bool {
         let alphaLayouts: [CGImageAlphaInfo] = [.premultipliedLast, .premultipliedFirst, .noneSkipLast, .noneSkipFirst]
