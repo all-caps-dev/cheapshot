@@ -434,7 +434,9 @@ final class MaskDifferentialTests: XCTestCase {
             // would. Those runs are counted (`firstRerunLessThanBlankedMain`), not losses: against
             // main's healthy read the branch paints the same. On phantom pages the branch may also
             // lose no `.redacted` box against main's unblanked run. Against main blanked the count
-            // is held to its pinned bound in `check` (CHE-215), never required to be zero: on seed 152 a fenced phantom
+            // is printed (`firstRerunPhantomRedactedLossBlanked`), not asserted; `check` bounds the
+            // wider classes `firstRerunLessThanBlankedMain` and `firstRerunReturnsAsHealthyMain`
+            // (CHE-215). It is never required to be zero: on seed 152 a fenced phantom
             // page has blanked main paint the checked lines `.redacted` from the checked read alone,
             // boxes main's own unblanked read paints `.lowConfidence` or not at all, while the
             // branch equals main's unblanked copy exactly.
@@ -540,8 +542,10 @@ final class MaskDifferentialTests: XCTestCase {
     /// About 20,000 pages: runs when CHEAPSHOT_LARGE_FUZZ=1 is set.
     func testLargeDifferentialAgainstMain() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["CHEAPSHOT_LARGE_FUZZ"] == "1", "set CHEAPSHOT_LARGE_FUZZ=1")
-        // Measured on seed 2_026_152 at 20,000 pages: 12 and 1 (CHE-215, from the card; the
-        // large arm is skipped by default, so this bound is not re-measured on every run).
+        // Measured on seed 2_026_152 at 20,000 pages: 12 and 1 (CHE-215; re-run on this branch
+        // 2026-12-04, 1,218 s, same counts, 3 phantom `.redacted` losses against blanked main,
+        // 0 against unblanked). The large arm is skipped by default, so it is not re-measured on
+        // every run.
         check(try differential(seed: 2_026_152, pages: 20_000), minimumRedacting: 4000,
               firstRerunBound: 12, firstRerunHealthyBound: 1)
     }
@@ -552,7 +556,8 @@ final class MaskDifferentialTests: XCTestCase {
     /// photo, which CHE-34 retries whatever the classifier says. The frozen main predates CHE-64,
     /// so it keys the blank gate on `screenshotLike` alone and returns a copy of a page with
     /// nothing to paint; the branch fails closed. That is the only direction the two may differ.
-    /// On a page with text the same read masks, so the cell is also driven through the loop.
+    /// On a page whose checked read is empty but whose warm passes see a faint line, the gate must
+    /// not refuse, and on a page with text the same read masks as main does.
     func testRetriedNonScreenshotCheckedRead() throws {
         // A text-free photo: the checked read is empty, and `retried` alone must refuse it.
         let blankImage = Self.canvas(for: [])
@@ -561,13 +566,54 @@ final class MaskDifferentialTests: XCTestCase {
         let mainBlank = Self.run { try MaskerMainCE8487D.mask(blankImage, redactor: Redactor(), minConfidence: Self.floor, ocr: blankOCR) }
         XCTAssertEqual(liveBlank, .threw(.unconfirmed, Masker.blankRefusal),
                        "a retried non-screenshot read that came back empty must fail closed")
+        // Re-freezing `MaskerMainCE8487D` against current main (card item 3) flips this guard:
+        // current main refuses here too, so the re-freeze must expect `.threw(.unconfirmed, ...)`.
         guard case let .result(mainBlankBoxes, _) = mainBlank else {
             return XCTFail("frozen main ignores `retried` and must return a copy: \(mainBlank)")
         }
         XCTAssertTrue(mainBlankBoxes.isEmpty, "there is nothing to paint on a text-free page")
+        // Control: the same photo without `retried` must not be refused, so the refusal above is
+        // `retried`'s doing and not the empty read's. Branch and main agree on an empty copy.
+        let calmOCR = Script(lines: []).scripted(retried: false, screenshotLike: false)
+        let liveCalm = Self.run { try Masker.mask(blankImage, redactor: Redactor(), minConfidence: Self.floor, ocr: calmOCR) }
+        let mainCalm = Self.run { try MaskerMainCE8487D.mask(blankImage, redactor: Redactor(), minConfidence: Self.floor, ocr: calmOCR) }
+        guard case let .result(liveCalmBoxes, _) = liveCalm else {
+            return XCTFail("an empty read that was not retried must return a copy: \(liveCalm)")
+        }
+        XCTAssertTrue(liveCalmBoxes.isEmpty, "there is nothing to paint on a text-free page")
+        XCTAssertEqual(liveCalm, mainCalm, "an empty read that was not retried differs from main")
 
-        // The same cell on a page with text: both read it, and the branch loses none of main's
-        // boxes while the loop runs.
+        // The cell where `retried` is read without deciding the answer: the checked read comes
+        // back empty (its only line is under the floor), so the status is `.empty`, but the
+        // confidence-0 passes still see the line, so there are boxes and the blank gate must not
+        // refuse. Branch and main must agree there.
+        let faint = [prose(Self.password, row: 0, confidence: 0.1)]
+        let faintImage = Self.canvas(for: faint)
+        let faintOCR = Script(lines: faint).scripted(retried: true, screenshotLike: false)
+        let liveFaint = Self.run { try Masker.mask(faintImage, redactor: Redactor(), minConfidence: Self.floor, ocr: faintOCR) }
+        let mainFaint = Self.run { try MaskerMainCE8487D.mask(faintImage, redactor: Redactor(), minConfidence: Self.floor, ocr: faintOCR) }
+        guard case let .result(liveFaintBoxes, _) = liveFaint else {
+            return XCTFail("an empty checked read with boxes from the warm passes must not refuse: \(liveFaint)")
+        }
+        XCTAssertFalse(liveFaintBoxes.isEmpty, "the warm passes must give the branch something to paint")
+        XCTAssertEqual(liveFaint, mainFaint, "a retried non-screenshot read with an empty checked read differs from main")
+
+        // A page the checked read keeps whole and every line of it redacts: the status is `.ok`
+        // and every box is `.redacted`, so the flags change nothing there either.
+        let secret = [prose(Self.password, row: 0)]
+        let secretImage = Self.canvas(for: secret)
+        let secretOCR = Script(lines: secret).scripted(retried: true, screenshotLike: false)
+        let liveSecret = Self.run { try Masker.mask(secretImage, redactor: Redactor(), minConfidence: Self.floor, ocr: secretOCR) }
+        let mainSecret = Self.run { try MaskerMainCE8487D.mask(secretImage, redactor: Redactor(), minConfidence: Self.floor, ocr: secretOCR) }
+        guard case let .result(liveSecretBoxes, _) = liveSecret else {
+            return XCTFail("an all-redacted page must return a copy: \(liveSecret)")
+        }
+        XCTAssertFalse(liveSecretBoxes.isEmpty, "the password line must be painted")
+        XCTAssertTrue(liveSecretBoxes.allSatisfy { $0.reason == .redacted }, "every box on the page is a redaction")
+        XCTAssertEqual(liveSecret, mainSecret, "a retried non-screenshot read on an all-redacted page differs from main")
+
+        // The same cell on a page with text the checked read keeps: the status is `.ok`, so the
+        // flags change nothing; this half pins that the loop still matches main there.
         let lines = [mono("alpha111", row: 0), prose(Self.password, row: 1)]
         let image = Self.canvas(for: lines)
         let ocr = Script(lines: lines).scripted(retried: true, screenshotLike: false)
