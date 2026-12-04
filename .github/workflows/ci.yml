@@ -80,10 +80,15 @@ jobs:
   # the job when fewer tests ran than the floor: `swift test --filter` passes with no tests when
   # a suite is renamed or compiled out. Skipped tests do not count: the mask floor is 4 because
   # three of its seven tests skip unless CHEAPSHOT_LARGE_FUZZ=1. Raise a floor with its suite.
+  # Both test-slow jobs run on GitHub's macos-latest unless the repo variable MACOS_RUNNER holds a
+  # JSON label list, for example ["self-hosted","macOS","cheapshot-mini"] for the temporary
+  # self-hosted runners on the mini. Deleting the variable switches them back. Pull requests from
+  # forks always stay on macos-latest, so their code never runs on that Mac. test-core stays on
+  # macos-latest: its mask end-to-end step times out in Vision OCR on the mini (macOS 27).
   test-slow-banding:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
-    runs-on: macos-latest
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.MACOS_RUNNER || '"macos-latest"') }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -95,7 +100,7 @@ jobs:
   test-slow-mask:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
-    runs-on: macos-latest
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.MACOS_RUNNER || '"macos-latest"') }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
