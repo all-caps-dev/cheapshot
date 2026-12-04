@@ -266,9 +266,9 @@ public struct Ledger {
         #if os(Windows)
         // Windows has no POSIX open(2) that Swift can call with a mode (the CRT's _open is
         // variadic). FILE_APPEND_DATA without FILE_WRITE_DATA makes every WriteFile land at the
-        // end of the file in one piece, the same guarantee O_APPEND gives below. Unverified until a
-        // windows-core run shows LedgerTests passing: that step is not gating, so a green job alone
-        // does not prove this path; read the step's own result.
+        // end of the file in one piece, the same guarantee O_APPEND gives below. CHE-48: the
+        // ledger suites gate windows-core through check-redaction-tests.sh, so a green windows-core
+        // job shows LedgerTests ran and passed on Windows.
         // CHE-47: no force unwrap. A URL with no file-system form is an error, not a crash, and a
         // path past MAX_PATH gets the extended prefix so CreateFileW still opens it.
         guard let fsPath = url.withUnsafeFileSystemRepresentation({ $0.map { String(cString: $0) } }) else {
