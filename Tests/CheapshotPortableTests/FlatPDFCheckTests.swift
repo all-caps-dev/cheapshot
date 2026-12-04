@@ -114,7 +114,8 @@ final class FlatPDFCheckTests: XCTestCase {
     func testEveryForbiddenNameIsCaught() throws {
         let pdf = try Self.onePage()
         XCTAssertEqual(FlatPDFCheck.forbiddenNames,
-                       ["Info", "Metadata", "Annots", "AcroForm", "EmbeddedFiles", "JavaScript", "OpenAction", "Font", "AA", "Encrypt"])
+                       ["Info", "Metadata", "Annots", "AcroForm", "EmbeddedFiles", "JavaScript", "OpenAction", "Font", "AA", "Encrypt",
+                        "Outlines", "A", "URI", "Launch", "ID"])
         for name in FlatPDFCheck.forbiddenNames {
             let bad = Self.edit(pdf, "/Type /Catalog", "/Type /Catalog /\(name) 2 0 R")
             XCTAssertEqual(FlatPDFCheck.check(bad), [.forbiddenName(name)], name)
@@ -166,8 +167,10 @@ final class FlatPDFCheckTests: XCTestCase {
 
     /// The writer's output with raw bytes inserted before the xref table.
     static func insertingBytes(_ bytes: [UInt8], into pdf: Data) -> Data {
-        let hay = [UInt8](pdf), needle = Array("xref\n".utf8)
-        let at = (0...(hay.count - needle.count)).last { hay[$0..<$0 + needle.count].elementsEqual(needle) }!
+        // Before the xref table's own line. The last "xref\n" is the end of "startxref\n", which
+        // split that keyword; the check reads the tail since CHE-416, so that now matters.
+        let hay = [UInt8](pdf), needle = Array("\nxref\n".utf8)
+        let at = (0...(hay.count - needle.count)).first { hay[$0..<$0 + needle.count].elementsEqual(needle) }! + 1
         var out = hay
         out.insert(contentsOf: bytes, at: at)
         return Data(out)
@@ -183,12 +186,45 @@ final class FlatPDFCheckTests: XCTestCase {
     func testNameBytesInsideImageDataAreSkipped() throws {
         // JPEG entropy data is binary and may hold "/Info" by chance: a DCT image body is not
         // scanned. The same body declared as an unfiltered stream is scanned and flagged.
-        let body: [UInt8] = [0xFF, 0xD8] + Array(" /Info/JavaScript ".utf8) + [0xFF, 0xD9]
+        // Since CHE-416 the body must be a JPEG MetadataScrubJPEG accepts; the text is its scan data.
+        let body = Self.minimalJPEG(scan: Array(" /Info/JavaScript ".utf8))
         XCTAssertEqual(FlatPDFCheck.check(Self.insertingBytes(Self.imageObject(body), into: try Self.onePage())), [])
 
         let plain = Array("6 0 obj\n<< /Length \(body.count) >>\nstream\n".utf8) + body + Array("\nendstream\nendobj\n".utf8)
         XCTAssertEqual(FlatPDFCheck.check(Self.insertingBytes(plain, into: try Self.onePage())),
                        [.forbiddenName("Info"), .forbiddenName("JavaScript")])
+    }
+
+    /// The smallest JPEG MetadataScrubJPEG accepts, one 1x1 grey component: SOI, DQT, SOF0, DHT,
+    /// SOS, `scan` as entropy data (no FF bytes), EOI. `head` goes straight after SOI.
+    static func minimalJPEG(head: [UInt8] = [], scan: [UInt8] = [0x12, 0x34]) -> [UInt8] {
+        let dqt: [UInt8] = [0xFF, 0xDB, 0x00, 0x43, 0x00] + [UInt8](repeating: 1, count: 64)
+        let sof: [UInt8] = [0xFF, 0xC0, 0x00, 0x0B, 8, 0, 1, 0, 1, 1, 1, 0x11, 0]
+        let dht: [UInt8] = [0xFF, 0xC4, 0x00, 0x14, 0x00, 1] + [UInt8](repeating: 0, count: 15) + [0x00]
+        let sos: [UInt8] = [0xFF, 0xDA, 0x00, 0x08, 1, 1, 0x00, 0, 63, 0]
+        return [0xFF, 0xD8] + head + dqt + sof + dht + sos + scan + [0xFF, 0xD9]
+    }
+
+    // CHE-416 (review R3): FF D8 ... FF D9 alone no longer buys a skip. The body must pass
+    // MetadataScrubJPEG.check with no ICC profile kept, so an Exif APP1, a comment or an ICC APP2
+    // inside it is badImageData and the body is name-scanned.
+    func testImageBodyMustBeAJPEGWithNoMetadata() throws {
+        let pdf = try Self.onePage()
+        XCTAssertEqual(FlatPDFCheck.check(Self.insertingBytes(Self.imageObject(Self.minimalJPEG()), into: pdf)), [])
+        func seg(_ m: UInt8, _ p: [UInt8]) -> [UInt8] { [0xFF, m, UInt8((p.count + 2) >> 8), UInt8((p.count + 2) & 0xFF)] + p }
+        var profile = [UInt8](repeating: 0x41, count: 132)
+        profile.replaceSubrange(0..<4, with: [0, 0, 0, 132])
+        profile.replaceSubrange(36..<40, with: Array("acsp".utf8))
+        let bodies: [(String, [UInt8])] = [
+            ("review R3: APP1 Exif between FF D8 and FF D9", [0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x08] + Array("Exif".utf8) + [0, 0, 0xFF, 0xD9]),
+            ("Exif APP1 in a whole JPEG", Self.minimalJPEG(head: seg(0xE1, Array("Exif".utf8) + [0, 0] + Array("owner".utf8)))),
+            ("comment in a whole JPEG", Self.minimalJPEG(head: seg(0xFE, Array("owner".utf8)))),
+            ("one whole ICC profile", Self.minimalJPEG(head: seg(0xE2, Array("ICC_PROFILE".utf8) + [0, 1, 1] + profile))),
+        ]
+        XCTAssertEqual(MetadataScrubJPEG.check(Data(bodies[3].1)), [], "plain check keeps the profile")
+        for (label, body) in bodies {
+            XCTAssertTrue(FlatPDFCheck.check(Self.insertingBytes(Self.imageObject(body), into: pdf)).contains(.badImageData), label)
+        }
     }
 
     func testImageBodyThatIsNotAJPEGIsScanned() throws {
@@ -248,10 +284,13 @@ final class FlatPDFCheckTests: XCTestCase {
     func testTypeOutsideTheWritersListIsCaught() throws {
         let pdf = try Self.onePage()
         XCTAssertEqual(FlatPDFCheck.allowedTypes, ["Catalog", "Pages", "Page", "XObject"])
-        for type in ["Annot", "XRef", "Action", "Filespec", "Outlines"] {
+        for type in ["Annot", "XRef", "Action", "Filespec"] {
             let bad = Self.inserting("6 0 obj\n<< /Type /\(type) >>\nendobj\n", into: pdf)
             XCTAssertEqual(FlatPDFCheck.check(bad), [.disallowedType(type)], type)
         }
+        // /Outlines is a forbidden name too (CHE-416), so it is named twice.
+        let outlines = Self.inserting("6 0 obj\n<< /Type /Outlines >>\nendobj\n", into: pdf)
+        XCTAssertEqual(FlatPDFCheck.check(outlines), [.disallowedType("Outlines"), .forbiddenName("Outlines")])
         let escaped = Self.inserting("6 0 obj\n<< /Type /Ann#6ft >>\nendobj\n", into: pdf)
         XCTAssertEqual(FlatPDFCheck.check(escaped), [.disallowedType("Annot")])
     }
@@ -337,6 +376,80 @@ final class FlatPDFCheckTests: XCTestCase {
         var page = Self.edit(try Self.onePage(), "/MediaBox [0 0 612 792] ", "")
         page = Self.edit(page, "/Resources << ", "/Resources << /MediaBox [0 0 612 792] ")
         XCTAssertTrue(FlatPDFCheck.check(page).contains(.badMediaBox))
+    }
+
+    // CHE-416 (review R5): an outline item has no /Type, so the type list never sees it, and its
+    // /A action dictionary can open a URI or launch a file. The keys are forbidden names now.
+    func testOutlineActionIsCaught() throws {
+        let pdf = Self.edit(try Self.onePage(), "/Type /Catalog", "/Type /Catalog /Outlines 6 0 R")
+        for (action, name) in [("/S /URI /URI <687474703a2f2f782e6578616d706c65>", "URI"), ("/S /Launch /F <612E657865>", "Launch")] {
+            let bad = Self.inserting("6 0 obj\n<< /First 7 0 R /Last 7 0 R /Count 1 >>\nendobj\n"
+                                     + "7 0 obj\n<< /Title <41> /Parent 6 0 R /A << \(action) >> >>\nendobj\n", into: pdf)
+            let found = FlatPDFCheck.check(bad)
+            for v in [V.forbiddenName("Outlines"), .forbiddenName("A"), .forbiddenName(name)] {
+                XCTAssertTrue(found.contains(v), "\(name): \(v) missing from \(found)")
+            }
+        }
+    }
+
+    // CHE-416 (review R4): a hex string is decoded and its bytes name-scanned, so a forbidden name
+    // spelled in hex is caught; and the trailer /ID the writer never writes is a forbidden name.
+    func testHexStringsAreNameScanned() throws {
+        let pdf = try Self.onePage()
+        for (hex, v) in [("<2F496E666F>", V.forbiddenName("Info")), ("<2f 49 6e\n66 6f>", .forbiddenName("Info")),
+                         ("<2F4A617661536372697074>", .forbiddenName("JavaScript")), ("<2F4F626A53746D>", .objectStream),
+                         ("<3C32463439364536363646 3E>", .forbiddenName("Info"))] {   // the hex of "<2F496E666F>"
+            let bad = Self.edit(pdf, "/Type /Catalog", "/Type /Catalog /X \(hex)")
+            XCTAssertEqual(FlatPDFCheck.check(bad), [v], hex)
+        }
+        // A broken hex string still stops the walk, before the page, as any broken string does.
+        let broken = Self.edit(pdf, "/Type /Catalog", "/Type /Catalog /X <2F49#6E666F>")
+        XCTAssertEqual(FlatPDFCheck.check(broken), [.malformedString, .incomplete])
+        let id = Self.edit(pdf, "/Root 1 0 R >>", "/Root 1 0 R /ID [<0A0B> <0A0B>] >>")
+        XCTAssertEqual(FlatPDFCheck.check(id), [.forbiddenName("ID")])
+        // A name split across a hex string and the bytes after it is not read as one name.
+        let split = Self.edit(pdf, "/Type /Catalog", "/Type /Catalog /X <2F496E> /Y 1")
+        XCTAssertEqual(FlatPDFCheck.check(split), [])
+    }
+
+    // CHE-416 (review R7): only the first dictionary was read, so a second sibling dictionary
+    // declaring a filter was never seen and the stream passed as plain. A stream object is now
+    // exactly one dictionary; anything else is treated as filtered.
+    func testStreamWithASecondDictionaryIsFiltered() throws {
+        let pdf = try Self.onePage()
+        for head in ["<< /Length 4 >> << /Filter /FlateDecode >>", "<< /Length 4 >> /Filter /FlateDecode",
+                     "/Filter /FlateDecode << /Length 4 >>"] {
+            let bad = Self.inserting("6 0 obj\n\(head)\nstream\nxyzw\nendstream\nendobj\n", into: pdf)
+            XCTAssertEqual(FlatPDFCheck.check(bad), [.filteredStream], head)
+        }
+        let one = Self.inserting("6 0 obj\n<< /Length 4 >>\nstream\nxyzw\nendstream\nendobj\n", into: pdf)
+        XCTAssertEqual(FlatPDFCheck.check(one), [])
+    }
+
+    // CHE-416 (review R2): only an object's own top-level /Type counts toward "has a catalog and a
+    // page", so a /Type /Page nested in the catalog cannot stand in for the real page.
+    func testNestedTypeDoesNotCountAsThePage() throws {
+        var pdf = Self.edit(try Self.onePage(), "/Type /Catalog", "/Type /Catalog /X << /Type /Page >>")
+        XCTAssertEqual(FlatPDFCheck.check(pdf), [])
+        pdf = Self.edit(pdf, "/Type /Page /", "/Type /Pages /")
+        XCTAssertEqual(FlatPDFCheck.check(pdf), [.incomplete])
+        let catalog = Self.edit(try Self.onePage(), "/Type /Catalog", "/Type /Pages /X << /Type /Catalog >>")
+        XCTAssertEqual(FlatPDFCheck.check(catalog), [.incomplete])
+    }
+
+    // CHE-416 (review R1): %%EOF alone is not an end. The file must end with xref, then trailer,
+    // then startxref and one number, then %%EOF.
+    func testFileWithoutXrefOrTrailerIsIncomplete() throws {
+        let pdf = try Self.onePage()
+        let noTail = Data(pdf.prefix(Self.offset(of: "xref\n", in: pdf))) + Data("%%EOF\n".utf8)
+        XCTAssertEqual(FlatPDFCheck.check(noTail), [.incomplete])
+        for (old, new) in [("trailer\n", ""), ("startxref\n", ""), ("xref\n0 ", "0 "), ("%%EOF", "9 0 obj\n%%EOF"),
+                           ("%%EOF", "trailer\n%%EOF")] {
+            XCTAssertEqual(FlatPDFCheck.check(Self.edit(pdf, old, new)), [.incomplete], "\(old) -> \(new)")
+        }
+        // An incremental update's second tail is still a tail.
+        let update = Self.edit(pdf, "%%EOF\n", "%%EOF\nxref\n0 1\n0000000000 65535 f \ntrailer\n<< /Size 9 /Root 1 0 R >>\nstartxref\n9\n%%EOF\n")
+        XCTAssertEqual(FlatPDFCheck.check(update), [])
     }
 
     func testIncompleteFileIsCaught() throws {
