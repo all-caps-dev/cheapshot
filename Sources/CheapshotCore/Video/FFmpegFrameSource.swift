@@ -128,10 +128,11 @@ public struct FFmpegFrameSource: FrameSource {
         }
 
         // metadata=print emits "frame:N  pts:... pts_time:SECONDS" per kept frame, frame 0 included.
+        // Double() also parses "nan" and "inf"; a non-finite time is dropped like "N/A" (CHE-412).
         var times: [TimeInterval] = []
         for line in (String(data: outData, encoding: .utf8) ?? "").split(separator: "\n") {
             guard let r = line.range(of: "pts_time:") else { continue }
-            if let t = Double(line[r.upperBound...].prefix(while: { $0 != " " })) { times.append(t) }
+            if let t = Double(line[r.upperBound...].prefix(while: { $0 != " " })), t.isFinite { times.append(t) }
         }
         let files = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [])
             .filter { $0.hasSuffix(".jpg") }.sorted()

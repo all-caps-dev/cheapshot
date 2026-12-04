@@ -69,6 +69,29 @@ final class FFmpegExtractStubTests: XCTestCase {
         XCTAssertEqual(recorded, expected)
     }
 
+    /// CHE-412: `Double("nan")` and `Double("inf")` parse, so a `pts_time:nan` or `inf` line used
+    /// to become a frame time that trapped `VideoTranscriber.stamp`. A non-finite pts is dropped
+    /// like an unparseable one (`N/A`), and the index-seconds fallback covers its frame.
+    func testNonFinitePtsTimeIsRejected() throws {
+        let stub = try makeStub("""
+        #!/bin/sh
+        for last; do :; done
+        d=$(dirname "$last")
+        : > "$d/f_00001.jpg"
+        : > "$d/f_00002.jpg"
+        : > "$d/f_00003.jpg"
+        printf 'frame:0 pts:0 pts_time:0\\n'
+        printf 'frame:1 pts:0 pts_time:nan\\n'
+        printf 'frame:2 pts:0 pts_time:inf\\n'
+        printf 'frame:3 pts:0 pts_time:-inf\\n'
+        """)
+        let source = FFmpegFrameSource(sceneThreshold: 0.3, warn: { _ in })
+        let frames = try source.extract(ffmpeg: stub.path, video: URL(fileURLWithPath: "/v.mp4"),
+                                        into: tmp, maxFrames: 7)
+        XCTAssertEqual(frames.map { $0.0 }, [0, 1, 2])
+        XCTAssertTrue(frames.allSatisfy { $0.0.isFinite })
+    }
+
     func testNonZeroExitKeepsLastSixStderrLines() throws {
         let stub = try makeStub("""
         #!/bin/sh
