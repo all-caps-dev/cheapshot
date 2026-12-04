@@ -79,8 +79,9 @@ public enum JPEGExit {
     /// The allowlist alone does not prove premultiplied colour is scaled by alpha: a hand-filled
     /// buffer, a write through `ctx.data`, a `CGImage` over a raw `CGDataProvider`, or a crafted
     /// premultiplied source drawn under `.copy` (or under `.normal` onto a cleared canvas, as
-    /// `Masker.paint` does) can leave (R,G,B,0) with non-zero RGB. `holdsLegalPremultipliedColour`
-    /// checks the pixels (CHE-362).
+    /// `Masker.paint` does) can leave colour above alpha. Measured on macOS, `.copy` carries it at
+    /// every alpha and `.normal` at alpha 1 to 254 (it skips alpha-0 pixels).
+    /// `holdsLegalPremultipliedColour` checks the pixels (CHE-362).
     static func isApprovedCanvas(_ canvas: CGImage) -> Bool {
         let alphaLayouts: [CGImageAlphaInfo] = [.premultipliedLast, .premultipliedFirst, .noneSkipLast, .noneSkipFirst]
         guard canvas.bitsPerComponent == 8, canvas.bitsPerPixel == 32, alphaLayouts.contains(canvas.alphaInfo),
@@ -105,6 +106,10 @@ public enum JPEGExit {
     /// (it would remap the stored bytes the scan reads), and when the provider's bytes are missing
     /// or shorter than the rows need. Row padding past
     /// `width * 4` is skipped.
+    ///
+    /// The scan and `encode` each read the data provider. Engine canvases come from
+    /// `CGContext.makeImage()`, whose bytes are fixed; do not hand the exit a canvas over a callback
+    /// provider that could return different bytes on the second read.
     static func holdsLegalPremultipliedColour(_ canvas: CGImage) -> Bool {
         let alphaFirst: Bool
         switch canvas.alphaInfo {

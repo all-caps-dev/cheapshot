@@ -453,38 +453,87 @@ final class JPEGExitTests: XCTestCase {
         print("JPEGExit premultiplied colour above alpha refused: \(refused)")
     }
 
-    /// The card's case: a crafted source `CGImage` (premultiplied, alpha 0 over non-zero colour)
-    /// drawn onto a `CGContext(data: nil, ...)` canvas, under `.copy` and under `.normal` onto a
-    /// cleared canvas, the way `Masker.paint` draws. Where the draw carries the bad colour through
-    /// (checked, not assumed), the exit refuses the result; a draw that sanitised it is printed.
+    /// The card's case: a crafted source `CGImage` (premultiplied, colour above alpha) drawn onto a
+    /// `CGContext(data: nil, ...)` canvas, under `.copy` and under `.normal` onto a cleared canvas,
+    /// the way `Masker.paint` draws. Two sources: alpha 0 under colour 0x80, and alpha 1 under
+    /// colour 0xFF. Measured on macOS: `.copy` carries both, `.normal` skips alpha-0 pixels but
+    /// carries alpha 1. Each mode must carry bad colour through at least once (asserted, so a
+    /// CoreGraphics change fails here instead of passing quietly), and every canvas that carried
+    /// it is refused; a canvas that did not is accepted.
     func testCraftedSourceDrawnOntoACanvasIsRefused() throws {
         let w = 16, h = 12
         let all = (0..<h).flatMap { y in (0..<w).map { (x: $0, y: y) } }
-        let source = try Self.rawPremultipliedCanvas(w, h, info: CGImageAlphaInfo.premultipliedLast.rawValue, alphaAt: 3, odd: all)
         let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
-        var carried = 0
-        for (name, mode) in [("copy", CGBlendMode.copy), ("normal onto cleared", .normal)] {
-            let ctx = try XCTUnwrap(CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-            ctx.clear(CGRect(x: 0, y: 0, width: w, height: h))
-            ctx.setBlendMode(mode)
-            ctx.draw(source, in: CGRect(x: 0, y: 0, width: w, height: h))
-            let canvas = try XCTUnwrap(ctx.makeImage())
-            XCTAssertTrue(JPEGExit.isApprovedCanvas(canvas), "\(name): passes the layout allowlist")
-            if try Self.holdsColourAboveAlpha(canvas) {
-                carried += 1
-                assertRefused(try JPEGExit.encode(canvas, quality: RedactDefaults.quality), canvas: canvas,
-                              kind: "jpeg:premultiplied", "crafted source drawn under \(name)")
-            } else {
-                print("JPEGExit: CoreGraphics sanitised the crafted source under \(name)")
-                let raw = try JPEGExit.encode(canvas, quality: RedactDefaults.quality)
-                XCTAssertNoThrow(try JPEGExit.sealed(raw, canvas: canvas, quality: RedactDefaults.quality), name)
+        var carried: Set<String> = []
+        for (colour, alpha) in [(UInt8(0x80), UInt8(0)), (UInt8(0xFF), UInt8(1))] {
+            let source = try Self.rawPremultipliedCanvas(w, h, info: CGImageAlphaInfo.premultipliedLast.rawValue, alphaAt: 3,
+                                                         odd: all, colour: colour, alpha: alpha)
+            // The crafted source itself, handed straight to the exit, is always refused.
+            assertRefused(try JPEGExit.encode(source, quality: RedactDefaults.quality), canvas: source,
+                          kind: "jpeg:premultiplied", "crafted source alpha \(alpha) as the canvas")
+            for (name, mode) in [("copy", CGBlendMode.copy), ("normal onto cleared", .normal)] {
+                let ctx = try XCTUnwrap(CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                ctx.clear(CGRect(x: 0, y: 0, width: w, height: h))
+                ctx.interpolationQuality = .none
+                ctx.setBlendMode(mode)
+                ctx.draw(source, in: CGRect(x: 0, y: 0, width: w, height: h))
+                let canvas = try XCTUnwrap(ctx.makeImage())
+                let label = "crafted source alpha \(alpha) drawn under \(name)"
+                XCTAssertTrue(JPEGExit.isApprovedCanvas(canvas), "\(label): passes the layout allowlist")
+                if try Self.holdsColourAboveAlpha(canvas) {
+                    carried.insert(name)
+                    assertRefused(try JPEGExit.encode(canvas, quality: RedactDefaults.quality), canvas: canvas,
+                                  kind: "jpeg:premultiplied", label)
+                } else {
+                    let raw = try JPEGExit.encode(canvas, quality: RedactDefaults.quality)
+                    XCTAssertNoThrow(try JPEGExit.sealed(raw, canvas: canvas, quality: RedactDefaults.quality), label)
+                }
             }
         }
-        // The crafted source itself, handed straight to the exit, is always refused.
-        assertRefused(try JPEGExit.encode(source, quality: RedactDefaults.quality), canvas: source,
-                      kind: "jpeg:premultiplied", "crafted source as the canvas")
-        print("JPEGExit crafted-source draws that carried bad colour: \(carried)/2")
+        XCTAssertEqual(carried, ["copy", "normal onto cleared"], "each draw mode must carry the crafted colour at least once")
+    }
+
+    /// Honest wide-gamut input must not trip the pixel check (Claude review on #183): a Display P3
+    /// PNG of saturated primaries and secondaries at every alpha 0 to 255, straight and
+    /// premultiplied, decoded by ImageIO and drawn through `Masker.paint` into its sRGB
+    /// premultiplied canvas, the route a translucent macOS window capture takes. Colour matching
+    /// out-of-gamut translucent pixels must keep colour at or below alpha, so the exit accepts.
+    func testWideGamutTranslucentSourceIsAccepted() throws {
+        let p3 = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))
+        let colours: [(Double, Double, Double)] = [(1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 0), (0, 1, 1), (1, 0, 1)]
+        let w = 256, h = colours.count
+        var checked = 0
+        for info in [CGImageAlphaInfo.premultipliedLast, .last] {
+            var bytes = [UInt8](repeating: 0, count: w * h * 4)
+            for (y, c) in colours.enumerated() {
+                for a in 0..<w {
+                    let p = (y * w + a) * 4, scale = info == .premultipliedLast ? Double(a) / 255 : 1
+                    bytes[p] = UInt8((c.0 * scale * 255).rounded())
+                    bytes[p + 1] = UInt8((c.1 * scale * 255).rounded())
+                    bytes[p + 2] = UInt8((c.2 * scale * 255).rounded())
+                    bytes[p + 3] = UInt8(a)
+                }
+            }
+            let provider = try XCTUnwrap(CGDataProvider(data: Data(bytes) as CFData))
+            let source = try XCTUnwrap(CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
+                                               space: p3, bitmapInfo: CGBitmapInfo(rawValue: info.rawValue), provider: provider,
+                                               decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+            // Round trip through a PNG so the decode carries the P3 profile, as a capture file would.
+            let png = NSMutableData()
+            let dest = try XCTUnwrap(CGImageDestinationCreateWithData(png, "public.png" as CFString, 1, nil))
+            CGImageDestinationAddImage(dest, source, nil)
+            XCTAssertTrue(CGImageDestinationFinalize(dest))
+            let decoded = try XCTUnwrap(CGImageSourceCreateWithData(png, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) })
+            XCTAssertEqual(decoded.colorSpace?.name, CGColorSpace.displayP3, "the PNG keeps its P3 profile")
+            let canvas = try Masker.paint(decoded, boxes: [])
+            XCTAssertTrue(JPEGExit.holdsLegalPremultipliedColour(canvas), "P3 \(info == .last ? "straight" : "premultiplied")")
+            let q = RedactDefaults.quality
+            XCTAssertEqual(try JPEGExit.sealed(try JPEGExit.encode(canvas, quality: q), canvas: canvas, quality: q),
+                           try Self.reference(canvas, q), "P3 \(info == .last ? "straight" : "premultiplied") through Masker.paint")
+            checked += 1
+        }
+        print("JPEGExit wide-gamut translucent sources accepted: \(checked)")
     }
 
     /// The pixel check must not refuse legal premultiplied colour: colour equal to alpha at every
