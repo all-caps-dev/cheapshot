@@ -125,7 +125,7 @@ public enum MarkupDecode {
     /// letter, `/`, `!` or `?`), quote marks left out and references decoded, as a browser reads
     /// the value before a script renders it, so `&lt;wbr&gt;` counts as a tag. A value counts only
     /// when it is quoted right after `=` and its quote closes inside the tag, as
-    /// ``tagEnd(_:from:)`` reads it.
+    /// ``TagScanner/end(_:from:)`` reads it.
     private static func markupValues(_ u: [Unicode.Scalar], from: Int, to: Int) -> [String] {
         var values: [String] = []
         var j = from + 1
@@ -223,39 +223,44 @@ public enum MarkupDecode {
         /// Per position, two bits per state: 0 unknown, 1 reaches the end with no quote open,
         /// 2 reaches the end inside a quote. Empty until the first scan reaches the end.
         private var known: [UInt8] = []
-        /// The positions and states (`j * 4 + state`) of the scan in progress.
-        private var trail: [Int] = []
         private var gt = Finder(">")
         private let count: Int
         init(count: Int) { self.count = count }
+
+        /// The state after reading `c` in `state`, or nil when `c` ends the tag (`>` outside a
+        /// quote).
+        private static func step(_ c: Unicode.Scalar, _ state: Int) -> Int? {
+            if state >= 2 { return c == (state == 2 ? "\"" : "'") ? 0 : state }
+            if c == ">" { return nil }
+            if (c == "\"" || c == "'") && state == 1 { return c == "\"" ? 2 : 3 }
+            if c == " " || c == "\t" || c == "\n" || c == "\r" || c == "\u{0C}" { return state }
+            return c == "=" ? 1 : 0
+        }
 
         mutating func end(_ u: [Unicode.Scalar], from i: Int) -> Int? {
             var j = i + 1
             var state = 0   // 0 no quote, 1 no quote and the last non-space was `=`, 2 in `"`, 3 in `'`
             var endsQuoted: Bool? = nil
-            trail.removeAll(keepingCapacity: true)
             while j < u.count {
                 if !known.isEmpty {
                     let k = (known[j] >> (state * 2)) & 3
                     if k != 0 { endsQuoted = k == 2; break }
                 }
-                trail.append(j &* 4 &+ state)
-                let c = u[j]
-                if state >= 2 {
-                    if c == (state == 2 ? "\"" : "'") { state = 0 }
-                } else if c == ">" {
-                    return j + 1
-                } else if (c == "\"" || c == "'") && state == 1 {
-                    state = c == "\"" ? 2 : 3
-                } else if !(c == " " || c == "\t" || c == "\n" || c == "\r" || c == "\u{0C}") {
-                    state = c == "=" ? 1 : 0
-                }
+                guard let next = Self.step(u[j], state) else { return j + 1 }
+                state = next
                 j += 1
             }
             let quoted = endsQuoted ?? (state >= 2)
             if known.isEmpty { known = [UInt8](repeating: 0, count: count) }
+            // Replay the same scan to mark every position and state it passed. The scan is
+            // deterministic, so this costs a second pass over the same span and no extra memory.
             let bits: UInt8 = quoted ? 2 : 1
-            for e in trail { known[e >> 2] |= bits << ((e & 3) * 2) }
+            var r = i + 1, rs = 0
+            while r < j {
+                known[r] |= bits << (rs * 2)
+                rs = Self.step(u[r], rs)!   // no `>` outside a quote before `j`: the scan passed it
+                r += 1
+            }
             guard quoted, let g = gt.next(u, from: i + 1) else { return nil }
             return g + 1
         }
