@@ -660,11 +660,20 @@ public enum Pipeline {
 
     /// The markup a text-typed name holds, by its content type: RTF, or HTML and the XML family
     /// (XHTML, storyboards, RSS and the rest that conform to public.xml). Nil for every other
-    /// name, which reads as plain text (CHE-254). A link takes its target's format, as
-    /// ``kind(ofPath:)`` takes its target's kind, so `notes.txt -> page.html` is decoded
-    /// (CHE-463): the link's own name used to skip the decode and print an escaped secret.
+    /// name, which reads as plain text (CHE-254). A link is decoded when either its target's name
+    /// or its own name says markup, the target's format first (CHE-463): `notes.txt -> page.html`
+    /// takes the target's, which the link's name used to skip, printing an escaped secret; and
+    /// `page.html -> blobs/3f9a1c` keeps the decode its own name gave. Decoding plain text by
+    /// mistake only adds a view to redact, so either name is enough.
     public static func markupFormat(ofPath path: String) -> MarkupDecode.Format? {
-        let ext = (typedName(ofPath: path) as NSString).pathExtension.lowercased()
+        let target = typedName(ofPath: path)
+        if let format = markupFormat(ofName: target) { return format }
+        return target == path ? nil : markupFormat(ofName: path)
+    }
+
+    /// The markup format one name's extension gives, with no link resolution.
+    private static func markupFormat(ofName name: String) -> MarkupDecode.Format? {
+        let ext = (name as NSString).pathExtension.lowercased()
         guard !ext.isEmpty, let type = UTType(filenameExtension: ext) else { return nil }
         if type.conforms(to: .rtf) { return .rtf }
         if type.conforms(to: .html) || type.conforms(to: .xml) { return .markup }
