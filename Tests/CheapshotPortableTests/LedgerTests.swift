@@ -82,6 +82,19 @@ final class LedgerTests: XCTestCase {
         XCTAssertTrue(try Ledger.location(platform: .windows, environment: ["LOCALAPPDATA": b259 + "g"], home: nil).hasPrefix(#"\\?\"#))
     }
 
+    func testLocationWindowsLengthIsUTF16AndOnlyAbsolutePathsArePrefixed() throws {
+        // MAX_PATH counts UTF-16 units: a decomposed e-acute is 1 Character but 2 units, so this
+        // path is under 260 Characters and over 260 units, and must get the prefix.
+        let tail = #"\cheapshot\ledger.jsonl"#
+        let base = #"C:\"# + String(repeating: "e\u{301}", count: (262 - 3 - tail.utf16.count) / 2)
+        let p = try Ledger.location(platform: .windows, environment: ["LOCALAPPDATA": base], home: nil)
+        XCTAssertLessThan(p.count, 260)
+        XCTAssertTrue(p.hasPrefix(#"\\?\"#), p)
+        // A relative path is never prefixed: \\?\ would make it an invalid name.
+        let rel = String(repeating: "r", count: 270)
+        XCTAssertFalse(try Ledger.location(platform: .windows, environment: ["CHEAPSHOT_HOME": rel], home: nil).hasPrefix(#"\\?\"#))
+    }
+
     func testAppendWritesOneSortedJSONLine() throws {
         let ledger = Ledger(at: tmp.appendingPathComponent("sub/ledger.jsonl"))
         try ledger.append(LedgerEntry(ts: "2026-09-08T01:05:35Z", mode: "image", inputs: 1, imageTokens: 1550, textTokens: 54, redactions: 10))

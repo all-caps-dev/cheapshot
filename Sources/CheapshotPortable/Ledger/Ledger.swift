@@ -173,7 +173,7 @@ public struct Ledger {
         }
     }
 
-    /// Windows MAX_PATH, terminating NUL included: a path of this many characters or more needs
+    /// Windows MAX_PATH, terminating NUL included: a path of this many UTF-16 units or more needs
     /// the `\\?\` prefix before CreateFileW will open it.
     static let windowsMaxPath = 260
 
@@ -181,8 +181,8 @@ public struct Ledger {
     /// 1. CHEAPSHOT_HOME, when set and non-empty, on either platform.
     /// 2. macOS: `<home>/Library/Application Support/cheapshot/ledger.jsonl` (unchanged).
     /// 3. Windows: `%LOCALAPPDATA%\cheapshot\ledger.jsonl`. It never falls back to the macOS rule.
-    /// A missing home (macOS) or LOCALAPPDATA (Windows) is an error, never a relative path.
-    /// Windows paths of 260 characters or more get `\\?\` (`\\?\UNC\` for a share).
+    /// A missing home (macOS) or LOCALAPPDATA (Windows) is an error. An absolute Windows path of
+    /// 260 UTF-16 units or more gets `\\?\` (`\\?\UNC\` for a share); a relative one is left as is.
     public static func location(platform: Platform = .current,
                                 environment: [String: String] = ProcessInfo.processInfo.environment,
                                 home: String?) throws -> String {
@@ -222,8 +222,13 @@ public struct Ledger {
     /// Adds the extended-length prefix to a Windows path that MAX_PATH would refuse. An already
     /// prefixed path (`\\?\` or `\\.\`) and a short path come back unchanged.
     static func windowsExtended(_ path: String) -> String {
-        guard path.count >= windowsMaxPath, !path.hasPrefix(#"\\?\"#), !path.hasPrefix(#"\\.\"#) else { return path }
+        // MAX_PATH counts UTF-16 code units (what CreateFileW gets), not Characters.
+        guard path.utf16.count >= windowsMaxPath, !path.hasPrefix(#"\\?\"#), !path.hasPrefix(#"\\.\"#) else { return path }
         if path.hasPrefix(#"\\"#) { return #"\\?\UNC\"# + path.dropFirst(2) }
+        // Only a drive-absolute path (`C:\...`): the prefix turns off normalisation, so a relative
+        // path would become an invalid name instead of resolving against the current directory.
+        let u = Array(path.utf16.prefix(3))
+        guard u.count == 3, (65...90).contains(u[0] & ~0x20), u[1] == 58, u[2] == 92 else { return path }
         return #"\\?\"# + path
     }
 
