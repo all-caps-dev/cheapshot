@@ -448,9 +448,52 @@ extension OptionsTests {
     }
 
     func testRedactNotYetFlagsSayNotAvailable() {
-        for flag in ["--preset", "--pages", "--max-pages", "--dpi"] {
-            assertUsage(["--beside", flag, "1", "a.png"], contains: "redact: \(flag) is not available yet")
+        assertUsage(["--beside", "--preset", "1", "a.png"], contains: "redact: --preset is not available yet")
+    }
+
+    /// CHE-13 (parity plan 4.2, CS-65): the PDF flags parse, default to the engine's own defaults
+    /// (all pages, cap 200, 144 DPI, pages at q0.85), and refuse bad or conflicting values.
+    func testRedactPDFFlags() throws {
+        let d = try redact(["--beside", "a.pdf"])
+        XCTAssertNil(d.redact.pages)
+        XCTAssertEqual(d.redact.maxPages, 200)
+        XCTAssertEqual(d.redact.dpi, 144)
+        XCTAssertEqual(d.redact.pdfQuality, 0.85)
+        XCTAssertEqual(d.redact.maxPages, Redact.PDFOptions().maxPages)
+        XCTAssertEqual(d.redact.dpi, Redact.PDFOptions().dpi)
+        XCTAssertEqual(d.redact.pdfQuality, Redact.PDFOptions().quality)
+        XCTAssertEqual(d.redact.quality, RedactDefaults.quality, "images keep their own quality default")
+
+        let all = try redact(["--beside", "--pages", "2-4", "--max-pages", "3", "--dpi", "200", "a.pdf"])
+        XCTAssertEqual(all.redact.pages, 2...4)
+        XCTAssertEqual(all.redact.maxPages, 3)
+        XCTAssertEqual(all.redact.dpi, 200)
+        XCTAssertEqual(try redact(["--beside", "--pages", "7", "a.pdf"]).redact.pages, 7...7)
+        // --quality reaches the page pictures too.
+        let q = try redact(["--beside", "--quality", String(midQuality), "a.pdf"])
+        XCTAssertEqual(q.redact.quality, midQuality)
+        XCTAssertEqual(q.redact.pdfQuality, midQuality)
+        // The DPI bounds come from the engine and are inclusive.
+        let lo = Redact.PDFOptions.dpiRange.lowerBound, hi = Redact.PDFOptions.dpiRange.upperBound
+        XCTAssertEqual(try redact(["--beside", "--dpi", String(Int(lo)), "a.pdf"]).redact.dpi, lo)
+        XCTAssertEqual(try redact(["--beside", "--dpi", String(Int(hi)), "a.pdf"]).redact.dpi, hi)
+        for bad in [String(Int(lo) - 1), String(Int(hi) + 1), "144.5", "nan", "lots"] {
+            assertUsage(["--beside", "--dpi", bad, "a.pdf"], contains: "redact: --dpi must be a whole number from \(Int(lo)) to \(Int(hi))")
         }
+        for bad in ["0", "1.5", "many"] {
+            assertUsage(["--beside", "--max-pages", bad, "a.pdf"], contains: "redact: --max-pages must be a whole number of at least 1")
+        }
+        for bad in ["0", "3-2", "a", "2-", "1-2-3"] {
+            assertUsage(["--beside", "--pages", bad, "a.pdf"], contains: "redact: --pages: expected N or N-M")
+        }
+        // A value that looks like a flag is not taken as the value.
+        assertUsage(["--beside", "--pages", "-3", "a.pdf"], contains: "redact: --pages needs a value")
+        // The same value twice is fine; two different values is a guess.
+        XCTAssertEqual(try redact(["--beside", "--dpi", "150", "--dpi", "150", "a.pdf"]).redact.dpi, 150)
+        assertUsage(["--beside", "--dpi", "150", "--dpi", "200", "a.pdf"], contains: "redact: --dpi given twice with different values")
+        assertUsage(["--beside", "--pages", "1", "--pages", "2", "a.pdf"], contains: "redact: --pages given twice with different values")
+        assertUsage(["--beside", "--max-pages", "1", "--max-pages", "2", "a.pdf"],
+                    contains: "redact: --max-pages given twice with different values")
     }
 
     func testAFileNamedRedactStillReadsAfterDoubleDash() throws {

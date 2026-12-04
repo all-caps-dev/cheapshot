@@ -775,4 +775,36 @@ final class OutputNamingTests: XCTestCase {
         XCTAssertEqual(OutputNaming.outputName(forInputName: "a.JPEG", sameFolder: false)?.output,
                        ImageFormat.Output(format: .jpeg, fileExtension: "jpeg", converted: false))
     }
+
+    // MARK: PDF (CHE-13)
+
+    /// A PDF is plannable only when the caller opts in; it keeps `.pdf`, its pages are JPEG, and the
+    /// usual marker, counters and rule 24 apply. The default still calls it an unsupported type.
+    func testPDFIsPlannableOnlyWhenAskedFor() {
+        let input = file("/in/Report.PDF")
+        XCTAssertEqual(OutputNaming.candidates(for: input, mode: .beside, inputs: [input], claimed: [:], onClash: .suffix),
+                       .fail(.unsupportedType))
+        let got = OutputNaming.outputName(forInputName: "Report.PDF", sameFolder: false, pdf: true)
+        XCTAssertEqual(got?.name, "Report-redacted.pdf")
+        XCTAssertEqual(got?.output, ImageFormat.Output(format: .jpeg, fileExtension: "pdf", converted: false))
+        XCTAssertEqual(OutputNaming.outputName(forInputName: "a.pdf", counter: 2, sameFolder: false, pdf: true)?.name,
+                       "a-redacted-2.pdf")
+        // The opt-in changes nothing for images or for types the engine never writes.
+        XCTAssertEqual(OutputNaming.outputName(forInputName: "a.png", sameFolder: false, pdf: true)?.name, "a-redacted.png")
+        XCTAssertNil(OutputNaming.outputName(forInputName: "a.txt", sameFolder: false, pdf: true))
+
+        let planned = OutputNaming.plan(inputs: [input], mode: .outDir(outDir), pdf: true, exists: { $0.path == "/out/Report-redacted.pdf" })
+        XCTAssertEqual(planned, [.write(.init(url: file("/out/Report-redacted-2.pdf"), format: .jpeg, converted: false))])
+        guard case .tryInOrder(let list) = OutputNaming.candidates(for: input, mode: .beside, inputs: [input], claimed: [:],
+                                                                  onClash: .error, pdf: true) else {
+            return XCTFail("expected candidates")
+        }
+        XCTAssertEqual(list.map(\.url.path), ["/in/Report-redacted.pdf"])
+        XCTAssertTrue(list[0].isPDF)
+        XCTAssertFalse(OutputNaming.Target(url: file("/out/a.png"), format: .png, converted: false).isPDF)
+        // An unmarked PDF copy under --out-dir in the input's own folder is the input: rule 24 holds.
+        let same = OutputNaming.candidates(for: input, mode: .outDir(inDir), inputs: [input], claimed: [:], onClash: .error,
+                                           naming: .originalName, pdf: true)
+        XCTAssertEqual(same, .fail(.collidesWithInput))
+    }
 }

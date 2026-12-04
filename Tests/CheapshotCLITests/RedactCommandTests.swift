@@ -320,7 +320,8 @@ final class RedactCommandTests: XCTestCase {
         XCTAssertEqual(try status(junk), ["failed", "unreadable"])
         XCTAssertEqual(try status(refused), ["refused", "unread"])
         XCTAssertEqual(try status(pdf), ["failed", "unreadable"])
-        XCTAssertTrue((try row(j, pdf)["error"] as? String)?.contains("PDF redaction is not built yet") == true)
+        // A file named .pdf that is not a readable PDF fails with the PDF engine's words (CHE-13).
+        XCTAssertTrue((try row(j, pdf)["error"] as? String)?.contains("not a PDF this engine can read") == true)
         XCTAssertEqual(listing(out), ["good-redacted.png"], "the good file of a batch is still written")
 
         // Without the refusal: failed gives 1.
@@ -348,7 +349,7 @@ final class RedactCommandTests: XCTestCase {
     /// and its bytes and hash come from the slim row, which holds no encoded data.
     func testResultJSONZeroesABoxThatClipsToNothing() throws {
         var row = CLI.RedactRow(file: "/x/a.png", status: .wouldWrite, reason: "masked")
-        row.image = CLI.RedactRow.Made(format: .png, sourceFormat: "png", width: 100, height: 50, frames: 1,
+        row.image = CLI.RedactRow.ImageResult(format: .png, sourceFormat: "png", width: 100, height: 50, frames: 1,
                                        boxes: [MaskBox(rect: CGRect(x: 500, y: 500, width: 20, height: 10), reason: .redacted),
                                                MaskBox(rect: CGRect(x: 10, y: 10, width: 20, height: 10), reason: .redacted)],
                                        report: RedactionReport(counts: ["token": 2]), ocrStatus: .ok, retried: false,
