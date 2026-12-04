@@ -263,6 +263,21 @@ ruby -ryaml -e '
   bad << "ios-slow-* floors (#{floors.sort.to_h}) must match ci.yml test-slow floors (#{slow_floors.sort.to_h})" unless floors == slow_floors
   abort("ios-core.yml: " + bad.join("; ")) unless bad.empty?
 ' $i .github/workflows/ci.yml
+# CHE-48: the ledger suites gate windows-core through check-redaction-tests.sh (each has a floor
+# file in scripts/test-floors/redaction/), and the not-gating step no longer names them.
+for s in LedgerTests LedgerMigrationTests LedgerEdgeCaseTests LedgerEntryCodingTests LedgerMigrationOrderTests; do
+  [ -f "scripts/test-floors/redaction/$s" ] || { echo "FAIL: scripts/test-floors/redaction/$s missing: the ledger suites must gate windows-core (CHE-48)"; exit 1; }
+done
+ruby -e '
+  lines = File.readlines(ARGV[0])
+  start = lines.index { |l| l.rstrip == "  windows-core:" } or abort("ci.yml: windows-core: job missing")
+  stop = ((start + 1)...lines.size).find { |i| lines[i] =~ /\A  [A-Za-z0-9_-]+:\s*\z/ } || lines.size
+  # Only check-redaction-tests.sh may run them: a run: line naming a Ledger suite is the old
+  # not-gating step (continue-on-error) coming back.
+  bad = lines[start...stop].select { |l| l =~ /\A\s*run:.*Ledger/ }
+  abort("ci.yml: windows-core: a step runs ledger tests outside check-redaction-tests.sh (CHE-48): " + bad.map(&:strip).join("; ")) unless bad.empty?
+' .github/workflows/ci.yml || exit 1
+
 sh scripts/test-ci-changes.sh
 sh scripts/test-ci-test-gate.sh
 sh scripts/test-check-test-floors.sh

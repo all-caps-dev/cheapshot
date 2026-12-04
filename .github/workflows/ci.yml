@@ -169,7 +169,7 @@ jobs:
       # The script fails unless every suite ran at least its floor from scripts/test-floors/redaction/
       # and testGoldenCases passed: swift test exits 0 when its filter matches nothing. The floors
       # live only in those files, so this comment cannot go stale again. Git Bash runs the POSIX sh script.
-      - name: Redaction tests (golden cases, redactor, validators, rule files)
+      - name: Redaction and ledger tests (golden cases, redactor, validators, rule files, ledger)
         shell: bash
         run: scripts/check-redaction-tests.sh
       # The redact engine's portable decisions, JPEG and PNG scrubbers, JPEG scan verifier and
@@ -180,11 +180,12 @@ jobs:
       - name: Redact engine portable tests (per-suite floors)
         shell: bash
         run: scripts/check-redact-portable-tests.sh
-      # Layout, token and ledger tests: expected to surface Windows path and file differences
-      # (the ledger location and the WinSDK append path), so they report without failing the job.
-      - name: Other portable tests (layout, tokens, ledger), not gating
+      # Layout and token tests report without failing the job. The ledger suites gate the job
+      # through the redaction step above since they passed here (run 47326627788, CHE-48): their
+      # floors are in scripts/test-floors/redaction/.
+      - name: Other portable tests (layout, tokens), not gating
         continue-on-error: true
-        run: swift test --filter "CheapshotPortableTests.(LayoutTests|LayoutPitchTests|TokensTests|TokensEdgeTests|LedgerTests|LedgerMigrationTests|LedgerEdgeCaseTests|LedgerEntryCodingTests|LedgerMigrationOrderTests)"
+        run: swift test --filter "CheapshotPortableTests.(LayoutTests|LayoutPitchTests|TokensTests|TokensEdgeTests)"
       # Not gating either: a failed .NET install must not fail the job.
       - uses: actions/setup-dotnet@v4
         continue-on-error: true
