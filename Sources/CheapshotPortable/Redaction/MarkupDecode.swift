@@ -663,8 +663,10 @@ public enum MarkupDecode {
     /// `[NAME]` masks, NAME being letters, digits, `_` and `-` as rule names are), where each
     /// boundary of `a` (0 through `a.count`) is in `b`; nil for a boundary inside a replaced
     /// stretch. One pass from the start: after each run of masks, the text that follows (up to 16
-    /// characters, stopping at the next mask, or the end) must be found again in `a`. Nil when `b`
-    /// does not read that way, such as a mask kept over several lines.
+    /// characters, stopping at the next mask) must be found again in `a`, or, when it runs to the
+    /// end of `b`, must end `a`. Nil when `b` does not read that way, such as a mask kept over
+    /// several lines, or when a short stretch between two masks is found too early and the rest no
+    /// longer lines up.
     static func alignMasked(_ a: [Unicode.Scalar], _ b: [Unicode.Scalar]) -> [Int?]? {
         var map = [Int?](repeating: nil, count: a.count + 1)
         var i = 0, k = 0
@@ -686,6 +688,11 @@ public enum MarkupDecode {
             var to: Int? = nil
             if n == 0 {
                 to = a.count
+            } else if q + n == b.count {
+                // The rest of b is plain text: it ends a, so a short tail such as one "\n" is not
+                // found too early inside the masked stretch (pre-push review of 083f134).
+                let t = a.count - n
+                if t > from, a[t...].elementsEqual(b[q...]) { to = t }
             } else {
                 var j = from + 1
                 while j + n <= a.count {

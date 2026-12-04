@@ -393,5 +393,9 @@ final class MarkupDecodeTests: XCTestCase {
         XCTAssertNil(MarkupDecode.alignMasked(u("a\nb\nc"), u("a\n[X]\n[X]x")))
         XCTAssertNil(MarkupDecode.alignMasked(u("abc"), u("abd")))
         XCTAssertNil(MarkupDecode.alignMasked(u("abc"), u("")))
+        // A short tail that also occurs inside the masked stretch is matched at the end.
+        let pem = u("k -----BEGIN\nMII\n-----END\n")
+        let masked = u("k [PRIVATE_KEY]\n")
+        XCTAssertEqual(MarkupDecode.alignMasked(pem, masked)?[pem.count - 1] ?? nil, masked.count - 1)
     }
 }
