@@ -497,3 +497,28 @@ test("cheapshot_ledger text reports saved_real and percent_real when the binary 
     delete process.env.FAKE_SPLIT;
   }
 });
+
+// CHE-271: mode and session rows quote real savings too, falling back per row to saved and
+// percent on a binary whose rows carry no split.
+test("cheapshot_ledger mode and session rows report saved_real and percent_real when the rows have them", async () => {
+  process.env.FAKE_RAW = JSON.stringify({
+    runs: 3, inputs: 3, saved: 2700, percent: 90, saved_real: 1800, percent_real: 90,
+    modes: [{ mode: "image", runs: 3, inputs: 3, saved: 2700, percent: 90, saved_real: 1800, percent_real: 90 }],
+    sessions: [
+      { session: "sess-a", runs: 2, inputs: 2, saved: 1700, percent: 85, saved_real: 800, percent_real: 80 },
+      { session: null, runs: 1, inputs: 1, saved: 1000, percent: 100 },
+    ],
+  });
+  try {
+    const c = await connected();
+    const r = (await c.callTool({ name: "cheapshot_ledger", arguments: { by_mode: true, by_session: true } })) as ToolResult;
+    assert.equal(r.isError ?? false, false);
+    const text = r.content[0].text ?? "";
+    assert.match(text, /\n {2}image: 1800 tokens \(90%\) over 3 runs and 3 inputs/);
+    assert.match(text, /\n {2}"sess-a": 800 tokens \(80%\) over 2 runs and 2 inputs/);
+    // A row with no split (older binary) keeps saved and percent.
+    assert.match(text, /\n {2}\(untagged\): 1000 tokens \(100%\) over 1 runs and 1 inputs/);
+  } finally {
+    delete process.env.FAKE_RAW;
+  }
+});

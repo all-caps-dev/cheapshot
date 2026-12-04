@@ -116,14 +116,22 @@ public struct LedgerSummary: Codable, Equatable {
 /// would never have uploaded, an image row counts screenshots it genuinely would have.
 public struct LedgerModeSummary: Codable, Equatable {
     public var mode: String, runs: Int, inputs: Int, imageTokens: Int, textTokens: Int, saved: Int, redactions: Int, percent: Int
+    /// CHE-271: the same real split as the whole-ledger `savedReal` and `percentReal`, scoped to
+    /// this row: prompt_hook lines (text added beside a pasted image) are left out of both.
+    public var savedReal: Int, percentReal: Int
     enum CodingKeys: String, CodingKey {
         case mode, runs, inputs, saved, redactions, percent
         case imageTokens = "image_tokens"
         case textTokens = "text_tokens"
+        case savedReal = "saved_real"
+        case percentReal = "percent_real"
     }
-    public init(mode: String, runs: Int, inputs: Int, imageTokens: Int, textTokens: Int, saved: Int, redactions: Int, percent: Int) {
+    public init(mode: String, runs: Int, inputs: Int, imageTokens: Int, textTokens: Int, saved: Int, redactions: Int, percent: Int,
+                savedReal: Int? = nil, percentReal: Int? = nil) {
         self.mode = mode; self.runs = runs; self.inputs = inputs; self.imageTokens = imageTokens
         self.textTokens = textTokens; self.saved = saved; self.redactions = redactions; self.percent = percent
+        // No split given: every line counts as real.
+        self.savedReal = savedReal ?? saved; self.percentReal = percentReal ?? percent
     }
 }
 
@@ -132,14 +140,22 @@ public struct LedgerModeSummary: Codable, Equatable {
 /// attributed, and folding them into an arbitrary caller would be a lie.
 public struct LedgerSessionSummary: Codable, Equatable {
     public var session: String?, runs: Int, inputs: Int, imageTokens: Int, textTokens: Int, saved: Int, redactions: Int, percent: Int
+    /// CHE-271: the same real split as the whole-ledger `savedReal` and `percentReal`, scoped to
+    /// this row: prompt_hook lines (text added beside a pasted image) are left out of both.
+    public var savedReal: Int, percentReal: Int
     enum CodingKeys: String, CodingKey {
         case session, runs, inputs, saved, redactions, percent
         case imageTokens = "image_tokens"
         case textTokens = "text_tokens"
+        case savedReal = "saved_real"
+        case percentReal = "percent_real"
     }
-    public init(session: String?, runs: Int, inputs: Int, imageTokens: Int, textTokens: Int, saved: Int, redactions: Int, percent: Int) {
+    public init(session: String?, runs: Int, inputs: Int, imageTokens: Int, textTokens: Int, saved: Int, redactions: Int, percent: Int,
+                savedReal: Int? = nil, percentReal: Int? = nil) {
         self.session = session; self.runs = runs; self.inputs = inputs; self.imageTokens = imageTokens
         self.textTokens = textTokens; self.saved = saved; self.redactions = redactions; self.percent = percent
+        // No split given: every line counts as real.
+        self.savedReal = savedReal ?? saved; self.percentReal = percentReal ?? percent
     }
     public var label: String { session ?? "(untagged)" }
 }
@@ -241,6 +257,15 @@ public struct Ledger {
                              percentReal: realImg > 0 ? Int(Double(saved - alongside) / Double(realImg) * 100) : 0)
     }
 
+    /// CHE-271: real savings and their rate over a set of lines, prompt_hook lines (text added
+    /// beside a pasted image) left out of both, as in ``summary(days:)``. For the mode and session rows.
+    static func realSplit(_ rows: [LedgerEntry]) -> (saved: Int, percent: Int) {
+        let real = rows.filter { $0.via != "prompt_hook" }
+        let img = real.reduce(0) { $0 + $1.imageTokens }
+        let saved = real.reduce(0) { $0 + $1.saved }
+        return (saved, img > 0 ? Int(Double(saved) / Double(img) * 100) : 0)
+    }
+
     /// The same window split by mode, biggest saving first. Ties break on the mode name so the
     /// order is stable across runs.
     public func summaryByMode(days: Int? = nil) throws -> [LedgerModeSummary] {
@@ -249,13 +274,15 @@ public struct Ledger {
         return byMode.map { mode, rows in
             let img = rows.reduce(0) { $0 + $1.imageTokens }
             let saved = rows.reduce(0) { $0 + $1.saved }
+            let real = Ledger.realSplit(rows)
             return LedgerModeSummary(mode: mode, runs: rows.count,
                                      inputs: rows.reduce(0) { $0 + $1.inputs },
                                      imageTokens: img,
                                      textTokens: rows.reduce(0) { $0 + $1.textTokens },
                                      saved: saved,
                                      redactions: rows.reduce(0) { $0 + $1.redactions },
-                                     percent: img > 0 ? Int(Double(saved) / Double(img) * 100) : 0)
+                                     percent: img > 0 ? Int(Double(saved) / Double(img) * 100) : 0,
+                                     savedReal: real.saved, percentReal: real.percent)
         }.sorted { $0.saved != $1.saved ? $0.saved > $1.saved : $0.mode < $1.mode }
     }
 
@@ -272,13 +299,15 @@ public struct Ledger {
         return groups.map { session, rows in
             let img = rows.reduce(0) { $0 + $1.imageTokens }
             let saved = rows.reduce(0) { $0 + $1.saved }
+            let real = Ledger.realSplit(rows)
             return LedgerSessionSummary(session: session, runs: rows.count,
                                         inputs: rows.reduce(0) { $0 + $1.inputs },
                                         imageTokens: img,
                                         textTokens: rows.reduce(0) { $0 + $1.textTokens },
                                         saved: saved,
                                         redactions: rows.reduce(0) { $0 + $1.redactions },
-                                        percent: img > 0 ? Int(Double(saved) / Double(img) * 100) : 0)
+                                        percent: img > 0 ? Int(Double(saved) / Double(img) * 100) : 0,
+                                        savedReal: real.saved, percentReal: real.percent)
         }.sorted { $0.saved != $1.saved ? $0.saved > $1.saved : $0.label < $1.label }
     }
 

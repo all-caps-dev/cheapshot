@@ -246,6 +246,39 @@ final class LedgerViaTests: XCTestCase {
         XCTAssertFalse(r.out.contains("prompt_hook"))
     }
 
+    /// CHE-271: each --by-mode and --by-session row carries saved_real and percent_real too,
+    /// with the same rule as the flat totals: prompt_hook lines are left out of both.
+    func testLedgerJSONModeAndSessionRowsCarryRealSavings() async throws {
+        let ledger = Ledger(at: ledgerURL)
+        try ledger.append(LedgerEntry(mode: "image", inputs: 1, imageTokens: 1000, textTokens: 900, redactions: 0,
+                                      session: "a", via: "prompt_hook"))
+        try ledger.append(LedgerEntry(mode: "image", inputs: 1, imageTokens: 1000, textTokens: 100, redactions: 0,
+                                      session: "a", via: "read_hook"))
+        try ledger.append(LedgerEntry(mode: "pdf", inputs: 1, imageTokens: 1000, textTokens: 300, redactions: 0))
+        let r = await run(["--ledger", "--json", "--by-mode", "--by-session"])
+        XCTAssertEqual(r.code, 0, r.err)
+        let o = try json(r.out)
+        let modes = try XCTUnwrap(o["modes"] as? [[String: Any]])
+        let image = try XCTUnwrap(modes.first { $0["mode"] as? String == "image" })
+        XCTAssertEqual(image["saved"] as? Int, 1000)
+        XCTAssertEqual(image["percent"] as? Int, 50)
+        XCTAssertEqual(image["saved_real"] as? Int, 900)
+        XCTAssertEqual(image["percent_real"] as? Int, 90)
+        let pdf = try XCTUnwrap(modes.first { $0["mode"] as? String == "pdf" })
+        XCTAssertEqual(pdf["saved_real"] as? Int, 700)
+        XCTAssertEqual(pdf["percent_real"] as? Int, 70)
+
+        let sessions = try XCTUnwrap(o["sessions"] as? [[String: Any]])
+        let a = try XCTUnwrap(sessions.first { $0["session"] as? String == "a" })
+        XCTAssertEqual(a["saved"] as? Int, 1000)
+        XCTAssertEqual(a["percent"] as? Int, 50)
+        XCTAssertEqual(a["saved_real"] as? Int, 900)
+        XCTAssertEqual(a["percent_real"] as? Int, 90)
+        let untagged = try XCTUnwrap(sessions.first { $0["session"] is NSNull })
+        XCTAssertEqual(untagged["saved_real"] as? Int, 700)
+        XCTAssertEqual(untagged["percent_real"] as? Int, 70)
+    }
+
     // MARK: - Help
 
     func testHelpListsVia() async {

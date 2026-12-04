@@ -253,13 +253,17 @@ export function createServer(): McpServer {
       // from before the split prints neither, so fall back to saved and percent.
       const saved = s.saved_real ?? s.saved ?? 0;
       const percent = s.percent_real ?? s.percent ?? 0;
+      // Mode and session rows follow the same rule, row by row: a binary from before the split
+      // prints rows without saved_real and percent_real, so each falls back on its own.
+      const rowSaved = (m: Record<string, unknown>) => Number(m.saved_real ?? m.saved ?? 0);
+      const rowPercent = (m: Record<string, unknown>) => Number(m.percent_real ?? m.percent ?? 0);
       let text = `cheapshot saved ${saved} tokens (${percent}%) over ${s.runs ?? 0} runs and ${s.inputs ?? 0} inputs, ${window}.`;
       // An older binary ignores --by-mode and prints no `modes`, so the split is reported only
       // when it is really there rather than asserted from the flag.
       const modes = payload.modes as Array<Record<string, unknown>> | undefined;
       if (Array.isArray(modes) && modes.length > 0) {
         text += modes
-          .map((m) => `\n  ${String(m.mode ?? "?")}: ${Number(m.saved ?? 0)} tokens (${Number(m.percent ?? 0)}%) over ` +
+          .map((m) => `\n  ${String(m.mode ?? "?")}: ${rowSaved(m)} tokens (${rowPercent(m)}%) over ` +
                       `${Number(m.runs ?? 0)} runs and ${Number(m.inputs ?? 0)} inputs`)
           .join("");
       }
@@ -273,8 +277,8 @@ export function createServer(): McpServer {
       const sessions = payload.sessions as Array<Record<string, unknown>> | undefined;
       if (Array.isArray(sessions) && sessions.length > 0) {
         text += "\nby session:" + sessions
-          .map((m) => `\n  ${m.session == null ? "(untagged)" : quoteSessionId(String(m.session))}: ${Number(m.saved ?? 0)} tokens ` +
-                      `(${Number(m.percent ?? 0)}%) over ${Number(m.runs ?? 0)} runs and ${Number(m.inputs ?? 0)} inputs`)
+          .map((m) => `\n  ${m.session == null ? "(untagged)" : quoteSessionId(String(m.session))}: ${rowSaved(m)} tokens ` +
+                      `(${rowPercent(m)}%) over ${Number(m.runs ?? 0)} runs and ${Number(m.inputs ?? 0)} inputs`)
           .join("");
       }
       return { content: [{ type: "text", text }], structuredContent: payload };

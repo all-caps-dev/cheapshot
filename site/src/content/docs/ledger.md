@@ -164,8 +164,9 @@ model; the text beside them saves nothing. `--ledger --json` therefore carries t
 `saved` and `percent` keep their meaning (every line). The plain `--ledger` text adds a
 `prompt_hook` row only when such a line exists. The status line segment and the MCP
 `cheapshot_ledger` text quote `saved_real` and `percent_real`, and fall back to `saved` and
-`percent` on a binary from before the split. The `--by-mode` and `--by-session` rows still count
-every line.
+`percent` on a binary from before the split. Each `--by-mode` and `--by-session` row in
+`--json` carries its own `saved_real` and `percent_real`, by the same rule, and the MCP text
+rows quote them; `saved` and `percent` on a row still count every line.
 
 ## Migrating from 0.4.x
 
