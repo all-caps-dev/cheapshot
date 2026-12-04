@@ -7,7 +7,8 @@ public struct CLIIO {
     public var out: (String) -> Void
     public var err: (String) -> Void
     /// Assigning it after init clears `readStdinData`, so overriding it on a copy of `standard`
-    /// still feeds the runner this String (didSet does not run during init).
+    /// still feeds the runner this String (didSet does not run during init). Order matters: to set
+    /// both on a value, set `readStdin` first and `readStdinData` after, or the raw reader is dropped.
     public var readStdin: () -> String { didSet { readStdinData = nil } }
     /// Raw stdin bytes for `--text -` (CHE-357). When set, the runner decodes them the way it
     /// decodes a file (UTF-8, or UTF-16 with a byte order mark) and fails on bytes neither
