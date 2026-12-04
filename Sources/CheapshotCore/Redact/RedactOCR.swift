@@ -6,12 +6,13 @@ import CheapshotPortable
 struct RedactOCR {
     /// The checked layout read at the floor: the page the text output shows (engine preflight).
     var checked: (CGImage, Float) throws -> OCR.CheckedLayout
-    /// Masker's three passes over an image: risky boxes plus the most lines one pass saw.
+    /// Masker's three passes over an image, with the CHE-152 floor read: risky boxes plus the
+    /// most lines one pass saw.
     var scan: (CGImage, Redactor, Float) throws -> Masker.Scan
 
     /// `checked` reuses Masker's Vision source, so the OCR caller table (OCRCallerPinTests)
     /// gains no new call site.
     static let live = RedactOCR(
         checked: Masker.OCRSource.vision.checked,
-        scan: { try Masker.scan(in: $0, redactor: $1, minConfidence: $2) })
+        scan: { try Masker.scan(in: $0, redactor: $1, minConfidence: $2, floorRead: true) })
 }

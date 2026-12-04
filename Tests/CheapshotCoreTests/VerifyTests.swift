@@ -233,6 +233,38 @@ final class VerifyTests: XCTestCase {
         }
     }
 
+    /// CHE-152 in the re-read (review finding): when a pass holds a line under the floor, the
+    /// floor page is read and its hits come back; when no line is under the floor it is never
+    /// read; and without `floorRead` the scan stays `findBoxes`.
+    func testScanWithFloorReadReadsTheFloorPageOnlyWhenALineIsUnderTheFloor() throws {
+        let image = try Self.background()
+        let floor = RedactDefaults.minConfidence
+        let faint = RenderedLine(n: 1, text: "zz zzz", bbox: CGRect(x: 30, y: 14, width: 50, height: 12), confidence: 0.1, fenced: false)
+        let clear = RenderedLine(n: 1, text: "hello there", bbox: CGRect(x: 30, y: 14, width: 80, height: 12), confidence: 0.95, fenced: false)
+        let hit = RenderedLine(n: 2, text: "contact \(Self.fakeMail)", bbox: CGRect(x: 10, y: 60, width: 200, height: 14),
+                               confidence: 0.95, fenced: false)
+        var floorCalls = 0
+        func source(_ layout: RenderedLine) -> Masker.OCRSource {
+            Masker.OCRSource(checked: { _, _ in OCR.CheckedLayout(lines: [], retried: false, screenshotLike: true, thin: false) },
+                             layout: { _ in [layout] }, plain: { _, _ in [] },
+                             bandedLayout: { _ in [] }, bandedPlain: { img, _ in OCRResult(lines: [], width: img.width, height: img.height) },
+                             floor: { _, _ in floorCalls += 1; return [hit] },
+                             mainFloor: { _, _ in XCTFail("no bands on this image"); return [] })
+        }
+        let plain = try Masker.scan(in: image, redactor: Redactor(), minConfidence: floor, ocr: source(faint))
+        XCTAssertEqual(plain.boxes, try Masker.findBoxes(in: image, redactor: Redactor(), minConfidence: floor,
+                                                          textOutput: [], ocr: source(faint)))
+        XCTAssertEqual(floorCalls, 0)
+
+        let read = try Masker.scan(in: image, redactor: Redactor(), minConfidence: floor, ocr: source(faint), floorRead: true)
+        XCTAssertEqual(floorCalls, 1)
+        XCTAssertTrue(read.boxes.contains { $0.reason == .redacted && $0.rect.intersects(hit.bbox) }, "\(read.boxes)")
+        XCTAssertFalse(plain.boxes.contains { $0.rect.intersects(hit.bbox) })
+
+        _ = try Masker.scan(in: image, redactor: Redactor(), minConfidence: floor, ocr: source(clear), floorRead: true)
+        XCTAssertEqual(floorCalls, 1, "no line under the floor, no floor read")
+    }
+
     // MARK: - Live (Vision)
 
     static let fakeMail = "jane.doe" + "@example.com"

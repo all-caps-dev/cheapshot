@@ -138,17 +138,32 @@ public enum Masker {
         public init(boxes: [MaskBox], lineCount: Int) { self.boxes = boxes; self.lineCount = lineCount }
     }
 
-    /// The same passes and union as `findBoxes`, with the line count. `boxes` equals what
-    /// `findBoxes` returns for the same image and source.
-    public static func scan(in image: CGImage, redactor: Redactor, minConfidence: Float) throws -> Scan {
-        try scan(in: image, redactor: redactor, minConfidence: minConfidence, ocr: .vision)
+    /// The same passes and union as `findBoxes`, with the line count. With `floorRead` false,
+    /// `boxes` equals what `findBoxes` returns for the same image and source.
+    ///
+    /// `floorRead` (Verify, CHE-67) adds the read `settle` makes before a round may end (CHE-152):
+    /// when a pass holds a line under the floor, that line can reorder the page or break a run at
+    /// confidence 0, so the image's text output page is read at the floor and the same passes are
+    /// read again with it, plus main's unbanded page on an image taller than one band (as mask's
+    /// second phase does). It only adds boxes.
+    public static func scan(in image: CGImage, redactor: Redactor, minConfidence: Float, floorRead: Bool = false) throws -> Scan {
+        try scan(in: image, redactor: redactor, minConfidence: minConfidence, ocr: .vision, floorRead: floorRead)
     }
 
-    static func scan(in image: CGImage, redactor: Redactor, minConfidence: Float, ocr: OCRSource) throws -> Scan {
+    static func scan(in image: CGImage, redactor: Redactor, minConfidence: Float, ocr: OCRSource,
+                     floorRead: Bool = false) throws -> Scan {
         let sets = try passes(image, ocr: ocr)
         let counts = sets.flatMap { [$0.layout.count] + $0.plain.map(\.count) }
-        return Scan(boxes: union(sets, textOutput: [], redactor: redactor, minConfidence: minConfidence),
-                    lineCount: counts.max() ?? 0)
+        var boxes = union(sets, textOutput: [], redactor: redactor, minConfidence: minConfidence)
+        if floorRead, sets.contains(where: { set in
+            set.layout.contains(where: { $0.confidence < minConfidence })
+                || set.plain.contains(where: { $0.contains { $0.confidence < minConfidence } }) }) {
+            let read = union(sets, textOutput: try ocr.floor(image, minConfidence), redactor: redactor, minConfidence: minConfidence)
+            let extra = Bands.plan(height: image.height).isEmpty ? []
+                : renderedBoxes(try ocr.mainFloor(image, minConfidence), redactor: redactor, minConfidence: minConfidence)
+            boxes = extra.isEmpty ? read : dedupe(read + extra)
+        }
+        return Scan(boxes: boxes, lineCount: counts.max() ?? 0)
     }
 
     /// One set of confidence-0 passes: the layout pass, then plain recognition with and without

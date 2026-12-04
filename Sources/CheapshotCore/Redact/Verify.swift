@@ -4,6 +4,8 @@
 //   19. Verify decodes the encoded bytes. A painted rectangle that is not black in those bytes is
 //       verify_failed at once, before any OCR.
 //   20. A re-read hit counts as covered only by a rectangle that passed that pixel proof.
+//       The re-read is Masker's passes plus its CHE-152 floor read (`RedactOCR.live`), so a faint
+//       line inside paint cannot hide a hit the text output page would show.
 //   21. The decoded image must be the canvas size, with exactly one frame.
 //
 // Known gap, left to the engine (CHE-68): a re-read that comes back blank (a cold Vision) returns
