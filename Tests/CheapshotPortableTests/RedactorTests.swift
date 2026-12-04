@@ -683,4 +683,21 @@ final class RedactorTests: XCTestCase {
         XCTAssertEqual(out.text, "x [T] y")
         XCTAssertLessThan(took, 2, "widening one hit across a 16,000-mark Character took \(took) s")
     }
+
+    /// CHE-250 review: a very long b64token run after `Bearer` overflowed ICU's stack in the
+    /// counted `{16,}` loop, the match failed in silence, and every later Bearer token leaked.
+    /// Here in the portable suite, not CheapshotCoreTests, so the Linux and Windows lanes pin it
+    /// too: the overflow is in ICU, not macOS (CHE-250 second review).
+    func testLongBearerRunDoesNotStopLaterBearer() {
+        let m = "AbCdEfGhIjKl" + "MnOp/QrStUv+WxYz0123=="
+        for n in [400_000, 2_000_000] {
+            // A long token run, and (Fable re-review) a long `=` run after a token: an unbounded
+            // `=*` kept one frame per `=` and failed the same way.
+            for head in ["Authorization: Bearer " + String(repeating: "aB3/x+9Z", count: n / 8),
+                         "Authorization: Bearer abcdefghijklmnop" + String(repeating: "=", count: n)] {
+                let out = Redactor().redact(head + "\nAuthorization: Bearer " + m).text
+                XCTAssertTrue(out.hasSuffix("\nAuthorization: [BEARER]"), "at \(n): \(out.suffix(60))")
+            }
+        }
+    }
 }

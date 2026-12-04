@@ -638,8 +638,18 @@ public enum Pipeline {
         case image, pdf, text
     }
 
+    /// A symlink is typed by what it points at, through any chain of links (CHE-253): the link's
+    /// own name says nothing about the file, so `shot.png -> notes.txt` is text. Only a path that
+    /// is itself a link is resolved: any other path, existing or not, goes by its own name, so a
+    /// dot path (`docs.md/.`) never borrows the name of the folder it points into. A dangling
+    /// link cannot be resolved and also goes by its own name; the read then fails as not found.
     public static func kind(ofPath path: String) -> InputKind? {
-        let ext = (path as NSString).pathExtension.lowercased()
+        var name = path
+        // attributesOfItem does not follow a final link, so this asks about the path itself.
+        if (try? FileManager.default.attributesOfItem(atPath: path))?[.type] as? FileAttributeType == .typeSymbolicLink {
+            name = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        }
+        let ext = (name as NSString).pathExtension.lowercased()
         guard !ext.isEmpty, let type = UTType(filenameExtension: ext) else { return nil }
         if type.conforms(to: .pdf) { return .pdf }
         if type.conforms(to: .image) { return .image }
