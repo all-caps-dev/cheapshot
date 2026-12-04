@@ -462,6 +462,14 @@ final class FlatPDFCheckTests: XCTestCase {
         // No catalog, or no page.
         XCTAssertEqual(FlatPDFCheck.check(Self.edit(pdf, "/Type /Catalog", "/Type /Pages")), [.incomplete])
         XCTAssertEqual(FlatPDFCheck.check(Self.edit(pdf, "/Type /Page /", "/Type /Pages /")), [.incomplete])
+        // A /Type in the trailer dictionary is not an object's own type (pre-push review): a
+        // file whose only page or catalog is spelled there is still missing it.
+        let noPage = Self.edit(pdf, "/Type /Page /", "/Type /Pages /")
+        XCTAssertTrue(FlatPDFCheck.check(Self.edit(noPage, "trailer\n<<", "trailer\n<< /Type /Page /MediaBox [0 0 612 792]"))
+                        .contains(.incomplete))
+        let noCatalog = Self.edit(pdf, "/Type /Catalog", "/Type /Pages")
+        XCTAssertTrue(FlatPDFCheck.check(Self.edit(noCatalog, "trailer\n<<", "trailer\n<< /Type /Catalog"))
+                        .contains(.incomplete))
         // The end marker may be followed by one end-of-line.
         XCTAssertEqual(FlatPDFCheck.check(Self.edit(pdf, "%%EOF\n", "%%EOF\r\n")), [])
         XCTAssertEqual(FlatPDFCheck.check(Self.edit(pdf, "%%EOF\n", "%%EOF")), [])

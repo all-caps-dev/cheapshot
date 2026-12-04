@@ -155,7 +155,11 @@ public enum FlatPDFCheck {
         var tail = 0
         // Only an object's own top-level /Type counts toward "has a catalog and a page" (CHE-416):
         // a nested << /Type /Page >> inside the catalog is not a page.
+        // Tokens count only inside an object opened by "obj": the trailer dictionary's /Type is
+        // not a page or a catalog (pre-push review).
+        var inObject = false
         func endObject() {
+            guard inObject else { return }
             if let type = ownType(objectTokens) { types.insert(type) }
             if pageLacksGoodMediaBox(objectTokens) { add(.badMediaBox) }
         }
@@ -199,6 +203,13 @@ public enum FlatPDFCheck {
                 endObject()
                 objectTokens = []
                 hadStream = false
+                inObject = word == "obj"
+            case "xref", "trailer":
+                // The tail is not an object: close any object left open and stop counting.
+                endObject()
+                objectTokens = []
+                hadStream = false
+                inObject = false
             case "stream":
                 // One stream per object: a second one would reuse this dictionary and its skip.
                 guard !hadStream, let body = streamBody(b, after: i, dictionary: objectTokens) else {
