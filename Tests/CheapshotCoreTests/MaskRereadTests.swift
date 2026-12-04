@@ -459,7 +459,9 @@ final class MaskRereadTests: XCTestCase {
         script.phantom = OCRLine(text: "zz zzz zz", bbox: CGRect(x: -50, y: 12, width: 40, height: 12),
                                  confidence: 0.1, cellWidth: 9, cellVariation: 0.5)
         script.phantomHome = mail.bbox
-        XCTAssertThrowsError(try run(script, Redactor()), "a box with no area inside the image must not read as painted")
+        assertUnconfirmed("the masked copy still showed risky text after \(Masker.maxRounds) rounds; nothing was written") {
+            try run(script, Redactor())
+        }
     }
 
     /// Clipped exactly as `rereadProvesNothing` clips (CHE-220): a fresh box with no area inside
