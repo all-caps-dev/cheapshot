@@ -115,9 +115,10 @@ if ! path=$(printf '%s' "$input" | jq -r '.tool_input.file_path // empty'); then
   [ "${CHEAPSHOT_PASSTHROUGH:-0}" = "1" ] && exit 0
   # Byte-wise (LC_ALL=C, so a non-UTF-8 name still matches and case folding is ASCII), with any
   # JSON whitespace around the colon and line breaks flattened. Only a clean no-match (exit 1)
-  # passes: a grep error denies too (Neon review).
-  printf '%s' "$input" | LC_ALL=C tr '\r\n\t' '   ' \
-    | LC_ALL=C /usr/bin/grep -Eiq '"file_path"[[:space:]]*:[[:space:]]*"([^"\\]|\\.)*\.(png|jpe?g|webp|gif|heic|heif|tiff?|bmp|pdf)"'
+  # passes: a grep error denies too (Neon review), and so does a tr error, which would otherwise
+  # hand grep empty input and a clean no-match (PR #172 bot review).
+  flat=$(printf '%s' "$input" | LC_ALL=C tr '\r\n\t' '   ') || flat='"file_path":"x.png"'
+  printf '%s' "$flat" | LC_ALL=C /usr/bin/grep -Eiq '"file_path"[[:space:]]*:[[:space:]]*"([^"\\]|\\.)*\.(png|jpe?g|webp|gif|heic|heif|tiff?|bmp|pdf)"'
   if [ $? -ne 1 ]; then
     echo "cheapshot: jq failed while reading the hook input, so the Read was denied." >&2
     printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot could not parse this Read, so it was denied. Tell the user; do not retry another way."},"systemMessage":"cheapshot: jq failed while reading the hook input, so the Read was denied. See the hook'"'"'s stderr."}'
@@ -760,7 +761,20 @@ case "$code" in 124) out_of_time hook ;; 125) out_of_time binary ;; esac
 [ "$code" = 0 ] || failed "could not read $path (exit $code)."
 
 ed_none=1   # exit 0: stderr holds no error for err_detail to quote
-printf '%s' "$out" | jq -e '.results | type == "array"' >/dev/null 2>&1 || failed "unreadable output for $path."
+# A broken jq must deny, not reach failed, which passes a PDF as pixels outside strict mode (PR
+# #172 bot review). jq gives the same exit (5) for non-JSON input and for its own errors, so on
+# any error the same filter runs on a known-good sample: if that works, the binary's output was
+# bad (failed, as before); if it fails too, jq is broken and the Read is denied.
+printf '%s' "$out" | jq -e '.results | type == "array"' >/dev/null 2>&1
+case $? in
+  0) ;;
+  1) failed "unreadable output for $path." ;;
+  *) printf '%s' '{"results":[]}' | jq -e '.results | type == "array"' >/dev/null 2>&1 \
+       && failed "unreadable output for $path."
+     deny "cheapshot read $path but could not check its output, so the Read was denied. Tell the user; do not retry another way." \
+          "cheapshot: jq failed while checking the read of $path, so the Read was denied."
+     exit 0 ;;
+esac
 
 # CHE-396: empty text from a failing jq would pass a PDF or a blank-OCR image as pixels: deny.
 if ! text=$(printf '%s' "$out" | jq -r '[.results[] | .text // empty] | join("\n")' 2>/dev/null); then
