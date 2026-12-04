@@ -61,7 +61,7 @@ The tag-block refusal at `0072ec9` also refuses the England, Scotland and Wales 
 U+1F3F4 plus tag characters; the commit documents this as a known limitation and says it fails
 closed (OutputNaming.swift:116-118 at `0072ec9`). The current tree removes that limitation: it accepts
 well-formed RGI flag tag sequences and keeps the tag block in `fold` (OutputNaming.swift:116-118,
-165-183, 243-250; OutputNamingTests.swift:652-668), so a name holding one of those flags now redacts.
+165-183, 243-250; OutputNamingTests.swift:652-668), so a name holding one of those flags is now accepted by the redact parser (redact itself still exits 2).
 
 ## Correctness risks
 
@@ -103,7 +103,7 @@ well-formed RGI flag tag sequences and keeps the tag block in `fold` (OutputNami
 4. **`--out-dir` accepts U+2028 and U+2029 while a file name refuses them (low, pre-existing).**
    `containsRefusedCharacter` does not refuse the line and paragraph separators
    (OutputNaming.swift:143-145 at `0072ec9`), while `isBadName` does (OutputNaming.swift:130 at
-   `0072ec9`). Failure scenario, once redact is wired (today it exits 2 after parsing):
+   `0072ec9`). Failure scenario, once redact is wired (today `redact` is refused at `Options.swift:190` before this parser runs):
    `redact --out-dir "/tmp/out\u{2028}" a.png` passes the CLI guard
    (Options.swift:513-515 at `0072ec9`) and the `wrote:` line contains a raw U+2028; some viewers
    treat it as a line break, so the line can look split. It cannot inject an ASCII newline, so this
