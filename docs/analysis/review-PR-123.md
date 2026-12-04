@@ -19,8 +19,9 @@ Read can wait past the hook timeout, and what happens with a binary older than `
 **TLDR:** The design is fail-safe on a steady clock. The wait is capped at 20 s inside the 30 s
 image budget and never moves the hook's deadline; a stale, dead, malformed or linked pid file is
 ignored; and an older binary falls back to the old PNG read. The one way past the 120 s hook
-timeout is a reused pid plus a large backward wall-clock step during the wait, because the wait's
-only bound is the wall clock (measured with a fake clock; theoretical in practice). The other
+timeout is a reused pid plus a backward wall-clock step during the wait (about 90 s for an image,
+only about 20 s for a PDF, whose 100 s deadline is wall-clock too), because the wait's only bound is
+the wall clock (measured with a fake clock; theoretical in practice). The other
 residual risks are latency: a reused pid costing an unneeded 20 s wait, a wrapper pid that dies
 while the warm-up keeps running, and two hooks racing to start two warm-ups.
 
@@ -133,11 +134,16 @@ documented update-together caveat (`CHANGELOG.md:60`).
    binary's own read budget is monotonic (`VisionGate.swift:96-97`), so it backstops the read after
    the wait, but nothing backstops the wait. With the real warm-up the stretch is harmless, since
    that run ends by 62 s after its start (`WarmUpTests.swift:71-79`) and the Read then proceeds.
-   With a reused pid that stays alive, a line up to 89 s old and a backward step of roughly 90 s or
-   more inside the 20 s window (the wait then lasts 20 s plus the step, and the read after it up to
-   the 10 s left on the deadline), the hook can pass the 120 s timeout, and Claude Code then runs
-   the Read raw. Both conditions together are very unlikely; this is the only path found from the wait
-   to a pass-through.
+   For an image, with a reused pid that stays alive, a line up to 89 s old and a backward step of
+   roughly 90 s or more inside the 20 s window (the wait then lasts 20 s plus the step, and the read
+   after it up to the 10 s left on the deadline), the hook can pass the 120 s timeout, and Claude
+   Code then runs the Read raw. A PDF needs far less: it keeps the same 20 s wait (`warm_wait` is
+   set from the image budget, `cheapshot-read.sh:79`) but its deadline is the wall-clock
+   `start + 100` (`cheapshot-read.sh:119`), and the watchdog and the read budget both count down
+   from `date +%s`. A backward step of about 20 s during the wait therefore lets a slow PDF read run
+   past 120 s. The reused pid is still needed for the wait itself to stretch, but the step size that
+   matters for a PDF is about 20 s, not 90 s. Both conditions together remain unlikely; these are the
+   only paths found from the wait to a pass-through.
 
 ## Test gaps
 
@@ -208,7 +214,7 @@ documented update-together caveat (`CHANGELOG.md:60`).
 **Verdict: sound with follow-ups.** The wait is bounded inside the budget and cannot reach the
 120 s hook timeout on a steady clock, the pid file fails safe on every malformed, stale or dead
 entry, the fallback for an older binary preserves the old behaviour, and no path lets pixels
-through because of the wait except the unlikely pairing of a reused pid and a large backward clock
-step (risk 7). The follow-ups are latency and robustness: a reused pid can cost an unneeded 20 s,
+through because of the wait except the unlikely pairing of a reused pid and a backward clock step
+(about 90 s for an image, about 20 s for a PDF; risk 7). The follow-ups are latency and robustness: a reused pid can cost an unneeded 20 s,
 a killed wrapper can end the wait early, racing hooks can start two warm-ups, and the wait should
 also count its sleeps. Add the missing skip-path tests before the next change to this hook.

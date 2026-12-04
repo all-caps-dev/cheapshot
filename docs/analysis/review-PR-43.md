@@ -185,5 +185,3 @@ The gate is fail closed, the parse is correct on pre-release, missing, unparseab
 values, POSIX sh portability is preserved, and both sides of the 0.6.1 cut are tested. No path
 redacts or paints less than main. The one unsafe direction is the documented PATH limit, which is
 narrow and needs a binary change to close; the rest are message-quality and coverage follow-ups.
-
-Verify command: `test -s docs/analysis/review-PR-43.md && test "$(grep -c '^## ' docs/analysis/review-PR-43.md)" -ge 5`
