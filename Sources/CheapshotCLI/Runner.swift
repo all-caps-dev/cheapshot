@@ -224,13 +224,21 @@ public enum CLI {
                 let dir = Ledger.defaultTSVDirectory(home: io.home)
                 // "imported 0" on its own could not tell an earlier migrate from an empty or
                 // missing TSV directory, and only the second is worth retrying after a restore.
-                guard !FileManager.default.fileExists(atPath: l.migrationMarker.path) else {
+                guard !l.isMigrated(from: dir) else {
                     io.out("cheapshot: ledger already migrated from \(dir.path) (marker \(l.migrationMarker.path))\n")
                     return 0
                 }
-                let n = try l.migrate(fromTSVDirectory: dir)
+                let r = try l.migrateReport(fromTSVDirectory: dir)
+                let n = r.imported
                 io.out("cheapshot: imported \(n) ledger line(s) into \(l.url.path)\n")
-                if n == 0 {
+                // CHE-332: a rerun after an import that stopped part way finishes it; say what it skipped.
+                if r.alreadyPresent > 0 {
+                    io.out("cheapshot: \(r.alreadyPresent) line(s) were already in the ledger from an earlier import and were not added again\n")
+                }
+                if r.dropped > 0 {
+                    io.out("cheapshot: \(r.dropped) TSV line(s) did not parse and were skipped\n")
+                }
+                if n == 0 && r.alreadyPresent == 0 {
                     let why = FileManager.default.fileExists(atPath: dir.path) ? "no TSV lines found in" : "no TSV directory at"
                     io.out("cheapshot: \(why) \(dir.path); nothing marked, run --migrate again after restoring them\n")
                 }

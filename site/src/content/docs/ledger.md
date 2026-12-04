@@ -147,6 +147,10 @@ file, `migrated-tsv.json`, next to the ledger so a later `--migrate` is a no-op.
 Only a real import writes the marker, so running `--migrate` before the old
 files exist does not lock out a later one.
 
+If an import stops part way (a full disk, say), run `--migrate` again: it
+skips every line already in the ledger, says how many, and adds only the rest.
+TSV lines that do not parse are skipped and counted in the output.
+
 ## PDF savings are estimates
 
 For a PDF, the ledger counts what an agent would have paid to read each page as
