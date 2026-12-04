@@ -458,9 +458,11 @@ public enum CookieChain {
     /// Swift: rule 15 (CHE-146 item 4b), JSON values, over the given cues (sorted by start, as
     /// ``withAssignmentCues(_:_:)`` and ``sourceCues(in:)`` return them): two readings, unioned
     /// (15d). The first is rule 15 as it first landed; the second adds 15e's widenings. Each
-    /// only adds, so the second can never cost a value the first masked.
+    /// only adds, so the second can never cost a value the first masked. CHE-474 adds a third,
+    /// 15f (`loose`), unioned the same way.
     private static func jsonRanges(_ u: [UInt16], _ cues: [Cue]) -> [NSRange] {
-        union(jsonPass(u, cues, widened: false), jsonPass(u, cues, widened: true))
+        union(union(jsonPass(u, cues, widened: false), jsonPass(u, cues, widened: true)),
+              jsonPass(u, cues, widened: true, loose: true))
     }
 
     /// Swift: one reading of rule 15. Inside a cue's region, a pair whose value opens with `{`
@@ -469,7 +471,9 @@ public enum CookieChain {
     /// starts there, so every unit is read a constant number of times. `widened` (15e): a value
     /// that runs past later cues leaves this cue reading on to the next cue past the value, so
     /// a cue inside a JSON string (`a={"h":"Cookie: "}`) never takes over the region.
-    private static func jsonPass(_ u: [UInt16], _ cues: [Cue], widened: Bool) -> [NSRange] {
+    /// `loose` (15f, CHE-474, with `widened`): a pair may also start right after a `"`
+    /// (`a="b"p={...}`), and ``jsonValue`` takes looser openings.
+    private static func jsonPass(_ u: [UInt16], _ cues: [Cue], widened: Bool, loose: Bool = false) -> [NSRange] {
         let n = u.count
         var out: [NSRange] = []
         var pos = 0
@@ -480,7 +484,8 @@ public enum CookieChain {
             while p < limit, !regionCloses(u, cue, at: p) {
                 // 15a: a pair may start at the region start or after `;`, `,` or inline WS.
                 let atBoundary = p == cue.end || u[p - 1] == semi || u[p - 1] == comma || isInlineWS(u[p - 1])
-                if atBoundary, let (m, v, e) = jsonValue(u, cue, at: p, limit: limit, widened: widened) {
+                    || (loose && u[p - 1] == dq)
+                if atBoundary, let (m, v, e) = jsonValue(u, cue, at: p, limit: limit, widened: widened, loose: loose) {
                     // 15c: drop trailing inline WS (an unbalanced value cut at `;` or a quote),
                     // and skip a value with nothing in it but brackets and punctuation (`{}`).
                     var b = e
@@ -521,15 +526,18 @@ public enum CookieChain {
     }
 
     /// Swift: how a JSON pair's value opened before its bracket: bare, after `"`, or (15e only)
-    /// after an escaped `\"`.
-    private enum JSONOpener { case bare, quote, escapedQuote }
+    /// after an escaped `\"`, or (15f only) after `'`.
+    private enum JSONOpener { case bare, quote, escapedQuote, singleQuote }
 
     /// Swift: 15a, a pair at `p` whose value is JSON: 1 to 256 name units, inline WS, `=` not
     /// followed by `=`, inline WS, an optional `"`, then `{` or `[`. `widened` (15e) also takes
     /// an escaped `\"` in place of the `"`, and express's `j:` prefix before the bracket.
     /// Returns where the mask starts (the bracket, or the `j` of `j:`), the bracket, and the
     /// value's end (15b), or nil when the pair is not there.
-    private static func jsonValue(_ u: [UInt16], _ cue: Cue, at p: Int, limit: Int, widened: Bool) -> (Int, Int, Int)? {
+    /// `loose` (15f, CHE-474) also takes a `'` opener, and inline WS after the opening quote
+    /// and after `j:`.
+    private static func jsonValue(_ u: [UInt16], _ cue: Cue, at p: Int, limit: Int, widened: Bool,
+                                  loose: Bool = false) -> (Int, Int, Int)? {
         let n = u.count
         func isOpen(_ i: Int) -> Bool { i < limit && (u[i] == 0x7B || u[i] == 0x5B) }
         var j = p
@@ -545,15 +553,23 @@ public enum CookieChain {
             return (j, j, jsonEnd(u, cue, from: j, opener: .quote, widened: false))
         }
         var opener = JSONOpener.bare
+        // 15f: inline WS skipped after an opening quote and after `j:`; 15e skips none.
+        func gap(_ i: Int) -> Int {
+            var k = i
+            if loose { while k < limit, isInlineWS(u[k]) { k += 1 } }
+            return k
+        }
         // `j:` may follow the quote: `"j:{`. A quote or `j:` counts only with a bracket after it.
-        func opensAt(_ i: Int) -> Bool { isOpen(i) || (i + 2 < limit && u[i] == 0x6A && u[i + 1] == 0x3A && isOpen(i + 2)) }
-        if j + 1 < limit, u[j] == dq, opensAt(j + 1) {
-            opener = .quote; j += 1
-        } else if j + 2 < limit, u[j] == backslash, u[j + 1] == dq, opensAt(j + 2) {
-            opener = .escapedQuote; j += 2
+        func opensAt(_ i: Int) -> Bool { isOpen(i) || (i + 2 < limit && u[i] == 0x6A && u[i + 1] == 0x3A && isOpen(gap(i + 2))) }
+        if j + 1 < limit, u[j] == dq, opensAt(gap(j + 1)) {
+            opener = .quote; j = gap(j + 1)
+        } else if j + 2 < limit, u[j] == backslash, u[j + 1] == dq, opensAt(gap(j + 2)) {
+            opener = .escapedQuote; j = gap(j + 2)
+        } else if loose, j + 1 < limit, u[j] == sq, opensAt(gap(j + 1)) {
+            opener = .singleQuote; j = gap(j + 1)
         }
         let m = j
-        if !isOpen(j), opensAt(j) { j += 2 }
+        if !isOpen(j), opensAt(j) { j = gap(j + 2) }
         guard isOpen(j) else { return nil }
         return (m, j, jsonEnd(u, cue, from: j, opener: opener, widened: true))
     }
@@ -572,6 +588,8 @@ public enum CookieChain {
             j += 1
         } else if opener == .escapedQuote, j + 1 < n, u[j] == backslash, u[j + 1] == dq {
             j += 2
+        } else if opener == .singleQuote, j < n, u[j] == sq {
+            j += 1
         }
         if j < n, cue.bareWord, isWS(u[j]) { return true }
         func hardEnd(_ k: Int) -> Bool { k >= n || isLineBreak(u[k]) || u[k] == semi || quoteCloses(u, cue, at: k) }

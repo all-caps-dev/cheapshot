@@ -1143,6 +1143,20 @@ final class CookieChainTests: XCTestCase {
         XCTAssertEqual(redact("Cookie: prefs=j:{}; t=1"), "Cookie: prefs=j:{}; t=1")
     }
 
+    /// CHE-474 (review of CHE-408): 15f, a third reading. A JSON value in single quotes, one
+    /// with a space after its opening `"` or after `j:`, and a pair glued to a quoted value
+    /// (`a="b"p={...}`) are masked; the other readings did not see them.
+    func testJSONValueLooseOpenings() {
+        let json = #"{"sid":""# + S + #""}"#
+        XCTAssertEqual(redact("Cookie: prefs='\(json)'; t=1"), "Cookie: prefs='[SECRET]'; t=1")
+        XCTAssertEqual(redact("Cookie: prefs=\" \(json)\"; t=1"), "Cookie: prefs=\" [SECRET]\"; t=1")
+        XCTAssertEqual(redact("Cookie: a=\"b\"p=\(json); t=1"), "Cookie: a=\"b\"p=[SECRET]; t=1")
+        XCTAssertEqual(redact("Cookie: prefs=j: \(json); t=1"), "Cookie: prefs=[SECRET]; t=1")
+        // Nothing to mask: brackets only, or no bracket after the opening.
+        XCTAssertEqual(redact("Cookie: prefs='{}'; t=1"), "Cookie: prefs='{}'; t=1")
+        XCTAssertEqual(redact("Cookie: prefs=' x'; t=1"), "Cookie: prefs=' x'; t=1")
+    }
+
     /// Swift: a cue inside a JSON string does not take over the region (PR #135 review, N1-1):
     /// a value that runs past later cues leaves the outer cue reading to its own region end.
     func testJSONCueInsideAStringKeepsTheOuterRegion() {
