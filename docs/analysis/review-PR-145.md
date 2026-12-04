@@ -76,8 +76,10 @@ partial redaction can reach the model.
    `notAFile`** (`Pipeline.swift:679`). When `textFiles` is false, `Pipeline.read`
    sets `kind = nil` for a text name, so the name goes straight to the image decoder
    (`Pipeline.swift:696-702`) and the FIFO/socket check at `Pipeline.swift:727` never
-   runs. It does not hang: measured, `cheapshot --no-text-files pipe.txt` on a FIFO
-   prints `cannot read pipe.txt` and exits 1 at once. cheapshot-mcp always passes
+   runs. The source comment at `Pipeline.swift:722-724` says the image decoder opens a
+   FIFO and hangs; the review's own run of `cheapshot --no-text-files pipe.txt` on a
+   FIFO printed `cannot read pipe.txt` and exited 1 at once. The two disagree, so treat
+   "does not hang" as one measurement on one host, not a guarantee. cheapshot-mcp always passes
    `--no-text-files`, so its callers see the generic refusal. The CHANGELOG line that
    a FIFO "is refused with `not a regular file` before it is opened"
    (`CHANGELOG.md:41`) describes the default text lane only.
