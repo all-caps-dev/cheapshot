@@ -406,6 +406,22 @@ imglink
 printf '%s\t%s\n' "$(( $(date +%s) + 300 ))" "$TMPDIR/doc.pdf" > "$TMPDIR/cheapshot-allow"
 o=$(input "$TMPDIR/doc.pdf" | run_hook 2>/dev/null); denied "plain allow entry, .pdf-named link to an image"
 case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"links to an image"*) pass "plain allow on a link to an image: the user is told why";; *) fail "plain allow on a link to an image systemMessage: $o";; esac
+# Review of CHE-356: every allow hint for such a link names the image itself (an allow through the
+# .pdf name is refused above, so naming it would loop) and says to Read that path.
+imglink
+o=$(input "$TMPDIR/doc.pdf" | FAKE_EXIT=1 run_hook 2>/dev/null)
+m=$(printf '%s' "$o" | jq -r '.systemMessage // empty'); img=$(readlink -f -- "$TMPDIR/shot.png")
+case "$m" in *"cheapshot allow '$img'"*"Read that path"*) pass "failure on a link to an image: allow names the image";; *) fail "failure on a link to an image: allow hint: $m";; esac
+case "$m" in *"cheapshot allow '$TMPDIR/doc.pdf'"*) fail "failure on a link to an image: allow names the .pdf link: $m";; *) pass "failure on a link to an image: allow does not name the .pdf link";; esac
+# A target the hook does not list as an image (scan.jp2, an extensionless file) is still read as
+# an image by the binary (UTType), so it fails closed too; only a .pdf target keeps the PDF policy.
+for tg in scan.jp2 blob; do
+  fresh; printf 'png' > "$TMPDIR/$tg"; ln -s "$TMPDIR/$tg" "$TMPDIR/doc.pdf"
+  o=$(input "$TMPDIR/doc.pdf" | FAKE_EXIT=1 run_hook 2>/dev/null); denied "binary failure, .pdf-named link to $tg"
+  fresh; printf 'png' > "$TMPDIR/$tg"; ln -s "$TMPDIR/$tg" "$TMPDIR/doc.pdf"
+  printf '%s\t%s\n' "$(( $(date +%s) + 300 ))" "$TMPDIR/doc.pdf" > "$TMPDIR/cheapshot-allow"
+  o=$(input "$TMPDIR/doc.pdf" | run_hook 2>/dev/null); denied "plain allow entry, .pdf-named link to $tg"
+done
 # A .pdf-named link to a .pdf keeps the PDF default: a failure still passes, visibly.
 fresh
 printf 'pdf' > "$TMPDIR/real.pdf"; ln -s "$TMPDIR/real.pdf" "$TMPDIR/doc.pdf"
@@ -421,6 +437,11 @@ m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
 case "$m" in *upgrade*|*"update "*|*"ocr_status"*) fail "link to an empty text file: wrong upgrade advice: $m";; *) pass "link to an empty text file: no upgrade advice";; esac
 case "$m" in *"cheapshot allow"*|*"cheapshot mask"*) fail "link to an empty text file: names allow or mask: $m";; *) pass "link to an empty text file: names neither allow nor mask";; esac
 case "$m" in *"read as text"*) pass "link to an empty text file: the user is told it was read as text";; *) fail "link to an empty text file: message: $m";; esac
+# The mirror case: a .pdf-named link to an empty text file gets the same text wording.
+fresh
+: > "$TMPDIR/empty.txt"; ln -s "$TMPDIR/empty.txt" "$TMPDIR/doc.pdf"
+o=$(input "$TMPDIR/doc.pdf" | FAKE_EMPTY_TEXT=1 run_hook 2>/dev/null); denied ".pdf-named link to an empty text file"
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *upgrade*|*"ocr_status"*) fail ".pdf link to an empty text file: upgrade advice: $o";; *"read as text"*) pass ".pdf link to an empty text file: told it was read as text, no upgrade advice";; *) fail ".pdf link to an empty text file: $o";; esac
 # The same empty legacy result on a plain image still says to upgrade.
 fresh
 o=$(input /tmp/blank.png | FAKE_EMPTY_TEXT=1 run_hook 2>/dev/null)
