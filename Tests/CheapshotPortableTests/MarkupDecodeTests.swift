@@ -308,13 +308,23 @@ final class MarkupDecodeTests: XCTestCase {
         let t = seconds { out = MarkupDecode.renderedText(src) }
         XCTAssertEqual(out, "AKIA")
         XCTAssertLessThan(t, Self.linearBound, "unclosed comments took \(t) s")
+        // One closer recurs while the other sits only at the end: each lookup for the far one
+        // must reuse the place it was found, not scan to the end again (Neon review).
+        for (unit, last) in [("<!-- -->", "--!>"), ("<!-- --!>", "-->")] {
+            let src = String(repeating: unit, count: 20_000) + last
+            let t = seconds { out = MarkupDecode.renderedText(src) }
+            XCTAssertEqual(out, last)
+            XCTAssertLessThan(t, Self.linearBound, "\(unit) repeated took \(t) s")
+        }
     }
 
     /// `<a` with no `>` after it is text, and so is a tag whose only `>` sits inside a closed
     /// quoted value; either way the next `<a` must not scan to the end again.
     func testUnclosedTagsReadInLinearTime() {
-        for unit in ["<a", "<a x=\">\""] {
-            let src = String(repeating: unit, count: 20_000)
+        // The last case ends in a quote left open, so the scan from every `<a ` reaches the end
+        // inside quotes and must not look for a `>` again each time (Neon review).
+        for (unit, end) in [("<a", ""), ("<a x=\">\"", ""), ("<a ", "x=\""), ("<a ", "x='")] {
+            let src = String(repeating: unit, count: 20_000) + end
             var out = ""
             let t = seconds { out = MarkupDecode.renderedText(src, separated: true) }
             XCTAssertEqual(out, src)
