@@ -442,7 +442,7 @@ public enum CLI {
         // set redact uses for names, so a path redact or mask accepts is allowed too (CHE-349).
         let hasControl = { (s: String) in OutputNaming.containsRefusedCharacter(s) }
         guard !hasControl(absolute), !hasControl(copy ?? "") else {
-            io.err("cheapshot: refusing to allow a path with a control character in it\n"); return nil
+            io.err("cheapshot: refusing to allow a path with a control character, bidi override or tag character in it\n"); return nil
         }
         let expiry = Int(Date().timeIntervalSince1970) + allowSeconds
         // "<expiry>\t<path>[\t<sha256>[\t<copy>]]"

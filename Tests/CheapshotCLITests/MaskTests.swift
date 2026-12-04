@@ -230,7 +230,8 @@ final class MaskTests: XCTestCase {
     /// CHE-349: the allow writer accepts an RGI flag path, as redact does, and the line it
     /// writes is one line with the path intact; a tab, newline or bidi override is still refused.
     func testAllowEntryAcceptsFlagNameAndRefusesForgingCharacters() throws {
-        let io = CLIIO(out: { _ in }, err: { _ in }, readStdin: { "" }, environment: ["TMPDIR": tmp.path], home: tmp.path)
+        var errors: [String] = []
+        let io = CLIIO(out: { _ in }, err: { errors.append($0) }, readStdin: { "" }, environment: ["TMPDIR": tmp.path], home: tmp.path)
         let england = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"
         let flagPath = tmp.appendingPathComponent("\(england).png").path
         XCTAssertEqual(CLI.writeAllowEntry(flagPath, io, sha256: "ab", copy: flagPath), flagPath)
@@ -247,6 +248,9 @@ final class MaskTests: XCTestCase {
         }
         let after = try String(contentsOf: tmp.appendingPathComponent("cheapshot-allow"), encoding: .utf8)
         XCTAssertEqual(after, entry, "a refused call wrote nothing")
+        // Every refusal names the whole refused set, not only control characters (Neon N1-1).
+        XCTAssertEqual(errors.count, 8, errors.joined())
+        XCTAssertTrue(errors.allSatisfy { $0 == "cheapshot: refusing to allow a path with a control character, bidi override or tag character in it\n" }, errors.joined())
     }
 
     /// CHE-349 end to end: mask --out with a flag name writes the copy and its allow line.
