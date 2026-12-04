@@ -767,10 +767,12 @@ public enum Masker {
         return c.isNull || c.width <= 0 || c.height <= 0 ? r : c
     }
 
-    /// A box with a NaN or infinite coordinate or size, other than the null rect (CHE-353). Its
-    /// geometry means nothing: NaN compares false, so size and coverage tests pass it either way.
+    /// A box with a NaN or infinite coordinate or size, other than the null rect (CHE-353), or
+    /// `CGRect.infinite`, whose fields are finite sentinels (Neon N1-1): clipped, it became the
+    /// whole image, which full-image paint covered. Its geometry means nothing: NaN compares
+    /// false, so size and coverage tests pass it either way.
     static func nonFinite(_ r: CGRect) -> Bool {
-        !isNullRect(r) && ![r.origin.x, r.origin.y, r.size.width, r.size.height].allSatisfy(\.isFinite)
+        !isNullRect(r) && (r.isInfinite || ![r.origin.x, r.origin.y, r.size.width, r.size.height].allSatisfy(\.isFinite))
     }
 
     /// `CGRect.null` exactly: origin (+inf, +inf), size zero. Not `isNull` or `== .null`, which
@@ -820,19 +822,21 @@ public enum Masker {
     /// real size, which CoreGraphics also calls null (`isNull`, and `== .null`), does.
     static func rereadProvesNothing(layout: [RenderedLine], plain: [[OCRLine]], seen: [CGRect], painted: [CGRect],
                                     site: ReadSite, bounds: CGRect = .infinite) -> Bool {
-        let checked = !bounds.isInfinite   // no bounds given: unchanged, bit for bit
+        // A non-finite rect fails closed with or without image bounds (Neon N1-4).
         let unpainted = seen.map { clipped($0, to: bounds) }
         .filter { r in
-            (checked && nonFinite(r)) || (!r.isNull && r.width > 0 && r.height > 0 && !painted.contains { covered(r, by: $0) })
+            nonFinite(r) || (!r.isNull && r.width > 0 && r.height > 0 && !painted.contains { covered(r, by: $0) })
         }
         guard !unpainted.isEmpty else { return false }
         if layout.isEmpty && plain.allSatisfy(\.isEmpty) { return true }
         guard site == .reread else { return false }
         // CHE-353: a non-finite rect is one line that never comes back; its NaN geometry is kept
         // out of `distinctLines` and `readsLine`, where it would merge with or match anything.
-        let missed = checked ? unpainted.filter(nonFinite).count : 0
-        let lines = distinctLines(checked ? unpainted.filter { !nonFinite($0) } : unpainted)
-        let read = layout.map(\.bbox) + plain.flatMap { $0.map(\.bbox) }
+        let missed = unpainted.filter(nonFinite).count
+        let lines = distinctLines(unpainted.filter { !nonFinite($0) })
+        // A non-finite read box is not a line read back either (Neon N1-2): NaN geometry in
+        // `readsLine` would match or miss anything.
+        let read = (layout.map(\.bbox) + plain.flatMap { $0.map(\.bbox) }).filter { !nonFinite($0) }
         let back = lines.filter { line in read.contains { readsLine($0, line) } }.count
         return back * 2 < lines.count + missed
     }

@@ -412,11 +412,16 @@ final class MaskRereadTests: XCTestCase {
                          CGRect(x: 20, y: 10, width: CGFloat.nan, height: 16), CGRect(x: 20, y: 10, width: 120, height: CGFloat.nan),
                          CGRect(x: -CGFloat.infinity, y: 10, width: 120, height: 16), CGRect(x: 20, y: 10, width: CGFloat.infinity, height: 16),
                          // CoreGraphics calls these two null (isNull, == .null) though they have a size.
-                         CGRect(x: CGFloat.infinity, y: 10, width: 120, height: 16), CGRect(x: 20, y: CGFloat.infinity, width: 120, height: 16)]
+                         CGRect(x: CGFloat.infinity, y: 10, width: 120, height: 16), CGRect(x: 20, y: CGFloat.infinity, width: 120, height: 16),
+                         // Finite sentinel fields; clipped, it was the whole image (Neon N1-1).
+                         CGRect.infinite]
         for site in [Masker.ReadSite.first, .reread] {
             for r in nonFinite {
                 XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [r], painted: [bounds],
                                                          site: site, bounds: bounds), "\(site) \(r)")
+                // No image bounds: the same rule (Neon N1-4).
+                XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [r], painted: [bounds],
+                                                         site: site), "\(site) \(r) without bounds")
                 XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [line, r], painted: [bounds],
                                                          site: site, bounds: bounds), "\(site) \(r) beside a painted line")
             }
@@ -440,6 +445,10 @@ final class MaskRereadTests: XCTestCase {
                                                       bounds: bounds), "\(r) beside a line read back")
             XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: readOther, seen: [r], painted: [], site: .first,
                                                       bounds: bounds), "\(r) at the first read")
+            // A read box with the same bad geometry does not bring the unpainted line back (Neon N1-2).
+            let readBad = [[OCRLine(text: "x", bbox: other, confidence: 0.9), OCRLine(text: "y", bbox: r, confidence: 0.9)]]
+            XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: readBad, seen: [CGRect(x: 20, y: 30, width: 120, height: 16)],
+                                                     painted: [], site: .reread, bounds: bounds), "read box \(r)")
         }
     }
 

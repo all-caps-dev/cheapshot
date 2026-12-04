@@ -217,11 +217,15 @@ final class OCRBandingTests: XCTestCase {
     }
 
     /// The share of `row`'s area under the union of `paint`. Throws `NoArea` for a row with zero,
-    /// negative or non-finite area (CHE-353): the share would be NaN, and NaN compares false, so a
+    /// negative or non-finite area, or a NaN or infinite field, and for non-finite paint
+    /// (CHE-353, Neon N1-3): the share would be NaN, and NaN compares false, so a
     /// `< fullShare` filter would pass the row as fully painted.
     static func paintedShare(_ row: CGRect, _ paint: [CGRect]) throws -> CGFloat {
+        let raw = [row.origin.x, row.origin.y, row.size.width, row.size.height]
         let area = row.width * row.height
-        guard !row.isNull, area.isFinite, area > 0 else { throw NoArea(row: row) }
+        guard !row.isNull, !row.isInfinite, raw.allSatisfy(\.isFinite), row.size.width > 0, row.size.height > 0,
+              area.isFinite, area > 0 else { throw NoArea(row: row) }
+        if let bad = paint.first(where: { Masker.nonFinite($0) }) { throw NoArea(row: bad) }
         let parts = paint.compactMap { p -> CGRect? in
             let i = p.intersection(row)
             return i.isNull || i.width <= 0 || i.height <= 0 ? nil : i
@@ -235,8 +239,12 @@ final class OCRBandingTests: XCTestCase {
         let paint = [CGRect(x: 0, y: 0, width: 100, height: 100)]
         for row in [CGRect(x: 10, y: 10, width: 50, height: 0), CGRect(x: 10, y: 10, width: 0, height: 20),
                     CGRect(x: 10, y: 10, width: CGFloat.nan, height: 20), CGRect(x: 10, y: 10, width: CGFloat.infinity, height: 20),
-                    CGRect.null] {
+                    CGRect.null, CGRect.infinite, CGRect(x: CGFloat.nan, y: 10, width: 50, height: 20),
+                    CGRect(x: 60, y: 30, width: -50, height: -20)] {
             XCTAssertThrowsError(try Self.paintedShare(row, paint), "\(row)") { XCTAssertTrue($0 is NoArea, "\(row): \($0)") }
+        }
+        for bad in [CGRect(x: CGFloat.nan, y: 0, width: 100, height: 100), CGRect.infinite] {
+            XCTAssertThrowsError(try Self.paintedShare(CGRect(x: 10, y: 10, width: 50, height: 20), paint + [bad]), "paint \(bad)")
         }
         XCTAssertEqual(try Self.paintedShare(CGRect(x: 10, y: 10, width: 50, height: 20), paint), 1, accuracy: 1e-9)
         XCTAssertEqual(try Self.paintedShare(CGRect(x: 50, y: 90, width: 100, height: 20), paint), 0.25, accuracy: 1e-9)
