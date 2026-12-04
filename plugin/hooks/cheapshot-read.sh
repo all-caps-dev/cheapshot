@@ -86,6 +86,125 @@ input=$(cat)
 strict=0
 [ "${CHEAPSHOT_STRICT:-0}" = "1" ] && strict=1
 
+# CHE-399: true when regular file $1 starts with an image's magic bytes. Claude Code's Read sniffs
+# a name with no extension and sends image bytes as pixels (measured 2026-12-04: an extensionless
+# PNG, JPEG or GIF, link or not, came back as an image; a PDF came back as text, and so did a .txt
+# name over image bytes). Only image magic counts, so a Makefile or README still passes; head
+# follows a link, so an extensionless link is typed by its target's bytes. An unreadable or
+# missing path reads as nothing: Read reports it. BMP's two-byte "BM" is left out, since plain
+# text can start with it. Only a regular file is sniffed ([ -f ] follows links): opening a FIFO
+# would block the hook, or eat a writer's first bytes.
+sniff_img() {
+  [ -f "$1" ] || return 1
+  si_mg=$(head -c 12 "$1" 2>/dev/null | od -An -tx1 | tr -d ' \n')
+  case "$si_mg" in
+    89504e470d0a1a0a*|ffd8ff*|474946383761*|474946383961*|52494646????????57454250|49492a00*|4d4d002a*) return 0 ;;
+    # HEIC/HEIF: an ftyp box whose major brand is heic, heix, heim, heis, hevc, hevx, hevm, hevs,
+    # mif1 or msf1.
+    ????????6674797068656963*|????????6674797068656978*|????????667479706865696d*|????????6674797068656973*) return 0 ;;
+    ????????6674797068657663*|????????6674797068657678*|????????667479706865766d*|????????6674797068657673*) return 0 ;;
+    ????????667479706d696631*|????????667479706d736631*) return 0 ;;
+  esac
+  return 1
+}
+
+# CHE-400: the two broken-install branches below (jq missing, or jq failing on the path parse)
+# cannot parse the hook JSON, so a match on an image or .pdf extension in the raw text alone let an
+# extensionless image, and a .pdf-named link to an image, pass as pixels. raw_kind types the Read
+# without jq, as the parsed path is typed further down, and prints "img" (the image rules: deny in
+# every mode), "pdf" (a .pdf name whose link target is also .pdf-named) or nothing (not ours).
+# Every "file_path" string in the raw JSON is checked, and the strictest answer wins, so a second
+# file_path key elsewhere in the JSON cannot hide the real one. A string is decoded for \" \\ and
+# \/ only; any other escape (\u, \n...) leaves a name the hook cannot open, so it is typed by its
+# extension alone, and one with no extension or a .pdf name is "img": it cannot be sniffed or
+# its link resolved. A relative path is resolved against every "cwd" string, and against $PWD
+# when there is none, the way Read resolves it against .cwd. Static JSON keys only; no jq.
+raw_strings() {
+  # $1 the key. One raw (still escaped) string value per line, without its quotes. Shell only past
+  # the grep, so a broken install's thin PATH (no sed or awk) still types the Read.
+  printf '%s' "$input" | /usr/bin/grep -Eo '"'"$1"'" *: *"([^"\\]|\\.)*"' | while IFS= read -r rs_l; do
+    rs_l=${rs_l#\""$1"\"}; rs_l=${rs_l#*\"}; printf '%s\n' "${rs_l%\"}"
+  done
+}
+raw_decode() {
+  # Prints "+<decoded>" for a string holding only \" \\ \/ escapes, or "-" for any other.
+  rd_s=$1 rd_o=
+  while :; do
+    rd_pre=${rd_s%%\\*}
+    [ "$rd_pre" = "$rd_s" ] && { printf '+%s\n' "$rd_o$rd_s"; return; }
+    rd_o=$rd_o$rd_pre rd_s=${rd_s#"$rd_pre"\\}
+    case "$rd_s" in
+      \"*) rd_o=$rd_o\" ;;
+      \\*) rd_o=$rd_o\\ ;;
+      /*) rd_o=$rd_o/ ;;
+      *) echo -; return ;;
+    esac
+    rd_s=${rd_s#?}
+  done
+}
+raw_kind() {
+  rk_out=
+  rk_bases=$(raw_strings cwd)
+  rk_nl='
+'
+  rk_old_ifs=$IFS
+  IFS=$rk_nl
+  for rk_raw in $(raw_strings file_path); do
+    IFS=$rk_old_ifs
+    rk_d=$(raw_decode "$rk_raw")
+    rk_p=${rk_d#?}
+    [ "$rk_d" = - ] && rk_p=$rk_raw
+    rk_b="${rk_p##*/}" rk_e=
+    case "$rk_b" in *.*) rk_e=$(printf '%s' "${rk_b##*.}" | tr 'A-Z' 'a-z') ;; esac
+    case "$rk_e" in
+      png|jpg|jpeg|webp|gif|heic|heif|tif|tiff|bmp) echo img; return ;;
+      ''|pdf) ;;
+      *) IFS=$rk_nl; continue ;;
+    esac
+    [ "$rk_d" = - ] && { echo img; return; }
+    # Every base this path may be read against.
+    case "$rk_p" in
+      /*) rk_list=$rk_p ;;
+      *) rk_list=
+         IFS=$rk_nl
+         for rk_c in ${rk_bases:-}; do
+           IFS=$rk_old_ifs
+           rk_cd=$(raw_decode "$rk_c")
+           [ "$rk_cd" = - ] && { echo img; return; }
+           rk_list="$rk_list${rk_list:+$rk_nl}${rk_cd#?}/$rk_p"
+           IFS=$rk_nl
+         done
+         IFS=$rk_old_ifs
+         [ -n "$rk_bases" ] || rk_list="$PWD/$rk_p" ;;
+    esac
+    IFS=$rk_nl
+    for rk_r in $rk_list; do
+      IFS=$rk_old_ifs
+      if [ -z "$rk_e" ]; then
+        # No head or od on a thin PATH: a regular file cannot be sniffed, so it is treated as an
+        # image (fail closed, as an image is in every other broken-install case).
+        [ -f "$rk_r" ] && ! { command -v head && command -v od; } >/dev/null 2>&1 && { echo img; return; }
+        sniff_img "$rk_r" && { echo img; return; }
+      else
+        # A .pdf name: a link whose target is not .pdf-named is read as an image (CHE-356).
+        if [ -L "$rk_r" ]; then
+          # No readlink: the target cannot be typed, so the link is treated as an image.
+          command -v readlink >/dev/null 2>&1 || { echo img; return; }
+          rk_t=$(readlink -f -- "$rk_r" 2>/dev/null) || rk_t=
+          rk_tb="${rk_t##*/}" rk_te=
+          case "$rk_tb" in *.*) rk_te=$(printf '%s' "${rk_tb##*.}" | tr 'A-Z' 'a-z') ;; esac
+          [ -n "$rk_t" ] && [ "$rk_te" != pdf ] && { echo img; return; }
+        fi
+        rk_out=pdf
+      fi
+      IFS=$rk_nl
+    done
+  done
+  IFS=$rk_old_ifs
+  [ -n "$rk_out" ] && echo "$rk_out"
+  return 0
+}
+
 if ! command -v jq >/dev/null 2>&1; then
   # No jq means no JSON parsing, and is a broken install. An image Read is denied in every mode
   # (NOV-160); a PDF Read only in strict mode, as before. Without jq the file type comes from a
@@ -97,10 +216,11 @@ if ! command -v jq >/dev/null 2>&1; then
   # The path pattern allows JSON escapes (\" and friends), so a quote in a file name cannot
   # end the match early and slip past the deny. The model's reason names neither the fix nor
   # the bypass; the user's systemMessage (and stderr) carries both.
-  if printf '%s' "$input" | /usr/bin/grep -Eiq '"file_path" *: *"([^"\\]|\\.)*\.(png|jpe?g|webp|gif|heic|heif|tiff?|bmp)"'; then
+  rk=$(raw_kind)
+  if [ "$rk" = img ]; then
     echo "cheapshot: jq is missing, so the image Read was denied. Install it: brew install jq (or set CHEAPSHOT_PASSTHROUGH=1 for the session to read images as pixels)." >&2
     printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot: jq is missing, so this image was not read. Tell the user."},"systemMessage":"cheapshot: jq is missing, so the image Read was denied. Install it: brew install jq (or set CHEAPSHOT_PASSTHROUGH=1 for the session to read images as pixels)."}'
-  elif [ "$strict" = 1 ] && printf '%s' "$input" | /usr/bin/grep -Eiq '"file_path" *: *"([^"\\]|\\.)*\.pdf"'; then
+  elif [ "$strict" = 1 ] && [ "$rk" = pdf ]; then
     printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot: jq is missing, so this PDF was not read (CHEAPSHOT_STRICT=1). Tell the user."},"systemMessage":"cheapshot: jq is missing; strict mode denied a PDF Read. Install it: brew install jq"}'
   fi
   exit 0
@@ -113,7 +233,7 @@ fi
 # deny. A PDF is denied in every mode here, not only strict: jq works, so it would have been read.
 if ! path=$(printf '%s' "$input" | jq -r '.tool_input.file_path // empty'); then
   [ "${CHEAPSHOT_PASSTHROUGH:-0}" = "1" ] && exit 0
-  if printf '%s' "$input" | /usr/bin/grep -Eiq '"file_path" *: *"([^"\\]|\\.)*\.(png|jpe?g|webp|gif|heic|heif|tiff?|bmp|pdf)"'; then
+  if [ -n "$(raw_kind)" ]; then
     echo "cheapshot: jq failed while reading the hook input, so the Read was denied." >&2
     printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot could not parse this Read, so it was denied. Tell the user; do not retry another way."},"systemMessage":"cheapshot: jq failed while reading the hook input, so the Read was denied. See the hook'"'"'s stderr."}'
   fi
@@ -134,23 +254,9 @@ case "$b" in *.*) ext=$(printf '%s' "${b##*.}" | tr 'A-Z' 'a-z') ;; esac
 # 2026-12-04: an extensionless PNG, JPEG or GIF, link or not, came back as an image; a PDF came back
 # as text, and so did a .txt name over image bytes). The binary hands such a name to its image
 # decoder too (Pipeline.read), so $noext_img sends it down the image path: fail closed, no PDF
-# leniency. Only image magic counts, so a Makefile or README still passes untouched; head follows
-# a link, so an extensionless link is typed by its target's bytes. An unreadable or missing path
-# reads as nothing and passes: Read reports it. BMP's two-byte "BM" is left out, since plain text
-# can start with it. Only a regular file is sniffed ([ -f ] follows links): opening a FIFO would
-# block the hook, or eat a writer's first bytes.
+# leniency. The sniff and its limits are sniff_img's, shared with the jq fallbacks (CHE-400).
 noext_img=
-if [ -z "$ext" ] && [ -f "$rpath" ]; then
-  mg=$(head -c 12 "$rpath" 2>/dev/null | od -An -tx1 | tr -d ' \n')
-  case "$mg" in
-    89504e470d0a1a0a*|ffd8ff*|474946383761*|474946383961*|52494646????????57454250|49492a00*|4d4d002a*) noext_img=1 ;;
-    # HEIC/HEIF: an ftyp box whose major brand is heic, heix, heim, heis, hevc, hevx, hevm, hevs,
-    # mif1 or msf1.
-    ????????6674797068656963*|????????6674797068656978*|????????667479706865696d*|????????6674797068656973*) noext_img=1 ;;
-    ????????6674797068657663*|????????6674797068657678*|????????667479706865766d*|????????6674797068657673*) noext_img=1 ;;
-    ????????667479706d696631*|????????667479706d736631*) noext_img=1 ;;
-  esac
-fi
+[ -z "$ext" ] && sniff_img "$rpath" && noext_img=1
 # The same image types `cheapshot allow` strips (NOV-117), so an allowed HEIC is rewritten too.
 [ -n "$noext_img" ] || case "$ext" in png|jpg|jpeg|webp|gif|heic|heif|tif|tiff|bmp|pdf) ;; *) exit 0 ;; esac
 # CHE-253: the binary types a link by its target, so an image-named link to a .pdf-named file
@@ -320,8 +426,9 @@ bounded() {
 # True when the binary's stderr (on stdin) says Vision ran out of time: its own per-request
 # deadline or its per-read budget (PR #58, CHE-135), or an earlier request that never returned.
 # The binary prints "cheapshot: <path>: vision: ..." for an image and "cheapshot: vision: ..." for
-# a PDF page; the path-free form counts only for a .pdf name. The path must be exactly the one the hook passed, and the rest must start with one
-# of the known messages, so a file name that carries those words cannot turn another error (a
+# a PDF page; the path-free form counts only for a .pdf name or an image-named link to a .pdf
+# (tgt_pdf), which the binary reads as a PDF. The path must be exactly the one the hook passed, and
+# the rest must start with one of the known messages, so a file name that carries those words cannot turn another error (a
 # reinstall deny) into a timeout. A path holding a newline is never read as a timeout: the binary
 # prints the raw path, so the name could start a line of its own that looks like the PDF form
 # (pre-push review). A binary without #58 never prints these, so this is inert there.
@@ -393,6 +500,12 @@ out_of_time() {
     # (retry, or `cheapshot allow`) instead of the reinstall advice. The rules-file check in
     # failed() still comes first.
     timeout_hint=1
+    # CHE-400 (#141 review): an image-named link to a PDF is read as a PDF, so the remedy is a page
+    # range, not a crop. It stays a deny: Read would send the link's target as an image.
+    [ -n "$tgt_pdf" ] && timeout_hint=2
+    if [ -n "$tgt_pdf" ]; then
+      failed "Vision did not finish reading $path in time: it links to a PDF, and the PDF took too long to read."
+    fi
     if [ "$1" = binary ]; then
       failed "Vision did not finish reading $path in time (cheapshot's own time limit): the image took too long to read."
     fi
@@ -497,6 +610,12 @@ failed() {
     qpath=$(qp)
     deny "cheapshot could not read $path, so the pixels were kept out. Tell the user; do not retry another way." \
          "cheapshot: this cheapshot binary is too old for a path that starts with \"-\" (it does not know \"--\"). Denied the Read of $path. Update it (brew upgrade all-caps-dev/tap/cheapshot), or look at the image and, to show the agent the pixels, run in a terminal: cheapshot allow $qpath"
+  elif [ -z "$pdf_name" ] && [ "${timeout_hint:-0}" = 2 ]; then
+    # CHE-400: the tgt_pdf timeout (set in out_of_time). The binary reads the target as a PDF, so a
+    # page range is what reads faster; there is no image to crop. The model is told neither.
+    qpath=$(qp)
+    deny "cheapshot could not read $path, so the pixels were kept out. Tell the user; do not retry another way." \
+         "cheapshot: $1 Denied the Read of $path. For the redacted text, run cheapshot directly in a terminal, a page range at a time: cheapshot --all-rules --pages 1-5 $qpath"
   elif [ -z "$pdf_name" ] && [ "${timeout_hint:-0}" = 1 ]; then
     # CHE-147: the binary's own Vision timeout on an image (set in out_of_time). Nothing about
     # the install is broken: a retry may work, and the pixels still need a person's
@@ -782,8 +901,10 @@ if { [ -n "$pdf_name" ] || [ -n "$tgt_pdf" ]; } && [ -z "$pages" ]; then
   count=$(printf '%s' "$probe" | jq -r '.results[0].source.pages // 0')
   if [ "$count" -gt 20 ] 2>/dev/null; then
     if [ -n "$tgt_pdf" ]; then
-      # A Read with pages cannot range an image name, and the raw read would send the whole PDF,
-      # so a long PDF behind an image-named link is denied in every mode.
+      # The hook keeps an image-named link on the image rules, so it does not offer the .pdf
+      # path's page-range ask here, and passing the Read would send the whole target unredacted
+      # (#141 review: whether Read honours pages on an image name was never measured). So a long
+      # PDF behind an image-named link is denied in every mode, with the terminal page range.
       deny "$path links to a PDF with $count pages. Tell the user; do not retry another way." \
            "cheapshot: $path links to a PDF with $count pages, too long to read as-is. For redacted text of a range, run from Bash: cheapshot --all-rules --pages 1-5 $path"
     elif [ "$strict" = 1 ]; then

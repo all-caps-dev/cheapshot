@@ -381,6 +381,20 @@ pdflink
 # The fake picks its reply by the argv name, so the probe's PDF-shaped reply is given verbatim.
 o=$(input "$TMPDIR/x.png" | FAKE_RAW='{"version":"0.7.0","results":[{"file":"x","text":"","source":{"path":"x","pages":42}}],"image_tokens":0,"text_tokens":0}' run_hook 2>/dev/null); denied "42-page PDF behind an image-named link"
 case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"--pages 1-5"*) pass "long PDF link: the user is pointed at --pages";; *) fail "long PDF link systemMessage: $o";; esac
+# CHE-400 (#141 review nits): strict mode denies that long PDF too, and a plain (hashless) allow
+# entry for the link is not honoured (it is honoured for a .pdf name only, and the target may hold
+# an image).
+pdflink
+o=$(input "$TMPDIR/x.png" | CHEAPSHOT_STRICT=1 FAKE_RAW='{"version":"0.7.0","results":[{"file":"x","text":"","source":{"path":"x","pages":42}}],"image_tokens":0,"text_tokens":0}' run_hook 2>/dev/null); denied "strict: 42-page PDF behind an image-named link"
+pdflink
+printf '%s\t%s\n' "$(( $(date +%s) + 300 ))" "$TMPDIR/x.png" > "$TMPDIR/cheapshot-allow"
+o=$(input "$TMPDIR/x.png" | FAKE_EXIT=1 run_hook 2>/dev/null); denied "plain allow entry, image-named link to a .pdf"
+# A spent budget on that link is still a deny (above), but the user is pointed at a page range,
+# not told to crop an image.
+pdflink
+m=$(input "$TMPDIR/x.png" | FAKE_SLEEP=5 CHEAPSHOT_TEST_HOOK_BUDGET=1 run_hook 2>/dev/null | jq -r '.systemMessage // empty')
+case "$m" in *"--pages 1-5"*) pass "spent budget on an image-named link to a .pdf: the user is pointed at --pages";; *) fail "spent budget on a link to a .pdf: $m";; esac
+case "$m" in *"crop it"*|*"the image took too long"*) fail "spent budget on a link to a .pdf: image advice: $m";; *) pass "spent budget on a link to a .pdf: no image advice";; esac
 # N2: only an image-named link resolves its target. A text-named link to a PDF is not ours.
 fresh
 : > "$TMPDIR/doc.pdf"; ln -s "$TMPDIR/doc.pdf" "$TMPDIR/notes.txt"
@@ -512,6 +526,98 @@ out=$(input "$TMPDIR/nothere" | run_hook 2>/dev/null)
 fresh; printf '\211PNG\r\n\032\nxxxxxxxx' > "$TMPDIR/shot.png"; ln -s "$TMPDIR/shot.png" "$TMPDIR/notes.txt"
 out=$(input "$TMPDIR/notes.txt" | run_hook 2>/dev/null)
 [ -z "$out" ] && [ ! -s "$FAKE_LOG" ] && pass "text-named link to an image passes (Read shows it as text)" || fail "text-named link to an image: $out"
+# CHE-400: the broken-install branches (jq missing, or jq failing on the path parse) cannot parse
+# the hook JSON, so they used to go by an image or .pdf extension in the raw text alone: an
+# extensionless image, and a .pdf-named link to an image, passed as pixels. They now take every
+# file_path string out of the raw JSON themselves, resolve it against .cwd, sniff a name with no
+# extension and resolve a .pdf-named link, as the parsed path does. $fbjq has the tools the
+# hook needs without jq; $fbsh is the shell by absolute path, since $fbjq holds no shell.
+fbjq=$(mktemp -d "$ROOT/fbjq.XXXXXX")
+for t in cat tr date mktemp mv rm cut head od readlink sed awk; do ln -s "$(command -v "$t")" "$fbjq/$t"; done
+fbsh=$(command -v "${HOOK_SH:-sh}")
+# A jq that fails only the file_path parse (as $jqpath further down, for CHE-396).
+jqpathfb=$(mktemp -d "$ROOT/jqpathfb.XXXXXX")
+cat > "$jqpathfb/jq" <<JQ
+#!/bin/sh
+for a in "\$@"; do case "\$a" in '.tool_input.file_path // empty') exit 5 ;; esac; done
+exec "$(command -v jq)" "\$@"
+JQ
+chmod +x "$jqpathfb/jq"
+# $1 unused label slot, $2 PATH, then env assignments; the hook JSON on stdin. Sets $o.
+fb() { fb_p=$2; shift 2; o=$(env PATH="$fb_p" "$@" "$fbsh" "$hook" 2>/dev/null); }
+for mode in nojq badjq; do
+  case "$mode" in nojq) mp="$fbjq" ;; badjq) mp="$jqpathfb:$fake:$PATH" ;; esac
+  noext blob '\211PNG\r\n\032\nxxxxxxxx'
+  fb x "$mp" FAKE_X=1 <<EOF
+$(input "$TMPDIR/blob")
+EOF
+  denied "$mode: extensionless PNG"
+  fresh; printf '\211PNG\r\n\032\nxxxxxxxx' > "$TMPDIR/shot.png"; ln -s "$TMPDIR/shot.png" "$TMPDIR/blob"
+  fb x "$mp" FAKE_X=1 <<EOF
+$(input "$TMPDIR/blob")
+EOF
+  denied "$mode: extensionless link to an image"
+  fresh; printf '\211PNG\r\n\032\nxxxxxxxx' > "$TMPDIR/shot.png"; ln -s "$TMPDIR/shot.png" "$TMPDIR/doc.pdf"
+  fb x "$mp" FAKE_X=1 <<EOF
+$(input "$TMPDIR/doc.pdf")
+EOF
+  denied "$mode: .pdf-named link to an image"
+  fresh; printf 'px' > "$TMPDIR/blob"; ln -s "$TMPDIR/blob" "$TMPDIR/doc.pdf"
+  fb x "$mp" FAKE_X=1 <<EOF
+$(input "$TMPDIR/doc.pdf")
+EOF
+  denied "$mode: .pdf-named link to an extensionless file"
+  # A relative path is resolved against .cwd, as Read does.
+  noext blob '\211PNG\r\n\032\nxxxxxxxx'
+  fb x "$mp" FAKE_X=1 <<EOF
+{"session_id":"s1","cwd":"$TMPDIR","tool_name":"Read","tool_input":{"file_path":"blob"}}
+EOF
+  denied "$mode: relative extensionless PNG under .cwd"
+  # A JSON escape in the name is decoded before the sniff (\/ is a plain /).
+  noext 'a"b' '\211PNG\r\n\032\nxxxxxxxx'
+  fb x "$mp" FAKE_X=1 <<EOF
+{"session_id":"s1","tool_name":"Read","tool_input":{"file_path":"$(printf '%s' "$TMPDIR" | sed 's#/#\\/#g')\/a\"b"}}
+EOF
+  denied "$mode: escaped extensionless PNG name"
+  # A name the hook cannot decode (a \u escape) and cannot type by its extension is denied.
+  fresh
+  fb x "$mp" FAKE_X=1 <<EOF
+{"session_id":"s1","tool_name":"Read","tool_input":{"file_path":"$TMPDIR/bl\\u006fb"}}
+EOF
+  denied "$mode: undecodable extensionless name"
+  # Unchanged: non-image names, extensionless text, a missing path, and CHEAPSHOT_PASSTHROUGH=1.
+  noext Makefile 'all:\n\tmake build\n'
+  fb x "$mp" FAKE_X=1 <<EOF
+$(input "$TMPDIR/Makefile")
+EOF
+  [ -z "$o" ] && pass "$mode: extensionless text passes" || fail "$mode: extensionless text: $o"
+  fresh; printf 'hello\n' > "$TMPDIR/notes.md"; ln -s "$TMPDIR/notes.md" "$TMPDIR/README"
+  fb x "$mp" FAKE_X=1 <<EOF
+$(input "$TMPDIR/README")
+EOF
+  [ -z "$o" ] && pass "$mode: extensionless link to text passes" || fail "$mode: extensionless link to text: $o"
+  fresh
+  fb x "$mp" FAKE_X=1 <<EOF
+$(input "$TMPDIR/nothere")
+EOF
+  [ -z "$o" ] && pass "$mode: missing extensionless path passes" || fail "$mode: missing extensionless path: $o"
+  fresh; printf '\211PNG\r\n\032\nxxxxxxxx' > "$TMPDIR/shot.png"; ln -s "$TMPDIR/shot.png" "$TMPDIR/notes.txt"
+  fb x "$mp" FAKE_X=1 <<EOF
+$(input "$TMPDIR/notes.txt")
+EOF
+  [ -z "$o" ] && pass "$mode: text-named link to an image passes" || fail "$mode: text-named link to an image: $o"
+  noext blob '\211PNG\r\n\032\nxxxxxxxx'
+  fb x "$mp" CHEAPSHOT_PASSTHROUGH=1 <<EOF
+$(input "$TMPDIR/blob")
+EOF
+  [ -z "$o" ] && pass "$mode: CHEAPSHOT_PASSTHROUGH=1 passes an extensionless PNG" || fail "$mode: passthrough: $o"
+done
+# Without jq a real .pdf (or a .pdf-named link to one) still passes in default mode, as before.
+fresh; printf '%%PDF-1.4\n' > "$TMPDIR/real.pdf"; ln -s "$TMPDIR/real.pdf" "$TMPDIR/doc.pdf"
+fb x "$fbjq" FAKE_X=1 <<EOF
+$(input "$TMPDIR/doc.pdf")
+EOF
+[ -z "$o" ] && pass "nojq: .pdf-named link to a .pdf still passes" || fail "nojq: .pdf link to a .pdf: $o"
 # 9. binary failure on an image: denied in default mode too (NOV-160), the reason and the fix on
 # stderr and in the systemMessage, nothing recorded as a pass-through
 fresh
