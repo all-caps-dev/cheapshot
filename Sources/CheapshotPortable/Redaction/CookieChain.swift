@@ -850,9 +850,9 @@ public enum CookieChain {
         // `|`, `&&` or `;` ends it (`curl ... && go test -bench=<v>` stays: Fable review).
         var curlInSimple = false
         var shellQuote: UInt16 = 0  // the shell quote open on this line (`'` or `"`; 0: none)
-        var escaped = false         // the unit before was an escape (`\`, or PowerShell's backtick in `"`)
+        var escaped = false         // the unit before was an escape (`\`)
         var ansiQuote = false       // the open `'` is ANSI-C quoting (`$'...'`), where `\` escapes
-        var inSubst = false         // a `$(`, `<(` or `>(` substitution opened on this line (kept to its end)
+        var inSubst = false         // a doubt on this line (a substitution, a backtick in `"`, `\` in `$'...'`), kept to its end
         var inBackticks = false     // an unquoted backtick is open (a substitution, or PowerShell's escape)
         var lastOnLine: UInt16 = 0  // the line's last unit that is not SP so far (0: none)
         var spaceBeforeLast = false // that unit starts a word (line start or SP before it)
@@ -887,8 +887,12 @@ public enum CookieChain {
                 escaped = false
             } else if shellQuote != 0 {
                 if c == shellQuote { shellQuote = 0; ansiQuote = false }
-                else if c == backslash, shellQuote == dq || ansiQuote { escaped = true }
-                else if c == backtick, shellQuote == dq { escaped = true }
+                else if c == backslash, ansiQuote { escaped = true; inSubst = true }
+                else if c == backslash, shellQuote == dq { escaped = true }
+                // bash's command substitution or PowerShell's escape: either way the quoting after
+                // it is in doubt (Fable review: an escape here let bash's closing backtick hide
+                // the closing `"`).
+                else if c == backtick, shellQuote == dq { inSubst = true }
                 else if c == 0x28, shellQuote == dq, i > 0, u[i - 1] == dollar { inSubst = true }
             } else if c == sq || c == dq {
                 shellQuote = c

@@ -791,7 +791,10 @@ final class CookieChainTests: XCTestCase {
                      "curl -H \"X-T: `date;echo`\" -bsid=\(S)", "curl -H X-T:`date;echo` -bsid=\(S)",
                      "curl -u admin:$(cat pw | base64) -bsid=\(S)",
                      "curl -H \"X: $(jq -r \".a | tostring\" f)\" -bsid=\(S)",
-                     "curl <(echo a; echo b) -bsid=\(S)"] {
+                     "curl <(echo a; echo b) -bsid=\(S)",
+                     "curl -H \"X-Date: `date`\" -A \"Mozilla/5.0 (X11; Linux x86_64)\" -bsid=\(S)",
+                     "curl -d \"a=`id`\" -d \"a=1;b=2\" -bsid=\(S)",
+                     "curl -d \\$'a\\'b' ; x' -bsid=\(S)"] {
             let out = redact(line)
             XCTAssertFalse(out.contains(S), line)
             XCTAssertTrue(out.hasSuffix("-bsid=[SECRET]"), out)
