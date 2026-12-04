@@ -19,6 +19,69 @@ final class LedgerTests: XCTestCase {
         XCTAssertEqual(u.path, tmp.path + "/Library/Application Support/cheapshot/ledger.jsonl")
     }
 
+    // CHE-47: the location rule as a pure function of (platform, environment, home), so the
+    // Windows rule is checked here on macOS with a Windows environment dictionary.
+
+    func testLocationMacOSDefaultIsUnchanged() throws {
+        XCTAssertEqual(try Ledger.location(platform: .macOS, environment: [:], home: "/Users/a"),
+                       "/Users/a/Library/Application Support/cheapshot/ledger.jsonl")
+        XCTAssertEqual(try Ledger.location(platform: .macOS, environment: [:], home: tmp.path),
+                       Ledger.resolveURL(environment: [:], home: tmp.path).path)
+    }
+
+    func testLocationPrefersCheapshotHomeOnBothPlatforms() throws {
+        XCTAssertEqual(try Ledger.location(platform: .macOS, environment: ["CHEAPSHOT_HOME": "/x/y"], home: nil),
+                       "/x/y/ledger.jsonl")
+        XCTAssertEqual(try Ledger.location(platform: .windows, environment: ["CHEAPSHOT_HOME": #"D:\data\cs"#], home: nil),
+                       #"D:\data\cs\ledger.jsonl"#)
+    }
+
+    func testLocationTreatsEmptyValuesAsUnset() throws {
+        XCTAssertEqual(try Ledger.location(platform: .windows,
+                                           environment: ["CHEAPSHOT_HOME": "", "LOCALAPPDATA": #"C:\Users\a\AppData\Local"#], home: nil),
+                       #"C:\Users\a\AppData\Local\cheapshot\ledger.jsonl"#)
+        XCTAssertThrowsError(try Ledger.location(platform: .windows, environment: ["LOCALAPPDATA": ""], home: #"C:\Users\a"#))
+        XCTAssertThrowsError(try Ledger.location(platform: .macOS, environment: [:], home: ""))
+    }
+
+    func testLocationWindowsDefaultIsLocalAppData() throws {
+        XCTAssertEqual(try Ledger.location(platform: .windows, environment: ["LOCALAPPDATA": #"C:\Users\a\AppData\Local"#], home: nil),
+                       #"C:\Users\a\AppData\Local\cheapshot\ledger.jsonl"#)
+        // A trailing separator or forward slashes still give one clean Windows path.
+        XCTAssertEqual(try Ledger.location(platform: .windows, environment: ["LOCALAPPDATA": "C:/Users/a/AppData/Local/"], home: nil),
+                       #"C:\Users\a\AppData\Local\cheapshot\ledger.jsonl"#)
+    }
+
+    func testLocationMissingHomeOrLocalAppDataIsAnError() {
+        XCTAssertThrowsError(try Ledger.location(platform: .macOS, environment: [:], home: nil)) { e in
+            XCTAssertTrue("\(e)".contains("home"), "\(e)")
+        }
+        // Windows never falls back to the macOS home rule.
+        XCTAssertThrowsError(try Ledger.location(platform: .windows, environment: [:], home: #"C:\Users\a"#)) { e in
+            XCTAssertTrue("\(e)".contains("LOCALAPPDATA"), "\(e)")
+        }
+    }
+
+    func testLocationWindowsLongPathGetsExtendedPrefix() throws {
+        // MAX_PATH is 260 with the terminating NUL, so a path of 260 characters or more needs \\?\.
+        let base = #"C:\"# + String(repeating: "d", count: 240)
+        let long = try Ledger.location(platform: .windows, environment: ["LOCALAPPDATA": base], home: nil)
+        XCTAssertEqual(long, #"\\?\"# + base + #"\cheapshot\ledger.jsonl"#)
+        let unc = try Ledger.location(platform: .windows, environment: ["LOCALAPPDATA": #"\\srv\share\"# + String(repeating: "e", count: 250)], home: nil)
+        XCTAssertTrue(unc.hasPrefix(#"\\?\UNC\srv\share\"#), unc)
+        // Already extended: left alone. Short: no prefix.
+        let pre = #"\\?\C:\"# + String(repeating: "f", count: 260)
+        XCTAssertEqual(try Ledger.location(platform: .windows, environment: ["CHEAPSHOT_HOME": pre], home: nil), pre + #"\ledger.jsonl"#)
+        let short = try Ledger.location(platform: .windows, environment: ["LOCALAPPDATA": #"C:\L"#], home: nil)
+        XCTAssertEqual(short, #"C:\L\cheapshot\ledger.jsonl"#)
+        // The boundary: 259 characters stays plain, 260 gets the prefix.
+        let tail = #"\cheapshot\ledger.jsonl"#
+        let b259 = #"C:\"# + String(repeating: "g", count: 259 - 3 - tail.count)
+        XCTAssertEqual(try Ledger.location(platform: .windows, environment: ["LOCALAPPDATA": b259], home: nil).count, 259)
+        XCTAssertFalse(try Ledger.location(platform: .windows, environment: ["LOCALAPPDATA": b259], home: nil).hasPrefix(#"\\?\"#))
+        XCTAssertTrue(try Ledger.location(platform: .windows, environment: ["LOCALAPPDATA": b259 + "g"], home: nil).hasPrefix(#"\\?\"#))
+    }
+
     func testAppendWritesOneSortedJSONLine() throws {
         let ledger = Ledger(at: tmp.appendingPathComponent("sub/ledger.jsonl"))
         try ledger.append(LedgerEntry(ts: "2026-09-08T01:05:35Z", mode: "image", inputs: 1, imageTokens: 1550, textTokens: 54, redactions: 10))

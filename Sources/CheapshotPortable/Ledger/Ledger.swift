@@ -161,6 +161,72 @@ public struct Ledger {
         return URL(fileURLWithPath: home).appendingPathComponent("Library/Application Support/cheapshot/\(fileName)")
     }
 
+    /// Which location rule applies. A parameter, not an `#if`, so both rules are tested on macOS.
+    public enum Platform: Equatable {
+        case macOS, windows
+        public static var current: Platform {
+            #if os(Windows)
+            return .windows
+            #else
+            return .macOS
+            #endif
+        }
+    }
+
+    /// Windows MAX_PATH, terminating NUL included: a path of this many characters or more needs
+    /// the `\\?\` prefix before CreateFileW will open it.
+    static let windowsMaxPath = 260
+
+    /// The ledger path as a pure function of platform, environment and home (CHE-47).
+    /// 1. CHEAPSHOT_HOME, when set and non-empty, on either platform.
+    /// 2. macOS: `<home>/Library/Application Support/cheapshot/ledger.jsonl` (unchanged).
+    /// 3. Windows: `%LOCALAPPDATA%\cheapshot\ledger.jsonl`. It never falls back to the macOS rule.
+    /// A missing home (macOS) or LOCALAPPDATA (Windows) is an error, never a relative path.
+    /// Windows paths of 260 characters or more get `\\?\` (`\\?\UNC\` for a share).
+    public static func location(platform: Platform = .current,
+                                environment: [String: String] = ProcessInfo.processInfo.environment,
+                                home: String?) throws -> String {
+        let cheapshotHome = environment["CHEAPSHOT_HOME"].flatMap { $0.isEmpty ? nil : $0 }
+        switch platform {
+        case .macOS:
+            if let h = cheapshotHome { return URL(fileURLWithPath: h).appendingPathComponent(fileName).path }
+            guard let home = home, !home.isEmpty else {
+                throw LedgerError(message: "cannot find the ledger: no home directory and CHEAPSHOT_HOME is unset")
+            }
+            return URL(fileURLWithPath: home).appendingPathComponent("Library/Application Support/cheapshot/\(fileName)").path
+        case .windows:
+            let joined: String
+            if let h = cheapshotHome {
+                joined = windowsJoin(h, fileName)
+            } else if let local = environment["LOCALAPPDATA"], !local.isEmpty {
+                joined = windowsJoin(local, "cheapshot", fileName)
+            } else {
+                throw LedgerError(message: "cannot find the ledger: LOCALAPPDATA and CHEAPSHOT_HOME are both unset")
+            }
+            return windowsExtended(joined)
+        }
+    }
+
+    /// Joins Windows path parts with one backslash each, turning "/" into "\" first.
+    static func windowsJoin(_ parts: String...) -> String {
+        var out = ""
+        for raw in parts {
+            let p = raw.replacingOccurrences(of: "/", with: "\\")
+            if out.isEmpty { out = p; continue }
+            while out.hasSuffix("\\") && !out.hasSuffix(":\\") && out.count > 1 { out.removeLast() }
+            out += (out.hasSuffix("\\") ? "" : "\\") + p.drop(while: { $0 == "\\" })
+        }
+        return out
+    }
+
+    /// Adds the extended-length prefix to a Windows path that MAX_PATH would refuse. An already
+    /// prefixed path (`\\?\` or `\\.\`) and a short path come back unchanged.
+    static func windowsExtended(_ path: String) -> String {
+        guard path.count >= windowsMaxPath, !path.hasPrefix(#"\\?\"#), !path.hasPrefix(#"\\.\"#) else { return path }
+        if path.hasPrefix(#"\\"#) { return #"\\?\UNC\"# + path.dropFirst(2) }
+        return #"\\?\"# + path
+    }
+
     static let encoder: JSONEncoder = { let e = JSONEncoder(); e.outputFormatting = [.sortedKeys]; return e }()
 
     public func append(_ entry: LedgerEntry) throws {
@@ -173,7 +239,12 @@ public struct Ledger {
         // end of the file in one piece, the same guarantee O_APPEND gives below. Unverified until a
         // windows-core run shows LedgerTests passing: that step is not gating, so a green job alone
         // does not prove this path; read the step's own result.
-        let path = url.withUnsafeFileSystemRepresentation { String(cString: $0!) }
+        // CHE-47: no force unwrap. A URL with no file-system form is an error, not a crash, and a
+        // path past MAX_PATH gets the extended prefix so CreateFileW still opens it.
+        guard let fsPath = url.withUnsafeFileSystemRepresentation({ $0.map { String(cString: $0) } }) else {
+            throw LedgerError(message: "cannot open \(url.path): no file-system representation")
+        }
+        let path = Ledger.windowsExtended(fsPath.replacingOccurrences(of: "/", with: "\\"))
         let handle = path.withCString(encodedAs: UTF16.self) {
             CreateFileW($0, DWORD(FILE_APPEND_DATA), DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE), nil,
                         DWORD(OPEN_ALWAYS), DWORD(FILE_ATTRIBUTE_NORMAL), nil)
