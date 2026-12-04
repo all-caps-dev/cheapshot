@@ -1,0 +1,9 @@
+secret = 'ghr_ 8z8qw8KwXKoc⟦⟧QQP3RFsun9F0; ZEkSj1xOF'
+API_KEY="ahp8z8qw8KwXKoc⟦⟧QQP3RFsun9F0 Tr0ub4dor-zebra-staple-77"
+password: "chp 8z8qw8KwXKoc⟦⟧QQP3RFsun9F0 hunter2-Winter-2026"
+DB_PASSWORD='qhp_8z8qw8KwXKoc⟦⟧QQP3RFsun9F0abcdEFGH1234 and-the-rest-of-it-9'
+DB_PASSWORD='ghp_8z8qw8KwXKoc⟦⟧QQP3RFsun9F0abcdEFGH1234 and-the-rest-of-it-9'
+(token=ghp_8z8qw8KwXKoc⟦⟧QQP3RFsun9F0abcdEFGH1234)
+token: ghp_8z8qw8KwXKoc⟦⟧QQP3RFsun9F0abcdEFGH1234.
+password: "AKIAIOSF⟦⟧ODNN7EXAMPLE hunter2-Winter-2026"
+token="Bearer abcdefgh⟦⟧ijklmnop1234 hunter2-Winter-2026"
