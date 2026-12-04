@@ -1,7 +1,10 @@
-// Swift. Pins the CHE-152 floor guard's edges in `Masker.mask` (CHE-205): a floor read that
+// Swift. Pins the CHE-152 floor guard's edges in `Masker.mask` on an unbanded image (CHE-205),
+// where `mask` hands `ocr.floor` straight to `settle`: a floor read that
 // throws fails the whole mask with that error, a floor read that is never needed is never called,
 // an empty floor read ends the round as main does, and a floor read that keeps finding fresh
 // risky lines runs the loop to its maxRounds refusal. Tests only: nothing under Sources changes.
+// The banded path (phase 1 reads `ocr.mainFloor`, phase 2 reads `ocr.floor` plus `extra:`) is not
+// pinned here: every fixture canvas is short enough that `Bands.plan` is empty.
 //
 // The fixtures are MaskRereadTests' own (oneColumn, prose, mono, spanRule), copied because they
 // are private there. The canvas is 720 px wide, so x 480 lies right of every oneColumn line (the
@@ -71,7 +74,11 @@ final class MaskFloorGuardPinTests: XCTestCase {
 
     private func mask(_ script: MaskDifferentialTests.Script, _ floor: @escaping (CGImage, Float) throws -> [RenderedLine]) throws -> MaskResult {
         var source = script.ocr
-        source.floor = floor
+        // Every floor read must get the call's own threshold, not 0 like the confidence-0 passes.
+        source.floor = { img, f in
+            XCTAssertEqual(f, Self.floor, "the floor read did not get the call's minConfidence")
+            return try floor(img, f)
+        }
         return try Masker.mask(image(script), redactor: try spanRule(), minConfidence: Self.floor, ocr: source)
     }
 
@@ -124,8 +131,15 @@ final class MaskFloorGuardPinTests: XCTestCase {
         }
         XCTAssertEqual(result.rounds, 1)
         XCTAssertEqual(calls.n, 1)
+        // This pins a known gap, not a contract: the SPAN hit stays unpainted, which
+        // `Masker.OCRSource.floor` documents as accepted for a thin read (CHE-152). When that gap
+        // is closed (an empty floor read after an under-floor pass refuses or re-runs), flip this.
         let texts = scriptVisible(script, result.image)
-        XCTAssertTrue(texts.contains("alpha"), "an empty floor read ended the round as main does: \(texts)")
+        XCTAssertTrue(texts.contains("alpha"),
+                      "the known CHE-152 gap changed: alpha is no longer showing; update this pin: \(texts)")
+        // Round 0's paint survives the empty-floor exit: the copy, not the original, comes back.
+        XCTAssertFalse(texts.contains(MaskDifferentialTests.password), "the password line shows on the returned copy: \(texts)")
+        XCTAssertFalse(texts.contains(where: { $0.contains(MaskDifferentialTests.mail) }), "the email line shows on the returned copy: \(texts)")
     }
 
     // MARK: - (d) a floor read that keeps finding fresh risky lines reaches the refusal
@@ -136,18 +150,26 @@ final class MaskFloorGuardPinTests: XCTestCase {
     /// maxRounds refusal with that exact message.
     func testAFloorReadThatKeepsFindingRiskyLinesReachesTheRefusal() throws {
         let calls = FloorCalls()
-        XCTAssertThrowsError(try mask(oneColumn(phantom: true)) { _, _ in
+        let script = oneColumn(phantom: true)
+        func floorLine(_ k: Int) -> OCRLine {
+            OCRLine(text: MaskDifferentialTests.password,
+                    bbox: CGRect(x: 480, y: 10 + 30 * CGFloat(k), width: 200, height: 16), confidence: 0.95)
+        }
+        XCTAssertThrowsError(try mask(script) { img, _ in
             let k = calls.n
             calls.n += 1
-            return Layout.render([OCRLine(text: MaskDifferentialTests.password,
-                                          bbox: CGRect(x: 480, y: 10 + 30 * CGFloat(k), width: 200, height: 16),
-                                          confidence: 0.95)])
+            // The previous call's line was painted on the copy this read sees.
+            if k > 0 {
+                XCTAssertTrue(script.pixels.isBlack(img, at: floorLine(k - 1).bbox),
+                              "floor read \(k) saw an unpainted copy of the line read \(k - 1) found")
+            }
+            return Layout.render([floorLine(k)])
         }) { error in
             guard let failure = error as? Masker.Failure else { return XCTFail("not a Masker.Failure: \(error)") }
             XCTAssertEqual(failure.kind, .unconfirmed)
             XCTAssertEqual(failure.message, "the masked copy still showed risky text after 3 rounds; nothing was written")
         }
-        XCTAssertEqual(calls.n, 3)
+        XCTAssertEqual(calls.n, Masker.maxRounds)
     }
 
     /// `script.visible` on `image` without phantoms, the way MaskRereadTests reads the copy.
