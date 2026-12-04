@@ -1,6 +1,6 @@
 Cookie: flag; sid=[SECRET]
 Cookie: a=b;; sid=[SECRET]
-Cookie: prefs={"theme":"dark","n":1}; sid=[SECRET]
+Cookie: prefs=[SECRET]; sid=[SECRET]
 Cookie: note=hello world; sid=[SECRET]
 Cookie: a=b; card=[SECRET]
 Cookie: a=; next=https://x/?Cookie:sid=[SECRET]
