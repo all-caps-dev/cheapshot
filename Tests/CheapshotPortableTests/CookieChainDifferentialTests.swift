@@ -1,9 +1,12 @@
 // Swift. Differential fuzz for the Cookie rule (CHE-146, CHE-151, CHE-175, CHE-176 to CHE-178,
-// CHE-180, CHE-181): the live `CookieChain` against three frozen verbatim copies (Frozen/):
-// `CookieChainMainCE8487D`, main at ce8487d, `CookieChainMain85B3121`, main at 85b3121 (after
-// #79 and #80), and `CookieChainMain2B15CBE`, main at 2b15cbe (after #81). Rule 10b (a cue kept
+// CHE-180, CHE-181, CHE-146 item 4b): the live `CookieChain` against three frozen verbatim copies
+// (Frozen/): `CookieChainMainCE8487D`, main at ce8487d, `CookieChainMain85B3121`, main at 85b3121
+// (after #79 and #80), and `CookieChainMainAF48CE4`, main at af48ce4 (after #112, so with
+// CHE-180 and CHE-181's 13g and 13h), which every test checks; the JSON test checks only it.
+// (`CookieChainMain2B15CBE`, main at 2b15cbe, before CHE-180, is no longer an oracle: af48ce4
+// took its place in PR #135's review, so 13g and 13h are guarded too.) Rule 10b (a cue kept
 // inside an accepted head reads its own value), rule 13 (loose pairs, with 13g in every region
-// and 13h) and rule 14 (curl flags and call arguments) are all unioned with main's reading, so the live scanner
+// and 13h), rule 14 (curl flags and call arguments) and rule 15 (JSON values) are all unioned with main's reading, so the live scanner
 // should hide everything either copy hid by construction; this file is the tripwire that proves
 // it on seeded input.
 //
@@ -12,9 +15,9 @@
 // breaks, or text a frozen copy's whole redactor hid that the live redactor shows. Zero are allowed.
 // Each run must also widen some strings, so it cannot pass by testing nothing.
 //
-// 60,000 strings per fuzz test by default; 400,000 with CHEAPSHOT_LARGE_FUZZ=1 (the size PR
-// #72's review used).
-// Floor of 3 in two places, so CI fails when this suite stops running: on macOS in
+// 60,000 strings per fuzz test by default (40,000 for the JSON test, which checks only
+// af48ce4); 400,000 with CHEAPSHOT_LARGE_FUZZ=1 (the size PR #72's review used).
+// Floor of 4 in two places, so CI fails when this suite stops running: on macOS in
 // scripts/check-redact-portable-tests.sh (CHE-204), and on Windows in ci.yml's windows-cookie-fuzz
 // job through scripts/run-slow-suite.sh (CHE-251), since that script leaves it out on Windows.
 // Rename the suite in both. scripts/check-redaction-tests.sh names CookieChainTests exactly and skips it.
@@ -48,13 +51,13 @@ final class CookieChainDifferentialTests: XCTestCase {
     }
 
     /// Swift: the builtins with the Cookie rule's late hits read by the frozen copy of main at
-    /// 2b15cbe (after #81), so `Redactor(rules: base2bRules)` redacts exactly as that main did.
-    private static let base2bRules: [Rule] = Rule.builtin.map { r in
+    /// af48ce4 (after #112), so `Redactor(rules: baseAFRules)` redacts exactly as that main did.
+    private static let baseAFRules: [Rule] = Rule.builtin.map { r in
         guard r.lateMatcher != nil else { return r }
         return Rule(name: r.name, pattern: r.pattern, options: r.options, validator: r.validator,
                     retryShorter: r.retryShorter, replacesCaptureGroup: r.replacesCaptureGroup,
                     matcher: r.matcher, rescansValues: r.rescansValues,
-                    lateMatcher: { CookieChainMain2B15CBE.scannerRanges(in: $0) })
+                    lateMatcher: { CookieChainMainAF48CE4.scannerRanges(in: $0) })
     }
 
     /// Swift: one frozen copy to compare with: its two entry points and its whole redactor.
@@ -65,14 +68,23 @@ final class CookieChainDifferentialTests: XCTestCase {
         let redactor: Redactor
     }
 
-    /// Swift: the three frozen copies, oldest first.
+    /// Swift: the three frozen copies, oldest first. The original fuzz tests check these. The
+    /// third was main at 2b15cbe until PR #135's review: that copy predates CHE-180 and CHE-181,
+    /// so 13g and 13h went unguarded on the comma-run and nested-cue arms. af48ce4 holds both.
     private static func oracles() -> [Oracle] {
         [Oracle(name: "main ce8487d", scan: { CookieChainMainCE8487D.scannerRanges(in: $0) },
                 all: { CookieChainMainCE8487D.ranges(in: $0) }, redactor: Redactor(rules: mainRules)),
          Oracle(name: "main 85b3121", scan: { CookieChainMain85B3121.scannerRanges(in: $0) },
                 all: { CookieChainMain85B3121.ranges(in: $0) }, redactor: Redactor(rules: base85Rules)),
-         Oracle(name: "main 2b15cbe", scan: { CookieChainMain2B15CBE.scannerRanges(in: $0) },
-                all: { CookieChainMain2B15CBE.ranges(in: $0) }, redactor: Redactor(rules: base2bRules))]
+         newestOracle()]
+    }
+
+    /// Swift: main at af48ce4, the copy right before rule 15. The JSON test checks only it; the
+    /// other tests check it as their third oracle (each oracle more on every test costs CI
+    /// about 2 minutes, CHE-146 item 4b review).
+    private static func newestOracle() -> Oracle {
+        Oracle(name: "main af48ce4", scan: { CookieChainMainAF48CE4.scannerRanges(in: $0) },
+               all: { CookieChainMainAF48CE4.ranges(in: $0) }, redactor: Redactor(rules: baseAFRules))
     }
 
     /// Swift: the first range of `inner` that no single range of `outer` holds whole, if any.
@@ -104,8 +116,8 @@ final class CookieChainDifferentialTests: XCTestCase {
         // Check 2, the whole redactor. The method of testLateHitsNeverShowWhatTheRegexPassHid:
         // the live output's literal text, in order, must match main's output around tokens (each
         // token stands for one or more characters of main's output). Sound only if no input holds
-        // a token shape (`[NAME]`); the fragments cannot make one (the only `[` is followed by
-        // `'`), and this guard proves it per string.
+        // a token shape (`[NAME]`); the fragments cannot make one (a `[` is followed by `'`, `"`
+        // or `{`), and this guard proves it per string.
         let ns = s as NSString
         XCTAssertNil(token.firstMatch(in: s, range: NSRange(location: 0, length: ns.length)),
                      "case \(i): the input holds a token shape, the comparison would be unsound")
@@ -166,7 +178,8 @@ final class CookieChainDifferentialTests: XCTestCase {
                            " \\\n", "git checkout", "setRequestHeader('Cookie', '", "(\"Cookie\", \"", "'Cookie',`",
                            "\"cookie\",\"", "=' ", "=''", "=' '", "='\u{A0}", "'", "$",
                            " -b ^\"", "--cookie=", "')", "\")", "git checkout -b ", "'Cookie',\n '",
-                           " -sb '", " -sSLb ", " -b'", "CURL ", "=' abc,", "cart{1}=", " a:b="]
+                           " -sb '", " -sSLb ", " -b'", "CURL ", "=' abc,", "cart{1}=", " a:b=",
+                           " -bsid=", " -sSLbsid=", " && ", " | "]
         // CHE-180 and CHE-181: comma runs after a header and in an assignment, with URLs, paths,
         // padding, short pieces, runs past 13g's cap and past 4096 code points, and a lone
         // combining mark: a value that starts with one after its quote gets a range that starts
@@ -198,7 +211,80 @@ final class CookieChainDifferentialTests: XCTestCase {
         }
         XCTAssertGreaterThanOrEqual(ts[0].outputsWidened, 500, "too few strings where the live rule changed the output: the run proves nothing")
         XCTAssertGreaterThanOrEqual(ts[1].outputsWidened, 100, "too few strings where CHE-176 to CHE-178 changed the output: the run proves nothing")
-        XCTAssertGreaterThanOrEqual(ts[2].outputsWidened, 100, "too few strings where CHE-180 and CHE-181 changed the output: the run proves nothing")
+        XCTAssertGreaterThanOrEqual(ts[2].outputsWidened, 700, "too few strings where rule 15 changed the output against af48ce4: the run proves nothing")
+    }
+
+    /// Rule 15's shapes (CHE-146 item 4b): cues, pair openings and JSON pieces (brackets,
+    /// strings, escaped quotes, a `;` or `"` inside a string), with values in them. Every array
+    /// bracket comes with a quote beside it (`["`, `"]`, and a `]` follower always comes after a
+    /// `"`), so no input holds a token shape. Checked against main at af48ce4 only.
+    func testJSONValueNeverLessThanMain() throws {
+        XCTAssertEqual(Rule.builtin.filter { $0.lateMatcher != nil }.count, 1)
+        XCTAssertEqual(Self.baseAFRules.filter { $0.lateMatcher != nil }.count, 1)
+        let live = Redactor(), oracles = [Self.newestOracle()]
+        let token = try NSRegularExpression(pattern: #"\[[A-Z0-9_]+\]"#)
+        let m = Self.m
+
+        let accepted = [Self.assemble("7f3a9c21d04e" + m + "b85a6f31c2d9"), Self.assemble("0123456789ab" + m + "cdef01234567"),
+                        Self.assemble("Zq7Wx9Kp3Lm5" + m + "Nb8Vc2Xy4Rt6"), Self.assemble("411111" + m + " 1111111111"),
+                        Self.assemble("a1b2c3" + m + "d4e5f6a7b8")]
+        let refused = ["dark", "b", "", "en", "x1", "https://x/y", "1"]
+        let cues = ["Cookie: ", "Cookie:", "\"Cookie\": \"", "-H 'Cookie: ", "-H \"Cookie: ", "document.cookie = \"",
+                    "curl -b '", "curl -b ", "setRequestHeader('Cookie', '", "?Cookie:", "Set-Cookie: "]
+        let openings = ["prefs=", "prefs={", "prefs=[\"", "p = {", "p=\"{", "sid=", "a=1; p={", "a=1, p=[{", "="]
+        let pieces = ["{", "}", "[\"", "\"]", "[{", "}]", "\"", "\":\"", "\":", ",\"", "\\\"", "\\\\\\\"", "\\", "\\\\", ";", "; ",
+                      ",", " ", "\t", "'", "\n", "\r\n", "\u{A0}", "=", ":", "\"sid\":\"", "{\"a\":\"x;y\"}", "é"]
+        let frags = cues + openings + pieces + accepted + refused
+        // Followers for the escaped-quote shape below: WS, `;` and every closer.
+        let follows = [" ", ";", ",", ")", "]", "}", "\"", ""]
+
+        var state: UInt64 = 0x150_4B_C00C1E   // fixed seed
+        func next(_ n: Int) -> Int {
+            state ^= state << 13; state ^= state >> 7; state ^= state << 17
+            return Int(state % UInt64(n))
+        }
+
+        // 40,000 by default (about 1 minute on macOS, under the 60,000 of the other tests, to
+        // hold CI time; CHE-146 item 4b review); 400,000 with CHEAPSHOT_LARGE_FUZZ=1.
+        let count = Self.large ? 400_000 : 40_000
+        var ts = oracles.map { _ in Tally() }
+        var run3 = 0
+        cases: for i in 0..<count {
+            var s = ""
+            for _ in 0..<(2 + next(15)) {   // 2 to 16 fragments
+                // One time in six JSON inside a string literal with a run of 0 to 8 backslashes
+                // before a `"` (CHE-146 item 4b review: a run of 3 ended the value), then a
+                // later key holding a value; one time in three a cue, an opening and a value.
+                let pick = next(6)
+                if pick == 0 {
+                    // Drawn in the order the corpus has always used: run, follower, value.
+                    let run = next(9), follow = follows[next(follows.count)], value = accepted[next(accepted.count)]
+                    let frag = "document.cookie = \"prefs={\\\"q\\\":\\\"a" + String(repeating: "\\", count: run) + "\""
+                        + follow + "\\\",\\\"sid\\\":\\\"" + value + "\\\"}\";"
+                    // Swift: a run of 3, 7 is JSON's escaped quote, so `sid`'s value is inside the
+                    // JSON and must go. The af48ce4 oracle masks nothing here, so the differential
+                    // alone would pass a regression; this checks the live redactor directly
+                    // (PR #135 review).
+                    if run % 4 == 3 {
+                        run3 += 1
+                        XCTAssertFalse(live.redact(frag).text.contains(value), "case \(i): run \(run) showed the value: \(frag.debugDescription)")
+                    }
+                    s += frag
+                } else if pick < 3 {
+                    s += cues[next(cues.count)] + openings[next(openings.count)] + accepted[next(accepted.count)]
+                } else {
+                    s += frags[next(frags.count)]
+                }
+            }
+            for k in oracles.indices where try !Self.check(s, i, live: live, oracle: oracles[k], token: token, &ts[k]) { break cases }
+        }
+        for (k, o) in oracles.enumerated() {
+            print("cookie JSON differential vs \(o.name): \(count) strings, \(ts[k].losses) losses, \(ts[k].rangesWidened) scanner ranges widened, \(ts[k].outputsWidened) redactor outputs widened")
+            XCTAssertEqual(ts[k].losses, 0)
+        }
+        XCTAssertGreaterThanOrEqual(ts[0].outputsWidened, count / 20, "too few strings where rule 15 changed the output: the run proves nothing")
+        print("cookie JSON differential: \(run3) backslash runs of 3 or 7 checked directly")
+        XCTAssertGreaterThanOrEqual(run3, count / 100, "too few backslash runs of 3 or 7: the direct check proves nothing")
     }
 
     /// Rule 10b's shapes (CHE-175): a cue, an opening and a value in a row, so an accepted head
@@ -258,7 +344,7 @@ final class CookieChainDifferentialTests: XCTestCase {
     /// The false-hit count: both redactors over every line of the repo's own prose and code.
     /// Prints each line whose output changed (the report lists them); asserts only that every
     /// changed line holds the word `cookie`, the word `curl` or a `-b` flag, since rules 10b, 13
-    /// and 14 start only at a Cookie cue or a curl cookie flag.
+    /// and 14 (and 15) start only at a Cookie cue or a curl cookie flag.
     func testRepoTextSweep() throws {
         // This file is Tests/CheapshotPortableTests/CookieChainDifferentialTests.swift.
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
