@@ -40,7 +40,10 @@ final class OCRBandingTests: XCTestCase {
     /// (PR #109 CI: the banded read stopped at 25 s), where Apple-silicon Vision reads it in
     /// under 10. A production read of that page on such a machine is refused as out of time and
     /// told to crop, which is the CHE-201 design; `VisionGateTests` pins the 25 s itself.
-    static func budget() -> ReadBudget { ReadBudget(total: 100) }
+    /// Each request gets the whole 100 s too, as `WarmUp.budget()` does: with the default
+    /// `OCR.requestDeadline` (25 s) a cold first request (27 to 52 s on a macOS 27 Mac) was stopped,
+    /// did not stop when cancelled, and every later request in the suite was refused (CHE-361).
+    static func budget() -> ReadBudget { ReadBudget(total: 100, requestDeadline: 100) }
 
     struct Read {
         var whole: [OCRLine], probe: [CGRect]?, banded: OCRResult, checked: OCR.CheckedLayout
