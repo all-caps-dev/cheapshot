@@ -349,6 +349,19 @@ final class MarkupDecodeTests: XCTestCase {
         assertNoKey("{\\rtf1\\ansi Note {\\footnote AK{\\b IA}IOSF\(Self.body)}\\par x AKIA{\\*\\bkmkstart _GoBack}{\\*\\bkmkend _GoBack}IOSF\(Self.body)\\par}", .rtf, keys: 2)
     }
 
+    /// A paragraph or line separator elsewhere in the file (as `舳?`, `舲?` or raw) is a
+    /// line break in the separated view, so it never counts as one of the view's marks and the
+    /// reader view still runs (Claude review of #198); and Word's comment anchors split a key the
+    /// way a bookmark does.
+    func testRTFReaderViewSurvivesSeparatorsAndCommentAnchors() {
+        let key = "AKIA{\\*\\bkmkstart _GoBack}{\\*\\bkmkend _GoBack}IOSF\(Self.body)"
+        assertNoKey("{\\rtf1\\ansi para\\u8233?x \(key)\\par}", .rtf, keys: 1)
+        assertNoKey("{\\rtf1\\ansi para\\u8232?x \(key)\\par}", .rtf, keys: 1)
+        assertNoKey("{\\rtf1\\ansi para\u{2029}x \(key)\\par}", .rtf, keys: 1)
+        assertNoKey("{\\rtf1\\ansi AKIA{\\*\\atrfstart 0}IOSF\(Self.body){\\*\\atrfend 0}\\par}", .rtf, keys: 1)
+        assertNoKey("{\\rtf1\\ansi x AKIA{\\*\\atrfstart 0}{\\*\\atrfend 0}IOSF\(Self.body)\\par}", .rtf, keys: 1)
+    }
+
     /// Never less: a key split across bookmark text and the body, which only the joined view
     /// (bookmark text in place) can see, is still masked; and an escaped key inside a bookmark
     /// name is still in a view.
