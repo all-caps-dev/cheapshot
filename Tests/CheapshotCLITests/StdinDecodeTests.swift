@@ -76,6 +76,30 @@ final class StdinDecodeTests: XCTestCase {
         XCTAssertEqual(results.first?["error"] as? String, "cannot read")
     }
 
+    /// A stdin read error (closed stdin, a directory on stdin) is a clean failure, not an abort.
+    func testStdinReadErrorIsAnErrorNotACrash() async throws {
+        struct ReadFailed: Error {}
+        final class Box { var out = "", err = "" }
+        let box = Box()
+        let io = CLIIO(out: { box.out += $0 }, err: { box.err += $0 }, readStdin: { "" },
+                       environment: ["CHEAPSHOT_HOME": tmp.path], home: tmp.path,
+                       readStdinData: { throw ReadFailed() })
+        let code = await CLI.run(arguments: ["--text", "-", "--json"], io: io)
+        XCTAssertEqual(code, 1)
+        XCTAssertTrue(box.err.contains("cannot read stdin"), box.err)
+        let obj = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(box.out.utf8)) as? [String: Any])
+        let results = try XCTUnwrap(obj["results"] as? [[String: Any]])
+        XCTAssertEqual(results.first?["error"] as? String, "cannot read")
+    }
+
+    /// Overriding readStdin on a copy of the standard io drops the raw reader, so the String wins.
+    func testOverridingReadStdinOnACopyOfStandardUsesIt() {
+        var io = CLIIO.standard
+        XCTAssertNotNil(io.readStdinData)
+        io.readStdin = { "text" }
+        XCTAssertNil(io.readStdinData)
+    }
+
     /// The real binary's io reads raw bytes, so the decode above applies to an actual pipe.
     func testStandardIOReadsRawBytes() {
         XCTAssertNotNil(CLIIO.standard.readStdinData)
