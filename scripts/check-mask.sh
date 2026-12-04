@@ -95,6 +95,17 @@ else
   fail "could not write the 1 x 13000 PNG"
 fi
 
+# Load Vision's models first, as the plugin's warm-up hook does before a session's first Read.
+# An image read has a 25 s budget (OCR.readBudget, CHE-201) and a cold start takes 25 to 52 s
+# (seen on macOS 27 with a freshly built binary), so without this the first read below fails on a
+# cold machine. `warm` has its own 60 s budget. Under load (several Vision test runs at once) a cold
+# warm-up can itself fail with CRImageReaderError and pass on the next try, so it gets 3 tries. A
+# failed warm-up is not fatal: the read still runs and reports its own error.
+for try in 1 2 3; do
+  "$bin" warm 2>"$W/warm.err" && break
+  echo "warm-up try $try failed: $(cat "$W/warm.err")"
+done
+
 orig=$("$bin" --json --no-ledger "$W/page.png") || { echo "OCR of the original failed"; exit 1; }
 echo "original redactions: $(printf '%s' "$orig" | jq -c '.results[0].redactions')"
 
