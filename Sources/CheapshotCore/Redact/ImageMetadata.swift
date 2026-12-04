@@ -9,7 +9,8 @@
 // a JPEG's segments up to its frame header (the frame size, and any APP2).
 //
 // The allowlists below are exactly the keys ImageIO reported for this encoder's own output on
-// macOS 27.2 (ImageEncoderTests.testOutputPropertiesAreOnTheAllowlistInEveryFormat prints them).
+// macOS 27.2 (ImageEncoderTests.testOutputPropertiesAreOnTheAllowlistInEveryFormat prints them),
+// plus "Headroom", which macOS 26 adds to HEIC output (CI image macos-26-arm64, 26.7.2).
 // A key a later OS adds makes every output of that format fail the check: that fails closed and
 // shows up in the tests, and the list is widened on purpose, never by default.
 import Foundation
@@ -26,6 +27,7 @@ enum ImageMetadata {
     static let allowedTopLevel: Set<String> = [
         "ColorModel", "Depth", "HasAlpha", "PixelWidth", "PixelHeight", "ProfileName", "Orientation",
         "PrimaryImage",   // HEIC: this item is the primary image
+        "Headroom",       // HEIC on macOS 26: HDR headroom, a single number; must be exactly 1 (SDR)
     ]
 
     /// Dictionaries allowed in the per-image properties, and the keys each may hold. No {Exif}:
@@ -83,25 +85,7 @@ enum ImageMetadata {
         guard let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any] else {
             return Set(found).union(["unreadable"]).sorted()
         }
-        for (key, value) in props {
-            if allowedTopLevel.contains(key) {
-                switch key {
-                case "Orientation": if intValue(value) != 1 { found.insert("orientation") }
-                case "ProfileName": if value as? String != sRGBProfileName { found.insert("icc") }
-                case "PixelWidth": if intValue(value) != width { found.insert("size") }
-                case "PixelHeight": if intValue(value) != height { found.insert("size") }
-                default: break
-                }
-            } else if let allowed = allowedDictionaries[key] {
-                let dict = value as? [String: Any] ?? [:]
-                if !Set(dict.keys).isSubset(of: allowed) || !(value is [String: Any]) {
-                    found.insert(kindForDictionary(key))
-                }
-                if key == "{TIFF}", let o = dict["Orientation"], intValue(o) != 1 { found.insert("orientation") }
-            } else {
-                found.insert(kindForDictionary(key))
-            }
-        }
+        found.formUnion(propertyViolations(props, width: width, height: height))
 
         // File-level properties: a HEIC lists its items here, thumbnails included.
         found.formUnion(containerViolations(CGImageSourceCopyProperties(src, nil) as? [String: Any] ?? [:]))
@@ -123,6 +107,42 @@ enum ImageMetadata {
         // wrong-size file is reported as "size" alone.
         if hasEmbeddedThumbnail(src, width: image.width, height: image.height) { found.insert("thumbnail") }
         return found.sorted()
+    }
+
+    /// Problems in the per-image properties: a key outside the allowlist, an allowed dictionary
+    /// holding other keys, or an allowed key with a value it may not have (orientation other than
+    /// 1, a profile other than sRGB, a size other than the canvas, a Headroom other than 1).
+    /// Separate from `violations(in:...)` so tests can feed it stubbed dictionaries.
+    static func propertyViolations(_ props: [String: Any], width: Int, height: Int) -> Set<String> {
+        var found = Set<String>()
+        for (key, value) in props {
+            if allowedTopLevel.contains(key) {
+                switch key {
+                case "Orientation": if intValue(value) != 1 { found.insert("orientation") }
+                case "ProfileName": if value as? String != sRGBProfileName { found.insert("icc") }
+                case "PixelWidth": if intValue(value) != width { found.insert("size") }
+                case "PixelHeight": if intValue(value) != height { found.insert("size") }
+                case "Headroom": if !isHeadroomOne(value) { found.insert("hdr") }
+                default: break
+                }
+            } else if let allowed = allowedDictionaries[key] {
+                let dict = value as? [String: Any] ?? [:]
+                if !Set(dict.keys).isSubset(of: allowed) || !(value is [String: Any]) {
+                    found.insert(kindForDictionary(key))
+                }
+                if key == "{TIFF}", let o = dict["Orientation"], intValue(o) != 1 { found.insert("orientation") }
+            } else {
+                found.insert(kindForDictionary(key))
+            }
+        }
+        return found
+    }
+
+    /// True only for a CFNumber (not a CFBoolean, string or dictionary) equal to 1. The canvas is
+    /// always SDR sRGB, so its headroom is exactly 1; any other value fails closed as "hdr".
+    static func isHeadroomOne(_ value: Any) -> Bool {
+        guard let n = value as? NSNumber, CFGetTypeID(n) == CFNumberGetTypeID() else { return false }
+        return n.doubleValue == 1
     }
 
     // MARK: - Source kinds
