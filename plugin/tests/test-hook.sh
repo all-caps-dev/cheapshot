@@ -343,11 +343,49 @@ out=$(input /tmp/report.pdf | FAKE_PAGES=42 run_hook 2>"$err")
 dec=$(printf '%s' "$out" | jq -r '.hookSpecificOutput // empty')
 [ -z "$dec" ] && pass "42 page pdf passes through" || fail "42 page pdf passes through: $out"
 grep -q 'pages' "$err" && grep -q '42' "$err" && pass "big pdf hint names the page count and pages" || fail "big pdf hint: $(cat "$err")"
+
 grep -q -- '--all-rules --session s1 --json --stats' "$FAKE_LOG" && fail "big pdf never fully run" || pass "big pdf never fully run"
 # Ruling 2: the hint is a systemMessage on stdout and names the Bash escape hatch.
 msg=$(printf '%s' "$out" | jq -r '.systemMessage // empty')
 case "$msg" in *"42"*"--all-rules --pages 1-5 /tmp/report.pdf"*"unknown option --all-rules"*) pass "big pdf systemMessage names --all-rules --pages 1-5 and the old-binary fallback";; *) fail "big pdf systemMessage: $out";; esac
 
+# 8b. CHE-253: an image-named link to a PDF gets the page probe. Any other target, text-named or
+# with no extension, keeps the name's type: the Read opens the link as an image, so the hook runs.
+fresh
+: > "$TMPDIR/big.pdf"; ln -s "$TMPDIR/big.pdf" "$TMPDIR/x.png"
+input "$TMPDIR/x.png" | FAKE_PAGES=42 run_hook >/dev/null 2>&1
+grep -q -- "--pages 1-1 $TMPDIR/x.png" "$FAKE_LOG" && pass "pdf behind an image-named link gets the page probe" || fail "pdf behind an image-named link: $(cat "$FAKE_LOG")"
+fresh
+printf 'notes' > "$TMPDIR/notes.txt"; ln -s "$TMPDIR/notes.txt" "$TMPDIR/shot.png"
+input "$TMPDIR/shot.png" | run_hook >/dev/null 2>&1
+[ -s "$FAKE_LOG" ] && ! grep -q -- "--pages" "$FAKE_LOG" && pass "a text-named target behind an image-named link still runs the hook (image budget, no page probe)" || fail "text-named target skipped the hook"
+# A target the hook cannot place keeps the link name's type: the Read would open shot2.png as an
+# image, so the hook must still run (pre-push review of CHE-253).
+fresh
+mkdir -p "$TMPDIR/store.d"; printf 'px' > "$TMPDIR/store.d/blob"; ln -s "$TMPDIR/store.d/blob" "$TMPDIR/shot2.png"
+input "$TMPDIR/shot2.png" | run_hook >/dev/null 2>&1
+[ -s "$FAKE_LOG" ] && ! grep -q -- "--pages" "$FAKE_LOG" && pass "an image-named link to an extensionless file still runs the hook (image budget, no page probe)" || fail "extensionless target skipped the hook"
+# 8c. CHE-253 review N1: an image-named link to a .pdf-named file keeps the image's fail-closed
+# policy. The target may hold PNG bytes, so only the page probe and the longer budget come from
+# the target; a failure, a missing binary or a spent budget is a deny, never a pass or an ask.
+pdflink() { fresh; printf 'png' > "$TMPDIR/a.pdf"; ln -s "$TMPDIR/a.pdf" "$TMPDIR/x.png"; }
+pdflink
+o=$(input "$TMPDIR/x.png" | FAKE_EXIT=1 run_hook 2>/dev/null); denied "binary failure, image-named link to a .pdf"
+pdflink
+o=$(input "$TMPDIR/x.png" | PATH="$NOBIN_PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null); denied "missing binary, image-named link to a .pdf"
+pdflink
+o=$(input "$TMPDIR/x.png" | FAKE_SLEEP=5 CHEAPSHOT_TEST_HOOK_BUDGET=1 run_hook 2>/dev/null); denied "spent budget, image-named link to a .pdf"
+# N6: a long PDF behind an image-named link is denied in every mode: a Read with pages cannot
+# work on a .png name, so the user is pointed at the binary with --pages.
+pdflink
+# The fake picks its reply by the argv name, so the probe's PDF-shaped reply is given verbatim.
+o=$(input "$TMPDIR/x.png" | FAKE_RAW='{"version":"0.7.0","results":[{"file":"x","text":"","source":{"path":"x","pages":42}}],"image_tokens":0,"text_tokens":0}' run_hook 2>/dev/null); denied "42-page PDF behind an image-named link"
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"--pages 1-5"*) pass "long PDF link: the user is pointed at --pages";; *) fail "long PDF link systemMessage: $o";; esac
+# N2: only an image-named link resolves its target. A text-named link to a PDF is not ours.
+fresh
+: > "$TMPDIR/doc.pdf"; ln -s "$TMPDIR/doc.pdf" "$TMPDIR/notes.txt"
+out=$(input "$TMPDIR/notes.txt" | run_hook 2>/dev/null); code=$?
+[ "$code" = 0 ] && [ -z "$out" ] && [ ! -s "$FAKE_LOG" ] && pass "a text-named link to a PDF passes through" || fail "text-named link to a PDF entered the hook (code=$code out=$out log=$(cat "$FAKE_LOG"))"
 # 9. binary failure on an image: denied in default mode too (NOV-160), the reason and the fix on
 # stderr and in the systemMessage, nothing recorded as a pass-through
 fresh
@@ -383,10 +421,14 @@ out=$(input /tmp/report.pdf 1-2 | FAKE_RAW='not json' run_hook 2>/dev/null)
 # retried false): a photo or a small image, so the pixels are the content. Pass through, recorded.
 # (Before NOV-160 this case used FAKE_EMPTY_TEXT, which has no ocr_status: see 9d-b for that now.)
 ocr_result() {
-  # $1 ocr_status JSON value, $2 retried JSON value, $3 text (JSON-escaped), $4 screenshot_like.
+  # $1 ocr_status JSON value, $2 retried JSON value, $3 text (JSON-escaped), $4 screenshot_like,
+  # $5 optional thin JSON value (left out of the result when empty, as a binary without the key
+  # writes it; CHE-227 added the key).
   # The "version" field is $OCR_VER, default 0.6.1 (the first binary whose mask the hook names).
-  printf '{"version":"%s","results":[{"file":"/tmp/shot.png","text":"%s","redactions":{},"image_tokens":1018,"text_tokens":%s,"lines":[],"ocr_status":%s,"retried":%s,"screenshot_like":%s}],"image_tokens":1018,"text_tokens":%s}' \
-    "${OCR_VER:-0.6.1}" "$3" "${#3}" "$1" "$2" "${4:-true}" "${#3}"
+  thin=""
+  [ -n "${5:-}" ] && thin=",\"thin\":$5"
+  printf '{"version":"%s","results":[{"file":"/tmp/shot.png","text":"%s","redactions":{},"image_tokens":1018,"text_tokens":%s,"lines":[],"ocr_status":%s,"retried":%s,"screenshot_like":%s%s}],"image_tokens":1018,"text_tokens":%s}' \
+    "${OCR_VER:-0.6.1}" "$3" "${#3}" "$1" "$2" "${4:-true}" "$thin" "${#3}"
 }
 fresh
 err=$(mktemp "$ROOT/err.XXXXXX")
@@ -446,6 +488,39 @@ case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')
 # Unknown status with no text: denied, never pixels.
 fresh
 o=$(input /tmp/shot.png | FAKE_RAW="$(ocr_result '"short"' true '')" run_hook 2>/dev/null); denied "unknown status, empty text"
+# 9d-c2. CHE-248: a thin result (the binary says some lines may be missing) is flagged like a
+# retried one even with retried false. The text is still there, so the Read is denied with it.
+fresh
+o=$(input /tmp/shot.png | FAKE_RAW="$(ocr_result '"ok"' false 'hello' true true)" run_hook 2>/dev/null); denied "ok + thin, not retried"
+reason=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
+msg=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
+case "$reason" in "hello"*"may be missing"*) pass "ok + thin: text plus a may-be-missing flag for the model";; *) fail "ok + thin reason: $reason";; esac
+case "$msg" in *"may be missing"*) pass "ok + thin: the user sees the flag too";; *) fail "ok + thin user message: $msg";; esac
+# thin false, and no thin key at all: no flag, exactly as before.
+fresh
+o=$(input /tmp/shot.png | FAKE_RAW="$(ocr_result '"ok"' false 'hello' true false)" run_hook 2>/dev/null); denied "ok + thin false"
+reason=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
+case "$reason" in *"may be missing"*) fail "ok + thin false must not be flagged: $reason";; *) pass "ok + thin false is not flagged";; esac
+fresh
+o=$(input /tmp/shot.png | FAKE_RAW="$(ocr_result '"ok"' false 'hello')" run_hook 2>/dev/null); denied "ok, no thin key"
+reason=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
+case "$reason" in *"may be missing"*) fail "ok with no thin key must not be flagged: $reason";; *) pass "ok with no thin key is not flagged";; esac
+# Empty but thin (the fast probe saw text the read did not): never a photo, so it denies, even
+# with screenshot_like false. Today's binary only sets thin after a retry; this keeps the hook closed.
+fresh
+o=$(input /tmp/shot.png | FAKE_RAW="$(ocr_result '"empty"' false '' false true)" run_hook 2>/dev/null); denied "empty + thin, not screenshot-like"
+# A thin key of the wrong type fails closed like the other fields: unknown, so flagged.
+for bad in '"true"' 1 null; do
+  fresh
+  o=$(input /tmp/shot.png | FAKE_RAW="$(ocr_result '"ok"' false 'hello' true "$bad")" run_hook 2>/dev/null); denied "ok + thin $bad"
+  reason=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
+  case "$reason" in "hello"*"may be missing"*) pass "ok + thin $bad (wrong type) is flagged";; *) fail "ok + thin $bad must be flagged: $reason";; esac
+done
+# A thin key with no ocr_status or retried is a malformed result, not a legacy binary: unknown, so denied.
+fresh
+o=$(input /tmp/shot.png | FAKE_RAW='{"version":"0.6.0","results":[{"file":"/tmp/shot.png","text":"hello","thin":true}]}' run_hook 2>/dev/null); denied "thin without ocr_status"
+reason=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
+case "$reason" in "hello"*"may be missing"*) pass "thin without ocr_status is flagged (unknown, not legacy)";; *) fail "thin without ocr_status must be flagged: $reason";; esac
 # 9d-d. ok, not retried: exactly the old deny, no flag
 fresh
 o=$(input /tmp/shot.png | FAKE_RAW="$(ocr_result '"ok"' false 'hello world')" run_hook 2>/dev/null)
@@ -1048,7 +1123,7 @@ pdflt=$(sed -n 's/^pdf_budget=\([0-9][0-9]*\)$/\1/p' "$hook" | head -n 1)
 grep -q '"$CHEAPSHOT_TEST_HOOK_BUDGET" -lt "$pdf_budget"' "$hook" && pass "PDF budget override can only shrink it" || fail "PDF budget clamp not found in the hook"
 # The PDF switch itself: set from the file type, after the type is known (the timed check
 # below, a 5 s override on a PDF, still asks, so the override shrinks the PDF budget too).
-grep -q 'if \[ "$ext" = pdf \]; then budget=$pdf_budget; deadline=$((start + budget)); fi' "$hook" && pass "PDF switches to its own budget" || fail "PDF budget switch not found in the hook"
+grep -q 'if \[ "$ext" = pdf \] || \[ -n "$tgt_pdf" \]; then budget=$pdf_budget; deadline=$((start + budget)); fi' "$hook" && pass "PDF switches to its own budget" || fail "PDF budget switch not found in the hook"
 # (e) the binary and its child are killed, not left to run on.
 fresh
 pids="$T/pids"; : > "$pids"
@@ -1350,6 +1425,88 @@ fresh
 o=$(input /tmp/shot.png | FAKE_RAW='not json' FAKE_RAW_STDERR='cheapshot: some note' run_hook 2>/dev/null)
 m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
 case "$m" in *"Its error"*|*"could not be redacted"*) fail "exit 0: stderr quoted as an error: $m";; *"unreadable output"*) pass "exit 0: nothing quoted";; *) fail "exit 0 case: $m";; esac
+
+# #109 follow-up (CHE-201 known residual): a Read that lands while the warm-up hook's run is still
+# loading Vision waits for it, in short sleeps, while $TMPDIR/cheapshot-<uid>/warm.pid names a live
+# process started under 90 s ago. The wait is two thirds of the image budget (20 of 30 s; 4 of the
+# 6 s test budget here) and comes out of that budget: the watchdog's deadline never moves, so a
+# read the wait leaves short still fails closed. No pid file, a dead pid, an old or malformed entry,
+# or a folder that is a link: no wait.
+wbudget=6
+wdir() { d="$T/cheapshot-$(id -u)"; mkdir -m 700 "$d" 2>/dev/null; printf '%s' "$d"; }
+# warm_hook <input json>: runs the hook under the test budget, sets $o and $el (whole seconds).
+warm_hook() {
+  t0=$(date +%s)
+  o=$(printf '%s' "$1" | CHEAPSHOT_TEST_HOOK_BUDGET=$wbudget run_hook 2>/dev/null)
+  el=$(($(date +%s) - t0))
+}
+read_done() {
+  # $1 label: the read ran after the wait and its text reached the model
+  r=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty' 2>/dev/null)
+  case "$r" in *"hello world"*) pass "$1: the read ran and was redacted";; *) fail "$1: read result: $o";; esac
+}
+# (a) a live warm-up past the bound: waits about 4 s, then reads
+fresh
+sleep 30 & wp=$!
+printf '%s %s\n' "$wp" "$(date +%s)" > "$(wdir)/warm.pid"
+warm_hook "$(input /tmp/shot.png)"
+kill "$wp" 2>/dev/null; wait "$wp" 2>/dev/null
+[ "$el" -ge 3 ] && [ "$el" -le 6 ] && pass "warm wait: a live warm-up holds the read up to the bound (${el}s)" || fail "warm wait: took ${el}s, want 3 to 6"
+read_done "warm wait: bound"
+# (b) the wait ends as soon as the warm-up does. The real warm-up is reaped the moment it exits
+# (its parent is gone, so init reaps it); a `sleep 1 &` child of this shell is not, and under dash
+# it stays a zombie that `kill -0` still finds until this shell waits for it. So the hook runs in
+# the background here while this shell waits on the stand-in, which reaps it when it ends.
+fresh
+sleep 1 & wp=$!
+printf '%s %s\n' "$wp" "$(date +%s)" > "$(wdir)/warm.pid"
+t0=$(date +%s)
+input /tmp/shot.png | CHEAPSHOT_TEST_HOOK_BUDGET=$wbudget run_hook > "$T/warm-b.out" 2>/dev/null & hp=$!
+wait "$wp" 2>/dev/null
+wait "$hp" 2>/dev/null
+el=$(($(date +%s) - t0))
+o=$(cat "$T/warm-b.out")
+[ "$el" -le 2 ] && pass "warm wait: stops when the warm-up ends (${el}s)" || fail "warm wait: took ${el}s after a 1 s warm-up"
+read_done "warm wait: ends early"
+# (c) no pid file: no wait
+fresh
+warm_hook "$(input /tmp/shot.png)"
+[ "$el" -le 1 ] && pass "warm wait: none without a pid file (${el}s)" || fail "warm wait: ${el}s without a pid file"
+read_done "warm wait: no file"
+# (d) a stale entry is ignored: a live pid but started 91 s ago (pid reuse, or a run that hung),
+# a dead pid, a malformed line, a 0-led epoch, a start time in the future
+sleep 30 & wp=$!
+sh -c 'exit 0' & dp=$!; wait "$dp" 2>/dev/null
+now=$(date +%s)
+for entry in "$wp $((now - 91))" "$dp $now" "x$wp $now" "$wp" "$wp 0$now" "$wp $((now + 600))" ""; do
+  fresh
+  printf '%s\n' "$entry" > "$(wdir)/warm.pid"
+  warm_hook "$(input /tmp/shot.png)"
+  [ "$el" -le 1 ] && pass "warm wait: stale entry '$entry' ignored (${el}s)" || fail "warm wait: stale entry '$entry' waited ${el}s"
+  read_done "warm wait: stale '$entry'"
+done
+# (e) a folder that is a link (planted, or not ours) is never trusted
+fresh
+mkdir "$T/elsewhere"
+printf '%s %s\n' "$wp" "$(date +%s)" > "$T/elsewhere/warm.pid"
+ln -s "$T/elsewhere" "$T/cheapshot-$(id -u)"
+warm_hook "$(input /tmp/shot.png)"
+[ "$el" -le 1 ] && pass "warm wait: a linked folder is ignored (${el}s)" || fail "warm wait: linked folder waited ${el}s"
+# (f) a PDF waits too, with the same bound
+fresh
+printf '%s %s\n' "$wp" "$(date +%s)" > "$(wdir)/warm.pid"
+warm_hook "$(input /tmp/report.pdf 1-2)"
+[ "$el" -ge 3 ] && [ "$el" -le 6 ] && pass "warm wait: a PDF waits up to the same bound (${el}s)" || fail "warm wait: PDF took ${el}s, want 3 to 6"
+r=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty' 2>/dev/null)
+case "$r" in *"Quarterly notes"*) pass "warm wait: the PDF read ran after the wait";; *) fail "warm wait: PDF result: $o";; esac
+# (g) the wait never extends the watchdog: a slow read after a full wait still ends inside the
+# budget, and an image fails closed with the timeout remedy
+fresh
+printf '%s %s\n' "$wp" "$(date +%s)" > "$(wdir)/warm.pid"
+t0=$(date +%s); o=$(input /tmp/slow.png | FAKE_SLEEP=12 CHEAPSHOT_TEST_HOOK_BUDGET=$wbudget run_hook 2>/dev/null); el=$(($(date +%s) - t0))
+cap=$((wbudget + 3))
+slow_image "warm wait then slow png" /tmp/slow.png
+kill "$wp" 2>/dev/null; wait "$wp" 2>/dev/null
 
 echo "$fails failure(s)"
 [ "$fails" = 0 ]

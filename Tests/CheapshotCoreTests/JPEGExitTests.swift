@@ -151,6 +151,31 @@ final class JPEGExitTests: XCTestCase {
         print("JPEGExit honest encodes accepted: \(checked)")
     }
 
+    /// CHE-183 / CHE-200 (PR #148 review): the exit keeps plain strip, so a candidate carrying a
+    /// whole ICC profile (ImageIO's own gray profile, spliced in after JFIF) is refused at the scan
+    /// walk, not accepted with the profile dropped. Plain `check` accepts the splice, so the
+    /// refusal is the verifier's. The sRGB reference itself carries no profile.
+    func testCandidateWithICCProfileIsRefused() throws {
+        let gray = try Self.otherCanvas(64, 48, space: CGColorSpace.genericGrayGamma2_2, components: 1, bits: 8,
+                                        info: CGImageAlphaInfo.none.rawValue)
+        let grayStripped = [UInt8](try MetadataScrubJPEG.strip(try JPEGExit.encode(gray, quality: RedactDefaults.quality)))
+        let app2 = try XCTUnwrap(Self.segments(grayStripped).first { $0.marker == 0xE2 }, "ImageIO wrote no gray profile")
+        let profile = Array(grayStripped[app2.at..<app2.end])
+        for (w, h, seed) in [(1, 1, UInt32?.none), (37, 23, 145), (300, 200, 7)] {
+            let canvas = try Self.canvas(w, h, seed: seed, paint: [CGRect(x: 0, y: 0, width: w / 2, height: h / 2)])
+            let q = RedactDefaults.quality
+            let reference = try Self.reference(canvas, q)
+            XCTAssertNil(reference.range(of: Data("ICC_PROFILE".utf8)), "\(w)x\(h): reference carries ICC")
+            var withICC = [UInt8](reference)
+            let jfif = try XCTUnwrap(Self.segments(withICC).first { $0.marker == 0xE0 })
+            withICC.insert(contentsOf: profile, at: jfif.end)
+            XCTAssertEqual(MetadataScrubJPEG.check(Data(withICC)), [], "\(w)x\(h): plain check should accept the spliced profile")
+            XCTAssertThrowsError(try JPEGExit.sealed(Data(withICC), canvas: canvas, quality: q), "\(w)x\(h)") {
+                XCTAssertEqual(($0 as? JPEGExit.Refusal)?.kind, "jpeg:scan:icc", "\(w)x\(h)")
+            }
+        }
+    }
+
     /// The canvas check permits premultiplied or skipped alpha in either position and leaves byte
     /// order to the caller, so every 32-bpp sRGB layout it permits must round-trip too: macOS-native BGRA (premultiplied first, 32-bit
     /// little endian), RGBX (none, skip last) and XRGB (none, skip first). For each: the honest
@@ -216,7 +241,9 @@ final class JPEGExitTests: XCTestCase {
 
     /// A same-length tamper: every scan byte replaced by a payload of exactly the same length, so a
     /// check that compared lengths with a fresh encode would pass it. The exit never compares
-    /// lengths; it refuses on bytes. (The DQT and coefficient-bit cases below are same-length too.)
+    /// lengths; it refuses on bytes. The scan walk (`JPEGScanVerifier`) stops this ASCII payload
+    /// first, with `jpeg:scan:runPastBlock`; the DQT and coefficient-bit cases below are the
+    /// same-length tampers that reach the byte comparison and prove it (`jpeg:rebuild`).
     func testSameLengthScanPayloadIsRefused() throws {
         let canvas = try Self.canvas(96, 64, seed: 17)
         let clean = [UInt8](try Self.reference(canvas, RedactDefaults.quality))
@@ -229,7 +256,7 @@ final class JPEGExitTests: XCTestCase {
                                                                                          quality: RedactDefaults.quality).count,
                        "same length as the exit's own encode")
         XCTAssertEqual(MetadataScrubJPEG.check(tampered), [])
-        assertRefused(tampered, canvas: canvas, "scan replaced by a same-length payload")
+        assertRefused(tampered, canvas: canvas, kind: "jpeg:scan:runPastBlock", "scan replaced by a same-length payload")
     }
 
     // MARK: - What the #76 walk cannot catch
@@ -259,7 +286,7 @@ final class JPEGExitTests: XCTestCase {
         let canvas = try Self.canvas(96, 64, seed: 11)
         var b = [UInt8](try Self.reference(canvas, RedactDefaults.quality))
         let dqt = try XCTUnwrap(Self.segments(b).first { $0.marker == 0xDB })
-        let k = dqt.at + 5 + 10                // tenth value of the first table (after FF DB, length, Pq/Tq)
+        let k = dqt.at + 5 + 10                // eleventh value of the first table (after FF DB, length, Pq/Tq)
         b[k] = b[k] == 255 ? 254 : b[k] + 1
         XCTAssertNotNil(Self.oldGates(Data(b)), "the old gates pass a changed DQT value")
         assertRefused(Data(b), canvas: canvas, kind: "jpeg:rebuild", "one DQT value +1")

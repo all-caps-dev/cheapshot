@@ -126,6 +126,22 @@ final class RunnerTests: XCTestCase {
         XCTAssertEqual(entry["error"] as? String, "cannot read text")
     }
 
+    /// A text file over the 50 MB cap is an error entry with exit 1, and the message points at
+    /// --text (CHE-252).
+    func testTextFileOverTheCapIsAnErrorEntry() async throws {
+        let url = tmp.appendingPathComponent("big.txt")
+        XCTAssertTrue(FileManager.default.createFile(atPath: url.path, contents: nil))
+        let h = try FileHandle(forWritingTo: url)
+        try h.truncate(atOffset: UInt64(Pipeline.textFileLimit + 1))
+        try h.close()
+        let r = await run(["--json", "--no-ledger", url.path])
+        XCTAssertEqual(r.code, 1)
+        let entry = try XCTUnwrap((try json(r.out)["results"] as? [[String: Any]])?.first)
+        let error = try XCTUnwrap(entry["error"] as? String)
+        XCTAssertTrue(error.hasPrefix("text file too large"), error)
+        XCTAssertTrue(r.err.contains("--text"), r.err)
+    }
+
     /// A UTF-16 file with a byte order mark reads in the file lane like UTF-8 text (CHE-255),
     /// with the mark dropped.
     func testUTF16TextFileInTheFileLaneIsDecoded() async throws {
@@ -223,6 +239,30 @@ final class RunnerTests: XCTestCase {
         XCTAssertEqual(tokens(mixed.err), tokens(alone.err), mixed.err)
     }
 
+    /// The two totals mean different things on purpose (CHE-256): the --json run totals are the
+    /// sum of every result, text files included, while the --stats token figures above leave text
+    /// files out, as the ledger does. The --stats input count still includes text files; the
+    /// ledger records no line for one.
+    func testJSONRunTotalsSumEveryResultIncludingTextFiles() async throws {
+        let txt = tmp.appendingPathComponent("a.txt")
+        try "hello there, a few words of plain text\n".write(to: txt, atomically: true, encoding: .utf8)
+        let png = try makeBlankPNG(name: "b.png")
+        let r = await run(["--json", "--no-ledger", png.path, txt.path])
+        XCTAssertEqual(r.code, 0, r.err)
+        let payload = try json(r.out)
+        let results = try XCTUnwrap(payload["results"] as? [[String: Any]])
+        XCTAssertEqual(results.count, 2)
+        // Every result carries both fields; a missing one fails here rather than counting as 0.
+        let textSum = try results.map { try XCTUnwrap($0["text_tokens"] as? Int) }.reduce(0, +)
+        let imageSum = try results.map { try XCTUnwrap($0["image_tokens"] as? Int) }.reduce(0, +)
+        let fileText = try XCTUnwrap(results.first { ($0["file"] as? String) == txt.path }?["text_tokens"] as? Int)
+        let pngImage = try XCTUnwrap(results.first { ($0["file"] as? String) == png.path }?["image_tokens"] as? Int)
+        XCTAssertGreaterThan(fileText, 0)
+        XCTAssertGreaterThan(pngImage, 0)
+        XCTAssertEqual(payload["text_tokens"] as? Int, textSum)
+        XCTAssertEqual(payload["image_tokens"] as? Int, imageSum)
+    }
+
     func testMissingFileIsAnErrorEntryAndExit1() async throws {
         let r = await run(["--json", "missing.png"])
         XCTAssertEqual(r.code, 1)
@@ -268,6 +308,19 @@ final class RunnerTests: XCTestCase {
         XCTAssertEqual(results[0]["text"] as? String, "key [AWS_KEY]")
         XCTAssertEqual((results[0]["redactions"] as? [String: Int])?["AWS_KEY"], 1)
         XCTAssertEqual(results[0]["image_tokens"] as? Int, 0)
+    }
+
+    /// CHE-254: an HTML file whose key is written with a character reference. Both lanes that
+    /// read it by name (the file lane and --text <file>) must mask the decoded key.
+    func testEscapedKeyInAnHTMLFileIsMaskedInBothLanes() async throws {
+        let f = tmp.appendingPathComponent("page.html")
+        try "<p>key &#65;KIA\("IOSF")\("ODNN7EXAMPLE")</p>\n".write(to: f, atomically: true, encoding: .utf8)
+        for args in [[f.path], ["--text", f.path], ["--json", f.path], ["--json", "--text", f.path]] {
+            let r = await run(args)
+            XCTAssertEqual(r.code, 0, "\(args): \(r.err)")
+            XCTAssertFalse(r.out.contains("ODNN7EXAMPLE"), "\(args) leaks the key:\n\(r.out)")
+            XCTAssertTrue(r.out.contains("[AWS_KEY]"), "\(args):\n\(r.out)")
+        }
     }
 
     func testTextRawSkipsRedaction() async {
@@ -589,13 +642,16 @@ final class RunnerTests: XCTestCase {
         XCTAssertEqual(r.code, 0, r.err)
         var entries = try ledgerEntries()
         XCTAssertEqual(entries.map { $0["mode"] as? String }, ["pdf"])
-        XCTAssertEqual(entries[0]["inputs"] as? Int, 1)
+        XCTAssertEqual(try XCTUnwrap(entries.first, "no ledger line: \(r.err)")["inputs"] as? Int, 1)
 
         let png = try makeBlankPNG(name: "blank.png")
         let m = await run([pdf.path, png.path])
         XCTAssertEqual(m.code, 0, m.err)
         entries = try ledgerEntries()
         XCTAssertEqual(entries.map { $0["mode"] as? String }, ["pdf", "pdf", "image"], "a mixed run writes one line per kind")
+        // This test needs its PNG, so a cold Vision start can still drop the image line (CHE-326).
+        // Fail by name instead of trapping on entries[2].
+        guard entries.count == 3 else { return XCTFail("expected 3 ledger lines, got \(entries.count): \(m.err)") }
         XCTAssertEqual(entries[1]["inputs"] as? Int, 1)
         XCTAssertEqual(entries[2]["inputs"] as? Int, 1)
         XCTAssertEqual(entries[2]["image_tokens"] as? Int, 27, "the image line carries only the PNG")
@@ -896,23 +952,38 @@ final class RunnerTests: XCTestCase {
 
     /// The whole point of the flag: a run tagged with --session carries the id onto its ledger
     /// line, and an untagged run writes no session key at all.
+    ///
+    /// Both session tests read a text-layer PDF, not an image: the text lane never calls Vision,
+    /// so a cold Vision start (25 to 41 s, over `OCR.readBudget`) on a busy runner cannot fail the
+    /// run and leave the ledger empty. That is how this test's sibling once crashed on entries[0].
     func testSessionFlagIsRecordedOnTheLedgerLine() async throws {
-        let png = try makeBlankPNG(name: "shot.png")
-        _ = await run([png.path, "--session", "abc-123"])
-        _ = await run([png.path])
+        let pdf = try makeTextPDF(name: "doc.pdf")
+        let tagged = await run([pdf.path, "--session", "abc-123"])
+        XCTAssertEqual(tagged.code, 0, tagged.err)
+        let untagged = await run([pdf.path])
+        XCTAssertEqual(untagged.code, 0, untagged.err)
         let entries = try ledgerEntries()
-        XCTAssertEqual(entries.count, 2)
-        XCTAssertEqual(entries[0]["session"] as? String, "abc-123")
-        XCTAssertNil(entries[1]["session"])
+        // Stop on a wrong count, so first and second never alias the one line that was written.
+        guard entries.count == 2 else {
+            return XCTFail("expected 2 ledger lines, got \(entries.count): \(tagged.err)\(untagged.err)")
+        }
+        let first = entries[0], second = entries[1]
+        XCTAssertEqual(first["mode"] as? String, "pdf", "the text lane, so no Vision read")
+        XCTAssertEqual(second["mode"] as? String, "pdf", "the text lane, so no Vision read")
+        XCTAssertEqual(first["session"] as? String, "abc-123")
+        XCTAssertNil(second["session"])
     }
 
     /// An empty --session is unset: no key on the line, the same as no flag.
     func testEmptySessionFlagWritesNoKey() async throws {
-        let png = try makeBlankPNG(name: "shot.png")
-        _ = await run([png.path, "--session", ""])
+        let pdf = try makeTextPDF(name: "doc.pdf")
+        let r = await run([pdf.path, "--session", ""])
+        XCTAssertEqual(r.code, 0, r.err)
         let entries = try ledgerEntries()
         XCTAssertEqual(entries.count, 1)
-        XCTAssertNil(entries[0]["session"])
+        let entry = try XCTUnwrap(entries.first, "no ledger line: \(r.err)")
+        XCTAssertEqual(entry["mode"] as? String, "pdf", "the text lane, so no Vision read")
+        XCTAssertNil(entry["session"])
     }
 
     func testLedgerBySessionTextTable() async throws {

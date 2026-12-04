@@ -1,0 +1,2 @@
+# 27 on macOS, but testRealImageIOEncodesStripCleanly is #if canImport(ImageIO), so 26.
+26

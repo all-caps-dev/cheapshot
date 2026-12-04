@@ -358,6 +358,61 @@ final class MaskRereadTests: XCTestCase {
         }
     }
 
+    // MARK: - CHE-220: a seen box that pokes past the image edge
+
+    /// Vision can hand back a box that starts a few pixels outside the image (the 240 px
+    /// headline on the 1440 px tall pages read x = -2.66). Its paint is clipped to the image, so
+    /// the part outside has no pixels and cannot still show: clipped to `bounds`, the line is
+    /// painted, and a blank read is an answer. Inside the image nothing changes: a box that
+    /// sticks out of its paint there is still unpainted, and a blank read still proves nothing.
+    func testASeenBoxPastTheImageEdgeIsClippedBeforeTheCoverageTest() {
+        let bounds = CGRect(x: 0, y: 0, width: 200, height: 100)
+        let pastLeft = CGRect(x: -2.66, y: 10, width: 120, height: 40)
+        let paint = Masker.painted(pastLeft, width: Int(bounds.width), height: Int(bounds.height))
+        XCTAssertEqual(paint.minX, 0, "the paint is clipped to the image")
+        XCTAssertFalse(Masker.covered(pastLeft, by: paint), "unclipped, the box is not covered: the CHE-220 refusal")
+        for site in [Masker.ReadSite.first, .reread] {
+            XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [pastLeft], painted: [paint],
+                                                      site: site, bounds: bounds), "\(site)")
+            // A box wholly outside the image, or only touching its edge, is not clipped away: it
+            // can only come from a coordinate bug (a band offset, a normalized box), so it stays
+            // unpainted and a blank read still proves nothing (fails closed, as before CHE-220).
+            for outside in [CGRect(x: -50, y: 10, width: 40, height: 16), CGRect(x: -40, y: 10, width: 40, height: 16),
+                            CGRect(x: 20, y: 140, width: 60, height: 16)] {
+                XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [outside], painted: [],
+                                                         site: site, bounds: bounds), "\(site) \(outside)")
+                XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [pastLeft, outside], painted: [paint],
+                                                         site: site, bounds: bounds), "\(site) \(outside) beside a clipped line")
+            }
+            // Inside the image the rule is unchanged: a line sticking out of its paint by a
+            // pixel, or not painted at all, still makes a blank read prove nothing.
+            let inside = CGRect(x: 20, y: 10, width: 120, height: 40)
+            let short = CGRect(x: inside.minX, y: inside.minY, width: inside.width - 1.5, height: inside.height)
+            XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [inside], painted: [short],
+                                                     site: site, bounds: bounds), "\(site)")
+            XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [pastLeft, inside], painted: [paint],
+                                                     site: site, bounds: bounds), "\(site)")
+            // The same box past the edge on the right and the bottom.
+            let pastCorner = CGRect(x: 150, y: 70, width: 53, height: 33)
+            let cornerPaint = Masker.painted(pastCorner, width: Int(bounds.width), height: Int(bounds.height))
+            XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [pastCorner], painted: [cornerPaint],
+                                                      site: site, bounds: bounds), "\(site)")
+        }
+    }
+
+    /// End to end, with the scripted OCR: one email line whose box starts 3 px left of the
+    /// image. Before CHE-220 the blank re-read of the masked copy was refused; now the copy
+    /// comes back with the line painted.
+    func testAPaintedLinePastTheLeftEdgeIsNotRefused() throws {
+        let mail = OCRLine(text: MaskDifferentialTests.mail, bbox: CGRect(x: -3, y: 10, width: 200, height: 16),
+                           confidence: 0.95, cellWidth: 7, cellVariation: 0.2)
+        let script = MaskDifferentialTests.Script(lines: [mail])
+        let (result, showing, bad) = try run(script, Redactor())
+        XCTAssertEqual(showing, [], "the email line is painted")
+        XCTAssertEqual(bad, [])
+        XCTAssertEqual(result.boxes.map(\.reason), [.redacted])
+    }
+
     // MARK: - CHE-209: under half the distinct unpainted lines back, at the re-read site
 
     /// Four unpainted lines, one under the other, and reads that land on some of them.

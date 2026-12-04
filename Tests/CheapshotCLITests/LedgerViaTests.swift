@@ -1,5 +1,6 @@
 import XCTest
 import CoreGraphics
+import CoreText
 import ImageIO
 @testable import CheapshotCLI
 @testable import CheapshotCore
@@ -35,6 +36,22 @@ final class LedgerViaTests: XCTestCase {
         return try body.split(separator: "\n").map { line in
             try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
         }
+    }
+
+    /// A one-page PDF with a real text layer, so it takes the text lane and never calls Vision.
+    func makeTextPDF(name: String) throws -> URL {
+        let url = tmp.appendingPathComponent(name)
+        var box = CGRect(x: 0, y: 0, width: 612, height: 792)
+        let ctx = try XCTUnwrap(CGContext(url as CFURL, mediaBox: &box, nil))
+        ctx.beginPDFPage(nil)
+        let font = CTFontCreateWithName("Helvetica" as CFString, 12, nil)
+        let attr = NSAttributedString(string: "a page with plenty of readable text on it",
+                                      attributes: [kCTFontAttributeName as NSAttributedString.Key: font])
+        ctx.textPosition = CGPoint(x: 72, y: 700)
+        CTLineDraw(CTLineCreateWithAttributedString(attr), ctx)
+        ctx.endPDFPage()
+        ctx.closePDF()
+        return url
     }
 
     /// A blank white PNG: a real image input that still writes a ledger line, with no OCR flake.
@@ -101,13 +118,18 @@ final class LedgerViaTests: XCTestCase {
 
     // MARK: - The recorded line
 
+    /// Reads a text-layer PDF, not an image: --via is stamped in the same mode-independent
+    /// record() as --session, and the text lane cannot lose its ledger line to a cold Vision start
+    /// (CHE-326).
     func testViaFlagIsRecordedOnTheLedgerLine() async throws {
-        let png = try makeBlankPNG(name: "shot.png")
-        let r = await run([png.path, "--via", "prompt_hook"])
+        let pdf = try makeTextPDF(name: "doc.pdf")
+        let r = await run([pdf.path, "--via", "prompt_hook"])
         XCTAssertEqual(r.code, 0, r.err)
         let entries = try ledgerEntries()
         XCTAssertEqual(entries.count, 1)
-        XCTAssertEqual(entries[0]["via"] as? String, "prompt_hook")
+        let entry = try XCTUnwrap(entries.first, "no ledger line: \(r.err)")
+        XCTAssertEqual(entry["mode"] as? String, "pdf", "the text lane, so no Vision read")
+        XCTAssertEqual(entry["via"] as? String, "prompt_hook")
     }
 
     /// A run with no --via writes no key, so its line is byte-identical to today's encoding.

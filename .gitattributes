@@ -1,3 +1,8 @@
 # Golden redaction fixtures stay LF on every checkout (Windows git would otherwise turn them
 # into CRLF and change every redaction input). The windows-core job also sets core.autocrlf false.
 Tests/CheapshotPortableTests/Golden/** text eol=lf
+# Byte-golden PDFs hold raw JPEG bytes: never convert line endings (later lines win over the one above).
+Tests/CheapshotPortableTests/Golden/pdf/** binary
+# Parallel PRs each add a line to the same CHANGELOG section; git's built-in union driver keeps
+# both sides' lines instead of stopping on a conflict when main is merged into a PR branch.
+CHANGELOG.md merge=union
