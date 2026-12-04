@@ -546,8 +546,10 @@ for bad in '"true"' 1 null; do
   reason=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
   case "$reason" in "hello"*"may be missing"*) pass "ok + thin $bad (wrong type) is flagged";; *) fail "ok + thin $bad must be flagged: $reason";; esac
 done
-# CHE-95: a flagged read still opens the user's line with the success word, flag after it.
-case "$(printf '%s' "$o" | jq -r '.systemMessage')" in "cheapshot: Done: read as text. OCR on this image was retried"*"1018 image tokens -> "*) pass "flagged: user line starts with the success word, then the flag";; *) fail "flagged user line: $o";; esac
+# CHE-95 (PR #179 review): a flagged read opens with a milder word, never "Done", so the gap
+# warning comes first and a skimming user cannot miss it.
+case "$(printf '%s' "$o" | jq -r '.systemMessage')" in "cheapshot: Read as text, with gaps: OCR on this image was retried"*"1018 image tokens -> "*) pass "flagged: user line opens with the gaps word, then the flag";; *) fail "flagged user line: $o";; esac
+case "$(printf '%s' "$o" | jq -r '.systemMessage')" in *"Done"*) fail "flagged: user line has no Done: $o";; *) pass "flagged: user line has no Done";; esac
 # A thin key with no ocr_status or retried is a malformed result, not a legacy binary: unknown, so denied.
 fresh
 o=$(input /tmp/shot.png | FAKE_RAW='{"version":"0.6.0","results":[{"file":"/tmp/shot.png","text":"hello","thin":true}]}' run_hook 2>/dev/null); denied "thin without ocr_status"

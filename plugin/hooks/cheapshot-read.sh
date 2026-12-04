@@ -914,8 +914,9 @@ user_line="cheapshot: $user_ok $it image tokens -> $tt text tokens. To show the 
 # NOV-160: the flag goes first on both lines, so the deny reason still ends with the savings line.
 if [ -n "$flag" ]; then
   model_line="cheapshot: $flag ${model_line#cheapshot: }"
-  # The success word stays first on the user's line; the flag follows it.
-  user_line="cheapshot: $user_ok $flag ${user_line#"cheapshot: $user_ok "}"
+  # A flagged read swaps "Done" for a milder word, so the gap warning is not read past as a
+  # success (PR #179 review); the flag follows it.
+  user_line="cheapshot: Read as text, with gaps: $flag ${user_line#"cheapshot: $user_ok "}"
 fi
 echo "$user_line" >&2
 jq -n --arg text "$text" --arg line "$model_line" --arg m "$user_line" \
