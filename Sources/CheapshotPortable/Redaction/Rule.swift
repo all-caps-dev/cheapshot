@@ -48,9 +48,26 @@ public struct Rule: Sendable {
                 matcher: (@Sendable (String) -> [NSRange])? = nil,
                 rescansValues: Bool = false,
                 lateMatcher: (@Sendable (String) -> [NSRange])? = nil) {
-        self.name = name; self.pattern = pattern; self.options = options; self.validator = validator
+        // The name is printed verbatim inside the `[NAME]` placeholder, so every Character that
+        // is not an ASCII letter, digit, `_` or `-` becomes `_` (CHE-350): a newline in a name
+        // split a redacted line, and with `--json` the line count and the text stopped matching.
+        // `RuleFile` refuses such a name with an error before it gets here; this covers a library
+        // caller. Replacing, not refusing, keeps the rule redacting. A plain name is unchanged.
+        self.name = name.allSatisfy(Self.isPlainNameCharacter)
+            ? name : String(name.map { Self.isPlainNameCharacter($0) ? $0 : "_" })
+        self.pattern = pattern; self.options = options; self.validator = validator
         self.retryShorter = retryShorter; self.replacesCaptureGroup = replacesCaptureGroup
         self.matcher = matcher; self.rescansValues = rescansValues; self.lateMatcher = lateMatcher
+    }
+
+    /// True when `name` is non-empty and only ASCII letters, digits, `_` or `-`: a name that can
+    /// sit inside its `[NAME]` placeholder without ending it early or splitting the line.
+    public static func isPlainName(_ name: String) -> Bool {
+        !name.isEmpty && name.allSatisfy(isPlainNameCharacter)
+    }
+
+    static func isPlainNameCharacter(_ c: Character) -> Bool {
+        c.isASCII && (c.isLetter || c.isNumber || c == "_" || c == "-")
     }
 
     /// Keywords that mark the value after them as a credential: `password=`, `api_key:`,

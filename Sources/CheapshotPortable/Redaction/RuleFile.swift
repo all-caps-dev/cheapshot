@@ -178,8 +178,9 @@ public enum RuleFile {
         for e in entries {
             // The name is printed verbatim inside the [NAME] placeholder, so it must be a plain
             // ASCII token, and it must be unique or two rules' counts merge in the report.
+            // `Rule.init` would replace a bad character with `_`; a file author is told instead.
             let name = e.name.uppercased()
-            guard !name.isEmpty, name.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }) else {
+            guard Rule.isPlainName(name) else {
                 throw LoadError(message: "rule name \"\(e.name)\" must be letters, digits, _ or - only")
             }
             guard seen.insert(name).inserted else {
