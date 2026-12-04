@@ -516,6 +516,24 @@ final class MaskRereadTests: XCTestCase {
         }
     }
 
+    /// CHE-353, second review: the same with a phantom whose box has a NaN height, on an image
+    /// with no bands (phase 1 only). `covered`'s size guard passes NaN, so before the fix the box
+    /// was dropped as painted and the copy was written; now it stays fresh and `mask` refuses.
+    func testANonFiniteFreshBoxStillFailsClosed() throws {
+        let mail = OCRLine(text: MaskDifferentialTests.mail, bbox: CGRect(x: 10, y: 10, width: 200, height: 16),
+                           confidence: 0.95, cellWidth: 7, cellVariation: 0.2)
+        for bad in [CGRect(x: 20, y: 40, width: 40, height: CGFloat.nan), CGRect(x: CGFloat.nan, y: 40, width: 40, height: 12)] {
+            var script = MaskDifferentialTests.Script(lines: [mail])
+            script.phantom = OCRLine(text: "zz zzz zz", bbox: bad, confidence: 0.1, cellWidth: 9, cellVariation: 0.5)
+            script.phantomHome = mail.bbox
+            // The box stays fresh and is painted; the next re-read cannot bring its line back, so
+            // that read proves nothing and `mask` refuses (either refusal fails closed).
+            XCTAssertThrowsError(try run(script, Redactor()), "\(bad)") { error in
+                XCTAssertEqual((error as? Masker.Failure)?.kind, .unconfirmed, "\(bad): \(error)")
+            }
+        }
+    }
+
     /// Clipped exactly as `rereadProvesNothing` clips (CHE-220): a fresh box with no area inside
     /// the image is kept as it is, so it reads as unpainted and is painted (fails closed).
     func testClippedToImageKeepsABoxWithNoAreaInside() {

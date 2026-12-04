@@ -957,7 +957,8 @@ public enum Masker {
         // left of the image is not added a second time.
         let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         let added = union(bandSets, textOutput: checked.lines, redactor: redactor, minConfidence: minConfidence)
-            .filter { b in !onePainted.contains(where: { covered(clipped(b.rect, to: bounds), by: $0) }) }
+            // A non-finite box is never covered (CHE-353): `covered`'s size guard passes NaN.
+            .filter { b in nonFinite(b.rect) || !onePainted.contains(where: { covered(clipped(b.rect, to: bounds), by: $0) }) }
         // Main's page of each masked copy is read in the floor round too, as phase 1 read it.
         func mainPage(_ img: CGImage) throws -> [MaskBox] {
             renderedBoxes(try ocr.mainFloor(img, minConfidence), redactor: redactor, minConfidence: minConfidence)
@@ -989,8 +990,9 @@ public enum Masker {
                 return (extra.isEmpty ? read : dedupe(read + extra))
                     // Clipped to the image as the paint is (CHE-351): a box that starts past the
                     // edge is otherwise never covered, so it is painted again every round until
-                    // `maxRounds` refuses.
-                    .filter { b in !paintedRects.contains(where: { covered(clipped(b.rect, to: bounds), by: $0) }) }
+                    // `maxRounds` refuses. A non-finite box is never covered (CHE-353): `covered`'s
+                    // size guard passes NaN, so it stays fresh and `maxRounds` refuses.
+                    .filter { b in nonFinite(b.rect) || !paintedRects.contains(where: { covered(clipped(b.rect, to: bounds), by: $0) }) }
             }
             var fresh = freshBoxes(textOutput: [])
             // CHE-152: nothing fresh, but a pass held a line under the floor. Every such line
