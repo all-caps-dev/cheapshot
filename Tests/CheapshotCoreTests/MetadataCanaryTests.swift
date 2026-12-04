@@ -67,7 +67,7 @@ final class MetadataCanaryTests: XCTestCase {
         let first = NSMutableData()
         let d1 = try XCTUnwrap(CGImageDestinationCreateWithData(first, type, 1, nil))
         CGImageDestinationAddImage(d1, image, props as CFDictionary)
-        XCTAssertTrue(CGImageDestinationFinalize(d1), "\(format.rawValue): first pass")
+        guard CGImageDestinationFinalize(d1) else { throw ImageEncoder.Failure.encode("canary source \(format.rawValue): first pass") }
         let src = try XCTUnwrap(CGImageSourceCreateWithData(first, nil))
         let tree = CGImageSourceCopyMetadataAtIndex(src, 0, nil).flatMap { CGImageMetadataCreateMutableCopy($0) }
             ?? CGImageMetadataCreateMutable()
@@ -75,7 +75,7 @@ final class MetadataCanaryTests: XCTestCase {
         let out = NSMutableData()
         let d2 = try XCTUnwrap(CGImageDestinationCreateWithData(out, type, 1, nil))
         CGImageDestinationAddImageAndMetadata(d2, image, tree, [kCGImageDestinationEmbedThumbnail: true] as CFDictionary)
-        XCTAssertTrue(CGImageDestinationFinalize(d2), "\(format.rawValue): second pass")
+        guard CGImageDestinationFinalize(d2) else { throw ImageEncoder.Failure.encode("canary source \(format.rawValue): second pass") }
         return out as Data
     }
 
@@ -107,6 +107,25 @@ final class MetadataCanaryTests: XCTestCase {
         let spliced = magenta[0..<endOfAPPSegments(magenta)] + picture[endOfAPPSegments(picture)...]
         return Data(spliced)
     }
+
+    /// The formats this suite runs: `ImageEncoderTests.writable()`, minus HEIC when a probe shows
+    /// this system cannot write it. The probe uses the same rule as ImageEncoderTests.isHEICSkip:
+    /// on macOS a HEIC failure is a real failure, off macOS (the iOS Simulator, ios-core) a failed
+    /// HEIC encode is a printed skip.
+    static let formats: [ImageFormat] = {
+        let all = ImageEncoderTests.writable()
+        guard all.contains(.heic), let probe = try? ImageEncoderTests.canvas() else { return all }
+        do {
+            _ = try ImageEncoder.encode(probe, as: .heic)
+            _ = try canarySource(probe, .heic)
+            return all
+        } catch let error where ImageEncoderTests.isHEICSkip(error, .heic) {
+            print("skip heic: \(error)")
+            return all.filter { $0 != .heic }
+        } catch {
+            return all   // a real HEIC failure on macOS: the tests hit it and fail
+        }
+    }()
 
     /// The canary source for `format`: the JPEG one carries the magenta thumbnail.
     static func source(_ format: ImageFormat, _ image: CGImage) throws -> Data {
@@ -154,11 +173,14 @@ final class MetadataCanaryTests: XCTestCase {
 
     func testEachSourceCarriesItsCanaries() throws {
         let image = try ImageEncoderTests.canvas(width: 400, height: 300)
-        for format in ImageEncoderTests.writable() {
+        for format in Self.formats {
             let data = try Self.source(format, image)
             let found = Set(Self.texts.filter { t in Self.encodings(t).contains { data.range(of: $0.1) != nil } })
             let want = try XCTUnwrap(Self.mustCarry[format])
-            XCTAssertTrue(want.isSubset(of: found), "\(format.rawValue) source lost canaries: \(want.subtracting(found).sorted())")
+            // Measured on macOS only: another ImageIO (the iOS Simulator) may write another subset.
+            if ImageEncoderTests.isMac {
+                XCTAssertTrue(want.isSubset(of: found), "\(format.rawValue) source lost canaries: \(want.subtracting(found).sorted())")
+            }
             print("canary source \(format.rawValue): \(data.count) bytes, carries \(found.sorted())")
         }
     }
@@ -180,7 +202,7 @@ final class MetadataCanaryTests: XCTestCase {
 
     func testNoSourceCanaryReachesAnyOutputFormat() throws {
         let image = try ImageEncoderTests.canvas(width: 400, height: 300)
-        let formats = ImageEncoderTests.writable()
+        let formats = Self.formats
         for from in formats {
             let source = try Self.source(from, image)
             let decoded = try XCTUnwrap(ImageLoader.load(data: source), "\(from.rawValue) source does not decode")
@@ -204,9 +226,10 @@ final class MetadataCanaryTests: XCTestCase {
         // every auxiliary item, so a canvas with transparent pixels is refused, not written.
         let clear = try ImageEncoderTests.canvas(width: 400, height: 300, transparent: true)
         let decoded = try XCTUnwrap(ImageLoader.load(data: try Self.canarySource(clear, .png)))
-        for to in ImageEncoderTests.writable() {
+        for to in Self.formats {
             if to == .heic {
                 XCTAssertThrowsError(try ImageEncoder.encode(decoded, as: .heic)) { error in
+                    if ImageEncoderTests.isHEICSkip(error, .heic) { print("skip heic transparent: \(error)"); return }
                     XCTAssertEqual(error as? ImageEncoder.Failure, .metadataCheck(["heic:auxiliary"]), "transparent png -> heic")
                 }
                 continue
@@ -236,7 +259,7 @@ final class MetadataCanaryTests: XCTestCase {
         XCTAssertGreaterThan(getxattr(input.path, attr, nil, 0, 0, 0), 0, "the source has no WhereFroms attribute")
 
         let decoded = try XCTUnwrap(ImageLoader.load(path: input.path))
-        for format in ImageEncoderTests.writable() {
+        for format in Self.formats {
             let final = dir.appendingPathComponent("redacted.\(format.rawValue)")
             let bytes = try ImageEncoder.encode(decoded, as: format)
             let published = try Redact.publish(bytes, to: final, inputs: [input])
