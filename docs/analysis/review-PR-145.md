@@ -55,10 +55,14 @@ partial redaction can reach the model.
    (`Pipeline.swift:730-731`). A file over the cap at stat time that drops under the
    cap before the read is refused anyway, because only the stat size gates that path.
    This is safe for memory (it can only refuse more) but is a false positive. The
-   same applies if a symlink is retargeted between the resolve at
-   `Pipeline.swift:720` and the open at `Pipeline.swift:735`; the bounded read at
-   `Pipeline.swift:737-738` still protects against a larger new target, so the only
-   bad outcome is an unnecessary refusal.
+   bounded read at `Pipeline.swift:737-738` protects against a symlink retargeted to
+   a larger regular file between the resolve at `Pipeline.swift:720` and the open at
+   `Pipeline.swift:735`. It does not protect against a retarget, or a replaced
+   target, that is a FIFO: the `S_IFIFO`/`S_IFSOCK` check at `Pipeline.swift:727`
+   has already passed, and the blocking open at `Pipeline.swift:735` waits for a
+   writer, the hang this PR exists to prevent. This needs a race with a local writer,
+   so it is narrow; opening with `O_NONBLOCK` and running `fstat` on the open
+   descriptor would close it if TOCTOU hardening is wanted.
 
 2. **`notAFile` names FIFO and socket only** (`Pipeline.swift:727`). The stat test
    checks `S_IFIFO` and `S_IFSOCK` and nothing else, so a character device that never
@@ -130,7 +134,14 @@ partial redaction can reach the model.
 
 1. Extend the `notAFile` guard at `Pipeline.swift:727` to reject every non-regular
    file, or at least `S_IFCHR` and `S_IFBLK`, so a direct `readTextFile` caller cannot
-   block on a terminal; or document that the guard is FIFO and socket only.
+   block on a terminal; or document that the guard is FIFO and socket only. Either
+   extension has knock-on edits: `/dev/zero` is `S_IFCHR`, so rejecting it breaks
+   `testAnEndlessSourceStopsAtTheCap` (`PipelineTests.swift:535`), which would then
+   need a growing regular file to exercise the bounded read (test gap 3); and
+   rejecting every non-regular file also catches `S_IFDIR`, so a directory named
+   `notes.txt` would print `not a regular file (a FIFO or socket)` instead of
+   `cannot read text` unless directories are left out or the message at
+   `Pipeline.swift:302` is updated.
 2. Narrow the CHANGELOG line at `CHANGELOG.md:41` to the default lane, or say that
    under `--no-text-files` (and so in cheapshot-mcp) a FIFO is refused as
    `cannot read`.

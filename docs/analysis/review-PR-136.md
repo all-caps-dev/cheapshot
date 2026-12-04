@@ -37,10 +37,16 @@ accepted, and they can move the neutral characters and digits next to them on sc
 (OutputNaming.swift:121-123 at `0072ec9`). A name that mixes Hebrew or Arabic with a trailing number
 can therefore display the number on the other side of the run, while the bytes on disk are correct.
 Zero-width characters (U+200B to U+200D, U+2060 to U+2064, U+FEFF, U+00AD and the other accepted
-Cf scalars) can make two byte-different names look identical in a report, but `fold` drops them, so
-the plan joins the two names and never plans two outputs onto one name (OutputNaming.swift:202-207 at
-`0072ec9`). The output name keeps the character, so the files still differ by it, and under suffix the
-second name shows a visible `-2`. No accepted character can reorder a whole run or hide text: that is
+Default_Ignorable Cf scalars) can make two byte-different names look identical in a report, but `fold`
+drops them, so the plan joins the two names and never plans two outputs onto one name
+(OutputNaming.swift:202-207 at `0072ec9`). The output name keeps the character, so the files still
+differ by it, and under suffix the second name shows a visible `-2`. That holds only for the
+Default_Ignorable ones: Unicode excludes some Cf scalars from Default_Ignorable_Code_Point, such as the
+interlinear annotation controls U+FFF9 to U+FFFB, the Egyptian hieroglyph format controls from
+U+13430, and the prepended concatenation marks (U+0600 to U+0605, U+06DD, U+070F, U+110BD and
+others). Those are accepted and `fold` keeps them, so `a.png` and `a\u{FFF9}.png` get two keys and
+two outputs with no `-2`. They are two files on APFS and HFS+ alike, so nothing is overwritten, but
+two names that can look alike in a report stay apart. No accepted character can reorder a whole run or hide text: that is
 what the refused overrides, isolates, deprecated controls and tag characters do.
 
 The second focus question, whether every control and bidi character is still refused: every control
@@ -180,8 +186,11 @@ well-formed RGI flag tag sequences and keeps the tag block in `fold` (OutputNami
    OutputNamingTests.swift:602-603, 645-646 at `0072ec9`; OptionsTests.swift:472-479, 513-530 at
    `0072ec9`).
 6. Consider refusing `\`, `:` and the separators at the positional guard as well, so a file name that
-   `isBadName` will refuse is a usage error at parse time rather than a later `bad_name`. This is
-   pre-existing and out of scope for #136 (Options.swift:591-593 at `0072ec9`;
+   `isBadName` will refuse is a usage error at parse time rather than a later `bad_name`. The guard
+   checks the whole positional string, not the last path component, so the `\` and `:` checks must
+   run on `lastPathComponent` only; on the whole string they would refuse valid paths such as
+   `/tmp/run-12:30/shot.png` whose name `isBadName` accepts. U+2028 and U+2029 can stay whole-path.
+   This is pre-existing and out of scope for #136 (Options.swift:591-593 at `0072ec9`;
    OutputNaming.swift:128-130 at `0072ec9`).
 7. No action on the flag limitation: the current tree already fixes it (OutputNaming.swift:116-118,
    165-183, 243-250; OutputNamingTests.swift:652-668).
@@ -190,8 +199,9 @@ well-formed RGI flag tag sequences and keeps the tag block in `fold` (OutputNami
 
 **sound with follow-ups.** The change widens what is accepted in a bounded way and never redacts
 less: every control character and every bidi override and isolate is still refused, and the accepted
-format characters can only change the display of a name or be folded away for collision detection,
-so no accepted character can plan two outputs onto one file or forge a line. The follow-ups are a
+format characters can only change the display of a name or, for the Default_Ignorable ones, be
+folded away for collision detection, so no accepted character can plan two outputs onto one file or
+forge a line. The follow-ups are a
 weaker last wall in publish, an untested `--out-dir` asymmetry, a claimed-name prediction that APFS
 can contradict, and coverage for U+061C and the full accepted set; none of them is a reason to revert
 `0072ec9`, and the publish wall is the one to close before redact is wired.
