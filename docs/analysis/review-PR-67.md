@@ -68,7 +68,7 @@ with custom rules, and report counts when a token is folded.
   `apply` folds that token whole (`Redactor.swift:210-220`, `240-252`). The committed differential
   test strips `lateMatcher` from the builtins and uses no custom rules
   (`CookieChainTests.swift:251-256`), so no test has both kinds of pending entry at once. The
-  code path is plausible but unproven. Risk: low to medium.
+  code path is reasonable but unproven. Risk: low to medium.
 - **Report counts understate when a late span folds a later rule's token.**
   `apply` takes back the folded token's count and adds one for its own span
   (`Redactor.swift:262-268`). For `Cookie: retry=<accepted value> after <card number>` the tail
