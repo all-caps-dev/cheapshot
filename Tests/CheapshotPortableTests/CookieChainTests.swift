@@ -695,6 +695,10 @@ final class CookieChainTests: XCTestCase {
         XCTAssertEqual(redact("curl -sSLbsid=\(S)"), "curl -sSLbsid=[SECRET]")
         XCTAssertEqual(redact("curl -bsid=\(S);t=\(S2)"), "curl -bsid=[SECRET];t=[SECRET]")
         XCTAssertEqual(redact("curl -b_ga=\(S)"), "curl -b_ga=[SECRET]")
+        // A name that ends in `b`: the value still starts after the first `b` (pre-push review).
+        XCTAssertEqual(redact("curl -bweb=\(S)"), "curl -bweb=[SECRET]")
+        XCTAssertEqual(redact("curl -bb=\(S)"), "curl -bb=[SECRET]")
+        XCTAssertEqual(redact("curl -sSLbsub=\(S)"), "curl -sSLbsub=[SECRET]")
         XCTAssertEqual(redact("curl https://example.com \\\n  -bsid=\(S)"), "curl https://example.com \\\n  -bsid=[SECRET]")
         // A flag inside another flag's quoted value does not cut that value (pre-push review).
         XCTAssertEqual(redact("curl --cookie 'note=a -b x; sid=\(S)'"), "curl --cookie 'note=a -b x; sid=[SECRET]'")
@@ -754,6 +758,7 @@ final class CookieChainTests: XCTestCase {
                      "git log -b'x=\(S)'",
                      "git checkout -buid=\(S)",           // attached, but no curl (CHE-199)
                      "curl -obuid=\(S)",                  // `-o` takes `buid=...` as its file name
+                     "curl -ob_ga=\(S)",                  // ...and `b_ga=...` too (pre-push review)
                      "curl -bcookies.txt https://example.com",
                      // A Markdown line ending in inline code is not a PowerShell continuation.
                      "Install it with `curl`\ngit checkout -b rel=2024.11.29",

@@ -857,14 +857,14 @@ public enum CookieChain {
                             flagValue(i, k, bare: true, guarded: false)
                         } else {
                             flagValue(i, k, needSpace: false, bare: false, guarded: false)
-                            // CHE-199: an unquoted value attached to the flag (`-b_ga=1`).
-                            if k < n, u[k] != sq, u[k] != dq, u[k] != dollar, u[k] != 0x5E, opensWithPair(k) {
-                                out.append(Cue(start: i, end: k, quote: nil, assigned: true, bareWord: true))
-                            }
                         }
-                    } else if let p = attachedCookieFlag(i + 1, k), opensWithPair(p + 1) {
-                        // CHE-199: curl takes the rest of a short-flag word as `-b`'s value, so
-                        // `-bsid=<v>` and `-sSLbsid=<v>` carry a cookie pair after the first `b`.
+                    }
+                    // CHE-199: curl takes the rest of a short-flag word as `-b`'s value, so
+                    // `-bsid=<v>`, `-sSLbsid=<v>`, `-b_ga=<v>` and `-bweb=<v>` (a name that ends in
+                    // `b` too) carry a cookie pair after the first `b`. A value-taking flag before
+                    // that `b` owns the rest of the word (`-ob_ga=<v>` is `-o`'s file name).
+                    if let p = attachedCookieFlag(i + 1, k), p + 1 < n,
+                       u[p + 1] != sq, u[p + 1] != dq, u[p + 1] != dollar, u[p + 1] != 0x5E, opensWithPair(p + 1) {
                         out.append(Cue(start: i, end: p + 1, quote: nil, assigned: true, bareWord: true))
                     }
                 } else if u[i + 1] == letterB {
