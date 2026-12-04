@@ -194,7 +194,16 @@ import Foundation
 ///       joined by a trailing `\`, `^` or backtick), a short-flag cluster ending in `b` counts
 ///       (`-sSLb`), the value may follow the flag with no space (`-b'...'`), and the argument is
 ///       read whatever its first pair is (a backtick continues a line only after a space, as in
-///       PowerShell, not after Markdown's inline `curl`). Without `curl`, only a lone `-b` and
+///       PowerShell, not after Markdown's inline `curl`). There an unquoted value may also be
+///       attached (CHE-199): curl takes the rest of a short-flag word as `-b`'s value, so after
+///       the word's first `b` a tight pair (as below) opens a one-word region (`-bsid=<v>`,
+///       `-sSLbsid=<v>`, `-b_ga=<v>`, and `-b-sid=<v>`, where the name may start with `-`), unless
+///       one of curl's value-taking short flags (`-o`, `-d`, `-H`, `-u` and the rest) comes before
+///       that `b`, and unless an unquoted `|`, `&&` or `;` came between `curl` and the word
+///       (`curl -O <url> && go test -bench=<v>` stays; a doubt about the quoting
+///       around a separator keeps the reading on). curl's no-value short flags that are not letters (`0` to `4`, `6`, `#`, `:`)
+///       count as letters in a short-flag word (`-s4bsid=<v>`, `-4b '<pairs>'`). These CHE-199 cues are a second cue list, read on its own and
+///       unioned, so they never cut a region the first list reads. Without `curl`, only a lone `-b` and
 ///       SP+ counts, the value must be quoted, and it must open with a tight pair (1 to 256 name units, none of
 ///       `/ : ? @ \ ' $ ( ) [ ] { } < >`, the first not `-`, then `=` not followed by `=`).
 ///    b. The header name as a quoted call argument: `cookie` (rule 1's word) with the same
@@ -429,13 +438,20 @@ public enum CookieChain {
         let looseCues = withAssignmentCues(u, cues)
         var loose: [NSRange] = []
         if !looseCues.isEmpty { loose = union(looseRanges(u, looseCues), jsonRanges(u, looseCues)) }
-        let (all, kept) = sourceCues(in: u)
-        if all.isEmpty { return loose }
-        // Two readings, unioned, so each can only add: `all` cuts a region at the next cue (a
-        // later flag on the line is always read), `kept` lets a quoted value hold a flag whole.
-        // `kept` alone loses later flags when regionEnd overshoots the shell value
-        // (`curl -b "a=1"&& curl --cookie "sid=<v>"`, or a quote that never closes).
-        let source = union(union(looseRanges(u, all), looseRanges(u, kept)), union(jsonRanges(u, all), jsonRanges(u, kept)))
+        // CHE-199's cues (an attached `-bsid=<v>`, curl's digit flags in a cluster) are a second
+        // cue list, read on its own and unioned, so a new cue never cuts a region the first list
+        // reads (`("Cookie", "note='' -bsid=` keeps main's hit): differential fuzz, case 49834.
+        var source: [NSRange] = []
+        for attached in [false, true] {
+            let (all, kept) = sourceCues(in: u, attached: attached)
+            if all.isEmpty { continue }
+            // Two readings, unioned, so each can only add: `all` cuts a region at the next cue (a
+            // later flag on the line is always read), `kept` lets a quoted value hold a flag whole.
+            // `kept` alone loses later flags when regionEnd overshoots the shell value
+            // (`curl -b "a=1"&& curl --cookie "sid=<v>"`, or a quote that never closes).
+            source = union(source, union(union(looseRanges(u, all), looseRanges(u, kept)),
+                                         union(jsonRanges(u, all), jsonRanges(u, kept))))
+        }
         return union(loose, source)
     }
 
@@ -761,12 +777,20 @@ public enum CookieChain {
     /// Swift: rule 14's cues, left to right (CHE-176, CHE-177): curl's cookie flags and the
     /// header name as a quoted call argument. They exist for rule 14 only: never added to the
     /// lists rules 1 to 11 or rule 13 read.
-    private static func sourceCues(in u: [UInt16]) -> (all: [Cue], kept: [Cue]) {
+    /// `attached` adds CHE-199's cues: the attached `-bsid=<v>` and curl's digit and symbol
+    /// flags in a short-flag cluster. Without it the list is main's; the caller reads both.
+    private static func sourceCues(in u: [UInt16], attached: Bool) -> (all: [Cue], kept: [Cue]) {
         var out: [Cue] = []
         let n = u.count
         let word = Array("cookie".utf16), curl = Array("curl".utf16)
         let minus: UInt16 = 0x2D, dollar: UInt16 = 0x24, letterB: UInt16 = 0x62
+        // curl's short flags that take a value (curl(1)), apart from `b` itself.
+        let curlValueFlags = Set("AcCdDeEFHKmoPQrtTuUwxXyYz".utf16)
         func isASCIILetter(_ x: UInt16) -> Bool { (x >= 0x41 && x <= 0x5A) || (x >= 0x61 && x <= 0x7A) }
+        // curl's no-value short flags that are not letters: `-0` to `-4`, `-6`, `-#`, `-:`.
+        let curlOtherFlags = Set("012346#:".utf16)
+        /// A unit of a curl short-flag word (a letter, or one of curl's other short flags).
+        func isCurlFlagUnit(_ x: UInt16) -> Bool { isASCIILetter(x) || (attached && curlOtherFlags.contains(x)) }
         /// `u[i..<i+w.count]` is `w` exactly (ASCII, case as given).
         func at(_ i: Int, _ w: [UInt16]) -> Bool {
             guard i >= 0, i + w.count <= n else { return false }
@@ -776,9 +800,11 @@ public enum CookieChain {
         /// 14a's guard for `-b`: the argument opens with a tight cookie pair, 1 to 256 name units
         /// (none of them path, URL, shell or code punctuation, the first not `-`) and `=` not
         /// followed by `=`. So `-b cookies.txt`, `sed -b 's/x=1/y/'` and `-b -e` are not read.
-        func opensWithPair(_ j0: Int) -> Bool {
+        /// `dash` lets the first unit be `-`, for a value attached to the flag (`-b-sid=<v>`),
+        /// where it cannot start another option.
+        func opensWithPair(_ j0: Int, dash: Bool = false) -> Bool {
             var j = j0
-            guard j < n, u[j] != minus else { return false }
+            guard j < n, dash || u[j] != minus else { return false }
             while j < n, j - j0 <= 256, isNameUnit(u[j]) {
                 switch u[j] {
                 case 0x2F, 0x3A, 0x3F, 0x40, backslash, sq, dollar, 0x28, 0x29, 0x5B, 0x5D, 0x7B, 0x7D, 0x3C, 0x3E:
@@ -808,7 +834,26 @@ public enum CookieChain {
                 out.append(Cue(start: i, end: j, quote: nil, assigned: true, bareWord: true))
             }
         }
+        /// CHE-199: in the units `from..<to` of a curl short-flag word, the first `b` when every
+        /// unit before it is a curl flag that takes no value. Any of curl's value-taking short
+        /// flags before it (`-o`, `-d`, `-H`, `-u` and the rest) would take the `b` as its own value.
+        func attachedCookieFlag(_ from: Int, _ to: Int) -> Int? {
+            var p = from
+            while p < to, u[p] != letterB {
+                if curlValueFlags.contains(u[p]) { return nil }
+                p += 1
+            }
+            return p < to ? p : nil
+        }
         var curlInCommand = false   // `curl` seen earlier in this command (14a's bare `-b`)
+        // CHE-199's attached reading also needs `curl` in the same simple command: an unquoted
+        // `|`, `&&` or `;` ends it (`curl ... && go test -bench=<v>` stays: Fable review).
+        var curlInSimple = false
+        var shellQuote: UInt16 = 0  // the shell quote open on this line (`'` or `"`; 0: none)
+        var escaped = false         // the unit before was an escape (`\`)
+        var ansiQuote = false       // the open `'` is ANSI-C quoting (`$'...'`), where `\` escapes
+        var inSubst = false         // a doubt on this line (a substitution, a backtick in `"`, `\` in `$'...'`), kept to its end
+        var inBackticks = false     // an unquoted backtick is open (a substitution, or PowerShell's escape)
         var lastOnLine: UInt16 = 0  // the line's last unit that is not SP so far (0: none)
         var spaceBeforeLast = false // that unit starts a word (line start or SP before it)
         var i = 0
@@ -823,31 +868,79 @@ public enum CookieChain {
                     // word closes Markdown inline code (`curl`) and continues nothing.
                     let continues = lastOnLine == backslash || lastOnLine == 0x5E
                         || (lastOnLine == backtick && spaceBeforeLast)
-                    if !continues { curlInCommand = false }
+                    if !continues {
+                        curlInCommand = false; curlInSimple = false
+                        shellQuote = 0; ansiQuote = false; inSubst = false; inBackticks = false
+                    }
                     lastOnLine = 0
+                    escaped = false
                 }
                 i += 1; continue
             }
             if !isSP(c) { lastOnLine = c; spaceBeforeLast = i == 0 || isSP(u[i - 1]) || isLineBreak(u[i - 1]) }
+            // Where the simple command ends, for CHE-199. Any doubt keeps the attached reading on
+            // (a miss here leaks, a wrong hit only over-masks): a quote left open (a dropped closing
+            // quote) hides later separators; so do `$'...'` with its `\'`, a backtick before `"`
+            // inside `"` (PowerShell), and a `$( )`, `<( )` or backtick substitution, also a `$(`
+            // inside `"` (second review, Fable review).
+            if escaped {
+                escaped = false
+            } else if shellQuote != 0 {
+                if c == shellQuote { shellQuote = 0; ansiQuote = false }
+                else if c == backslash, ansiQuote { escaped = true; inSubst = true }
+                else if c == backslash, shellQuote == dq { escaped = true }
+                // bash's command substitution or PowerShell's escape: either way the quoting after
+                // it is in doubt (Fable review: an escape here let bash's closing backtick hide
+                // the closing `"`).
+                else if c == backtick, shellQuote == dq { inSubst = true }
+                else if c == 0x28, shellQuote == dq, i > 0, u[i - 1] == dollar { inSubst = true }
+            } else if c == sq || c == dq {
+                shellQuote = c
+                ansiQuote = c == sq && i > 0 && u[i - 1] == dollar
+            } else if c == backslash {
+                escaped = true
+            } else if c == backtick {
+                inBackticks.toggle()
+            } else if c == 0x28, i > 0, u[i - 1] == dollar || u[i - 1] == 0x3C || u[i - 1] == 0x3E {
+                // Quotes inside a substitution nest on their own, so its end is not tracked: once
+                // one opens, separators stop counting for the rest of the line.
+                inSubst = true
+            } else if !inSubst, !inBackticks,
+                      c == 0x7C || c == semi || (c == 0x26 && i + 1 < n && u[i + 1] == 0x26) {
+                curlInSimple = false
+            }
             // `curl` as a whole word in any case (`CURL`, `curl.exe`; not `libcurl`, `curl-config`).
             if asciiLower(c) == curl[0], i + 4 <= n, (0..<4).allSatisfy({ asciiLower(u[i + $0]) == curl[$0] }),
                !(i > 0 && (isASCIIWord(u[i - 1]) || u[i - 1] == minus)),
                i + 4 >= n || !(isASCIIWord(u[i + 4]) || u[i + 4] == minus) {
                 curlInCommand = true
+                curlInSimple = true
             }
             // 14a: `-b` and `--cookie` (`--cookie=` too), each starting a shell word. With `curl`
             // earlier in the command a short-flag cluster ending in `b` (`-sSLb`) counts too, the
             // value may follow with no space (`-b'...'`), and the argument is read unguarded.
             if c == minus, i == 0 || isWS(u[i - 1]), i + 1 < n {
-                if curlInCommand, isASCIILetter(u[i + 1]) {
+                if curlInCommand, isCurlFlagUnit(u[i + 1]) {
                     var k = i + 1
-                    while k < n, isASCIILetter(u[k]) { k += 1 }
+                    while k < n, isCurlFlagUnit(u[k]) { k += 1 }
                     if u[k - 1] == letterB {
                         if k < n, isSP(u[k]) {
                             flagValue(i, k, bare: true, guarded: false)
                         } else {
                             flagValue(i, k, needSpace: false, bare: false, guarded: false)
                         }
+                    }
+                    // CHE-199: curl takes the rest of a short-flag word as `-b`'s value, so
+                    // `-bsid=<v>`, `-sSLbsid=<v>`, `-b_ga=<v>` and `-bweb=<v>` (a name that ends in
+                    // `b` too) carry a cookie pair after the first `b`. A value-taking flag before
+                    // that `b` owns the rest of the word (`-ob_ga=<v>` is `-o`'s file name).
+                    // curl's other short flags count as letters here (`-s4bsid=<v>`), and the
+                    // name may start with `-` (`-b-sid=<v>`): Neon review. A quote right after the
+                    // `b` is the quoted reading above, so it is left to that.
+                    if attached, curlInSimple, let p = attachedCookieFlag(i + 1, k), p + 1 < n,
+                       u[p + 1] != sq, u[p + 1] != dq, u[p + 1] != dollar, u[p + 1] != 0x5E,
+                       opensWithPair(p + 1, dash: true) {
+                        out.append(Cue(start: i, end: p + 1, quote: nil, assigned: true, bareWord: true))
                     }
                 } else if u[i + 1] == letterB {
                     flagValue(i, i + 2, bare: false, guarded: true)
