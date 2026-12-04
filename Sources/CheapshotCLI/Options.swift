@@ -137,9 +137,11 @@ public struct Options: Equatable {
             switch a {
             case "--out":
                 let v = try value(a)
-                // A control character in the path could forge allow lines (PR #18 second review).
-                guard !v.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
-                    throw UsageError(message: "mask: --out must not contain control characters")
+                // A control character in the path could forge allow lines (PR #18 second review),
+                // and a bidi override could reorder the `masked:` line. The same set redact refuses
+                // in a name (CHE-138), so an RGI flag or a joined emoji is accepted here too (CHE-349).
+                guard !OutputNaming.containsRefusedCharacter(v) else {
+                    throw UsageError(message: "mask: --out must not contain control characters, bidi overrides or tag characters")
                 }
                 out = v
             case "--json":     o.json = true

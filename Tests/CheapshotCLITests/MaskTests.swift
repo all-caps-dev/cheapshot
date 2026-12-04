@@ -227,6 +227,40 @@ final class MaskTests: XCTestCase {
         XCTAssertFalse(after.contains("secret.png"), after)
     }
 
+    /// CHE-349: the allow writer accepts an RGI flag path, as redact does, and the line it
+    /// writes is one line with the path intact; a tab, newline or bidi override is still refused.
+    func testAllowEntryAcceptsFlagNameAndRefusesForgingCharacters() throws {
+        let io = CLIIO(out: { _ in }, err: { _ in }, readStdin: { "" }, environment: ["TMPDIR": tmp.path], home: tmp.path)
+        let england = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"
+        let flagPath = tmp.appendingPathComponent("\(england).png").path
+        XCTAssertEqual(CLI.writeAllowEntry(flagPath, io, sha256: "ab", copy: flagPath), flagPath)
+        let entry = try String(contentsOf: tmp.appendingPathComponent("cheapshot-allow"), encoding: .utf8)
+        let lines = entry.split(separator: "\n")
+        XCTAssertEqual(lines.count, 1, entry)
+        let fields = lines[0].split(separator: "\t").map(String.init)
+        XCTAssertEqual(fields.count, 4, entry)
+        XCTAssertEqual(fields[1], flagPath)
+        XCTAssertEqual(fields[3], flagPath)
+        for bad in ["/tmp/a\tb.png", "/tmp/a\nb.png", "/tmp/a\u{202E}b.png", "/tmp/a\u{E0067}b.png"] {
+            XCTAssertNil(CLI.writeAllowEntry(bad, io), bad.debugDescription)
+            XCTAssertNil(CLI.writeAllowEntry(flagPath, io, sha256: "ab", copy: bad), bad.debugDescription)
+        }
+        let after = try String(contentsOf: tmp.appendingPathComponent("cheapshot-allow"), encoding: .utf8)
+        XCTAssertEqual(after, entry, "a refused call wrote nothing")
+    }
+
+    /// CHE-349 end to end: mask --out with a flag name writes the copy and its allow line.
+    func testMaskOutWithFlagNameWritesCopyAndAllowLine() async throws {
+        let fx = try makeFixture(lines: ["call " + Self.fakePhone])
+        let england = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"
+        let out = tmp.appendingPathComponent("\(england).png").path
+        let r = await run(["mask", "--out", out, fx.url.path])
+        XCTAssertEqual(r.code, 0, r.err)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: out))
+        let entry = try String(contentsOf: tmp.appendingPathComponent("cheapshot-allow"), encoding: .utf8)
+        XCTAssertTrue(entry.split(separator: "\n").contains { $0.split(separator: "\t").dropFirst().first.map(String.init) == out }, entry)
+    }
+
     func testNeverOverwrites() async throws {
         let fx = try makeFixture(lines: ["call " + Self.fakePhone])
         let original = try Data(contentsOf: fx.url)

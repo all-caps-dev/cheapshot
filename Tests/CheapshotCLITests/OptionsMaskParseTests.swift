@@ -73,6 +73,27 @@ final class OptionsMaskParseTests: XCTestCase {
 
     func testMaskOutRejectsControlCharacters() {
         assertUsage(["--out", "/t/x\u{7}.png", "a.png"],
-                    "mask: --out must not contain control characters")
+                    "mask: --out must not contain control characters, bidi overrides or tag characters")
+    }
+
+    /// CHE-349: --out uses the same refused set as redact's names (CHE-138), so an RGI flag name
+    /// (U+1F3F4 plus tag characters) or a joined emoji is accepted, as redact accepts it.
+    func testMaskOutAcceptsNamesRedactAccepts() throws {
+        let england = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"
+        for name in ["/t/\(england).png", "/t/\(family).png"] {
+            XCTAssertEqual(try mask(["--out", name, "a.png"]).command, .mask(path: "a.png", out: name),
+                           name.debugDescription)
+        }
+    }
+
+    /// The characters that could forge or reorder an allow line are still refused.
+    func testMaskOutStillRefusesForgingCharacters() {
+        let msg = "mask: --out must not contain control characters, bidi overrides or tag characters"
+        for bad in ["/t/a\nb.png", "/t/a\tb.png", "/t/a\rb.png", "/t/a\u{85}b.png",
+                    "/t/a\u{202E}b.png", "/t/a\u{2066}b.png",
+                    "/t/a\u{E0067}b.png"] {           // a tag character outside a flag
+            assertUsage(["--out", bad, "a.png"], msg)
+        }
     }
 }
