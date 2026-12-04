@@ -436,6 +436,12 @@ for tg in scan.jp2 blob; do
   printf '%s\t%s\n' "$(( $(date +%s) + 300 ))" "$TMPDIR/doc.pdf" > "$TMPDIR/cheapshot-allow"
   o=$(input "$TMPDIR/doc.pdf" | run_hook 2>/dev/null); denied "plain allow entry, .pdf-named link to $tg"
 done
+# Review: the allow hint for an extensionless image target says to copy it to a .png name, since
+# an allow for a name with no extension is not honoured; a named target keeps "Read that path".
+fresh; printf 'png' > "$TMPDIR/blob"; ln -s "$TMPDIR/blob" "$TMPDIR/doc.pdf"
+m=$(input "$TMPDIR/doc.pdf" | FAKE_EXIT=1 run_hook 2>/dev/null | jq -r '.systemMessage // empty')
+case "$m" in *"no extension"*) pass "failure on a link to an extensionless image: copy-to-.png hint";; *) fail "link to an extensionless image: allow hint: $m";; esac
+case "$m" in *"Read that path"*) fail "link to an extensionless image: says Read that path: $m";; *) pass "link to an extensionless image: no Read-that-path hint";; esac
 # A .pdf-named link to a .pdf keeps the PDF default: a failure still passes, visibly.
 fresh
 printf 'pdf' > "$TMPDIR/real.pdf"; ln -s "$TMPDIR/real.pdf" "$TMPDIR/doc.pdf"
@@ -456,6 +462,11 @@ fresh
 : > "$TMPDIR/empty.txt"; ln -s "$TMPDIR/empty.txt" "$TMPDIR/doc.pdf"
 o=$(input "$TMPDIR/doc.pdf" | FAKE_EMPTY_TEXT=1 run_hook 2>/dev/null); denied ".pdf-named link to an empty text file"
 case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *upgrade*|*"ocr_status"*) fail ".pdf link to an empty text file: upgrade advice: $o";; *"read as text"*) pass ".pdf link to an empty text file: told it was read as text, no upgrade advice";; *) fail ".pdf link to an empty text file: $o";; esac
+# Review: an image-named link to another image type the binary decodes (shot.png -> pic.avif) is
+# not text: an empty legacy result keeps the upgrade advice.
+fresh; printf 'x' > "$TMPDIR/pic.avif"; ln -s "$TMPDIR/pic.avif" "$TMPDIR/shot.png"
+o=$(input "$TMPDIR/shot.png" | FAKE_EMPTY_TEXT=1 run_hook 2>/dev/null); denied "image-named link to an .avif, empty legacy result"
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"read as text"*) fail "link to an .avif: told it was read as text: $o";; *"brew upgrade"*) pass "link to an .avif: upgrade advice, not text wording";; *) fail "link to an .avif: $o";; esac
 # The same empty legacy result on a plain image still says to upgrade.
 fresh
 o=$(input /tmp/blank.png | FAKE_EMPTY_TEXT=1 run_hook 2>/dev/null)

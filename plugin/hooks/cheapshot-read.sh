@@ -278,12 +278,13 @@ noext_img=
 # or an extensionless file are read as images too, and a text target loses nothing by failing
 # closed. A readlink that prints nothing keeps the name.
 # $tgt_txt: a link to a file named as neither an image nor a PDF (shot.png -> empty.txt, or
-# doc.pdf -> empty.txt), which the binary reads as text. Used only to word the deny when that
+# doc.pdf -> empty.txt), which the binary reads as text. Other image names the binary decodes by
+# UTType (jp2, avif, psd and the rest of the second list) are not text (review). Used only to word the deny when that
 # text is empty: the result then has no ocr_status, which is not an old binary.
 # qp: the path every `cheapshot allow` hint names. For $tgt_img that is the image itself, since an
 # allow made through the .pdf name is refused below; deny(), ask() and the savings line then add
 # $img_allow, which says to Read that path.
-tgt_pdf= tgt_img= tgt_txt=
+tgt_pdf= tgt_img= tgt_txt= te=
 if [ -L "$rpath" ]; then
   t=$(readlink -f -- "$rpath" 2>/dev/null) || t=
   tb="${t##*/}"; te=
@@ -291,9 +292,11 @@ if [ -L "$rpath" ]; then
   [ -n "$t" ] && case "$ext:$te" in
     pdf:pdf) ;;
     pdf:png|pdf:jpg|pdf:jpeg|pdf:webp|pdf:gif|pdf:heic|pdf:heif|pdf:tif|pdf:tiff|pdf:bmp|pdf:) tgt_img=1 ;;
+    pdf:jp2|pdf:j2k|pdf:avif|pdf:heics|pdf:ico|pdf:icns|pdf:psd|pdf:tga|pdf:exr|pdf:dng) tgt_img=1 ;;
     pdf:*) tgt_img=1 tgt_txt=1 ;;
     *:pdf) tgt_pdf=1 ;;
     *:png|*:jpg|*:jpeg|*:webp|*:gif|*:heic|*:heif|*:tif|*:tiff|*:bmp|*:) ;;
+    *:jp2|*:j2k|*:avif|*:heics|*:ico|*:icns|*:psd|*:tga|*:exr|*:dng) ;;
     *) tgt_txt=1 ;;
   esac
 fi
@@ -304,6 +307,8 @@ img_allow=" (This .pdf name links to an image, so the allow command above names 
 noext_allow=" (This file has no extension, so cheapshot allow cannot strip its location and camera metadata and an allow for it is not honoured: copy it to a name ending .png or .jpg, allow that copy, and Read it.)"
 with_img_allow() {
   case "$1" in *"cheapshot allow "*)
+    # An extensionless image target (doc.pdf -> blob) cannot be allowed by name either (review).
+    [ -n "$tgt_img" ] && [ -z "$te" ] && { printf '%s%s' "$1" "$noext_allow"; return; }
     [ -n "$tgt_img" ] && { printf '%s%s' "$1" "$img_allow"; return; }
     [ -n "$noext_img" ] && { printf '%s%s' "$1" "$noext_allow"; return; } ;;
   esac
