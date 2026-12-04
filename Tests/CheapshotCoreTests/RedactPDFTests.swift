@@ -260,6 +260,23 @@ final class RedactPDFTests: XCTestCase {
         XCTAssertGreaterThan(pixels.worst(in: insideRect).darkShare, 0.02)
     }
 
+    /// A layer box that lands wholly off the raster is clipped away by the painter, so the page
+    /// report does not count it as painted or call the page masked (CHE-79 review).
+    func testALayerBoxOffTheRasterIsNotCounted() throws {
+        let saved = Redact.layerBoxer
+        defer { Redact.layerBoxer = saved }
+        Redact.layerBoxer = { page, dpi, redactor in
+            var r = saved(page, dpi, redactor)
+            r.boxes.append(MaskBox(rect: CGRect(x: -400, y: -400, width: 200, height: 20), reason: .redacted))
+            return r
+        }
+        let data = try makePDF([PageSpec(lines: Self.normalLines)])
+        let copy = try written(try run(data) { _ in Self.textPage() })
+        XCTAssertEqual(copy.pages[0].layerBoxes, 0)
+        XCTAssertEqual(copy.pages[0].boxCount, 0)
+        XCTAssertEqual(copy.pages[0].reason, .noMatches)
+    }
+
     // MARK: - P7: rotation
 
     /// A `/Rotate 90` page comes out upright and landscape: the page size is the crop box turned,
@@ -332,6 +349,40 @@ final class RedactPDFTests: XCTestCase {
         options.policy = .mask
         let refused = try XCTUnwrap(refusal(try run(data, options: options) { n in n == 2 ? Self.emptyPage() : Self.textPage() }))
         XCTAssertEqual(refused.page, 2)
+        XCTAssertEqual(refused.reason, .unread)
+    }
+
+    // MARK: - A page of nothing but hits (CHE-79 review)
+
+    /// A page whose only text is a key: once the layer hit is painted, the engine reads nothing on
+    /// a plain page with a black bar and refuses it as unread. Everything outside the bar is one
+    /// colour, so the page is written, drawn from scratch, under either policy: it is not blank.
+    func testPageOfOnlyLayerHitsIsWritten() throws {
+        let key = Self.keyLine()
+        let data = try makePDF([PageSpec(lines: Self.normalLines), PageSpec(lines: [key]), PageSpec(lines: Self.normalLines)])
+        for policy in [Redact.PDFOptions().policy, .mask] {
+            var options = Redact.PDFOptions()
+            options.policy = policy
+            let copy = try written(try run(data, options: options) { n in n == 2 ? Self.emptyPage() : Self.textPage() })
+            try assertPicturesOnly(copy.data, pages: 3)
+            XCTAssertEqual(copy.pages[1].reason, .masked)
+            XCTAssertEqual(copy.pages[1].layerBoxes, 1)
+            XCTAssertEqual(copy.pages[1].boxCount, 1)
+            let pixels = try RedactEngineTests.Pixels(try rendered(copy.data, page: 2))
+            let crop = CGRect(x: 0, y: 0, width: 612, height: 792)
+            XCTAssertLessThanOrEqual(pixels.worst(in: Self.expectedPixels(Self.glyphRect(key), crop: crop, rotation: 0)).brightest, 60)
+            // The rest of the page, above and below the bar, is plain.
+            XCTAssertEqual(pixels.worst(in: CGRect(x: 0, y: 0, width: 1224, height: 200)).darkShare, 0)
+            XCTAssertEqual(pixels.worst(in: CGRect(x: 0, y: 400, width: 1224, height: 1184)).darkShare, 0)
+        }
+    }
+
+    /// The same read (nothing at all) on a page that also holds ordinary text stays unread: the
+    /// rest of the page is not one colour, so a cold read cannot be told from an empty page.
+    func testColdReadBesideOtherTextStaysRefused() throws {
+        let data = try makePDF([PageSpec(lines: Self.normalLines + [Self.keyLine()])])
+        let refused = try XCTUnwrap(refusal(try run(data) { _ in Self.emptyPage() }))
+        XCTAssertEqual(refused.page, 1)
         XCTAssertEqual(refused.reason, .unread)
     }
 

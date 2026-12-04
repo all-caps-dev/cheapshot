@@ -245,23 +245,45 @@ extension Redact {
                 throw PDFFailure.page(n, failure)
             }
 
-            // 4. A refusal stops the document. A written page proves the layer paint survived encoding.
+            // The layer boxes that land on the raster. A hit outside the crop box is clipped away
+            // by the painter and is not counted as painted.
+            let painted = layer.boxes.filter { !Masker.painted($0.rect, width: raster.width, height: raster.height).isEmpty }
+
+            // 4. A refusal stops the document, with one exception below. A written page proves the
+            // layer paint survived encoding.
+            let out: (data: Data, engineBoxes: Int, reason: WrittenReason, ocrStatus: OCR.Status, rounds: Int)
             switch result {
             case .refused(let refusal):
-                return .refused(PDFRefusal(page: n, reason: refusal.reason, pageCount: count))
+                // A page whose only text was layer hits reaches the engine as black bars on a plain
+                // page, which reads nothing: row 1, unread. It is written only when everything
+                // outside the painted boxes is one colour, and then drawn from scratch.
+                guard refusal.reason == .unread, !painted.isEmpty else {
+                    return .refused(PDFRefusal(page: n, reason: refusal.reason, pageCount: count))
+                }
+                let drawn: Data?
+                do {
+                    drawn = try hitsOnly(raster, painted: painted, quality: ImageEncoder.clamped(options.quality))
+                } catch ImageEncoder.Failure.metadataCheck {
+                    return .refused(PDFRefusal(page: n, reason: .metadataCheckFailed, pageCount: count))
+                } catch {
+                    throw PDFFailure.page(n, .encode(String(describing: error)))
+                }
+                guard let drawn else { return .refused(PDFRefusal(page: n, reason: refusal.reason, pageCount: count)) }
+                out = (drawn, 0, .masked, .empty, 1)
             case .written(let copy):
-                guard copy.format == .jpeg, copy.width == raster.width, copy.height == raster.height,
-                      let decoded = Verify.decode(copy.data, width: raster.width, height: raster.height).image,
-                      Verify.unpaintedCount(in: decoded, painted: layer.boxes, format: .jpeg) == 0 else {
+                guard copy.format == .jpeg, copy.width == raster.width, copy.height == raster.height else {
                     return .refused(PDFRefusal(page: n, reason: .verifyFailed, pageCount: count))
                 }
-                written.append((jpeg: copy.data, widthPt: widthPt, heightPt: heightPt))
-                reports.append(PDFPageReport(n: n, boxCount: copy.boxes.count + layer.boxes.count,
-                                             layerBoxes: layer.boxes.count,
-                                             reason: layer.boxes.isEmpty ? copy.reason : .masked,
-                                             ocrStatus: copy.ocrStatus, rounds: copy.rounds))
-                progress?(reports.count, range.count)
+                out = (copy.data, copy.boxes.count, painted.isEmpty ? copy.reason : .masked, copy.ocrStatus, copy.rounds)
             }
+            guard let decoded = Verify.decode(out.data, width: raster.width, height: raster.height).image,
+                  Verify.unpaintedCount(in: decoded, painted: painted, format: .jpeg) == 0 else {
+                return .refused(PDFRefusal(page: n, reason: .verifyFailed, pageCount: count))
+            }
+            written.append((jpeg: out.data, widthPt: widthPt, heightPt: heightPt))
+            reports.append(PDFPageReport(n: n, boxCount: out.engineBoxes + painted.count, layerBoxes: painted.count,
+                                         reason: out.reason, ocrStatus: out.ocrStatus, rounds: out.rounds))
+            progress?(reports.count, range.count)
         }
 
         // The file: written, allowlist-checked, read back.
@@ -277,6 +299,41 @@ extension Redact {
     }
 
     // MARK: - Helpers
+
+    /// The copy of a page whose only content is its painted text-layer hits, or nil when anything
+    /// else is on it. Every pixel outside the painted boxes must pass BlankCheck; the copy is then
+    /// drawn from scratch, that one colour plus opaque black boxes, so no source pixel reaches it
+    /// and no OCR read has to vouch for it (text a level off the background, under BlankCheck's
+    /// tolerance, is not carried either). Encoded through the engine's encoder seam, which runs the
+    /// metadata check.
+    static func hitsOnly(_ raster: CGImage, painted: [MaskBox], quality: Double) throws -> Data? {
+        let w = raster.width, h = raster.height
+        // Padded and clipped, top-left origin, as Masker paints and Verify proves them.
+        let areas = painted.map { Masker.painted($0.rect, width: w, height: h) }.filter { !$0.isEmpty }
+        guard !areas.isEmpty, var rgba = ImageEncoder.premultipliedBytes(raster), rgba.count == w * h * 4 else { return nil }
+        var inside = [Bool](repeating: false, count: w * h)
+        for a in areas {
+            for y in Int(a.minY)..<Int(a.maxY) {
+                for x in Int(a.minX)..<Int(a.maxX) { inside[y * w + x] = true }
+            }
+        }
+        // The background is the first pixel outside every box; a page that is all boxes has none.
+        guard let first = inside.firstIndex(of: false) else { return nil }
+        let bg = Array(rgba[(first * 4)..<(first * 4 + 4)])
+        for i in 0..<(w * h) where inside[i] { rgba.replaceSubrange((i * 4)..<(i * 4 + 4), with: bg) }
+        guard BlankCheck.isBlank(rgba: rgba, width: w, height: h) else { return nil }
+
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            throw Failure.encode("cannot create a \(w)x\(h) canvas")
+        }
+        ctx.setFillColor(CGColor(colorSpace: space, components: [CGFloat(bg[0]) / 255, CGFloat(bg[1]) / 255, CGFloat(bg[2]) / 255, 1])
+                         ?? CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        guard let plain = ctx.makeImage() else { throw Failure.encode("cannot make the page image") }
+        return try encoder(try Masker.paint(plain, boxes: painted), .jpeg, quality)
+    }
 
     /// An opaque 8-bit sRGB PNG of `image`, no metadata: the engine's input, so it sees no alpha
     /// and runs no transparency passes. ImageIO directly, not the encoder seam.
