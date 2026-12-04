@@ -289,11 +289,22 @@ public enum Pipeline {
         case unknownType
         /// A text-typed file that is neither UTF-8 nor UTF-16 with a byte order mark.
         case unreadableText
+        /// A text-typed file bigger than ``Pipeline/textFileLimit``, refused before it is read.
+        case textTooLarge(bytes: Int)
+        /// A text-typed name that is a FIFO or a socket (or a link to one), refused before it is
+        /// opened, since opening it waits for a writer.
+        case notAFile
         public var description: String {
             switch self {
             case .unreadableImage: return "cannot read image"
             case .unknownType: return "unknown file type"
             case .unreadableText: return "cannot read text"
+            case .notAFile: return "not a regular file (a FIFO or socket)"
+            case .textTooLarge(let bytes):
+                // Rounded up, so a file just over the cap never reads as the cap's own size.
+                let unit = 1024 * 1024
+                let mb = { (n: Int) in n / unit + (n % unit > 0 ? 1 : 0) }
+                return "text file too large (\(mb(bytes)) MB, limit \(mb(Pipeline.textFileLimit)) MB); use cheapshot --text"
             }
         }
     }
@@ -692,13 +703,40 @@ public enum Pipeline {
         }
     }
 
-    /// Redacts a text file, or throws ``ReadError/unreadableText`` when it is not text. UTF-8 is
-    /// the default; a file that opens with a UTF-16 byte order mark (FF FE little-endian, FE FF
+    /// The largest text file the file lane reads: 50 MB (CHE-252, Ryan's pick). Far above any
+    /// paste-sized text; it bounds memory and redaction time.
+    public static let textFileLimit = 50 * 1024 * 1024
+
+    /// Redacts a text file, or throws ``ReadError/unreadableText`` when it is not text and
+    /// ``ReadError/textTooLarge(bytes:)`` when it is over ``textFileLimit``. UTF-8 is the
+    /// default; a file that opens with a UTF-16 byte order mark (FF FE little-endian, FE FF
     /// big-endian, as Windows tools write) is decoded as UTF-16 (CHE-255). UTF-16 with no mark is
-    /// not guessed at. The CLI's --text lane decodes a file the same way, through ``decodeText(_:)``.
+    /// not guessed at. The CLI's --text lane decodes a file the same way, through
+    /// ``decodeText(_:)``, and has no size cap.
     public static func readTextFile(path: String, redaction: Redaction) throws -> TextRead {
-        guard let data = FileManager.default.contents(atPath: path),
-              let raw = decodeText(data) else { throw ReadError.unreadableText }
+        // A file the size check already sees as too big is refused without a read (CHE-252).
+        // attributesOfItem does not follow a final link, and the read does, so the size is the
+        // link target's.
+        let target = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        let attributes = try? FileManager.default.attributesOfItem(atPath: target)
+        // A FIFO or socket is refused before the open, which would wait for a writer. It is not
+        // unreadableText, because read(path:) would then hand it to the image decoder, which opens
+        // it again and hangs there.
+        // FileAttributeType has no FIFO case, so this asks stat(2), which follows links.
+        var info = stat()
+        if stat(path, &info) == 0, [S_IFIFO, S_IFSOCK].contains(info.st_mode & S_IFMT) {
+            throw ReadError.notAFile
+        }
+        if let size = attributes?[.size] as? Int, size > textFileLimit {
+            throw ReadError.textTooLarge(bytes: size)
+        }
+        // The read itself is bounded too, so a file that grows after the check or a link to a
+        // device (sizes the check sees as small or 0) still stops one byte past the cap.
+        guard let handle = FileHandle(forReadingAtPath: path) else { throw ReadError.unreadableText }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: textFileLimit + 1) ?? Data() else { throw ReadError.unreadableText }
+        if data.count > textFileLimit { throw ReadError.textTooLarge(bytes: data.count) }
+        guard let raw = decodeText(data) else { throw ReadError.unreadableText }
         return readText(raw, redaction: redaction, markup: markupFormat(ofPath: path))
     }
 
