@@ -84,7 +84,8 @@ public enum OCR {
         let t0 = Date().timeIntervalSinceReferenceDate
         let whole = try accurate(image, minConfidence: minConfidence, languageCorrection: languageCorrection, budget: budget)
         guard !tops.isEmpty else { return OCRResult(lines: whole, width: image.width, height: image.height) }
-        wholeRead?(WholeRead(count: whole.count, elapsed: Date().timeIntervalSinceReferenceDate - t0))
+        // Main's trigger counts read lines only: an unread box (CHE-71) is not a line main saw.
+        wholeRead?(WholeRead(count: readLines(whole).count, elapsed: Date().timeIntervalSinceReferenceDate - t0))
         return try readBands(image, tops: tops, whole: whole, minConfidence: minConfidence) {
             try accurate($0, minConfidence: minConfidence, languageCorrection: languageCorrection, budget: budget)
         }
@@ -334,7 +335,9 @@ public enum OCR {
         request.usesLanguageCorrection = false
         // A failed or timed-out probe is nil, which is thin. A spent read budget is rethrown: the
         // read has run out of time and must fail, not return its first pass late.
-        do { return try perform(request, on: image, minConfidence: minConfidence, roi: nil, budget: budget).map(\.bbox) }
+        // Read lines only, like the read it is compared with: an unread box (CHE-71) at
+        // `--min-confidence 0` would otherwise count as coverage the read missed.
+        do { return try readLines(perform(request, on: image, minConfidence: minConfidence, roi: nil, budget: budget)).map(\.bbox) }
         catch let f as Failure where f.outOfBudget { throw f }
         catch { return nil }
     }

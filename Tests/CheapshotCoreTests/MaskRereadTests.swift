@@ -709,6 +709,13 @@ final class MaskRereadTests: XCTestCase {
         let plainLine = OCRLine(text: "hello there", bbox: CGRect(x: 10, y: 10, width: 120, height: 16), confidence: 0.9)
         let boxes = Masker.boxes(layout: [], plain: [[plainLine, unread]], redactor: Redactor(), minConfidence: 0.3)
         XCTAssertEqual(boxes, [MaskBox(rect: unread.bbox, reason: .lowConfidence)])
+        // At `--min-confidence 0` nothing is under the floor, and the unread box is still painted:
+        // the re-read counts it as seen, so an unpainted one would refuse the image.
+        let atZero = Masker.boxes(layout: [], plain: [[plainLine, unread]], redactor: Redactor(), minConfidence: 0)
+        XCTAssertEqual(atZero, [MaskBox(rect: unread.bbox, reason: .lowConfidence)])
+        // An empty line Vision read at a real confidence is not unread: unpainted at floor 0.
+        let blank = OCRLine(text: "", bbox: unread.bbox, confidence: 0.1)
+        XCTAssertEqual(Masker.boxes(layout: [], plain: [[plainLine, blank]], redactor: Redactor(), minConfidence: 0), [])
     }
 
     /// An unread box is no evidence that a pass read anything: a pass set holding only unread

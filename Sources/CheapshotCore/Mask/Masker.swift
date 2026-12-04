@@ -453,7 +453,9 @@ public enum Masker {
         var out: [(index: Int, reason: MaskReason)] = []
         for (i, l) in lines.enumerated() {
             if hit[i] { out.append((i, .redacted)) }
-            else if l.confidence < minConfidence { out.append((i, .lowConfidence)) }
+            // An unread box (CHE-71: no text, confidence 0) is painted at every floor, 0 included:
+            // the re-read counts it as seen, so leaving it unpainted would refuse the image.
+            else if l.confidence < minConfidence || (l.text.isEmpty && l.confidence == 0) { out.append((i, .lowConfidence)) }
         }
         return out
     }
