@@ -74,6 +74,13 @@ import Foundation
 ///    An empty pair, or one holding only inline WS, followed (after any inline WS and further
 ///    `"`) by a value unit (`sid=""<v>`, `sid="" <v>`, `sid="""<v>`, `sid=" "<v>`, CHE-146
 ///    item 6) instead reads that value as rule 4's unquoted head.
+///    A head, accepted or not, whose inside ends with `;` or `,`, SP*, a name, SP*, `=` and SP*
+///    (`sid="<v> <v>; b="<v2> <v3>`, CHE-149: two dropped closing quotes, so the head's closing
+///    quote is b's opening one) also adds b's value: after the closing quote, inline WS and
+///    further `"`, up to the first `;`, line end, next cue start, `"` that closes, or the header's
+///    own `'` or backtick as 6f stops at it; a hit on that whole stretch (trailing WS dropped)
+///    when any of its value runs is accepted, so a short first word from an OCR space does not
+///    save the rest. The reading then goes on as above, so this only adds a hit.
 /// 8. Resync: from s, look for a `;` before the next cue start and the line end. Found: read a
 ///    pair after it and SP*. Not found: the chain ends, and a cue at or after s starts its own.
 ///    A pair is read only right after a cue or a `;`, so prose after a refused value stays.
@@ -1184,6 +1191,20 @@ public enum CookieChain {
             while e > a, isWS(u[e - 1]) { e -= 1 }
             if e > a { out.append(NSRange(location: a, length: e - a)) }
         }
+        /// Rule 7's CHE-149 test: does `u[a..<b]` end with `;` or `,`, SP*, one or more name
+        /// units, SP*, `=` and SP* (the OCR slips rule 13 takes: `; t= "`, `; t ="`, `, t="`)?
+        func endsWithPairName(_ a: Int, _ b: Int) -> Bool {
+            var k = b
+            while k > a, isSP(u[k - 1]) { k -= 1 }
+            guard k > a, u[k - 1] == eq else { return false }
+            k -= 1
+            while k > a, isSP(u[k - 1]) { k -= 1 }
+            let nameEnd = k
+            while k > a, isNameUnit(u[k - 1]) { k -= 1 }
+            guard k < nameEnd else { return false }
+            while k > a, isSP(u[k - 1]) { k -= 1 }
+            return k > a && (u[k - 1] == semi || u[k - 1] == comma)
+        }
         /// Rule 8. The position to read the next pair at, or nil when the chain ends (p then
         /// moves to where the search stopped: no cue starts before it).
         func resync(_ s: Int) -> Int? {
@@ -1239,6 +1260,39 @@ public enum CookieChain {
                             p = cueInside; continue chains
                         }
                         if let k = straddler(i0, i1) { ci = k; p = cues[k].start; continue chains }
+                        // CHE-149: the closing quote was the next pair's opening one
+                        // (`sid="<v> <v>; b="<v2> <v3>`, both closing quotes dropped). The head
+                        // ends in `; b=`, so the text after that quote is b's value: an accepted
+                        // one is a hit up to rule 6f's tail end. Only a hit is added; the reading
+                        // goes on below as before, so nothing hidden before shows now. The head need
+                        // not be accepted itself (a cut cue inside it left above) (`a="1; t="<v> <v>`: Neon review); a doubled opening
+                        // quote is skipped as CHE-146 item 6 skips it (`t="" <v>`).
+                        if endsWithPairName(i0, i1) {
+                            var t0 = i1 + 1
+                            while t0 < n, isInlineWS(u[t0]) || u[t0] == dq { t0 += 1 }
+                            let stop = nextCueStart(t0)
+                            var t1 = t0
+                            while t1 < stop, !isLineBreak(u[t1]), u[t1] != semi {
+                                if u[t1] == dq, closes(after: t1 + 1) { break }
+                                // 6f's stop at the header's own `'` or backtick (pre-push review).
+                                if let qq = q, qq != dq, u[t1] == qq,
+                                   t1 + 1 >= n || isWS(u[t1 + 1]) || isCloser(u[t1 + 1]) { break }
+                                t1 += 1
+                            }
+                            // A hit when any value run in the tail is accepted: a short or
+                            // placeholder first word (an OCR space inside the value) does not
+                            // save the rest (`t="Xq9 7Lmz2Kp4`: second bot review), a URL later
+                            // on the line keeps nothing (`t="<v> <v> via https://...`: bot
+                            // review), and prose, every word refused, stays (`t="see RFC 6265
+                            // section 4.1`: Fable review).
+                            var w = t0
+                            while w < t1 {
+                                while w < t1, !isValueUnit(u[w]) { w += 1 }
+                                let r0 = w
+                                while w < t1, isValueUnit(u[w]) { w += 1 }
+                                if w > r0, accepts(u, r0, w) { hit(t0, t1); break }
+                            }
+                        }
                         // CHE-146 item 6: `sid=""<value>`, a doubled opening quote with no closing
                         // quote after it. The empty pair is refused above; when a value unit follows
                         // the second quote, that value is read as an unquoted head (fall through).

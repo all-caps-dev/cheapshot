@@ -480,6 +480,58 @@ final class CookieChainTests: XCTestCase {
         }
     }
 
+    /// CHE-149: two dropped closing quotes on one line. The first quoted head runs to the second
+    /// pair's opening quote (`alpha beta; b=`), so that quote looked like its closing one and the
+    /// second pair's value after it was never judged: `delta` leaked on main (d45b3f1). The values
+    /// are low-entropy words with a digit, so only the Cookie rule can catch them.
+    func testTwoDroppedClosingQuotesOnOneLine() {
+        let a = Self.assemble("alpha9" + Self.m + "pass"), b = Self.assemble("beta9" + Self.m + "pass")
+        let g = Self.assemble("gamma9" + Self.m + "pass"), d = Self.assemble("delta9" + Self.m + "pass")
+        let e = Self.assemble("epsilon9" + Self.m + "pass")
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t=\"\(g) \(d); c=\(e)"),
+                       "Cookie: uid=\"[SECRET]\"[SECRET]; c=[SECRET]")
+        // The second value's own closing quote is there; and no space inside the first value.
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t=\"\(g) \(d)\""), "Cookie: uid=\"[SECRET]\"[SECRET]\"")
+        XCTAssertEqual(redact("Cookie: uid=\"\(a)\(b); t=\"\(g) \(d)"), "Cookie: uid=\"[SECRET]\"[SECRET]")
+        // Inline WS after the quote stays; the value stops at the next cue, which reads its own pair.
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t=\" \(g) \(d); c=1"), "Cookie: uid=\"[SECRET]\" [SECRET]; c=1")
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t=\"\(g) \(d) Cookie: z=\(e)"),
+                       "Cookie: uid=\"[SECRET]\"[SECRET] Cookie: z=[SECRET]")
+        // A refused value after the quote stays, and so does a quoted head that is not `; name=`.
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t=\"hello world"), "Cookie: uid=\"[SECRET]\"hello world")
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b)\" then words"), "Cookie: uid=\"[SECRET]\" then words")
+        // Under a single-quoted curl header the tail stops at the header's own closing quote.
+        XCTAssertEqual(redact("curl -H 'Cookie: uid=\"\(a) \(b); t=\"\(g) \(d)' https://example.com/x"),
+                       "curl -H 'Cookie: uid=\"[SECRET]\"[SECRET]' https://example.com/x")
+        XCTAssertEqual(redact("curl -H 'Cookie: uid=\"\(a) \(b); t=\"\(g) \(d)' -X POST api.example.com/login"),
+                       "curl -H 'Cookie: uid=\"[SECRET]\"[SECRET]' -X POST api.example.com/login")
+        // A first value the validator refuses (short, empty, words) still lets the second be judged
+        // (Neon review); a refused second value still stays.
+        XCTAssertEqual(redact("Cookie: a=\"1; t=\"\(g) \(d)"), "Cookie: a=\"1; t=\"[SECRET]")
+        XCTAssertEqual(redact("Cookie: a=\"; t=\"\(g) \(d)"), "Cookie: a=\"; t=\"[SECRET]")
+        XCTAssertEqual(redact("Cookie: msg=\"hello world; t=\"\(g) \(d)"), "Cookie: msg=\"[SECRET]\"[SECRET]")
+        XCTAssertEqual(redact("Cookie: a=\"1; t=\"\(g) \(d)\""), "Cookie: a=\"1; t=\"[SECRET]\"")
+        XCTAssertEqual(redact("Cookie: a=\"1; t=\"hello world"), "Cookie: a=\"1; t=\"hello world")
+        // A doubled opening quote on the second pair (CHE-146 item 6's `sid="" <v>`; Neon review).
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t=\"\" \(g) \(d)"), "Cookie: uid=\"[SECRET]\"\" [SECRET]")
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t=\"\"\(g) \(d)"), "Cookie: uid=\"[SECRET]\"\"[SECRET]")
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t=\"\"; c=1"), "Cookie: uid=\"[SECRET]\"\"; c=1")
+        // Each word of the tail is judged alone, so a URL later on the line does not drop the hit
+        // (bot review), and neither does a short or placeholder first word (second bot review).
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t=\"\(g) \(d) via https://example.com"), "Cookie: uid=\"[SECRET]\"[SECRET]")
+        let k = Self.assemble("7Lmz2" + Self.m + "Kp4")
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t=\"Xq9 \(k)"), "Cookie: uid=\"[SECRET]\"[SECRET]")
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t=\"secret \(d)"), "Cookie: uid=\"[SECRET]\"[SECRET]")
+        XCTAssertEqual(redact("Cookie: a=\"1; t=\"Xq9 \(k); c=1"), "Cookie: a=\"1; t=\"[SECRET]; c=1")
+        // OCR slips rule 13 already takes: WS around `=`, and `,` for `;` (bot review).
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t= \"\(g) \(d)"), "Cookie: uid=\"[SECRET]\"[SECRET]")
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b); t =\"\(g) \(d)"), "Cookie: uid=\"[SECRET]\"[SECRET]")
+        XCTAssertEqual(redact("Cookie: uid=\"\(a) \(b), t=\"\(g) \(d)"), "Cookie: uid=\"[SECRET]\"[SECRET]")
+        // Prose stays, as `Cookie: t="see RFC ...` does with one dropped quote (Fable review).
+        XCTAssertEqual(redact("Cookie: a=\"1; t=\"see RFC 6265 section 4.1"), "Cookie: a=\"1; t=\"see RFC 6265 section 4.1")
+        XCTAssertEqual(redact("Cookie: a=\"1; t=\"\" see RFC 6265 section 4.1"), "Cookie: a=\"1; t=\"\" see RFC 6265 section 4.1")
+    }
+
     /// A `,` inside a value in an assignment cue's region (bot review): rule 13 stops the value at
     /// the comma, so the whole run is judged too, as rules 1 to 11 judge a `Cookie:` head.
     func testCommaInsideAnAssignedValue() {
