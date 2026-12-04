@@ -158,20 +158,33 @@ public enum CLI {
     static func lineJSON(alreadyRedacted lines: [RenderedLine]) -> [[String: Any]] {
         lines.map { l in
             ["n": l.n, "text": l.text,
-             "bbox": [jsonEdge(l.bbox.minX), jsonEdge(l.bbox.minY), jsonEdge(l.bbox.maxX), jsonEdge(l.bbox.maxY)],
+             "bbox": jsonBBox(l.bbox),
              "confidence": Double(l.confidence)]
         }
     }
 
-    /// A bbox edge as a JSON-safe Int. `Int(_:)` traps on a NaN, an infinity, or a finite value
+    /// A bbox as four JSON-safe Ints. `Int(_:)` traps on a NaN, an infinity, or a finite value
     /// past the Int range, and the PDF text lane's `PDFSelection.bounds(for:)` boxes reach here
-    /// unfiltered (CHE-229, the same crash class as CHE-179 in `Layout.readingOrder`). NaN has no
-    /// side of the box to belong to, so it becomes 0; every other value is rounded and clamped to
-    /// the Int32 ends as a CGFloat before the conversion, which is exact and cannot trap.
+    /// unfiltered (CHE-229, the same crash class as CHE-179 in `Layout.readingOrder`). The rect is
+    /// judged whole: if any edge is non-finite it has no usable bounds and comes out as
+    /// `[0, 0, 0, 0]`, the `.zero` that `PDFLayerBoxes` and `PDFSource` already use for that, so a
+    /// NaN width never turns into an inverted box that looks placed. A finite box keeps its edges.
+    static func jsonBBox(_ r: CGRect) -> [Int] {
+        let edges = [r.minX, r.minY, r.maxX, r.maxY]
+        guard edges.allSatisfy({ $0.isFinite }) else { return [0, 0, 0, 0] }
+        return edges.map(jsonEdge)
+    }
+
+    /// A bbox edge as a JSON-safe Int: rounded, and anything at or past an Int32 end returns that
+    /// end directly, so `Int(_:)` only ever sees a value strictly inside the Int32 range and cannot
+    /// trap, even where CGFloat is 32-bit and `CGFloat(Int32.max)` rounds up past it. Non-finite
+    /// boxes are zeroed by `jsonBBox` first; NaN still maps to 0 here as a backstop.
     static func jsonEdge(_ v: CGFloat) -> Int {
         guard !v.isNaN else { return 0 }
         let rounded = v.rounded()
-        return Int(min(max(rounded, CGFloat(Int32.min)), CGFloat(Int32.max)))
+        if rounded >= CGFloat(Int32.max) { return Int(Int32.max) }
+        if rounded <= CGFloat(Int32.min) { return Int(Int32.min) }
+        return Int(rounded)
     }
 
     /// Redacts `lines` the way the document text is redacted, then formats them as above.

@@ -22,12 +22,12 @@ final class LineJSONEdgeTests: XCTestCase {
         XCTAssertEqual(object["confidence"] as? Double, Double(original.confidence), file: file, line: line)
     }
 
-    /// A NaN edge becomes 0; the finite edges are unaffected.
-    func testNaNBboxEdgeDoesNotTrapAndBecomesZero() throws {
+    /// A NaN edge means the box has no usable bounds: the whole box becomes zero.
+    func testNaNBboxEdgeDoesNotTrapAndZeroesTheBox() throws {
         let l = line(bbox: CGRect(x: CGFloat.nan, y: 0, width: 10, height: 10))
         let out = CLI.lineJSON(alreadyRedacted: [l])
         let o = try XCTUnwrap(out.first)
-        XCTAssertEqual(o["bbox"] as? [Int], [0, 0, 0, 10])
+        XCTAssertEqual(o["bbox"] as? [Int], [0, 0, 0, 0])
         assertRestOfLineUnchanged(o, l)
         XCTAssertNoThrow(try Output.json(CLI.payload([["lines": out]], imageTokens: 0, textTokens: 0)))
     }
@@ -43,19 +43,42 @@ final class LineJSONEdgeTests: XCTestCase {
         XCTAssertNoThrow(try Output.json(CLI.payload([["lines": out]], imageTokens: 0, textTokens: 0)))
     }
 
-    /// An infinite edge stays inside the Int32 range instead of trapping.
-    func testInfiniteBboxEdgeDoesNotTrapAndStaysInsideInt32() throws {
-        let l = line(bbox: CGRect(x: CGFloat.infinity, y: 0, width: 10, height: 10))
+    /// An infinite width (built from a finite origin, so the rect is not CGRectNull) zeroes the
+    /// box instead of trapping or reporting Int32.max as a real coordinate.
+    func testInfiniteBboxWidthZeroesTheBox() throws {
+        let l = line(bbox: CGRect(x: 0, y: 0, width: CGFloat.infinity, height: 10))
         let out = CLI.lineJSON(alreadyRedacted: [l])
         let o = try XCTUnwrap(out.first)
-        let bbox = try XCTUnwrap(o["bbox"] as? [Int])
-        XCTAssertEqual(bbox.count, 4)
-        for edge in bbox {
-            XCTAssertTrue(edge >= Int(Int32.min) && edge <= Int(Int32.max),
-                          "\(edge) is outside Int32", file: #filePath, line: #line)
-        }
+        XCTAssertEqual(o["bbox"] as? [Int], [0, 0, 0, 0])
         assertRestOfLineUnchanged(o, l)
         XCTAssertNoThrow(try Output.json(CLI.payload([["lines": out]], imageTokens: 0, textTokens: 0)))
+    }
+
+    /// A NaN height leaves maxY NaN; the box is zeroed rather than coming out inverted.
+    func testNaNBboxHeightZeroesTheBox() throws {
+        let l = line(bbox: CGRect(x: 5, y: 5, width: 10, height: CGFloat.nan))
+        let out = CLI.lineJSON(alreadyRedacted: [l])
+        let o = try XCTUnwrap(out.first)
+        XCTAssertEqual(o["bbox"] as? [Int], [0, 0, 0, 0])
+        assertRestOfLineUnchanged(o, l)
+    }
+
+    /// The edge helper on its own: both infinities and both huge finite ends land exactly on
+    /// the Int32 ends, NaN on 0.
+    func testJSONEdgeEndsAreExact() {
+        XCTAssertEqual(CLI.jsonEdge(.infinity), Int(Int32.max))
+        XCTAssertEqual(CLI.jsonEdge(-.infinity), Int(Int32.min))
+        XCTAssertEqual(CLI.jsonEdge(1e300), Int(Int32.max))
+        XCTAssertEqual(CLI.jsonEdge(-1e300), Int(Int32.min))
+        XCTAssertEqual(CLI.jsonEdge(.nan), 0)
+        XCTAssertEqual(CLI.jsonEdge(-2.5), -3)
+    }
+
+    /// A negative-infinity origin zeroes the box too.
+    func testNegativeInfiniteBboxEdgeZeroesTheBox() throws {
+        let l = line(bbox: CGRect(x: -CGFloat.infinity, y: 0, width: 10, height: 10))
+        let out = CLI.lineJSON(alreadyRedacted: [l])
+        XCTAssertEqual(try XCTUnwrap(out.first)["bbox"] as? [Int], [0, 0, 0, 0])
     }
 
     /// The ordinary path is unchanged: rounding to the nearest pixel, top-left origin.
