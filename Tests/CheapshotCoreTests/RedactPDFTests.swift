@@ -654,8 +654,19 @@ final class RedactPDFTests: XCTestCase {
 
         let copy = try written(try run(data) { _ in Self.textPage() })
         try assertPicturesOnly(copy.data, pages: 1)
-        for canary in PDFFixtures.carryOverCanaries + PDFFixtures.carryOverNames + ["Canary", "canary", "Xq", "app.alert"] {
+        // Six bytes or more: checked against every byte, image included (a chance match in the
+        // JPEG is negligible at that length).
+        for canary in PDFFixtures.carryOverCanaries + ["Canary", "canary", "app.alert"] {
             XCTAssertNil(copy.data.range(of: Data(canary.utf8)), "\(canary) must not be in the bytes")
+        }
+        // Short strings and PDF names: checked outside stream bodies only, where structure lives.
+        // The page JPEG is raw binary and holds two- and three-byte runs like "Xq" or "/JS" by chance.
+        let sourceStructure = PDFFixtures.outsideStreams(data)
+        XCTAssertNotNil(sourceStructure.range(of: Data("/OpenAction".utf8)), "helper keeps objects")
+        XCTAssertNil(sourceStructure.range(of: Data("CanaryAttachmentBodyXq".utf8)), "helper drops stream bodies")
+        let structure = PDFFixtures.outsideStreams(copy.data)
+        for name in PDFFixtures.carryOverNames + ["Xq"] {
+            XCTAssertNil(structure.range(of: Data(name.utf8)), "\(name) must not be in the PDF structure")
         }
         let doc = try XCTUnwrap(PDFDocument(data: copy.data)); docs.append(doc)
         XCTAssertNil(doc.outlineRoot)

@@ -94,6 +94,25 @@ enum PDFFixtures {
     static let carryOverNames = ["/EmbeddedFile", "/FileAttachment", "/JavaScript", "/JS", "/OpenAction",
                                  "/AcroForm", "/Widget", "/AA", "/Names"]
 
+    /// `data` with every stream body (the bytes between `stream` and `endstream`) left out, so a
+    /// search for a short name looks only at the PDF's objects, not at binary image data.
+    static func outsideStreams(_ data: Data) -> Data {
+        let open = Data("stream".utf8), close = Data("endstream".utf8)
+        var out = Data()
+        var at = data.startIndex
+        while at < data.endIndex, let start = data.range(of: open, in: at..<data.endIndex) {
+            // "endstream" also ends in "stream": a match that is the tail of one is not an opener.
+            if start.lowerBound - data.startIndex >= 3, data[(start.lowerBound - 3)..<start.lowerBound] == Data("end".utf8) {
+                out.append(data[at..<start.upperBound]); at = start.upperBound; continue
+            }
+            out.append(data[at..<start.upperBound])
+            guard let end = data.range(of: close, in: start.upperBound..<data.endIndex) else { return out }
+            at = end.lowerBound
+        }
+        out.append(data[at..<data.endIndex])
+        return out
+    }
+
     /// A one-page PDF 1.7, written byte by byte, with a real text layer (Helvetica, the two
     /// ordinary lines) and every structure in `carryOverCanaries`. The xref offsets are computed,
     /// so PDFKit opens it without repair.
