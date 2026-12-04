@@ -43,6 +43,8 @@ public enum CLI {
             // Options refuses --raw with --clipboard, so a nil redactor here is a bug; fail closed.
             guard let redactor = redactor else { io.err("cheapshot: --clipboard always redacts\n"); return 2 }
             return runClipboard(opts, redactor: redactor, io: io)
+        // A nil redactor means --raw, which redact's parser refuses; an empty one is refused (exit 2) in runRedact.
+        case .redact(let r): return runRedact(opts, r, redactor: redactor ?? Redactor(rules: []), io: io)
         }
     }
 

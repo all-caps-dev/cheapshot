@@ -21,6 +21,7 @@ public struct Options: Equatable {
         case listRules(json: Bool)       // the rule catalog with each rule on or off (NOV-156)
         /// Image bytes or one copied file from the general pasteboard, always redacted (NOV-155).
         case clipboard
+        case redact(RedactOptions)       // redacted copies written to disk (CHE-75)
     }
 
     public var command: Command
@@ -183,11 +184,7 @@ public struct Options: Equatable {
             return Options(command: .allow(path: args[1]))
         }
         if args.first == "mask" { return try parseMask(Array(args.dropFirst())) }
-        // `cheapshot redact` is not built yet (CHE-75): parseRedact below is its parser, tested on
-        // its own, and nothing runs it. Refuse the word plainly (audit P1 #1 and #2) instead of
-        // reading a file named "redact" or failing on --out-dir as an unknown option. A file
-        // named redact still reads after "--".
-        if args.first == "redact" { throw UsageError(message: redactNotBuilt) }
+        if args.first == "redact" { return try parseRedact(Array(args.dropFirst())) }
         if args.first == "--note-passthrough" {
             // Only a fixed set of reasons, never a path, so the ledger cannot collect file names.
             guard args.count == 2, LedgerEntry.passthroughReasons.contains(args[1]) else {
@@ -401,18 +398,12 @@ public struct RulesMark: Equatable {
     }
 }
 
-// MARK: - cheapshot redact (CHE-74)
+// MARK: - cheapshot redact (CHE-74, CHE-75)
 //
-// Swift. The argument parser for `cheapshot redact`, built on its own here. The subcommand
-// is wired into `Options.parse` (and given a `Command` case) in the same PR as its Runner
-// dispatch (CHE-75), because Runner switches over every `Command` case: adding the case
-// here alone would not compile. Until then `Options.parse` refuses `cheapshot redact ...`
-// with `redactNotBuilt`, so its flags (--out-dir, --beside, --on-clash, --dry-run, --quality)
-// are not part of the CLI yet and no doc names them.
+// Swift. The argument parser for `cheapshot redact`. `Options.parse` hands it everything after
+// the word "redact" (CHE-75), and the result's command is always `.redact`; the loop that runs
+// it is `CLI.runRedact` in RedactCommand.swift.
 extension Options {
-    /// The usage error for `cheapshot redact ...` until CHE-75 wires the subcommand in.
-    static let redactNotBuilt = "redact is not available yet; for one image, cheapshot mask <image> writes a copy with every redacted line painted black"
-
     /// Where the redacted copies go. There is no default: the caller must pick one.
     public enum RedactDestination: Equatable {
         case outDir(String)   // every copy into this folder
@@ -472,10 +463,12 @@ extension Options {
     ///
     /// `args` is everything after the word "redact". Its own small parser, like `parseMask`:
     /// every token before "--" that starts with "-" is an option, so a typo is a usage error
-    /// (exit 2) instead of a file name. Returns the shared settings on `Options` plus the
-    /// redact-only ones.
-    static func parseRedact(_ args: [String]) throws -> (shared: Options, redact: RedactOptions) {
-        var o = Options(command: .help)   // placeholder command; CHE-75 sets .redact
+    /// (exit 2) instead of a file name. Returns the shared settings on `Options` with the
+    /// redact-only ones in `.redact(RedactOptions)`.
+    static func parseRedact(_ args: [String]) throws -> Options {
+        // The command is replaced by `.redact(...)` below; every path out of here either throws
+        // or returns that, so this starting value is never seen by a caller.
+        var o = Options(command: .help)
         var outDir: String? = nil
         var beside = false
         var onClash: ClashPolicy? = nil   // nil until the flag is given; the default fills in at the end
@@ -596,6 +589,7 @@ extension Options {
         r.onClash = onClash ?? RedactDefaults.onClash   // Q2 pick when --on-clash was not given
         r.quality = quality ?? RedactDefaults.quality
         r.dryRun = dryRun
-        return (o, r)
+        o.command = .redact(r)
+        return o
     }
 }
