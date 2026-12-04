@@ -271,7 +271,7 @@ ruby -e '
   lines = File.readlines(ARGV[0])
   start = lines.index { |l| l.rstrip == "  windows-core:" } or abort("ci.yml: windows-core: job missing")
   stop = ((start + 1)...lines.size).find { |i| lines[i] =~ /\A  [A-Za-z0-9_-]+:\s*\z/ } || lines.size
-  uses = lines[start...stop].map(&:strip).select { |l| l =~ /\A(-\s+)?uses:/ }
+  uses = lines[start...stop].map(&:strip).select { |l| l =~ /\buses"?\s*:/ }
   bad = uses.reject { |l| l =~ /\A(-\s+)?uses: [A-Za-z0-9_.-]+\/[A-Za-z0-9_.\/-]+@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+\z/ }
   abort("ci.yml: windows-core: no uses: lines found") if uses.empty?
   abort("ci.yml: windows-core: pin each action to a 40-character SHA with a # vX.Y.Z comment: " + bad.join("; ")) unless bad.empty?
