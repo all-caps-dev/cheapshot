@@ -168,7 +168,7 @@ ruby -ryaml -e '
   y = begin; YAML.load_file(ARGV[0], aliases: true); rescue ArgumentError; YAML.load_file(ARGV[0]); end
   # Ruby: collect the class names from the test sources, then the names in the Windows filter.
   classes = Dir.glob("Tests/CheapshotPortableTests/**/*.swift").flat_map { |f|
-    File.read(f).scan(/^\s*(?:final\s+)?class\s+(Ledger[A-Za-z0-9_]*Tests)\s*:/).flatten
+    File.read(f, encoding: "UTF-8").scrub.scan(/^\s*(?:final\s+)?class\s+(Ledger[A-Za-z0-9_]*Tests)\s*:/).flatten
   }.uniq
   abort("check-workflows: found no Ledger*Tests classes in Tests/CheapshotPortableTests") if classes.empty?
   runs = (y.dig("jobs", "windows-core", "steps") || []).map { |s| s["run"].to_s }
