@@ -102,7 +102,8 @@ public enum Output {
           --dry-run         run the engine and name each copy; write nothing
           --rules, --min-conf (can only raise the floor), --json, --no-ledger: as above
           --pages <N|N-M>   PDF only: redact these pages, default all
-          --max-pages <n>   PDF only: fail a PDF with more pages than this, default \(Redact.PDFOptions().maxPages)
+          --max-pages <n>   PDF only: fail a PDF when more pages than this are chosen (all of
+                            them, or the --pages range), default \(Redact.PDFOptions().maxPages)
           --dpi <n>         PDF only: page picture resolution, \(Int(Redact.PDFOptions.dpiRange.lowerBound)) to \(Int(Redact.PDFOptions.dpiRange.upperBound)), default \(Int(Redact.PDFOptions().dpi))
             A PDF copy is a new PDF of page pictures (JPEG), one per page, at the same page size.
             The output PDF is pictures of pages. Search, copy and screen readers find no text in it.
@@ -110,7 +111,8 @@ public enum Output {
 
         EXIT CODES
           0 ok   1 an input failed   2 usage error
-          3 --clipboard only: the read was retried and still came back blank (a cold-start OCR
+          3 redact: a copy was refused (nothing written for it)
+          3 with --clipboard: the read was retried and still came back blank (a cold-start OCR
             failure is likely; try again), or --clipboard-out could not prove a safe masked copy
             (a blank screenshot, where a retry may work, or the mask kept finding new text)
           With --clipboard-out, 1 and 3 leave the clipboard untouched (a failed write says so if

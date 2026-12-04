@@ -368,6 +368,6 @@ final class ClipboardModeTests: XCTestCase {
     func testHelpMentionsClipboardAndExit3() {
         let u = Output.usage()
         XCTAssertTrue(u.contains("--clipboard"))
-        XCTAssertTrue(u.contains("3 --clipboard only"))
+        XCTAssertTrue(u.contains("3 with --clipboard:"))
     }
 }
