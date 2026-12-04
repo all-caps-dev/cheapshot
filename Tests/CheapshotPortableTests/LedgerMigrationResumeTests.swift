@@ -71,6 +71,35 @@ final class LedgerMigrationResumeTests: XCTestCase {
         XCTAssertEqual(try ledger.entries().first, Self.first)
     }
 
+    /// A short write on a full disk lands some rows whole and ends on a fragment of the next. The
+    /// rerun adds the newline, skips the whole rows, and imports the cut-off row and the rest.
+    func testShortWriteIsResumedWithoutRepeats() throws {
+        try writeRows()
+        var full = try Ledger.encoder.encode(Self.first)
+        full.append(0x0A)
+        var cut = try Ledger.encoder.encode(LedgerEntry(ts: "2026-09-08T02:00:00Z", mode: "video", inputs: 12, imageTokens: 2000, textTokens: 500, redactions: 0))
+        cut = cut.prefix(cut.count / 2)
+        try (full + cut).write(to: ledger.url)
+        let r = try ledger.migrateReport(fromTSVDirectory: tsv)
+        XCTAssertEqual(r, Ledger.MigrationReport(imported: 2, alreadyPresent: 1, dropped: 0))
+        let entries = try ledger.entries()
+        XCTAssertEqual(entries.count, 3)
+        XCTAssertEqual(entries.filter { $0 == Self.first }.count, 1)
+        XCTAssertTrue(ledger.isMigrated(from: tsv))
+    }
+
+    /// A fragment cut partway through a multibyte character makes the file invalid UTF-8. The
+    /// rerun's skip must still read the ledger, line by line, and not fail on the fragment.
+    func testFragmentCutInsideAMultibyteCharacterDoesNotStopTheRerun() throws {
+        try writeRows()
+        var full = try Ledger.encoder.encode(Self.first)
+        full.append(0x0A)
+        let fragment = Data("{\"inputs\":1,\"session\":\"caf".utf8) + Data([0xC3])
+        try (full + fragment).write(to: ledger.url)
+        XCTAssertEqual(try ledger.migrateReport(fromTSVDirectory: tsv), Ledger.MigrationReport(imported: 2, alreadyPresent: 1, dropped: 0))
+        XCTAssertEqual(try ledger.entriesSkippingUndecodable().count, 3)
+    }
+
     /// Two identical TSV rows are two runs. Skipping is by count, so both import the first time and
     /// a ledger holding one of them gets only the other.
     func testIdenticalRowsAreSkippedByCountNotByValue() throws {

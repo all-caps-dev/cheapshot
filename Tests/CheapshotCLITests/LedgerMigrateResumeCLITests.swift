@@ -34,7 +34,7 @@ final class LedgerMigrateResumeCLITests: XCTestCase {
         let r = await run(["--ledger", "--migrate"])
         XCTAssertEqual(r.code, 0, r.err)
         XCTAssertTrue(r.out.contains("imported 1 ledger line(s)"), r.out)
-        XCTAssertTrue(r.out.contains("1 line(s) were already in the ledger"), r.out)
+        XCTAssertTrue(r.out.contains("1 line(s) matched lines already in the ledger"), r.out)
         XCTAssertTrue(r.out.contains("1 TSV line(s) did not parse"), r.out)
         XCTAssertFalse(r.out.contains("nothing marked"), r.out)
 
@@ -54,7 +54,7 @@ final class LedgerMigrateResumeCLITests: XCTestCase {
 
         let r = await run(["--ledger", "--migrate"])
         XCTAssertTrue(r.out.contains("imported 0"), r.out)
-        XCTAssertTrue(r.out.contains("1 line(s) were already in the ledger"), r.out)
+        XCTAssertTrue(r.out.contains("1 line(s) matched lines already in the ledger"), r.out)
         XCTAssertFalse(r.out.contains("nothing marked"), r.out)
         XCTAssertTrue(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("migrated-tsv.json").path))
     }

@@ -260,9 +260,10 @@ public enum CLI {
                 let r = try l.migrateReport(fromTSVDirectory: dir)
                 let n = r.imported
                 io.out("cheapshot: imported \(n) ledger line(s) into \(l.url.path)\n")
-                // CHE-332: a rerun after an import that stopped part way finishes it; say what it skipped.
+                // CHE-332: a rerun after an import that stopped part way finishes it; say what it
+                // skipped. A match only means equal fields, so the line does not claim where it came from.
                 if r.alreadyPresent > 0 {
-                    io.out("cheapshot: \(r.alreadyPresent) line(s) were already in the ledger from an earlier import and were not added again\n")
+                    io.out("cheapshot: \(r.alreadyPresent) line(s) matched lines already in the ledger and were not added again\n")
                 }
                 if r.dropped > 0 {
                     io.out("cheapshot: \(r.dropped) TSV line(s) did not parse and were skipped\n")

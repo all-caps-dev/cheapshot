@@ -36,9 +36,10 @@ extension Ledger {
         try migrateReport(fromTSVDirectory: dir).imported
     }
 
-    /// What one migrate did. `imported` rows were appended; `alreadyPresent` rows were in the
-    /// ledger already, from an earlier import that stopped before its marker; `dropped` rows did
-    /// not parse and were skipped.
+    /// What one migrate did. `imported` rows were appended; `alreadyPresent` rows matched rows the
+    /// ledger already held (usually an earlier import that stopped before its marker, but a match
+    /// only means equal fields) and were not added again; `dropped` rows did not parse and were
+    /// skipped.
     public struct MigrationReport: Equatable {
         public var imported = 0, alreadyPresent = 0, dropped = 0
         public init(imported: Int = 0, alreadyPresent: Int = 0, dropped: Int = 0) {
@@ -88,7 +89,7 @@ extension Ledger {
         // Keyed on the encoded line, the form the ledger stores (LedgerEntry is not Hashable).
         func key(_ e: LedgerEntry) throws -> Data { try Ledger.encoder.encode(e) }
         var present: [Data: Int] = [:]
-        for e in try self.entries() { present[try key(e), default: 0] += 1 }
+        for e in try self.entriesSkippingUndecodable() { present[try key(e), default: 0] += 1 }
         var fresh: [LedgerEntry] = []
         for e in entries {
             let k = try key(e)

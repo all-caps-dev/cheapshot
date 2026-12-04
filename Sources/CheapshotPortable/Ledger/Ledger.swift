@@ -169,8 +169,11 @@ public struct Ledger {
         try appendBytes(data)
     }
 
-    /// Appends every entry in one write, so the lines land together or (on a failed open) not at
-    /// all (CHE-332). Nothing to append writes nothing and creates no file. A file whose last line
+    /// Appends every entry in one write(2) (CHE-332). That makes a rerun resumable, not the write
+    /// all or nothing: a failed open writes nothing, but a short write on a full disk can land some
+    /// lines and end on a fragment with no newline, and it throws. The rerun's newline guard below
+    /// and migrate's dedupe then add only the rows that are missing; the fragment stays in the file
+    /// and every read skips it. Nothing to append writes nothing and creates no file. A file whose last line
     /// was cut off with no newline gets one first, so the first new line is not glued to the
     /// fragment. The check and the write are two steps: a run that appends between them ends its
     /// line with a newline, so the worst case is one blank line, which `entries()` skips.
@@ -229,6 +232,17 @@ public struct Ledger {
         let body = try String(contentsOf: url, encoding: .utf8)
         let decoder = JSONDecoder()
         return body.split(separator: "\n").compactMap { try? decoder.decode(LedgerEntry.self, from: Data($0.utf8)) }
+    }
+
+    /// Every entry that decodes, with the file read as bytes and each line decoded on its own, so a
+    /// fragment cut off partway through a multibyte character is skipped like any other bad line
+    /// instead of failing the read (CHE-332). Migrate's dedupe reads with this: a short write on a
+    /// full disk is the case its rerun exists for. `entries()` keeps its strict UTF-8 read.
+    func entriesSkippingUndecodable() throws -> [LedgerEntry] {
+        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+        let data = try Data(contentsOf: url)
+        let decoder = JSONDecoder()
+        return data.split(separator: 0x0A).compactMap { try? decoder.decode(LedgerEntry.self, from: Data($0)) }
     }
 
     /// Every entry, or only those inside the last `days` days.
