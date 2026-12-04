@@ -80,10 +80,25 @@ jobs:
   # the job when fewer tests ran than the floor: `swift test --filter` passes with no tests when
   # a suite is renamed or compiled out. Skipped tests do not count: the mask floor is 4 because
   # three of its seven tests skip unless CHEAPSHOT_LARGE_FUZZ=1. Raise a floor with its suite.
+  # Both test-slow jobs run on GitHub's macos-latest unless the repo variable MACOS_RUNNER holds a
+  # JSON label list, for example ["self-hosted","macOS","cheapshot-mini"] for the temporary
+  # self-hosted runners on the mini. Deleting the variable switches them back. Pull requests from
+  # forks always stay on macos-latest, so their code never runs on that Mac. test-core stays on
+  # macos-latest: its mask end-to-end step times out in Vision OCR on the mini (macOS 27).
+  # While the variable is set:
+  # - A green `test` mixes two OS builds: test-core ran on macos-latest, these two suites ran on
+  #   the mini's macOS (27), so a banding or mask regression that shows only on macos-latest's
+  #   Vision can pass.
+  # - The mini's three runners are persistent (not --ephemeral), share one OS user and run at the
+  #   same time. A job from any branch in this repo can change a job running now on another
+  #   runner (its _work checkout or build products), leave code that keeps running between jobs
+  #   (the runner binaries, its .env and .path, ~/Library/LaunchAgents, shell rc files), and fill
+  #   the SwiftPM caches later runs use, main included. The gate trusts everyone who can push a
+  #   branch here, not only main.
   test-slow-banding:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
-    runs-on: macos-latest
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.MACOS_RUNNER || '"macos-latest"') }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -95,7 +110,7 @@ jobs:
   test-slow-mask:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
-    runs-on: macos-latest
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.MACOS_RUNNER || '"macos-latest"') }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
