@@ -38,10 +38,24 @@ final class RedactOrientationTests: XCTestCase {
         }
     }
 
-    func fixture(_ format: ImageFormat, _ type: UTType, _ o: Int) throws -> URL {
+    #if os(macOS)
+    static let isMac = true
+    #else
+    static let isMac = false
+    #endif
+
+    /// Writes one fixture. nil only for HEIC off macOS (the Simulator) when ImageIO lists a HEIC
+    /// encoder but cannot finish the file: a skip there, as in ImageEncoderTests.isHEICSkip.
+    /// Any other failed write is a test failure.
+    func fixture(_ format: ImageFormat, _ type: UTType, _ o: Int) throws -> URL? {
         let url = tmp.appendingPathComponent("o\(o).\(type.preferredFilenameExtension ?? format.rawValue)")
-        XCTAssertTrue(F.write(type, orientation: o, to: url), "could not write \(url.lastPathComponent)")
-        return url
+        if F.write(type, orientation: o, to: url) { return url }
+        if format == .heic && !Self.isMac {
+            print("skip heic o\(o): ImageIO could not write the HEIC fixture")
+            return nil
+        }
+        XCTFail("could not write \(url.lastPathComponent)")
+        throw CocoaError(.fileWriteUnknown)
     }
 
     /// Per-channel slack: none for PNG, room for JPEG and HEIC block artefacts on flat colour.
@@ -65,11 +79,12 @@ final class RedactOrientationTests: XCTestCase {
     /// The fixtures are trusted only if ImageIO's own transform (not ImageLoader) shows each one
     /// as the upright design: this pins the index arithmetic in OrientationFixtures.
     func testEveryFixtureShowsTheUprightDesignThroughImageIOsOwnTransform() throws {
-        var checked = 0
+        var checked = 0, skipped = 0
         for (format, type) in formats() {
             for o in 1...8 {
                 let label = "\(format.rawValue) o\(o)"
-                let src = try XCTUnwrap(CGImageSourceCreateWithURL(try fixture(format, type, o) as CFURL, nil), label)
+                guard let url = try fixture(format, type, o) else { skipped += 1; continue }
+                let src = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil), label)
                 let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
                 XCTAssertEqual((props?[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1, o, "\(label): tag not written")
                 let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -81,7 +96,8 @@ final class RedactOrientationTests: XCTestCase {
                 checked += 1
             }
         }
-        XCTAssertEqual(checked, formats().count * 8)
+        XCTAssertEqual(checked + skipped, formats().count * 8)
+        XCTAssertGreaterThanOrEqual(checked, 16, "PNG and JPEG are never skipped")
     }
 
     /// The matrix: every fixture through decode, paint and encode in its own format.
@@ -90,7 +106,8 @@ final class RedactOrientationTests: XCTestCase {
         for (format, type) in formats() {
             for o in 1...8 {
                 let label = "\(format.rawValue) o\(o)"
-                let decoded = try XCTUnwrap(ImageLoader.decodeFile(path: try fixture(format, type, o).path), "\(label) refused")
+                guard let url = try fixture(format, type, o) else { skipped += 1; continue }
+                let decoded = try XCTUnwrap(ImageLoader.decodeFile(path: url.path), "\(label) refused")
                 XCTAssertEqual([decoded.image.width, decoded.image.height], [F.width, F.height], "\(label): decode not upright")
                 let painted = try Masker.paint(decoded.image, boxes: [MaskBox(rect: F.key, reason: .redacted)])
                 let out: Data
