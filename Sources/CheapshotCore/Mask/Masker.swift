@@ -161,7 +161,8 @@ public enum Masker {
             let read = union(sets, textOutput: try ocr.floor(image, minConfidence), redactor: redactor, minConfidence: minConfidence)
             let extra = Bands.plan(height: image.height).isEmpty ? []
                 : renderedBoxes(try ocr.mainFloor(image, minConfidence), redactor: redactor, minConfidence: minConfidence)
-            boxes = extra.isEmpty ? read : dedupe(read + extra)
+            // Added to the plain union, never in place of it, so the floor read only adds boxes.
+            boxes = dedupe(boxes + read + extra)
         }
         return Scan(boxes: boxes, lineCount: counts.max() ?? 0)
     }

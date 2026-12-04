@@ -74,14 +74,39 @@ enum Verify {
     /// returns the risky boxes no proven rectangle covers.
     static func encoded(_ bytes: Data, format: ImageFormat, width: Int, height: Int, painted: [MaskBox],
                         redactor: Redactor, minConfidence: Float, ocr: RedactOCR = .live) throws -> Result {
+        guard endsWhole(bytes, format: format) else { return .undecodable }
         let decoded = decode(bytes, width: width, height: height)
         guard let image = decoded.image else { return decoded.failure ?? .undecodable }
         let unpainted = unpaintedCount(in: image, painted: painted, format: format)
         guard unpainted == 0 else { return .unpainted(count: unpainted) }
         let scan = try ocr.scan(image, redactor, minConfidence)
-        let proven = painted.map { Masker.painted($0.rect, width: width, height: height) }.filter { !$0.isEmpty }
+        // Rule 20: only the area the pixel proof checked counts as cover. For a lossy format that
+        // is the inset `proofArea`, not the full painted rectangle, whose rim was never checked.
+        let proven = painted.compactMap { proofArea($0, width: width, height: height, format: format) }
         let fresh = scan.boxes.filter { box in !proven.contains { Masker.covered(box.rect, by: $0) } }
         return fresh.isEmpty ? .clean(lineCount: scan.lineCount) : .fresh(fresh, lineCount: scan.lineCount)
+    }
+
+    /// False when bytes in a format with a fixed ending stop short of it. ImageIO decodes a cut
+    /// PNG, JPEG or BMP as complete (status complete, the missing rows blank), so the decode alone
+    /// cannot tell. PNG must end with its IEND chunk, JPEG with EOI, and a BMP's header size must
+    /// match the byte count. GIF, TIFF and HEIC have no fixed ending this checks; ImageIO refuses
+    /// most cuts of those, and the pixel proof and re-read still run.
+    static func endsWhole(_ bytes: Data, format: ImageFormat) -> Bool {
+        let b = [UInt8](bytes)
+        switch format {
+        case .png:
+            let iend: [UInt8] = [0, 0, 0, 0, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82]
+            return b.count >= iend.count && Array(b.suffix(iend.count)) == iend
+        case .jpeg:
+            return b.count >= 2 && b[b.count - 2] == 0xFF && b[b.count - 1] == 0xD9
+        case .bmp:
+            guard b.count >= 6 else { return false }
+            let size = Int(b[2]) | Int(b[3]) << 8 | Int(b[4]) << 16 | Int(b[5]) << 24
+            return size == b.count
+        case .gif, .tiff, .heic:
+            return true
+        }
     }
 
     /// The pixel area proved for one box: the painted rectangle, inset for lossy formats.

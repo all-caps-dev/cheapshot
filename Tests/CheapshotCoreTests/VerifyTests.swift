@@ -209,15 +209,56 @@ final class VerifyTests: XCTestCase {
 
         XCTAssertEqual(try verify(Data("not an image".utf8), .png, painted: Self.boxes, ocr: script.ocr), .undecodable)
         XCTAssertEqual(try verify(Data(), .jpeg, painted: Self.boxes, ocr: script.ocr), .undecodable)
-        // ImageIO decodes a half PNG as complete, the missing rows left blank; the pixel proof
-        // still refuses it, so the bytes are never clean.
-        let half = try verify(bytes.prefix(bytes.count / 2), .png, painted: Self.boxes, ocr: script.ocr)
-        XCTAssertFalse(half.isClean, "\(half)")
+        // ImageIO decodes a half PNG as complete, the missing rows left blank; the missing IEND
+        // refuses it before the decode.
+        XCTAssertEqual(try verify(bytes.prefix(bytes.count / 2), .png, painted: Self.boxes, ocr: script.ocr), .undecodable)
         XCTAssertEqual(script.calls, 0)
         for r in [Verify.Result.wrongSize, .extraFrames, .undecodable, .unpainted(count: 1)] {
             XCTAssertFalse(r.isClean)
             XCTAssertEqual(Self.outcome(r), .refused(.verifyFailed), "\(r)")
         }
+    }
+
+    /// Neon review (CHE-67): ImageIO calls cut PNG, JPEG and BMP bytes complete and fills the
+    /// missing rows with blank, so with no painted box (or every box in the intact top) the proof
+    /// passes and a blank re-read would say clean. The fixed ending refuses them before any OCR.
+    func testCutBytesInAFormatWithAFixedEndingAreUndecodable() throws {
+        for format in [ImageFormat.png, .jpeg, .bmp] {
+            let bytes = try XCTUnwrap(try encode(try Self.background(), boxes: Self.boxes, as: format))
+            XCTAssertTrue(Verify.endsWhole(bytes, format: format), format.rawValue)
+            for cut in [bytes.count / 2, bytes.count - 1] {
+                let script = Script()
+                for painted in [[], [Self.boxes[0]]] {
+                    XCTAssertEqual(try verify(bytes.prefix(cut), format, painted: painted, ocr: script.ocr), .undecodable,
+                                   "\(format.rawValue) cut at \(cut) of \(bytes.count), \(painted.count) boxes")
+                }
+                XCTAssertEqual(script.calls, 0)
+            }
+        }
+        // Every writable format's whole output passes the check, so it never refuses an honest copy.
+        for format in ImageEncoderTests.writable() {
+            guard let bytes = try encode(try Self.background(), boxes: Self.boxes, as: format) else { continue }
+            XCTAssertTrue(Verify.endsWhole(bytes, format: format), format.rawValue)
+        }
+    }
+
+    /// Neon review (CHE-67), rule 20: in a lossy format the proof skips a 2 px rim inside the
+    /// painted rectangle, so only the inset proof area covers a re-read hit. A hit that reaches
+    /// into the rim is fresh; the same hit on PNG, which proves the whole rectangle, is covered.
+    func testOnlyTheProvedAreaCoversAHitInALossyFormat() throws {
+        let box = Self.boxes[0]
+        let rim = Masker.painted(box.rect, width: Self.w, height: Self.h)
+        let hit = MaskBox(rect: rim, reason: .redacted)
+        let script = Script()
+        script.lines = 3
+        script.boxes = [hit]
+        let jpeg = try XCTUnwrap(try encode(try Self.background(), boxes: [box], as: .jpeg))
+        XCTAssertEqual(try verify(jpeg, .jpeg, painted: [box], ocr: script.ocr), .fresh([hit], lineCount: 3))
+        script.boxes = [box]
+        XCTAssertEqual(try verify(jpeg, .jpeg, painted: [box], ocr: script.ocr), .clean(lineCount: 3))
+        script.boxes = [hit]
+        let png = try XCTUnwrap(try encode(try Self.background(), boxes: [box], as: .png))
+        XCTAssertEqual(try verify(png, .png, painted: [box], ocr: script.ocr), .clean(lineCount: 3))
     }
 
     /// A rectangle the padding clips at the image edge is proved over the part inside the image,
