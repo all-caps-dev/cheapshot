@@ -484,6 +484,26 @@ final class RedactCommandTests: XCTestCase {
 
     /// Rule 30: JSON and stderr hold no recognized text and no metadata value; metadata_found lists
     /// kinds. Rule 31: nothing is called clean or safe.
+    /// A run with built-in rules switched off (here the default rules.json next to the ledger)
+    /// is marked the way every other mode marks it: a "rules" key in --json and rules_off on the
+    /// ledger line. A default run carries neither (the JSON shape test pins its key set).
+    func testWeakenedRulesRunIsMarkedInJSONAndLedger() async throws {
+        try #"{"version": 2, "preset": "secrets-only"}"#.write(to: tmp.appendingPathComponent("rules.json"),
+                                                                atomically: true, encoding: .utf8)
+        let off = RuleCatalog.names.filter { RuleCatalog.entry(named: $0)?.group != .credentials }.count
+        XCTAssertGreaterThan(off, 0)
+        let fx = try textFixture("secret.png")
+        let out = tmp.appendingPathComponent("out")
+        let r = await run(["redact", "--json", "--out-dir", out.path, fx.url.path])
+        XCTAssertEqual(r.code, 0, r.err)
+        let mark = try XCTUnwrap(try json(r)["rules"] as? [String: Any], "weakened run lost its rules mark: \(r.out)")
+        XCTAssertEqual(mark["preset"] as? String, "secrets-only")
+        let entries = try ledger.entries()
+        XCTAssertEqual(entries.count, 1)
+        XCTAssertEqual(entries.first?.mode, "redact")
+        XCTAssertEqual(entries.first?.rulesOff, off, "the ledger line must say built-in rules were off")
+    }
+
     func testJSONShapeAndThatItNeverHoldsTextOrMetadataValues() async throws {
         let fx = try textFixture("secret.png")
         let refused = try unreadShot("refused.png")

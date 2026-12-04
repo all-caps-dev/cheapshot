@@ -139,11 +139,16 @@ extension CLI {
         // One line per run, files written only, zero tokens, no file names. A dry run or a run that
         // wrote nothing records nothing. Written before the summary line and the JSON, so a stdout
         // or stderr that fails cannot lose the record of copies that are on disk.
-        // The same as Runner's `record`, except that its error line goes through `warn` too.
+        // The same as Runner's `record` (rules_off for a run with built-ins off, --session and
+        // --via when set), except that its error line goes through `warn` too.
         if written > 0 && !opts.noLedger {
             let entry = LedgerEntry(mode: "redact", inputs: written, imageTokens: 0, textTokens: 0,
                                     redactions: rows.filter { $0.status == .written }.reduce(0) { $0 + ($1.image?.report.total ?? 0) })
-            do { try ledger(io).append(Pipeline.ledgerEntry(entry, redacted: opts.redact)) }
+            var line = Pipeline.ledgerEntry(entry, redacted: opts.redact)
+            if let mark = opts.rulesMark { line.rulesOff = mark.disabled.count }
+            if let id = opts.session, !id.isEmpty { line.session = id }
+            if let via = opts.via { line.via = via }
+            do { try ledger(io).append(line) }
             catch { warn("cheapshot: ledger not written: \(error)\n") }
         }
 
@@ -158,6 +163,8 @@ extension CLI {
                                           "written": written, "skipped": skipped, "failed": failed, "refused": refused,
                                           "duplicates": duplicates.map(\.path)]
             if r.dryRun { payload["dry_run"] = true; payload["would_write"] = wouldWrite }
+            // A run with built-in rules off says so, as every other mode's --json does.
+            if let mark = opts.rulesMark { payload["rules"] = mark.json }
             do { say(try Output.json(payload)) } catch {
                 warn("cheapshot: \(error)\n")
                 emitFailed = true
