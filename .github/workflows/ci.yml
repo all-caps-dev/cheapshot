@@ -85,6 +85,14 @@ jobs:
   # self-hosted runners on the mini. Deleting the variable switches them back. Pull requests from
   # forks always stay on macos-latest, so their code never runs on that Mac. test-core stays on
   # macos-latest: its mask end-to-end step times out in Vision OCR on the mini (macOS 27).
+  # While the variable is set:
+  # - A green `test` mixes two OS builds: test-core ran on macos-latest, these two suites ran on
+  #   the mini's macOS (27), so a banding or mask regression that shows only on macos-latest's
+  #   Vision can pass.
+  # - The mini's runners are persistent (not --ephemeral) and share one OS user. A job from any
+  #   branch in this repo can leave files behind (the runner's .env and .path, the other runners'
+  #   folders, SwiftPM caches) that later runs, main included, pick up. The gate trusts everyone
+  #   who can push a branch here, not only main.
   test-slow-banding:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
