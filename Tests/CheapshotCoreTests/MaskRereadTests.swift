@@ -449,6 +449,19 @@ final class MaskRereadTests: XCTestCase {
         XCTAssertEqual(result.rounds, 2, "one round in each phase")
     }
 
+    /// End to end through `mask`: once the email line is painted, every re-read sees a faint box
+    /// wholly left of the image. Clipping keeps it as it is (no area inside), so it is never
+    /// covered by paint, stays fresh every round, and `mask` refuses rather than return.
+    func testAFaintReadWhollyPastTheLeftEdgeStillFailsClosed() throws {
+        let mail = OCRLine(text: MaskDifferentialTests.mail, bbox: CGRect(x: -3, y: 10, width: 200, height: 16),
+                           confidence: 0.95, cellWidth: 7, cellVariation: 0.2)
+        var script = MaskDifferentialTests.Script(lines: [mail])
+        script.phantom = OCRLine(text: "zz zzz zz", bbox: CGRect(x: -50, y: 12, width: 40, height: 12),
+                                 confidence: 0.1, cellWidth: 9, cellVariation: 0.5)
+        script.phantomHome = mail.bbox
+        XCTAssertThrowsError(try run(script, Redactor()), "a box with no area inside the image must not read as painted")
+    }
+
     /// Clipped exactly as `rereadProvesNothing` clips (CHE-220): a fresh box with no area inside
     /// the image is kept as it is, so it reads as unpainted and is painted (fails closed).
     func testClippedToImageKeepsABoxWithNoAreaInside() {
