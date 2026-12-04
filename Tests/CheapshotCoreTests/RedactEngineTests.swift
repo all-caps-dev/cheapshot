@@ -109,8 +109,8 @@ final class RedactEngineTests: XCTestCase {
     /// Calls into each seam, so a test can prove which gates ran and how often.
     final class Calls {
         var checked = 0, scan = 0, raw = 0, fast = 0
-        /// Every floor any OCR call was handed, and the checked read's alone.
-        var floors: [Float] = [], checkedFloors: [Float] = []
+        /// Every floor any OCR call was handed, and the checked read's and the fast read's alone.
+        var floors: [Float] = [], checkedFloors: [Float] = [], fastFloors: [Float] = []
         /// The image the checked read was handed: what the engine decoded, after flattening.
         var firstImage: CGImage?
         /// The decoded image each re-read (scan after the first) was handed.
@@ -138,7 +138,7 @@ final class RedactEngineTests: XCTestCase {
                       return scans[min(calls.scan, scans.count - 1)]
                   },
                   fast: { _, floor in
-                      calls.fast += 1; calls.floors.append(floor)
+                      calls.fast += 1; calls.floors.append(floor); calls.fastFloors.append(floor)
                       if let fastLines { return fastLines }
                       guard let n = fast ?? checkedLines.count else { return nil }
                       return (0..<n).map { i in
@@ -573,6 +573,25 @@ final class RedactEngineTests: XCTestCase {
         XCTAssertEqual(calls.raw, 0)
     }
 
+    /// Once a scan box has opened the gate, the fast lines are merged even when the checked read
+    /// is empty: a retried screenshot whose first scan painted one unsure line is written, so a
+    /// token only the fast read saw must be painted too, not dropped with the skipped merge.
+    func testFastLinesAreMergedOnceAScanBoxOpensTheEmptyReadGate() throws {
+        let unsure = MaskBox(rect: CGRect(x: 40, y: 20, width: 200, height: 12), reason: .lowConfidence)
+        let tokenRect = CGRect(x: 40, y: 150, width: 200, height: 14)
+        let fast = [OCRLine(text: "token " + Self.fakeToken, bbox: tokenRect, confidence: 1)]
+        let calls = Calls()
+        let image = try written(try run(try Self.png(try Self.canvas()),
+                                        ocr: Self.stub(screenshotLike: true, retried: true,
+                                                       scans: [Masker.Scan(boxes: [unsure], lineCount: 2), Masker.Scan(boxes: [], lineCount: 2)],
+                                                       fastLines: fast, calls: calls), calls: calls))
+        XCTAssertEqual(image.reason, .masked)
+        XCTAssertTrue(image.boxes.contains(unsure))
+        XCTAssertTrue(image.boxes.contains { $0.rect == tokenRect }, "the fast-read token is painted")
+        let out = try Pixels(try Self.decode(image.data))
+        XCTAssertEqual(out.worst(in: tokenRect).brightest, 0, "the token row is black in the copy")
+    }
+
     /// The fast recognizer's own text goes through the rules too. A token the accurate read
     /// garbled (here, into plain words) but the fast read kept is painted.
     func testRuleMatchInTheFastReadIsPainted() throws {
@@ -669,6 +688,9 @@ final class RedactEngineTests: XCTestCase {
             options.minConfidence = asked
             _ = try run(data, options: options, ocr: Self.stub(screenshotLike: false, scans: [Self.none], calls: calls), calls: calls)
             XCTAssertEqual(calls.checkedFloors, [expected], "asked \(asked)")
+            // The fast read's floor is a keep filter, so it is asked at the floor itself: a fast
+            // line read at exactly the floor must reach the engine to be painted.
+            XCTAssertEqual(calls.fastFloors, [expected], "asked \(asked)")
             XCTAssertEqual(Set(calls.floors), [expected, expected.nextUp], "asked \(asked)")
             XCTAssertEqual(calls.floors.count, 4, "checked, fast, first scan, re-read")
         }

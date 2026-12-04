@@ -225,7 +225,10 @@ extension Redact {
         // The checked read keeps lines at or above `floor`, as the text output does. Everything
         // that paints (the scans, the fast lines' rules, Verify) runs at the next Float up, so
         // Masker's "under the floor" paints a line read at exactly the floor too (0.3 counts as
-        // unsure), with Masker itself unchanged.
+        // unsure), with Masker itself unchanged. The fast read is asked at `floor` itself: for it
+        // the value is a keep filter (OCR drops lines under it), not a paint threshold, so asking
+        // at the next Float up would drop a fast line read at exactly the floor before it could be
+        // painted. The checked read's own thin probe keeps those lines at `floor` too.
         let floor = clampedFloor(options.minConfidence)
         let paintFloor = floor.nextUp
         let quality = ImageEncoder.clamped(options.quality)   // clamped once; the encoder sees exactly this value
@@ -233,7 +236,7 @@ extension Redact {
 
         // 2. OCR, and the facts with every gate still false.
         let checked = try ocrCall { try ocr.checked(image, floor) }
-        let fastRead = try ocrCall { try ocr.fast(image, paintFloor) }
+        let fastRead = try ocrCall { try ocr.fast(image, floor) }
         let first = try ocrCall { try ocr.scan(image, redactor, paintFloor) }
         // A source with transparency is also scanned over black and as its coverage (every pixel
         // with alpha above 0 drawn black on white): text a few levels off white, or drawn at a
@@ -244,14 +247,12 @@ extension Redact {
         //     own measure) is a line the accurate read missed: painted as low confidence;
         //   - the rules run over the fast lines' own text too, so a token the accurate passes
         //     misread with full confidence but the fast pass read right is painted.
-        // Not when the checked read is empty on a screenshot-like or retried image: that is #29's
-        // unread gate (row 1, `RedactOutcome.unreadShape`, retried included since CHE-214), and
-        // boxes from the fast read alone must not turn it into a written copy.
+        // Merged after every scan (the alternates included), and skipped only while #29's unread
+        // gate is still shut: the checked read empty on a screenshot-like or retried image and no
+        // scan box at all (row 1, `RedactOutcome.unreadShape`, retried included since CHE-214).
+        // Boxes from the fast read alone must not turn that into a written copy. Once a scan box
+        // has opened the gate the copy may be written anyway, and skipping would only drop paint.
         var boxes = first.boxes
-        if let fastRead, !((checked.screenshotLike || checked.retried) && checked.lines.isEmpty) {
-            boxes = Masker.dedupe(boxes + fastBoxes(fastRead, checked: checked.lines, redactor: redactor, floor: paintFloor,
-                                                    width: width, height: height))
-        }
         var anyPass = max(checked.lines.count, first.lineCount)
         // What the re-reads are measured against (`rereadLostLines`): the white composite's own
         // reads, the picture that is encoded. The alternates over black and coverage are not.
@@ -262,6 +263,11 @@ extension Redact {
                 boxes = Masker.dedupe(boxes + extra.boxes)
                 anyPass = max(anyPass, extra.lineCount)
             }
+        }
+        let unreadGateShut = (checked.screenshotLike || checked.retried) && checked.lines.isEmpty && boxes.isEmpty
+        if let fastRead, !unreadGateShut {
+            boxes = Masker.dedupe(boxes + fastBoxes(fastRead, checked: checked.lines, redactor: redactor, floor: paintFloor,
+                                                    width: width, height: height))
         }
         var facts = RedactFacts(checkedLineCount: checked.lines.count, anyPassLineCount: anyPass,
                                 retried: checked.retried, screenshotLike: checked.screenshotLike, blank: false,
