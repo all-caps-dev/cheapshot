@@ -264,15 +264,39 @@ final class OptionsTests: XCTestCase {
 
 // MARK: - cheapshot redact (CHE-74)
 //
-// Swift. These tests call Options.parseRedact directly. The parser exists on its own; the
-// `redact` subcommand is wired into Options.parse together with its Runner dispatch in CHE-75.
-// Until then Options.parse refuses the word (testRedactWordIsRefusedUntilBuilt).
+// Swift. Most of these tests call Options.parseRedact directly; CHE-75 wired the `redact`
+// subcommand into Options.parse (see testRedactIsWiredIntoParse).
 import CheapshotCore
 
 extension OptionsTests {
-    /// Parse a redact argument list (everything after the word "redact").
+    /// Parse a redact argument list (everything after the word "redact") and split the result
+    /// into the shared options and the redact-only ones. A command other than `.redact` fails.
     private func redact(_ args: [String]) throws -> (shared: Options, redact: Options.RedactOptions) {
-        try Options.parseRedact(args)
+        let o = try Options.parseRedact(args)
+        guard case .redact(let r) = o.command else {
+            XCTFail("parseRedact returned \(o.command), not .redact")
+            throw UsageError(message: "not a redact command")
+        }
+        return (o, r)
+    }
+
+    /// CHE-75: `cheapshot redact ...` is the subcommand, never the old placeholder `.help` and never
+    /// a read of a file named "redact".
+    func testRedactIsWiredIntoParse() throws {
+        let o = try Options.parse(["redact", "--out-dir", "o", "--json", "a.png", "b.png"])
+        var want = Options.RedactOptions(paths: ["a.png", "b.png"], destination: .outDir("o"))
+        want.onClash = RedactDefaults.onClash
+        XCTAssertEqual(o.command, .redact(want))
+        XCTAssertTrue(o.json)
+        XCTAssertTrue(o.redact, "redaction is never off in redact")
+        for args in [["redact", "--beside", "a.png"], ["redact", "--beside", "--dry-run", "--", "x.png"]] {
+            let c = try Options.parse(args).command
+            guard case .redact = c else { return XCTFail("\(args) parsed as \(c)") }
+        }
+        // Usage errors still come from the redact parser, not the read parser.
+        XCTAssertThrowsError(try Options.parse(["redact", "a.png"])) { e in
+            XCTAssertTrue((e as? UsageError)?.message.contains("redact needs --out-dir") == true, "\(e)")
+        }
     }
 
     /// A --quality value strictly inside RedactDefaults.qualityRange, rounded to 0.01, so the
@@ -426,17 +450,6 @@ extension OptionsTests {
     func testRedactNotYetFlagsSayNotAvailable() {
         for flag in ["--preset", "--pages", "--max-pages", "--dpi"] {
             assertUsage(["--beside", flag, "1", "a.png"], contains: "redact: \(flag) is not available yet")
-        }
-    }
-
-    // Audit P1 #1 and #2: until CHE-75 wires redact in, the word is refused plainly, with and
-    // without its own flags, instead of `--out-dir` failing as an unknown option or "redact"
-    // being read as a file name.
-    func testRedactWordIsRefusedUntilBuilt() {
-        for args in [["redact"], ["redact", "a.png"], ["redact", "--out-dir", "o", "a.png"], ["redact", "--beside", "--dry-run", "a.png"]] {
-            XCTAssertThrowsError(try Options.parse(args), "\(args)") { error in
-                XCTAssertEqual((error as? UsageError)?.message, Options.redactNotBuilt, "\(args)")
-            }
         }
     }
 

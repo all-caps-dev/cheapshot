@@ -101,6 +101,36 @@ public enum Output {
         """
     }
 
+    // MARK: - redact (CHE-75)
+
+    /// Why a copy was refused, as one sentence for stderr and JSON. Every reason is listed with no
+    /// default, so a new one does not compile until it has words. Never says clean or safe (rule 31).
+    public static func redactRefusal(_ reason: RefusedReason) -> String {
+        switch reason {
+        case .unread:
+            return "no text found after a retry, though it looks like a screenshot; nothing was written"
+        case .unstableMask:
+            return "new text to paint kept turning up after \(Redact.maxRounds) rounds; nothing was written"
+        case .verifyFailed:
+            return "the painted copy did not pass its pixel check or could not be read back; nothing was written"
+        case .metadataCheckFailed:
+            return "the encoded copy held metadata outside the allowed list; nothing was written"
+        case .noText:
+            return "no text was found and photos without text are not written; nothing was written"
+        }
+    }
+
+    /// The one summary line on stderr, for example
+    /// `cheapshot: 2 written, 1 refused, 0 failed (5 boxes, 3 redactions, metadata removed from 2)`.
+    /// Skips are named only when there were some. A dry run says nothing was written.
+    public static func redactSummary(dryRun: Bool, written: Int, skipped: Int, refused: Int, failed: Int,
+                                     boxes: Int, redactions: Int, metadataFrom: Int) -> String {
+        let head = dryRun ? "dry run, nothing written: \(written) would be written" : "\(written) written"
+        let skips = skipped > 0 ? ", \(skipped) skipped" : ""
+        let metadata = dryRun ? "metadata to remove from \(metadataFrom)" : "metadata removed from \(metadataFrom)"
+        return "cheapshot: \(head)\(skips), \(refused) refused, \(failed) failed (\(boxes) boxes, \(redactions) redactions, \(metadata))\n"
+    }
+
     /// The serializer behind `json`, swappable so a test can make it fail.
     // test seam; swapped and restored by RunnerTests
     nonisolated(unsafe) static var serialize: (Any) throws -> Data = { object in
