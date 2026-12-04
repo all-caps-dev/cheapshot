@@ -1,7 +1,7 @@
 # Advisory review: PR #154, FlatPDFWriter (CHE-54)
 
 Reviewed commit: `c549675c2ad0c2ceb8693cac4db643edb362282f`, "Add FlatPDFWriter: image-only PDF, one scrubbed JPEG per page (CHE-54) (#154)", 2026-12-03.
-Scope: advisory only. This is not a pre-push-review and it ships nothing. It reads the commit and the tree at origin/main `e6b98f94`. `git diff c549675 e6b98f94` is empty for `Sources/CheapshotPortable/PDF/FlatPDFWriter.swift` and `Tests/CheapshotPortableTests/FlatPDFWriterTests.swift`, so the writer and its tests are the same at both commits. `Sources/CheapshotPortable/Redact/MetadataScrubJPEG.swift` gained `strip(_:keepingICC:)` after the commit (CHE-183, CHE-200); the line numbers below for that file are from the current tree. `CHANGELOG.md:29` is the line at `c549675`; on main the entry is `CHANGELOG.md:32`. This is a static read: no build or test was run for it.
+Scope: advisory only. This is not a pre-push-review and it ships nothing. It reads the commit and the tree at `e6b98f94`, two commits behind origin/main `566127e3`; neither later commit touches the files cited here except `CHANGELOG.md`. `git diff c549675 e6b98f94` is empty for `Sources/CheapshotPortable/PDF/FlatPDFWriter.swift` and `Tests/CheapshotPortableTests/FlatPDFWriterTests.swift`, so the writer and its tests are the same at both commits. `Sources/CheapshotPortable/Redact/MetadataScrubJPEG.swift` gained `strip(_:keepingICC:)` after the commit (CHE-183, CHE-200); the line numbers below for that file are from the current tree. `CHANGELOG.md:29` is the line at `c549675`; on origin/main `566127e3` the entry is `CHANGELOG.md:33`. This is a static read: no build or test was run for it.
 
 ## Summary
 
@@ -53,7 +53,7 @@ The main behaviour gap is the ICC APP2 that `strip` keeps: it lands in the PDF, 
 
 ## Follow-ups
 
-1. **Decide the ICC policy before wiring the writer.** Either call `strip(_:keepingICC: false)` (`MetadataScrubJPEG.swift:69-71`) so no APP2 reaches the PDF, or parse the profile's colour space and refuse anything but sRGB or linear gray, or embed it as an ICCBased colour space. Dropping the profile costs colour fidelity on viewers that honour it; refusing non-sRGB costs a P3 canvas; embedding is the largest change and needs the checker's allowlist to accept an ICCBased stream. Then fix the header's "no metadata" and "does not fully understand" claims (`FlatPDFWriter.swift:4-5, 8-11`) and the CHANGELOG line (`CHANGELOG.md:29` at the commit, `:32` on main).
+1. **Decide the ICC policy before wiring the writer.** Either call `strip(_:keepingICC: false)` (`MetadataScrubJPEG.swift:69-71`) so no APP2 reaches the PDF, or parse the profile's colour space and refuse anything but sRGB or linear gray, or embed it as an ICCBased colour space. Dropping the profile costs colour fidelity on viewers that honour it; refusing non-sRGB costs a P3 canvas; embedding is the largest change and needs the checker's allowlist to accept an ICCBased stream. Then fix the header's "no metadata" and "does not fully understand" claims (`FlatPDFWriter.swift:4-5, 8-11`) and the CHANGELOG line (`CHANGELOG.md:29` at the commit, `:33` on main).
 
 2. **Add the missing fixtures and tests** listed above: ICC APP2, progressive SOF2, zero-dimension frame, 2-component JPEG, a 3-page document, the 14,400 boundary, an APP14 after the SOF, and a multi-fill-byte run. They are cheap and they pin the walk off macOS, where the ImageIO corpus does not run.
 

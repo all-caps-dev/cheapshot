@@ -36,7 +36,7 @@ Why `Masker.swift` changed in a clipboard PR: the lane needs three exit outcomes
 
 5. **The JSON `redactions` describes the text read, not the mask (nit, reporting).** `entryOut` starts as the read entry (Runner.swift:878) and the masker's own report (Masker.swift:894-901) is discarded, while `cheapshot mask --json` reports the masker's counts and box count (Runner.swift:551). The masker builds its report to match a plain read of the same image, banded pages included (Masker.swift:890-902), but from its own second OCR pass, so the two agree unless OCR varies between the passes; no case where they differ was measured. `--json` also carries no box count, so a caller cannot see how many boxes were painted. It is not a redaction hole: the mask paints at least the boxes its own read flags (Masker.swift:880-886, 942-961).
 
-6. **A future refusal throw can be misclassified as exit 1 (low, API).** The new public initializer defaults to `.error` (Masker.swift:48). A refusal site that forgets `kind:` becomes exit 1, whose meaning is "a retry will not help", and its message is printed by the generic catch (Runner.swift:898-901), which may name `allow`, a command with no clipboard twin. Today every refusal site is tagged (Masker.swift:832, 836, 885, 889, 966-967; the first three came after this commit, and each was tagged when it was added), so this is about the next one.
+6. **A future refusal throw can be misclassified as exit 1 (low, API).** The new public initializer defaults to `.error` (Masker.swift:48). A refusal site that forgets `kind:` becomes exit 1, whose meaning is "a retry will not help", and its message is printed by the generic catch (Runner.swift:898-901), which may name `allow`, a command with no clipboard twin. Today every refusal site is tagged (Masker.swift:832, 836, 885, 889, 966-967; 832, 836 and 889 came after this commit, and each was tagged when it was added), so this is about the next one.
 
 7. **Exit 3 conflates "try again" with "a retry will usually repeat" (nit).** The max-rounds refusal is tagged `.unconfirmed` (Masker.swift:966-967) and exits 3 (Runner.swift:893-897), but the changelog says a retry usually repeats it (CHANGELOG.md:151). The help text says this too (Output.swift:96-97), so it is documented; the caller just cannot tell the two apart.
 
@@ -52,7 +52,7 @@ Why `Masker.swift` changed in a clipboard PR: the lane needs three exit outcomes
 
 4. **No test for the load-again failure path.** The fixed message at Runner.swift:888-889 (the copied file cannot be decoded a second time, for example because it was deleted after the read) has no fixture.
 
-5. **No test that no copied path reaches stdout or stderr on any out-mode failure.** The read mode pins this at Tests/CheapshotCLITests/ClipboardModeTests.swift:109-119; ClipboardOutTests has no equivalent, so a message that started naming the path would not turn red.
+5. **No test that no copied path reaches stdout or stderr on any out-mode failure.** The read mode pins it in two tests: no path on stdout in Tests/CheapshotCLITests/ClipboardModeTests.swift:109-119 (:118), and no path on stderr in `testCopiedFileThatIsGoneExits1WithoutItsPath` (:255-260); ClipboardOutTests has no equivalent, so a message that started naming the path would not turn red.
 
 6. **No blank copied PDF with `--clipboard-out`.** Runner.swift:822-824 sets the blank failure; the read mode tests it (ClipboardModeTests.swift:210-217), the out mode does not, so nothing asserts the clipboard is untouched on that path.
 

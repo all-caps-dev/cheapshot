@@ -76,7 +76,7 @@ the measured statements are gated as the commit message says.
 4. **The framing reads as current after CHE-65.** docs:7 says the comparison is against the decode
    "the mask loader used before CHE-65", which is accurate. But the mask path now decodes through
    `ImageLoader.decodeFile` (Sources/CheapshotCore/OCR/ImageLoader.swift:37-41,
-   Sources/CheapshotCore/Mask/Masker.swift:60-62), the same decode as the read path, so the
+   Sources/CheapshotCLI/Runner.swift:499), the same decode as the read path, so the
    measured 114 on rotated HEIC no longer describes a live difference between mask and read. A
    reader who skims the table can take it as a present-tense finding. One sentence in the header
    or the Reading would close it.

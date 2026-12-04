@@ -13,7 +13,7 @@ unfixed.
 **TLDR:** The change closes the only read-run `--json` path that dropped the weakened-run
 `rules` mark: `--clipboard --clipboard-out --json` now passes `opts.rulesMark` exactly as the
 plain `--clipboard` path and the `fail` helper already did. No read-run sibling is left
-unfixed; the only JSON builder outside `payload` is `mask`'s error object, and `mask` cannot be
+unfixed; the only read-run JSON builder outside `payload` is `mask`'s error object, and `mask` cannot be
 weakened today, so it is a latent hazard rather than a live bug. The real gaps are tests: the
 new test drives only the `--preset` form and only the success path.
 
@@ -59,7 +59,7 @@ change cannot redact or paint less than main.
    `opts.rulesMark` is always nil there. The hazard is future-facing: if mask were ever allowed
    to honour a rules file, the error path would silently drop the mark while the success path
    kept it. This is the sibling audit's answer: no read-run JSON path is left unfixed; this is
-   the one builder outside `payload`, and it is unreachable on a weakened run today.
+   the one read-run JSON builder outside `payload`, and it is unreachable on a weakened run today.
 
 2. **A passthrough ledger line never carries `rules_off` (nit, out of scope).** `record` runs
    for `--note-passthrough` before `makeRedactor` (`Sources/CheapshotCLI/Runner.swift:21` vs
