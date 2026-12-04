@@ -31,6 +31,15 @@ final class RuleNameTests: XCTestCase {
         }
     }
 
+    /// `isPlainName` refuses the empty name and anything outside ASCII letters, digits, `_`, `-`.
+    func testIsPlainNameRejectsNonTokenNames() {
+        for name in ["", "A]B", "A B", "A\nB", "e\u{0301}", "\u{0662}", "über", "ﬁ"] {
+            XCTAssertFalse(Rule.isPlainName(name), "name \(name.debugDescription)")
+        }
+        XCTAssertTrue(Rule.isPlainName("a-Z_09"))
+        XCTAssertThrowsError(try RuleFile.parse(Data(#"[{"name":"","pattern":"x"}]"#.utf8)))
+    }
+
     /// The repro from the card: a newline in a custom rule's name no longer adds a line.
     func testNewlineInNameKeepsLineCount() {
         let rule = Rule(name: "A\nB", pattern: #"secret\d+"#)
