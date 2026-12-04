@@ -1,8 +1,15 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { runCheapshot } from "./run.js";
 import { ocrArgs, videoArgs, ledgerArgs, PAGE_CAP, ALL_RULES, NO_TEXT_FILES, type OcrInput, type VideoInput, type LedgerInput } from "./args.js";
+
+/** True when a path names a PDF, judged by its symlink target as the binary judges it (CHE-253). */
+function pdfTarget(path: string): boolean {
+  let name = path;
+  try { name = realpathSync(path); } catch { /* missing or dangling: the binary goes by the name too */ }
+  return name.toLowerCase().endsWith(".pdf");
+}
 
 // TypeScript: read the version from package.json so the MCP handshake always reports the build
 // that is running. From dist/src/server.js, "../../package.json" is the package root, and npm
@@ -188,7 +195,9 @@ export function createServer(): McpServer {
           args = ocrArgs({ ...input, newest: undefined, paths: found.map((p) => p.file) });
         } else {
           for (const path of input.paths ?? []) {
-            if (!path.toLowerCase().endsWith(".pdf")) continue;
+            // The binary types a symlink by its target (CHE-253), so the cap follows the target
+            // too: x.png -> big.pdf is a PDF. A path that cannot be resolved keeps its own name.
+            if (!pdfTarget(path)) continue;
             // path already passed assertNotOption inside ocrArgs above, so it cannot read as a flag.
             const found = await probe([path]);
             for (const p of found ?? []) { const msg = overCap(p); if (msg !== undefined) return errorResult(msg); }

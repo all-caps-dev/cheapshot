@@ -10,9 +10,8 @@ import Foundation
 ///   `;`, so a segment with no `=` (`HttpOnly`), an empty segment (`;;`), a JSON value or a value
 ///   with a space ends it, and the regex alone leaves every later value on the line in the clear.
 /// - This hand-written scanner (rules 1 to 11 below with rule 10b, ``chainRanges(in:)``, plus
-///   rule 13's loose pairs and rule 14's other sources, together ``scannerRanges(in:)``) reads
-///   past those
-///   segments. Its ranges are the rule's late hits (`Rule.lateMatcher`): the redactor replaces
+///   rule 13's loose pairs, rule 14's other sources and rule 15's JSON values, together
+///   ``scannerRanges(in:)``) reads past those segments. Its ranges are the rule's late hits (`Rule.lateMatcher`): the redactor replaces
 ///   them only after every other rule has run. So every later rule reads exactly the text it
 ///   reads with the regex alone, and a value or tail the scanner takes never hides another
 ///   rule's cue word (`sid=<v> account; <number>`: BANK_ACCT still finds the number). Through the
@@ -22,10 +21,10 @@ import Foundation
 /// The scanner judges the same head the regex judged and widens a hit from there. That alone is
 /// not always a superset of the regex (rule 12 names the case); in the redactor the regex pass
 /// covers that case. `CookieChainTests.testScannerCoversTheChainedRegex` checks rules 1 to 11
-/// against the regex on seeded input. Rule 10b's second reading and rules 13 and 14 are passes
-/// whose ranges are unioned with rules 1 to 11, so they can only add hits;
+/// against the regex on seeded input. Rule 10b's second reading and rules 13, 14 and 15 are
+/// passes whose ranges are unioned with rules 1 to 11, so they can only add hits;
 /// `CookieChainDifferentialTests` checks the result against frozen copies of the scanner before
-/// any of them (ce8487d) and before rule 14 (85b3121).
+/// any of them (ce8487d), before rule 14 (85b3121) and before rule 15 (af48ce4).
 ///
 /// Terms, all on UTF-16 units:
 /// - WS: Unicode White_Space (U+0009 to U+000D, U+0020, U+0085, U+00A0, U+1680, U+2000 to
@@ -75,6 +74,13 @@ import Foundation
 ///    An empty pair, or one holding only inline WS, followed (after any inline WS and further
 ///    `"`) by a value unit (`sid=""<v>`, `sid="" <v>`, `sid="""<v>`, `sid=" "<v>`, CHE-146
 ///    item 6) instead reads that value as rule 4's unquoted head.
+///    A head, accepted or not, whose inside ends with `;` or `,`, SP*, a name, SP*, `=` and SP*
+///    (`sid="<v> <v>; b="<v2> <v3>`, CHE-149: two dropped closing quotes, so the head's closing
+///    quote is b's opening one) also adds b's value: after the closing quote, inline WS and
+///    further `"`, up to the first `;`, line end, next cue start, `"` that closes, or the header's
+///    own `'` or backtick as 6f stops at it; a hit on that whole stretch (trailing WS dropped)
+///    when any of its value runs is accepted, so a short first word from an OCR space does not
+///    save the rest. The reading then goes on as above, so this only adds a hit.
 /// 8. Resync: from s, look for a `;` before the next cue start and the line end. Found: read a
 ///    pair after it and SP*. Not found: the chain ends, and a cue at or after s starts its own.
 ///    A pair is read only right after a cue or a `;`, so prose after a refused value stays.
@@ -188,13 +194,63 @@ import Foundation
 ///       joined by a trailing `\`, `^` or backtick), a short-flag cluster ending in `b` counts
 ///       (`-sSLb`), the value may follow the flag with no space (`-b'...'`), and the argument is
 ///       read whatever its first pair is (a backtick continues a line only after a space, as in
-///       PowerShell, not after Markdown's inline `curl`). Without `curl`, only a lone `-b` and
+///       PowerShell, not after Markdown's inline `curl`). There an unquoted value may also be
+///       attached (CHE-199): curl takes the rest of a short-flag word as `-b`'s value, so after
+///       the word's first `b` a tight pair (as below) opens a one-word region (`-bsid=<v>`,
+///       `-sSLbsid=<v>`, `-b_ga=<v>`, and `-b-sid=<v>`, where the name may start with `-`), unless
+///       one of curl's value-taking short flags (`-o`, `-d`, `-H`, `-u` and the rest) comes before
+///       that `b`, and unless an unquoted `|`, `&&` or `;` came between `curl` and the word
+///       (`curl -O <url> && go test -bench=<v>` stays; a doubt about the quoting
+///       around a separator keeps the reading on). curl's no-value short flags that are not letters (`0` to `4`, `6`, `#`, `:`)
+///       count as letters in a short-flag word (`-s4bsid=<v>`, `-4b '<pairs>'`). These CHE-199 cues are a second cue list, read on its own and
+///       unioned, so they never cut a region the first list reads. Without `curl`, only a lone `-b` and
 ///       SP+ counts, the value must be quoted, and it must open with a tight pair (1 to 256 name units, none of
 ///       `/ : ? @ \ ' $ ( ) [ ] { } < >`, the first not `-`, then `=` not followed by `=`).
 ///    b. The header name as a quoted call argument: `cookie` (rule 1's word) with the same
 ///       quote on both sides, SP*, `,`, SP* with at most one line end, an opening quote Q
 ///       (`'`, `"` or a backtick): `setRequestHeader('Cookie', '<pairs>')`, `Header.Set("Cookie", "<pairs>")`. The region
 ///       is rule 13b's for that Q.
+/// 15. JSON values (CHE-146 item 4b), one more pass over rule 13's cues and over rule 14's,
+///    unioned with the rest, so it only adds. Main judged `prefs={"sid":"<v>"}` as one head
+///    that the validator refused, and the chain read on past it, so the secret inside stayed.
+///    a. Pair: in a cue's region (13b), at the region start or after `;`, `,` or inline WS, 1 to
+///       256 name units, inline WS, `=` not followed by `=`, inline WS, an optional `"`, then
+///       `{` or `[`.
+///    b. Value: from that bracket to its matching close bracket, counting `{` `[` against `}`
+///       `]` outside JSON strings. A string opens with `"` (a backslash escapes the next unit)
+///       or, written inside a string literal (`document.cookie = "p={\"a\":1}"`), with `\"`,
+///       closing at a `"` after a run of backslashes of length 1, 5, 9 and so on; after a run of
+///       3, 7 and so on (`\\\"`) the `"` is an escaped quote inside it. The value may
+///       run past the next cue's start. Unbalanced, it ends at a `;` outside a string, the
+///       header's closing quote when Q is `'` or a backtick, an unescaped `"` that closes (13b)
+///       inside an escaped string, the first WS for rule 14's unquoted flag, or the line end,
+///       whichever comes first; a string that never closes runs to the line end (fails closed).
+///    c. Hit: the value whole, with no verdict, trailing inline WS dropped, when it holds an
+///       ASCII letter, digit or `_` or a non-ASCII unit that is not WS (`{}` and `[]` stay).
+///       The cost: a value with nothing secret in it goes too (`prefs={"theme":"dark"}`).
+///    d. Two readings, unioned (PR #135 review): 15a to 15c as written above, and the same with
+///       15e's widenings. The first is rule 15 as it first landed, so the second only adds.
+///    e. Widened reading. Each change ends a value later or finds one more pair:
+///       1. The close ends the value only when a value end follows it: the text or line end, WS,
+///          `;`, `,` or the header's closing quote Q (as 13b reads it), after the pair's own
+///          opening `"` or `\"` closes, if it had one. Otherwise (`p={"a":1}.<v>`,
+///          `p={"a":1}{"sid":"<v>"}`) the tail starts: no close ends the value any more, and it
+///          ends as an unbalanced value does, at a `;` outside a string, Q outside a string (also
+///          when Q is `"`) or the line end.
+///       2. Brackets match as a stack: a `]` for a `{` (or `}` for `[`) never closes it and
+///          starts the tail (`p={"a":1],"sid":"<v>"}`).
+///       3. Rule 14's unquoted flag: WS ends the value only in the tail with every bracket
+///          closed, outside a string, so `-b p={"sid": "<v>"} url` is masked to its `}` and an
+///          unbalanced one runs to a `;` outside a string or the line end.
+///       4. Inside an escaped string (`\"`), an unescaped `"` ends the value only when Q is `"`
+///          or the pair opened with `"` or `\"`; under a `'` header it is text in the string.
+///       5. The value may open after an escaped `\"` as well as a `"` (`prefs=\"{...}\"` in a
+///          string literal), and after express's `j:` (cookie-parser's JSON cookie,
+///          `prefs=j:{"sid":"<v>"}`), which is masked with it. 15c's test still reads from the
+///          bracket, so `j:{}` stays.
+///       6. A value that runs past later cues leaves its own cue reading on to the first cue past
+///          the value: a cue inside a JSON string (`a={"h":"Cookie: "}; b="x"; c={...}`) never
+///          takes over the region with its own Q.
 ///
 /// Linear: one forward pass over the precomputed cue list. Rule 3 reads a name's end from a
 /// table built in one backward pass, so a run of cues with no space between them
@@ -212,7 +268,11 @@ import Foundation
 /// 13f's second reading reads ahead from a pair once, over a run of quotes and inline WS and
 /// then one value, only at a hard boundary whose first value was empty or refused. Rule 14 finds
 /// its cues in one forward pass (a line's last unit is carried forward, never looked back for)
-/// and reads its own disjoint regions the same way.
+/// and reads its own disjoint regions the same way. Rule 15 walks each region forward and reads
+/// each JSON value once; a value that runs past the next cue moves that region's start to the
+/// value's end, so no unit is read again. Its two readings (15d) make that twice; 15e's tail
+/// and bracket stack are read in the same forward walk, and 15e.6 moves the region's end only
+/// forward.
 /// 13h lists a refused run's pieces once and judges at most one prefix per pair, only when its
 /// end moves past the last one's (each stop piece's cut worked out once); a prefix ends before
 /// the next pair's piece, so prefixes barely overlap and its verdicts read each unit a constant
@@ -360,7 +420,7 @@ public enum CookieChain {
         return union(union(chainRanges(u, cues), loose), referenceValues(in: text))
     }
 
-    /// Swift: rules 1 to 11 (and 10b), 13 and 14, with no floor: the Cookie rule's late hits
+    /// Swift: rules 1 to 11 (and 10b), 13, 14 and 15, with no floor: the Cookie rule's late hits
     /// (its own regex pass already holds the floor's values).
     static func scannerRanges(in text: String) -> [NSRange] {
         let u = Array(text.utf16)
@@ -371,18 +431,267 @@ public enum CookieChain {
     }
 
     /// Swift: rule 13 over rule 1's cues and the assignment cues, unioned with rule 14 over its
-    /// own cues. Rule 14 is a separate pass so its cues never cut a rule 13 region: rule 13's
-    /// output is exactly what it is without rule 14, and the union only adds.
+    /// own cues, and rule 15 over both cue lists. Rule 14 is a separate pass so its cues never
+    /// cut a rule 13 region: rule 13's output is exactly what it is without rule 14, and the
+    /// union only adds. Rule 15 is unioned the same way, so it only adds too.
     private static func looseAndSourceRanges(_ u: [UInt16], _ cues: [Cue]) -> [NSRange] {
         let looseCues = withAssignmentCues(u, cues)
-        let loose = looseCues.isEmpty ? [] : looseRanges(u, looseCues)
-        let (all, kept) = sourceCues(in: u)
-        if all.isEmpty { return loose }
-        // Two readings, unioned, so each can only add: `all` cuts a region at the next cue (a
-        // later flag on the line is always read), `kept` lets a quoted value hold a flag whole.
-        // `kept` alone loses later flags when regionEnd overshoots the shell value
-        // (`curl -b "a=1"&& curl --cookie "sid=<v>"`, or a quote that never closes).
-        return union(union(loose, looseRanges(u, all)), looseRanges(u, kept))
+        var loose: [NSRange] = []
+        if !looseCues.isEmpty { loose = union(looseRanges(u, looseCues), jsonRanges(u, looseCues)) }
+        // CHE-199's cues (an attached `-bsid=<v>`, curl's digit flags in a cluster) are a second
+        // cue list, read on its own and unioned, so a new cue never cuts a region the first list
+        // reads (`("Cookie", "note='' -bsid=` keeps main's hit): differential fuzz, case 49834.
+        var source: [NSRange] = []
+        for attached in [false, true] {
+            let (all, kept) = sourceCues(in: u, attached: attached)
+            if all.isEmpty { continue }
+            // Two readings, unioned, so each can only add: `all` cuts a region at the next cue (a
+            // later flag on the line is always read), `kept` lets a quoted value hold a flag whole.
+            // `kept` alone loses later flags when regionEnd overshoots the shell value
+            // (`curl -b "a=1"&& curl --cookie "sid=<v>"`, or a quote that never closes).
+            source = union(source, union(union(looseRanges(u, all), looseRanges(u, kept)),
+                                         union(jsonRanges(u, all), jsonRanges(u, kept))))
+        }
+        return union(loose, source)
+    }
+
+    /// Swift: rule 15 (CHE-146 item 4b), JSON values, over the given cues (sorted by start, as
+    /// ``withAssignmentCues(_:_:)`` and ``sourceCues(in:)`` return them): two readings, unioned
+    /// (15d). The first is rule 15 as it first landed; the second adds 15e's widenings. Each
+    /// only adds, so the second can never cost a value the first masked.
+    private static func jsonRanges(_ u: [UInt16], _ cues: [Cue]) -> [NSRange] {
+        union(jsonPass(u, cues, widened: false), jsonPass(u, cues, widened: true))
+    }
+
+    /// Swift: one reading of rule 15. Inside a cue's region, a pair whose value opens with `{`
+    /// or `[` has that value masked whole, with no verdict. `pos` is the furthest unit a JSON
+    /// value reached; a value may run past the next cue's start, and the next region then
+    /// starts there, so every unit is read a constant number of times. `widened` (15e): a value
+    /// that runs past later cues leaves this cue reading on to the next cue past the value, so
+    /// a cue inside a JSON string (`a={"h":"Cookie: "}`) never takes over the region.
+    private static func jsonPass(_ u: [UInt16], _ cues: [Cue], widened: Bool) -> [NSRange] {
+        let n = u.count
+        var out: [NSRange] = []
+        var pos = 0
+        for (k, cue) in cues.enumerated() {
+            var next = k + 1
+            var limit = next < cues.count ? cues[next].start : n
+            var p = max(cue.end, pos)
+            while p < limit, !regionCloses(u, cue, at: p) {
+                // 15a: a pair may start at the region start or after `;`, `,` or inline WS.
+                let atBoundary = p == cue.end || u[p - 1] == semi || u[p - 1] == comma || isInlineWS(u[p - 1])
+                if atBoundary, let (m, v, e) = jsonValue(u, cue, at: p, limit: limit, widened: widened) {
+                    // 15c: drop trailing inline WS (an unbalanced value cut at `;` or a quote),
+                    // and skip a value with nothing in it but brackets and punctuation (`{}`).
+                    var b = e
+                    while b > v, isInlineWS(u[b - 1]) { b -= 1 }
+                    if (v..<b).contains(where: { isASCIIWord(u[$0]) || (u[$0] >= 0x80 && !isWS(u[$0])) }) {
+                        out.append(NSRange(location: m, length: b - m))
+                    }
+                    p = e
+                    pos = max(pos, e)
+                    if widened {
+                        // 15e: the cues the value swallowed read nothing (their regions end
+                        // before `pos`); this cue reads on to the first cue past the value.
+                        while next < cues.count, cues[next].start < p { next += 1 }
+                        limit = next < cues.count ? cues[next].start : n
+                    }
+                    continue
+                }
+                p += 1
+            }
+            pos = max(pos, p)
+        }
+        return out
+    }
+
+    /// Swift: 13b's region end test at one unit, outside a JSON value: a line end, the first WS
+    /// for rule 14's unquoted flag, or the header's own closing quote Q (as ``regionEnd``).
+    private static func regionCloses(_ u: [UInt16], _ cue: Cue, at i: Int) -> Bool {
+        if isLineBreak(u[i]) { return true }
+        if cue.bareWord { return isWS(u[i]) }
+        return quoteCloses(u, cue, at: i)
+    }
+
+    /// Swift: `u[i]` is the cue's Q, not right after a backslash, and the next unit is the end,
+    /// WS, `;` or a closer (13b).
+    private static func quoteCloses(_ u: [UInt16], _ cue: Cue, at i: Int) -> Bool {
+        guard let q = cue.quote, u[i] == q, i == 0 || u[i - 1] != backslash else { return false }
+        return i + 1 >= u.count || isWS(u[i + 1]) || u[i + 1] == semi || isCloser(u[i + 1])
+    }
+
+    /// Swift: how a JSON pair's value opened before its bracket: bare, after `"`, or (15e only)
+    /// after an escaped `\"`.
+    private enum JSONOpener { case bare, quote, escapedQuote }
+
+    /// Swift: 15a, a pair at `p` whose value is JSON: 1 to 256 name units, inline WS, `=` not
+    /// followed by `=`, inline WS, an optional `"`, then `{` or `[`. `widened` (15e) also takes
+    /// an escaped `\"` in place of the `"`, and express's `j:` prefix before the bracket.
+    /// Returns where the mask starts (the bracket, or the `j` of `j:`), the bracket, and the
+    /// value's end (15b), or nil when the pair is not there.
+    private static func jsonValue(_ u: [UInt16], _ cue: Cue, at p: Int, limit: Int, widened: Bool) -> (Int, Int, Int)? {
+        let n = u.count
+        func isOpen(_ i: Int) -> Bool { i < limit && (u[i] == 0x7B || u[i] == 0x5B) }
+        var j = p
+        while j < limit, j - p <= 256, isNameUnit(u[j]), !quoteCloses(u, cue, at: j) { j += 1 }
+        guard j > p, j - p <= 256 else { return nil }
+        while j < limit, isInlineWS(u[j]) { j += 1 }
+        guard j < limit, u[j] == eq, !(j + 1 < n && u[j + 1] == eq) else { return nil }
+        j += 1
+        while j < limit, isInlineWS(u[j]) { j += 1 }
+        if !widened {
+            if j + 1 < limit, u[j] == dq, isOpen(j + 1) { j += 1 }
+            guard isOpen(j) else { return nil }
+            return (j, j, jsonEnd(u, cue, from: j, opener: .quote, widened: false))
+        }
+        var opener = JSONOpener.bare
+        // `j:` may follow the quote: `"j:{`. A quote or `j:` counts only with a bracket after it.
+        func opensAt(_ i: Int) -> Bool { isOpen(i) || (i + 2 < limit && u[i] == 0x6A && u[i + 1] == 0x3A && isOpen(i + 2)) }
+        if j + 1 < limit, u[j] == dq, opensAt(j + 1) {
+            opener = .quote; j += 1
+        } else if j + 2 < limit, u[j] == backslash, u[j + 1] == dq, opensAt(j + 2) {
+            opener = .escapedQuote; j += 2
+        }
+        let m = j
+        if !isOpen(j), opensAt(j) { j += 2 }
+        guard isOpen(j) else { return nil }
+        return (m, j, jsonEnd(u, cue, from: j, opener: opener, widened: true))
+    }
+
+    /// Swift: 15e, a value end at `j`, just after a JSON value's close bracket. After inline WS:
+    /// the text end, a line end, `;` or the header's closing quote Q; or a `,` and then (after
+    /// inline WS) one of those or a `name=` pair (``pairFollows``). WS alone, or a `,` before
+    /// anything else (more JSON, `sid:<v>`), is no end, so the value runs on as the tail (PR
+    /// #135 second review). For rule 14's unquoted flag the first WS still ends it: the shell
+    /// word ends there. A value that opened after `"` (or `\"`) may close it first:
+    /// `p="{...}"; ...`.
+    private static func endsValue(_ u: [UInt16], _ cue: Cue, at j0: Int, opener: JSONOpener) -> Bool {
+        let n = u.count
+        var j = j0
+        if opener == .quote, j < n, u[j] == dq {
+            j += 1
+        } else if opener == .escapedQuote, j + 1 < n, u[j] == backslash, u[j + 1] == dq {
+            j += 2
+        }
+        if j < n, cue.bareWord, isWS(u[j]) { return true }
+        func hardEnd(_ k: Int) -> Bool { k >= n || isLineBreak(u[k]) || u[k] == semi || quoteCloses(u, cue, at: k) }
+        while j < n, isInlineWS(u[j]) { j += 1 }
+        if hardEnd(j) { return true }
+        guard u[j] == comma else { return false }
+        j += 1
+        while j < n, isInlineWS(u[j]) { j += 1 }
+        return hardEnd(j) || pairFollows(u, cue, at: j)
+    }
+
+    /// Swift: 15e, a `name=` pair at `j`: 1 to 256 name units (no bracket, and not Q closing),
+    /// inline WS, then `=` not followed by `=`.
+    private static func pairFollows(_ u: [UInt16], _ cue: Cue, at j0: Int) -> Bool {
+        let n = u.count
+        var j = j0
+        while j < n, j - j0 <= 256, isNameUnit(u[j]), !isBracket(u[j]), !quoteCloses(u, cue, at: j) { j += 1 }
+        guard j > j0, j - j0 <= 256 else { return false }
+        while j < n, isInlineWS(u[j]) { j += 1 }
+        return j < n && u[j] == eq && !(j + 1 < n && u[j + 1] == eq)
+    }
+
+    /// Swift: `{`, `[`, `}` or `]`.
+    private static func isBracket(_ c: UInt16) -> Bool { c == 0x7B || c == 0x5B || c == 0x7D || c == 0x5D }
+
+    /// Swift: 15b, where a JSON value that opens at `v` ends: just after its matching close
+    /// bracket, counting `{` `[` against `}` `]` outside strings. A plain string opens with `"`
+    /// and a backslash escapes the next unit in it; a string written inside a string literal
+    /// (`document.cookie = "p={\"a\":1}"`) opens with `\"`. In it a run of backslashes before a
+    /// `"` is read whole: a length of 1, 5, 9 and so on closes the string (`\"`), 3, 7 and so on
+    /// is an escaped quote inside it (`\\\"`, skipped), and an even length leaves the `"` as the
+    /// literal's own quote, which ends the value only when it closes as 13b says. Unbalanced, it
+    /// ends at the first of: a `;` outside a string, the header's own closing quote Q when it
+    /// is `'` or a backtick, outside a string (or, inside an escaped string, an unescaped `"`
+    /// that closes as 13b says), the first WS for rule 14's unquoted flag, or a line end. A `"` outside a string always opens one, even when Q is `"`, so a
+    /// string that never closes runs to the line end (fails closed). It never ends at the next
+    /// cue's start.
+    ///
+    /// `widened` (15e) changes three things, each only later: (1) brackets are matched as a
+    /// stack, so `]` never closes `{`; a close that does not match its opener, and a matching
+    /// close with no value end after it (``endsValue``), start the tail, where no close ends
+    /// the value any more and it ends as an unbalanced value does (Q outside a string ends the
+    /// tail even when Q is `"`); (2) for rule 14's unquoted flag, WS ends the value only in the
+    /// tail with every bracket closed, outside a string; (3) inside an escaped string, the
+    /// unescaped `"` ends the value only when Q is `"` or the pair opened with `"` or `\"`.
+    private static func jsonEnd(_ u: [UInt16], _ cue: Cue, from v: Int, opener: JSONOpener, widened: Bool) -> Int {
+        let n = u.count
+        let open1: UInt16 = 0x7B, open2: UInt16 = 0x5B, close1: UInt16 = 0x7D, close2: UInt16 = 0x5D
+        var depth = 0, i = v
+        var inString = false, escaped = false
+        // 15e: the open brackets, innermost last, and whether the tail has started.
+        var stack: [UInt16] = [], tail = false
+        let strayQuoteEnds = !widened || cue.quote == dq || opener != .bare
+        while i < n {
+            let c = u[i]
+            if isLineBreak(c) { return i }
+            if inString {
+                if escaped {
+                    if c == backslash {
+                        var k = i
+                        while k < n, u[k] == backslash { k += 1 }
+                        let run = k - i
+                        if k < n, u[k] == dq, run % 2 == 1 {
+                            // Swift: an odd run escapes the quote in the literal. Runs of 1, 5,
+                            // 9 leave an even number of JSON backslashes, so the quote closes the
+                            // JSON string; runs of 3, 7 leave an odd number (`\\\"` is JSON's
+                            // `\"`), so it is a quote inside the string and is skipped here,
+                            // never judged by the literal-end test below.
+                            if run % 4 == 1 { inString = false }
+                            i = k + 1
+                        } else {
+                            // An even run is backslashes only; a `"` after it is the literal's
+                            // own, judged below.
+                            i = k
+                        }
+                        continue
+                    }
+                    // An unescaped `"` ends the string literal itself, and with it the value.
+                    if strayQuoteEnds, c == dq, i + 1 >= n || isWS(u[i + 1]) || u[i + 1] == semi || isCloser(u[i + 1]) { return i }
+                } else {
+                    // A backslash escapes the next unit, but never a line end (rule 11).
+                    if c == backslash, i + 1 < n, !isLineBreak(u[i + 1]) { i += 2; continue }
+                    if c == dq { inString = false }
+                }
+                i += 1
+                continue
+            }
+            if tail, quoteCloses(u, cue, at: i) { return i }
+            switch c {
+            case open1, open2:
+                depth += 1
+                if widened { stack.append(c) }
+            case close1, close2:
+                depth -= 1
+                if !widened {
+                    if depth == 0 { return i + 1 }
+                } else if let top = stack.last, top == (c == close1 ? open1 : open2) {
+                    stack.removeLast()
+                    if stack.isEmpty, !tail {
+                        if endsValue(u, cue, at: i + 1, opener: opener) { return i + 1 }
+                        tail = true
+                    }
+                } else {
+                    tail = true
+                }
+            case dq:
+                inString = true; escaped = false
+            case backslash where i + 1 < n && u[i + 1] == dq:
+                inString = true; escaped = true
+                i += 2
+                continue
+            case semi:
+                return i
+            default:
+                if cue.bareWord, isWS(c), !widened || (tail && stack.isEmpty) { return i }
+                if quoteCloses(u, cue, at: i) { return i }
+            }
+            i += 1
+        }
+        return n
     }
 
     /// Swift: rules 1 to 11 with rule 10b, and no rule 13, kept reachable so
@@ -468,12 +777,20 @@ public enum CookieChain {
     /// Swift: rule 14's cues, left to right (CHE-176, CHE-177): curl's cookie flags and the
     /// header name as a quoted call argument. They exist for rule 14 only: never added to the
     /// lists rules 1 to 11 or rule 13 read.
-    private static func sourceCues(in u: [UInt16]) -> (all: [Cue], kept: [Cue]) {
+    /// `attached` adds CHE-199's cues: the attached `-bsid=<v>` and curl's digit and symbol
+    /// flags in a short-flag cluster. Without it the list is main's; the caller reads both.
+    private static func sourceCues(in u: [UInt16], attached: Bool) -> (all: [Cue], kept: [Cue]) {
         var out: [Cue] = []
         let n = u.count
         let word = Array("cookie".utf16), curl = Array("curl".utf16)
         let minus: UInt16 = 0x2D, dollar: UInt16 = 0x24, letterB: UInt16 = 0x62
+        // curl's short flags that take a value (curl(1)), apart from `b` itself.
+        let curlValueFlags = Set("AcCdDeEFHKmoPQrtTuUwxXyYz".utf16)
         func isASCIILetter(_ x: UInt16) -> Bool { (x >= 0x41 && x <= 0x5A) || (x >= 0x61 && x <= 0x7A) }
+        // curl's no-value short flags that are not letters: `-0` to `-4`, `-6`, `-#`, `-:`.
+        let curlOtherFlags = Set("012346#:".utf16)
+        /// A unit of a curl short-flag word (a letter, or one of curl's other short flags).
+        func isCurlFlagUnit(_ x: UInt16) -> Bool { isASCIILetter(x) || (attached && curlOtherFlags.contains(x)) }
         /// `u[i..<i+w.count]` is `w` exactly (ASCII, case as given).
         func at(_ i: Int, _ w: [UInt16]) -> Bool {
             guard i >= 0, i + w.count <= n else { return false }
@@ -483,9 +800,11 @@ public enum CookieChain {
         /// 14a's guard for `-b`: the argument opens with a tight cookie pair, 1 to 256 name units
         /// (none of them path, URL, shell or code punctuation, the first not `-`) and `=` not
         /// followed by `=`. So `-b cookies.txt`, `sed -b 's/x=1/y/'` and `-b -e` are not read.
-        func opensWithPair(_ j0: Int) -> Bool {
+        /// `dash` lets the first unit be `-`, for a value attached to the flag (`-b-sid=<v>`),
+        /// where it cannot start another option.
+        func opensWithPair(_ j0: Int, dash: Bool = false) -> Bool {
             var j = j0
-            guard j < n, u[j] != minus else { return false }
+            guard j < n, dash || u[j] != minus else { return false }
             while j < n, j - j0 <= 256, isNameUnit(u[j]) {
                 switch u[j] {
                 case 0x2F, 0x3A, 0x3F, 0x40, backslash, sq, dollar, 0x28, 0x29, 0x5B, 0x5D, 0x7B, 0x7D, 0x3C, 0x3E:
@@ -515,7 +834,26 @@ public enum CookieChain {
                 out.append(Cue(start: i, end: j, quote: nil, assigned: true, bareWord: true))
             }
         }
+        /// CHE-199: in the units `from..<to` of a curl short-flag word, the first `b` when every
+        /// unit before it is a curl flag that takes no value. Any of curl's value-taking short
+        /// flags before it (`-o`, `-d`, `-H`, `-u` and the rest) would take the `b` as its own value.
+        func attachedCookieFlag(_ from: Int, _ to: Int) -> Int? {
+            var p = from
+            while p < to, u[p] != letterB {
+                if curlValueFlags.contains(u[p]) { return nil }
+                p += 1
+            }
+            return p < to ? p : nil
+        }
         var curlInCommand = false   // `curl` seen earlier in this command (14a's bare `-b`)
+        // CHE-199's attached reading also needs `curl` in the same simple command: an unquoted
+        // `|`, `&&` or `;` ends it (`curl ... && go test -bench=<v>` stays: Fable review).
+        var curlInSimple = false
+        var shellQuote: UInt16 = 0  // the shell quote open on this line (`'` or `"`; 0: none)
+        var escaped = false         // the unit before was an escape (`\`)
+        var ansiQuote = false       // the open `'` is ANSI-C quoting (`$'...'`), where `\` escapes
+        var inSubst = false         // a doubt on this line (a substitution, a backtick in `"`, `\` in `$'...'`), kept to its end
+        var inBackticks = false     // an unquoted backtick is open (a substitution, or PowerShell's escape)
         var lastOnLine: UInt16 = 0  // the line's last unit that is not SP so far (0: none)
         var spaceBeforeLast = false // that unit starts a word (line start or SP before it)
         var i = 0
@@ -530,31 +868,79 @@ public enum CookieChain {
                     // word closes Markdown inline code (`curl`) and continues nothing.
                     let continues = lastOnLine == backslash || lastOnLine == 0x5E
                         || (lastOnLine == backtick && spaceBeforeLast)
-                    if !continues { curlInCommand = false }
+                    if !continues {
+                        curlInCommand = false; curlInSimple = false
+                        shellQuote = 0; ansiQuote = false; inSubst = false; inBackticks = false
+                    }
                     lastOnLine = 0
+                    escaped = false
                 }
                 i += 1; continue
             }
             if !isSP(c) { lastOnLine = c; spaceBeforeLast = i == 0 || isSP(u[i - 1]) || isLineBreak(u[i - 1]) }
+            // Where the simple command ends, for CHE-199. Any doubt keeps the attached reading on
+            // (a miss here leaks, a wrong hit only over-masks): a quote left open (a dropped closing
+            // quote) hides later separators; so do `$'...'` with its `\'`, a backtick before `"`
+            // inside `"` (PowerShell), and a `$( )`, `<( )` or backtick substitution, also a `$(`
+            // inside `"` (second review, Fable review).
+            if escaped {
+                escaped = false
+            } else if shellQuote != 0 {
+                if c == shellQuote { shellQuote = 0; ansiQuote = false }
+                else if c == backslash, ansiQuote { escaped = true; inSubst = true }
+                else if c == backslash, shellQuote == dq { escaped = true }
+                // bash's command substitution or PowerShell's escape: either way the quoting after
+                // it is in doubt (Fable review: an escape here let bash's closing backtick hide
+                // the closing `"`).
+                else if c == backtick, shellQuote == dq { inSubst = true }
+                else if c == 0x28, shellQuote == dq, i > 0, u[i - 1] == dollar { inSubst = true }
+            } else if c == sq || c == dq {
+                shellQuote = c
+                ansiQuote = c == sq && i > 0 && u[i - 1] == dollar
+            } else if c == backslash {
+                escaped = true
+            } else if c == backtick {
+                inBackticks.toggle()
+            } else if c == 0x28, i > 0, u[i - 1] == dollar || u[i - 1] == 0x3C || u[i - 1] == 0x3E {
+                // Quotes inside a substitution nest on their own, so its end is not tracked: once
+                // one opens, separators stop counting for the rest of the line.
+                inSubst = true
+            } else if !inSubst, !inBackticks,
+                      c == 0x7C || c == semi || (c == 0x26 && i + 1 < n && u[i + 1] == 0x26) {
+                curlInSimple = false
+            }
             // `curl` as a whole word in any case (`CURL`, `curl.exe`; not `libcurl`, `curl-config`).
             if asciiLower(c) == curl[0], i + 4 <= n, (0..<4).allSatisfy({ asciiLower(u[i + $0]) == curl[$0] }),
                !(i > 0 && (isASCIIWord(u[i - 1]) || u[i - 1] == minus)),
                i + 4 >= n || !(isASCIIWord(u[i + 4]) || u[i + 4] == minus) {
                 curlInCommand = true
+                curlInSimple = true
             }
             // 14a: `-b` and `--cookie` (`--cookie=` too), each starting a shell word. With `curl`
             // earlier in the command a short-flag cluster ending in `b` (`-sSLb`) counts too, the
             // value may follow with no space (`-b'...'`), and the argument is read unguarded.
             if c == minus, i == 0 || isWS(u[i - 1]), i + 1 < n {
-                if curlInCommand, isASCIILetter(u[i + 1]) {
+                if curlInCommand, isCurlFlagUnit(u[i + 1]) {
                     var k = i + 1
-                    while k < n, isASCIILetter(u[k]) { k += 1 }
+                    while k < n, isCurlFlagUnit(u[k]) { k += 1 }
                     if u[k - 1] == letterB {
                         if k < n, isSP(u[k]) {
                             flagValue(i, k, bare: true, guarded: false)
                         } else {
                             flagValue(i, k, needSpace: false, bare: false, guarded: false)
                         }
+                    }
+                    // CHE-199: curl takes the rest of a short-flag word as `-b`'s value, so
+                    // `-bsid=<v>`, `-sSLbsid=<v>`, `-b_ga=<v>` and `-bweb=<v>` (a name that ends in
+                    // `b` too) carry a cookie pair after the first `b`. A value-taking flag before
+                    // that `b` owns the rest of the word (`-ob_ga=<v>` is `-o`'s file name).
+                    // curl's other short flags count as letters here (`-s4bsid=<v>`), and the
+                    // name may start with `-` (`-b-sid=<v>`): Neon review. A quote right after the
+                    // `b` is the quoted reading above, so it is left to that.
+                    if attached, curlInSimple, let p = attachedCookieFlag(i + 1, k), p + 1 < n,
+                       u[p + 1] != sq, u[p + 1] != dq, u[p + 1] != dollar, u[p + 1] != 0x5E,
+                       opensWithPair(p + 1, dash: true) {
+                        out.append(Cue(start: i, end: p + 1, quote: nil, assigned: true, bareWord: true))
                     }
                 } else if u[i + 1] == letterB {
                     flagValue(i, i + 2, bare: false, guarded: true)
@@ -898,6 +1284,20 @@ public enum CookieChain {
             while e > a, isWS(u[e - 1]) { e -= 1 }
             if e > a { out.append(NSRange(location: a, length: e - a)) }
         }
+        /// Rule 7's CHE-149 test: does `u[a..<b]` end with `;` or `,`, SP*, one or more name
+        /// units, SP*, `=` and SP* (the OCR slips rule 13 takes: `; t= "`, `; t ="`, `, t="`)?
+        func endsWithPairName(_ a: Int, _ b: Int) -> Bool {
+            var k = b
+            while k > a, isSP(u[k - 1]) { k -= 1 }
+            guard k > a, u[k - 1] == eq else { return false }
+            k -= 1
+            while k > a, isSP(u[k - 1]) { k -= 1 }
+            let nameEnd = k
+            while k > a, isNameUnit(u[k - 1]) { k -= 1 }
+            guard k < nameEnd else { return false }
+            while k > a, isSP(u[k - 1]) { k -= 1 }
+            return k > a && (u[k - 1] == semi || u[k - 1] == comma)
+        }
         /// Rule 8. The position to read the next pair at, or nil when the chain ends (p then
         /// moves to where the search stopped: no cue starts before it).
         func resync(_ s: Int) -> Int? {
@@ -953,6 +1353,39 @@ public enum CookieChain {
                             p = cueInside; continue chains
                         }
                         if let k = straddler(i0, i1) { ci = k; p = cues[k].start; continue chains }
+                        // CHE-149: the closing quote was the next pair's opening one
+                        // (`sid="<v> <v>; b="<v2> <v3>`, both closing quotes dropped). The head
+                        // ends in `; b=`, so the text after that quote is b's value: an accepted
+                        // one is a hit up to rule 6f's tail end. Only a hit is added; the reading
+                        // goes on below as before, so nothing hidden before shows now. The head need
+                        // not be accepted itself (a cut cue inside it left above) (`a="1; t="<v> <v>`: Neon review); a doubled opening
+                        // quote is skipped as CHE-146 item 6 skips it (`t="" <v>`).
+                        if endsWithPairName(i0, i1) {
+                            var t0 = i1 + 1
+                            while t0 < n, isInlineWS(u[t0]) || u[t0] == dq { t0 += 1 }
+                            let stop = nextCueStart(t0)
+                            var t1 = t0
+                            while t1 < stop, !isLineBreak(u[t1]), u[t1] != semi {
+                                if u[t1] == dq, closes(after: t1 + 1) { break }
+                                // 6f's stop at the header's own `'` or backtick (pre-push review).
+                                if let qq = q, qq != dq, u[t1] == qq,
+                                   t1 + 1 >= n || isWS(u[t1 + 1]) || isCloser(u[t1 + 1]) { break }
+                                t1 += 1
+                            }
+                            // A hit when any value run in the tail is accepted: a short or
+                            // placeholder first word (an OCR space inside the value) does not
+                            // save the rest (`t="Xq9 7Lmz2Kp4`: second bot review), a URL later
+                            // on the line keeps nothing (`t="<v> <v> via https://...`: bot
+                            // review), and prose, every word refused, stays (`t="see RFC 6265
+                            // section 4.1`: Fable review).
+                            var w = t0
+                            while w < t1 {
+                                while w < t1, !isValueUnit(u[w]) { w += 1 }
+                                let r0 = w
+                                while w < t1, isValueUnit(u[w]) { w += 1 }
+                                if w > r0, accepts(u, r0, w) { hit(t0, t1); break }
+                            }
+                        }
                         // CHE-146 item 6: `sid=""<value>`, a doubled opening quote with no closing
                         // quote after it. The empty pair is refused above; when a value unit follows
                         // the second quote, that value is read as an unquoted head (fall through).
