@@ -68,6 +68,10 @@ public enum MarkupDecode {
             out.append(contentsOf: decodeReferencesToFixedPoint(String(segment)).unicodeScalars)
             segment.removeAll()
         }
+        // CHE-289: each closer is looked for once and remembered, so a file of unclosed openers
+        // is read in one pass, not one scan to the end per opener.
+        var commentClose = Finder("-->"), commentBang = Finder("--!>")
+        var tags = TagScanner(count: u.count)
         var i = 0
         while i < u.count {
             guard u[i] == "<" else { segment.append(u[i]); i += 1; continue }
@@ -77,8 +81,8 @@ public enum MarkupDecode {
                 if starts(u, at: j, with: ">") { i = j + 1; continue }
                 if starts(u, at: j, with: "->") { i = j + 2; continue }
                 // The first `-->` or `--!>` closes it; none, and only the `<!--` goes.
-                let close = find(u, from: j, "-->").map { $0 + 3 }
-                let bang = find(u, from: j, "--!>").map { $0 + 4 }
+                let close = commentClose.next(u, from: j).map { $0 + 3 }
+                let bang = commentBang.next(u, from: j).map { $0 + 4 }
                 i = [close, bang].compactMap { $0 }.min() ?? j
                 continue
             }
@@ -91,7 +95,7 @@ public enum MarkupDecode {
                 i = close.map { $0 + 3 } ?? u.count
                 continue
             }
-            if i + 1 < u.count, isTagStart(u[i + 1]), let end = tagEnd(u, from: i) {
+            if i + 1 < u.count, isTagStart(u[i + 1]), let end = tags.end(u, from: i) {
                 flush()
                 if separated && !inlineTags.contains(tagName(u, at: i)) {
                     out.append(contentsOf: breakMark.unicodeScalars)
@@ -189,28 +193,72 @@ public enum MarkupDecode {
         isLetter(c) || c == "/" || c == "!" || c == "?"
     }
 
+    /// Where `pattern` next starts, remembering the last answer (CHE-289). The first match at or
+    /// after `from` is also the first match from any later start up to that match, and no match
+    /// stays no match, so a run of openers asking from rising positions shares one scan.
+    private struct Finder {
+        let pattern: String
+        private var searchedFrom = Int.max
+        private var found: Int? = nil
+        init(_ pattern: String) { self.pattern = pattern }
+
+        mutating func next(_ u: [Unicode.Scalar], from: Int) -> Int? {
+            if from >= searchedFrom, found.map({ from <= $0 }) ?? true { return found }
+            searchedFrom = from
+            found = find(u, from: from, pattern)
+            return found
+        }
+    }
+
     /// Where the tag opening at `i` ends (just past its `>`), or nil when no `>` follows. A value
     /// quoted right after `=` may hold `>`; when its quote never closes, the tag ends at the first
     /// `>` instead, so one stray quote cannot swallow the rest of the file.
-    private static func tagEnd(_ u: [Unicode.Scalar], from i: Int) -> Int? {
-        var j = i + 1
-        var quote: Unicode.Scalar? = nil
-        var lastNonSpace: Unicode.Scalar = "<"
-        while j < u.count {
-            let c = u[j]
-            if let q = quote {
-                if c == q { quote = nil; lastNonSpace = c }
-            } else if c == ">" {
-                return j + 1
-            } else if (c == "\"" || c == "'") && lastNonSpace == "=" {
-                quote = c
-            } else if !(c == " " || c == "\t" || c == "\n" || c == "\r" || c == "\u{0C}") {
-                lastNonSpace = c
+    ///
+    /// CHE-289: a scan that reaches the end of the file without a `>` is remembered. The scan
+    /// carries one of four states (no quote, no quote right after `=`, inside `"`, inside `'`),
+    /// and from a given position and state it always goes the same way, so a later tag that
+    /// reaches a remembered position in the same state stops there with the same outcome instead
+    /// of scanning to the end again. Each position and state is scanned to the end at most once.
+    private struct TagScanner {
+        /// Per position, two bits per state: 0 unknown, 1 reaches the end with no quote open,
+        /// 2 reaches the end inside a quote. Empty until the first scan reaches the end.
+        private var known: [UInt8] = []
+        /// The positions and states (`j * 4 + state`) of the scan in progress.
+        private var trail: [Int] = []
+        private var gt = Finder(">")
+        private let count: Int
+        init(count: Int) { self.count = count }
+
+        mutating func end(_ u: [Unicode.Scalar], from i: Int) -> Int? {
+            var j = i + 1
+            var state = 0   // 0 no quote, 1 no quote and the last non-space was `=`, 2 in `"`, 3 in `'`
+            var endsQuoted: Bool? = nil
+            trail.removeAll(keepingCapacity: true)
+            while j < u.count {
+                if !known.isEmpty {
+                    let k = (known[j] >> (state * 2)) & 3
+                    if k != 0 { endsQuoted = k == 2; break }
+                }
+                trail.append(j &* 4 &+ state)
+                let c = u[j]
+                if state >= 2 {
+                    if c == (state == 2 ? "\"" : "'") { state = 0 }
+                } else if c == ">" {
+                    return j + 1
+                } else if (c == "\"" || c == "'") && state == 1 {
+                    state = c == "\"" ? 2 : 3
+                } else if !(c == " " || c == "\t" || c == "\n" || c == "\r" || c == "\u{0C}") {
+                    state = c == "=" ? 1 : 0
+                }
+                j += 1
             }
-            j += 1
+            let quoted = endsQuoted ?? (state >= 2)
+            if known.isEmpty { known = [UInt8](repeating: 0, count: count) }
+            let bits: UInt8 = quoted ? 2 : 1
+            for e in trail { known[e >> 2] |= bits << ((e & 3) * 2) }
+            guard quoted, let g = gt.next(u, from: i + 1) else { return nil }
+            return g + 1
         }
-        guard quote != nil, let gt = u[(i + 1)...].firstIndex(of: ">") else { return nil }
-        return gt + 1
     }
 
     /// The tag name, lowercased: letters and digits after `<` or `</`.
@@ -368,7 +416,7 @@ public enum MarkupDecode {
                 // goes whole, as an RTF reader skips it (Neon N1-7). Only a short closed group
                 // that shows at most one character: a longer one keeps its text in the view, so
                 // this never hides more than one character.
-                if skip > 0, let end = groupEnd(u, from: i), end - i <= 256,
+                if skip > 0, let end = groupEnd(u, from: i, within: 256),
                    rtfText(String(String.UnicodeScalarView(u[i..<end]))).unicodeScalars.count <= 1 {
                     skip -= 1; i = end; continue
                 }
@@ -482,11 +530,14 @@ public enum MarkupDecode {
         return destinations.contains(String(String.UnicodeScalarView(u[(b + 1)..<j])))
     }
 
-    /// Just past the `}` that closes the group opening at `i`, or nil when it never closes. A
-    /// backslash takes the character after it, so `\{` and `\}` do not count.
-    private static func groupEnd(_ u: [Unicode.Scalar], from i: Int) -> Int? {
+    /// Just past the `}` that closes the group opening at `i`, or nil when it does not close
+    /// within `limit` characters (counting the braces). A backslash takes the character after it,
+    /// so `\{` and `\}` do not count. The scan stops at the limit (CHE-289), so a file of
+    /// unclosed groups is not scanned to the end once per `{`.
+    private static func groupEnd(_ u: [Unicode.Scalar], from i: Int, within limit: Int) -> Int? {
         var depth = 0, j = i
-        while j < u.count {
+        let stop = min(u.count, i + limit)
+        while j < stop {
             switch u[j] {
             case "\\": j += 2; continue
             case "{": depth += 1

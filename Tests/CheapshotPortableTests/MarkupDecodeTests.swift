@@ -286,4 +286,49 @@ final class MarkupDecodeTests: XCTestCase {
     func testRTFDestinationAfterARawNewline() {
         assertNoKey("{\\rtf1\\ansi{\n\\fonttbl{\\f0 Arial}}AKIA{\\b}IOSF\(Self.body)}", .rtf, keys: 1)
     }
+
+    // MARK: - unclosed openers (CHE-289)
+
+    /// Seconds `body` takes. Each input below reads in a few milliseconds when every closer is
+    /// looked for once; main rescanned to the end of the file for every unclosed opener, which
+    /// on these inputs is billions of comparisons (tens of seconds in debug). The bound sits far
+    /// from both, so a noisy runner cannot flip it.
+    private func seconds(_ body: () -> Void) -> Double {
+        let start = Date()
+        body()
+        return Date().timeIntervalSince(start)
+    }
+    private static let linearBound = 3.0
+
+    /// Every `<!--` with no closer anywhere after it: only the opener goes, and finding that out
+    /// takes one scan, not one per opener.
+    func testUnclosedCommentsReadInLinearTime() {
+        let src = String(repeating: "<!--", count: 20_000) + "AKIA"
+        var out = ""
+        let t = seconds { out = MarkupDecode.renderedText(src) }
+        XCTAssertEqual(out, "AKIA")
+        XCTAssertLessThan(t, Self.linearBound, "unclosed comments took \(t) s")
+    }
+
+    /// `<a` with no `>` after it is text, and so is a tag whose only `>` sits inside a closed
+    /// quoted value; either way the next `<a` must not scan to the end again.
+    func testUnclosedTagsReadInLinearTime() {
+        for unit in ["<a", "<a x=\">\""] {
+            let src = String(repeating: unit, count: 20_000)
+            var out = ""
+            let t = seconds { out = MarkupDecode.renderedText(src, separated: true) }
+            XCTAssertEqual(out, src)
+            XCTAssertLessThan(t, Self.linearBound, "\(unit) repeated took \(t) s")
+        }
+    }
+
+    /// `\u65{` with no `}`: each `{` is a fallback group only if it closes within 256
+    /// characters, so no `{` needs a scan past that.
+    func testRTFUnclosedFallbackGroupsReadInLinearTime() {
+        let src = "{\\rtf1 " + String(repeating: "\\u65{", count: 20_000)
+        var out = ""
+        let t = seconds { out = MarkupDecode.rtfText(src) }
+        XCTAssertEqual(out, String(repeating: "A", count: 20_000))
+        XCTAssertLessThan(t, Self.linearBound, "unclosed RTF groups took \(t) s")
+    }
 }
