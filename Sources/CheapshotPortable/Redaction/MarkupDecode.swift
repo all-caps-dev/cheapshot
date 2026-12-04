@@ -422,12 +422,15 @@ public enum MarkupDecode {
         var i = 0
 
         // Separated, a decoded character that is also the mark (a paragraph separator, U+2029,
-        // when the caller marks breaks with it) is written as the line break a reader shows
-        // there, so every mark in the view is one this function emitted and the bookmark count
-        // holds (Claude review of #198: one `\u8233?` turned the reader view off for the file).
-        let markScalars = separated ? Set(breakMark.unicodeScalars) : []
+        // when the caller marks breaks with it) stays a mark, so the joined view still joins
+        // across it as before, and it is counted as one, so every mark in the view is counted
+        // and the reader view still runs (Claude review of #198: one `\u8233?` turned the reader
+        // view off for the file).
+        let markScalar: Unicode.Scalar? = separated && breakMark.unicodeScalars.count == 1
+            ? breakMark.unicodeScalars.first : nil
         func put(_ c: Unicode.Scalar) {
-            out.append(markScalars.contains(c) ? "\n" : c)
+            out.append(c)
+            if c == markScalar { marks += 1 }
         }
         func emit(_ c: Unicode.Scalar) {
             if skip > 0 { skip -= 1; return }

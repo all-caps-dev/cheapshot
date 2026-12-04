@@ -368,6 +368,9 @@ final class MarkupDecodeTests: XCTestCase {
         assertNoKey("{\\rtf1\\ansi para\\u8233?x \(key)\\par}", .rtf, keys: 1)
         assertNoKey("{\\rtf1\\ansi para\\u8232?x \(key)\\par}", .rtf, keys: 1)
         assertNoKey("{\\rtf1\\ansi para\u{2029}x \(key)\\par}", .rtf, keys: 1)
+        // A separator inside a key still joins in the joined view (Fable review).
+        assertNoKey("{\\rtf1\\ansi x AKIA\\u8233?IOSF\(Self.body)\\par}", .rtf, keys: 1)
+        assertNoKey("{\\rtf1\\ansi x AKIA\u{2029}IOSF\(Self.body)\\par}", .rtf, keys: 1)
         assertNoKey("{\\rtf1\\ansi AKIA{\\*\\atrfstart 0}IOSF\(Self.body){\\*\\atrfend 0}\\par}", .rtf, keys: 1)
         assertNoKey("{\\rtf1\\ansi x AKIA{\\*\\atrfstart 0}{\\*\\atrfend 0}IOSF\(Self.body)\\par}", .rtf, keys: 1)
     }
