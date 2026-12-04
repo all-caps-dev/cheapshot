@@ -683,6 +683,40 @@ final class MetadataScrubJPEGTests: XCTestCase {
         }
     }
 
+    // CHE-183 / CHE-200: the redact lane's strip drops every ICC APP2, even the one whole profile
+    // plain `strip` keeps, so its output can go straight to `JPEGScanVerifier.verify` (which refuses
+    // APP2). Everything plain strip drops is still dropped; everything else is copied unchanged.
+    func testStripDroppingICCDropsTheKeptProfileAndNothingElse() throws {
+        func chunk(_ seq: UInt8, _ count: UInt8, _ body: [UInt8]) -> [UInt8] { J.seg(0xE2, J.iccID + [seq, count] + body) }
+        let cases: [(String, [[UInt8]])] = [
+            ("132-byte profile", [J.icc]),
+            ("4508-byte profile (gray)", [chunk(1, 1, J.iccProfile(4508))]),
+            ("8192-byte profile", [chunk(1, 1, J.iccProfile(8192))]),
+            ("profile between Exif and COM", [J.exif, J.icc, J.com]),
+            ("profile beside a bad chunk", [J.icc, chunk(0, 1, [0x42])]),
+            ("profile in 3 chunks (already dropped)", J.iccChunks(J.iccProfile(300), 3)),
+            ("MPF and FlashPix APP2", [J.mpf, J.flashpix]),
+            ("no APP2 at all", [J.exif, J.xmp]),
+        ]
+        for (label, segments) in cases {
+            let bytes = J.jpeg([J.jfif()] + segments)
+            let out = [UInt8](try S.strip(Data(bytes), keepingICC: false))
+            XCTAssertEqual(out, J.jpeg([J.jfif()]), label)
+            XCTAssertEqual(S.check(Data(out)), [], label)
+            XCTAssertNil(Data(out).range(of: Data(J.iccID)), label)
+            // Idempotent, and plain strip leaves the output alone.
+            XCTAssertEqual([UInt8](try S.strip(Data(out), keepingICC: false)), out, label)
+            XCTAssertEqual(stripped(out), out, label)
+        }
+        // keepingICC: true is plain strip.
+        let kept = J.jpeg([J.jfif(), J.icc])
+        XCTAssertEqual([UInt8](try S.strip(Data(kept), keepingICC: true)), kept)
+        XCTAssertEqual([UInt8](try S.strip(Data(kept))), kept)
+        // It throws on what plain strip throws on.
+        XCTAssertThrowsError(try S.strip(Data(J.jpeg([J.jfif()]) + [0x00]), keepingICC: false))
+        XCTAssertThrowsError(try S.strip(Data([0x89, 0x50, 0x4E, 0x47]), keepingICC: false))
+    }
+
     // Review of 05c1441, item 1: at most one DRI per file. ImageIO writes one; each extra DRI is
     // two free bytes, with no limit before.
     func testSecondRestartIntervalThrows() {
@@ -829,6 +863,12 @@ final class MetadataScrubJPEGTests: XCTestCase {
                     let hadICC = jpeg.range(of: Data(J.iccID)) != nil
                     if name != "sRGB" { XCTAssertTrue(hadICC, "\(label): ImageIO wrote no profile") }
                     XCTAssertEqual(out.range(of: Data(J.iccID)) != nil, hadICC, "\(label): ICC profile lost")
+                    // CHE-183: the redact lane's strip takes the profile out too, and nothing else.
+                    let noICC = try S.strip(jpeg, keepingICC: false)
+                    XCTAssertEqual(S.check(noICC), [], "\(label): no-ICC strip not clean")
+                    XCTAssertNil(noICC.range(of: Data(J.iccID)), "\(label): no-ICC strip kept a profile")
+                    XCTAssertEqual([UInt8](noICC), withoutAPP2([UInt8](out)), "\(label): no-ICC strip changed more than APP2")
+                    if !hadICC { XCTAssertEqual(noICC, out, "\(label): no profile, yet the output changed") }
                     let source = try XCTUnwrap(CGImageSourceCreateWithData(out as CFData, nil), label)
                     let decoded = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil), label)
                     XCTAssertEqual(decoded.width, w, label)
@@ -836,6 +876,19 @@ final class MetadataScrubJPEGTests: XCTestCase {
                 }
             }
         }
+    }
+
+    /// An independent oracle for `strip(_:keepingICC: false)`: the file with every APP2 segment
+    /// before the frame header removed, the rest copied unchanged.
+    private func withoutAPP2(_ b: [UInt8]) -> [UInt8] {
+        var out = Array(b[..<2])
+        var i = 2
+        while i + 4 <= b.count, b[i] == 0xFF, b[i + 1] != 0xDA, b[i + 1] != 0xC0, b[i + 1] != 0xC2 {
+            let end = i + 2 + (Int(b[i + 2]) << 8 | Int(b[i + 3]))
+            if b[i + 1] != 0xE2 { out += b[i..<end] }
+            i = end
+        }
+        return out + b[i...]
     }
 
     /// Pseudo-random pixels (a fixed LCG), so the encoder works as hard as on a real photo.

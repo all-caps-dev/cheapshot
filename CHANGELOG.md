@@ -43,6 +43,7 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 - The HashiCorp Vault token rule (`VAULT_TOKEN`) has golden cases, and a test fails when any built-in rule has none (audit P1 #8).
 - The Windows CI job now gates on the redact engine's per-suite floors (`scripts/check-redact-portable-tests.sh`), which had passed there while marked not gating; `scripts/check-workflows.sh` fails if that step goes back to `continue-on-error` (CHE-136).
 - CI now runs the end-to-end mask check (`scripts/check-mask.sh`) and checks that the plugin and MCP fake binaries match, which `scripts/check-phase3.sh` relied on (audit P1 #3, #7).
+- `MetadataScrubJPEG.strip(_:keepingICC: false)` drops every ICC APP2, including the one whole profile plain `strip` keeps (CHE-183, CHE-200). ImageIO writes a profile into every gray encode, and `JPEGScanVerifier.verify` refuses any APP2, so plain strip then verify refuses every gray encode; strip with `keepingICC: false` then verify accepts them. It only removes bytes, its output passes `check`, and `verify` still refuses any APP2. Plain `strip`, `check` and `JPEGExit.sealed` are unchanged: the exit still refuses a gray canvas by name (`jpeg:canvas`, CHE-187) and a candidate carrying an ICC profile (`jpeg:scan:icc`), and a new test pins the second. A test runs 140 real sRGB and gray encodes through the new strip and verify and checks the strip against an independent APP2-removal oracle.
 
 ### Ledger
 
