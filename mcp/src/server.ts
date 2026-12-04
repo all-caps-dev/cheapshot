@@ -250,13 +250,17 @@ export function createServer(): McpServer {
       const window = s.window_days !== undefined ? `last ${s.window_days} days` : "all time";
       // CHE-271: the headline is real savings. saved_real and percent_real leave out the text a
       // prompt hook adds beside a pasted image (the pixels still went to the model). A binary
-      // from before the split prints neither, so fall back to saved and percent.
-      const saved = s.saved_real ?? s.saved ?? 0;
-      const percent = s.percent_real ?? s.percent ?? 0;
+      // from before the split prints neither, so fall back to saved and percent. The two are taken
+      // as a pair: a binary with saved_real but not percent_real (CHE-94 without CHE-271) would
+      // otherwise pair a real count with an every-line rate, over rows that carry no split.
+      const real = s.saved_real !== undefined && s.percent_real !== undefined;
+      const saved = (real ? s.saved_real : s.saved) ?? 0;
+      const percent = (real ? s.percent_real : s.percent) ?? 0;
       // Mode and session rows follow the same rule, row by row: a binary from before the split
-      // prints rows without saved_real and percent_real, so each falls back on its own.
-      const rowSaved = (m: Record<string, unknown>) => Number(m.saved_real ?? m.saved ?? 0);
-      const rowPercent = (m: Record<string, unknown>) => Number(m.percent_real ?? m.percent ?? 0);
+      // prints rows without saved_real and percent_real, so each row falls back on its own.
+      const rowReal = (m: Record<string, unknown>) => m.saved_real !== undefined && m.percent_real !== undefined;
+      const rowSaved = (m: Record<string, unknown>) => Number((rowReal(m) ? m.saved_real : m.saved) ?? 0);
+      const rowPercent = (m: Record<string, unknown>) => Number((rowReal(m) ? m.percent_real : m.percent) ?? 0);
       let text = `cheapshot saved ${saved} tokens (${percent}%) over ${s.runs ?? 0} runs and ${s.inputs ?? 0} inputs, ${window}.`;
       // An older binary ignores --by-mode and prints no `modes`, so the split is reported only
       // when it is really there rather than asserted from the flag.

@@ -522,3 +522,16 @@ test("cheapshot_ledger mode and session rows report saved_real and percent_real 
     delete process.env.FAKE_RAW;
   }
 });
+
+// CHE-271: saved_real and percent_real are quoted only as a pair. A binary with the CHE-94 split
+// but not percent_real keeps the every-line pair, so the count and the rate describe the same lines.
+test("cheapshot_ledger text keeps saved and percent when the binary has saved_real but no percent_real", async () => {
+  process.env.FAKE_RAW = JSON.stringify({ runs: 31, inputs: 31, saved: 41200, percent: 85, saved_real: 30000, saved_alongside: 11200 });
+  try {
+    const c = await connected();
+    const r = (await c.callTool({ name: "cheapshot_ledger", arguments: {} })) as ToolResult;
+    assert.match(r.content[0].text ?? "", /^cheapshot saved 41200 tokens \(85%\)/);
+  } finally {
+    delete process.env.FAKE_RAW;
+  }
+});
