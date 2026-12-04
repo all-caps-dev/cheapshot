@@ -615,5 +615,7 @@ final class MarkupDecodeTests: XCTestCase {
         // A word with an escaped letter beside a destination (an escaped é in a title) reads whole
         // only in the separated view; the backstop must count it as shown (Fable review).
         noLeak("{\\rtf1\\ansi{\\info{\\title Caf\\'e9}{\\author Ren\\'e9 Dupont}} ID{\\b AKIA}IOSF\(Self.body)\\par}", .rtf, "IOSF\(Self.body)")
+        // An edit that writes a quote back as `&quot;` is not a new word (Fable review).
+        noLeak("<p><span>ID</span>AKIA<b></b>IOSF\(Self.body)\" is the key</p>", .markup, "IOSF\(Self.body)")
     }
 }

@@ -935,7 +935,10 @@ extension Redactor {
         // The split views' masks are in the source now; the views run again on it. Their counts
         // replace the first run's rendered counts, which counted finds the second run makes again.
         let again = redactMarkupViews(split.text, format: .markup)
-        guard again.text != pass.text, Self.showsNothingMasked(again.text, before: [pass.text, MarkupDecode.renderedText(pass.text),
+        // The result is read with its references decoded: the split views write a run back escaped
+        // (a `"` as `&quot;`), and an entity name is not a word a reader sees (Fable review).
+        guard again.text != pass.text, Self.showsNothingMasked(MarkupDecode.decodeReferencesToFixedPoint(again.text),
+                                                               before: [pass.text, MarkupDecode.renderedText(pass.text),
                                                                     MarkupDecode.decodeReferencesToFixedPoint(pass.text)]) else {
             return (pass.text, pass.report)
         }
