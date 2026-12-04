@@ -1347,6 +1347,45 @@ m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
 n=$(grep -c -- '--text' "$FAKE_LOG")
 case "$m" in *"Its error: "*) fail "error line over 4096 characters: shown after a cut: $m";; *"too long"*) pass "error line over 4096 characters: withheld";; *) fail "error line over 4096 characters: $m";; esac
 [ "$n" = 0 ] && pass "error line over 4096 characters: no redaction run" || fail "error line over 4096 characters: $n --text runs"
+# CHE-331: pin the boundary. A line of exactly 4096 characters is redacted and shown (capped at 300);
+# one of 4097 is withheld with no redaction run. "cheapshot: " is 11 characters.
+for len in 4096 4097; do
+  fresh
+  pad=$(printf 'y%.0s' $(seq 1 $((len - 11))))
+  o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR="cheapshot: $pad" run_hook 2>/dev/null)
+  m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
+  n=$(grep -c -- '--text' "$FAKE_LOG")
+  if [ "$len" = 4096 ]; then
+    case "$m" in *"Its error: cheapshot: yyy"*) pass "error line of 4096 characters: redacted and shown";; *) fail "error line of 4096 characters: $m";; esac
+    [ "$n" = 1 ] && pass "error line of 4096 characters: one redaction run" || fail "error line of 4096 characters: $n --text runs"
+  else
+    case "$m" in *"Its error: "*) fail "error line of 4097 characters: shown: $m";; *"too long"*) pass "error line of 4097 characters: withheld";; *) fail "error line of 4097 characters: $m";; esac
+    [ "$n" = 0 ] && pass "error line of 4097 characters: no redaction run" || fail "error line of 4097 characters: $n --text runs"
+  fi
+done
+# CHE-331: the unredacted error line sits in a private cheapshot-read.* folder while it is redacted,
+# so the sweep of old folders removes it if the hook is killed before its own cleanup, and the run
+# leaves no file behind when it ends normally.
+fresh
+o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR='cheapshot: cannot read /tmp/shot.png' run_hook 2>/dev/null)
+tf=$(sed -n 's/.*--text \(.*\)$/\1/p' "$FAKE_LOG" | head -n 1)
+case "$tf" in "$TMPDIR"/cheapshot-read.*/*) pass "error line: held in a private cheapshot-read folder";; *) fail "error line: temp file path $tf";; esac
+left=$(ls -A "$TMPDIR" | grep -v '^argv\.log$')
+[ -z "$left" ] && pass "error line: no temp file left after the run" || fail "error line: left in TMPDIR: $left"
+# CHE-331: deny() falls back to a fixed deny when jq fails, as ask() does: an empty reply would
+# let the Read through unredacted. The jq here fails only for the deny filter.
+jqbad=$(mktemp -d "$ROOT/jqbad.XXXXXX")
+cat > "$jqbad/jq" <<JQ
+#!/bin/sh
+for a in "\$@"; do case "\$a" in *'permissionDecision: "deny"'*) exit 1 ;; esac; done
+exec "$(command -v jq)" "\$@"
+JQ
+chmod +x "$jqbad/jq"
+fresh
+o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR='cheapshot: cannot read /tmp/shot.png' PATH="$jqbad:$fake:$PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null)
+denied "deny with a failing jq"
+r=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
+case "$r" in *"cheapshot allow"*|*"brew "*|*"CHEAPSHOT_PASSTHROUGH"*) fail "deny with a failing jq: model reason names a fix or bypass: $r";; "") fail "deny with a failing jq: no reason: $o";; *) pass "deny with a failing jq: model reason names no fix or bypass";; esac
 # An exit 2 from the redaction run for another reason is not taken as a pre-0.6.5 binary: no
 # retry without --all-rules (which would let a rules file switch built-in rules off), line withheld.
 fresh

@@ -139,12 +139,15 @@ hint() {
 }
 
 # A deny: $1 is what the model sees, $2 what the user sees.
+# If jq fails, a fixed deny goes out instead, as in ask() (CHE-331): an empty reply would let the
+# Read through. The user's full message is still on stderr.
 deny() {
   # A refused old mask entry (set in the allowlist loop) is explained on every deny path.
   dm="$2"; [ -n "${mask_note:-}" ] && dm="$dm $mask_note"
   echo "$dm" >&2
   jq -n --arg r "$1" --arg m "$dm" \
-    '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}, systemMessage: $m}'
+    '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}, systemMessage: $m}' \
+    || printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot could not read this file, so it was kept out. Tell the user; do not retry another way."},"systemMessage":"cheapshot: denied the Read; jq failed while writing the reason, so see the hook'"'"'s stderr for it."}'
 }
 
 # An ask (CHE-144): Claude Code shows the user $1 as a yes/no question; $2 is the user's message.
@@ -366,14 +369,16 @@ err_detail() {
     return 0
   fi
   ed_r=""
-  if ed_f=$(mktemp "$tmp/cheapshot-errline.XXXXXX"); then
+  # CHE-331: the unredacted line and the run's stderr go in a private cheapshot-read.* folder, so
+  # the sweep of old folders above removes them if the hook is killed before the rm below.
+  if ed_d=$(mktemp -d "$tmp/cheapshot-read.XXXXXX"); then
+    ed_f="$ed_d/line"; ed_e="$ed_d/err"
     printf '%s\n' "$ed_l" > "$ed_f"
-    ed_e="$ed_f.err"
     ed_r=$(bounded cheapshot --all-rules --no-ledger --text "$ed_f" 2>"$ed_e"); ed_rc=$?
     if [ "$ed_rc" = 2 ] && /usr/bin/grep -qx 'cheapshot: unknown option --all-rules' "$ed_e" 2>/dev/null; then
       ed_r=$(bounded cheapshot --no-ledger --text "$ed_f" 2>/dev/null); ed_rc=$?
     fi
-    rm -f "$ed_f" "$ed_e"
+    rm -rf "${ed_d:?}"
     [ "$ed_rc" = 0 ] || ed_r=""
     ed_r=$(printf '%s' "$ed_r" | tr -d '\000-\037\177' | cut -c 1-300)
   fi
