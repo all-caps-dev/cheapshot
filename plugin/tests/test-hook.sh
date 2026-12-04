@@ -1762,6 +1762,21 @@ for f in /tmp/shot.png /tmp/doc.pdf; do
   denied "shape check with a failing jq ($f)"
   case "$o" in *"as pixels"*) fail "shape check with a failing jq ($f): passed as pixels: $o";; *) pass "shape check with a failing jq ($f): not passed as pixels";; esac
 done
+# A jq killed (exit 137, an OOM) only on the real output, with the probe-style sample still fine,
+# must deny too (PR #172 second bot review).
+jqkill=$(mktemp -d "$ROOT/jqkill.XXXXXX")
+cat > "$jqkill/jq" <<JQ
+#!/bin/sh
+for a in "\$@"; do case "\$a" in '.results | type == "array"') in=\$(cat); case "\$in" in '{"results":[]}') printf '%s' "\$in" | exec "$(command -v jq)" "\$@" ;; esac; exit 137 ;; esac; done
+exec "$(command -v jq)" "\$@"
+JQ
+chmod +x "$jqkill/jq"
+for f in /tmp/shot.png /tmp/doc.pdf; do
+  fresh
+  o=$(input "$f" | PATH="$jqkill:$fake:$PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null)
+  denied "shape check with jq killed on the real output ($f)"
+  case "$o" in *"as pixels"*) fail "shape check with jq killed on the real output ($f): passed as pixels: $o";; *) pass "shape check with jq killed on the real output ($f): not passed as pixels";; esac
+done
 # Like the jq-missing branch: a failing path parse spares names the hook never reads, and
 # CHEAPSHOT_PASSTHROUGH=1 still lets an image through as pixels (pre-push review, CHE-396).
 fresh

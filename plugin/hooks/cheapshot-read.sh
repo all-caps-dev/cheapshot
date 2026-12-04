@@ -948,20 +948,26 @@ case "$code" in 124) out_of_time hook ;; 125) out_of_time binary ;; esac
 [ "$code" = 0 ] || failed "could not read $path (exit $code)."
 
 ed_none=1   # exit 0: stderr holds no error for err_detail to quote
-# A broken jq must deny, not reach failed, which passes a PDF as pixels outside strict mode (PR
-# #172 bot review). jq gives the same exit (5) for non-JSON input and for its own errors, so on
-# any error the same filter runs on a known-good sample: if that works, the binary's output was
-# bad (failed, as before); if it fails too, jq is broken and the Read is denied.
+# A jq error must deny, not reach failed, which passes a PDF as pixels outside strict mode (PR
+# #172 bot reviews). jq gives the same exit (5) for non-JSON input and for its own errors, and a
+# jq that fails on every input was already denied at the path parse, so what reaches here is an
+# error on this output: a kill (exit above 128, such as an OOM on a large result) denies; else a
+# second look at the same output decides: only output that is not a JSON object (exit 1 for a
+# non-object, 4 for empty, 5 for unparseable) counts as bad output and takes failed; an object
+# whose shape check errored, or a second error, is jq failing and denies.
 printf '%s' "$out" | jq -e '.results | type == "array"' >/dev/null 2>&1
-case $? in
-  0) ;;
-  1) failed "unreadable output for $path." ;;
-  *) printf '%s' '{"results":[]}' | jq -e '.results | type == "array"' >/dev/null 2>&1 \
-       && failed "unreadable output for $path."
-     deny "cheapshot read $path but could not check its output, so the Read was denied. Tell the user; do not retry another way." \
-          "cheapshot: jq failed while checking the read of $path, so the Read was denied."
-     exit 0 ;;
-esac
+sc=$?
+if [ "$sc" = 1 ]; then
+  failed "unreadable output for $path."
+elif [ "$sc" != 0 ]; then
+  if [ "$sc" -le 128 ]; then
+    printf '%s' "$out" | jq -e 'type == "object"' >/dev/null 2>&1
+    case $? in 1|4|5) failed "unreadable output for $path." ;; esac
+  fi
+  deny "cheapshot read $path but could not check its output, so the Read was denied. Tell the user; do not retry another way." \
+       "cheapshot: jq failed while checking the read of $path, so the Read was denied."
+  exit 0
+fi
 
 # CHE-396: empty text from a failing jq would pass a PDF or a blank-OCR image as pixels: deny.
 if ! text=$(printf '%s' "$out" | jq -r '[.results[] | .text // empty] | join("\n")' 2>/dev/null); then
