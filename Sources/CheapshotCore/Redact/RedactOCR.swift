@@ -14,8 +14,9 @@ struct RedactOCR {
     /// as unread, so a source that does not state it can never write a copy. Verify never calls it.
     var fast: (CGImage, Float) throws -> [OCRLine]? = { _, _ in nil }
 
-    /// `checked` reuses Masker's Vision source, so the OCR caller table (OCRCallerPinTests)
-    /// gains no new call site.
+    /// `checked` reuses Masker's Vision source, so it adds no row to the OCR caller table
+    /// (OCRCallerPinTests); `fast` is the one new row, "RedactOCR.swift fastLines fast". Each
+    /// read takes its own `ReadBudget`, as OCR's own wrappers do.
     static let live = RedactOCR(
         checked: Masker.OCRSource.vision.checked,
         scan: { try Masker.scan(in: $0, redactor: $1, minConfidence: $2, floorRead: true) },

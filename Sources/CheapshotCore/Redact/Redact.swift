@@ -244,10 +244,11 @@ extension Redact {
         //     own measure) is a line the accurate read missed: painted as low confidence;
         //   - the rules run over the fast lines' own text too, so a token the accurate passes
         //     misread with full confidence but the fast pass read right is painted.
-        // Not when the checked read of a screenshot is empty: that is #29's unread gate, and boxes
-        // from the fast read alone must not turn it into a written copy.
+        // Not when the checked read is empty on a screenshot-like or retried image: that is #29's
+        // unread gate (row 1, `RedactOutcome.unreadShape`, retried included since CHE-214), and
+        // boxes from the fast read alone must not turn it into a written copy.
         var boxes = first.boxes
-        if let fastRead, !(checked.screenshotLike && checked.lines.isEmpty) {
+        if let fastRead, !((checked.screenshotLike || checked.retried) && checked.lines.isEmpty) {
             boxes = Masker.dedupe(boxes + fastBoxes(fastRead, checked: checked.lines, redactor: redactor, floor: paintFloor,
                                                     width: width, height: height))
         }

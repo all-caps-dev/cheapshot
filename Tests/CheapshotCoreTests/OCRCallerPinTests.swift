@@ -50,15 +50,20 @@ final class OCRCallerPinTests: XCTestCase {
         "PDFSource.swift recognizeLayout unbanded",
         "VideoTranscriber.swift recognizeLayout unbanded",
         "WarmUp.swift recognizeLayoutChecked banded",         // `cheapshot warm`, built-in image only (#109 follow-up)
+        "RedactOCR.swift fastLines fast",                     // redact engine's fast probe (CHE-68)
     ]
 
     func testEveryOCRCallerIsInTheTable() throws {
-        let call = try NSRegularExpression(pattern: #"OCR\.(recognize\w*)\("#)
+        // The fast probes (`OCR.fastLines`, `OCR.fastBoxes`) are Vision reads too; they take no
+        // banding flag, so they are listed as "fast".
+        let call = try NSRegularExpression(pattern: #"OCR\.(recognize\w*|fast\w*)\("#)
         var found: [String] = []
         for (file, line) in try Self.codeLines() where file != "OCR.swift" {
             let ns = line as NSString
             for m in call.matches(in: line, range: NSRange(location: 0, length: ns.length)) {
-                found.append("\(file) \(ns.substring(with: m.range(at: 1))) \(line.contains("banded: false") ? "unbanded" : "banded")")
+                let name = ns.substring(with: m.range(at: 1))
+                let kind = name.hasPrefix("fast") ? "fast" : line.contains("banded: false") ? "unbanded" : "banded"
+                found.append("\(file) \(name) \(kind)")
             }
         }
         XCTAssertEqual(found.sorted(), Self.expected.sorted())

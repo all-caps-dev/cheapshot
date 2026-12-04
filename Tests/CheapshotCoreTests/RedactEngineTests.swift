@@ -560,6 +560,19 @@ final class RedactEngineTests: XCTestCase {
         XCTAssertEqual(calls.raw, 0)
     }
 
+    /// Same gate for a retried read that is not screenshot-like (row 1 keys on `retried` too,
+    /// CHE-214): a photo the accurate read left empty twice, where the fast probe saw a few lines
+    /// (too few to be thin), is unread. Boxes from the fast read alone must not make it a copy.
+    func testFastLinesDoNotOpenTheEmptyReadGateOnARetriedPhoto() throws {
+        let fast = [OCRLine(text: "index deploy", bbox: CGRect(x: 40, y: 20, width: 200, height: 12), confidence: 1),
+                    OCRLine(text: "token " + Self.fakeToken, bbox: Self.tokenBox.rect, confidence: 1)]
+        let calls = Calls()
+        let r = try run(try Self.png(try Self.canvas()),
+                        ocr: Self.stub(screenshotLike: false, retried: true, scans: [Self.none], fastLines: fast, calls: calls), calls: calls)
+        XCTAssertEqual(refusal(r)?.reason, .unread)
+        XCTAssertEqual(calls.raw, 0)
+    }
+
     /// The fast recognizer's own text goes through the rules too. A token the accurate read
     /// garbled (here, into plain words) but the fast read kept is painted.
     func testRuleMatchInTheFastReadIsPainted() throws {
