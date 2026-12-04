@@ -230,6 +230,31 @@ final class BandsTests: XCTestCase {
         XCTAssertEqual(m.alternates, [whole])
     }
 
+    /// The mirror order (CHE-223 review): band 0 reads the row as one line, band 1 as pieces whose
+    /// boxes sit a pixel above and below it. The pieces are decided together, in either order: one
+    /// beating the line and one not used to leave a bare value with no key on the page.
+    func testPiecesReadAfterTheWholeLineAreDecidedTogether() {
+        let imageHeight = 3 * h
+        let tops = Bands.plan(height: imageHeight)
+        XCTAssertEqual(tops[1], Bands.stride)
+        let whole = line("password=hunter2", y: 408, x: 40, width: 520)   // margin 96 in band 0
+        let key = line("password=", y: 407, x: 40, width: 280)            // margin 95 in band 1
+        let value = line("hunter2", y: 409, x: 340, width: 220)           // margin 97 in band 1
+        for pieces in [[key, value], [value, key]] {
+            let m = Bands.merge(whole: [], bands: [(top: tops[0], lines: [whole]), (top: tops[1], lines: pieces)],
+                                imageHeight: imageHeight)
+            XCTAssertEqual(m.lines, [whole], "\(pieces.map(\.text))")
+            XCTAssertEqual(m.alternates, pieces, "\(pieces.map(\.text))")
+        }
+        // Both pieces read farther from band 1's edges than the line was from band 0's: they
+        // replace it together, in band order, and the line is the alternate.
+        let key2 = line("password=", y: 410, x: 40, width: 280), value2 = line("hunter2", y: 411, x: 340, width: 220)
+        let m = Bands.merge(whole: [], bands: [(top: tops[0], lines: [whole]), (top: tops[1], lines: [key2, value2])],
+                            imageHeight: imageHeight)
+        XCTAssertEqual(m.lines, [key2, value2])
+        XCTAssertEqual(m.alternates, [whole])
+    }
+
     /// The image's own top and bottom are not seams: a line touching them is not cut.
     func testImageEdgesDoNotCut() {
         let imageHeight = 3 * h
