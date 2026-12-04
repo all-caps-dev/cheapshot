@@ -93,7 +93,9 @@ final class FFmpegExtractStubTests: XCTestCase {
     }
 
     /// A bad pts line in the middle keeps its slot, so later frames keep their own measured
-    /// times instead of shifting onto a neighbour's (CHE-412 pre-push review).
+    /// times instead of shifting onto a neighbour's (CHE-412 pre-push review). The gap takes the
+    /// previous measured time, so times never run backwards (frames are picked by scene change,
+    /// so an index is not seconds); a leading gap takes 0.
     func testBadPtsInMiddleKeepsLaterFramesAligned() throws {
         let stub = try makeStub("""
         #!/bin/sh
@@ -103,17 +105,19 @@ final class FFmpegExtractStubTests: XCTestCase {
         : > "$d/f_00002.jpg"
         : > "$d/f_00003.jpg"
         : > "$d/f_00004.jpg"
-        printf 'frame:0 pts:0 pts_time:0\\n'
-        printf 'frame:1 pts:0 pts_time:nan\\n'
-        printf 'frame:2 pts:0 pts_time:N/A\\n'
-        printf 'frame:3 pts:0 pts_time:12.5\\n'
+        : > "$d/f_00005.jpg"
+        printf 'frame:0 pts:0 pts_time:N/A\\n'
+        printf 'frame:1 pts:0 pts_time:10\\n'
+        printf 'frame:2 pts:0 pts_time:40\\n'
+        printf 'frame:3 pts:0 pts_time:nan\\n'
+        printf 'frame:4 pts:0 pts_time:90\\n'
         """)
         var warnings: [String] = []
         let source = FFmpegFrameSource(sceneThreshold: 0.3, warn: { warnings.append($0) })
         let frames = try source.extract(ffmpeg: stub.path, video: URL(fileURLWithPath: "/v.mp4"),
                                         into: tmp, maxFrames: 7)
-        XCTAssertEqual(frames.map { $0.0 }, [0, 1, 2, 12.5])
-        XCTAssertEqual(warnings.count, 1, "unmeasured frames are still reported")
+        XCTAssertEqual(frames.map { $0.0 }, [0, 10, 40, 40, 90])
+        XCTAssertEqual(warnings, ["cheapshot: 2 of 5 frames have no readable timestamp from ffmpeg; each takes the previous frame's time, or its index after the last timed frame"])
     }
 
     func testNonZeroExitKeepsLastSixStderrLines() throws {
