@@ -1102,4 +1102,36 @@ final class ImageEncoderTests: XCTestCase {
             XCTAssertEqual(try JPEGExit.sealed(out, canvas: canvas, quality: q), out, "quality \(quality)")
         }
     }
+
+    // MARK: - Diagnostic (CHE-66, temporary)
+
+    /// Temporary: prints the ImageIO property tree of a plain encode in every format, so a CI
+    /// runner on another macOS shows which key the allowlist refuses. Key names, value types and
+    /// numbers only; the canvas is synthetic. Removed once the key is known.
+    func testDiagnosticPrintsPropertyKeysOfEachFormat() throws {
+        func describe(_ value: Any, _ indent: String) -> [String] {
+            if let d = value as? [String: Any] {
+                return d.keys.sorted().flatMap { k -> [String] in
+                    ["\(indent)\(k): \(type(of: d[k]!))"] + describe(d[k]!, indent + "  ")
+                }
+            }
+            if let a = value as? [Any] { return a.enumerated().flatMap { ["\(indent)[\($0.offset)]: \(type(of: $0.element))"] + describe($0.element, indent + "  ") } }
+            if let n = value as? NSNumber { return ["\(indent)= \(n)"] }
+            return []
+        }
+        print("CS42DIAG macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
+        for transparent in [false, true] {
+            let canvas = try ImageEncoder.sRGBCanvas(try Self.canvas(transparent: transparent))
+            for format in Self.writable() {
+                let raw = try ImageEncoder.rawEncode(canvas, as: format, quality: RedactDefaults.quality)
+                let tag = "CS42DIAG \(format.rawValue) transparent=\(transparent)"
+                print("\(tag) violations=\(ImageMetadata.violations(in: raw, format: format, width: canvas.width, height: canvas.height))")
+                guard let src = CGImageSourceCreateWithData(raw as CFData, nil) else { print("\(tag) unreadable"); continue }
+                let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any] ?? [:]
+                for line in describe(props, "") { print("\(tag) image \(line)") }
+                let container = CGImageSourceCopyProperties(src, nil) as? [String: Any] ?? [:]
+                for line in describe(container, "") { print("\(tag) file \(line)") }
+            }
+        }
+    }
 }
