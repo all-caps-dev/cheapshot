@@ -482,4 +482,31 @@ final class MarkupDecodeTests: XCTestCase {
         assertNoKey("<p><span>ID</span>AKIA<b></b>IOSF\(Self.body)</p>\n<p><span>Key</span><span>ID</span>AKIA<b></b>IOSF\(Self.body)</p>",
                     .markup, keys: 2)
     }
+
+    // MARK: - RTF key glued to the word before a group (CHE-434, from the CHE-338 review), each leaked before its fix
+
+    /// A key whose first half is in a group glued to the word before it: separated, a destination
+    /// breaks it at the group; joined, it is glued to that word, where a rule anchored on a word
+    /// boundary finds nothing. With a space before the group it was already caught.
+    func testRTFKeyGluedToTheWordBeforeAGroup() {
+        for group in ["{\\footnote AKIA}", "{\\b AKIA}", "{\\*\\fldinst AKIA}", "{\\field{\\*\\fldinst AKIA}}",
+                      "{\\i AKIA}", "{\\annotation AKIA}", "{\\b\\i AKIA}"] {
+            assertNoKey("{\\rtf1\\ansi see\(group)IOSF\(Self.body)\\par}", .rtf, keys: 1)
+        }
+        assertNoKey("{\\rtf1\\ansi ID{\\b AK}IAIOSF\(Self.body)\\par}", .rtf, keys: 1)
+        XCTAssertEqual(Redactor().redactMarkup("{\\rtf1\\ansi ID{\\b AKIA}IOSF\(Self.body)\\par}", format: .rtf).text,
+                       "ID[AWS_KEY]\n")
+    }
+
+    /// The split views run with every other view: two glued keys in one file, a glued key beside
+    /// one only the joined view finds, and one beside a bookmark-split key (CHE-288), whose marks
+    /// the split views keep in place.
+    func testRTFGluedKeyBesideOtherSplitKeys() {
+        let glued = "ID{\\b AKIA}IOSF\(Self.body)"
+        assertNoKey("{\\rtf1\\ansi \(glued)\\par \(glued)\\par}", .rtf, keys: 2)
+        assertNoKey("{\\rtf1\\ansi see{\\footnote AKIA}IOSF\(Self.body) and \(glued)\\par}", .rtf, keys: 2)
+        assertNoKey("{\\rtf1\\ansi AKIA{\\footnote }IOSF\(Self.body)\\par \(glued)\\par}", .rtf, keys: 2)
+        assertNoKey("{\\rtf1\\ansi key AKIA{\\*\\bkmkstart _GoBack}{\\*\\bkmkend _GoBack}IOSF\(Self.body)\\par \(glued)\\par}",
+                    .rtf, keys: 2)
+    }
 }
