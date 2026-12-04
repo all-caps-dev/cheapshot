@@ -258,7 +258,7 @@ final class BandsTests: XCTestCase {
     /// CHE-397, the reverse of CHE-223: band 0 reads the row as one line first, then band 1 reads
     /// it as pieces whose margins straddle the line's (asserted below). The group rule decides
     /// them together: they replace the line only when every one beats it, so `secret` alone never
-    /// replaces `key=secret` and leaves `key=` off the page.
+    /// replaces `key=secret` and leaves `key=` off the page, whatever order the band lists them in.
     func testPiecesReadAfterTheOneLineReplaceItOnlyWhenEveryPieceBeatsIt() {
         let imageHeight = 3 * h
         let tops = Bands.plan(height: imageHeight)
@@ -271,19 +271,36 @@ final class BandsTests: XCTestCase {
         let secret = line("secret", y: whole.bbox.minY + 3, x: 260, width: 300)
         XCTAssertLessThan(margin1(key), margin0(whole))
         XCTAssertGreaterThan(margin1(secret), margin0(whole))
-        let m = Bands.merge(whole: [], bands: [(top: tops[0], lines: [whole]), (top: tops[1], lines: [key, secret])],
-                            imageHeight: imageHeight)
-        XCTAssertEqual(m.lines, [whole])
-        XCTAssertEqual(m.alternates, [key, secret])
+        func merge(_ pieces: [OCRLine]) -> (lines: [OCRLine], alternates: [OCRLine]) {
+            let m = Bands.merge(whole: [], bands: [(top: tops[0], lines: [whole]), (top: tops[1], lines: pieces)],
+                                imageHeight: imageHeight)
+            return (m.lines, m.alternates)
+        }
+        // Either order in the band: every piece's margin counts, not only the first one's.
+        for pieces in [[key, secret], [secret, key]] {
+            let m = merge(pieces)
+            XCTAssertEqual(m.lines, [whole], "\(pieces.map(\.text))")
+            XCTAssertEqual(m.alternates, pieces, "\(pieces.map(\.text))")
+        }
 
-        // Both pieces beat the one line: the pieces replace it, in their band's order.
+        // A tie is not a win: `key=` read exactly as far from band 1's edges as the line was from
+        // band 0's keeps the line, even though `secret` beats it.
+        let keyTie = line("key=", y: whole.bbox.minY + 2, x: 40, width: 200)
+        XCTAssertEqual(margin1(keyTie), margin0(whole))
+        let tie = merge([keyTie, secret])
+        XCTAssertEqual(tie.lines, [whole])
+        XCTAssertEqual(tie.alternates, [keyTie, secret])
+
+        // Both pieces beat the one line: the pieces replace it, in their band's order, which here
+        // is the reverse of reading order, so a merge that sorted them would fail.
         let key2 = line("key=", y: whole.bbox.minY + 3, x: 40, width: 200)
         let secret2 = line("secret", y: whole.bbox.minY + 4, x: 260, width: 300)
         XCTAssertGreaterThan(margin1(key2), margin0(whole))
-        let m2 = Bands.merge(whole: [], bands: [(top: tops[0], lines: [whole]), (top: tops[1], lines: [key2, secret2])],
-                             imageHeight: imageHeight)
-        XCTAssertEqual(m2.lines, [key2, secret2])
-        XCTAssertEqual(m2.alternates, [whole])
+        for pieces in [[key2, secret2], [secret2, key2]] {
+            let m2 = merge(pieces)
+            XCTAssertEqual(m2.lines, pieces, "\(pieces.map(\.text))")
+            XCTAssertEqual(m2.alternates, [whole], "\(pieces.map(\.text))")
+        }
     }
 
     /// The image's own top and bottom are not seams: a line touching them is not cut.
