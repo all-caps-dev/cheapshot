@@ -1138,6 +1138,16 @@ final class CookieChainTests: XCTestCase {
                        #"Cookie: a=[SECRET]; b="foo"; c=[SECRET]"#)
     }
 
+    /// Swift: a cue inside a JSON string does not read past the outer header's closing quote
+    /// (CHE-327). The `-d` payload after the header's `'` is outside the header and stays; a
+    /// pair inside the header after the value is still read.
+    func testJSONCueInsideAStringStopsAtTheHeaderQuote() {
+        XCTAssertEqual(redact(#"curl -H 'Cookie: a={"h":"Cookie: x"}' -d data={"k":"v"}"#),
+                       #"curl -H 'Cookie: a=[SECRET]' -d data={"k":"v"}"#)
+        XCTAssertEqual(redact(#"curl -H 'Cookie: a={"h":"Cookie: x"}; c={"sid":""# + S + #""}' -d data={"k":"v"}"#),
+                       #"curl -H 'Cookie: a=[SECRET]; c=[SECRET]' -d data={"k":"v"}"#)
+    }
+
     /// Swift: a close bracket that does not match its opener (`]` for `{`) never ends the value;
     /// it fails closed (PR #135 review, N1-2).
     func testJSONMismatchedBracketFailsClosed() {

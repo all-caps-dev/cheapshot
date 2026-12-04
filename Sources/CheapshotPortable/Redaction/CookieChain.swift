@@ -248,9 +248,13 @@ import Foundation
 ///          string literal), and after express's `j:` (cookie-parser's JSON cookie,
 ///          `prefs=j:{"sid":"<v>"}`), which is masked with it. 15c's test still reads from the
 ///          bracket, so `j:{}` stays.
-///       6. A value that runs past later cues leaves its own cue reading on to the first cue past
-///          the value: a cue inside a JSON string (`a={"h":"Cookie: "}; b="x"; c={...}`) never
-///          takes over the region with its own Q.
+///    f. Swallowed cues, in both readings (CHE-327; 15e.6 before it covered only the widened
+///       reading, and only up to the value's end). A value that runs past later cues leaves its
+///       own cue reading on to the first cue past the value, and a cue that starts inside a
+///       value an earlier cue read reads nothing: a cue inside a JSON string
+///       (`a={"h":"Cookie: "}; b="x"; c={...}`) never takes over the region with its own Q, and
+///       never reads past the header's closing quote
+///       (`-H 'Cookie: a={"h":"Cookie: x"}' -d data={...}` keeps the `-d` payload).
 ///
 /// Linear: one forward pass over the precomputed cue list. Rule 3 reads a name's end from a
 /// table built in one backward pass, so a run of cues with no space between them
@@ -271,8 +275,8 @@ import Foundation
 /// and reads its own disjoint regions the same way. Rule 15 walks each region forward and reads
 /// each JSON value once; a value that runs past the next cue moves that region's start to the
 /// value's end, so no unit is read again. Its two readings (15d) make that twice; 15e's tail
-/// and bracket stack are read in the same forward walk, and 15e.6 moves the region's end only
-/// forward.
+/// and bracket stack are read in the same forward walk, and 15f moves the region's end only
+/// forward and skips a swallowed cue without reading it.
 /// 13h lists a refused run's pieces once and judges at most one prefix per pair, only when its
 /// end moves past the last one's (each stop piece's cut worked out once); a prefix ends before
 /// the next pair's piece, so prefixes barely overlap and its verdicts read each unit a constant
@@ -465,15 +469,19 @@ public enum CookieChain {
 
     /// Swift: one reading of rule 15. Inside a cue's region, a pair whose value opens with `{`
     /// or `[` has that value masked whole, with no verdict. `pos` is the furthest unit a JSON
-    /// value reached; a value may run past the next cue's start, and the next region then
-    /// starts there, so every unit is read a constant number of times. `widened` (15e): a value
-    /// that runs past later cues leaves this cue reading on to the next cue past the value, so
-    /// a cue inside a JSON string (`a={"h":"Cookie: "}`) never takes over the region.
+    /// value reached; a value may run past later cues' starts, and this cue then reads on to the
+    /// first cue past the value while the cues it swallowed read nothing (15f), so a cue inside
+    /// a JSON string (`a={"h":"Cookie: "}`) never takes over the region or reads past its end.
+    /// Every unit is read a constant number of times.
     private static func jsonPass(_ u: [UInt16], _ cues: [Cue], widened: Bool) -> [NSRange] {
         let n = u.count
         var out: [NSRange] = []
         var pos = 0
         for (k, cue) in cues.enumerated() {
+            // 15f: a cue that starts inside a JSON value an earlier cue read (`a={"h":"Cookie: x"}`)
+            // reads nothing. The earlier cue read on past the value to its own region end, so this
+            // cue's own Q never carries the reading past that header's closing quote (CHE-327).
+            if cue.start < pos { continue }
             var next = k + 1
             var limit = next < cues.count ? cues[next].start : n
             var p = max(cue.end, pos)
@@ -490,12 +498,10 @@ public enum CookieChain {
                     }
                     p = e
                     pos = max(pos, e)
-                    if widened {
-                        // 15e: the cues the value swallowed read nothing (their regions end
-                        // before `pos`); this cue reads on to the first cue past the value.
-                        while next < cues.count, cues[next].start < p { next += 1 }
-                        limit = next < cues.count ? cues[next].start : n
-                    }
+                    // 15f: this cue reads on to the first cue past the value; the cues the
+                    // value swallowed are skipped above.
+                    while next < cues.count, cues[next].start < p { next += 1 }
+                    limit = next < cues.count ? cues[next].start : n
                     continue
                 }
                 p += 1
