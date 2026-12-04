@@ -1,10 +1,12 @@
 // Swift. `cheapshot redact` (CHE-75; redact engine plan P11, sections 3.11 and 4, fail-closed rules
-// 22 to 31; parity plan 4.1): the batch loop that turns each input into a redacted copy on disk.
+// 22 to 31; parity plan 4.1 and 4.2): the batch loop that turns each input into a redacted copy on disk.
 //
 // For each input, in the order given (a file given twice is done once):
-//   1. a missing file is failed/missing; a PDF is failed/unreadable (not built yet);
-//   2. OutputNaming plans the candidate names (base name, then -2 to -999);
-//   3. Redact.image runs the whole engine on the file's bytes, in the format the name says;
+//   1. a missing file is failed/missing;
+//   2. OutputNaming plans the candidate names (base name, then -2 to -999); a .pdf keeps .pdf;
+//   3. Redact.image runs the whole engine on the file's bytes, in the format the name says; a PDF
+//      goes to Redact.pdf instead (CHE-13), which draws each chosen page, redacts it as an image,
+//      and writes a new PDF of page pictures with no text layer, printing one progress line per page;
 //   4. a refusal is recorded and the loop moves on; a written result is published under the first
 //      candidate that is free (Redact.publish never replaces anything; a clash at that moment takes
 //      the next candidate under --on-clash suffix), or reported as would_write under --dry-run.
@@ -57,6 +59,10 @@ extension CLI {
         var image: Redact.Image? = nil
         /// The engine's refusal for refused rows.
         var refusal: Redact.Refusal? = nil
+        /// The PDF engine's result for written and would_write rows of a PDF input (CHE-13).
+        var pdf: Redact.PDFCopy? = nil
+        /// The PDF engine's refusal (which page, why) for refused rows of a PDF input.
+        var pdfRefusal: Redact.PDFRefusal? = nil
         /// The container written differs from the source's sniffed container (a WebP written as
         /// PNG, Q4). The file's extension plays no part: a PNG named pic.webp is not converted.
         var converted = false
@@ -108,6 +114,20 @@ extension CLI {
         options.quality = r.quality
         options.policy = .redact
 
+        // The PDF engine's settings (CHE-13, parity plan 4.2). An image input never reads them.
+        var pdfOptions = Redact.PDFOptions()
+        pdfOptions.minConfidence = opts.minConfidence   // the engine can only raise it (rule 6)
+        pdfOptions.dpi = r.dpi
+        pdfOptions.quality = r.pdfQuality
+        pdfOptions.maxPages = r.maxPages
+        pdfOptions.pages = r.pages
+        pdfOptions.policy = .redact
+        // One stderr line per page drawn, so a long PDF shows it is moving (parity plan 4.2):
+        // `cheapshot: report.pdf page 3 of 12`. Counts and the path only, never page text.
+        let pageProgress: (String, Int, Int) -> Void = { file, done, total in
+            warn(printable("cheapshot: \(file) page \(done) of \(total)") + "\n")
+        }
+
         // Every output this run has written (or, in a dry run, would write), by OutputNaming.key,
         // mapped to the input it came from, so a later input does not plan the same name (a dry
         // run has no file on disk to clash with). A name is claimed only once a copy lands there:
@@ -119,7 +139,8 @@ extension CLI {
         var rows: [RedactRow] = []
         for input in inputs {
             let row = redactOne(input, inputs: inputs, mode: mode, onClash: r.onClash, dryRun: r.dryRun,
-                                options: options, redactor: redactor, claimed: &claimed, created: &created)
+                                options: options, pdfOptions: pdfOptions, progress: pageProgress,
+                                redactor: redactor, claimed: &claimed, created: &created)
             rows.append(row)
             report(row, json: opts.json, dryRun: r.dryRun, say: say, warn: warn)
         }
@@ -130,9 +151,15 @@ extension CLI {
         let count = { (s: RedactRow.Status) in rows.filter { $0.status == s }.count }
         let written = count(.written), wouldWrite = count(.wouldWrite)
         let skipped = count(.skipped), failed = count(.failed), refused = count(.refused)
-        let made = rows.compactMap { $0.status == .written || $0.status == .wouldWrite ? $0.image : nil }
-        let boxes = made.reduce(0) { $0 + $1.boxes.count }
-        let redactions = made.reduce(0) { $0 + $1.report.total }
+        let madeRows = rows.filter { $0.status == .written || $0.status == .wouldWrite }
+        let made = madeRows.compactMap(\.image)
+        let madePDFs = madeRows.compactMap(\.pdf)
+        // A PDF copy has no per-rule counts, only boxes per page, so each painted box counts as one
+        // redaction. Its metadata is never carried over (the writer starts a new file), so it adds
+        // nothing to "metadata removed from".
+        let pdfBoxes = madePDFs.reduce(0) { $0 + Self.boxCount($1) }
+        let boxes = made.reduce(0) { $0 + $1.boxes.count } + pdfBoxes
+        let redactions = made.reduce(0) { $0 + $1.report.total } + pdfBoxes
         let withMetadata = made.filter { !$0.metadataFound.isEmpty }.count
 
 
@@ -143,7 +170,9 @@ extension CLI {
         // --via when set), except that its error line goes through `warn` too.
         if written > 0 && !opts.noLedger {
             let entry = LedgerEntry(mode: "redact", inputs: written, imageTokens: 0, textTokens: 0,
-                                    redactions: rows.filter { $0.status == .written }.reduce(0) { $0 + ($1.image?.report.total ?? 0) })
+                                    redactions: rows.filter { $0.status == .written }.reduce(0) {
+                                        $0 + ($1.image?.report.total ?? 0) + ($1.pdf.map(Self.boxCount) ?? 0)
+                                    })
             var line = Pipeline.ledgerEntry(entry, redacted: opts.redact)
             if let mark = opts.rulesMark { line.rulesOff = mark.disabled.count }
             if let id = opts.session, !id.isEmpty { line.session = id }
@@ -186,10 +215,38 @@ extension CLI {
         return 0
     }
 
+    /// Every box painted on every page of a PDF copy.
+    static func boxCount(_ copy: Redact.PDFCopy) -> Int { copy.pages.reduce(0) { $0 + $1.boxCount } }
+
+    /// One reason for a whole PDF copy, from its pages' reasons: masked when any page was painted,
+    /// else no_matches when any page had text that matched nothing, else no_text when any page had
+    /// no text, else blank (every page blank).
+    static func pdfReason(_ copy: Redact.PDFCopy) -> WrittenReason {
+        let reasons = Set(copy.pages.map(\.reason))
+        for r in [WrittenReason.masked, .noMatches, .noText] where reasons.contains(r) { return r }
+        return .blank
+    }
+
+    /// What the engine approved for one input: an image copy or a PDF copy (CHE-13).
+    enum Made {
+        case image(Redact.Image)
+        case pdf(Redact.PDFCopy)
+        /// The exact bytes publish writes and its check compares against.
+        var data: Data {
+            switch self {
+            case .image(let image): return image.data
+            case .pdf(let copy): return copy.data
+            }
+        }
+    }
+
     /// One input from start to end. Only `Redact.publish` writes, and only bytes the engine
-    /// returned as `.written` (rule 1).
+    /// returned as `.written` (rule 1). `progress` gets (file, pages done, pages selected) after each
+    /// page of a PDF.
     static func redactOne(_ input: URL, inputs: [URL], mode: OutputNaming.Mode, onClash: ClashPolicy, dryRun: Bool,
-                          options base: Redact.Options, redactor: Redactor,
+                          options base: Redact.Options, pdfOptions: Redact.PDFOptions = Redact.PDFOptions(),
+                          progress: @escaping (String, Int, Int) -> Void = { _, _, _ in },
+                          redactor: Redactor,
                           claimed: inout OutputNaming.Claims, created: inout [URL]) -> RedactRow {
         let file = input.path
         func failed(_ reason: String, _ message: String) -> RedactRow {
@@ -202,18 +259,16 @@ extension CLI {
         // directory a relative path was joined to) is refused before anything is read.
         guard !unsafePath(file) else { return failed("unsafe_path", unsafePathMessage) }
 
-        // 1. Missing, then PDF (parity plan 4.1).
+        // 1. Missing (parity plan 4.1).
         guard FileManager.default.fileExists(atPath: file) else { return failed("missing", "no such file") }
-        guard input.pathExtension.lowercased() != "pdf" else {
-            return failed("unreadable", "PDF redaction is not built yet")
-        }
 
         // 2. Names. Under skip and error only the base name is ever tried: it fails
         // collides_with_input when it is an input of the run (rule 24), and is claimed when an
         // earlier input of this run already wrote it. Under suffix, every candidate in order,
         // minus inputs and claimed names.
         let tries: [OutputNaming.Target]
-        switch OutputNaming.candidates(for: input, mode: mode, inputs: inputs, claimed: claimed, onClash: onClash) {
+        // `pdf: true`: a .pdf input is planned as a .pdf copy (CHE-13); every other type as before.
+        switch OutputNaming.candidates(for: input, mode: mode, inputs: inputs, claimed: claimed, onClash: onClash, pdf: true) {
         case .fail(let reason): return failed(reason.rawValue, namingMessage(reason))
         case .claimed(let target, let earlier):
             // An earlier input of this run wrote (or would write) this name. The engine is not
@@ -233,23 +288,44 @@ extension CLI {
         let folder = first.url.deletingLastPathComponent()
         if let problem = folderProblem(folder) { return failed("write", problem) }
 
-        // 3. The engine, writing the container the name says (so a .png name always holds a PNG).
-        var options = base
-        options.output = .fixed(first.format)
-        let result: Redact.Result
-        do { result = try Redact.image(url: input, redactor: redactor, options: options) }
-        catch let f as Redact.Failure { return failed(f.reason, f.description) }
-        catch { return failed("unreadable", "could not read the image") }
+        // 3. The engine. A PDF (by its name, as OutputNaming planned it) goes to the PDF engine,
+        // which refuses the whole file if any chosen page is refused. Anything else goes to the
+        // image engine, writing the container the name says (so a .png name always holds a PNG).
+        let image: Made
+        if first.isPDF {
+            let result: Redact.PDFResult
+            do {
+                result = try Redact.pdf(url: input, redactor: redactor, options: pdfOptions,
+                                        progress: { done, total in progress(file, done, total) })
+            }
+            catch let f as Redact.PDFFailure { return failed(f.reason, f.description) }
+            catch { return failed("unreadable", "could not read the PDF") }
+            switch result {
+            case .refused(let refusal):
+                var row = RedactRow(file: file, status: .refused, reason: refusal.reason.rawValue)
+                row.pdfRefusal = refusal
+                row.message = "page \(refusal.page): " + Output.redactRefusal(refusal.reason)
+                return row
+            case .written(let copy):
+                image = .pdf(copy)
+            }
+        } else {
+            var options = base
+            options.output = .fixed(first.format)
+            let result: Redact.Result
+            do { result = try Redact.image(url: input, redactor: redactor, options: options) }
+            catch let f as Redact.Failure { return failed(f.reason, f.description) }
+            catch { return failed("unreadable", "could not read the image") }
 
-        let image: Redact.Image
-        switch result {
-        case .refused(let refusal):
-            var row = RedactRow(file: file, status: .refused, reason: refusal.reason.rawValue)
-            row.refusal = refusal
-            row.message = Output.redactRefusal(refusal.reason)
-            return row
-        case .written(let written):
-            image = written
+            switch result {
+            case .refused(let refusal):
+                var row = RedactRow(file: file, status: .refused, reason: refusal.reason.rawValue)
+                row.refusal = refusal
+                row.message = Output.redactRefusal(refusal.reason)
+                return row
+            case .written(let written):
+                image = .image(written)
+            }
         }
 
         // 4. A dry run plans against the disk and stops; a real run publishes.
@@ -316,13 +392,20 @@ extension CLI {
         return clashRow(file, onClash: onClash, existing: base)
     }
 
-    /// A written or would_write row from the engine's image and the target it went to.
-    static func writtenRow(_ file: String, _ status: RedactRow.Status, _ image: Redact.Image,
+    /// A written or would_write row from the engine's copy and the target it went to.
+    static func writtenRow(_ file: String, _ status: RedactRow.Status, _ made: Made,
                            _ target: OutputNaming.Target, published: Redact.Published?) -> RedactRow {
-        var row = RedactRow(file: file, status: status, reason: image.reason.rawValue)
+        var row: RedactRow
+        switch made {
+        case .image(let image):
+            row = RedactRow(file: file, status: status, reason: image.reason.rawValue)
+            row.image = image
+            row.converted = image.converted   // the engine's view: written container vs sniffed source
+        case .pdf(let copy):
+            row = RedactRow(file: file, status: status, reason: pdfReason(copy).rawValue)
+            row.pdf = copy                    // a PDF in, a PDF out: never converted
+        }
         row.output = target.url.path
-        row.image = image
-        row.converted = image.converted   // the engine's view: written container vs sniffed source
         row.published = published
         return row
     }
@@ -515,6 +598,25 @@ extension CLI {
         var o: [String: Any] = ["file": row.file, "status": row.status.rawValue, "reason": row.reason]
         switch row.status {
         case .written, .wouldWrite:
+            if let copy = row.pdf {
+                // A PDF copy (parity plan 4.2): page facts and counts only, never page text.
+                if let out = row.output { o["output"] = out }
+                o["format"] = "pdf"
+                o["source_format"] = "pdf"
+                o["converted"] = false
+                o["page_count"] = copy.pageCount
+                o["pages_written"] = copy.pagesWritten
+                o["dpi"] = copy.dpi
+                o["page_encoding"] = "jpeg"   // each page is one JPEG picture (DCT), no text layer
+                o["pages"] = copy.pages.map { p -> [String: Any] in
+                    ["n": p.n, "box_count": p.boxCount, "layer_boxes": p.layerBoxes,
+                     "ocr_status": p.ocrStatus.rawValue, "blank": p.blank]
+                }
+                o["box_count"] = boxCount(copy)
+                o["bytes"] = row.published?.bytes ?? copy.data.count
+                o["sha256"] = row.published?.sha256 ?? copy.sha256
+                break
+            }
             guard let image = row.image else { break }
             if let out = row.output { o["output"] = out }
             o["format"] = image.format.rawValue
@@ -540,6 +642,7 @@ extension CLI {
             if let r = row.refusal {
                 o["retried"] = r.retried; o["screenshot_like"] = r.screenshotLike; o["rounds"] = r.rounds
             }
+            if let r = row.pdfRefusal { o["page"] = r.page; o["page_count"] = r.pageCount }
         case .skipped, .failed:
             o["error"] = row.message ?? row.reason
             if let out = row.output { o["output"] = out }
