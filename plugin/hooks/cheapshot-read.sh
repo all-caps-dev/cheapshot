@@ -823,9 +823,55 @@ if [ -z "$text" ]; then
   # Nothing recognised. For a PDF, or an image the binary says read empty without a retry (a
   # photo), there are no tokens to save and the pixels are the content: not a failure, so strict
   # mode lets it through too (documented), but it is still a pass-through and is recorded.
-  if [ "$is_pdf" = pdf ] || [ "$ocr" = blank ]; then
+  if [ "$is_pdf" = pdf ]; then
     note no_text
     echo "cheapshot: no text in $path, reading it as pixels." >&2
+    exit 0
+  fi
+  # CHE-464: a photo's pixels go to the agent, but never the original file, which carries its GPS
+  # position, camera and capture date. `cheapshot mask --out` re-encodes the pixels as a PNG with
+  # no metadata (painting any line its own read finds) into a private folder of ours, and the Read
+  # is pointed at that copy, as an allowed image is (updatedInput). Fail closed: no copy, no Read.
+  # Only a binary whose mask is safe to run (0.6.1 or later, $mask_ok above), and never on a .pdf
+  # name, which mask refuses. A binary older than 0.6.5 refuses --all-rules: run once more without.
+  if [ "$ocr" = blank ]; then
+    qpath=$(jq -rn --arg p "$cpath" '$p | @sh')
+    nocopy="cheapshot: no text in $path, but its pixels could not be copied without the file's metadata (location, camera, date), so the Read was denied."
+    if [ "$mask_ok" != 1 ]; then
+      deny "$path has no text, and cheapshot could not show its pixels without the file's metadata. Tell the user; do not retry another way." \
+           "$nocopy First update cheapshot (brew upgrade all-caps-dev/tap/cheapshot). To show the agent the pixels now, run in a terminal: cheapshot allow $qpath"
+      exit 0
+    fi
+    mrc=1 rd= pf=
+    if [ "$ext" != pdf ] && rd=$(mktemp -d "$tmp/cheapshot-read.XXXXXX"); then
+      stem=${b%.*}; [ -n "$stem" ] || stem=copy
+      pf="$rd/$stem.png" m_all=--all-rules
+      while :; do
+        m_err=$(bounded cheapshot mask ${m_all:+"$m_all"} --out "$pf" -- "$rpath" 2>&1 >/dev/null)
+        mrc=$?
+        if [ "$mrc" = 2 ] && [ -n "$m_all" ] && printf '%s\n' "$m_err" | /usr/bin/grep -qx 'cheapshot: unknown option --all-rules'; then
+          m_all=; continue
+        fi
+        break
+      done
+    fi
+    if [ "$mrc" = 0 ] && [ -f "$pf" ] && [ ! -L "$pf" ] && [ -s "$pf" ]; then
+      m="cheapshot: no text in $path; showing the agent a copy of its pixels with no location, camera or date metadata."
+      if ! printf '%s' "$input" | jq --arg f "$pf" --arg m "$m" \
+        '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "allow",
+          permissionDecisionReason: "cheapshot: no text found; the Read gets a copy of the pixels without the file metadata",
+          updatedInput: (.tool_input | .file_path = $f)}, systemMessage: $m}'; then
+        echo "cheapshot: could not hand over the copy; denied the Read instead of passing the original." >&2
+        printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot could not hand over a copy without the file metadata, so the Read was denied. Tell the user; do not retry another way."},"systemMessage":"cheapshot: could not hand over a copy without the file metadata, so the Read was denied instead of passing the original."}'
+      else
+        echo "$m" >&2
+        note no_text
+      fi
+      exit 0
+    fi
+    [ -n "$rd" ] && rm -rf "${rd:?}"
+    deny "$path has no text, and cheapshot could not show its pixels without the file's metadata. Tell the user; do not retry another way." \
+         "$nocopy To show the agent the pixels, run in a terminal: cheapshot allow $qpath"
     exit 0
   fi
   # Any other empty image result fails closed, in every mode: the pixels may hold a secret that

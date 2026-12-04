@@ -430,12 +430,75 @@ ocr_result() {
   printf '{"version":"%s","results":[{"file":"/tmp/shot.png","text":"%s","redactions":{},"image_tokens":1018,"text_tokens":%s,"lines":[],"ocr_status":%s,"retried":%s,"screenshot_like":%s%s}],"image_tokens":1018,"text_tokens":%s}' \
     "${OCR_VER:-0.6.1}" "$3" "${#3}" "$1" "$2" "${4:-true}" "$thin" "${#3}"
 }
+# CHE-464: the pixels are the content, but the original file also carries its GPS position, camera
+# and capture date, so the Read is pointed at a metadata-free copy (`cheapshot mask --out`, the
+# fake writes a fixed PNG-like file), never at the original. No copy means a deny.
+# photo_file <name>: a real file in this case's TMPDIR holding fake metadata strings.
+photo_file() {
+  ph="$T/$1"
+  printf 'FAKEJPEG Exif GPSLatitude FAKE-GPS-40.7N Make FakeCamModel9 DateTimeOriginal 2026:11:24\n' > "$ph"
+}
+# photo_copy <label>: $o allows the Read, and its file_path is a copy of $ph, not $ph, that
+# exists, is a regular file and holds none of the metadata strings.
+photo_copy() {
+  [ "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty')" = allow ] && pass "$1: allowed" || fail "$1: allowed: $o"
+  pc=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.updatedInput.file_path // empty')
+  [ -n "$pc" ] && [ "$pc" != "$ph" ] && pass "$1: the Read goes to a copy, not the original" || fail "$1: file_path: $pc"
+  [ -f "$pc" ] && [ ! -L "$pc" ] && pass "$1: the copy is a regular file" || fail "$1: copy missing: $pc"
+  grep -q -e 'FAKE-GPS' -e 'FakeCam' -e '2026:11:24' "$pc" 2>/dev/null && fail "$1: the copy carries the metadata" || pass "$1: the copy carries no metadata"
+  case "$pc" in "$TMPDIR"/cheapshot-read.*/*.png) pass "$1: the copy is a .png in a cheapshot-read folder";; *) fail "$1: copy path: $pc";; esac
+}
 fresh
+photo_file IMG_0001.jpg
 err=$(mktemp "$ROOT/err.XXXXXX")
-out=$(input /tmp/shot.png | FAKE_RAW="$(ocr_result '"empty"' false '' false)" run_hook 2>"$err"); code=$?
-[ "$code" = 0 ] && [ -z "$out" ] && pass "empty text (photo, not retried) passes through" || fail "empty text passes through (code=$code out=$out)"
-grep -qF 'cheapshot: no text in /tmp/shot.png, reading it as pixels.' "$err" && pass "empty text reported on stderr" || fail "empty text reported on stderr: $(cat "$err")"
+o=$(input "$ph" | FAKE_RAW="$(ocr_result '"empty"' false '' false)" run_hook 2>"$err")
+photo_copy "empty text (photo, not retried)"
+grep -qF "cheapshot: no text in $ph; showing the agent a copy of its pixels with no location, camera or date metadata." "$err" && pass "photo: user told on stderr" || fail "photo: stderr: $(cat "$err")"
+[ "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" = "cheapshot: no text in $ph; showing the agent a copy of its pixels with no location, camera or date metadata." ] && pass "photo: user told in systemMessage" || fail "photo: systemMessage: $o"
 grep -qx -- '--note-passthrough no_text' "$FAKE_LOG" && pass "empty text recorded in the ledger" || fail "empty text recorded: $(cat "$FAKE_LOG")"
+grep -q -- "^mask --all-rules --out $TMPDIR/cheapshot-read\..*/IMG_0001\.png -- $ph\$" "$FAKE_LOG" && pass "photo: copy made with cheapshot mask --all-rules --out" || fail "photo: mask argv: $(cat "$FAKE_LOG")"
+# Other Read fields are kept.
+fresh
+photo_file IMG_0002.jpg
+o=$(printf '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"%s","offset":3,"limit":9}}' "$ph" | FAKE_RAW="$(ocr_result '"empty"' false '' false)" run_hook 2>/dev/null)
+[ "$(printf '%s' "$o" | jq -c '.hookSpecificOutput.updatedInput | {offset, limit}')" = '{"offset":3,"limit":9}' ] && pass "photo: other Read fields are kept" || fail "photo: fields $o"
+# A binary older than 0.6.5 refuses --all-rules: the copy is made again without it.
+fresh
+photo_file IMG_0003.jpg
+o=$(input "$ph" | FAKE_OLD=1 FAKE_RAW="$(ocr_result '"empty"' false '' false)" run_hook 2>/dev/null)
+photo_copy "photo, binary without --all-rules"
+grep -q -- "^mask --out .* -- $ph\$" "$FAKE_LOG" && pass "photo, binary without --all-rules: mask run again without it" || fail "photo, old mask argv: $(cat "$FAKE_LOG")"
+# No copy, no Read: a failed mask, a mask that wrote nothing, or a binary whose mask can hand
+# back the unmasked image (older than 0.6.1) all deny, and nothing is recorded as a pass-through.
+photo_denied() {
+  # $1 label; $o holds the hook output
+  denied "$1"
+  r=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
+  m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
+  case "$m" in *"could not be copied without the file's metadata"*"cheapshot allow '$ph'"*) pass "$1: user told why and how to allow";; *) fail "$1: user message: $m";; esac
+  case "$r" in *"cheapshot allow"*|*"cheapshot mask"*|*"brew "*) fail "$1: model reason names a command: $r";; *) pass "$1: model reason names no command";; esac
+  grep -q -- '--note-passthrough' "$FAKE_LOG" && fail "$1: a deny is not a pass-through" || pass "$1: not recorded as a pass-through"
+  [ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.updatedInput.file_path // empty')" ] && pass "$1: no copy handed over" || fail "$1: copy handed over: $o"
+}
+fresh
+photo_file IMG_0004.jpg
+o=$(input "$ph" | FAKE_MASK_EXIT=1 FAKE_RAW="$(ocr_result '"empty"' false '' false)" run_hook 2>/dev/null)
+photo_denied "photo, mask fails"
+ls -d "$TMPDIR"/cheapshot-read.* >/dev/null 2>&1 && fail "photo, mask fails: copy folder left behind" || pass "photo, mask fails: copy folder removed"
+fresh
+photo_file IMG_0005.jpg
+o=$(input "$ph" | FAKE_MASK_NOFILE=1 FAKE_RAW="$(ocr_result '"empty"' false '' false)" run_hook 2>/dev/null)
+photo_denied "photo, mask exits 0 but writes no copy"
+fresh
+photo_file IMG_0006.jpg
+o=$(input "$ph" | OCR_VER=0.6.0 FAKE_RAW="$(OCR_VER=0.6.0 ocr_result '"empty"' false '' false)" run_hook 2>/dev/null)
+photo_denied "photo on a 0.6.0 binary"
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"brew upgrade all-caps-dev/tap/cheapshot"*) pass "photo on a 0.6.0 binary: user told to update";; *) fail "photo on a 0.6.0 binary: no update advice: $o";; esac
+grep -q '^mask' "$FAKE_LOG" && fail "photo on a 0.6.0 binary: mask must not run" || pass "photo on a 0.6.0 binary: mask not run"
+fresh
+photo_file IMG_0007.jpg
+o=$(input "$ph" | CHEAPSHOT_STRICT=1 FAKE_RAW="$(ocr_result '"empty"' false '' false)" run_hook 2>/dev/null)
+photo_copy "strict: photo"
 
 # 9d. NOV-160: OCR that is still empty after the cold-start retry must never fall through to the
 # pixel path. Deny in every mode, tell the user about `cheapshot allow` and `cheapshot mask`, and
@@ -557,9 +620,11 @@ o=$(input /tmp/shot.png | FAKE_RAW="$(ocr_result '"empty"' false '\n' false)" ru
 fresh
 o=$(input /tmp/shot.png | FAKE_RAW="$(ocr_result '"empty"' false '' null)" run_hook 2>/dev/null); denied "empty, not retried, screenshot_like null"
 fresh
-# No screenshot_like field at all (allowed absent): a photo still passes.
-o=$(input /tmp/shot.png | FAKE_RAW='{"version":"0.6.0","results":[{"file":"/tmp/shot.png","text":"","redactions":{},"image_tokens":1018,"text_tokens":0,"lines":[],"ocr_status":"empty","retried":false}],"image_tokens":1018,"text_tokens":0}' run_hook 2>/dev/null)
-[ -z "$o" ] && grep -qx -- '--note-passthrough no_text' "$FAKE_LOG" && pass "photo without screenshot_like still passes" || fail "photo without screenshot_like: $o"
+# No screenshot_like field at all (allowed absent): still a photo, so it gets the copy (CHE-464).
+photo_file IMG_0010.jpg
+o=$(input "$ph" | FAKE_RAW='{"version":"0.6.1","results":[{"file":"/tmp/shot.png","text":"","redactions":{},"image_tokens":1018,"text_tokens":0,"lines":[],"ocr_status":"empty","retried":false}],"image_tokens":1018,"text_tokens":0}' run_hook 2>/dev/null)
+photo_copy "photo without screenshot_like"
+grep -qx -- '--note-passthrough no_text' "$FAKE_LOG" && pass "photo without screenshot_like: recorded" || fail "photo without screenshot_like: $(cat "$FAKE_LOG")"
 # 9d-h. one field without the other: denied when empty
 fresh
 o=$(input /tmp/shot.png | FAKE_RAW='{"version":"0.6.0","results":[{"file":"/tmp/shot.png","text":"","image_tokens":1018,"text_tokens":0,"ocr_status":"empty"}],"image_tokens":1018,"text_tokens":0}' run_hook 2>/dev/null); denied "ocr_status without retried"
@@ -570,8 +635,9 @@ photo='{"file":"/tmp/a.png","text":"","image_tokens":1018,"text_tokens":0,"ocr_s
 blank='{"file":"/tmp/b.png","text":"","image_tokens":1018,"text_tokens":0,"ocr_status":"empty","retried":true,"screenshot_like":true}'
 okr='{"file":"/tmp/c.png","text":"hello","image_tokens":1018,"text_tokens":5,"ocr_status":"ok","retried":false,"screenshot_like":true}'
 fresh
-o=$(input /tmp/shot.png | FAKE_RAW="{\"results\":[$photo,$photo],\"image_tokens\":2036,\"text_tokens\":0}" run_hook 2>/dev/null)
-[ -z "$o" ] && pass "multi-result: all photos pass through" || fail "multi-result all photos: $o"
+photo_file IMG_0011.jpg
+o=$(input "$ph" | FAKE_RAW="{\"version\":\"0.6.1\",\"results\":[$photo,$photo],\"image_tokens\":2036,\"text_tokens\":0}" run_hook 2>/dev/null)
+photo_copy "multi-result: all photos"
 fresh
 o=$(input /tmp/shot.png | FAKE_RAW="{\"results\":[$photo,$blank],\"image_tokens\":2036,\"text_tokens\":0}" run_hook 2>/dev/null); denied "multi-result: photo plus blank-after-retry"
 fresh
@@ -835,6 +901,13 @@ o=$(input /tmp/x.pdf | CHEAPSHOT_STRICT=1 FAKE_RAW="$(ocr_result '""' true '')" 
 # screenshot_like true it is denied.
 fresh
 o=$(input /tmp/x.pdf | FAKE_RAW="$(ocr_result '"empty"' false '' true)" run_hook 2>/dev/null); denied "x.pdf with an image result, empty, screenshot_like"
+# CHE-464: a photo-shaped result on a x.pdf name is denied too: `cheapshot mask` refuses a .pdf
+# name, so there is no metadata-free copy to hand over, and the original is never passed.
+fresh
+photo_file x.pdf
+o=$(input "$ph" | FAKE_RAW="$(ocr_result '"empty"' false '' false)" run_hook 2>/dev/null)
+photo_denied "x.pdf with a photo-shaped image result"
+grep -q '^mask' "$FAKE_LOG" && fail "x.pdf photo: mask must not run on a .pdf name" || pass "x.pdf photo: mask not run"
 # 15b. a real PDF result (has .source.pages) that read empty keeps the PDF pass-through, in
 # default mode and in strict mode.
 fresh
