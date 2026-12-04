@@ -486,6 +486,81 @@ final class PipelineTests: XCTestCase {
         }
     }
 
+    // MARK: - symlinks are typed by their target (CHE-253)
+
+    func symlink(_ name: String, to target: URL) throws -> URL {
+        let link = tmp.appendingPathComponent(name)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+        return link
+    }
+
+    /// A link's own name says nothing about what it points at, so the type comes from the target,
+    /// through any chain of links.
+    func testKindOfASymlinkIsItsTargetsKind() throws {
+        let txt = try textFile("acct 12345678\n", "notes.txt")
+        let png = try pngFile(try textImage())
+        let pdf = try pdfFile(["acct 12345678"])
+        XCTAssertEqual(Pipeline.kind(ofPath: try symlink("fake.png", to: txt).path), .text)
+        XCTAssertEqual(Pipeline.kind(ofPath: try symlink("link.txt", to: png).path), .image)
+        XCTAssertEqual(Pipeline.kind(ofPath: try symlink("link-to-pdf", to: pdf).path), .pdf)
+        let hop = try symlink("hop.png", to: txt)
+        XCTAssertEqual(Pipeline.kind(ofPath: try symlink("chain.jpeg", to: hop).path), .text, "a chain resolves to the end")
+        // A path that is not a link still goes by its own name, existing or not.
+        XCTAssertEqual(Pipeline.kind(ofPath: tmp.appendingPathComponent("missing.png").path), .image)
+    }
+
+    /// shot.png -> notes.txt reads as text, not as an image that fails to decode.
+    func testReadOfALinkUsesTheTargetsReader() throws {
+        let txt = try textFile("mail \(Self.fakeMail)\n", "notes.txt")
+        guard case .text(let r) = try Pipeline.read(path: try symlink("shot.png", to: txt).path,
+                                                    redaction: .redact(Redactor()), minConfidence: 0.3) else {
+            return XCTFail("a link to a text file must dispatch to the text reader")
+        }
+        XCTAssertEqual(r.text, "mail [EMAIL]")
+        let pdf = try pdfFile(["acct 12345678 on page one"])
+        guard case .pdf = try Pipeline.read(path: try symlink("notes.md", to: pdf).path,
+                                            redaction: .redact(Redactor()), minConfidence: 0.3) else {
+            return XCTFail("a link to a PDF must dispatch to the PDF reader")
+        }
+    }
+
+    /// textFiles: false still keeps text out when the link's own name says image: the target is
+    /// text, so it goes to the image decoder and fails as unknown.
+    func testTextFilesOffStillRefusesTextBehindALink() throws {
+        let txt = try textFile("mail \(Self.fakeMail)\n", "secret.txt")
+        XCTAssertThrowsError(try Pipeline.read(path: try symlink("shot.png", to: txt).path, redaction: .redact(Redactor()),
+                                               minConfidence: 0.3, textFiles: false)) { error in
+            XCTAssertEqual(error as? Pipeline.ReadError, .unknownType)
+        }
+    }
+
+    /// Only a real link is resolved. A path that is not one keeps its own name, so a dot path
+    /// never borrows the extension of the directory it names (a folder called docs.md).
+    func testOnlyALinkIsResolved() throws {
+        let dir = tmp.appendingPathComponent("docs.md")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        XCTAssertNil(Pipeline.kind(ofPath: dir.path + "/."))
+        XCTAssertNil(Pipeline.kind(ofPath: dir.path + "/sub/.."))
+        XCTAssertNil(Pipeline.kind(ofPath: ""))
+    }
+
+    /// A relative link resolves against its own folder, and an image behind a .txt name goes to
+    /// the image reader, with text files on or off.
+    func testRelativeLinkAndAnImageBehindATextName() throws {
+        let txt = try textFile("acct 12345678\n", "rel-target.txt")
+        let rel = tmp.appendingPathComponent("rel.png")
+        try FileManager.default.createSymbolicLink(atPath: rel.path, withDestinationPath: txt.lastPathComponent)
+        XCTAssertEqual(Pipeline.kind(ofPath: rel.path), .text)
+        let png = try pngFile(try textImage())
+        let link = try symlink("photo-link.txt", to: png)
+        for textFiles in [true, false] {
+            guard case .image = try Pipeline.read(path: link.path, redaction: .redact(Redactor()),
+                                                  minConfidence: 0.3, textFiles: textFiles) else {
+                return XCTFail("a link to a PNG must dispatch to the image reader (textFiles: \(textFiles))")
+            }
+        }
+    }
+
     // MARK: - text size cap (CHE-252)
 
     /// A sparse file of `bytes` bytes: as big as the size check sees, nothing written to disk.
