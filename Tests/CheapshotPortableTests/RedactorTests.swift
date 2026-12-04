@@ -103,6 +103,15 @@ final class RedactorTests: XCTestCase {
         XCTAssertEqual(Redactor().redact("I sent Bearer \(pat).").text, "I sent Bearer [GITHUB_PAT].")
         XCTAssertEqual(Redactor().redact("tokens are sent as Bearer [RFC6750].").text, "tokens are sent as Bearer [RFC6750].")
         XCTAssertEqual(Redactor().redact("the bearer [token]x. Next").text, "the bearer [token]x. Next")
+        // PR #203 review: a placeholder in the middle of the token, or two of them.
+        XCTAssertEqual(Redactor().redact("send Bearer abcdefghijklmnop-\(pat)-tailSECRET99 now").text, "send [BEARER] now")
+        XCTAssertEqual(Redactor().redact("send Bearer xy-\(pat)-tailSECRET99 now").text, "send [BEARER] now")
+        XCTAssertEqual(Redactor().redact("send Bearer \(pat)-\(pat)-tailSECRET99 now").text, "send [BEARER] now")
+        XCTAssertEqual(Redactor().redact("send Bearer \(pat)-\(pat)-tailSECRET99 now").report.counts, ["BEARER": 1])
+        // A typed `[GITHUB_PAT]` in a tail must not cancel the count of a real hit still in the text.
+        let typed = Redactor().redact("Authorization: Bearer [GITHUB_PAT]-tailSECRET99 and \(pat)")
+        XCTAssertEqual(typed.text, "Authorization: [BEARER] and [GITHUB_PAT]")
+        XCTAssertEqual(typed.report.counts["GITHUB_PAT"], 1)
     }
 
     // Hex is a secret only with a keyword: a bare digest stays readable for code screenshots.
@@ -711,7 +720,10 @@ final class RedactorTests: XCTestCase {
             // A long token run, and (Fable re-review) a long `=` run after a token: an unbounded
             // `=*` kept one frame per `=` and failed the same way.
             for head in ["Authorization: Bearer " + String(repeating: "aB3/x+9Z", count: n / 8),
-                         "Authorization: Bearer abcdefghijklmnop" + String(repeating: "=", count: n)] {
+                         "Authorization: Bearer abcdefghijklmnop" + String(repeating: "=", count: n),
+                         // PR #203: the placeholder-absorbing BEARER rule reads the same runs.
+                         "Authorization: Bearer [GITHUB_PAT]-" + String(repeating: "aB3/x+9Z", count: n / 8),
+                         "Authorization: Bearer " + String(repeating: "aB3/x+9Z", count: n / 8) + "[GITHUB_PAT]x"] {
                 let out = Redactor().redact(head + "\nAuthorization: Bearer " + m).text
                 XCTAssertTrue(out.hasSuffix("\nAuthorization: [BEARER]"), "at \(n): \(out.suffix(60))")
             }

@@ -66,6 +66,8 @@ public struct Redactor {
     public func redact(_ input: String) -> (text: String, report: RedactionReport) {
         var text = input
         var report = RedactionReport()
+        // `[NAME]`s the input already had (user text), built only when an absorbing rule hits.
+        var typed: [String: Int]?
         // Early fence-free reading (see ``FenceTrack``): only when a custom rule could cross a
         // fence, so builtin-only redaction costs exactly what it did before. A rule's late hits
         // (``Rule/lateMatcher``) create the track below when there are any.
@@ -111,7 +113,8 @@ public struct Redactor {
                 }
             }
             if c.rule.absorbsPlaceholder {
-                for r in plainHits { Self.takeBackPlaceholders(in: text[r], report: &report) }
+                if !plainHits.isEmpty, typed == nil { typed = Self.placeholderCounts(in: input[...]) }
+                for r in plainHits { Self.takeBackPlaceholders(in: text[r], typed: &typed!, report: &report) }
             }
             Self.replace(plainHits, with: c.rule.name, in: &text, report: &report, track: &track)
         }
@@ -293,17 +296,32 @@ public struct Redactor {
     }
 
     /// Swift: for a ``Rule/absorbsPlaceholder`` hit, takes back one count for each `[NAME]` in
-    /// `covered` that the report has counted, as ``FenceTrack`` does for tokens a hit swallows.
-    /// A bracketed word no rule counted (user text) changes nothing.
-    private static func takeBackPlaceholders(in covered: Substring, report: inout RedactionReport) {
-        var rest = covered[...]
-        while let open = rest.firstIndex(of: "["), let close = rest[open...].firstIndex(of: "]") {
-            let n = String(rest[rest.index(after: open)..<close])
-            if let c = report.counts[n], c > 0 {
-                report.counts[n] = c == 1 ? nil : c - 1
+    /// `covered` that a rule placed, as ``FenceTrack`` does for tokens a hit swallows. A label
+    /// cannot tell a placed `[NAME]` from one the input already had, so each `[NAME]` the input
+    /// held (`typed`) is spent first and takes nothing back: a typed `[GITHUB_PAT]` in a tail
+    /// never cancels the count of a real hit still in the text (PR #203 review). The count can
+    /// stay one high, never go low. A bracketed word no rule counted changes nothing.
+    private static func takeBackPlaceholders(in covered: Substring, typed: inout [String: Int],
+                                             report: inout RedactionReport) {
+        for (n, k) in placeholderCounts(in: covered) {
+            let fromInput = min(k, typed[n, default: 0])
+            typed[n, default: 0] -= fromInput
+            if let c = report.counts[n], k - fromInput > 0 {
+                let left = c - min(c, k - fromInput)
+                report.counts[n] = left == 0 ? nil : left
             }
+        }
+    }
+
+    /// Swift: how many times each bracketed `[NAME]` appears in `s`.
+    private static func placeholderCounts(in s: Substring) -> [String: Int] {
+        var out: [String: Int] = [:]
+        var rest = s
+        while let open = rest.firstIndex(of: "["), let close = rest[open...].firstIndex(of: "]") {
+            out[String(rest[rest.index(after: open)..<close]), default: 0] += 1
             rest = rest[rest.index(after: close)...]
         }
+        return out
     }
 
     /// Swift: replaces each span in `hits` (sorted, not overlapping) with `[name]` and counts it
