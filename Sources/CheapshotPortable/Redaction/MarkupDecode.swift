@@ -421,9 +421,17 @@ public enum MarkupDecode {
         var highSurrogate: UInt32? = nil
         var i = 0
 
+        // Separated, a decoded character that is also the mark (a paragraph separator, U+2029,
+        // when the caller marks breaks with it) is written as the line break a reader shows
+        // there, so every mark in the view is one this function emitted and the bookmark count
+        // holds (Claude review of #198: one `\u8233?` turned the reader view off for the file).
+        let markScalars = separated ? Set(breakMark.unicodeScalars) : []
+        func put(_ c: Unicode.Scalar) {
+            out.append(markScalars.contains(c) ? "\n" : c)
+        }
         func emit(_ c: Unicode.Scalar) {
             if skip > 0 { skip -= 1; return }
-            out.append(c)
+            put(c)
         }
 
         while i < u.count {
@@ -490,10 +498,10 @@ public enum MarkupDecode {
                             highSurrogate = v
                         } else if (0xDC00...0xDFFF).contains(v), let hi = highSurrogate {
                             let full = 0x10000 + ((hi - 0xD800) << 10) + (v - 0xDC00)
-                            if let s = Unicode.Scalar(full) { out.append(s) }
+                            if let s = Unicode.Scalar(full) { put(s) }
                             highSurrogate = nil
                         } else if let s = Unicode.Scalar(v) {
-                            out.append(s); highSurrogate = nil
+                            put(s); highSurrogate = nil
                         }
                         skip = uc
                     case "bin" where hasParam:
@@ -555,7 +563,9 @@ public enum MarkupDecode {
 
     /// Whether the group opening at `i` is a Word bookmark anchor, `{\*\bkmkstart` or
     /// `{\*\bkmkend`: a destination whose text (the bookmark's name) a reader never shows, and
-    /// which Word writes inside a word wherever the cursor last was (`_GoBack`). Raw newlines are
+    /// which Word writes inside a word wherever the cursor last was (`_GoBack`). Word's comment
+    /// anchors, `{\*\atrfstart N}` and `{\*\atrfend N}`, sit inside a word the same way when a
+    /// comment covers part of it, so they count too (Claude review of #198). Raw newlines are
     /// skipped as ``opensDestination(_:at:)`` skips them.
     private static func opensBookmark(_ u: [Unicode.Scalar], at i: Int) -> Bool {
         var b = i + 1
@@ -563,11 +573,11 @@ public enum MarkupDecode {
         guard starts(u, at: b, with: "\\*") else { return false }
         b += 2
         while b < u.count, u[b] == "\r" || u[b] == "\n" { b += 1 }
-        guard starts(u, at: b, with: "\\bkmk") else { return false }
+        guard starts(u, at: b, with: "\\bkmk") || starts(u, at: b, with: "\\atrf") else { return false }
         var j = b + 1
         while j < u.count, isLetter(u[j]) { j += 1 }
         let word = String(String.UnicodeScalarView(u[(b + 1)..<j]))
-        return word == "bkmkstart" || word == "bkmkend"
+        return word == "bkmkstart" || word == "bkmkend" || word == "atrfstart" || word == "atrfend"
     }
 
     /// Just past the `}` that closes the group opening at `i`, or nil when it does not close
