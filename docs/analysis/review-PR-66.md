@@ -1,6 +1,6 @@
 # Review: PR #66 (f6e9736), mask: paint every line of a hit over several OCR lines
 
-Advisory review of merged PR [#66](https://github.com/all-caps-dev/cheapshot/pull/66), squash commit `f6e9736`. Line numbers below are from `f6e9736` unless marked "current tree"; the current tree is origin/main `e6b98f9`. This review changes no source or test file. It is not a substitute for `pre-push-review`.
+Advisory review of merged PR [#66](https://github.com/all-caps-dev/cheapshot/pull/66), squash commit `f6e9736`. Line numbers below are from `f6e9736` unless marked "current tree"; the current tree is `e6b98f9`, two commits behind origin/main `566127e3`; the cited files are unchanged between the two. This review changes no source or test file. It is not a substitute for `pre-push-review`.
 
 ## Summary
 

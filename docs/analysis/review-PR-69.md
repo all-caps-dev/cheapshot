@@ -2,7 +2,7 @@
 
 Reviewed commit: `b4a76878b387e907a2b5f65969ee41d166c17f84`, the squash merge of PR #69.
 Advisory review only; no source or test files were changed. Line numbers are from that commit
-unless marked "current tree", which means origin/main at `e6b98f94`.
+unless marked "current tree", which means the tree at `e6b98f94`, two commits behind origin/main `566127e3`; the cited files are unchanged between the two.
 
 ## Summary
 

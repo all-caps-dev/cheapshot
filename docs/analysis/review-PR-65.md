@@ -1,7 +1,7 @@
 # Review: PR #65 (b23bfca, CHE-143): keep CGContext bitmap memory alive across draws
 
 Advisory review only. Nothing in the commit touches `Sources`; it rewrites four test helpers.
-Line numbers are from the current tree (e6b98f94). The four helpers are unchanged since
+Line numbers are from the current tree (`e6b98f94`, two commits behind origin/main `566127e3`; the cited files are unchanged between the two). The four helpers are unchanged since
 b23bfca, so their cited lines (`MaskTests.swift:74-84`, `StripMetadataTests.swift:125-138`,
 `ImageLoaderTests.swift:52-61`, `LoaderDiffMeasurementTests.swift:149-158`) also match the
 commit's own tree. Other `MaskTests.swift` lines moved after b23bfca (`:251`, `:438`, `:465`,
