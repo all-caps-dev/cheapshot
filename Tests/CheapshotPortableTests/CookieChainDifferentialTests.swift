@@ -178,7 +178,8 @@ final class CookieChainDifferentialTests: XCTestCase {
                            " \\\n", "git checkout", "setRequestHeader('Cookie', '", "(\"Cookie\", \"", "'Cookie',`",
                            "\"cookie\",\"", "=' ", "=''", "=' '", "='\u{A0}", "'", "$",
                            " -b ^\"", "--cookie=", "')", "\")", "git checkout -b ", "'Cookie',\n '",
-                           " -sb '", " -sSLb ", " -b'", "CURL ", "=' abc,", "cart{1}=", " a:b="]
+                           " -sb '", " -sSLb ", " -b'", "CURL ", "=' abc,", "cart{1}=", " a:b=",
+                           " -bsid=", " -sSLbsid=", " && ", " | "]
         // CHE-180 and CHE-181: comma runs after a header and in an assignment, with URLs, paths,
         // padding, short pieces, runs past 13g's cap and past 4096 code points, and a lone
         // combining mark: a value that starts with one after its quote gets a range that starts

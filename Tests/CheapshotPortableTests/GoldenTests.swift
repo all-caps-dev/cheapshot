@@ -23,7 +23,7 @@ final class GoldenTests: XCTestCase {
         // A minimum, not an exact count: two PRs that each add a case and each bump an exact
         // number merge with no conflict and a wrong total. Raise it when you want a new case
         // guarded against deletion; testGoldenCaseNumbersAreUnique catches clashing numbers.
-        XCTAssertGreaterThanOrEqual(names.count, 68, "expected at least 68 golden cases, found \(names.count)")
+        XCTAssertGreaterThanOrEqual(names.count, 69, "expected at least 69 golden cases, found \(names.count)")
         let redactor = Redactor()
         for name in names {
             let input = try String(contentsOf: casesDir.appendingPathComponent(name), encoding: .utf8)
