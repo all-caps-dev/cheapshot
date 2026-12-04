@@ -130,8 +130,24 @@ case "$path" in /*) rpath="$path" ;; *) rpath="${cwd:-$PWD}/$path" ;; esac
 # component only, so a dotted folder (my.project/blob) is not mistaken for one.
 b="${path##*/}"; ext=
 case "$b" in *.*) ext=$(printf '%s' "${b##*.}" | tr 'A-Z' 'a-z') ;; esac
+# CHE-399: Read sniffs a name with no extension and sends image bytes as pixels (measured
+# 2026-12-04: an extensionless PNG, JPEG or GIF, link or not, came back as an image; a PDF came back
+# as text, and so did a .txt name over image bytes). The binary hands such a name to its image
+# decoder too (Pipeline.read), so $noext_img sends it down the image path: fail closed, no PDF
+# leniency. Only image magic counts, so a Makefile or README still passes untouched; head follows
+# a link, so an extensionless link is typed by its target's bytes. An unreadable or missing path
+# reads as nothing and passes: Read reports it. BMP's two-byte "BM" is left out, since plain text
+# can start with it.
+noext_img=
+if [ -z "$ext" ]; then
+  mg=$(head -c 12 "$rpath" 2>/dev/null | od -An -tx1 | tr -d ' \n')
+  case "$mg" in
+    89504e470d0a1a0a*|ffd8ff*|474946383761*|474946383961*|52494646????????57454250|49492a00*|4d4d002a*) noext_img=1 ;;
+    ????????66747970686569[63786d73]*|????????667479706d696631*|????????667479706d736631*|????????66747970686576[63]*) noext_img=1 ;;
+  esac
+fi
 # The same image types `cheapshot allow` strips (NOV-117), so an allowed HEIC is rewritten too.
-case "$ext" in png|jpg|jpeg|webp|gif|heic|heif|tif|tiff|bmp|pdf) ;; *) exit 0 ;; esac
+[ -n "$noext_img" ] || case "$ext" in png|jpg|jpeg|webp|gif|heic|heif|tif|tiff|bmp|pdf) ;; *) exit 0 ;; esac
 # CHE-253: the binary types a link by its target, so an image-named link to a .pdf-named file
 # (x.png -> big.pdf) is read as a PDF. $tgt_pdf gives it the page probe and the PDF budget, and
 # nothing else: the target's name says nothing sure about its bytes (a.pdf can hold a PNG), so
@@ -171,7 +187,14 @@ pdf_name=
 [ "$ext" = pdf ] && [ -z "$tgt_img" ] && pdf_name=1
 qp() { if [ -n "$tgt_img" ]; then jq -rn --arg p "$t" '$p | @sh'; else jq -rn --arg p "$cpath" '$p | @sh'; fi; }
 img_allow=" (This .pdf name links to an image, so the allow command above names the image itself: run it, then Read that path. An allow made through the .pdf name is not honoured.)"
-with_img_allow() { case "$1" in *"cheapshot allow "*) [ -n "$tgt_img" ] && { printf '%s%s' "$1" "$img_allow"; return; } ;; esac; printf '%s' "$1"; }
+noext_allow=" (This file has no extension, so cheapshot allow cannot strip its location and camera metadata and an allow for it is not honoured: copy it to a name ending .png or .jpg, allow that copy, and Read it.)"
+with_img_allow() {
+  case "$1" in *"cheapshot allow "*)
+    [ -n "$tgt_img" ] && { printf '%s%s' "$1" "$img_allow"; return; }
+    [ -n "$noext_img" ] && { printf '%s%s' "$1" "$noext_allow"; return; } ;;
+  esac
+  printf '%s' "$1"
+}
 if [ -n "$pdf_name" ] || [ -n "$tgt_pdf" ]; then budget=$pdf_budget; deadline=$((start + budget)); fi
 
 tmp="${TMPDIR:-/tmp}"
@@ -965,6 +988,9 @@ if [ "${stale:-0}" = 1 ] && [ -n "$tgt_img" ]; then
   # CHE-356: `cheapshot allow` on a .pdf name writes a plain entry (no stripped copy), whatever the
   # name links to, so a newer binary would loop too: point the user at the image itself.
   user_line="$user_line (The allow entry for this file was not honoured: an allow made through a .pdf name keeps the image's location and camera metadata.)"
+elif [ "${stale:-0}" = 1 ] && [ -n "$noext_img" ]; then
+  # CHE-399: the note itself comes from with_img_allow below.
+  user_line="$user_line (The allow entry for this file was not honoured.)"
 elif [ "${stale:-0}" = 1 ]; then
   user_line="$user_line (The allow entry for this file came from an older cheapshot binary and was not honoured; update cheapshot, then run allow again.)"
 fi

@@ -446,6 +446,55 @@ case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *upgrade*|*"ocr_
 fresh
 o=$(input /tmp/blank.png | FAKE_EMPTY_TEXT=1 run_hook 2>/dev/null)
 case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"brew upgrade"*) pass "empty legacy image keeps the upgrade advice";; *) fail "empty legacy image: $o";; esac
+# 8f. CHE-399: Claude Code's Read sniffs a name with no extension and sends image bytes as pixels
+# (measured 2026-12-04: an extensionless PNG, JPEG or GIF, link or not, came back as an image; a
+# .txt name over the same bytes came back as text, a .dat or .avif name was refused as binary).
+# So an extensionless name whose first bytes are an image's goes through the image rules, and one
+# that holds anything else (a Makefile, a text file, a PDF, which Read shows as text) still passes.
+noext() { fresh; printf "$2" > "$TMPDIR/$1"; }
+noext blob '\211PNG\r\n\032\nxxxxxxxx'
+o=$(input "$TMPDIR/blob" | FAKE_EXIT=1 run_hook 2>/dev/null); denied "binary failure, extensionless PNG"
+noext blob '\211PNG\r\n\032\nxxxxxxxx'
+input "$TMPDIR/blob" | run_hook >/dev/null 2>&1
+[ -s "$FAKE_LOG" ] && ! grep -q -- "--pages" "$FAKE_LOG" && pass "extensionless PNG is read by the binary as an image" || fail "extensionless PNG was not read: $(cat "$FAKE_LOG")"
+noext blob '\211PNG\r\n\032\nxxxxxxxx'
+o=$(input "$TMPDIR/blob" | PATH="$NOBIN_PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null); denied "missing binary, extensionless PNG"
+noext blob '\211PNG\r\n\032\nxxxxxxxx'
+o=$(input "$TMPDIR/blob" | FAKE_SLEEP=5 CHEAPSHOT_TEST_HOOK_BUDGET=1 run_hook 2>/dev/null); denied "spent budget, extensionless PNG"
+for mg in 'jpeg:\377\330\377\340xxxxxxxx' 'gif:GIF89axxxxxx' 'webp:RIFF\000\000\000\000WEBPVP8 ' 'tiff:II*\000xxxxxxxx' 'heic:\000\000\000\030ftypheicxxxx'; do
+  noext blob "${mg#*:}"
+  o=$(input "$TMPDIR/blob" | FAKE_EXIT=1 run_hook 2>/dev/null); denied "binary failure, extensionless ${mg%%:*}"
+done
+# A link with no extension to an image is sniffed through the link.
+fresh; printf '\211PNG\r\n\032\nxxxxxxxx' > "$TMPDIR/shot.png"; ln -s "$TMPDIR/shot.png" "$TMPDIR/blob"
+o=$(input "$TMPDIR/blob" | FAKE_EXIT=1 run_hook 2>/dev/null); denied "binary failure, extensionless link to an image"
+# `cheapshot allow` cannot strip a name with no extension, so its plain entry would hand over the
+# original with its metadata: not honoured, and the user is told what to do instead.
+noext blob '\211PNG\r\n\032\nxxxxxxxx'
+printf '%s\t%s\n' "$(( $(date +%s) + 300 ))" "$TMPDIR/blob" > "$TMPDIR/cheapshot-allow"
+o=$(input "$TMPDIR/blob" | run_hook 2>/dev/null); denied "plain allow entry, extensionless PNG"
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"no extension"*) pass "plain allow on an extensionless image: the user is told why";; *) fail "plain allow on an extensionless image: $o";; esac
+noext blob '\211PNG\r\n\032\nxxxxxxxx'
+m=$(input "$TMPDIR/blob" | FAKE_EXIT=1 run_hook 2>/dev/null | jq -r '.systemMessage // empty')
+case "$m" in *"no extension"*) pass "failure on an extensionless image: the allow hint explains the copy";; *) fail "failure on an extensionless image: $m";; esac
+case "$m" in *"brew upgrade"*|*"older cheapshot"*) fail "extensionless image: upgrade advice: $m";; *) pass "extensionless image: no upgrade advice";; esac
+# Anything else with no extension passes untouched, link or not.
+for body in 'all:\n\tmake build\n' 'BMW service notes\n' '%PDF-1.4\n%%EOF\n' ''; do
+  noext Makefile "$body"
+  out=$(input "$TMPDIR/Makefile" | run_hook 2>/dev/null); code=$?
+  [ "$code" = 0 ] && [ -z "$out" ] && [ ! -s "$FAKE_LOG" ] && pass "extensionless non-image passes ($(printf '%.6s' "$body"))" || fail "extensionless non-image entered the hook (code=$code out=$out)"
+done
+fresh; printf 'hello\n' > "$TMPDIR/notes.md"; ln -s "$TMPDIR/notes.md" "$TMPDIR/README"
+out=$(input "$TMPDIR/README" | run_hook 2>/dev/null)
+[ -z "$out" ] && [ ! -s "$FAKE_LOG" ] && pass "extensionless link to a text file passes" || fail "extensionless link to text: $out"
+# A missing or unreadable extensionless path passes: Read reports it.
+fresh
+out=$(input "$TMPDIR/nothere" | run_hook 2>/dev/null)
+[ -z "$out" ] && [ ! -s "$FAKE_LOG" ] && pass "missing extensionless path passes" || fail "missing extensionless path: $out"
+# A text-named link to an image still passes: Read shows it as text (measured above), not pixels.
+fresh; printf '\211PNG\r\n\032\nxxxxxxxx' > "$TMPDIR/shot.png"; ln -s "$TMPDIR/shot.png" "$TMPDIR/notes.txt"
+out=$(input "$TMPDIR/notes.txt" | run_hook 2>/dev/null)
+[ -z "$out" ] && [ ! -s "$FAKE_LOG" ] && pass "text-named link to an image passes (Read shows it as text)" || fail "text-named link to an image: $out"
 # 9. binary failure on an image: denied in default mode too (NOV-160), the reason and the fix on
 # stderr and in the systemMessage, nothing recorded as a pass-through
 fresh
