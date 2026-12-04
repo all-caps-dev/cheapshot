@@ -113,7 +113,12 @@ fi
 # deny. A PDF is denied in every mode here, not only strict: jq works, so it would have been read.
 if ! path=$(printf '%s' "$input" | jq -r '.tool_input.file_path // empty'); then
   [ "${CHEAPSHOT_PASSTHROUGH:-0}" = "1" ] && exit 0
-  if printf '%s' "$input" | /usr/bin/grep -Eiq '"file_path" *: *"([^"\\]|\\.)*\.(png|jpe?g|webp|gif|heic|heif|tiff?|bmp|pdf)"'; then
+  # Byte-wise (LC_ALL=C, so a non-UTF-8 name still matches and case folding is ASCII), with any
+  # JSON whitespace around the colon and line breaks flattened. Only a clean no-match (exit 1)
+  # passes: a grep error denies too (Neon review).
+  printf '%s' "$input" | LC_ALL=C tr '\r\n\t' '   ' \
+    | LC_ALL=C /usr/bin/grep -Eiq '"file_path"[[:space:]]*:[[:space:]]*"([^"\\]|\\.)*\.(png|jpe?g|webp|gif|heic|heif|tiff?|bmp|pdf)"'
+  if [ $? -ne 1 ]; then
     echo "cheapshot: jq failed while reading the hook input, so the Read was denied." >&2
     printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot could not parse this Read, so it was denied. Tell the user; do not retry another way."},"systemMessage":"cheapshot: jq failed while reading the hook input, so the Read was denied. See the hook'"'"'s stderr."}'
   fi
@@ -173,9 +178,13 @@ deny() {
   # A refused old mask entry (set in the allowlist loop) is explained on every deny path.
   dm="$2"; [ -n "${mask_note:-}" ] && dm="$dm $mask_note"
   echo "$dm" >&2
-  jq -n --arg r "$1" --arg m "$dm" \
-    '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}, systemMessage: $m}' \
-    || printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot denied this Read, but its reason could not be written. Tell the user."},"systemMessage":"cheapshot: denied the Read; jq failed while writing the reason, so see the hook'"'"'s stderr for it."}'
+  # Buffered, so a jq that fails part-way prints none of its output before the fixed deny, and an
+  # empty reply never stands in for one (Neon review).
+  if dr=$(jq -n --arg r "$1" --arg m "$dm" \
+    '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}, systemMessage: $m}') \
+    && [ -n "$dr" ]; then printf '%s\n' "$dr"
+  else printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot denied this Read, but its reason could not be written. Tell the user."},"systemMessage":"cheapshot: denied the Read; jq failed while writing the reason, so see the hook'"'"'s stderr for it."}'
+  fi
 }
 
 # An ask (CHE-144): Claude Code shows the user $1 as a yes/no question; $2 is the user's message.
