@@ -106,7 +106,8 @@ public enum OutputNaming {
     /// Rule 23: a name that is empty, `.` or `..`, or holds `/`, NUL, any other control character
     /// (C0, DEL, C1), a Unicode line or paragraph separator, a bidi override or isolate, one of the
     /// deprecated format controls (U+206A to U+206F), a tag character (U+E0000 to U+E007F) or a
-    /// variation selector (U+FE00 to U+FE0F, U+E0100 to U+E01EF), is refused outright. So are `\` and `:`, which are a path separator and a drive or
+    /// variation selector (U+FE00 to U+FE0F, U+E0100 to U+E01EF, and the Mongolian free variation
+    /// selectors U+180B to U+180D and U+180F), is refused outright. So are `\` and `:`, which are a path separator and a drive or
     /// alternate-data-stream marker on Windows.
     ///
     /// The bidi overrides and isolates (U+202A to U+202E, U+2066 to U+2069) reorder or hide the
@@ -118,7 +119,9 @@ public enum OutputNaming {
     /// flag emoji are U+1F3F4 plus tag characters, and those are accepted (CHE-274). The 256
     /// variation selectors can spell any byte just as invisibly, so they are refused too, except a
     /// single U+FE0E or U+FE0F right after an emoji (`emojiPresentationSelectorScalars`), which is
-    /// how a red heart or a keycap is spelled (CHE-348). Every other format
+    /// how a red heart or a keycap is spelled, and a single Mongolian free variation selector right
+    /// after a Mongolian letter (`mongolianVariationSelectorScalars`), which picks a letter's
+    /// written form (CHE-348). Every other format
     /// character (General_Category Cf) is accepted (CHE-138, Ryan's pick A): none forges a line or
     /// overrides the direction of a run, and the real cases are a zero-width joiner in a joined
     /// emoji, a zero-width non-joiner in Persian script and the byte order mark. The direction
@@ -140,7 +143,8 @@ public enum OutputNaming {
     /// control character (C0, DEL, C1), a bidi override or isolate (U+202A to U+202E, U+2066 to
     /// U+2069), a deprecated format control (U+206A to U+206F), a tag character (U+E0000 to
     /// U+E007F) outside an RGI flag tag sequence, or a variation selector (U+FE00 to U+FE0F,
-    /// U+E0100 to U+E01EF) other than one U+FE0E or U+FE0F after an emoji. A control character could forge a `wrote:` or ledger line, a bidi character could
+    /// U+E0100 to U+E01EF, U+180B to U+180D, U+180F) other than one U+FE0E or U+FE0F after an
+    /// emoji or one Mongolian selector after a Mongolian letter. A control character could forge a `wrote:` or ledger line, a bidi character could
     /// reorder the text printed around it, and the last three are invisible. Other format characters
     /// (Cf) are accepted, so a joined emoji's U+200D, a U+200C or a U+FEFF does not make a file
     /// unredactable (CHE-138). The same per-scalar rule is what `isBadName` uses.
@@ -149,10 +153,13 @@ public enum OutputNaming {
     }
 
     /// True when a scalar of `text` is refused by `isRefusedScalar` or by `extra`, leaving out the
-    /// tag characters of each RGI flag tag sequence and each emoji presentation selector.
+    /// tag characters of each RGI flag tag sequence, each emoji presentation selector and each
+    /// Mongolian free variation selector after a Mongolian letter.
     static func containsRefusedScalar(_ text: String, extra: (Unicode.Scalar) -> Bool) -> Bool {
         let scalars = Array(text.unicodeScalars)
-        let allowed = flagTagSequenceScalars(scalars).union(emojiPresentationSelectorScalars(scalars))
+        let allowed = flagTagSequenceScalars(scalars)
+            .union(emojiPresentationSelectorScalars(scalars))
+            .union(mongolianVariationSelectorScalars(scalars))
         return scalars.indices.contains { i in
             extra(scalars[i]) || (isRefusedScalar(scalars[i]) && !allowed.contains(i))
         }
@@ -166,14 +173,40 @@ public enum OutputNaming {
     /// letter, the second of a run, the CJK and math selectors U+FE00 to U+FE0D, and the whole
     /// supplementary block U+E0100 to U+E01EF. With 256 of them a name could carry any byte
     /// unseen (Fable's PR #151 review). Emoji=Yes includes the ASCII digits, `#` and `*` (keycap
-    /// bases), so a selector after one of those is accepted: three states per visible character
-    /// (none, U+FE0E, U+FE0F), about 1.6 bits, against eight per selector without the rule.
+    /// bases), which render as plain text unless the keycap mark U+20E3 follows, so after one of
+    /// those the selector is accepted only when U+20E3 comes next: otherwise a run of digits could
+    /// carry three invisible states (none, U+FE0E, U+FE0F) per digit (Neon's review). Each other
+    /// emoji still has those three states, at most about 1.6 bits per visible emoji.
     static func emojiPresentationSelectorScalars(_ scalars: [Unicode.Scalar]) -> Set<Int> {
         var out = Set<Int>()
         for i in scalars.indices.dropFirst() where scalars[i].value == 0xFE0E || scalars[i].value == 0xFE0F {
-            if scalars[i - 1].properties.isEmoji { out.insert(i) }
+            let base = scalars[i - 1]
+            guard base.properties.isEmoji else { continue }
+            let isKeycapBase = base.value == 0x23 || base.value == 0x2A || (0x30...0x39).contains(base.value)
+            if isKeycapBase && !(i + 1 < scalars.count && scalars[i + 1].value == 0x20E3) { continue }
+            out.insert(i)
         }
         return out
+    }
+
+    /// The indices of the Mongolian free variation selectors (U+180B to U+180D, U+180F) that pick
+    /// a letter's written form (CHE-348, Neon's review): one right after a Mongolian letter
+    /// (U+1820 to U+1878, and the Todo, Sibe, Manchu and Ali Gali letters U+1880 to U+18AA), which
+    /// is how Mongolian names are spelled. They are Variation_Selector=Yes and invisible, so a run
+    /// of them, or one after anything else, would carry two hidden bits each and stays refused.
+    static func mongolianVariationSelectorScalars(_ scalars: [Unicode.Scalar]) -> Set<Int> {
+        var out = Set<Int>()
+        for i in scalars.indices.dropFirst() where isMongolianFreeVariationSelector(scalars[i]) {
+            switch scalars[i - 1].value {
+            case 0x1820...0x1878, 0x1880...0x18AA: out.insert(i)
+            default: break
+            }
+        }
+        return out
+    }
+
+    static func isMongolianFreeVariationSelector(_ scalar: Unicode.Scalar) -> Bool {
+        (0x180B...0x180D).contains(scalar.value) || scalar.value == 0x180F
     }
 
     /// The indices of the tag characters that belong to an RGI flag tag sequence (CHE-274):
@@ -212,6 +245,7 @@ public enum OutputNaming {
         case 0x206A...0x206F: return true                     // deprecated format controls
         case 0xE0000...0xE007F: return true                   // the tag block
         case 0xFE00...0xFE0F, 0xE0100...0xE01EF: return true  // variation selectors (CHE-348)
+        case 0x180B...0x180D, 0x180F: return true             // Mongolian free variation selectors (CHE-348)
         default: return false
         }
     }

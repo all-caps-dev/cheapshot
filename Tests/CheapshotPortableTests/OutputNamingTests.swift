@@ -738,12 +738,31 @@ final class OutputNamingTests: XCTestCase {
             "\u{200D}\u{FE0F}",                  // after a joiner, not an emoji
             "x\u{FE0F}",                         // after a letter
             "\u{1F3F4}\u{FE0F}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}", // still refused (CHE-274)
+            "2\u{FE0F}0\u{FE0E}2\u{FE0F}6",    // keycap bases with no U+20E3 after (Neon's review)
+            "#\u{FE0F}",                        // a keycap base and selector at the end
+            "*\u{FE0E}x",                       // a keycap base, selector, then a letter
+            "\u{1820}\u{180B}\u{180C}",         // a run of Mongolian selectors after a letter
+            "x\u{180B}",                        // a Mongolian selector after a Latin letter
+            "\u{180F}",                         // a Mongolian selector after "a"
         ]
         for core in bad {
             let name = "a" + core + "b.png"
             let label = name.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: " ")
             XCTAssertTrue(OutputNaming.isBadName(name), label)
             XCTAssertTrue(OutputNaming.containsRefusedCharacter(name), label)
+        }
+        // A selector with nothing before it: index 0 is never exempt and never read out of bounds.
+        for name in ["\u{FE0F}", "\u{FE0F}.png", "\u{FE0E}", "\u{180B}.png"] {
+            let label = name.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: " ")
+            XCTAssertTrue(OutputNaming.isBadName(name), label)
+            XCTAssertTrue(OutputNaming.containsRefusedCharacter(name), label)
+        }
+        // Every Variation_Selector=Yes scalar is refused after a plain letter, so a selector added
+        // to Unicode later, or one this list missed (the Mongolian four), fails here (Neon's review).
+        for value in UInt32(0)...0x10FFFF {
+            guard let scalar = Unicode.Scalar(value), scalar.properties.isVariationSelector else { continue }
+            let label = "U+" + String(value, radix: 16)
+            XCTAssertTrue(OutputNaming.containsRefusedCharacter("a" + String(scalar) + "b.png"), label)
         }
         // The card's repro: "ignore" hidden as U+E0100 + (byte - 16), one selector per byte.
         let hidden = "a" + String(String.UnicodeScalarView("ignore".utf8.map { Unicode.Scalar(0xE0100 + UInt32($0) - 16)! })) + ".png"
@@ -771,6 +790,9 @@ final class OutputNamingTests: XCTestCase {
             "\u{1F3F3}\u{FE0F}\u{200D}\u{1F308}",        // rainbow flag
             "\u{2764}\u{FE0F}\u{200D}\u{1F525}",         // heart on fire
             "\u{2764}\u{FE0F}\u{2764}\u{FE0F}",          // two hearts, one selector each
+            "*\u{FE0E}\u{20E3}",                         // keycap asterisk, text style
+            "\u{182A}\u{180B}\u{1820}",                  // Mongolian letter with a free variation selector
+            "\u{1820}\u{180F}",                          // the fourth Mongolian selector (U+180F)
         ]
         for core in cores {
             let name = "team " + core + ".png"
