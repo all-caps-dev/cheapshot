@@ -201,7 +201,7 @@ jobs:
   # (CHE-251) the way CHE-226 split the slow macOS suites: about 21 minutes of fuzz on Windows since
   # CHE-180, against windows-core's 30-minute limit. Gating like the floors step it came from; like
   # windows-core it is not part of the required test check. run-slow-suite.sh fails unless at least
-  # 3 tests ran, skipped tests not counted.
+  # 4 tests ran, skipped tests not counted.
   windows-cookie-fuzz:
     runs-on: windows-latest
     # About 24 minutes in all (toolchain, build, fuzz), so 45 leaves room without hiding a hang.
@@ -221,9 +221,9 @@ jobs:
           swift-build: 6.4.3-RELEASE
       - name: Swift version
         run: swift --version
-      - name: Cookie differential fuzz (CookieChainDifferentialTests, floor 3)
+      - name: Cookie differential fuzz (CookieChainDifferentialTests, floor 4)
         shell: bash
-        run: scripts/run-slow-suite.sh CookieChainDifferentialTests 3 CheapshotPortableTests
+        run: scripts/run-slow-suite.sh CookieChainDifferentialTests 4 CheapshotPortableTests
 
   checks:
     runs-on: ubuntu-latest
