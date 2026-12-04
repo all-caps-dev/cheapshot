@@ -52,7 +52,7 @@ Why `Masker.swift` changed in a clipboard PR: the lane needs three exit outcomes
 
 4. **No test for the load-again failure path.** The fixed message at Runner.swift:888-889 (the copied file cannot be decoded a second time, for example because it was deleted after the read) has no fixture.
 
-5. **No test that no copied path reaches stdout or stderr on any out-mode failure.** The read mode pins it in two tests: no path on stdout in Tests/CheapshotCLITests/ClipboardModeTests.swift:109-119 (:118), and no path on stderr in `testCopiedFileThatIsGoneExits1WithoutItsPath` (:255-260); ClipboardOutTests has no equivalent, so a message that started naming the path would not turn red.
+5. **No test that no copied path reaches stdout or stderr on any out-mode failure.** The read mode pins it in two tests: no path on stdout in Tests/CheapshotCLITests/ClipboardModeTests.swift:109-119 (:118), and no path on stderr in `testCopiedFileThatIsGoneExits1WithoutItsPath` (:268-274, assertion at :273); ClipboardOutTests has no equivalent, so a message that started naming the path would not turn red.
 
 6. **No blank copied PDF with `--clipboard-out`.** Runner.swift:822-824 sets the blank failure; the read mode tests it (ClipboardModeTests.swift:210-217), the out mode does not, so nothing asserts the clipboard is untouched on that path.
 
