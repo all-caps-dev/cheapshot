@@ -166,19 +166,24 @@ public enum CLI {
     /// A bbox as four JSON-safe Ints. `Int(_:)` traps on a NaN, an infinity, or a finite value
     /// past the Int range, and the PDF text lane's `PDFSelection.bounds(for:)` boxes reach here
     /// unfiltered (CHE-229, the same crash class as CHE-179 in `Layout.readingOrder`). The rect is
-    /// judged whole: if any edge is non-finite it has no usable bounds and comes out as
-    /// `[0, 0, 0, 0]`, the `.zero` that `PDFLayerBoxes` and `PDFSource` already use for that, so a
-    /// NaN width never turns into an inverted box that looks placed. A finite box keeps its edges.
+    /// judged whole: if any edge is non-finite, or finite but at or past an Int32 end, it has no
+    /// usable bounds and comes out as `[0, 0, 0, 0]`, the `.zero` that `PDFLayerBoxes` and
+    /// `PDFSource` already use for that, so a NaN width never turns into an inverted box that looks
+    /// placed and a 1e300 edge is never reported as a clamped coordinate. Any other box keeps its
+    /// edges.
     static func jsonBBox(_ r: CGRect) -> [Int] {
         let edges = [r.minX, r.minY, r.maxX, r.maxY]
-        guard edges.allSatisfy({ $0.isFinite }) else { return [0, 0, 0, 0] }
+        guard edges.allSatisfy({ $0.isFinite && abs($0) < CGFloat(Int32.max) }) else {
+            return [0, 0, 0, 0]
+        }
         return edges.map(jsonEdge)
     }
 
     /// A bbox edge as a JSON-safe Int: rounded, and anything at or past an Int32 end returns that
     /// end directly, so `Int(_:)` only ever sees a value strictly inside the Int32 range and cannot
-    /// trap, even where CGFloat is 32-bit and `CGFloat(Int32.max)` rounds up past it. Non-finite
-    /// boxes are zeroed by `jsonBBox` first; NaN still maps to 0 here as a backstop.
+    /// trap, even where CGFloat is 32-bit and `CGFloat(Int32.max)` rounds up past it. `jsonBBox`
+    /// zeroes non-finite and out-of-range boxes first, so the clamp and the NaN-to-0 line are
+    /// backstops for direct callers.
     static func jsonEdge(_ v: CGFloat) -> Int {
         guard !v.isNaN else { return 0 }
         let rounded = v.rounded()

@@ -32,13 +32,13 @@ final class LineJSONEdgeTests: XCTestCase {
         XCTAssertNoThrow(try Output.json(CLI.payload([["lines": out]], imageTokens: 0, textTokens: 0)))
     }
 
-    /// A finite edge past the Int range is rounded then clamped to the Int32 ends as a CGFloat
-    /// before the Int conversion, so it cannot trap.
-    func testHugeFiniteBboxEdgesClampToTheInt32Ends() throws {
+    /// A finite edge past the Int32 range zeroes the whole box instead of trapping or reporting
+    /// a clamped Int32 end as a real coordinate.
+    func testHugeFiniteBboxEdgesZeroTheBox() throws {
         let l = line(bbox: CGRect(x: 1e300, y: -1e300, width: 10, height: 10))
         let out = CLI.lineJSON(alreadyRedacted: [l])
         let o = try XCTUnwrap(out.first)
-        XCTAssertEqual(o["bbox"] as? [Int], [2147483647, -2147483648, 2147483647, -2147483648])
+        XCTAssertEqual(o["bbox"] as? [Int], [0, 0, 0, 0])
         assertRestOfLineUnchanged(o, l)
         XCTAssertNoThrow(try Output.json(CLI.payload([["lines": out]], imageTokens: 0, textTokens: 0)))
     }
