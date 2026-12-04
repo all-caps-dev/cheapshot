@@ -479,13 +479,16 @@ public enum CookieChain {
         let n = u.count
         var out: [NSRange] = []
         var pos = 0
+        // The furthest end of a JSON value read so far. Kept apart from `pos`, which a cue's walk
+        // also moves, so only a cue wholly inside a value is swallowed (pre-push review).
+        var jsonEnd = 0
         for (k, cue) in cues.enumerated() {
             // 15f: a cue that lies wholly inside a JSON value an earlier cue read
             // (`a={"h":"Cookie: x"}`) reads nothing. The earlier cue read on past the value to its
             // own region end, so this cue's own Q never carries the reading past that header's
             // closing quote (CHE-327). A cue that only starts inside the value and ends past it is
             // not swallowed (as rule 9) and reads its own region from its end.
-            if cue.end <= pos { continue }
+            if cue.end <= jsonEnd { continue }
             var next = k + 1
             var limit = next < cues.count ? cues[next].start : n
             var p = max(cue.end, pos)
@@ -502,9 +505,11 @@ public enum CookieChain {
                     }
                     p = e
                     pos = max(pos, e)
+                    jsonEnd = max(jsonEnd, e)
                     // 15f: this cue reads on to the first cue past the value; the cues the
-                    // value swallowed are skipped above.
-                    while next < cues.count, cues[next].start < p { next += 1 }
+                    // value swallowed are skipped above. A cue that starts inside the value but
+                    // ends past it stays this cue's limit, so it reads its own region.
+                    while next < cues.count, cues[next].end <= p { next += 1 }
                     limit = next < cues.count ? cues[next].start : n
                     continue
                 }

@@ -1152,7 +1152,10 @@ final class CookieChainTests: XCTestCase {
     /// (15f, as rule 9): it still reads its own region (CHE-327 pre-push review).
     func testJSONCueStraddlingTheValueEndStillReads() {
         for input in [#"'Cookie: a={"k":1,Cookie' : sid={"t":""# + S + #""}"#,
-                      #"h['Cookie'] = 'a={"k":h['cookie'] = 'sid={"t":""# + S + #""}'"#] {
+                      #"h['Cookie'] = 'a={"k":h['cookie'] = 'sid={"t":""# + S + #""}'"#,
+                      // The outer cue has no Q, so its region runs on past the straddler's end
+                      // (pre-push review): the straddler must still read its own region.
+                      #"Cookie: a="{\"k\":\"x cookie" : "sid={"t":""# + S + #""}""#] {
             let out = redact(input)
             XCTAssertFalse(out.contains(S), "\(input.debugDescription) -> \(out.debugDescription)")
         }
