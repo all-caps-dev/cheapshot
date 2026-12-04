@@ -207,8 +207,13 @@ public enum Masker {
         }
         for pass in plain {
             boxes += readSorted(pass)
+            // CHE-71: an unread box (`OCR.isUnread`) has no text but still takes part in
+            // `Layout.sorted`'s row pitch and column split, so a pass that holds one is also read
+            // sorted without it. At a floor above 0 the faint-line read below already drops it.
             if pass.contains(where: { $0.confidence < minConfidence }) {
                 boxes += readSorted(pass.filter { $0.confidence >= minConfidence })
+            } else if pass.contains(where: OCR.isUnread) {
+                boxes += readSorted(OCR.readLines(pass))
             }
         }
         if !textOutput.isEmpty { boxes += readRendered(textOutput) }

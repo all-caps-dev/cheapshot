@@ -718,6 +718,26 @@ final class MaskRereadTests: XCTestCase {
         XCTAssertEqual(Masker.boxes(layout: [], plain: [[plainLine, blank]], redactor: Redactor(), minConfidence: 0), [])
     }
 
+    /// CHE-71, bot finding on PR #204: an unread box that shows only on the masked copy, inside
+    /// paint (the scripted phantom, here with no text at confidence 0), at the floor and at 0.
+    /// At the floor it is under it, so it costs the CHE-152 floor read and nothing more; at 0 it
+    /// is not, so no floor read runs. Either way the loop ends with the same boxes and no leak:
+    /// a box inside paint is never fresh, so it cannot push the loop to `maxRounds`.
+    func testAnUnreadBoxOnlyOnTheMaskedCopyInsidePaintSettles() throws {
+        let r = try spanRule()
+        let plainRun = try run(oneColumn(phantom: false), r)
+        var script = oneColumn(phantom: true)
+        let home = try XCTUnwrap(script.phantom).bbox
+        script.phantom = OCRLine(text: "", bbox: home, confidence: 0)
+        let unread = try run(script, r)
+        XCTAssertEqual(unread.result.boxes.count, plainRun.result.boxes.count)
+        XCTAssertTrue(plainRun.result.boxes.allSatisfy(unread.result.boxes.contains), "\(unread.result.boxes)")
+        XCTAssertEqual(unread.result.rounds, plainRun.result.rounds)
+        XCTAssertEqual(unread.leaks, [])
+        let image = MaskDifferentialTests.canvas(for: script.lines)
+        XCTAssertNoThrow(try Masker.mask(image, redactor: r, minConfidence: 0, ocr: script.ocr))
+    }
+
     /// An unread box is no evidence that a pass read anything: a pass set holding only unread
     /// boxes proves nothing, exactly as a blank one did before CHE-71, and an unread box does not
     /// count as reading a line back on a re-read.

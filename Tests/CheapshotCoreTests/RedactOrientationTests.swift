@@ -1,9 +1,11 @@
 // Swift. Orientation matrix for the redact path (CHE-69, CS-45): 24 generated fixtures, the
 // eight EXIF orientations in PNG, JPEG and HEIC, each run through the image path `cheapshot mask`
-// uses (ImageLoader.decodeFile, Masker.paint, then ImageEncoder.encode for the output file).
-// Each output must be upright, the upright size, black over the painted key line, unchanged on a
-// normal line, and carry no orientation other than 1 (mutation M11: a loader or encoder that keeps
-// the source's turn).
+// uses (ImageLoader.decodeFile, Masker.paint, then Masker.pngData, the encoder Runner and
+// Masker.maskFile write the output file with: always PNG, metadata chunks dropped).
+// Each output must be a PNG, upright, the upright size, black over the painted key line, unchanged
+// on a normal line, and carry no orientation other than 1 (mutation M11: a loader or encoder that
+// keeps the source's turn). Pixel slack follows the source format: a lossy source is decoded with
+// its loss, and the lossless PNG output keeps it.
 //
 // No Vision call: the box is the key line's known rectangle, so the matrix runs on a host where
 // OCR is broken and measures only the geometry of decode, paint and encode.
@@ -100,7 +102,7 @@ final class RedactOrientationTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(checked, 16, "PNG and JPEG are never skipped")
     }
 
-    /// The matrix: every fixture through decode, paint and encode in its own format.
+    /// The matrix: every fixture through decode, paint and the mask command's PNG encoder.
     func testEveryOrientationRedactsToAnUprightPaintedImageWithNoTurnLeft() throws {
         var checked = 0, skipped = 0
         for (format, type) in formats() {
@@ -110,17 +112,11 @@ final class RedactOrientationTests: XCTestCase {
                 let decoded = try XCTUnwrap(ImageLoader.decodeFile(path: url.path), "\(label) refused")
                 XCTAssertEqual([decoded.image.width, decoded.image.height], [F.width, F.height], "\(label): decode not upright")
                 let painted = try Masker.paint(decoded.image, boxes: [MaskBox(rect: F.key, reason: .redacted)])
-                let out: Data
-                do {
-                    out = try ImageEncoder.encode(painted, as: format)
-                } catch let error where ImageEncoderTests.isHEICSkip(error, format) {
-                    // Off macOS (the Simulator) a failed HEIC encode is a skip, as in ImageEncoderTests.
-                    print("skip \(label): \(error)")
-                    skipped += 1
-                    continue
-                }
+                // The encoder `cheapshot mask` writes with (Runner, Masker.maskFile), not ImageEncoder.
+                let out = try Masker.pngData(painted)
 
                 let src = try XCTUnwrap(CGImageSourceCreateWithData(out as CFData, nil), label)
+                XCTAssertEqual(CGImageSourceGetType(src) as String?, UTType.png.identifier, "\(label): output not PNG")
                 // M11: whatever the source said, the output is stored upright and says so.
                 let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any] ?? [:]
                 XCTAssertEqual((props[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1, 1, "\(label): orientation tag left")
