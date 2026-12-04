@@ -788,9 +788,9 @@ public enum MarkupDecode {
     /// boundary of `a` (0 through `a.count`) is in `b`; nil for a boundary inside a replaced
     /// stretch. One pass from the start: after each run of masks, the text that follows (up to 16
     /// characters, stopping at the next mask) must be found again in `a`, or, when it runs to the
-    /// end of `b`, must end `a`. Nil when `b` does not read that way, such as a mask kept over
-    /// several lines, or when a short stretch between two masks is found too early and the rest no
-    /// longer lines up.
+    /// end of `b`, must end `a`. A mask `a` already held may cover more text in `b`. Nil when `b`
+    /// does not read that way, such as a mask kept over several lines, or when a short stretch
+    /// between two masks is found too early and the rest no longer lines up.
     static func alignMasked(_ a: [Unicode.Scalar], _ b: [Unicode.Scalar]) -> [Int?]? {
         var map = [Int?](repeating: nil, count: a.count + 1)
         var i = 0, k = 0
@@ -804,7 +804,11 @@ public enum MarkupDecode {
             let from = i - (k - p)
             var q = p
             while let e = maskEnd(b, at: q) { q = e }
-            guard q > k, from < a.count else { return nil }
+            // q == k: the equal run read a whole mask that a already held (an earlier view's
+            // `[NAME]`), and b's mask there also covers the text after it, up to a[i] at least
+            // (Neon review of int-288, N1-1).
+            guard q > p, q >= k, from < a.count else { return nil }
+            let lowest = q == k ? i + 1 : from + 1   // the least place the masked stretch can end
             // The masked stretch of a ends where the text after the masks (up to 16 characters,
             // stopping at the next mask) is found again.
             var n = 0
@@ -816,9 +820,9 @@ public enum MarkupDecode {
                 // The rest of b is plain text: it ends a, so a short tail such as one "\n" is not
                 // found too early inside the masked stretch (pre-push review of 083f134).
                 let t = a.count - n
-                if t > from, a[t...].elementsEqual(b[q...]) { to = t }
+                if t >= lowest, a[t...].elementsEqual(b[q...]) { to = t }
             } else {
-                var j = from + 1
+                var j = lowest
                 while j + n <= a.count {
                     if a[j] == b[q] && a[j..<(j + n)].elementsEqual(b[q..<(q + n)]) { to = j; break }
                     j += 1

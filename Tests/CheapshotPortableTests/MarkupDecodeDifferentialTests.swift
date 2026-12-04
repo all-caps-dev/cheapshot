@@ -35,12 +35,13 @@ final class MarkupDecodeDifferentialTests: XCTestCase {
         return s
     }
 
-    /// Comment, CDATA and tag openers and closers, quotes after `=` and elsewhere, references,
-    /// and text, so unclosed and closed openers, quotes holding `>` and quoted markup all occur.
+    /// Comment, CDATA and tag openers and closers, quotes after `=` and elsewhere, every space
+    /// the tag scanner skips after `=` (space, tab, newline, CR, form feed), references, and text,
+    /// so unclosed and closed openers, quotes holding `>` and quoted markup all occur.
     static let markupPieces = [
         "<!--", "-->", "--!>", "<!-->", "<!--->", "-", "--", "!", "<![CDATA[", "]]>", "<", ">",
         "<a", "<b ", "<div", "</p>", "<span ", "<?", "</", "=", "=\"", "='", "\"", "'", " ",
-        "\n", "x", "AK", "IA", "&#65;", "&lt;", "&amp;", "&#x3c;b&gt;", " title=\"<b>k</b>\"",
+        "\n", "\t", "\r", "\u{0C}", "x", "AK", "IA", "&#65;", "&lt;", "&amp;", "&#x3c;b&gt;", " title=\"<b>k</b>\"",
     ]
 
     /// Group braces, \uN with and without a fallback count, control words and symbols, \bin, and
