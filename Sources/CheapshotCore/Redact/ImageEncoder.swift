@@ -289,7 +289,7 @@ public enum ImageEncoder {
     /// bytes keeps colour above a partial alpha through the redraw ((250,0,0,128) stays as is).
     /// An uncompressed TIFF then stores those bytes, and a writer that unpremultiplies shows
     /// colour the alpha says is not there. A valid premultiplied pixel never has colour above
-    /// alpha, so the clamp changes no pixel CoreGraphics drew itself; on an invalid one it is the
+    /// alpha, so the clamp changes no pixel CoreGraphics rendered itself; on an invalid one it is the
     /// brightest colour that alpha can carry, so every exit (PNG, TIFF, BMP, GIF, HEIC and the
     /// JPEG before `JPEGExit`) writes the file it would write for that valid picture.
     ///
