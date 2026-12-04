@@ -77,10 +77,13 @@ public enum JPEGExit {
     /// not checked: a hand-filled `premultipliedLast` or `premultipliedFirst` buffer could hold
     /// (R,G,B,0) with non-zero RGB, and byte equality would not see the difference, because both
     /// encodes come from that same canvas. Nothing here rules that out. Fills and strokes in a
-    /// `CGContext(data: nil, ...)` canvas (as in `Masker` and `PDFSource` today) write valid
-    /// premultiplied colour, but drawing a source `CGImage` whose own premultiplied data is
-    /// invalid (colour above alpha, say from a crafted file) can carry those bytes through under
-    /// `.copy`, or under `.normal` onto a cleared canvas. Any route that writes raw bytes can too:
+    /// `CGContext(data: nil, ...)` canvas write valid premultiplied colour, but drawing a source
+    /// `CGImage` whose own premultiplied data is invalid (colour above alpha, say from a crafted
+    /// file) can carry those bytes through under `.copy`, or under `.normal` onto a cleared
+    /// canvas. `PDFSource` is safe today because it fills its canvases with opaque white before
+    /// drawing. `Masker.paint` is not: it draws the untrusted image under `.normal` onto a zeroed
+    /// `premultipliedLast` canvas, so its output needs the pixel check below (or a non-premultiplied
+    /// or opaque-filled canvas) before it can reach this exit. Any route that writes raw bytes can too:
     /// a hand-filled buffer wrapped with `CGContext(data:)`, a write through `ctx.data` after the
     /// context is made, or a `CGImage` built over a raw `CGDataProvider`. Closing this needs a
     /// pixel check (no colour channel above alpha) here; until then the engine rebase must keep
