@@ -161,6 +161,21 @@ ruby -ryaml -e '
   end
   abort("ci.yml: " + bad.join("; ")) unless bad.empty?
 ' .github/workflows/ci.yml
+# CHE-333: windows-core names its ledger test classes one by one in a swift test --filter, so a new
+# Ledger*Tests class in CheapshotPortableTests ran on macOS only until someone added it by hand
+# (LedgerMigrationAtomicTests, CHE-246). Every such class must be in that filter.
+ruby -ryaml -e '
+  y = begin; YAML.load_file(ARGV[0], aliases: true); rescue ArgumentError; YAML.load_file(ARGV[0]); end
+  # Ruby: collect the class names from the test sources, then the names in the Windows filter.
+  classes = Dir.glob("Tests/CheapshotPortableTests/**/*.swift").flat_map { |f|
+    File.read(f).scan(/^\s*(?:final\s+)?class\s+(Ledger[A-Za-z0-9_]*Tests)\s*:/).flatten
+  }.uniq
+  abort("check-workflows: found no Ledger*Tests classes in Tests/CheapshotPortableTests") if classes.empty?
+  runs = (y.dig("jobs", "windows-core", "steps") || []).map { |s| s["run"].to_s }
+  listed = runs.flat_map { |r| r.scan(/swift test --filter "CheapshotPortableTests\.\(([A-Za-z0-9_|]+)\)"/).flatten.flat_map { |a| a.split("|") } }
+  missing = classes - listed
+  abort("ci.yml: windows-core: add to the portable tests filter: " + missing.sort.join(", ")) unless missing.empty?
+' .github/workflows/ci.yml
 # CHE-251: on Windows the Cookie differential fuzz (about 21 minutes there since CHE-180) runs in
 # its own windows-cookie-fuzz job beside windows-core, which held it in its floors step and ran
 # out its 30 minutes. scripts/check-redact-portable-tests.sh drops the suite from its default
