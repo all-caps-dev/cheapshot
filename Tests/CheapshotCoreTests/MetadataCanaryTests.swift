@@ -8,7 +8,10 @@
 // through ImageEncoder into every format, and the output bytes are searched for every canary as
 // ASCII, UTF-16LE and UTF-16BE. A JPEG output must hold one SOI and no output may carry a
 // thumbnail. Then Redact.publish writes one output next to a source that carries a
-// com.apple.metadata:kMDItemWhereFroms attribute, and the published file must have none.
+// com.apple.metadata:kMDItemWhereFroms attribute, and the published file must have none. That
+// last check is a tripwire, not an audit: Redact.publish writes a new file (openat O_CREAT|O_EXCL)
+// and links it into place, so no path today copies an attribute from the source. It fails if a
+// future publish copies or clones the input (copyItem, copyfile, clonefile).
 //
 // Known limits pinned here, not fixed: HEIC and GIF outputs have no seal yet (they pass the
 // canary checks, which do not depend on the seal); a canvas with any transparent pixel is refused
@@ -31,6 +34,18 @@ final class MetadataCanaryTests: XCTestCase {
     static let gpsMethod = "CNRY-GPS-7Q7", taken = "2001:02:03 04:05:06"
     static let texts = [make, model, software, city, xmp, comment, gpsMethod, taken]
 
+    /// The GPS latitude as bytes. ImageIO keeps no GPS text field in JPEG, TIFF or HEIC (measured
+    /// on macOS 27.2: ProcessingMethod and AreaInformation are both dropped), so the coordinates
+    /// get their own byte canary: 12.3456 is written as three unsigned rationals, 12/1 20/1
+    /// 4416/100, which is 24 bytes no picture holds by chance. Searched in both byte orders.
+    /// 12.3456 N, 45.6789 W is open Atlantic ocean, not a place anyone lives.
+    static let latitude = 12.3456, longitude = 45.6789, gpsLatitude = "gps-latitude"
+    static let latitudeRationals: [UInt32] = [12, 1, 20, 1, 4416, 100]
+    static let binaries: [(String, Data)] = [
+        ("\(gpsLatitude)/be", Data(latitudeRationals.flatMap { withUnsafeBytes(of: $0.bigEndian, Array.init) })),
+        ("\(gpsLatitude)/le", Data(latitudeRationals.flatMap { withUnsafeBytes(of: $0.littleEndian, Array.init) })),
+    ]
+
     /// Every place `needle` could sit in a file: ASCII (UTF-8), UTF-16 little and big endian.
     static func encodings(_ needle: String) -> [(String, Data)] {
         [("ascii", Data(needle.utf8)),
@@ -41,13 +56,19 @@ final class MetadataCanaryTests: XCTestCase {
     /// The canaries found in `data`, as "value/encoding". Empty means the file is clean.
     static func canariesIn(_ data: Data) -> [String] {
         texts.flatMap { text in encodings(text).compactMap { name, bytes in data.range(of: bytes) == nil ? nil : "\(text)/\(name)" } }
+            + binaries.compactMap { name, bytes in data.range(of: bytes) == nil ? nil : name }
+    }
+
+    /// The canary values found in `data`, without the encoding: what a source carries.
+    static func valuesIn(_ data: Data) -> Set<String> {
+        Set(canariesIn(data).map { String($0[..<$0.lastIndex(of: "/")!]) })
     }
 
     /// The properties every source is written with: GPS (numbers and a text field), TIFF make,
     /// model and software, EXIF capture date and user comment, IPTC city.
     static let props: [CFString: Any] = [
-        kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 40.7557, kCGImagePropertyGPSLatitudeRef: "N",
-                                        kCGImagePropertyGPSLongitude: 73.8831, kCGImagePropertyGPSLongitudeRef: "W",
+        kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: latitude, kCGImagePropertyGPSLatitudeRef: "N",
+                                        kCGImagePropertyGPSLongitude: longitude, kCGImagePropertyGPSLongitudeRef: "W",
                                         kCGImagePropertyGPSProcessingMethod: gpsMethod],
         kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFMake: make, kCGImagePropertyTIFFModel: model,
                                          kCGImagePropertyTIFFSoftware: software],
@@ -134,14 +155,15 @@ final class MetadataCanaryTests: XCTestCase {
 
     /// The canaries each source format really holds on this system, checked before any output
     /// is judged, so a source that silently dropped its metadata cannot make the test pass.
-    /// Measured on macOS 27.2: ImageIO writes the GPS text field only into PNG and GIF, and BMP
-    /// holds no metadata at all (it still goes through the output checks, which then test the
-    /// decode and encode path).
+    /// The exact sets are checked on macOS only; on every platform each source but BMP must
+    /// carry at least one canary. Measured on macOS 27.2: ImageIO writes the GPS text field only into PNG
+    /// and GIF, the latitude rationals into every format but GIF, and BMP holds no metadata at
+    /// all (it still goes through the output checks, which then test the decode and encode path).
     static let mustCarry: [ImageFormat: Set<String>] = [
-        .jpeg: [make, model, software, city, xmp, comment, taken],
-        .tiff: [make, model, software, city, xmp, comment, taken],
-        .heic: [make, model, software, city, xmp, comment, taken],
-        .png: Set(texts),
+        .jpeg: [make, model, software, city, xmp, comment, taken, gpsLatitude],
+        .tiff: [make, model, software, city, xmp, comment, taken, gpsLatitude],
+        .heic: [make, model, software, city, xmp, comment, taken, gpsLatitude],
+        .png: Set(texts + [gpsLatitude]),
         .gif: [make, model, software, city, xmp, comment, gpsMethod],
         .bmp: [],
     ]
@@ -175,8 +197,12 @@ final class MetadataCanaryTests: XCTestCase {
         let image = try ImageEncoderTests.canvas(width: 400, height: 300)
         for format in Self.formats {
             let data = try Self.source(format, image)
-            let found = Set(Self.texts.filter { t in Self.encodings(t).contains { data.range(of: $0.1) != nil } })
+            let found = Self.valuesIn(data)
             let want = try XCTUnwrap(Self.mustCarry[format])
+            // Every platform: a source with no canary at all would make its output checks vacuous.
+            if format != .bmp {
+                XCTAssertFalse(found.isEmpty, "\(format.rawValue) source carries no canary; its output checks would be vacuous")
+            }
             // Measured on macOS only: another ImageIO (the iOS Simulator) may write another subset.
             if ImageEncoderTests.isMac {
                 XCTAssertTrue(want.isSubset(of: found), "\(format.rawValue) source lost canaries: \(want.subtracting(found).sorted())")
