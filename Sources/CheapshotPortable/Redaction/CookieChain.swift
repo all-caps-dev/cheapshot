@@ -187,7 +187,11 @@ import Foundation
 ///       joined by a trailing `\`, `^` or backtick), a short-flag cluster ending in `b` counts
 ///       (`-sSLb`), the value may follow the flag with no space (`-b'...'`), and the argument is
 ///       read whatever its first pair is (a backtick continues a line only after a space, as in
-///       PowerShell, not after Markdown's inline `curl`). Without `curl`, only a lone `-b` and
+///       PowerShell, not after Markdown's inline `curl`). There an unquoted value may also be
+///       attached (CHE-199): curl takes the rest of a short-flag word as `-b`'s value, so after
+///       the word's first `b` a tight pair (as below) opens a one-word region (`-bsid=<v>`,
+///       `-sSLbsid=<v>`, `-b_ga=<v>`), unless one of curl's value-taking short flags (`-o`,
+///       `-d`, `-H`, `-u` and the rest) comes before that `b`. Without `curl`, only a lone `-b` and
 ///       SP+ counts, the value must be quoted, and it must open with a tight pair (1 to 256 name units, none of
 ///       `/ : ? @ \ ' $ ( ) [ ] { } < >`, the first not `-`, then `=` not followed by `=`).
 ///    b. The header name as a quoted call argument: `cookie` (rule 1's word) with the same
@@ -759,6 +763,8 @@ public enum CookieChain {
         let n = u.count
         let word = Array("cookie".utf16), curl = Array("curl".utf16)
         let minus: UInt16 = 0x2D, dollar: UInt16 = 0x24, letterB: UInt16 = 0x62
+        // curl's short flags that take a value (curl(1)), apart from `b` itself.
+        let curlValueFlags = Set("AcCdDeEFHKmoPQrtTuUwxXyYz".utf16)
         func isASCIILetter(_ x: UInt16) -> Bool { (x >= 0x41 && x <= 0x5A) || (x >= 0x61 && x <= 0x7A) }
         /// `u[i..<i+w.count]` is `w` exactly (ASCII, case as given).
         func at(_ i: Int, _ w: [UInt16]) -> Bool {
@@ -801,6 +807,17 @@ public enum CookieChain {
                 out.append(Cue(start: i, end: j, quote: nil, assigned: true, bareWord: true))
             }
         }
+        /// CHE-199: in the letters `from..<to` of a curl short-flag word, the first `b` when every
+        /// letter before it is a curl flag that takes no value. Any of curl's value-taking short
+        /// flags before it (`-o`, `-d`, `-H`, `-u` and the rest) would take the `b` as its own value.
+        func attachedCookieFlag(_ from: Int, _ to: Int) -> Int? {
+            var p = from
+            while p < to, u[p] != letterB {
+                if curlValueFlags.contains(u[p]) { return nil }
+                p += 1
+            }
+            return p < to ? p : nil
+        }
         var curlInCommand = false   // `curl` seen earlier in this command (14a's bare `-b`)
         var lastOnLine: UInt16 = 0  // the line's last unit that is not SP so far (0: none)
         var spaceBeforeLast = false // that unit starts a word (line start or SP before it)
@@ -840,7 +857,15 @@ public enum CookieChain {
                             flagValue(i, k, bare: true, guarded: false)
                         } else {
                             flagValue(i, k, needSpace: false, bare: false, guarded: false)
+                            // CHE-199: an unquoted value attached to the flag (`-b_ga=1`).
+                            if k < n, u[k] != sq, u[k] != dq, u[k] != dollar, u[k] != 0x5E, opensWithPair(k) {
+                                out.append(Cue(start: i, end: k, quote: nil, assigned: true, bareWord: true))
+                            }
                         }
+                    } else if let p = attachedCookieFlag(i + 1, k), opensWithPair(p + 1) {
+                        // CHE-199: curl takes the rest of a short-flag word as `-b`'s value, so
+                        // `-bsid=<v>` and `-sSLbsid=<v>` carry a cookie pair after the first `b`.
+                        out.append(Cue(start: i, end: p + 1, quote: nil, assigned: true, bareWord: true))
                     }
                 } else if u[i + 1] == letterB {
                     flagValue(i, i + 2, bare: false, guarded: true)
