@@ -758,11 +758,25 @@ public enum Masker {
     /// clipped the same way before `covered` compares it with paint, or a fully painted line reads
     /// as unpainted. A box with no area inside `bounds` (wholly outside, or only touching the edge)
     /// is returned as it is, so it stays unpainted and fails closed: such a box can only come from
-    /// a coordinate bug. Infinite `bounds` returns `r` unchanged, bit for bit.
+    /// a coordinate bug. A box with a NaN or infinite coordinate or size (`nonFinite`) is returned
+    /// as it is too (CHE-353): intersected, a NaN x became a full-width strip. Infinite `bounds`
+    /// returns `r` unchanged, bit for bit.
     static func clipped(_ r: CGRect, to bounds: CGRect) -> CGRect {
-        guard !bounds.isInfinite else { return r }
+        guard !bounds.isInfinite, !nonFinite(r) else { return r }
         let c = r.intersection(bounds)
         return c.isNull || c.width <= 0 || c.height <= 0 ? r : c
+    }
+
+    /// A box with a NaN or infinite coordinate or size, other than the null rect (CHE-353). Its
+    /// geometry means nothing: NaN compares false, so size and coverage tests pass it either way.
+    static func nonFinite(_ r: CGRect) -> Bool {
+        !isNullRect(r) && ![r.origin.x, r.origin.y, r.size.width, r.size.height].allSatisfy(\.isFinite)
+    }
+
+    /// `CGRect.null` exactly: origin (+inf, +inf), size zero. Not `isNull` or `== .null`, which
+    /// are true for any rect with a +infinity x or y (CHE-353).
+    static func isNullRect(_ r: CGRect) -> Bool {
+        r.origin.x == .infinity && r.origin.y == .infinity && r.size == .zero
     }
 
     /// CHE-64 and CHE-209: when a confidence-0 read proves nothing, so it must be re-run, then
@@ -798,17 +812,29 @@ public enum Masker {
     /// edge) is kept as it is, so it stays unpainted and a blank read still proves nothing. Such
     /// a box can only come from a coordinate bug (a band offset, a normalized or point-space
     /// box), and that has to fail closed.
+    ///
+    /// CHE-353: the same holds for a seen rect with a NaN or infinite coordinate or size. It is
+    /// not clipped (a NaN x clipped to a full-width strip, which full-image paint covered) and
+    /// not dropped as zero-size (NaN compares false): it always counts as unpainted. The null
+    /// rect itself is empty and still never trips the rule; a box with a +infinity x or y and a
+    /// real size, which CoreGraphics also calls null (`isNull`, and `== .null`), does.
     static func rereadProvesNothing(layout: [RenderedLine], plain: [[OCRLine]], seen: [CGRect], painted: [CGRect],
                                     site: ReadSite, bounds: CGRect = .infinite) -> Bool {
+        let checked = !bounds.isInfinite   // no bounds given: unchanged, bit for bit
         let unpainted = seen.map { clipped($0, to: bounds) }
-        .filter { r in !r.isNull && r.width > 0 && r.height > 0 && !painted.contains { covered(r, by: $0) } }
+        .filter { r in
+            (checked && nonFinite(r)) || (!r.isNull && r.width > 0 && r.height > 0 && !painted.contains { covered(r, by: $0) })
+        }
         guard !unpainted.isEmpty else { return false }
         if layout.isEmpty && plain.allSatisfy(\.isEmpty) { return true }
         guard site == .reread else { return false }
-        let lines = distinctLines(unpainted)
+        // CHE-353: a non-finite rect is one line that never comes back; its NaN geometry is kept
+        // out of `distinctLines` and `readsLine`, where it would merge with or match anything.
+        let missed = checked ? unpainted.filter(nonFinite).count : 0
+        let lines = distinctLines(checked ? unpainted.filter { !nonFinite($0) } : unpainted)
         let read = layout.map(\.bbox) + plain.flatMap { $0.map(\.bbox) }
         let back = lines.filter { line in read.contains { readsLine($0, line) } }.count
-        return back * 2 < lines.count
+        return back * 2 < lines.count + missed
     }
 
     /// One round's confidence-0 passes on `image`: the first read of the original (nothing

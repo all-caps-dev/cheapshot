@@ -400,6 +400,49 @@ final class MaskRereadTests: XCTestCase {
         }
     }
 
+    /// CHE-353: a seen rect with a NaN or infinite coordinate or size is not clipped (a NaN x
+    /// clipped to a full-width strip, which full-image paint then covered) and is never dropped
+    /// as zero-size (NaN compares false): it stays unpainted, so a blank read proves nothing,
+    /// even when the whole image is painted. Vision is not known to return one; like a box
+    /// wholly outside the image it can only come from a bug, so it fails closed.
+    func testANonFiniteSeenBoxStaysUnpainted() {
+        let bounds = CGRect(x: 0, y: 0, width: 200, height: 100)
+        let line = CGRect(x: 20, y: 10, width: 120, height: 16)
+        let nonFinite = [CGRect(x: CGFloat.nan, y: 10, width: 120, height: 16), CGRect(x: 20, y: CGFloat.nan, width: 120, height: 16),
+                         CGRect(x: 20, y: 10, width: CGFloat.nan, height: 16), CGRect(x: 20, y: 10, width: 120, height: CGFloat.nan),
+                         CGRect(x: -CGFloat.infinity, y: 10, width: 120, height: 16), CGRect(x: 20, y: 10, width: CGFloat.infinity, height: 16),
+                         // CoreGraphics calls these two null (isNull, == .null) though they have a size.
+                         CGRect(x: CGFloat.infinity, y: 10, width: 120, height: 16), CGRect(x: 20, y: CGFloat.infinity, width: 120, height: 16)]
+        for site in [Masker.ReadSite.first, .reread] {
+            for r in nonFinite {
+                XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [r], painted: [bounds],
+                                                         site: site, bounds: bounds), "\(site) \(r)")
+                XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [line, r], painted: [bounds],
+                                                         site: site, bounds: bounds), "\(site) \(r) beside a painted line")
+            }
+            // A finite line under the same paint is still painted: the blank read is an answer.
+            XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [line], painted: [bounds],
+                                                      site: site, bounds: bounds), "\(site)")
+            // The null rect is empty, and an empty seen rect never trips it (unchanged).
+            XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [.null], painted: [],
+                                                      site: site, bounds: bounds), "\(site)")
+        }
+        // At the re-read site a non-blank read counts each non-finite rect as one line not back:
+        // alone, a read of a real line elsewhere brings none of one back; beside an unpainted
+        // line the read brings back, it is one of two, and exactly half is trusted, as for any
+        // dropped line. The first-read site keeps only the all-empty rule.
+        let other = CGRect(x: 20, y: 60, width: 120, height: 16)
+        let readOther = [[OCRLine(text: "x", bbox: other, confidence: 0.9)]]
+        for r in nonFinite {
+            XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: readOther, seen: [r], painted: [], site: .reread,
+                                                     bounds: bounds), "\(r)")
+            XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: readOther, seen: [other, r], painted: [], site: .reread,
+                                                      bounds: bounds), "\(r) beside a line read back")
+            XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: readOther, seen: [r], painted: [], site: .first,
+                                                      bounds: bounds), "\(r) at the first read")
+        }
+    }
+
     /// End to end, with the scripted OCR: one email line whose box starts 3 px left of the
     /// image. Before CHE-220 the blank re-read of the masked copy was refused; now the copy
     /// comes back with the line painted.
