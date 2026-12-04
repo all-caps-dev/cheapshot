@@ -105,8 +105,8 @@ public enum OutputNaming {
 
     /// Rule 23: a name that is empty, `.` or `..`, or holds `/`, NUL, any other control character
     /// (C0, DEL, C1), a Unicode line or paragraph separator, a bidi override or isolate, one of the
-    /// deprecated format controls (U+206A to U+206F) or a tag character (U+E0000 to U+E007F), is
-    /// refused outright. So are `\` and `:`, which are a path separator and a drive or
+    /// deprecated format controls (U+206A to U+206F), a tag character (U+E0000 to U+E007F) or a
+    /// variation selector (U+FE00 to U+FE0F, U+E0100 to U+E01EF), is refused outright. So are `\` and `:`, which are a path separator and a drive or
     /// alternate-data-stream marker on Windows.
     ///
     /// The bidi overrides and isolates (U+202A to U+202E, U+2066 to U+2069) reorder or hide the
@@ -115,7 +115,10 @@ public enum OutputNaming {
     /// invisible and no real file name needs them. Tag characters can spell out hidden text in a
     /// name that a reader of the report or JSON never sees, so the block is refused, except inside
     /// an RGI flag tag sequence (`flagTagSequenceScalars`): the England, Scotland and Wales
-    /// flag emoji are U+1F3F4 plus tag characters, and those are accepted (CHE-274). Every other format
+    /// flag emoji are U+1F3F4 plus tag characters, and those are accepted (CHE-274). The 256
+    /// variation selectors can spell any byte just as invisibly, so they are refused too, except a
+    /// single U+FE0E or U+FE0F right after an emoji (`emojiPresentationSelectorScalars`), which is
+    /// how a red heart or a keycap is spelled (CHE-348). Every other format
     /// character (General_Category Cf) is accepted (CHE-138, Ryan's pick A): none forges a line or
     /// overrides the direction of a run, and the real cases are a zero-width joiner in a joined
     /// emoji, a zero-width non-joiner in Persian script and the byte order mark. The direction
@@ -135,9 +138,10 @@ public enum OutputNaming {
 
     /// True when `text` holds a character the CLI refuses in a file name or in `--out-dir`: a
     /// control character (C0, DEL, C1), a bidi override or isolate (U+202A to U+202E, U+2066 to
-    /// U+2069), a deprecated format control (U+206A to U+206F) or a tag character (U+E0000 to
-    /// U+E007F) outside an RGI flag tag sequence. A control character could forge a `wrote:` or ledger line, a bidi character could
-    /// reorder the text printed around it, and the last two are invisible. Other format characters
+    /// U+2069), a deprecated format control (U+206A to U+206F), a tag character (U+E0000 to
+    /// U+E007F) outside an RGI flag tag sequence, or a variation selector (U+FE00 to U+FE0F,
+    /// U+E0100 to U+E01EF) other than one U+FE0E or U+FE0F after an emoji. A control character could forge a `wrote:` or ledger line, a bidi character could
+    /// reorder the text printed around it, and the last three are invisible. Other format characters
     /// (Cf) are accepted, so a joined emoji's U+200D, a U+200C or a U+FEFF does not make a file
     /// unredactable (CHE-138). The same per-scalar rule is what `isBadName` uses.
     public static func containsRefusedCharacter(_ text: String) -> Bool {
@@ -145,13 +149,31 @@ public enum OutputNaming {
     }
 
     /// True when a scalar of `text` is refused by `isRefusedScalar` or by `extra`, leaving out the
-    /// tag characters of each RGI flag tag sequence.
+    /// tag characters of each RGI flag tag sequence and each emoji presentation selector.
     static func containsRefusedScalar(_ text: String, extra: (Unicode.Scalar) -> Bool) -> Bool {
         let scalars = Array(text.unicodeScalars)
-        let flagTags = flagTagSequenceScalars(scalars)
+        let allowed = flagTagSequenceScalars(scalars).union(emojiPresentationSelectorScalars(scalars))
         return scalars.indices.contains { i in
-            extra(scalars[i]) || (isRefusedScalar(scalars[i]) && !flagTags.contains(i))
+            extra(scalars[i]) || (isRefusedScalar(scalars[i]) && !allowed.contains(i))
         }
+    }
+
+    /// The indices of the variation selectors that pick an emoji's presentation (CHE-348): one
+    /// U+FE0E (text style) or U+FE0F (emoji style) right after a scalar with the Unicode Emoji
+    /// property, as in a red heart (U+2764 U+FE0F), a keycap (`#` U+FE0F U+20E3) or a rainbow
+    /// flag. That is the only place emoji-variation-sequences.txt puts them, and every base it
+    /// lists has Emoji=Yes. Every other variation selector stays refused: one after a plain
+    /// letter, the second of a run, the CJK and math selectors U+FE00 to U+FE0D, and the whole
+    /// supplementary block U+E0100 to U+E01EF. With 256 of them a name could carry any byte
+    /// unseen (Fable's PR #151 review). Emoji=Yes includes the ASCII digits, `#` and `*` (keycap
+    /// bases), so a selector after one of those is accepted: at most one bit per visible
+    /// character, against eight per selector without the rule.
+    static func emojiPresentationSelectorScalars(_ scalars: [Unicode.Scalar]) -> Set<Int> {
+        var out = Set<Int>()
+        for i in scalars.indices.dropFirst() where scalars[i].value == 0xFE0E || scalars[i].value == 0xFE0F {
+            if scalars[i - 1].properties.isEmoji { out.insert(i) }
+        }
+        return out
     }
 
     /// The indices of the tag characters that belong to an RGI flag tag sequence (CHE-274):
@@ -189,6 +211,7 @@ public enum OutputNaming {
         case 0x202A...0x202E, 0x2066...0x2069: return true    // bidi overrides and isolates
         case 0x206A...0x206F: return true                     // deprecated format controls
         case 0xE0000...0xE007F: return true                   // the tag block
+        case 0xFE00...0xFE0F, 0xE0100...0xE01EF: return true  // variation selectors (CHE-348)
         default: return false
         }
     }

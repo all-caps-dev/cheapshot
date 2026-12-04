@@ -509,9 +509,10 @@ extension Options {
                 guard !v.isEmpty else { throw UsageError(message: "redact: --out-dir must not be empty") }
                 // A control character could forge `wrote:` lines or a ledger line, and a bidi
                 // override or isolate could reorder them. Other invisible format characters (a
-                // joined emoji's U+200D, U+200C, U+FEFF) are accepted (CHE-138).
+                // joined emoji's U+200D, U+200C, U+FEFF) are accepted (CHE-138), and so is one
+                // U+FE0E or U+FE0F after an emoji; other variation selectors are refused (CHE-348).
                 guard !OutputNaming.containsRefusedCharacter(v) else {
-                    throw UsageError(message: "redact: --out-dir must not contain control characters, bidi overrides or tag characters")
+                    throw UsageError(message: "redact: --out-dir must not contain control characters, bidi overrides, tag characters or variation selectors")
                 }
                 // Repeating the same folder is harmless; two different folders is a guess we refuse.
                 if let earlier = outDir, earlier != v {
@@ -589,7 +590,7 @@ extension Options {
         // control character in it could forge a `wrote:` or ledger line, while a bidi override or
         // isolate could reorder it. The same set as --out-dir, so a joined emoji name is accepted.
         guard !positional.contains(where: { OutputNaming.containsRefusedCharacter($0) }) else {
-            throw UsageError(message: "redact: a file name must not contain control characters, bidi overrides or tag characters")
+            throw UsageError(message: "redact: a file name must not contain control characters, bidi overrides, tag characters or variation selectors")
         }
 
         var r = RedactOptions(paths: positional, destination: destination)

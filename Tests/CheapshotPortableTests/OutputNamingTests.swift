@@ -706,6 +706,84 @@ final class OutputNamingTests: XCTestCase {
         }
     }
 
+    // MARK: rule 23, variation selectors (CHE-348)
+
+    /// The 256 variation selectors (U+FE00 to U+FE0F, U+E0100 to U+E01EF) are invisible and enough
+    /// to spell any byte, the same hidden-text concern as the tag block. Refused: every selector
+    /// that is not a single U+FE0E or U+FE0F right after an emoji (`Emoji=Yes`), so a selector
+    /// after a plain letter, a run of selectors, the CJK and math selectors and the whole
+    /// supplementary block. One case per scalar, then the card's repro through the plan.
+    func testVariationSelectorsAreRefused() {
+        let values = Array(UInt32(0xFE00)...0xFE0F) + Array(UInt32(0xE0100)...0xE01EF)
+        XCTAssertEqual(values.count, 256)
+        for value in values {
+            let scalar = Unicode.Scalar(value)!
+            let label = "U+" + String(value, radix: 16)
+            XCTAssertTrue(scalar.properties.isVariationSelector, label)
+            // After a plain letter, which has no emoji form to select.
+            let name = "a" + String(scalar) + "b.png"
+            XCTAssertTrue(OutputNaming.isBadName(name), label)
+            XCTAssertTrue(OutputNaming.containsRefusedCharacter(name), label)
+            XCTAssertNil(OutputNaming.outputName(forInputName: name, sameFolder: false), label)
+            // After an emoji, only U+FE0E and U+FE0F select a presentation; the rest still hide bytes.
+            if value != 0xFE0E && value != 0xFE0F {
+                XCTAssertTrue(OutputNaming.isBadName("\u{2764}" + String(scalar) + ".png"), label)
+            }
+        }
+        let bad = [
+            "\u{2764}\u{FE0F}\u{FE0F}",          // a run after an emoji
+            "\u{2764}\u{FE0E}\u{FE0F}",          // text then emoji selector
+            "\u{2764}\u{FE0F}\u{E0100}",         // emoji selector then a supplementary one
+            "\u{FE0F}",                          // a selector with nothing before it
+            "\u{200D}\u{FE0F}",                  // after a joiner, not an emoji
+            "x\u{FE0F}",                         // after a letter
+            "\u{1F3F4}\u{FE0F}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}", // still refused (CHE-274)
+        ]
+        for core in bad {
+            let name = "a" + core + "b.png"
+            let label = name.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: " ")
+            XCTAssertTrue(OutputNaming.isBadName(name), label)
+            XCTAssertTrue(OutputNaming.containsRefusedCharacter(name), label)
+        }
+        // The card's repro: "ignore" hidden as U+E0100 + (byte - 16), one selector per byte.
+        let hidden = "a" + String(String.UnicodeScalarView("ignore".utf8.map { Unicode.Scalar(0xE0100 + UInt32($0) - 16)! })) + ".png"
+        XCTAssertEqual(hidden.unicodeScalars.count, 11)
+        XCTAssertTrue(OutputNaming.containsRefusedCharacter(hidden))
+        XCTAssertTrue(OutputNaming.isBadName(hidden))
+        for policy in ClashPolicy.allCases {
+            for mode in [OutputNaming.Mode.beside, .outDir(outDir)] {
+                XCTAssertEqual(checkedPlan([file("/in/" + hidden)], mode, onClash: policy), [.fail(.badName)], "\(policy) \(mode)")
+            }
+        }
+    }
+
+    /// One U+FE0E (text style) or U+FE0F (emoji style) right after an emoji is how real emoji
+    /// names are spelled: a red heart, a smiling face, a keycap, a rainbow flag, a heart on fire.
+    /// Those stay accepted, and the output name keeps them.
+    func testEmojiPresentationSelectorsAreAccepted() {
+        let cores = [
+            "\u{2764}\u{FE0F}",                          // red heart
+            "\u{263A}\u{FE0F}",                          // smiling face
+            "\u{2708}\u{FE0E}",                          // airplane, text style
+            "\u{2122}\u{FE0F}",                          // trade mark sign
+            "#\u{FE0F}\u{20E3}",                         // keycap number sign
+            "1\u{FE0F}\u{20E3}",                         // keycap digit one
+            "\u{1F3F3}\u{FE0F}\u{200D}\u{1F308}",        // rainbow flag
+            "\u{2764}\u{FE0F}\u{200D}\u{1F525}",         // heart on fire
+            "\u{2764}\u{FE0F}\u{2764}\u{FE0F}",          // two hearts, one selector each
+        ]
+        for core in cores {
+            let name = "team " + core + ".png"
+            let label = name.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: " ")
+            XCTAssertFalse(OutputNaming.isBadName(name), label)
+            XCTAssertFalse(OutputNaming.containsRefusedCharacter(name), label)
+            XCTAssertEqual(OutputNaming.outputName(forInputName: name, sameFolder: false)?.name,
+                           "team " + core + "-redacted.png", label)
+        }
+        let heart = "\u{2764}\u{FE0F}.png"
+        XCTAssertEqual(names(checkedPlan([file("/in/" + heart)], .outDir(outDir))), ["\u{2764}\u{FE0F}-redacted.png"])
+    }
+
     /// HFS+ ignores U+200C to U+200F, U+202A to U+202E, U+206A to U+206F and U+FEFF when it compares
     /// names, so the key drops default-ignorable characters before NFC and case (CHE-138 review).
     /// Otherwise the plan misses a collision with an input that publish then refuses.
