@@ -58,4 +58,17 @@ final class LedgerMigrateResumeCLITests: XCTestCase {
         XCTAssertFalse(r.out.contains("nothing marked"), r.out)
         XCTAssertTrue(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("migrated-tsv.json").path))
     }
+
+    /// Every TSV line is unparsable: say none parsed, not "no TSV lines found".
+    func testEveryLineUnparsableSaysNoneParsed() async throws {
+        let tsv = tmp.appendingPathComponent(".claude/cheapshot-ledger")
+        try FileManager.default.createDirectory(at: tsv, withIntermediateDirectories: true)
+        try "short\tline\nalso\tshort\n".write(to: tsv.appendingPathComponent("20260908.tsv"), atomically: true, encoding: .utf8)
+
+        let r = await run(["--ledger", "--migrate"])
+        XCTAssertTrue(r.out.contains("2 TSV line(s) did not parse"), r.out)
+        XCTAssertTrue(r.out.contains("no TSV line in"), r.out)
+        XCTAssertFalse(r.out.contains("no TSV lines found"), r.out)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("migrated-tsv.json").path))
+    }
 }

@@ -239,8 +239,13 @@ public enum CLI {
                     io.out("cheapshot: \(r.dropped) TSV line(s) did not parse and were skipped\n")
                 }
                 if n == 0 && r.alreadyPresent == 0 {
-                    let why = FileManager.default.fileExists(atPath: dir.path) ? "no TSV lines found in" : "no TSV directory at"
-                    io.out("cheapshot: \(why) \(dir.path); nothing marked, run --migrate again after restoring them\n")
+                    if r.dropped > 0 {
+                        // Lines were found, none parsed: restoring files would not help.
+                        io.out("cheapshot: no TSV line in \(dir.path) parsed; nothing marked\n")
+                    } else {
+                        let why = FileManager.default.fileExists(atPath: dir.path) ? "no TSV lines found in" : "no TSV directory at"
+                        io.out("cheapshot: \(why) \(dir.path); nothing marked, run --migrate again after restoring them\n")
+                    }
                 }
                 return 0
             }

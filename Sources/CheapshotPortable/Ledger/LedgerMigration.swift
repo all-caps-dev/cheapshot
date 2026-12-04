@@ -80,8 +80,9 @@ extension Ledger {
         // CHE-332: an import that stopped part way (a failed append, or a marker write that failed
         // after every append) left rows with no marker, and the rerun imported them again. With no
         // marker for this directory, every row the ledger already holds is skipped, counted per row
-        // so two identical TSV rows (two runs in one second) still import as two. Imported rows
-        // carry no session or via, so a live run's line does not match one.
+        // so two identical TSV rows (two runs in one second) still import as two. A live run with
+        // no --session or --via writes the same keys, so one with the same second and counts as a
+        // not-yet-imported row would be taken as that row (CHANGELOG, known limits).
         // Keyed on the encoded line, the form the ledger stores (LedgerEntry is not Hashable).
         func key(_ e: LedgerEntry) throws -> Data { try Ledger.encoder.encode(e) }
         var present: [Data: Int] = [:]
