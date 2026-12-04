@@ -193,7 +193,8 @@ import Foundation
 ///       `-sSLbsid=<v>`, `-b_ga=<v>`, and `-b-sid=<v>`, where the name may start with `-`), unless
 ///       one of curl's value-taking short flags (`-o`, `-d`, `-H`, `-u` and the rest) comes before
 ///       that `b`, and unless an unquoted `|`, `&&` or `;` came between `curl` and the word
-///       (`curl -O <url> && go test -bench=<v>` stays). curl's no-value short flags that are not letters (`0` to `4`, `6`, `#`, `:`)
+///       (`curl -O <url> && go test -bench=<v>` stays; a doubt about the quoting
+///       around a separator keeps the reading on). curl's no-value short flags that are not letters (`0` to `4`, `6`, `#`, `:`)
 ///       count as letters in a short-flag word (`-s4bsid=<v>`, `-4b '<pairs>'`). These CHE-199 cues are a second cue list, read on its own and
 ///       unioned, so they never cut a region the first list reads. Without `curl`, only a lone `-b` and
 ///       SP+ counts, the value must be quoted, and it must open with a tight pair (1 to 256 name units, none of
@@ -842,7 +843,10 @@ public enum CookieChain {
         // `|`, `&&` or `;` ends it (`curl ... && go test -bench=<v>` stays: Fable review).
         var curlInSimple = false
         var shellQuote: UInt16 = 0  // the shell quote open on this line (`'` or `"`; 0: none)
-        var escaped = false         // the unit before was an unquoted (or `"`-quoted) `\`
+        var escaped = false         // the unit before was an escape (`\`, or PowerShell's backtick in `"`)
+        var ansiQuote = false       // the open `'` is ANSI-C quoting (`$'...'`), where `\` escapes
+        var inSubst = false         // a `$(`, `<(` or `>(` substitution opened on this line (kept to its end)
+        var inBackticks = false     // an unquoted backtick is open (a substitution, or PowerShell's escape)
         var lastOnLine: UInt16 = 0  // the line's last unit that is not SP so far (0: none)
         var spaceBeforeLast = false // that unit starts a word (line start or SP before it)
         var i = 0
@@ -857,24 +861,41 @@ public enum CookieChain {
                     // word closes Markdown inline code (`curl`) and continues nothing.
                     let continues = lastOnLine == backslash || lastOnLine == 0x5E
                         || (lastOnLine == backtick && spaceBeforeLast)
-                    if !continues { curlInCommand = false; curlInSimple = false; shellQuote = 0 }
+                    if !continues {
+                        curlInCommand = false; curlInSimple = false
+                        shellQuote = 0; ansiQuote = false; inSubst = false; inBackticks = false
+                    }
                     lastOnLine = 0
                     escaped = false
                 }
                 i += 1; continue
             }
             if !isSP(c) { lastOnLine = c; spaceBeforeLast = i == 0 || isSP(u[i - 1]) || isLineBreak(u[i - 1]) }
-            // Where the simple command ends, for CHE-199. A quote left open (a dropped closing
-            // quote) hides later separators, which keeps the attached reading on, as before.
+            // Where the simple command ends, for CHE-199. Any doubt keeps the attached reading on
+            // (a miss here leaks, a wrong hit only over-masks): a quote left open (a dropped closing
+            // quote) hides later separators; so do `$'...'` with its `\'`, a backtick before `"`
+            // inside `"` (PowerShell), and a `$( )`, `<( )` or backtick substitution, also a `$(`
+            // inside `"` (second review, Fable review).
             if escaped {
                 escaped = false
             } else if shellQuote != 0 {
-                if c == shellQuote { shellQuote = 0 } else if c == backslash, shellQuote == dq { escaped = true }
+                if c == shellQuote { shellQuote = 0; ansiQuote = false }
+                else if c == backslash, shellQuote == dq || ansiQuote { escaped = true }
+                else if c == backtick, shellQuote == dq { escaped = true }
+                else if c == 0x28, shellQuote == dq, i > 0, u[i - 1] == dollar { inSubst = true }
             } else if c == sq || c == dq {
                 shellQuote = c
+                ansiQuote = c == sq && i > 0 && u[i - 1] == dollar
             } else if c == backslash {
                 escaped = true
-            } else if c == 0x7C || c == semi || (c == 0x26 && i + 1 < n && u[i + 1] == 0x26) {
+            } else if c == backtick {
+                inBackticks.toggle()
+            } else if c == 0x28, i > 0, u[i - 1] == dollar || u[i - 1] == 0x3C || u[i - 1] == 0x3E {
+                // Quotes inside a substitution nest on their own, so its end is not tracked: once
+                // one opens, separators stop counting for the rest of the line.
+                inSubst = true
+            } else if !inSubst, !inBackticks,
+                      c == 0x7C || c == semi || (c == 0x26 && i + 1 < n && u[i + 1] == 0x26) {
                 curlInSimple = false
             }
             // `curl` as a whole word in any case (`CURL`, `curl.exe`; not `libcurl`, `curl-config`).

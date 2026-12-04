@@ -732,6 +732,18 @@ final class CookieChainTests: XCTestCase {
         XCTAssertEqual(redact("curl -d a\\;b -bsid=\(S)"), "curl -d a\\;b -bsid=[SECRET]")
         XCTAssertEqual(redact("cd /tmp; curl -bsid=\(S)"), "cd /tmp; curl -bsid=[SECRET]")
         XCTAssertEqual(redact("curl -sO https://example.com/x && curl -bsid=\(S)"), "curl -sO https://example.com/x && curl -bsid=[SECRET]")
+        // Quoting the gate does not model keeps the reading on, so a doubt masks (second review):
+        // `$'...'` with `\'`, PowerShell's backtick before `"`, and `$( )` or backtick substitutions.
+        for line in ["curl -d $'it\\'s; x' -bsid=\(S)", "curl -H $'X-Note: O\\'Brien; ok' -bsid=\(S)",
+                     "curl.exe -H \"X-A: a`\"b; c\" -bsid=\(S)", "curl -H X-T:$(date;echo) -bsid=\(S)",
+                     "curl -H \"X-T: `date;echo`\" -bsid=\(S)", "curl -H X-T:`date;echo` -bsid=\(S)",
+                     "curl -u admin:$(cat pw | base64) -bsid=\(S)",
+                     "curl -H \"X: $(jq -r \".a | tostring\" f)\" -bsid=\(S)",
+                     "curl <(echo a; echo b) -bsid=\(S)"] {
+            let out = redact(line)
+            XCTAssertFalse(out.contains(S), line)
+            XCTAssertTrue(out.hasSuffix("-bsid=[SECRET]"), out)
+        }
         // A flag inside another flag's quoted value does not cut that value (pre-push review).
         XCTAssertEqual(redact("curl --cookie 'note=a -b x; sid=\(S)'"), "curl --cookie 'note=a -b x; sid=[SECRET]'")
         // ...and a later flag is still read when the first value's end is misjudged (second review).
