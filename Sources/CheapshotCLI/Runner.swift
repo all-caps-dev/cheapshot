@@ -438,11 +438,11 @@ public enum CLI {
         let absolute = absolutePath(path)
         // A newline, CR or tab in the path would let one call forge extra allow lines (for
         // example a far-future entry for another file with no hash). Refuse any control
-        // character (PR #18 second review), and a bidi override or stray tag character, with the
-        // set redact uses for names, so a path redact or mask accepts is allowed too (CHE-349).
+        // character (PR #18 second review), and a bidi override, stray tag character or variation
+        // selector (CHE-348), with the set redact uses for names, so a path redact or mask accepts is allowed too (CHE-349).
         let hasControl = { (s: String) in OutputNaming.containsRefusedCharacter(s) }
         guard !hasControl(absolute), !hasControl(copy ?? "") else {
-            io.err("cheapshot: refusing to allow a path with a control character, bidi override or tag character in it\n"); return nil
+            io.err("cheapshot: refusing to allow a path with a control character, bidi override, tag character or variation selector in it\n"); return nil
         }
         let expiry = Int(Date().timeIntervalSince1970) + allowSeconds
         // "<expiry>\t<path>[\t<sha256>[\t<copy>]]"

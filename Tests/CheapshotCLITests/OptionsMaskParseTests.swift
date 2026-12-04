@@ -73,7 +73,7 @@ final class OptionsMaskParseTests: XCTestCase {
 
     func testMaskOutRejectsControlCharacters() {
         assertUsage(["--out", "/t/x\u{7}.png", "a.png"],
-                    "mask: --out must not contain control characters, bidi overrides or tag characters")
+                    "mask: --out must not contain control characters, bidi overrides, tag characters or variation selectors")
     }
 
     /// CHE-349: --out uses the same refused set as redact's names (CHE-138), so an RGI flag name
@@ -90,7 +90,8 @@ final class OptionsMaskParseTests: XCTestCase {
     /// Accepted on purpose, as redact names accept them (CHE-138): the bidi marks and zero-width
     /// characters. Allow paths are compared byte for byte, so they unlock nothing (CHE-349 review).
     func testMaskOutAcceptsBidiMarksAndZeroWidthOnPurpose() throws {
-        for name in ["/t/a\u{200E}b.png", "/t/a\u{200F}b.png", "/t/a\u{061C}b.png", "/t/a\u{200B}b.png"] {
+        for name in ["/t/a\u{200E}b.png", "/t/a\u{200F}b.png", "/t/a\u{061C}b.png", "/t/a\u{200B}b.png",
+                     "/t/\u{2764}\u{FE0F}.png"] {   // one U+FE0F after an emoji (CHE-348)
             XCTAssertEqual(try mask(["--out", name, "a.png"]).command, .mask(path: "a.png", out: name),
                            name.debugDescription)
         }
@@ -98,10 +99,11 @@ final class OptionsMaskParseTests: XCTestCase {
 
     /// The characters that could forge or reorder an allow line are still refused.
     func testMaskOutStillRefusesForgingCharacters() {
-        let msg = "mask: --out must not contain control characters, bidi overrides or tag characters"
+        let msg = "mask: --out must not contain control characters, bidi overrides, tag characters or variation selectors"
         for bad in ["/t/a\nb.png", "/t/a\tb.png", "/t/a\rb.png", "/t/a\u{85}b.png",
                     "/t/a\u{202E}b.png", "/t/a\u{2066}b.png",
-                    "/t/a\u{E0067}b.png"] {           // a tag character outside a flag
+                    "/t/a\u{E0067}b.png",            // a tag character outside a flag
+                    "/t/a\u{E0100}.png", "/t/a\u{FE0F}.png"] {   // variation selectors (CHE-348)
             assertUsage(["--out", bad, "a.png"], msg)
         }
     }

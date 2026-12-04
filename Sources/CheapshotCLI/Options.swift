@@ -144,7 +144,7 @@ public struct Options: Equatable {
                 // (LRM, RLM, ALM) and zero-width characters. They can shift neutral characters in the
                 // printed path, but allow paths are compared byte for byte, so they unlock nothing.
                 guard !OutputNaming.containsRefusedCharacter(v) else {
-                    throw UsageError(message: "mask: --out must not contain control characters, bidi overrides or tag characters")
+                    throw UsageError(message: "mask: --out must not contain control characters, bidi overrides, tag characters or variation selectors")
                 }
                 out = v
             case "--json":     o.json = true

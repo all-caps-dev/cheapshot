@@ -201,7 +201,8 @@ public enum OutputNaming {
             let prev = scalars[i - 1]
             let isLetter = prev.properties.generalCategory == .otherLetter || prev.properties.generalCategory == .modifierLetter
             switch prev.value {
-            case 0x1820...0x1878, 0x1880...0x18AA where isLetter: out.insert(i)
+            case 0x1820...0x1878 where isLetter: out.insert(i)
+            case 0x1880...0x18AA where isLetter: out.insert(i)
             default: break
             }
         }

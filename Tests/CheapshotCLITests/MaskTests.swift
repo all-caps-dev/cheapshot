@@ -242,27 +242,29 @@ final class MaskTests: XCTestCase {
         XCTAssertEqual(fields.count, 4, entry)
         XCTAssertEqual(fields[1], flagPath)
         XCTAssertEqual(fields[3], flagPath)
-        for bad in ["/tmp/a\tb.png", "/tmp/a\nb.png", "/tmp/a\u{202E}b.png", "/tmp/a\u{E0067}b.png"] {
+        for bad in ["/tmp/a\tb.png", "/tmp/a\nb.png", "/tmp/a\u{202E}b.png", "/tmp/a\u{E0067}b.png",
+                    "/tmp/a\u{E0100}b.png", "/tmp/\u{845B}\u{E0100}/b.png"] {   // variation selectors (CHE-348)
             XCTAssertNil(CLI.writeAllowEntry(bad, io), bad.debugDescription)
             XCTAssertNil(CLI.writeAllowEntry(flagPath, io, sha256: "ab", copy: bad), bad.debugDescription)
         }
         let after = try String(contentsOf: tmp.appendingPathComponent("cheapshot-allow"), encoding: .utf8)
         XCTAssertEqual(after, entry, "a refused call wrote nothing")
         // Every refusal names the whole refused set, not only control characters (Neon N1-1).
-        XCTAssertEqual(errors.count, 8, errors.joined())
-        XCTAssertTrue(errors.allSatisfy { $0 == "cheapshot: refusing to allow a path with a control character, bidi override or tag character in it\n" }, errors.joined())
+        XCTAssertEqual(errors.count, 12, errors.joined())
+        XCTAssertTrue(errors.allSatisfy { $0 == "cheapshot: refusing to allow a path with a control character, bidi override, tag character or variation selector in it\n" }, errors.joined())
     }
 
     /// CHE-349 (second review): the allow writer accepts the bidi marks (LRM, RLM, ALM) and the
     /// zero-width space, as the --out parser does, so tightening one call site alone fails here.
     func testAllowEntryAcceptsBidiMarksAndZeroWidthLikeMaskOut() throws {
         let io = CLIIO(out: { _ in }, err: { _ in }, readStdin: { "" }, environment: ["TMPDIR": tmp.path], home: tmp.path)
-        for mark in ["\u{200E}", "\u{200F}", "\u{061C}", "\u{200B}"] {
+        // A single U+FE0F after an emoji (a red heart) is accepted too, as redact names accept it (CHE-348).
+        for mark in ["\u{200E}", "\u{200F}", "\u{061C}", "\u{200B}", "\u{2764}\u{FE0F}"] {
             let path = tmp.appendingPathComponent("a\(mark)b.png").path
             XCTAssertEqual(CLI.writeAllowEntry(path, io, sha256: "ab", copy: path), path, path.debugDescription)
         }
         let entry = try String(contentsOf: tmp.appendingPathComponent("cheapshot-allow"), encoding: .utf8)
-        XCTAssertEqual(entry.split(separator: "\n").count, 4, entry)
+        XCTAssertEqual(entry.split(separator: "\n").count, 5, entry)
     }
 
     /// CHE-349 end to end: mask --out with a flag name writes the copy and its allow line.
