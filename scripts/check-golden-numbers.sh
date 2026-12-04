@@ -29,11 +29,15 @@ trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 clash=0
 for d in Tests/CheapshotPortableTests/Golden/cases Tests/CheapshotPortableTests/Golden/expected; do
   # The base ref's files now (main may have moved since this branch forked).
-  git ls-tree --name-only "$base" -- "$d/" | sed 's#.*/##' >"$tmp/base"
+  # core.quotePath=false keeps non-ASCII names unquoted, so they are not dropped below (Neon N1-1).
+  git -c core.quotePath=false ls-tree --name-only "$base" -- "$d/" | sed 's#.*/##' >"$tmp/base"
   # This branch's own adds and deletes since the merge base; a rename is a delete plus an add.
-  git diff --no-renames --name-status "$mb" HEAD -- "$d/" >"$tmp/diff"
-  sed -n 's#^D[[:space:]].*/##p' "$tmp/diff" >"$tmp/del"
-  sed -n 's#^A[[:space:]].*/##p' "$tmp/diff" >"$tmp/add"
+  # --no-color: a caller's color.diff=always would otherwise hide every A/D line (Neon N1-2).
+  git -c core.quotePath=false diff --no-color --no-renames --name-status "$mb" HEAD -- "$d/" >"$tmp/diff"
+  # Direct children of $d only, like ls-tree above and the Swift test's contentsOfDirectory: a file
+  # in a subfolder is not a golden case and must not clash with or remove a top-level one (N1-3).
+  sed -n "s#^D[[:space:]]*$d/\\([^/]*\\)\$#\\1#p" "$tmp/diff" >"$tmp/del"
+  sed -n "s#^A[[:space:]]*$d/\\([^/]*\\)\$#\\1#p" "$tmp/diff" >"$tmp/add"
   # The merged list: base minus this branch's deletes, plus its adds, each name once.
   { /usr/bin/grep -vxF -f "$tmp/del" "$tmp/base" || true; cat "$tmp/add"; } | sort -u >"$tmp/merged"
   # Numbers the way testGoldenCaseNumbersAreUnique reads them: the leading digits of NN-name.txt.

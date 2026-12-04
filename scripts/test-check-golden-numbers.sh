@@ -94,5 +94,22 @@ if printf '%s\n' "$out" | /usr/bin/grep -q 'HEAD changes no golden case'; then
   echo "FAIL (note on a real change): $out"; fail=1
 fi
 
+# 10. A non-ASCII name on main still counts (git quotes such paths by default; Neon N1-1).
+new_repo; add "03-caf$(printf '\303\251')"; commit x; git checkout -q pr; add 03-y; commit y
+expect 1 "non-ASCII name on main" "03-y.txt"
+
+# 11. A caller with color.diff=always still sees the branch's adds (Neon N1-2).
+new_repo; add 03-x; commit x; git checkout -q pr; add 03-y; commit y; git config color.diff always
+expect 1 "color.diff=always" "03-x.txt"
+
+# 12. A file in a subfolder is not a golden case: it neither clashes with a top-level case nor
+# removes one when the branch deletes it (Neon N1-3).
+new_repo; mkdir -p "$g/cases/sub"; echo old >"$g/cases/sub/02-b.txt"; commit sub
+git branch -f pr; git checkout -q pr; echo z >"$g/cases/sub/01-z.txt"; git rm -q "$g/cases/sub/02-b.txt"
+commit nested; git checkout -q main; add 03-x; commit x
+expect 0 "subfolder files ignored"
+new_repo; add 03-x; commit x; git checkout -q pr; mkdir -p "$g/cases/sub"; echo y >"$g/cases/sub/03-y.txt"; commit y
+expect 0 "subfolder add does not clash"
+
 [ "$fail" = 0 ] && echo "test-check-golden-numbers: ok ($n repos)"
 exit "$fail"
