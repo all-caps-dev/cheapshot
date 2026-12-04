@@ -175,10 +175,16 @@ ruby -ryaml -e '
   }.uniq
   abort("check-workflows: found no Ledger*Tests classes in Tests/CheapshotPortableTests") if classes.empty?
   # Shell comment lines in a run block do not count as coverage, so a commented-out filter fails.
-  runs = (y.dig("jobs", "windows-core", "steps") || []).map { |s| s["run"].to_s.gsub(/^\s*#.*$/, "") }
+  # A step switched off with if: false runs nothing, so its filter does not count either.
+  steps = (y.dig("jobs", "windows-core", "steps") || []).reject { |s| s.key?("if") && s["if"].to_s.gsub(/\s/, "").match?(/\A(false|\$\{\{false\}\})\z/) }
+  runs = steps.map { |s| s["run"].to_s.gsub(/^\s*#.*$/, "") }
   listed = runs.flat_map { |r| r.scan(/swift test --filter "CheapshotPortableTests\.\(([A-Za-z0-9_|]+)\)"/).flatten.flat_map { |a| a.split("|") } }
   missing = classes - listed
   abort("ci.yml: windows-core: add to the portable tests filter: " + missing.sort.join(", ")) unless missing.empty?
+  # A --skip that names a listed class drops it again, so that fails too.
+  skips = runs.flat_map { |r| r.scan(/--skip[\s=]+"?([^\s"]+)"?/).flatten }
+  skipped = classes.select { |c| skips.any? { |k| k.include?(c) } }
+  abort("ci.yml: windows-core: --skip drops a Ledger class the filter must run: " + skipped.sort.join(", ")) unless skipped.empty?
 ' .github/workflows/ci.yml
 # CHE-251: on Windows the Cookie differential fuzz (about 21 minutes there since CHE-180) runs in
 # its own windows-cookie-fuzz job beside windows-core, which held it in its floors step and ran
