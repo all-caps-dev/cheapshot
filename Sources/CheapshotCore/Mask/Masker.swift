@@ -52,61 +52,16 @@ public enum Masker {
     /// Give up after this many rounds of "mask, re-read the masked copy, mask what it still finds".
     public static let maxRounds = 3
 
-    /// Loads the image straight from the file with ImageIO, so the CGImage is exactly the file's
-    /// pixel grid. Running OCR on this same CGImage keeps the boxes and the painting in one pixel
-    /// space, whatever DPI the file claims (a @2x screenshot is 144 DPI; NSImage would size it in
-    /// points). An EXIF rotation (iPhone photos, many JPEG and HEIC files) is applied here, so
-    /// Vision reads upright text and the copy is written upright with no orientation tag (NOV-117).
-    /// A CGImage carries pixels and a colour space only: no EXIF, GPS, TIFF, IPTC or XMP.
-    public static func loadPixels(path: String) throws -> CGImage {
-        let url = URL(fileURLWithPath: path) as CFURL
-        guard let src = CGImageSourceCreateWithURL(url, nil), CGImageSourceGetCount(src) > 0 else {
-            throw Failure(message: "cannot read image \(path)")
-        }
-        let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
-        let orientation = (props?[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
-        guard orientation != 1 else {
-            // Upright: decode as is, so the copy matches the file pixel for pixel.
-            guard let image = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
-                throw Failure(message: "cannot decode image \(path)")
-            }
-            return image
-        }
-        guard (2...8).contains(orientation) else {
-            throw Failure(message: "\(path) has an unknown EXIF orientation (\(orientation))")
-        }
-        // Rotated or mirrored: ask ImageIO for a full-size "thumbnail" with the orientation
-        // applied. MaxPixelSize is the longest side, so nothing is scaled down, and
-        // FromImageAlways decodes the real image rather than a small embedded preview.
-        let w = (props?[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
-        let h = (props?[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
-        guard w > 0, h > 0 else { throw Failure(message: "\(path) does not say its pixel size") }
-        let opts: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: max(w, h),
-            kCGImageSourceShouldCacheImmediately: true,
-        ]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else {
-            throw Failure(message: "cannot decode image \(path)")
-        }
-        // Orientations 5 to 8 turn the image a quarter, so width and height swap.
-        let (ew, eh) = orientation >= 5 ? (h, w) : (w, h)
-        guard image.width == ew, image.height == eh else {
-            throw Failure(message: "\(path): rotating it gave \(image.width)x\(image.height), expected \(ew)x\(eh)")
-        }
-        return image
-    }
-
     /// The pixels of `path`, upright, as PNG bytes with no metadata: what `cheapshot allow`
     /// hands an agent in place of the original file (NOV-117). Drawn into a fresh 8-bit sRGB
     /// canvas (`paint` with no boxes), so even a camera's own colour profile does not come along.
     /// Only the first frame is kept; `frames` says how many the file had (an animated GIF, a
     /// multi-page TIFF) so the caller can say so.
+    /// The file decodes through `ImageLoader.decodeFile`, the read path's decode (CHE-65).
     public static func strippedPNG(path: String) throws -> (data: Data, width: Int, height: Int, frames: Int) {
-        let image = try paint(try loadPixels(path: path), boxes: [])
-        let frames = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil).map { CGImageSourceGetCount($0) } ?? 1
-        return (try pngData(image), image.width, image.height, frames)
+        guard let decoded = ImageLoader.decodeFile(path: path) else { throw Failure(message: "cannot read image \(path)") }
+        let image = try paint(decoded.image, boxes: [])
+        return (try pngData(image), image.width, image.height, decoded.frames)
     }
 
     /// The OCR `mask` runs, as one value so a test can hand `mask` lines of its own and pin what
@@ -819,10 +774,26 @@ public enum Masker {
     /// At the first read of the original only the all-empty rule applies, as before CHE-209:
     /// the checked read's lines and the confidence-0 passes see different boxes there, so a
     /// partial first read is common on good images. Both rules together fire wherever the
-    /// all-empty rule alone fires, so the re-read site never trusts a read the old rule refused.
+    /// all-empty rule alone fires, so the re-read site never trusts a read the old rule refused,
+    /// counted on the same seen boxes (since CHE-220 those are clipped to the image, below).
+    ///
+    /// CHE-220: each seen rect is clipped to `bounds` (the image) first. Vision can return a box
+    /// that starts a few pixels outside the image, while `painted` clips its paint to the image,
+    /// so unclipped, a fully painted line read as unpainted and a correct blank re-read was
+    /// refused (the 1440 px tall pages). The part outside the image has no pixels, so it cannot
+    /// still show; inside the image the coverage test is unchanged. Only the overshoot is
+    /// clipped: a seen rect with no area inside the image (wholly outside, or only touching the
+    /// edge) is kept as it is, so it stays unpainted and a blank read still proves nothing. Such
+    /// a box can only come from a coordinate bug (a band offset, a normalized or point-space
+    /// box), and that has to fail closed.
     static func rereadProvesNothing(layout: [RenderedLine], plain: [[OCRLine]], seen: [CGRect], painted: [CGRect],
-                                    site: ReadSite) -> Bool {
-        let unpainted = seen.filter { r in r.width > 0 && r.height > 0 && !painted.contains { covered(r, by: $0) } }
+                                    site: ReadSite, bounds: CGRect = .infinite) -> Bool {
+        let unpainted = seen.map { r -> CGRect in
+            guard !bounds.isInfinite else { return r }   // no bounds given: unchanged, bit for bit
+            let clipped = r.intersection(bounds)
+            return clipped.isNull || clipped.width <= 0 || clipped.height <= 0 ? r : clipped
+        }
+        .filter { r in !r.isNull && r.width > 0 && r.height > 0 && !painted.contains { covered(r, by: $0) } }
         guard !unpainted.isEmpty else { return false }
         if layout.isEmpty && plain.allSatisfy(\.isEmpty) { return true }
         guard site == .reread else { return false }
@@ -848,10 +819,13 @@ public enum Masker {
     /// alone reading blank is not checked: on some tall pages it legitimately does.
     static func confirmedPasses(_ image: CGImage, ocr: OCRSource, kind: PassKind, site: ReadSite, seen: [CGRect],
                                 painted: [CGRect], rerunLeft: inout Bool, refusal: String) throws -> [PassSet] {
+        let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         func provesNothing(_ sets: [PassSet]) -> Bool {
-            rereadProvesNothing(layout: sets.flatMap(\.layout), plain: sets.flatMap(\.plain), seen: seen, painted: painted, site: site)
+            rereadProvesNothing(layout: sets.flatMap(\.layout), plain: sets.flatMap(\.plain), seen: seen, painted: painted, site: site,
+                                bounds: bounds)
                 || (kind == .all && sets.count > 1
-                    && rereadProvesNothing(layout: sets[1].layout, plain: sets[1].plain, seen: seen, painted: painted, site: .first))
+                    && rereadProvesNothing(layout: sets[1].layout, plain: sets[1].plain, seen: seen, painted: painted, site: .first,
+                                           bounds: bounds))
         }
         let read = try passes(image, ocr: ocr, kind: kind)
         guard provesNothing(read) else { return read }

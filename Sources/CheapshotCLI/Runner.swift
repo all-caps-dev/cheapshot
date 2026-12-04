@@ -158,9 +158,38 @@ public enum CLI {
     static func lineJSON(alreadyRedacted lines: [RenderedLine]) -> [[String: Any]] {
         lines.map { l in
             ["n": l.n, "text": l.text,
-             "bbox": [Int(l.bbox.minX.rounded()), Int(l.bbox.minY.rounded()), Int(l.bbox.maxX.rounded()), Int(l.bbox.maxY.rounded())],
+             "bbox": jsonBBox(l.bbox),
              "confidence": Double(l.confidence)]
         }
+    }
+
+    /// A bbox as four JSON-safe Ints. `Int(_:)` traps on a NaN, an infinity, or a finite value
+    /// past the Int range, and the PDF text lane's `PDFSelection.bounds(for:)` boxes reach here
+    /// unfiltered (CHE-229, the same crash class as CHE-179 in `Layout.readingOrder`). The rect is
+    /// judged whole: if any edge is non-finite, or finite but at or past an Int32 end, it has no
+    /// usable bounds and comes out as `[0, 0, 0, 0]`, the `.zero` that `PDFLayerBoxes` and
+    /// `PDFSource` already use for that, so a NaN width never turns into an inverted box that looks
+    /// placed and a 1e300 edge is never reported as a clamped coordinate. Any other box keeps its
+    /// edges.
+    static func jsonBBox(_ r: CGRect) -> [Int] {
+        let edges = [r.minX, r.minY, r.maxX, r.maxY]
+        guard edges.allSatisfy({ $0.isFinite && abs($0) < CGFloat(Int32.max) }) else {
+            return [0, 0, 0, 0]
+        }
+        return edges.map(jsonEdge)
+    }
+
+    /// A bbox edge as a JSON-safe Int: rounded, and anything at or past an Int32 end returns that
+    /// end directly, so `Int(_:)` only ever sees a value strictly inside the Int32 range and cannot
+    /// trap, even where CGFloat is 32-bit and `CGFloat(Int32.max)` rounds up past it. `jsonBBox`
+    /// zeroes non-finite and out-of-range boxes first, so the clamp and the NaN-to-0 line are
+    /// backstops for direct callers.
+    static func jsonEdge(_ v: CGFloat) -> Int {
+        guard !v.isNaN else { return 0 }
+        let rounded = v.rounded()
+        if rounded >= CGFloat(Int32.max) { return Int(Int32.max) }
+        if rounded <= CGFloat(Int32.min) { return Int(Int32.min) }
+        return Int(rounded)
     }
 
     /// Redacts `lines` the way the document text is redacted, then formats them as above.
@@ -466,7 +495,8 @@ public enum CLI {
 
         let result: MaskResult
         do {
-            let image = try Masker.loadPixels(path: path)
+            // The read path's decode (CHE-65), so mask reads the pixels a plain read would.
+            guard let image = ImageLoader.decodeFile(path: path)?.image else { return fail("cannot read image \(path)") }
             result = try maskForFile(image, redactor, opts.minConfidence)
         } catch { return fail("\(error)") }
 

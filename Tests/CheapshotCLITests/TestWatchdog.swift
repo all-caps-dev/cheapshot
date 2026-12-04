@@ -1,7 +1,7 @@
 // Swift. A deadline on one test run (CHE-135).
 //
 // Twice on 2026-11-28 a PipelineParityTests run sat 33 minutes on a Vision request until it was
-// killed by hand. #58 bounds every Vision request (50 s) and every read (100 s) in the product,
+// killed by hand. #58 bounds every Vision request and every read (25 s each since #109) in the product,
 // but that bound holds only if Vision's cancel returns (docs/analysis/review-PR-58.md:12-13), and
 // a hung synchronous call cannot be interrupted from Swift. So the test does not try to unblock the
 // run: when the deadline passes, the watchdog ends the xctest process with a message naming the
@@ -12,7 +12,7 @@ import Foundation
 
 final class TestWatchdog {
     /// The bound PipelineParityTests puts on each single run (frozen or current CLI). Above the
-    /// product's bound for a run of a few reads (100 s each plus grace), and well inside the CI
+    /// product's bound for a run of a few reads (25 s each plus grace), and well inside the CI
     /// job's 60 minutes, so the job log names the run instead of GitHub cancelling the whole job.
     static let parityRunSeconds: TimeInterval = 600
 
