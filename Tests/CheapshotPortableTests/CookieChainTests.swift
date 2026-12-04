@@ -812,6 +812,18 @@ final class CookieChainTests: XCTestCase {
         XCTAssertEqual(redact("Cookie: a=b -b 'sid=\(S)'"), "Cookie: a=b -b 'sid=[SECRET]")
     }
 
+    /// CHE-472 (review of CHE-404): a `$`-led name attached to `-b` is read like the spaced
+    /// `-b $sid=<v>`. `$'...'` and `$"..."` stay with the quoted reading, and a bare shell
+    /// variable with no `=` (`-b$COOKIES`) is not a pair.
+    func testAttachedDollarNamedCurlCookie() {
+        XCTAssertEqual(redact("curl -b$sid=\(S) https://example.com"), "curl -b$sid=[SECRET] https://example.com")
+        XCTAssertEqual(redact("curl -sSLb$sid=\(S);t=\(S2)"), "curl -sSLb$sid=[SECRET];t=[SECRET]")
+        XCTAssertEqual(redact("curl -b $sid=\(S)"), "curl -b $sid=[SECRET]")
+        XCTAssertEqual(redact("curl -b$'sid=\(S)'"), "curl -b$'sid=[SECRET]'")
+        XCTAssertEqual(redact("curl -b$COOKIES https://example.com"), "curl -b$COOKIES https://example.com")
+        XCTAssertEqual(redact("curl -b${JAR} https://example.com"), "curl -b${JAR} https://example.com")
+    }
+
     /// CHE-177: the header name and value as two quoted call arguments.
     func testCookieAsACallArgument() {
         XCTAssertEqual(redact("xhr.setRequestHeader('Cookie', 'sid=\(S)')"), "xhr.setRequestHeader('Cookie', 'sid=[SECRET]')")

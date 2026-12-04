@@ -937,10 +937,15 @@ public enum CookieChain {
                     // curl's other short flags count as letters here (`-s4bsid=<v>`), and the
                     // name may start with `-` (`-b-sid=<v>`): Neon review. A quote right after the
                     // `b` is the quoted reading above, so it is left to that.
-                    if attached, curlInSimple, let p = attachedCookieFlag(i + 1, k), p + 1 < n,
-                       u[p + 1] != sq, u[p + 1] != dq, u[p + 1] != dollar, u[p + 1] != 0x5E,
-                       opensWithPair(p + 1, dash: true) {
-                        out.append(Cue(start: i, end: p + 1, quote: nil, assigned: true, bareWord: true))
+                    // CHE-472: a `$`-led name (`-b$sid=<v>`) is a pair too, as the spaced
+                    // `-b $sid=<v>` already is; the pair test runs from after the `$`, so
+                    // `$'...'`, `$"..."`, `${X}` and a bare `$COOKIES` stay unread here.
+                    if attached, curlInSimple, let p = attachedCookieFlag(i + 1, k), p + 1 < n {
+                        let q = u[p + 1] == dollar ? p + 2 : p + 1
+                        if q < n, u[p + 1] != 0x5E, u[q] != sq, u[q] != dq, u[q] != dollar, u[q] != 0x5E,
+                           opensWithPair(q, dash: q == p + 1) {
+                            out.append(Cue(start: i, end: p + 1, quote: nil, assigned: true, bareWord: true))
+                        }
                     }
                 } else if u[i + 1] == letterB {
                     flagValue(i, i + 2, bare: false, guarded: true)
