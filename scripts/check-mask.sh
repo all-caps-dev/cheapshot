@@ -102,8 +102,9 @@ fi
 # warm-up can itself fail with CRImageReaderError and pass on the next try, so it gets 3 tries. A
 # failed warm-up is not fatal: the read still runs and reports its own error.
 for try in 1 2 3; do
-  "$bin" warm 2>"$W/warm.err" && break
-  echo "warm-up try $try failed: $(cat "$W/warm.err")"
+  if "$bin" warm 2>"$W/warm.err"; then break; else rc=$?; fi
+  echo "warm-up try $try failed (exit $rc): $(cat "$W/warm.err")"
+  [ "$try" -lt 3 ] && sleep 2
 done
 
 orig=$("$bin" --json --no-ledger "$W/page.png") || { echo "OCR of the original failed"; exit 1; }
