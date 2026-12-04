@@ -19,8 +19,9 @@ public struct PDFPageResult {
     public var height: Int
     /// The page's checked OCR pass (`OCR.recognizeLayoutChecked`, CHE-41), which both lanes are
     /// judged by: "empty" when that pass read no lines, even after its retry. On a text-lane page
-    /// it describes the OCR, not the layer lines the page returns. nil only on a page built by
-    /// hand rather than read by `PDFSource`.
+    /// it describes the OCR, not the layer lines the page returns, so a caller that reads "empty" as a
+    /// likely OCR failure checks `lane == .scan` first. nil only on a page built by hand rather than
+    /// read by `PDFSource`.
     public var ocrStatus: OCR.Status? = nil
     /// True when the checked pass ran a second time (a cold or empty first pass, or a thin one).
     public var retried = false
