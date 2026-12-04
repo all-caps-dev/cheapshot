@@ -147,7 +147,7 @@ deny() {
   echo "$dm" >&2
   jq -n --arg r "$1" --arg m "$dm" \
     '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}, systemMessage: $m}' \
-    || printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot could not read this file, so it was kept out. Tell the user; do not retry another way."},"systemMessage":"cheapshot: denied the Read; jq failed while writing the reason, so see the hook'"'"'s stderr for it."}'
+    || printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot denied this Read, but its reason could not be written. Tell the user."},"systemMessage":"cheapshot: denied the Read; jq failed while writing the reason, so see the hook'"'"'s stderr for it."}'
 }
 
 # An ask (CHE-144): Claude Code shows the user $1 as a yes/no question; $2 is the user's message.
