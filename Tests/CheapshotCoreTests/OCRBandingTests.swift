@@ -143,29 +143,53 @@ final class OCRBandingTests: XCTestCase {
         // fixture plants a token on every row that crosses a band edge for each height in
         // `edgeHeights`, and these are the rows that cross an edge of the plan production uses,
         // the ones a band read sees cut. Measured on Apple-silicon Vision, every one is 1.00.
-        if let headline = fx.headline {
-            XCTAssertGreaterThanOrEqual(Self.paintedShare(headline.row, paint), Self.fullShare, "\(fx.name): the headline secret not fully painted")
-        }
+        // CHE-353: every mask fixture draws a headline; one without it fails here, so the check
+        // cannot be skipped by a Spec that leaves `headline` false.
+        let headline = try XCTUnwrap(fx.headline, "\(fx.name): no headline drawn, so the headline paint check never ran")
+        XCTAssertGreaterThanOrEqual(try Self.paintedShare(headline.row, paint), Self.fullShare, "\(fx.name): the headline secret not fully painted")
         let seams = Self.seamEdges(height: fx.image.height)
         guard !seams.isEmpty else { return }
         let onSeam = fx.tokens.filter { t in seams.contains { CGFloat($0) > t.row.minY && CGFloat($0) < t.row.maxY } }
-        let seamShort = onSeam.filter { Self.paintedShare($0.row, paint) < Self.fullShare }
+        let seamShort = try onSeam.filter { try Self.paintedShare($0.row, paint) < Self.fullShare }
         print("banding mask \(fx.name): \(onSeam.count - seamShort.count)/\(onSeam.count) seam token rows fully painted")
         XCTAssertFalse(onSeam.isEmpty, "\(fx.name): no planted token crosses a band edge, so the seam case is untested")
-        XCTAssertEqual(seamShort.map { String(format: "seam token row y=%d painted %.2f", Int($0.row.minY), Self.paintedShare($0.row, paint)) }, [],
+        XCTAssertEqual(try seamShort.map { String(format: "seam token row y=%d painted %.2f", Int($0.row.minY), try Self.paintedShare($0.row, paint)) }, [],
                        "\(fx.name): a token on a band seam not fully painted")
     }
 
     /// The share a row must have under paint to count as fully painted: 1 less rounding.
     static let fullShare: CGFloat = 0.99
 
-    /// The share of `row`'s area under the union of `paint`.
-    static func paintedShare(_ row: CGRect, _ paint: [CGRect]) -> CGFloat {
+    /// A row `paintedShare` cannot measure: no area, or a NaN or infinite one.
+    struct NoArea: Error, CustomStringConvertible {
+        let row: CGRect
+        var description: String { "row \(row) has no finite area, so its painted share is not a number" }
+    }
+
+    /// The share of `row`'s area under the union of `paint`. Throws `NoArea` for a row with zero,
+    /// negative or non-finite area (CHE-353): the share would be NaN, and NaN compares false, so a
+    /// `< fullShare` filter would pass the row as fully painted.
+    static func paintedShare(_ row: CGRect, _ paint: [CGRect]) throws -> CGFloat {
+        let area = row.width * row.height
+        guard !row.isNull, area.isFinite, area > 0 else { throw NoArea(row: row) }
         let parts = paint.compactMap { p -> CGRect? in
             let i = p.intersection(row)
             return i.isNull || i.width <= 0 || i.height <= 0 ? nil : i
         }
-        return ReadCoverage.unionArea(parts) / (row.width * row.height)
+        return ReadCoverage.unionArea(parts) / area
+    }
+
+    /// CHE-353: a row with no area is an error, not a NaN share; a real row still measures.
+    /// No Vision: this one runs in milliseconds.
+    func testPaintedShareRefusesARowWithNoArea() throws {
+        let paint = [CGRect(x: 0, y: 0, width: 100, height: 100)]
+        for row in [CGRect(x: 10, y: 10, width: 50, height: 0), CGRect(x: 10, y: 10, width: 0, height: 20),
+                    CGRect(x: 10, y: 10, width: CGFloat.nan, height: 20), CGRect(x: 10, y: 10, width: CGFloat.infinity, height: 20),
+                    CGRect.null] {
+            XCTAssertThrowsError(try Self.paintedShare(row, paint), "\(row)") { XCTAssertTrue($0 is NoArea, "\(row): \($0)") }
+        }
+        XCTAssertEqual(try Self.paintedShare(CGRect(x: 10, y: 10, width: 50, height: 20), paint), 1, accuracy: 1e-9)
+        XCTAssertEqual(try Self.paintedShare(CGRect(x: 50, y: 90, width: 100, height: 20), paint), 0.25, accuracy: 1e-9)
     }
 
     /// Interior edges of the production band plan for an image `height` tall: each band's top

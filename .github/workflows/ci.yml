@@ -105,7 +105,7 @@ jobs:
       - name: Swift version
         run: swift --version
       - name: OCRBandingTests
-        run: scripts/run-slow-suite.sh OCRBandingTests 8
+        run: scripts/run-slow-suite.sh OCRBandingTests 9
 
   test-slow-mask:
     needs: changes
