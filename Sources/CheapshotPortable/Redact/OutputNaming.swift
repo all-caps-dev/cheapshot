@@ -166,8 +166,8 @@ public enum OutputNaming {
     /// letter, the second of a run, the CJK and math selectors U+FE00 to U+FE0D, and the whole
     /// supplementary block U+E0100 to U+E01EF. With 256 of them a name could carry any byte
     /// unseen (Fable's PR #151 review). Emoji=Yes includes the ASCII digits, `#` and `*` (keycap
-    /// bases), so a selector after one of those is accepted: at most one bit per visible
-    /// character, against eight per selector without the rule.
+    /// bases), so a selector after one of those is accepted: three states per visible character
+    /// (none, U+FE0E, U+FE0F), about 1.6 bits, against eight per selector without the rule.
     static func emojiPresentationSelectorScalars(_ scalars: [Unicode.Scalar]) -> Set<Int> {
         var out = Set<Int>()
         for i in scalars.indices.dropFirst() where scalars[i].value == 0xFE0E || scalars[i].value == 0xFE0F {
