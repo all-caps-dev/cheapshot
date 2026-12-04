@@ -349,10 +349,11 @@ final class MarkupDecodeTests: XCTestCase {
         assertNoKey("{\\rtf1\\ansi Note {\\footnote AK{\\b IA}IOSF\(Self.body)}\\par x AKIA{\\*\\bkmkstart _GoBack}{\\*\\bkmkend _GoBack}IOSF\(Self.body)\\par}", .rtf, keys: 2)
     }
 
-    /// A paragraph or line separator elsewhere in the file (as `\u8233?`, `\u8232?` or raw) is a
-    /// line break in the separated view, so it never counts as one of the view's marks and the
-    /// reader view still runs (Claude review of #198); and Word's comment anchors split a key the
-    /// way a bookmark does.
+    /// A paragraph or line separator elsewhere in the file (as `\u8233?`, `\u8232?` or raw) does
+    /// not stop the reader view (Claude review of #198): a decoded paragraph separator stays a mark
+    /// in the separated view and is counted as one, so a key it splits still joins (Fable review),
+    /// and a line separator is plain text. Word's comment anchors split a key the way a bookmark
+    /// does.
     func testRTFReaderViewSurvivesSeparatorsAndCommentAnchors() {
         let key = "AKIA{\\*\\bkmkstart _GoBack}{\\*\\bkmkend _GoBack}IOSF\(Self.body)"
         assertNoKey("{\\rtf1\\ansi para\\u8233?x \(key)\\par}", .rtf, keys: 1)
@@ -620,5 +621,19 @@ final class MarkupDecodeTests: XCTestCase {
         noLeak("{\\rtf1\\ansi{\\info{\\title Caf\\'e9}{\\author Ren\\'e9 Dupont}} ID{\\b AKIA}IOSF\(Self.body)\\par}", .rtf, "IOSF\(Self.body)")
         // An edit that writes a quote back as `&quot;` is not a new word (Fable review).
         noLeak("<p><span>ID</span>AKIA<b></b>IOSF\(Self.body)\" is the key</p>", .markup, "IOSF\(Self.body)")
+        // When the split views' result is another kind of text than the first run's output (the
+        // source with its tags, or the separated view where the output is the joined one), its
+        // words are still words that text showed (Fable review): `span`, `Report` and `Summary`.
+        noLeak("<p>AKIA<b></b>IOSFODNN7EXAMPLE</p><p><span>ID</span>AKIA<b></b>IOSFODNN7EXAMPLE</p>", .markup, "IOSFODNN7EXAMPLE")
+        noLeak("{\\rtf1\\ansi{\\info{\\title Report}}Summary {\\*\\fldinst AKIA}IOSFODNN7EXAMPLE\\par ID{\\b AKIA}IOSFODNN7EXAMPLE\\par}",
+               .rtf, "IOSFODNN7EXAMPLE")
+        // Words of the source count only when they hold nothing a view masked: a piece of a masked
+        // key that an edit left showing fails, though the source spells it.
+        XCTAssertFalse(Redactor.showsNothingMasked("IOSF\(Self.body) x", before: ["[AWS_KEY] x"],
+                                                   source: ["AKIA IOSF\(Self.body) x"],
+                                                   hidden: [Array("AKIAIOSF\(Self.body)".unicodeScalars)]))
+        XCTAssertTrue(Redactor.showsNothingMasked("span x [AWS_KEY]", before: ["[AWS_KEY] x"],
+                                                  source: ["<span>x</span> AKIA IOSF\(Self.body)"],
+                                                  hidden: [Array("AKIAIOSF\(Self.body)".unicodeScalars)]))
     }
 }
