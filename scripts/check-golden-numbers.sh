@@ -49,7 +49,11 @@ for d in Tests/CheapshotPortableTests/Golden/cases Tests/CheapshotPortableTests/
   sed -n 's/^\([0-9][0-9]*\)-.*\.txt$/\1/p' "$tmp/base" | sort | uniq -d >"$tmp/basedups"
   while read -r num; do
     names=$(/usr/bin/grep -E "^$num-.*\\.txt\$" "$tmp/merged" | tr '\n' ' ')
-    if /usr/bin/grep -qxF "$num" "$tmp/basedups" && ! /usr/bin/grep -qE "^$num-.*\\.txt\$" "$tmp/add"; then
+    # The branch adds to the clash only when the merge has more names with that number than the
+    # base: a rename inside the clash, or a case already squash-merged to main, keeps the count.
+    nm=$(/usr/bin/grep -cE "^$num-.*\\.txt\$" "$tmp/merged" || true)
+    nb=$(/usr/bin/grep -cE "^$num-.*\\.txt\$" "$tmp/base" || true)
+    if /usr/bin/grep -qxF "$num" "$tmp/basedups" && [ "$nm" -le "$nb" ]; then
       basenote=1
       echo "check-golden-numbers: note: $d: number $num already clashes on $base ($names); fix $base, not this branch" >&2
       continue
