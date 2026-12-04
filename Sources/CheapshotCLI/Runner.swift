@@ -466,7 +466,8 @@ public enum CLI {
 
         let result: MaskResult
         do {
-            let image = try Masker.loadPixels(path: path)
+            // The read path's decode (CHE-65), so mask reads the pixels a plain read would.
+            guard let image = ImageLoader.decodeFile(path: path)?.image else { return fail("cannot read image \(path)") }
             result = try maskForFile(image, redactor, opts.minConfidence)
         } catch { return fail("\(error)") }
 

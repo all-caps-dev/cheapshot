@@ -52,61 +52,16 @@ public enum Masker {
     /// Give up after this many rounds of "mask, re-read the masked copy, mask what it still finds".
     public static let maxRounds = 3
 
-    /// Loads the image straight from the file with ImageIO, so the CGImage is exactly the file's
-    /// pixel grid. Running OCR on this same CGImage keeps the boxes and the painting in one pixel
-    /// space, whatever DPI the file claims (a @2x screenshot is 144 DPI; NSImage would size it in
-    /// points). An EXIF rotation (iPhone photos, many JPEG and HEIC files) is applied here, so
-    /// Vision reads upright text and the copy is written upright with no orientation tag (NOV-117).
-    /// A CGImage carries pixels and a colour space only: no EXIF, GPS, TIFF, IPTC or XMP.
-    public static func loadPixels(path: String) throws -> CGImage {
-        let url = URL(fileURLWithPath: path) as CFURL
-        guard let src = CGImageSourceCreateWithURL(url, nil), CGImageSourceGetCount(src) > 0 else {
-            throw Failure(message: "cannot read image \(path)")
-        }
-        let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
-        let orientation = (props?[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
-        guard orientation != 1 else {
-            // Upright: decode as is, so the copy matches the file pixel for pixel.
-            guard let image = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
-                throw Failure(message: "cannot decode image \(path)")
-            }
-            return image
-        }
-        guard (2...8).contains(orientation) else {
-            throw Failure(message: "\(path) has an unknown EXIF orientation (\(orientation))")
-        }
-        // Rotated or mirrored: ask ImageIO for a full-size "thumbnail" with the orientation
-        // applied. MaxPixelSize is the longest side, so nothing is scaled down, and
-        // FromImageAlways decodes the real image rather than a small embedded preview.
-        let w = (props?[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
-        let h = (props?[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
-        guard w > 0, h > 0 else { throw Failure(message: "\(path) does not say its pixel size") }
-        let opts: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: max(w, h),
-            kCGImageSourceShouldCacheImmediately: true,
-        ]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else {
-            throw Failure(message: "cannot decode image \(path)")
-        }
-        // Orientations 5 to 8 turn the image a quarter, so width and height swap.
-        let (ew, eh) = orientation >= 5 ? (h, w) : (w, h)
-        guard image.width == ew, image.height == eh else {
-            throw Failure(message: "\(path): rotating it gave \(image.width)x\(image.height), expected \(ew)x\(eh)")
-        }
-        return image
-    }
-
     /// The pixels of `path`, upright, as PNG bytes with no metadata: what `cheapshot allow`
     /// hands an agent in place of the original file (NOV-117). Drawn into a fresh 8-bit sRGB
     /// canvas (`paint` with no boxes), so even a camera's own colour profile does not come along.
     /// Only the first frame is kept; `frames` says how many the file had (an animated GIF, a
     /// multi-page TIFF) so the caller can say so.
+    /// The file decodes through `ImageLoader.decodeFile`, the read path's decode (CHE-65).
     public static func strippedPNG(path: String) throws -> (data: Data, width: Int, height: Int, frames: Int) {
-        let image = try paint(try loadPixels(path: path), boxes: [])
-        let frames = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil).map { CGImageSourceGetCount($0) } ?? 1
-        return (try pngData(image), image.width, image.height, frames)
+        guard let decoded = ImageLoader.decodeFile(path: path) else { throw Failure(message: "cannot read image \(path)") }
+        let image = try paint(decoded.image, boxes: [])
+        return (try pngData(image), image.width, image.height, decoded.frames)
     }
 
     /// The OCR `mask` runs, as one value so a test can hand `mask` lines of its own and pin what
