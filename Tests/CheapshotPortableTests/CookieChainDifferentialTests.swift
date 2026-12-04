@@ -3,8 +3,8 @@
 // (Frozen/): `CookieChainMainCE8487D`, main at ce8487d, `CookieChainMain85B3121`, main at 85b3121
 // (after #79 and #80), and `CookieChainMainAF48CE4`, main at af48ce4 (after #112, so with
 // CHE-180 and CHE-181's 13g and 13h), which every test checks; the JSON test checks only it.
-// (`CookieChainMain2B15CBE`, main at 2b15cbe, before CHE-180, is no longer an oracle: af48ce4
-// took its place in PR #135's review, so 13g and 13h are guarded too.) Rule 10b (a cue kept
+// (Main at 2b15cbe, before CHE-180, is no longer an oracle: af48ce4 took its place in PR #135's
+// review, so 13g and 13h are guarded too, and CHE-327 removed its unused frozen copy.) Rule 10b (a cue kept
 // inside an accepted head reads its own value), rule 13 (loose pairs, with 13g in every region
 // and 13h), rule 14 (curl flags and call arguments) and rule 15 (JSON values) are all unioned with main's reading, so the live scanner
 // should hide everything either copy hid by construction; this file is the tripwire that proves
