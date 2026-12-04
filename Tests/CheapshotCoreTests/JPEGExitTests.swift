@@ -375,6 +375,156 @@ final class JPEGExitTests: XCTestCase {
                                      decode: nil, shouldInterpolate: false, intent: .defaultIntent))
     }
 
+    // MARK: - CHE-362: premultiplied colour above alpha
+
+    /// One 32-bpp premultiplied sRGB layout, with where alpha sits in each pixel's 4 bytes.
+    static let premultipliedLayouts: [(name: String, info: UInt32, alphaAt: Int)] = [
+        ("RGBA premultipliedLast", CGImageAlphaInfo.premultipliedLast.rawValue, 3),
+        ("ARGB premultipliedFirst", CGImageAlphaInfo.premultipliedFirst.rawValue, 0),
+        ("BGRA premultipliedFirst|byteOrder32Little",
+         CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue, 3),
+        ("ABGR premultipliedLast|byteOrder32Little",
+         CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Little.rawValue, 0),
+        ("RGBA premultipliedLast|byteOrder32Big",
+         CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue, 3),
+    ]
+
+    /// A premultiplied sRGB canvas built straight from bytes (a data provider, no drawing), so it
+    /// can hold what CGContext drawing would not write. Every pixel is opaque mid-gray except the
+    /// ones in `odd`, which get (`colour` in one colour byte, `alpha`). Rows carry 8 bytes of
+    /// padding set to 0xEE, which the pixel check must skip (0xEE above a padding "alpha" would
+    /// otherwise look like bad colour).
+    static func rawPremultipliedCanvas(_ w: Int, _ h: Int, info: UInt32, alphaAt: Int,
+                                       odd: [(x: Int, y: Int)] = [], colour: UInt8 = 0x80, alpha: UInt8 = 0) throws -> CGImage {
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let bytesPerRow = w * 4 + 8
+        var bytes = [UInt8](repeating: 0xEE, count: h * bytesPerRow)
+        for y in 0..<h {
+            for x in 0..<w {
+                let p = y * bytesPerRow + x * 4
+                for c in 0..<4 { bytes[p + c] = c == alphaAt ? 255 : 0x80 }
+            }
+        }
+        for (x, y) in odd {
+            let p = y * bytesPerRow + x * 4
+            for c in 0..<4 { bytes[p + c] = c == alphaAt ? alpha : 0 }
+            bytes[p + (alphaAt == 0 ? 2 : 1)] = colour
+        }
+        let provider = try XCTUnwrap(CGDataProvider(data: Data(bytes) as CFData))
+        return try XCTUnwrap(CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: bytesPerRow,
+                                     space: space, bitmapInfo: CGBitmapInfo(rawValue: info), provider: provider,
+                                     decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+    }
+
+    /// True when some pixel of a premultipliedLast RGBA canvas (default byte order) has a colour
+    /// byte above its alpha byte. Used to show the crafted-source draw really carried bad colour.
+    static func holdsColourAboveAlpha(_ canvas: CGImage) throws -> Bool {
+        let data = try XCTUnwrap(canvas.dataProvider?.data) as Data
+        for y in 0..<canvas.height {
+            for x in 0..<canvas.width {
+                let p = y * canvas.bytesPerRow + x * 4
+                if max(data[p], data[p + 1], data[p + 2]) > data[p + 3] { return true }
+            }
+        }
+        return false
+    }
+
+    /// CHE-362 (Neon N1-1 on #166): a premultiplied canvas holding a colour byte above its alpha
+    /// byte un-premultiplies at encode into colour that the alpha said was not there, and byte
+    /// equality cannot see it (both encodes come from that canvas). The exit scans for it and
+    /// refuses, in every premultiplied layout, for alpha 0 and for colour one above a mid alpha,
+    /// at a corner pixel and an inner one. The honest-looking encode of that canvas is the
+    /// candidate, so only the pixel check stands between it and the file.
+    func testPremultipliedColourAboveAlphaIsRefused() throws {
+        var refused = 0
+        for layout in Self.premultipliedLayouts {
+            for (colour, alpha) in [(UInt8(0x80), UInt8(0)), (UInt8(0x41), UInt8(0x40)), (UInt8(1), UInt8(0))] {
+                for spot in [(x: 0, y: 0), (x: 5, y: 3), (x: 7, y: 5)] {
+                    let canvas = try Self.rawPremultipliedCanvas(8, 6, info: layout.info, alphaAt: layout.alphaAt,
+                                                                 odd: [spot], colour: colour, alpha: alpha)
+                    XCTAssertTrue(JPEGExit.isApprovedCanvas(canvas), "\(layout.name): passes the layout allowlist")
+                    let label = "\(layout.name) colour \(colour) alpha \(alpha) at \(spot)"
+                    assertRefused(try JPEGExit.encode(canvas, quality: RedactDefaults.quality), canvas: canvas,
+                                  kind: "jpeg:premultiplied", label)
+                    refused += 1
+                }
+            }
+        }
+        print("JPEGExit premultiplied colour above alpha refused: \(refused)")
+    }
+
+    /// The card's case: a crafted source `CGImage` (premultiplied, alpha 0 over non-zero colour)
+    /// drawn onto a `CGContext(data: nil, ...)` canvas, under `.copy` and under `.normal` onto a
+    /// cleared canvas, the way `Masker.paint` draws. Where the draw carries the bad colour through
+    /// (checked, not assumed), the exit refuses the result; a draw that sanitised it is printed.
+    func testCraftedSourceDrawnOntoACanvasIsRefused() throws {
+        let w = 16, h = 12
+        let all = (0..<h).flatMap { y in (0..<w).map { (x: $0, y: y) } }
+        let source = try Self.rawPremultipliedCanvas(w, h, info: CGImageAlphaInfo.premultipliedLast.rawValue, alphaAt: 3, odd: all)
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        var carried = 0
+        for (name, mode) in [("copy", CGBlendMode.copy), ("normal onto cleared", .normal)] {
+            let ctx = try XCTUnwrap(CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            ctx.clear(CGRect(x: 0, y: 0, width: w, height: h))
+            ctx.setBlendMode(mode)
+            ctx.draw(source, in: CGRect(x: 0, y: 0, width: w, height: h))
+            let canvas = try XCTUnwrap(ctx.makeImage())
+            XCTAssertTrue(JPEGExit.isApprovedCanvas(canvas), "\(name): passes the layout allowlist")
+            if try Self.holdsColourAboveAlpha(canvas) {
+                carried += 1
+                assertRefused(try JPEGExit.encode(canvas, quality: RedactDefaults.quality), canvas: canvas,
+                              kind: "jpeg:premultiplied", "crafted source drawn under \(name)")
+            } else {
+                print("JPEGExit: CoreGraphics sanitised the crafted source under \(name)")
+                let raw = try JPEGExit.encode(canvas, quality: RedactDefaults.quality)
+                XCTAssertNoThrow(try JPEGExit.sealed(raw, canvas: canvas, quality: RedactDefaults.quality), name)
+            }
+        }
+        // The crafted source itself, handed straight to the exit, is always refused.
+        assertRefused(try JPEGExit.encode(source, quality: RedactDefaults.quality), canvas: source,
+                      kind: "jpeg:premultiplied", "crafted source as the canvas")
+        print("JPEGExit crafted-source draws that carried bad colour: \(carried)/2")
+    }
+
+    /// The pixel check must not refuse legal premultiplied colour: colour equal to alpha at every
+    /// alpha (0 to 255), alpha-0 black, translucent fills drawn by CoreGraphics on a cleared
+    /// canvas, and row padding full of 0xEE. Each honest encode is accepted and returns the reference.
+    func testLegalPremultipliedColourIsAccepted() throws {
+        var checked = 0
+        for layout in Self.premultipliedLayouts {
+            // 16x16 = 256 pixels, alpha 0...255, every colour byte equal to its alpha.
+            let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+            let bytesPerRow = 16 * 4 + 8
+            var bytes = [UInt8](repeating: 0xEE, count: 16 * bytesPerRow)
+            for i in 0..<256 {
+                let p = (i / 16) * bytesPerRow + (i % 16) * 4
+                for c in 0..<4 { bytes[p + c] = UInt8(i) }
+            }
+            let provider = try XCTUnwrap(CGDataProvider(data: Data(bytes) as CFData))
+            let ramp = try XCTUnwrap(CGImage(width: 16, height: 16, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: bytesPerRow,
+                                             space: space, bitmapInfo: CGBitmapInfo(rawValue: layout.info), provider: provider,
+                                             decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+            let clear = try Self.rawPremultipliedCanvas(8, 6, info: layout.info, alphaAt: layout.alphaAt,
+                                                        odd: [(x: 2, y: 2)], colour: 0, alpha: 0)
+            let ctx = try XCTUnwrap(CGContext(data: nil, width: 40, height: 30, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                              bitmapInfo: layout.info))
+            ctx.clear(CGRect(x: 0, y: 0, width: 40, height: 30))
+            ctx.setFillColor(CGColor(srgbRed: 0.9, green: 0.2, blue: 0.6, alpha: 0.37))
+            ctx.fill(CGRect(x: 3, y: 3, width: 20, height: 20))
+            ctx.setFillColor(CGColor(srgbRed: 0.1, green: 1, blue: 0.3, alpha: 0.8))
+            ctx.fill(CGRect(x: 15, y: 10, width: 20, height: 15))
+            let drawn = try XCTUnwrap(ctx.makeImage())
+            for (name, canvas) in [("ramp", ramp), ("alpha-0 black", clear), ("translucent fills", drawn)] {
+                let q = RedactDefaults.quality
+                XCTAssertEqual(try JPEGExit.sealed(try JPEGExit.encode(canvas, quality: q), canvas: canvas, quality: q),
+                               try Self.reference(canvas, q), "\(layout.name) \(name)")
+                checked += 1
+            }
+        }
+        print("JPEGExit legal premultiplied canvases accepted: \(checked)")
+    }
+
     /// A candidate the strip cannot parse: empty, a lone SOI, the honest file cut at several
     /// points, and the honest file with its SOI removed. Each is `jpeg:unparsable`.
     func testEmptyOrTruncatedCandidateIsUnparsable() throws {
