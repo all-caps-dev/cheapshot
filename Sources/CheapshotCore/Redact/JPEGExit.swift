@@ -67,7 +67,8 @@ public enum JPEGExit {
 
     /// 8 bits per component, 32 bits per pixel, RGB model, named sRGB, a size a JPEG frame can
     /// hold (1 to 65,535 a side), and an alpha layout on the allowlist: `premultipliedLast`,
-    /// `premultipliedFirst`, `noneSkipLast` or `noneSkipFirst`. Byte order is left to the caller.
+    /// `premultipliedFirst`, `noneSkipLast` or `noneSkipFirst`. Byte order is not checked here;
+    /// `holdsLegalPremultipliedColour` refuses a premultiplied canvas in a 16-bit byte order.
     ///
     /// Why the allowlist: JPEG drops alpha. With straight alpha (`.last`, `.first`) the colour under
     /// a transparent or translucent pixel goes into the encode unchanged, and byte equality cannot
@@ -98,9 +99,11 @@ public enum JPEGExit {
     /// cannot see it, because the reference encode comes from the same canvas (CHE-362, Neon
     /// N1-1 on #166). Refused, not clamped: the exit never edits pixels.
     ///
-    /// Fails closed (returns false) on a byte order other than default, 32-bit big or 32-bit
-    /// little endian, on a decode array (it would remap the stored bytes the scan reads), and when
-    /// the provider's bytes are missing or shorter than the rows need. Row padding past
+    /// The `jpeg:premultiplied` refusal therefore also covers a premultiplied canvas the scan
+    /// cannot read safely, not only one with colour above alpha: it fails closed (returns false)
+    /// on a byte order other than default, 32-bit big or 32-bit little endian, on a decode array
+    /// (it would remap the stored bytes the scan reads), and when the provider's bytes are missing
+    /// or shorter than the rows need. Row padding past
     /// `width * 4` is skipped.
     static func holdsLegalPremultipliedColour(_ canvas: CGImage) -> Bool {
         let alphaFirst: Bool
@@ -124,16 +127,19 @@ public enum JPEGExit {
               let base = CFDataGetBytePtr(data) else { return false }
         let colour = (0..<4).filter { $0 != alphaAt }
         let (c0, c1, c2) = (colour[0], colour[1], colour[2])
-        for y in 0..<h {
-            var p = base + y * bytesPerRow
-            for _ in 0..<w {
-                let a = p[alphaAt]
-                // Alpha 255 holds any colour; skip the compare for the common opaque pixel.
-                if a != 255, p[c0] > a || p[c1] > a || p[c2] > a { return false }
-                p += 4
+        // `base` points into `data`; keep `data` alive for the whole scan.
+        return withExtendedLifetime(data) {
+            for y in 0..<h {
+                var p = base + y * bytesPerRow
+                for _ in 0..<w {
+                    let a = p[alphaAt]
+                    // Alpha 255 holds any colour; skip the compare for the common opaque pixel.
+                    if a != 255, p[c0] > a || p[c1] > a || p[c2] > a { return false }
+                    p += 4
+                }
             }
+            return true
         }
-        return true
     }
 
     /// ImageIO with exactly two destination properties: lossy quality and no embedded thumbnail
