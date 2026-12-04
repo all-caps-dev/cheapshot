@@ -70,8 +70,8 @@ public enum Bands {
     ///    another as one line is decided as a group (a band's lines and the added lines they overlap
     ///    by half, joined): the new readings replace the group only when the worst of their margins
     ///    beats the best of the old ones, else the old readings stay and the new ones are the
-    ///    alternates, whichever band read the pieces (CHE-223). Any two bands,
-    ///    not only adjacent ones: the last band is anchored to the bottom, so it can sit a few
+    ///    alternates, whichever band read the pieces (CHE-223; CHE-397 for a later band's pieces).
+    ///    Any two bands, not only adjacent ones: the last band is anchored to the bottom, so it can sit a few
     ///    pixels below the band before it and one line can be held by three bands
     ///    (BandsDifferentialTests found it);
     /// 5. a cut line that no kept line covers by at least half (a line taller than the overlap,
