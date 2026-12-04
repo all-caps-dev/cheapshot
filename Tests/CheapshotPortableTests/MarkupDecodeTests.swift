@@ -509,4 +509,45 @@ final class MarkupDecodeTests: XCTestCase {
         assertNoKey("{\\rtf1\\ansi key AKIA{\\*\\bkmkstart _GoBack}{\\*\\bkmkend _GoBack}IOSF\(Self.body)\\par \(glued)\\par}",
                     .rtf, keys: 2)
     }
+
+    // MARK: - Pre-push review of CHE-434 (Fable), each failed before its fix
+
+    /// A split edit keeps the text after the mask where it was. It used to move the whole pair
+    /// into the first run, which carried the start of a second key away from the run that ends
+    /// it, so the second key, masked before, showed.
+    func testSplitEditLeavesTheNextKeyWhereItWas() {
+        let second = "AKIA" + "ABCD", secondEnd = "EFGH" + "IJKLMNOP"
+        assertNoKey("{\\rtf1\\ansi see{\\footnote AKIA}IOSF\(Self.body) \(second){\\b \(secondEnd)}{\\footnote note}\\par}",
+                    .rtf, keys: 2, leak: secondEnd)
+        assertNoKey("{\\rtf1\\ansi see{\\footnote AKIA}IOSF\(Self.body) \(second){\\b \(secondEnd)}{\\footnote note}\\par}",
+                    .rtf, keys: 2)
+        let html = "<table><tr><td>ID</td><td>AKIA<div></div>IOSF\(Self.body) \(second)<b></b>\(secondEnd)</td><td>note</td></tr></table>"
+        assertNoKey(html, .markup, keys: 2, leak: secondEnd)
+        assertNoKey(html, .markup, keys: 2)
+    }
+
+    /// The split views read many keys the views before already masked in about the time those
+    /// views take: each is looked for in the output once per pass, not one scan of the output per key.
+    func testSplitViewsReadManyMaskedKeysInLinearTime() {
+        let n = 5_000
+        let cases: [(String, MarkupDecode.Format)] = [
+            ("{\\rtf1 " + String(repeating: " {\\b AKIA}IOSF\(Self.body)", count: n) + "}", .rtf),
+            (String(repeating: "<p> AKIA<b></b>IOSF\(Self.body)</p>", count: n), .markup),
+            ("{\\rtf1 " + String(repeating: " ID{\\b AKIA}IOSF\(Self.body)", count: n) + "}", .rtf),
+        ]
+        for (src, format) in cases {
+            var out = ""
+            let t = seconds { out = Redactor().redactMarkup(src, format: format).text }
+            XCTAssertFalse(out.contains(Self.body), "leaks in \(format)")
+            XCTAssertLessThan(t, Self.linearBound, "\(n) masked keys in \(format) took \(t) s")
+        }
+    }
+
+    /// A U+FDD0 the source spells (`\u-560`) is text, not a group mark: the split views stay out
+    /// of the way and the key beside it is still masked.
+    func testRTFSourceGroupMarkScalarHidesNoKey() {
+        let src = "{\\rtf1 \\'41KIAIOSF\(Self.body)\\u-560?N1 ID{\\b AKIA}IOSF\(Self.body)\\par}"
+        let r = Redactor().redactMarkup(src, format: .rtf)
+        XCTAssertFalse(r.text.contains("KIAIOSF"), "leaks: \(r.text)")
+    }
 }
