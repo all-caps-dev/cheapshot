@@ -9,7 +9,9 @@ struct RedactOCR {
     /// Masker's three passes over an image: risky boxes plus the most lines one pass saw.
     var scan: (CGImage, Redactor, Float) throws -> Masker.Scan
 
+    /// `checked` reuses Masker's Vision source, so the OCR caller table (OCRCallerPinTests)
+    /// gains no new call site.
     static let live = RedactOCR(
-        checked: { try OCR.recognizeLayoutChecked(image: $0, minConfidence: $1) },
+        checked: Masker.OCRSource.vision.checked,
         scan: { try Masker.scan(in: $0, redactor: $1, minConfidence: $2) })
 }
