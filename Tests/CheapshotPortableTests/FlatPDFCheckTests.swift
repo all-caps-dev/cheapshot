@@ -471,9 +471,11 @@ final class FlatPDFCheckTests: XCTestCase {
         XCTAssertTrue(FlatPDFCheck.check(Self.edit(noCatalog, "trailer\n<<", "trailer\n<< /Type /Catalog"))
                         .contains(.incomplete))
         // Nor does a page dictionary inside an array, or one after another token (bot review):
-        // only an object that is exactly one dictionary has its own /Type.
+        // only an object that is exactly one dictionary has its own /Type. A stray "endstream"
+        // word after a non-stream dictionary does not count either (second review).
         for object in ["6 0 obj\n[ << /Type /Page /MediaBox [0 0 100 100] >> ]\nendobj\n",
-                       "6 0 obj\n5 << /Type /Page /MediaBox [0 0 100 100] >>\nendobj\n"] {
+                       "6 0 obj\n5 << /Type /Page /MediaBox [0 0 100 100] >>\nendobj\n",
+                       "6 0 obj\n<< /Type /Page /MediaBox [0 0 100 100] >>\nendstream\nendobj\n"] {
             XCTAssertTrue(FlatPDFCheck.check(Self.inserting(object, into: noPage)).contains(.incomplete), object)
         }
         // The end marker may be followed by one end-of-line.
