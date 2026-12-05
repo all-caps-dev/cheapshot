@@ -495,10 +495,13 @@ final class JPEGExitTests: XCTestCase {
     }
 
     /// Honest wide-gamut input must not trip the pixel check (Claude review on #183): a Display P3
-    /// PNG of saturated primaries and secondaries at every alpha 0 to 255, straight and
-    /// premultiplied, decoded by ImageIO and drawn through `Masker.paint` into its sRGB
-    /// premultiplied canvas, the route a translucent macOS window capture takes. Colour matching
-    /// out-of-gamut translucent pixels must keep colour at or below alpha, so the exit accepts.
+    /// PNG of saturated primaries and secondaries at every alpha 0 to 255, built from straight and
+    /// from premultiplied pixels (PNG stores straight alpha, so both most likely decode alike),
+    /// decoded by ImageIO and drawn into an sRGB premultiplied canvas on both routes: straight
+    /// through `Masker.paint`, the route a translucent macOS window capture takes, and through
+    /// `ImageLoader.upright` (orientation 6, a rotated capture or photo) first, which does the
+    /// colour match itself (second review on #183). Colour matching out-of-gamut translucent pixels
+    /// must keep colour at or below alpha, so the exit accepts.
     func testWideGamutTranslucentSourceIsAccepted() throws {
         let p3 = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))
         let colours: [(Double, Double, Double)] = [(1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 0), (0, 1, 1), (1, 0, 1)]
@@ -526,12 +529,16 @@ final class JPEGExitTests: XCTestCase {
             XCTAssertTrue(CGImageDestinationFinalize(dest))
             let decoded = try XCTUnwrap(CGImageSourceCreateWithData(png, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) })
             XCTAssertEqual(decoded.colorSpace?.name, CGColorSpace.displayP3, "the PNG keeps its P3 profile")
-            let canvas = try Masker.paint(decoded, boxes: [])
-            XCTAssertTrue(JPEGExit.holdsLegalPremultipliedColour(canvas), "P3 \(info == .last ? "straight" : "premultiplied")")
-            let q = RedactDefaults.quality
-            XCTAssertEqual(try JPEGExit.sealed(try JPEGExit.encode(canvas, quality: q), canvas: canvas, quality: q),
-                           try Self.reference(canvas, q), "P3 \(info == .last ? "straight" : "premultiplied") through Masker.paint")
-            checked += 1
+            let rotated = try XCTUnwrap(ImageLoader.upright(decoded, orientation: 6))
+            for (route, image) in [("Masker.paint", decoded), ("ImageLoader.upright then Masker.paint", rotated)] {
+                let label = "P3 \(info == .last ? "straight" : "premultiplied") through \(route)"
+                let canvas = try Masker.paint(image, boxes: [])
+                XCTAssertTrue(JPEGExit.holdsLegalPremultipliedColour(canvas), label)
+                let q = RedactDefaults.quality
+                XCTAssertEqual(try JPEGExit.sealed(try JPEGExit.encode(canvas, quality: q), canvas: canvas, quality: q),
+                               try Self.reference(canvas, q), label)
+                checked += 1
+            }
         }
         print("JPEGExit wide-gamut translucent sources accepted: \(checked)")
     }
