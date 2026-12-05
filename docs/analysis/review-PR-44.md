@@ -154,7 +154,7 @@ not cut short here.
    `openaiKey` and `liteLLMKey` behavior (golden case 64 lines 10-11).
 
 2. **The HTML class-attribute veto's exact-spelling and 60-char bound (risk 3) is untested.** Golden
-   case 64 line 16 is `class="auth sk-<redacted-test-string-C>"` (one exact spelling, 12 chars of gap).
+   case 64 line 16 is `class="auth sk-<redacted-test-string-C>"` (one exact spelling, 5 chars of gap against the 60-char bound).
    No case for a long class list, `class = "..."` with spaces, or `classList="..."`.
 
 3. **The no-validator surface (risk 4) is untested.** No golden case for a lowercase-word placeholder
