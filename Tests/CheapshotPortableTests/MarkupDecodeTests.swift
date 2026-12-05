@@ -519,6 +519,8 @@ final class MarkupDecodeTests: XCTestCase {
         XCTAssertEqual(segs.segments.count, 3)
     }
 
+    /// Nothing hidden reads exactly as before: footnote and comment text with formatting inside,
+    /// and no key, leave the output unchanged.
     /// Pre-push review: a mask from the separated view reaches the reader view without being
     /// aligned again, so the bookmark still moves and the key split by it is masked, as on main.
     func testRTFReaderViewKeepsSeparatedMasksWithoutAligning() {
@@ -539,24 +541,6 @@ final class MarkupDecodeTests: XCTestCase {
         for fragment in ["AKIA", "IOSF", Self.body] { XCTAssertFalse(r.text.contains(fragment), r.text) }
     }
 
-    /// Bot review of #216: Word writes its headers and footers as `\headerr`, `\headerl`,
-    /// `\headerf`, `\footerr`, `\footerl` and `\footerf`, not only the bare words. A key split by
-    /// formatting in one of them, glued to body text, is masked like one in `\header`.
-    func testRTFWordHeaderAndFooterVariantsJoin() {
-        for word in ["headerr", "headerl", "headerf", "footerr", "footerl", "footerf"] {
-            assertNoKey("{\\rtf1\\ansi {\\\(word) AK{\\b IA}IOSF\(Self.body)}x\\par}", .rtf, keys: 1)
-            assertNoKey("{\\rtf1\\ansi {\\\(word) \\pard AKIA{\\b IOSF}\(Self.body)}\\pard x\\par}", .rtf, keys: 1)
-        }
-        // Main read these words as plain groups, so a key glued across one, or split by an empty
-        // one, was masked; it still is, by the views that read them that way first.
-        assertNoKey("{\\rtf1\\ansi AKIAIOSF{\\footerr \(Self.body){\\*\\atnparent 2}{\\fonttbl{\\f0 Arial;}}}\\par}", .rtf, keys: 1)
-        assertNoKey("{\\rtf1\\ansi AK{\\footerl }IAIOSF\(Self.body){\\*\\bkmkend a}y \\par}", .rtf, keys: 1)
-        // A group the file never closes.
-        assertNoKey("{\\rtf1\\ansi AKIA}{\\*\\bkmkstart a}IOSFODNN{\\footerl 7EXAMPLE{\\info x\\par}", .rtf, keys: 1, leak: "IOSFODNN")
-    }
-
-    /// Nothing hidden reads exactly as before: footnote and comment text with formatting inside,
-    /// and no key, leave the output unchanged.
     func testRTFFootnoteAndCommentWithoutAKeyStayUnchanged() {
         for src in [
             "{\\rtf1\\ansi {\\footnote see {\\b page} 4}x\\par}",

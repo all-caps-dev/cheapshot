@@ -413,14 +413,9 @@ public enum MarkupDecode {
     /// footnote, header, footer or comment text (``flowDestinations``): that text renders as one
     /// run, so the reader view leaves those marks out. The separated view still emits them, so
     /// its text is unchanged.
-    ///
-    /// `plain` (bot review of #216) are the marks around each group that is set off only because
-    /// Word's header and footer words (``wordHeadersAndFooters``) are destinations: the group of
-    /// one and every group inside it that is not a destination of its own. Left out, they give
-    /// the view as it read before those words were destinations.
     static func rtfView(_ text: String, separated: Bool = false, breakMark: String = "\n")
         -> (text: String, anchors: [(open: Int, close: Int)], bookmarks: [(open: Int, close: Int)],
-            joins: [(open: Int, close: Int)], plain: [(open: Int, close: Int)], marks: Int) {
+            joins: [(open: Int, close: Int)], marks: Int) {
         let u = Array(text.unicodeScalars)
         var out = String.UnicodeScalarView()
         var ucStack: [Int] = []
@@ -430,9 +425,6 @@ public enum MarkupDecode {
         var flowStack: [Bool] = []       // per group: inside footnote, header, footer or comment text
         var joinStack: [Int?] = []       // per group: the mark that opened a formatting group there
         var joins: [(open: Int, close: Int)] = []
-        var legacyStack: [Bool] = []     // per group: set off without Word's header and footer words
-        var plainStack: [Int?] = []      // per group: the mark that opened it, when only they set it off
-        var plain: [(open: Int, close: Int)] = []
         var anchorStack: [Bool] = []     // per group: opens an outermost anchor (separated only)
         var anchors: [(open: Int, close: Int)] = []
         var openAnchor = -1        // ordinal of the mark that opened the anchor being read
@@ -473,8 +465,6 @@ public enum MarkupDecode {
                 }
                 let opens = separated && opensDestination(u, at: i)
                 let sep = separated && ((sepStack.last ?? false) || opens)
-                let legacy = separated && ((legacyStack.last ?? false)
-                    || opensDestination(u, at: i, in: legacyDestinations))
                 let bookmark = sep && openBookmark < 0 && opensBookmark(u, at: i)
                 let anchor = sep && openAnchor < 0 && opensBookmark(u, at: i)
                     && anchorDestinations.contains(groupWord(u, at: i))
@@ -483,7 +473,6 @@ public enum MarkupDecode {
                 let flow = opens ? flowDestinations.contains(groupWord(u, at: i)) : (flowStack.last ?? false)
                 ucStack.append(uc); sepStack.append(sep); bookmarkStack.append(bookmark); anchorStack.append(anchor)
                 flowStack.append(flow); joinStack.append(flow && !opens ? marks : nil); skip = 0; i += 1
-                legacyStack.append(legacy); plainStack.append(sep && !legacy ? marks : nil)
                 if bookmark { openBookmark = marks }
                 if anchor { openAnchor = marks }
                 if sep { out.append(contentsOf: breakMark.unicodeScalars); marks += 1 }
@@ -496,8 +485,6 @@ public enum MarkupDecode {
                 if anchorStack.popLast() == true { anchors.append((openAnchor, marks - 1)); openAnchor = -1 }
                 _ = flowStack.popLast()
                 if let open = joinStack.popLast() ?? nil { joins.append((open, marks - 1)) }
-                _ = legacyStack.popLast()
-                if let open = plainStack.popLast() ?? nil { plain.append((open, marks - 1)) }
                 skip = 0; i += 1
             case "\r", "\n":
                 i += 1
@@ -579,45 +566,34 @@ public enum MarkupDecode {
                 emit(c); i += 1
             }
         }
-        // A group the file never closes emitted only its opening mark.
-        for case let open? in plainStack { plain.append((open, open)) }
-        return (String(out), anchors, bookmarks, joins, plain, marks)
+        return (String(out), anchors, bookmarks, joins, marks)
     }
 
     /// RTF destinations whose text a reader does not show in the body.
-    static let destinations: Set<String> = Set([
+    static let destinations: Set<String> = [
         "fonttbl", "colortbl", "stylesheet", "info", "pict", "listtable", "listoverridetable",
         "revtbl", "rsidtbl", "generator", "title", "subject", "author", "operator", "keywords",
         "comment", "doccomm", "company", "header", "footer", "footnote", "fldinst", "object",
         "themedata", "colorschememapping", "latentstyles", "datastore", "xmlnstbl", "filetbl",
-    ]).union(wordHeadersAndFooters)
-
-    /// Word's own header and footer words (right, left and first page), which it writes far more
-    /// often than the bare `\header` and `\footer` (bot review of #216).
-    static let wordHeadersAndFooters: Set<String> = ["headerr", "headerl", "headerf", "footerr", "footerl", "footerf"]
-
-    /// ``destinations`` as they were before Word's header and footer words joined them.
-    static let legacyDestinations: Set<String> = destinations.subtracting(wordHeadersAndFooters)
+    ]
 
     /// Whether the group opening at `i` (a `{`) is a destination: `{\*` or `{\<destination word>`.
     /// A raw newline after the `{` is not text, so it is skipped first (Neon N1-8).
-    private static func opensDestination(_ u: [Unicode.Scalar], at i: Int,
-                                         in words: Set<String> = destinations) -> Bool {
+    private static func opensDestination(_ u: [Unicode.Scalar], at i: Int) -> Bool {
         var b = i + 1
         while b < u.count, u[b] == "\r" || u[b] == "\n" { b += 1 }
         guard b + 1 < u.count, u[b] == "\\" else { return false }
         if u[b + 1] == "*" { return true }
         var j = b + 1
         while j < u.count, isLetter(u[j]) { j += 1 }
-        return words.contains(String(String.UnicodeScalarView(u[(b + 1)..<j])))
+        return destinations.contains(String(String.UnicodeScalarView(u[(b + 1)..<j])))
     }
 
     /// Destinations whose text is one run of prose (CHE-488): a formatting group inside one joins
     /// in the reader view. `{\*\comment}` (an annotation some writers emit as a destination of its
     /// own) is prose all the same. Tables, field instructions
     /// and shape properties keep their breaks: glued, their words would read as a token.
-    static let flowDestinations: Set<String> = Set(["footnote", "header", "footer", "annotation", "comment"])
-        .union(wordHeadersAndFooters)
+    static let flowDestinations: Set<String> = ["footnote", "header", "footer", "annotation", "comment"]
 
     /// The anchors of CHE-288: Word's bookmark and comment-range groups, which hold no text a
     /// reader sees.
@@ -924,7 +900,6 @@ extension Redactor {
         var anchors: [(open: Int, close: Int)] = []
         var bookmarks: [(open: Int, close: Int)] = []
         var joins: [(open: Int, close: Int)] = []
-        var plain: [(open: Int, close: Int)] = []
         var marks = 0
         switch format {
         case .markup:
@@ -937,7 +912,6 @@ extension Redactor {
             anchors = view.anchors
             bookmarks = view.bookmarks
             joins = view.joins
-            plain = view.plain
             marks = view.marks
         }
         guard separatedView != current else { return (output, report) }
@@ -952,9 +926,8 @@ extension Redactor {
         var joinedMasked: String? = nil
         if joined != separated, let masked = found(joined) { output = masked; joinedMasked = masked }
         // CHE-288, CHE-488, CHE-489: the RTF reader views, built on the segments of the separated
-        // view with every mask above laid back onto them, each separated and then joined. First,
-        // only for a file with Word's header and footer words, those groups read as plain groups;
-        // then the anchors alone moved (CHE-288); then the comment groups moved too and formatting
+        // view with every mask above laid back onto them, each separated and then joined. First
+        // the anchors alone moved (CHE-288); then the comment groups moved too and formatting
         // breaks in footnote, header, footer or comment text left out. Each view's masks are laid
         // onto the segments before the next view is built, so a later view keeps every earlier
         // mask; when they cannot be placed for certain, no later view runs.
@@ -978,17 +951,10 @@ extension Redactor {
             groups.filter { !segments.swallowed.contains($0.open) && !segments.swallowed.contains($0.close) }
         }
         var built: [[MarkupDecode.ViewPiece]] = []
-        // Steps 0 and 1 read Word's header and footer words as plain groups, as before they were
-        // destinations (bot review of #216): the separated view, then the anchors moved. With none
-        // of those words, step 0 is nil and step 1 is step 2, which then runs once.
-        for step in 0..<4 {
-            let view: [MarkupDecode.ViewPiece]?
-            switch step {
-            case 0: view = MarkupDecode.readerPieces(marks: marks, moving: [], joins: intact(plain))
-            case 1: view = MarkupDecode.readerPieces(marks: marks, moving: intact(anchors), joins: intact(plain))
-            case 2: view = MarkupDecode.readerPieces(marks: marks, moving: intact(anchors), joins: [])
-            default: view = MarkupDecode.readerPieces(marks: marks, moving: intact(bookmarks), joins: intact(joins))
-            }
+        for step in 0..<2 {
+            let view = step == 0
+                ? MarkupDecode.readerPieces(marks: marks, moving: intact(anchors), joins: [])
+                : MarkupDecode.readerPieces(marks: marks, moving: intact(bookmarks), joins: intact(joins))
             guard let pieces = view, !built.contains(pieces) else { continue }
             built.append(pieces)
             let withMarks = segments.text(pieces, marks: true)
