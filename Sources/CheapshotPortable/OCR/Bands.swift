@@ -75,6 +75,8 @@ public enum Bands {
     ///    least half its height lies on that line's rows, so a new box over two rows is decided
     ///    alone (it must beat every line it overlaps) and does not hold one row's best margin
     ///    against another row's lines; an old box over two rows still joins the new lines of both.
+    ///    A winning new line inside a winning new box over more rows from the same band, replacing
+    ///    nothing the box did not, is the box's duplicate and goes to `alternates`.
     ///    Any two bands, not only adjacent ones: the last band is anchored to the bottom, so it can sit a few
     ///    pixels below the band before it and one line can be held by three bands
     ///    (BandsDifferentialTests found it);
@@ -128,7 +130,7 @@ public enum Bands {
             }
             var removed: [Int] = []                           // in the order the groups won them
             var winners: [Int] = []                           // fresh lines that reach the page
-            var insertions: [(at: Int, lines: [Added])] = []
+            var insertions: [(at: Int, lines: [Int])] = []
             var appended: [Added] = []
             for r in fresh.indices where root(r) == r {
                 let mine = fresh.indices.filter { root($0) == r }
@@ -144,13 +146,27 @@ public enum Bands {
                 if worst > best {
                     removed += theirs.filter { !removed.contains($0) }
                     winners += mine
-                    insertions.append((theirs[0], mine.map { fresh[$0] }))
+                    insertions.append((theirs[0], mine))
                 } else {
                     for i in mine where !edges[i].contains(where: { added[$0].line.text == fresh[i].line.text }) {
                         alternates.append(fresh[i].line)
                     }
                 }
             }
+            // A winner that lies inside another winner from this band, on its rows, where that one
+            // reads more rows, and that replaced only lines the taller box also replaced, is the
+            // box's duplicate (pre-push review of the per-row fix): both on the page left a bare
+            // value beside the tall line that already carries it. It is an alternate instead.
+            let duplicates = Set(winners.filter { i in
+                winners.contains { m in
+                    m != i && overlapsHalf(fresh[i].line.bbox, fresh[m].line.bbox)
+                        && onRows(fresh[i].line.bbox, of: fresh[m].line.bbox)
+                        && !onRows(fresh[m].line.bbox, of: fresh[i].line.bbox)
+                        && Set(edges[i]).isSubset(of: edges[m])
+                }
+            })
+            for i in winners where duplicates.contains(i) { alternates.append(fresh[i].line) }
+            winners.removeAll { duplicates.contains($0) }
             // An earlier line can sit in two groups (a new box over two rows, and a new line on one
             // of those rows): it leaves the page when either group wins, once, and is an alternate
             // unless a new line on the page that overlaps it carries its exact text.
@@ -159,7 +175,8 @@ public enum Bands {
             }
             // A winning group takes the place of its first replaced line; lines with no match
             // follow in band order.
-            let at = Dictionary(insertions.map { ($0.at, $0.lines) }, uniquingKeysWith: +)
+            let at = Dictionary(insertions.map { ($0.at, $0.lines.filter { !duplicates.contains($0) }.map { fresh[$0] }) },
+                                uniquingKeysWith: +)
             let gone = Set(removed)
             added = added.indices.flatMap { j -> [Added] in (at[j] ?? []) + (gone.contains(j) ? [] : [added[j]]) } + appended
         }

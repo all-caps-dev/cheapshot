@@ -338,6 +338,30 @@ final class BandsTests: XCTestCase {
         XCTAssertEqual(m.alternates, [user, pw])
     }
 
+    /// Pre-push review of the per-row fix: the last two bands sit 33 px apart, so a later band's
+    /// tall box over two rows (margin 97) and its bare value piece on the second row (77) can each
+    /// beat what they overlap on their own (84 and 44). Both winning put `hunter2` on the page with
+    /// no key beside the tall line that already carries it. The piece lies inside the winning box
+    /// on its rows and replaces nothing the box did not, so it is the box's duplicate: an alternate.
+    func testAPieceInsideALaterBandsWinningTallBoxIsNotAlsoOnThePage() {
+        let imageHeight = 4 * Bands.stride + Bands.overlap + 33
+        let tops = Bands.plan(height: imageHeight)
+        let n = tops.count
+        XCTAssertEqual(tops[n - 1] - tops[n - 2], 33)
+        let top3 = CGFloat(tops[n - 2]), top4 = CGFloat(tops[n - 1])
+        let user = line("user=alice", y: top3 + 420, x: 40, width: 300)                       // margin 84 in band n-2
+        let pw = line("password=hunter2", y: top3 + 460, x: 40, width: 520)                  // margin 44 in band n-2
+        let tall = line("user=alice password=hunter2", y: top3 + 420, height: 56, x: 40, width: 520) // margin 97 in band n-1
+        let bare = line("hunter2", y: top3 + 460, x: 340, width: 220)                         // margin 77 in band n-1
+        func margin(_ l: OCRLine, _ top: CGFloat) -> CGFloat { min(l.bbox.midY - top, top + CGFloat(h) - l.bbox.midY) }
+        XCTAssertEqual([margin(user, top3), margin(pw, top3), margin(tall, top4), margin(bare, top4)], [84, 44, 97, 77])
+        let m = Bands.merge(whole: [], bands: [(top: tops[n - 2], lines: [user, pw]), (top: tops[n - 1], lines: [tall, bare])],
+                            imageHeight: imageHeight)
+        XCTAssertEqual(m.lines, [tall])
+        XCTAssertEqual(Set(m.alternates.map(\.text)), [user.text, pw.text, bare.text])
+        XCTAssertEqual(Set((m.lines + m.alternates).map(\.text)), Set([user, pw, tall, bare].map(\.text)))
+    }
+
     /// The image's own top and bottom are not seams: a line touching them is not cut.
     func testImageEdgesDoNotCut() {
         let imageHeight = 3 * h
