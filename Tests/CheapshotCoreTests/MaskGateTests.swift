@@ -60,7 +60,9 @@ final class MaskGateTests: XCTestCase {
     func testRefusalWording() {
         XCTAssertFalse(Masker.blankRefusal.contains("cheapshot allow"))
         XCTAssertFalse(Masker.blankRefusal.contains("no text"))
-        XCTAssertTrue(Masker.blankRefusal.contains("looks like a screenshot"))
+        // CHE-217: a retried read of a non-screenshot is refused too, so the text names no image kind.
+        XCTAssertFalse(Masker.blankRefusal.contains("screenshot"))
+        XCTAssertTrue(Masker.blankRefusal.contains("a complete read of this image"))
         XCTAssertTrue(Masker.blankRefusal.contains("a person can approve the original from a terminal"))
     }
 

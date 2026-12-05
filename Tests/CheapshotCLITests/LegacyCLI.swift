@@ -219,7 +219,7 @@ enum LegacyCLI {
             }
             let rendered = checked.lines
             if checked.retried && checked.status == .empty {
-                io.err("cheapshot: \(f): no text found after a retry, though it looks like a screenshot\n")
+                io.err("cheapshot: \(f): no text found after a retry (a likely OCR failure)\n")
             }
             let (text, report) = apply(redactor, Layout.text(rendered))
             let size = NSImageLoader.pixelSize(path: f) ?? (image.width, image.height)

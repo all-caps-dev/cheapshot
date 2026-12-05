@@ -6,7 +6,8 @@
 //      CGImage can carry state from its file that makes ImageIO embed a thumbnail (a
 //      HEIC-decoded image does, in JPEG), and its bytes can hide colour under alpha 0; only what
 //      drawing produces reaches ImageIO. The redraw also drops a wide-gamut or 16-bit layout and
-//      any device colour profile.
+//      any device colour profile. Colour above a partial alpha survives drawing, so each colour
+//      byte is then clamped to its alpha byte (CHE-465): the canvas is always valid premultiplied.
 //   2. `rawEncode` hands the canvas to ImageIO with exactly two destination properties: lossy
 //      quality (JPEG and HEIC only) and "no embedded thumbnail" (rule 17).
 //   3. `scrubAndCheck`, the single exit: PNG and JPEG go through their Portable strippers, then
@@ -265,7 +266,7 @@ public enum ImageEncoder {
     /// redrawn, even when the image already has that layout: the caller's CGImage may be backed
     /// by a decoded file that ImageIO reads from (a HEIC-decoded image makes the JPEG encoder
     /// embed an EXIF thumbnail), and its bytes may hide colour under alpha 0. Only what drawing
-    /// produces reaches ImageIO.
+    /// produces, made valid by `clampToAlpha`, reaches ImageIO.
     static func sRGBCanvas(_ image: CGImage) throws -> CGImage {
         let w = image.width, h = image.height
         guard w > 0, h > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
@@ -275,7 +276,41 @@ public enum ImageEncoder {
         }
         ctx.interpolationQuality = .none   // same pixel size: no resampling, just a colour conversion
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        guard let pixels = ctx.data else { throw Failure.encode("cannot render the sRGB canvas") }
+        clampToAlpha(pixels.assumingMemoryBound(to: UInt8.self), width: w, height: h, bytesPerRow: ctx.bytesPerRow)
         guard let out = ctx.makeImage() else { throw Failure.encode("cannot render the sRGB canvas") }
         return out
+    }
+
+    /// Restores the premultiplied invariant on a drawn `premultipliedLast` RGBA buffer: every
+    /// colour byte above its pixel's alpha byte is lowered to the alpha byte (CHE-465).
+    ///
+    /// Why: drawing drops colour under alpha 0, but a source CGImage with invalid premultiplied
+    /// bytes keeps colour above a partial alpha through the redraw ((250,0,0,128) stays as is).
+    /// An uncompressed TIFF then stores those bytes, and a writer that unpremultiplies shows
+    /// colour the alpha says is not there. A valid premultiplied pixel never has colour above
+    /// alpha, so the clamp changes no pixel CoreGraphics rendered itself; on an invalid one it is the
+    /// brightest colour that alpha can carry, so every exit (PNG, TIFF, BMP, GIF, HEIC and the
+    /// JPEG before `JPEGExit`) writes the file it would write for that valid picture.
+    ///
+    /// Clamped rather than refused: the encoder is the last step of a redaction, and a refusal
+    /// there would turn a crafted or buggy source into a failed run, while the clamp only removes
+    /// colour. The trade-off: an invalid source is not reported, and its translucent pixels lose
+    /// whatever colour their alpha cannot carry, so they do not look as the bytes asked. Where
+    /// `JPEGExit` checks the invariant on its own canvas and refuses (CHE-362), that check then
+    /// never fires for the encoder's canvas.
+    static func clampToAlpha(_ base: UnsafeMutablePointer<UInt8>, width w: Int, height h: Int, bytesPerRow: Int) {
+        for y in 0..<h {
+            var p = base + y * bytesPerRow
+            for _ in 0..<w {
+                let a = p[3]
+                if a != 255 {   // alpha 255 holds any colour; skip the common opaque pixel
+                    if p[0] > a { p[0] = a }
+                    if p[1] > a { p[1] = a }
+                    if p[2] > a { p[2] = a }
+                }
+                p += 4
+            }
+        }
     }
 }

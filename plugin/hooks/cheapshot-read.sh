@@ -19,12 +19,14 @@
 # "empty", retried false, text "", screenshot_like false or absent) or for a PDF result (a
 # whole-number .source.pages of 1 or more and no OCR status fields, on a .pdf name: both the
 # result shape and the file name must agree; an ambiguous result is denied like an unknown
-# status; CS-03). A screenshot
+# status; CS-03). An image
 # still blank after the cold-start retry, an unknown or malformed status, and any empty image
 # from a binary that does not report ocr_status (added in v0.6.0; it cannot tell a photo from a
-# failed read) are denied in every mode (NOV-160). Known limit: the binary only retries an image
-# that looks like a screenshot, so a photo or JPEG scan whose text Vision drops on a cold start
-# reads as "empty", retried false, screenshot_like false, and passes as pixels in every mode. A broken rules file named by $CHEAPSHOT_RULES
+# failed read) are denied in every mode (NOV-160). Known limit: the binary retries an image
+# that does not look like a screenshot only when its empty first pass took 3 s or more (CHE-34)
+# or the fast probe found text the pass missed (a thin read), so a photo or JPEG scan whose text
+# Vision drops on a faster pass that the probe misses too reads as "empty", retried false,
+# screenshot_like false, and passes as pixels in every mode. A broken rules file named by $CHEAPSHOT_RULES
 # denies in both modes: passing the pixels would skip the built-in redaction as well as the
 # custom rules. The same holds when the hook has no temp file to read the binary's error from
 # and CHEAPSHOT_RULES is set: any failed read is then denied (CHE-134). (A broken default
@@ -56,8 +58,10 @@ set -u
 # can only shrink it (a whole number from 1 to 29; anything else is ignored).
 budget=30
 # A PDF keeps the old 100 s (CHE-201 review): its probe and read OCR every page, each page with its
-# own 25 s read budget, so a 20-page scan at 1.5 s a page already passes 30 s. Set once the file
-# type is known, below; the same test override shrinks it (1 to 99).
+# own 25 s read budget, so a 20-page scan at 1.5 s a page already passes 30 s. Each page now also
+# runs a fast probe, and a blank scanned page gets a second pass, so the real per-page cost is
+# higher than 1.5 s. A read that runs out of budget fails closed (ask, or deny in strict mode).
+# Set once the file type is known, below; the same test override shrinks it (1 to 99).
 pdf_budget=100
 case "${CHEAPSHOT_TEST_HOOK_BUDGET:-}" in
   ''|0*|*[!0-9]*) ;;
@@ -172,7 +176,10 @@ raw_kind() {
     rk_b="${rk_p##*/}" rk_e=
     case "$rk_b" in ?*.*) rk_e=$(printf '%s' "${rk_b##*.}" | /usr/bin/tr 'A-Z' 'a-z') ;; esac
     case "$rk_e" in
-      png|jpg|jpeg|webp|gif|heic|heif|tif|tiff|bmp) echo img; return ;;
+      png|jpg|jpeg|jpe|webp|gif|heic|heif|heics|hif|avif|jxl|jp2|j2k|jpf|jpx|j2c) echo img; return ;;
+      heifs|avci|mpo|tif|tiff|bmp|ico|icns|psd|tga|exr|pbm|pgm|ppm|hdr|sgi|pict|qtif) echo img; return ;;
+      dib|dds|ktx|ktx2|astc|atx|pvr|dcm|dicom|pfm|pct|pic) echo img; return ;;
+      dng|cr2|cr3|crw|nef|nrw|arw|orf|ori|rw2|raf|pef|srw|sr2|srf|3fr|erf|mrw|dcr|mos|iiq|rwl|fff|dxo|nefx|axr|raw) echo img; return ;;
       ''|pdf) ;;
       *) IFS=$rk_nl; continue ;;
     esac
@@ -274,7 +281,25 @@ case "$b" in ?*.*) ext=$(printf '%s' "${b##*.}" | /usr/bin/tr 'A-Z' 'a-z') ;; es
 noext_img=
 [ -z "$ext" ] && sniff_img "$rpath" && noext_img=1
 # The same image types `cheapshot allow` strips (NOV-117), so an allowed HEIC is rewritten too.
-[ -n "$noext_img" ] || case "$ext" in png|jpg|jpeg|webp|gif|heic|heif|tif|tiff|bmp|pdf) ;; *) exit 0 ;; esac
+# CHE-464: every image type ImageIO decodes (so cheapshot can read and strip it), not only the
+# first ten. Names the binary types as images but cannot decode (.xbm, .ai, .qoi ...) still pass
+# through, as before. Parity with ImageIO's readable types and with allow's list is tested in
+# StripMetadataTests. Claude Code's Read shows a .jxl, .jp2, .heics or camera raw as raw bytes,
+# EXIF strings included, so each is read here first. SVG is left out on purpose: Read shows it as
+# XML text, its own source, which OCR of a render would only replace with less.
+[ -n "$noext_img" ] || case "$ext" in
+  png|jpg|jpeg|jpe|webp|gif|heic|heif|heics|hif|avif|jxl|jp2|j2k|jpf|jpx|j2c) ;;
+  heifs|avci|mpo|tif|tiff|bmp|ico|icns|psd|tga|exr|pbm|pgm|ppm|hdr|sgi|pict|qtif) ;;
+  dib|dds|ktx|ktx2|astc|atx|pvr|dcm|dicom|pfm|pct|pic) ;;
+  dng|cr2|cr3|crw|nef|nrw|arw|orf|ori|rw2|raf|pef|srw|sr2|srf|3fr|erf|mrw|dcr|mos|iiq|rwl|fff|dxo|nefx|axr|raw) ;;
+  pdf) ;;
+  *) exit 0 ;;
+esac
+# The ten names gated before CHE-464 are always images; a newer name may not be (see failed()).
+older_type=
+case "$ext" in png|jpg|jpeg|webp|gif|heic|heif|tif|tiff|bmp) older_type=1 ;; esac
+nl='
+'
 # CHE-253: the binary types a link by its target, so an image-named link to a .pdf-named file
 # (x.png -> big.pdf) is read as a PDF. $tgt_pdf gives it the page probe and the PDF budget, and
 # nothing else: the target's name says nothing sure about its bytes (a.pdf can hold a PNG), so
@@ -306,14 +331,38 @@ if [ -L "$rpath" ]; then
   [ -z "$t" ] && [ "$ext" = pdf ] && [ -e "$rpath" ] && tgt_img=1
   [ -n "$t" ] && case "$ext:$te" in
     pdf:pdf) ;;
-    pdf:png|pdf:jpg|pdf:jpeg|pdf:webp|pdf:gif|pdf:heic|pdf:heif|pdf:tif|pdf:tiff|pdf:bmp|pdf:) tgt_img=1 ;;
-    pdf:jp2|pdf:j2k|pdf:avif|pdf:heics|pdf:ico|pdf:icns|pdf:psd|pdf:tga|pdf:exr|pdf:dng) tgt_img=1 ;;
+    pdf:png|pdf:jpg|pdf:jpeg|pdf:jpe|pdf:webp|pdf:gif|pdf:heic|pdf:heif|pdf:heics|pdf:hif|pdf:) tgt_img=1 ;;
+    pdf:avif|pdf:jxl|pdf:jp2|pdf:j2k|pdf:jpf|pdf:jpx|pdf:j2c|pdf:heifs|pdf:avci|pdf:mpo) tgt_img=1 ;;
+    pdf:tif|pdf:tiff|pdf:bmp|pdf:ico|pdf:icns|pdf:psd|pdf:tga|pdf:exr|pdf:pbm|pdf:pgm|pdf:ppm|pdf:hdr) tgt_img=1 ;;
+    pdf:sgi|pdf:pict|pdf:qtif|pdf:dib|pdf:dds|pdf:ktx|pdf:ktx2|pdf:astc|pdf:atx|pdf:pvr|pdf:dcm|pdf:dicom) tgt_img=1 ;;
+    pdf:pfm|pdf:pct|pdf:pic|pdf:dng|pdf:cr2|pdf:cr3|pdf:crw|pdf:nef|pdf:nrw|pdf:arw|pdf:orf|pdf:ori|pdf:rw2|pdf:raf) tgt_img=1 ;;
+    pdf:pef|pdf:srw|pdf:sr2|pdf:srf|pdf:3fr|pdf:erf|pdf:mrw|pdf:dcr|pdf:mos|pdf:iiq|pdf:rwl|pdf:fff) tgt_img=1 ;;
+    pdf:dxo|pdf:nefx|pdf:axr|pdf:raw) tgt_img=1 ;;
     pdf:*) tgt_img=1 tgt_txt=1 ;;
     *:pdf) tgt_pdf=1 ;;
-    *:png|*:jpg|*:jpeg|*:webp|*:gif|*:heic|*:heif|*:tif|*:tiff|*:bmp|*:) ;;
-    *:jp2|*:j2k|*:avif|*:heics|*:ico|*:icns|*:psd|*:tga|*:exr|*:dng) ;;
+    *:png|*:jpg|*:jpeg|*:jpe|*:webp|*:gif|*:heic|*:heif|*:heics|*:hif|*:) ;;
+    *:avif|*:jxl|*:jp2|*:j2k|*:jpf|*:jpx|*:j2c|*:heifs|*:avci|*:mpo) ;;
+    *:tif|*:tiff|*:bmp|*:ico|*:icns|*:psd|*:tga|*:exr|*:pbm|*:pgm|*:ppm|*:hdr) ;;
+    *:sgi|*:pict|*:qtif|*:dib|*:dds|*:ktx|*:ktx2|*:astc|*:atx|*:pvr|*:dcm|*:dicom) ;;
+    *:pfm|*:pct|*:pic|*:dng|*:cr2|*:cr3|*:crw|*:nef|*:nrw|*:arw|*:orf|*:ori|*:rw2|*:raf) ;;
+    *:pef|*:srw|*:sr2|*:srf|*:3fr|*:erf|*:mrw|*:dcr|*:mos|*:iiq|*:rwl|*:fff) ;;
+    *:dxo|*:nefx|*:axr|*:raw) ;;
     *) tgt_txt=1 ;;
   esac
+fi
+# CHE-464 (Neon, third round): the binary types a link by its target, so an older name keeps its
+# older behaviour only when the target is an older name too (photo.png -> photo.dng is a raw).
+# An unresolvable link loses it, which only makes the hook stricter.
+# A target with no extension keeps the name's type (the binary has no other name to go by).
+# $type_ext is the type the deny text names: the target's for such a link, else the name's.
+type_ext=$ext
+if [ -n "$older_type" ] && [ -L "$rpath" ]; then
+  t=$(readlink -f -- "$rpath" 2>/dev/null) || t=
+  te=; case "${t##*/}" in *.*) te=$(printf '%s' "${t##*.}" | tr 'A-Z' 'a-z') ;; esac
+  if [ -z "$t" ]; then older_type=
+  elif [ -n "$te" ]; then
+    case "$te" in png|jpg|jpeg|webp|gif|heic|heif|tif|tiff|bmp) ;; *) older_type=; type_ext=$te ;; esac
+  fi
 fi
 pdf_name=
 [ "$ext" = pdf ] && [ -z "$tgt_img" ] && pdf_name=1
@@ -661,6 +710,17 @@ failed() {
     qpath=$(qp)
     deny "cheapshot could not read $path, so the pixels were kept out. Tell the user; do not retry another way." \
          "cheapshot: $path is too tall to read: $band_msg. Denied the Read of $path. Crop or split it into shorter images and read those, or look at the image and, to show the agent the pixels, run in a terminal: cheapshot allow $qpath"
+  elif [ -z "$pdf_name" ] && [ -z "$older_type" ] && [ -z "${tgt_pdf:-}" ] \
+       && [ -f "$rpath" ] && [ "$rpath" = "${rpath%%"$nl"*}" ] \
+       && /usr/bin/grep -qxF "cheapshot: cannot read $rpath" "$errf" 2>/dev/null; then
+    # CHE-464: a name gated since CHE-464 (.raw, .hdr, .pic, .dcm ...) is often not an image at
+    # all, and a file under it that will not decode cannot be allowed either (`cheapshot allow`
+    # needs a decodable image). A reinstall does not help, so name the redacted text route,
+    # which reads it with the rules applied. Still a deny: the pixels, if any, stay out. The route
+    # goes to the user only (Neon, third round): a Bash run would sidestep a Read deny rule.
+    qpath=$(jq -rn --arg p "$cpath" '$p | @sh')
+    deny "cheapshot could not read $path as an image, so it was kept out. Tell the user; do not retry another way." \
+         "cheapshot: $path will not decode as an image. Denied the Read of $path. If it is not an image, its text can be read with redaction: cheapshot --text $qpath. If it is an image, convert it to PNG and read that copy."
   elif [ -z "$pdf_name" ]; then
     # The user can fix the install, or look at the image and allow it once. `cheapshot allow`
     # needs the binary to start, which a crash during OCR does not rule out.
@@ -1019,7 +1079,8 @@ mask_upgrade="For a copy with its text blacked out, first update cheapshot (brew
 #                  absent (null is not absent: it denies; thin true means the fast probe saw
 #                  text, so it is unknown and denies too):
 #                  a photo or small image, the pixels are the content
-#   blank_retried  a screenshot-like image that still read empty after the retry: a likely OCR failure
+#   blank_retried  an image that still read empty after the retry (a screenshot, or since CHE-34
+#                  any image whose empty first pass was slow): a likely OCR failure
 #   legacy         neither field present: a binary without them (any build before v0.6.0's
 #                  cold-start retry, including dev builds that call themselves 0.6.0), which
 #                  cannot tell a photo from a failure
@@ -1075,6 +1136,21 @@ if [ -z "$text" ]; then
   # Nothing recognised. For a PDF, or an image the binary says read empty without a retry (a
   # photo), there are no tokens to save and the pixels are the content: not a failure, so strict
   # mode lets it through too (documented), but it is still a pass-through and is recorded.
+  if [ "$is_pdf" != pdf ] && [ "$ocr" = blank ] && [ -z "$older_type" ]; then
+    # CHE-464 (Neon N1-1 on the second round): Read shows a newly gated type (.jxl, .jp2, .heics,
+    # a camera raw, .dcm ...) as raw bytes, metadata and headers included, not as pixels, so a
+    # no-text one is kept out instead of passed through. A deny keeps the permission rules on the
+    # original path, unlike the dropped photo-copy redirect. The ten older names keep main's pass-through.
+    # Not noted as a pass-through: nothing passed.
+    qpath=$(jq -rn --arg p "$cpath" '$p | @sh')
+    # A plain entry from an older binary was refused above (stale=1): say so, or the user runs the
+    # same allow again and loops (PR #206 review).
+    nt_stale=
+    [ "${stale:-0}" = 1 ] && nt_stale=" The allow entry for this file came from an older cheapshot binary and was not honoured; update cheapshot, then run allow again."
+    deny "cheapshot found no text in $path, and Read would show this file type as raw bytes with its metadata, so it was kept out. Tell the user; do not retry another way." \
+         "cheapshot: no text in $path, and Claude Code's Read shows a .$type_ext file as raw bytes, metadata included, not as pixels. Denied the Read of $path. To show the agent the picture once, as a copy with no location, camera or date metadata, run in a terminal: cheapshot allow $qpath (if allow does not say it made a copy, update cheapshot first: brew upgrade all-caps-dev/tap/cheapshot).$nt_stale"
+    exit 0
+  fi
   if [ "$is_pdf" = pdf ] || [ "$ocr" = blank ]; then
     note no_text
     echo "cheapshot: no text in $path, reading it as pixels." >&2
@@ -1098,7 +1174,7 @@ if [ -z "$text" ]; then
   extra=""
   case " $ocr " in
     *" blank_retried "*)
-      why="OCR read no text from $path even after a retry, though it looks like a screenshot (a likely OCR failure)" ;;
+      why="OCR read no text from $path even after a retry (a likely OCR failure)" ;;
     *" legacy "*)
       why="no text in $path; this cheapshot binary does not report ocr_status (added in v0.6.0), so it cannot say whether OCR failed"
       extra=" Or update to a cheapshot release that includes it (brew upgrade all-caps-dev/tap/cheapshot)." ;;

@@ -95,6 +95,26 @@ final class PipelineTests: XCTestCase {
         XCTAssertTrue(r.text.contains("12345678"), r.text)
     }
 
+    /// readPDF keeps each page's checked-OCR status through redaction (CHE-41).
+    func testReadPDFPagesCarryOCRStatusThroughRedaction() throws {
+        let url = tmp.appendingPathComponent("status.pdf")
+        var box = CGRect(x: 0, y: 0, width: 612, height: 792)
+        let ctx = try XCTUnwrap(CGContext(url as CFURL, mediaBox: &box, nil))
+        ctx.beginPDFPage(nil)
+        let attr = NSAttributedString(string: "acct 12345678 on page one", attributes: [kCTFontAttributeName as NSAttributedString.Key:
+                                                                                    CTFontCreateWithName("Helvetica" as CFString, 12, nil)])
+        ctx.textPosition = CGPoint(x: 72, y: 700)
+        CTLineDraw(CTLineCreateWithAttributedString(attr), ctx)
+        ctx.endPDFPage()
+        ctx.beginPDFPage(nil)
+        ctx.endPDFPage()
+        ctx.closePDF()
+        let r = try Pipeline.readPDF(url: url, pages: nil, minConfidence: 0.3, forceOCR: false, redaction: .redact(Redactor()))
+        XCTAssertTrue(r.text.contains("[BANK_ACCT]"), r.text)
+        XCTAssertEqual(r.document.pages.map(\.ocrStatus), [.ok, .empty])
+        XCTAssertTrue(r.document.pages[1].retried)
+    }
+
     // MARK: - per-line redaction
 
     func testRedactLinesMatchesTheDocumentRedactionAndKeepsGeometry() {
@@ -611,7 +631,9 @@ final class PipelineTests: XCTestCase {
         let link = tmp.appendingPathComponent("dump.txt")
         try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: "/dev/zero")
         XCTAssertThrowsError(try Pipeline.readTextFile(path: link.path, redaction: .raw)) { error in
-            XCTAssertEqual(error as? Pipeline.ReadError, .textTooLarge(bytes: Pipeline.textFileLimit + 1))
+            // The size is unknown here, so the case carries nil and the message gives none (CHE-354).
+            XCTAssertEqual(error as? Pipeline.ReadError, .textTooLarge(bytes: nil))
+            XCTAssertEqual("\(error)", "text file too large (over the 50 MB limit); use cheapshot --text")
         }
     }
 

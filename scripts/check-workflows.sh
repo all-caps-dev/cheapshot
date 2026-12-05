@@ -96,7 +96,9 @@ ruby -ryaml -e '
 # skips exactly those suites. A suite in one list but not the other would run twice or not at all;
 # each test-slow job gates like test-core (same docs-only if:, no continue-on-error), has a time
 # limit, and runs its suite through scripts/run-slow-suite.sh with a floor, because a bare
-# `swift test --filter` passes with no tests when the suite is renamed or compiled out.
+# `swift test --filter` passes with no tests when the suite is renamed or compiled out. The floor
+# is scripts/test-floors/slow/<Suite> (CHE-389), read by the script and by check-ios-core.sh
+# --suite, so no step may carry its own number, and every floor file needs its job.
 ruby -ryaml -e '
   y = begin; YAML.load_file(ARGV[0], aliases: true); rescue ArgumentError; YAML.load_file(ARGV[0]); end
   bad = []
@@ -114,13 +116,16 @@ ruby -ryaml -e '
     st = j["steps"] || []
     bad << "#{name}: must not run swift test directly (use scripts/run-slow-suite.sh)" if st.any? { |s| s["run"].to_s.include?("swift test") }
     runs = st.select { |s| s["run"].to_s.include?("run-slow-suite.sh") }
-    m = runs.size == 1 && runs[0]["run"].to_s.strip.match(/\Ascripts\/run-slow-suite\.sh ([A-Za-z0-9_]+) ([1-9][0-9]*)\z/)
-    if m then suites << m[1] else bad << "#{name}: needs exactly one step that runs exactly scripts/run-slow-suite.sh <Suite> <floor from 1>" end
+    m = runs.size == 1 && runs[0]["run"].to_s.strip.match(/\Ascripts\/run-slow-suite\.sh ([A-Za-z0-9_]+)\z/)
+    if m then suites << m[1] else bad << "#{name}: needs exactly one step that runs exactly scripts/run-slow-suite.sh <Suite>, with its floor in scripts/test-floors/slow/<Suite>" end
+    bad << "#{name}: no floor file scripts/test-floors/slow/#{m[1]}" if m && !File.file?("scripts/test-floors/slow/#{m[1]}")
     runs.each do |s|
       bad << "#{name}: the run-slow-suite.sh step must gate (no continue-on-error, no if:)" if s.key?("if") || (s.key?("continue-on-error") && s["continue-on-error"] != false)
     end
   end
   bad << "test-slow-*: each suite once" unless suites.uniq.size == suites.size
+  files = Dir.glob("scripts/test-floors/slow/*").map { |f| File.basename(f) }
+  bad << "test-slow-*: no job for floor files #{(files - suites).sort.join(", ")} in scripts/test-floors/slow" unless (files - suites).empty?
   unless suites.empty?
     # The same set in any order: the skip alternation need not follow the job order.
     skip = "swift test --skip \x27CheapshotCoreTests\\.(#{suites.join("|")})/\x27"
@@ -163,7 +168,8 @@ ruby -ryaml -e '
 ' .github/workflows/ci.yml
 # CHE-333: windows-core names its ledger test classes one by one in a swift test --filter, so a new
 # Ledger*Tests class in CheapshotPortableTests ran on macOS only until someone added it by hand
-# (LedgerMigrationAtomicTests, CHE-246). Every such class must be in that filter.
+# (LedgerMigrationAtomicTests, CHE-246). Every such class must be in that filter, or have a floor
+# file in scripts/test-floors/redaction/ that windows-core's check-redaction-tests.sh step runs (CHE-48).
 ruby -ryaml -e '
   y = begin; YAML.load_file(ARGV[0], aliases: true); rescue ArgumentError; YAML.load_file(ARGV[0]); end
   # Ruby: collect the class names from the test sources, then the names in the Windows filter.
@@ -182,6 +188,9 @@ ruby -ryaml -e '
   runs = steps.map { |s| s["run"].to_s.gsub(/^\s*#.*$/, "") }
   pat = /swift test --filter "CheapshotPortableTests\.\(([A-Za-z0-9_|]+)\)"/
   listed = runs.flat_map { |r| r.scan(pat).flatten.flat_map { |a| a.split("|") } }
+  # CHE-48: a gating step that runs scripts/check-redaction-tests.sh runs every suite with a floor
+  # file in scripts/test-floors/redaction/, so those classes count as covered too.
+  listed += Dir.children("scripts/test-floors/redaction") if runs.any? { |r| r =~ /^\s*scripts\/check-redaction-tests\.sh\s*$/ }
   missing = classes - listed
   abort("ci.yml: windows-core: add to the portable tests filter, in a step with no if: " + missing.sort.join(", ")) unless missing.empty?
   # swift test --skip takes a regular expression, so a literal name check misses skips such as
@@ -212,10 +221,23 @@ ruby -ryaml -e '
     runs = st.select { |s| s["run"].to_s.include?("run-slow-suite.sh") }
     m = runs.size == 1 && runs[0]["run"].to_s.strip.match(/\Ascripts\/run-slow-suite\.sh CookieChainDifferentialTests ([0-9]+) CheapshotPortableTests\z/)
     bad << "windows-cookie-fuzz: needs exactly one step that runs exactly scripts/run-slow-suite.sh CookieChainDifferentialTests <floor from 3> CheapshotPortableTests" unless m && m[1].to_i >= 3
+    # CHE-330: the same floor as the macOS one, so a raise there cannot leave Windows behind.
+    ff = "scripts/test-floors/redact-portable/CookieChainDifferentialTests"
+    fl = File.file?(ff) ? File.read(ff).gsub(/#.*/, "").strip : ""
+    bad << "windows-cookie-fuzz: floor #{m[1]} must match #{ff} (#{fl})" if m && m[1] != fl
     runs.each do |s|
       bad << "windows-cookie-fuzz: the run-slow-suite.sh step must gate (no continue-on-error, no if:)" if s.key?("if") || (s.key?("continue-on-error") && s["continue-on-error"] != false)
       bad << "windows-cookie-fuzz: the run-slow-suite.sh step needs shell: bash" unless s["shell"] == "bash"
     end
+  end
+  # CHE-330: windows-core gets the same runner and time-limit asserts as windows-cookie-fuzz.
+  w = y.dig("jobs", "windows-core")
+  if w.nil?
+    bad << "windows-core: job missing"
+  else
+    bad << "windows-core: must run on windows-latest" unless w["runs-on"] == "windows-latest"
+    wt = w["timeout-minutes"]
+    bad << "windows-core: needs timeout-minutes, a whole number from 1 to 60" unless wt.is_a?(Integer) && wt >= 1 && wt <= 60
   end
   abort("ci.yml: " + bad.join("; ")) unless bad.empty?
 ' .github/workflows/ci.yml
@@ -237,7 +259,7 @@ echo "$win" | grep -q 'STUB_SWIFT test --filter' || { echo "$p: the Windows stub
 if echo "$win" | grep -q 'CookieChainDifferential'; then echo "$p: on Windows CookieChainDifferential must be left to windows-cookie-fuzz"; exit 1; fi
 # CHE-182: ios-core runs after merge, daily and by hand, never on pull requests. Its one test run
 # outgrew the timeout, so it is split like ci.yml's test-slow jobs: ios-core skips the slow suites,
-# and each ios-slow-* job runs one of them against a floor, the same suites as ci.yml's test-slow
+# and each ios-slow-* job runs one of them against its floor file, the same suites as ci.yml's test-slow
 # jobs, so none drops out of the iOS run or runs twice.
 i=.github/workflows/ios-core.yml
 test -f $i || { echo "$i missing"; exit 1; }
@@ -267,11 +289,12 @@ ruby -ryaml -e '
   skips = m ? m[1].scan(/--skip ([A-Za-z0-9_]+)/).flatten : nil
   bad << "ios-core: needs exactly one step that runs scripts/check-ios-core.sh [--skip <Suite>]..." unless skips
   suites = []
-  floors = {}
   jobs.keys.select { |k| k.start_with?("ios-slow") }.each do |name|
     st = (jobs[name]["steps"] || []).select { |s| s["run"].to_s.include?("check-ios-core.sh") }
-    sm = st.size == 1 && st[0]["run"].to_s.strip.match(/\Ascripts\/check-ios-core\.sh --suite ([A-Za-z0-9_]+) ([1-9][0-9]*)\z/)
-    if sm then suites << sm[1]; floors[sm[1]] = sm[2].to_i else bad << "#{name}: needs exactly one step that runs exactly scripts/check-ios-core.sh --suite <Suite> <floor from 1>" end
+    # CHE-389: no floor in the step, so the job reads scripts/test-floors/slow/<Suite>, the file the
+    # macOS test-slow job reads: one floor per suite, which cannot drift apart (was a parity check).
+    sm = st.size == 1 && st[0]["run"].to_s.strip.match(/\Ascripts\/check-ios-core\.sh --suite ([A-Za-z0-9_]+)\z/)
+    if sm then suites << sm[1] else bad << "#{name}: needs exactly one step that runs exactly scripts/check-ios-core.sh --suite <Suite>, with its floor in scripts/test-floors/slow/<Suite>" end
     st.each { |s| bad << "#{name}: the check-ios-core.sh step must gate (no continue-on-error, no if:)" if s.key?("if") || (s.key?("continue-on-error") && s["continue-on-error"] != false) }
     # PR #113 review: a job-level if: false would drop the suite from iOS while ios-core still skips it.
     bad << "#{name}: job if: must be absent or exactly ${{ github.event_name != \x27push\x27 }}" if jobs[name].key?("if") && jobs[name]["if"] != "${{ github.event_name != \x27push\x27 }}"
@@ -280,16 +303,27 @@ ruby -ryaml -e '
   bad << "ios-slow-*: each suite once" unless suites.uniq.size == suites.size
   bad << "ios-core: --skip list (#{(skips || []).sort.join(", ")}) must match the ios-slow-* suites (#{suites.sort.join(", ")})" unless skips && skips.sort == suites.sort
   slow = []
-  slow_floors = {}
   (ci["jobs"] || {}).each do |k, j|
     next unless k.start_with?("test-slow")
-    (j["steps"] || []).each { |s| (mm = s["run"].to_s.strip.match(/\Ascripts\/run-slow-suite\.sh ([A-Za-z0-9_]+) ([0-9]+)/)) && (slow << mm[1]; slow_floors[mm[1]] = mm[2].to_i) }
+    (j["steps"] || []).each { |s| (mm = s["run"].to_s.strip.match(/\Ascripts\/run-slow-suite\.sh ([A-Za-z0-9_]+)/)) && slow << mm[1] }
   end
   bad << "ios-slow-* suites (#{suites.sort.join(", ")}) must match ci.yml test-slow suites (#{slow.sort.join(", ")})" unless suites.sort == slow.sort
-  # Neon review on PR #113: the same floor as the macOS job, not only the same names.
-  bad << "ios-slow-* floors (#{floors.sort.to_h}) must match ci.yml test-slow floors (#{slow_floors.sort.to_h})" unless floors == slow_floors
   abort("ios-core.yml: " + bad.join("; ")) unless bad.empty?
 ' $i .github/workflows/ci.yml
+# CHE-48: the ledger suites gate windows-core through check-redaction-tests.sh (each has a floor
+# file in scripts/test-floors/redaction/), and the not-gating step no longer names them.
+for s in LedgerTests LedgerMigrationTests LedgerEdgeCaseTests LedgerEntryCodingTests LedgerMigrationOrderTests LedgerMigrationAtomicTests; do
+  [ -f "scripts/test-floors/redaction/$s" ] || { echo "FAIL: scripts/test-floors/redaction/$s missing: the ledger suites must gate windows-core (CHE-48)"; exit 1; }
+done
+ruby -ryaml -e '
+  # Parsed, not line-scanned (Neon review): block scalars, unnamed steps and comments all count right.
+  steps = (YAML.load_file(ARGV[0]).dig("jobs", "windows-core", "steps") or abort("ci.yml: windows-core: job or steps missing"))
+  # Only check-redaction-tests.sh may run them: a run: step naming a Ledger suite is the old
+  # not-gating step (continue-on-error) coming back.
+  bad = steps.select { |st| st["run"].to_s =~ /Ledger/ }.map { |st| st["name"] || st["run"].to_s.lines.first.to_s.strip }
+  abort("ci.yml: windows-core: a step runs ledger tests outside check-redaction-tests.sh (CHE-48): " + bad.join("; ")) unless bad.empty?
+' .github/workflows/ci.yml || exit 1
+
 # CHE-46: windows-core actions pinned to SHAs with a # vX.Y.Z comment.
 sh scripts/check-windows-pins.sh
 sh scripts/test-check-windows-pins.sh
