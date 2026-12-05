@@ -28,7 +28,7 @@ cat >/dev/null
 command -v cheapshot >/dev/null 2>&1 || exit 0
 command -v jq >/dev/null 2>&1 || exit 0
 out=$(cheapshot --ledger --json --days 7 2>/dev/null) || exit 0
-saved=$(printf '%s' "$out" | jq -r '.saved_real // .saved // 0')
+saved=$(printf '%s' "$out" | jq -r 'if .percent_real != null then (.saved_real // .saved // 0) else (.saved // 0) end')
 case "$saved" in ''|*[!0-9]*) exit 0 ;; esac
 echo "cheapshot: $(short "$saved") saved"
 exit 0
