@@ -116,7 +116,7 @@ not a hostile agent.
   and size) is dropped too. EXIF-rotated photos (iPhone JPEG and HEIC) are turned upright first.
 - The hook intercepts png, jpg, jpeg, jpe, webp, gif, heic, heif, heics, hif, avif, jxl, jp2,
   j2k, jpf, jpx, j2c, heifs, avci, mpo, tif, tiff, bmp, ico, icns, psd, tga, exr, pbm, pgm, ppm,
-  hdr, sgi, pict, qtif, the camera raws dng, cr2, cr3, crw, nef, nrw, arw, orf, rw2, raf, pef, srw,
+  hdr, sgi, pict, qtif, the camera raws dng, cr2, cr3, crw, nef, nrw, arw, orf, ori, rw2, raf, pef, srw,
   sr2, srf, 3fr, erf, mrw, dcr, mos, iiq, rwl, fff, dxo, nefx, axr and raw, dib, dds, ktx, ktx2,
   astc, atx, pvr, dcm, dicom, pfm, pct, pic, and pdf Reads, the same image types `allow` strips, so a Read of an
   allowed HEIC is rewritten to its copy. SVG is not intercepted: Read shows it as XML text.

@@ -328,7 +328,7 @@ public enum CLI {
     static let strippedExtensions: Set<String> = [
         "png", "jpg", "jpeg", "jpe", "webp", "gif", "heic", "heif", "heics", "hif", "avif", "jxl",
         "jp2", "j2k", "tif", "tiff", "bmp", "ico", "icns", "psd", "tga", "exr",
-        "dng", "cr2", "cr3", "nef", "nrw", "arw", "orf", "rw2", "raf", "pef", "srw",
+        "dng", "cr2", "cr3", "nef", "nrw", "arw", "orf", "ori", "rw2", "raf", "pef", "srw",
         "jpf", "jpx", "j2c", "heifs", "avci", "mpo", "pbm", "pgm", "ppm", "hdr", "sgi", "pict", "qtif",
         "crw", "sr2", "srf", "3fr", "erf", "mrw", "dcr", "mos", "iiq", "rwl",
         "dib", "dds", "ktx", "ktx2", "astc", "atx", "pvr", "dcm", "dicom", "pfm", "pct", "pic",

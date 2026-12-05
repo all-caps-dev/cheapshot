@@ -175,7 +175,7 @@ raw_kind() {
       png|jpg|jpeg|jpe|webp|gif|heic|heif|heics|hif|avif|jxl|jp2|j2k|jpf|jpx|j2c) echo img; return ;;
       heifs|avci|mpo|tif|tiff|bmp|ico|icns|psd|tga|exr|pbm|pgm|ppm|hdr|sgi|pict|qtif) echo img; return ;;
       dib|dds|ktx|ktx2|astc|atx|pvr|dcm|dicom|pfm|pct|pic) echo img; return ;;
-      dng|cr2|cr3|crw|nef|nrw|arw|orf|rw2|raf|pef|srw|sr2|srf|3fr|erf|mrw|dcr|mos|iiq|rwl|fff|dxo|nefx|axr|raw) echo img; return ;;
+      dng|cr2|cr3|crw|nef|nrw|arw|orf|ori|rw2|raf|pef|srw|sr2|srf|3fr|erf|mrw|dcr|mos|iiq|rwl|fff|dxo|nefx|axr|raw) echo img; return ;;
       ''|pdf) ;;
       *) IFS=$rk_nl; continue ;;
     esac
@@ -287,7 +287,7 @@ noext_img=
   png|jpg|jpeg|jpe|webp|gif|heic|heif|heics|hif|avif|jxl|jp2|j2k|jpf|jpx|j2c) ;;
   heifs|avci|mpo|tif|tiff|bmp|ico|icns|psd|tga|exr|pbm|pgm|ppm|hdr|sgi|pict|qtif) ;;
   dib|dds|ktx|ktx2|astc|atx|pvr|dcm|dicom|pfm|pct|pic) ;;
-  dng|cr2|cr3|crw|nef|nrw|arw|orf|rw2|raf|pef|srw|sr2|srf|3fr|erf|mrw|dcr|mos|iiq|rwl|fff|dxo|nefx|axr|raw) ;;
+  dng|cr2|cr3|crw|nef|nrw|arw|orf|ori|rw2|raf|pef|srw|sr2|srf|3fr|erf|mrw|dcr|mos|iiq|rwl|fff|dxo|nefx|axr|raw) ;;
   pdf) ;;
   *) exit 0 ;;
 esac
@@ -331,7 +331,7 @@ if [ -L "$rpath" ]; then
     pdf:avif|pdf:jxl|pdf:jp2|pdf:j2k|pdf:jpf|pdf:jpx|pdf:j2c|pdf:heifs|pdf:avci|pdf:mpo) tgt_img=1 ;;
     pdf:tif|pdf:tiff|pdf:bmp|pdf:ico|pdf:icns|pdf:psd|pdf:tga|pdf:exr|pdf:pbm|pdf:pgm|pdf:ppm|pdf:hdr) tgt_img=1 ;;
     pdf:sgi|pdf:pict|pdf:qtif|pdf:dib|pdf:dds|pdf:ktx|pdf:ktx2|pdf:astc|pdf:atx|pdf:pvr|pdf:dcm|pdf:dicom) tgt_img=1 ;;
-    pdf:pfm|pdf:pct|pdf:pic|pdf:dng|pdf:cr2|pdf:cr3|pdf:crw|pdf:nef|pdf:nrw|pdf:arw|pdf:orf|pdf:rw2|pdf:raf) tgt_img=1 ;;
+    pdf:pfm|pdf:pct|pdf:pic|pdf:dng|pdf:cr2|pdf:cr3|pdf:crw|pdf:nef|pdf:nrw|pdf:arw|pdf:orf|pdf:ori|pdf:rw2|pdf:raf) tgt_img=1 ;;
     pdf:pef|pdf:srw|pdf:sr2|pdf:srf|pdf:3fr|pdf:erf|pdf:mrw|pdf:dcr|pdf:mos|pdf:iiq|pdf:rwl|pdf:fff) tgt_img=1 ;;
     pdf:dxo|pdf:nefx|pdf:axr|pdf:raw) tgt_img=1 ;;
     pdf:*) tgt_img=1 tgt_txt=1 ;;
@@ -340,7 +340,7 @@ if [ -L "$rpath" ]; then
     *:avif|*:jxl|*:jp2|*:j2k|*:jpf|*:jpx|*:j2c|*:heifs|*:avci|*:mpo) ;;
     *:tif|*:tiff|*:bmp|*:ico|*:icns|*:psd|*:tga|*:exr|*:pbm|*:pgm|*:ppm|*:hdr) ;;
     *:sgi|*:pict|*:qtif|*:dib|*:dds|*:ktx|*:ktx2|*:astc|*:atx|*:pvr|*:dcm|*:dicom) ;;
-    *:pfm|*:pct|*:pic|*:dng|*:cr2|*:cr3|*:crw|*:nef|*:nrw|*:arw|*:orf|*:rw2|*:raf) ;;
+    *:pfm|*:pct|*:pic|*:dng|*:cr2|*:cr3|*:crw|*:nef|*:nrw|*:arw|*:orf|*:ori|*:rw2|*:raf) ;;
     *:pef|*:srw|*:sr2|*:srf|*:3fr|*:erf|*:mrw|*:dcr|*:mos|*:iiq|*:rwl|*:fff) ;;
     *:dxo|*:nefx|*:axr|*:raw) ;;
     *) tgt_txt=1 ;;

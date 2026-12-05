@@ -58,7 +58,7 @@ out=$(input /tmp/main.swift | run_hook 2>/dev/null); code=$?
 # 1a. CHE-464: every image name the binary reads as an image is gated, not only the ten the hook
 # first knew. Claude Code's Read shows a .jxl, a .jp2 or a camera raw as raw bytes (EXIF strings
 # included) and refuses a .avif, .ico or .psd; either way the hook now reads it first.
-for e in avif AVIF heics hif jxl jp2 j2k jpe ico icns psd tga exr dng cr2 cr3 nef nrw arw orf rw2 raf pef srw jpf jpx j2c heifs avci mpo pbm pgm ppm hdr sgi pict qtif crw sr2 srf 3fr erf mrw dcr mos iiq rwl dib dds ktx ktx2 astc atx pvr dcm dicom pfm pct pic fff dxo nefx axr raw; do
+for e in avif AVIF heics hif jxl jp2 j2k jpe ico icns psd tga exr dng cr2 cr3 nef nrw arw orf ori rw2 raf pef srw jpf jpx j2c heifs avci mpo pbm pgm ppm hdr sgi pict qtif crw sr2 srf 3fr erf mrw dcr mos iiq rwl dib dds ktx ktx2 astc atx pvr dcm dicom pfm pct pic fff dxo nefx axr raw; do
   fresh
   o=$(input "/tmp/shot.$e" | run_hook 2>/dev/null)
   case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty'):$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in
