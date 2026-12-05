@@ -55,6 +55,21 @@ NOBIN_PATH="$nobin:/usr/bin:/bin"
 fresh
 out=$(input /tmp/main.swift | run_hook 2>/dev/null); code=$?
 [ "$code" = 0 ] && [ -z "$out" ] && pass "non-image passes through" || fail "non-image passes through (code=$code out=$out)"
+# 1a. CHE-464: every image name the binary reads as an image is gated, not only the ten the hook
+# first knew. Claude Code's Read shows a .jxl, a .jp2 or a camera raw as raw bytes (EXIF strings
+# included) and refuses a .avif, .ico or .psd; either way the hook now reads it first.
+for e in avif AVIF heics hif jxl jp2 j2k jpe ico icns psd tga exr dng cr2 cr3 nef nrw arw orf ori rw2 raf pef srw jpf jpx j2c heifs avci mpo pbm pgm ppm hdr sgi pict qtif crw sr2 srf 3fr erf mrw dcr mos iiq rwl dib dds ktx ktx2 astc atx pvr dcm dicom pfm pct pic fff dxo nefx axr raw; do
+  fresh
+  o=$(input "/tmp/shot.$e" | run_hook 2>/dev/null)
+  case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty'):$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in
+    "deny:hello world"*) pass ".$e is gated" ;;
+    *) fail ".$e is gated: $o" ;;
+  esac
+done
+# An SVG is not: Read shows it as XML text (its source), which OCR of a render would replace.
+fresh
+out=$(input /tmp/logo.svg | run_hook 2>/dev/null); code=$?
+[ "$code" = 0 ] && [ -z "$out" ] && [ ! -s "$FAKE_LOG" ] && pass ".svg passes through as text" || fail ".svg passes through (code=$code out=$out)"
 
 # 2. a png is denied with the text and the savings line, on stdout and stderr
 fresh
@@ -765,6 +780,59 @@ out=$(input /tmp/shot.png | FAKE_RAW="$(ocr_result '"empty"' false '' false)" ru
 [ "$code" = 0 ] && [ -z "$out" ] && pass "empty text (photo, not retried) passes through" || fail "empty text passes through (code=$code out=$out)"
 grep -qF 'cheapshot: no text in /tmp/shot.png, reading it as pixels.' "$err" && pass "empty text reported on stderr" || fail "empty text reported on stderr: $(cat "$err")"
 grep -qx -- '--note-passthrough no_text' "$FAKE_LOG" && pass "empty text recorded in the ledger" || fail "empty text recorded: $(cat "$FAKE_LOG")"
+# CHE-464 (Ryan's pick on Neon N1-1): a photo is still passed through with no decision at all, on
+# the ten older image names, in default and strict mode. An "allow" with updatedInput pointing at a copy
+# would make the permission rules check the copy, so a Read deny rule on the original, or the
+# outside-workspace prompt, would stop applying. So: no permissionDecision, no updatedInput, no
+# copy made, and Claude Code's own rules run on the original path.
+for e in jpg heic; do
+  for mode in default strict; do
+    fresh
+    ph="$T/IMG_0001.$e"; printf 'FAKEJPEG Exif GPSLatitude\n' > "$ph"
+    if [ "$mode" = strict ]; then
+      o=$(input "$ph" | CHEAPSHOT_STRICT=1 FAKE_RAW="$(ocr_result '"empty"' false '' false)" run_hook 2>/dev/null); code=$?
+    else
+      o=$(input "$ph" | FAKE_RAW="$(ocr_result '"empty"' false '' false)" run_hook 2>/dev/null); code=$?
+    fi
+    [ "$code" = 0 ] && [ -z "$o" ] && pass "photo .$e ($mode): no decision, no updatedInput" || fail "photo .$e ($mode): code=$code out=$o"
+    grep -q '^mask' "$FAKE_LOG" && fail "photo .$e ($mode): no copy is made" || pass "photo .$e ($mode): no copy is made"
+    ls -d "$TMPDIR"/cheapshot-read.* >/dev/null 2>&1 && fail "photo .$e ($mode): copy folder made" || pass "photo .$e ($mode): no copy folder"
+  done
+done
+# CHE-464 (Neon N1-1, second round): Read shows a newly gated type as raw bytes, metadata
+# included, so a no-text one is denied (a deny, not an allow with updatedInput, so the permission
+# rules still run on the original). The model is not told about allow; the user is.
+for e in avif dng jxl dcm; do
+  for mode in default strict; do
+    fresh
+    ph="$T/IMG_0001.$e"; printf 'FAKEJPEG Exif GPSLatitude\n' > "$ph"
+    if [ "$mode" = strict ]; then
+      o=$(input "$ph" | CHEAPSHOT_STRICT=1 FAKE_RAW="$(ocr_result '"empty"' false '' false)" run_hook 2>/dev/null)
+    else
+      o=$(input "$ph" | FAKE_RAW="$(ocr_result '"empty"' false '' false)" run_hook 2>/dev/null)
+    fi
+    denied "no-text .$e ($mode)"
+    reason=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
+    msg=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
+    printf '%s' "$o" | jq -e '.hookSpecificOutput.updatedInput' >/dev/null 2>&1 && fail "no-text .$e ($mode): no updatedInput" || pass "no-text .$e ($mode): no updatedInput"
+    case "$reason" in *"cheapshot allow"*) fail "no-text .$e ($mode): reason must not name allow";; *) pass "no-text .$e ($mode): reason does not name allow";; esac
+    case "$msg" in *"cheapshot allow '$ph'"*) pass "no-text .$e ($mode): user message names allow";; *) fail "no-text .$e ($mode) user message: $msg";; esac
+    grep -q '^mask' "$FAKE_LOG" && fail "no-text .$e ($mode): no copy is made" || pass "no-text .$e ($mode): no copy is made"
+    grep -q -- '--note-passthrough' "$FAKE_LOG" && fail "no-text .$e ($mode): a deny is not a pass-through" || pass "no-text .$e ($mode): not recorded as a pass-through"
+  done
+done
+
+# 9c-b. PR #206 review: a plain entry for a new name, as a binary older than CHE-464 writes after
+# `allow IMG.dng`, is refused; the no-text deny tells the user the entry came from an older binary.
+fresh
+now=$(date +%s)
+ph="$T/IMG_0002.dng"; printf 'FAKEJPEG Exif GPSLatitude\n' > "$ph"
+printf '%s\t%s\n' "$((now + 200))" "$ph" > "$TMPDIR/cheapshot-allow"
+o=$(input "$ph" | FAKE_RAW="$(ocr_result '"empty"' false '' false)" run_hook 2>/dev/null)
+denied "no-text .dng, plain entry"
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"older cheapshot binary"*) pass "no-text .dng, plain entry: user told the entry was not honoured";; *) fail "no-text .dng, plain entry: user message: $o";; esac
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in *"not honoured"*|*"brew "*) fail "no-text .dng, plain entry: model told the detail";; *) pass "no-text .dng, plain entry: model reason unchanged";; esac
+grep -qF "$ph" "$TMPDIR/cheapshot-allow" && fail "no-text .dng, plain entry used up" || pass "no-text .dng, plain entry used up"
 
 # 9d. NOV-160: OCR that is still empty after the cold-start retry must never fall through to the
 # pixel path. Deny in every mode, tell the user about `cheapshot allow` and `cheapshot mask`, and
@@ -989,6 +1057,45 @@ case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')
 fresh
 : > "$T/corrupt.png"
 o=$(input "$T/corrupt.png" | FAKE_EXIT=1 FAKE_STDERR="cheapshot: cannot read $T/corrupt.png" run_hook 2>/dev/null); denied "undecodable image that exists"
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"brew reinstall"*) pass "undecodable .png keeps the install advice";; *) fail "undecodable .png message: $o";; esac
+# CHE-464: a newly gated name that will not decode is often not an image (an ENVI .hdr header, a
+# .raw dump). Still denied, but pointed at the redacted text route, not a reinstall or allow.
+for e in hdr raw dcm; do
+  fresh
+  printf 'ENVI\n' > "$T/scan.$e"
+  o=$(input "$T/scan.$e" | FAKE_EXIT=1 FAKE_STDERR="cheapshot: cannot read $T/scan.$e" run_hook 2>/dev/null); denied "undecodable .$e that exists"
+  r=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')
+  m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
+  case "$r|$m" in *"brew reinstall"*|*"cheapshot allow"*) fail ".$e decode failure: dead-end advice: $m";;
+    *) case "$m" in *"cheapshot --text '$T/scan.$e'"*) pass ".$e decode failure names the --text route to the user";;
+         *) fail ".$e decode failure: $m";; esac;; esac
+  # Neon, third round: the model is not handed a Bash route to a file a Read rule may cover.
+  case "$r" in *"--text"*) fail ".$e decode failure: reason names --text: $r";; *) pass ".$e decode failure: reason names no --text route";; esac
+done
+# Neon, third round: a link from an older name to a newly gated one is typed by its target, so a
+# no-text photo.png -> photo.dng is denied like the .dng, not passed through as a png.
+fresh
+printf 'FAKEJPEG Exif GPSLatitude\n' > "$T/IMG_0002.dng"; ln -s "$T/IMG_0002.dng" "$T/IMG_0002.png"
+o=$(input "$T/IMG_0002.png" | FAKE_RAW="$(ocr_result '"empty"' false '' false)" run_hook 2>/dev/null); denied "no-text png -> dng link"
+o_msg=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
+case "$o_msg" in *"a .dng file as raw bytes"*) pass "png -> dng link: message names the target's type";; *) fail "png -> dng link message: $o_msg";; esac
+case "$o_msg" in *"brew upgrade"*) pass "no-text deny: names the update for an older binary";; *) fail "no-text deny lacks update hint: $o_msg";; esac
+# A link to a target with no extension keeps the name's type (pass-through for a png name).
+fresh
+mkdir -p "$T/blobs"; printf 'FAKEJPEG\n' > "$T/blobs/3fa9c1"; ln -s "$T/blobs/3fa9c1" "$T/IMG_0004.png"
+o=$(input "$T/IMG_0004.png" | FAKE_RAW="$(ocr_result '"empty"' false '' false)" run_hook 2>/dev/null); code=$?
+[ "$code" = 0 ] && [ -z "$o" ] && pass "no-text png -> blob link passes through" || fail "no-text png -> blob link: code=$code out=$o"
+# A relative path: the binary prints the path it was given ($cwd/name), and the --text branch
+# still matches it (pre-push review).
+fresh
+printf 'ENVI\n' > "$T/rel.hdr"
+o=$(printf '{"session_id":"s1","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"rel.hdr"}}' "$T" | FAKE_EXIT=1 FAKE_STDERR="cheapshot: cannot read $T/rel.hdr" run_hook 2>/dev/null); denied "relative undecodable .hdr"
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"cheapshot --text 'rel.hdr'"*) pass "relative .hdr: the --text route is matched and named";; *) fail "relative .hdr message: $o";; esac
+# An older name linked to an older name keeps the pass-through.
+fresh
+printf 'FAKEJPEG\n' > "$T/IMG_0003.jpg"; ln -s "$T/IMG_0003.jpg" "$T/IMG_0003.png"
+o=$(input "$T/IMG_0003.png" | FAKE_RAW="$(ocr_result '"empty"' false '' false)" run_hook 2>/dev/null); code=$?
+[ "$code" = 0 ] && [ -z "$o" ] && pass "no-text png -> jpg link passes through" || fail "no-text png -> jpg link: code=$code out=$o"
 # A normal path is called exactly as before, with no "--", so older binaries keep working.
 fresh
 o=$(input /tmp/shot.png | run_hook 2>/dev/null)
@@ -1047,6 +1154,10 @@ r=${o#*permissionDecisionReason\":\"}; r=${r%%\"*}
 case "$r" in *brew*|*CHEAPSHOT_PASSTHROUGH*|*"cheapshot allow"*) fail "missing jq: model reason names a fix or bypass: $r";; "$o") fail "missing jq: no reason found: $o";; *) pass "missing jq: model reason names no fix or bypass";; esac
 o=$(printf '%s' '{"session_id":"s1","tool_name":"Read","tool_input":{"file_path":"/tmp/a\"b.JPEG"}}' | PATH="$nojq" /bin/sh "$hook" 2>/dev/null)
 case "$o" in *'"permissionDecision":"deny"'*) pass "default: missing jq denies an image with a quote in its name";; *) fail "default missing jq, quoted name: $o";; esac
+for e in dng AVIF jxl pbm rwl dcm KTX2 raw; do
+  o=$(input "/tmp/shot.$e" | PATH="$nojq" /bin/sh "$hook" 2>/dev/null)
+  case "$o" in *'"permissionDecision":"deny"'*) pass "default: missing jq denies a .$e";; *) fail "default: missing jq, .$e: $o";; esac
+done
 o=$(input /tmp/report.pdf | PATH="$nojq" /bin/sh "$hook" 2>/dev/null)
 [ -z "$o" ] && pass "default: missing jq still passes a PDF through" || fail "default: missing jq, PDF: $o"
 o=$(input /tmp/report.pdf | CHEAPSHOT_STRICT=1 PATH="$nojq" /bin/sh "$hook" 2>/dev/null)

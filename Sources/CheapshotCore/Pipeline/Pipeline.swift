@@ -644,12 +644,7 @@ public enum Pipeline {
     /// dot path (`docs.md/.`) never borrows the name of the folder it points into. A dangling
     /// link cannot be resolved and also goes by its own name; the read then fails as not found.
     public static func kind(ofPath path: String) -> InputKind? {
-        var name = path
-        // attributesOfItem does not follow a final link, so this asks about the path itself.
-        if (try? FileManager.default.attributesOfItem(atPath: path))?[.type] as? FileAttributeType == .typeSymbolicLink {
-            name = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
-        }
-        let ext = (name as NSString).pathExtension.lowercased()
+        let ext = (typedName(ofPath: path) as NSString).pathExtension.lowercased()
         guard !ext.isEmpty, let type = UTType(filenameExtension: ext) else { return nil }
         if type.conforms(to: .pdf) { return .pdf }
         if type.conforms(to: .image) { return .image }
@@ -657,11 +652,55 @@ public enum Pipeline {
         return nil
     }
 
+    /// The name a path is typed by: the end of its link chain when the path is itself a link,
+    /// otherwise the path as given (see ``kind(ofPath:)``). A dangling link resolves to itself.
+    static func typedName(ofPath path: String) -> String {
+        // attributesOfItem does not follow a final link, so this asks about the path itself.
+        if (try? FileManager.default.attributesOfItem(atPath: path))?[.type] as? FileAttributeType == .typeSymbolicLink {
+            return URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        }
+        return path
+    }
+
     /// The markup a text-typed name holds, by its content type: RTF, or HTML and the XML family
     /// (XHTML, storyboards, RSS and the rest that conform to public.xml). Nil for every other
-    /// name, which reads as plain text (CHE-254).
+    /// name, which reads as plain text (CHE-254). A link is decoded when any name in its chain
+    /// says markup: the final target's format first, then each link from the one named outward
+    /// (CHE-463). `notes.txt -> page.html` takes the target's, which the link's name used to skip,
+    /// printing an escaped secret; `a.txt -> b.html -> c.txt` takes the middle link's; and
+    /// `page.html -> blobs/3f9a1c` keeps the decode its own name gave. Decoding plain text by
+    /// mistake only adds a view to redact, so any name in the chain is enough. In the file lane
+    /// the path is still typed by its target (``kind(ofPath:)``), so a link whose target is not
+    /// typed as text (an extensionless blob, a `.bak`) goes to the image decoder and fails as
+    /// ``ReadError/unknownType``; this decode reaches it only through `--text <file>`.
     public static func markupFormat(ofPath path: String) -> MarkupDecode.Format? {
-        let ext = (path as NSString).pathExtension.lowercased()
+        let target = typedName(ofPath: path)
+        if let format = markupFormat(ofName: target) { return format }
+        for name in linkChain(ofPath: path) where name != target {
+            if let format = markupFormat(ofName: name) { return format }
+        }
+        return nil
+    }
+
+    /// The path and every link it passes through, in order, ending before the first name that is
+    /// not a link (or a dangling one). Relative destinations resolve against their link's folder.
+    /// Capped at 40 hops, above the kernel's own link limit, so a loop ends.
+    static func linkChain(ofPath path: String) -> [String] {
+        var chain = [path]
+        var current = path
+        for _ in 0..<40 {
+            guard (try? FileManager.default.attributesOfItem(atPath: current))?[.type] as? FileAttributeType == .typeSymbolicLink,
+                  let dest = try? FileManager.default.destinationOfSymbolicLink(atPath: current) else { break }
+            current = dest.hasPrefix("/") ? dest
+                : ((current as NSString).deletingLastPathComponent as NSString).appendingPathComponent(dest)
+            chain.append(current)
+        }
+        return chain
+    }
+
+    /// The markup format one name's extension gives, with no link resolution.
+    private static func markupFormat(ofName name: String) -> MarkupDecode.Format? {
+        let ext = (name as NSString).pathExtension.lowercased()
         guard !ext.isEmpty, let type = UTType(filenameExtension: ext) else { return nil }
         if type.conforms(to: .rtf) { return .rtf }
         if type.conforms(to: .html) || type.conforms(to: .xml) { return .markup }
