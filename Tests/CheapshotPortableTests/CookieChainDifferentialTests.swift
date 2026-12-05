@@ -1,8 +1,9 @@
 // Swift. Differential fuzz for the Cookie rule (CHE-146, CHE-151, CHE-175, CHE-176 to CHE-178,
-// CHE-180, CHE-181, CHE-146 item 4b): the live `CookieChain` against three frozen verbatim copies
+// CHE-180, CHE-181, CHE-146 item 4b): the live `CookieChain` against four frozen verbatim copies
 // (Frozen/): `CookieChainMainCE8487D`, main at ce8487d, `CookieChainMain85B3121`, main at 85b3121
 // (after #79 and #80), and `CookieChainMainAF48CE4`, main at af48ce4 (after #112, so with
-// CHE-180 and CHE-181's 13g and 13h), which every test checks; the JSON test checks only it.
+// CHE-180 and CHE-181's 13g and 13h), which every test checks, and `CookieChainMainB86E4E0`, main at
+// b86e4e0 (with rule 15), which only the JSON test checks, beside af48ce4.
 // (`CookieChainMain2B15CBE`, main at 2b15cbe, before CHE-180, is no longer an oracle: af48ce4
 // took its place in PR #135's review, so 13g and 13h are guarded too.) Rule 10b (a cue kept
 // inside an accepted head reads its own value), rule 13 (loose pairs, with 13g in every region
@@ -15,8 +16,8 @@
 // breaks, or text a frozen copy's whole redactor hid that the live redactor shows. Zero are allowed.
 // Each run must also widen some strings, so it cannot pass by testing nothing.
 //
-// 60,000 strings per fuzz test by default (40,000 for the JSON test, which checks only
-// af48ce4); 400,000 with CHEAPSHOT_LARGE_FUZZ=1 (the size PR #72's review used).
+// 60,000 strings per fuzz test by default (40,000 for the JSON test, which checks af48ce4
+// and b86e4e0); 400,000 with CHEAPSHOT_LARGE_FUZZ=1 (the size PR #72's review used).
 // Floor of 4 in two places, so CI fails when this suite stops running: on macOS in
 // scripts/check-redact-portable-tests.sh (CHE-204), and on Windows in ci.yml's windows-cookie-fuzz
 // job through scripts/run-slow-suite.sh (CHE-251), since that script leaves it out on Windows.
@@ -60,6 +61,17 @@ final class CookieChainDifferentialTests: XCTestCase {
                     lateMatcher: { CookieChainMainAF48CE4.scannerRanges(in: $0) })
     }
 
+    /// Swift: the builtins with the Cookie rule's late hits read by the frozen copy of main at
+    /// b86e4e0 (after #202, so with rule 15 and CHE-199), so `Redactor(rules: baseB86Rules)`
+    /// redacts exactly as that main did.
+    private static let baseB86Rules: [Rule] = Rule.builtin.map { r in
+        guard r.lateMatcher != nil else { return r }
+        return Rule(name: r.name, pattern: r.pattern, options: r.options, validator: r.validator,
+                    retryShorter: r.retryShorter, replacesCaptureGroup: r.replacesCaptureGroup,
+                    matcher: r.matcher, rescansValues: r.rescansValues,
+                    lateMatcher: { CookieChainMainB86E4E0.scannerRanges(in: $0) })
+    }
+
     /// Swift: one frozen copy to compare with: its two entry points and its whole redactor.
     private struct Oracle {
         let name: String
@@ -79,12 +91,20 @@ final class CookieChainDifferentialTests: XCTestCase {
          newestOracle()]
     }
 
-    /// Swift: main at af48ce4, the copy right before rule 15. The JSON test checks only it; the
-    /// other tests check it as their third oracle (each oracle more on every test costs CI
+    /// Swift: main at af48ce4, the copy right before rule 15. Every test checks it: the JSON test
+    /// beside b86e4e0, the others as their third oracle (each oracle more on every test costs CI
     /// about 2 minutes, CHE-146 item 4b review).
     private static func newestOracle() -> Oracle {
         Oracle(name: "main af48ce4", scan: { CookieChainMainAF48CE4.scannerRanges(in: $0) },
                all: { CookieChainMainAF48CE4.ranges(in: $0) }, redactor: Redactor(rules: baseAFRules))
+    }
+
+    /// Swift: main at b86e4e0, the copy with rule 15 (and 15's JSON pass) in it, so a change to
+    /// rule 15 is checked against main's rule 15, not only against the copy before it (#196 bot
+    /// review). Only the JSON test checks it.
+    private static func rule15Oracle() -> Oracle {
+        Oracle(name: "main b86e4e0", scan: { CookieChainMainB86E4E0.scannerRanges(in: $0) },
+               all: { CookieChainMainB86E4E0.ranges(in: $0) }, redactor: Redactor(rules: baseB86Rules))
     }
 
     /// Swift: the first range of `inner` that no single range of `outer` holds whole, if any.
@@ -249,11 +269,12 @@ final class CookieChainDifferentialTests: XCTestCase {
     /// Rule 15's shapes (CHE-146 item 4b): cues, pair openings and JSON pieces (brackets,
     /// strings, escaped quotes, a `;` or `"` inside a string), with values in them. Every array
     /// bracket comes with a quote beside it (`["`, `"]`, and a `]` follower always comes after a
-    /// `"`), so no input holds a token shape. Checked against main at af48ce4 only.
+    /// `"`), so no input holds a token shape. Checked against main at af48ce4 and b86e4e0.
     func testJSONValueNeverLessThanMain() throws {
         XCTAssertEqual(Rule.builtin.filter { $0.lateMatcher != nil }.count, 1)
         XCTAssertEqual(Self.baseAFRules.filter { $0.lateMatcher != nil }.count, 1)
-        let live = Redactor(), oracles = [Self.newestOracle()]
+        XCTAssertEqual(Self.baseB86Rules.filter { $0.lateMatcher != nil }.count, 1)
+        let live = Redactor(), oracles = [Self.newestOracle(), Self.rule15Oracle()]
         let token = try NSRegularExpression(pattern: #"\[[A-Z0-9_]+\]"#)
         let m = Self.m
 
@@ -404,5 +425,16 @@ final class CookieChainDifferentialTests: XCTestCase {
             }
         }
         print("cookie sweep: \(files.count) files, \(lines) lines, \(changed) changed")
+    }
+
+    /// Swift: an attached `-b` word with a `|` in it reads as main b86e4e0 does (#196 reviews:
+    /// CHE-402's pipe stop showed these values; it moved to CHE-482). Synthetic values.
+    func testAttachedPipeEqualsMain() {
+        let main = Self.rule15Oracle().redactor
+        for s in ["curl -bsid=1|sessiontokenabcd", "curl -bsid=AbC9xQ2|qwertyuiopasdfgh -o x",
+                  "curl -bsid=12345| jq .", "curl -bsid=abcdefgh| x", "curl -bsid=Abcdefg& x",
+                  "curl -sSLbsid=abcdefgh| jq .", "curl -bsid=1234&& x"] {
+            XCTAssertEqual(Redactor().redact(s).text, main.redact(s).text, s)
+        }
     }
 }

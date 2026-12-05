@@ -119,8 +119,9 @@ public enum FlatPDFCheck {
         case badString       // any literal string, or an unclosed or non-hex hex string
     }
 
-    /// What is wrong with an unfiltered stream body, if anything: a string (a literal one could
-    /// hide a % that comments out the rest of the line), or an inline image operator.
+    /// What is wrong with an unfiltered stream body, if anything: a literal or broken string (a
+    /// literal one could hide a % that comments out the rest of the line), or an inline image
+    /// operator. A well-formed hex string passes: it holds only hex digits and whitespace.
     static func contentViolation(_ body: [UInt8]) -> Violation? {
         var i = 0
         while let (token, next) = nextToken(body, from: i) {

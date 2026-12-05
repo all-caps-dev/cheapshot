@@ -56,12 +56,21 @@ public struct FFmpegFrameSource: FrameSource {
 
     public init(ffmpegPath: String? = nil, sceneThreshold: Double = 0.25,
                 times: [TimeInterval]? = nil,
-                tempBase: URL = URL(fileURLWithPath: NSTemporaryDirectory()),
+                tempBase: URL = FFmpegFrameSource.defaultTempBase(),
                 warn: @escaping @Sendable (String) -> Void = FFmpegFrameSource.standardErrorWarning) {
         self.ffmpegPath = ffmpegPath; self.sceneThreshold = sceneThreshold
         self.times = times.map { Array(Set($0)).sorted() }
         self.tempBase = tempBase
         self.warn = warn
+    }
+
+    /// Where the frame folder goes by default: $TMPDIR when it is set and not empty, else the user
+    /// temp folder (CHE-232). NSTemporaryDirectory() ignores TMPDIR on macOS, so it is read here,
+    /// as the CLI already does for masked copies. The MCP server gives each run a private TMPDIR
+    /// and removes it after the run, which is what cleans up after a run stopped by SIGKILL.
+    public static func defaultTempBase(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
+        if let t = environment["TMPDIR"], !t.isEmpty { return URL(fileURLWithPath: t) }
+        return URL(fileURLWithPath: NSTemporaryDirectory())
     }
 
     /// The default warning sink: the line plus a newline, on stderr.
