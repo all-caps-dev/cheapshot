@@ -1,5 +1,7 @@
 # Advisory review: PR #44, `sk-` key of lowercase words redacted after a key word (CS-05 gap 5)
 
+In this note, `sk-<redacted-test-string-A>`, `-B` and `-C` stand for three fake test strings made of lowercase words and hyphens.
+
 Reviewed commit: `935dbd4a` (squashed as PR #44, merged). Current tree at origin/main cb45f325.
 Line numbers below are from the current tree unless a commit is named (the key-context rule is
 byte-identical across the two, see below). This is an advisory read only: no source or test file was
@@ -27,7 +29,7 @@ PR #44 fixes CS-05 gap 5. The `OPENAI_KEY` rule at `Sources/CheapshotPortable/Re
 (commit `935dbd4a`: `Rule.swift:125-128`) redacts an `sk-` run of 20+ characters, but rejects the run
 with `looksLikeHyphenatedWords` (`Validators.swift:282-285`: at least three lowercase hyphen-joined
 segments, each of at most 12 letters), the shape of a spinner-kit CSS class
-(`.sk-cube-grid-container-wrapper`). So a real key in the same shape (`sk-my-super-...-key`)
+(`.sk-<redacted-test-string-A>`). So a real key in the same shape (`sk-my-super-...-key`)
 survived in the file.
 
 The commit adds a second `OPENAI_KEY` rule (current tree `Rule.swift:328-346`, commit `Rule.swift:224-244`),
@@ -60,7 +62,7 @@ Behavior, from `Golden/cases/64-sk-key-in-key-context.txt` (23 lines, unchanged 
   unless the SECRET assignment rule takes it first (`LITELLM_MASTER_KEY=sk-...` → `[SECRET]`, line 2;
   `api_key = "..."` → `[SECRET]`, line 3; `x-api-key: sk-...` → `[SECRET]`, line 4;
   `password: "..."` → `[SECRET]`, line 5;
-  `password=hunter2x9 sk-cube-grid-container-wrapper` → `password=[SECRET] sk-cube-grid-container-wrapper`,
+  `password=hunter2x9 sk-<redacted-test-string-A>` → `password=[SECRET] sk-<redacted-test-string-A>`,
   line 12).
 - A bare CSS class with no key word: left alone (lines 14, 15, 17, 18).
 - A class inside a class attribute: left alone (line 16, `class="auth sk-..."`).
@@ -69,7 +71,7 @@ Behavior, from `Golden/cases/64-sk-key-in-key-context.txt` (23 lines, unchanged 
   line 20, 21, 22.
 - A builtin placeholder an earlier rule wrote is spared (line 12).
 - A second key on a line after the first: the second is not redacted (line 23:
-  `Your key sk-Ab3d... sk-cube-grid-container-wrapper` → `Your key [OPENAI_KEY] sk-cube-grid-container-wrapper`,
+  `Your key sk-Ab3d... sk-<redacted-test-string-A>` → `Your key [OPENAI_KEY] sk-<redacted-test-string-A>`,
   where `sk-Ab3d...` is a 24-character mixed-case fake key).
 
 The rule is placed after the SECRET rules (`Rule.swift:282-326`) and after the first `OPENAI_KEY` rule
@@ -91,7 +93,7 @@ Behavior is widening, never narrowing, against main: main spared every lowercase
 
 2. **The camelCase key-word branch matches any word ending in Key/Token/Secret/Password.**
    `[A-Za-z](?:Key|Token|Secret|Password)s?` (`Rule.swift:346`) has no boundary requirement on the left
-   beyond one letter, so `monkeyKey sk-cube-grid-container-wrapper`, `myKey sk-chase-dot-before-color`,
+   beyond one letter, so `monkeyKey sk-<redacted-test-string-A>`, `myKey sk-<redacted-test-string-B>`,
    `deviceSecret sk-...` all count as keys and are redacted, including CSS classes and placeholders (risk 4).
    The comment says the lowercase branch is guarded against a longer word (`monkey` does not count),
    by design, but the camelCase branch is deliberately wider, and neither the CHANGELOG nor the golden
@@ -146,17 +148,17 @@ not cut short here.
 ## Test gaps
 
 1. **The camelCase false-positive surface (risk 2) has no test.** No golden or gap case pins
-   `monkeyKey sk-cube-grid-container-wrapper` or `myKey sk-chase-dot-before-color`. A future edit that
+   `monkeyKey sk-<redacted-test-string-A>` or `myKey sk-<redacted-test-string-B>`. A future edit that
    adds a left-boundary to the camelCase branch would be silently absorbed by a test that only asserts
    `openaiKey` and `liteLLMKey` behavior (golden case 64 lines 10-11).
 
 2. **The HTML class-attribute veto's exact-spelling and 60-char bound (risk 3) is untested.** Golden
-   case 64 line 16 is `class="auth sk-three-bounce-spinner-wrap"` (one exact spelling, 12 chars of gap).
+   case 64 line 16 is `class="auth sk-<redacted-test-string-C>"` (one exact spelling, 12 chars of gap).
    No case for a long class list, `class = "..."` with spaces, or `classList="..."`.
 
 3. **The no-validator surface (risk 4) is untested.** No golden case for a lowercase-word placeholder
    class (`sk-your-...-placeholder`) or an all-lowercase `sk-` run after a key word in prose; no
-   golden case for `[KEY] sk-cube-grid-container-wrapper` (a user-written bracketed label + a class),
+   golden case for `[KEY] sk-<redacted-test-string-A>` (a user-written bracketed label + a class),
    which the design accepts but no test pins (Golden/cases/64-sk-key-in-key-context.txt).
 
 4. **The one-key-per-key-word limit (risk 5) is undocumented in tests.** Golden case 64 line 23 leaves
@@ -164,7 +166,7 @@ not cut short here.
    taken).
 
 5. The class-lookbehind vetoes only above-the-rule builtins, which the gap-5 test proves per-name
-   (`RedactionGapTests.swift:163-168`), but the test only uses `sk-cube-grid-container-wrapper` as the
+   (`RedactionGapTests.swift:163-168`), but the test only uses `sk-<redacted-test-string-A>` as the
    line, which is inside the class-boundary of the veto that matters (a real class, not a placeholder).
    Nothing pins the same line with a 20+-char lowercase-word real key.
 
