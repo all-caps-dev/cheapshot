@@ -54,6 +54,14 @@ export const ALL_RULES = "--all-rules";
  *  then runs the read once more without it (see run.ts). */
 export const NO_TEXT_FILES = "--no-text-files";
 
+/** Every read the model asks for is tagged with where it came from (CHE-95), so the ledger can
+ *  tell an MCP read from a Read hook saving. The page-count probe passes --no-ledger and writes no
+ *  line, so it carries none (CHE-271). A binary from before the via field does not know the flag;
+ *  runCheapshot then drops it and its value and runs the read once more (see run.ts), and the line
+ *  is written untagged, which the ledger counts as real savings. */
+export const VIA = "--via";
+export const VIA_MCP = [VIA, "mcp"] as const;
+
 const PAGES = /^(\d+)(?:-(\d+))?$/;
 
 export function parsePages(s: string): { lo: number; hi: number } {
@@ -85,7 +93,7 @@ export function ocrArgs(input: OcrInput, env: NodeJS.ProcessEnv = process.env): 
   assertRawAllowed(input.raw, env);
   const hasPaths = Array.isArray(input.paths) && input.paths.length > 0;
   if (!hasPaths && !input.newest) throw new Error("cheapshot_ocr needs paths or newest");
-  const args = ["--json", ALL_RULES];
+  const args = ["--json", ...VIA_MCP, ALL_RULES];
   if (input.raw) args.push("--raw");
   if (input.min_confidence !== undefined) args.push("--min-conf", String(input.min_confidence));
   if (input.pages !== undefined) {
@@ -115,7 +123,7 @@ export function ocrArgs(input: OcrInput, env: NodeJS.ProcessEnv = process.env): 
 export function videoArgs(input: VideoInput, env: NodeJS.ProcessEnv = process.env): string[] {
   assertRawAllowed(input.raw, env);
   assertNotOption("path", input.path);
-  const args = ["--json", ALL_RULES];
+  const args = ["--json", ...VIA_MCP, ALL_RULES];
   if (input.raw) args.push("--raw");
   if (input.scene !== undefined) args.push("--scene", String(input.scene));
   if (input.max_frames !== undefined) args.push("--max-frames", String(input.max_frames));

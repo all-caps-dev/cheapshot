@@ -236,6 +236,7 @@ export function createServer(): McpServer {
       title: "Tokens saved so far",
       description:
         "Cumulative savings from the cheapshot ledger: runs, inputs, image tokens, text tokens, saved, redactions, percent. " +
+        "The text quotes real savings (saved_real, percent_real), which leave out text added beside a pasted image. " +
         "Pass by_mode to split the same window into video, image and pdf. Do that before quoting the total as money: " +
         "a screenshot is spend that would really have been paid, a video frame is one of thousands nobody was going to " +
         "upload individually, and in a typical ledger the video share is most of the total. " +
@@ -253,15 +254,29 @@ export function createServer(): McpServer {
       catch (e) { return errorResult(e instanceof Error ? e.message : String(e)); }
       const payload = parsePayload(run.stdout);
       if (run.code !== 0 || payload === undefined) return errorResult(run.stderr.trim() || `cheapshot exited ${run.code}`);
-      const s = payload as { saved?: number; percent?: number; runs?: number; inputs?: number; days?: number; window_days?: number };
+      const s = payload as { saved?: number; percent?: number; saved_real?: number; percent_real?: number;
+                             runs?: number; inputs?: number; days?: number; window_days?: number };
       const window = s.window_days !== undefined ? `last ${s.window_days} days` : "all time";
-      let text = `cheapshot saved ${s.saved ?? 0} tokens (${s.percent ?? 0}%) over ${s.runs ?? 0} runs and ${s.inputs ?? 0} inputs, ${window}.`;
+      // CHE-271: the headline is real savings. saved_real and percent_real leave out the text a
+      // prompt hook adds beside a pasted image (the pixels still went to the model). A binary
+      // from before the split prints neither, so fall back to saved and percent. The two are taken
+      // as a pair: a binary with saved_real but not percent_real (CHE-94 without CHE-271) would
+      // otherwise pair a real count with an every-line rate, over rows that carry no split.
+      const real = s.saved_real !== undefined && s.percent_real !== undefined;
+      const saved = (real ? s.saved_real : s.saved) ?? 0;
+      const percent = (real ? s.percent_real : s.percent) ?? 0;
+      // Mode and session rows follow the same rule, row by row: a binary from before the split
+      // prints rows without saved_real and percent_real, so each row falls back on its own.
+      const rowReal = (m: Record<string, unknown>) => m.saved_real !== undefined && m.percent_real !== undefined;
+      const rowSaved = (m: Record<string, unknown>) => Number((rowReal(m) ? m.saved_real : m.saved) ?? 0);
+      const rowPercent = (m: Record<string, unknown>) => Number((rowReal(m) ? m.percent_real : m.percent) ?? 0);
+      let text = `cheapshot saved ${saved} tokens (${percent}%) over ${s.runs ?? 0} runs and ${s.inputs ?? 0} inputs, ${window}.`;
       // An older binary ignores --by-mode and prints no `modes`, so the split is reported only
       // when it is really there rather than asserted from the flag.
       const modes = payload.modes as Array<Record<string, unknown>> | undefined;
       if (Array.isArray(modes) && modes.length > 0) {
         text += modes
-          .map((m) => `\n  ${String(m.mode ?? "?")}: ${Number(m.saved ?? 0)} tokens (${Number(m.percent ?? 0)}%) over ` +
+          .map((m) => `\n  ${String(m.mode ?? "?")}: ${rowSaved(m)} tokens (${rowPercent(m)}%) over ` +
                       `${Number(m.runs ?? 0)} runs and ${Number(m.inputs ?? 0)} inputs`)
           .join("");
       }
@@ -275,8 +290,8 @@ export function createServer(): McpServer {
       const sessions = payload.sessions as Array<Record<string, unknown>> | undefined;
       if (Array.isArray(sessions) && sessions.length > 0) {
         text += "\nby session:" + sessions
-          .map((m) => `\n  ${m.session == null ? "(untagged)" : quoteSessionId(String(m.session))}: ${Number(m.saved ?? 0)} tokens ` +
-                      `(${Number(m.percent ?? 0)}%) over ${Number(m.runs ?? 0)} runs and ${Number(m.inputs ?? 0)} inputs`)
+          .map((m) => `\n  ${m.session == null ? "(untagged)" : quoteSessionId(String(m.session))}: ${rowSaved(m)} tokens ` +
+                      `(${rowPercent(m)}%) over ${Number(m.runs ?? 0)} runs and ${Number(m.inputs ?? 0)} inputs`)
           .join("");
       }
       return { content: [{ type: "text", text }], structuredContent: payload };

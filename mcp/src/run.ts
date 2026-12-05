@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { ALL_RULES, NO_TEXT_FILES } from "./args.js";
+import { ALL_RULES, NO_TEXT_FILES, VIA } from "./args.js";
 
 export interface RunResult { code: number; stdout: string; stderr: string; }
 
@@ -27,7 +27,7 @@ export async function runCheapshot(args: string[], timeoutMs: number = RUN_TIMEO
     const lines = run.stderr.split("\n");
     const flag = DROPPABLE.find((f) => current.includes(f) && lines.includes(unknownOptionLine(f)));
     if (flag === undefined) break;
-    current = current.filter((a) => a !== flag);
+    current = dropFlag(current, flag);
     run = await runOnce(current, timeoutMs, graceMs);
   }
   // Dropping --no-text-files rests on the binary having no text reader. A build that has the reader
@@ -64,8 +64,24 @@ export function textShapedFiles(stdout: string): string[] {
  *    warning), so every built-in still runs.
  *  - --no-text-files (before the CS-13 text lane): such a binary has no text reader, so a text
  *    name already goes to the image decoder. runCheapshot still checks the result shape after
- *    dropping it (textShapedFiles), so a build that breaks this assumption fails closed. */
-export const DROPPABLE: readonly string[] = [ALL_RULES, NO_TEXT_FILES];
+ *    dropping it (textShapedFiles), so a build that breaks this assumption fails closed.
+ *  - --via (before CHE-94): the tag only labels the ledger line; without it the read is the same
+ *    and the line simply has no via, which the ledger counts as real savings (CHE-271). Its value
+ *    is dropped with it (see dropFlag). */
+export const DROPPABLE: readonly string[] = [ALL_RULES, NO_TEXT_FILES, VIA];
+
+/** Flags in DROPPABLE that take a value: dropping one removes the value after it too. */
+const TAKES_VALUE: readonly string[] = [VIA];
+
+/** args without flag (and its value, for a flag in TAKES_VALUE). */
+export function dropFlag(args: readonly string[], flag: string): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] !== flag) { out.push(args[i]); continue; }
+    if (TAKES_VALUE.includes(flag)) i++;
+  }
+  return out;
+}
 
 /** The stderr line a binary prints for an option it does not know. */
 export function unknownOptionLine(flag: string): string {
