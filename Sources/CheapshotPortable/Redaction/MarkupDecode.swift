@@ -402,18 +402,32 @@ public enum MarkupDecode {
         rtfView(text, separated: separated, breakMark: breakMark).text
     }
 
-    /// ``rtfText(_:separated:breakMark:)``, plus where its bookmarks are (CHE-288): for each
-    /// outermost `{\*\bkmkstart ...}` or `{\*\bkmkend ...}` group, the ordinals (counting from 0)
-    /// of the two `breakMark`s that open and close it, and how many marks the view emitted in all.
-    /// Only a separated view has them; joined, `bookmarks` is empty.
+    /// ``rtfText(_:separated:breakMark:)``, plus where its anchors are (CHE-288): for each
+    /// outermost `{\*\bkmkstart ...}`, `{\*\bkmkend ...}`, `{\*\atrfstart ...}` or
+    /// `{\*\atrfend ...}` group, the ordinals (counting from 0) of the two `breakMark`s that open
+    /// and close it, and how many marks the view emitted in all. Only a separated view has them;
+    /// joined, they are empty. `bookmarks` is the same for every outermost group in
+    /// ``asideDestinations``: the anchors and Word's comment groups (CHE-489).
+    ///
+    /// `joins` (CHE-488) are the ordinals of the two marks around each formatting group inside
+    /// footnote, header, footer or comment text (``flowDestinations``): that text renders as one
+    /// run, so the reader view leaves those marks out. The separated view still emits them, so
+    /// its text is unchanged.
     static func rtfView(_ text: String, separated: Bool = false, breakMark: String = "\n")
-        -> (text: String, bookmarks: [(open: Int, close: Int)], marks: Int) {
+        -> (text: String, anchors: [(open: Int, close: Int)], bookmarks: [(open: Int, close: Int)],
+            joins: [(open: Int, close: Int)], marks: Int) {
         let u = Array(text.unicodeScalars)
         var out = String.UnicodeScalarView()
         var ucStack: [Int] = []
         var sepStack: [Bool] = []   // per group: set off by line breaks (separated view only)
         var bookmarkStack: [Bool] = []   // per group: opens an outermost bookmark (separated only)
         var bookmarks: [(open: Int, close: Int)] = []
+        var flowStack: [Bool] = []       // per group: inside footnote, header, footer or comment text
+        var joinStack: [Int?] = []       // per group: the mark that opened a formatting group there
+        var joins: [(open: Int, close: Int)] = []
+        var anchorStack: [Bool] = []     // per group: opens an outermost anchor (separated only)
+        var anchors: [(open: Int, close: Int)] = []
+        var openAnchor = -1        // ordinal of the mark that opened the anchor being read
         var openBookmark = -1      // ordinal of the mark that opened the bookmark being read
         var marks = 0              // marks emitted so far
         var uc = 1            // fallback characters to skip after each \uN
@@ -449,10 +463,18 @@ public enum MarkupDecode {
                    rtfText(String(String.UnicodeScalarView(u[i..<end]))).unicodeScalars.count <= 1 {
                     skip -= 1; i = end; continue
                 }
-                let sep = separated && ((sepStack.last ?? false) || opensDestination(u, at: i))
+                let opens = separated && opensDestination(u, at: i)
+                let sep = separated && ((sepStack.last ?? false) || opens)
                 let bookmark = sep && openBookmark < 0 && opensBookmark(u, at: i)
-                ucStack.append(uc); sepStack.append(sep); bookmarkStack.append(bookmark); skip = 0; i += 1
+                let anchor = sep && openAnchor < 0 && opensBookmark(u, at: i)
+                    && anchorDestinations.contains(groupWord(u, at: i))
+                // CHE-488: a formatting group in footnote, header, footer or comment text joins
+                // in the reader view, as that text renders as one run.
+                let flow = opens ? flowDestinations.contains(groupWord(u, at: i)) : (flowStack.last ?? false)
+                ucStack.append(uc); sepStack.append(sep); bookmarkStack.append(bookmark); anchorStack.append(anchor)
+                flowStack.append(flow); joinStack.append(flow && !opens ? marks : nil); skip = 0; i += 1
                 if bookmark { openBookmark = marks }
+                if anchor { openAnchor = marks }
                 if sep { out.append(contentsOf: breakMark.unicodeScalars); marks += 1 }
             case "}":
                 if let last = ucStack.popLast() { uc = last }
@@ -460,6 +482,9 @@ public enum MarkupDecode {
                 if bookmarkStack.popLast() == true {
                     bookmarks.append((openBookmark, marks - 1)); openBookmark = -1
                 }
+                if anchorStack.popLast() == true { anchors.append((openAnchor, marks - 1)); openAnchor = -1 }
+                _ = flowStack.popLast()
+                if let open = joinStack.popLast() ?? nil { joins.append((open, marks - 1)) }
                 skip = 0; i += 1
             case "\r", "\n":
                 i += 1
@@ -541,7 +566,7 @@ public enum MarkupDecode {
                 emit(c); i += 1
             }
         }
-        return (String(out), bookmarks, marks)
+        return (String(out), anchors, bookmarks, joins, marks)
     }
 
     /// RTF destinations whose text a reader does not show in the body.
@@ -564,23 +589,52 @@ public enum MarkupDecode {
         return destinations.contains(String(String.UnicodeScalarView(u[(b + 1)..<j])))
     }
 
-    /// Whether the group opening at `i` is a Word bookmark anchor, `{\*\bkmkstart` or
-    /// `{\*\bkmkend`: a destination whose text (the bookmark's name) a reader never shows, and
-    /// which Word writes inside a word wherever the cursor last was (`_GoBack`). Word's comment
-    /// anchors, `{\*\atrfstart N}` and `{\*\atrfend N}`, sit inside a word the same way when a
-    /// comment covers part of it, so they count too (Claude review of #198). Raw newlines are
-    /// skipped as ``opensDestination(_:at:)`` skips them.
+    /// Destinations whose text is one run of prose (CHE-488): a formatting group inside one joins
+    /// in the reader view. `{\*\comment}` (an annotation some writers emit as a destination of its
+    /// own) is prose all the same. Tables, field instructions
+    /// and shape properties keep their breaks: glued, their words would read as a token.
+    static let flowDestinations: Set<String> = ["footnote", "header", "footer", "annotation", "comment"]
+
+    /// The anchors of CHE-288: Word's bookmark and comment-range groups, which hold no text a
+    /// reader sees.
+    static let anchorDestinations: Set<String> = ["bkmkstart", "bkmkend", "atrfstart", "atrfend"]
+
+    /// `{\*\word ...}` groups whose text a reader never shows in the body: Word's bookmark and
+    /// comment anchors, and the comment itself (CHE-489), which Word writes right after
+    /// `\atrfend`, so inside a word when a comment ends there.
+    static let asideDestinations: Set<String> = [
+        "bkmkstart", "bkmkend", "atrfstart", "atrfend", "atnid", "atnauthor", "atntime", "atndate",
+        "atnicn", "atnref", "atnparent", "annotation",
+    ]
+
+    /// The control word naming the group opening at `i`: its first word, after an optional `\*`,
+    /// raw newlines skipped. Empty when the group opens with no control word.
+    private static func groupWord(_ u: [Unicode.Scalar], at i: Int) -> String {
+        var b = i + 1
+        while b < u.count, u[b] == "\r" || u[b] == "\n" { b += 1 }
+        if starts(u, at: b, with: "\\*") {
+            b += 2
+            while b < u.count, u[b] == "\r" || u[b] == "\n" { b += 1 }
+        }
+        guard b < u.count, u[b] == "\\" else { return "" }
+        var j = b + 1
+        while j < u.count, isLetter(u[j]) { j += 1 }
+        return String(String.UnicodeScalarView(u[(b + 1)..<j]))
+    }
+
+    /// Whether the group opening at `i` is moved after the body in the reader view: a `{\*...}`
+    /// group in ``asideDestinations``. A Word bookmark anchor (`{\*\bkmkstart`, `{\*\bkmkend`)
+    /// holds a name a reader never shows, and Word writes it inside a word wherever the cursor last
+    /// was (`_GoBack`). Word's comment anchors, `{\*\atrfstart N}` and `{\*\atrfend N}`, sit
+    /// inside a word the same way when a comment covers part of it (Claude review of #198), and so
+    /// does the comment Word writes after `\atrfend` (CHE-489): moved wherever it stands, since
+    /// Word may wrap it in a run group, and a comment with no range splits a key the same way. Raw
+    /// newlines are skipped as ``opensDestination(_:at:)`` skips them.
     private static func opensBookmark(_ u: [Unicode.Scalar], at i: Int) -> Bool {
         var b = i + 1
         while b < u.count, u[b] == "\r" || u[b] == "\n" { b += 1 }
         guard starts(u, at: b, with: "\\*") else { return false }
-        b += 2
-        while b < u.count, u[b] == "\r" || u[b] == "\n" { b += 1 }
-        guard starts(u, at: b, with: "\\bkmk") || starts(u, at: b, with: "\\atrf") else { return false }
-        var j = b + 1
-        while j < u.count, isLetter(u[j]) { j += 1 }
-        let word = String(String.UnicodeScalarView(u[(b + 1)..<j]))
-        return word == "bkmkstart" || word == "bkmkend" || word == "atrfstart" || word == "atrfend"
+        return asideDestinations.contains(groupWord(u, at: i))
     }
 
     /// Just past the `}` that closes the group opening at `i`, or nil when it does not close
@@ -604,72 +658,118 @@ public enum MarkupDecode {
 
     // MARK: - RTF reader view (CHE-288)
 
-    /// The separated RTF view as a reader sees its bookmarks: the text of each bookmark anchor
-    /// (`{\*\bkmkstart _GoBack}`) taken out of the body, so the body text on either side of it
-    /// joins, and put after the body, each one on a line break and set off by `mark`. Word writes a
-    /// bookmark inside a word, so a key typed before it and finished after it reads whole in Word
-    /// while the separated view breaks it and the joined view glues the name into it.
+    /// One piece of an RTF view built from the separated view: the text between two of its marks
+    /// (segment `k` is the text after mark `k - 1` and before mark `k`), a mark, or a line break.
+    enum ViewPiece: Equatable { case segment(Int), mark, newline }
+
+    /// The separated view as pieces: every segment, with a mark between each two.
+    static func separatedPieces(marks: Int) -> [ViewPiece] {
+        var pieces: [ViewPiece] = [.segment(0)]
+        for k in 0..<marks { pieces.append(.mark); pieces.append(.segment(k + 1)) }
+        return pieces
+    }
+
+    /// The separated RTF view as a reader sees it (CHE-288, CHE-488, CHE-489): the text of each
+    /// group in `moving` taken out of the body, so the body text on either side of it joins, and
+    /// put after the body, each on a line break and set off by marks; and the two marks of each
+    /// group in `joins` left out, so footnote, header, footer or comment text joins as it renders.
+    /// Word writes a bookmark or comment anchor inside a word, and the comment itself right after
+    /// its end anchor, so a key typed before it and finished after it reads whole in Word while the
+    /// separated view breaks it and the joined view glues the anchor's text into it.
     ///
-    /// Built on the text the earlier views left, so every mask they made stays: `separated` is the
-    /// separated view after its redaction pass, `bookmarks` and `marks` are what
-    /// ``rtfView(_:separated:breakMark:)`` reported for it, and `joinedMasked` is the joined view
-    /// after its pass when that pass masked something. The joined masks are kept by laying the
-    /// separated view's marks back onto `joinedMasked`; a mark that falls inside a mask is left
-    /// out, and a bookmark with a mark left out stays where it is. The view only adds marks to that
-    /// text and moves stretches of it, so it never shows a masked character again.
-    ///
-    /// Nil when there is nothing to move, or when the marks cannot be placed for certain (a mask
-    /// swallowed a mark, a mask is not a plain `[NAME]`):
-    /// the caller then keeps the views it has, exactly as before this view existed.
-    static func bookmarkReaderView(separated: String, joinedMasked: String?,
-                                   bookmarks: [(open: Int, close: Int)], marks: Int,
-                                   mark: Unicode.Scalar) -> String? {
-        guard !bookmarks.isEmpty else { return nil }
-        // The separated text without its marks, and where each mark sat in it.
-        var plain: [Unicode.Scalar] = []
-        var at: [Int] = []
-        for c in separated.unicodeScalars {
-            if c == mark { at.append(plain.count) } else { plain.append(c) }
-        }
-        guard at.count == marks else { return nil }
-        // Where each mark sits in the text the view is built on.
-        let base: [Unicode.Scalar]
-        var place: [Int?] = at
-        if let joinedMasked {
-            base = Array(joinedMasked.unicodeScalars)
-            guard let map = alignMasked(plain, base) else { return nil }
-            place = at.map { map[$0] }
-        } else {
-            base = plain
-        }
-        // Bookmarks whose two marks both have a place move; the rest stay.
-        let moving = bookmarks.filter { place[$0.open] != nil && place[$0.close] != nil }
-        guard !moving.isEmpty else { return nil }
-        var body = String.UnicodeScalarView(), aside = String.UnicodeScalarView()
-        var next = 0      // next base character to copy
-        var m = 0         // next mark to place
-        /// Copies base up to `end`, putting each mark before `stop` (an ordinal) at its place.
-        func copy(to end: Int, marksBefore stop: Int, into out: inout String.UnicodeScalarView) {
-            while m < stop {
-                if let p = place[m] {
-                    if p > next { out.append(contentsOf: base[next..<p]); next = p }
-                    out.append(mark)
-                }
-                m += 1
+    /// `moving` and `joins` are ordinals from ``rtfView(_:separated:breakMark:)``; groups in
+    /// `moving` do not nest, as it reports outermost groups only. Nil when nothing moves or joins.
+    static func readerPieces(marks: Int, moving: [(open: Int, close: Int)],
+                             joins: [(open: Int, close: Int)]) -> [ViewPiece]? {
+        guard !moving.isEmpty || !joins.isEmpty else { return nil }
+        let dropped = Set(joins.flatMap { [$0.open, $0.close] })
+        let opens = Set(moving.map(\.open)), closes = Set(moving.map(\.close))
+        var body: [ViewPiece] = [], aside: [ViewPiece] = []
+        var inAside = false
+        for k in 0..<marks {
+            if inAside { aside.append(.segment(k)) } else { body.append(.segment(k)) }
+            if opens.contains(k) {
+                inAside = true; aside.append(.newline); aside.append(.mark)
+            } else if closes.contains(k) {
+                inAside = false; aside.append(.mark)
+            } else if !dropped.contains(k) {
+                if inAside { aside.append(.mark) } else { body.append(.mark) }
             }
-            if end > next { out.append(contentsOf: base[next..<end]); next = end }
         }
-        for b in moving {
-            guard let from = place[b.open], let to = place[b.close] else { continue }
-            copy(to: from, marksBefore: b.open, into: &body)
-            m = b.open + 1                         // the opening mark goes with the bookmark
-            aside.append("\n"); aside.append(mark)
-            copy(to: to, marksBefore: b.close, into: &aside)
-            aside.append(mark)
-            m = b.close + 1
+        if inAside { aside.append(.segment(marks)) } else { body.append(.segment(marks)) }
+        return body + aside
+    }
+
+    /// The segments of a separated RTF view, carrying every mask the redaction passes over its
+    /// views have made so far, so each later view is built on all of them and a view never shows
+    /// a masked character again.
+    struct MarkedSegments {
+        private(set) var segments: [[Unicode.Scalar]]
+        let mark: Unicode.Scalar
+
+        /// Nil when `separated` does not hold exactly `marks` marks.
+        init?(_ separated: String, mark: Unicode.Scalar, marks: Int) {
+            var segments: [[Unicode.Scalar]] = [[]]
+            for c in separated.unicodeScalars {
+                if c == mark { segments.append([]) } else { segments[segments.count - 1].append(c) }
+            }
+            guard segments.count == marks + 1 else { return nil }
+            self.segments = segments
+            self.mark = mark
         }
-        copy(to: base.count, marksBefore: place.count, into: &body)
-        return String(body) + String(aside)
+
+        /// The view `pieces` spell, with or without its marks.
+        func text(_ pieces: [ViewPiece], marks withMarks: Bool) -> String {
+            String(String.UnicodeScalarView(scalars(pieces, marks: withMarks).flatMap { $0 }))
+        }
+
+        /// Each piece's characters in the view (empty for a mark left out).
+        private func scalars(_ pieces: [ViewPiece], marks withMarks: Bool) -> [[Unicode.Scalar]] {
+            pieces.map {
+                switch $0 {
+                case .segment(let k): return segments[k]
+                case .mark: return withMarks ? [mark] : []
+                case .newline: return ["\n"]
+                }
+            }
+        }
+
+        /// Lays the masks of `masked`, the view `pieces` spell after a redaction pass, back onto
+        /// the segments: a mask goes to the segment it starts in (or the next segment, when it
+        /// starts on a mark or line break), and the masked text of every later piece it covers
+        /// goes with it. False, with nothing changed, when the masks cannot be placed for certain
+        /// (``alignMasked(_:_:)`` gives no map).
+        mutating func absorb(_ pieces: [ViewPiece], marks withMarks: Bool, masked: String) -> Bool {
+            let parts = scalars(pieces, marks: withMarks)
+            let plain = parts.flatMap { $0 }
+            let b = Array(masked.unicodeScalars)
+            guard let map = MarkupDecode.alignMasked(plain, b) else { return false }
+            // A boundary inside a masked stretch sits where that stretch ends in `b`.
+            var pos = [Int](repeating: b.count, count: map.count)
+            var after = b.count
+            for x in stride(from: map.count - 1, through: 0, by: -1) {
+                if let p = map[x] { after = p }
+                pos[x] = after
+            }
+            var next = segments
+            var c = 0, x = 0
+            var last: Int? = nil
+            for (piece, part) in zip(pieces, parts) {
+                x += part.count
+                let hi = max(c, pos[x])
+                if case .segment(let k) = piece {
+                    next[k] = Array(b[c..<hi]); c = hi; last = k
+                } else if Array(b[c..<hi]) == part {
+                    c = hi     // the mark or line break, unmasked; otherwise it goes to the next segment
+                }
+            }
+            if c < b.count {
+                guard let k = last else { return false }
+                next[k] += b[c...]
+            }
+            segments = next
+            return true
+        }
     }
 
     /// For text `a` and `b`, the same text after a redaction pass (stretches of `a` replaced by
@@ -754,10 +854,15 @@ extension Redactor {
     /// - HTML and XML: first the decoded source (references decoded, tags kept), so a secret
     ///   hidden by an escape keeps its markup around it; then the rendered text (tags and comments
     ///   removed), separated and then joined, so one split by a tag or comment comes out as text.
-    /// - RTF: the text a reader shows, separated and then joined; then, when the source has Word
-    ///   bookmarks, the same text with each bookmark's name moved after the body, separated and
-    ///   then joined (``MarkupDecode/bookmarkReaderView(separated:joinedMasked:bookmarks:marks:mark:)``),
-    ///   so a key with a bookmark inside it reads whole, as it does in Word.
+    /// - RTF: the text a reader shows, separated and then joined; then the reader views
+    ///   (``MarkupDecode/readerPieces(marks:moving:joins:)``), each separated and then joined:
+    ///   when the source has Word bookmark or comment anchors, the same text with each anchor moved
+    ///   after the body (CHE-288); then, when it has Word comments or formatting inside footnote,
+    ///   header, footer or comment text, with each comment moved too and those formatting breaks
+    ///   left out (CHE-488, CHE-489), so a key with an anchor or comment inside it reads whole, as
+    ///   it does in Word. Each reader view is built on ``MarkupDecode/MarkedSegments``, the
+    ///   separated view's segments with every earlier mask laid back onto them, so it never masks
+    ///   less than the views before it.
     ///
     /// Separated goes first: it marks block boundaries with ``MarkupDecode/viewBreak``, so a secret
     /// glued to its neighbour's text by a removed tag still meets rules anchored on a word
@@ -782,7 +887,9 @@ extension Redactor {
         }
         let mark = MarkupDecode.viewBreak
         let separatedView: String
+        var anchors: [(open: Int, close: Int)] = []
         var bookmarks: [(open: Int, close: Int)] = []
+        var joins: [(open: Int, close: Int)] = []
         var marks = 0
         switch format {
         case .markup:
@@ -792,30 +899,52 @@ extension Redactor {
         case .rtf:
             let view = MarkupDecode.rtfView(current, separated: true, breakMark: mark)
             separatedView = view.text
+            anchors = view.anchors
             bookmarks = view.bookmarks
+            joins = view.joins
             marks = view.marks
         }
         guard separatedView != current else { return (output, report) }
         var separated = separatedView
+        var separatedMasked: String? = nil
         if let masked = found(separatedView) {
             separated = masked
+            separatedMasked = masked
             output = masked.replacingOccurrences(of: mark, with: "\n")
         }
         let joined = separated.replacingOccurrences(of: mark, with: "")
         var joinedMasked: String? = nil
         if joined != separated, let masked = found(joined) { output = masked; joinedMasked = masked }
-        // CHE-288: RTF bookmark text moved out of the body, separated and then joined, on top of
-        // every mask above.
-        if let reader = MarkupDecode.bookmarkReaderView(separated: separated, joinedMasked: joinedMasked,
-                                                        bookmarks: bookmarks, marks: marks,
-                                                        mark: mark.unicodeScalars.first!) {
-            var readerSeparated = reader
-            if let masked = found(reader) {
-                readerSeparated = masked
+        // CHE-288, CHE-488, CHE-489: the RTF reader views, built on the segments of the separated
+        // view with every mask above laid back onto them, each separated and then joined. First
+        // the anchors alone moved (CHE-288); then the comment groups moved too and formatting
+        // breaks in footnote, header, footer or comment text left out. Each view's masks are laid
+        // onto the segments before the next view is built, so a later view keeps every earlier
+        // mask; when they cannot be placed for certain, no later view runs.
+        guard format == .rtf, let markScalar = mark.unicodeScalars.first,
+              var segments = MarkupDecode.MarkedSegments(separatedView, mark: markScalar, marks: marks)
+        else { return (output, report) }
+        let separatedPieces = MarkupDecode.separatedPieces(marks: marks)
+        if let masked = separatedMasked,
+           !segments.absorb(separatedPieces, marks: true, masked: masked) { return (output, report) }
+        if let masked = joinedMasked,
+           !segments.absorb(separatedPieces, marks: false, masked: masked) { return (output, report) }
+        let anchorView = MarkupDecode.readerPieces(marks: marks, moving: anchors, joins: [])
+        var readerViews = [anchorView]
+        if let full = MarkupDecode.readerPieces(marks: marks, moving: bookmarks, joins: joins), full != anchorView {
+            readerViews.append(full)
+        }
+        for case let pieces? in readerViews {
+            let withMarks = segments.text(pieces, marks: true)
+            if let masked = found(withMarks) {
                 output = masked.replacingOccurrences(of: mark, with: "\n")
+                guard segments.absorb(pieces, marks: true, masked: masked) else { return (output, report) }
             }
-            let readerJoined = readerSeparated.replacingOccurrences(of: mark, with: "")
-            if readerJoined != readerSeparated, let masked = found(readerJoined) { output = masked }
+            let joined = segments.text(pieces, marks: false)
+            if joined != segments.text(pieces, marks: true), let masked = found(joined) {
+                output = masked
+                guard segments.absorb(pieces, marks: false, masked: masked) else { return (output, report) }
+            }
         }
         return (output, report)
     }

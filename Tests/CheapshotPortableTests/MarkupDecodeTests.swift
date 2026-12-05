@@ -160,6 +160,8 @@ final class MarkupDecodeTests: XCTestCase {
             { "<p>\($0)</p>" }, { "<a title=\"\($0)\">x</a>" }, { "<![CDATA[\($0)]]>" },
             { "<!-- \($0) -->" }, { "&lt;\($0)&gt;" }, { "{\\rtf1 {\\b \($0)}\\par}" },
             { "{\\rtf1 \\'41 \($0) \\u66?}" }, { "\($0)<br>\($0)" },
+            { "{\\rtf1 x{\\footnote n{\\b o} \($0) {\\i y}}z\\par}" },
+            { "{\\rtf1 a{\\*\\atrfstart 1}\($0){\\*\\atrfend 1}{\\*\\annotation {\\b n} \($0)}\\par}" },
         ]
         for secret in [Self.key, mail] {
             for w in wrappers {
@@ -444,5 +446,88 @@ final class MarkupDecodeTests: XCTestCase {
         let m3 = MarkupDecode.alignMasked(u("KEY1\nKEY2\n[AWS_KEY]\n"), u("[AWS_KEY]\n[AWS_KEY]\n[AWS_KEY]\n"))
         XCTAssertEqual(m3?[4] ?? nil, 9)
         XCTAssertEqual(m3?[9] ?? nil, 19)
+    }
+
+    // MARK: - CHE-488, CHE-489: the two gaps the Claude review of #198 left open
+
+    /// CHE-488: a formatting group inside a footnote (`{\footnote AK{\b IA}IOSF...}x`) splits a
+    /// key there. The footnote's text renders as one run, so the key reads whole to a reader.
+    func testRTFFormattingGroupInsideAFootnoteJoins() {
+        // The repro on main 2536b94f: a body key beside it is masked, the footnote key was not.
+        assertNoKey("{\\rtf1\\ansi {\\footnote AK{\\b IA}IOSF\(Self.body)}x AKIAIOSF\(Self.body)\\par}", .rtf, keys: 2)
+        assertNoKey("{\\rtf1\\ansi {\\footnote AK{\\b IA}IOSF\(Self.body)}x\\par}", .rtf, keys: 1)
+        // Nested formatting, and a formatting group inside a `{\*...}` destination.
+        assertNoKey("{\\rtf1\\ansi {\\footnote A{\\b K{\\i IA}}IOSF\(Self.body)}x\\par}", .rtf, keys: 1)
+        assertNoKey("{\\rtf1\\ansi y{\\*\\comment AK{\\b IA}IOSF\(Self.body)}x\\par}", .rtf, keys: 1)
+    }
+
+    /// CHE-489: a comment that ends inside a key. Word writes the comment itself (`{\*\atnid}`,
+    /// `{\*\atnauthor}`, `\chatn`, `{\*\annotation}`) right after `{\*\atrfend N}`; a reader shows
+    /// the comment in the margin, so the key reads whole in the body.
+    func testRTFCommentThatEndsInsideAKey() {
+        assertNoKey("{\\rtf1\\ansi x AKIA{\\*\\atrfstart 0}IOSFODNN{\\*\\atrfend 0}{\\*\\atnid R}{\\*\\atnauthor R}\\chatn{\\*\\annotation \\pard note}7EXAMPLE\\par}", .rtf, keys: 1, leak: "IOSFODNN")
+        // As the card measured it, with no outer group.
+        assertNoKey("x AKIA{\\*\\atrfstart 0}IOSFODNN{\\*\\atrfend 0}{\\*\\atnid R}{\\*\\atnauthor R}\\chatn{\\*\\annotation \\pard note}7EXAMPLE\\par", .rtf, keys: 1, leak: "IOSFODNN")
+        // Raw newlines between the groups, as Word wraps long lines.
+        assertNoKey("{\\rtf1\\ansi x AKIA{\\*\\atrfstart 0}IOSFODNN{\\*\\atrfend 0}\r\n{\\*\\atnid R}\r\n{\\*\\atnauthor R}\r\n\\chatn {\\*\\annotation{\\*\\atnref 0}\\pard\\plain NOTE}7EXAMPLE\\par}", .rtf, keys: 1, leak: "IOSFODNN")
+        // Word's run group around the comment, with its date and reference inside it.
+        assertNoKey("{\\rtf1\\ansi x AKIA{\\*\\atrfstart 1}IOSFODNN{\\*\\atrfend 1}{\\cs16{\\*\\atnid AB}{\\*\\atnauthor ANN}\\chatn{\\*\\annotation{\\*\\atnref 1}{\\*\\atndate 123}\\pard\\plain{\\cs16\\chatn}{ NOTE}}}7EXAMPLE\\par}", .rtf, keys: 1, leak: "7EXAMPLE")
+        // A comment with no range, inside a key.
+        assertNoKey("{\\rtf1\\ansi x AKIAIOSF{\\*\\atnid R}{\\*\\atnauthor R}\\chatn{\\*\\annotation \\pard NOTE}\(Self.body)\\par}", .rtf, keys: 1)
+        // A key split by formatting inside the comment text, after a comment anchor.
+        assertNoKey("{\\rtf1\\ansi x y{\\*\\atrfend 1}{\\*\\atnid R}{\\*\\atnauthor R}\\chatn{\\*\\annotation{\\*\\atnref 1}{\\*\\atndate 123}\\pard{\\cs16\\chatn}{AK}{\\b IA}{IOSF\(Self.body)}}z\\par}", .rtf, keys: 1)
+        // A lowercase author glues into the old joined view, where TOKEN masks it first: still
+        // nothing of the key shows.
+        let src = "{\\rtf1\\ansi x AKIA{\\*\\atrfstart 0}IOSFODNN{\\*\\atrfend 0}{\\*\\atnid R}{\\*\\atnauthor Reviewer}\\chatn{\\*\\annotation note}7EXAMPLE\\par}"
+        let r = Redactor().redactMarkup(src, format: .rtf)
+        XCTAssertFalse(r.text.contains("IOSFODNN") || r.text.contains("7EXAMPLE"), r.text)
+    }
+
+    /// Never less than the CHE-288 reader view (Fable review of the CHE-488/489 fix): an anchor
+    /// inside comment text or inside a footnote formatting group, a comment group that stands
+    /// where a boundary is needed, and a key that runs into comment text were masked by the
+    /// anchors-only view, and still are, since it runs first and the later view builds on it.
+    func testRTFReaderViewsNeverMaskLessThanTheAnchorView() {
+        let k = Self.key, head = "AKIA", mid = "IOSF", tail = "ODNN7EXAMPLE"
+        for src in [
+            "{\\rtf1\\ansi word{\\*\\atrfend 0}{\\*\\atnid R}{\\*\\atnauthor R}\\chatn{\\*\\annotation \\pard key is \(head){\\*\\bkmkstart _GoBack}{\\*\\bkmkend _GoBack}\(mid)\(tail) ok} more\\par}",
+            "{\\rtf1\\ansi x {\\*\\annotation \\pard \(head){\\*\\atrfstart 2}\(mid)ODNN{\\*\\atrfend 2}7EXAMPLE} y\\par}",
+            "{\\rtf1\\ansi x {\\*\\atnauthor \(head){\\*\\bkmkstart a}{\\*\\bkmkend a}\(mid)\(tail)} y\\par}",
+            "{\\rtf1\\ansi {\\footnote x{\\b \(head){\\*\\bkmkstart a}{\\*\\bkmkend a}\(mid)\(tail)}y}z\\par}",
+            "{\\rtf1\\ansi {\\header ID{\\b \(head){\\*\\atrfstart 0}\(mid){\\*\\atrfend 0}\(tail)}}z\\par}",
+            "{\\rtf1\\ansi x{\\*\\atnid R}\(head){\\*\\bkmkstart a}{\\*\\bkmkend a}\(mid)\(tail)\\par}",
+            "{\\rtf1\\ansi \(head)\(mid){\\*\\bkmkend a}{\\*\\annotation \(tail)}\\par}",
+            "{\\rtf1\\ansi {\\*\\bkmkstart a}{\\*\\annotation \(head)}\(mid)\(tail)\\par}",
+        ] {
+            let out = Redactor().redactMarkup(src, format: .rtf).text
+            for leak in [k, mid + "ODNN", tail] { XCTAssertFalse(out.contains(leak), "leaks: \(src) -> \(out)") }
+        }
+    }
+
+    /// A mask laid back onto the segments goes to the segment it starts in; the segments it
+    /// covers after that are emptied, and a later view built from them shows no masked character.
+    func testMarkedSegmentsKeepAMaskThatSpansAMark() {
+        let m: Unicode.Scalar = "\u{1F}"
+        guard var segs = MarkupDecode.MarkedSegments("ab\u{1F}cd\u{1F}ef", mark: m, marks: 2) else { return XCTFail("no segments") }
+        let pieces = MarkupDecode.separatedPieces(marks: 2)
+        XCTAssertTrue(segs.absorb(pieces, marks: false, masked: "a[X]f"))
+        XCTAssertEqual(segs.segments.map { String(String.UnicodeScalarView($0)) }, ["a[X]", "", "f"])
+        let moved = MarkupDecode.readerPieces(marks: 2, moving: [(0, 1)], joins: [])!
+        XCTAssertEqual(segs.text(moved, marks: false), "a[X]f\n")
+        XCTAssertFalse(segs.absorb(pieces, marks: true, masked: "zzz"))
+        XCTAssertEqual(segs.segments.count, 3)
+    }
+
+    /// Nothing hidden reads exactly as before: footnote and comment text with formatting inside,
+    /// and no key, leave the output unchanged.
+    func testRTFFootnoteAndCommentWithoutAKeyStayUnchanged() {
+        for src in [
+            "{\\rtf1\\ansi {\\footnote see {\\b page} 4}x\\par}",
+            "{\\rtf1\\ansi x word{\\*\\atrfstart 0}ing{\\*\\atrfend 0}{\\*\\atnid R}{\\*\\atnauthor R}\\chatn{\\*\\annotation \\pard note}s\\par}",
+        ] {
+            let r = Redactor().redactMarkup(src, format: .rtf)
+            XCTAssertEqual(r.text, src)
+            XCTAssertTrue(r.report.counts.isEmpty, "\(r.report.counts)")
+        }
     }
 }
