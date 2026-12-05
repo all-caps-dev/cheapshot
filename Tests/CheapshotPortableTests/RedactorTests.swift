@@ -42,6 +42,12 @@ final class RedactorTests: XCTestCase {
         }
         // A count suffix stops the key even before a secret-shaped value (Neon review).
         XCTAssertEqual(redact("session_count: \(v)"), "session_count: \(v)")
+        // A camelCase key ending in "Session" is one (bot review).
+        XCTAssertEqual(redact("userSession: \(v)"), "userSession: [SECRET]")
+        XCTAssertEqual(redact(#"{"appSession": ""# + v + #""}"#), #"{"appSession": "[SECRET]"}"#)
+        XCTAssertEqual(redact("currentSession=\(v)"), "currentSession=[SECRET]")
+        // Known gaps, as on main: a numeric sid, and Google's `SSID` cookie name read as Wi-Fi.
+        for line in ["sid=8472910382", "SSID=\(v)"] { XCTAssertEqual(redact(line), line) }
         // A word that ends in "session" is not the key.
         XCTAssertEqual(redact("possession: \(v)"), "possession: \(v)")
         XCTAssertEqual(redact("obsession: \(v)"), "obsession: \(v)")
