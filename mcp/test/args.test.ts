@@ -1,22 +1,22 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ocrArgs, videoArgs, ledgerArgs, PAGE_CAP, rawAllowed } from "../src/args.js";
+import { ocrArgs, videoArgs, ledgerArgs, PAGE_CAP, rawAllowed, SESSION_ID } from "../src/args.js";
 
 // A person opted in to raw output (#290 item 3). Tests that want --raw pass this env explicitly.
 const OPTED_IN = { CHEAPSHOT_ALLOW_RAW: "1" };
 
 test("ocr: paths with defaults", () => {
-  assert.deepEqual(ocrArgs({ paths: ["/tmp/a.png", "/tmp/b.jpg"] }), ["--json", "--via", "mcp", "--all-rules", "--no-text-files", "/tmp/a.png", "/tmp/b.jpg"]);
+  assert.deepEqual(ocrArgs({ paths: ["/tmp/a.png", "/tmp/b.jpg"] }), ["--json", "--via", "mcp", "--session", SESSION_ID, "--all-rules", "--no-text-files", "/tmp/a.png", "/tmp/b.jpg"]);
 });
 
 test("ocr: raw, min_confidence, pages", () => {
   assert.deepEqual(ocrArgs({ paths: ["/tmp/r.pdf"], raw: true, min_confidence: 0.5, pages: "3-5" }, OPTED_IN),
-    ["--json", "--via", "mcp", "--all-rules", "--raw", "--min-conf", "0.5", "--pages", "3-5", "--no-text-files", "/tmp/r.pdf"]);
+    ["--json", "--via", "mcp", "--session", SESSION_ID, "--all-rules", "--raw", "--min-conf", "0.5", "--pages", "3-5", "--no-text-files", "/tmp/r.pdf"]);
 });
 
 test("ocr: newest with dir and count", () => {
   assert.deepEqual(ocrArgs({ newest: { dir: "/Users/me/Desktop", count: 2 } }),
-    ["--json", "--via", "mcp", "--all-rules", "--newest", "/Users/me/Desktop", "2"]);
+    ["--json", "--via", "mcp", "--session", SESSION_ID, "--all-rules", "--newest", "/Users/me/Desktop", "2"]);
 });
 
 test("ocr: neither paths nor newest is an error", () => {
@@ -30,9 +30,9 @@ test("ocr: pages must look like N or N-M", () => {
 });
 
 test("video: defaults and every flag", () => {
-  assert.deepEqual(videoArgs({ path: "/tmp/s.mp4" }), ["--json", "--via", "mcp", "--all-rules", "--video", "/tmp/s.mp4"]);
+  assert.deepEqual(videoArgs({ path: "/tmp/s.mp4" }), ["--json", "--via", "mcp", "--session", SESSION_ID, "--all-rules", "--video", "/tmp/s.mp4"]);
   assert.deepEqual(videoArgs({ path: "/tmp/s.mp4", scene: 0.3, max_frames: 50, dedupe: 0.8, raw: true }, OPTED_IN),
-    ["--json", "--via", "mcp", "--all-rules", "--raw", "--scene", "0.3", "--max-frames", "50", "--dedupe", "0.8", "--video", "/tmp/s.mp4"]);
+    ["--json", "--via", "mcp", "--session", SESSION_ID, "--all-rules", "--raw", "--scene", "0.3", "--max-frames", "50", "--dedupe", "0.8", "--video", "/tmp/s.mp4"]);
 });
 
 test("ledger: with and without days", () => {
@@ -64,7 +64,7 @@ test("ocr: a path that starts with a dash is refused", () => {
 // path from parsing as a flag.
 test("ocr: paths are sent without an end-of-options marker", () => {
   const args = ocrArgs({ paths: ["/tmp/a.png", "/tmp/b.jpg"] });
-  assert.deepEqual(args, ["--json", "--via", "mcp", "--all-rules", "--no-text-files", "/tmp/a.png", "/tmp/b.jpg"]);
+  assert.deepEqual(args, ["--json", "--via", "mcp", "--session", SESSION_ID, "--all-rules", "--no-text-files", "/tmp/a.png", "/tmp/b.jpg"]);
   assert.ok(!args.includes("--"), "older binaries reject --");
   assert.ok(!args.includes("--raw"), "redaction stays on by default");
 });
@@ -80,7 +80,7 @@ test("ocr: newest dir must be an absolute path", () => {
   assert.throws(() => ocrArgs({ newest: { dir: "shots", count: 2 } }), /must be an absolute path/);
   assert.throws(() => ocrArgs({ newest: { dir: "." } }), /must be an absolute path/);
   assert.throws(() => ocrArgs({ newest: { dir: "~" } }), /must be an absolute path/);
-  assert.deepEqual(ocrArgs({ newest: { dir: "/tmp/shots" } }), ["--json", "--via", "mcp", "--all-rules", "--newest", "/tmp/shots"]);
+  assert.deepEqual(ocrArgs({ newest: { dir: "/tmp/shots" } }), ["--json", "--via", "mcp", "--session", SESSION_ID, "--all-rules", "--newest", "/tmp/shots"]);
 });
 
 test("video: a path that starts with a dash is refused", () => {
@@ -101,8 +101,8 @@ test("raw: refused unless CHEAPSHOT_ALLOW_RAW=1 is in the server environment", (
 });
 
 test("raw: false or absent never needs the opt-in", () => {
-  assert.deepEqual(ocrArgs({ paths: ["/tmp/a.png"], raw: false }, {}), ["--json", "--via", "mcp", "--all-rules", "--no-text-files", "/tmp/a.png"]);
-  assert.deepEqual(videoArgs({ path: "/tmp/s.mp4" }, {}), ["--json", "--via", "mcp", "--all-rules", "--video", "/tmp/s.mp4"]);
+  assert.deepEqual(ocrArgs({ paths: ["/tmp/a.png"], raw: false }, {}), ["--json", "--via", "mcp", "--session", SESSION_ID, "--all-rules", "--no-text-files", "/tmp/a.png"]);
+  assert.deepEqual(videoArgs({ path: "/tmp/s.mp4" }, {}), ["--json", "--via", "mcp", "--session", SESSION_ID, "--all-rules", "--video", "/tmp/s.mp4"]);
 });
 
 // CHE-62 (Ryan, Q5: "A. Agents get all rules"): every read the model asks for passes --all-rules,
@@ -120,7 +120,7 @@ test("ocr: an explicit pages range wider than the cap is refused (audit P1 #5)",
   assert.throws(() => ocrArgs({ paths: ["/tmp/r.pdf"], pages: "1-500" }), /500 pages/);
   // Exactly the cap is fine, wherever it starts.
   assert.deepEqual(ocrArgs({ paths: ["/tmp/r.pdf"], pages: "31-50" }),
-    ["--json", "--via", "mcp", "--all-rules", "--pages", "31-50", "--no-text-files", "/tmp/r.pdf"]);
+    ["--json", "--via", "mcp", "--session", SESSION_ID, "--all-rules", "--pages", "31-50", "--no-text-files", "/tmp/r.pdf"]);
 });
 
 // PR #116 review: a text reader in the CLI must not widen what the model's tool call can read.
@@ -143,4 +143,18 @@ test("args: every read passes --via mcp; the ledger report does not", () => {
   assert.ok(tagged(ocrArgs({ newest: { dir: "/tmp/shots" } }, {})));
   assert.ok(tagged(videoArgs({ path: "/tmp/s.mp4" }, {})));
   assert.ok(!ledgerArgs({}).includes("--via"));
+});
+
+// CHE-230: every read the model asks for carries --session with this server process's id, so its
+// ledger lines are tagged like the Read hook's. MCP over stdio is told no host session id, so the
+// id is minted once per server process: one id for every read in one host session. The ledger
+// report is not a read, and the binary refuses --session with --ledger.
+test("args: every read passes --session with one id per server process; the ledger report does not", () => {
+  const session = (a: string[]) => { const i = a.indexOf("--session"); return i >= 0 ? a[i + 1] : undefined; };
+  assert.match(SESSION_ID, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  assert.equal(session(ocrArgs({ paths: ["/tmp/a.png"] }, {})), SESSION_ID);
+  assert.equal(session(ocrArgs({ newest: { dir: "/tmp/shots" } }, {})), SESSION_ID);
+  assert.equal(session(videoArgs({ path: "/tmp/s.mp4" }, {})), SESSION_ID);
+  assert.ok(!ledgerArgs({}).includes("--session"));
+  assert.ok(!ledgerArgs({ by_session: true, by_mode: true, days: 3 }).includes("--session"));
 });

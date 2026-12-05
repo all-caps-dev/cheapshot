@@ -68,6 +68,10 @@ public enum MarkupDecode {
             out.append(contentsOf: decodeReferencesToFixedPoint(String(segment)).unicodeScalars)
             segment.removeAll()
         }
+        // CHE-289: each closer is looked for once and remembered, so a file of unclosed openers
+        // is read in one pass, not one scan to the end per opener.
+        var commentClose = Finder("-->"), commentBang = Finder("--!>")
+        var tags = TagScanner(count: u.count)
         var i = 0
         while i < u.count {
             guard u[i] == "<" else { segment.append(u[i]); i += 1; continue }
@@ -77,8 +81,8 @@ public enum MarkupDecode {
                 if starts(u, at: j, with: ">") { i = j + 1; continue }
                 if starts(u, at: j, with: "->") { i = j + 2; continue }
                 // The first `-->` or `--!>` closes it; none, and only the `<!--` goes.
-                let close = find(u, from: j, "-->").map { $0 + 3 }
-                let bang = find(u, from: j, "--!>").map { $0 + 4 }
+                let close = commentClose.next(u, from: j).map { $0 + 3 }
+                let bang = commentBang.next(u, from: j).map { $0 + 4 }
                 i = [close, bang].compactMap { $0 }.min() ?? j
                 continue
             }
@@ -91,7 +95,7 @@ public enum MarkupDecode {
                 i = close.map { $0 + 3 } ?? u.count
                 continue
             }
-            if i + 1 < u.count, isTagStart(u[i + 1]), let end = tagEnd(u, from: i) {
+            if i + 1 < u.count, isTagStart(u[i + 1]), let end = tags.end(u, from: i) {
                 flush()
                 if separated && !inlineTags.contains(tagName(u, at: i)) {
                     out.append(contentsOf: breakMark.unicodeScalars)
@@ -121,7 +125,7 @@ public enum MarkupDecode {
     /// letter, `/`, `!` or `?`), quote marks left out and references decoded, as a browser reads
     /// the value before a script renders it, so `&lt;wbr&gt;` counts as a tag. A value counts only
     /// when it is quoted right after `=` and its quote closes inside the tag, as
-    /// ``tagEnd(_:from:)`` reads it.
+    /// ``TagScanner/end(_:from:)`` reads it.
     private static func markupValues(_ u: [Unicode.Scalar], from: Int, to: Int) -> [String] {
         var values: [String] = []
         var j = from + 1
@@ -189,28 +193,77 @@ public enum MarkupDecode {
         isLetter(c) || c == "/" || c == "!" || c == "?"
     }
 
+    /// Where `pattern` next starts, remembering the last answer (CHE-289). The first match at or
+    /// after `from` is also the first match from any later start up to that match, and no match
+    /// stays no match, so a run of openers asking from rising positions shares one scan.
+    private struct Finder {
+        let pattern: String
+        private var searchedFrom = Int.max
+        private var found: Int? = nil
+        init(_ pattern: String) { self.pattern = pattern }
+
+        mutating func next(_ u: [Unicode.Scalar], from: Int) -> Int? {
+            if from >= searchedFrom, found.map({ from <= $0 }) ?? true { return found }
+            searchedFrom = from
+            found = find(u, from: from, pattern)
+            return found
+        }
+    }
+
     /// Where the tag opening at `i` ends (just past its `>`), or nil when no `>` follows. A value
     /// quoted right after `=` may hold `>`; when its quote never closes, the tag ends at the first
     /// `>` instead, so one stray quote cannot swallow the rest of the file.
-    private static func tagEnd(_ u: [Unicode.Scalar], from i: Int) -> Int? {
-        var j = i + 1
-        var quote: Unicode.Scalar? = nil
-        var lastNonSpace: Unicode.Scalar = "<"
-        while j < u.count {
-            let c = u[j]
-            if let q = quote {
-                if c == q { quote = nil; lastNonSpace = c }
-            } else if c == ">" {
-                return j + 1
-            } else if (c == "\"" || c == "'") && lastNonSpace == "=" {
-                quote = c
-            } else if !(c == " " || c == "\t" || c == "\n" || c == "\r" || c == "\u{0C}") {
-                lastNonSpace = c
-            }
-            j += 1
+    ///
+    /// CHE-289: a scan that reaches the end of the file without a `>` is remembered. The scan
+    /// carries one of four states (no quote, no quote right after `=`, inside `"`, inside `'`),
+    /// and from a given position and state it always goes the same way, so a later tag that
+    /// reaches a remembered position in the same state stops there with the same outcome instead
+    /// of scanning to the end again. Each position and state is scanned to the end at most once.
+    private struct TagScanner {
+        /// Per position, two bits per state: 0 unknown, 1 reaches the end with no quote open,
+        /// 2 reaches the end inside a quote. Empty until the first scan reaches the end.
+        private var known: [UInt8] = []
+        private var gt = Finder(">")
+        private let count: Int
+        init(count: Int) { self.count = count }
+
+        /// The state after reading `c` in `state`, or nil when `c` ends the tag (`>` outside a
+        /// quote).
+        private static func step(_ c: Unicode.Scalar, _ state: Int) -> Int? {
+            if state >= 2 { return c == (state == 2 ? "\"" : "'") ? 0 : state }
+            if c == ">" { return nil }
+            if (c == "\"" || c == "'") && state == 1 { return c == "\"" ? 2 : 3 }
+            if c == " " || c == "\t" || c == "\n" || c == "\r" || c == "\u{0C}" { return state }
+            return c == "=" ? 1 : 0
         }
-        guard quote != nil, let gt = u[(i + 1)...].firstIndex(of: ">") else { return nil }
-        return gt + 1
+
+        mutating func end(_ u: [Unicode.Scalar], from i: Int) -> Int? {
+            var j = i + 1
+            var state = 0   // 0 no quote, 1 no quote and the last non-space was `=`, 2 in `"`, 3 in `'`
+            var endsQuoted: Bool? = nil
+            while j < u.count {
+                if !known.isEmpty {
+                    let k = (known[j] >> (state * 2)) & 3
+                    if k != 0 { endsQuoted = k == 2; break }
+                }
+                guard let next = Self.step(u[j], state) else { return j + 1 }
+                state = next
+                j += 1
+            }
+            let quoted = endsQuoted ?? (state >= 2)
+            if known.isEmpty { known = [UInt8](repeating: 0, count: count) }
+            // Replay the same scan to mark every position and state it passed. The scan is
+            // deterministic, so this costs a second pass over the same span and no extra memory.
+            let bits: UInt8 = quoted ? 2 : 1
+            var r = i + 1, rs = 0
+            while r < j {
+                known[r] |= bits << (rs * 2)
+                rs = Self.step(u[r], rs)!   // no `>` outside a quote before `j`: the scan passed it
+                r += 1
+            }
+            guard quoted, let g = gt.next(u, from: i + 1) else { return nil }
+            return g + 1
+        }
     }
 
     /// The tag name, lowercased: letters and digits after `<` or `</`.
@@ -346,18 +399,42 @@ public enum MarkupDecode {
     /// name) is not glued onto the body text after it; formatting groups such as `{\b ...}` still
     /// join, as they render. Joined (the default), every brace goes with nothing in its place.
     public static func rtfText(_ text: String, separated: Bool = false, breakMark: String = "\n") -> String {
+        rtfView(text, separated: separated, breakMark: breakMark).text
+    }
+
+    /// ``rtfText(_:separated:breakMark:)``, plus where its bookmarks are (CHE-288): for each
+    /// outermost `{\*\bkmkstart ...}` or `{\*\bkmkend ...}` group, the ordinals (counting from 0)
+    /// of the two `breakMark`s that open and close it, and how many marks the view emitted in all.
+    /// Only a separated view has them; joined, `bookmarks` is empty.
+    static func rtfView(_ text: String, separated: Bool = false, breakMark: String = "\n")
+        -> (text: String, bookmarks: [(open: Int, close: Int)], marks: Int) {
         let u = Array(text.unicodeScalars)
         var out = String.UnicodeScalarView()
         var ucStack: [Int] = []
         var sepStack: [Bool] = []   // per group: set off by line breaks (separated view only)
+        var bookmarkStack: [Bool] = []   // per group: opens an outermost bookmark (separated only)
+        var bookmarks: [(open: Int, close: Int)] = []
+        var openBookmark = -1      // ordinal of the mark that opened the bookmark being read
+        var marks = 0              // marks emitted so far
         var uc = 1            // fallback characters to skip after each \uN
         var skip = 0          // fallback characters still to skip
         var highSurrogate: UInt32? = nil
         var i = 0
 
+        // Separated, a decoded character that is also the mark (a paragraph separator, U+2029,
+        // when the caller marks breaks with it) stays a mark, so the joined view still joins
+        // across it as before, and it is counted as one, so every mark in the view is counted
+        // and the reader view still runs (Claude review of #198: one `\u8233?` turned the reader
+        // view off for the file).
+        let markScalar: Unicode.Scalar? = separated && breakMark.unicodeScalars.count == 1
+            ? breakMark.unicodeScalars.first : nil
+        func put(_ c: Unicode.Scalar) {
+            out.append(c)
+            if c == markScalar { marks += 1 }
+        }
         func emit(_ c: Unicode.Scalar) {
             if skip > 0 { skip -= 1; return }
-            out.append(c)
+            put(c)
         }
 
         while i < u.count {
@@ -368,16 +445,21 @@ public enum MarkupDecode {
                 // goes whole, as an RTF reader skips it (Neon N1-7). Only a short closed group
                 // that shows at most one character: a longer one keeps its text in the view, so
                 // this never hides more than one character.
-                if skip > 0, let end = groupEnd(u, from: i), end - i <= 256,
+                if skip > 0, let end = groupEnd(u, from: i, within: 256),
                    rtfText(String(String.UnicodeScalarView(u[i..<end]))).unicodeScalars.count <= 1 {
                     skip -= 1; i = end; continue
                 }
                 let sep = separated && ((sepStack.last ?? false) || opensDestination(u, at: i))
-                ucStack.append(uc); sepStack.append(sep); skip = 0; i += 1
-                if sep { out.append(contentsOf: breakMark.unicodeScalars) }
+                let bookmark = sep && openBookmark < 0 && opensBookmark(u, at: i)
+                ucStack.append(uc); sepStack.append(sep); bookmarkStack.append(bookmark); skip = 0; i += 1
+                if bookmark { openBookmark = marks }
+                if sep { out.append(contentsOf: breakMark.unicodeScalars); marks += 1 }
             case "}":
                 if let last = ucStack.popLast() { uc = last }
-                if sepStack.popLast() == true { out.append(contentsOf: breakMark.unicodeScalars) }
+                if sepStack.popLast() == true { out.append(contentsOf: breakMark.unicodeScalars); marks += 1 }
+                if bookmarkStack.popLast() == true {
+                    bookmarks.append((openBookmark, marks - 1)); openBookmark = -1
+                }
                 skip = 0; i += 1
             case "\r", "\n":
                 i += 1
@@ -419,10 +501,10 @@ public enum MarkupDecode {
                             highSurrogate = v
                         } else if (0xDC00...0xDFFF).contains(v), let hi = highSurrogate {
                             let full = 0x10000 + ((hi - 0xD800) << 10) + (v - 0xDC00)
-                            if let s = Unicode.Scalar(full) { out.append(s) }
+                            if let s = Unicode.Scalar(full) { put(s) }
                             highSurrogate = nil
                         } else if let s = Unicode.Scalar(v) {
-                            out.append(s); highSurrogate = nil
+                            put(s); highSurrogate = nil
                         }
                         skip = uc
                     case "bin" where hasParam:
@@ -459,7 +541,7 @@ public enum MarkupDecode {
                 emit(c); i += 1
             }
         }
-        return String(out)
+        return (String(out), bookmarks, marks)
     }
 
     /// RTF destinations whose text a reader does not show in the body.
@@ -482,11 +564,33 @@ public enum MarkupDecode {
         return destinations.contains(String(String.UnicodeScalarView(u[(b + 1)..<j])))
     }
 
-    /// Just past the `}` that closes the group opening at `i`, or nil when it never closes. A
-    /// backslash takes the character after it, so `\{` and `\}` do not count.
-    private static func groupEnd(_ u: [Unicode.Scalar], from i: Int) -> Int? {
+    /// Whether the group opening at `i` is a Word bookmark anchor, `{\*\bkmkstart` or
+    /// `{\*\bkmkend`: a destination whose text (the bookmark's name) a reader never shows, and
+    /// which Word writes inside a word wherever the cursor last was (`_GoBack`). Word's comment
+    /// anchors, `{\*\atrfstart N}` and `{\*\atrfend N}`, sit inside a word the same way when a
+    /// comment covers part of it, so they count too (Claude review of #198). Raw newlines are
+    /// skipped as ``opensDestination(_:at:)`` skips them.
+    private static func opensBookmark(_ u: [Unicode.Scalar], at i: Int) -> Bool {
+        var b = i + 1
+        while b < u.count, u[b] == "\r" || u[b] == "\n" { b += 1 }
+        guard starts(u, at: b, with: "\\*") else { return false }
+        b += 2
+        while b < u.count, u[b] == "\r" || u[b] == "\n" { b += 1 }
+        guard starts(u, at: b, with: "\\bkmk") || starts(u, at: b, with: "\\atrf") else { return false }
+        var j = b + 1
+        while j < u.count, isLetter(u[j]) { j += 1 }
+        let word = String(String.UnicodeScalarView(u[(b + 1)..<j]))
+        return word == "bkmkstart" || word == "bkmkend" || word == "atrfstart" || word == "atrfend"
+    }
+
+    /// Just past the `}` that closes the group opening at `i`, or nil when it does not close
+    /// within `limit` characters (counting the braces). A backslash takes the character after it,
+    /// so `\{` and `\}` do not count. The scan stops at the limit (CHE-289), so a file of
+    /// unclosed groups is not scanned to the end once per `{`.
+    private static func groupEnd(_ u: [Unicode.Scalar], from i: Int, within limit: Int) -> Int? {
         var depth = 0, j = i
-        while j < u.count {
+        let stop = min(u.count, i + limit)
+        while j < stop {
             switch u[j] {
             case "\\": j += 2; continue
             case "{": depth += 1
@@ -496,6 +600,137 @@ public enum MarkupDecode {
             j += 1
         }
         return nil
+    }
+
+    // MARK: - RTF reader view (CHE-288)
+
+    /// The separated RTF view as a reader sees its bookmarks: the text of each bookmark anchor
+    /// (`{\*\bkmkstart _GoBack}`) taken out of the body, so the body text on either side of it
+    /// joins, and put after the body, each one on a line break and set off by `mark`. Word writes a
+    /// bookmark inside a word, so a key typed before it and finished after it reads whole in Word
+    /// while the separated view breaks it and the joined view glues the name into it.
+    ///
+    /// Built on the text the earlier views left, so every mask they made stays: `separated` is the
+    /// separated view after its redaction pass, `bookmarks` and `marks` are what
+    /// ``rtfView(_:separated:breakMark:)`` reported for it, and `joinedMasked` is the joined view
+    /// after its pass when that pass masked something. The joined masks are kept by laying the
+    /// separated view's marks back onto `joinedMasked`; a mark that falls inside a mask is left
+    /// out, and a bookmark with a mark left out stays where it is. The view only adds marks to that
+    /// text and moves stretches of it, so it never shows a masked character again.
+    ///
+    /// Nil when there is nothing to move, or when the marks cannot be placed for certain (a mask
+    /// swallowed a mark, a mask is not a plain `[NAME]`):
+    /// the caller then keeps the views it has, exactly as before this view existed.
+    static func bookmarkReaderView(separated: String, joinedMasked: String?,
+                                   bookmarks: [(open: Int, close: Int)], marks: Int,
+                                   mark: Unicode.Scalar) -> String? {
+        guard !bookmarks.isEmpty else { return nil }
+        // The separated text without its marks, and where each mark sat in it.
+        var plain: [Unicode.Scalar] = []
+        var at: [Int] = []
+        for c in separated.unicodeScalars {
+            if c == mark { at.append(plain.count) } else { plain.append(c) }
+        }
+        guard at.count == marks else { return nil }
+        // Where each mark sits in the text the view is built on.
+        let base: [Unicode.Scalar]
+        var place: [Int?] = at
+        if let joinedMasked {
+            base = Array(joinedMasked.unicodeScalars)
+            guard let map = alignMasked(plain, base) else { return nil }
+            place = at.map { map[$0] }
+        } else {
+            base = plain
+        }
+        // Bookmarks whose two marks both have a place move; the rest stay.
+        let moving = bookmarks.filter { place[$0.open] != nil && place[$0.close] != nil }
+        guard !moving.isEmpty else { return nil }
+        var body = String.UnicodeScalarView(), aside = String.UnicodeScalarView()
+        var next = 0      // next base character to copy
+        var m = 0         // next mark to place
+        /// Copies base up to `end`, putting each mark before `stop` (an ordinal) at its place.
+        func copy(to end: Int, marksBefore stop: Int, into out: inout String.UnicodeScalarView) {
+            while m < stop {
+                if let p = place[m] {
+                    if p > next { out.append(contentsOf: base[next..<p]); next = p }
+                    out.append(mark)
+                }
+                m += 1
+            }
+            if end > next { out.append(contentsOf: base[next..<end]); next = end }
+        }
+        for b in moving {
+            guard let from = place[b.open], let to = place[b.close] else { continue }
+            copy(to: from, marksBefore: b.open, into: &body)
+            m = b.open + 1                         // the opening mark goes with the bookmark
+            aside.append("\n"); aside.append(mark)
+            copy(to: to, marksBefore: b.close, into: &aside)
+            aside.append(mark)
+            m = b.close + 1
+        }
+        copy(to: base.count, marksBefore: place.count, into: &body)
+        return String(body) + String(aside)
+    }
+
+    /// For text `a` and `b`, the same text after a redaction pass (stretches of `a` replaced by
+    /// `[NAME]` masks, NAME being letters, digits, `_` and `-` as rule names are), where each
+    /// boundary of `a` (0 through `a.count`) is in `b`; nil for a boundary inside a replaced
+    /// stretch. One pass from the start: after each run of masks, the text that follows (up to 16
+    /// characters, stopping at the next mask) must be found again in `a`, or, when it runs to the
+    /// end of `b`, must end `a`. A mask `a` already held may cover more text in `b`. Nil when `b`
+    /// does not read that way, such as a mask kept over several lines, or when a short stretch
+    /// between two masks is found too early and the rest no longer lines up.
+    static func alignMasked(_ a: [Unicode.Scalar], _ b: [Unicode.Scalar]) -> [Int?]? {
+        var map = [Int?](repeating: nil, count: a.count + 1)
+        var i = 0, k = 0
+        var runK = 0      // where the run of equal text being read started in b
+        while true {
+            while i < a.count, k < b.count, a[i] == b[k] { map[i] = k; i += 1; k += 1 }
+            if i == a.count && k == b.count { map[i] = k; return map }
+            // A mask starts at the last `[` of the equal run, or right here.
+            guard !b.isEmpty, runK <= min(k, b.count - 1),
+                  let p = (runK...min(k, b.count - 1)).last(where: { b[$0] == "[" }) else { return nil }
+            let from = i - (k - p)
+            var q = p
+            while let e = maskEnd(b, at: q) { q = e }
+            // q == k: the equal run read a whole mask that a already held (an earlier view's
+            // `[NAME]`), and b's mask there also covers the text after it, up to a[i] at least
+            // (Neon review of int-288, N1-1).
+            guard q > p, q >= k, from < a.count else { return nil }
+            let lowest = q == k ? i + 1 : from + 1   // the least place the masked stretch can end
+            // The masked stretch of a ends where the text after the masks (up to 16 characters,
+            // stopping at the next mask) is found again.
+            var n = 0
+            while n < 16, q + n < b.count, maskEnd(b, at: q + n) == nil { n += 1 }
+            var to: Int? = nil
+            if n == 0 {
+                to = a.count
+            } else if q + n == b.count {
+                // The rest of b is plain text: it ends a, so a short tail such as one "\n" is not
+                // found too early inside the masked stretch (pre-push review of 083f134).
+                let t = a.count - n
+                if t >= lowest, a[t...].elementsEqual(b[q...]) { to = t }
+            } else {
+                var j = lowest
+                while j + n <= a.count {
+                    if a[j] == b[q] && a[j..<(j + n)].elementsEqual(b[q..<(q + n)]) { to = j; break }
+                    j += 1
+                }
+            }
+            guard let to else { return nil }
+            map[from] = p
+            for x in (from + 1)..<to { map[x] = nil }
+            i = to; k = q; runK = q
+        }
+    }
+
+    /// Just past the `[NAME]` mask starting at `i` in `b`, or nil when none starts there.
+    private static func maskEnd(_ b: [Unicode.Scalar], at i: Int) -> Int? {
+        guard i < b.count, b[i] == "[" else { return nil }
+        var e = i + 1
+        while e < b.count, isAlnum(b[e]) || b[e] == "_" || b[e] == "-" { e += 1 }
+        guard e > i + 1, e < b.count, b[e] == "]" else { return nil }
+        return e + 1
     }
 
     /// Windows-1252 bytes 0x80 to 0x9F; the five it leaves undefined, and every other byte,
@@ -519,7 +754,10 @@ extension Redactor {
     /// - HTML and XML: first the decoded source (references decoded, tags kept), so a secret
     ///   hidden by an escape keeps its markup around it; then the rendered text (tags and comments
     ///   removed), separated and then joined, so one split by a tag or comment comes out as text.
-    /// - RTF: the text a reader shows, separated and then joined.
+    /// - RTF: the text a reader shows, separated and then joined; then, when the source has Word
+    ///   bookmarks, the same text with each bookmark's name moved after the body, separated and
+    ///   then joined (``MarkupDecode/bookmarkReaderView(separated:joinedMasked:bookmarks:marks:mark:)``),
+    ///   so a key with a bookmark inside it reads whole, as it does in Word.
     ///
     /// Separated goes first: it marks block boundaries with ``MarkupDecode/viewBreak``, so a secret
     /// glued to its neighbour's text by a removed tag still meets rules anchored on a word
@@ -544,13 +782,18 @@ extension Redactor {
         }
         let mark = MarkupDecode.viewBreak
         let separatedView: String
+        var bookmarks: [(open: Int, close: Int)] = []
+        var marks = 0
         switch format {
         case .markup:
             let decoded = MarkupDecode.decodedSource(current)
             if decoded != current, let masked = found(decoded) { current = masked; output = masked }
             separatedView = MarkupDecode.renderedText(current, separated: true, breakMark: mark)
         case .rtf:
-            separatedView = MarkupDecode.rtfText(current, separated: true, breakMark: mark)
+            let view = MarkupDecode.rtfView(current, separated: true, breakMark: mark)
+            separatedView = view.text
+            bookmarks = view.bookmarks
+            marks = view.marks
         }
         guard separatedView != current else { return (output, report) }
         var separated = separatedView
@@ -559,7 +802,21 @@ extension Redactor {
             output = masked.replacingOccurrences(of: mark, with: "\n")
         }
         let joined = separated.replacingOccurrences(of: mark, with: "")
-        if joined != separated, let masked = found(joined) { output = masked }
+        var joinedMasked: String? = nil
+        if joined != separated, let masked = found(joined) { output = masked; joinedMasked = masked }
+        // CHE-288: RTF bookmark text moved out of the body, separated and then joined, on top of
+        // every mask above.
+        if let reader = MarkupDecode.bookmarkReaderView(separated: separated, joinedMasked: joinedMasked,
+                                                        bookmarks: bookmarks, marks: marks,
+                                                        mark: mark.unicodeScalars.first!) {
+            var readerSeparated = reader
+            if let masked = found(reader) {
+                readerSeparated = masked
+                output = masked.replacingOccurrences(of: mark, with: "\n")
+            }
+            let readerJoined = readerSeparated.replacingOccurrences(of: mark, with: "")
+            if readerJoined != readerSeparated, let masked = found(readerJoined) { output = masked }
+        }
         return (output, report)
     }
 }
