@@ -189,10 +189,12 @@ final class MaskDifferentialTests: XCTestCase {
                     OCR.CheckedLayout(lines: Layout.render(visible(img, phantoms: false).filter { $0.confidence >= f }),
                                       retried: retried, screenshotLike: screenshotLike, thin: thin)
                 },
-                layout: { img in Layout.render(visible(img, phantoms: true)) },
+                // As `OCR.recognizeLayout`, the layout passes lay out `OCR.readLines` only: an
+                // unread box (CHE-71) reaches the plain passes and never a layout pass.
+                layout: { img in Layout.render(OCR.readLines(visible(img, phantoms: true))) },
                 plain: { img, _ in visible(img, phantoms: true) },
                 // The scripted page has no band misses: the banded passes see what main's see.
-                bandedLayout: { img in Layout.render(visible(img, phantoms: true)) },
+                bandedLayout: { img in Layout.render(OCR.readLines(visible(img, phantoms: true))) },
                 bandedPlain: { img, _ in OCRResult(lines: visible(img, phantoms: true), width: img.width, height: img.height) },
                 // The masked copy's text output at the floor (CHE-152): never the phantom.
                 floor: { img, f in

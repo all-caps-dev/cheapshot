@@ -22,6 +22,49 @@ final class RedactorTests: XCTestCase {
         XCTAssertEqual(r.redact("see INT-123456 and ryan@example.com").text, "see [TICKET] and [EMAIL]")
     }
 
+    /// CHE-245: a session cookie's name as a plain key, with no Cookie header, is a SECRET key.
+    /// The value is low-entropy on purpose, so TOKEN cannot be the rule that catches it.
+    func testSessionKeysWithNoCookieHeader() {
+        let v = GoldenTests.assemble("s3cret" + GoldenTests.joinMarker + "value99")
+        func redact(_ s: String) -> String { Redactor().redact(s).text }
+        XCTAssertEqual(redact(#"{"session":""# + v + #""}"#), #"{"session":"[SECRET]"}"#)
+        XCTAssertEqual(redact(#"{"sid": ""# + v + #""}"#), #"{"sid": "[SECRET]"}"#)
+        XCTAssertEqual(redact("session=\(v)"), "session=[SECRET]")
+        XCTAssertEqual(redact("sid=\(v)&page=2"), "sid=[SECRET]&page=2")
+        XCTAssertEqual(redact("PHPSESSID=\(v)"), "PHPSESSID=[SECRET]")
+        XCTAssertEqual(redact("connect.sid: \(v)"), "connect.sid: [SECRET]")
+        XCTAssertEqual(redact("user_session: \(v)"), "user_session: [SECRET]")
+        // Wi-Fi names and counts stay.
+        for line in ["ssid: MyHomeWifi5G", "ESSID:\"MyHomeWifi5G\"", "bssid: aa:bb:cc:dd:ee:ff",
+                     "wifi_ssid: MyHomeWifi5G", "session_count: 12", "sessions: 4", "session: 3",
+                     "sid: 42"] {
+            XCTAssertEqual(redact(line), line)
+        }
+        // A count suffix stops the key even before a secret-shaped value (Neon review).
+        XCTAssertEqual(redact("session_count: \(v)"), "session_count: \(v)")
+        // A camelCase key ending in "Session" is one (bot review).
+        XCTAssertEqual(redact("userSession: \(v)"), "userSession: [SECRET]")
+        XCTAssertEqual(redact(#"{"appSession": ""# + v + #""}"#), #"{"appSession": "[SECRET]"}"#)
+        XCTAssertEqual(redact("currentSession=\(v)"), "currentSession=[SECRET]")
+        // Known gaps, as on main: a numeric sid, and Google's `SSID` cookie name read as Wi-Fi.
+        for line in ["sid=8472910382", "SSID=\(v)"] { XCTAssertEqual(redact(line), line) }
+        // A word that ends in "session" is not the key.
+        XCTAssertEqual(redact("possession: \(v)"), "possession: \(v)")
+        XCTAssertEqual(redact("obsession: \(v)"), "obsession: \(v)")
+        // ...in capitals too, where only a lowercase letter before `S` starts a camelCase part.
+        XCTAssertEqual(redact("POSSESSION: \(v)"), "POSSESSION: \(v)")
+        XCTAssertEqual(redact("OBSESSION: \(v)"), "OBSESSION: \(v)")
+        XCTAssertEqual(redact("USER_SESSION: \(v)"), "USER_SESSION: [SECRET]")
+        // A Cookie header reads as before: the key rule runs after it.
+        // Known gap, as on main: a quoted value that opens with a space is left to the Cookie
+        // rule, so outside a Cookie header it shows (Neon review).
+        let gapped = #"{"session": " "# + v + #""}"#
+        XCTAssertEqual(redact(gapped), gapped)
+        let cookie = Redactor().redact("Cookie: sid=\(v) \(v)x; theme=dark")
+        XCTAssertEqual(cookie.text, "Cookie: sid=[SECRET]; theme=dark")
+        XCTAssertEqual(cookie.report.counts, ["SECRET": 1])
+    }
+
     func testEmptyRulesIsIdentity() {
         XCTAssertEqual(Redactor(rules: []).redact("ryan@example.com").text, "ryan@example.com")
     }
@@ -86,6 +129,46 @@ final class RedactorTests: XCTestCase {
         XCTAssertEqual(Redactor().redact("GITHUB_TOKEN=ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789").text,
                        "GITHUB_TOKEN=[GITHUB_PAT]")
         XCTAssertEqual(Redactor().redact("AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE").text, "AWS_ACCESS_KEY_ID=[AWS_KEY]")
+    }
+
+    /// CHE-475 (review of CHE-411): a token that starts with a known shape (`ghp_<36>`) and
+    /// runs on is one Bearer token, so its tail goes with it; BEARER alone stopped at the
+    /// placeholder's `[`. A placeholder with nothing glued to it keeps the specific label.
+    func testBearerTokenTailAfterASpecificRuleIsMasked() {
+        let pat = "ghp_" + String(repeating: "a", count: 36)
+        XCTAssertEqual(Redactor().redact("Authorization: Bearer \(pat)-tail").text, "Authorization: [BEARER]")
+        XCTAssertEqual(Redactor().redact("Authorization: Bearer \(pat).x/y+z==").text, "Authorization: [BEARER]")
+        XCTAssertEqual(Redactor().redact("Authorization: Bearer \(pat)").text, "Authorization: Bearer [GITHUB_PAT]")
+        XCTAssertEqual(Redactor().redact("Authorization: Bearer \(pat), next").text, "Authorization: Bearer [GITHUB_PAT], next")
+        // The swallowed placeholder is not counted twice: one token in the text, one count.
+        XCTAssertEqual(Redactor().redact("Authorization: Bearer \(pat)-tail").report.counts, ["BEARER": 1])
+        // A sentence-ending period is not a tail, and a lowercase or prose bracket is no placeholder.
+        XCTAssertEqual(Redactor().redact("I sent Bearer \(pat).").text, "I sent Bearer [GITHUB_PAT].")
+        XCTAssertEqual(Redactor().redact("tokens are sent as Bearer [RFC6750].").text, "tokens are sent as Bearer [RFC6750].")
+        XCTAssertEqual(Redactor().redact("the bearer [token]x. Next").text, "the bearer [token]x. Next")
+        // PR #203 review: a placeholder in the middle of the token, or two of them.
+        XCTAssertEqual(Redactor().redact("send Bearer abcdefghijklmnop-\(pat)-tailSECRET99 now").text, "send [BEARER] now")
+        XCTAssertEqual(Redactor().redact("send Bearer xy-\(pat)-tailSECRET99 now").text, "send [BEARER] now")
+        XCTAssertEqual(Redactor().redact("send Bearer \(pat)-\(pat)-tailSECRET99 now").text, "send [BEARER] now")
+        XCTAssertEqual(Redactor().redact("send Bearer \(pat)-\(pat)-tailSECRET99 now").report.counts, ["BEARER": 1])
+        // A typed `[GITHUB_PAT]` in a tail must not cancel the count of a real hit still in the text.
+        let typed = Redactor().redact("Authorization: Bearer [GITHUB_PAT]-tailSECRET99 and \(pat)")
+        XCTAssertEqual(typed.text, "Authorization: [BEARER] and [GITHUB_PAT]")
+        XCTAssertEqual(typed.report.counts["GITHUB_PAT"], 1)
+        // PR #203 second review: a stray `[` before the typed placeholder must not hide it.
+        let stray = Redactor().redact("see [x Bearer [GITHUB_PAT]-tailSECRET99 and \(pat)")
+        XCTAssertEqual(stray.text, "see [x [BEARER] and [GITHUB_PAT]")
+        XCTAssertEqual(stray.report.counts["GITHUB_PAT"], 1)
+        // PR #203 local review: ICU's `\b` skips combining marks and does not count `²` or `①`
+        // as word characters, and `[A-Za-z]` read case-insensitively takes `ſ` and `K`.
+        for lead in ["x\u{00B2}", "\u{2460}", "a \u{0301}", ":\u{20DD}"] {
+            let out = Redactor().redact(lead + "Bearer [GITHUB_PAT]-tailSECRET99").text
+            XCTAssertFalse(out.contains("tailSECRET99"), "after \(lead.unicodeScalars.map { $0.value }): \(out)")
+        }
+        for tail in ["-tail\u{017F}ecret99", "-\u{017F}ECRET99", "-\u{212A}EY99"] {
+            XCTAssertEqual(Redactor().redact("Bearer [GITHUB_PAT]" + tail).text, "[BEARER]")
+        }
+        XCTAssertEqual(Redactor().redact("xBearer [GITHUB_PAT]-tail").text, "xBearer [GITHUB_PAT]-tail")
     }
 
     // Hex is a secret only with a keyword: a bare digest stays readable for code screenshots.
@@ -670,6 +753,75 @@ final class RedactorTests: XCTestCase {
         XCTAssertEqual(Redactor(rules: [mark]).redact("cafe\u{301} ok").text, "caf[M] ok")
     }
 
+    /// CHE-329: a custom `Rule.matcher` may hand back spans out of order. Joining assumed sorted
+    /// spans, so an earlier span that came second was folded into the later one and lost: its
+    /// text was shown. Every span is replaced, and unsorted spans that overlap still join.
+    func testMatcherSpansOutOfOrderAreAllReplaced() {
+        let apart = Rule(name: "M", pattern: "(matcher)", matcher: { _ in
+            [NSRange(location: 10, length: 3), NSRange(location: 0, length: 3)]
+        })
+        let out = Redactor(rules: [apart]).redact("abc def g xyz end")
+        XCTAssertEqual(out.text, "[M] def g [M] end")
+        XCTAssertEqual(out.report.counts, ["M": 2])
+        let overlapping = Rule(name: "M", pattern: "(matcher)", matcher: { _ in
+            [NSRange(location: 4, length: 4), NSRange(location: 0, length: 6)]
+        })
+        let joined = Redactor(rules: [overlapping]).redact("abcdefgh ij")
+        XCTAssertEqual(joined.text, "[M] ij")
+        XCTAssertEqual(joined.report.counts, ["M": 1])
+        // A validator that refuses one span drops only that one.
+        let picky = Rule(name: "M", pattern: "(matcher)", validator: { $0 != "def" }, matcher: { _ in
+            [NSRange(location: 8, length: 3), NSRange(location: 4, length: 3), NSRange(location: 0, length: 3)]
+        })
+        XCTAssertEqual(Redactor(rules: [picky]).redact("abc def ghi").text, "[M] def [M]")
+        // An empty span that shares its start with a longer one joins it in either order (Neon review).
+        let t = "abcdef"
+        let i = t.index(t.startIndex, offsetBy: 1), j = t.index(t.startIndex, offsetBy: 4)
+        XCTAssertEqual(Redactor.joiningOverlaps([i..<i, i..<j]), [i..<j])
+        XCTAssertEqual(Redactor.joiningOverlaps([i..<j, i..<i]), [i..<j])
+    }
+
+    /// CHE-329: the CHE-243 widening cases above are pinned on the helper; these run them through
+    /// a rule, so the redactor's own path (regex and matcher) takes the whole Character too.
+    func testRuleHitsInsideACharacterWidenThroughTheRedactor() {
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"
+        func one(_ pattern: String, _ text: String) -> String {
+            Redactor(rules: [Rule(name: "R", pattern: pattern, options: [])]).redact(text).text
+        }
+        // A hit that ends on the CR of a CRLF takes the LF too, so the lines join.
+        XCTAssertEqual(one("tok\r", "a tok\r\nb"), "a [R]b")
+        // A hit that starts on the LF takes the CR.
+        XCTAssertEqual(one("\nb", "a\r\nb c"), "a[R] c")
+        // One person of a ZWJ family takes the whole family.
+        XCTAssertEqual(one("\u{1F468}", "x" + family + "y"), "x[R]y")
+        // The ZWJ alone takes the whole family.
+        XCTAssertEqual(one("\u{200D}", "x" + family + "y"), "x[R]y")
+        // Half a flag takes that flag, not its neighbour.
+        XCTAssertEqual(one("\u{1F1EB}", "\u{1F1FA}\u{1F1F8}\u{1F1EB}\u{1F1F7}"), "\u{1F1FA}\u{1F1F8}[R]")
+        // Half a surrogate pair, which only a matcher can hand back, takes the pair.
+        let half = Rule(name: "R", pattern: "(matcher)", matcher: { s in
+            let at = (s as NSString).range(of: "\u{1F511}", options: .literal)
+            return at.location == NSNotFound ? [] : [NSRange(location: at.location + 1, length: 1)]
+        })
+        let out = Redactor(rules: [half]).redact("key \u{1F511} here")
+        XCTAssertEqual(out.text, "key [R] here")
+        XCTAssertEqual(out.report.counts, ["R": 1])
+    }
+
+    /// CHE-329: `retryShorter` with a match that starts inside a Character (on a combining mark
+    /// after its base letter). The shorter prefix is measured from the hit as found, then
+    /// widened, so the base letter goes and the dropped tail stays.
+    func testRetryShorterWithAMatchStartingInsideACharacter() {
+        let even: @Sendable (String) -> Bool = { $0.filter(\.isNumber).count % 2 == 0 }
+        let retry = Rule(name: "N", pattern: "\u{301}\\d+(?: \\d+)*", options: [], validator: even, retryShorter: true)
+        let out = Redactor(rules: [retry]).redact("x e\u{301}12 34 5")
+        XCTAssertEqual(out.text, "x [N] 5")
+        XCTAssertEqual(out.report.counts, ["N": 1])
+        // No valid prefix: nothing goes, the Character included.
+        let none = "x e\u{301}123 y"
+        XCTAssertEqual(Redactor(rules: [retry]).redact(none).text, none)
+    }
+
     /// CHE-243 review: a Character has no length limit (a letter can carry any number of
     /// combining marks). Widening walked it one UTF-16 unit at a time, with a boundary check that
     /// rescans the cluster each step, so one hit before 16,000 marks took 15.9 s on Linux. Each
@@ -694,9 +846,19 @@ final class RedactorTests: XCTestCase {
             // A long token run, and (Fable re-review) a long `=` run after a token: an unbounded
             // `=*` kept one frame per `=` and failed the same way.
             for head in ["Authorization: Bearer " + String(repeating: "aB3/x+9Z", count: n / 8),
-                         "Authorization: Bearer abcdefghijklmnop" + String(repeating: "=", count: n)] {
+                         "Authorization: Bearer abcdefghijklmnop" + String(repeating: "=", count: n),
+                         // PR #203: the placeholder-absorbing BEARER rule reads the same runs.
+                         "Authorization: Bearer [GITHUB_PAT]-" + String(repeating: "aB3/x+9Z", count: n / 8),
+                         "Authorization: Bearer " + String(repeating: "aB3/x+9Z", count: n / 8) + "[GITHUB_PAT]x"] {
                 let out = Redactor().redact(head + "\nAuthorization: Bearer " + m).text
                 XCTAssertTrue(out.hasSuffix("\nAuthorization: [BEARER]"), "at \(n): \(out.suffix(60))")
+            }
+            // PR #203 second review: many glued placeholders overflowed the regex's group loop,
+            // the match failed in silence, and a later CHE-475 token leaked.
+            for head in ["Authorization: Bearer [A]" + String(repeating: "-[A]", count: n / 4) + "x",
+                         "Authorization: Bearer x" + String(repeating: "[A]", count: n / 3)] {
+                let out = Redactor().redact(head + "\nsend Bearer [GITHUB_PAT]-tailSECRET99 now").text
+                XCTAssertTrue(out.hasSuffix("\nsend [BEARER] now"), "at \(n): \(out.suffix(60))")
             }
         }
     }

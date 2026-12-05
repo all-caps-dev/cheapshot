@@ -67,7 +67,7 @@ jobs:
       - name: Xcode version
         run: xcodebuild -version
       - name: OCRBandingTests on iOS
-        run: scripts/check-ios-core.sh --suite OCRBandingTests 8
+        run: scripts/check-ios-core.sh --suite OCRBandingTests 9
 
   ios-slow-mask:
     if: ${{ github.event_name != 'push' }}
