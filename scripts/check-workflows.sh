@@ -121,6 +121,15 @@ ruby -ryaml -e '
     end
   end
   bad << "test-slow-*: each suite once" unless suites.uniq.size == suites.size
+  # test-core and the test-slow jobs share one runner choice: macos-latest, or MACOS_RUNNER with
+  # pull requests from forks kept on macos-latest. A same-repo edit that drops the fork clause from
+  # one job fails here; a fork PR can still edit this file and ci.yml (CHE-485).
+  guarded = "${{ fromJSON((github.event_name != \x27pull_request\x27 || github.event.pull_request.head.repo.full_name == github.repository) && vars.MACOS_RUNNER || \x27\"macos-latest\"\x27) }}"
+  (["test-core"] + jobs.keys).each do |name|
+    ro = y.dig("jobs", name, "runs-on")
+    bad << "#{name}: runs-on must be macos-latest or the guarded MACOS_RUNNER expression of the test-slow jobs" unless ["macos-latest", guarded].include?(ro)
+  end
+  bad << "test-core and test-slow-*: must all use the same runs-on" unless (["test-core"] + jobs.keys).map { |n| y.dig("jobs", n, "runs-on") }.uniq.size == 1
   unless suites.empty?
     # The same set in any order: the skip alternation need not follow the job order.
     skip = "swift test --skip \x27CheapshotCoreTests\\.(#{suites.join("|")})/\x27"

@@ -18,8 +18,15 @@ printf '%s\n' "$r" | grep -q 'depends_on "jq"' || { echo "rendered formula lost 
 test "$(printf '%s\n' "$r" | diff "$f" - | grep -c '^[<>]')" = 4 || { echo "render changed more than url and sha256"; exit 1; }
 if scripts/render-formula.sh 'v1.0.0|x' "$sha" >/dev/null 2>&1; then echo "render accepted a bad tag"; exit 1; fi
 if scripts/render-formula.sh v1.0.0 abc >/dev/null 2>&1; then echo "render accepted a bad sha256"; exit 1; fi
+# brew style installs or cleans its rubocop gems in Homebrew's own vendor folder first, so it
+# fails for a user who cannot write there (the self-hosted CI runners' user): skip it, with a note.
 if command -v brew >/dev/null; then
-  d="$(mktemp -d)/homebrew-tap/Formula"; mkdir -p "$d"; printf '%s\n' "$r" > "$d/cheapshot.rb"
-  brew style "$d/cheapshot.rb" || { echo "brew style failed"; exit 1; }
+  if [ -w "$(brew --prefix)/Library/Homebrew/vendor" ]; then
+    t="$(mktemp -d)"; trap 'rm -rf "${t:?}"' EXIT
+    d="$t/homebrew-tap/Formula"; mkdir -p "$d"; printf '%s\n' "$r" > "$d/cheapshot.rb"
+    brew style "$d/cheapshot.rb" || { echo "brew style failed"; exit 1; }
+  else
+    echo "note: skipped brew style: this user cannot write to Homebrew's vendor folder"
+  fi
 fi
 echo "ok: formula"
