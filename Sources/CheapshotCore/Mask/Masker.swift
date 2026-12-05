@@ -207,8 +207,13 @@ public enum Masker {
         }
         for pass in plain {
             boxes += readSorted(pass)
+            // CHE-71: an unread box (`OCR.isUnread`) has no text but still takes part in
+            // `Layout.sorted`'s row pitch and column split, so a pass that holds one is also read
+            // sorted without it. At a floor above 0 the faint-line read below already drops it.
             if pass.contains(where: { $0.confidence < minConfidence }) {
                 boxes += readSorted(pass.filter { $0.confidence >= minConfidence })
+            } else if pass.contains(where: OCR.isUnread) {
+                boxes += readSorted(OCR.readLines(pass))
             }
         }
         if !textOutput.isEmpty { boxes += readRendered(textOutput) }
@@ -453,7 +458,9 @@ public enum Masker {
         var out: [(index: Int, reason: MaskReason)] = []
         for (i, l) in lines.enumerated() {
             if hit[i] { out.append((i, .redacted)) }
-            else if l.confidence < minConfidence { out.append((i, .lowConfidence)) }
+            // An unread box (CHE-71: no text, confidence 0) is painted at every floor, 0 included:
+            // the re-read counts it as seen, so leaving it unpainted would refuse the image.
+            else if l.confidence < minConfidence || (l.text.isEmpty && l.confidence == 0) { out.append((i, .lowConfidence)) }
         }
         return out
     }
@@ -867,6 +874,11 @@ public enum Masker {
             nonFinite(r) || (!r.isNull && r.width > 0 && r.height > 0 && !coveredByPaint(r, painted: painted))
         }
         guard !unpainted.isEmpty else { return false }
+        // CHE-71: a box Vision found and could not read (`OCR.isUnread`) is painted, but it is no
+        // evidence that the pass read anything, so it counts neither against the all-empty rule
+        // nor as a line read back. The layout passes never hold one (`recognizeLayout` lays out
+        // `OCR.readLines` only).
+        let plain = plain.map(OCR.readLines)
         if layout.isEmpty && plain.allSatisfy(\.isEmpty) { return true }
         guard site == .reread else { return false }
         // CHE-353: a non-finite rect is one line that never comes back; its NaN geometry is kept

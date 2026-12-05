@@ -32,6 +32,20 @@ final class FlatPDFWriterTests: XCTestCase {
         return Data(bytes)
     }
 
+    /// The black JPEG with one whole ICC profile APP2 straight after APP0 (offset 20): 200 bytes,
+    /// declared size and "acsp" right and the rest free text, the one APP2 plain strip keeps.
+    static var iccJPEG: Data {
+        var profile = [UInt8](repeating: 0x41, count: 200)
+        profile.replaceSubrange(0..<4, with: [0, 0, 0, 200])
+        profile.replaceSubrange(36..<40, with: Array("acsp".utf8))
+        profile.replaceSubrange(128..<146, with: Array("free text in a tag".utf8))
+        let payload = Array("ICC_PROFILE".utf8) + [0, 1, 1] + profile
+        let length = payload.count + 2
+        var bytes = [UInt8](blackJPEG)
+        bytes.insert(contentsOf: [0xFF, 0xE2, UInt8(length >> 8), UInt8(length & 0xFF)] + payload, at: 20)
+        return Data(bytes)
+    }
+
     /// Fixed two-page input behind the checked-in fixture: US Letter black, A4 white.
     static let fixedPages: [FlatPDFWriter.Page] = [
         (jpeg: blackJPEG, widthPt: 612, heightPt: 792),
@@ -206,6 +220,23 @@ final class FlatPDFWriterTests: XCTestCase {
         for needle in ["Exif", "GPS 40.7N", "owner", "xmpmeta", "ns.adobe.com"] {
             XCTAssertFalse(Self.containsASCII(needle, in: pdf), "PDF must not hold \(needle)")
         }
+    }
+
+    // CHE-425: plain strip keeps one whole ICC profile (up to 8,192 bytes checked only for a size
+    // field and "acsp"), so the writer strips with keepingICC: false and no APP2 reaches the PDF.
+    // The PDF's /ColorSpace names the colour space, so the profile was never needed there.
+    func testICCProfileIsNotCopiedIntoThePDF() throws {
+        let tagged = Self.iccJPEG
+        XCTAssertTrue(Self.containsASCII("free text in a tag", in: try MetadataScrubJPEG.strip(tagged)),
+                      "plain strip keeps the profile, so this test proves the writer drops it")
+        let pdf = try FlatPDFWriter.write(pages: [(jpeg: tagged, widthPt: 612, heightPt: 792)])
+        for needle in ["ICC_PROFILE", "acsp", "free text in a tag"] {
+            XCTAssertFalse(Self.containsASCII(needle, in: pdf), "PDF must not hold \(needle)")
+        }
+        // Same image bytes as the untagged page, so valid input renders as before.
+        let plain = try FlatPDFWriter.write(pages: [(jpeg: Self.blackJPEG, widthPt: 612, heightPt: 792)])
+        XCTAssertEqual(pdf, plain)
+        XCTAssertEqual(FlatPDFCheck.check(pdf), [])
     }
 
     func testEmbeddedImageIsTheScrubbedJPEG() throws {
