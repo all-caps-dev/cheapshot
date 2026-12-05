@@ -1,7 +1,11 @@
 #!/bin/sh
 # Claude Code status line segment. Reads the status JSON on stdin (unused), prints one line:
 #   cheapshot: 41.2k saved
-# from `cheapshot --ledger --json --days 7`. Prints nothing when the binary is missing or fails, so
+# from `cheapshot --ledger --json --days 7`. The number is `saved_real` (CHE-271): pixels really kept
+# from the model, leaving out text a prompt hook added beside a pasted image (`--via prompt_hook`).
+# It is used only when `percent_real` is there too, the same pair rule `cheapshot_ledger` uses, so
+# the two surfaces agree; otherwise (an older binary, including a CHE-94 one with `saved_real` but no
+# `percent_real`) the number is `saved`. Prints nothing when the binary is missing or fails, so
 # the status line never shows an error. `--format N` prints the short form of N and exits, for tests.
 set -u
 
@@ -25,7 +29,7 @@ cat >/dev/null
 command -v cheapshot >/dev/null 2>&1 || exit 0
 command -v jq >/dev/null 2>&1 || exit 0
 out=$(cheapshot --ledger --json --days 7 2>/dev/null) || exit 0
-saved=$(printf '%s' "$out" | jq -r '.saved // 0')
+saved=$(printf '%s' "$out" | jq -r 'if .percent_real != null then (.saved_real // .saved // 0) else (.saved // 0) end')
 case "$saved" in ''|*[!0-9]*) exit 0 ;; esac
 echo "cheapshot: $(short "$saved") saved"
 exit 0

@@ -137,19 +137,39 @@ public struct FFmpegFrameSource: FrameSource {
         }
 
         // metadata=print emits "frame:N  pts:... pts_time:SECONDS" per kept frame, frame 0 included.
-        var times: [TimeInterval] = []
+        // Double() also parses "nan" and "inf"; a non-finite time counts as unreadable like "N/A"
+        // (CHE-412). An unreadable time keeps its slot as nil so later frames stay paired with
+        // their own line instead of shifting onto a neighbour's time.
+        var times: [TimeInterval?] = []
         for line in (String(data: outData, encoding: .utf8) ?? "").split(separator: "\n") {
             guard let r = line.range(of: "pts_time:") else { continue }
-            if let t = Double(line[r.upperBound...].prefix(while: { $0 != " " })) { times.append(t) }
+            let t = Double(line[r.upperBound...].prefix(while: { $0 != " " }))
+            times.append(t.flatMap { $0.isFinite ? $0 : nil })
         }
         let files = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [])
             .filter { $0.hasSuffix(".jpg") }.sorted()
-        // A short timestamp list means the fallback below invents seconds. Say so rather than
-        // handing back plausible-looking times nobody can tell from measured ones.
-        if times.count < files.count {
-            warn("cheapshot: ffmpeg printed \(times.count) timestamps for \(files.count) frames; later frames use their index as seconds")
+        // Frames are picked by scene change, so an index is not seconds. A frame with no readable
+        // time takes the previous measured time (0 before the first), so times never run
+        // backwards; frames after the last measured one fall back to their index, never below the
+        // last measured time (CHE-412 second review). Say how many were guessed rather than handing back times nobody can tell from measured ones.
+        let lastMeasured = times.lastIndex { $0 != nil }
+        var previous: TimeInterval = 0
+        var missing = 0
+        var result: [(TimeInterval, URL)] = []
+        for (i, f) in files.enumerated() {
+            let t: TimeInterval
+            if i < times.count, let measured = times[i] {
+                t = measured; previous = measured
+            } else {
+                missing += 1
+                t = (lastMeasured.map { i < $0 } ?? false) ? previous : max(previous, TimeInterval(i))
+            }
+            result.append((t, dir.appendingPathComponent(f)))
         }
-        return files.enumerated().map { i, f in (i < times.count ? times[i] : TimeInterval(i), dir.appendingPathComponent(f)) }
+        if missing > 0 {
+            warn("cheapshot: \(missing) of \(files.count) frames have no readable timestamp from ffmpeg; each takes the previous frame's time, or its index after the last timed frame")
+        }
+        return result
     }
 
     /// One ffmpeg run per requested second: `-ss` before `-i` is an input seek, which jumps

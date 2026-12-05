@@ -57,8 +57,10 @@ export const ALL_RULES = "--all-rules";
 export const NO_TEXT_FILES = "--no-text-files";
 
 /** Every read the model asks for is tagged with where it came from (CHE-95), so the ledger can
- *  tell an MCP read from a Read hook saving. A binary from before the via field does not know the
- *  flag; runCheapshot then drops it and its value and runs the read once more (see run.ts). */
+ *  tell an MCP read from a Read hook saving. The page-count probe passes --no-ledger and writes no
+ *  line, so it carries none (CHE-271). A binary from before the via field does not know the flag;
+ *  runCheapshot then drops it and its value and runs the read once more (see run.ts), and the line
+ *  is written untagged, which the ledger counts as real savings. */
 export const VIA = "--via";
 export const VIA_MCP = [VIA, "mcp"] as const;
 

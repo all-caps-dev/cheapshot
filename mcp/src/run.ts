@@ -70,7 +70,8 @@ export function textShapedFiles(stdout: string): string[] {
  *    name already goes to the image decoder. runCheapshot still checks the result shape after
  *    dropping it (textShapedFiles), so a build that breaks this assumption fails closed.
  *  - --via (before CHE-94): the tag only labels the ledger line; without it the read is the same
- *    and the line simply has no via, as before. Its value is dropped with it (see dropFlag).
+ *    and the line simply has no via, which the ledger counts as real savings (CHE-271). Its value
+ *    is dropped with it (see dropFlag).
  *  - --session (before the ledger session tag, CHE-230): the same, for the session id. */
 export const DROPPABLE: readonly string[] = [ALL_RULES, NO_TEXT_FILES, VIA, SESSION];
 
