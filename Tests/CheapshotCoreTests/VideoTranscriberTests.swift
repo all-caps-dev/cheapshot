@@ -107,4 +107,14 @@ final class VideoTranscriberTests: XCTestCase {
         XCTAssertEqual(VideoTranscriber.stamp(75.4), "01:15")
         XCTAssertEqual(VideoTranscriber.stamp(0), "00:00")
     }
+
+    /// CHE-412: a time with no Int value (NaN, an infinity, a finite value past the Int range)
+    /// stamps as "--:--" instead of trapping in Int(_:).
+    func testStampOfNonFiniteOrHugeTimeDoesNotTrap() {
+        XCTAssertEqual(VideoTranscriber.stamp(.nan), "--:--")
+        XCTAssertEqual(VideoTranscriber.stamp(.infinity), "--:--")
+        XCTAssertEqual(VideoTranscriber.stamp(-.infinity), "--:--")
+        XCTAssertEqual(VideoTranscriber.stamp(1e300), "--:--")
+        XCTAssertEqual(VideoTranscriber.stamp(3725), "62:05")
+    }
 }

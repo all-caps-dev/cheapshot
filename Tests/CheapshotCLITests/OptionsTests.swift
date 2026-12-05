@@ -580,6 +580,24 @@ extension OptionsTests {
         assertUsage(["--out-dir", "o", "--", "a" + unterminated + ".png"], contains: "tag characters")
     }
 
+    // CHE-348: a variation selector is refused in a file name and in --out-dir, in all three spots,
+    // unless it is one U+FE0E or U+FE0F right after an emoji; the usage error names it. A red heart
+    // with its emoji selector, the real case, is accepted.
+    func testRedactRefusesVariationSelectorsOutsideEmoji() throws {
+        for value in [UInt32(0xFE00), 0xFE0E, 0xFE0F, 0xE0100, 0xE01EF] {
+            let scalar = Unicode.Scalar(value)!
+            let name = "a" + String(scalar) + "b.png"
+            assertUsage(["--beside", name], contains: "variation selectors")
+            assertUsage(["--out-dir", "/tmp/out" + String(scalar), "a.png"], contains: "variation selectors")
+            assertUsage(["--out-dir", "o", "--", name], contains: "variation selectors")
+        }
+        assertUsage(["--beside", "\u{2764}\u{FE0F}\u{FE0F}.png"], contains: "variation selectors")
+        let heart = "\u{2764}\u{FE0F}.png"
+        XCTAssertEqual(try redact(["--beside", heart]).redact.paths, [heart])
+        XCTAssertEqual(try redact(["--out-dir", "/tmp/" + heart, "a.png"]).redact.destination, .outDir("/tmp/" + heart))
+        XCTAssertEqual(try redact(["--out-dir", "o", "--", heart]).redact.paths, [heart])
+    }
+
     // CHE-138, Ryan's pick A: format characters other than the bidi overrides and isolates, the
     // deprecated format controls and the tag characters are accepted, in a file name and in --out-dir. A zero-width joiner in a joined emoji is the
     // common real case this unblocks; U+200C and U+FEFF are pinned the same way. One case each.

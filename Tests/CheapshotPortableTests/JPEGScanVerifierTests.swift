@@ -299,7 +299,9 @@ final class JPEGScanVerifierTests: XCTestCase {
     // MARK: refused: frame and scan headers
 
     func testProgressiveFrameIsRefused() {
-        let b = Built(head: [H.app0, H.dqt(0), H.sof(8, 8, marker: 0xC2), H.dc0, H.ac0, H.sos()], scan: [0x3F])
+        // A DC first scan (Se 0): since CHE-425 the scrubber refuses Se 63 under SOF2 before this gate runs.
+        let b = Built(head: [H.app0, H.dqt(0), H.sof(8, 8, marker: 0xC2), H.dc0, H.ac0, H.sos(se: 0)], scan: [0x3F])
+        XCTAssertEqual(MetadataScrubJPEG.check(Data(b.bytes)), [], "the scrubber accepts a progressive DC scan")
         assertRefused(b.bytes, .progressive, at: b.at(2), "SOF2")
     }
 
@@ -325,8 +327,9 @@ final class JPEGScanVerifierTests: XCTestCase {
     }
 
     func testScanParametersOutsideBaselineAreRefused() {
+        // Se 62 under SOF0: since CHE-425 the scrubber refuses it first, at the same SOS offset.
         let se62 = Built(head: [H.app0, H.dqt(0), H.sof(8, 8), H.dc0, H.ac0, H.sos(se: 62)], scan: [0x3F])
-        assertRefused(se62.bytes, .notBaseline, at: se62.at(5), "Se 62")
+        assertRefused(se62.bytes, .notClean, at: se62.at(5), "Se 62")
         let td2 = Built(head: [H.app0, H.dqt(0), H.sof(8, 8), H.dht(0, 2, [1], [0]), H.ac0, H.sos([0x20])], scan: [0x3F])
         assertRefused(td2.bytes, .notBaseline, at: td2.at(5), "Td 2")
     }

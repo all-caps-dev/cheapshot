@@ -476,3 +476,86 @@ test("cheapshot_video: an empty transcript is not judged by the image OCR status
     delete process.env.FAKE_RAW;
   }
 });
+
+// CHE-271: every read tags its ledger line --via mcp, and the probe (--no-ledger) carries none.
+test("cheapshot_ocr and cheapshot_video tag their run --via mcp", async () => {
+  const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "cheapshot-mcp-")), "argv.log");
+  process.env.FAKE_LOG = log;
+  try {
+    const c = await connected();
+    await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/shot.png"] } });
+    await c.callTool({ name: "cheapshot_video", arguments: { path: "/tmp/s.mp4" } });
+    assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"),
+      ["--json --via mcp --all-rules --no-text-files /tmp/shot.png", "--json --via mcp --all-rules --video /tmp/s.mp4"]);
+  } finally {
+    delete process.env.FAKE_LOG;
+  }
+});
+
+// CHE-271: a binary from before --via still reads; the run goes again without the --via pair.
+test("cheapshot_ocr on a binary without --via retries once without the pair", async () => {
+  const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "cheapshot-mcp-")), "argv.log");
+  process.env.FAKE_LOG = log;
+  process.env.FAKE_NOVIA = "1";
+  try {
+    const c = await connected();
+    const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/shot.png"] } })) as ToolResult;
+    assert.equal(r.isError ?? false, false);
+    assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"),
+      ["--json --via mcp --all-rules --no-text-files /tmp/shot.png", "--json --all-rules --no-text-files /tmp/shot.png"]);
+  } finally {
+    delete process.env.FAKE_LOG;
+    delete process.env.FAKE_NOVIA;
+  }
+});
+
+// CHE-271: the headline counts real savings only; text added beside a pasted image is left out.
+test("cheapshot_ledger text reports saved_real and percent_real when the binary has them", async () => {
+  process.env.FAKE_SPLIT = "1";
+  try {
+    const c = await connected();
+    const r = (await c.callTool({ name: "cheapshot_ledger", arguments: {} })) as ToolResult;
+    assert.match(r.content[0].text ?? "", /^cheapshot saved 30000 tokens \(79%\)/);
+    assert.equal((r.structuredContent as { saved: number }).saved, 41200);
+  } finally {
+    delete process.env.FAKE_SPLIT;
+  }
+});
+
+// CHE-271: mode and session rows quote real savings too, falling back per row to saved and
+// percent on a binary whose rows carry no split.
+test("cheapshot_ledger mode and session rows report saved_real and percent_real when the rows have them", async () => {
+  process.env.FAKE_RAW = JSON.stringify({
+    runs: 3, inputs: 3, saved: 2700, percent: 90, saved_real: 1800, percent_real: 90,
+    modes: [{ mode: "image", runs: 3, inputs: 3, saved: 2700, percent: 90, saved_real: 1800, percent_real: 90 }],
+    sessions: [
+      { session: "sess-a", runs: 2, inputs: 2, saved: 1700, percent: 85, saved_real: 800, percent_real: 80 },
+      { session: null, runs: 1, inputs: 1, saved: 1000, percent: 100 },
+    ],
+  });
+  try {
+    const c = await connected();
+    const r = (await c.callTool({ name: "cheapshot_ledger", arguments: { by_mode: true, by_session: true } })) as ToolResult;
+    assert.equal(r.isError ?? false, false);
+    const text = r.content[0].text ?? "";
+    assert.match(text, /\n {2}image: 1800 tokens \(90%\) over 3 runs and 3 inputs/);
+    assert.match(text, /\n {2}"sess-a": 800 tokens \(80%\) over 2 runs and 2 inputs/);
+    // A row with no split (older binary) keeps saved and percent.
+    assert.match(text, /\n {2}\(untagged\): 1000 tokens \(100%\) over 1 runs and 1 inputs/);
+  } finally {
+    delete process.env.FAKE_RAW;
+  }
+});
+
+// CHE-271: saved_real and percent_real are quoted only as a pair. A binary with the CHE-94 split
+// but not percent_real keeps the every-line pair, so the count and the rate describe the same lines.
+test("cheapshot_ledger text keeps saved and percent when the binary has saved_real but no percent_real", async () => {
+  process.env.FAKE_RAW = JSON.stringify({ runs: 31, inputs: 31, saved: 41200, percent: 85, saved_real: 30000, saved_alongside: 11200 });
+  try {
+    const c = await connected();
+    const r = (await c.callTool({ name: "cheapshot_ledger", arguments: {} })) as ToolResult;
+    assert.match(r.content[0].text ?? "", /^cheapshot saved 41200 tokens \(85%\)/);
+  } finally {
+    delete process.env.FAKE_RAW;
+  }
+});
