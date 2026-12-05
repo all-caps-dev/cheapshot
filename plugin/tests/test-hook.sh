@@ -456,7 +456,7 @@ grep -qx -- '--note-passthrough no_text' "$FAKE_LOG" && pass "empty text recorde
 # would make the permission rules check the copy, so a Read deny rule on the original, or the
 # outside-workspace prompt, would stop applying. So: no permissionDecision, no updatedInput, no
 # copy made, and Claude Code's own rules run on the original path.
-for e in jpg heic avif dng; do
+for e in jpg heic; do
   for mode in default strict; do
     fresh
     ph="$T/IMG_0001.$e"; printf 'FAKEJPEG Exif GPSLatitude\n' > "$ph"
@@ -468,6 +468,27 @@ for e in jpg heic avif dng; do
     [ "$code" = 0 ] && [ -z "$o" ] && pass "photo .$e ($mode): no decision, no updatedInput" || fail "photo .$e ($mode): code=$code out=$o"
     grep -q '^mask' "$FAKE_LOG" && fail "photo .$e ($mode): no copy is made" || pass "photo .$e ($mode): no copy is made"
     ls -d "$TMPDIR"/cheapshot-read.* >/dev/null 2>&1 && fail "photo .$e ($mode): copy folder made" || pass "photo .$e ($mode): no copy folder"
+  done
+done
+# CHE-464 (Neon N1-1, second round): Read shows a newly gated type as raw bytes, metadata
+# included, so a no-text one is denied (a deny, not an allow with updatedInput, so the permission
+# rules still run on the original). The model is not told about allow; the user is.
+for e in avif dng jxl dcm; do
+  for mode in default strict; do
+    fresh
+    ph="$T/IMG_0001.$e"; printf 'FAKEJPEG Exif GPSLatitude\n' > "$ph"
+    if [ "$mode" = strict ]; then
+      o=$(input "$ph" | CHEAPSHOT_STRICT=1 FAKE_RAW="$(ocr_result '"empty"' false '' false)" run_hook 2>/dev/null)
+    else
+      o=$(input "$ph" | FAKE_RAW="$(ocr_result '"empty"' false '' false)" run_hook 2>/dev/null)
+    fi
+    denied "no-text .$e ($mode)"
+    reason=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
+    msg=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
+    printf '%s' "$o" | jq -e '.hookSpecificOutput.updatedInput' >/dev/null 2>&1 && fail "no-text .$e ($mode): no updatedInput" || pass "no-text .$e ($mode): no updatedInput"
+    case "$reason" in *"cheapshot allow"*) fail "no-text .$e ($mode): reason must not name allow";; *) pass "no-text .$e ($mode): reason does not name allow";; esac
+    case "$msg" in *"cheapshot allow '$ph'"*) pass "no-text .$e ($mode): user message names allow";; *) fail "no-text .$e ($mode) user message: $msg";; esac
+    grep -q '^mask' "$FAKE_LOG" && fail "no-text .$e ($mode): no copy is made" || pass "no-text .$e ($mode): no copy is made"
   done
 done
 

@@ -119,8 +119,9 @@ case "$path" in /*) rpath="$path" ;; *) rpath="${cwd:-$PWD}/$path" ;; esac
 b="${path##*/}"; ext=
 case "$b" in *.*) ext=$(printf '%s' "${b##*.}" | tr 'A-Z' 'a-z') ;; esac
 # The same image types `cheapshot allow` strips (NOV-117), so an allowed HEIC is rewritten too.
-# CHE-464: every name the binary reads as an image (its UTType conforms to public.image), not
-# only the first ten. Parity with ImageIO's readable types and with allow's list is tested in
+# CHE-464: every image type ImageIO decodes (so cheapshot can read and strip it), not only the
+# first ten. Names the binary types as images but cannot decode (.xbm, .ai, .qoi ...) still pass
+# through, as before. Parity with ImageIO's readable types and with allow's list is tested in
 # StripMetadataTests. Claude Code's Read shows a .jxl, .jp2, .heics or camera raw as raw bytes,
 # EXIF strings included, so each is read here first. SVG is left out on purpose: Read shows it as
 # XML text, its own source, which OCR of a render would only replace with less.
@@ -133,6 +134,8 @@ esac
 # The ten names gated before CHE-464 are always images; a newer name may not be (see failed()).
 older_type=
 case "$ext" in png|jpg|jpeg|webp|gif|heic|heif|tif|tiff|bmp) older_type=1 ;; esac
+nl='
+'
 # CHE-253: the binary types a link by its target, so an image-named link to a .pdf-named file
 # (x.png -> big.pdf) is read as a PDF. $tgt_pdf gives it the page probe and the PDF budget, and
 # nothing else: the target's name says nothing sure about its bytes (a.pdf can hold a PNG), so
@@ -453,7 +456,8 @@ failed() {
     qpath=$(jq -rn --arg p "$cpath" '$p | @sh')
     deny "cheapshot could not read $path, so the pixels were kept out. Tell the user; do not retry another way." \
          "cheapshot: $path is too tall to read: $band_msg. Denied the Read of $path. Crop or split it into shorter images and read those, or look at the image and, to show the agent the pixels, run in a terminal: cheapshot allow $qpath"
-  elif [ "$ext" != pdf ] && [ -z "$older_type" ] && { [ -e "$rpath" ] || [ -e "$path" ]; } \
+  elif [ "$ext" != pdf ] && [ -z "$older_type" ] && [ -z "${tgt_pdf:-}" ] \
+       && { [ -f "$rpath" ] || [ -f "$path" ]; } && [ "$cpath" = "${cpath%%"$nl"*}" ] \
        && /usr/bin/grep -qxF "cheapshot: cannot read $cpath" "$errf" 2>/dev/null; then
     # CHE-464: a name gated since CHE-464 (.raw, .hdr, .pic, .dcm ...) is often not an image at
     # all, and a file under it that will not decode cannot be allowed either (`cheapshot allow`
@@ -845,6 +849,17 @@ if [ -z "$text" ]; then
   # Nothing recognised. For a PDF, or an image the binary says read empty without a retry (a
   # photo), there are no tokens to save and the pixels are the content: not a failure, so strict
   # mode lets it through too (documented), but it is still a pass-through and is recorded.
+  if [ "$is_pdf" != pdf ] && [ "$ocr" = blank ] && [ -z "$older_type" ]; then
+    # CHE-464 (Neon N1-1 on the second round): Read shows a newly gated type (.jxl, .jp2, .heics,
+    # a camera raw, .dcm ...) as raw bytes, metadata and headers included, not as pixels, so a
+    # no-text one is kept out instead of passed through. A deny keeps the permission rules on the
+    # original path, unlike the dropped photo-copy redirect. The ten older names keep main's pass-through.
+    note no_text
+    qpath=$(jq -rn --arg p "$cpath" '$p | @sh')
+    deny "cheapshot found no text in $path, and Read would show this file type as raw bytes with its metadata, so it was kept out. Tell the user; do not retry another way." \
+         "cheapshot: no text in $path, and Claude Code's Read shows a .$ext file as raw bytes, metadata included, not as pixels. Denied the Read of $path. To show the agent the picture once, as a copy with no location, camera or date metadata, run in a terminal: cheapshot allow $qpath"
+    exit 0
+  fi
   if [ "$is_pdf" = pdf ] || [ "$ocr" = blank ]; then
     note no_text
     echo "cheapshot: no text in $path, reading it as pixels." >&2
