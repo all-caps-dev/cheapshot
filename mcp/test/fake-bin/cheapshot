@@ -11,7 +11,8 @@
 # like a binary from before the text reader), FAKE_NOSESSION=1 (reject --session
 # like a binary from before the ledger session tag), FAKE_NOVIA=1 (reject --via like a binary from
 # before the ledger via field, CHE-95), FAKE_SPLIT=1 (--ledger --json also prints saved_real, saved_alongside and
-# percent_real, like a binary with CHE-94 and CHE-271). A --newest run answers
+# percent_real, like a binary with CHE-94 and CHE-271), FAKE_SPLIT=2 (saved_real and saved_alongside but no
+# percent_real, like a CHE-94 binary from before CHE-271). A --newest run answers
 # with the PDF result when FAKE_PAGES is set, else the image result. FAKE_VERSION is the version
 # every output reports (--version and the JSON "version" field), default 0.6.1, the first
 # release whose `cheapshot mask` the hook names. The canned image result still carries no
@@ -109,6 +110,12 @@ case " $* " in
     if [ "${FAKE_SPLIT:-0}" = 1 ]; then
       cat <<'JSON'
 {"days":3,"image_tokens":48000,"inputs":31,"path":"/tmp/ledger.jsonl","percent":85,"percent_real":79,"redactions":12,"runs":31,"saved":41200,"saved_alongside":11200,"saved_real":30000,"text_tokens":6800,"window_days":7}
+JSON
+      exit 0
+    fi
+    if [ "${FAKE_SPLIT:-0}" = 2 ]; then
+      cat <<'JSON'
+{"days":3,"image_tokens":48000,"inputs":31,"path":"/tmp/ledger.jsonl","percent":85,"redactions":12,"runs":31,"saved":41200,"saved_alongside":11200,"saved_real":30000,"text_tokens":6800,"window_days":7}
 JSON
       exit 0
     fi
