@@ -493,6 +493,18 @@ for e in avif dng jxl dcm; do
   done
 done
 
+# 9c-b. PR #206 review: a plain entry for a new name, as a binary older than CHE-464 writes after
+# `allow IMG.dng`, is refused; the no-text deny tells the user the entry came from an older binary.
+fresh
+now=$(date +%s)
+ph="$T/IMG_0002.dng"; printf 'FAKEJPEG Exif GPSLatitude\n' > "$ph"
+printf '%s\t%s\n' "$((now + 200))" "$ph" > "$TMPDIR/cheapshot-allow"
+o=$(input "$ph" | FAKE_RAW="$(ocr_result '"empty"' false '' false)" run_hook 2>/dev/null)
+denied "no-text .dng, plain entry"
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"older cheapshot binary"*) pass "no-text .dng, plain entry: user told the entry was not honoured";; *) fail "no-text .dng, plain entry: user message: $o";; esac
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in *"not honoured"*|*"brew "*) fail "no-text .dng, plain entry: model told the detail";; *) pass "no-text .dng, plain entry: model reason unchanged";; esac
+grep -qF "$ph" "$TMPDIR/cheapshot-allow" && fail "no-text .dng, plain entry used up" || pass "no-text .dng, plain entry used up"
+
 # 9d. NOV-160: OCR that is still empty after the cold-start retry must never fall through to the
 # pixel path. Deny in every mode, tell the user about `cheapshot allow` and `cheapshot mask`, and
 # never tell the model how to approve its own raw access.

@@ -871,8 +871,12 @@ if [ -z "$text" ]; then
     # original path, unlike the dropped photo-copy redirect. The ten older names keep main's pass-through.
     # Not noted as a pass-through: nothing passed.
     qpath=$(jq -rn --arg p "$cpath" '$p | @sh')
+    # A plain entry from an older binary was refused above (stale=1): say so, or the user runs the
+    # same allow again and loops (PR #206 review).
+    nt_stale=
+    [ "${stale:-0}" = 1 ] && nt_stale=" The allow entry for this file came from an older cheapshot binary and was not honoured; update cheapshot, then run allow again."
     deny "cheapshot found no text in $path, and Read would show this file type as raw bytes with its metadata, so it was kept out. Tell the user; do not retry another way." \
-         "cheapshot: no text in $path, and Claude Code's Read shows a .$type_ext file as raw bytes, metadata included, not as pixels. Denied the Read of $path. To show the agent the picture once, as a copy with no location, camera or date metadata, run in a terminal: cheapshot allow $qpath (if allow does not say it made a copy, update cheapshot first: brew upgrade all-caps-dev/tap/cheapshot)"
+         "cheapshot: no text in $path, and Claude Code's Read shows a .$type_ext file as raw bytes, metadata included, not as pixels. Denied the Read of $path. To show the agent the picture once, as a copy with no location, camera or date metadata, run in a terminal: cheapshot allow $qpath (if allow does not say it made a copy, update cheapshot first: brew upgrade all-caps-dev/tap/cheapshot).$nt_stale"
     exit 0
   fi
   if [ "$is_pdf" = pdf ] || [ "$ocr" = blank ]; then
