@@ -73,6 +73,12 @@ public struct Rule: Sendable {
     /// (see there), so they never cut a Cookie value short.
     private static let sessionKeywords = #"(?:(?<![a-z])session|(?<!(?:^|[^a-z])[be]?s)sid)"#
 
+    /// True when `value` opens with whitespace: an OCR gap after a quote (`' <v>`). Only a quoted
+    /// value can, since the gap before an unquoted one is part of the separator.
+    static func startsWithGap(_ value: String) -> Bool {
+        value.unicodeScalars.first.map { CharacterSet.whitespaces.contains($0) } ?? false
+    }
+
     /// Keys that contain a keyword but name a number or a kind, not a credential: usage
     /// counters (`input_tokens`, `cache_read_input_tokens`, `max_tokens`), `token_count`,
     /// `token_type`, `pass_rate`. The value after one of these is never treated as a secret.
@@ -304,8 +310,13 @@ public struct Rule: Sendable {
         // both Cookie rules: a value it replaced first would read as "already replaced" to the
         // Cookie scanner, which then drops that pair and the rest of its segment
         // (`Cookie: sid=<v> <more>` would keep `<more>`).
+        // A quoted value that opens with a gap (`sid=' <v>'`) is left to the Cookie rule, which
+        // keeps the gap and judges a dropped quote (`sid=' <v>; theme='dark'`) on its own; taking
+        // it here swallowed the gap and the next pair, and hid the Cookie rule's later hit inside
+        // it (Neon review). Outside a Cookie header such a value shows, as on main.
         Rule(name: "SECRET",      pattern: assignment(#"(?:=>?|:=?)"#, keywords: sessionKeywords),
-             validator: { Validators.secretValue($0) }, replacesCaptureGroup: true, rescansValues: true),
+             validator: { !startsWithGap($0) && Validators.secretValue($0) },
+             replacesCaptureGroup: true, rescansValues: true),
 
         // OPENAI_KEY's shape right after a key word, with no CSS-class veto (CS-05 gap 5). A
         // proxy key the user names can be short lowercase words joined by hyphens

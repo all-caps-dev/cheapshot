@@ -36,14 +36,23 @@ final class RedactorTests: XCTestCase {
         XCTAssertEqual(redact("user_session: \(v)"), "user_session: [SECRET]")
         // Wi-Fi names and counts stay.
         for line in ["ssid: MyHomeWifi5G", "ESSID:\"MyHomeWifi5G\"", "bssid: aa:bb:cc:dd:ee:ff",
-                     "session_count: 12", "sessions: 4", "session: 3"] {
+                     "wifi_ssid: MyHomeWifi5G", "session_count: 12", "sessions: 4", "session: 3",
+                     "sid: 42"] {
             XCTAssertEqual(redact(line), line)
         }
+        // A count suffix stops the key even before a secret-shaped value (Neon review).
+        XCTAssertEqual(redact("session_count: \(v)"), "session_count: \(v)")
         // A word that ends in "session" is not the key.
         XCTAssertEqual(redact("possession: \(v)"), "possession: \(v)")
         XCTAssertEqual(redact("obsession: \(v)"), "obsession: \(v)")
         // A Cookie header reads as before: the key rule runs after it.
-        XCTAssertEqual(redact("Cookie: sid=\(v) \(v)x; theme=dark"), "Cookie: sid=[SECRET]; theme=dark")
+        // Known gap, as on main: a quoted value that opens with a space is left to the Cookie
+        // rule, so outside a Cookie header it shows (Neon review).
+        let gapped = #"{"session": " "# + v + #""}"#
+        XCTAssertEqual(redact(gapped), gapped)
+        let cookie = Redactor().redact("Cookie: sid=\(v) \(v)x; theme=dark")
+        XCTAssertEqual(cookie.text, "Cookie: sid=[SECRET]; theme=dark")
+        XCTAssertEqual(cookie.report.counts, ["SECRET": 1])
     }
 
     func testEmptyRulesIsIdentity() {
@@ -715,6 +724,11 @@ final class RedactorTests: XCTestCase {
             [NSRange(location: 8, length: 3), NSRange(location: 4, length: 3), NSRange(location: 0, length: 3)]
         })
         XCTAssertEqual(Redactor(rules: [picky]).redact("abc def ghi").text, "[M] def [M]")
+        // An empty span that shares its start with a longer one joins it in either order (Neon review).
+        let t = "abcdef"
+        let i = t.index(t.startIndex, offsetBy: 1), j = t.index(t.startIndex, offsetBy: 4)
+        XCTAssertEqual(Redactor.joiningOverlaps([i..<i, i..<j]), [i..<j])
+        XCTAssertEqual(Redactor.joiningOverlaps([i..<j, i..<i]), [i..<j])
     }
 
     /// CHE-329: the CHE-243 widening cases above are pinned on the helper; these run them through

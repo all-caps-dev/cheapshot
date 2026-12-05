@@ -835,7 +835,7 @@ final class CookieChainTests: XCTestCase {
         for gap in [" ", "\t", "\u{00A0}", "\u{3000}"] {
             XCTAssertEqual(redact("Cookie: sid='" + gap + S), "Cookie: sid='" + gap + "[SECRET]", gap.debugDescription)
         }
-        XCTAssertEqual(redact("Cookie: uid=' \(S)'"), "Cookie: uid=' [SECRET]'")
+        XCTAssertEqual(redact("Cookie: sid=' \(S)'"), "Cookie: sid=' [SECRET]'")
         XCTAssertEqual(redact("Cookie: sid=' '\(S)"), "Cookie: sid=' '[SECRET]")
         XCTAssertEqual(redact("Cookie: a=b; sid=' \(S); c=d"), "Cookie: a=b; sid=' [SECRET]; c=d")
         XCTAssertEqual(redact("Cookie: a=b, sid=' \(S)"), "Cookie: a=b, sid=' [SECRET]")
@@ -843,8 +843,15 @@ final class CookieChainTests: XCTestCase {
         XCTAssertEqual(redact("Cookie: sid='' \(S)"), "Cookie: sid='' [SECRET]")
         // A comma run after the gap is judged whole, as rule 4 judges `sid=" abc,<v>`.
         XCTAssertEqual(redact("Cookie: sid=' abc,\(S)"), "Cookie: sid=' [SECRET]")
-        XCTAssertEqual(redact("Cookie: uid=' abc,\(S)'"), "Cookie: uid=' [SECRET]'")
-        XCTAssertEqual(redact("xhr.setRequestHeader('Cookie', \"uid=' \(S)')\")"), "xhr.setRequestHeader('Cookie', \"uid=' [SECRET]')\")")
+        XCTAssertEqual(redact("Cookie: sid=' abc,\(S)'"), "Cookie: sid=' [SECRET]'")
+        XCTAssertEqual(redact("xhr.setRequestHeader('Cookie', \"sid=' \(S)')\")"), "xhr.setRequestHeader('Cookie', \"sid=' [SECRET]')\")")
+        // CHE-245's session-key rule leaves these Cookie values as the Cookie rule wrote them, with
+        // one count, and never pairs a dropped quote with the next pair's quote (Neon review).
+        let gapped = Redactor().redact("Cookie: sid=' \(S)'")
+        XCTAssertEqual(gapped.report.counts, ["SECRET": 1])
+        let dropped = "Cookie: sid=' \(S); theme='dark'"
+        XCTAssertEqual(redact(dropped),
+                       redact(dropped.replacingOccurrences(of: "sid=", with: "uid=")).replacingOccurrences(of: "uid=", with: "sid="))
         // Already redacted before: the quote goes with the value there, as on main.
         XCTAssertEqual(redact("Cookie: sid='\(S)"), "Cookie: sid=[SECRET]")
         XCTAssertEqual(redact("Cookie: sid=''\(S)"), "Cookie: sid=[SECRET]")

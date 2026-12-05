@@ -572,7 +572,11 @@ public struct Redactor {
     static func joiningOverlaps(_ spans: [Range<String.Index>]) -> [Range<String.Index>] {
         var out: [Range<String.Index>] = []
         out.reserveCapacity(spans.count)
-        for r in spans.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+        // Ties on start put the longer span first, so an empty span at the same start joins it in
+        // either input order (Neon review).
+        for r in spans.sorted(by: {
+            $0.lowerBound != $1.lowerBound ? $0.lowerBound < $1.lowerBound : $0.upperBound > $1.upperBound
+        }) {
             if let last = out.last, r.lowerBound < last.upperBound {
                 out[out.count - 1] = last.lowerBound..<max(last.upperBound, r.upperBound)
             } else {
