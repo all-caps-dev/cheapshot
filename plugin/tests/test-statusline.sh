@@ -15,6 +15,10 @@ out=$(printf '{"model":{"display_name":"Fable"}}' | PATH="$fake:$PATH" sh "$scri
 # which also counts text added beside a pasted image. An older binary has no saved_real: saved then.
 out=$(printf '{}' | PATH="$fake:$PATH" FAKE_SPLIT=1 sh "$script" 2>/dev/null)
 [ "$out" = "cheapshot: 30.0k saved" ] && pass "shows saved_real when the binary prints it" || fail "shows saved_real: got '$out'"
+# A CHE-94 binary from before CHE-271 prints saved_real but no percent_real: show saved, the same
+# pair rule cheapshot_ledger uses, so the two surfaces agree.
+out=$(printf '{}' | PATH="$fake:$PATH" FAKE_SPLIT=2 sh "$script" 2>/dev/null)
+[ "$out" = "cheapshot: 41.2k saved" ] && pass "shows saved when percent_real is missing" || fail "saved without percent_real: got '$out'"
 
 log=$(mktemp)
 printf '{}' | PATH="$fake:$PATH" FAKE_LOG="$log" sh "$script" >/dev/null 2>&1

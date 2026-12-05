@@ -3,8 +3,9 @@
 #   cheapshot: 41.2k saved
 # from `cheapshot --ledger --json --days 7`. The number is `saved_real` (CHE-271): pixels really kept
 # from the model, leaving out text a prompt hook added beside a pasted image (`--via prompt_hook`).
-# A binary from before that split prints no `saved_real`, and every line it counts is real, so
-# `saved` is the same number there. Prints nothing when the binary is missing or fails, so
+# It is used only when `percent_real` is there too, the same pair rule `cheapshot_ledger` uses, so
+# the two surfaces agree; otherwise (an older binary, including a CHE-94 one with `saved_real` but no
+# `percent_real`) the number is `saved`. Prints nothing when the binary is missing or fails, so
 # the status line never shows an error. `--format N` prints the short form of N and exits, for tests.
 set -u
 
