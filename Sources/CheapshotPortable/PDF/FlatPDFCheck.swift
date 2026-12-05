@@ -246,8 +246,13 @@ public enum FlatPDFCheck {
     }
 
     /// An object's own /Type: exactly one top-level /Type entry whose value is one direct name.
-    static func ownType(_ tokens: [Token]) -> String? {
-        guard let e = entries(tokens) else { return nil }
+    /// The object must be exactly one dictionary (a stream's trailing "endstream" aside), as in
+    /// `streamKind`: a dictionary inside an array, or after another token, is not the object's
+    /// own (CHE-416 bot review).
+    static func ownType(_ object: [Token]) -> String? {
+        let tokens = object.last == .word("endstream") ? Array(object.dropLast()) : object
+        guard tokens.first == .dictOpen, valueEnd(tokens, from: 0) == tokens.count,
+              let e = entries(tokens) else { return nil }
         let t = e.filter { $0.key == "Type" }
         guard t.count == 1, t[0].value.count == 1, case .name(let value?)? = t[0].value.first else { return nil }
         return value
