@@ -406,6 +406,13 @@ final class RedactImageTests: XCTestCase {
     /// `RedactEngineTests.testThinCheckedReadOrFailedFastProbeIsUnread`, because no live fixture
     /// reads thin through the banded read. Every screen, large or not, must come out masked with
     /// the token row black; none may be written with the token readable.
+    ///
+    /// The engine's reads run on `coverageOCR` (100 s per read), not the 25 s production budget:
+    /// this test checks what the engine paints on large pages, not how fast it reads them. On the
+    /// CI runner's virtualized Vision, with no Neural Engine, the first read of the 2880x5800 page
+    /// spent the whole 25 s (PR #185, run 47512829633, attempt 1, 27 s into the test), where
+    /// Apple-silicon Vision takes 3 to 5 s per read. `OCRBandingTests.budget()` has the same reason
+    /// and numbers; `VisionGateTests` pins the 25 s itself.
     func testLargeCapturesAndScreensAreMaskedWithTheTokenRowBlack() throws {
         // (name, width, rows, body px, heading px, row px, heading every, font)
         let pages: [(String, Int, Int, CGFloat, CGFloat, Int, Int, String)] = [
@@ -420,13 +427,24 @@ final class RedactImageTests: XCTestCase {
         ]
         for (name, w, rows, body, head, row, every, font) in pages {
             let (img, ink) = try Self.page(w: w, rows: rows, bodyPx: body, headPx: head, rowPx: row, every: every, font: font)
-            let image = try written(try Self.redact(try Self.file([img], type: UTType.png.identifier)), name)
+            let source = try Self.file([img], type: UTType.png.identifier)
+            let image = try written(try Redact.image(data: source, redactor: Redactor(), options: Redact.Options(), ocr: Self.coverageOCR), name)
             XCTAssertEqual(image.reason, .masked, name)
             XCTAssertGreaterThanOrEqual(image.report.counts["GITHUB_PAT"] ?? 0, 1, "\(name): the checked read counted the token")
             let p = try Self.pixels(try Self.decode(image.data))
             XCTAssertEqual(Self.brightest(p, ink, inset: 0), 0, "\(name): token row not black")
         }
     }
+
+    /// `RedactOCR.live` with every read on `OCRBandingTests.budget()` (100 s, 300 s on the
+    /// Simulator): the same readers, recognizers and floors, only a longer clock, for tests that
+    /// check what the engine paints on pages the CI runner's Vision cannot read in 25 s. Verify's
+    /// re-read goes through the same source, so it gets the same budget. Each closure starts a fresh
+    /// budget, as `.live` does with `ReadBudget()`.
+    static let coverageOCR = RedactOCR(
+        checked: OCRBandingTests.visionSource.checked,
+        scan: { try Masker.scan(in: $0, redactor: $1, minConfidence: $2, ocr: OCRBandingTests.visionSource, floorRead: true) },
+        fast: { try OCR.fastLines(image: $0, minConfidence: $1, budget: OCRBandingTests.budget()) })
 
     /// Text drawn with no background (alpha 0 around the glyphs), Menlo 44 px like probe A.
     static func transparentText(_ lines: [(String, CGColor)], width w: Int = 1800, extra: Int = 40) throws -> CGImage {
