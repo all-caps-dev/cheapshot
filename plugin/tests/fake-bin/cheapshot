@@ -9,7 +9,8 @@
 # FAKE_PARTIAL=1 (one good result plus one {"file","error"} entry, exit 1), FAKE_STDERR (stderr line on failure; set but empty prints none),
 # FAKE_OLD=1 (reject --all-rules like a pre-0.6.5 binary), FAKE_NOTEXT=1 (reject --no-text-files
 # like a binary from before the text reader), FAKE_NOSESSION=1 (reject --session
-# like a binary from before the ledger session tag). A --newest run answers
+# like a binary from before the ledger session tag), FAKE_NOVIA=1 (reject --via like a binary from
+# before the ledger via field, CHE-95). A --newest run answers
 # with the PDF result when FAKE_PAGES is set, else the image result. FAKE_VERSION is the version
 # every output reports (--version and the JSON "version" field), default 0.6.1, the first
 # release whose `cheapshot mask` the hook names. The canned image result still carries no
@@ -37,6 +38,11 @@ fi
 if [ "${FAKE_NOSESSION:-0}" = "1" ]; then
   case " $* " in *" --session "*)
     printf '%s\n' "cheapshot: unknown option --session" "try: cheapshot --help" >&2; exit 2 ;;
+  esac
+fi
+if [ "${FAKE_NOVIA:-0}" = "1" ]; then
+  case " $* " in *" --via "*)
+    printf '%s\n' "cheapshot: unknown option --via" "try: cheapshot --help" >&2; exit 2 ;;
   esac
 fi
 case " $* " in *" --text "*)
