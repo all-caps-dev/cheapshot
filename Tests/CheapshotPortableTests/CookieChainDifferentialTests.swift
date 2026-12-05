@@ -60,6 +60,17 @@ final class CookieChainDifferentialTests: XCTestCase {
                     lateMatcher: { CookieChainMainAF48CE4.scannerRanges(in: $0) })
     }
 
+    /// Swift: the builtins with the Cookie rule's late hits read by the frozen copy of main at
+    /// b86e4e0 (after #202, so with rule 15 and CHE-199), so `Redactor(rules: baseB86Rules)`
+    /// redacts exactly as that main did.
+    private static let baseB86Rules: [Rule] = Rule.builtin.map { r in
+        guard r.lateMatcher != nil else { return r }
+        return Rule(name: r.name, pattern: r.pattern, options: r.options, validator: r.validator,
+                    retryShorter: r.retryShorter, replacesCaptureGroup: r.replacesCaptureGroup,
+                    matcher: r.matcher, rescansValues: r.rescansValues,
+                    lateMatcher: { CookieChainMainB86E4E0.scannerRanges(in: $0) })
+    }
+
     /// Swift: one frozen copy to compare with: its two entry points and its whole redactor.
     private struct Oracle {
         let name: String
@@ -85,6 +96,14 @@ final class CookieChainDifferentialTests: XCTestCase {
     private static func newestOracle() -> Oracle {
         Oracle(name: "main af48ce4", scan: { CookieChainMainAF48CE4.scannerRanges(in: $0) },
                all: { CookieChainMainAF48CE4.ranges(in: $0) }, redactor: Redactor(rules: baseAFRules))
+    }
+
+    /// Swift: main at b86e4e0, the copy with rule 15 (and 15's JSON pass) in it, so rule 15f and
+    /// the CHE-327 changes are checked against the rule 15 they change (#196 bot review). Only
+    /// the JSON test checks it.
+    private static func rule15Oracle() -> Oracle {
+        Oracle(name: "main b86e4e0", scan: { CookieChainMainB86E4E0.scannerRanges(in: $0) },
+               all: { CookieChainMainB86E4E0.ranges(in: $0) }, redactor: Redactor(rules: baseB86Rules))
     }
 
     /// Swift: the first range of `inner` that no single range of `outer` holds whole, if any.
@@ -226,7 +245,8 @@ final class CookieChainDifferentialTests: XCTestCase {
     func testJSONValueNeverLessThanMain() throws {
         XCTAssertEqual(Rule.builtin.filter { $0.lateMatcher != nil }.count, 1)
         XCTAssertEqual(Self.baseAFRules.filter { $0.lateMatcher != nil }.count, 1)
-        let live = Redactor(), oracles = [Self.newestOracle()]
+        XCTAssertEqual(Self.baseB86Rules.filter { $0.lateMatcher != nil }.count, 1)
+        let live = Redactor(), oracles = [Self.newestOracle(), Self.rule15Oracle()]
         let token = try NSRegularExpression(pattern: #"\[[A-Z0-9_]+\]"#)
         let m = Self.m
 
