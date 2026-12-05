@@ -272,13 +272,15 @@ public enum CLI {
                                         "percent": s.percent, "path": l.url.path,
                                         "raw_runs": s.rawRuns, "passthroughs": s.passthroughs,
                                         // CS-89: the prompt_hook share apart from real savings.
-                                        "saved_real": s.savedReal, "saved_alongside": s.savedAlongside]
+                                        "saved_real": s.savedReal, "saved_alongside": s.savedAlongside,
+                                        // CHE-271: the rate over real lines only, for the status line and MCP.
+                                        "percent_real": s.percentReal]
                 if let days = days { o["window_days"] = days }
                 if byMode {
                     o["modes"] = try l.summaryByMode(days: days).map { m in
                         ["mode": m.mode, "runs": m.runs, "inputs": m.inputs, "image_tokens": m.imageTokens,
                          "text_tokens": m.textTokens, "saved": m.saved, "redactions": m.redactions,
-                         "percent": m.percent]
+                         "percent": m.percent, "saved_real": m.savedReal, "percent_real": m.percentReal]
                     }
                 }
                 if bySession {
@@ -287,7 +289,8 @@ public enum CLI {
                     o["sessions"] = try l.summaryBySession(days: days).map { m -> [String: Any] in
                         ["session": m.session.map { $0 as Any } ?? NSNull(), "runs": m.runs, "inputs": m.inputs,
                          "image_tokens": m.imageTokens, "text_tokens": m.textTokens, "saved": m.saved,
-                         "redactions": m.redactions, "percent": m.percent]
+                         "redactions": m.redactions, "percent": m.percent,
+                         "saved_real": m.savedReal, "percent_real": m.percentReal]
                     }
                 }
                 io.out(try Output.json(o))

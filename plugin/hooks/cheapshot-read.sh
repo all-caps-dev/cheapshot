@@ -868,8 +868,9 @@ fi
 cs_read() {
   # Flags an older binary may not know, dropped one at a time on its exact refusal: --via (before
   # the ledger via field, CHE-95), --all-rules (before 0.6.5) and --session (before the ledger
-  # session tag). Dropping --via or --session only costs the ledger line a tag; any other refusal
-  # is a failed run, and failed() keeps an image out.
+  # session tag). Dropping --via or --session only costs the ledger line a tag; a line with no via
+  # counts as a real saving, which is what a Read hook line is (CHE-271). Any other refusal is a
+  # failed run, and failed() keeps an image out.
   cs_via=read_hook cs_all=--all-rules cs_sess=$raw_sid
   while :; do
     if [ "$errf" = /dev/null ]; then

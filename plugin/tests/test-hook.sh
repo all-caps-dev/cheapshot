@@ -70,7 +70,7 @@ case "$reason" in *"$line") pass "reason ends with the savings line";; *) fail "
 # Fleet #290 item 3: the model is never told how to approve its own raw access.
 case "$reason" in *"cheapshot allow"*) fail "reason must not name cheapshot allow";; *) pass "reason does not name cheapshot allow";; esac
 grep -qF "$user_line" "$err" && pass "user savings line on stderr" || fail "user savings line on stderr"
-grep -q -- '--all-rules --session s1 --json --stats /tmp/shot.png' "$FAKE_LOG" && pass "binary called with --all-rules --session --json --stats" || fail "binary called with --all-rules --session --json --stats: $(cat "$FAKE_LOG")"
+grep -q -- '--via read_hook --all-rules --session s1 --json --stats /tmp/shot.png' "$FAKE_LOG" && pass "binary called with --all-rules --session --json --stats" || fail "binary called with --all-rules --session --json --stats: $(cat "$FAKE_LOG")"
 
 # 2b. the session id reaches the binary verbatim (not the sanitised marker form), and its absence
 # drops the flag entirely rather than passing an empty value the binary would have to guess about.
@@ -80,7 +80,7 @@ grep -q -- '--session 5b6f-UPPER.Case_id ' "$FAKE_LOG" && pass "session id passe
 fresh
 printf '{"hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"/tmp/shot.png"}}' | run_hook >/dev/null 2>&1
 grep -q -- '--session' "$FAKE_LOG" && fail "no session_id must not pass --session: $(cat "$FAKE_LOG")" || pass "no session_id means no --session"
-grep -q -- '--all-rules --json --stats /tmp/shot.png' "$FAKE_LOG" && pass "no session_id still runs normally" || fail "no session_id still runs normally: $(cat "$FAKE_LOG")"
+grep -q -- '--via read_hook --all-rules --json --stats /tmp/shot.png' "$FAKE_LOG" && pass "no session_id still runs normally" || fail "no session_id still runs normally: $(cat "$FAKE_LOG")"
 fresh
 input /tmp/shot.png "" '--raw' | run_hook >/dev/null 2>&1
 grep -q -- '--session' "$FAKE_LOG" && fail "a session id that looks like a flag is not passed: $(cat "$FAKE_LOG")" || pass "a session id that looks like a flag is not passed"
@@ -99,10 +99,11 @@ o=$(input /tmp/shot.png | FAKE_OLD=1 FAKE_NOSESSION=1 run_hook 2>/dev/null)
 denied "binary without --all-rules or --session, image"
 tail -n 1 "$FAKE_LOG" | grep -q -- '^--via read_hook --json --stats /tmp/shot.png$' && pass "both unknown flags dropped" || fail "both unknown flags dropped: $(cat "$FAKE_LOG")"
 # 2d (CHE-95). Every read is tagged --via read_hook, so the ledger can tell a Read hook saving
-# from a pasted image's text added alongside it.
+# from a pasted image's text added alongside it, and counts it as a real saving (CHE-271).
 fresh
 input /tmp/shot.png | run_hook >/dev/null 2>&1
 grep -qx -- '--via read_hook --all-rules --session s1 --json --stats /tmp/shot.png' "$FAKE_LOG" && pass "read passes --via read_hook" || fail "read passes --via read_hook: $(cat "$FAKE_LOG")"
+[ "$(grep -c -- '--via read_hook' "$FAKE_LOG")" = "$(grep -c . "$FAKE_LOG")" ] && pass "every binary call passes --via read_hook" || fail "every binary call passes --via read_hook: $(cat "$FAKE_LOG")"
 fresh
 input /tmp/report.pdf | run_hook >/dev/null 2>&1
 [ "$(grep -c -- '--json' "$FAKE_LOG")" = "$(grep -c -- '^--via read_hook ' "$FAKE_LOG")" ] && pass "every PDF run (probe and read) passes --via read_hook" || fail "PDF runs pass --via read_hook: $(cat "$FAKE_LOG")"
@@ -123,6 +124,10 @@ o=$(input /tmp/shot.png | FAKE_EXIT=2 FAKE_STDERR='cheapshot: --via takes read_h
 denied "--via refused another way"
 [ "$(grep -c -- '--json --stats' "$FAKE_LOG")" = 1 ] && pass "--via refused another way: not retried without it" || fail "--via refused another way: not retried without it: $(cat "$FAKE_LOG")"
 case "$(printf '%s' "$o" | jq -r '.systemMessage')" in "cheapshot: Done"*) fail "--via refused another way: a failure must not read as success: $o";; *) pass "--via refused another way: failure does not read as success";; esac
+# A PDF on a binary without --via: the probe and the read both retry without it.
+fresh
+o=$(input /tmp/report.pdf | FAKE_NOVIA=1 run_hook 2>/dev/null)
+grep -qx -- '--all-rules --session s1 --json --no-ledger --pages 1-1 /tmp/report.pdf' "$FAKE_LOG" && pass "binary without --via: PDF probe retried without it" || fail "binary without --via: PDF probe retried without it: $(cat "$FAKE_LOG")"
 # The user's line opens with a success word; the model's line is the old wording.
 fresh
 o=$(input /tmp/shot.png | run_hook 2>/dev/null)
@@ -366,7 +371,7 @@ grep -q -- '--pages 3-5 /tmp/report.pdf' "$FAKE_LOG" && pass "pages forwarded as
 fresh
 dec=$(input /tmp/report.pdf | FAKE_PAGES=5 run_hook 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision')
 [ "$dec" = deny ] && pass "5 page pdf is denied" || fail "5 page pdf is denied"
-grep -q -- '--all-rules --session s1 --json --no-ledger --pages 1-1 /tmp/report.pdf' "$FAKE_LOG" && pass "page count probed with --pages 1-1" || fail "page count probed: $(cat "$FAKE_LOG")"
+grep -q -- '--via read_hook --all-rules --session s1 --json --no-ledger --pages 1-1 /tmp/report.pdf' "$FAKE_LOG" && pass "page count probed with --pages 1-1" || fail "page count probed: $(cat "$FAKE_LOG")"
 fresh
 err=$(mktemp "$ROOT/err.XXXXXX")
 out=$(input /tmp/report.pdf | FAKE_PAGES=42 run_hook 2>"$err")
