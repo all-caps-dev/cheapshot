@@ -512,6 +512,7 @@ final class MarkupDecodeTests: XCTestCase {
         let pieces = MarkupDecode.separatedPieces(marks: 2)
         XCTAssertTrue(segs.absorb(pieces, marks: false, masked: "a[X]f"))
         XCTAssertEqual(segs.segments.map { String(String.UnicodeScalarView($0)) }, ["a[X]", "", "f"])
+        XCTAssertEqual(segs.swallowed, [0, 1])
         let moved = MarkupDecode.readerPieces(marks: 2, moving: [(0, 1)], joins: [])!
         XCTAssertEqual(segs.text(moved, marks: false), "a[X]f\n")
         XCTAssertFalse(segs.absorb(pieces, marks: true, masked: "zzz"))
@@ -529,6 +530,15 @@ final class MarkupDecodeTests: XCTestCase {
         XCTAssertFalse(out.text.contains("unter2secret"), out.text)
         XCTAssertFalse(out.text.contains("IOSF"), out.text)
         XCTAssertFalse(out.text.contains(Self.body), out.text)
+    }
+
+    /// Neon N1-1: a bookmark whose mark a mask covered stays in place, as on main, so a second
+    /// key split by a later bookmark is still masked once that bookmark moves out.
+    func testRTFBookmarkWithACoveredMarkStaysInPlace() {
+        let src = "{\\rtf1\\ansi AKIA{\\*\\bkmkstart IOSF\(Self.body) AKIA}IOSF{\\*\\bkmkstart _GoBack}{\\*\\bkmkend _GoBack}\(Self.body)\\par}"
+        let r = Redactor().redactMarkup(src, format: .rtf)
+        XCTAssertEqual(r.report.counts["AWS_KEY"], 2, r.text)
+        for fragment in ["AKIA", "IOSF", Self.body] { XCTAssertFalse(r.text.contains(fragment), r.text) }
     }
 
     func testRTFFootnoteAndCommentWithoutAKeyStayUnchanged() {

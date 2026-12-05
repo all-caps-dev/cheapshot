@@ -659,13 +659,13 @@ public enum MarkupDecode {
     // MARK: - RTF reader view (CHE-288)
 
     /// One piece of an RTF view built from the separated view: the text between two of its marks
-    /// (segment `k` is the text after mark `k - 1` and before mark `k`), a mark, or a line break.
-    enum ViewPiece: Equatable { case segment(Int), mark, newline }
+    /// (segment `k` is the text after mark `k - 1` and before mark `k`), mark `k`, or a line break.
+    enum ViewPiece: Equatable { case segment(Int), mark(Int), newline }
 
     /// The separated view as pieces: every segment, with a mark between each two.
     static func separatedPieces(marks: Int) -> [ViewPiece] {
         var pieces: [ViewPiece] = [.segment(0)]
-        for k in 0..<marks { pieces.append(.mark); pieces.append(.segment(k + 1)) }
+        for k in 0..<marks { pieces.append(.mark(k)); pieces.append(.segment(k + 1)) }
         return pieces
     }
 
@@ -689,11 +689,11 @@ public enum MarkupDecode {
         for k in 0..<marks {
             if inAside { aside.append(.segment(k)) } else { body.append(.segment(k)) }
             if opens.contains(k) {
-                inAside = true; aside.append(.newline); aside.append(.mark)
+                inAside = true; aside.append(.newline); aside.append(.mark(k))
             } else if closes.contains(k) {
-                inAside = false; aside.append(.mark)
+                inAside = false; aside.append(.mark(k))
             } else if !dropped.contains(k) {
-                if inAside { aside.append(.mark) } else { body.append(.mark) }
+                if inAside { aside.append(.mark(k)) } else { body.append(.mark(k)) }
             }
         }
         if inAside { aside.append(.segment(marks)) } else { body.append(.segment(marks)) }
@@ -706,6 +706,9 @@ public enum MarkupDecode {
     struct MarkedSegments {
         private(set) var segments: [[Unicode.Scalar]]
         let mark: Unicode.Scalar
+        /// The marks a mask has covered. A group with one of them stays in place in later views,
+        /// as the CHE-288 reader view kept a bookmark whose mark a mask swallowed (Neon N1-1).
+        private(set) var swallowed: Set<Int> = []
 
         /// Nil when `separated` does not hold exactly `marks` marks.
         init?(_ separated: String, mark: Unicode.Scalar, marks: Int) {
@@ -752,15 +755,21 @@ public enum MarkupDecode {
                 pos[x] = after
             }
             var next = segments
+            var gone = swallowed
             var c = 0, x = 0
             var last: Int? = nil
             for (piece, part) in zip(pieces, parts) {
+                let start = x
                 x += part.count
                 let hi = max(c, pos[x])
                 if case .segment(let k) = piece {
                     next[k] = Array(b[c..<hi]); c = hi; last = k
                 } else if Array(b[c..<hi]) == part {
                     c = hi     // the mark or line break, unmasked; otherwise it goes to the next segment
+                    // A mark left out of the view is covered when its place falls inside a mask.
+                    if case .mark(let k) = piece, part.isEmpty, map[start] == nil { gone.insert(k) }
+                } else if case .mark(let k) = piece {
+                    gone.insert(k)
                 }
             }
             if c < b.count {
@@ -768,6 +777,7 @@ public enum MarkupDecode {
                 next[k] += b[c...]
             }
             segments = next
+            swallowed = gone
             return true
         }
     }
@@ -935,12 +945,18 @@ extension Redactor {
         let separatedPieces = MarkupDecode.separatedPieces(marks: marks)
         if let masked = joinedMasked,
            !segments.absorb(separatedPieces, marks: false, masked: masked) { return (output, report) }
-        let anchorView = MarkupDecode.readerPieces(marks: marks, moving: anchors, joins: [])
-        var readerViews = [anchorView]
-        if let full = MarkupDecode.readerPieces(marks: marks, moving: bookmarks, joins: joins), full != anchorView {
-            readerViews.append(full)
+        // Groups with a mark a mask covered stay in place (Neon N1-1), so each view is built only
+        // once the masks before it are laid onto the segments.
+        func intact(_ groups: [(open: Int, close: Int)]) -> [(open: Int, close: Int)] {
+            groups.filter { !segments.swallowed.contains($0.open) && !segments.swallowed.contains($0.close) }
         }
-        for case let pieces? in readerViews {
+        var built: [[MarkupDecode.ViewPiece]] = []
+        for step in 0..<2 {
+            let view = step == 0
+                ? MarkupDecode.readerPieces(marks: marks, moving: intact(anchors), joins: [])
+                : MarkupDecode.readerPieces(marks: marks, moving: intact(bookmarks), joins: intact(joins))
+            guard let pieces = view, !built.contains(pieces) else { continue }
+            built.append(pieces)
             let withMarks = segments.text(pieces, marks: true)
             if let masked = found(withMarks) {
                 output = masked.replacingOccurrences(of: mark, with: "\n")
