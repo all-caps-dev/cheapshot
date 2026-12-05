@@ -919,44 +919,51 @@ extension Redactor {
     /// as the number of placeholders in the text.
     public func redactMarkup(_ input: String, format: MarkupDecode.Format) -> (text: String, report: RedactionReport) {
         let pass = redactMarkupViews(input, format: format)
+        // When the whole result fails the backstop, the split views run once more and make only
+        // the edits whose own stretch passes it, so one bad pair costs only its own mask, not every
+        // split view mask in the file (Claude bot review of #212). The backstop still checks that
+        // result, and the source pass's output stands when it fails too.
         if format == .rtf {
-            guard let split = rtfSplitViewEdits(pass.source, shown: pass.text) else { return (pass.text, pass.report) }
-            // The views after the separated one run again on the split view's masks; the source
-            // pass and every view count as in that run, plus the split views' own finds.
-            let again = redactMarkupViews(input, format: .rtf, separated: split.text)
             // The result is the separated view when the output was the joined one, so the words
             // of the source's views count too, where they hold nothing a view masked (Fable review).
-            guard again.text != pass.text, Self.showsNothingMasked(again.text, before: [pass.text, MarkupDecode.rtfText(pass.text),
-                                                                    MarkupDecode.rtfText(pass.text, separated: true)],
-                                                                   source: [pass.source, MarkupDecode.rtfText(pass.source),
-                                                                    MarkupDecode.rtfText(pass.source, separated: true)],
-                                                                   hidden: pass.hidden) else {
-                return (pass.text, pass.report)
+            let check = Self.maskCheck(before: [pass.text, MarkupDecode.rtfText(pass.text),
+                                                MarkupDecode.rtfText(pass.text, separated: true)],
+                                       source: [pass.source, MarkupDecode.rtfText(pass.source),
+                                                MarkupDecode.rtfText(pass.source, separated: true)],
+                                       hidden: pass.hidden)
+            for accept in [nil, check] {
+                guard let split = rtfSplitViewEdits(pass.source, shown: pass.text, accept: accept) else { break }
+                // The views after the separated one run again on the split view's masks; the source
+                // pass and every view count as in that run, plus the split views' own finds.
+                let again = redactMarkupViews(input, format: .rtf, separated: split.text)
+                guard again.text != pass.text else { break }
+                guard check([again.text])[0] else { continue }
+                var report = again.report
+                for (k, v) in split.counts { report.counts[k, default: 0] += v }
+                return (again.text, report)
             }
-            var report = again.report
-            for (k, v) in split.counts { report.counts[k, default: 0] += v }
-            return (again.text, report)
-        }
-        guard let split = splitViewEdits(pass.source, shown: pass.text) else {
             return (pass.text, pass.report)
         }
-        // The split views' masks are in the source now; the views run again on it. Their counts
-        // replace the first run's rendered counts, which counted finds the second run makes again.
-        let again = redactMarkupViews(split.text, format: .markup)
         // The result is read with its references decoded: the split views write a run back escaped
         // (a `"` as `&quot;`), and an entity name is not a word a reader sees (Fable review).
-        guard again.text != pass.text, Self.showsNothingMasked(MarkupDecode.decodeReferencesToFixedPoint(again.text),
-                                                               before: [pass.text, MarkupDecode.renderedText(pass.text),
-                                                                    MarkupDecode.decodeReferencesToFixedPoint(pass.text)],
-                                                               source: [pass.source, MarkupDecode.renderedText(pass.source),
-                                                                    MarkupDecode.decodeReferencesToFixedPoint(pass.source)],
-                                                               hidden: pass.hidden) else {
-            return (pass.text, pass.report)
+        let check = Self.maskCheck(before: [pass.text, MarkupDecode.renderedText(pass.text),
+                                            MarkupDecode.decodeReferencesToFixedPoint(pass.text)],
+                                   source: [pass.source, MarkupDecode.renderedText(pass.source),
+                                            MarkupDecode.decodeReferencesToFixedPoint(pass.source)],
+                                   hidden: pass.hidden)
+        for accept in [nil, check] {
+            guard let split = splitViewEdits(pass.source, shown: pass.text, accept: accept) else { break }
+            // The split views' masks are in the source now; the views run again on it. Their counts
+            // replace the first run's rendered counts, which counted finds the second run makes again.
+            let again = redactMarkupViews(split.text, format: .markup)
+            guard again.text != pass.text else { break }
+            guard check([MarkupDecode.decodeReferencesToFixedPoint(again.text)])[0] else { continue }
+            var report = pass.sourceReport
+            for (k, v) in split.counts { report.counts[k, default: 0] += v }
+            for (k, v) in again.report.counts { report.counts[k, default: 0] += v }
+            return (again.text, report)
         }
-        var report = pass.sourceReport
-        for (k, v) in split.counts { report.counts[k, default: 0] += v }
-        for (k, v) in again.report.counts { report.counts[k, default: 0] += v }
-        return (again.text, report)
+        return (pass.text, pass.report)
     }
 
     /// Whether `text`, the split views' result, shows nothing the texts `before` it (the views'
@@ -975,6 +982,15 @@ extension Redactor {
     /// spells it, while a word that only shares a few letters with a masked email does not.
     static func showsNothingMasked(_ text: String, before: [String], source: [String] = [],
                                    hidden: [[Unicode.Scalar]] = []) -> Bool {
+        maskCheck(before: before, source: source, hidden: hidden)([text])[0]
+    }
+
+    /// ``showsNothingMasked(_:before:source:hidden:)`` with its texts read once, for checking many
+    /// texts against the same views: the split views check each edit's own stretch with it when
+    /// the whole result fails (Claude bot review of #212). Each call answers a batch with one scan
+    /// of the views, so a pass with many edits stays linear.
+    static func maskCheck(before: [String], source: [String] = [],
+                          hidden: [[Unicode.Scalar]] = []) -> ([String]) -> [Bool] {
         func isWord(_ c: Unicode.Scalar) -> Bool { c.properties.isAlphabetic || c.properties.numericType != nil }
         /// Just past the `[NAME]` mask starting at `i`, or nil when none starts there.
         func maskEnd(_ t: [Unicode.Scalar], _ i: Int) -> Int? {
@@ -1021,17 +1037,32 @@ extension Redactor {
         let sourceHaystacks = source.map { Array($0.unicodeScalars) }
         var sourceWords = Set<[Unicode.Scalar]>()
         for h in sourceHaystacks { for w in words(h) { sourceWords.insert(w.word) } }
-        var glued: [[Unicode.Scalar]] = []
-        for w in words(Array(text.unicodeScalars)) where w.word.count >= 4 && !known.contains(w.word) {
-            if sourceWords.contains(w.word) && !holdsHidden(w.word) { continue }
-            guard w.glued else { return false }
-            glued.append(w.word)
+        return { texts in
+            // Each text's glued words, or nil when a word standing alone already fails it.
+            var asks: [[[Unicode.Scalar]]?] = []
+            var index: [[Unicode.Scalar]: Int] = [:], pieces: [[Unicode.Scalar]] = []
+            for text in texts {
+                var glued: [[Unicode.Scalar]]? = []
+                for w in words(Array(text.unicodeScalars)) where w.word.count >= 4 && !known.contains(w.word) {
+                    if sourceWords.contains(w.word) && !holdsHidden(w.word) { continue }
+                    guard w.glued else { glued = nil; break }
+                    glued?.append(w.word)
+                }
+                for w in glued ?? [] where index[w] == nil { index[w] = pieces.count; pieces.append(w) }
+                asks.append(glued)
+            }
+            // Past containsEach's distinct lengths the rest would count as found; fail safe instead.
+            guard Set(pieces.map(\.count)).count <= 32 else { return asks.map { $0?.isEmpty == true } }
+            let inBefore = pieces.isEmpty ? [] : Self.containsEach(pieces, in: haystacks)
+            let inSource = pieces.isEmpty ? [] : Self.containsEach(pieces, in: sourceHaystacks)
+            return asks.map { glued in
+                guard let glued else { return false }
+                return glued.allSatisfy {
+                    let i = index[$0]!
+                    return inBefore[i] || (inSource[i] && !holdsHidden($0))
+                }
+            }
         }
-        // Past containsEach's distinct lengths the rest would count as found; fail safe instead.
-        guard Set(glued.map(\.count)).count <= 32 else { return false }
-        let inBefore = Self.containsEach(glued, in: haystacks)
-        let inSource = Self.containsEach(glued, in: sourceHaystacks)
-        return glued.indices.allSatisfy { inBefore[$0] || (inSource[$0] && !holdsHidden(glued[$0])) }
     }
 
     /// The source pass and the decoded views of ``redactMarkup(_:format:)``, without the split
@@ -1117,7 +1148,13 @@ extension Redactor {
     /// first noncharacter from ``MarkupDecode/groupMark`` (U+FDD0 to U+FDEF) that neither the
     /// source nor its text holds, so a mark the source spells (`\u-560`) never cuts a run where no
     /// group is; skipped when they hold all 32.
-    func rtfSplitViewEdits(_ source: String, shown: String) -> (text: String, counts: [String: Int])? {
+    ///
+    /// With `accept`, an edit is made only when `accept` passes the text it leaves around the pair:
+    /// the pair's new text, with the word that ends the run before and the word that starts the
+    /// run after where they meet it word to word, the only text an edit can glue to its mask. ``redactMarkup(_:format:)`` passes it when the whole result failed its
+    /// backstop, so one bad pair costs only its own mask (Claude bot review of #212).
+    func rtfSplitViewEdits(_ source: String, shown: String,
+                           accept: (([String]) -> [Bool])? = nil) -> (text: String, counts: [String: Int])? {
         let mark = MarkupDecode.viewBreak, markScalar = mark.unicodeScalars.first!
         let used = Set(source.unicodeScalars).union(MarkupDecode.rtfView(source, separated: true, breakMark: mark).text.unicodeScalars)
         guard let groupScalar = (0xFDD0...0xFDEF as ClosedRange<UInt32>).lazy.compactMap({ Unicode.Scalar($0) })
@@ -1175,8 +1212,28 @@ extension Redactor {
             }
             // New only when the output above still shows the piece; one scan for the whole pass.
             let shownNow = Self.containsEach(found.map(\.edit.piece), in: haystacks)
+            /// Whether runs `k - 1` and `k` meet word to word.
+            func meets(_ k: Int) -> Bool {
+                k > 0 && k < units.count && !MarkupDecode.isMarkupSpace(t[units[k - 1].upperBound - 1])
+                    && !MarkupDecode.isMarkupSpace(t[units[k].lowerBound])
+            }
+            var keep = shownNow
+            if let accept {
+                // One batch for the pass: the text each edit leaves around its pair.
+                let asked = found.indices.filter { shownNow[$0] }
+                let answers = accept(asked.map { i in
+                    let f = found[i]
+                    let a = f.segment[0], b = f.segment[f.segment.count - 1]
+                    var around: [Unicode.Scalar] = [" "] + (meets(a) ? Self.wordAtEnd(Array(t[units[a - 1]])) : [])
+                    around += f.edit.first ?? Array(t[units[a]])
+                    around += f.edit.second ?? Array(t[units[b]])
+                    around += (meets(b + 1) ? Self.wordAtStart(Array(t[units[b + 1]])) : []) + [" "]
+                    return String(String.UnicodeScalarView(around))
+                })
+                for (n, i) in asked.enumerated() { keep[i] = answers[n] }
+            }
             var edits: [(range: Range<Int>, text: [Unicode.Scalar])] = []
-            for (i, f) in found.enumerated() where shownNow[i] {
+            for (i, f) in found.enumerated() where keep[i] {
                 for (k, v) in f.counts { counts[k, default: 0] += v }
                 if let text = f.edit.first { edits.append((units[f.segment[0]], text)) }
                 if let text = f.edit.second { edits.append((units[f.segment[1]], text)) }
@@ -1202,7 +1259,9 @@ extension Redactor {
     /// source (``Redactor/splitPairEdit(_:_:cutAt:)``), written so it cannot add a tag or end an
     /// attribute value. Tags and comments stay. A pair the views before already masked is left
     /// as they wrote it.
-    private func splitViewEdits(_ source: String, shown: String) -> (text: String, counts: [String: Int])? {
+    /// `accept` works as it does for ``rtfSplitViewEdits(_:shown:accept:)``, on the runs' text.
+    private func splitViewEdits(_ source: String, shown: String,
+                                accept: (([String]) -> [Bool])? = nil) -> (text: String, counts: [String: Int])? {
         let mark = MarkupDecode.viewBreak
         let haystacks = [Array(shown.unicodeScalars), Array(MarkupDecode.decodeReferencesToFixedPoint(shown).unicodeScalars)]
         var text = source
@@ -1253,8 +1312,28 @@ extension Redactor {
             }
             // New only when the output above still shows the piece; one scan for the whole pass.
             let shownNow = Self.containsEach(found.map(\.edit.piece), in: haystacks)
+            /// Whether runs `k - 1` and `k` meet word to word.
+            func meets(_ k: Int) -> Bool {
+                k > 0 && k < units.count && !MarkupDecode.isMarkupSpace(units[k - 1].text.unicodeScalars.last ?? " ")
+                    && !MarkupDecode.isMarkupSpace(units[k].text.unicodeScalars.first ?? " ")
+            }
+            var keep = shownNow
+            if let accept {
+                // One batch for the pass: the text each edit leaves around its pair.
+                let asked = found.indices.filter { shownNow[$0] }
+                let answers = accept(asked.map { i in
+                    let f = found[i]
+                    let a = f.segment[0], b = f.segment[f.segment.count - 1]
+                    var around: [Unicode.Scalar] = [" "] + (meets(a) ? Self.wordAtEnd(Array(units[a - 1].text.unicodeScalars)) : [])
+                    around += f.edit.first ?? Array(units[a].text.unicodeScalars)
+                    if f.segment.count == 2 { around += f.edit.second ?? Array(units[b].text.unicodeScalars) }
+                    around += (meets(b + 1) ? Self.wordAtStart(Array(units[b + 1].text.unicodeScalars)) : []) + [" "]
+                    return String(String.UnicodeScalarView(around))
+                })
+                for (n, i) in asked.enumerated() { keep[i] = answers[n] }
+            }
             var edits: [(range: Range<Int>, text: [Unicode.Scalar])] = []
-            for (i, f) in found.enumerated() where shownNow[i] {
+            for (i, f) in found.enumerated() where keep[i] {
                 for (k, v) in f.counts { counts[k, default: 0] += v }
                 if let new = f.edit.first { edits.append((units[f.segment[0]].range, escaped(new))) }
                 if f.segment.count == 2, let new = f.edit.second { edits.append((units[f.segment[1]].range, escaped(new))) }
@@ -1264,6 +1343,21 @@ extension Redactor {
             text = String(String.UnicodeScalarView(Self.applying(edits, to: Array(text.unicodeScalars))))
         }
         return counts.isEmpty ? nil : (text, counts)
+    }
+
+    /// The letters and digits at the end of `s` (as ``showsNothingMasked(_:before:source:hidden:)``
+    /// reads a word), for the text an edit leaves beside the run before.
+    static func wordAtEnd(_ s: [Unicode.Scalar]) -> [Unicode.Scalar] {
+        var i = s.count
+        while i > 0, s[i - 1].properties.isAlphabetic || s[i - 1].properties.numericType != nil { i -= 1 }
+        return Array(s[i...])
+    }
+
+    /// The letters and digits at the start of `s`, for the text an edit leaves beside the run after.
+    static func wordAtStart(_ s: [Unicode.Scalar]) -> [Unicode.Scalar] {
+        var i = 0
+        while i < s.count, s[i].properties.isAlphabetic || s[i].properties.numericType != nil { i += 1 }
+        return Array(s[..<i])
     }
 
     /// What a split view writes back for a pair of runs whose text `s` (its first `cutAt` scalars

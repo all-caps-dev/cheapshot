@@ -299,6 +299,14 @@ final class MarkupDecodeTests: XCTestCase {
         return Date().timeIntervalSince(start)
     }
     private static let linearBound = 3.0
+    /// The split-view timing cases run the whole redactor on 2,000 to 5,000 pairs, and the Windows
+    /// runner took 3.1 s for one that macOS reads in about 1 s (PR #212). A quadratic pass takes
+    /// minutes at these sizes, so the Windows cap still catches one.
+    #if os(Windows)
+    private static let splitBound = 10.0
+    #else
+    private static let splitBound = linearBound
+    #endif
 
     /// Every `<!--` with no closer anywhere after it: only the opener goes, and finding that out
     /// takes one scan, not one per opener.
@@ -575,7 +583,7 @@ final class MarkupDecodeTests: XCTestCase {
             var out = ""
             let t = seconds { out = Redactor().redactMarkup(src, format: format).text }
             XCTAssertFalse(out.contains(Self.body), "leaks in \(format)")
-            XCTAssertLessThan(t, Self.linearBound, "\(n) masked keys in \(format) took \(t) s")
+            XCTAssertLessThan(t, Self.splitBound, "\(n) masked keys in \(format) took \(t) s")
         }
     }
 
@@ -659,5 +667,37 @@ final class MarkupDecodeTests: XCTestCase {
         XCTAssertTrue(Redactor.showsNothingMasked("span x [AWS_KEY]", before: ["[AWS_KEY] x"],
                                                   source: ["<span>x</span> AKIA IOSF\(Self.body)"],
                                                   hidden: [Array("AKIAIOSF\(Self.body)".unicodeScalars)]))
+    }
+
+    /// Claude bot review of #212: a split edit the backstop rejects costs only its own mask. A
+    /// token a later view masked whole (`ghp_user` with a key glued on) used to make the backstop
+    /// drop every split edit in the file, so an unrelated glued key showed again.
+    func testRejectedSplitEditKeepsTheOtherMasks() {
+        let cases: [(String, MarkupDecode.Format)] = [
+            ("{\\rtf1\\ansi ghp_user{\\b AKIA}IOSF\(Self.body)\\par ID{\\b AKIA}IOSF\(Self.body)\\par}", .rtf),
+            ("<p>ghp_user<i>AKIA</i>IOSF\(Self.body)</p>\n<p><span>ID</span>AKIA<b></b>IOSF\(Self.body)</p>", .markup),
+        ]
+        for (src, format) in cases {
+            let out = Redactor().redactMarkup(src, format: format).text
+            XCTAssertFalse(out.contains("IOSF\(Self.body)"), "leaks in \(format): \(out)")
+            // The token the later view masked whole stays masked: no piece of it comes back.
+            XCTAssertFalse(out.contains("user"), "unmasks in \(format): \(out)")
+            XCTAssertTrue(out.contains("[AWS_KEY]"), "no key mask in \(format): \(out)")
+        }
+        // Each edit is checked on its own only after the whole result fails, and in about the time
+        // the views take, with many pairs to reject.
+        let n = 2_000
+        let many: [(String, MarkupDecode.Format)] = [
+            ("{\\rtf1\\ansi " + String(repeating: "ghp_user{\\b AKIA}IOSF\(Self.body)\\par ", count: n)
+             + "ID{\\b AKIA}IOSF\(Self.body)\\par}", .rtf),
+            (String(repeating: "<p>ghp_user<i>AKIA</i>IOSF\(Self.body)</p>\n", count: n)
+             + "<p><span>ID</span>AKIA<b></b>IOSF\(Self.body)</p>", .markup),
+        ]
+        for (src, format) in many {
+            var out = ""
+            let t = seconds { out = Redactor().redactMarkup(src, format: format).text }
+            XCTAssertFalse(out.contains("IDAKIA"), "leaks in \(format)")
+            XCTAssertLessThan(t, Self.splitBound, "\(n) rejected pairs in \(format) took \(t) s")
+        }
     }
 }
