@@ -1,2 +1,2 @@
-# 27 on macOS, but testRealImageIOEncodesStripCleanly is #if canImport(ImageIO), so 26.
-26
+# 29 on macOS (CHE-425 and CHE-416 added 2), but testRealImageIOEncodesStripCleanly is #if canImport(ImageIO), so 28.
+28
