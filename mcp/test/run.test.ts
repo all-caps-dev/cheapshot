@@ -381,7 +381,31 @@ test("run: a child that outlives a timed-out binary is killed before its TMPDIR 
   // so read the process state and count a zombie (Z) or a missing process as gone.
   const { execFileSync } = await import("node:child_process");
   let stat = "";
-  try { stat = execFileSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).trim(); } catch { stat = ""; }
+  try { stat = execFileSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).trim(); }
+  catch { try { process.kill(pid, 0); stat = "?"; } catch { stat = ""; } }   // ps failed: fall back to kill(pid, 0)
+  const alive = stat.length > 0 && !stat.startsWith("Z");
+  if (alive) { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } }
+  assert.equal(alive, false, "the child kept running after the run ended");
+  assert.ok(!fs.existsSync(given), "the run's TMPDIR was left behind");
+});
+
+test("run: a child that outlives a binary that crashed on its own is killed before its TMPDIR is removed", async () => {
+  const fs = await import("node:fs");
+  // cheapshot exits 1 partway through a video with no timeout; its ffmpeg-like child keeps writing.
+  const { bin, seen, dir } = await tmpdirFake(
+    `( trap '' TERM; i=0; while :; do i=$((i+1)); true > "$TMPDIR/cheapshot-frames/f_$i.jpg" 2>/dev/null; sleep 0.01; done ) >/dev/null 2>&1 &\necho $! > "$(dirname "$0")/child.pid"\nsleep 0.1\nexit 1`);
+  process.env.CHEAPSHOT_BIN = bin;
+  const r = await runCheapshot(["--json", "/tmp/shot.png"]);
+  assert.equal(r.code, 1);
+  const given = fs.readFileSync(seen, "utf8");
+  const pid = Number(fs.readFileSync(path.join(dir, "child.pid"), "utf8").trim());
+  await new Promise((done) => setTimeout(done, 100));
+  // kill(pid, 0) also succeeds on a zombie, which a container whose PID 1 never reaps can leave,
+  // so read the process state and count a zombie (Z) or a missing process as gone.
+  const { execFileSync } = await import("node:child_process");
+  let stat = "";
+  try { stat = execFileSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).trim(); }
+  catch { try { process.kill(pid, 0); stat = "?"; } catch { stat = ""; } }   // ps failed: fall back to kill(pid, 0)
   const alive = stat.length > 0 && !stat.startsWith("Z");
   if (alive) { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } }
   assert.equal(alive, false, "the child kept running after the run ended");
