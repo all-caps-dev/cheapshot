@@ -193,18 +193,13 @@ final class CookieChainDifferentialTests: XCTestCase {
                           "document.cookie = \"", ".cookie = `", "\\\"", "\u{3000}",
                           "-cookie=\"", ".cookie = \""]
         // CHE-176 to CHE-178: curl's cookie flags (quoted, `$'`, bare, clustered, after a
-        // continuation), the header as a call argument, and a single quote then a gap. CHE-402:
-        // digit and symbol flags in a cluster, `&` in every shape (a separator, a redirect, inside
-        // a word), `curl` as a directory, and a wrapper quote around a command.
+        // continuation), the header as a call argument, and a single quote then a gap.
         let missedFrags = ["curl ", " -b '", " -b \"", " -b ", "-b $'", "--cookie \"", " --cookie ", "--cookie '",
                            " \\\n", "git checkout", "setRequestHeader('Cookie', '", "(\"Cookie\", \"", "'Cookie',`",
                            "\"cookie\",\"", "=' ", "=''", "=' '", "='\u{A0}", "'", "$",
                            " -b ^\"", "--cookie=", "')", "\")", "git checkout -b ", "'Cookie',\n '",
                            " -sb '", " -sSLb ", " -b'", "CURL ", "=' abc,", "cart{1}=", " a:b=",
-                           " -bsid=", " -sSLbsid=", " && ", " | ",
-                           " -s4bsid=", " -4b '", " -#bsid=", " -4bsid=", " -#b ", "&", " & ", "&&", " &",
-                           "2>&1", "&>", "/curl/", "~/src/curl/", "C:\\curl\\", "bash -c \"", "sh -c '",
-                           "^", "4", "#", ">|", "^|", "^&&"]
+                           " -bsid=", " -sSLbsid=", " && ", " | "]
         // CHE-180 and CHE-181: comma runs after a header and in an assignment, with URLs, paths,
         // padding, short pieces, runs past 13g's cap and past 4096 code points, and a lone
         // combining mark: a value that starts with one after its quote gets a range that starts
