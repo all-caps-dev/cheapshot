@@ -64,7 +64,10 @@ jobs:
         run: scripts/check-redact-portable-tests.sh
       - name: Universal release build and gate
         run: make build check
+      # brew style needs write access to Homebrew; only a self-hosted runner may skip it (see the script).
       - name: Homebrew formula check
+        env:
+          CHEAPSHOT_BREW_STYLE_OPTIONAL: ${{ runner.environment == 'self-hosted' }}
         run: scripts/check-formula.sh
       # The only end-to-end proof of mask plus the plugin's Read hook plus the metadata strip, run
       # on the universal binary just built (audit P1 #7: the script sat unrun, mode 644). Chrome and
