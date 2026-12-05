@@ -9,7 +9,7 @@
 // requests the whole budget for the same reason; the CLI tests read through the product's 25 s
 // budget, which stays as it is, so they warm first instead.
 //
-// `ensure()` runs `WarmUp.run()` once per process, on the warm-up's own 60 s budget
+// `ensure()` waits for a free gate, runs `WarmUp.run()` once per process, on the warm-up's own 60 s budget
 // (`OCR.warmBudget`, built-in image only), then waits up to 120 s for any request an earlier test
 // abandoned, as OCRBandingTests' setUp does, so each test starts on a free gate. A warm-up that
 // fails is not a test failure: the tests then run and fail with their own errors.
@@ -30,7 +30,12 @@ enum VisionWarmUp {
 
     /// Call from setUp of a test class whose tests reach real Vision through the CLI.
     static func ensure() {
+        waitForFreeGate()  // a stuck gate refuses the warm-up, which would spend its one try
         _ = warmed
+        waitForFreeGate()  // a warm-up that outran its own budget leaves its request behind
+    }
+
+    private static func waitForFreeGate() {
         let t0 = Date()
         while VisionGate.shared.stuck > 0 && Date().timeIntervalSince(t0) < 120 {
             Thread.sleep(forTimeInterval: 0.5)

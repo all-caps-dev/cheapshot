@@ -11,6 +11,7 @@ final class LedgerViaTests: XCTestCase {
     var tmp: URL!
 
     override func setUpWithError() throws {
+        VisionWarmUp.ensure()  // cold macOS 27 Vision outlasts the 25 s read budget (CHE-361)
         tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("ledger-via-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
     }
