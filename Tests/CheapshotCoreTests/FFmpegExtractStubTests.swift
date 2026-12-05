@@ -69,6 +69,78 @@ final class FFmpegExtractStubTests: XCTestCase {
         XCTAssertEqual(recorded, expected)
     }
 
+    /// CHE-412: `Double("nan")` and `Double("inf")` parse, so a `pts_time:nan` or `inf` line used
+    /// to become a frame time that trapped `VideoTranscriber.stamp`. A non-finite pts is dropped
+    /// like an unparseable one (`N/A`), and the index-seconds fallback covers its frame.
+    func testNonFinitePtsTimeIsRejected() throws {
+        let stub = try makeStub("""
+        #!/bin/sh
+        for last; do :; done
+        d=$(dirname "$last")
+        : > "$d/f_00001.jpg"
+        : > "$d/f_00002.jpg"
+        : > "$d/f_00003.jpg"
+        printf 'frame:0 pts:0 pts_time:0\\n'
+        printf 'frame:1 pts:0 pts_time:nan\\n'
+        printf 'frame:2 pts:0 pts_time:inf\\n'
+        printf 'frame:3 pts:0 pts_time:-inf\\n'
+        """)
+        let source = FFmpegFrameSource(sceneThreshold: 0.3, warn: { _ in })
+        let frames = try source.extract(ffmpeg: stub.path, video: URL(fileURLWithPath: "/v.mp4"),
+                                        into: tmp, maxFrames: 7)
+        XCTAssertEqual(frames.map { $0.0 }, [0, 1, 2])
+        XCTAssertTrue(frames.allSatisfy { $0.0.isFinite })
+    }
+
+    /// A bad pts line in the middle keeps its slot, so later frames keep their own measured
+    /// times instead of shifting onto a neighbour's (CHE-412 pre-push review). The gap takes the
+    /// previous measured time, so times never run backwards (frames are picked by scene change,
+    /// so an index is not seconds); a leading gap takes 0.
+    func testBadPtsInMiddleKeepsLaterFramesAligned() throws {
+        let stub = try makeStub("""
+        #!/bin/sh
+        for last; do :; done
+        d=$(dirname "$last")
+        : > "$d/f_00001.jpg"
+        : > "$d/f_00002.jpg"
+        : > "$d/f_00003.jpg"
+        : > "$d/f_00004.jpg"
+        : > "$d/f_00005.jpg"
+        printf 'frame:0 pts:0 pts_time:N/A\\n'
+        printf 'frame:1 pts:0 pts_time:10\\n'
+        printf 'frame:2 pts:0 pts_time:40\\n'
+        printf 'frame:3 pts:0 pts_time:nan\\n'
+        printf 'frame:4 pts:0 pts_time:90\\n'
+        """)
+        var warnings: [String] = []
+        let source = FFmpegFrameSource(sceneThreshold: 0.3, warn: { warnings.append($0) })
+        let frames = try source.extract(ffmpeg: stub.path, video: URL(fileURLWithPath: "/v.mp4"),
+                                        into: tmp, maxFrames: 7)
+        XCTAssertEqual(frames.map { $0.0 }, [0, 10, 40, 40, 90])
+        XCTAssertEqual(warnings, ["cheapshot: 2 of 5 frames have no readable timestamp from ffmpeg; each takes the previous frame's time, or its index after the last timed frame"])
+    }
+
+    /// Frames after the last measured pts fall back to their index, but never earlier than the
+    /// last measured time (CHE-412 second review): `10, 40` over four files used to give
+    /// `[10, 40, 2, 3]`.
+    func testTrailingFramesNeverRunBackwards() throws {
+        let stub = try makeStub("""
+        #!/bin/sh
+        for last; do :; done
+        d=$(dirname "$last")
+        : > "$d/f_00001.jpg"
+        : > "$d/f_00002.jpg"
+        : > "$d/f_00003.jpg"
+        : > "$d/f_00004.jpg"
+        printf 'frame:0 pts:0 pts_time:10\\n'
+        printf 'frame:1 pts:0 pts_time:40\\n'
+        """)
+        let source = FFmpegFrameSource(sceneThreshold: 0.3, warn: { _ in })
+        let frames = try source.extract(ffmpeg: stub.path, video: URL(fileURLWithPath: "/v.mp4"),
+                                        into: tmp, maxFrames: 7)
+        XCTAssertEqual(frames.map { $0.0 }, [10, 40, 40, 40])
+    }
+
     func testNonZeroExitKeepsLastSixStderrLines() throws {
         let stub = try makeStub("""
         #!/bin/sh

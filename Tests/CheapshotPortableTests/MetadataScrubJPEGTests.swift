@@ -85,6 +85,9 @@ private enum J {
     static func sof(_ marker: UInt8 = 0xC0) -> [UInt8] { seg(marker, [8, 0, 16, 0, 16, 1, 1, 0x11, 0]) }
     /// A scan header with one component: Ns 1, length 6 + 2 * Ns = 8.
     static let sos = seg(0xDA, [1, 1, 0x00, 0, 63, 0])
+    /// The same under SOF2: a progressive DC first scan, Ss = Se = 0 (CHE-425: a progressive DC
+    /// scan with Se 63 is refused). Same length as `sos`, so offsets built from `sos.count` hold.
+    static let sosDC = seg(0xDA, [1, 1, 0x00, 0, 0, 0])
     /// Entropy data with a stuffed byte (FF 00) and a restart marker (FF D3), both of which are
     /// data inside a scan and must not end it.
     static let scan: [UInt8] = [0x12, 0x34, 0xFF, 0x00, 0x56, 0xFF, 0xD3, 0x78, 0x9A]
@@ -107,7 +110,7 @@ private enum J {
         var b = soi + jfif() + exif + app13 + icc + sof(0xC2) + dhtFourSegments + dqt + dqtOne
         for n in 1...10 {
             if n == 6 || n == 8 { b += dht2 }
-            b += sos + scan
+            b += sosDC + scan
         }
         return b + eoi
     }
@@ -130,14 +133,14 @@ private enum J {
             soi + jfif() + [0xFF, 0xFF, 0xFF] + body,                                 // fills, nothing else
             soi + jfif() + dqt + sof() + dht + sos + scan + [0xFF] + eoi,             // a fill inside the scan
             soi + sof() + sos + [0x01, 0xFF, 0xFF, 0xFF, 0xD9],
-            soi + jfif() + dqt + dri + sof(0xC2) + dht + sos + scan + com + sos + scan2 + eoi,
-            soi + jfif() + dqt + dri + sof(0xC2) + dht + sos + scan + dht2 + sos + scan2 + sos + scan3 + eoi,
+            soi + jfif() + dqt + dri + sof(0xC2) + dht + sosDC + scan + com + sosDC + scan2 + eoi,
+            soi + jfif() + dqt + dri + sof(0xC2) + dht + sosDC + scan + dht2 + sosDC + scan2 + sosDC + scan3 + eoi,
             soi + exif + jfif() + jfif() + body,                                      // late JFIF
             soi + jfif() + dqt + sof() + icc + dht + sos + scan + eoi,                // late ICC
             soi + jfif() + dqtTwo + dqtID2 + sof() + dhtTwo + sos + scan + eoi,
             soi + jfif() + dqtFour + sof() + dhtEight + sos + scan + eoi,             // the per-segment maximums
             soi + dqt + sof(0xC0) + dht + sos + scan + eoi,
-            soi + dqt + sof(0xC2) + dht + sos + scan + eoi,
+            soi + dqt + sof(0xC2) + dht + sosDC + scan + eoi,
         ]
     }
 }
@@ -340,8 +343,8 @@ final class MetadataScrubJPEGTests: XCTestCase {
     // and segments between scans round-trips, minus only the dropped segments.
     func testMultiScanFileRoundTrips() {
         func progressive(_ between: [UInt8]) -> [UInt8] {
-            J.soi + J.jfif() + J.dqt + J.dri + J.sof(0xC2) + J.dht + J.sos + J.scan
-                + J.dht2 + J.sos + J.scan2 + between + J.sos + J.scan3 + J.eoi
+            J.soi + J.jfif() + J.dqt + J.dri + J.sof(0xC2) + J.dht + J.sosDC + J.scan
+                + J.dht2 + J.sosDC + J.scan2 + between + J.sosDC + J.scan3 + J.eoi
         }
         let input = progressive(J.com + J.exif)
         let golden = progressive([])
@@ -368,8 +371,8 @@ final class MetadataScrubJPEGTests: XCTestCase {
             XCTAssertFalse(S.check(Data(bytes)).isEmpty)
         }
         // Between two scans as well.
-        let firstScan = head + J.dqt + J.sof(0xC2) + J.dht + J.sos + J.scan
-        let between = firstScan + J.seg(0xDC, [0, 1]) + J.sos + J.scan2 + J.eoi
+        let firstScan = head + J.dqt + J.sof(0xC2) + J.dht + J.sosDC + J.scan
+        let between = firstScan + J.seg(0xDC, [0, 1]) + J.sosDC + J.scan2 + J.eoi
         assertThrows(between, .unsupportedMarker(0xDC, offset: firstScan.count), "DNL between scans")
     }
 
@@ -505,7 +508,7 @@ final class MetadataScrubJPEGTests: XCTestCase {
         }
         // A DHT pair may be defined again after a scan (progressive files redefine DHT between
         // scans), and the per-segment maximums pass. File-wide limits: testTableTotalsAreBounded.
-        let redefined = J.soi + J.jfif() + J.dqt + J.sof(0xC2) + J.dht + J.sos + J.scan + J.dht + J.sos + J.scan2 + J.eoi
+        let redefined = J.soi + J.jfif() + J.dqt + J.sof(0xC2) + J.dht + J.sosDC + J.scan + J.dht + J.sosDC + J.scan2 + J.eoi
         XCTAssertEqual(stripped(redefined), redefined)
         let maximums = J.soi + J.jfif() + J.dqtFour + J.sof() + J.dhtEight + J.sos + J.scan + J.eoi
         XCTAssertEqual(stripped(maximums), maximums)
@@ -552,7 +555,7 @@ final class MetadataScrubJPEGTests: XCTestCase {
         assertThrows(head + J.dqt + J.dqt + tail, .malformed(offset: head.count + J.dqt.count), "DQT id 0 twice")
         let afterFrame = head + J.dqt + J.sof() + J.dqt + J.dht + J.sos + J.scan + J.eoi
         assertThrows(afterFrame, .malformed(offset: head.count + J.dqt.count + J.sof().count), "DQT id 0 again after SOF")
-        let betweenScans = head + J.dqt + J.sof(0xC2) + J.dht + J.sos + J.scan + J.dqt + J.sos + J.scan2 + J.eoi
+        let betweenScans = head + J.dqt + J.sof(0xC2) + J.dht + J.sosDC + J.scan + J.dqt + J.sosDC + J.scan2 + J.eoi
         assertThrows(betweenScans, .malformed(offset: head.count + J.dqt.count + J.sof().count + J.dht.count
                                                   + J.sos.count + J.scan.count), "DQT id 0 again between scans")
 
@@ -568,7 +571,7 @@ final class MetadataScrubJPEGTests: XCTestCase {
 
         // DHT per file: one table before each of 12 scans passes; a 13th table throws.
         func scans(_ n: Int) -> [UInt8] {
-            head + J.dqt + J.sof(0xC2) + (0..<n).flatMap { _ in J.dht + J.sos + J.scan } + J.eoi
+            head + J.dqt + J.sof(0xC2) + (0..<n).flatMap { _ in J.dht + J.sosDC + J.scan } + J.eoi
         }
         XCTAssertEqual(S.maxDHTTables, 12)
         XCTAssertEqual(stripped(scans(12)), scans(12))
@@ -576,9 +579,9 @@ final class MetadataScrubJPEGTests: XCTestCase {
         let thirteenth = head.count + J.dqt.count + J.sof().count + 12 * (J.dht.count + J.sos.count + J.scan.count)
         assertThrows(scans(13), .malformed(offset: thirteenth), "13 DHT tables in one file")
         // The bound counts tables, not segments: eight then four tables is 12, one more throws.
-        let wide = head + J.dqt + J.sof(0xC2) + J.dhtEight + J.sos + J.scan
+        let wide = head + J.dqt + J.sof(0xC2) + J.dhtEight + J.sosDC + J.scan
             + J.seg(0xC4, [0x00, 0x01, 0x10, 0x11].flatMap { [$0, 1] + [UInt8](repeating: 0, count: 15) + [0x00] })
-            + J.sos + J.scan2
+            + J.sosDC + J.scan2
         XCTAssertNotNil(stripped(wide + J.eoi))
         assertThrows(wide + dhtSeg(0x00) + J.sos + J.scan3 + J.eoi, .malformed(offset: wide.count), "12 + 1 DHT tables")
 
@@ -717,6 +720,20 @@ final class MetadataScrubJPEGTests: XCTestCase {
         XCTAssertThrowsError(try S.strip(Data([0x89, 0x50, 0x4E, 0x47]), keepingICC: false))
     }
 
+    // CHE-416: check(keepingICC: false) is the check for strip(keepingICC: false)'s output. The
+    // one whole profile plain check accepts is a .segment at its APP2; anything else is judged as
+    // plain check judges it, and keepingICC: true is plain check.
+    func testCheckRefusingICCReportsTheKeptProfile() {
+        let withICC = J.jpeg([J.jfif(), J.icc])
+        let at = J.soi.count + J.jfif().count
+        XCTAssertEqual(S.check(Data(withICC)), [])
+        XCTAssertEqual(S.check(Data(withICC), keepingICC: true), [])
+        XCTAssertEqual(S.check(Data(withICC), keepingICC: false), [S.Violation(kind: .segment, marker: 0xE2, offset: at)])
+        for bytes in [J.jpeg([J.jfif()]), J.jpeg([J.jfif(), J.exif]), Array(J.jpeg([J.jfif()]).dropLast(2))] {
+            XCTAssertEqual(S.check(Data(bytes), keepingICC: false), S.check(Data(bytes)))
+        }
+    }
+
     // Review of 05c1441, item 1: at most one DRI per file. ImageIO writes one; each extra DRI is
     // two free bytes, with no limit before.
     func testSecondRestartIntervalThrows() {
@@ -726,8 +743,8 @@ final class MetadataScrubJPEGTests: XCTestCase {
         let many = head + (0..<500).flatMap { n in J.seg(0xDD, [0x53, UInt8(65 + n % 26)]) } + tail
         assertThrows(many, .malformed(offset: head.count + J.dri.count), "500 DRI")
         XCTAssertTrue(S.check(Data(many)).contains { $0.kind == .structure && $0.offset == head.count + J.dri.count })
-        let firstScan = head + J.dri + J.dqt + J.sof(0xC2) + J.dht + J.sos + J.scan
-        assertThrows(firstScan + J.dri + J.sos + J.scan2 + J.eoi, .malformed(offset: firstScan.count), "DRI again between scans")
+        let firstScan = head + J.dri + J.dqt + J.sof(0xC2) + J.dht + J.sosDC + J.scan
+        assertThrows(firstScan + J.dri + J.sosDC + J.scan2 + J.eoi, .malformed(offset: firstScan.count), "DRI again between scans")
         // One DRI anywhere before a scan is fine.
         let one = head + J.dqt + J.sof() + J.dht + J.dri + J.sos + J.scan + J.eoi
         XCTAssertEqual(stripped(one), one)
@@ -737,7 +754,7 @@ final class MetadataScrubJPEGTests: XCTestCase {
     func testScanCountAndScanHeaderAreBounded() {
         let head = J.soi + J.jfif() + J.dqt + J.sof(0xC2) + J.dht
         XCTAssertEqual(S.maxScans, 16)
-        func scans(_ n: Int) -> [UInt8] { head + (0..<n).flatMap { _ in J.sos + J.scan } + J.eoi }
+        func scans(_ n: Int) -> [UInt8] { head + (0..<n).flatMap { _ in J.sosDC + J.scan } + J.eoi }
         XCTAssertEqual(stripped(scans(16)), scans(16))
         XCTAssertEqual(found(scans(16)), [])
         let seventeenth = head.count + 16 * (J.sos.count + J.scan.count)
@@ -763,10 +780,55 @@ final class MetadataScrubJPEGTests: XCTestCase {
             assertThrows(bytes, .malformed(offset: at), label)
             XCTAssertTrue(S.check(Data(bytes)).contains { $0.kind == .structure && $0.offset == at }, label)
         }
-        // Edge values pass: both components, Td/Ta 3, Ss = Se = 63, Ah and Al 13; and a DC scan.
-        for header in [sos([2, 1, 0x33, 2, 0x33, 63, 63, 0xDD]), sos([2, 2, 0x00, 1, 0x11, 0, 0, 0x01])] {
+        // Edge values pass: an AC scan with Td/Ta 3, Ss = Se = 63, Ah 13 and Al 12 (one component,
+        // since CHE-425); and a DC scan of both components.
+        for header in [sos([1, 2, 0x33, 63, 63, 0xDC]), sos([2, 2, 0x00, 1, 0x11, 0, 0, 0x01])] {
             let bytes = J.soi + J.dqt + frame + J.dht + header + J.scan + J.eoi
             XCTAssertEqual(stripped(bytes), bytes)
+        }
+    }
+
+    // CHE-425: scan headers are checked against the frame type, as T.81 and libjpeg's decoder
+    // read them, not only range-checked. Baseline (SOF0): Ss 0, Se 63, Ah = Al = 0. Progressive
+    // (SOF2): a DC scan (Ss 0) has Se 0; an AC scan (Ss 1 to 63) has Ss <= Se and one component;
+    // a refinement scan (Ah not 0) has Al = Ah - 1; Ah and Al at most 13.
+    func testScanHeaderMatchesTheFrameType() {
+        func sos(_ fields: [UInt8]) -> [UInt8] { J.seg(0xDA, fields) }
+        func file(_ frameMarker: UInt8, _ header: [UInt8]) -> [UInt8] {
+            J.soi + J.dqt + J.seg(frameMarker, [8, 0, 16, 0, 16, 2, 1, 0x11, 0, 2, 0x11, 1]) + J.dht + header + J.scan + J.eoi
+        }
+        let at = 2 + J.dqt.count + 16 + J.dht.count   // the SOS; the 2-component frame segment is 16 bytes
+        let refused: [(String, UInt8, [UInt8])] = [
+            ("baseline: 2 components, Ss = Se = 63, Ah = Al = 13 (CHE-425 probe)", 0xC0, sos([2, 1, 0x33, 2, 0x33, 63, 63, 0xDD])),
+            ("baseline: Ss 1", 0xC0, sos([1, 1, 0x00, 1, 63, 0])),
+            ("baseline: Se 62", 0xC0, sos([1, 1, 0x00, 0, 62, 0])),
+            ("baseline: Se 0", 0xC0, sos([1, 1, 0x00, 0, 0, 0])),
+            ("baseline: Ah 1", 0xC0, sos([1, 1, 0x00, 0, 63, 0x10])),
+            ("baseline: Al 1", 0xC0, sos([1, 1, 0x00, 0, 63, 0x01])),
+            ("progressive DC scan: Se 63", 0xC2, sos([1, 1, 0x00, 0, 63, 0])),
+            ("progressive DC scan: Se 1", 0xC2, sos([2, 1, 0x00, 2, 0x00, 0, 1, 0])),
+            ("progressive AC scan: 2 components", 0xC2, sos([2, 1, 0x00, 2, 0x00, 1, 5, 0])),
+            ("progressive AC scan: Ss > Se", 0xC2, sos([1, 1, 0x00, 6, 5, 0])),
+            ("progressive refinement: Al not Ah - 1", 0xC2, sos([1, 1, 0x00, 1, 5, 0x20])),
+            ("progressive refinement: Ah 14", 0xC2, sos([1, 1, 0x00, 1, 5, 0xED])),
+            ("progressive: Al 14", 0xC2, sos([1, 1, 0x00, 0, 0, 0x0E])),
+        ]
+        for (label, marker, header) in refused {
+            let bytes = file(marker, header)
+            assertThrows(bytes, .malformed(offset: at), label)
+            XCTAssertTrue(S.check(Data(bytes)).contains { $0.kind == .structure && $0.offset == at }, label)
+        }
+        let accepted: [(String, UInt8, [UInt8])] = [
+            ("baseline: both components", 0xC0, sos([2, 1, 0x00, 2, 0x11, 0, 63, 0])),
+            ("progressive DC first scan, both components, Al 1", 0xC2, sos([2, 1, 0x00, 2, 0x11, 0, 0, 0x01])),
+            ("progressive DC refinement, Ah 1 Al 0", 0xC2, sos([2, 1, 0x00, 2, 0x11, 0, 0, 0x10])),
+            ("progressive AC scan Ss 1 Se 5, one component (CHE-425 probe)", 0xC2, sos([1, 1, 0x00, 1, 5, 0])),
+            ("progressive AC refinement Ss = Se = 63, Ah 13 Al 12", 0xC2, sos([1, 2, 0x00, 63, 63, 0xDC])),
+        ]
+        for (label, marker, header) in accepted {
+            let bytes = file(marker, header)
+            XCTAssertEqual(stripped(bytes), bytes, label)
+            XCTAssertEqual(found(bytes), [], label)
         }
     }
 

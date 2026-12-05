@@ -88,6 +88,140 @@ input=$(cat)
 strict=0
 [ "${CHEAPSHOT_STRICT:-0}" = "1" ] && strict=1
 
+# CHE-399: true when regular file $1 starts with an image's magic bytes. Claude Code's Read sniffs
+# a name with no extension and sends image bytes as pixels (measured 2026-12-04: an extensionless
+# PNG, JPEG or GIF, link or not, came back as an image; a PDF came back as text, and so did a .txt
+# name over image bytes). Only image magic counts, so a Makefile or README still passes; head
+# follows a link, so an extensionless link is typed by its target's bytes. An unreadable or
+# missing path reads as nothing: Read reports it. BMP's two-byte "BM" is left out, since plain
+# text can start with it. Only a regular file is sniffed ([ -f ] follows links): opening a FIFO
+# would block the hook, or eat a writer's first bytes.
+sniff_img() {
+  [ -f "$1" ] || return 1
+  # Absolute tools, as for grep and tr elsewhere, so a thin PATH cannot blank the sniff; if one
+  # is missing, a regular file cannot be typed and counts as an image (fail closed, Neon review).
+  [ -x /usr/bin/head ] && [ -x /usr/bin/od ] && [ -x /usr/bin/tr ] || return 0
+  si_mg=$(/usr/bin/head -c 12 "$1" 2>/dev/null | /usr/bin/od -An -tx1 | /usr/bin/tr -d ' \n')
+  case "$si_mg" in
+    89504e470d0a1a0a*|ffd8ff*|474946383761*|474946383961*|52494646????????57454250|49492a00*|4d4d002a*) return 0 ;;
+    # HEIC/HEIF: an ftyp box whose major brand is heic, heix, heim, heis, hevc, hevx, hevm, hevs,
+    # mif1 or msf1.
+    ????????6674797068656963*|????????6674797068656978*|????????667479706865696d*|????????6674797068656973*) return 0 ;;
+    ????????6674797068657663*|????????6674797068657678*|????????667479706865766d*|????????6674797068657673*) return 0 ;;
+    ????????667479706d696631*|????????667479706d736631*) return 0 ;;
+  esac
+  return 1
+}
+
+# CHE-400: the two broken-install branches below (jq missing, or jq failing on the path parse)
+# cannot parse the hook JSON, so a match on an image or .pdf extension in the raw text alone let an
+# extensionless image, and a .pdf-named link to an image, pass as pixels. raw_kind types the Read
+# without jq, as the parsed path is typed further down, and prints "img" (the image rules: deny in
+# every mode), "pdf" (a .pdf name whose link target is also .pdf-named) or nothing (not ours).
+# Every "file_path" string in the raw JSON is checked, and the strictest answer wins, so a second
+# file_path key elsewhere in the JSON cannot hide the real one. A string is decoded for \" \\ and
+# \/ only; any other escape (\u, \n...) leaves a name the hook cannot open or type, so it is "img". A relative path is resolved against every "cwd" string, and against $PWD
+# when there is none, the way Read resolves it against .cwd. Static JSON keys only; no jq.
+raw_strings() {
+  # $1 the key. One raw (still escaped) string value per line, without its quotes. Shell only past
+  # the grep, so a broken install's thin PATH (no sed or awk) still types the Read.
+  # Byte-wise (LC_ALL=C: a non-UTF-8 name still matches), any JSON whitespace around the colon,
+  # line breaks flattened first. A grep error (exit 2 or more) prints \u, an escape raw_decode
+  # refuses, so the caller types the Read as an image and fails closed (Neon review). So does a tr
+  # error, which would otherwise hand grep empty input and a clean no-match (PR #172 bot review).
+  rs_fl=$(printf '%s' "$input" | LC_ALL=C /usr/bin/tr '\r\n\t' '   ') || { printf '%s\n' '\u'; return; }
+  rs_all=$(printf '%s' "$rs_fl" | LC_ALL=C /usr/bin/grep -Eo '"'"$1"'"[[:space:]]*:[[:space:]]*"([^"\\]|\\.)*"')
+  [ $? -gt 1 ] && { printf '%s\n' '\u'; return; }
+  printf '%s\n' "$rs_all" | while IFS= read -r rs_l; do
+    [ -n "$rs_l" ] || continue
+    rs_l=${rs_l#\""$1"\"}; rs_l=${rs_l#*\"}; printf '%s\n' "${rs_l%\"}"
+  done
+}
+raw_decode() {
+  # Prints "+<decoded>" for a string holding only \" \\ \/ escapes, or "-" for any other.
+  rd_s=$1 rd_o=
+  while :; do
+    rd_pre=${rd_s%%\\*}
+    [ "$rd_pre" = "$rd_s" ] && { printf '+%s\n' "$rd_o$rd_s"; return; }
+    rd_o=$rd_o$rd_pre rd_s=${rd_s#"$rd_pre"\\}
+    case "$rd_s" in
+      \"*) rd_o=$rd_o\" ;;
+      \\*) rd_o=$rd_o\\ ;;
+      /*) rd_o=$rd_o/ ;;
+      *) echo -; return ;;
+    esac
+    rd_s=${rd_s#?}
+  done
+}
+raw_kind() {
+  # Both callers run this in $(...), so set -f stays in the subshell: the loops below split on
+  # newlines only, and a name holding * ? or [...] must not glob to a look-alike file beside it
+  # (pre-push review).
+  set -f
+  rk_out=
+  rk_bases=$(raw_strings cwd)
+  rk_nl='
+'
+  rk_old_ifs=$IFS
+  IFS=$rk_nl
+  for rk_raw in $(raw_strings file_path); do
+    IFS=$rk_old_ifs
+    rk_d=$(raw_decode "$rk_raw")
+    # A name with any other escape (\u, \n...) cannot be opened or trusted by its raw extension
+    # (shot.p\u006eg is shot.png to Read), so it is typed as an image (pre-push review).
+    [ "$rk_d" = - ] && { echo img; return; }
+    rk_p=${rk_d#?}
+    rk_b="${rk_p##*/}" rk_e=
+    case "$rk_b" in ?*.*) rk_e=$(printf '%s' "${rk_b##*.}" | /usr/bin/tr 'A-Z' 'a-z') ;; esac
+    case "$rk_e" in
+      png|jpg|jpeg|webp|gif|heic|heif|tif|tiff|bmp) echo img; return ;;
+      ''|pdf) ;;
+      *) IFS=$rk_nl; continue ;;
+    esac
+    # Every base this path may be read against.
+    case "$rk_p" in
+      /*) rk_list=$rk_p ;;
+      *) rk_list=
+         IFS=$rk_nl
+         for rk_c in ${rk_bases:-}; do
+           IFS=$rk_old_ifs
+           rk_cd=$(raw_decode "$rk_c")
+           [ "$rk_cd" = - ] && { echo img; return; }
+           rk_list="$rk_list${rk_list:+$rk_nl}${rk_cd#?}/$rk_p"
+           IFS=$rk_nl
+         done
+         IFS=$rk_old_ifs
+         [ -n "$rk_bases" ] || rk_list="$PWD/$rk_p" ;;
+    esac
+    IFS=$rk_nl
+    for rk_r in $rk_list; do
+      IFS=$rk_old_ifs
+      if [ -z "$rk_e" ]; then
+        # sniff_img counts a regular file it cannot sniff (no head, od or tr) as an image.
+        sniff_img "$rk_r" && { echo img; return; }
+      else
+        # A .pdf name: a link whose target is not .pdf-named is read as an image (CHE-356).
+        if [ -L "$rk_r" ]; then
+          # No readlink: the target cannot be typed, so the link is treated as an image.
+          command -v readlink >/dev/null 2>&1 || { echo img; return; }
+          rk_t=$(readlink -f -- "$rk_r" 2>/dev/null) || rk_t=
+          rk_tb="${rk_t##*/}" rk_te=
+          case "$rk_tb" in ?*.*) rk_te=$(printf '%s' "${rk_tb##*.}" | /usr/bin/tr 'A-Z' 'a-z') ;; esac
+          # A live link whose target readlink could not give (no -f, an error) is an image too;
+          # only a dangling link falls through (Neon review).
+          [ -z "$rk_t" ] && [ -e "$rk_r" ] && { echo img; return; }
+          [ -n "$rk_t" ] && [ "$rk_te" != pdf ] && { echo img; return; }
+        fi
+        rk_out=pdf
+      fi
+      IFS=$rk_nl
+    done
+  done
+  IFS=$rk_old_ifs
+  [ -n "$rk_out" ] && echo "$rk_out"
+  return 0
+}
+
 if ! command -v jq >/dev/null 2>&1; then
   # No jq means no JSON parsing, and is a broken install. An image Read is denied in every mode
   # (NOV-160); a PDF Read only in strict mode, as before. Without jq the file type comes from a
@@ -99,16 +233,29 @@ if ! command -v jq >/dev/null 2>&1; then
   # The path pattern allows JSON escapes (\" and friends), so a quote in a file name cannot
   # end the match early and slip past the deny. The model's reason names neither the fix nor
   # the bypass; the user's systemMessage (and stderr) carries both.
-  if printf '%s' "$input" | /usr/bin/grep -Eiq '"file_path" *: *"([^"\\]|\\.)*\.(png|jpe?g|webp|gif|heic|heif|tiff?|bmp)"'; then
+  rk=$(raw_kind)
+  if [ "$rk" = img ]; then
     echo "cheapshot: jq is missing, so the image Read was denied. Install it: brew install jq (or set CHEAPSHOT_PASSTHROUGH=1 for the session to read images as pixels)." >&2
     printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot: jq is missing, so this image was not read. Tell the user."},"systemMessage":"cheapshot: jq is missing, so the image Read was denied. Install it: brew install jq (or set CHEAPSHOT_PASSTHROUGH=1 for the session to read images as pixels)."}'
-  elif [ "$strict" = 1 ] && printf '%s' "$input" | /usr/bin/grep -Eiq '"file_path" *: *"([^"\\]|\\.)*\.pdf"'; then
+  elif [ "$strict" = 1 ] && [ "$rk" = pdf ]; then
     printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot: jq is missing, so this PDF was not read (CHEAPSHOT_STRICT=1). Tell the user."},"systemMessage":"cheapshot: jq is missing; strict mode denied a PDF Read. Install it: brew install jq"}'
   fi
   exit 0
 fi
 
-path=$(printf '%s' "$input" | jq -r '.tool_input.file_path // empty')
+# CHE-396: a failing jq here must not read as "no file_path" (exit 0, Read runs raw). jq's own
+# status decides; only a good parse with no file_path passes. On a failure the hook does what the
+# jq-missing branch above does: CHEAPSHOT_PASSTHROUGH=1 still passes, other names (which the hook
+# never reads) pass, and an image or PDF name, found by the same raw-input match, gets a fixed
+# deny. A PDF is denied in every mode here, not only strict: jq works, so it would have been read.
+if ! path=$(printf '%s' "$input" | jq -r '.tool_input.file_path // empty'); then
+  [ "${CHEAPSHOT_PASSTHROUGH:-0}" = "1" ] && exit 0
+  if [ -n "$(raw_kind)" ]; then
+    echo "cheapshot: jq failed while reading the hook input, so the Read was denied." >&2
+    printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot could not parse this Read, so it was denied. Tell the user; do not retry another way."},"systemMessage":"cheapshot: jq failed while reading the hook input, so the Read was denied. See the hook'"'"'s stderr."}'
+  fi
+  exit 0
+fi
 [ -n "$path" ] || exit 0
 # Read resolves a relative file_path against the session's working directory, which the hook
 # input carries as .cwd. Checks and printed commands use that base (the hook's own $PWD only when
@@ -119,22 +266,74 @@ case "$path" in /*) rpath="$path" ;; *) rpath="${cwd:-$PWD}/$path" ;; esac
 # policy applies: $ext is always the name's type. The extension is taken from the last path
 # component only, so a dotted folder (my.project/blob) is not mistaken for one.
 b="${path##*/}"; ext=
-case "$b" in *.*) ext=$(printf '%s' "${b##*.}" | tr 'A-Z' 'a-z') ;; esac
+# ?*.*, not *.*: a dotfile (.avatar) has no extension, as Read and the binary see it (Neon review).
+case "$b" in ?*.*) ext=$(printf '%s' "${b##*.}" | /usr/bin/tr 'A-Z' 'a-z') ;; esac
+# CHE-399: Read sniffs a name with no extension and sends image bytes as pixels (measured
+# 2026-12-04: an extensionless PNG, JPEG or GIF, link or not, came back as an image; a PDF came back
+# as text, and so did a .txt name over image bytes). The binary hands such a name to its image
+# decoder too (Pipeline.read), so $noext_img sends it down the image path: fail closed, no PDF
+# leniency. The sniff and its limits are sniff_img's, shared with the jq fallbacks (CHE-400).
+noext_img=
+[ -z "$ext" ] && sniff_img "$rpath" && noext_img=1
 # The same image types `cheapshot allow` strips (NOV-117), so an allowed HEIC is rewritten too.
-case "$ext" in png|jpg|jpeg|webp|gif|heic|heif|tif|tiff|bmp|pdf) ;; *) exit 0 ;; esac
+[ -n "$noext_img" ] || case "$ext" in png|jpg|jpeg|webp|gif|heic|heif|tif|tiff|bmp|pdf) ;; *) exit 0 ;; esac
 # CHE-253: the binary types a link by its target, so an image-named link to a .pdf-named file
 # (x.png -> big.pdf) is read as a PDF. $tgt_pdf gives it the page probe and the PDF budget, and
 # nothing else: the target's name says nothing sure about its bytes (a.pdf can hold a PNG), so
 # every failure, a missing binary and a spent budget keep the image's fail-closed deny, and it
-# never gets the PDF leniency or a plain allow entry's pass. Only image names resolve: any other
-# name keeps its own type, whatever the target. A dangling link, or a readlink without -f, keeps
-# the name.
-tgt_pdf=
-if [ "$ext" != pdf ] && [ -L "$rpath" ]; then
+# never gets the PDF leniency or a plain allow entry's pass. A dangling link, or a readlink without
+# -f, keeps the name.
+# CHE-356: the other way round, a .pdf-named link to an image-named file (doc.pdf -> shot.png) is
+# read by the binary as an image, so $tgt_img takes away everything a .pdf name gets: the pass on
+# a failure or a missing binary, the ask on a spent budget, the plain allow entry's pass (it would
+# hand over the original, metadata and all), the page probe and the PDF budget. $pdf_name is the
+# one test for that leniency: a .pdf name whose target is not image-named. What only a .pdf name
+# decides (mask refuses one, Runner.swift) still reads $ext.
+# Every target not named .pdf counts (review): the binary types by UTType, so scan.jp2, pic.avif
+# or an extensionless file are read as images too, and a text target loses nothing by failing
+# closed. A readlink that prints nothing keeps the name.
+# $tgt_txt: a link to a file named as neither an image nor a PDF (shot.png -> empty.txt, or
+# doc.pdf -> empty.txt), which the binary reads as text. Other image names the binary decodes by
+# UTType (jp2, avif, psd and the rest of the second list) are not text (review). Used only to word the deny when that
+# text is empty: the result then has no ocr_status, which is not an old binary.
+# qp: the path every `cheapshot allow` hint names. For $tgt_img that is the image itself, since an
+# allow made through the .pdf name is refused below; deny(), ask() and the savings line then add
+# $img_allow, which says to Read that path.
+tgt_pdf= tgt_img= tgt_txt= te=
+if [ -L "$rpath" ]; then
   t=$(readlink -f -- "$rpath" 2>/dev/null) || t=
-  case "${t##*/}" in *.[Pp][Dd][Ff]) tgt_pdf=1 ;; esac
+  tb="${t##*/}"; te=
+  case "$tb" in ?*.*) te=$(printf '%s' "${tb##*.}" | /usr/bin/tr 'A-Z' 'a-z') ;; esac
+  # A live .pdf-named link whose target readlink could not give keeps the image rules (Neon review).
+  [ -z "$t" ] && [ "$ext" = pdf ] && [ -e "$rpath" ] && tgt_img=1
+  [ -n "$t" ] && case "$ext:$te" in
+    pdf:pdf) ;;
+    pdf:png|pdf:jpg|pdf:jpeg|pdf:webp|pdf:gif|pdf:heic|pdf:heif|pdf:tif|pdf:tiff|pdf:bmp|pdf:) tgt_img=1 ;;
+    pdf:jp2|pdf:j2k|pdf:avif|pdf:heics|pdf:ico|pdf:icns|pdf:psd|pdf:tga|pdf:exr|pdf:dng) tgt_img=1 ;;
+    pdf:*) tgt_img=1 tgt_txt=1 ;;
+    *:pdf) tgt_pdf=1 ;;
+    *:png|*:jpg|*:jpeg|*:webp|*:gif|*:heic|*:heif|*:tif|*:tiff|*:bmp|*:) ;;
+    *:jp2|*:j2k|*:avif|*:heics|*:ico|*:icns|*:psd|*:tga|*:exr|*:dng) ;;
+    *) tgt_txt=1 ;;
+  esac
 fi
-if [ "$ext" = pdf ] || [ -n "$tgt_pdf" ]; then budget=$pdf_budget; deadline=$((start + budget)); fi
+pdf_name=
+[ "$ext" = pdf ] && [ -z "$tgt_img" ] && pdf_name=1
+qp() { if [ -n "$tgt_img" ]; then jq -rn --arg p "$t" '$p | @sh'; else jq -rn --arg p "$cpath" '$p | @sh'; fi; }
+img_allow=" (This .pdf name links to an image, so the allow command above names the image itself: run it, then Read that path. An allow made through the .pdf name is not honoured.)"
+txt_allow=" (This .pdf name links to a file that is neither an image nor a PDF: Read the target by its own name instead; the allow command above is not needed.)"
+noext_allow=" (This file has no extension, so cheapshot allow cannot strip its location and camera metadata and an allow for it is not honoured: copy it to a name ending .png or .jpg, allow that copy, and Read it.)"
+with_img_allow() {
+  case "$1" in *"cheapshot allow "*)
+    # An extensionless image target (doc.pdf -> blob) cannot be allowed by name either (review).
+    [ -n "$tgt_txt" ] && [ -n "$tgt_img" ] && { printf '%s%s' "$1" "$txt_allow"; return; }
+    [ -n "$tgt_img" ] && [ -z "$te" ] && { printf '%s%s' "$1" "$noext_allow"; return; }
+    [ -n "$tgt_img" ] && { printf '%s%s' "$1" "$img_allow"; return; }
+    [ -n "$noext_img" ] && { printf '%s%s' "$1" "$noext_allow"; return; } ;;
+  esac
+  printf '%s' "$1"
+}
+if [ -n "$pdf_name" ] || [ -n "$tgt_pdf" ]; then budget=$pdf_budget; deadline=$((start + budget)); fi
 
 tmp="${TMPDIR:-/tmp}"
 # Fresh copies made for an earlier Read (below) are needed only until that Read ran, which is
@@ -157,18 +356,25 @@ hint() {
 }
 
 # A deny: $1 is what the model sees, $2 what the user sees.
+# If jq fails, a fixed deny goes out instead, as in ask() (CHE-331): an empty reply would let the
+# Read through. The user's full message is still on stderr.
 deny() {
   # A refused old mask entry (set in the allowlist loop) is explained on every deny path.
-  dm="$2"; [ -n "${mask_note:-}" ] && dm="$dm $mask_note"
+  dm=$(with_img_allow "$2"); [ -n "${mask_note:-}" ] && dm="$dm $mask_note"
   echo "$dm" >&2
-  jq -n --arg r "$1" --arg m "$dm" \
-    '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}, systemMessage: $m}'
+  # Buffered, so a jq that fails part-way prints none of its output before the fixed deny, and an
+  # empty reply never stands in for one (Neon review).
+  if dr=$(jq -n --arg r "$1" --arg m "$dm" \
+    '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}, systemMessage: $m}') \
+    && [ -n "$dr" ]; then printf '%s\n' "$dr"
+  else printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot denied this Read, but its reason could not be written. Tell the user."},"systemMessage":"cheapshot: denied the Read; jq failed while writing the reason, so see the hook'"'"'s stderr for it."}'
+  fi
 }
 
 # An ask (CHE-144): Claude Code shows the user $1 as a yes/no question; $2 is the user's message.
 # If jq fails, a fixed ask goes out instead: an empty reply would let the Read through unasked.
 ask() {
-  am="$2"; [ -n "${mask_note:-}" ] && am="$am $mask_note"
+  am=$(with_img_allow "$2"); [ -n "${mask_note:-}" ] && am="$am $mask_note"
   echo "$am" >&2
   jq -n --arg r "$1" --arg m "$am" \
     '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: $r}, systemMessage: $m}' \
@@ -251,8 +457,9 @@ bounded() {
 # True when the binary's stderr (on stdin) says Vision ran out of time: its own per-request
 # deadline or its per-read budget (PR #58, CHE-135), or an earlier request that never returned.
 # The binary prints "cheapshot: <path>: vision: ..." for an image and "cheapshot: vision: ..." for
-# a PDF page; the path-free form counts only for a .pdf name. The path must be exactly the one the hook passed, and the rest must start with one
-# of the known messages, so a file name that carries those words cannot turn another error (a
+# a PDF page; the path-free form counts only for a .pdf name or an image-named link to a .pdf
+# (tgt_pdf), which the binary reads as a PDF. The path must be exactly the one the hook passed, and
+# the rest must start with one of the known messages, so a file name that carries those words cannot turn another error (a
 # reinstall deny) into a timeout. A path holding a newline is never read as a timeout: the binary
 # prints the raw path, so the name could start a line of its own that looks like the PDF form
 # (pre-push review). A binary without #58 never prints these, so this is inert there.
@@ -264,7 +471,7 @@ said_out_of_time() {
       "cheapshot: $rpath: vision: "*) so_r=${so_l#"cheapshot: $rpath: vision: "} ;;
       "cheapshot: vision: "*)
         # The path-free form is a PDF page's; an image's line always carries its path.
-        { [ "$ext" = pdf ] || [ -n "$tgt_pdf" ]; } || continue
+        { [ -n "$pdf_name" ] || [ -n "$tgt_pdf" ]; } || continue
         so_r=${so_l#"cheapshot: vision: "} ;;
       *) continue ;;
     esac
@@ -319,18 +526,24 @@ format_name() {
 # in the environment must not change which message a non-timeout failure gets.
 timeout_hint=0
 out_of_time() {
-  if [ "$ext" != pdf ] && [ "$strict" != 1 ]; then
+  if [ -z "$pdf_name" ] && [ "$strict" != 1 ]; then
     # CHE-147: a Vision timeout is not a broken install, so failed() gives it a timeout remedy
     # (retry, or `cheapshot allow`) instead of the reinstall advice. The rules-file check in
     # failed() still comes first.
     timeout_hint=1
+    # CHE-400 (#141 review): an image-named link to a PDF is read as a PDF, so the remedy is a page
+    # range, not a crop. It stays a deny: Read would send the link's target as an image.
+    [ -n "$tgt_pdf" ] && timeout_hint=2
+    if [ -n "$tgt_pdf" ]; then
+      failed "Vision did not finish reading $path in time: it links to a PDF, and the PDF took too long to read."
+    fi
     if [ "$1" = binary ]; then
       failed "Vision did not finish reading $path in time (cheapshot's own time limit): the image took too long to read."
     fi
     failed "Vision did not finish reading $path in time (the hook's $budget s limit): the image took too long to read."
   fi
   fmt=$(format_name)
-  qpath=$(jq -rn --arg p "$cpath" '$p | @sh')
+  qpath=$(qp)
   if [ "$1" = binary ]; then
     why="cheapshot: could not read $path in time: Vision did not finish before cheapshot's own time limit."
   else
@@ -384,14 +597,16 @@ err_detail() {
     return 0
   fi
   ed_r=""
-  if ed_f=$(mktemp "$tmp/cheapshot-errline.XXXXXX"); then
+  # CHE-331: the unredacted line and the run's stderr go in a private cheapshot-read.* folder, so
+  # the sweep of old folders above removes them if the hook is killed before the rm below.
+  if ed_d=$(mktemp -d "$tmp/cheapshot-read.XXXXXX"); then
+    ed_f="$ed_d/line"; ed_e="$ed_d/err"
     printf '%s\n' "$ed_l" > "$ed_f"
-    ed_e="$ed_f.err"
     ed_r=$(bounded cheapshot --all-rules --no-ledger --text "$ed_f" 2>"$ed_e"); ed_rc=$?
     if [ "$ed_rc" = 2 ] && /usr/bin/grep -qx 'cheapshot: unknown option --all-rules' "$ed_e" 2>/dev/null; then
       ed_r=$(bounded cheapshot --no-ledger --text "$ed_f" 2>/dev/null); ed_rc=$?
     fi
-    rm -f "$ed_f" "$ed_e"
+    rm -rf "${ed_d:?}"
     [ "$ed_rc" = 0 ] || ed_r=""
     ed_r=$(printf '%s' "$ed_r" | tr -d '\000-\037\177' | cut -c 1-300)
   fi
@@ -410,7 +625,7 @@ failed() {
   if /usr/bin/grep -Eq '^cheapshot: (cannot read rules file|rules file|rule |duplicate rule|CHEAPSHOT_RULES)' "$errf" 2>/dev/null; then
     deny "cheapshot could not load its redaction rules, so $path was not read. Tell the user; do not retry another way." \
          "cheapshot: the rules file named by CHEAPSHOT_RULES is broken ($(/usr/bin/grep -m1 '^cheapshot: ' "$errf" | cut -c12-200)). Denied the Read of $path; fix the file or unset CHEAPSHOT_RULES."
-  elif [ "$ext" != pdf ] && [ "$strict" != 1 ] && [ ! -e "$path" ] && [ ! -L "$path" ] \
+  elif [ -z "$pdf_name" ] && [ "$strict" != 1 ] && [ ! -e "$path" ] && [ ! -L "$path" ] \
        && [ ! -e "$rpath" ] && [ ! -L "$rpath" ] \
        && /usr/bin/grep -q '^cheapshot: no such file ' "$errf" 2>/dev/null; then
     # The binary said there is no such file, and there is none, neither where the binary looked
@@ -420,32 +635,38 @@ failed() {
     # passes unredacted (a small check-then-use window on a fail-open path).
     note error
     hint "cheapshot: $path does not exist; letting the Read report it."
-  elif [ "$ext" != pdf ] && [ -n "${sep:-}" ] && /usr/bin/grep -q 'unknown option --' "$errf" 2>/dev/null; then
+  elif [ -z "$pdf_name" ] && [ -n "${sep:-}" ] && /usr/bin/grep -q 'unknown option --' "$errf" 2>/dev/null; then
     # A dash path on a binary older than 0.6.0, which does not know "--": a reinstall of the
     # same version will not help, an update will (PR #21 review).
-    qpath=$(jq -rn --arg p "$cpath" '$p | @sh')
+    qpath=$(qp)
     deny "cheapshot could not read $path, so the pixels were kept out. Tell the user; do not retry another way." \
          "cheapshot: this cheapshot binary is too old for a path that starts with \"-\" (it does not know \"--\"). Denied the Read of $path. Update it (brew upgrade all-caps-dev/tap/cheapshot), or look at the image and, to show the agent the pixels, run in a terminal: cheapshot allow $qpath"
-  elif [ "$ext" != pdf ] && [ "${timeout_hint:-0}" = 1 ]; then
+  elif [ -z "$pdf_name" ] && [ "${timeout_hint:-0}" = 2 ]; then
+    # CHE-400: the tgt_pdf timeout (set in out_of_time). The binary reads the target as a PDF, so a
+    # page range is what reads faster; there is no image to crop. The model is told neither.
+    qpath=$(qp)
+    deny "cheapshot could not read $path, so the pixels were kept out. Tell the user; do not retry another way." \
+         "cheapshot: $1 Denied the Read of $path. For the redacted text, run cheapshot directly in a terminal, a page range at a time: cheapshot --all-rules --pages 1-5 $qpath"
+  elif [ -z "$pdf_name" ] && [ "${timeout_hint:-0}" = 1 ]; then
     # CHE-147: the binary's own Vision timeout on an image (set in out_of_time). Nothing about
     # the install is broken: a retry may work, and the pixels still need a person's
     # `cheapshot allow`. So no reinstall advice here. The model is told neither.
     # CHE-201: the read budget is 25 s, so a cold Vision start can run out of it; a retry then
     # finds Vision warm, and a smaller crop reads faster.
-    qpath=$(jq -rn --arg p "$cpath" '$p | @sh')
+    qpath=$(qp)
     deny "cheapshot could not read $path, so the pixels were kept out. Tell the user; do not retry another way." \
          "cheapshot: $1 Denied the Read of $path. Run it again to retry, or crop it to the part you need and read that (a retry often works: the first read after a pause is the slowest). Or look at the image and, to show the agent the pixels, run in a terminal: cheapshot allow $qpath"
-  elif [ "$ext" != pdf ] && band_msg=$(band_limit_line) && [ -n "$band_msg" ]; then
+  elif [ -z "$pdf_name" ] && band_msg=$(band_limit_line) && [ -n "$band_msg" ]; then
     # CHE-221: the image is taller than the bands cover (OCR.swift, Bands.maxBands). Nothing about
     # the install is broken and a retry or reinstall reads it no better, so name the size limit:
     # crop or split it, or allow it once. The model is told neither.
-    qpath=$(jq -rn --arg p "$cpath" '$p | @sh')
+    qpath=$(qp)
     deny "cheapshot could not read $path, so the pixels were kept out. Tell the user; do not retry another way." \
          "cheapshot: $path is too tall to read: $band_msg. Denied the Read of $path. Crop or split it into shorter images and read those, or look at the image and, to show the agent the pixels, run in a terminal: cheapshot allow $qpath"
-  elif [ "$ext" != pdf ]; then
+  elif [ -z "$pdf_name" ]; then
     # The user can fix the install, or look at the image and allow it once. `cheapshot allow`
     # needs the binary to start, which a crash during OCR does not rule out.
-    qpath=$(jq -rn --arg p "$cpath" '$p | @sh')
+    qpath=$(qp)
     deny "cheapshot could not read $path, so the pixels were kept out. Tell the user; do not retry another way." \
          "cheapshot: $1$(err_detail) Denied the Read of $path. Fix the install (brew reinstall all-caps-dev/tap/cheapshot; run cheapshot $qpath in a terminal to see the error), or look at the image and, to show the agent the pixels, run in a terminal: cheapshot allow $qpath"
   elif [ "$strict" = 1 ]; then
@@ -456,7 +677,7 @@ failed() {
     # error is only possible when CHEAPSHOT_RULES names a file (the binary reads the default
     # rules.json leniently), and here it cannot be ruled out, so this must not fail open: the
     # pixels would skip the built-in redaction too.
-    qpath=$(jq -rn --arg p "$cpath" '$p | @sh')
+    qpath=$(qp)
     deny "cheapshot could not check its redaction rules, so $path was not read. Tell the user; do not retry another way." \
          "cheapshot: $1 The hook could not make a temp file in $tmp to catch the binary's error, and CHEAPSHOT_RULES is set, so a broken rules file cannot be ruled out. Denied the Read of $path. Fix TMPDIR, or fix the rules file or unset CHEAPSHOT_RULES; run cheapshot $qpath in a terminal to see the error."
   else
@@ -490,7 +711,7 @@ if ! command -v cheapshot >/dev/null 2>&1; then
   # An image is denied in every mode (NOV-160). `cheapshot allow` cannot help here (it needs the
   # binary, and the allowlist is only read once the binary is found), so the user message offers
   # the install and the session-wide CHEAPSHOT_PASSTHROUGH=1 instead.
-  if [ "$ext" != pdf ]; then
+  if [ -z "$pdf_name" ]; then
     deny "cheapshot is not installed, so the pixels were kept out. Tell the user." \
          "cheapshot: binary not found; denied the Read of $path. Install it: brew install all-caps-dev/tap/cheapshot (or set CHEAPSHOT_PASSTHROUGH=1 for the session to read images as pixels)."
     exit 0
@@ -599,7 +820,7 @@ if [ -f "$allow" ]; then
       # hashed entry for an image, so a plain image line is from an older binary or hand-made,
       # and would pass the original with its GPS and camera metadata (PR #19 review). Used up
       # either way; an image falls through to the normal redacted deny.
-      if [ "$ext" = pdf ]; then hit=1; else stale=1; fi
+      if [ -n "$pdf_name" ]; then hit=1; else stale=1; fi
       continue
     fi
     line="$exp$tab$p"
@@ -647,20 +868,25 @@ fi
 # (said_out_of_time). Both are checked here, inside the caller's $(...), because the stderr in
 # cs_err never reaches the caller.
 cs_read() {
-  # Flags an older binary may not know, dropped one at a time on its exact refusal: --all-rules
-  # (before 0.6.5) and --session (before the ledger session tag). Dropping --session only costs
-  # the ledger line its caller id.
-  cs_all=--all-rules cs_sess=$raw_sid
+  # Flags an older binary may not know, dropped one at a time on its exact refusal: --via (before
+  # the ledger via field, CHE-95), --all-rules (before 0.6.5) and --session (before the ledger
+  # session tag). Dropping --via or --session only costs the ledger line a tag; a line with no via
+  # counts as a real saving, which is what a Read hook line is (CHE-271). Any other refusal is a
+  # failed run, and failed() keeps an image out.
+  cs_via=read_hook cs_all=--all-rules cs_sess=$raw_sid
   while :; do
     if [ "$errf" = /dev/null ]; then
-      { cs_err=$(bounded cheapshot ${cs_all:+"$cs_all"} ${cs_sess:+--session} ${cs_sess:+"$cs_sess"} "$@" 2>&1 >&3 3>&-); } 3>&1
+      { cs_err=$(bounded cheapshot ${cs_via:+--via} ${cs_via:+"$cs_via"} ${cs_all:+"$cs_all"} ${cs_sess:+--session} ${cs_sess:+"$cs_sess"} "$@" 2>&1 >&3 3>&-); } 3>&1
       rc=$?
     else
-      bounded cheapshot ${cs_all:+"$cs_all"} ${cs_sess:+--session} ${cs_sess:+"$cs_sess"} "$@" 2>"$errf"
+      bounded cheapshot ${cs_via:+--via} ${cs_via:+"$cs_via"} ${cs_all:+"$cs_all"} ${cs_sess:+--session} ${cs_sess:+"$cs_sess"} "$@" 2>"$errf"
       rc=$?
       cs_err=$(cat "$errf" 2>/dev/null)
     fi
     [ "$rc" = 2 ] || break
+    if [ -n "$cs_via" ] && printf '%s\n' "$cs_err" | /usr/bin/grep -qx 'cheapshot: unknown option --via'; then
+      cs_via=; continue
+    fi
     if [ -n "$cs_all" ] && printf '%s\n' "$cs_err" | /usr/bin/grep -qx 'cheapshot: unknown option --all-rules'; then
       cs_all=; continue
     fi
@@ -698,7 +924,7 @@ while [ "$(date +%s)" -lt "$warm_until" ] && warm_running; do
 done
 
 pages=$(printf '%s' "$input" | jq -r '.tool_input.pages // empty')
-if { [ "$ext" = pdf ] || [ -n "$tgt_pdf" ]; } && [ -z "$pages" ]; then
+if { [ -n "$pdf_name" ] || [ -n "$tgt_pdf" ]; } && [ -z "$pages" ]; then
   # Cheap probe: one page, no ledger line, just to learn the page count.
   probe=$(cs_read --json --no-ledger --pages 1-1 ${sep:+"$sep"} "$rpath")
   pc=$?
@@ -711,8 +937,10 @@ if { [ "$ext" = pdf ] || [ -n "$tgt_pdf" ]; } && [ -z "$pages" ]; then
   count=$(printf '%s' "$probe" | jq -r '.results[0].source.pages // 0')
   if [ "$count" -gt 20 ] 2>/dev/null; then
     if [ -n "$tgt_pdf" ]; then
-      # A Read with pages cannot range an image name, and the raw read would send the whole PDF,
-      # so a long PDF behind an image-named link is denied in every mode.
+      # The hook keeps an image-named link on the image rules, so it does not offer the .pdf
+      # path's page-range ask here, and passing the Read would send the whole target unredacted
+      # (#141 review: whether Read honours pages on an image name was never measured). So a long
+      # PDF behind an image-named link is denied in every mode, with the terminal page range.
       deny "$path links to a PDF with $count pages. Tell the user; do not retry another way." \
            "cheapshot: $path links to a PDF with $count pages, too long to read as-is. For redacted text of a range, run from Bash: cheapshot --all-rules --pages 1-5 $path"
     elif [ "$strict" = 1 ]; then
@@ -736,9 +964,33 @@ case "$code" in 124) out_of_time hook ;; 125) out_of_time binary ;; esac
 [ "$code" = 0 ] || failed "could not read $path (exit $code)."
 
 ed_none=1   # exit 0: stderr holds no error for err_detail to quote
-printf '%s' "$out" | jq -e '.results | type == "array"' >/dev/null 2>&1 || failed "unreadable output for $path."
+# A jq error must deny, not reach failed, which passes a PDF as pixels outside strict mode (PR
+# #172 bot reviews). jq gives the same exit (5) for non-JSON input and for its own errors, and a
+# jq that fails on every input was already denied at the path parse, so what reaches here is an
+# error on this output: a kill (exit above 128, such as an OOM on a large result) denies; else a
+# second look at the same output decides: only output that is not a JSON object (exit 1 for a
+# non-object, 4 for empty, 5 for unparseable) counts as bad output and takes failed; an object
+# whose shape check errored, or a second error, is jq failing and denies.
+printf '%s' "$out" | jq -e '.results | type == "array"' >/dev/null 2>&1
+sc=$?
+if [ "$sc" = 1 ]; then
+  failed "unreadable output for $path."
+elif [ "$sc" != 0 ]; then
+  if [ "$sc" -le 128 ]; then
+    printf '%s' "$out" | jq -e 'type == "object"' >/dev/null 2>&1
+    case $? in 1|4|5) failed "unreadable output for $path." ;; esac
+  fi
+  deny "cheapshot read $path but could not check its output, so the Read was denied. Tell the user; do not retry another way." \
+       "cheapshot: jq failed while checking the read of $path, so the Read was denied."
+  exit 0
+fi
 
-text=$(printf '%s' "$out" | jq -r '[.results[] | .text // empty] | join("\n")' 2>/dev/null)
+# CHE-396: empty text from a failing jq would pass a PDF or a blank-OCR image as pixels: deny.
+if ! text=$(printf '%s' "$out" | jq -r '[.results[] | .text // empty] | join("\n")' 2>/dev/null); then
+  deny "cheapshot read $path but could not pull out its text, so the Read was denied. Tell the user; do not retry another way." \
+       "cheapshot: jq failed while pulling the text out of the read of $path, so the Read was denied."
+  exit 0
+fi
 
 # Whether this binary's `cheapshot mask` is safe to name (CHANGELOG 0.6.1 Security, first bullet).
 # A v0.6.0 mask runs its own OCR without the cold-start retry; when that reads blank it paints
@@ -802,7 +1054,7 @@ kind=$(printf '%s' "$out" | jq -r '
     else "bad" end
   ] | unique | join(" ")' 2>/dev/null)
 is_pdf=img
-[ "$kind" = pdf ] && [ "$ext" = pdf ] && is_pdf=pdf
+[ "$kind" = pdf ] && [ -n "$pdf_name" ] && is_pdf=pdf
 ocr=""
 if { [ "$kind" != img ] && [ "$kind" != pdf ]; } || { [ "$kind" = pdf ] && [ "$is_pdf" = img ]; }; then
   # Ambiguous, malformed, or a PDF-shaped result on a non-pdf name: never the PDF leniency,
@@ -834,7 +1086,17 @@ if [ -z "$text" ]; then
   # OCR missed, so they never reach the model unless a person looks first and allows them. The
   # model is not told about `cheapshot allow` or `cheapshot mask` (Fleet #290 item 3): mask runs
   # with no approval and, on an image it also reads as blank, would paint nothing.
-  qpath=$(jq -rn --arg p "$cpath" '$p | @sh')
+  if [ -n "$tgt_txt" ] && [ "$ocr" = legacy ]; then
+    # CHE-356: an image-named link to a text-named file (shot.png -> empty.txt). The binary types
+    # a link by its target (CHE-253) and read it as text, and a text result has no ocr_status, so
+    # this is not an old binary: no upgrade advice. Still denied: the bytes behind the link are
+    # unknown. No allow or mask either: both go by the link's .png name and would try to decode
+    # the text file as an image.
+    deny "cheapshot: no text in $path, which links to a file cheapshot reads as text, so it was not read. Tell the user; do not read it another way." \
+         "cheapshot: no text in $path: it links to a file named as neither an image nor a PDF, which cheapshot read as text and found empty, so the Read was denied. To see that file, Read it by its own name."
+    exit 0
+  fi
+  qpath=$(qp)
   extra=""
   case " $ocr " in
     *" blank_retried "*)
@@ -881,7 +1143,7 @@ tt=$(printf '%s' "$out" | jq -r '.text_tokens // 0')
 # (Fleet #290 item 3). The user's copy, the systemMessage, carries the command.
 # Shell-quoted so a person (or the agent's Bash tool) can paste it: macOS screenshot names
 # carry spaces and U+202F.
-qpath=$(jq -rn --arg p "$cpath" '$p | @sh')
+qpath=$(qp)
 # The result shape picks the checks above, but mask refuses any .pdf name (Runner.swift checks the
 # path's own extension, with no link resolution), so a .pdf with an image-shaped or ambiguous
 # result still gets the ask-the-user line. So does an image-named link to a .pdf: mask would pass
@@ -899,18 +1161,47 @@ else
   # that copy, so the agent can see the layout without a person approving the raw pixels.
   model_line="cheapshot: $it image tokens -> $tt text tokens. If you need the layout, run in Bash: cheapshot mask $qpath, then Read the path it prints after \"masked: \" (a copy with redacted and low-confidence lines blacked out). The raw pixels still need the user's approval."
 fi
-user_line="cheapshot: $it image tokens -> $tt text tokens. To show the agent the pixels, run in a terminal: cheapshot allow $qpath"
+# CHE-95: the user's line opens with a success word. Claude Code and T3 show it as the hook's
+# block message, which reads as an error unless it says the read worked. The model's line keeps
+# its wording: the deny is how the text reaches it.
+user_ok="Done: read as text."
+user_line="cheapshot: $user_ok $it image tokens -> $tt text tokens. To show the agent the pixels, run in a terminal: cheapshot allow $qpath"
 [ "$mask_ok" != 1 ] && [ "$is_pdf" != pdf ] && [ "$ext" != pdf ] && [ -z "$tgt_pdf" ] && user_line="$user_line $mask_upgrade"
 # A plain allow line for an image was refused above: it came from an older binary, so another
 # `cheapshot allow` from that binary would loop. Say so (PR #19 second review).
-[ "${stale:-0}" = 1 ] && user_line="$user_line (The allow entry for this file came from an older cheapshot binary and was not honoured; update cheapshot, then run allow again.)"
+if [ "${stale:-0}" = 1 ] && [ -n "$tgt_img" ]; then
+  # CHE-356: `cheapshot allow` on a .pdf name writes a plain entry (no stripped copy), whatever the
+  # name links to, so a newer binary would loop too: point the user at the image itself.
+  user_line="$user_line (The allow entry for this file was not honoured: an allow made through a .pdf name keeps the image's location and camera metadata.)"
+elif [ "${stale:-0}" = 1 ] && [ -n "$noext_img" ]; then
+  # CHE-399: the note itself comes from with_img_allow below.
+  user_line="$user_line (The allow entry for this file was not honoured.)"
+elif [ "${stale:-0}" = 1 ]; then
+  user_line="$user_line (The allow entry for this file came from an older cheapshot binary and was not honoured; update cheapshot, then run allow again.)"
+fi
+user_line=$(with_img_allow "$user_line")
 [ -n "$mask_note" ] && user_line="$user_line $mask_note"
 # NOV-160: the flag goes first on both lines, so the deny reason still ends with the savings line.
 if [ -n "$flag" ]; then
   model_line="cheapshot: $flag ${model_line#cheapshot: }"
-  user_line="cheapshot: $flag ${user_line#cheapshot: }"
+  # A flagged read swaps "Done" for a milder word, so the gap warning is not read past as a
+  # success (PR #179 review); the flag follows it.
+  user_line="cheapshot: Read as text, with gaps: $flag ${user_line#"cheapshot: $user_ok "}"
 fi
 echo "$user_line" >&2
-jq -n --arg text "$text" --arg line "$model_line" --arg m "$user_line" \
-  '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: ($text + "\n\n" + $line)}, systemMessage: $m}'
+# CHE-394: this deny carries the redacted text, and it fails closed like deny() and ask(). The
+# text goes to jq on stdin (-R -s reads it as one raw string), never as an argument: a big PDF's
+# text passed as --arg could pass ARG_MAX (or Linux's 128 KB per-argument cap), jq would never
+# start, and the hook would print nothing, which lets the Read through unredacted. The reply is
+# built in full before any of it is printed, so a jq that fails part way prints nothing of it, and
+# then a fixed deny with none of the text goes out instead. printf is a shell builtin, so a big
+# reply hits no argument limit.
+if reply=$(printf '%s' "$text" | jq -R -s --arg line "$model_line" --arg m "$user_line" \
+     '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: (. + "\n\n" + $line)}, systemMessage: $m}') \
+   && [ -n "$reply" ]; then
+  printf '%s\n' "$reply"
+else
+  echo "cheapshot: read $path, but could not write the redacted text, so the Read was denied." >&2
+  printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot read this file but could not write its redacted text, so the Read was denied. Tell the user; do not retry another way."},"systemMessage":"cheapshot: read the file, but jq failed while writing the redacted text, so the Read was denied. See the hook'"'"'s stderr."}'
+fi
 exit 0

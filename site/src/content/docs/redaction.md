@@ -63,7 +63,18 @@ survives untouched.
 
 `SECRET` only fires after a credential keyword (`password`, `passwd`, `pwd`,
 `secret`, `token`, `credential`, `api_key`, `access_key`, `client_key`,
-`session_id` and similar) followed by `=`, `:`, `=>` or `:=`. Only the value is
+`session_id` and similar) followed by `=`, `:`, `=>` or `:=`. Since CHE-245 a
+key that is or ends in `session` or `sid` counts too, alone or with a short
+`_`, `-` or `.` suffix (`session_cookie`), with no Cookie header around it:
+`{"session": ...}`, `sid=...`, `PHPSESSID=...`, `connect.sid: ...`. The Wi-Fi
+keys `ssid`, `bssid` and `ESSID` stay as written on their own or after `_`, and
+so do words that only end in `session` (`possession:`, `POSSESSION:`); a camelCase key
+(`userSession`) counts, but an all-caps glued `USERSESSION` does not (`USER_SESSION` does). The cost: a key glued to
+a word ending in `sid` (`networkSSID`, `callSid`) is masked, and so is a value
+the secret check accepts under `session` (`session: AsyncSession`,
+`session_start: 2026-12-04T10:00:00Z`). A quoted value that opens with a space
+(`"session": " ..."`) still shows outside a Cookie header, and so do a numeric `sid=8472910382` and
+Google's `SSID=...` cookie, which reads as the Wi-Fi key. Only the value is
 replaced, so the key name still reads. A quoted value runs to its closing quote,
 so a comma, semicolon or `&` inside it stays part of the secret. It lets through
 values another rule already replaced, whole references such as `${VAR}`,

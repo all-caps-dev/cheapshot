@@ -1,2 +1,2 @@
-# CHE-54: 24 on macOS; testPDFKitRoundTrip is #if canImport(PDFKit), so 23.
-23
+# CHE-54: 25 on macOS (CHE-425 added 1); testPDFKitRoundTrip is #if canImport(PDFKit), so 24.
+24
