@@ -78,8 +78,9 @@ jobs:
   # macOS suite, one runner each, beside test-core (CHE-226; the arms are CHE-133), with the same
   # docs-only gate. Two named jobs, not a matrix, so each reports its own check. The script fails
   # the job when fewer tests ran than the floor: `swift test --filter` passes with no tests when
-  # a suite is renamed or compiled out. Skipped tests do not count: the mask floor is 4 because
-  # three of its seven tests skip unless CHEAPSHOT_LARGE_FUZZ=1. Raise a floor with its suite.
+  # a suite is renamed or compiled out. Each floor is scripts/test-floors/slow/<Suite> (CHE-389), the
+  # file ios-core.yml's ios-slow jobs read too. Skipped tests do not count: three of the mask
+  # suite's tests skip unless CHEAPSHOT_LARGE_FUZZ=1. Raise a floor with its suite.
   # Both test-slow jobs run on GitHub's macos-latest unless the repo variable MACOS_RUNNER holds a
   # JSON label list, for example ["self-hosted","macOS","cheapshot-mini"] for the temporary
   # self-hosted runners on the mini. Deleting the variable switches them back. Pull requests from
@@ -105,7 +106,7 @@ jobs:
       - name: Swift version
         run: swift --version
       - name: OCRBandingTests
-        run: scripts/run-slow-suite.sh OCRBandingTests 9
+        run: scripts/run-slow-suite.sh OCRBandingTests
 
   test-slow-mask:
     needs: changes
@@ -117,7 +118,7 @@ jobs:
       - name: Swift version
         run: swift --version
       - name: MaskDifferentialTests
-        run: scripts/run-slow-suite.sh MaskDifferentialTests 4
+        run: scripts/run-slow-suite.sh MaskDifferentialTests
 
   # The one check that says every macOS test job passed (CHE-226): green only when test-core and
   # each test-slow job succeeded, or skipped on a docs-only pull request. always() keeps it running
@@ -202,7 +203,7 @@ jobs:
   # (CHE-251) the way CHE-226 split the slow macOS suites: about 21 minutes of fuzz on Windows since
   # CHE-180, against windows-core's 30-minute limit. Gating like the floors step it came from; like
   # windows-core it is not part of the required test check. run-slow-suite.sh fails unless at least
-  # 4 tests ran, skipped tests not counted.
+  # 5 tests ran, skipped tests not counted.
   windows-cookie-fuzz:
     runs-on: windows-latest
     # Once about 24 minutes in all (toolchain, build, fuzz); a slower live chain later ran it past
@@ -225,9 +226,9 @@ jobs:
           swift-build: 6.4.3-RELEASE
       - name: Swift version
         run: swift --version
-      - name: Cookie differential fuzz (CookieChainDifferentialTests, floor 4)
+      - name: Cookie differential fuzz (CookieChainDifferentialTests, floor 5)
         shell: bash
-        run: scripts/run-slow-suite.sh CookieChainDifferentialTests 4 CheapshotPortableTests
+        run: scripts/run-slow-suite.sh CookieChainDifferentialTests 5 CheapshotPortableTests
 
   checks:
     runs-on: ubuntu-latest
