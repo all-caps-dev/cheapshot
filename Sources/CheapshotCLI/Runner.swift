@@ -569,7 +569,18 @@ public enum CLI {
 
     static func runText(_ opts: Options, path: String, redactor: Redactor?, io: CLIIO) -> Int32 {
         let raw: String
-        if path == "-" {
+        if path == "-", let readData = io.readStdinData {
+            // Stdin decodes like a file (CHE-357): UTF-16 with a mark no longer reads as "".
+            // A read error (closed stdin, a directory on stdin) fails the same way as bad bytes.
+            let data = try? readData()
+            guard let s = data.flatMap(Pipeline.decodeText) else {
+                if opts.json { _ = emit(payload([["file": path, "error": "cannot read"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark), io) }
+                io.err(data == nil ? "cheapshot: cannot read stdin\n"
+                                   : "cheapshot: cannot read stdin: not UTF-8, or UTF-16 with a byte order mark\n")
+                return 1
+            }
+            raw = s
+        } else if path == "-" {
             raw = io.readStdin()
         } else {
             // A file decodes like the file lane's: UTF-8, or UTF-16 with a mark (CHE-255).

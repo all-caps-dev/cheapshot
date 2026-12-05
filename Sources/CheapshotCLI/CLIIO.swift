@@ -6,7 +6,16 @@ import CheapshotCore
 public struct CLIIO {
     public var out: (String) -> Void
     public var err: (String) -> Void
-    public var readStdin: () -> String
+    /// Assigning it after init clears `readStdinData`, so overriding it on a copy of `standard`
+    /// still feeds the runner this String (didSet does not run during init). Order matters: to set
+    /// both on a value, set `readStdin` first and `readStdinData` after, or the raw reader is dropped.
+    public var readStdin: () -> String { didSet { readStdinData = nil } }
+    /// Raw stdin bytes for `--text -` (CHE-357). When set, the runner decodes them the way it
+    /// decodes a file (UTF-8, or UTF-16 with a byte order mark) and fails on bytes neither
+    /// accepts, instead of `readStdin`'s UTF-8-only read, which turned UTF-16 into "". It throws
+    /// on a read error (closed stdin, a directory on stdin), which the runner reports like
+    /// undecodable bytes. Defaults to nil so existing tests and embedders keep handing in a String.
+    public var readStdinData: (() throws -> Data)?
     public var environment: [String: String]
     public var home: String
     /// True when stdin and stdout are both a terminal and this process is in that terminal's
@@ -32,8 +41,10 @@ public struct CLIIO {
     public init(out: @escaping (String) -> Void, err: @escaping (String) -> Void,
                 readStdin: @escaping () -> String, environment: [String: String], home: String,
                 isInteractive: Bool = false, clipboard: ClipboardSource? = nil,
+                readStdinData: (() throws -> Data)? = nil,
                 tryOut: ((String) -> Bool)? = nil, tryErr: ((String) -> Bool)? = nil) {
         self.out = out; self.err = err; self.readStdin = readStdin; self.environment = environment; self.home = home
+        self.readStdinData = readStdinData
         self.isInteractive = isInteractive
         self.clipboard = clipboard
         self.tryOut = tryOut
@@ -82,6 +93,9 @@ public struct CLIIO {
               home: NSHomeDirectory(),
               isInteractive: foregroundTerminal(),
               clipboard: standardClipboard(),
+              // readToEnd throws on EBADF or EISDIR where readDataToEndOfFile raises an
+              // Objective-C exception and aborts the process.
+              readStdinData: { try FileHandle.standardInput.readToEnd() ?? Data() },
               tryOut: descriptorWriter(STDOUT_FILENO),
               tryErr: descriptorWriter(STDERR_FILENO))
     }
