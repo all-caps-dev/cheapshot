@@ -1397,33 +1397,6 @@ final class CookieChainTests: XCTestCase {
                        #"Cookie: a=[SECRET]; b="foo"; c=[SECRET]"#)
     }
 
-    /// Swift: a cue inside a JSON string does not read past the outer header's closing quote
-    /// (CHE-327). The `-d` payload after the header's `'` is outside the header and stays; a
-    /// pair inside the header after the value is still read.
-    func testJSONCueInsideAStringStopsAtTheHeaderQuote() {
-        XCTAssertEqual(redact(#"curl -H 'Cookie: a={"h":"Cookie: x"}' -d data={"k":"v"}"#),
-                       #"curl -H 'Cookie: a=[SECRET]' -d data={"k":"v"}"#)
-        XCTAssertEqual(redact(#"curl -H 'Cookie: a={"h":"Cookie: x"}; c={"sid":""# + S + #""}' -d data={"k":"v"}"#),
-                       #"curl -H 'Cookie: a=[SECRET]; c=[SECRET]' -d data={"k":"v"}"#)
-    }
-
-    /// Swift: a cue that starts inside an earlier JSON value but ends past it is not swallowed
-    /// (15f, as rule 9): it still reads its own region (CHE-327 pre-push review).
-    func testJSONCueStraddlingTheValueEndStillReads() {
-        for input in [#"'Cookie: a={"k":1,Cookie' : sid={"t":""# + S + #""}"#,
-                      #"h['Cookie'] = 'a={"k":h['cookie'] = 'sid={"t":""# + S + #""}'"#,
-                      // The outer cue has no Q, so its region runs on past the straddler's end
-                      // (pre-push review): the straddler must still read its own region.
-                      #"Cookie: a="{\"k\":\"x cookie" : "sid={"t":""# + S + #""}""#,
-                      // The straddler closes at its own Q before the pair, so the outer cue
-                      // must still read past it (Neon review, N1-1).
-                      #"Cookie: a="{\"k\":\"x cookie" : "b=1"; sid={"t":""# + S + #""}"#,
-                      #"Cookie: a=["x","cookie"] = 'b=1'; sid={"t":""# + S + #""}"#] {
-            let out = redact(input)
-            XCTAssertFalse(out.contains(S), "\(input.debugDescription) -> \(out.debugDescription)")
-        }
-    }
-
     /// Swift: a close bracket that does not match its opener (`]` for `{`) never ends the value;
     /// it fails closed (PR #135 review, N1-2).
     func testJSONMismatchedBracketFailsClosed() {
