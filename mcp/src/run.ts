@@ -1,4 +1,7 @@
 import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ALL_RULES, NO_TEXT_FILES, SESSION, VIA } from "./args.js";
 
 export interface RunResult { code: number; stdout: string; stderr: string; }
@@ -96,8 +99,11 @@ export const OLD_BINARY_LINE = unknownOptionLine(ALL_RULES);
  *  shuts the server down. SIGKILL, not SIGTERM: the server exits right after, so there is no time
  *  for a grace period and nothing left to collect, and a group that ignores SIGTERM would be orphaned. */
 const liveGroups = new Set<number>();
+/** The private TMPDIRs of runs still going (CHE-232), removed after their groups are killed. */
+const liveTmps = new Set<string>();
 function stopLiveGroups(): void {
   for (const pid of liveGroups) { try { process.kill(-pid, "SIGKILL"); } catch { /* already exited */ } }
+  for (const dir of liveTmps) { try { rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ } }
 }
 process.on("exit", stopLiveGroups);
 // "exit" does not run when a signal kills the server, so stop the groups first, then exit with the
@@ -113,7 +119,21 @@ function runOnce(args: string[], timeoutMs: number, graceMs: number): Promise<Ru
     // TypeScript. spawn, not execFile: only spawn honours detached, which puts the binary in its own
     // process group so the timeout can stop the whole group. A SIGTERM to cheapshot alone would leave
     // a child such as ffmpeg running and holding the output pipes open.
-    const child = spawn(bin, args, { detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    // CHE-232: the run gets its own TMPDIR, a fresh private folder (mkdtemp makes it 0700), and the
+    // server removes it once the run is over. A video run's ffmpeg frames land there, so a run
+    // stopped by the timeout's SIGKILL, which no cleanup inside the binary can catch, still leaves
+    // nothing behind. If the folder cannot be made the run goes ahead with the server's TMPDIR, as
+    // before this change: a missing cleanup must not fail the read.
+    let runTmp: string | undefined;
+    try { runTmp = mkdtempSync(join(tmpdir(), "cheapshot-mcp-")); liveTmps.add(runTmp); } catch { runTmp = undefined; }
+    const removeRunTmp = () => {
+      if (runTmp === undefined) return;
+      try { rmSync(runTmp, { recursive: true, force: true }); } catch { /* best effort */ }
+      liveTmps.delete(runTmp);
+      runTmp = undefined;
+    };
+    const env = runTmp === undefined ? process.env : { ...process.env, TMPDIR: runTmp };
+    const child = spawn(bin, args, { detached: true, stdio: ["ignore", "pipe", "pipe"], env });
     if (child.pid !== undefined) liveGroups.add(child.pid);
     const out: Buffer[] = [];
     const errOut: Buffer[] = [];
@@ -141,6 +161,7 @@ function runOnce(args: string[], timeoutMs: number, graceMs: number): Promise<Ru
     const timer = setTimeout(() => { timedOut = true; stopGroup(); }, timeoutMs);
     child.on("error", (error: NodeJS.ErrnoException) => {
       if (child.pid !== undefined) liveGroups.delete(child.pid);
+      removeRunTmp();
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -155,6 +176,10 @@ function runOnce(args: string[], timeoutMs: number, graceMs: number): Promise<Ru
     });
     child.on("close", (exitCode: number | null, signal: NodeJS.Signals | null) => {
       if (child.pid !== undefined) liveGroups.delete(child.pid);
+      // "close" comes after the binary exited and its output pipes shut. A child of it that
+      // survived (ffmpeg ignoring SIGTERM) cannot recreate the folder: ffmpeg does not make
+      // directories, so its next frame write fails and it exits.
+      removeRunTmp();
       if (settled) return;
       settled = true;
       clearTimeout(timer);

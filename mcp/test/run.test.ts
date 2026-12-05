@@ -324,3 +324,54 @@ test("run: a binary without --session is retried once without the flag and its v
   }
 });
 
+// CHE-232: each run gets its own TMPDIR, a fresh private folder the server made, and the server
+// removes it once the run is over, however it ended. A binary stopped by SIGKILL after a timeout
+// cannot clean up its ffmpeg frames itself, so the cleanup has to live in the server.
+async function tmpdirFake(body: string): Promise<{ bin: string; seen: string; dir: string }> {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cs-mcp-tmp-"));
+  const seen = path.join(dir, "tmpdir.txt");
+  const bin = path.join(dir, "cheapshot");
+  // A stand-in binary: records the TMPDIR it was given, leaves a "frame" there, then runs body.
+  fs.writeFileSync(bin, `#!/bin/sh\nprintf '%s' "$TMPDIR" > '${seen}'\nmkdir -p "$TMPDIR/cheapshot-frames"\n: > "$TMPDIR/cheapshot-frames/f_00001.jpg"\n${body}\n`, { mode: 0o755 });
+  return { bin, seen, dir };
+}
+
+test("run: each run gets a private TMPDIR that is removed when the run ends", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const { bin, seen } = await tmpdirFake(`printf '{"results":[]}'`);
+  process.env.CHEAPSHOT_BIN = bin;
+  const r = await runCheapshot(["--json", "/tmp/shot.png"]);
+  assert.equal(r.code, 0);
+  const given = fs.readFileSync(seen, "utf8");
+  assert.ok(given.length > 0, "the run was given no TMPDIR");
+  assert.notEqual(path.resolve(given), path.resolve(os.tmpdir()), "the run got the shared temp folder, not its own");
+  assert.equal(path.dirname(path.resolve(given)), path.resolve(os.tmpdir()), "the private folder is not under the temp folder");
+  assert.ok(!fs.existsSync(given), "the run's TMPDIR was left behind");
+});
+
+test("run: a run killed after the timeout still has its TMPDIR removed", async () => {
+  const fs = await import("node:fs");
+  // Ignores SIGTERM, like a binary stuck in a call, so only the SIGKILL after the grace ends it.
+  const { bin, seen } = await tmpdirFake(`trap '' TERM\nsleep 5`);
+  process.env.CHEAPSHOT_BIN = bin;
+  const r = await runCheapshot(["--json", "/tmp/shot.png"], 300, 300);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /timed out/);
+  const given = fs.readFileSync(seen, "utf8");
+  assert.ok(given.length > 0);
+  assert.ok(!fs.existsSync(given), "a killed run's TMPDIR was left behind");
+});
+
+test("run: a failed spawn leaves no private TMPDIR behind", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const before = new Set(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith("cheapshot-mcp-")));
+  process.env.CHEAPSHOT_BIN = path.dirname(fakeBin);   // a directory: EACCES on spawn
+  const r = await runCheapshot(["--version"]);
+  assert.equal(r.code, 1);
+  const after = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith("cheapshot-mcp-") && !before.has(n));
+  assert.deepEqual(after, []);
+});
