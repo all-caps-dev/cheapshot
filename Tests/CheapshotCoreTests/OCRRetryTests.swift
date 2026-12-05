@@ -189,14 +189,12 @@ final class OCRRetryTests: XCTestCase {
         XCTAssertEqual(d.runs, 2); XCTAssertTrue(d.result.retried); XCTAssertTrue(d.result.thin)
     }
 
-    /// A probe that failed is nil: it is run once more, and still nil the read is thin, however
-    /// complete it looks. CHE-222 (N1-6): no full retry runs for it, since a retry cannot clear
-    /// `thin` while the probe is nil; it only spent the read budget.
+    /// A probe that failed is nil: it is run once more (CHE-222, N1-6), and still nil the read is
+    /// retried and stays thin, however complete it looks.
     func testProbeFailureIsThin() throws {
         let d = try drive([40], probe: nil)
         XCTAssertEqual(d.probes, 2, "a failed probe is re-run once")
-        XCTAssertEqual(d.runs, 1, "no retry can clear thin while the probe is nil")
-        XCTAssertFalse(d.result.retried); XCTAssertTrue(d.result.thin); XCTAssertEqual(d.result.lines.count, 40)
+        XCTAssertEqual(d.runs, 2); XCTAssertTrue(d.result.retried); XCTAssertTrue(d.result.thin)
     }
 
     /// CHE-222 (N1-6): a probe that fails once and then succeeds is judged on the second probe.
@@ -210,18 +208,22 @@ final class OCRRetryTests: XCTestCase {
         XCTAssertTrue(short.result.retried); XCTAssertEqual(short.result.lines.count, 40); XCTAssertFalse(short.result.thin)
     }
 
-    /// CHE-222 (N1-6) keeps main's own triggers with a failed probe: an empty pass on a screenshot,
-    /// or a cold empty pass on any image (CHE-34), is still retried, because the text path prints
-    /// the retry's lines even when `thin`. The read stays thin.
-    func testAFailedProbeKeepsMainsEmptyRetries() throws {
-        let shot = try drive([0, 40], probe: nil)
-        XCTAssertEqual(shot.probes, 2); XCTAssertEqual(shot.runs, 2)
-        XCTAssertTrue(shot.result.retried); XCTAssertEqual(shot.result.lines.count, 40); XCTAssertTrue(shot.result.thin)
-        let cold = try drive([0, 40], seconds: 41, screenshotLike: false, probe: nil)
-        XCTAssertEqual(cold.runs, 2); XCTAssertTrue(cold.result.retried); XCTAssertTrue(cold.result.thin)
-        let warmPhoto = try drive([0, 40], screenshotLike: false, probe: nil)
-        XCTAssertEqual(warmPhoto.runs, 1, "a warm empty photo is an answer, probe or not")
-        XCTAssertFalse(warmPhoto.result.retried); XCTAssertTrue(warmPhoto.result.thin)
+    /// A probe that fails twice still retries (pre-push review of CHE-222): the text path prints
+    /// the retry's lines even when thin, and callers read `retried` with an empty status as a
+    /// likely OCR failure. Skipping it left a warm empty photo `empty`, not retried and thin,
+    /// which cheapshot-mcp and the CLI report as a photo with no text; and a cold pass that
+    /// dropped 8 of 40 lines kept its 32.
+    func testAProbeThatFailsTwiceStillRetries() throws {
+        let warmPhoto = try drive([lines(0), lines(40)], screenshotLike: false, probes: [nil, nil])
+        XCTAssertEqual(warmPhoto.probes, 2); XCTAssertEqual(warmPhoto.runs, 2)
+        XCTAssertTrue(warmPhoto.result.retried); XCTAssertEqual(warmPhoto.result.lines.count, 40)
+        XCTAssertTrue(warmPhoto.result.thin)
+        let empty = try drive([lines(0), lines(0)], screenshotLike: false, probes: [nil, nil])
+        XCTAssertTrue(empty.result.retried, "empty and retried, the shape callers call a likely OCR failure")
+        XCTAssertTrue(empty.result.lines.isEmpty)
+        let coldShort = try drive([lines(32), lines(40)], seconds: 41, probes: [nil, nil])
+        XCTAssertEqual(coldShort.runs, 2); XCTAssertEqual(coldShort.result.lines.count, 40, "no probe: the longer pass is kept")
+        XCTAssertTrue(coldShort.result.thin)
     }
 
     /// Thin is judged on the pass kept, not on the first: a thin first pass rescued by the retry

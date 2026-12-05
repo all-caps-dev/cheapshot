@@ -266,8 +266,10 @@ public enum OCR {
     /// classifier or the clock say (plan 2R).
     /// `whole` gives the first run's whole-image request (line count, seconds) on a banded read,
     /// nil on an unbanded one; it is read once, right after the first run.
-    /// A probe that fails (nil) is run once more (CHE-222, N1-6): still nil, the read is thin, and
-    /// only main's own triggers retry it, since no retry can clear `thin` without probe boxes.
+    /// A probe that fails (nil) is run once more before the read is judged (CHE-222, N1-6), so a
+    /// passing re-probe spares a full retry that a nil probe always forces. Still nil, the read is
+    /// retried as before: it stays thin, but the text path prints the retry's lines, and callers
+    /// read `retried` with an empty status as a likely OCR failure, not as a photo.
     static func checked(screenshotLike: Bool, run: () throws -> [RenderedLine], whole: () -> WholeRead? = { nil },
                         probe: () throws -> [CGRect]?, now: () -> Double) throws -> CheckedLayout {
         let t0 = now()
@@ -278,9 +280,8 @@ public enum OCR {
         if boxes == nil { boxes = try probe() }
         guard try needsRetry(first: first, elapsed: elapsed, whole: firstWhole, screenshotLike: screenshotLike,
                              probe: boxes) else {
-            // Not thin unless the probe failed: a thin pass with probe boxes always retries.
-            return CheckedLayout(lines: first, retried: false, screenshotLike: screenshotLike,
-                                 thin: ReadCoverage.isThin(probe: boxes, read: first.map(\.bbox)), probe: boxes, probed: true)
+            return CheckedLayout(lines: first, retried: false, screenshotLike: screenshotLike, thin: false,
+                                 probe: boxes, probed: true)
         }
         // A retry that throws keeps the first answer: the first pass did not fail, it was thin.
         // A timed-out retry costs at most one deadline and never turns into a passing empty read.
@@ -324,14 +325,12 @@ public enum OCR {
     /// all land on that request. The one case where main retries and this may not is a warm whole
     /// request within a region re-read's time (about 0.2 to 0.6 s) of 3 s on a page with
     /// monospace runs; there the thin check still applies.
-    /// A failed probe (nil) adds no thin retry (CHE-222, N1-6): the read stays thin whatever a
-    /// retry reads, so only main's own triggers, which then see no probe count, retry it.
     static func needsRetry(first: [RenderedLine], elapsed: Double, whole: WholeRead? = nil, screenshotLike: Bool,
                            probe: [CGRect]?) throws -> Bool {
         let main = whole ?? WholeRead(count: first.count, elapsed: elapsed)
         return try shouldRetry(firstCount: main.count, elapsed: main.elapsed, screenshotLike: screenshotLike, probe: { probe?.count })
             || (first.isEmpty && shouldRetry(firstCount: 0, elapsed: elapsed, screenshotLike: screenshotLike, probe: { probe?.count }))
-            || (probe != nil && ReadCoverage.isThin(probe: probe, read: first.map(\.bbox)))
+            || ReadCoverage.isThin(probe: probe, read: first.map(\.bbox))
     }
 
     /// Retry when a pass read as empty on a screenshot-like image or cold on any image (CHE-34),
