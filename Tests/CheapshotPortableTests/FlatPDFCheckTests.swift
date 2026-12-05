@@ -309,7 +309,9 @@ final class FlatPDFCheckTests: XCTestCase {
         bad = Self.edit(bad, content, inline)
         XCTAssertEqual(FlatPDFCheck.check(bad), [.inlineImage])
         // A literal string holding % would comment out the rest of the line for a naive
-        // tokenizer, hiding BI from it: any string in a content stream is refused.
+        // tokenizer, hiding BI from it: any literal or broken string in a content stream is
+        // refused. A well-formed hex string such as <41> passes, since it holds only hex digits
+        // and whitespace and cannot hide a % or BI.
         let hidden = "q (%) BI /W 1 /H 1 /CS /G /BPC 8 /F /Fl ID xx EI Q\n"
         var masked = Self.edit(pdf, "/Length \(content.utf8.count) >>", "/Length \(hidden.utf8.count) >>")
         masked = Self.edit(masked, content, hidden)
