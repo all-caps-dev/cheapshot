@@ -1324,10 +1324,13 @@ extension Redactor {
                 let answers = accept(asked.map { i in
                     let f = found[i]
                     let a = f.segment[0], b = f.segment[f.segment.count - 1]
-                    var around: [Unicode.Scalar] = [" "] + (meets(a) ? Self.wordAtEnd(Array(units[a - 1].text.unicodeScalars)) : [])
+                    // Markup sits between every two runs, so the written result never glues a
+                    // neighbour to the mask: a space at each run edge reads the stretch the way
+                    // the final check reads it (Claude bot second review of #212).
+                    var around: [Unicode.Scalar] = [" "] + (meets(a) ? Self.wordAtEnd(Array(units[a - 1].text.unicodeScalars)) + [" "] : [])
                     around += f.edit.first ?? Array(units[a].text.unicodeScalars)
-                    if f.segment.count == 2 { around += f.edit.second ?? Array(units[b].text.unicodeScalars) }
-                    around += (meets(b + 1) ? Self.wordAtStart(Array(units[b + 1].text.unicodeScalars)) : []) + [" "]
+                    if f.segment.count == 2 { around += [" "] + (f.edit.second ?? Array(units[b].text.unicodeScalars)) }
+                    around += (meets(b + 1) ? [" "] + Self.wordAtStart(Array(units[b + 1].text.unicodeScalars)) : []) + [" "]
                     return String(String.UnicodeScalarView(around))
                 })
                 for (n, i) in asked.enumerated() { keep[i] = answers[n] }

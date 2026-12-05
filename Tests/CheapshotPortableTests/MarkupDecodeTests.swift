@@ -684,6 +684,19 @@ final class MarkupDecodeTests: XCTestCase {
             XCTAssertFalse(out.contains("user"), "unmasks in \(format): \(out)")
             XCTAssertTrue(out.contains("[AWS_KEY]"), "no key mask in \(format): \(out)")
         }
+        // In HTML a tag stands between a pair and the word before it, so each pair's own check reads
+        // that word alone, as the final check does (second review of #212). A pair whose neighbour
+        // sits in a stretch a later view masked whole is dropped on its own...
+        let one = "<p><span>Jones</span>AKIA<b></b>IOSF\(Self.body) ok</p>\n<p><span>Smith</span>ghp_<b></b>IOSF\(Self.body)more</p>"
+        var out = Redactor().redactMarkup(one, format: .markup).text
+        XCTAssertFalse(out.contains("AKIAIOSF"), "unmasks the first key: \(out)")
+        XCTAssertTrue(out.contains("[AWS_KEY]") && out.contains("[TOKEN]"), "masks lost: \(out)")
+        // ...but the backstop reads words file-wide: when that word also stands next to the other
+        // pair, every pair fails and the file keeps the views' output, which still masks the token
+        // (documented in CHANGELOG as not covered).
+        let twice = one.replacingOccurrences(of: "Jones", with: "Smith")
+        out = Redactor().redactMarkup(twice, format: .markup).text
+        XCTAssertTrue(out.contains("[TOKEN]") && !out.contains("IOSF\(Self.body)more"), "unmasks the token: \(out)")
         // Each edit is checked on its own only after the whole result fails, and in about the time
         // the views take, with many pairs to reject.
         let n = 2_000
