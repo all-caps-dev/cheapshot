@@ -20,8 +20,13 @@ final class FFmpegTempBaseTests: XCTestCase {
     }
 
     func testTheDefaultSourceUsesIt() {
-        // The CLI builds its source with no tempBase, so the default is what a run gets.
-        XCTAssertEqual(FFmpegFrameSource().tempBase.path, FFmpegFrameSource.defaultTempBase().path)
+        // The CLI builds its source with no tempBase (Runner.swift), so the default is what a run
+        // gets. A TMPDIR unlike the user temp folder proves the default reads it, since on macOS the
+        // two are normally the same path.
+        let saved = getenv("TMPDIR").map { String(cString: $0) }
+        defer { if let saved { setenv("TMPDIR", saved, 1) } else { unsetenv("TMPDIR") } }
+        setenv("TMPDIR", "/tmp/cheapshot-mcp-test-run", 1)
+        XCTAssertEqual(FFmpegFrameSource().tempBase.path, "/tmp/cheapshot-mcp-test-run")
     }
 }
 #endif

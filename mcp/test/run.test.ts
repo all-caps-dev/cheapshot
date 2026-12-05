@@ -365,6 +365,25 @@ test("run: a run killed after the timeout still has its TMPDIR removed", async (
   assert.ok(!fs.existsSync(given), "a killed run's TMPDIR was left behind");
 });
 
+test("run: a child that outlives a timed-out binary is killed before its TMPDIR is removed", async () => {
+  const fs = await import("node:fs");
+  // Like ffmpeg after cheapshot dies: the child ignores SIGTERM, its output goes elsewhere so it does
+  // not hold "close" back, and it keeps writing frames. The binary itself exits at once on SIGTERM.
+  const { bin, seen, dir } = await tmpdirFake(
+    `( trap '' TERM; i=0; while :; do i=$((i+1)); true > "$TMPDIR/cheapshot-frames/f_$i.jpg" 2>/dev/null; sleep 0.01; done ) >/dev/null 2>&1 &\necho $! > "$(dirname "$0")/child.pid"\ntrap 'exit 0' TERM\nsleep 5 & wait`);
+  process.env.CHEAPSHOT_BIN = bin;
+  const r = await runCheapshot(["--json", "/tmp/shot.png"], 300, 2000);
+  assert.equal(r.code, 1);
+  const given = fs.readFileSync(seen, "utf8");
+  const pid = Number(fs.readFileSync(path.join(dir, "child.pid"), "utf8").trim());
+  await new Promise((done) => setTimeout(done, 100));
+  let alive = true;
+  try { process.kill(pid, 0); } catch { alive = false; }
+  if (alive) { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } }
+  assert.equal(alive, false, "the child kept running after the run ended");
+  assert.ok(!fs.existsSync(given), "the run's TMPDIR was left behind");
+});
+
 // Lists the cheapshot-mcp- folders that body leaves in a fresh TMPDIR of its own, so a run in
 // another test file or a real server on this machine cannot show up in the listing.
 async function leftInOwnTmp(body: () => Promise<void>): Promise<string[]> {

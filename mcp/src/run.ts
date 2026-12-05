@@ -184,6 +184,11 @@ function runOnce(args: string[], timeoutMs: number, graceMs: number): Promise<Ru
       resolve({ code: 1, stdout: "", stderr: appendLine(Buffer.concat(errOut).toString("utf8"), error.message) });
     });
     child.on("close", (exitCode: number | null, signal: NodeJS.Signals | null) => {
+      // A run the server stopped (timeout or overflow) can leave a child behind: cheapshot dies on
+      // SIGTERM while ffmpeg, whose output cheapshot redirected, ignores it and keeps writing
+      // frames. Kill the rest of the group now, not after the grace period, so nothing writes into
+      // the folder while it is removed and nothing is orphaned once the group leaves liveGroups.
+      if (killTimer !== undefined) signalGroup("SIGKILL");
       if (child.pid !== undefined) liveGroups.delete(child.pid);
       // "close" comes after the binary exited and its output pipes shut. A child of it that
       // survived (ffmpeg ignoring SIGTERM) cannot recreate the folder: ffmpeg does not make
