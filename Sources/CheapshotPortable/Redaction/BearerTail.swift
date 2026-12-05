@@ -1,0 +1,118 @@
+import Foundation
+
+/// Swift: the CHE-475 BEARER matcher. A Bearer token part of which an earlier rule already
+/// replaced (`ghp_<36>-tail` reads `[GITHUB_PAT]-tail` by the time BEARER runs) is still one
+/// RFC 6750 b64token, so the placeholders in it and the runs glued to them go together.
+///
+/// A linear scanner, not a regex: a regex for this shape needs a group loop that turns once
+/// per placeholder, and ICU pushes a stack frame for each turn even when the loop is
+/// possessive. About 100,000 glued placeholders (400 KB) overflowed it, the match failed in
+/// silence, and every later CHE-475 token in the document leaked (PR #203 second review).
+///
+/// Rules, on UTF-16 units:
+/// 1. `Bearer` (any case), not glued to an ASCII letter, digit or `_` before it, then one or
+///    more spaces or tabs.
+/// 2. Then a run of b64token units (letters, digits, `-._~+/`) and placeholders
+///    (`[`, an upper-case letter, up to 63 of upper-case letters, digits or `_`, then `]`),
+///    then up to 64 `=`. Anything else ends the run.
+/// 3. The run holds a placeholder, and either a b64token unit comes before the first
+///    placeholder (`Bearer xy-[GITHUB_PAT]`), or a letter or digit comes after it
+///    (`Bearer [GITHUB_PAT]-tail`). So a bare placeholder, or one ending a sentence
+///    (`Bearer [GITHUB_PAT].`), keeps its specific label, and a lower-case bracketed word
+///    (`the bearer [token]x`) is never a placeholder.
+///
+/// Prose with a placeholder glued to the word after `bearer` (`the bearer of[NOTE] said`) is
+/// masked too. That redacts more than needed and leaks nothing.
+public enum BearerTail {
+    /// The same rules as a regex, documentation only: the rule runs ``ranges(in:)``.
+    public static let referencePattern =
+        #"\bBearer[ \t]+(?:[A-Za-z0-9._~+/\-]++(?-i:\[[A-Z][A-Z0-9_]{0,63}\])|(?-i:\[[A-Z][A-Z0-9_]{0,63}\])(?:(?-i:\[[A-Z][A-Z0-9_]{0,63}\])|[._~+/\-])*+[A-Za-z0-9])[A-Za-z0-9._~+/\-]*+(?:(?-i:\[[A-Z][A-Z0-9_]{0,63}\])[A-Za-z0-9._~+/\-]*+)*+={0,64}"#
+
+    /// Swift: the NSRanges (UTF-16) of every match, left to right, not overlapping.
+    public static func ranges(in text: String) -> [NSRange] {
+        let u = Array(text.utf16)
+        let n = u.count
+        var out: [NSRange] = []
+        var i = 0
+        while i + 6 < n {
+            guard isBearerWord(u, at: i) else { i += 1; continue }
+            var j = i + 6
+            guard j < n, u[j] == space || u[j] == tab else { i += 1; continue }
+            while j < n, u[j] == space || u[j] == tab { j += 1 }
+            var sawPlaceholder = false, prefix = false, alnumAfter = false
+            while j < n {
+                if isB64(u[j]) {
+                    if !sawPlaceholder { prefix = true } else if isAlnum(u[j]) { alnumAfter = true }
+                    j += 1
+                } else if let e = placeholderEnd(u, at: j) {
+                    sawPlaceholder = true
+                    j = e
+                } else {
+                    break
+                }
+            }
+            if sawPlaceholder && (prefix || alnumAfter) {
+                var pad = 0
+                while j < n, u[j] == equals, pad < 64 { j += 1; pad += 1 }
+                out.append(NSRange(location: i, length: j - i))
+                i = j
+            } else {
+                // A later `Bearer` can only start at or after the run's last word, and its own
+                // run starts after `j`, so the text is still read a bounded number of times.
+                i += 1
+            }
+        }
+        return out
+    }
+
+    /// Swift: how many times each `[NAME]` placeholder appears in `s`, read with the same shape
+    /// as rule 2, so a stray `[` (`see [x [GITHUB_PAT]`) never hides the placeholder after it.
+    static func placeholderCounts(in s: Substring) -> [String: Int] {
+        let u = Array(s.utf16)
+        var out: [String: Int] = [:]
+        var i = 0
+        while i < u.count {
+            if let e = placeholderEnd(u, at: i) {
+                out[String(decoding: u[(i + 1)..<(e - 1)], as: UTF16.self), default: 0] += 1
+                i = e
+            } else {
+                i += 1
+            }
+        }
+        return out
+    }
+
+    /// Swift: the index just past the `]` of a placeholder that starts at `i`, or nil.
+    private static func placeholderEnd(_ u: [UInt16], at i: Int) -> Int? {
+        guard i + 2 < u.count, u[i] == lbracket, isUpper(u[i + 1]) else { return nil }
+        var k = i + 2
+        while k < u.count, k - (i + 2) < 63, isUpper(u[k]) || isDigit(u[k]) || u[k] == underscore { k += 1 }
+        return k < u.count && u[k] == rbracket ? k + 1 : nil
+    }
+
+    /// Swift: `bearer` in any case at `i`, not glued to an ASCII letter, digit or `_` before it.
+    /// Looser than ICU's `\b` on purpose: ICU skips a combining mark back to the character
+    /// before it and does not count `²` or `①` as word characters, and a check stricter than
+    /// ICU's let those tokens leak (PR #203 local review). Any non-ASCII character before
+    /// `Bearer` counts as a boundary, which can only mask more. The unit after `bearer` must
+    /// be a space or tab, checked by the caller.
+    private static func isBearerWord(_ u: [UInt16], at i: Int) -> Bool {
+        let word: [UInt16] = Array("bearer".utf16)
+        for k in 0..<6 where (u[i + k] | 0x20) != word[k] { return false }
+        return i == 0 || !(isASCIIAlnum(u[i - 1]) || u[i - 1] == underscore)
+    }
+
+    private static func isB64(_ c: UInt16) -> Bool {
+        isAlnum(c) || c == 0x2E || c == 0x5F || c == 0x7E || c == 0x2B || c == 0x2F || c == 0x2D
+    }
+    /// `[A-Za-z0-9]` as ICU reads it case-insensitively, which also takes `ſ` (U+017F, folds to
+    /// `s`) and the Kelvin sign (U+212A, folds to `k`), so the scan stops where the reference
+    /// pattern stops.
+    private static func isAlnum(_ c: UInt16) -> Bool { isASCIIAlnum(c) || c == 0x017F || c == 0x212A }
+    private static func isASCIIAlnum(_ c: UInt16) -> Bool { isDigit(c) || isUpper(c) || (c >= 0x61 && c <= 0x7A) }
+    private static func isUpper(_ c: UInt16) -> Bool { c >= 0x41 && c <= 0x5A }
+    private static func isDigit(_ c: UInt16) -> Bool { c >= 0x30 && c <= 0x39 }
+
+    private static let space: UInt16 = 0x20, tab: UInt16 = 0x09, equals: UInt16 = 0x3D
+    private static let lbracket: UInt16 = 0x5B, rbracket: UInt16 = 0x5D, underscore: UInt16 = 0x5F
+}
