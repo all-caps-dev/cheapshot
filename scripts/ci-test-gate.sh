@@ -1,6 +1,6 @@
 #!/bin/sh
 # The aggregate `test` job's verdict (CHE-226): passes only when every macOS test job it needs
-# (test-core and each test-slow-* job) succeeded, or skipped on a docs-only pull request.
+# (test-core, test-mask-e2e and each test-slow-* job) succeeded, or skipped on a docs-only pull request.
 # Reads NEEDS, the job's toJSON(needs). A skip counts as passing only when `changes` succeeded and
 # printed code=false, the one case the macOS jobs' if: skips on; any other skip, a failure or a
 # cancel fails, and so does input that is not a needs object with at least one test job.

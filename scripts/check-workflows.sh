@@ -152,8 +152,41 @@ ruby -ryaml -e '
   end
   abort("ci.yml: " + bad.join("; ")) unless bad.empty?
 ' .github/workflows/ci.yml
-# CHE-226: `test` is the one check for every macOS test job. It needs changes, test-core and each
-# test-slow job, runs on always() so a failed or cancelled job makes it fail rather than skip (a
+# The mask end-to-end check (scripts/check-mask.sh) runs in test-mask-e2e only, always on GitHub's
+# macos-latest: its headless Chrome crashes on the mini's self-hosted runners, which have no GUI
+# session. It gates like test-core (same docs-only if:, no continue-on-error) and builds the binary
+# it checks in the same job.
+ruby -ryaml -e '
+  y = begin; YAML.load_file(ARGV[0], aliases: true); rescue ArgumentError; YAML.load_file(ARGV[0]); end
+  bad = []
+  gate = "${{ !cancelled() && (needs.changes.result != \x27success\x27 || needs.changes.outputs.code != \x27false\x27) }}"
+  (y["jobs"] || {}).each do |jn, j|
+    next if jn == "test-mask-e2e"
+    bad << "#{jn}: scripts/check-mask.sh runs only in test-mask-e2e" if (j["steps"] || []).any? { |s| s["run"].to_s.include?("check-mask.sh") }
+  end
+  j = y.dig("jobs", "test-mask-e2e")
+  if j.nil?
+    bad << "test-mask-e2e: job missing"
+  else
+    bad << "test-mask-e2e: must run on macos-latest (headless Chrome needs a GUI session)" unless j["runs-on"] == "macos-latest"
+    bad << "test-mask-e2e: must need the changes job" unless j["needs"] == "changes"
+    bad << "test-mask-e2e: job-level if: must be the docs-only gate of test-core" unless j["if"] == gate
+    bad << "test-mask-e2e: job-level continue-on-error" if j.key?("continue-on-error") && j["continue-on-error"] != false
+    bad << "test-mask-e2e: must not be a matrix" if j.key?("strategy")
+    t = j["timeout-minutes"]
+    bad << "test-mask-e2e: needs timeout-minutes, a whole number from 1 to 60" unless t.is_a?(Integer) && t >= 1 && t <= 60
+    st = j["steps"] || []
+    bi = st.index { |s| s["run"].to_s.strip == "make build" }
+    mi = st.index { |s| s["run"].to_s.lines.map(&:strip).include?("scripts/check-mask.sh ./cheapshot") }
+    bad << "test-mask-e2e: needs a make build step, then a step that runs scripts/check-mask.sh ./cheapshot" unless bi && mi && bi < mi
+    [bi, mi].compact.each do |i|
+      bad << "test-mask-e2e: the build and mask steps must gate (no continue-on-error, no if:)" if st[i].key?("if") || (st[i].key?("continue-on-error") && st[i]["continue-on-error"] != false)
+    end
+  end
+  abort("ci.yml: " + bad.join("; ")) unless bad.empty?
+' .github/workflows/ci.yml
+# CHE-226: `test` is the one check for every macOS test job. It needs changes, test-core,
+# test-mask-e2e and each test-slow job, runs on always() so a failed or cancelled job makes it fail rather than skip (a
 # skipped job reports Success), and passes only through scripts/ci-test-gate.sh, which counts a
 # skip only on a docs-only pull request.
 ruby -ryaml -e '
@@ -163,7 +196,7 @@ ruby -ryaml -e '
   if j.nil?
     bad << "test: job missing"
   else
-    want = ["changes", "test-core"] + (y["jobs"] || {}).keys.select { |k| k.start_with?("test-slow") }
+    want = ["changes", "test-core", "test-mask-e2e"] + (y["jobs"] || {}).keys.select { |k| k.start_with?("test-slow") }
     needs = j["needs"].is_a?(Array) ? j["needs"] : [j["needs"]].compact
     bad << "test: needs must be exactly #{want.sort.join(", ")}" unless needs.sort == want.sort
     bad << "test: job-level if: must be ${{ always() }}" unless j["if"] == "${{ always() }}"
