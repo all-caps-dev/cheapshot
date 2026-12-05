@@ -57,11 +57,11 @@ dd="${DERIVED_DATA:-.build/xcode-ios}"
 scheme=CheapshotCore-iOS
 # The scheme runs two bundles, CheapshotCoreTests and CheapshotPortableTests (macOS-only Core
 # tests such as ffmpeg and the AppKit NSImage comparisons do not build for iOS). The scheduled
-# ios-core run 47555975885 on main's 170ab690 executed 1180 (Core 571 + Portable 609); 187, set at
-# 190 on PR #23, had fallen far behind (CHE-247). 1170 leaves room for a test removed on purpose,
-# while still failing on a run that skipped a whole bundle or any suite of 11 or more. Raise it
-# when tests are added.
-min_tests="${MIN_TESTS:-1170}"
+# ios-core run 47555975885 on main's 170ab690 ran 1176 (Core 571 less 3 skipped + Portable 609
+# less 1); 187, set at 190 on PR #23, had fallen far behind (CHE-247). 1166 leaves room for a
+# test removed on purpose, while still failing on a run that left out, or skipped all of, a whole
+# bundle or any suite of 11 or more. Raise it when tests are added.
+min_tests="${MIN_TESTS:-1166}"
 
 # The main run proves the device build; a --suite job only needs the Simulator one.
 if [ -z "$suite" ]; then
@@ -154,12 +154,16 @@ done
 # XCTest prints "Executed N tests, ..." per suite, per bundle and sometimes once for the whole
 # run. With two bundles there may be no whole-run line, so add up the line that follows each
 # "Test Suite '<bundle>.xctest' passed|failed". With no bundle lines, fall back to the largest
-# N. No Executed line at all counts as 0.
+# N. No Executed line at all counts as 0. Each N is less its "with M tests skipped", as in the
+# per-suite and slow-suite floors (PR #210 review): XCTest counts a skipped test as executed.
 ran="$(awk '
+  function ran_on(line,   n, k) { match(line, /Executed [0-9]+/); n = substr(line, RSTART + 9, RLENGTH - 9) + 0
+    if (match(line, /with [0-9]+ tests? skipped/)) { k = substr(line, RSTART + 5); sub(/ .*/, "", k); n -= k + 0 }
+    return n }
   /Test Suite .*\.xctest. (passed|failed)/ { want = 1; next }
-  want && /Executed [0-9]+ tests?,/ { match($0, /Executed [0-9]+/); sum += substr($0, RSTART + 9, RLENGTH - 9); seen = 1; want = 0 }
-  END { if (seen) print sum }' "$log")"
-[ -n "$ran" ] || ran="$(sed -En 's/.*Executed ([0-9]+) tests?,.*/\1/p' "$log" | sort -n | tail -n 1)"
+  /Executed [0-9]+ tests?,/ { n = ran_on($0); if (n > best) best = n; any = 1 }
+  want && /Executed [0-9]+ tests?,/ { sum += n; seen = 1; want = 0 }
+  END { if (seen) print sum; else if (any) print best }' "$log")"
 ran="${ran:-0}"
 [ "$ran" -ge "$min_tests" ] || { echo "ran $ran tests on iOS $runtime, expected at least $min_tests"; exit 1; }
 # The golden redaction cases, by name: the whole point of this run (PR #22 review).

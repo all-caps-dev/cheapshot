@@ -134,6 +134,16 @@ case_ "runtime with no iPhone on CI fails" 1 true "$runtimes_17_18" "== Devices 
     iPad Air 13-inch (M2) ($UPAD) (Shutdown) " "$ok_out" 0 "no iPhone Simulator"
 
 case_ "two bundles with no whole-run line are added up" 0 true "$runtimes_17_18" "$devices_17_18" "$two_bundles" 0 "1180 Core tests pass"
+# PR #210 review: skipped tests do not count toward the whole-run floor either, as in the
+# per-suite and slow-suite floors. Run 47555975885's sizes: Portable 609 (1 skipped) + Core 571
+# (3 skipped) = 1176 that ran.
+skip_bundles=$(printf '%s\n' "$two_bundles" | sed 's/Executed 609 tests, with 0 failures/Executed 609 tests, with 1 test skipped and 0 failures/; s/Executed 571 tests, with 0 failures/Executed 571 tests, with 3 tests skipped and 0 failures/')
+case_ "skipped tests are left out of the bundle sum" 0 true "$runtimes_17_18" "$devices_17_18" "$skip_bundles" 0 "1176 Core tests pass"
+many_skips=$(printf '%s\n' "$two_bundles" | sed 's/Executed 571 tests, with 0 failures/Executed 571 tests, with 20 tests skipped and 0 failures/')
+case_ "a run whose skips take it under the floor fails" 1 true "$runtimes_17_18" "$devices_17_18" "$many_skips" 0 "ran 1160 tests"
+whole_skips="$golden_line
+	 Executed 1180 tests, with 20 tests skipped and 0 failures (0 unexpected) in 3.1 (3.2) seconds"
+case_ "with no bundle lines, skips are left out too" 1 true "$runtimes_17_18" "$devices_17_18" "$whole_skips" 0 "ran 1160 tests"
 case_ "one bundle alone is too few" 1 true "$runtimes_17_18" "$devices_17_18" "$one_bundle" 0 "ran 609 tests"
 
 # The canImport(AppKit) guard (PR #51) fails closed: only grep's "no match" (1) passes.
