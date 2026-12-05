@@ -148,6 +148,14 @@ if [ "$ext" != pdf ] && [ -L "$rpath" ]; then
   t=$(readlink -f -- "$rpath" 2>/dev/null) || t=
   case "${t##*/}" in *.[Pp][Dd][Ff]) tgt_pdf=1 ;; esac
 fi
+# CHE-464 (Neon, third round): the binary types a link by its target, so an older name keeps its
+# older behaviour only when the target is an older name too (photo.png -> photo.dng is a raw).
+# An unresolvable link loses it, which only makes the hook stricter.
+if [ -n "$older_type" ] && [ -L "$rpath" ]; then
+  t=$(readlink -f -- "$rpath" 2>/dev/null) || t=
+  te=; case "${t##*/}" in *.*) te=$(printf '%s' "${t##*.}" | tr 'A-Z' 'a-z') ;; esac
+  case "$te" in png|jpg|jpeg|webp|gif|heic|heif|tif|tiff|bmp) ;; *) older_type= ;; esac
+fi
 if [ "$ext" = pdf ] || [ -n "$tgt_pdf" ]; then budget=$pdf_budget; deadline=$((start + budget)); fi
 
 tmp="${TMPDIR:-/tmp}"
@@ -457,14 +465,15 @@ failed() {
     deny "cheapshot could not read $path, so the pixels were kept out. Tell the user; do not retry another way." \
          "cheapshot: $path is too tall to read: $band_msg. Denied the Read of $path. Crop or split it into shorter images and read those, or look at the image and, to show the agent the pixels, run in a terminal: cheapshot allow $qpath"
   elif [ "$ext" != pdf ] && [ -z "$older_type" ] && [ -z "${tgt_pdf:-}" ] \
-       && { [ -f "$rpath" ] || [ -f "$path" ]; } && [ "$cpath" = "${cpath%%"$nl"*}" ] \
+       && [ -f "$rpath" ] && [ "$cpath" = "${cpath%%"$nl"*}" ] \
        && /usr/bin/grep -qxF "cheapshot: cannot read $cpath" "$errf" 2>/dev/null; then
     # CHE-464: a name gated since CHE-464 (.raw, .hdr, .pic, .dcm ...) is often not an image at
     # all, and a file under it that will not decode cannot be allowed either (`cheapshot allow`
     # needs a decodable image). A reinstall does not help, so name the redacted text route,
-    # which reads it with the rules applied. Still a deny: the pixels, if any, stay out.
+    # which reads it with the rules applied. Still a deny: the pixels, if any, stay out. The route
+    # goes to the user only (Neon, third round): a Bash run would sidestep a Read deny rule.
     qpath=$(jq -rn --arg p "$cpath" '$p | @sh')
-    deny "cheapshot could not read $path as an image, so it was kept out. If it is not an image, read its redacted text with: cheapshot --text $qpath. Otherwise tell the user; do not retry another way." \
+    deny "cheapshot could not read $path as an image, so it was kept out. Tell the user; do not retry another way." \
          "cheapshot: $path will not decode as an image. Denied the Read of $path. If it is not an image, its text can be read with redaction: cheapshot --text $qpath. If it is an image, convert it to PNG and read that copy."
   elif [ "$ext" != pdf ]; then
     # The user can fix the install, or look at the image and allow it once. `cheapshot allow`
@@ -854,7 +863,7 @@ if [ -z "$text" ]; then
     # a camera raw, .dcm ...) as raw bytes, metadata and headers included, not as pixels, so a
     # no-text one is kept out instead of passed through. A deny keeps the permission rules on the
     # original path, unlike the dropped photo-copy redirect. The ten older names keep main's pass-through.
-    note no_text
+    # Not noted as a pass-through: nothing passed.
     qpath=$(jq -rn --arg p "$cpath" '$p | @sh')
     deny "cheapshot found no text in $path, and Read would show this file type as raw bytes with its metadata, so it was kept out. Tell the user; do not retry another way." \
          "cheapshot: no text in $path, and Claude Code's Read shows a .$ext file as raw bytes, metadata included, not as pixels. Denied the Read of $path. To show the agent the picture once, as a copy with no location, camera or date metadata, run in a terminal: cheapshot allow $qpath"

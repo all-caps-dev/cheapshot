@@ -452,7 +452,7 @@ out=$(input /tmp/shot.png | FAKE_RAW="$(ocr_result '"empty"' false '' false)" ru
 grep -qF 'cheapshot: no text in /tmp/shot.png, reading it as pixels.' "$err" && pass "empty text reported on stderr" || fail "empty text reported on stderr: $(cat "$err")"
 grep -qx -- '--note-passthrough no_text' "$FAKE_LOG" && pass "empty text recorded in the ledger" || fail "empty text recorded: $(cat "$FAKE_LOG")"
 # CHE-464 (Ryan's pick on Neon N1-1): a photo is still passed through with no decision at all, on
-# every gated name, in default and strict mode. An "allow" with updatedInput pointing at a copy
+# the ten older image names, in default and strict mode. An "allow" with updatedInput pointing at a copy
 # would make the permission rules check the copy, so a Read deny rule on the original, or the
 # outside-workspace prompt, would stop applying. So: no permissionDecision, no updatedInput, no
 # copy made, and Claude Code's own rules run on the original path.
@@ -489,6 +489,7 @@ for e in avif dng jxl dcm; do
     case "$reason" in *"cheapshot allow"*) fail "no-text .$e ($mode): reason must not name allow";; *) pass "no-text .$e ($mode): reason does not name allow";; esac
     case "$msg" in *"cheapshot allow '$ph'"*) pass "no-text .$e ($mode): user message names allow";; *) fail "no-text .$e ($mode) user message: $msg";; esac
     grep -q '^mask' "$FAKE_LOG" && fail "no-text .$e ($mode): no copy is made" || pass "no-text .$e ($mode): no copy is made"
+    grep -q -- '--note-passthrough' "$FAKE_LOG" && fail "no-text .$e ($mode): a deny is not a pass-through" || pass "no-text .$e ($mode): not recorded as a pass-through"
   done
 done
 
@@ -721,9 +722,21 @@ for e in hdr raw dcm; do
   r=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')
   m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
   case "$r|$m" in *"brew reinstall"*|*"cheapshot allow"*) fail ".$e decode failure: dead-end advice: $m";;
-    *"cheapshot --text '$T/scan.$e'"*"cheapshot --text '$T/scan.$e'"*) pass ".$e decode failure names the --text route";;
-    *) fail ".$e decode failure: $r | $m";; esac
+    *) case "$m" in *"cheapshot --text '$T/scan.$e'"*) pass ".$e decode failure names the --text route to the user";;
+         *) fail ".$e decode failure: $m";; esac;; esac
+  # Neon, third round: the model is not handed a Bash route to a file a Read rule may cover.
+  case "$r" in *"--text"*) fail ".$e decode failure: reason names --text: $r";; *) pass ".$e decode failure: reason names no --text route";; esac
 done
+# Neon, third round: a link from an older name to a newly gated one is typed by its target, so a
+# no-text photo.png -> photo.dng is denied like the .dng, not passed through as a png.
+fresh
+printf 'FAKEJPEG Exif GPSLatitude\n' > "$T/IMG_0002.dng"; ln -s "$T/IMG_0002.dng" "$T/IMG_0002.png"
+o=$(input "$T/IMG_0002.png" | FAKE_RAW="$(ocr_result '"empty"' false '' false)" run_hook 2>/dev/null); denied "no-text png -> dng link"
+# An older name linked to an older name keeps the pass-through.
+fresh
+printf 'FAKEJPEG\n' > "$T/IMG_0003.jpg"; ln -s "$T/IMG_0003.jpg" "$T/IMG_0003.png"
+o=$(input "$T/IMG_0003.png" | FAKE_RAW="$(ocr_result '"empty"' false '' false)" run_hook 2>/dev/null); code=$?
+[ "$code" = 0 ] && [ -z "$o" ] && pass "no-text png -> jpg link passes through" || fail "no-text png -> jpg link: code=$code out=$o"
 # A normal path is called exactly as before, with no "--", so older binaries keep working.
 fresh
 o=$(input /tmp/shot.png | run_hook 2>/dev/null)
