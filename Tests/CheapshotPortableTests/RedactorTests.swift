@@ -116,6 +116,16 @@ final class RedactorTests: XCTestCase {
         let stray = Redactor().redact("see [x Bearer [GITHUB_PAT]-tailSECRET99 and \(pat)")
         XCTAssertEqual(stray.text, "see [x [BEARER] and [GITHUB_PAT]")
         XCTAssertEqual(stray.report.counts["GITHUB_PAT"], 1)
+        // PR #203 local review: ICU's `\b` skips combining marks and does not count `²` or `①`
+        // as word characters, and `[A-Za-z]` read case-insensitively takes `ſ` and `K`.
+        for lead in ["x\u{00B2}", "\u{2460}", "a \u{0301}", ":\u{20DD}"] {
+            let out = Redactor().redact(lead + "Bearer [GITHUB_PAT]-tailSECRET99").text
+            XCTAssertFalse(out.contains("tailSECRET99"), "after \(lead.unicodeScalars.map { $0.value }): \(out)")
+        }
+        for tail in ["-tail\u{017F}ecret99", "-\u{017F}ECRET99", "-\u{212A}EY99"] {
+            XCTAssertEqual(Redactor().redact("Bearer [GITHUB_PAT]" + tail).text, "[BEARER]")
+        }
+        XCTAssertEqual(Redactor().redact("xBearer [GITHUB_PAT]-tail").text, "xBearer [GITHUB_PAT]-tail")
     }
 
     // Hex is a secret only with a keyword: a bare digest stays readable for code screenshots.

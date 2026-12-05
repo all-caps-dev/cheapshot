@@ -10,7 +10,8 @@ import Foundation
 /// silence, and every later CHE-475 token in the document leaked (PR #203 second review).
 ///
 /// Rules, on UTF-16 units:
-/// 1. `Bearer` (any case) at a word boundary, then one or more spaces or tabs.
+/// 1. `Bearer` (any case), not glued to an ASCII letter, digit or `_` before it, then one or
+///    more spaces or tabs.
 /// 2. Then a run of b64token units (letters, digits, `-._~+/`) and placeholders
 ///    (`[`, an upper-case letter, up to 63 of upper-case letters, digits or `_`, then `]`),
 ///    then up to 64 `=`. Anything else ends the run.
@@ -89,24 +90,26 @@ public enum BearerTail {
         return k < u.count && u[k] == rbracket ? k + 1 : nil
     }
 
-    /// Swift: `bearer` in any case at `i`, with no word character before it (ICU's `\b`).
+    /// Swift: `bearer` in any case at `i`, not glued to an ASCII letter, digit or `_` before it.
+    /// Looser than ICU's `\b` on purpose: ICU skips a combining mark back to the character
+    /// before it and does not count `²` or `①` as word characters, and a check stricter than
+    /// ICU's let those tokens leak (PR #203 local review). Any non-ASCII character before
+    /// `Bearer` counts as a boundary, which can only mask more. The unit after `bearer` must
+    /// be a space or tab, checked by the caller.
     private static func isBearerWord(_ u: [UInt16], at i: Int) -> Bool {
         let word: [UInt16] = Array("bearer".utf16)
         for k in 0..<6 where (u[i + k] | 0x20) != word[k] { return false }
-        if i > 0 && isWordChar(u[i - 1]) { return false }
-        return !isWordChar(u[i + 6])
-    }
-
-    private static func isWordChar(_ c: UInt16) -> Bool {
-        if c < 0x80 { return isAlnum(c) || c == underscore }
-        guard let s = Unicode.Scalar(c) else { return false }  // a surrogate half
-        return CharacterSet.alphanumerics.contains(s)
+        return i == 0 || !(isASCIIAlnum(u[i - 1]) || u[i - 1] == underscore)
     }
 
     private static func isB64(_ c: UInt16) -> Bool {
         isAlnum(c) || c == 0x2E || c == 0x5F || c == 0x7E || c == 0x2B || c == 0x2F || c == 0x2D
     }
-    private static func isAlnum(_ c: UInt16) -> Bool { isDigit(c) || isUpper(c) || (c >= 0x61 && c <= 0x7A) }
+    /// `[A-Za-z0-9]` as ICU reads it case-insensitively, which also takes `ſ` (U+017F, folds to
+    /// `s`) and the Kelvin sign (U+212A, folds to `k`), so the scan stops where the reference
+    /// pattern stops.
+    private static func isAlnum(_ c: UInt16) -> Bool { isASCIIAlnum(c) || c == 0x017F || c == 0x212A }
+    private static func isASCIIAlnum(_ c: UInt16) -> Bool { isDigit(c) || isUpper(c) || (c >= 0x61 && c <= 0x7A) }
     private static func isUpper(_ c: UInt16) -> Bool { c >= 0x41 && c <= 0x5A }
     private static func isDigit(_ c: UInt16) -> Bool { c >= 0x30 && c <= 0x39 }
 
