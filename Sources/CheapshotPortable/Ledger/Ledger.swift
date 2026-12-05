@@ -298,9 +298,9 @@ public struct Ledger {
     /// The session id as the terminal table shows it: control characters (C0, DEL, C1), format
     /// characters (bidi overrides and isolates, zero-width marks) and the Unicode line and paragraph
     /// separators U+2028/U+2029 (Zl/Zp, CHE-359) become `?`, so an id cannot split a row, reach the
-    /// terminal as an escape sequence, or reorder the numbers in its row. Same set as
-    /// `quoteSessionId` in mcp/src/server.ts. Display only: the stored line and the JSON `session`
-    /// field stay verbatim.
+    /// terminal as an escape sequence, or reorder the numbers in its row. `quoteSessionId` in
+    /// mcp/src/server.ts escapes Zl/Zp the same way. Display only: the stored line and the JSON
+    /// `session` field stay verbatim.
     static func displayLabel(_ label: String) -> String {
         String(String.UnicodeScalarView(label.unicodeScalars.map { u in
             let category = u.properties.generalCategory
