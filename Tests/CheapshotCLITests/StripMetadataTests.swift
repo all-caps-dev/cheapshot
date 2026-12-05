@@ -206,6 +206,76 @@ final class StripMetadataTests: XCTestCase {
         XCTAssertNotNil(still[kCGImagePropertyGPSDictionary])
     }
 
+    /// CHE-464: the Read hook now gates AVIF (and raw, JPEG 2000, ICO, PSD and others), so
+    /// `allow` must strip them too: a plain entry for them is refused by the hook. AVIF is the one
+    /// new type ImageIO writes with the whole fixture (GPS, camera, date, IPTC and XMP): its JPEG
+    /// 2000 writer drops the metadata and its PSD writer drops XMP, so the rest are checked by set.
+    func testAllowOfNewlyGatedImageTypesWritesAStrippedCopy() async throws {
+        for (name, id) in [("p.avif", "public.avif")] {
+            let type = try XCTUnwrap(UTType(id), id)
+            let src = try makePhoto(name, type: type)
+            let r = await run(["allow", src.path], interactive: true)
+            XCTAssertEqual(r.code, 0, "\(name): \(r.err)")
+            let entry = try String(contentsOf: tmp.appendingPathComponent("cheapshot-allow"), encoding: .utf8)
+            let f = try XCTUnwrap(entry.split(separator: "\n").last).split(separator: "\t").map(String.init)
+            XCTAssertEqual(f.count, 4, "\(name): \(entry)")
+            XCTAssertEqual(f[1], CLI.absolutePath(src.path))
+            let copy = URL(fileURLWithPath: f[3])
+            XCTAssertTrue(copy.path.hasSuffix(".png"), copy.path)
+            try assertNoMetadata(copy)
+        }
+        for ext in ["avif", "heics", "hif", "jxl", "jp2", "j2k", "jpe", "ico", "icns", "psd", "tga", "exr",
+                    "dng", "cr2", "cr3", "nef", "nrw", "arw", "orf", "ori", "rw2", "raf", "pef", "srw",
+                    "jpf", "jpx", "j2c", "heifs", "avci", "mpo", "pbm", "pgm", "ppm", "hdr", "sgi", "pict", "qtif",
+                    "crw", "sr2", "srf", "3fr", "erf", "mrw", "dcr", "mos", "iiq", "rwl",
+                    "dib", "dds", "ktx", "ktx2", "astc", "atx", "pvr", "dcm", "dicom", "pfm", "pct", "pic",
+                    "fff", "dxo", "nefx", "axr", "raw"] {
+            XCTAssertTrue(CLI.strippedExtensions.contains(ext), ext)
+        }
+        XCTAssertFalse(CLI.strippedExtensions.contains("svg"))
+        XCTAssertFalse(CLI.strippedExtensions.contains("pdf"))
+    }
+
+    /// CHE-464 (Neon N1-4): the lists are checked against the system, not only against a literal.
+    /// Every extension of a type ImageIO on this Mac decodes and that conforms to public.image
+    /// (svg and pdf aside) must be in `allow`'s list, and the Read hook's two lists (its `case`
+    /// and its missing-jq pattern) must name exactly that list, plus pdf in the `case`. A newer
+    /// macOS that decodes a new type fails here until the type is added to all three.
+    func testStrippedExtensionsCoverImageIOAndMatchTheReadHook() throws {
+        var imageIO = Set<String>()
+        for id in (CGImageSourceCopyTypeIdentifiers() as? [String]) ?? [] {
+            guard let t = UTType(id), t.conforms(to: .image), !t.conforms(to: .svg), !t.conforms(to: .pdf) else { continue }
+            imageIO.formUnion((t.tags[.filenameExtension] ?? []).map { $0.lowercased() })
+        }
+        XCTAssertTrue(imageIO.contains("png") && imageIO.contains("avif"), "ImageIO list looks empty: \(imageIO)")
+        let missing = imageIO.subtracting(CLI.strippedExtensions)
+        XCTAssertTrue(missing.isEmpty, "ImageIO image types missing from strippedExtensions: \(missing.sorted())")
+
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let hook = try String(contentsOf: root.appendingPathComponent("plugin/hooks/cheapshot-read.sh"), encoding: .utf8)
+        // The `case "$ext" in` block: every arm before `*) exit 0 ;;` is a gated name.
+        let caseBody = try XCTUnwrap(hook.components(separatedBy: "case \"$ext\" in\n").dropFirst().first?
+            .components(separatedBy: "  *) exit 0 ;;").first, "case block not found")
+        var gated = Set<String>()
+        for line in caseBody.split(separator: "\n") {
+            let arm = line.trimmingCharacters(in: .whitespaces)
+            guard arm.hasSuffix(") ;;") else { continue }
+            gated.formUnion(arm.dropLast(4).split(separator: "|").map(String.init))
+        }
+        XCTAssertEqual(gated, CLI.strippedExtensions.union(["pdf"]), "hook case vs strippedExtensions")
+        // The missing-jq path: raw_kind's `case "$rk_e" in` block, whose img arms are the gated names.
+        let rkBody = try XCTUnwrap(hook.components(separatedBy: "case \"$rk_e\" in\n").dropFirst().first?
+            .components(separatedBy: "      ''|pdf) ;;").first, "raw_kind case block not found")
+        var rawGated = Set<String>()
+        for line in rkBody.split(separator: "\n") {
+            let arm = line.trimmingCharacters(in: .whitespaces)
+            guard arm.hasSuffix(") echo img; return ;;") else { continue }
+            rawGated.formUnion(arm.dropLast(") echo img; return ;;".count).split(separator: "|").map(String.init))
+        }
+        XCTAssertEqual(rawGated, CLI.strippedExtensions, "missing-jq pattern vs strippedExtensions")
+    }
+
     /// NOV-117 review: the copy is unredacted pixels, so it is 0600 in a 0700 folder, a stale
     /// copy from an earlier allow is swept, and a folder that is not private is refused.
     func testAllowCopyIsPrivateAndStaleCopiesAreSwept() async throws {

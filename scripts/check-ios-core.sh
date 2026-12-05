@@ -7,7 +7,7 @@
 #
 # The Simulator is chosen on purpose and printed: the newest available iOS runtime that is 17 or
 # later (Core's iOS floor), and the first iPhone on it. The test run must report at least
-# MIN_TESTS executed tests, so a run that builds but runs nothing (a scheme or filter mistake)
+# MIN_TESTS tests run (executed less skipped), so a run that builds but runs nothing (a scheme or filter mistake)
 # fails instead of passing quietly. All golden cases run inside one method,
 # GoldenTests.testGoldenCases, which no count can see, so the log must also show it passed.
 #
@@ -18,40 +18,50 @@
 # suites pushed the job past its timeout. Usage:
 #   scripts/check-ios-core.sh [--skip <Suite>]...   every test but those suites; the floor and the
 #                                                   golden check below apply
-#   scripts/check-ios-core.sh --suite <Suite> <floor>   only that suite, Simulator build only;
+#   scripts/check-ios-core.sh --suite <Suite> [floor]   only that suite, Simulator build only;
 #                                                   fails unless at least <floor> of its tests ran,
-#                                                   skipped tests not counted
+#                                                   skipped tests not counted. With no floor, it is
+#                                                   scripts/test-floors/slow/<Suite> (CHE-389), the
+#                                                   file ci.yml's test-slow jobs read too
 # A suite is a class in CheapshotCoreTests. scripts/check-workflows.sh keeps the --skip list in
 # ios-core.yml and its ios-slow jobs the same.
 #
 # scripts/test-check-ios-core.sh tests this script with fake xcodebuild and xcrun.
 set -e
-usage() { echo "usage: $0 [--skip <Suite>]... | --suite <Suite> <floor from 1>"; exit 2; }
+usage() { echo "usage: $0 [--skip <Suite>]... | --suite <Suite> [floor from 1]"; exit 2; }
 valid_suite() { case "$1" in ''|*[!A-Za-z0-9_]*) usage ;; esac; }
 suite=""; floor=""; skips=""; skip_names=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --skip) [ $# -ge 2 ] || usage; valid_suite "$2"; skips="$skips -skip-testing:CheapshotCoreTests/$2"; skip_names="$skip_names $2"; shift 2 ;;
     --suite)
-      [ $# -ge 3 ] && [ -z "$suite" ] || usage
-      valid_suite "$2"; case "$3" in ''|0*|*[!0-9]*) usage ;; esac
-      suite=$2; floor=$3; shift 3 ;;
+      [ $# -ge 2 ] && [ -z "$suite" ] || usage
+      valid_suite "$2"; suite=$2
+      case "${3:-}" in
+        0*) usage ;;
+        [1-9]*) case "$3" in *[!0-9]*) usage ;; esac; floor=$3; shift 3 ;;
+        *) shift 2 ;;
+      esac ;;
     *) usage ;;
   esac
 done
 [ -z "$suite" ] || [ -z "$skips" ] || usage
 cd "$(dirname "$0")/.."
+if [ -n "$suite" ] && [ -z "$floor" ]; then
+  . scripts/lib-test-floors.sh
+  floor=$(floor_for scripts/test-floors/slow "$suite") || exit 1
+fi
 # The canImport(AppKit) guard (CS-12, PR #51); it also runs on every pull request in ci.yml.
 sh scripts/check-no-canimport-appkit.sh
 dd="${DERIVED_DATA:-.build/xcode-ios}"
 scheme=CheapshotCore-iOS
 # The scheme runs two bundles, CheapshotCoreTests and CheapshotPortableTests (macOS-only Core
-# tests such as ffmpeg and the AppKit NSImage comparisons do not build for iOS). The ios-core run
-# on PR #23's af252c2 executed 190 (Core 85 + Portable 105). 187 leaves room for a test removed on
-# purpose, while still failing on 0 or on a run that skipped a whole bundle or any suite of 4 or
-# more (PR #22 review: at 140, all of LayoutTests could go missing unnoticed). Raise it when
-# tests are added.
-min_tests="${MIN_TESTS:-187}"
+# tests such as ffmpeg and the AppKit NSImage comparisons do not build for iOS). The scheduled
+# ios-core run 47555975885 on main's 170ab690 ran 1176 (Core 571 less 3 skipped + Portable 609
+# less 1); 187, set at 190 on PR #23, had fallen far behind (CHE-247). 1166 leaves room for a
+# test removed on purpose, while still failing on a run that left out, or skipped all of, a whole
+# bundle or any suite of 11 or more. Raise it when tests are added.
+min_tests="${MIN_TESTS:-1166}"
 
 # The main run proves the device build; a --suite job only needs the Simulator one.
 if [ -z "$suite" ]; then
@@ -144,12 +154,16 @@ done
 # XCTest prints "Executed N tests, ..." per suite, per bundle and sometimes once for the whole
 # run. With two bundles there may be no whole-run line, so add up the line that follows each
 # "Test Suite '<bundle>.xctest' passed|failed". With no bundle lines, fall back to the largest
-# N. No Executed line at all counts as 0.
+# N. No Executed line at all counts as 0. Each N is less its "with M tests skipped", as in the
+# per-suite and slow-suite floors (PR #210 review): XCTest counts a skipped test as executed.
 ran="$(awk '
+  function ran_on(line,   n, k) { match(line, /Executed [0-9]+/); n = substr(line, RSTART + 9, RLENGTH - 9) + 0
+    if (match(line, /with [0-9]+ tests? skipped/)) { k = substr(line, RSTART + 5); sub(/ .*/, "", k); n -= k + 0 }
+    return n }
   /Test Suite .*\.xctest. (passed|failed)/ { want = 1; next }
-  want && /Executed [0-9]+ tests?,/ { match($0, /Executed [0-9]+/); sum += substr($0, RSTART + 9, RLENGTH - 9); seen = 1; want = 0 }
-  END { if (seen) print sum }' "$log")"
-[ -n "$ran" ] || ran="$(sed -En 's/.*Executed ([0-9]+) tests?,.*/\1/p' "$log" | sort -n | tail -n 1)"
+  /Executed [0-9]+ tests?,/ { n = ran_on($0); if (n > best) best = n; any = 1 }
+  want && /Executed [0-9]+ tests?,/ { sum += n; seen = 1; want = 0 }
+  END { if (seen) print sum; else if (any) print best }' "$log")"
 ran="${ran:-0}"
 [ "$ran" -ge "$min_tests" ] || { echo "ran $ran tests on iOS $runtime, expected at least $min_tests"; exit 1; }
 # The golden redaction cases, by name: the whole point of this run (PR #22 review).

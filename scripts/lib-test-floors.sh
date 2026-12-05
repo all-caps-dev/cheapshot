@@ -27,6 +27,16 @@ floors_list() {
   done
 }
 
+# floor_for <dir> <suite>: prints that suite's floor from <dir>, or fails with "no floor file". Used
+# by scripts/run-slow-suite.sh and scripts/check-ios-core.sh --suite, which both read
+# scripts/test-floors/slow (CHE-389), so the macOS and iOS slow jobs share one floor per suite.
+floor_for() {
+  l=$(floors_list "$1") || return 1
+  n=$(printf '%s\n' "$l" | awk -v s="$2" '$1==s {print $2}')
+  [ -n "$n" ] || { echo "FAIL: no floor file $1/$2" >&2; return 1; }
+  echo "$n"
+}
+
 # floors_filter <module> <floors list>: the swift test --filter regex for every suite in the list.
 floors_filter() {
   printf '%s.(%s)' "$1" "$(printf '%s\n' "$2" | sed 's/ .*//' | paste -sd '|' -)"

@@ -25,8 +25,8 @@ import ImageIO
 
 public enum JPEGExit {
     /// Why the exit refused. `kind` is one of: `jpeg:canvas`, `jpeg:quality`, `jpeg:unparsable`,
-    /// `jpeg:<MetadataScrubJPEG violation>`, `jpeg:scan:<JPEGScanVerifier kind>`, `jpeg:encode`,
-    /// `jpeg:rebuild`.
+    /// `jpeg:premultiplied`, `jpeg:<MetadataScrubJPEG violation>`, `jpeg:scan:<JPEGScanVerifier kind>`,
+    /// `jpeg:encode`, `jpeg:rebuild`.
     public struct Refusal: Error, Equatable, CustomStringConvertible {
         public let kind: String
         init(_ kind: String) { self.kind = kind }
@@ -39,14 +39,17 @@ public enum JPEGExit {
     /// 1. The canvas must be 8-bit, 4-channel sRGB with premultiplied or no alpha (CHE-187: a gray
     ///    canvas would carry an ICC APP2 that the scan walk refuses, so it is refused here, by
     ///    name; straight alpha would encode the colour under a mask, see `isApprovedCanvas`).
-    /// 2. `quality` must be finite and inside `RedactDefaults.qualityRange` (refused, not clamped).
-    /// 3. `MetadataScrubJPEG.strip`, then `check`, on the candidate.
-    /// 4. `JPEGScanVerifier.verify` on the stripped candidate.
-    /// 5. Our own ImageIO encode of `canvas` at `quality`, stripped. The stripped candidate must
+    /// 2. A premultiplied canvas must hold no colour byte above its alpha byte (CHE-362), else
+    ///    `jpeg:premultiplied`; see `holdsLegalPremultipliedColour`.
+    /// 3. `quality` must be finite and inside `RedactDefaults.qualityRange` (refused, not clamped).
+    /// 4. `MetadataScrubJPEG.strip`, then `check`, on the candidate.
+    /// 5. `JPEGScanVerifier.verify` on the stripped candidate.
+    /// 6. Our own ImageIO encode of `canvas` at `quality`, stripped. The stripped candidate must
     ///    equal it byte for byte, else `jpeg:rebuild`.
-    /// 6. Return our own stripped encode, never the candidate's bytes.
+    /// 7. Return our own stripped encode, never the candidate's bytes.
     public static func sealed(_ candidate: Data, canvas: CGImage, quality: Double) throws -> Data {
         guard isApprovedCanvas(canvas) else { throw Refusal("jpeg:canvas") }
+        guard holdsLegalPremultipliedColour(canvas) else { throw Refusal("jpeg:premultiplied") }
         guard quality.isFinite, RedactDefaults.qualityRange.contains(quality) else { throw Refusal("jpeg:quality") }
 
         let stripped: Data
@@ -64,7 +67,8 @@ public enum JPEGExit {
 
     /// 8 bits per component, 32 bits per pixel, RGB model, named sRGB, a size a JPEG frame can
     /// hold (1 to 65,535 a side), and an alpha layout on the allowlist: `premultipliedLast`,
-    /// `premultipliedFirst`, `noneSkipLast` or `noneSkipFirst`. Byte order is left to the caller.
+    /// `premultipliedFirst`, `noneSkipLast` or `noneSkipFirst`. Byte order is not checked here;
+    /// `holdsLegalPremultipliedColour` refuses a premultiplied canvas in a 16-bit byte order.
     ///
     /// Why the allowlist: JPEG drops alpha. With straight alpha (`.last`, `.first`) the colour under
     /// a transparent or translucent pixel goes into the encode unchanged, and byte equality cannot
@@ -72,21 +76,13 @@ public enum JPEGExit {
     /// scaled by alpha, and the skip layouts have no alpha at all. `.none` (no fourth channel) and
     /// `.alphaOnly` are not 4-channel RGB, so they are refused too.
     ///
-    /// The premultiplied layouts are trusted to hold colour already scaled by alpha, and this is
-    /// not checked: a hand-filled `premultipliedLast` or `premultipliedFirst` buffer could hold
-    /// (R,G,B,0) with non-zero RGB, and byte equality would not see the difference, because both
-    /// encodes come from that same canvas. Nothing here rules that out. Fills and strokes in a
-    /// `CGContext(data: nil, ...)` canvas write valid premultiplied colour, but drawing a source
-    /// `CGImage` whose own premultiplied data is invalid (colour above alpha, say from a crafted
-    /// file) can carry those bytes through under `.copy`, or under `.normal` onto a cleared
-    /// canvas. `PDFSource` is safe today because it fills its canvases with opaque white before
-    /// drawing. `Masker.paint` is not: it draws the untrusted image under `.normal` onto a zeroed
-    /// `premultipliedLast` canvas, so its output needs the pixel check below (or a non-premultiplied
-    /// or opaque-filled canvas) before it can reach this exit. Any route that writes raw bytes can too:
-    /// a hand-filled buffer wrapped with `CGContext(data:)`, a write through `ctx.data` after the
-    /// context is made, or a `CGImage` built over a raw `CGDataProvider`. Closing this needs a
-    /// pixel check (no colour channel above alpha) here; until then the engine rebase must keep
-    /// untrusted pixels out of premultiplied canvases.
+    /// The allowlist alone does not prove premultiplied colour is scaled by alpha: a hand-filled
+    /// buffer, a write through `ctx.data`, a `CGImage` over a raw `CGDataProvider`, or a crafted
+    /// premultiplied source drawn under `.copy` (or under `.normal` onto a cleared canvas, as
+    /// `Masker.paint` does) can leave colour above alpha. Measured on macOS by the committed test
+    /// (alpha 0 and 1): `.copy` carries it at both, and `.normal` carries it at alpha 1 (it skips
+    /// alpha-0 pixels).
+    /// `holdsLegalPremultipliedColour` checks the pixels (CHE-362).
     static func isApprovedCanvas(_ canvas: CGImage) -> Bool {
         let alphaLayouts: [CGImageAlphaInfo] = [.premultipliedLast, .premultipliedFirst, .noneSkipLast, .noneSkipFirst]
         guard canvas.bitsPerComponent == 8, canvas.bitsPerPixel == 32, alphaLayouts.contains(canvas.alphaInfo),
@@ -94,6 +90,62 @@ public enum JPEGExit {
               let space = canvas.colorSpace, space.model == .rgb,
               let name = space.name, name == CGColorSpace.sRGB else { return false }
         return true
+    }
+
+    /// True when every pixel of a premultiplied canvas has no colour byte above its alpha byte,
+    /// and always for the skip layouts (no alpha). Run after `isApprovedCanvas`, so the canvas is
+    /// 8-bit, 32-bpp.
+    ///
+    /// Why: un-premultiplying (R,G,B,A) at encode divides colour by alpha, so colour above alpha
+    /// (worst at alpha 0) becomes visible colour the alpha said was not there. Byte equality
+    /// cannot see it, because the reference encode comes from the same canvas (CHE-362, Neon
+    /// N1-1 on #166). Refused, not clamped: the exit never edits pixels.
+    ///
+    /// The `jpeg:premultiplied` refusal therefore also covers a premultiplied canvas the scan
+    /// cannot read safely, not only one with colour above alpha: it fails closed (returns false)
+    /// on a byte order other than default, 32-bit big or 32-bit little endian, on a decode array
+    /// (it would remap the stored bytes the scan reads), and when the provider's bytes are missing
+    /// or shorter than the rows need. Row padding past
+    /// `width * 4` is skipped.
+    ///
+    /// The scan and `encode` each read the data provider. Engine canvases come from
+    /// `CGContext.makeImage()`, whose bytes are fixed; do not hand the exit a canvas over a callback
+    /// provider that could return different bytes on the second read.
+    static func holdsLegalPremultipliedColour(_ canvas: CGImage) -> Bool {
+        let alphaFirst: Bool
+        switch canvas.alphaInfo {
+        case .noneSkipLast, .noneSkipFirst: return true
+        case .premultipliedLast: alphaFirst = false
+        case .premultipliedFirst: alphaFirst = true
+        default: return false
+        }
+        // Where alpha sits in each pixel's 4 bytes in memory: a 32-bit little-endian word stores
+        // its components in reverse, so "last" lands first and "first" lands last.
+        let alphaAt: Int
+        switch canvas.bitmapInfo.intersection(.byteOrderMask) {
+        case [], .byteOrder32Big: alphaAt = alphaFirst ? 0 : 3
+        case .byteOrder32Little: alphaAt = alphaFirst ? 3 : 0
+        default: return false
+        }
+        guard canvas.decode == nil, let data = canvas.dataProvider?.data else { return false }
+        let w = canvas.width, h = canvas.height, bytesPerRow = canvas.bytesPerRow
+        guard bytesPerRow >= w * 4, CFDataGetLength(data) >= bytesPerRow * (h - 1) + w * 4,
+              let base = CFDataGetBytePtr(data) else { return false }
+        let colour = (0..<4).filter { $0 != alphaAt }
+        let (c0, c1, c2) = (colour[0], colour[1], colour[2])
+        // `base` points into `data`; keep `data` alive for the whole scan.
+        return withExtendedLifetime(data) {
+            for y in 0..<h {
+                var p = base + y * bytesPerRow
+                for _ in 0..<w {
+                    let a = p[alphaAt]
+                    // Alpha 255 holds any colour; skip the compare for the common opaque pixel.
+                    if a != 255, p[c0] > a || p[c1] > a || p[c2] > a { return false }
+                    p += 4
+                }
+            }
+            return true
+        }
     }
 
     /// ImageIO with exactly two destination properties: lossy quality and no embedded thumbnail
