@@ -266,13 +266,18 @@ public enum OCR {
     /// classifier or the clock say (plan 2R).
     /// `whole` gives the first run's whole-image request (line count, seconds) on a banded read,
     /// nil on an unbanded one; it is read once, right after the first run.
+    /// A probe that fails (nil) is run once more before the read is judged (CHE-222, N1-6), so a
+    /// passing re-probe spares a full retry that a nil probe always forces. Still nil, the read is
+    /// retried as before: it stays thin, but the text path prints the retry's lines, and callers
+    /// read `retried` with an empty status as a likely OCR failure, not as a photo.
     static func checked(screenshotLike: Bool, run: () throws -> [RenderedLine], whole: () -> WholeRead? = { nil },
                         probe: () throws -> [CGRect]?, now: () -> Double) throws -> CheckedLayout {
         let t0 = now()
         let first = try run()
         let elapsed = now() - t0
         let firstWhole = whole()
-        let boxes = try probe()
+        var boxes = try probe()
+        if boxes == nil { boxes = try probe() }
         guard try needsRetry(first: first, elapsed: elapsed, whole: firstWhole, screenshotLike: screenshotLike,
                              probe: boxes) else {
             return CheckedLayout(lines: first, retried: false, screenshotLike: screenshotLike, thin: false,
@@ -283,9 +288,23 @@ public enum OCR {
         // A spent read budget is the exception: the read has run out of time, so it fails.
         let second: [RenderedLine]
         do { second = try run() } catch let f as Failure where f.outOfBudget { throw f } catch { second = [] }
-        let kept = second.count > first.count ? second : first
+        let kept = keep(first: first, second: second, probe: boxes)
         return CheckedLayout(lines: kept, retried: true, screenshotLike: screenshotLike,
                              thin: ReadCoverage.isThin(probe: boxes, read: kept.map(\.bbox)), probe: boxes, probed: true)
+    }
+
+    /// The pass a retried read keeps (CHE-222, N1-5). With probe boxes, the pass that leaves fewer
+    /// of them unread (`ReadCoverage.unread`), so a complete retry in fewer, merged lines beats a
+    /// thin first pass, and a thin retry in more, fragmented lines does not replace a complete
+    /// one. A tie on coverage, no probe, or a probe below `ReadCoverage.minProbe` usable boxes
+    /// (noise to `isThin` too) goes to the pass with more lines, then to the first.
+    static func keep(first: [RenderedLine], second: [RenderedLine], probe: [CGRect]?) -> [RenderedLine] {
+        if let probe, ReadCoverage.usableCount(probe) >= ReadCoverage.minProbe {
+            let a = ReadCoverage.unread(probe: probe, read: first.map(\.bbox)).count
+            let b = ReadCoverage.unread(probe: probe, read: second.map(\.bbox)).count
+            if a != b { return b < a ? second : first }
+        }
+        return second.count > first.count ? second : first
     }
 
     /// The line count and seconds of a banded read's whole-image request.
