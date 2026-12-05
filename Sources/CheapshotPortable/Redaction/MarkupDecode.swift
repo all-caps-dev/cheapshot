@@ -924,9 +924,15 @@ extension Redactor {
         guard format == .rtf, let markScalar = mark.unicodeScalars.first,
               var segments = MarkupDecode.MarkedSegments(separatedView, mark: markScalar, marks: marks)
         else { return (output, report) }
+        // The separated masks need no alignment: the masked separated view still holds its marks,
+        // so it splits into segments as the view did (pre-push review). A mask that took a mark
+        // leaves too few, and no reader view runs, as before these views existed.
+        if let masked = separatedMasked {
+            guard let split = MarkupDecode.MarkedSegments(masked, mark: markScalar, marks: marks)
+            else { return (output, report) }
+            segments = split
+        }
         let separatedPieces = MarkupDecode.separatedPieces(marks: marks)
-        if let masked = separatedMasked,
-           !segments.absorb(separatedPieces, marks: true, masked: masked) { return (output, report) }
         if let masked = joinedMasked,
            !segments.absorb(separatedPieces, marks: false, masked: masked) { return (output, report) }
         let anchorView = MarkupDecode.readerPieces(marks: marks, moving: anchors, joins: [])
@@ -938,7 +944,13 @@ extension Redactor {
             let withMarks = segments.text(pieces, marks: true)
             if let masked = found(withMarks) {
                 output = masked.replacingOccurrences(of: mark, with: "\n")
-                guard segments.absorb(pieces, marks: true, masked: masked) else { return (output, report) }
+                guard segments.absorb(pieces, marks: true, masked: masked) else {
+                    // The masks cannot be laid back, so no later view runs; this view is still
+                    // read joined, from its masked text with the marks taken out.
+                    let joined = masked.replacingOccurrences(of: mark, with: "")
+                    if joined != masked, let more = found(joined) { output = more }
+                    return (output, report)
+                }
             }
             let joined = segments.text(pieces, marks: false)
             if joined != segments.text(pieces, marks: true), let masked = found(joined) {

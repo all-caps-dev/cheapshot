@@ -520,6 +520,17 @@ final class MarkupDecodeTests: XCTestCase {
 
     /// Nothing hidden reads exactly as before: footnote and comment text with formatting inside,
     /// and no key, leave the output unchanged.
+    /// Pre-push review: a mask from the separated view reaches the reader view without being
+    /// aligned again, so the bookmark still moves and the key split by it is masked, as on main.
+    func testRTFReaderViewKeepsSeparatedMasksWithoutAligning() {
+        let r = Redactor(customRules: [Rule(name: "MY.RULE", pattern: "hunter2secret")])
+        let src = "{\\rtf1\\ansi \\'68unter2secret\\par AKIA{\\*\\bkmkstart _GoBack}{\\*\\bkmkend _GoBack}IOSF\(Self.body)\\par}"
+        let out = r.redactMarkup(src, format: .rtf)
+        XCTAssertFalse(out.text.contains("unter2secret"), out.text)
+        XCTAssertFalse(out.text.contains("IOSF"), out.text)
+        XCTAssertFalse(out.text.contains(Self.body), out.text)
+    }
+
     func testRTFFootnoteAndCommentWithoutAKeyStayUnchanged() {
         for src in [
             "{\\rtf1\\ansi {\\footnote see {\\b page} 4}x\\par}",
