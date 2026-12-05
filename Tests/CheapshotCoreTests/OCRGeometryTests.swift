@@ -67,4 +67,89 @@ final class OCRGeometryTests: XCTestCase {
         let edge = OCR.cellStatistics(words: [(24, 3), (40, 5), (180, 10), (16, 2)], lineWidth: 200)
         XCTAssertEqual(edge?.width, 8)
     }
+
+    // MARK: - An observation with a box and no text candidate (CHE-71, CS-48)
+
+    /// Vision can hand back a text observation whose `topCandidates(1)` is empty: it found text
+    /// there and could not read it. It used to be dropped, so the mask never painted it. Now it is
+    /// a line with empty text at confidence 0, in the same pixel space as any other line.
+    func testNoCandidateIsAnEmptyLineAtConfidenceZero() throws {
+        let box = CGRect(x: 0, y: 0.75, width: 0.5, height: 0.25)
+        let line = try XCTUnwrap(OCR.observationLine(box: box, candidate: nil, minConfidence: 0,
+                                                     roi: nil, width: 800, height: 400))
+        XCTAssertEqual(line.text, "")
+        XCTAssertEqual(line.confidence, 0)
+        XCTAssertEqual(line.bbox, CGRect(x: 0, y: 0, width: 400, height: 100))
+        XCTAssertNil(line.cellWidth)
+    }
+
+    /// At any floor above 0 (every read path's default, 0.3) the unread box is under the floor
+    /// and dropped exactly as before, so the text output does not change.
+    func testNoCandidateIsDroppedAtAFloorAboveZero() {
+        let box = CGRect(x: 0.1, y: 0.1, width: 0.2, height: 0.05)
+        XCTAssertNil(OCR.observationLine(box: box, candidate: nil, minConfidence: 0.3, roi: nil, width: 800, height: 400))
+        XCTAssertNil(OCR.observationLine(box: box, candidate: nil, minConfidence: 0.01, roi: nil, width: 800, height: 400))
+    }
+
+    /// A read candidate keeps today's rules: its text and confidence, the floor, the region of
+    /// interest, and a non-finite box dropped.
+    func testACandidateKeepsItsTextConfidenceAndFloor() throws {
+        let box = CGRect(x: 0, y: 0.75, width: 0.5, height: 0.25)
+        let read = try XCTUnwrap(OCR.observationLine(box: box, candidate: ("token", 0.8), minConfidence: 0.3,
+                                                     roi: nil, width: 800, height: 400))
+        XCTAssertEqual(read.text, "token"); XCTAssertEqual(read.confidence, 0.8)
+        XCTAssertNil(OCR.observationLine(box: box, candidate: ("faint", 0.2), minConfidence: 0.3, roi: nil, width: 800, height: 400))
+        let roi = CGRect(x: 0.5, y: 0, width: 0.5, height: 0.5)
+        let inRegion = try XCTUnwrap(OCR.observationLine(box: CGRect(x: 0, y: 0, width: 1, height: 1), candidate: nil,
+                                                         minConfidence: 0, roi: roi, width: 800, height: 400))
+        XCTAssertEqual(inRegion.bbox, CGRect(x: 400, y: 200, width: 400, height: 200), "an unread box is moved out of the region too")
+        XCTAssertNil(OCR.observationLine(box: CGRect(x: CGFloat.nan, y: 0, width: 1, height: 1), candidate: nil,
+                                         minConfidence: 0, roi: nil, width: 800, height: 400))
+    }
+
+    /// The text output never prints an unread line, even at `--min-confidence 0`: `recognizeLayout`
+    /// reads only the lines with text.
+    func testUnreadLinesStayOutOfTheTextOutput() {
+        let lines = [OCRLine(text: "first", bbox: CGRect(x: 0, y: 0, width: 80, height: 16), confidence: 0.9),
+                     OCRLine(text: "", bbox: CGRect(x: 0, y: 20, width: 80, height: 16), confidence: 0),
+                     OCRLine(text: "second", bbox: CGRect(x: 0, y: 40, width: 80, height: 16), confidence: 0.9)]
+        XCTAssertEqual(OCR.readLines(lines).map(\.text), ["first", "second"])
+        XCTAssertEqual(Layout.text(Layout.render(OCR.readLines(lines))), "first\nsecond")
+    }
+
+    /// On a banded read an unread box stays out of the band merge and is kept beside it at
+    /// confidence 0: dropped at a floor above 0, kept at 0. In the merge it would count as a
+    /// whole-pass line covering its box (rule 3), so a line only a band read there would be set
+    /// aside to `alternates` and lose its place on the page mask reads across lines.
+    func testABandedReadKeepsUnreadBoxesOutOfTheMerge() throws {
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: 64, height: 3 * Bands.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                          space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let image = try XCTUnwrap(ctx.makeImage())
+        let tops = Bands.plan(height: image.height)
+        let bandRead = OCRLine(text: "key", bbox: CGRect(x: 4, y: 100, width: 40, height: 16), confidence: 0.9)
+        // The whole pass found the same box and could not read it.
+        let unread = OCRLine(text: "", bbox: bandRead.bbox, confidence: 0)
+        func run(_ floor: Float) throws -> OCRResult {
+            var k = 0
+            return try OCR.readBands(image, tops: tops, whole: [unread], minConfidence: floor) { _ in
+                defer { k += 1 }
+                return k == 0 ? [bandRead] : []
+            }
+        }
+        let atZero = try run(0)
+        XCTAssertTrue(atZero.lines.contains(bandRead), "the band's reading is on the page, not only in alternates")
+        XCTAssertTrue(atZero.lines.contains(unread), "the unread box is kept for mask to paint")
+        XCTAssertEqual(atZero.alternates, [])
+        XCTAssertEqual(try run(0.3).lines, [bandRead])
+    }
+    /// Only a line with no candidate is unread. An empty string Vision read at a real confidence
+    /// keeps its place in the text output and the mask's re-read check, as before CHE-71
+    /// (MaskDifferentialTests' blank lines are this kind).
+    func testAnEmptyLineReadAtARealConfidenceIsNotUnread() {
+        let box = CGRect(x: 0, y: 0, width: 10, height: 10)
+        XCTAssertTrue(OCR.isUnread(OCRLine(text: "", bbox: box, confidence: 0)))
+        XCTAssertFalse(OCR.isUnread(OCRLine(text: "", bbox: box, confidence: 0.1)))
+        XCTAssertFalse(OCR.isUnread(OCRLine(text: "x", bbox: box, confidence: 0)))
+    }
 }
