@@ -363,16 +363,21 @@ public struct Rule: Sendable {
         // Letters-only, digits-only and shorter values after `is` are still missed: catching
         // those is a product call (CHE-131). Plural keys (`max tokens is 4096`) never match. A key
         // word after `_` or `-` counts, so `DB_PASSWORD is <v>` and `X-Auth-Token is <v>` go too,
-        // and so does a short `_`/`-` suffix after it (`GITHUB_TOKEN_PROD is <v>`), `is:` and
-        // `api  key`. The value has no length cap (a cap leaked the tail of a longer value) and
+        // and so do up to three short `_`/`-` suffix parts after it (`GITHUB_TOKEN_PROD_EU is
+        // <v>`), `is:` and `api  key`. The value has no length cap (a cap leaked the tail of a longer value) and
         // is written `{8}` then a plain run, never a counted loop such as `{8,}`: ICU keeps a
         // backtrack frame per iteration of one, and a long run overflowed its stack (see
-        // `assignment`). The value runs to the next space or quote, so punctuation after it
-        // (`Tr0ub4dor&3...`, `Hunter2024;)`) is redacted with it, as the `token:` form does; the
-        // validator drops a trailing `.,;:)!?` run before it judges the value. Known limit: a
-        // quote ends the value, so `Tr0ub4dor"xyz` shows `"xyz`.
+        // `assignment`). An unquoted value runs to the next space, quotes and all (`Tr0"ub4dor&3`,
+        // `("abc123xyz9")`), so punctuation after it (`Tr0ub4dor&3...`, `Hunter2024;)`) is
+        // redacted with it, as the `token:` form does; the validator drops wrapper punctuation
+        // and a trailing `.,;:)!?` run before it judges the value. A value that opens with a
+        // quote stops at the next quote (the lookbehinds pick the branch; a quoted value too
+        // short for 8 falls back to the unquoted one, quote included). The unquoted run is
+        // `[^\s]`, not `\S`: ICU overflows on `\S*` over a long run and the line goes unread,
+        // while a bracket class runs flat (LeakRegressionTests, 400,000 characters). Known limit: a quoted
+        // value keeps what follows its closing quote, so `"Tr0ub4dor"xyz` shows `"xyz`.
         Rule(name: "SECRET",
-             pattern: #"(?<![A-Za-z0-9])(?:pass(?:word|wd|phrase|code)|secret|token|credential|apikey|(?:api|access|secret|private|auth|refresh|session|client)[ \t_\-]{0,2}(?:key|token|secret))(?:[_\-][A-Za-z0-9]{1,12})?[ \t]+(?:is|was):?[ \t]+["'`]?([^\s"'`]{8}[^\s"'`]*)"#,
+             pattern: #"(?<![A-Za-z0-9])(?:pass(?:word|wd|phrase|code)|secret|token|credential|apikey|(?:api|access|secret|private|auth|refresh|session|client)[ \t_\-]{0,2}(?:key|token|secret))(?:[_\-][A-Za-z0-9]{1,12}){0,3}[ \t]+(?:is|was):?[ \t]+["'`]?((?<=["'`])[^\s"'`]{8}[^\s"'`]*|(?<!["'`])[^\s]{8}[^\s]*)"#,
              validator: { Validators.proseSecretValue($0) }, replacesCaptureGroup: true),
 
         // OPENAI_KEY's shape right after a key word, with no CSS-class veto (CS-05 gap 5). A

@@ -110,11 +110,40 @@ final class RedactionGapTests: XCTestCase {
         XCTAssertEqual(Redactor().redact("the token is \(value)").text, "the token is [SECRET]")
     }
 
-    // Known limit, pinned (CHE-131 second review): a quote ends the prose value, so the part of a
-    // password after a quote inside it is shown. Change this expectation when the gap is closed.
-    func testProseValueWithEmbeddedQuoteKeepsTheTail() {
-        let value = Self.assemble("Tr0ub4" + Self.m + "dor")
-        XCTAssertEqual(Redactor().redact("the password is \(value)\"xyz").text, "the password is [SECRET]\"xyz")
+    // CHE-131 Fable round 6: a quote inside an unquoted prose value no longer ends it, so a quote
+    // in the first 8 characters no longer hides the whole value from the rule, and a late quote
+    // no longer shows the tail. Only a value that opens with a quote stops at a quote, so a
+    // quoted value keeps its closing quote and what follows it (known limit, pinned below).
+    func testProseValueWithEmbeddedQuoteIsRedactedWhole() {
+        let early = Self.assemble("Tr0\"ub" + Self.m + "4dor&3xyz")
+        XCTAssertEqual(Redactor().redact("the password is \(early)").text, "the password is [SECRET]")
+        let apostrophe = Self.assemble("P@ss'w0" + Self.m + "rd123")
+        XCTAssertEqual(Redactor().redact("The password is \(apostrophe)").text, "The password is [SECRET]")
+        let late = Self.assemble("Tr0ub4" + Self.m + "dor")
+        XCTAssertEqual(Redactor().redact("the password is \(late)\"xyz").text, "the password is [SECRET]")
+        let wrapped = Self.assemble("abc123" + Self.m + "xyz9")
+        XCTAssertEqual(Redactor().redact("the token is (\"\(wrapped)\")").text, "the token is [SECRET]")
+        // Quoted: the value stops at its own quote, and a short quoted word is still too short.
+        XCTAssertEqual(Redactor().redact("the password is \"\(late)\"xyz").text, "the password is \"[SECRET]\"xyz")
+        XCTAssertEqual(Redactor().redact("The password is \"hunter2\"").text, "The password is \"hunter2\"")
+        XCTAssertEqual(Redactor().redact("the token is \"valid\".").text, "the token is \"valid\".")
+    }
+
+    // CHE-131 Fable round 6: a key with up to three `_`/`-` suffix parts, a lowercase grouped
+    // recovery code with digits in one group, and prose with an algorithm, a number and a
+    // participle or wrapper punctuation.
+    func testProseRoundSixShapes() {
+        let value = Self.assemble("abc123" + Self.m + "xyz9")
+        XCTAssertEqual(Redactor().redact("API_KEY_PROD_2 is \(value)").text, "API_KEY_PROD_2 is [SECRET]")
+        XCTAssertEqual(Redactor().redact("GITHUB_TOKEN_PROD_EU is \(value)").text, "GITHUB_TOKEN_PROD_EU is [SECRET]")
+        let code = Self.assemble("ux6f-zs" + Self.m + "by-hwgk")
+        XCTAssertEqual(Redactor().redact("The token is \(code)").text, "The token is [SECRET]")
+        for prose in ["The password is SHA-256-hashed.", "The password is AES-256-encrypted.",
+                      "The token is HMAC-SHA256-signed.", "The token is UTF-8-encoded.",
+                      "The token is OAuth2.0-compliant.", "The private key is RSA-2048-bit.",
+                      "The token is (base64url-encoded).", "The token is **base64url**."] {
+            XCTAssertEqual(Redactor().redact(prose).text, prose)
+        }
     }
 
     // Gap 4, fixed: the text field path. Runner builds `Redactor(customRules: RuleFile.load(...))` and

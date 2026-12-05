@@ -405,4 +405,15 @@ final class LeakRegressionTests: XCTestCase {
             XCTAssertTrue(out.hasSuffix("\nThe password is [SECRET]"), "n=\(n): \(out.suffix(80))")
         }
     }
+    // CHE-131 Fable round 6: long values that run through the veto regexes (a hyphenated chain
+    // and one long word) neither stall nor silence a later secret.
+    func testLongProseValuesThroughTheVetoesDoNotStopLaterSecret() {
+        let later = "Tr0ub4" + "dor&3"
+        for run in ["a9" + String(repeating: "-bb", count: 140_000), "a9" + String(repeating: "a", count: 400_000)] {
+            let start = Date()
+            let out = r.redact("The token is " + run + " ok\nThe password is " + later).text
+            XCTAssertTrue(out.hasSuffix("\nThe password is [SECRET]"), "\(run.prefix(8)): \(out.suffix(80))")
+            XCTAssertLessThan(Date().timeIntervalSince(start), 20.0, String(run.prefix(8)))
+        }
+    }
 }

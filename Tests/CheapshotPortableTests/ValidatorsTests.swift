@@ -191,7 +191,11 @@ final class ValidatorsTests: XCTestCase {
                   "blake2024", "python2024", "prime2023", "salsa2024", "curve2025!", "float1999",
                   "node2024x", "base1234abc", "http8080", "BLAKE2024", "PYTHON2024", "Blake1234",
                   "Python123", "Blake24x", "Salsa007", "NYC2024-spring",
-                  "myS3cretPass(", "kqZp2x9m(", "ab1Xk9Qz7(", "abcD3fgh(ij"] {
+                  "myS3cretPass(", "kqZp2x9m(", "ab1Xk9Qz7(", "abcD3fgh(ij",
+                  // CHE-131 Fable round 6: grouped codes with digits in one group, quotes inside
+                  // or around a value, and a password whose last part only looks like a suffix.
+                  "ux6f-zsby-hwgk", "k9x2-mfqz-abcd", "x7kq-mnbv-plok-wert",
+                  "Tr0\"ub4dor&3xyz", "P@ss'w0rd123", "(\"abc123xyz9\")", "Tiger2024-elephant"] {
             XCTAssertTrue(Validators.proseSecretValue(v), v)
         }
         for v in ["8characters", "3600seconds", "base64url", "utf8mb4", "sha256sum", "node18",
@@ -222,7 +226,13 @@ final class ValidatorsTests: XCTestCase {
                   "curve25519", "Curve25519", "X25519/Curve25519", "JWT/ES256K", "ES256K-signed",
                   "UUIDv4-formatted", "ISO27001-compliant", "python3.12", "utf16le", "blake2b",
                   "int64", "x86", "tls1.3", "brainpoolP256r1", "sect233k1", "Base58",
-                  "aes128gcm", "aes256cbc", "aes256ctr", "base32hex", "sha256hex", "rsa2048pss", "blake2bp"] {
+                  "aes128gcm", "aes256cbc", "aes256ctr", "base32hex", "sha256hex", "rsa2048pss", "blake2bp",
+                  // CHE-131 Fable round 6: an algorithm, a number and a participle or `bit`, a
+                  // quoted short word, and wrapper punctuation around a technical word.
+                  "SHA-256-hashed", "SHA-1-hashed", "AES-256-encrypted", "UTF-8-encoded",
+                  "HMAC-SHA256-signed", "OAuth2.0-compliant", "RSA-2048-bit", "\"hunter2\"",
+                  "(base64url-encoded)", "\u{201C}base64url\u{201D}", "**base64url**", "_utf8mb4_",
+                  "[8characters]", "{base64url}", "base64url\u{2026}"] {
             XCTAssertFalse(Validators.proseSecretValue(v), v)
         }
     }

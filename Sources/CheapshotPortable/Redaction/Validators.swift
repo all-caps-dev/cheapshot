@@ -365,12 +365,17 @@ public enum Validators {
     public static func proseSecretValue(_ raw: String) -> Bool {
         // Sentence punctuation after the value is not part of it. `!` and `?` can be (`Summer1!`),
         // so they count toward the length but not toward the vetoes (`3600seconds?`).
-        // Trimmed on the UTF-8 bytes from the end, so a long run of `.` or `)` costs linear time.
-        let core = trimmingTrailing(raw, Array(".,;:)".utf8))
-        guard secretValue(core), core.count >= 8,
+        // Trimmed by one scan from each end, so a long run of `.` or `)` costs linear time.
+        // Wrapper punctuation (`(`, quotes, `**`, `[`, `{`, `_`, `…`) is not part of it either: the
+        // rule takes an unquoted value whole, so `("abc123xyz9")` and `(base64url-encoded)` are
+        // judged as the word inside (CHE-131 Fable round 6).
+        let core = trimming(raw, leading: proseOpeners, trailing: proseClosers)
+        // A reference keeps its braces: `${GITHUB_TOKEN_2}?` is judged as `${GITHUB_TOKEN_2}`.
+        let plain = trimming(raw, leading: [], trailing: [".", ",", ";", ":", ")", "!", "?"])
+        guard secretValue(plain), secretValue(core), core.count >= 8,
               core.contains(where: { $0.isASCII && $0.isLetter }),
               core.contains(where: { $0.isASCII && $0.isNumber }) else { return false }
-        let v = trimmingTrailing(core, Array(".,;:)!?".utf8))
+        let v = trimming(core, leading: [], trailing: proseClosers.union(["!", "?"]))
         // A reference such as `$API_TOKEN_V2!` is still a reference without its `!`.
         if v != core, !secretValue(v) { return false }
         if proseVetoShapes.contains(where: { fullMatch($0, v, caseInsensitive: false) }) { return false }
@@ -382,14 +387,25 @@ public enum Validators {
         }
         if technical(Substring(v)) { return false }
         let hasUpper = v.contains(where: { $0.isASCII && $0.isUppercase })
-        if fullMatch(#"[A-Za-z0-9]+(?:-[A-Za-z]{2,})+"#, v),
+        // Three or more lowercase groups of one length from 4 to 6 read as a recovery code
+        // (`x7k2-mfqz-91ab`, `ux6f-zsby-hwgk`); the value already has a digit, so one group with
+        // a digit is enough (CHE-131 Fable round 6).
+        let hy = v.split(separator: "-", omittingEmptySubsequences: false)
+        let recoveryCode = !hasUpper && !v.contains("/") && hy.count >= 3
+            && Set(hy.map(\.count)).count == 1 && (4...6).contains(hy[0].count)
+        if !recoveryCode, fullMatch(#"[A-Za-z0-9]+(?:-[A-Za-z]{2,})+"#, v),
            !hasUpper || technical(v.split(separator: "-")[0]) { return false }
         let parts = v.split(whereSeparator: { $0 == "-" || $0 == "/" })
         if parts.count > 1, parts.allSatisfy({ technical($0) || $0.allSatisfy(\.isNumber) }) { return false }
+        // The same with a trailing participle or `bit` dropped: `SHA-256-hashed`, `RSA-2048-bit`,
+        // `OAuth2.0-compliant` (`Tiger2024-elephant` keeps a part that is not technical).
+        var stem = parts[...]
+        while stem.count > 1, let last = stem.last,
+              fullMatch(#"[a-z]{2,}(?:ed|ing|ant|ent|ible|able|ive)|bits?"#, String(last), caseInsensitive: false) {
+            stem = stem.dropLast()
+        }
+        if stem.count < parts.count, stem.allSatisfy({ technical($0) || $0.allSatisfy(\.isNumber) }) { return false }
         if !hasUpper, v.contains("-"), !v.contains("/") {
-            let hy = v.split(separator: "-")
-            let recoveryCode = hy.count >= 3 && Set(hy.map(\.count)).count == 1 && (4...6).contains(hy[0].count)
-                && hy.filter({ $0.contains(where: \.isNumber) }).count >= 2
             if !recoveryCode,
                hy.allSatisfy({ $0.count <= 6 || technical($0) || $0.allSatisfy(\.isNumber) }),
                hy.contains(where: { $0.allSatisfy(\.isLetter) }) { return false }
@@ -397,12 +413,18 @@ public enum Validators {
         return true
     }
 
-    /// `s` without the trailing bytes in `set` (all ASCII), found by one backward scan.
-    private static func trimmingTrailing(_ s: String, _ set: [UInt8]) -> String {
-        let bytes = Array(s.utf8)
-        var end = bytes.count
-        while end > 0, set.contains(bytes[end - 1]) { end -= 1 }
-        return end == bytes.count ? s : String(decoding: bytes[..<end], as: UTF8.self)
+    /// Opening and closing punctuation ``proseSecretValue(_:)`` judges a value without.
+    static let proseOpeners: Set<Character> = ["(", "[", "{", "\"", "'", "`", "*", "_", "\u{201C}", "\u{2018}"]
+    static let proseClosers: Set<Character> = [".", ",", ";", ":", ")", "]", "}", "\"", "'", "`", "*", "_",
+                                               "\u{201D}", "\u{2019}", "\u{2026}"]
+
+    /// `s` without a leading run from `leading` and a trailing run from `trailing`. One scan from
+    /// each end, so a long run costs linear time.
+    private static func trimming(_ s: String, leading: Set<Character>, trailing: Set<Character>) -> String {
+        var start = s.startIndex, end = s.endIndex
+        while start < end, leading.contains(s[start]) { start = s.index(after: start) }
+        while end > start, trailing.contains(s[s.index(before: end)]) { end = s.index(before: end) }
+        return start == s.startIndex && end == s.endIndex ? s : String(s[start..<end])
     }
 
     /// A function name as prose writes one: camelCase (`getToken2`, `getV2Token`,
@@ -436,7 +458,7 @@ public enum Validators {
     /// `HMAC-SHA256`, `ECDSA-P256` or `JWT/HS256`. Used by ``proseSecretValue(_:)`` only;
     /// matched case-insensitively.
     static let proseAlgorithmName =
-        #"(?:rsa|aes|des|3des|sha|hmac|gcm|cbc|ctr|ecb|ofb|cfb|ccm|siv|oaep|pss|jwt|jws|jwe|jwk|ecdsa|eddsa|ecdhe?|dhe?|dsa|bcrypt|scrypt|argon2(?:id|i|d)?|pbkdf2|hkdf|kdf|pkcs\d{0,2}|p(?:192|224|256|384|521)|x25519|x448|ed448|ed25519|md[245]|crc32)(?![A-Za-z0-9])"#
+        #"(?:rsa|aes|des|utf|3des|sha|hmac|gcm|cbc|ctr|ecb|ofb|cfb|ccm|siv|oaep|pss|jwt|jws|jwe|jwk|ecdsa|eddsa|ecdhe?|dhe?|dsa|bcrypt|scrypt|argon2(?:id|i|d)?|pbkdf2|hkdf|kdf|pkcs\d{0,2}|p(?:192|224|256|384|521)|x25519|x448|ed448|ed25519|md[245]|crc32)(?![A-Za-z0-9])"#
 
     /// A format, algorithm, curve, encoding or runtime name and its number, as prose names them
     /// after "the token is" (`base64url`, `sha256sum`, `utf8mb4`, `node18`, `secp256k1`,
