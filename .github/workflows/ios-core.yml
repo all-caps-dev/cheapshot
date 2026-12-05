@@ -4,9 +4,11 @@ name: iOS core
 # Moved out of ci.yml and off pull requests (CHE-182). Since CHE-496 it runs once a day and by
 # hand only, not on every push to main: each push run held a hosted macOS runner for about 35
 # minutes (358 runner-minutes on 2026-12-05 alone) that pull request CI needed, and the job gates
-# nothing. An iOS break shows up within a day, as a failed scheduled run; GitHub's default
-# notification for a failed scheduled run goes to whoever last changed the cron line. Run it by
-# hand (workflow_dispatch) to check a change that touches iOS before or after merge.
+# nothing. A failed scheduled run tests only the tip of main, so it does not name the commit
+# that broke it; bisect with workflow_dispatch. Until the 5 Simulator failures in CHE-497 are
+# fixed every daily run is red, so a new iOS break looks the same as the old ones. GitHub's
+# default notification for a failed scheduled run goes to whoever last changed the cron line.
+# Run it by hand (workflow_dispatch) to check a change that touches iOS before or after merge.
 on:
   schedule:
     # 10:17 UTC daily (5:17am EST): off the top of the hour, when GitHub queues scheduled runs,
