@@ -39,6 +39,10 @@ public struct Rule: Sendable {
     /// theirs is lost to a token placed here first. A hit equal to one of the rule's own hits
     /// is skipped. Not validated.
     public let lateMatcher: (@Sendable (String) -> [NSRange])?
+    /// A hit may cover a `[NAME]` placeholder an earlier rule put in the text. When true, the
+    /// count of each placeholder a hit covers is taken back, so the report counts the one
+    /// token left in the text once (CHE-475).
+    public let absorbsPlaceholder: Bool
 
     public init(name: String, pattern: String,
                 options: NSRegularExpression.Options = [.caseInsensitive],
@@ -47,10 +51,31 @@ public struct Rule: Sendable {
                 replacesCaptureGroup: Bool = false,
                 matcher: (@Sendable (String) -> [NSRange])? = nil,
                 rescansValues: Bool = false,
-                lateMatcher: (@Sendable (String) -> [NSRange])? = nil) {
-        self.name = name; self.pattern = pattern; self.options = options; self.validator = validator
+                lateMatcher: (@Sendable (String) -> [NSRange])? = nil,
+                absorbsPlaceholder: Bool = false) {
+        // The name is printed verbatim inside the `[NAME]` placeholder, so every Character that
+        // is not an ASCII letter, digit, `_` or `-` becomes `_` (CHE-350): a newline in a name
+        // split a redacted line, and with `--json` the line count and the text stopped matching.
+        // `RuleFile` refuses such a name with an error before it gets here; this covers a library
+        // caller. Replacing, not refusing, keeps the rule redacting. A plain name is unchanged.
+        // An empty name becomes `_`: `[]` is not the already-redacted shape, so a later rule
+        // could redact the placeholder again.
+        self.name = name.isEmpty ? "_" : name.allSatisfy(Self.isPlainNameCharacter)
+            ? name : String(name.map { Self.isPlainNameCharacter($0) ? $0 : "_" })
+        self.pattern = pattern; self.options = options; self.validator = validator
         self.retryShorter = retryShorter; self.replacesCaptureGroup = replacesCaptureGroup
         self.matcher = matcher; self.rescansValues = rescansValues; self.lateMatcher = lateMatcher
+        self.absorbsPlaceholder = absorbsPlaceholder
+    }
+
+    /// True when `name` is non-empty and only ASCII letters, digits, `_` or `-`: a name that can
+    /// sit inside its `[NAME]` placeholder without ending it early or splitting the line.
+    public static func isPlainName(_ name: String) -> Bool {
+        !name.isEmpty && name.allSatisfy(isPlainNameCharacter)
+    }
+
+    static func isPlainNameCharacter(_ c: Character) -> Bool {
+        c.isASCII && (c.isLetter || c.isNumber || c == "_" || c == "-")
     }
 
     /// Keywords that mark the value after them as a credential: `password=`, `api_key:`,
@@ -64,6 +89,24 @@ public struct Rule: Sendable {
         #"(?:pass(?:word|wd|phrase)?|pwd|secrets?|tokens?|credentials?|"#
         + #"(?:api|access|secret|private|account|client|master|signing|encryption|auth|app)[_\-.]?key|apikey|"#
         + #"session[_\-]?(?:id|token|key)|sessionid)"#
+
+    /// Session cookie names used as plain keys (CHE-245): `"session": "<v>"`, `sid=<v>`,
+    /// `PHPSESSID=<v>`, `connect.sid: <v>`. `sid` right after a word-initial `s`, `bs` or `es`
+    /// is a Wi-Fi name (`ssid`, `bssid`, `essid`, `wifi_ssid`), so those stay. `session` right
+    /// after a letter ends another word (`possession`, `obsession`), so it stays too; `_` and `.`
+    /// still lead in (`user_session`). A capital `S` after a letter starts a camelCase part
+    /// (`userSession`, `appSession`), so it leads in too; the rules are case-insensitive, so that
+    /// lowercase letter and `S` are matched case-sensitively, and `POSSESSION` stays (bot review).
+    /// The cost: an all-caps glued `USERSESSION` is not a key; `USER_SESSION` is. These keys have their own rule after the
+    /// Cookie rules (see there), so they never cut a Cookie value short.
+    private static let sessionKeywords =
+        #"(?:(?<![a-z])session|(?-i:(?<=[a-z])S)ession|(?<!(?:^|[^a-z])[be]?s)sid)"#
+
+    /// True when `value` opens with whitespace: an OCR gap after a quote (`' <v>`). Only a quoted
+    /// value can, since the gap before an unquoted one is part of the separator.
+    static func startsWithGap(_ value: String) -> Bool {
+        value.unicodeScalars.first.map { CharacterSet.whitespaces.contains($0) } ?? false
+    }
 
     /// Keys that contain a keyword but name a number or a kind, not a credential: usage
     /// counters (`input_tokens`, `cache_read_input_tokens`, `max_tokens`), `token_count`,
@@ -94,8 +137,8 @@ public struct Rule: Sendable {
     /// tables (`password:      value`) are caught, and a lone tab works as a separator
     /// (`password<TAB>value`, a TSV row). The two branches cannot both match the same text, so a
     /// long run of tabs does not backtrack.
-    private static func assignment(_ separator: String) -> String {
-        let key = secretKeywords + excludedTokenCounter + #"(?:[_\-.][\w\-.]{0,20}+)?"# + excludedKeySuffix
+    private static func assignment(_ separator: String, keywords: String = secretKeywords) -> String {
+        let key = keywords + excludedTokenCounter + #"(?:[_\-.][\w\-.]{0,20}+)?"# + excludedKeySuffix
         let gap = #"(?:["']?[ \t]{0,40}"# + separator + #"[ \t]{0,40}|\t[ \t]{0,40})"#
         // A number is a value only after a password key. The lookbehind runs once per keyword hit.
         let numericOnlyAfterPassword = "(?:(?<=" + passwordKeys + gap + ")"
@@ -225,6 +268,14 @@ public struct Rule: Sendable {
         // tokens run to ~700 characters); its rules are in URLCreds.swift. Runs before EMAIL,
         // which would otherwise read "pass@host.com" as an address.
         Rule(name: "URL_CREDS", pattern: URLCreds.referencePattern, matcher: { URLCreds.ranges(in: $0) }),
+        // CHE-475: a Bearer token part of which an earlier rule already replaced
+        // (`[GITHUB_PAT]-tail`, `xy-[GITHUB_PAT]-tail`). Runs before the plain BEARER rule
+        // below, which stops at the `[` and left the rest in the clear. A linear scanner, as a
+        // regex for this shape overflowed ICU's stack on many glued placeholders; its rules
+        // are in BearerTail.swift. The swallowed placeholders' counts are taken back
+        // (`absorbsPlaceholder`): one token, one count.
+        Rule(name: "BEARER", pattern: BearerTail.referencePattern, matcher: { BearerTail.ranges(in: $0) },
+             absorbsPlaceholder: true),
         // `[ \t]+`, never `\s+`: a builtin that can cross a newline redacts a joined document
         // differently from the lines it was joined from, which changed the line count in the
         // `--json` line array and left the token in the clear there.
@@ -291,6 +342,18 @@ public struct Rule: Sendable {
         Rule(name: "SECRET",
              pattern: #"\bSet-Cookie["']?[ \t]*:[ \t]*["']?[^\s=;,"]{1,256}="# + CookieChain.valuePattern,
              validator: { Validators.secretValue($0) }, replacesCaptureGroup: true),
+        // A session cookie's name as a plain key with no Cookie header (CHE-245): JSON
+        // (`"session": "<v>"`), env and query pairs (`sid=<v>`), `PHPSESSID=<v>`. It sits after
+        // both Cookie rules: a value it replaced first would read as "already replaced" to the
+        // Cookie scanner, which then drops that pair and the rest of its segment
+        // (`Cookie: sid=<v> <more>` would keep `<more>`).
+        // A quoted value that opens with a gap (`sid=' <v>'`) is left to the Cookie rule, which
+        // keeps the gap and judges a dropped quote (`sid=' <v>; theme='dark'`) on its own; taking
+        // it here swallowed the gap and the next pair, and hid the Cookie rule's later hit inside
+        // it (Neon review). Outside a Cookie header such a value shows, as on main.
+        Rule(name: "SECRET",      pattern: assignment(#"(?:=>?|:=?)"#, keywords: sessionKeywords),
+             validator: { !startsWithGap($0) && Validators.secretValue($0) },
+             replacesCaptureGroup: true, rescansValues: true),
 
         // OPENAI_KEY's shape right after a key word, with no CSS-class veto (CS-05 gap 5). A
         // proxy key the user names can be short lowercase words joined by hyphens

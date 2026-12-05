@@ -193,6 +193,175 @@ final class BandsTests: XCTestCase {
         }
     }
 
+    /// CHE-223: band 0 reads a row as two boxes, band 1 (farther from its edges) as one line. The
+    /// one line replaces both pieces; replacing only the first left `secret` as a duplicate line.
+    func testARowSplitIntoPiecesIsReplacedWhole() {
+        let imageHeight = 3 * h
+        let tops = Bands.plan(height: imageHeight)
+        let y = CGFloat(tops[1]) + 150            // inside bands 0 and 1, nearer band 0's bottom edge
+        let key = line("key=", y: y, x: 40, width: 200)
+        let secret = line("secret", y: y, x: 260, width: 300)
+        let whole = line("key=secret", y: y + 1, x: 40, width: 520)
+        let margin0 = CGFloat(tops[0] + h) - key.bbox.midY, margin1 = whole.bbox.midY - CGFloat(tops[1])
+        XCTAssertGreaterThan(margin1, margin0)
+        let m = Bands.merge(whole: [], bands: [(top: tops[0], lines: [key, secret]), (top: tops[1], lines: [whole])],
+                            imageHeight: imageHeight)
+        XCTAssertEqual(m.lines, [whole])
+        XCTAssertEqual(m.alternates, [key, secret])
+    }
+
+    /// The one line replaces the pieces only when it beats every one of them: a piece read
+    /// farther from its band's edges stays, the pieces stay together, and the line is an alternate.
+    func testARowSplitIntoPiecesStaysSplitWhenAPieceHasTheBetterMargin() {
+        let imageHeight = 4 * Bands.stride + Bands.overlap + 33        // last two tops 33 px apart
+        let tops = Bands.plan(height: imageHeight)
+        let n = tops.count
+        let y = CGFloat(tops[n - 3] + h) - 30                          // inside bands n-3, n-2 and n-1
+        let key = line("key=", y: y, x: 40, width: 200)
+        let secret = line("secret", y: y, x: 260, width: 300)
+        let whole = line("key=secret", y: y, x: 40, width: 520)
+        func margin(_ top: Int) -> CGFloat { min(key.bbox.midY - CGFloat(top), CGFloat(top + h) - key.bbox.midY) }
+        // The whole line, read last, beats the `key=` piece but not the `secret` piece.
+        XCTAssertGreaterThan(margin(tops[n - 1]), margin(tops[n - 3]))
+        XCTAssertLessThan(margin(tops[n - 1]), margin(tops[n - 2]))
+        let m = Bands.merge(whole: [], bands: [(top: tops[n - 3], lines: [key]), (top: tops[n - 2], lines: [secret]),
+                                               (top: tops[n - 1], lines: [whole])], imageHeight: imageHeight)
+        XCTAssertEqual(m.lines, [key, secret])
+        XCTAssertEqual(m.alternates, [whole])
+    }
+
+    /// The mirror order (CHE-223 review): band 0 reads the row as one line, band 1 as pieces whose
+    /// boxes sit a pixel above and below it. The pieces are decided together, in either order: one
+    /// beating the line and one not used to leave a bare value with no key on the page.
+    func testPiecesReadAfterTheWholeLineAreDecidedTogether() {
+        let imageHeight = 3 * h
+        let tops = Bands.plan(height: imageHeight)
+        XCTAssertEqual(tops[1], Bands.stride)
+        let whole = line("password=hunter2", y: 408, x: 40, width: 520)   // margin 96 in band 0
+        let key = line("password=", y: 407, x: 40, width: 280)            // margin 95 in band 1
+        let value = line("hunter2", y: 409, x: 340, width: 220)           // margin 97 in band 1
+        for pieces in [[key, value], [value, key]] {
+            let m = Bands.merge(whole: [], bands: [(top: tops[0], lines: [whole]), (top: tops[1], lines: pieces)],
+                                imageHeight: imageHeight)
+            XCTAssertEqual(m.lines, [whole], "\(pieces.map(\.text))")
+            XCTAssertEqual(m.alternates, pieces, "\(pieces.map(\.text))")
+        }
+        // Both pieces read farther from band 1's edges than the line was from band 0's: they
+        // replace it together, in band order, and the line is the alternate.
+        let key2 = line("password=", y: 410, x: 40, width: 280), value2 = line("hunter2", y: 411, x: 340, width: 220)
+        let m = Bands.merge(whole: [], bands: [(top: tops[0], lines: [whole]), (top: tops[1], lines: [key2, value2])],
+                            imageHeight: imageHeight)
+        XCTAssertEqual(m.lines, [key2, value2])
+        XCTAssertEqual(m.alternates, [whole])
+    }
+
+    /// CHE-397, the reverse of CHE-223: band 0 reads the row as one line first, then band 1 reads
+    /// it as pieces whose margins straddle the line's (asserted below). The group rule decides
+    /// them together: they replace the line only when every one beats it, so `secret` alone never
+    /// replaces `key=secret` and leaves `key=` off the page, whatever order the band lists them in.
+    func testPiecesReadAfterTheOneLineReplaceItOnlyWhenEveryPieceBeatsIt() {
+        let imageHeight = 3 * h
+        let tops = Bands.plan(height: imageHeight)
+        let bottom0 = CGFloat(tops[0] + h), top1 = CGFloat(tops[1])
+        let whole = line("key=secret", y: bottom0 - 105, x: 40, width: 520)    // margin 97 in band 0
+        func margin0(_ l: OCRLine) -> CGFloat { bottom0 - l.bbox.midY }
+        func margin1(_ l: OCRLine) -> CGFloat { l.bbox.midY - top1 }
+        // Straddling: `key=` loses to the one line, `secret` beats it.
+        let key = line("key=", y: whole.bbox.minY + 1.5, x: 40, width: 200)
+        let secret = line("secret", y: whole.bbox.minY + 3, x: 260, width: 300)
+        XCTAssertLessThan(margin1(key), margin0(whole))
+        XCTAssertGreaterThan(margin1(secret), margin0(whole))
+        func merge(_ pieces: [OCRLine]) -> (lines: [OCRLine], alternates: [OCRLine]) {
+            let m = Bands.merge(whole: [], bands: [(top: tops[0], lines: [whole]), (top: tops[1], lines: pieces)],
+                                imageHeight: imageHeight)
+            return (m.lines, m.alternates)
+        }
+        // Either order in the band: every piece's margin counts, not only the first one's.
+        for pieces in [[key, secret], [secret, key]] {
+            let m = merge(pieces)
+            XCTAssertEqual(m.lines, [whole], "\(pieces.map(\.text))")
+            XCTAssertEqual(m.alternates, pieces, "\(pieces.map(\.text))")
+        }
+
+        // A tie is not a win: `key=` read exactly as far from band 1's edges as the line was from
+        // band 0's keeps the line, even though `secret` beats it.
+        let keyTie = line("key=", y: whole.bbox.minY + 2, x: 40, width: 200)
+        XCTAssertEqual(margin1(keyTie), margin0(whole))
+        let tie = merge([keyTie, secret])
+        XCTAssertEqual(tie.lines, [whole])
+        XCTAssertEqual(tie.alternates, [keyTie, secret])
+
+        // Both pieces beat the one line: the pieces replace it, in their band's order, which here
+        // is the reverse of reading order, so a merge that sorted them would fail.
+        let key2 = line("key=", y: whole.bbox.minY + 3, x: 40, width: 200)
+        let secret2 = line("secret", y: whole.bbox.minY + 4, x: 260, width: 300)
+        XCTAssertGreaterThan(margin1(key2), margin0(whole))
+        for pieces in [[key2, secret2], [secret2, key2]] {
+            let m2 = merge(pieces)
+            XCTAssertEqual(m2.lines, pieces, "\(pieces.map(\.text))")
+            XCTAssertEqual(m2.alternates, [whole], "\(pieces.map(\.text))")
+        }
+    }
+
+    /// CHE-223 second review: a later band reads one tall box over two rows plus a line on the
+    /// second row. The tall box must not tie the rows into one group, or the first row's best
+    /// margin (132) is held against the second row's line (140 against 52 on its own row) and
+    /// the bare `hunter2` stays on the page without its key. Each row is decided on its own.
+    func testATallBoxOverTwoRowsDoesNotTieTheirDecisions() {
+        let imageHeight = 3 * h
+        let tops = Bands.plan(height: imageHeight)
+        XCTAssertEqual(Array(tops.prefix(2)), [0, 320])
+        let user = line("user=alice", y: 372, x: 40, width: 300)                      // margin 132 in band 0
+        let bare = line("hunter2", y: 452, x: 340, width: 220)                        // margin 52 in band 0
+        let tall = line("user=alice password=hunter2", y: 372, height: 96, x: 40, width: 520) // margin 100 in band 1
+        let pw = line("password=hunter2", y: 452, x: 40, width: 520)                 // margin 140 in band 1
+        let m = Bands.merge(whole: [], bands: [(top: tops[0], lines: [user, bare]), (top: tops[1], lines: [tall, pw])],
+                            imageHeight: imageHeight)
+        XCTAssertEqual(m.lines, [user, pw])
+        XCTAssertEqual(Set(m.alternates.map(\.text)), [tall.text, bare.text])
+        // Mask safety: every uncut band line is on the page or an alternate.
+        XCTAssertEqual(Set((m.lines + m.alternates).map(\.text)), Set([user, bare, tall, pw].map(\.text)))
+    }
+
+    /// The mirror: an earlier band's tall box over two rows still decides the later band's lines
+    /// on both rows as one group, since removing the box takes both rows off the page. One row's
+    /// line beating it is not enough; the box stays and both lines are alternates.
+    func testAnEarlierTallBoxOverTwoRowsIsReplacedOnlyWhenBothRowsBeatIt() {
+        let imageHeight = 3 * h
+        let tops = Bands.plan(height: imageHeight)
+        let tall = line("user=alice password=hunter2", y: 372, height: 96, x: 40, width: 520) // margin 92 in band 0
+        let user = line("user=alice", y: 372, x: 40, width: 300)                      // margin 60 in band 1
+        let pw = line("password=hunter2", y: 452, x: 40, width: 520)                 // margin 140 in band 1
+        let m = Bands.merge(whole: [], bands: [(top: tops[0], lines: [tall]), (top: tops[1], lines: [user, pw])],
+                            imageHeight: imageHeight)
+        XCTAssertEqual(m.lines, [tall])
+        XCTAssertEqual(m.alternates, [user, pw])
+    }
+
+    /// Pre-push review of the per-row fix: the last two bands sit 33 px apart, so a later band's
+    /// tall box over two rows (margin 97) and its bare value piece on the second row (77) can each
+    /// beat what they overlap on their own (84 and 44). Both winning put `hunter2` on the page with
+    /// no key beside the tall line that already carries it. The piece lies inside the winning box
+    /// on its rows and replaces nothing the box did not, so it is the box's duplicate: an alternate.
+    func testAPieceInsideALaterBandsWinningTallBoxIsNotAlsoOnThePage() {
+        let imageHeight = 4 * Bands.stride + Bands.overlap + 33
+        let tops = Bands.plan(height: imageHeight)
+        let n = tops.count
+        XCTAssertEqual(tops[n - 1] - tops[n - 2], 33)
+        let top3 = CGFloat(tops[n - 2]), top4 = CGFloat(tops[n - 1])
+        let user = line("user=alice", y: top3 + 420, x: 40, width: 300)                       // margin 84 in band n-2
+        let pw = line("password=hunter2", y: top3 + 460, x: 40, width: 520)                  // margin 44 in band n-2
+        let tall = line("user=alice password=hunter2", y: top3 + 420, height: 56, x: 40, width: 520) // margin 97 in band n-1
+        let bare = line("hunter2", y: top3 + 460, x: 340, width: 220)                         // margin 77 in band n-1
+        func margin(_ l: OCRLine, _ top: CGFloat) -> CGFloat { min(l.bbox.midY - top, top + CGFloat(h) - l.bbox.midY) }
+        XCTAssertEqual([margin(user, top3), margin(pw, top3), margin(tall, top4), margin(bare, top4)], [84, 44, 97, 77])
+        let m = Bands.merge(whole: [], bands: [(top: tops[n - 2], lines: [user, pw]), (top: tops[n - 1], lines: [tall, bare])],
+                            imageHeight: imageHeight)
+        XCTAssertEqual(m.lines, [tall])
+        XCTAssertEqual(Set(m.alternates.map(\.text)), [user.text, pw.text, bare.text])
+        XCTAssertEqual(Set((m.lines + m.alternates).map(\.text)), Set([user, pw, tall, bare].map(\.text)))
+    }
+
     /// The image's own top and bottom are not seams: a line touching them is not cut.
     func testImageEdgesDoNotCut() {
         let imageHeight = 3 * h
