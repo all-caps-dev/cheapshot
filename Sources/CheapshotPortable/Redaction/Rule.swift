@@ -71,10 +71,11 @@ public struct Rule: Sendable {
     /// after a letter ends another word (`possession`, `obsession`), so it stays too; `_` and `.`
     /// still lead in (`user_session`). A capital `S` after a letter starts a camelCase part
     /// (`userSession`, `appSession`), so it leads in too; the rules are case-insensitive, so that
-    /// `S` is matched case-sensitively (bot review). These keys have their own rule after the
+    /// lowercase letter and `S` are matched case-sensitively, and `POSSESSION` stays (bot review).
+    /// The cost: an all-caps glued `USERSESSION` is not a key; `USER_SESSION` is. These keys have their own rule after the
     /// Cookie rules (see there), so they never cut a Cookie value short.
     private static let sessionKeywords =
-        #"(?:(?<![a-z])session|(?<=[a-z])(?-i:S)ession|(?<!(?:^|[^a-z])[be]?s)sid)"#
+        #"(?:(?<![a-z])session|(?-i:(?<=[a-z])S)ession|(?<!(?:^|[^a-z])[be]?s)sid)"#
 
     /// True when `value` opens with whitespace: an OCR gap after a quote (`' <v>`). Only a quoted
     /// value can, since the gap before an unquoted one is part of the separator.

@@ -51,6 +51,10 @@ final class RedactorTests: XCTestCase {
         // A word that ends in "session" is not the key.
         XCTAssertEqual(redact("possession: \(v)"), "possession: \(v)")
         XCTAssertEqual(redact("obsession: \(v)"), "obsession: \(v)")
+        // ...in capitals too, where only a lowercase letter before `S` starts a camelCase part.
+        XCTAssertEqual(redact("POSSESSION: \(v)"), "POSSESSION: \(v)")
+        XCTAssertEqual(redact("OBSESSION: \(v)"), "OBSESSION: \(v)")
+        XCTAssertEqual(redact("USER_SESSION: \(v)"), "USER_SESSION: [SECRET]")
         // A Cookie header reads as before: the key rule runs after it.
         // Known gap, as on main: a quoted value that opens with a space is left to the Cookie
         // rule, so outside a Cookie header it shows (Neon review).
