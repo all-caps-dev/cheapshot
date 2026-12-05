@@ -23,6 +23,7 @@ final class PipelineParityTests: XCTestCase {
     var home: URL!
 
     override func setUpWithError() throws {
+        VisionWarmUp.ensure()  // cold macOS 27 Vision outlasts the 25 s read budget (CHE-361)
         tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("cheapshot-parity-\(UUID().uuidString)")
         home = tmp.appendingPathComponent("home")
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
