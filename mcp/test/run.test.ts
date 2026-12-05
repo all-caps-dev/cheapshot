@@ -303,3 +303,24 @@ test("run: --via refused any other way is not retried", async () => {
     delete process.env.FAKE_STDERR;
   }
 });
+
+// CHE-230: a binary from before the ledger session tag rejects --session with exactly "unknown
+// option --session". The read is the same without it, so runCheapshot drops the flag and its value
+// and runs the read once more; the ledger line then has no session, as before.
+test("run: a binary without --session is retried once without the flag and its value", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "cs-mcp-")), "argv.log");
+  process.env.FAKE_LOG = log;
+  process.env.FAKE_NOSESSION = "1";
+  try {
+    const r = await runCheapshot(["--json", "--via", "mcp", "--session", "abc", "--all-rules", "/tmp/shot.png"]);
+    assert.equal(r.code, 0);
+    assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"),
+      ["--json --via mcp --session abc --all-rules /tmp/shot.png", "--json --via mcp --all-rules /tmp/shot.png"]);
+  } finally {
+    delete process.env.FAKE_LOG;
+    delete process.env.FAKE_NOSESSION;
+  }
+});
+

@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { ALL_RULES, NO_TEXT_FILES, VIA } from "./args.js";
+import { ALL_RULES, NO_TEXT_FILES, SESSION, VIA } from "./args.js";
 
 export interface RunResult { code: number; stdout: string; stderr: string; }
 
@@ -66,11 +66,12 @@ export function textShapedFiles(stdout: string): string[] {
  *    name already goes to the image decoder. runCheapshot still checks the result shape after
  *    dropping it (textShapedFiles), so a build that breaks this assumption fails closed.
  *  - --via (before CHE-94): the tag only labels the ledger line; without it the read is the same
- *    and the line simply has no via, as before. Its value is dropped with it (see dropFlag). */
-export const DROPPABLE: readonly string[] = [ALL_RULES, NO_TEXT_FILES, VIA];
+ *    and the line simply has no via, as before. Its value is dropped with it (see dropFlag).
+ *  - --session (before the ledger session tag, CHE-230): the same, for the session id. */
+export const DROPPABLE: readonly string[] = [ALL_RULES, NO_TEXT_FILES, VIA, SESSION];
 
 /** Flags in DROPPABLE that take a value: dropping one removes the value after it too. */
-const TAKES_VALUE: readonly string[] = [VIA];
+const TAKES_VALUE: readonly string[] = [VIA, SESSION];
 
 /** args without flag (and its value, for a flag in TAKES_VALUE). */
 export function dropFlag(args: readonly string[], flag: string): string[] {

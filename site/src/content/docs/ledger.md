@@ -126,6 +126,11 @@ The Claude Code plugin passes its session id automatically, so nothing is needed
 tool on the harness side can then read the session id off each line, find that session's
 transcript, and attribute the run to the model that was actually answering.
 
+cheapshot-mcp passes `--session` too. An MCP host tells a stdio server no session id, so the
+server makes a random one when it starts and tags every read with it: one id per server
+process, which is one per host session. Its runs group together under that id, but nothing on
+the harness side can resolve it to a transcript.
+
 Join on the session id, never the timestamp. A clock-only join tops out near 70% on a real
 ledger and can attribute a run to a session that merely overlapped it. A run that cannot be
 resolved should be reported as unattributed, never guessed.
