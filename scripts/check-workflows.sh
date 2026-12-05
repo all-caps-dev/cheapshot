@@ -163,7 +163,8 @@ ruby -ryaml -e '
 ' .github/workflows/ci.yml
 # CHE-333: windows-core names its ledger test classes one by one in a swift test --filter, so a new
 # Ledger*Tests class in CheapshotPortableTests ran on macOS only until someone added it by hand
-# (LedgerMigrationAtomicTests, CHE-246). Every such class must be in that filter.
+# (LedgerMigrationAtomicTests, CHE-246). Every such class must be in that filter, or have a floor
+# file in scripts/test-floors/redaction/ that windows-core's check-redaction-tests.sh step runs (CHE-48).
 ruby -ryaml -e '
   y = begin; YAML.load_file(ARGV[0], aliases: true); rescue ArgumentError; YAML.load_file(ARGV[0]); end
   # Ruby: collect the class names from the test sources, then the names in the Windows filter.
@@ -182,6 +183,9 @@ ruby -ryaml -e '
   runs = steps.map { |s| s["run"].to_s.gsub(/^\s*#.*$/, "") }
   pat = /swift test --filter "CheapshotPortableTests\.\(([A-Za-z0-9_|]+)\)"/
   listed = runs.flat_map { |r| r.scan(pat).flatten.flat_map { |a| a.split("|") } }
+  # CHE-48: a gating step that runs scripts/check-redaction-tests.sh runs every suite with a floor
+  # file in scripts/test-floors/redaction/, so those classes count as covered too.
+  listed += Dir.children("scripts/test-floors/redaction") if runs.any? { |r| r =~ /^\s*scripts\/check-redaction-tests\.sh\s*$/ }
   missing = classes - listed
   abort("ci.yml: windows-core: add to the portable tests filter, in a step with no if: " + missing.sort.join(", ")) unless missing.empty?
   # swift test --skip takes a regular expression, so a literal name check misses skips such as
@@ -290,6 +294,20 @@ ruby -ryaml -e '
   bad << "ios-slow-* floors (#{floors.sort.to_h}) must match ci.yml test-slow floors (#{slow_floors.sort.to_h})" unless floors == slow_floors
   abort("ios-core.yml: " + bad.join("; ")) unless bad.empty?
 ' $i .github/workflows/ci.yml
+# CHE-48: the ledger suites gate windows-core through check-redaction-tests.sh (each has a floor
+# file in scripts/test-floors/redaction/), and the not-gating step no longer names them.
+for s in LedgerTests LedgerMigrationTests LedgerEdgeCaseTests LedgerEntryCodingTests LedgerMigrationOrderTests LedgerMigrationAtomicTests; do
+  [ -f "scripts/test-floors/redaction/$s" ] || { echo "FAIL: scripts/test-floors/redaction/$s missing: the ledger suites must gate windows-core (CHE-48)"; exit 1; }
+done
+ruby -ryaml -e '
+  # Parsed, not line-scanned (Neon review): block scalars, unnamed steps and comments all count right.
+  steps = (YAML.load_file(ARGV[0]).dig("jobs", "windows-core", "steps") or abort("ci.yml: windows-core: job or steps missing"))
+  # Only check-redaction-tests.sh may run them: a run: step naming a Ledger suite is the old
+  # not-gating step (continue-on-error) coming back.
+  bad = steps.select { |st| st["run"].to_s =~ /Ledger/ }.map { |st| st["name"] || st["run"].to_s.lines.first.to_s.strip }
+  abort("ci.yml: windows-core: a step runs ledger tests outside check-redaction-tests.sh (CHE-48): " + bad.join("; ")) unless bad.empty?
+' .github/workflows/ci.yml || exit 1
+
 # CHE-46: windows-core actions pinned to SHAs with a # vX.Y.Z comment.
 sh scripts/check-windows-pins.sh
 sh scripts/test-check-windows-pins.sh

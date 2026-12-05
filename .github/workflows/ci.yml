@@ -137,10 +137,10 @@ jobs:
         run: scripts/ci-test-gate.sh
 
   # CheapshotPortable on Windows (cheapshot Windows investigation, section 7, "first step").
-  # Gating: the portable target builds, and the redaction tests and the redact engine's per-suite
-  # floors pass under Windows ICU, so the same rules redact the same way on both platforms. Not
-  # gating: the other portable tests and a probe that tries Windows.Media.Ocr from a plain
-  # unpackaged exe.
+  # Gating: the portable target builds, the redaction and ledger tests and the redact engine's
+  # per-suite floors pass under Windows ICU, so the same rules redact the same way on both
+  # platforms and the ledger reads and writes on Windows (CHE-48). Not gating: the layout and
+  # token tests and a probe that tries Windows.Media.Ocr from a plain unpackaged exe.
   windows-core:
     runs-on: windows-latest
     # A stuck toolchain install or build must not hold the runner for the 6-hour default. The
@@ -169,7 +169,7 @@ jobs:
       # The script fails unless every suite ran at least its floor from scripts/test-floors/redaction/
       # and testGoldenCases passed: swift test exits 0 when its filter matches nothing. The floors
       # live only in those files, so this comment cannot go stale again. Git Bash runs the POSIX sh script.
-      - name: Redaction tests (golden cases, redactor, validators, rule files)
+      - name: Redaction and ledger tests (golden cases, redactor, validators, rule files, ledger)
         shell: bash
         run: scripts/check-redaction-tests.sh
       # The redact engine's portable decisions, JPEG and PNG scrubbers, JPEG scan verifier and
@@ -180,11 +180,12 @@ jobs:
       - name: Redact engine portable tests (per-suite floors)
         shell: bash
         run: scripts/check-redact-portable-tests.sh
-      # Layout, token and ledger tests: expected to surface Windows path and file differences
-      # (the ledger location and the WinSDK append path), so they report without failing the job.
-      - name: Other portable tests (layout, tokens, ledger), not gating
+      # Layout and token tests report without failing the job. The ledger suites gate the job
+      # through the redaction step above (CHE-48); all six, LedgerMigrationAtomicTests included,
+      # passed here in run 47434686631. Their floors are in scripts/test-floors/redaction/.
+      - name: Other portable tests (layout, tokens), not gating
         continue-on-error: true
-        run: swift test --filter "CheapshotPortableTests.(LayoutTests|LayoutPitchTests|TokensTests|TokensEdgeTests|LedgerTests|LedgerMigrationTests|LedgerEdgeCaseTests|LedgerEntryCodingTests|LedgerMigrationOrderTests|LedgerMigrationAtomicTests|LedgerMigrationResumeTests)"
+        run: swift test --filter "CheapshotPortableTests.(LayoutTests|LayoutPitchTests|TokensTests|TokensEdgeTests)"
       # Not gating either: a failed .NET install must not fail the job.
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         continue-on-error: true
