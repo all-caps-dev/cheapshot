@@ -150,7 +150,7 @@ default-file path is pinned only at the unit level (`testDroppedPresetMeansEvery
    apply) is unexercised.
 7. **The exact-count pins were brittle and broke twice.** The commit pins `names.count == 63`
    (GoldenRulesTests.swift:24) and "75 tests" in scripts/check-redaction-tests.sh:10. Golden cases #32
-   and #44 each broke the 63 pin, forcing a change to `>= 64` in #41 (current tree,
+   and #44 broke the pins in turn (golden case 63 from #32 broke the original 62 pin, which this PR's merge fix set to 63; case 64 from #44 then broke the 63 pin), forcing a change to `>= 64` in #41 (current tree,
    GoldenRulesTests.swift:26). The script's exact count was later replaced by per-suite floors
    (current scripts/check-redaction-tests.sh:6-9).
 8. **No case pins the `--all-rules` behavior for a case that has custom rules plus a weakened

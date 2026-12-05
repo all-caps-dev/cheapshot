@@ -76,7 +76,7 @@ tree, with the commit where each change landed.
    refuses when the warm passes produce no boxes (`boxes.isEmpty`). The thin gate (added after
    the commit, CHE-133; `if checked.thin { throw ... }` at Masker.swift:927) is the real backstop,
    and it refuses a kept read that covers under 85% of at least 5 usable probe boxes or no probe at
-   all (ReadCoverage.swift:29-44). But it only guards the checked read: it never sees a row that no
+   all (Sources/CheapshotPortable/OCR/ReadCoverage.swift:29-46). But it only guards the checked read: it never sees a row that no
    probe box covered, and it does not re-measure main's page on a banded image (see risk 3). The
    consequence is not a blank copy, it is a partially copied one: a risky row that Vision fails to
    return in every pass (floor read, layout, plain with and without correction, banded passes) is

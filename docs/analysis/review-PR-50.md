@@ -2,7 +2,7 @@
 
 Reviewed commit: `3b9f866b5b99ceb34be4a8d66257f505c798289a`, "redact: argument parser and composition usage errors (CHE-74) (#50)", 2026-11-28 17:02 -0500.
 Scope: advisory only. This is not a pre-push-review and it ships nothing. The commit adds `Options.parseRedact`, `RedactDestination`, `RedactOptions`, the rejected-flag table and 15 test functions, and changes no behavior of the CLI: `Options.parse` refuses the word "redact" plainly (`redactNotBuilt`, current tree `Sources/CheapshotCLI/Options.swift:195`) until CHE-75 wires the subcommand, so this parser is tested directly and never runs in a process. Since no source is wired in, nothing can be measured against the running CLI beyond the parse tests.
-Line numbers cited as commit-era (e.g. `Options.swift:443` at 3b9f866b) are from that commit; line numbers without a marker are from the current tree at origin/main cb45f325. Both are given throughout. The file changed after the commit (`git diff 3b9f866b cb45f325 -- Sources/CheapshotCLI/Options.swift`, +60/-16): the control-character guard now covers bidi overrides, isolates and tag characters through `OutputNaming.containsRefusedCharacter` (CHE-138, CHE-274), and main gained `--session`, `--via`, `--by-session` and `--no-text-files`, which the rejected table does not mention. Neither change was wired into `parseRedact`.
+Line numbers cited as commit-era (e.g. `Options.swift:443` at 3b9f866b) are from that commit; line numbers without a marker are from the current tree at origin/main cb45f325. Both are given throughout. The file changed after the commit (`git diff 3b9f866b cb45f325 -- Sources/CheapshotCLI/Options.swift`, +60/-16): the control-character guard moved to `OutputNaming.containsRefusedCharacter` (CHE-138, CHE-274, CHE-348), which refuses C0, DEL, C1, bidi overrides and isolates, tag characters outside well-formed flag sequences and stray variation selectors, and accepts the joined-emoji format characters (U+200D, U+200C, U+FEFF) the commit's Cc/Cf guard refused, and main gained `--session`, `--via`, `--by-session` and `--no-text-files`, which the rejected table does not mention. Neither change was wired into `parseRedact`.
 Evidence: not run. No source changed under `Sources/` that affects redaction, and the CLI is unreachable. The doc cites the parser's own contract, the test file, and the pipeline consumer (`Sources/CheapshotCore/Pipeline/Pipeline.swift:28-34`) directly.
 
 ## Summary
@@ -29,7 +29,14 @@ The rejected-flag list, the min-conf raise-only rule and the destination check a
 
 7. **The `--rules` path gets no character check, unlike the file names and `--out-dir`.** `--out-dir` and every file name refuse control characters, bidi overrides, isolates and tag characters (current `Options.swift:514-521`, `597-599`; commit `Options.swift:475-478`, `553-555`). The rules path is guarded only for empty and for repetition, so `--rules "a\nb.json"` is accepted and the path reaches stderr in the read error (`RuleFile.swift:170`), where a control character or override could forge a line or reorder the text. That is the caller's own argument echoed to its own stderr, not a `wrote:` or ledger line. The out-dir refusal exists for exactly this reason; the rules path is the one load-bearing path that skips it.
 
-8. **Post-commit refusals are wider than the commit, which is correct.** CHE-138 (current `Options.swift:519-521`, `597-599`) widened the control-character refusal to `OutputNaming.containsRefusedCharacter`, covering bidi overrides, isolates, deprecated format controls and tag characters; CHE-274 (current `Options.swift:519-521` semantics) then allowed well-formed RGI flag tag sequences (England, Scotland, Wales). The commit's guard refused only C0/C1/DEL (commit `Options.swift:475-478`, `553-555`). The commit-era tests pin only `\n` and `\u{7}` (commit `OptionsTests.swift:444-449`), and they stay green because the refusal is strictly broader now.
+8. **Post-commit refusals are narrower than the commit, on purpose.** The commit refused every character in
+   `CharacterSet.controlCharacters` (Unicode Cc and Cf), which already covered bidi overrides, isolates and tag
+   characters, and also refused ZWJ, ZWNJ and U+FEFF (commit `Options.swift:475-478`, `553-555`). CHE-138
+   (`0072ec9f`, current `Options.swift:519-521`, `597-599`) narrowed it to C0, DEL, C1, bidi overrides and
+   isolates (plus tag characters and stray variation selectors) through `OutputNaming.containsRefusedCharacter`,
+   so joined-emoji names are accepted; CHE-274 (`b4fdeb22`) then allowed well-formed RGI flag tag sequences. The
+   commit-era tests pin only `\n` and `\u{7}` (commit `OptionsTests.swift:444-449`), and they stay green because
+   those are still refused.
 
 ## Test gaps
 

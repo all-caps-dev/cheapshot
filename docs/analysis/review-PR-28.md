@@ -53,8 +53,8 @@ and applied the fixes it pinned. Nothing ships from this review.
 
 1. Gap 1's wrapped assertion is weaker than its control (`564dfe1c:27-30`). The control pins
    the whole line to an exact string (`Cookie: foo=bar; sid=[SECRET]`, `564dfe1c:26`), but the
-   wrapped case only asserts that the full 20-character sid does not survive (`564dfe1c:29`).
-   A partial fix that redacted one 10-character half of the sid would leave the other half in
+   wrapped case only asserts that the full 24-character sid does not survive (`564dfe1c:29`).
+   A partial fix that redacted one 12-character half of the sid would leave the other half in
    the output, would not contain the whole sid string, and would make the wrapped assertion pass, so the strict
    wrapper turns the test red and invites removing the wrapper while half the sid still leaks. The current tree adopts the exact-match shape
    (`Tests/CheapshotPortableTests/RedactionGapTests.swift:35`), so the shipped test is stronger
@@ -69,8 +69,8 @@ and applied the fixes it pinned. Nothing ships from this review.
    (`Tests/CheapshotPortableTests/RedactionGapTests.swift:89-94`).
 3. Gap 4's control is a weaker pin than the gap-1 control (`564dfe1c:82-84`). It asserts only
    that the secret does not survive the unfenced text, not the exact output, so the unfenced
-   output's shape is unpinned here (it is pinned at
-   `Tests/CheapshotPortableTests/RedactorTests.swift:355-356`). The wrapped case (`564dfe1c:86-90`) is unaffected by this, but the control is the
+   output's shape is unpinned here (the fenced output is pinned at
+   `Tests/CheapshotPortableTests/RedactorTests.swift:355-356`; the unfenced output's exact shape is not pinned). The wrapped case (`564dfe1c:86-90`) is unaffected by this, but the control is the
    evidence that the expected failure is the fence, not the parse or the layout.
 4. Gap 2 carries one documented, unpinned known gap (`564dfe1c:38-40`). The comment names the
    case: a VALUE starting with a code reference prefix (`password = "this.is.my.passw0rd"`) is
