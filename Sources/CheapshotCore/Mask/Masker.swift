@@ -625,11 +625,13 @@ public enum Masker {
         if nonFinite(r) { return false }
         guard r.width > 0, r.height > 0 else { return true }
         let box = r.standardized
-        // A box 1 px or less across has no inside left once the slack is off: one rect must hold it.
-        guard box.width > 1, box.height > 1 else {
-            return painted.contains { !nonFinite($0) && !$0.isNull && covered(box, by: $0) }
-        }
-        var left = [box.insetBy(dx: 0.5, dy: 0.5)]
+        // Per axis, the part paint must cover is the span `covered` checks against one rect grown by
+        // half a pixel: the box inset by 0.5 when it is over 1 px across ([min + 0.5, max - 0.5]),
+        // and [max - 0.5, min + 0.5] when it is thinner, as a box clipped to an image edge can be.
+        // Both are the center plus or minus |extent - 1| / 2. The 1e-6 floor keeps the span from
+        // vanishing at exactly 1 px or in rounding; it asks for slightly more paint, never less.
+        let halfW = max(abs(box.width - 1) / 2, 1e-6), halfH = max(abs(box.height - 1) / 2, 1e-6)
+        var left = [CGRect(x: box.midX - halfW, y: box.midY - halfH, width: 2 * halfW, height: 2 * halfH)]
         for p in painted where !nonFinite(p) && !p.isNull {
             left = left.flatMap { minus($0, p) }
             if left.isEmpty { return true }

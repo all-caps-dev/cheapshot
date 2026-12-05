@@ -21,7 +21,7 @@ final class MaskUnionCoverageTests: XCTestCase {
         XCTAssertTrue(Masker.coveredByPaint(line, painted: [rightPaint, leftPaint]))
     }
 
-    /// Two rects that only touch edge to edge still cover: the half-pixel slack holds per rect.
+    /// Two rects that share an edge (x 106) with no gap still cover: cutting both leaves nothing.
     func testTwoAbuttingRectsCover() {
         let a = CGRect(x: 6, y: 6, width: 100, height: 24), b = CGRect(x: 106, y: 6, width: 108, height: 24)
         XCTAssertTrue(Masker.coveredByPaint(line, painted: [a, b]))
@@ -47,6 +47,29 @@ final class MaskUnionCoverageTests: XCTestCase {
         XCTAssertTrue(Masker.coveredByPaint(CGRect(x: -0.5, y: 0, width: 201.5, height: 30), painted: [a, CGRect(x: 100, y: 0, width: 101, height: 30)]))
         XCTAssertTrue(Masker.coveredByPaint(CGRect(x: 3.2, y: 3.2, width: 0.8, height: 0.8), painted: [CGRect(x: 0, y: 0, width: 4, height: 4)]))
         XCTAssertFalse(Masker.coveredByPaint(CGRect(x: 3.8, y: 3.2, width: 0.8, height: 0.8), painted: [CGRect(x: 0, y: 0, width: 4, height: 4)]))
+    }
+
+    /// A box 1 px or thinner, as clipping to an image edge leaves, still counts as covered by two
+    /// rects that cover it together, on either axis (Neon N1-1); a gap still shows.
+    func testAThinEdgeBoxIsCoveredByTwoRects() {
+        let two = [CGRect(x: 6, y: 0, width: 120, height: 24), CGRect(x: 100, y: 0, width: 114, height: 24)]
+        for h in [1.0, 0.5] as [CGFloat] {
+            XCTAssertTrue(Masker.coveredByPaint(CGRect(x: 10, y: 0, width: 200, height: h), painted: two), "height \(h)")
+        }
+        let stacked = [CGRect(x: 0, y: 6, width: 24, height: 120), CGRect(x: 0, y: 100, width: 24, height: 114)]
+        XCTAssertTrue(Masker.coveredByPaint(CGRect(x: 0, y: 10, width: 0.5, height: 200), painted: stacked))
+        let gap = [CGRect(x: 6, y: 0, width: 90, height: 24), CGRect(x: 100, y: 0, width: 114, height: 24)]
+        XCTAssertFalse(Masker.coveredByPaint(CGRect(x: 10, y: 0, width: 200, height: 1), painted: gap))
+        XCTAssertFalse(Masker.coveredByPaint(CGRect(x: 10, y: 23.8, width: 200, height: 0.8), painted: two),
+                       "sticks out more than half a pixel below the paint")
+    }
+
+    /// A box a hair over 1 px across, where the inset would round to zero width, is still covered
+    /// by paint that holds it (Neon N1-2).
+    func testABoxJustOverOnePixelStaysCoverable() {
+        let r = CGRect(x: 1000, y: 10, width: 1 + 1e-14, height: 16)
+        XCTAssertTrue(Masker.coveredByPaint(r, painted: [CGRect(x: 0, y: 0, width: 5000, height: 5000)]))
+        XCTAssertTrue(Masker.coveredByPaint(CGRect(x: 10, y: 10, width: 1, height: 1), painted: [CGRect(x: 10, y: 10, width: 1, height: 1)]))
     }
 
     /// Four rects meeting at the line's middle, one per quarter: together they cover it.
