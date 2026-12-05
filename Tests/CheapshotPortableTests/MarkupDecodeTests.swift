@@ -627,6 +627,20 @@ final class MarkupDecodeTests: XCTestCase {
         noLeak("<p>AKIA<b></b>IOSFODNN7EXAMPLE</p><p><span>ID</span>AKIA<b></b>IOSFODNN7EXAMPLE</p>", .markup, "IOSFODNN7EXAMPLE")
         noLeak("{\\rtf1\\ansi{\\info{\\title Report}}Summary {\\*\\fldinst AKIA}IOSFODNN7EXAMPLE\\par ID{\\b AKIA}IOSFODNN7EXAMPLE\\par}",
                .rtf, "IOSFODNN7EXAMPLE")
+        // Text masked elsewhere in the file (an email holding `span`, a name next to it, a word
+        // ending like a masked key) does not hold back a word of the source (Fable review).
+        noLeak("<p>jane@spanish.io</p><p>AKIA<b></b>IOSFODNN7EXAMPLE</p><p><span>ID</span>AKIA<b></b>IOSFODNN7EXAMPLE</p>",
+               .markup, "IOSFODNN7EXAMPLE")
+        noLeak("{\\rtf1\\ansi{\\info{\\author John Smith}}Dear john.smith@corp.com {\\*\\fldinst AKIA}IOSFODNN7EXAMPLE\\par ID{\\b AKIA}IOSFODNN7EXAMPLE\\par}",
+               .rtf, "IOSFODNN7EXAMPLE")
+        noLeak("{\\rtf1\\ansi{\\info{\\title SAMPLE}}Summary {\\*\\fldinst AKIA}IOSFODNN7EXAMPLE\\par ID{\\b AKIA}IOSFODNN7EXAMPLE\\par}",
+               .rtf, "IOSFODNN7EXAMPLE")
+        // A glued key that starts right at the meeting, ahead of a longer secret an earlier view
+        // masked, is the piece the shown check looks for (Fable review).
+        noLeak("{\\rtf1\\ansi ID{\\b AKIAIOSFODNN7EXAMPLE,j\\'61ne.doe@example.org.uk}\\par}", .rtf, "IOSFODNN7EXAMPLE")
+        let near = Redactor.splitPairEdit(Array("IDAKIAIOSF\(Self.body),jane.doe@example.org.uk".unicodeScalars),
+                                          Array("ID[AWS_KEY],[EMAIL]".unicodeScalars), cutAt: 2)
+        XCTAssertEqual(String(String.UnicodeScalarView(near.piece)), "AKIAIOSF")
         // Words of the source count only when they hold nothing a view masked: a piece of a masked
         // key that an edit left showing fails, though the source spells it.
         XCTAssertFalse(Redactor.showsNothingMasked("IOSF\(Self.body) x", before: ["[AWS_KEY] x"],

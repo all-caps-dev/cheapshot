@@ -969,9 +969,10 @@ extension Redactor {
     ///
     /// The result can be another kind of text than the output (the source with its tags, or the
     /// separated view where the output is the joined one; Fable review), so a word of `source`
-    /// (the source's own views) counts too, unless it shares four scalars with a stretch in
-    /// `hidden`, the text every redaction before masked: a piece of a masked key that an edit
-    /// left showing still fails, though the source spells it.
+    /// (the source's own views) counts too, unless it shares its whole length (eight scalars
+    /// for a longer word) with a stretch in `hidden`, the text the views after the source pass
+    /// masked: a piece of a masked key that an edit left showing still fails, though the source
+    /// spells it, while a word that only shares a few letters with a masked email does not.
     static func showsNothingMasked(_ text: String, before: [String], source: [String] = [],
                                    hidden: [[Unicode.Scalar]] = []) -> Bool {
         func isWord(_ c: Unicode.Scalar) -> Bool { c.properties.isAlphabetic || c.properties.numericType != nil }
@@ -999,11 +1000,12 @@ extension Redactor {
         let haystacks = before.map { Array($0.unicodeScalars) }
         var known = Set<[Unicode.Scalar]>()
         for h in haystacks { for w in words(h) { known.insert(w.word) } }
-        /// The four-scalar stretches of every hidden text.
-        var hiddenFours = Set<[Unicode.Scalar]>()
-        for h in hidden where h.count >= 4 { for i in 0...(h.count - 4) { hiddenFours.insert(Array(h[i..<(i + 4)])) } }
+        /// Whether `w` holds `min(8, w.count)` scalars in a row that a hidden text holds.
         func holdsHidden(_ w: [Unicode.Scalar]) -> Bool {
-            w.count >= 4 && (0...(w.count - 4)).contains { hiddenFours.contains(Array(w[$0..<($0 + 4)])) }
+            let n = min(Self.shownPieceLimit, w.count)
+            guard n >= 4 else { return false }
+            let windows = (0...(w.count - n)).map { Array(w[$0..<($0 + n)]) }
+            return Self.containsEach(windows, in: hidden).contains(true)
         }
         let sourceHaystacks = source.map { Array($0.unicodeScalars) }
         var sourceKnown = Set<[Unicode.Scalar]>()
@@ -1030,13 +1032,14 @@ extension Redactor {
         -> (text: String, report: RedactionReport, source: String, sourceReport: RedactionReport, hidden: [[Unicode.Scalar]]) {
         var (current, report) = redact(input)
         var output = current
-        /// The text of every stretch a redaction below masked, read where it masked it.
+        /// The text of every stretch a view after `source` masked, read where it masked it: what
+        /// `source` may still spell though the output masks it. What the source pass and the
+        /// decoded source masked, `source` shows masked already.
         var hidden: [[Unicode.Scalar]] = []
         func hide(_ view: String, _ masked: String) {
             let v = Array(view.unicodeScalars)
             hidden += Self.maskedStretches(v, Array(masked.unicodeScalars)).map { Array(v[$0.s]) }
         }
-        hide(input, current)
         /// The view redacted, when that masks something; its counts go into the report.
         func found(_ view: String) -> String? {
             let (masked, more) = redact(view)
@@ -1062,6 +1065,7 @@ extension Redactor {
             marks = view.marks
         }
         let source = current, sourceReport = report
+        hidden = []
         guard separatedView != current else { return (output, report, source, sourceReport, hidden) }
         var separated = separatedView
         if let masked = found(separatedView) {
@@ -1257,7 +1261,7 @@ extension Redactor {
     /// meeting puts its mask at the end of the first run and the second run resumes after it, and
     /// the rest go in the second run, so text between masks (the start of another key, say) keeps
     /// its place and a mask never swallows a key it does not cover. Nil for a run that stays as it
-    /// is. `piece` is the longer part of the crossing stretch (or of the longest one), cut where
+    /// is. `piece` is the longer part of the crossing stretch (or of the one nearest it), cut where
     /// the runs meet and kept to its ``shownPieceLimit`` scalars beside the meeting, for the shown
     /// check; a piece too short to look for (under four scalars) is left empty, which every text
     /// holds.
@@ -1282,9 +1286,12 @@ extension Redactor {
         }
         if at < cutAt { first += s[at..<cutAt]; at = cutAt }
         second += s[at...]
-        // The piece: the crossing stretch, else the longest; its longer side of the meeting, kept
-        // to the scalars beside the meeting.
-        let chosen = crossing?.s ?? hunks.max { $0.s.count < $1.s.count }?.s ?? 0..<0
+        // The piece: the crossing stretch, else the one nearest the meeting (a glued key starts
+        // right there, and a longer secret past it may be one an earlier view masked, which the
+        // output no longer shows; Fable review); its longer side of the meeting, kept to the
+        // scalars beside the meeting.
+        func gap(_ r: Range<Int>) -> Int { r.lowerBound >= cutAt ? r.lowerBound - cutAt : max(0, cutAt - r.upperBound) }
+        let chosen = crossing?.s ?? hunks.min { gap($0.s) < gap($1.s) }?.s ?? 0..<0
         let pieces = [chosen.lowerBound..<max(chosen.lowerBound, min(cutAt, chosen.upperBound)),
                       max(chosen.lowerBound, cutAt)..<max(max(chosen.lowerBound, cutAt), chosen.upperBound)]
         let longest = pieces.max { $0.count < $1.count } ?? chosen
