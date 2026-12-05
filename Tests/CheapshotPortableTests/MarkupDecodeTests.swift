@@ -223,7 +223,7 @@ final class MarkupDecodeTests: XCTestCase {
     /// Headless review of 3e85f9b: destination text stays where it is in the separated view, set
     /// off by breaks, so a split key in a footnote is not glued onto the destination before it,
     /// and an escaped key right after a footnote is not glued onto the body word before it. (A key
-    /// split by a destination with text in it, such as Word's `_GoBack` bookmark, is a follow-up.)
+    /// split by Word's `_GoBack` bookmark: CHE-288, `testRTFKeySplitByABookmark`.)
     func testRTFDestinationTextKeepsItsBreaks() {
         assertNoKey("{\\rtf1\\ansi{\\*\\generator Riched20 10.0.19041}\\pard Note {\\footnote AK{\\b IA}IOSF\(Self.body)}\\par}", .rtf, keys: 1)
         assertNoKey("{\\rtf1\\ansi see{\\footnote n}\\'41KIAIOSF\(Self.body)\\par}", .rtf, keys: 1)
@@ -285,5 +285,164 @@ final class MarkupDecodeTests: XCTestCase {
     /// N1-8: a raw newline between `{` and the destination word.
     func testRTFDestinationAfterARawNewline() {
         assertNoKey("{\\rtf1\\ansi{\n\\fonttbl{\\f0 Arial}}AKIA{\\b}IOSF\(Self.body)}", .rtf, keys: 1)
+    }
+
+    // MARK: - unclosed openers (CHE-289)
+
+    /// Seconds `body` takes. Each input below reads in a few milliseconds when every closer is
+    /// looked for once; main rescanned to the end of the file for every unclosed opener, which
+    /// on these inputs is billions of comparisons (tens of seconds in debug). The bound sits far
+    /// from both, so a noisy runner cannot flip it.
+    private func seconds(_ body: () -> Void) -> Double {
+        let start = Date()
+        body()
+        return Date().timeIntervalSince(start)
+    }
+    private static let linearBound = 3.0
+
+    /// Every `<!--` with no closer anywhere after it: only the opener goes, and finding that out
+    /// takes one scan, not one per opener.
+    func testUnclosedCommentsReadInLinearTime() {
+        let src = String(repeating: "<!--", count: 20_000) + "AKIA"
+        var out = ""
+        let t = seconds { out = MarkupDecode.renderedText(src) }
+        XCTAssertEqual(out, "AKIA")
+        XCTAssertLessThan(t, Self.linearBound, "unclosed comments took \(t) s")
+        // One closer recurs while the other sits only at the end: each lookup for the far one
+        // must reuse the place it was found, not scan to the end again (Neon review).
+        for (unit, last) in [("<!-- -->", "--!>"), ("<!-- --!>", "-->")] {
+            let src = String(repeating: unit, count: 20_000) + last
+            let t = seconds { out = MarkupDecode.renderedText(src) }
+            XCTAssertEqual(out, last)
+            XCTAssertLessThan(t, Self.linearBound, "\(unit) repeated took \(t) s")
+        }
+    }
+
+    /// `<a` with no `>` after it is text, and so is a tag whose only `>` sits inside a closed
+    /// quoted value; either way the next `<a` must not scan to the end again.
+    func testUnclosedTagsReadInLinearTime() {
+        // The last case ends in a quote left open, so the scan from every `<a ` reaches the end
+        // inside quotes and must not look for a `>` again each time (Neon review).
+        for (unit, end) in [("<a", ""), ("<a x=\">\"", ""), ("<a ", "x=\""), ("<a ", "x='")] {
+            let src = String(repeating: unit, count: 20_000) + end
+            var out = ""
+            let t = seconds { out = MarkupDecode.renderedText(src, separated: true) }
+            XCTAssertEqual(out, src)
+            XCTAssertLessThan(t, Self.linearBound, "\(unit) repeated took \(t) s")
+        }
+    }
+
+    /// `\u65{` with no `}`: each `{` is a fallback group only if it closes within 256
+    /// characters, so no `{` needs a scan past that.
+    func testRTFUnclosedFallbackGroupsReadInLinearTime() {
+        let src = "{\\rtf1 " + String(repeating: "\\u65{", count: 20_000)
+        var out = ""
+        let t = seconds { out = MarkupDecode.rtfText(src) }
+        XCTAssertEqual(out, String(repeating: "A", count: 20_000))
+        XCTAssertLessThan(t, Self.linearBound, "unclosed RTF groups took \(t) s")
+    }
+
+    // MARK: - CHE-288: a key split by a bookmark, or straddling a destination and the body
+
+    /// Word's `_GoBack` bookmark (and any other bookmark) sits inside a key wherever the writer
+    /// last edited it. A reader shows no bookmark text, so the key reads whole on screen.
+    func testRTFKeySplitByABookmark() {
+        assertNoKey("{\\rtf1\\ansi key AKIA{\\*\\bkmkstart _GoBack}{\\*\\bkmkend _GoBack}IOSF\(Self.body)\\par}", .rtf, keys: 1)
+        assertNoKey("{\\rtf1\\ansi AKIAIO{\\*\\bkmkstart a1}SF{\\*\\bkmkend a1}\(Self.body)\\par}", .rtf, keys: 1)
+        // Glued to a footnote before it, the separated reader view still finds it: the footnote
+        // keeps its breaks there (no lowercase in the glued run, so the catch-all TOKEN rule does
+        // not mask it first in the joined view).
+        assertNoKey("{\\rtf1\\ansi see {\\footnote N}AKIA{\\*\\bkmkstart BM1}{\\*\\bkmkend BM1}IOSF\(Self.body)\\par}", .rtf, keys: 1)
+        // Beside a key that only the old views find (an escape), both are masked.
+        assertNoKey("{\\rtf1\\ansi \\'41KIAIOSF\(Self.body)\\par AKIA{\\*\\bkmkstart _GoBack}{\\*\\bkmkend _GoBack}IOSF\(Self.body)\\par}", .rtf, keys: 2)
+        // Beside a key the joined view finds across a footnote break, both are masked.
+        assertNoKey("{\\rtf1\\ansi Note {\\footnote AK{\\b IA}IOSF\(Self.body)}\\par x AKIA{\\*\\bkmkstart _GoBack}{\\*\\bkmkend _GoBack}IOSF\(Self.body)\\par}", .rtf, keys: 2)
+    }
+
+    /// A paragraph or line separator elsewhere in the file (as `\u8233?`, `\u8232?` or raw) does
+    /// not stop the reader view (Claude review of #198): a decoded paragraph separator stays a mark
+    /// in the separated view and is counted as one, so a key it splits still joins (Fable review),
+    /// and a line separator is plain text. Word's comment anchors split a key the way a bookmark
+    /// does.
+    func testRTFReaderViewSurvivesSeparatorsAndCommentAnchors() {
+        let key = "AKIA{\\*\\bkmkstart _GoBack}{\\*\\bkmkend _GoBack}IOSF\(Self.body)"
+        assertNoKey("{\\rtf1\\ansi para\\u8233?x \(key)\\par}", .rtf, keys: 1)
+        assertNoKey("{\\rtf1\\ansi para\\u8232?x \(key)\\par}", .rtf, keys: 1)
+        assertNoKey("{\\rtf1\\ansi para\u{2029}x \(key)\\par}", .rtf, keys: 1)
+        // A separator inside a key still joins in the joined view (Fable review).
+        assertNoKey("{\\rtf1\\ansi x AKIA\\u8233?IOSF\(Self.body)\\par}", .rtf, keys: 1)
+        assertNoKey("{\\rtf1\\ansi x AKIA\u{2029}IOSF\(Self.body)\\par}", .rtf, keys: 1)
+        assertNoKey("{\\rtf1\\ansi AKIA{\\*\\atrfstart 0}IOSF\(Self.body){\\*\\atrfend 0}\\par}", .rtf, keys: 1)
+        assertNoKey("{\\rtf1\\ansi x AKIA{\\*\\atrfstart 0}{\\*\\atrfend 0}IOSF\(Self.body)\\par}", .rtf, keys: 1)
+    }
+
+    /// Never less: a key split across bookmark text and the body, which only the joined view
+    /// (bookmark text in place) can see, is still masked; and an escaped key inside a bookmark
+    /// name is still in a view.
+    func testRTFBookmarkTextStaysInAView() {
+        assertNoKey("{\\rtf1\\ansi x AKIA{\\*\\bkmkstart IOSF}\(Self.body)\\par}", .rtf, keys: 1)
+        assertNoKey("{\\rtf1\\ansi x {\\*\\bkmkstart \\'41KIAIOSF\(Self.body)}y\\par}", .rtf, keys: 1)
+        // Two bookmarks: one inside a key the joined view finds, one splitting another key.
+        assertNoKey("{\\rtf1\\ansi x AKIA{\\*\\bkmkstart IOSF}\(Self.body)\\par y AKIA{\\*\\bkmkstart _GoBack}IOSF\(Self.body)\\par}", .rtf, keys: 2)
+    }
+
+    /// A key that starts in a destination (a field instruction) and ends in the body.
+    func testRTFKeyStraddlingADestinationAndTheBody() {
+        assertNoKey("{\\rtf1\\ansi {\\field{\\*\\fldinst AKIA}IOSF\(Self.body)}\\par}", .rtf, keys: 1)
+        assertNoKey("{\\rtf1\\ansi x {\\*\\fldinst AKIA}IOSF\(Self.body)\\par}", .rtf, keys: 1)
+    }
+
+    /// The separated view keeps every destination in place with its breaks; only the reader view
+    /// moves bookmark text out of the body.
+    func testRTFViewsKeepBookmarkTextInPlace() {
+        let rtf = "{\\rtf1 AK{\\*\\bkmkstart g}IA}"
+        XCTAssertEqual(MarkupDecode.rtfText(rtf, separated: true), "AK\ng\nIA")
+        XCTAssertEqual(MarkupDecode.rtfText(rtf), "AKgIA")
+    }
+
+    /// The aligner behind the reader view: boundaries before, after and between masks keep their
+    /// place, a boundary inside a masked stretch has none, and text that is not plain `[NAME]`
+    /// masks gives no map at all (the reader view is then skipped).
+    func testAlignMaskedPlacesBoundaries() {
+        func u(_ s: String) -> [Unicode.Scalar] { Array(s.unicodeScalars) }
+        let a = u("x AKIA" + "IOSF" + "ODNN7EXAMPLE y AKIA" + "IOSF" + "ODNN7EXAMPLE")
+        let b = u("x [AWS_KEY] y [AWS_KEY]")
+        guard let map = MarkupDecode.alignMasked(a, b) else { return XCTFail("no map") }
+        XCTAssertEqual(map[2], 2)            // the first mask starts here
+        XCTAssertNil(map[6])                 // inside the first masked key
+        XCTAssertEqual(map[22], 11)          // just after it
+        XCTAssertEqual(map[a.count], b.count)
+        XCTAssertNil(map[a.count - 1])
+        // Two masks back to back, and a mask that is the whole text.
+        XCTAssertNotNil(MarkupDecode.alignMasked(u("aa bbb ccc dd"), u("aa [X][Y] dd")))
+        XCTAssertEqual(MarkupDecode.alignMasked(u("secret"), u("[T]"))?.first ?? nil, 0)
+        // A mask kept over two lines, or text that changed some other way: no map.
+        XCTAssertNil(MarkupDecode.alignMasked(u("a\nb\nc"), u("a\n[X]\n[X]x")))
+        XCTAssertNil(MarkupDecode.alignMasked(u("abc"), u("abd")))
+        XCTAssertNil(MarkupDecode.alignMasked(u("abc"), u("")))
+        // A short tail that also occurs inside the masked stretch is matched at the end.
+        let pem = u("k -----BEGIN\nMII\n-----END\n")
+        let masked = u("k [PRIVATE_KEY]\n")
+        XCTAssertEqual(MarkupDecode.alignMasked(pem, masked)?[pem.count - 1] ?? nil, masked.count - 1)
+    }
+
+    /// Neon review of int-288 (N1-1): a mask the earlier view already made that the later pass
+    /// widens still aligns, and a widened mask must be a real `[NAME]` (pre-push review).
+    func testAlignMaskedWidenedMask() {
+        func u(_ s: String) -> [Unicode.Scalar] { Array(s.unicodeScalars) }
+        let key = "AKIA_GoBack_GoBack" + "IOSF" + "ODNN7EXAMPLE"
+        let a = u("Cookie: sid=[SECRET]N7890\n" + key), b = u("Cookie: sid=[SECRET]\n" + key)
+        guard let map = MarkupDecode.alignMasked(a, b) else { return XCTFail("no map") }
+        XCTAssertEqual(map[12], 12)          // the mask starts where it did
+        XCTAssertNil(map[20])                // N7890 is inside the wider mask
+        XCTAssertEqual(map[25], 20)          // the line break after it
+        XCTAssertEqual(map[a.count], b.count)
+
+        // Text deleted at a literal `[` that starts no mask: no map.
+        XCTAssertNil(MarkupDecode.alignMasked(u("abSECRET[ foo"), u("ab[ foo")))
+        // Two new masks one short gap apart, ahead of one an earlier view made: still aligns.
+        let m3 = MarkupDecode.alignMasked(u("KEY1\nKEY2\n[AWS_KEY]\n"), u("[AWS_KEY]\n[AWS_KEY]\n[AWS_KEY]\n"))
+        XCTAssertEqual(m3?[4] ?? nil, 9)
+        XCTAssertEqual(m3?[9] ?? nil, 19)
     }
 }

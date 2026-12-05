@@ -65,12 +65,12 @@ reason=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReaso
 [ "$code" = 0 ] && [ "$dec" = deny ] && pass "png is denied" || fail "png is denied (code=$code dec=$dec)"
 case "$reason" in *"hello world"*"key [AWS_KEY]"*) pass "reason carries the redacted text";; *) fail "reason carries the redacted text";; esac
 line="cheapshot: 1018 image tokens -> 37 text tokens. If you need the layout, run in Bash: cheapshot mask '/tmp/shot.png', then Read the path it prints after \"masked: \" (a copy with redacted and low-confidence lines blacked out). The raw pixels still need the user's approval."
-user_line="cheapshot: 1018 image tokens -> 37 text tokens. To show the agent the pixels, run in a terminal: cheapshot allow '/tmp/shot.png'"
+user_line="cheapshot: Done: read as text. 1018 image tokens -> 37 text tokens. To show the agent the pixels, run in a terminal: cheapshot allow '/tmp/shot.png'"
 case "$reason" in *"$line") pass "reason ends with the savings line";; *) fail "reason ends with the savings line: $reason";; esac
 # Fleet #290 item 3: the model is never told how to approve its own raw access.
 case "$reason" in *"cheapshot allow"*) fail "reason must not name cheapshot allow";; *) pass "reason does not name cheapshot allow";; esac
 grep -qF "$user_line" "$err" && pass "user savings line on stderr" || fail "user savings line on stderr"
-grep -q -- '--all-rules --session s1 --json --stats /tmp/shot.png' "$FAKE_LOG" && pass "binary called with --all-rules --session --json --stats" || fail "binary called with --all-rules --session --json --stats: $(cat "$FAKE_LOG")"
+grep -q -- '--via read_hook --all-rules --session s1 --json --stats /tmp/shot.png' "$FAKE_LOG" && pass "binary called with --all-rules --session --json --stats" || fail "binary called with --all-rules --session --json --stats: $(cat "$FAKE_LOG")"
 
 # 2b. the session id reaches the binary verbatim (not the sanitised marker form), and its absence
 # drops the flag entirely rather than passing an empty value the binary would have to guess about.
@@ -80,7 +80,7 @@ grep -q -- '--session 5b6f-UPPER.Case_id ' "$FAKE_LOG" && pass "session id passe
 fresh
 printf '{"hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"/tmp/shot.png"}}' | run_hook >/dev/null 2>&1
 grep -q -- '--session' "$FAKE_LOG" && fail "no session_id must not pass --session: $(cat "$FAKE_LOG")" || pass "no session_id means no --session"
-grep -q -- '--all-rules --json --stats /tmp/shot.png' "$FAKE_LOG" && pass "no session_id still runs normally" || fail "no session_id still runs normally: $(cat "$FAKE_LOG")"
+grep -q -- '--via read_hook --all-rules --json --stats /tmp/shot.png' "$FAKE_LOG" && pass "no session_id still runs normally" || fail "no session_id still runs normally: $(cat "$FAKE_LOG")"
 fresh
 input /tmp/shot.png "" '--raw' | run_hook >/dev/null 2>&1
 grep -q -- '--session' "$FAKE_LOG" && fail "a session id that looks like a flag is not passed: $(cat "$FAKE_LOG")" || pass "a session id that looks like a flag is not passed"
@@ -97,7 +97,42 @@ case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')
 fresh
 o=$(input /tmp/shot.png | FAKE_OLD=1 FAKE_NOSESSION=1 run_hook 2>/dev/null)
 denied "binary without --all-rules or --session, image"
-tail -n 1 "$FAKE_LOG" | grep -q -- '^--json --stats /tmp/shot.png$' && pass "both unknown flags dropped" || fail "both unknown flags dropped: $(cat "$FAKE_LOG")"
+tail -n 1 "$FAKE_LOG" | grep -q -- '^--via read_hook --json --stats /tmp/shot.png$' && pass "both unknown flags dropped" || fail "both unknown flags dropped: $(cat "$FAKE_LOG")"
+# 2d (CHE-95). Every read is tagged --via read_hook, so the ledger can tell a Read hook saving
+# from a pasted image's text added alongside it, and counts it as a real saving (CHE-271).
+fresh
+input /tmp/shot.png | run_hook >/dev/null 2>&1
+grep -qx -- '--via read_hook --all-rules --session s1 --json --stats /tmp/shot.png' "$FAKE_LOG" && pass "read passes --via read_hook" || fail "read passes --via read_hook: $(cat "$FAKE_LOG")"
+[ "$(grep -c -- '--via read_hook' "$FAKE_LOG")" = "$(grep -c . "$FAKE_LOG")" ] && pass "every binary call passes --via read_hook" || fail "every binary call passes --via read_hook: $(cat "$FAKE_LOG")"
+fresh
+input /tmp/report.pdf | run_hook >/dev/null 2>&1
+[ "$(grep -c -- '--json' "$FAKE_LOG")" = "$(grep -c -- '^--via read_hook ' "$FAKE_LOG")" ] && pass "every PDF run (probe and read) passes --via read_hook" || fail "PDF runs pass --via read_hook: $(cat "$FAKE_LOG")"
+# A binary from before the via field refuses it exactly; the read runs once more without it.
+fresh
+o=$(input /tmp/shot.png | FAKE_NOVIA=1 run_hook 2>/dev/null)
+denied "binary without --via, image"
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in *"hello world"*) pass "binary without --via: text still delivered";; *) fail "binary without --via: text still delivered: $o";; esac
+[ "$(grep -c -- '--json --stats' "$FAKE_LOG")" = 2 ] && head -n 1 "$FAKE_LOG" | grep -q -- '^--via read_hook ' && tail -n 1 "$FAKE_LOG" | grep -qx -- '--all-rules --session s1 --json --stats /tmp/shot.png' && pass "binary without --via: retried once without it, other flags kept" || fail "binary without --via: retried once: $(cat "$FAKE_LOG")"
+# All three unknown (a binary before 0.6.5): each is dropped in turn and the read still works.
+fresh
+o=$(input /tmp/shot.png | FAKE_NOVIA=1 FAKE_OLD=1 FAKE_NOSESSION=1 run_hook 2>/dev/null)
+denied "binary without --via, --all-rules or --session"
+tail -n 1 "$FAKE_LOG" | grep -qx -- '--json --stats /tmp/shot.png' && pass "all three unknown flags dropped" || fail "all three unknown flags dropped: $(cat "$FAKE_LOG")"
+# Any other refusal of --via (a usage error, not "unknown option") is a failed run: denied, no retry.
+fresh
+o=$(input /tmp/shot.png | FAKE_EXIT=2 FAKE_STDERR='cheapshot: --via takes read_hook, prompt_hook, mcp, cli: read_hook' run_hook 2>/dev/null)
+denied "--via refused another way"
+[ "$(grep -c -- '--json --stats' "$FAKE_LOG")" = 1 ] && pass "--via refused another way: not retried without it" || fail "--via refused another way: not retried without it: $(cat "$FAKE_LOG")"
+case "$(printf '%s' "$o" | jq -r '.systemMessage')" in "cheapshot: Done"*) fail "--via refused another way: a failure must not read as success: $o";; *) pass "--via refused another way: failure does not read as success";; esac
+# A PDF on a binary without --via: the probe and the read both retry without it.
+fresh
+o=$(input /tmp/report.pdf | FAKE_NOVIA=1 run_hook 2>/dev/null)
+grep -qx -- '--all-rules --session s1 --json --no-ledger --pages 1-1 /tmp/report.pdf' "$FAKE_LOG" && pass "binary without --via: PDF probe retried without it" || fail "binary without --via: PDF probe retried without it: $(cat "$FAKE_LOG")"
+# The user's line opens with a success word; the model's line is the old wording.
+fresh
+o=$(input /tmp/shot.png | run_hook 2>/dev/null)
+case "$(printf '%s' "$o" | jq -r '.systemMessage')" in "cheapshot: Done: read as text. "*) pass "user line starts with a success word";; *) fail "user line starts with a success word: $o";; esac
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in *"Done"*) fail "model line gains no success word: $o";; *) pass "model line keeps its wording";; esac
 [ "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.hookEventName')" = PreToolUse ] && pass "hookEventName set" || fail "hookEventName set"
 # Ruling 1: the deny also carries a top-level systemMessage with the savings line (stderr on exit 0 is not shown).
 [ "$(printf '%s' "$out" | jq -r '.systemMessage')" = "$user_line" ] && pass "deny carries systemMessage with the user's allow command" || fail "deny carries systemMessage: $(printf '%s' "$out" | jq -c '.systemMessage')"
@@ -336,7 +371,7 @@ grep -q -- '--pages 3-5 /tmp/report.pdf' "$FAKE_LOG" && pass "pages forwarded as
 fresh
 dec=$(input /tmp/report.pdf | FAKE_PAGES=5 run_hook 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision')
 [ "$dec" = deny ] && pass "5 page pdf is denied" || fail "5 page pdf is denied"
-grep -q -- '--all-rules --session s1 --json --no-ledger --pages 1-1 /tmp/report.pdf' "$FAKE_LOG" && pass "page count probed with --pages 1-1" || fail "page count probed: $(cat "$FAKE_LOG")"
+grep -q -- '--via read_hook --all-rules --session s1 --json --no-ledger --pages 1-1 /tmp/report.pdf' "$FAKE_LOG" && pass "page count probed with --pages 1-1" || fail "page count probed: $(cat "$FAKE_LOG")"
 fresh
 err=$(mktemp "$ROOT/err.XXXXXX")
 out=$(input /tmp/report.pdf | FAKE_PAGES=42 run_hook 2>"$err")
@@ -381,11 +416,305 @@ pdflink
 # The fake picks its reply by the argv name, so the probe's PDF-shaped reply is given verbatim.
 o=$(input "$TMPDIR/x.png" | FAKE_RAW='{"version":"0.7.0","results":[{"file":"x","text":"","source":{"path":"x","pages":42}}],"image_tokens":0,"text_tokens":0}' run_hook 2>/dev/null); denied "42-page PDF behind an image-named link"
 case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"--pages 1-5"*) pass "long PDF link: the user is pointed at --pages";; *) fail "long PDF link systemMessage: $o";; esac
+# CHE-400 (#141 review nits): strict mode denies that long PDF too, and a plain (hashless) allow
+# entry for the link is not honoured (it is honoured for a .pdf name only, and the target may hold
+# an image).
+pdflink
+o=$(input "$TMPDIR/x.png" | CHEAPSHOT_STRICT=1 FAKE_RAW='{"version":"0.7.0","results":[{"file":"x","text":"","source":{"path":"x","pages":42}}],"image_tokens":0,"text_tokens":0}' run_hook 2>/dev/null); denied "strict: 42-page PDF behind an image-named link"
+pdflink
+printf '%s\t%s\n' "$(( $(date +%s) + 300 ))" "$TMPDIR/x.png" > "$TMPDIR/cheapshot-allow"
+o=$(input "$TMPDIR/x.png" | FAKE_EXIT=1 run_hook 2>/dev/null); denied "plain allow entry, image-named link to a .pdf"
+# A spent budget on that link is still a deny (above), but the user is pointed at a page range,
+# not told to crop an image.
+pdflink
+m=$(input "$TMPDIR/x.png" | FAKE_SLEEP=5 CHEAPSHOT_TEST_HOOK_BUDGET=1 run_hook 2>/dev/null | jq -r '.systemMessage // empty')
+case "$m" in *"--pages 1-5"*) pass "spent budget on an image-named link to a .pdf: the user is pointed at --pages";; *) fail "spent budget on a link to a .pdf: $m";; esac
+case "$m" in *"crop it"*|*"the image took too long"*) fail "spent budget on a link to a .pdf: image advice: $m";; *) pass "spent budget on a link to a .pdf: no image advice";; esac
 # N2: only an image-named link resolves its target. A text-named link to a PDF is not ours.
 fresh
 : > "$TMPDIR/doc.pdf"; ln -s "$TMPDIR/doc.pdf" "$TMPDIR/notes.txt"
 out=$(input "$TMPDIR/notes.txt" | run_hook 2>/dev/null); code=$?
 [ "$code" = 0 ] && [ -z "$out" ] && [ ! -s "$FAKE_LOG" ] && pass "a text-named link to a PDF passes through" || fail "text-named link to a PDF entered the hook (code=$code out=$out log=$(cat "$FAKE_LOG"))"
+# 8d. CHE-356 item 1: a .pdf-named link to an image-named file (doc.pdf -> shot.png) is read by the
+# binary as an image, so it gets the image's fail-closed policy: a failure, a missing binary or a
+# spent budget is a deny (never the PDF's pass or ask), no page probe, and a plain (hashless)
+# allow entry, which would pass the original with its metadata, is not honoured.
+imglink() { fresh; printf 'png' > "$TMPDIR/shot.png"; ln -s "$TMPDIR/shot.png" "$TMPDIR/doc.pdf"; }
+imglink
+o=$(input "$TMPDIR/doc.pdf" | FAKE_EXIT=1 run_hook 2>/dev/null); denied "binary failure, .pdf-named link to an image"
+imglink
+o=$(input "$TMPDIR/doc.pdf" 1-2 | FAKE_EXIT=1 run_hook 2>/dev/null); denied "binary failure with pages, .pdf-named link to an image"
+imglink
+o=$(input "$TMPDIR/doc.pdf" | PATH="$NOBIN_PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null); denied "missing binary, .pdf-named link to an image"
+imglink
+o=$(input "$TMPDIR/doc.pdf" | FAKE_SLEEP=5 CHEAPSHOT_TEST_HOOK_BUDGET=1 run_hook 2>/dev/null); denied "spent budget, .pdf-named link to an image"
+imglink
+input "$TMPDIR/doc.pdf" | run_hook >/dev/null 2>&1
+[ -s "$FAKE_LOG" ] && ! grep -q -- "--pages" "$FAKE_LOG" && pass ".pdf-named link to an image gets no page probe" || fail ".pdf-named link to an image: $(cat "$FAKE_LOG")"
+imglink
+printf '%s\t%s\n' "$(( $(date +%s) + 300 ))" "$TMPDIR/doc.pdf" > "$TMPDIR/cheapshot-allow"
+o=$(input "$TMPDIR/doc.pdf" | run_hook 2>/dev/null); denied "plain allow entry, .pdf-named link to an image"
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"links to an image"*) pass "plain allow on a link to an image: the user is told why";; *) fail "plain allow on a link to an image systemMessage: $o";; esac
+# Review of CHE-356: every allow hint for such a link names the image itself (an allow through the
+# .pdf name is refused above, so naming it would loop) and says to Read that path.
+imglink
+o=$(input "$TMPDIR/doc.pdf" | FAKE_EXIT=1 run_hook 2>/dev/null)
+m=$(printf '%s' "$o" | jq -r '.systemMessage // empty'); img=$(readlink -f -- "$TMPDIR/shot.png")
+case "$m" in *"cheapshot allow '$img'"*"Read that path"*) pass "failure on a link to an image: allow names the image";; *) fail "failure on a link to an image: allow hint: $m";; esac
+case "$m" in *"cheapshot allow '$TMPDIR/doc.pdf'"*) fail "failure on a link to an image: allow names the .pdf link: $m";; *) pass "failure on a link to an image: allow does not name the .pdf link";; esac
+# A target the hook does not list as an image (scan.jp2, an extensionless file) is still read as
+# an image by the binary (UTType), so it fails closed too; only a .pdf target keeps the PDF policy.
+for tg in scan.jp2 blob; do
+  fresh; printf 'png' > "$TMPDIR/$tg"; ln -s "$TMPDIR/$tg" "$TMPDIR/doc.pdf"
+  o=$(input "$TMPDIR/doc.pdf" | FAKE_EXIT=1 run_hook 2>/dev/null); denied "binary failure, .pdf-named link to $tg"
+  fresh; printf 'png' > "$TMPDIR/$tg"; ln -s "$TMPDIR/$tg" "$TMPDIR/doc.pdf"
+  printf '%s\t%s\n' "$(( $(date +%s) + 300 ))" "$TMPDIR/doc.pdf" > "$TMPDIR/cheapshot-allow"
+  o=$(input "$TMPDIR/doc.pdf" | run_hook 2>/dev/null); denied "plain allow entry, .pdf-named link to $tg"
+done
+# Review: the allow hint for an extensionless image target says to copy it to a .png name, since
+# an allow for a name with no extension is not honoured; a named target keeps "Read that path".
+fresh; printf 'png' > "$TMPDIR/blob"; ln -s "$TMPDIR/blob" "$TMPDIR/doc.pdf"
+m=$(input "$TMPDIR/doc.pdf" | FAKE_EXIT=1 run_hook 2>/dev/null | jq -r '.systemMessage // empty')
+case "$m" in *"no extension"*) pass "failure on a link to an extensionless image: copy-to-.png hint";; *) fail "link to an extensionless image: allow hint: $m";; esac
+case "$m" in *"Read that path"*) fail "link to an extensionless image: says Read that path: $m";; *) pass "link to an extensionless image: no Read-that-path hint";; esac
+# A .pdf-named link to a .pdf keeps the PDF default: a failure still passes, visibly.
+fresh
+printf 'pdf' > "$TMPDIR/real.pdf"; ln -s "$TMPDIR/real.pdf" "$TMPDIR/doc.pdf"
+out=$(input "$TMPDIR/doc.pdf" 1-2 | FAKE_EXIT=1 run_hook 2>/dev/null)
+[ -z "$(printf '%s' "$out" | jq -r '.hookSpecificOutput // empty')" ] && pass ".pdf-named link to a .pdf keeps the PDF failure pass" || fail ".pdf-named link to a .pdf: $out"
+# 8e. CHE-356 item 2: an image-named link to an empty text file (shot.png -> empty.txt) comes back
+# as text with no ocr_status. That is not an old binary, so the deny must not say to upgrade, and
+# must not name allow or mask (both decode the link's .png name as an image and would fail).
+fresh
+: > "$TMPDIR/empty.txt"; ln -s "$TMPDIR/empty.txt" "$TMPDIR/shot.png"
+o=$(input "$TMPDIR/shot.png" | FAKE_EMPTY_TEXT=1 run_hook 2>/dev/null); denied "image-named link to an empty text file"
+m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
+case "$m" in *upgrade*|*"update "*|*"ocr_status"*) fail "link to an empty text file: wrong upgrade advice: $m";; *) pass "link to an empty text file: no upgrade advice";; esac
+case "$m" in *"cheapshot allow"*|*"cheapshot mask"*) fail "link to an empty text file: names allow or mask: $m";; *) pass "link to an empty text file: names neither allow nor mask";; esac
+case "$m" in *"read as text"*) pass "link to an empty text file: the user is told it was read as text";; *) fail "link to an empty text file: message: $m";; esac
+# The mirror case: a .pdf-named link to an empty text file gets the same text wording.
+fresh
+: > "$TMPDIR/empty.txt"; ln -s "$TMPDIR/empty.txt" "$TMPDIR/doc.pdf"
+o=$(input "$TMPDIR/doc.pdf" | FAKE_EMPTY_TEXT=1 run_hook 2>/dev/null); denied ".pdf-named link to an empty text file"
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *upgrade*|*"ocr_status"*) fail ".pdf link to an empty text file: upgrade advice: $o";; *"read as text"*) pass ".pdf link to an empty text file: told it was read as text, no upgrade advice";; *) fail ".pdf link to an empty text file: $o";; esac
+# Review: an image-named link to another image type the binary decodes (shot.png -> pic.avif) is
+# not text: an empty legacy result keeps the upgrade advice.
+fresh; printf 'x' > "$TMPDIR/pic.avif"; ln -s "$TMPDIR/pic.avif" "$TMPDIR/shot.png"
+o=$(input "$TMPDIR/shot.png" | FAKE_EMPTY_TEXT=1 run_hook 2>/dev/null); denied "image-named link to an .avif, empty legacy result"
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"read as text"*) fail "link to an .avif: told it was read as text: $o";; *"brew upgrade"*) pass "link to an .avif: upgrade advice, not text wording";; *) fail "link to an .avif: $o";; esac
+# The same empty legacy result on a plain image still says to upgrade.
+fresh
+o=$(input /tmp/blank.png | FAKE_EMPTY_TEXT=1 run_hook 2>/dev/null)
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"brew upgrade"*) pass "empty legacy image keeps the upgrade advice";; *) fail "empty legacy image: $o";; esac
+# 8f. CHE-399: Claude Code's Read sniffs a name with no extension and sends image bytes as pixels
+# (measured 2026-12-04: an extensionless PNG, JPEG or GIF, link or not, came back as an image; a
+# .txt name over the same bytes came back as text, a .dat or .avif name was refused as binary).
+# So an extensionless name whose first bytes are an image's goes through the image rules, and one
+# that holds anything else (a Makefile, a text file, a PDF, which Read shows as text) still passes.
+noext() { fresh; printf "$2" > "$TMPDIR/$1"; }
+noext blob '\211PNG\r\n\032\nxxxxxxxx'
+o=$(input "$TMPDIR/blob" | FAKE_EXIT=1 run_hook 2>/dev/null); denied "binary failure, extensionless PNG"
+noext blob '\211PNG\r\n\032\nxxxxxxxx'
+input "$TMPDIR/blob" | run_hook >/dev/null 2>&1
+[ -s "$FAKE_LOG" ] && ! grep -q -- "--pages" "$FAKE_LOG" && pass "extensionless PNG is read by the binary as an image" || fail "extensionless PNG was not read: $(cat "$FAKE_LOG")"
+noext blob '\211PNG\r\n\032\nxxxxxxxx'
+o=$(input "$TMPDIR/blob" | PATH="$NOBIN_PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null); denied "missing binary, extensionless PNG"
+noext blob '\211PNG\r\n\032\nxxxxxxxx'
+o=$(input "$TMPDIR/blob" | FAKE_SLEEP=5 CHEAPSHOT_TEST_HOOK_BUDGET=1 run_hook 2>/dev/null); denied "spent budget, extensionless PNG"
+# Neon review: a dotfile (.avatar) has no extension to Read or the binary, so its bytes decide.
+noext .avatar '\211PNG\r\n\032\nxxxxxxxx'
+o=$(input "$TMPDIR/.avatar" | FAKE_EXIT=1 run_hook 2>/dev/null); denied "binary failure, dotfile PNG"
+fresh; printf '\211PNG\r\n\032\nxxxxxxxx' > "$TMPDIR/.pdf"; ln -s "$TMPDIR/.pdf" "$TMPDIR/doc.pdf"
+o=$(input "$TMPDIR/doc.pdf" | FAKE_EXIT=1 run_hook 2>/dev/null); denied "binary failure, .pdf-named link to a dotfile named .pdf"
+# Neon review: a live .pdf-named link whose target readlink cannot give keeps the image rules.
+rlbad=$(mktemp -d "$ROOT/rlbad.XXXXXX"); printf '#!/bin/sh\nexit 1\n' > "$rlbad/readlink"; chmod +x "$rlbad/readlink"
+fresh; printf '\211PNG\r\n\032\nxxxxxxxx' > "$TMPDIR/shot.png"; ln -s "$TMPDIR/shot.png" "$TMPDIR/doc.pdf"
+o=$(input "$TMPDIR/doc.pdf" | PATH="$rlbad:$fake:$PATH" FAKE_EXIT=1 ${HOOK_SH:-sh} "$hook" 2>/dev/null); denied "binary failure, .pdf link to an image, readlink failing"
+# Neon review: a .pdf-named link to a text file is told to Read the target, not to allow an image.
+fresh; printf 'hello\n' > "$TMPDIR/notes.txt"; ln -s "$TMPDIR/notes.txt" "$TMPDIR/doc.pdf"
+m=$(input "$TMPDIR/doc.pdf" | FAKE_EXIT=1 run_hook 2>/dev/null | jq -r '.systemMessage // empty')
+case "$m" in *"links to an image"*) fail ".pdf link to a text file: image allow advice: $m";; *"neither an image nor a PDF"*) pass ".pdf link to a text file: Read-the-target advice";; *) fail ".pdf link to a text file: advice: $m";; esac
+for mg in 'jpeg:\377\330\377\340xxxxxxxx' 'gif:GIF89axxxxxx' 'webp:RIFF\000\000\000\000WEBPVP8 ' 'tiff:II*\000xxxxxxxx' 'heic:\000\000\000\030ftypheicxxxx'; do
+  noext blob "${mg#*:}"
+  o=$(input "$TMPDIR/blob" | FAKE_EXIT=1 run_hook 2>/dev/null); denied "binary failure, extensionless ${mg%%:*}"
+done
+# A link with no extension to an image is sniffed through the link.
+fresh; printf '\211PNG\r\n\032\nxxxxxxxx' > "$TMPDIR/shot.png"; ln -s "$TMPDIR/shot.png" "$TMPDIR/blob"
+o=$(input "$TMPDIR/blob" | FAKE_EXIT=1 run_hook 2>/dev/null); denied "binary failure, extensionless link to an image"
+# `cheapshot allow` cannot strip a name with no extension, so its plain entry would hand over the
+# original with its metadata: not honoured, and the user is told what to do instead.
+noext blob '\211PNG\r\n\032\nxxxxxxxx'
+printf '%s\t%s\n' "$(( $(date +%s) + 300 ))" "$TMPDIR/blob" > "$TMPDIR/cheapshot-allow"
+o=$(input "$TMPDIR/blob" | run_hook 2>/dev/null); denied "plain allow entry, extensionless PNG"
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"no extension"*) pass "plain allow on an extensionless image: the user is told why";; *) fail "plain allow on an extensionless image: $o";; esac
+noext blob '\211PNG\r\n\032\nxxxxxxxx'
+m=$(input "$TMPDIR/blob" | FAKE_EXIT=1 run_hook 2>/dev/null | jq -r '.systemMessage // empty')
+case "$m" in *"no extension"*) pass "failure on an extensionless image: the allow hint explains the copy";; *) fail "failure on an extensionless image: $m";; esac
+case "$m" in *"brew upgrade"*|*"older cheapshot"*) fail "extensionless image: upgrade advice: $m";; *) pass "extensionless image: no upgrade advice";; esac
+# Anything else with no extension passes untouched, link or not.
+for body in 'all:\n\tmake build\n' 'BMW service notes\n' '%%PDF-1.4\n%%%%EOF\n' ''; do
+  noext Makefile "$body"
+  out=$(input "$TMPDIR/Makefile" | run_hook 2>/dev/null); code=$?
+  [ "$code" = 0 ] && [ -z "$out" ] && [ ! -s "$FAKE_LOG" ] && pass "extensionless non-image passes ($(printf '%.7s' "$body"))" || fail "extensionless non-image entered the hook (code=$code out=$out)"
+done
+# The PDF body above really holds %PDF bytes (review: a bare % in the printf format wrote nothing).
+noext Makefile '%%PDF-1.4\n'
+[ "$(head -c 4 "$TMPDIR/Makefile")" = "%PDF" ] && pass "extensionless PDF fixture holds PDF bytes" || fail "extensionless PDF fixture: $(od -c "$TMPDIR/Makefile" | head -1)"
+# The other HEIF brands are sniffed too.
+for br in heix hevc hevx mif1 msf1; do
+  noext blob "\000\000\000\030ftyp${br}xxxx"
+  o=$(input "$TMPDIR/blob" | FAKE_EXIT=1 run_hook 2>/dev/null); denied "binary failure, extensionless HEIF brand $br"
+done
+# A FIFO with no extension is not opened: the hook passes at once instead of blocking on it.
+fresh; mkfifo "$TMPDIR/pipe"
+input "$TMPDIR/pipe" | run_hook >"$TMPDIR/fifo.out" 2>/dev/null & hp=$!
+i=0; while kill -0 "$hp" 2>/dev/null && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+if kill -0 "$hp" 2>/dev/null; then
+  : > "$TMPDIR/pipe" & kill "$hp" 2>/dev/null; wait "$hp" 2>/dev/null; fail "extensionless FIFO blocked the hook"
+else
+  wait "$hp"; [ ! -s "$TMPDIR/fifo.out" ] && pass "extensionless FIFO passes without being opened" || fail "extensionless FIFO: $(cat "$TMPDIR/fifo.out")"
+fi
+fresh; printf 'hello\n' > "$TMPDIR/notes.md"; ln -s "$TMPDIR/notes.md" "$TMPDIR/README"
+out=$(input "$TMPDIR/README" | run_hook 2>/dev/null)
+[ -z "$out" ] && [ ! -s "$FAKE_LOG" ] && pass "extensionless link to a text file passes" || fail "extensionless link to text: $out"
+# A missing or unreadable extensionless path passes: Read reports it.
+fresh
+out=$(input "$TMPDIR/nothere" | run_hook 2>/dev/null)
+[ -z "$out" ] && [ ! -s "$FAKE_LOG" ] && pass "missing extensionless path passes" || fail "missing extensionless path: $out"
+# A text-named link to an image still passes: Read shows it as text (measured above), not pixels.
+fresh; printf '\211PNG\r\n\032\nxxxxxxxx' > "$TMPDIR/shot.png"; ln -s "$TMPDIR/shot.png" "$TMPDIR/notes.txt"
+out=$(input "$TMPDIR/notes.txt" | run_hook 2>/dev/null)
+[ -z "$out" ] && [ ! -s "$FAKE_LOG" ] && pass "text-named link to an image passes (Read shows it as text)" || fail "text-named link to an image: $out"
+# CHE-400: the broken-install branches (jq missing, or jq failing on the path parse) cannot parse
+# the hook JSON, so they used to go by an image or .pdf extension in the raw text alone: an
+# extensionless image, and a .pdf-named link to an image, passed as pixels. They now take every
+# file_path string out of the raw JSON themselves, resolve it against .cwd, sniff a name with no
+# extension and resolve a .pdf-named link, as the parsed path does. $fbjq has the tools the
+# hook needs without jq; $fbsh is the shell by absolute path, since $fbjq holds no shell.
+fbjq=$(mktemp -d "$ROOT/fbjq.XXXXXX")
+for t in cat tr date mktemp mv rm cut head od readlink sed awk; do ln -s "$(command -v "$t")" "$fbjq/$t"; done
+fbsh=$(command -v "${HOOK_SH:-sh}")
+# A jq that fails only the file_path parse (as $jqpath further down, for CHE-396).
+jqpathfb=$(mktemp -d "$ROOT/jqpathfb.XXXXXX")
+cat > "$jqpathfb/jq" <<JQ
+#!/bin/sh
+for a in "\$@"; do case "\$a" in '.tool_input.file_path // empty') exit 5 ;; esac; done
+exec "$(command -v jq)" "\$@"
+JQ
+chmod +x "$jqpathfb/jq"
+# $1 unused label slot, $2 PATH, then env assignments; the hook JSON on stdin. Sets $o.
+fb() { fb_p=$2; shift 2; o=$(env PATH="$fb_p" "$@" "$fbsh" "$hook" 2>/dev/null); }
+# Neon review: with no jq and no tr, head or od on PATH, an image still fails closed and text
+# with an extension still passes (the hook calls them by absolute path).
+fbthin=$(mktemp -d "$ROOT/fbthin.XXXXXX")
+for t in cat date mktemp mv rm cut readlink sed awk; do ln -s "$(command -v "$t")" "$fbthin/$t"; done
+noext blob '\211PNG\r\n\032\nxxxxxxxx'
+fb x "$fbthin" FAKE_X=1 <<EOF
+$(input "$TMPDIR/blob")
+EOF
+denied "nojq, no tr/head/od on PATH: extensionless PNG"
+fresh; printf 'hello\n' > "$TMPDIR/notes.txt"
+fb x "$fbthin" FAKE_X=1 <<EOF
+$(input "$TMPDIR/notes.txt")
+EOF
+[ -z "$o" ] && pass "nojq, no tr/head/od on PATH: .txt passes" || fail "nojq, no tr/head/od on PATH: .txt: $o"
+for mode in nojq badjq; do
+  case "$mode" in nojq) mp="$fbjq" ;; badjq) mp="$jqpathfb:$fake:$PATH" ;; esac
+  noext blob '\211PNG\r\n\032\nxxxxxxxx'
+  fb x "$mp" FAKE_X=1 <<EOF
+$(input "$TMPDIR/blob")
+EOF
+  denied "$mode: extensionless PNG"
+  fresh; printf '\211PNG\r\n\032\nxxxxxxxx' > "$TMPDIR/shot.png"; ln -s "$TMPDIR/shot.png" "$TMPDIR/blob"
+  fb x "$mp" FAKE_X=1 <<EOF
+$(input "$TMPDIR/blob")
+EOF
+  denied "$mode: extensionless link to an image"
+  fresh; printf '\211PNG\r\n\032\nxxxxxxxx' > "$TMPDIR/shot.png"; ln -s "$TMPDIR/shot.png" "$TMPDIR/doc.pdf"
+  fb x "$mp" FAKE_X=1 <<EOF
+$(input "$TMPDIR/doc.pdf")
+EOF
+  denied "$mode: .pdf-named link to an image"
+  fresh; printf 'px' > "$TMPDIR/blob"; ln -s "$TMPDIR/blob" "$TMPDIR/doc.pdf"
+  fb x "$mp" FAKE_X=1 <<EOF
+$(input "$TMPDIR/doc.pdf")
+EOF
+  denied "$mode: .pdf-named link to an extensionless file"
+  # A relative path is resolved against .cwd, as Read does.
+  noext blob '\211PNG\r\n\032\nxxxxxxxx'
+  fb x "$mp" FAKE_X=1 <<EOF
+{"session_id":"s1","cwd":"$TMPDIR","tool_name":"Read","tool_input":{"file_path":"blob"}}
+EOF
+  denied "$mode: relative extensionless PNG under .cwd"
+  # A JSON escape in the name is decoded before the sniff (\/ is a plain /).
+  noext 'a"b' '\211PNG\r\n\032\nxxxxxxxx'
+  fb x "$mp" FAKE_X=1 <<EOF
+{"session_id":"s1","tool_name":"Read","tool_input":{"file_path":"$(printf '%s' "$TMPDIR" | sed 's#/#\\/#g')\/a\"b"}}
+EOF
+  denied "$mode: escaped extensionless PNG name"
+  # A name the hook cannot decode (a \u escape) and cannot type by its extension is denied.
+  fresh
+  fb x "$mp" FAKE_X=1 <<EOF
+{"session_id":"s1","tool_name":"Read","tool_input":{"file_path":"$TMPDIR/bl\\u006fb"}}
+EOF
+  denied "$mode: undecodable extensionless name"
+  # Pre-push review: a glob character in the name is not expanded, so a look-alike file beside it
+  # cannot stand in for the real one.
+  noext 'scan[1]' '\211PNG\r\n\032\nxxxxxxxx'; printf 'text\n' > "$TMPDIR/scan1"
+  fb x "$mp" FAKE_X=1 <<EOF
+$(input "$TMPDIR/scan[1]")
+EOF
+  denied "$mode: bracketed extensionless PNG beside a text look-alike"
+  fresh; printf '\211PNG\r\n\032\nxxxxxxxx' > "$TMPDIR/shot.png"; ln -s "$TMPDIR/shot.png" "$TMPDIR/d[1].pdf"
+  printf '%%PDF-1.4\n' > "$TMPDIR/d1.pdf"
+  fb x "$mp" FAKE_X=1 <<EOF
+$(input "$TMPDIR/d[1].pdf")
+EOF
+  denied "$mode: bracketed .pdf link to an image beside a real .pdf"
+  # Pre-push review: an undecodable name is denied whatever its raw extension looks like.
+  fresh
+  fb x "$mp" FAKE_X=1 <<EOF
+{"session_id":"s1","tool_name":"Read","tool_input":{"file_path":"$TMPDIR/shot.p\\u006eg"}}
+EOF
+  denied "$mode: undecodable image name (\\u in the extension)"
+  noext .avatar '\211PNG\r\n\032\nxxxxxxxx'
+  fb x "$mp" FAKE_X=1 <<EOF
+$(input "$TMPDIR/.avatar")
+EOF
+  denied "$mode: dotfile PNG"
+  # Unchanged: non-image names, extensionless text, a missing path, and CHEAPSHOT_PASSTHROUGH=1.
+  noext Makefile 'all:\n\tmake build\n'
+  fb x "$mp" FAKE_X=1 <<EOF
+$(input "$TMPDIR/Makefile")
+EOF
+  [ -z "$o" ] && pass "$mode: extensionless text passes" || fail "$mode: extensionless text: $o"
+  fresh; printf 'hello\n' > "$TMPDIR/notes.md"; ln -s "$TMPDIR/notes.md" "$TMPDIR/README"
+  fb x "$mp" FAKE_X=1 <<EOF
+$(input "$TMPDIR/README")
+EOF
+  [ -z "$o" ] && pass "$mode: extensionless link to text passes" || fail "$mode: extensionless link to text: $o"
+  fresh
+  fb x "$mp" FAKE_X=1 <<EOF
+$(input "$TMPDIR/nothere")
+EOF
+  [ -z "$o" ] && pass "$mode: missing extensionless path passes" || fail "$mode: missing extensionless path: $o"
+  fresh; printf '\211PNG\r\n\032\nxxxxxxxx' > "$TMPDIR/shot.png"; ln -s "$TMPDIR/shot.png" "$TMPDIR/notes.txt"
+  fb x "$mp" FAKE_X=1 <<EOF
+$(input "$TMPDIR/notes.txt")
+EOF
+  [ -z "$o" ] && pass "$mode: text-named link to an image passes" || fail "$mode: text-named link to an image: $o"
+  noext blob '\211PNG\r\n\032\nxxxxxxxx'
+  fb x "$mp" CHEAPSHOT_PASSTHROUGH=1 <<EOF
+$(input "$TMPDIR/blob")
+EOF
+  [ -z "$o" ] && pass "$mode: CHEAPSHOT_PASSTHROUGH=1 passes an extensionless PNG" || fail "$mode: passthrough: $o"
+done
+# Without jq a real .pdf (or a .pdf-named link to one) still passes in default mode, as before.
+fresh; printf '%%PDF-1.4\n' > "$TMPDIR/real.pdf"; ln -s "$TMPDIR/real.pdf" "$TMPDIR/doc.pdf"
+fb x "$fbjq" FAKE_X=1 <<EOF
+$(input "$TMPDIR/doc.pdf")
+EOF
+[ -z "$o" ] && pass "nojq: .pdf-named link to a .pdf still passes" || fail "nojq: .pdf link to a .pdf: $o"
 # 9. binary failure on an image: denied in default mode too (NOV-160), the reason and the fix on
 # stderr and in the systemMessage, nothing recorded as a pass-through
 fresh
@@ -516,6 +845,10 @@ for bad in '"true"' 1 null; do
   reason=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
   case "$reason" in "hello"*"may be missing"*) pass "ok + thin $bad (wrong type) is flagged";; *) fail "ok + thin $bad must be flagged: $reason";; esac
 done
+# CHE-95 (PR #179 review): a flagged read opens with a milder word, never "Done", so the gap
+# warning comes first and a skimming user cannot miss it.
+case "$(printf '%s' "$o" | jq -r '.systemMessage')" in "cheapshot: Read as text, with gaps: OCR on this image was retried"*"1018 image tokens -> "*) pass "flagged: user line opens with the gaps word, then the flag";; *) fail "flagged user line: $o";; esac
+case "$(printf '%s' "$o" | jq -r '.systemMessage')" in *"Done"*) fail "flagged: user line has no Done: $o";; *) pass "flagged: user line has no Done";; esac
 # A thin key with no ocr_status or retried is a malformed result, not a legacy binary: unknown, so denied.
 fresh
 o=$(input /tmp/shot.png | FAKE_RAW='{"version":"0.6.0","results":[{"file":"/tmp/shot.png","text":"hello","thin":true}]}' run_hook 2>/dev/null); denied "thin without ocr_status"
@@ -528,7 +861,7 @@ reason=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason'
 [ "$reason" = "hello world
 
 cheapshot: 1018 image tokens -> 11 text tokens. If you need the layout, run in Bash: cheapshot mask '/tmp/shot.png', then Read the path it prints after \"masked: \" (a copy with redacted and low-confidence lines blacked out). The raw pixels still need the user's approval." ] && pass "ok: deny reason is unchanged" || fail "ok reason: $reason"
-[ "$(printf '%s' "$o" | jq -r '.systemMessage')" = "cheapshot: 1018 image tokens -> 11 text tokens. To show the agent the pixels, run in a terminal: cheapshot allow '/tmp/shot.png'" ] && pass "ok: user message is unchanged" || fail "ok user message: $o"
+[ "$(printf '%s' "$o" | jq -r '.systemMessage')" = "cheapshot: Done: read as text. 1018 image tokens -> 11 text tokens. To show the agent the pixels, run in a terminal: cheapshot allow '/tmp/shot.png'" ] && pass "ok: user message is unchanged" || fail "ok user message: $o"
 # "ok" with empty text contradicts itself: denied.
 fresh
 o=$(input /tmp/shot.png | FAKE_RAW="$(ocr_result '"ok"' false '')" run_hook 2>/dev/null); denied "ok status with empty text"
@@ -614,7 +947,7 @@ out=$(input /tmp/report.pdf "" '../../evil id' | PATH="$NOBIN_PATH" sh "$hook" 2
 fresh
 o=$(input "-dash.png" | run_hook 2>/dev/null); denied "dash path"
 case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in "hello world"*) pass "dash path: the redacted text comes back";; *) fail "dash path text: $o";; esac
-grep -qx -- "--all-rules --session s1 --json --stats -- $PWD/-dash.png" "$FAKE_LOG" && pass "dash path: binary called with -- before the path" || fail "dash path argv: $(cat "$FAKE_LOG")"
+grep -qx -- "--via read_hook --all-rules --session s1 --json --stats -- $PWD/-dash.png" "$FAKE_LOG" && pass "dash path: binary called with -- before the path" || fail "dash path argv: $(cat "$FAKE_LOG")"
 grep -q -- '--note-passthrough' "$FAKE_LOG" && fail "dash path: not a pass-through" || pass "dash path: not recorded as a pass-through"
 # An older binary rejects "--" (exit 2, unknown option): that is a failed run, denied for an image.
 fresh
@@ -648,7 +981,7 @@ o=$(printf '{"session_id":"s1","cwd":"%s","hook_event_name":"PreToolUse","tool_n
 # PR #21 second review: OCR reads the copy Read will open (.cwd), not the hook's $PWD copy.
 fresh
 o=$(printf '{"session_id":"s1","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"x.png"}}' "$T/sess" | run_hook 2>/dev/null)
-grep -qx -- "--all-rules --session s1 --json --stats $T/sess/x.png" "$FAKE_LOG" && pass "relative path: binary reads the .cwd copy" || fail "relative path argv: $(cat "$FAKE_LOG")"
+grep -qx -- "--via read_hook --all-rules --session s1 --json --stats $T/sess/x.png" "$FAKE_LOG" && pass "relative path: binary reads the .cwd copy" || fail "relative path argv: $(cat "$FAKE_LOG")"
 # The dash path's printed commands and allowlist match use .cwd too.
 fresh
 o=$(printf '{"session_id":"s1","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"-dash.png"}}' "$T" | run_hook 2>/dev/null)
@@ -659,14 +992,14 @@ o=$(input "$T/corrupt.png" | FAKE_EXIT=1 FAKE_STDERR="cheapshot: cannot read $T/
 # A normal path is called exactly as before, with no "--", so older binaries keep working.
 fresh
 o=$(input /tmp/shot.png | run_hook 2>/dev/null)
-grep -qx -- '--all-rules --session s1 --json --stats /tmp/shot.png' "$FAKE_LOG" && pass "normal path: argv unchanged, no --" || fail "normal path argv: $(cat "$FAKE_LOG")"
+grep -qx -- '--via read_hook --all-rules --session s1 --json --stats /tmp/shot.png' "$FAKE_LOG" && pass "normal path: argv unchanged, no --" || fail "normal path argv: $(cat "$FAKE_LOG")"
 # PDFs: the page-count probe and the page-range run both put "--" before a dash path.
 fresh
 o=$(input "-r.pdf" | FAKE_PAGES=3 run_hook 2>/dev/null)
-grep -qx -- "--all-rules --session s1 --json --no-ledger --pages 1-1 -- $PWD/-r.pdf" "$FAKE_LOG" && grep -qx -- "--all-rules --session s1 --json --stats -- $PWD/-r.pdf" "$FAKE_LOG" && pass "dash PDF: probe and run use --" || fail "dash PDF argv: $(cat "$FAKE_LOG")"
+grep -qx -- "--via read_hook --all-rules --session s1 --json --no-ledger --pages 1-1 -- $PWD/-r.pdf" "$FAKE_LOG" && grep -qx -- "--via read_hook --all-rules --session s1 --json --stats -- $PWD/-r.pdf" "$FAKE_LOG" && pass "dash PDF: probe and run use --" || fail "dash PDF argv: $(cat "$FAKE_LOG")"
 fresh
 o=$(input "-r.pdf" 2-3 | run_hook 2>/dev/null)
-grep -qx -- "--all-rules --session s1 --json --stats --pages 2-3 -- $PWD/-r.pdf" "$FAKE_LOG" && pass "dash PDF with pages: run uses --" || fail "dash PDF pages argv: $(cat "$FAKE_LOG")"
+grep -qx -- "--via read_hook --all-rules --session s1 --json --stats --pages 2-3 -- $PWD/-r.pdf" "$FAKE_LOG" && pass "dash PDF with pages: run uses --" || fail "dash PDF pages argv: $(cat "$FAKE_LOG")"
 
 # 11. Ruling 3: the hook runs as an executable (no leading sh) from a plugin root that has a space,
 # invoked the way hooks.json may spell it: "${CLAUDE_PLUGIN_ROOT}"/hooks/cheapshot-read.sh and unquoted.
@@ -738,7 +1071,7 @@ fresh
 # A path starting with "-" is denied in strict mode too, and reaches the binary only after "--".
 o=$(input "-dash.png" | CHEAPSHOT_STRICT=1 run_hook 2>/dev/null)
 [ "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty')" = deny ] && pass "strict: dash path is denied" || fail "strict: dash path is denied: $o"
-grep -qx -- "--all-rules --session s1 --json --stats -- $PWD/-dash.png" "$FAKE_LOG" && pass "strict: dash path reaches the binary only after --" || fail "strict: dash path argv: $(cat "$FAKE_LOG")"
+grep -qx -- "--via read_hook --all-rules --session s1 --json --stats -- $PWD/-dash.png" "$FAKE_LOG" && pass "strict: dash path reaches the binary only after --" || fail "strict: dash path argv: $(cat "$FAKE_LOG")"
 fresh
 # A good read is unchanged by strict mode.
 dec=$(input /tmp/shot.png | CHEAPSHOT_STRICT=1 run_hook 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecisionReason')
@@ -785,7 +1118,7 @@ fail_closed "no temp file, broken rules, PDF with pages" "CHEAPSHOT_RULES"
 fresh
 o=$(input /tmp/report.pdf 1-2 | TMPDIR=$notmp CHEAPSHOT_RULES=/x.json FAKE_OLD=1 FAKE_EXIT=2 FAKE_STDERR="$rules_err" run_hook 2>/dev/null)
 fail_closed "no temp file, broken rules, old binary retry" "CHEAPSHOT_RULES"
-grep -qx -- '--all-rules --session s1 --json --stats --pages 1-2 /tmp/report.pdf' "$FAKE_LOG" && grep -qx -- '--session s1 --json --stats --pages 1-2 /tmp/report.pdf' "$FAKE_LOG" \
+grep -qx -- '--via read_hook --all-rules --session s1 --json --stats --pages 1-2 /tmp/report.pdf' "$FAKE_LOG" && grep -qx -- '--via read_hook --session s1 --json --stats --pages 1-2 /tmp/report.pdf' "$FAKE_LOG" \
   && pass "no temp file, broken rules, old binary: tried with the flag, then without" || fail "no temp file old binary argv: $(cat "$FAKE_LOG")"
 # Controls: the new deny fires only when both conditions hold and the run failed.
 fresh
@@ -828,7 +1161,7 @@ o=$(input /tmp/x.pdf | FAKE_RAW="$(ocr_result '""' true '')" run_hook 2>/dev/nul
 reason=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
 case "$reason" in *allow*|*mask*) fail "x.pdf image result: deny reason names allow or mask: $reason";; *) pass "x.pdf image result: deny reason names neither allow nor mask";; esac
 grep -q -- '--note-passthrough' "$FAKE_LOG" && fail "x.pdf image result: a deny is not a pass-through" || pass "x.pdf image result: not recorded as a pass-through"
-grep -qx -- '--all-rules --session s1 --json --stats /tmp/x.pdf' "$FAKE_LOG" && pass "x.pdf image result: the fake binary was run on it" || fail "x.pdf image result argv: $(cat "$FAKE_LOG")"
+grep -qx -- '--via read_hook --all-rules --session s1 --json --stats /tmp/x.pdf' "$FAKE_LOG" && pass "x.pdf image result: the fake binary was run on it" || fail "x.pdf image result argv: $(cat "$FAKE_LOG")"
 fresh
 o=$(input /tmp/x.pdf | CHEAPSHOT_STRICT=1 FAKE_RAW="$(ocr_result '""' true '')" run_hook 2>/dev/null); denied "strict: x.pdf with an image result, unknown status, empty"
 # A x.pdf holding a photo-shaped image result gets the photo rule, not a free PDF pass: with
@@ -1001,7 +1334,7 @@ case "$(printf '%s' "$o" | jq -r '.systemMessage')" in *mask*|*"brew "*) fail "x
 # flag; the hook runs the read once more without it (such a binary cannot switch rules off).
 fresh
 o=$(input /tmp/report.pdf | run_hook 2>/dev/null)
-grep -qx -- '--all-rules --session s1 --json --no-ledger --pages 1-1 /tmp/report.pdf' "$FAKE_LOG" && grep -qx -- '--all-rules --session s1 --json --stats /tmp/report.pdf' "$FAKE_LOG" \
+grep -qx -- '--via read_hook --all-rules --session s1 --json --no-ledger --pages 1-1 /tmp/report.pdf' "$FAKE_LOG" && grep -qx -- '--via read_hook --all-rules --session s1 --json --stats /tmp/report.pdf' "$FAKE_LOG" \
   && pass "all-rules: PDF probe and read pass --all-rules" || fail "all-rules PDF argv: $(cat "$FAKE_LOG")"
 [ "$(grep -c -- '--all-rules' "$FAKE_LOG")" = "$(grep -vc -- '--note-passthrough' "$FAKE_LOG")" ] \
   && pass "all-rules: no read without the flag" || fail "all-rules: a read without the flag: $(cat "$FAKE_LOG")"
@@ -1009,7 +1342,7 @@ fresh
 err=$(mktemp "$ROOT/err.XXXXXX")
 o=$(input /tmp/shot.png | FAKE_OLD=1 run_hook 2>"$err"); denied "old binary, image"
 case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in *"key [AWS_KEY]"*) pass "old binary, image: redacted text, read again without --all-rules";; *) fail "old binary image reason: $o";; esac
-grep -qx -- '--all-rules --session s1 --json --stats /tmp/shot.png' "$FAKE_LOG" && grep -qx -- '--session s1 --json --stats /tmp/shot.png' "$FAKE_LOG" \
+grep -qx -- '--via read_hook --all-rules --session s1 --json --stats /tmp/shot.png' "$FAKE_LOG" && grep -qx -- '--via read_hook --session s1 --json --stats /tmp/shot.png' "$FAKE_LOG" \
   && pass "old binary: tried with the flag, then without" || fail "old binary argv: $(cat "$FAKE_LOG")"
 fresh
 o=$(input /tmp/report.pdf | FAKE_OLD=1 run_hook 2>/dev/null)
@@ -1019,7 +1352,7 @@ case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason /
 fresh
 o=$(input /tmp/report.pdf | TMPDIR=/nonexistent/cheapshot-test FAKE_OLD=1 run_hook 2>/dev/null)
 case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in *"contact [EMAIL]"*) pass "old binary, no temp file, PDF: redacted text, not pixels";; *) fail "old binary no temp file PDF: $o";; esac
-grep -qx -- '--session s1 --json --stats /tmp/report.pdf' "$FAKE_LOG" && pass "old binary, no temp file: retried without --all-rules" || fail "old binary no temp file argv: $(cat "$FAKE_LOG")"
+grep -qx -- '--via read_hook --session s1 --json --stats /tmp/report.pdf' "$FAKE_LOG" && pass "old binary, no temp file: retried without --all-rules" || fail "old binary no temp file argv: $(cat "$FAKE_LOG")"
 fresh
 o=$(input /tmp/shot.png | TMPDIR=/nonexistent/cheapshot-test run_hook 2>/dev/null)
 case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in *"key [AWS_KEY]"*) pass "new binary, no temp file, image: redacted text";; *) fail "new binary no temp file image: $o";; esac
@@ -1029,7 +1362,7 @@ case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')
 # Only that exact line retries: any other exit 2 is a failed run (denied for an image).
 fresh
 o=$(input /tmp/shot.png | FAKE_EXIT=2 FAKE_STDERR='cheapshot: unknown option --all-rules-x' run_hook 2>/dev/null); fail_closed "other unknown option" "cheapshot allow '/tmp/shot.png'"
-[ "$(grep -c . "$FAKE_LOG")" -le 2 ] && ! grep -qx -- '--session s1 --json --stats /tmp/shot.png' "$FAKE_LOG" && pass "other unknown option: no retry" || fail "other unknown option argv: $(cat "$FAKE_LOG")"
+[ "$(grep -c . "$FAKE_LOG")" -le 2 ] && ! grep -qx -- '--via read_hook --session s1 --json --stats /tmp/shot.png' "$FAKE_LOG" && pass "other unknown option: no retry" || fail "other unknown option argv: $(cat "$FAKE_LOG")"
 # A strict rules-file error (rules file v2: unknown preset) is a broken rules file: denied, PDF too.
 fresh
 o=$(input /tmp/report.pdf 1-2 | FAKE_EXIT=2 FAKE_STDERR='cheapshot: rules file: unknown preset "nope"' run_hook 2>/dev/null)
@@ -1123,7 +1456,7 @@ pdflt=$(sed -n 's/^pdf_budget=\([0-9][0-9]*\)$/\1/p' "$hook" | head -n 1)
 grep -q '"$CHEAPSHOT_TEST_HOOK_BUDGET" -lt "$pdf_budget"' "$hook" && pass "PDF budget override can only shrink it" || fail "PDF budget clamp not found in the hook"
 # The PDF switch itself: set from the file type, after the type is known (the timed check
 # below, a 5 s override on a PDF, still asks, so the override shrinks the PDF budget too).
-grep -q 'if \[ "$ext" = pdf \] || \[ -n "$tgt_pdf" \]; then budget=$pdf_budget; deadline=$((start + budget)); fi' "$hook" && pass "PDF switches to its own budget" || fail "PDF budget switch not found in the hook"
+grep -q 'if \[ -n "$pdf_name" \] || \[ -n "$tgt_pdf" \]; then budget=$pdf_budget; deadline=$((start + budget)); fi' "$hook" && pass "PDF switches to its own budget" || fail "PDF budget switch not found in the hook"
 # (e) the binary and its child are killed, not left to run on.
 fresh
 pids="$T/pids"; : > "$pids"
@@ -1137,7 +1470,7 @@ for p in $alive; do kill "$p" 2>/dev/null; done
 fresh
 t0=$(date +%s); o=$(input /tmp/shot.png | FAKE_OLD=1 CHEAPSHOT_TEST_HOOK_BUDGET=$budget run_hook 2>/dev/null); el=$(($(date +%s) - t0))
 slow_image "slow old-binary retry" /tmp/shot.png
-grep -qx -- '--session s1 --json --stats /tmp/shot.png' "$FAKE_LOG" && pass "slow old-binary retry: the retry ran and was stopped" || fail "slow retry argv: $(cat "$FAKE_LOG")"
+grep -qx -- '--via read_hook --session s1 --json --stats /tmp/shot.png' "$FAKE_LOG" && pass "slow old-binary retry: the retry ran and was stopped" || fail "slow retry argv: $(cat "$FAKE_LOG")"
 # No temp file (CHE-134 path): output is caught without one, and the timeout still denies.
 fresh
 t0=$(date +%s); o=$(input /tmp/shot.png | TMPDIR=/nonexistent/cheapshot-test CHEAPSHOT_TEST_HOOK_BUDGET=$budget run_hook 2>/dev/null); el=$(($(date +%s) - t0))
@@ -1385,6 +1718,172 @@ m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
 n=$(grep -c -- '--text' "$FAKE_LOG")
 case "$m" in *"Its error: "*) fail "error line over 4096 characters: shown after a cut: $m";; *"too long"*) pass "error line over 4096 characters: withheld";; *) fail "error line over 4096 characters: $m";; esac
 [ "$n" = 0 ] && pass "error line over 4096 characters: no redaction run" || fail "error line over 4096 characters: $n --text runs"
+# CHE-331: pin the boundary. A line of exactly 4096 characters is redacted and shown (capped at 300);
+# one of 4097 is withheld with no redaction run. "cheapshot: " is 11 characters.
+for len in 4096 4097; do
+  fresh
+  pad=$(printf 'y%.0s' $(seq 1 $((len - 11))))
+  o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR="cheapshot: $pad" run_hook 2>/dev/null)
+  m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
+  n=$(grep -c -- '--text' "$FAKE_LOG")
+  if [ "$len" = 4096 ]; then
+    case "$m" in *"Its error: cheapshot: yyy"*) pass "error line of 4096 characters: redacted and shown";; *) fail "error line of 4096 characters: $m";; esac
+    [ "$n" = 1 ] && pass "error line of 4096 characters: one redaction run" || fail "error line of 4096 characters: $n --text runs"
+  else
+    case "$m" in *"Its error: "*) fail "error line of 4097 characters: shown: $m";; *"too long"*) pass "error line of 4097 characters: withheld";; *) fail "error line of 4097 characters: $m";; esac
+    [ "$n" = 0 ] && pass "error line of 4097 characters: no redaction run" || fail "error line of 4097 characters: $n --text runs"
+  fi
+done
+# CHE-331: the unredacted error line sits in a private cheapshot-read.* folder while it is redacted,
+# so the sweep of old folders removes it if the hook is killed before its own cleanup, and the run
+# leaves no file behind when it ends normally.
+fresh
+o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR='cheapshot: cannot read /tmp/shot.png' run_hook 2>/dev/null)
+tf=$(sed -n 's/.*--text \(.*\)$/\1/p' "$FAKE_LOG" | head -n 1)
+case "$tf" in "$TMPDIR"/cheapshot-read.*/*) pass "error line: held in a private cheapshot-read folder";; *) fail "error line: temp file path $tf";; esac
+left=$(ls -A "$TMPDIR" | grep -v '^argv\.log$')
+[ -z "$left" ] && pass "error line: no temp file left after the run" || fail "error line: left in TMPDIR: $left"
+# CHE-331: deny() falls back to a fixed deny when jq fails, as ask() does: an empty reply would
+# let the Read through unredacted. The jq here fails only for the deny filter.
+jqbad=$(mktemp -d "$ROOT/jqbad.XXXXXX")
+cat > "$jqbad/jq" <<JQ
+#!/bin/sh
+for a in "\$@"; do case "\$a" in *'permissionDecision: "deny"'*) exit 1 ;; esac; done
+exec "$(command -v jq)" "\$@"
+JQ
+chmod +x "$jqbad/jq"
+fresh
+o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR='cheapshot: cannot read /tmp/shot.png' PATH="$jqbad:$fake:$PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null)
+denied "deny with a failing jq"
+r=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
+case "$r" in *"cheapshot allow"*|*"brew "*|*"CHEAPSHOT_PASSTHROUGH"*) fail "deny with a failing jq: model reason names a fix or bypass: $r";; "") fail "deny with a failing jq: no reason: $o";; *) pass "deny with a failing jq: model reason names no fix or bypass";; esac
+# CHE-394: the deny that carries the redacted text after a good read must fail closed too. If jq
+# fails there, a fixed deny goes out with none of the text: an empty reply would let the Read
+# through unredacted. $jqbad (above) fails only for a deny filter.
+fresh
+o=$(input /tmp/shot.png | PATH="$jqbad:$fake:$PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null)
+denied "redacted-text deny with a failing jq"
+r=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
+case "$r" in *"hello world"*|*"AWS_KEY"*) fail "redacted-text deny with a failing jq: reason carries text: $r";; "") fail "redacted-text deny with a failing jq: no reason: $o";; *) pass "redacted-text deny with a failing jq: fixed reason, no text";; esac
+case "$r" in *"cheapshot allow"*|*"brew "*|*"CHEAPSHOT_PASSTHROUGH"*) fail "redacted-text deny with a failing jq: model reason names a fix or bypass: $r";; *) pass "redacted-text deny with a failing jq: model reason names no fix or bypass";; esac
+# CHE-394: an oversized result (3 MB of text, past macOS ARG_MAX and Linux's 128 KB per-argument
+# cap) is delivered whole: the text reaches jq on stdin, not as an argument. A fake binary that
+# prints a canned file stands in, since a 3 MB FAKE_RAW would itself overflow the environment.
+bigbin=$(mktemp -d "$ROOT/bigbin.XXXXXX")
+big="$bigbin/out.json"
+awk 'BEGIN { printf "{\"version\":\"0.6.1\",\"results\":[{\"file\":\"/tmp/big.png\",\"text\":\"BIGSTART"; for (i = 0; i < 60000; i++) printf "line %06d of fifty-byte padding text here ok\\n", i; printf "BIGEND\",\"image_tokens\":9,\"text_tokens\":9}],\"image_tokens\":9,\"text_tokens\":9}\n" }' > "$big"
+cat > "$bigbin/cheapshot" <<BIG
+#!/bin/sh
+case " \$* " in *" --version "*) echo 0.6.1; exit 0 ;; *" --note-passthrough "*) exit 0 ;; esac
+cat "$big"
+BIG
+chmod +x "$bigbin/cheapshot"
+fresh
+o=$(input /tmp/big.png | PATH="$bigbin:$PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null)
+denied "3 MB of redacted text"
+r=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
+case "$r" in BIGSTART*"BIGEND"*"image tokens -> "*) pass "3 MB of redacted text: delivered whole";; *) fail "3 MB of redacted text: reason starts '$(printf '%s' "$r" | cut -c 1-80)'";; esac
+# Both at once: oversized and a failing jq still deny, with none of the text.
+fresh
+o=$(input /tmp/big.png | PATH="$jqbad:$bigbin:$PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null)
+denied "3 MB of redacted text with a failing jq"
+case "$o" in *BIGSTART*|*"line 000001"*) fail "3 MB of redacted text with a failing jq: text in the reply";; *) pass "3 MB of redacted text with a failing jq: no text in the reply";; esac
+# CHE-396: jq failing while the hook reads its own input must deny, not exit 0 with an empty
+# path or empty text (which let the Read through as pixels). $jqpath fails only the file_path
+# parse; $jqtext only the text extract after a good read.
+jqpath=$(mktemp -d "$ROOT/jqpath.XXXXXX")
+cat > "$jqpath/jq" <<JQ
+#!/bin/sh
+for a in "\$@"; do case "\$a" in '.tool_input.file_path // empty') exit 5 ;; esac; done
+exec "$(command -v jq)" "\$@"
+JQ
+chmod +x "$jqpath/jq"
+jqtext=$(mktemp -d "$ROOT/jqtext.XXXXXX")
+cat > "$jqtext/jq" <<JQ
+#!/bin/sh
+for a in "\$@"; do case "\$a" in *'.text // empty] | join('*) exit 5 ;; esac; done
+exec "$(command -v jq)" "\$@"
+JQ
+chmod +x "$jqtext/jq"
+for f in /tmp/shot.png /tmp/doc.pdf; do
+  fresh
+  o=$(input "$f" | PATH="$jqpath:$fake:$PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null)
+  denied "path parse with a failing jq ($f)"
+  r=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
+  case "$r" in *"cheapshot allow"*|*"brew "*|*"CHEAPSHOT_PASSTHROUGH"*) fail "path parse with a failing jq ($f): model reason names a fix or bypass: $r";; "") fail "path parse with a failing jq ($f): no reason: $o";; *) pass "path parse with a failing jq ($f): fixed reason";; esac
+done
+for f in /tmp/shot.png /tmp/doc.pdf; do
+  fresh
+  o=$(input "$f" | PATH="$jqtext:$fake:$PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null)
+  denied "text extract with a failing jq ($f)"
+  r=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
+  case "$r" in *"cheapshot allow"*|*"brew "*|*"CHEAPSHOT_PASSTHROUGH"*) fail "text extract with a failing jq ($f): model reason names a fix or bypass: $r";; "") fail "text extract with a failing jq ($f): no reason: $o";; *) pass "text extract with a failing jq ($f): fixed reason";; esac
+done
+# The .results shape check: a jq error (exit 5) must deny, not take failed's PDF-as-pixels path.
+jqshape=$(mktemp -d "$ROOT/jqshape.XXXXXX")
+cat > "$jqshape/jq" <<JQ
+#!/bin/sh
+for a in "\$@"; do case "\$a" in '.results | type == "array"') exit 5 ;; esac; done
+exec "$(command -v jq)" "\$@"
+JQ
+chmod +x "$jqshape/jq"
+for f in /tmp/shot.png /tmp/doc.pdf; do
+  fresh
+  o=$(input "$f" | PATH="$jqshape:$fake:$PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null)
+  denied "shape check with a failing jq ($f)"
+  case "$o" in *"as pixels"*) fail "shape check with a failing jq ($f): passed as pixels: $o";; *) pass "shape check with a failing jq ($f): not passed as pixels";; esac
+done
+# A jq killed (exit 137, an OOM) only on the real output, with the probe-style sample still fine,
+# must deny too (PR #172 second bot review).
+jqkill=$(mktemp -d "$ROOT/jqkill.XXXXXX")
+cat > "$jqkill/jq" <<JQ
+#!/bin/sh
+for a in "\$@"; do case "\$a" in '.results | type == "array"') in=\$(cat); case "\$in" in '{"results":[]}') printf '%s' "\$in" | exec "$(command -v jq)" "\$@" ;; esac; exit 137 ;; esac; done
+exec "$(command -v jq)" "\$@"
+JQ
+chmod +x "$jqkill/jq"
+for f in /tmp/shot.png /tmp/doc.pdf; do
+  fresh
+  o=$(input "$f" | PATH="$jqkill:$fake:$PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null)
+  denied "shape check with jq killed on the real output ($f)"
+  case "$o" in *"as pixels"*) fail "shape check with jq killed on the real output ($f): passed as pixels: $o";; *) pass "shape check with jq killed on the real output ($f): not passed as pixels";; esac
+done
+# Like the jq-missing branch: a failing path parse spares names the hook never reads, and
+# CHEAPSHOT_PASSTHROUGH=1 still lets an image through as pixels (pre-push review, CHE-396).
+fresh
+o=$(input /repo/src/main.swift | PATH="$jqpath:$fake:$PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null)
+[ -z "$o" ] && pass "path parse with a failing jq: a .swift Read passes" || fail "path parse with a failing jq: a .swift Read got: $o"
+fresh
+o=$(input /tmp/shot.png | CHEAPSHOT_PASSTHROUGH=1 PATH="$jqpath:$fake:$PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null)
+case "$o" in *'"deny"'*) fail "path parse with a failing jq: CHEAPSHOT_PASSTHROUGH=1 still denied";; *) pass "path parse with a failing jq: CHEAPSHOT_PASSTHROUGH=1 passes";; esac
+# Neon review: the raw-input match on a failing path parse is byte-wise and takes any JSON
+# whitespace around the colon, so a tab, a line break or a non-UTF-8 byte in the name still denies.
+fresh
+o=$(printf '{"tool_name":"Read","tool_input":{"file_path":\t"/tmp/shot.png"}}' | PATH="$jqpath:$fake:$PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null)
+denied "path parse with a failing jq: tab before the value"
+fresh
+o=$(printf '{"tool_name":"Read","tool_input":{"file_path":\n  "/tmp/SHOT.GIF"}}' | PATH="$jqpath:$fake:$PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null)
+denied "path parse with a failing jq: line break before the value"
+fresh
+o=$(printf '{"tool_name":"Read","tool_input":{"file_path":"/tmp/caf\351.png"}}' | LC_ALL=en_US.UTF-8 PATH="$jqpath:$fake:$PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null)
+denied "path parse with a failing jq: non-UTF-8 byte in the name"
+# Neon review: deny() buffers jq, so a jq that prints part of its reply and then fails leaves
+# only the fixed deny on stdout, as one valid JSON object.
+jqhalf=$(mktemp -d "$ROOT/jqhalf.XXXXXX")
+cat > "$jqhalf/jq" <<JQ
+#!/bin/sh
+for a in "\$@"; do case "\$a" in *'permissionDecision: "deny"'*) printf '{"hookSpecificOutput":'; exit 1 ;; esac; done
+exec "$(command -v jq)" "\$@"
+JQ
+chmod +x "$jqhalf/jq"
+fresh
+o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR='cheapshot: cannot read /tmp/shot.png' PATH="$jqhalf:$fake:$PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null)
+denied "deny with a jq that fails part-way"
+[ "$(printf '%s' "$o" | jq -s 'length' 2>/dev/null)" = 1 ] && pass "deny with a jq that fails part-way: one valid JSON reply" || fail "deny with a jq that fails part-way: reply is not one JSON object: $o"
+# A Read with no file_path at all (jq succeeds, prints nothing) still passes untouched.
+fresh
+o=$(printf '%s' '{"tool_name":"Read","tool_input":{}}' | run_hook 2>/dev/null)
+[ -z "$o" ] && pass "no file_path: no reply" || fail "no file_path: replied: $o"
 # An exit 2 from the redaction run for another reason is not taken as a pre-0.6.5 binary: no
 # retry without --all-rules (which would let a rules file switch built-in rules off), line withheld.
 fresh
