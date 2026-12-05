@@ -54,8 +54,9 @@ name that is not a PDF or text still goes to the image decoder. macOS types
 `.ts` as an MPEG-2 transport stream, so a TypeScript file named `.ts` goes to
 the image decoder and fails; use `cheapshot --text` for it. Text is read as
 UTF-8, or as UTF-16 when the file opens with a byte order mark, as Windows
-tools write it, and `--text <file>` reads it the same way (stdin is read as
-UTF-8). A symlink is typed by the file it points at, not by its own name.
+tools write it, and `--text <file>` and `--text -` read it the same way. Stdin
+with no UTF-16 mark that is not valid UTF-8 fails with `cannot read stdin` and
+exit 1. A symlink is typed by the file it points at, not by its own name.
 A text file over 50 MB is refused before it is read (`text file too
 large`, exit 1); pass it to `cheapshot --text` instead. An RTF, HTML or XML
 file read by name (either way) is also redacted as decoded text: when a secret
@@ -150,7 +151,8 @@ The payload is one object: `version`, `results[]`, and the run totals
 
 `bbox` is `[minX, minY, maxX, maxY]` in image pixels, top left origin.
 `confidence` runs 0 to 1; lines under `--min-conf` (default `0.3`) are dropped,
-from `lines[]` and from `text` alike.
+from `lines[]` and from `text` alike. It is `null` when OCR gave a NaN or
+infinite score. A `bbox` with no usable edges reads `[0, 0, 0, 0]`.
 
 Image results can also carry four more fields:
 

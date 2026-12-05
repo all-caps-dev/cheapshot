@@ -131,6 +131,46 @@ final class RedactorTests: XCTestCase {
         XCTAssertEqual(Redactor().redact("AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE").text, "AWS_ACCESS_KEY_ID=[AWS_KEY]")
     }
 
+    /// CHE-475 (review of CHE-411): a token that starts with a known shape (`ghp_<36>`) and
+    /// runs on is one Bearer token, so its tail goes with it; BEARER alone stopped at the
+    /// placeholder's `[`. A placeholder with nothing glued to it keeps the specific label.
+    func testBearerTokenTailAfterASpecificRuleIsMasked() {
+        let pat = "ghp_" + String(repeating: "a", count: 36)
+        XCTAssertEqual(Redactor().redact("Authorization: Bearer \(pat)-tail").text, "Authorization: [BEARER]")
+        XCTAssertEqual(Redactor().redact("Authorization: Bearer \(pat).x/y+z==").text, "Authorization: [BEARER]")
+        XCTAssertEqual(Redactor().redact("Authorization: Bearer \(pat)").text, "Authorization: Bearer [GITHUB_PAT]")
+        XCTAssertEqual(Redactor().redact("Authorization: Bearer \(pat), next").text, "Authorization: Bearer [GITHUB_PAT], next")
+        // The swallowed placeholder is not counted twice: one token in the text, one count.
+        XCTAssertEqual(Redactor().redact("Authorization: Bearer \(pat)-tail").report.counts, ["BEARER": 1])
+        // A sentence-ending period is not a tail, and a lowercase or prose bracket is no placeholder.
+        XCTAssertEqual(Redactor().redact("I sent Bearer \(pat).").text, "I sent Bearer [GITHUB_PAT].")
+        XCTAssertEqual(Redactor().redact("tokens are sent as Bearer [RFC6750].").text, "tokens are sent as Bearer [RFC6750].")
+        XCTAssertEqual(Redactor().redact("the bearer [token]x. Next").text, "the bearer [token]x. Next")
+        // PR #203 review: a placeholder in the middle of the token, or two of them.
+        XCTAssertEqual(Redactor().redact("send Bearer abcdefghijklmnop-\(pat)-tailSECRET99 now").text, "send [BEARER] now")
+        XCTAssertEqual(Redactor().redact("send Bearer xy-\(pat)-tailSECRET99 now").text, "send [BEARER] now")
+        XCTAssertEqual(Redactor().redact("send Bearer \(pat)-\(pat)-tailSECRET99 now").text, "send [BEARER] now")
+        XCTAssertEqual(Redactor().redact("send Bearer \(pat)-\(pat)-tailSECRET99 now").report.counts, ["BEARER": 1])
+        // A typed `[GITHUB_PAT]` in a tail must not cancel the count of a real hit still in the text.
+        let typed = Redactor().redact("Authorization: Bearer [GITHUB_PAT]-tailSECRET99 and \(pat)")
+        XCTAssertEqual(typed.text, "Authorization: [BEARER] and [GITHUB_PAT]")
+        XCTAssertEqual(typed.report.counts["GITHUB_PAT"], 1)
+        // PR #203 second review: a stray `[` before the typed placeholder must not hide it.
+        let stray = Redactor().redact("see [x Bearer [GITHUB_PAT]-tailSECRET99 and \(pat)")
+        XCTAssertEqual(stray.text, "see [x [BEARER] and [GITHUB_PAT]")
+        XCTAssertEqual(stray.report.counts["GITHUB_PAT"], 1)
+        // PR #203 local review: ICU's `\b` skips combining marks and does not count `²` or `①`
+        // as word characters, and `[A-Za-z]` read case-insensitively takes `ſ` and `K`.
+        for lead in ["x\u{00B2}", "\u{2460}", "a \u{0301}", ":\u{20DD}"] {
+            let out = Redactor().redact(lead + "Bearer [GITHUB_PAT]-tailSECRET99").text
+            XCTAssertFalse(out.contains("tailSECRET99"), "after \(lead.unicodeScalars.map { $0.value }): \(out)")
+        }
+        for tail in ["-tail\u{017F}ecret99", "-\u{017F}ECRET99", "-\u{212A}EY99"] {
+            XCTAssertEqual(Redactor().redact("Bearer [GITHUB_PAT]" + tail).text, "[BEARER]")
+        }
+        XCTAssertEqual(Redactor().redact("xBearer [GITHUB_PAT]-tail").text, "xBearer [GITHUB_PAT]-tail")
+    }
+
     // Hex is a secret only with a keyword: a bare digest stays readable for code screenshots.
     func testHexSecretNeedsKeyword() {
         let hex = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -806,9 +846,19 @@ final class RedactorTests: XCTestCase {
             // A long token run, and (Fable re-review) a long `=` run after a token: an unbounded
             // `=*` kept one frame per `=` and failed the same way.
             for head in ["Authorization: Bearer " + String(repeating: "aB3/x+9Z", count: n / 8),
-                         "Authorization: Bearer abcdefghijklmnop" + String(repeating: "=", count: n)] {
+                         "Authorization: Bearer abcdefghijklmnop" + String(repeating: "=", count: n),
+                         // PR #203: the placeholder-absorbing BEARER rule reads the same runs.
+                         "Authorization: Bearer [GITHUB_PAT]-" + String(repeating: "aB3/x+9Z", count: n / 8),
+                         "Authorization: Bearer " + String(repeating: "aB3/x+9Z", count: n / 8) + "[GITHUB_PAT]x"] {
                 let out = Redactor().redact(head + "\nAuthorization: Bearer " + m).text
                 XCTAssertTrue(out.hasSuffix("\nAuthorization: [BEARER]"), "at \(n): \(out.suffix(60))")
+            }
+            // PR #203 second review: many glued placeholders overflowed the regex's group loop,
+            // the match failed in silence, and a later CHE-475 token leaked.
+            for head in ["Authorization: Bearer [A]" + String(repeating: "-[A]", count: n / 4) + "x",
+                         "Authorization: Bearer x" + String(repeating: "[A]", count: n / 3)] {
+                let out = Redactor().redact(head + "\nsend Bearer [GITHUB_PAT]-tailSECRET99 now").text
+                XCTAssertTrue(out.hasSuffix("\nsend [BEARER] now"), "at \(n): \(out.suffix(60))")
             }
         }
     }

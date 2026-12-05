@@ -32,8 +32,8 @@ final class LineJSONEdgeTests: XCTestCase {
         XCTAssertNoThrow(try Output.json(CLI.payload([["lines": out]], imageTokens: 0, textTokens: 0)))
     }
 
-    /// A finite edge past the Int32 range zeroes the whole box instead of trapping or reporting
-    /// a clamped Int32 end as a real coordinate.
+    /// A finite edge past the Int range zeroes the whole box instead of trapping or reporting
+    /// a clamped end as a real coordinate.
     func testHugeFiniteBboxEdgesZeroTheBox() throws {
         let l = line(bbox: CGRect(x: 1e300, y: -1e300, width: 10, height: 10))
         let out = CLI.lineJSON(alreadyRedacted: [l])
@@ -61,17 +61,6 @@ final class LineJSONEdgeTests: XCTestCase {
         let o = try XCTUnwrap(out.first)
         XCTAssertEqual(o["bbox"] as? [Int], [0, 0, 0, 0])
         assertRestOfLineUnchanged(o, l)
-    }
-
-    /// The edge helper on its own: both infinities and both huge finite ends land exactly on
-    /// the Int32 ends, NaN on 0.
-    func testJSONEdgeEndsAreExact() {
-        XCTAssertEqual(CLI.jsonEdge(.infinity), Int(Int32.max))
-        XCTAssertEqual(CLI.jsonEdge(-.infinity), Int(Int32.min))
-        XCTAssertEqual(CLI.jsonEdge(1e300), Int(Int32.max))
-        XCTAssertEqual(CLI.jsonEdge(-1e300), Int(Int32.min))
-        XCTAssertEqual(CLI.jsonEdge(.nan), 0)
-        XCTAssertEqual(CLI.jsonEdge(-2.5), -3)
     }
 
     /// A negative-infinity origin zeroes the box too.

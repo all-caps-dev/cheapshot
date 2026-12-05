@@ -161,6 +161,33 @@ ruby -ryaml -e '
   end
   abort("ci.yml: " + bad.join("; ")) unless bad.empty?
 ' .github/workflows/ci.yml
+# CHE-333: windows-core names its ledger test classes one by one in a swift test --filter, so a new
+# Ledger*Tests class in CheapshotPortableTests ran on macOS only until someone added it by hand
+# (LedgerMigrationAtomicTests, CHE-246). Every such class must be in that filter.
+ruby -ryaml -e '
+  y = begin; YAML.load_file(ARGV[0], aliases: true); rescue ArgumentError; YAML.load_file(ARGV[0]); end
+  # Ruby: collect the class names from the test sources, then the names in the Windows filter.
+  # The class regex allows attributes (@MainActor, @available(...)) and access, final or
+  # nonisolated modifiers before "class" on the same line, so
+  # "@MainActor public final class LedgerFooTests:" counts too.
+  classes = Dir.glob("Tests/CheapshotPortableTests/**/*.swift").flat_map { |f|
+    File.read(f, encoding: "UTF-8").scrub.scan(/^\s*(?:@\w+(?:\([^)\n]*\))?\s+)*(?:(?:public|internal|package|fileprivate|private|open|final|nonisolated)\s+)*class\s+(Ledger[A-Za-z0-9_]*Tests)\s*:/).flatten
+  }.uniq
+  abort("check-workflows: found no Ledger*Tests classes in Tests/CheapshotPortableTests") if classes.empty?
+  # Shell comment lines in a run block do not count as coverage, so a commented-out filter fails.
+  # A step with any if: does not count: always-false forms (if: false, ${{ false && true }},
+  # ${{ 0 }}) are too many to recognise, so the filter step must have no if: at all (CHE-333
+  # second review). It fails closed: a step with an if: leaves its classes missing below.
+  steps = (y.dig("jobs", "windows-core", "steps") || []).reject { |s| s.key?("if") }
+  runs = steps.map { |s| s["run"].to_s.gsub(/^\s*#.*$/, "") }
+  pat = /swift test --filter "CheapshotPortableTests\.\(([A-Za-z0-9_|]+)\)"/
+  listed = runs.flat_map { |r| r.scan(pat).flatten.flat_map { |a| a.split("|") } }
+  missing = classes - listed
+  abort("ci.yml: windows-core: add to the portable tests filter, in a step with no if: " + missing.sort.join(", ")) unless missing.empty?
+  # swift test --skip takes a regular expression, so a literal name check misses skips such as
+  # --skip Ledger. Any --skip in a step that holds the filter fails instead (CHE-333 second review).
+  abort("ci.yml: windows-core: the step with the portable tests filter must not use --skip") if runs.any? { |r| r.match?(pat) && r.match?(/--skip\b/) }
+' .github/workflows/ci.yml
 # CHE-251: on Windows the Cookie differential fuzz (about 21 minutes there since CHE-180) runs in
 # its own windows-cookie-fuzz job beside windows-core, which held it in its floors step and ran
 # out its 30 minutes. scripts/check-redact-portable-tests.sh drops the suite from its default
@@ -263,6 +290,9 @@ ruby -ryaml -e '
   bad << "ios-slow-* floors (#{floors.sort.to_h}) must match ci.yml test-slow floors (#{slow_floors.sort.to_h})" unless floors == slow_floors
   abort("ios-core.yml: " + bad.join("; ")) unless bad.empty?
 ' $i .github/workflows/ci.yml
+# CHE-46: windows-core actions pinned to SHAs with a # vX.Y.Z comment.
+sh scripts/check-windows-pins.sh
+sh scripts/test-check-windows-pins.sh
 sh scripts/test-ci-changes.sh
 sh scripts/test-ci-test-gate.sh
 sh scripts/test-check-test-floors.sh
