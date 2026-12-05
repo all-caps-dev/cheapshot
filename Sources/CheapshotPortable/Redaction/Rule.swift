@@ -231,20 +231,13 @@ public struct Rule: Sendable {
         // tokens run to ~700 characters); its rules are in URLCreds.swift. Runs before EMAIL,
         // which would otherwise read "pass@host.com" as an address.
         Rule(name: "URL_CREDS", pattern: URLCreds.referencePattern, matcher: { URLCreds.ranges(in: $0) }),
-        // CHE-475: a token part of which an earlier rule already replaced (`ghp_<36>-tail` reads
-        // `[GITHUB_PAT]-tail` here) is still one b64token, so the placeholders in it and the
-        // runs glued to them go together. It runs before the plain BEARER rule below, which
-        // stops at the `[` and left the rest in the clear (`Bearer abcdefghijklmnop-[GITHUB_PAT]-
-        // tail` gave `[BEARER][GITHUB_PAT]-tail`, PR #203 review). Two shapes match: a run, then
-        // a placeholder (`Bearer xy-[GITHUB_PAT]...`); or a placeholder first, then one with a
-        // letter or digit after it (`Bearer [GITHUB_PAT]-tail`), so a bare placeholder, or one
-        // ending a sentence (`Bearer [GITHUB_PAT].`), keeps its specific label. Placeholders are
-        // matched case-sensitively, as every one is upper case, so prose (`the bearer [token]x`)
-        // never matches. Every run is possessive (`*+`, `++`): a run is one ICU loop with no
-        // backtrack frame per character, the same stack limit the plain rule below avoids; the
-        // outer loop turns once per placeholder. The swallowed placeholders' counts are taken
-        // back (`absorbsPlaceholder`): one token, one count.
-        Rule(name: "BEARER",      pattern: #"\bBearer[ \t]+(?:[A-Za-z0-9._~+/\-]++(?-i:\[[A-Z][A-Z0-9_]{0,63}\])|(?-i:\[[A-Z][A-Z0-9_]{0,63}\])(?:(?-i:\[[A-Z][A-Z0-9_]{0,63}\])|[._~+/\-])*+[A-Za-z0-9])[A-Za-z0-9._~+/\-]*+(?:(?-i:\[[A-Z][A-Z0-9_]{0,63}\])[A-Za-z0-9._~+/\-]*+)*+={0,64}"#,
+        // CHE-475: a Bearer token part of which an earlier rule already replaced
+        // (`[GITHUB_PAT]-tail`, `xy-[GITHUB_PAT]-tail`). Runs before the plain BEARER rule
+        // below, which stops at the `[` and left the rest in the clear. A linear scanner, as a
+        // regex for this shape overflowed ICU's stack on many glued placeholders; its rules
+        // are in BearerTail.swift. The swallowed placeholders' counts are taken back
+        // (`absorbsPlaceholder`): one token, one count.
+        Rule(name: "BEARER", pattern: BearerTail.referencePattern, matcher: { BearerTail.ranges(in: $0) },
              absorbsPlaceholder: true),
         // `[ \t]+`, never `\s+`: a builtin that can cross a newline redacts a joined document
         // differently from the lines it was joined from, which changed the line count in the

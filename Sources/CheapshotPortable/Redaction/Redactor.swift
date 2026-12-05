@@ -113,7 +113,7 @@ public struct Redactor {
                 }
             }
             if c.rule.absorbsPlaceholder {
-                if !plainHits.isEmpty, typed == nil { typed = Self.placeholderCounts(in: input[...]) }
+                if !plainHits.isEmpty, typed == nil { typed = BearerTail.placeholderCounts(in: input[...]) }
                 for r in plainHits { Self.takeBackPlaceholders(in: text[r], typed: &typed!, report: &report) }
             }
             Self.replace(plainHits, with: c.rule.name, in: &text, report: &report, track: &track)
@@ -303,7 +303,7 @@ public struct Redactor {
     /// stay one high, never go low. A bracketed word no rule counted changes nothing.
     private static func takeBackPlaceholders(in covered: Substring, typed: inout [String: Int],
                                              report: inout RedactionReport) {
-        for (n, k) in placeholderCounts(in: covered) {
+        for (n, k) in BearerTail.placeholderCounts(in: covered) {
             let fromInput = min(k, typed[n, default: 0])
             typed[n, default: 0] -= fromInput
             if let c = report.counts[n], k - fromInput > 0 {
@@ -311,17 +311,6 @@ public struct Redactor {
                 report.counts[n] = left == 0 ? nil : left
             }
         }
-    }
-
-    /// Swift: how many times each bracketed `[NAME]` appears in `s`.
-    private static func placeholderCounts(in s: Substring) -> [String: Int] {
-        var out: [String: Int] = [:]
-        var rest = s
-        while let open = rest.firstIndex(of: "["), let close = rest[open...].firstIndex(of: "]") {
-            out[String(rest[rest.index(after: open)..<close]), default: 0] += 1
-            rest = rest[rest.index(after: close)...]
-        }
-        return out
     }
 
     /// Swift: replaces each span in `hits` (sorted, not overlapping) with `[name]` and counts it

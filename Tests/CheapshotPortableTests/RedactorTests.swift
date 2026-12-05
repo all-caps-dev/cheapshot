@@ -112,6 +112,10 @@ final class RedactorTests: XCTestCase {
         let typed = Redactor().redact("Authorization: Bearer [GITHUB_PAT]-tailSECRET99 and \(pat)")
         XCTAssertEqual(typed.text, "Authorization: [BEARER] and [GITHUB_PAT]")
         XCTAssertEqual(typed.report.counts["GITHUB_PAT"], 1)
+        // PR #203 second review: a stray `[` before the typed placeholder must not hide it.
+        let stray = Redactor().redact("see [x Bearer [GITHUB_PAT]-tailSECRET99 and \(pat)")
+        XCTAssertEqual(stray.text, "see [x [BEARER] and [GITHUB_PAT]")
+        XCTAssertEqual(stray.report.counts["GITHUB_PAT"], 1)
     }
 
     // Hex is a secret only with a keyword: a bare digest stays readable for code screenshots.
@@ -726,6 +730,13 @@ final class RedactorTests: XCTestCase {
                          "Authorization: Bearer " + String(repeating: "aB3/x+9Z", count: n / 8) + "[GITHUB_PAT]x"] {
                 let out = Redactor().redact(head + "\nAuthorization: Bearer " + m).text
                 XCTAssertTrue(out.hasSuffix("\nAuthorization: [BEARER]"), "at \(n): \(out.suffix(60))")
+            }
+            // PR #203 second review: many glued placeholders overflowed the regex's group loop,
+            // the match failed in silence, and a later CHE-475 token leaked.
+            for head in ["Authorization: Bearer [A]" + String(repeating: "-[A]", count: n / 4) + "x",
+                         "Authorization: Bearer x" + String(repeating: "[A]", count: n / 3)] {
+                let out = Redactor().redact(head + "\nsend Bearer [GITHUB_PAT]-tailSECRET99 now").text
+                XCTAssertTrue(out.hasSuffix("\nsend [BEARER] now"), "at \(n): \(out.suffix(60))")
             }
         }
     }
