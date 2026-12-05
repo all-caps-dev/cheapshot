@@ -135,12 +135,12 @@ jobs:
       - uses: actions/checkout@v4
       - name: Universal release build
         run: make build
-      - name: Mask end to end (render, mask, hook, metadata strip)
+      - name: Install exiftool
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
-        run: |
-          brew install exiftool
-          scripts/check-mask.sh ./cheapshot
+        run: brew install exiftool
+      - name: Mask end to end (render, mask, hook, metadata strip)
+        run: scripts/check-mask.sh ./cheapshot
 
   # The one check that says every macOS test job passed (CHE-226): green only when test-core,
   # test-mask-e2e and each test-slow job succeeded, or skipped on a docs-only pull request.

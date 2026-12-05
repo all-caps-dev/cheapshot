@@ -177,8 +177,9 @@ ruby -ryaml -e '
     bad << "test-mask-e2e: needs timeout-minutes, a whole number from 1 to 60" unless t.is_a?(Integer) && t >= 1 && t <= 60
     st = j["steps"] || []
     bi = st.index { |s| s["run"].to_s.strip == "make build" }
-    mi = st.index { |s| s["run"].to_s.lines.map(&:strip).include?("scripts/check-mask.sh ./cheapshot") }
-    bad << "test-mask-e2e: needs a make build step, then a step that runs scripts/check-mask.sh ./cheapshot" unless bi && mi && bi < mi
+    # Exactly the script, as the floors rule above asks: extra shell around it could hide a failure.
+    mi = st.index { |s| s["run"].to_s.strip == "scripts/check-mask.sh ./cheapshot" }
+    bad << "test-mask-e2e: needs a make build step, then a step that runs exactly scripts/check-mask.sh ./cheapshot" unless bi && mi && bi < mi
     [bi, mi].compact.each do |i|
       bad << "test-mask-e2e: the build and mask steps must gate (no continue-on-error, no if:)" if st[i].key?("if") || (st[i].key?("continue-on-error") && st[i]["continue-on-error"] != false)
     end
