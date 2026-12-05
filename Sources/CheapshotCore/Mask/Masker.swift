@@ -625,13 +625,17 @@ public enum Masker {
         if nonFinite(r) { return false }
         guard r.width > 0, r.height > 0 else { return true }
         let box = r.standardized
-        // Per axis, the part paint must cover is the span `covered` checks against one rect grown by
-        // half a pixel: the box inset by 0.5 when it is over 1 px across ([min + 0.5, max - 0.5]),
-        // and [max - 0.5, min + 0.5] when it is thinner, as a box clipped to an image edge can be.
-        // Both are the center plus or minus |extent - 1| / 2. The 1e-6 floor keeps the span from
-        // vanishing at exactly 1 px or in rounding; it asks for slightly more paint, never less.
+        // Per axis, the part paint must cover: the box inset by half a pixel when it is over 1 px
+        // across ([min + 0.5, max - 0.5], `covered`'s slack), and the whole box when it is thinner,
+        // as a box clipped to an image edge can be. Never anything outside the box: paint is
+        // clipped to the image, so a span past an image edge could never be covered. The span is
+        // the center plus or minus |extent - 1| / 2 (1e-6 at least, so it cannot vanish at exactly
+        // 1 px or in rounding), clamped to the box. For a box under 1 px that asks for slightly more
+        // paint than `covered` with one rect, never less.
         let halfW = max(abs(box.width - 1) / 2, 1e-6), halfH = max(abs(box.height - 1) / 2, 1e-6)
-        var left = [CGRect(x: box.midX - halfW, y: box.midY - halfH, width: 2 * halfW, height: 2 * halfH)]
+        let x0 = max(box.midX - halfW, box.minX), x1 = min(box.midX + halfW, box.maxX)
+        let y0 = max(box.midY - halfH, box.minY), y1 = min(box.midY + halfH, box.maxY)
+        var left = [CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)]
         for p in painted where !nonFinite(p) && !p.isNull {
             left = left.flatMap { minus($0, p) }
             if left.isEmpty { return true }

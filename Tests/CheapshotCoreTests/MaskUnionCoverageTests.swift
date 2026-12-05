@@ -53,8 +53,10 @@ final class MaskUnionCoverageTests: XCTestCase {
     /// rects that cover it together, on either axis (Neon N1-1); a gap still shows.
     func testAThinEdgeBoxIsCoveredByTwoRects() {
         let two = [CGRect(x: 6, y: 0, width: 120, height: 24), CGRect(x: 100, y: 0, width: 114, height: 24)]
-        for h in [1.0, 0.5] as [CGFloat] {
+        for h in [1.0, 0.5, 0.4, 0.1] as [CGFloat] {
             XCTAssertTrue(Masker.coveredByPaint(CGRect(x: 10, y: 0, width: 200, height: h), painted: two), "height \(h)")
+            XCTAssertTrue(Masker.coveredByPaint(CGRect(x: 10, y: 0, width: 200, height: h), painted: [two[0].union(two[1])]),
+                          "height \(h), one rect, as `covered` on main")
         }
         let stacked = [CGRect(x: 0, y: 6, width: 24, height: 120), CGRect(x: 0, y: 100, width: 24, height: 114)]
         XCTAssertTrue(Masker.coveredByPaint(CGRect(x: 0, y: 10, width: 0.5, height: 200), painted: stacked))
@@ -62,6 +64,25 @@ final class MaskUnionCoverageTests: XCTestCase {
         XCTAssertFalse(Masker.coveredByPaint(CGRect(x: 10, y: 0, width: 200, height: 1), painted: gap))
         XCTAssertFalse(Masker.coveredByPaint(CGRect(x: 10, y: 23.8, width: 200, height: 0.8), painted: two),
                        "sticks out more than half a pixel below the paint")
+    }
+
+    /// A sliver under half a pixel on the far edges, with paint clipped to the image there, is
+    /// covered; a blank re-read of it is an answer at both sites (PR #215 bot review).
+    func testASliverOnTheFarImageEdgeIsCovered() {
+        let w: CGFloat = 400, h: CGFloat = 300
+        let bottom = CGRect(x: 10, y: h - 0.3, width: 200, height: 0.3)
+        let paintBottom = [CGRect(x: 6, y: h - 20, width: 120, height: 20), CGRect(x: 100, y: h - 20, width: 114, height: 20)]
+        XCTAssertTrue(Masker.coveredByPaint(bottom, painted: paintBottom))
+        let right = CGRect(x: w - 0.3, y: 10, width: 0.3, height: 200)
+        let paintRight = [CGRect(x: w - 20, y: 6, width: 20, height: 120), CGRect(x: w - 20, y: 100, width: 20, height: 114)]
+        XCTAssertTrue(Masker.coveredByPaint(right, painted: paintRight))
+        for site in [Masker.ReadSite.first, .reread] {
+            XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [bottom], painted: paintBottom, site: site),
+                           "\(site)")
+            let top = CGRect(x: 10, y: 0, width: 200, height: 0.4)
+            XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [top],
+                                                      painted: [CGRect(x: 6, y: 0, width: 208, height: 24)], site: site), "\(site) top")
+        }
     }
 
     /// A box a hair over 1 px across, where the inset would round to zero width, is still covered
