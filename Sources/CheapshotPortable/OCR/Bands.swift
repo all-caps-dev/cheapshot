@@ -71,6 +71,10 @@ public enum Bands {
     ///    by half, joined): the new readings replace the group only when the worst of their margins
     ///    beats the best of the old ones, else the old readings stay and the new ones are the
     ///    alternates, whichever band read the pieces (CHE-223; CHE-397 for a later band's pieces).
+    ///    Margins are compared per row: a new line joins a group through an old line only when at
+    ///    least half its height lies on that line's rows, so a new box over two rows is decided
+    ///    alone (it must beat every line it overlaps) and does not hold one row's best margin
+    ///    against another row's lines; an old box over two rows still joins the new lines of both.
     ///    Any two bands, not only adjacent ones: the last band is anchored to the bottom, so it can sit a few
     ///    pixels below the band before it and one line can be held by three bands
     ///    (BandsDifferentialTests found it);
@@ -103,21 +107,27 @@ public enum Bands {
                 }
                 fresh.append((line, k, min(line.bbox.midY - top, bottom - line.bbox.midY)))
             }
-            // Rule 4 per row group (CHE-223): a group is this band's lines and the earlier added
+            // Rule 4 per row (CHE-223): a group is one row, this band's lines and the earlier added
             // lines joined by half overlaps, so a row one band read as pieces and another as one
             // line is decided once. Deciding each line on its own let the pieces split: one piece
             // replaced the whole line and the other became an alternate, leaving a bare value
-            // with no key on the page whichever band read the pieces.
+            // with no key on the page whichever band read the pieces. A new line joins through an
+            // earlier one only when at least half its height lies on that line's rows (`onRows`),
+            // so a new box over two rows does not tie them together (second review): it is decided
+            // alone against every line it overlaps, and each row's other lines only against that
+            // row. An earlier box over two rows still joins the new lines on both, since removing
+            // it takes both rows off the page.
             let edges = fresh.indices.map { i in added.indices.filter { overlapsHalf(added[$0].line.bbox, fresh[i].line.bbox) } }
             var group = Array(fresh.indices)                  // union-find over this band's lines
             func root(_ i: Int) -> Int { var i = i; while group[i] != i { i = group[i] }; return i }
             var owner: [Int: Int] = [:]                       // earlier added line -> a fresh line
             for i in fresh.indices {
-                for j in edges[i] {
+                for j in edges[i] where onRows(fresh[i].line.bbox, of: added[j].line.bbox) {
                     if let o = owner[j] { group[root(i)] = root(o) } else { owner[j] = i }
                 }
             }
-            var removed = Set<Int>()
+            var removed: [Int] = []                           // in the order the groups won them
+            var winners: [Int] = []                           // fresh lines that reach the page
             var insertions: [(at: Int, lines: [Added])] = []
             var appended: [Added] = []
             for r in fresh.indices where root(r) == r {
@@ -132,10 +142,8 @@ public enum Bands {
                 // the result does not depend on floating-point noise in the margins.
                 let worst = mine.map { fresh[$0].margin }.min()!, best = theirs.map { added[$0].margin }.max()!
                 if worst > best {
-                    for j in theirs where !mine.contains(where: { edges[$0].contains(j) && fresh[$0].line.text == added[j].line.text }) {
-                        alternates.append(added[j].line)
-                    }
-                    removed.formUnion(theirs)
+                    removed += theirs.filter { !removed.contains($0) }
+                    winners += mine
                     insertions.append((theirs[0], mine.map { fresh[$0] }))
                 } else {
                     for i in mine where !edges[i].contains(where: { added[$0].line.text == fresh[i].line.text }) {
@@ -143,10 +151,17 @@ public enum Bands {
                     }
                 }
             }
+            // An earlier line can sit in two groups (a new box over two rows, and a new line on one
+            // of those rows): it leaves the page when either group wins, once, and is an alternate
+            // unless a new line on the page that overlaps it carries its exact text.
+            for j in removed where !winners.contains(where: { edges[$0].contains(j) && fresh[$0].line.text == added[j].line.text }) {
+                alternates.append(added[j].line)
+            }
             // A winning group takes the place of its first replaced line; lines with no match
             // follow in band order.
             let at = Dictionary(insertions.map { ($0.at, $0.lines) }, uniquingKeysWith: +)
-            added = added.indices.flatMap { j -> [Added] in (at[j] ?? []) + (removed.contains(j) ? [] : [added[j]]) } + appended
+            let gone = Set(removed)
+            added = added.indices.flatMap { j -> [Added] in (at[j] ?? []) + (gone.contains(j) ? [] : [added[j]]) } + appended
         }
         var lines = whole + added.map(\.line)
         let kept = lines.map(\.bbox)
@@ -173,6 +188,13 @@ public enum Bands {
     static func overlaps(_ a: CGRect, _ b: CGRect) -> Bool {
         let i = a.intersection(b)
         return !i.isNull && i.width > 0 && i.height > 0
+    }
+
+    /// At least half of `a`'s height lies inside `b`'s vertical extent: `a` reads no more rows
+    /// than `b` does. A box over two rows is not on the rows of a one-row line it overlaps; a
+    /// one-row line is on the rows of a box over two rows.
+    static func onRows(_ a: CGRect, of b: CGRect) -> Bool {
+        min(a.maxY, b.maxY) - max(a.minY, b.minY) >= 0.5 * a.height
     }
 
     /// Two boxes whose intersection is at least half the smaller one's area.

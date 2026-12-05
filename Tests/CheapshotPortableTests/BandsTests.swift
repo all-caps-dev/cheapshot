@@ -303,6 +303,41 @@ final class BandsTests: XCTestCase {
         }
     }
 
+    /// CHE-223 second review: a later band reads one tall box over two rows plus a line on the
+    /// second row. The tall box must not tie the rows into one group, or the first row's best
+    /// margin (132) is held against the second row's line (140 against 52 on its own row) and
+    /// the bare `hunter2` stays on the page without its key. Each row is decided on its own.
+    func testATallBoxOverTwoRowsDoesNotTieTheirDecisions() {
+        let imageHeight = 3 * h
+        let tops = Bands.plan(height: imageHeight)
+        XCTAssertEqual(Array(tops.prefix(2)), [0, 320])
+        let user = line("user=alice", y: 372, x: 40, width: 300)                      // margin 132 in band 0
+        let bare = line("hunter2", y: 452, x: 340, width: 220)                        // margin 52 in band 0
+        let tall = line("user=alice password=hunter2", y: 372, height: 96, x: 40, width: 520) // margin 100 in band 1
+        let pw = line("password=hunter2", y: 452, x: 40, width: 520)                 // margin 140 in band 1
+        let m = Bands.merge(whole: [], bands: [(top: tops[0], lines: [user, bare]), (top: tops[1], lines: [tall, pw])],
+                            imageHeight: imageHeight)
+        XCTAssertEqual(m.lines, [user, pw])
+        XCTAssertEqual(Set(m.alternates.map(\.text)), [tall.text, bare.text])
+        // Mask safety: every uncut band line is on the page or an alternate.
+        XCTAssertEqual(Set((m.lines + m.alternates).map(\.text)), Set([user, bare, tall, pw].map(\.text)))
+    }
+
+    /// The mirror: an earlier band's tall box over two rows still decides the later band's lines
+    /// on both rows as one group, since removing the box takes both rows off the page. One row's
+    /// line beating it is not enough; the box stays and both lines are alternates.
+    func testAnEarlierTallBoxOverTwoRowsIsReplacedOnlyWhenBothRowsBeatIt() {
+        let imageHeight = 3 * h
+        let tops = Bands.plan(height: imageHeight)
+        let tall = line("user=alice password=hunter2", y: 372, height: 96, x: 40, width: 520) // margin 92 in band 0
+        let user = line("user=alice", y: 372, x: 40, width: 300)                      // margin 60 in band 1
+        let pw = line("password=hunter2", y: 452, x: 40, width: 520)                 // margin 140 in band 1
+        let m = Bands.merge(whole: [], bands: [(top: tops[0], lines: [tall]), (top: tops[1], lines: [user, pw])],
+                            imageHeight: imageHeight)
+        XCTAssertEqual(m.lines, [tall])
+        XCTAssertEqual(m.alternates, [user, pw])
+    }
+
     /// The image's own top and bottom are not seams: a line touching them is not cut.
     func testImageEdgesDoNotCut() {
         let imageHeight = 3 * h
