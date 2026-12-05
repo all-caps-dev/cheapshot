@@ -274,6 +274,8 @@ Then in `~/.claude/settings.json`:
 { "statusLine": { "type": "command", "command": "~/.claude/cheapshot-statusline.sh" } }
 ```
 
-It prints `cheapshot: 41.2k saved`, the last seven days from the ledger. If you
+It prints `cheapshot: 41.2k saved`, the last seven days from the ledger. The number is
+[`saved_real`](/cheapshot/ledger/#how-the-run-was-asked-for---via), which leaves out text added
+beside a pasted image; an older binary without it gives `saved`. If you
 already have a status line command, append the segment to it:
 `your-script | tr -d '\n'; printf '  '; ~/.claude/cheapshot-statusline.sh`.
