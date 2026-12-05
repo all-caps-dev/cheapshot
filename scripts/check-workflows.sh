@@ -253,8 +253,9 @@ ruby -ryaml -e '
   bad = []
   # CHE-496: an allowlist, not a list of refused triggers, so push, pull_request, merge_group,
   # workflow_run and the rest cannot bring back a macOS run per PR or merge.
+  got = on.is_a?(Hash) ? on.keys.map(&:to_s).sort.join(", ") : on.inspect
   on = {} unless on.is_a?(Hash)
-  bad << "triggers must be exactly schedule and workflow_dispatch, never push or pull_request (CHE-496: daily and by hand only; got #{on.keys.map(&:to_s).sort.join(", ")})" unless on.keys.map(&:to_s).sort == ["schedule", "workflow_dispatch"]
+  bad << "triggers must be exactly schedule and workflow_dispatch, never push or pull_request (CHE-496: daily and by hand only; got #{got})" unless on.keys.map(&:to_s).sort == ["schedule", "workflow_dispatch"]
   bad << "needs a schedule" unless on["schedule"].is_a?(Array) && !on["schedule"].empty?
   jobs = y["jobs"] || {}
   jobs.each do |name, j|
