@@ -732,6 +732,20 @@ done
 fresh
 printf 'FAKEJPEG Exif GPSLatitude\n' > "$T/IMG_0002.dng"; ln -s "$T/IMG_0002.dng" "$T/IMG_0002.png"
 o=$(input "$T/IMG_0002.png" | FAKE_RAW="$(ocr_result '"empty"' false '' false)" run_hook 2>/dev/null); denied "no-text png -> dng link"
+o_msg=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
+case "$o_msg" in *"a .dng file as raw bytes"*) pass "png -> dng link: message names the target's type";; *) fail "png -> dng link message: $o_msg";; esac
+case "$o_msg" in *"brew upgrade"*) pass "no-text deny: names the update for an older binary";; *) fail "no-text deny lacks update hint: $o_msg";; esac
+# A link to a target with no extension keeps the name's type (pass-through for a png name).
+fresh
+mkdir -p "$T/blobs"; printf 'FAKEJPEG\n' > "$T/blobs/3fa9c1"; ln -s "$T/blobs/3fa9c1" "$T/IMG_0004.png"
+o=$(input "$T/IMG_0004.png" | FAKE_RAW="$(ocr_result '"empty"' false '' false)" run_hook 2>/dev/null); code=$?
+[ "$code" = 0 ] && [ -z "$o" ] && pass "no-text png -> blob link passes through" || fail "no-text png -> blob link: code=$code out=$o"
+# A relative path: the binary prints the path it was given ($cwd/name), and the --text branch
+# still matches it (pre-push review).
+fresh
+printf 'ENVI\n' > "$T/rel.hdr"
+o=$(printf '{"session_id":"s1","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"rel.hdr"}}' "$T" | FAKE_EXIT=1 FAKE_STDERR="cheapshot: cannot read $T/rel.hdr" run_hook 2>/dev/null); denied "relative undecodable .hdr"
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"cheapshot --text 'rel.hdr'"*) pass "relative .hdr: the --text route is matched and named";; *) fail "relative .hdr message: $o";; esac
 # An older name linked to an older name keeps the pass-through.
 fresh
 printf 'FAKEJPEG\n' > "$T/IMG_0003.jpg"; ln -s "$T/IMG_0003.jpg" "$T/IMG_0003.png"
