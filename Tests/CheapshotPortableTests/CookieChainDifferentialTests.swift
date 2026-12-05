@@ -394,4 +394,15 @@ final class CookieChainDifferentialTests: XCTestCase {
         }
         print("cookie sweep: \(files.count) files, \(lines) lines, \(changed) changed")
     }
+
+    /// Swift: an attached `-b` word with a `|` in it reads as main b86e4e0 does (#196 reviews:
+    /// CHE-402's pipe stop showed these values; it moved to CHE-482). Synthetic values.
+    func testAttachedPipeEqualsMain() {
+        let main = Self.rule15Oracle().redactor
+        for s in ["curl -bsid=1|sessiontokenabcd", "curl -bsid=AbC9xQ2|qwertyuiopasdfgh -o x",
+                  "curl -bsid=12345| jq .", "curl -bsid=abcdefgh| x", "curl -bsid=Abcdefg& x",
+                  "curl -sSLbsid=abcdefgh| jq .", "curl -bsid=1234&& x"] {
+            XCTAssertEqual(Redactor().redact(s).text, main.redact(s).text, s)
+        }
+    }
 }

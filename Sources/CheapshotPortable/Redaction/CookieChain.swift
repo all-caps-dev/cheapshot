@@ -308,11 +308,6 @@ public enum CookieChain {
     /// at the first WS, as the shell ends the argument.
     private struct Cue {
         let start: Int; let end: Int; let quote: UInt16?; var assigned = false; var bareWord = false
-        /// A bare word that also ends at an unquoted `|` starting a pipe (CHE-402): one attached
-        /// to curl's `-b` (CHE-199), or one after a `\` line continuation. Only a `|` with a
-        /// command word after it ends the word, so no text that may be part of the value is cut
-        /// from a region main read (`regionEnd`).
-        var attachedWord = false
     }
 
     private static let dq: UInt16 = 0x22, sq: UInt16 = 0x27, backtick: UInt16 = 0x60
@@ -832,16 +827,14 @@ public enum CookieChain {
         /// 14a: after a flag, from `j0`, the value's opening: SP+ (or, for `--cookie=`, nothing),
         /// then a quote Q (bash's `$'` and cmd's `^"` too) gives a quoted region; otherwise, when
         /// `bare` allows it, one shell word. `guarded` (`-b`) needs ``opensWithPair``.
-        /// `pipeEnds`: a bare word also ends at an unquoted `|` (a cue main never had: CHE-402).
-        func flagValue(_ i: Int, _ j0: Int, needSpace: Bool = true, bare: Bool, guarded: Bool, pipeEnds: Bool = false) {
+        func flagValue(_ i: Int, _ j0: Int, needSpace: Bool = true, bare: Bool, guarded: Bool) {
             var j = j0
             if needSpace {
                 guard j < n, isSP(u[j]) else { return }
                 while j < n, isSP(u[j]) { j += 1 }
             }
             // CHE-402: `-b \` and a line break: the value is on the next line.
-            var pipeEnds = pipeEnds
-            if needSpace, j < n, u[j] == backslash, let e = continuationEnd(j) { j = e; pipeEnds = true }
+            if needSpace, j < n, u[j] == backslash, let e = continuationEnd(j) { j = e }
             guard j < n else { return }
             var open = j
             if u[j] == dollar || u[j] == 0x5E, j + 1 < n, u[j + 1] == (u[j] == dollar ? sq : dq) { open = j + 1 }
@@ -850,9 +843,7 @@ public enum CookieChain {
                 out.append(Cue(start: i, end: open + 1, quote: u[open], assigned: true))
             } else if bare, isNameUnit(u[j]), u[j] != sq, u[j] != backtick {
                 if guarded, !opensWithPair(j) { return }
-                var cue = Cue(start: i, end: j, quote: nil, assigned: true, bareWord: true)
-                cue.attachedWord = pipeEnds
-                out.append(cue)
+                out.append(Cue(start: i, end: j, quote: nil, assigned: true, bareWord: true))
             }
         }
         /// CHE-199: in the units `from..<to` of a curl short-flag word, the first `b` when every
@@ -982,7 +973,7 @@ public enum CookieChain {
                             flagValue(i, k, bare: true, guarded: false)
                         } else if k < n, u[k] == backslash, let e = continuationEnd(k) {
                             // CHE-402: `-b\` and a line break, then the value (quoted or one word).
-                            flagValue(i, e, needSpace: false, bare: true, guarded: false, pipeEnds: true)
+                            flagValue(i, e, needSpace: false, bare: true, guarded: false)
                         } else {
                             flagValue(i, k, needSpace: false, bare: false, guarded: false)
                         }
@@ -1003,9 +994,7 @@ public enum CookieChain {
                            u[name + 1] != sq, u[name + 1] != dq { name += 1 }
                         if name < n, u[name] != sq, u[name] != dq, u[name] != dollar, u[name] != 0x5E,
                            opensWithPair(name, dash: true) {
-                            var cue = Cue(start: i, end: v, quote: quotedWord ? u[i - 1] : nil, assigned: true, bareWord: !quotedWord)
-                            cue.attachedWord = !quotedWord
-                            out.append(cue)
+                            out.append(Cue(start: i, end: v, quote: quotedWord ? u[i - 1] : nil, assigned: true, bareWord: !quotedWord))
                         }
                     }
                 } else if !wordStart {
@@ -1093,18 +1082,8 @@ public enum CookieChain {
             // Rule 14's unquoted flag value: one shell word, so the region ends at the first WS
             // the shell splits on (CHE-402): not one after `\` (`-bsid=<v>\;\ t=<v2>`), nor one
             // inside a quote opened in the word (`-bsid="<v>; t=<v2>"`), which runs to its close.
-            // A line end always ends it. An attached word also ends at an unquoted `|` that
-            // starts a pipe: one with no backtick or `^` before it (PowerShell's and cmd's
-            // escapes) and SP or a lowercase command word after it (`|jq .`, `| tee x`). Any
-            // other `|` may be part of the value (`-bremember=1`|<v>`, `-bsid=abc|<v>`) and
-            // stays in the region, as on main (Fable review).
-            func pipeStarts(_ p: Int) -> Bool {
-                if p > 0, u[p - 1] == backtick || u[p - 1] == 0x5E { return false }
-                var j = p + 1
-                if j < n, isSP(u[j]) { return true }
-                while j < n, j - p <= 17, (u[j] >= 0x61 && u[j] <= 0x7A) || u[j] == 0x2D || u[j] == 0x5F { j += 1 }
-                return j > p + 1 && j - p <= 17 && (j >= n || isWS(u[j]) || isLineBreak(u[j]))
-            }
+            // A line end always ends it. A `|` does not: it stays in the region, as on main, since
+            // a cut there showed values main masks (#196 reviews; the pipe stop is CHE-482).
             var q: UInt16 = 0
             while end < limit, !isLineBreak(u[end]) {
                 let x = u[end]
@@ -1112,7 +1091,7 @@ public enum CookieChain {
                     if x == q { q = 0 } else if x == backslash, q == dq, end + 1 < limit, !isLineBreak(u[end + 1]) { end += 1 }
                 } else if x == backslash {
                     if end + 1 < limit, !isLineBreak(u[end + 1]) { end += 1 }
-                } else if isWS(x) || (cue.attachedWord && x == 0x7C && pipeStarts(end)) {
+                } else if isWS(x) {
                     break
                 } else if x == sq || x == dq {
                     q = x

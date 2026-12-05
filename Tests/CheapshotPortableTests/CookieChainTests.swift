@@ -827,17 +827,18 @@ final class CookieChainTests: XCTestCase {
         // The whole flag word quoted.
         XCTAssertEqual(redact("curl \"-bsid=\(S); t=\(S2)\""), "curl \"-bsid=[SECRET]; t=[SECRET]\"")
         XCTAssertEqual(redact("curl '-bsid=\(S)' https://example.com"), "curl '-bsid=[SECRET]' https://example.com")
-        // A pipe right after the value is the shell's, not the cookie's.
-        XCTAssertEqual(redact("curl -bsid=\(S)|jq ."), "curl -bsid=[SECRET]|jq .")
-        XCTAssertEqual(redact("curl -bsid=\(S)|tee out.txt"), "curl -bsid=[SECRET]|tee out.txt")
+        // A pipe glued to the value stays in it, as on main: a cut there showed values main
+        // masks (#196 reviews), so `|jq` over-masks until CHE-482 redoes the pipe stop.
+        XCTAssertEqual(redact("curl -bsid=\(S)|jq ."), "curl -bsid=[SECRET] .")
+        XCTAssertEqual(redact("curl -bsid=\(S)|tee out.txt"), "curl -bsid=[SECRET] out.txt")
         // `\` and a line break between the flag and its value join the lines.
         XCTAssertEqual(redact("curl -b\\\nsid=\(S)"), "curl -b\\\nsid=[SECRET]")
         XCTAssertEqual(redact("curl -b\\\r\n  sid=\(S)"), "curl -b\\\r\n  sid=[SECRET]")
         XCTAssertEqual(redact("curl -b \\\n  sid=\(S)"), "curl -b \\\n  sid=[SECRET]")
         XCTAssertEqual(redact("curl -b \\\n  'sid=\(S)'"), "curl -b \\\n  'sid=[SECRET]'")
         XCTAssertEqual(redact("curl -b\\\n  \"sid=\(S)\""), "curl -b\\\n  \"sid=[SECRET]\"")
-        XCTAssertEqual(redact("curl -sSLb\\\nsid=\(S)|jq ."), "curl -sSLb\\\nsid=[SECRET]|jq .")
-        XCTAssertEqual(redact("curl -b \\\n  sid=\(S)|jq ."), "curl -b \\\n  sid=[SECRET]|jq .")
+        XCTAssertEqual(redact("curl -sSLb\\\nsid=\(S)|jq ."), "curl -sSLb\\\nsid=[SECRET] .")
+        XCTAssertEqual(redact("curl -b \\\n  sid=\(S)|jq ."), "curl -b \\\n  sid=[SECRET] .")
         // A PowerShell `"C:\tmp\"` ends at its `"` there, so the `\` before it is a doubt; a
         // backtick before `;`, `|` or `&` outside quotes is PowerShell's escape.
         for line in ["curl.exe -o \"C:\\tmp\\\" -H \"a; b\" -bsid=\(S)",
@@ -863,14 +864,14 @@ final class CookieChainTests: XCTestCase {
                      "# don't forget the cookie\ncurl -d 'a|b' -bsid=\(S) https://example.com"] {
             XCTAssertFalse(redact(line).contains(S), line)
         }
-        // A `|` escaped for PowerShell or cmd, or one with no command word after it, may be part
-        // of the value: it stays in the region, as on main (Fable review).
+        // A `|` escaped for PowerShell or cmd, or any other `|`, may be part of the value: it
+        // stays in the region, as on main (Fable review).
         for line in ["curl.exe -bremember=1`|\(S2)", "curl -bremember=1^|\(S2)",
                      "curl.exe -bsid=\(S)`|\(S2)", "curl -bsid=abc|\(S2)"] {
             let out = redact(line)
             XCTAssertFalse(out.contains(S2), out)
         }
-        XCTAssertEqual(redact("curl -bsid=\(S)| jq ."), "curl -bsid=[SECRET]| jq .")
+        XCTAssertEqual(redact("curl -bsid=\(S)| jq ."), "curl -bsid=[SECRET] jq .")
     }
 
     /// CHE-402: a quote that opens inside a bare `-b` word runs to its close, as the shell reads
