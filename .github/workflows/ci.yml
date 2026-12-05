@@ -55,7 +55,7 @@ jobs:
       # Every test except the suites the test-slow jobs run; scripts/check-workflows.sh keeps this
       # skip list and those jobs the same, so no suite drops out of CI or runs twice.
       - name: Tests
-        run: swift test --skip 'CheapshotCoreTests\.(OCRBandingTests|MaskDifferentialTests)/'
+        run: swift test --skip 'CheapshotCoreTests\.(OCRBandingTests|MaskDifferentialTests|RedactLargePageTests)/'
       # Per-suite floors for the redact engine's portable tests (CHE-136): plain `swift test` stays
       # green when a redact suite is deleted or renamed; this step does not. Reuses the build above.
       - name: Redact engine portable tests (per-suite floors)
@@ -120,13 +120,27 @@ jobs:
       - name: MaskDifferentialTests
         run: scripts/run-slow-suite.sh MaskDifferentialTests
 
+  # The large-page Redact.image test (PR #185): about 18 minutes on GitHub's runner Vision, which
+  # pushed test-core toward its 60-minute limit.
+  test-slow-redact:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.MACOS_RUNNER || '"macos-latest"') }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Swift version
+        run: swift --version
+      - name: RedactLargePageTests
+        run: scripts/run-slow-suite.sh RedactLargePageTests
+
   # The one check that says every macOS test job passed (CHE-226): green only when test-core and
   # each test-slow job succeeded, or skipped on a docs-only pull request. always() keeps it running
   # when one of them fails or is cancelled, so it reports a failure instead of a skip, which GitHub
   # would show as Success. scripts/ci-test-gate.sh decides; scripts/check-workflows.sh keeps this
   # job's needs and the test jobs the same.
   test:
-    needs: [changes, test-core, test-slow-banding, test-slow-mask]
+    needs: [changes, test-core, test-slow-banding, test-slow-mask, test-slow-redact]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
