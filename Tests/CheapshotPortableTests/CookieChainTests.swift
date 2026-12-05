@@ -827,17 +827,18 @@ final class CookieChainTests: XCTestCase {
         // The whole flag word quoted.
         XCTAssertEqual(redact("curl \"-bsid=\(S); t=\(S2)\""), "curl \"-bsid=[SECRET]; t=[SECRET]\"")
         XCTAssertEqual(redact("curl '-bsid=\(S)' https://example.com"), "curl '-bsid=[SECRET]' https://example.com")
-        // A pipe right after the value is the shell's, not the cookie's.
-        XCTAssertEqual(redact("curl -bsid=\(S)|jq ."), "curl -bsid=[SECRET]|jq .")
-        XCTAssertEqual(redact("curl -bsid=\(S)|tee out.txt"), "curl -bsid=[SECRET]|tee out.txt")
+        // A glued pipe with a word after it may be an OCR'd `l` inside the value, so the word
+        // stays in the region and masks, as on main (#196 review, Ryan's pick A).
+        XCTAssertEqual(redact("curl -bsid=\(S)|jq ."), "curl -bsid=[SECRET] .")
+        XCTAssertEqual(redact("curl -bsid=\(S)|tee out.txt"), "curl -bsid=[SECRET] out.txt")
         // `\` and a line break between the flag and its value join the lines.
         XCTAssertEqual(redact("curl -b\\\nsid=\(S)"), "curl -b\\\nsid=[SECRET]")
         XCTAssertEqual(redact("curl -b\\\r\n  sid=\(S)"), "curl -b\\\r\n  sid=[SECRET]")
         XCTAssertEqual(redact("curl -b \\\n  sid=\(S)"), "curl -b \\\n  sid=[SECRET]")
         XCTAssertEqual(redact("curl -b \\\n  'sid=\(S)'"), "curl -b \\\n  'sid=[SECRET]'")
         XCTAssertEqual(redact("curl -b\\\n  \"sid=\(S)\""), "curl -b\\\n  \"sid=[SECRET]\"")
-        XCTAssertEqual(redact("curl -sSLb\\\nsid=\(S)|jq ."), "curl -sSLb\\\nsid=[SECRET]|jq .")
-        XCTAssertEqual(redact("curl -b \\\n  sid=\(S)|jq ."), "curl -b \\\n  sid=[SECRET]|jq .")
+        XCTAssertEqual(redact("curl -sSLb\\\nsid=\(S)| jq ."), "curl -sSLb\\\nsid=[SECRET]| jq .")
+        XCTAssertEqual(redact("curl -b \\\n  sid=\(S)| jq ."), "curl -b \\\n  sid=[SECRET]| jq .")
         // A PowerShell `"C:\tmp\"` ends at its `"` there, so the `\` before it is a doubt; a
         // backtick before `;`, `|` or `&` outside quotes is PowerShell's escape.
         for line in ["curl.exe -o \"C:\\tmp\\\" -H \"a; b\" -bsid=\(S)",
@@ -871,6 +872,23 @@ final class CookieChainTests: XCTestCase {
             XCTAssertFalse(out.contains(S2), out)
         }
         XCTAssertEqual(redact("curl -bsid=\(S)| jq ."), "curl -bsid=[SECRET]| jq .")
+        XCTAssertEqual(redact("curl -bsid=\(S)| tee out.txt"), "curl -bsid=[SECRET]| tee out.txt")
+    }
+
+    /// #196 review: a glued `|` or `&` with a short lowercase word after it is a doubt (OCR reads
+    /// `l` and `I` as `|`), so the whole attached word masks, as on main, even when the part
+    /// before it is too short for the validator or is accepted on its own.
+    func testGluedSeparatorWordInsideAttachedValueMasks() {
+        for (line, tail) in [("curl -bsid=1|sessiontokenabcd", "sessiontokenabcd"),
+                             ("curl -bsid=1&sessionsecretxyz", "sessionsecretxyz"),
+                             ("curl -bsid=x|abcd-efgh_ijklmn", "abcd-efgh_ijklmn"),
+                             ("curl -bsid=AbC9xQ2|qwertyuiopasdfgh -o x", "qwertyuiopasdfgh"),
+                             ("curl -bsid=\(S)|qwertyuiopasdfgh -o x", "qwertyuiopasdfgh"),
+                             ("curl -bsid=\(S)&&qwertyuiop -o x", "qwertyuiop")] {
+            let out = redact(line)
+            XCTAssertFalse(out.contains(tail), out)
+            XCTAssertTrue(out.hasPrefix("curl -bsid=[SECRET]"), out)
+        }
     }
 
     /// CHE-402: a quote that opens inside a bare `-b` word runs to its close, as the shell reads
@@ -906,8 +924,11 @@ final class CookieChainTests: XCTestCase {
     /// A glued `&&` after an attached value is the shell's, as a glued `|` is.
     func testGluedAndAndEndsTheAttachedWord() {
         XCTAssertEqual(redact("curl -bsid=\(S)&& echo hi"), "curl -bsid=[SECRET]&& echo hi")
-        XCTAssertEqual(redact("curl -bsid=\(S)&&echo hi"), "curl -bsid=[SECRET]&&echo hi")
-        XCTAssertEqual(redact("curl -sSLbsid=\(S)&&jq ."), "curl -sSLbsid=[SECRET]&&jq .")
+        // Glued on both sides, the word after `&&` may be part of the value: it masks, as on
+        // main (#196 review, Ryan's pick A).
+        XCTAssertEqual(redact("curl -bsid=\(S)&&echo hi"), "curl -bsid=[SECRET] hi")
+        XCTAssertEqual(redact("curl -sSLbsid=\(S)&&jq ."), "curl -sSLbsid=[SECRET] .")
+        XCTAssertEqual(redact("curl -sSLbsid=\(S)&& jq ."), "curl -sSLbsid=[SECRET]&& jq .")
         // An escaped `&&`, or one with no command word after it, may be part of the value.
         for line in ["curl -bsid=abc&&\(S2)", "curl -bsid=\(S)^&&\(S2)", "curl.exe -bsid=\(S)`&&\(S2)",
                      "curl -bsid=abc&&>\(S2)"] {

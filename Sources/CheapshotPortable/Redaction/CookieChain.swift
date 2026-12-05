@@ -1218,16 +1218,21 @@ public enum CookieChain {
             // inside a quote opened in the word (`-bsid="<v>; t=<v2>"`), which runs to its close.
             // A line end always ends it. An attached word also ends at an unquoted `|` that
             // starts a pipe: one with no backtick or `^` before it (PowerShell's and cmd's
-            // escapes) and SP or a lowercase command word after it (`|jq .`, `| tee x`). Any
-            // other `|` may be part of the value (`-bremember=1`|<v>`, `-bsid=abc|<v>`) and
-            // stays in the region, as on main (Fable review). So does a `&` or `&&` unless
-            // ``ampSeparates(_:_:)`` holds (`-bsid=<v>&& echo hi`, CHE-402).
+            // escapes) and SP after it (`| tee x`). And at a `&` or `&&` that
+            // ``ampSeparates(_:_:)`` accepts with SP, a line end or the text end after it
+            // (`-bsid=<v>&& echo hi`, `-bsid=<v>&`, CHE-402). A glued `|` or `&` with a word
+            // after it (`|jq .`, `&&echo`) stays in the region, as on main: OCR reads `l` and
+            // `I` as `|`, so `-bsid=<v>|qwerty -o x` may be one value, and a doubt masks (#196
+            // review, Ryan's pick A). So does any other `|` (`-bremember=1`|<v>`).
             func pipeStarts(_ p: Int) -> Bool {
                 if p > 0, u[p - 1] == backtick || u[p - 1] == 0x5E { return false }
+                return p + 1 < n && isSP(u[p + 1])
+            }
+            func ampEnds(_ p: Int) -> Bool {
+                guard ampSeparates(u, p) else { return false }
                 var j = p + 1
-                if j < n, isSP(u[j]) { return true }
-                while j < n, j - p <= 17, (u[j] >= 0x61 && u[j] <= 0x7A) || u[j] == 0x2D || u[j] == 0x5F { j += 1 }
-                return j > p + 1 && j - p <= 17 && (j >= n || isWS(u[j]) || isLineBreak(u[j]))
+                if j < n, u[j] == 0x26 { j += 1 }
+                return j >= n || isSP(u[j]) || isLineBreak(u[j])
             }
             var q: UInt16 = 0
             while end < limit, !isLineBreak(u[end]) {
@@ -1236,7 +1241,7 @@ public enum CookieChain {
                     if x == q { q = 0 } else if x == backslash, q == dq, end + 1 < limit, !isLineBreak(u[end + 1]) { end += 1 }
                 } else if x == backslash {
                     if end + 1 < limit, !isLineBreak(u[end + 1]) { end += 1 }
-                } else if isWS(x) || (cue.attachedWord && ((x == 0x7C && pipeStarts(end)) || (x == 0x26 && ampSeparates(u, end)))) {
+                } else if isWS(x) || (cue.attachedWord && ((x == 0x7C && pipeStarts(end)) || (x == 0x26 && ampEnds(end)))) {
                     break
                 } else if x == sq || x == dq {
                     q = x
