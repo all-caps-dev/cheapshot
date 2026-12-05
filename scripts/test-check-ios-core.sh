@@ -63,19 +63,19 @@ golden_line='Test Case '"'"'-[CheapshotPortableTests.GoldenTests testGoldenCases
 ok_out="Test Suite 'GoldenTests' started at 2026-11-25 15:59:59.000.
 $golden_line"'
 Test Suite '"'"'All tests'"'"' passed at 2026-11-25 16:00:00.000.
-	 Executed 190 tests, with 0 failures (0 unexpected) in 3.1 (3.2) seconds
+	 Executed 1180 tests, with 0 failures (0 unexpected) in 3.1 (3.2) seconds
 ** TEST EXECUTE SUCCEEDED **'
 
 two_bundles="$golden_line"'
 Test Suite '"'"'CheapshotPortableTests.xctest'"'"' passed at 2026-11-27 16:00:00.000.
-	 Executed 105 tests, with 0 failures (0 unexpected) in 2.0 (2.0) seconds
+	 Executed 609 tests, with 0 failures (0 unexpected) in 2.0 (2.0) seconds
 Test Suite '"'"'CheapshotCoreTests.xctest'"'"' passed at 2026-11-27 16:00:03.000.
-	 Executed 85 tests, with 0 failures (0 unexpected) in 1.0 (1.0) seconds
+	 Executed 571 tests, with 0 failures (0 unexpected) in 1.0 (1.0) seconds
 ** TEST EXECUTE SUCCEEDED **'
 one_bundle="Test Suite 'GoldenTests' started at 2026-11-27 15:59:59.000.
 $golden_line"'
 Test Suite '"'"'CheapshotPortableTests.xctest'"'"' passed at 2026-11-27 16:00:00.000.
-	 Executed 99 tests, with 0 failures (0 unexpected) in 2.0 (2.0) seconds
+	 Executed 609 tests, with 0 failures (0 unexpected) in 2.0 (2.0) seconds
 ** TEST EXECUTE SUCCEEDED **'
 
 pass=0; fail=0
@@ -99,7 +99,7 @@ case_() {
   LAST_DIR="$d"
 }
 
-case_ "190 tests on iOS 18.2 passes" 0 true "$runtimes_17_18" "$devices_17_18" "$ok_out" 0 "ok: CheapshotCore builds for iOS"
+case_ "1180 tests on iOS 18.2 passes" 0 true "$runtimes_17_18" "$devices_17_18" "$ok_out" 0 "ok: CheapshotCore builds for iOS"
 grep -q "id=$U18" "$LAST_DIR/test-args" && { pass=$((pass+1)); echo "ok    picks the iPhone under the newest iOS 17+ runtime"; } \
   || { fail=$((fail+1)); echo "FAIL  destination was: $(cat "$LAST_DIR/test-args")"; }
 case_ "the chosen runtime and device are printed" 0 true "$runtimes_17_18" "$devices_17_18" "$ok_out" 0 "iOS 18.2.*$U18"
@@ -110,12 +110,16 @@ case_ "no Executed line fails" 1 true "$runtimes_17_18" "$devices_17_18" "** TES
 case_ "too few tests fails" 1 true "$runtimes_17_18" "$devices_17_18" \
   "	 Executed 12 tests, with 0 failures (0 unexpected) in 0.1 (0.1) seconds" 0 "ran 12 tests"
 case_ "xcodebuild failure fails even with a big count" 1 true "$runtimes_17_18" "$devices_17_18" \
-  "	 Executed 190 tests, with 2 failures (0 unexpected) in 3.1 (3.2) seconds
+  "	 Executed 1180 tests, with 2 failures (0 unexpected) in 3.1 (3.2) seconds
 ** TEST EXECUTE FAILED **" 65 "exit 65"
 # PR #22 review: a high count is not enough; the golden cases must be seen passing by name.
 case_ "high count but no golden line fails" 1 true "$runtimes_17_18" "$devices_17_18" \
-  "	 Executed 190 tests, with 0 failures (0 unexpected) in 3.1 (3.2) seconds
+  "	 Executed 1180 tests, with 0 failures (0 unexpected) in 3.1 (3.2) seconds
 ** TEST EXECUTE SUCCEEDED **" 0 "golden redaction cases did not run"
+# CHE-247: the floor was 187 while about 1180 tests ran, so a mid-sized suite could drop out.
+case_ "the old floor of 187 now fails" 1 true "$runtimes_17_18" "$devices_17_18" \
+  "$golden_line
+	 Executed 190 tests, with 0 failures (0 unexpected) in 3.1 (3.2) seconds" 0 "ran 190 tests"
 case_ "the old floor of 140 now fails" 1 true "$runtimes_17_18" "$devices_17_18" \
   "$golden_line
 	 Executed 143 tests, with 0 failures (0 unexpected) in 3.1 (3.2) seconds" 0 "ran 143 tests"
@@ -129,8 +133,8 @@ case_ "runtime with no iPhone on CI fails" 1 true "$runtimes_17_18" "== Devices 
 -- iOS 18.2 --
     iPad Air 13-inch (M2) ($UPAD) (Shutdown) " "$ok_out" 0 "no iPhone Simulator"
 
-case_ "two bundles with no whole-run line are added up" 0 true "$runtimes_17_18" "$devices_17_18" "$two_bundles" 0 "190 Core tests pass"
-case_ "one bundle alone is too few" 1 true "$runtimes_17_18" "$devices_17_18" "$one_bundle" 0 "ran 99 tests"
+case_ "two bundles with no whole-run line are added up" 0 true "$runtimes_17_18" "$devices_17_18" "$two_bundles" 0 "1180 Core tests pass"
+case_ "one bundle alone is too few" 1 true "$runtimes_17_18" "$devices_17_18" "$one_bundle" 0 "ran 609 tests"
 
 # The canImport(AppKit) guard (PR #51) fails closed: only grep's "no match" (1) passes.
 export FAKE_GREP_RC=0
@@ -148,7 +152,7 @@ case_ "--skip still needs the golden cases and the floor" 0 true "$runtimes_17_1
 if grep -q -- "-skip-testing:CheapshotCoreTests/OCRBandingTests -skip-testing:CheapshotCoreTests/MaskDifferentialTests" "$LAST_DIR/test-args"; then
   pass=$((pass+1)); echo "ok    --skip passes each suite to xcodebuild as -skip-testing"
 else fail=$((fail+1)); echo "FAIL  --skip test args were: $(cat "$LAST_DIR/test-args")"; fi
-case_ "--skip with too few tests still fails" 1 true "$runtimes_17_18" "$devices_17_18" "$one_bundle" 0 "ran 99 tests"
+case_ "--skip with too few tests still fails" 1 true "$runtimes_17_18" "$devices_17_18" "$one_bundle" 0 "ran 609 tests"
 ran_anyway="Test Suite 'OCRBandingTests' started at 2026-12-02 23:00:00.000.
 $ok_out"
 case_ "--skip fails when a skipped suite ran anyway" 1 true "$runtimes_17_18" "$devices_17_18" "$ran_anyway" 0 "OCRBandingTests ran although it was passed to --skip"
@@ -199,6 +203,15 @@ ARGS="--suite OCRBandingTests 8"
 case_ "--suite does not take a later suite's count" 1 true "$runtimes_17_18" "$devices_17_18" "$no_exec" 0 "ran 0 tests"
 ARGS="--suite OCRBandingTests 8 --skip MaskDifferentialTests"
 case_ "--suite and --skip together is a usage error" 1 true "$runtimes_17_18" "$devices_17_18" "$suite_out" 0 "usage"
+# CHE-389: with no floor after the suite, the floor is scripts/test-floors/slow/<Suite>, the same
+# file scripts/run-slow-suite.sh reads for ci.yml, so the iOS and macOS floors cannot drift apart.
+bf=$(sed 's/#.*//' "$root/scripts/test-floors/slow/OCRBandingTests" | tr -d ' \t\r\n')
+band_at() { printf "Test Suite 'OCRBandingTests' passed at 2026-12-02 23:30:00.000.\n\t Executed %s tests, with 0 failures (0 unexpected) in 1.0 (1.0) seconds\n** TEST EXECUTE SUCCEEDED **" "$1"; }
+ARGS="--suite OCRBandingTests"
+case_ "--suite with no floor takes it from the floor file" 0 true "$runtimes_17_18" "$devices_17_18" "$(band_at "$bf")" 0 "ok: OCRBandingTests ran $bf tests"
+case_ "--suite with no floor fails one under the floor file" 1 true "$runtimes_17_18" "$devices_17_18" "$(band_at $((bf - 1)))" 0 "under its floor of $bf"
+ARGS="--suite ZZNoFloorFileTests"
+case_ "--suite with no floor and no floor file fails" 1 true "$runtimes_17_18" "$devices_17_18" "$suite_out" 0 "no floor file"
 unset ARGS
 
 echo "passed: $pass  failed: $fail"
