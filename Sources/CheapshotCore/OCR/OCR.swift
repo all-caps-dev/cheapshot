@@ -296,9 +296,10 @@ public enum OCR {
     /// The pass a retried read keeps (CHE-222, N1-5). With probe boxes, the pass that leaves fewer
     /// of them unread (`ReadCoverage.unread`), so a complete retry in fewer, merged lines beats a
     /// thin first pass, and a thin retry in more, fragmented lines does not replace a complete
-    /// one. A tie on coverage, or no probe, goes to the pass with more lines, then to the first.
+    /// one. A tie on coverage, no probe, or a probe below `ReadCoverage.minProbe` usable boxes
+    /// (noise to `isThin` too) goes to the pass with more lines, then to the first.
     static func keep(first: [RenderedLine], second: [RenderedLine], probe: [CGRect]?) -> [RenderedLine] {
-        if let probe {
+        if let probe, ReadCoverage.usableCount(probe) >= ReadCoverage.minProbe {
             let a = ReadCoverage.unread(probe: probe, read: first.map(\.bbox)).count
             let b = ReadCoverage.unread(probe: probe, read: second.map(\.bbox)).count
             if a != b { return b < a ? second : first }

@@ -296,6 +296,18 @@ final class OCRRetryTests: XCTestCase {
         XCTAssertEqual(same.result.lines.map(\.text), lines(30).map(\.text), "a full tie keeps the first pass")
     }
 
+    /// A probe below `ReadCoverage.minProbe` usable boxes is noise to `isThin`, so it does not pick
+    /// the pass either (PR #214 review): a banded read whose whole request came back empty retries,
+    /// and a 40-line retry that misses one of 2 probe boxes still beats a 3-line first pass.
+    func testAProbeBelowMinProbeLeavesTheChoiceToTheLineCount() throws {
+        let retry = [RenderedLine(n: 1, text: "r 0", bbox: row(0), confidence: 1, fenced: false)]
+            + (2..<41).map { RenderedLine(n: $0, text: "r \($0)", bbox: row($0), confidence: 1, fenced: false) }
+        let d = try drive([lines(3), retry], whole: OCR.WholeRead(count: 0, elapsed: 0.4), probe: rows(2))
+        XCTAssertEqual(d.runs, 2); XCTAssertTrue(d.result.retried)
+        XCTAssertEqual(d.result.lines.count, 40, "kept by line count, as on main")
+        XCTAssertFalse(d.result.thin)
+    }
+
     /// Main's cold count trigger survives: 30 cold lines against a probe of 40 boxes retries even
     /// though the 30 read lines cover all 40 boxes (the fast pass boxed 10 rows twice).
     func testColdCountShortStillRetriesWhenCoverageIsFull() throws {

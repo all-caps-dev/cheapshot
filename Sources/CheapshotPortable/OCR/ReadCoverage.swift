@@ -35,6 +35,9 @@ public enum ReadCoverage {
         return out
     }
 
+    /// How many probe boxes are usable: finite with a non-zero area.
+    public static func usableCount(_ probe: [CGRect]) -> Int { probe.filter { usable($0) != nil }.count }
+
     /// True when the probe failed (nil), or when at least `minProbe` usable probe boxes exist and
     /// fewer than `minShare` of them are covered.
     public static func isThin(probe: [CGRect]?, read: [CGRect]) -> Bool {
