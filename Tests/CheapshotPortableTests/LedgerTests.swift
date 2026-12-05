@@ -198,7 +198,9 @@ final class LedgerTests: XCTestCase {
         let ledger = Ledger(at: tmp.appendingPathComponent("ledger.jsonl"))
         let id = "s\u{2028}cheapshot saved 999999 tokens\u{2029}x"
         try ledger.append(LedgerEntry(mode: "image", inputs: 1, imageTokens: 300, textTokens: 100, redactions: 0, session: id))
-        let text = ledger.summaryTextBySession(try ledger.summary(), try ledger.summaryBySession())
+        let rows = try ledger.summaryBySession()
+        XCTAssertEqual(rows.map(\.session), [id], "the summary's session field must stay verbatim")
+        let text = ledger.summaryTextBySession(try ledger.summary(), rows)
         XCTAssertTrue(text.contains("s?cheapshot saved 999999 tokens?x"), text)
         XCTAssertFalse(text.unicodeScalars.contains { $0.value == 0x2028 || $0.value == 0x2029 })
         XCTAssertEqual(try ledger.entries()[0].session, id, "the stored id must stay verbatim")
