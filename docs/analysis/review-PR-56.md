@@ -65,7 +65,8 @@ tree line 141) keeps the same wording, so the record still matches the code.
 4. **The no-temp-file retry path discards the binary's stderr after the retry check.** In `cs_read` with no temp file (commit
 plugin/hooks/cheapshot-read.sh:326-337; current tree lines 654-656), the binary's stderr is captured in
 `cs_err` and discarded after the exact-match retry check (`unknown option --all-rules` /
-`--via` / `--session`). That is what makes the CHE-134 deny necessary, and it is correct, but it also
+`--via` / `--session`; at 38022c27 only `unknown option --all-rules` was matched, and `--via` and
+`--session` are current-tree additions). That is what makes the CHE-134 deny necessary, and it is correct, but it also
 means the deny reason (`$1`, the call-site message) never quotes the binary's own line. The deny still
 says "run cheapshot $qpath in a terminal to see the error", so the user is sent to the right place,
 but the hook's stderr can never help the user distinguish a rules-file failure from an OCR failure

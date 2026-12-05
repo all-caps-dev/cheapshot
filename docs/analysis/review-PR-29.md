@@ -161,9 +161,9 @@ tree, with the commit where each change landed.
    end state, would close Correctness risk 4.
 
 4. **The commit's own test comment claims the size floor makes the blank fixture
-   screenshot-like** (MaskTests.swift:420-427 at the commit), but no test pins that a 200x200
-   all-white image is exactly what the fixture asserts (`makeBlankFixture(width: 480, height: 360)`
-   is the fixture and its 480x360 is larger than the heuristic's 200 floor). The test's
+   screenshot-like** (MaskTests.swift:420-427 at the commit), but no test pins the floor itself: the fixture is
+   `makeBlankFixture(width: 480, height: 360)`, well above the heuristic's 200 floor, so an all-white
+   image at or just under the floor is untested. The test's
    preconditions (screenshot-like check in testBlankScreenshotLikeImageFailsClosed) are
    asserted at runtime, so a wrong fixture would fail the test rather than prove nothing.
    Still, the faint-text test's precondition `XCTAssertTrue(OCR.isScreenshotLike(img))`

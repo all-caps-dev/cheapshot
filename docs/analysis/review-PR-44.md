@@ -13,7 +13,8 @@ and the current tree. The builder reports that it ran the gap-5 test
 suite (`swift test --filter GoldenTests`, passed, 0 failures, 4 tests); not rerun in the review.
 Evidence is regex reading, not measured redaction of custom inputs; the binary was not run (no
 standing way to invoke it headlessly here). Known limits in the rule are restated as design, not as
-defects. Fake keys in this doc are elided (`sk-Ab3d...`), as the repo's own tests split them.
+defects. Fake keys in this doc are elided (`sk-Ab3d...`) or replaced with placeholders
+(`sk-<redacted-test-string-A>`), as the repo's own tests split them.
 
 **TLDR:** The PR closes the gap it set out to close: a lowercase-word `sk-` key next to a key word is
 now redacted. It is safe: the CSS-class veto is preserved for bare classes, placeholders an earlier
@@ -25,14 +26,14 @@ follow-ups.
 
 ## Summary
 
-PR #44 fixes CS-05 gap 5. The `OPENAI_KEY` rule at `Sources/CheapshotPortable/Redaction/Rule.swift:201-208`
+PR #44 fixes CS-05 gap 5. The `OPENAI_KEY` rule at `Sources/CheapshotPortable/Redaction/Rule.swift:203-207`
 (commit `935dbd4a`: `Rule.swift:125-128`) redacts an `sk-` run of 20+ characters, but rejects the run
 with `looksLikeHyphenatedWords` (`Validators.swift:282-285`: at least three lowercase hyphen-joined
 segments, each of at most 12 letters), the shape of a spinner-kit CSS class
 (`.sk-<redacted-test-string-A>`). So a real key in the same shape (`sk-my-super-...-key`)
 survived in the file.
 
-The commit adds a second `OPENAI_KEY` rule (current tree `Rule.swift:328-346`, commit `Rule.swift:224-244`),
+The commit adds a second `OPENAI_KEY` rule (current tree `Rule.swift:328-347`, commit `Rule.swift:224-244`),
 placed after the SECRET rules and the first `OPENAI_KEY` rule, so the SECRET assignment rules still take
 the whole value where they match (`password: "sk-..."`, `api_key = "..."`), and the new rule never cuts
 a value they already took short. Its shape is:
@@ -47,7 +48,7 @@ a value they already took short. Its shape is:
   `[AZURE_CLIENT_SECRET]` (:346). Any other bracketed label is the user's text and counts as a key word;
 - a required key word lookbehind (:346): a lowercase word `key`, `api_key`/`master_key`/`access_key`
   and the like (optional `api`/`secret`/`master`/`access`/`private`/`virtual` prefix, case-insensitive),
-  `token`/`secret`/`password`/`passwd`/`credential`/`auth`/`credential`-ish, or a camelCase word ending in
+  `token`/`secret`/`password`/`passwd`/`credential`/`auth`-ish, or a camelCase word ending in
   `Key`/`Token`/`Secret`/`Password` (e.g. `openaiKey`, `openAIKey`), optionally with an `_DEV`-style
   suffix (`_`-led, 1-2 segments, or up to 3 digits), then an optional ` is`, an optional closing quote
   or `]`, 0-10 spaces, an optional `=>`, `:=`, `:` or `=`, 0-10 spaces, an optional `[` and an optional
@@ -75,7 +76,7 @@ Behavior, from `Golden/cases/64-sk-key-in-key-context.txt` (23 lines, unchanged 
   where `sk-Ab3d...` is a 24-character mixed-case fake key).
 
 The rule is placed after the SECRET rules (`Rule.swift:282-326`) and after the first `OPENAI_KEY` rule
-(`Rule.swift:201-208`), so a value the SECRET rules take whole is never cut short here. Its own 100k
+(`Rule.swift:203-207`), so a value the SECRET rules take whole is never cut short here. Its own 100k
 perf shapes are in `RedactorTests.swift:245-248` and are pinned
 by the `hasSuffix("\nYour key [OPENAI_KEY]")` check at `RedactorTests.swift:332-337`.
 
@@ -104,7 +105,7 @@ Behavior is widening, never narrowing, against main: main spared every lowercase
    `class='` (or `className="` / `className='`) appears within 60 non-quote characters before the key.
    Anything else is not spared: a long class list (`class="auth sk-... long list..."` past 60 chars),
    `class = "auth sk-..."` (spaces around `=`), `classList="..."`, a newline inside the attribute
-   (correct to spare the other way is debatable). In those cases a lowercase-word class inside a class
+   (whether to spare these is debatable). In those cases a lowercase-word class inside a class
    attribute is redacted when a key word sits right before it: safe direction for secrets, noisy for
    CSS-heavy text. Severity: low, safe direction, undocumented.
 
@@ -198,6 +199,6 @@ the SECRET rules still win first where they match the assignment shape, bare CSS
 lists stay out via an exact-spelling 60-char lookbehind, and the builtin placeholder guard spares
 the builtins' own output. The gaps are the known tradeoffs: bare keys remain missed by design, the
 camelCase branch is wider than the examples, the class-attribute veto is exact-spelling and bounded,
-and no golden case pins the false-positive surface. None of these are redaction holes in the safe
+and no golden case pins the false-positive surface. None of these is a new redaction hole in the safe
 direction; no existing test is hidden, no redaction is lost, and no new rule is weaker than the first
 `OPENAI_KEY` rule.

@@ -24,7 +24,7 @@ limit from `3.0` to `nil` (`Tests/CheapshotPortableTests/RedactorTests.swift:252
 caps are unchanged (`:256` and `:254` at `6a1a96d3`, now `:279` and `:277`). The commit says the
 iOS Simulator ran 6 to 11 s on shapes macOS finishes well under its 2.0 s cap, on three unrelated
 PRs, failing on runner noise rather than backtracking, so the 3.0 s cap was dropped ("The iOS
-Simulator gets no wall-clock limit (CHE-129)", `:247-249` at `6a1a96d3`, now `:270-273`).
+Simulator gets no wall-clock limit (CHE-129)", `:247-250` at `6a1a96d3`, now `:270-273`).
 
 The conditional is narrow on purpose: `elapsed` is still computed and booked into `slowest`
 (`:266` at `6a1a96d3`, now `:289`), the suffix liveness check still runs
@@ -32,11 +32,9 @@ The conditional is narrow on purpose: `elapsed` is still computed and booked int
 key-context OPENAI_KEY check still runs (`:273-275` at `6a1a96d3`, now `:295-298`). The only
 assertion skipped on the Simulator is the timing one.
 
-Later commits (`d9ac040d`, `cce23a9f`, `905f6fa9`, `16911e93`, `2f201d00`) touched only the
-shapes list inside the same test; the `limit` logic, the simulator branch, the suffix check and
-the final key-context check are unchanged since `6a1a96d3`. The F3-era quadratic shapes that took
-10 to 16 s are still in the list (`:167-171` at `6a1a96d3`, now `:167-171`), so the test still
-exercises the same shapes it did at the commit.
+Later commits touched this file without changing the limit logic: `d9ac040d` and `cce23a9f` added shapes to
+this test's list, `905f6fa9` reworded a comment in another test, and `16911e93` and `2f201d00`
+appended new tests.
 
 ## Correctness risks
 
@@ -58,8 +56,8 @@ exercises the same shapes it did at the commit.
 2. **The skip is narrow but unpinned.** Verified at `6a1a96d3` and in the current tree: only the
    `XCTAssertLessThan` is inside `if let limit`. The liveness suffix check (`:288` current),
    the `slowest` bookkeeping and the print (`:289-291` current), and the key-context
-   OPENAI_KEY check (`:295-298` current) all run unconditionally. There is no risk of a future
-   edit skipping them silently, but no test pins that either (see Test gaps).
+   OPENAI_KEY check (`:295-298` current) all run unconditionally. Nothing pins this, so a future edit could move them under the guard
+   without a test failing (see Test gaps).
 
 3. **The skip does not change what is redacted or painted.** The change is to a test's
    assertion guard only (the diff touches only
@@ -77,7 +75,7 @@ exercises the same shapes it did at the commit.
 
 2. **The sibling timing test keeps its 3.0 s Simulator cap with no comment explaining the
    asymmetry.** `testCustomRuleAcrossManyFencesIsFast` has `#if os(Windows) 20.0 / #elseif
-   targetEnvironment(simulator) 3.0 / #else 2.0` (`:358-364` current, `:336-340` at
+   targetEnvironment(simulator) 3.0 / #else 2.0` (`:358-364` current, `:335-341` at
    `6a1a96d3`), identical in shape to the removed branch of the 100k test. If the 3.0 s Simulator
    cap is runner noise there too (same lane, same failure class), it will flake the same way
    this PR was filed to fix. If it is intentionally kept, the commit does not say why.
@@ -90,7 +88,7 @@ exercises the same shapes it did at the commit.
    error instead of hanging the job. This addresses correctness risk 1.
 
 2. **Align the sibling timing test's Simulator cap.** Either remove the 3.0 s cap in
-   `testCustomRuleAcrossManyFencesIsFast` (current `RedactorTests.swift:359-365`) with the same
+   `testCustomRuleAcrossManyFencesIsFast` (current `RedactorTests.swift:358-364`) with the same
    reasoning, or keep it with a comment saying why the 100k test and the fence test differ.
    This addresses test gap 2.
 

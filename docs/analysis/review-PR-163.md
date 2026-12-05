@@ -31,7 +31,7 @@ Overall the change is structurally sound: the fallback is the documented GitHub-
 
 2. **Nothing asserts that test-core stays on `macos-latest`.** `scripts/check-workflows.sh:56-92` pins test-core's `needs`, `if` and timeout (`.github/workflows/ci.yml:46`) but not its `runs-on`. The comment at `.github/workflows/ci.yml:87` records the reason test-core stays off the mini; that reason is unpinned today.
 
-3. **No validation of `MACOS_RUNNER`'s shape.** No job, script or check anywhere parses `vars.MACOS_RUNNER` or checks it is a JSON label list before the jobs use it. The only failure signal is the two jobs erroring out inside the job (or a queue wait), which is loud but unlegible (`.github/workflows/ci.yml:101`).
+3. **No validation of `MACOS_RUNNER`'s shape.** No job, script or check anywhere parses `vars.MACOS_RUNNER` or checks it is a JSON label list before the jobs use it. The only failure signal is the two jobs erroring out inside the job (or a queue wait), which is loud but illegible (`.github/workflows/ci.yml:101`).
 
 4. **No workflow smoke check that a fork PR cannot pick the runner.** The fork guard is a workflow-expression design choice that is only exercisable live, and the repo has no test or check that it is wired up. At minimum the committed comment (`.github/workflows/ci.yml:86`) is the only record of the intended behavior, which is exactly the kind the repo already keeps in CI checks (`scripts/check-workflows.sh`).
 
@@ -41,7 +41,7 @@ Overall the change is structurally sound: the fallback is the documented GitHub-
 
 1. **Assert the runs-on expression in `scripts/check-workflows.sh`.** Add a check that both test-slow jobs carry the `fromJSON(...)` expression with the fork-guard condition and the `macos-latest` fallback, and that test-core's `runs-on` is exactly `macos-latest` (`.github/workflows/ci.yml:46`). This pins the fork guard and the test-core decision against future edits. (`scripts/check-workflows.sh:104-131`; `.github/workflows/ci.yml:101`, `.github/workflows/ci.yml:113`.)
 
-2. **Validate `MACOS_RUNNER` at the top of the workflow.** Add a step or an early job that fails with a legible message when the variable is present but not a JSON array of label strings (and warns or fails when it is the GitHub-hosted default), so a typo fails the two jobs with "MACOS_RUNNER must be a JSON label list" instead of an `fromJSON` expression error. The validation belongs in the workflow (where `vars` is visible), not in `scripts/check-workflows.sh` (which runs in CI and never sees repo variables).
+2. **Validate `MACOS_RUNNER` at the top of the workflow.** Add a step or an early job that fails with a legible message when the variable is present but not a JSON array of label strings (and warns or fails when it is the GitHub-hosted default), so a typo fails the two jobs with "MACOS_RUNNER must be a JSON label list" instead of a `fromJSON` expression error. The validation belongs in the workflow (where `vars` is visible), not in `scripts/check-workflows.sh` (which runs in CI and never sees repo variables).
 
 3. **Pin the fork-runner setting in the repo docs or runner settings.** The committed comment is one layer; the actual defense for a fork that rewrites `ci.yml` is the self-hosted runner's fork-allowance setting, which is a repo setting and not in the file. Document the intended setting in the comment or README so the two layers agree.
 

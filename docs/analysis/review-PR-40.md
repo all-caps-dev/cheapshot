@@ -4,7 +4,7 @@ Reviewed commit: `4410ee49` ("CHE-60: apply the rule selection; Golden/rules cas
 merged Sat Nov 28 2026). Current tree at origin/main cb45f325. `RuleSelection.swift`,
 `RuleCatalog.swift` and `RuleFile.swift` line numbers below are from the commit unless the current
 tree is named, because this review is of the PR. The current tree adds `partial`/`partialByName` to
-RuleSelection and an `dependencies` list to RuleCatalog (54e90296, "--preset, --all-rules,
+RuleSelection and a `dependencies` list to RuleCatalog (54e90296, "--preset, --all-rules,
 --list-rules and weakened-run marks"), plus the `--preset`/`--all-rules` CLI flags and the weakened-run
 stderr mark in Runner; those are noted where they change a claim. This is an advisory read only:
 no source or test file was changed. Nothing here replaces `pre-push-review`.

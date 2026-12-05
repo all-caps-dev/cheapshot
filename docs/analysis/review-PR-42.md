@@ -48,7 +48,7 @@ One agent-adjacent path was not added by this PR and is not covered by its tests
 
 ## Follow-ups
 
-1. **Add a test that pins the old-binary retry's safety claim.** The hook's `cs_read` and `err_detail` and the MCP's `runCheapshot` all retry on the exact line; the natural pin is a fake binary that both rejects `--all-rules` and prints a refusal line that matches an other flag, or that a pre-0.6.5 binary with a version 2 file is exercised against the array/object behavior. The cheapest real pin: an end-to-end test with an old binary and a rules.json with a preset and a disabled rule, asserting that the read is not weakened. Severity: low today, but this is the load-bearing gap (test gap 1).
+1. **Add a test that pins the old-binary retry's safety claim.** The hook's `cs_read` and `err_detail` and the MCP's `runCheapshot` all retry on the exact line; the natural pin is a fake binary that both rejects `--all-rules` and prints a refusal line that matches another flag, or that a pre-0.6.5 binary with a version 2 file is exercised against the array/object behavior. The cheapest real pin: an end-to-end test with an old binary and a rules.json with a preset and a disabled rule, asserting that the read is not weakened. Severity: low today, but this is the load-bearing gap (test gap 1).
 
 2. **Give the warm-up fallback the same guard as `cs_read`.** Either pass `--all-rules` with the same exact-line retry, or at least handle exit 2 deliberately and keep the `*` branch for exit 1 only. Today the behavior is safe because the read is of a bundled image with discarded output, but the fallback is the one cheapshot call in the plugin without the flag (risk 2). A single `cs_read`-style helper or an explicit `if [ "$rc" = 1 ]` guard closes it.
 
