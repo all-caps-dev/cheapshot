@@ -208,8 +208,8 @@ import Foundation
 ///       stays open past its end). CHE-402: the name may start with `^`, `[`, `:` or a backtick
 ///       (`-b^sid=<v>`); the whole flag word may be quoted (`"-bsid=<v>; t=<v2>"`, then the
 ///       region is rule 13b's for that quote); the flag may end its line with `\` (`-b\⏎sid=<v>`,
-///       read as a value after SP+ is); and the attached word's region, and one after `\` and
-///       a line break, also ends at an unquoted `|` (`-bsid=<v>|jq .`). curl's no-value short flags that are not letters (`0` to `4`, `6`, `#`, `:`)
+///       read as a value after SP+ is); a glued `|` stays in the attached word's region, as on
+///       main (`-bsid=<v>|jq .` masks `|jq`; the pipe stop is CHE-482). curl's no-value short flags that are not letters (`0` to `4`, `6`, `#`, `:`)
 ///       count as letters in a short-flag word (`-s4bsid=<v>`, `-4b '<pairs>'`). These CHE-199 cues are a second cue list, read on its own and
 ///       unioned, so they never cut a region the first list reads. Without `curl`, only a lone `-b` and
 ///       SP+ counts, the value must be quoted, and it must open with a tight pair (1 to 256 name units, none of
