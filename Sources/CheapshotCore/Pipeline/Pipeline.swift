@@ -614,7 +614,9 @@ public enum Pipeline {
     }
 
     /// Reads a PDF (text lane or scan lane per page), redacts, counts. PDFSource errors pass
-    /// through unchanged.
+    /// through unchanged. Every page is OCR'd with the checked read, cold-start retry included,
+    /// and carries its `ocrStatus`, `retried` and `thin` in ``PDFRead/document`` (CHE-41); the
+    /// CLI's PDF payload does not print them.
     public static func readPDF(url: URL, pages: ClosedRange<Int>?, minConfidence: Float, forceOCR: Bool,
                                redaction: Redaction) throws -> PDFRead {
         let read = try PDFSource.pages(of: url, range: pages, minConfidence: minConfidence, forceOCR: forceOCR)

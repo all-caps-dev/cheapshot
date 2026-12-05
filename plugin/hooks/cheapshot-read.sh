@@ -56,8 +56,10 @@ set -u
 # can only shrink it (a whole number from 1 to 29; anything else is ignored).
 budget=30
 # A PDF keeps the old 100 s (CHE-201 review): its probe and read OCR every page, each page with its
-# own 25 s read budget, so a 20-page scan at 1.5 s a page already passes 30 s. Set once the file
-# type is known, below; the same test override shrinks it (1 to 99).
+# own 25 s read budget, so a 20-page scan at 1.5 s a page already passes 30 s. Each page now also
+# runs a fast probe, and a blank scanned page gets a second pass, so the real per-page cost is
+# higher than 1.5 s. A read that runs out of budget fails closed (ask, or deny in strict mode).
+# Set once the file type is known, below; the same test override shrinks it (1 to 99).
 pdf_budget=100
 case "${CHEAPSHOT_TEST_HOOK_BUDGET:-}" in
   ''|0*|*[!0-9]*) ;;

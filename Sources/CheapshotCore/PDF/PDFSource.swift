@@ -17,6 +17,16 @@ public struct PDFPageResult {
     public var lines: [RenderedLine]
     public var width: Int      // rendered pixel size at 2x, what an agent would pay for
     public var height: Int
+    /// The page's checked OCR pass (`OCR.recognizeLayoutChecked`, CHE-41), which both lanes are
+    /// judged by: "empty" when that pass read no lines, even after its retry. On a text-lane page
+    /// it describes the OCR, not the layer lines the page returns, so a caller that reads "empty" as a
+    /// likely OCR failure checks `lane == .scan` first. nil only on a page built by hand rather than
+    /// read by `PDFSource`.
+    public var ocrStatus: OCR.Status? = nil
+    /// True when the checked pass ran a second time (a cold or empty first pass, or a thin one).
+    public var retried = false
+    /// The kept pass still left the fast probe's text unread (`OCR.CheckedLayout.thin`).
+    public var thin = false
 }
 
 public struct PDFDocumentResult {
@@ -34,7 +44,9 @@ public struct PDFDocumentResult {
 /// or one that silently leaves lines out, and both used to come out as the page's text. A page
 /// takes the scan lane when its layer has under 20 non-whitespace characters, when any OCR line
 /// is one the layer lacks (`layerMisses`), or when the caller forces OCR. The OCR is the same
-/// pass the scan lane returns, so a page that falls back is not read twice.
+/// pass the scan lane returns, so a page that falls back is not read twice. That pass is the
+/// checked one (`OCR.recognizeLayoutChecked`, unbanded), so a cold start that reads a page empty
+/// or short is retried in process, and each page reports the result (CHE-41).
 public enum PDFSource {
     public struct Failure: Error, CustomStringConvertible {
         public let message: String
@@ -61,6 +73,18 @@ public enum PDFSource {
     /// `forceOCR` sends every page to the scan lane, text layer or not.
     public static func pages(of url: URL, range: ClosedRange<Int>?, minConfidence: Float,
                              forceOCR: Bool = false) throws -> PDFDocumentResult {
+        try pages(of: url, range: range, minConfidence: minConfidence, forceOCR: forceOCR, ocr: checkedOCR)
+    }
+
+    /// The checked read every page gets: unbanded, as the scan lane has always read, with the
+    /// cold-start retry and thin check that image reads have (CHE-41).
+    static let checkedOCR: (CGImage, Float) throws -> OCR.CheckedLayout = {
+        try OCR.recognizeLayoutChecked(image: $0, minConfidence: $1, banded: false)
+    }
+
+    /// `ocr` reads each rendered page; tests pass a scripted reader in place of Vision.
+    static func pages(of url: URL, range: ClosedRange<Int>?, minConfidence: Float, forceOCR: Bool = false,
+                      ocr: (CGImage, Float) throws -> OCR.CheckedLayout) throws -> PDFDocumentResult {
         guard let doc = PDFDocument(url: url) else { throw Failure(message: "cannot open PDF \(url.path)") }
         // A locked document still opens, still reports its page count, and still hands back pages
         // whose `string` is nil and whose render is blank. Left alone it sails through the scan
@@ -77,7 +101,7 @@ public enum PDFSource {
             guard let page = doc.page(at: n - 1) else {
                 throw Failure(message: "cannot read page \(n) of \(url.lastPathComponent)")
             }
-            pages.append(try process(page, n: n, minConfidence: minConfidence, forceOCR: forceOCR))
+            pages.append(try process(page, n: n, minConfidence: minConfidence, forceOCR: forceOCR, ocr: ocr))
         }
         return PDFDocumentResult(path: url.path, sha256: try sha256(of: url), pageCount: count, pages: pages)
     }
@@ -114,7 +138,8 @@ public enum PDFSource {
         return (Int(pw), Int(ph))
     }
 
-    static func process(_ page: PDFPage, n: Int, minConfidence: Float, forceOCR: Bool = false) throws -> PDFPageResult {
+    static func process(_ page: PDFPage, n: Int, minConfidence: Float, forceOCR: Bool = false,
+                        ocr: (CGImage, Float) throws -> OCR.CheckedLayout = checkedOCR) throws -> PDFPageResult {
         // A media box with no usable raster size fails the whole document read (fail closed, CHE-143).
         guard let size = pixelSize(page) else {
             throw Failure(message: "page \(n) has a media box too large or invalid to render")
@@ -122,13 +147,19 @@ public enum PDFSource {
         let (w, h) = size
         let string = page.string ?? ""
         let image = try render(page, width: w, height: h)
-        let lines = try OCR.recognizeLayout(image: image, minConfidence: minConfidence, banded: false)
+        // The checked pass: a cold start that drops every line, or some, is read again before
+        // the layer is judged against it, so a page is not sent to either lane on a failed read.
+        let read = try ocr(image, minConfidence)
+        let lines = read.lines
+        var result = PDFPageResult(n: n, lane: .scan, lines: lines, width: w, height: h,
+                                   ocrStatus: read.status, retried: read.retried, thin: read.thin)
         if !forceOCR, string.filter({ !$0.isWhitespace }).count >= scanLaneThreshold,
            layerMisses(layer: string, ocrLines: lines.map(\.text)) == 0 {
             let bounds = page.bounds(for: .mediaBox)
-            return PDFPageResult(n: n, lane: .text, lines: textLines(page, string: string, bounds: bounds), width: w, height: h)
+            result.lane = .text
+            result.lines = textLines(page, string: string, bounds: bounds)
         }
-        return PDFPageResult(n: n, lane: .scan, lines: lines, width: w, height: h)
+        return result
     }
 
     /// How many OCR lines the text layer does not account for. A line counts when it has at
