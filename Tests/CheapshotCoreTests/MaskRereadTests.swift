@@ -718,24 +718,63 @@ final class MaskRereadTests: XCTestCase {
         XCTAssertEqual(Masker.boxes(layout: [], plain: [[plainLine, blank]], redactor: Redactor(), minConfidence: 0), [])
     }
 
-    /// CHE-71, bot finding on PR #204: an unread box that shows only on the masked copy, inside
-    /// paint (the scripted phantom, here with no text at confidence 0), at the floor and at 0.
-    /// At the floor it is under it, so it costs the CHE-152 floor read and nothing more; at 0 it
-    /// is not, so no floor read runs. Either way the loop ends with the same boxes and no leak:
-    /// a box inside paint is never fresh, so it cannot push the loop to `maxRounds`.
-    func testAnUnreadBoxOnlyOnTheMaskedCopyInsidePaintSettles() throws {
-        let r = try spanRule()
-        let plainRun = try run(oneColumn(phantom: false), r)
+    /// `oneColumn`'s script at `floor`, counted.
+    private func runAt(_ floor: Float, _ script: MaskDifferentialTests.Script, _ r: Redactor,
+                       _ calls: MaskDifferentialTests.Calls) throws -> MaskResult {
+        try Masker.mask(MaskDifferentialTests.canvas(for: script.lines), redactor: r, minConfidence: floor,
+                        ocr: MaskDifferentialTests.counted(script.ocr, calls))
+    }
+
+    /// `oneColumn` with an unread box (no text, confidence 0) that shows only once the email
+    /// line is painted, at `box`.
+    private func unreadPhantom(at box: CGRect?) throws -> MaskDifferentialTests.Script {
         var script = oneColumn(phantom: true)
         let home = try XCTUnwrap(script.phantom).bbox
-        script.phantom = OCRLine(text: "", bbox: home, confidence: 0)
-        let unread = try run(script, r)
-        XCTAssertEqual(unread.result.boxes.count, plainRun.result.boxes.count)
-        XCTAssertTrue(plainRun.result.boxes.allSatisfy(unread.result.boxes.contains), "\(unread.result.boxes)")
-        XCTAssertEqual(unread.result.rounds, plainRun.result.rounds)
-        XCTAssertEqual(unread.leaks, [])
-        let image = MaskDifferentialTests.canvas(for: script.lines)
-        XCTAssertNoThrow(try Masker.mask(image, redactor: r, minConfidence: 0, ocr: script.ocr))
+        script.phantom = OCRLine(text: "", bbox: box ?? home, confidence: 0)
+        return script
+    }
+
+    /// CHE-71, PR #204 review: an unread box that shows only on the masked copy, inside paint.
+    /// It is never fresh, so the boxes and rounds match the run without it at the floor and at
+    /// 0. Its cost: at the floor it is a line under the floor, so it buys the CHE-152 floor read
+    /// on a round that would otherwise end without one; at 0 it is not under the floor and buys
+    /// nothing.
+    func testAnUnreadBoxOnlyOnTheMaskedCopyInsidePaintSettles() throws {
+        let r = try spanRule()
+        for floor in [Self.floor, 0] {
+            let baseCalls = MaskDifferentialTests.Calls(), calls = MaskDifferentialTests.Calls()
+            let base = try runAt(floor, oneColumn(phantom: false), r, baseCalls)
+            let script = try unreadPhantom(at: nil)
+            let got = try runAt(floor, script, r, calls)
+            XCTAssertEqual(got.boxes.count, base.boxes.count, "floor \(floor)")
+            XCTAssertTrue(base.boxes.allSatisfy(got.boxes.contains), "floor \(floor): \(got.boxes)")
+            XCTAssertEqual(got.rounds, base.rounds, "floor \(floor)")
+            XCTAssertEqual(leaks(script, got.image, r), [], "floor \(floor)")
+            XCTAssertEqual(calls.layout, baseCalls.layout, "floor \(floor): no extra pass set")
+            XCTAssertEqual(calls.floor, baseCalls.floor + (floor > 0 ? 1 : 0),
+                           "floor \(floor): base \(baseCalls.floor), got \(calls.floor)")
+        }
+    }
+
+    /// The same box outside paint: it is fresh once and painted. Known limit (CHANGELOG): a box Vision keeps finding just outside paint on
+    /// every masked copy is fresh every round, runs `settle` to `maxRounds` and refuses the image
+    /// (`.unconfirmed`, nothing written), where main wrote a copy. Fails closed; the script here
+    /// shows the box once, which is the case this pins.
+    func testAnUnreadBoxOnlyOnTheMaskedCopyOutsidePaintIsPaintedOnce() throws {
+        let r = try spanRule()
+        let outside = CGRect(x: 560, y: 40, width: 60, height: 16)   // on the canvas, clear of every line
+        for floor in [Self.floor, 0] {
+            let base = try runAt(floor, oneColumn(phantom: false), r, MaskDifferentialTests.Calls())
+            let script = try unreadPhantom(at: outside)
+            let got = try runAt(floor, script, r, MaskDifferentialTests.Calls())
+            // Painted; the reason may be `.redacted` when that round's reading paints every line
+            // fail closed, so only the box is pinned.
+            XCTAssertTrue(got.boxes.contains { $0.rect == outside }, "floor \(floor): \(got.boxes)")
+            XCTAssertTrue(base.boxes.allSatisfy(got.boxes.contains), "floor \(floor)")
+            // It shows on the same re-read as the span hit, so it is painted in that round.
+            XCTAssertEqual(got.rounds, base.rounds, "floor \(floor)")
+            XCTAssertEqual(leaks(script, got.image, r), [], "floor \(floor)")
+        }
     }
 
     /// An unread box is no evidence that a pass read anything: a pass set holding only unread
