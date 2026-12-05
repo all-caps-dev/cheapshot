@@ -605,8 +605,9 @@ public enum Masker {
         return by.insetBy(dx: -0.5, dy: -0.5).contains(r)
     }
 
-    /// True when the union of `painted` covers all of `r` (CHE-216), each painted rect with
-    /// `covered`'s half pixel of slack. Paint is the union of every painted rect, so a box that two
+    /// True when the union of `painted` covers all of `r` (CHE-216), with `covered`'s half pixel of
+    /// slack taken once, off `r`'s outer edge, never per painted rect: a 1 px gap between two
+    /// rects is unpainted pixels, so it still counts as uncovered. Paint is the union of every painted rect, so a box that two
     /// overlapping or abutting rects cover together shows nothing, though neither holds it alone;
     /// `covered` alone took it for unpainted, so a correct blank re-read of such a line was refused
     /// and a fresh box there was painted again every round. A zero-size box is covered, as in
@@ -616,10 +617,14 @@ public enum Masker {
     static func coveredByPaint(_ r: CGRect, painted: [CGRect]) -> Bool {
         if nonFinite(r) { return false }
         guard r.width > 0, r.height > 0 else { return true }
-        var left = [r.standardized]
+        let box = r.standardized
+        // A box 1 px or less across has no inside left once the slack is off: one rect must hold it.
+        guard box.width > 1, box.height > 1 else {
+            return painted.contains { !nonFinite($0) && !$0.isNull && covered(box, by: $0) }
+        }
+        var left = [box.insetBy(dx: 0.5, dy: 0.5)]
         for p in painted where !nonFinite(p) && !p.isNull {
-            let cut = p.insetBy(dx: -0.5, dy: -0.5)
-            left = left.flatMap { minus($0, cut) }
+            left = left.flatMap { minus($0, p) }
             if left.isEmpty { return true }
         }
         return false

@@ -35,6 +35,20 @@ final class MaskUnionCoverageTests: XCTestCase {
         XCTAssertFalse(Masker.coveredByPaint(line, painted: [leftPaint, short]), "the right half's top 2 px show")
     }
 
+    /// The half pixel of slack is the box's, not each rect's: a 1 px column or row of unpainted
+    /// pixels between two integral rects is not covered (pre-push review finding).
+    func testAOnePixelGapOrStripBetweenRectsIsNotCovered() {
+        let r = CGRect(x: 10, y: 10, width: 180, height: 16)
+        let a = CGRect(x: 0, y: 0, width: 100, height: 30), b = CGRect(x: 101, y: 0, width: 100, height: 30)
+        XCTAssertFalse(Masker.coveredByPaint(r, painted: [a, b]), "column x 100..101 shows")
+        let top = CGRect(x: 0, y: 0, width: 200, height: 17), bottom = CGRect(x: 0, y: 18, width: 200, height: 20)
+        XCTAssertFalse(Masker.coveredByPaint(r, painted: [top, bottom]), "row y 17..18 shows")
+        // Sticking out half a pixel past the paint's outer edge is still covered, as with `covered`.
+        XCTAssertTrue(Masker.coveredByPaint(CGRect(x: -0.5, y: 0, width: 201.5, height: 30), painted: [a, CGRect(x: 100, y: 0, width: 101, height: 30)]))
+        XCTAssertTrue(Masker.coveredByPaint(CGRect(x: 3.2, y: 3.2, width: 0.8, height: 0.8), painted: [CGRect(x: 0, y: 0, width: 4, height: 4)]))
+        XCTAssertFalse(Masker.coveredByPaint(CGRect(x: 3.8, y: 3.2, width: 0.8, height: 0.8), painted: [CGRect(x: 0, y: 0, width: 4, height: 4)]))
+    }
+
     /// Four rects meeting at the line's middle, one per quarter: together they cover it.
     func testAGridOfRectsCovers() {
         let q = [CGRect(x: 0, y: 0, width: 110, height: 18), CGRect(x: 110, y: 0, width: 110, height: 18),
