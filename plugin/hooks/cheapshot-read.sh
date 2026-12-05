@@ -645,20 +645,24 @@ fi
 # (said_out_of_time). Both are checked here, inside the caller's $(...), because the stderr in
 # cs_err never reaches the caller.
 cs_read() {
-  # Flags an older binary may not know, dropped one at a time on its exact refusal: --all-rules
-  # (before 0.6.5) and --session (before the ledger session tag). Dropping --session only costs
-  # the ledger line its caller id.
-  cs_all=--all-rules cs_sess=$raw_sid
+  # Flags an older binary may not know, dropped one at a time on its exact refusal: --via (before
+  # the ledger via field, CHE-95), --all-rules (before 0.6.5) and --session (before the ledger
+  # session tag). Dropping --via or --session only costs the ledger line a tag; any other refusal
+  # is a failed run, and failed() keeps an image out.
+  cs_via=read_hook cs_all=--all-rules cs_sess=$raw_sid
   while :; do
     if [ "$errf" = /dev/null ]; then
-      { cs_err=$(bounded cheapshot ${cs_all:+"$cs_all"} ${cs_sess:+--session} ${cs_sess:+"$cs_sess"} "$@" 2>&1 >&3 3>&-); } 3>&1
+      { cs_err=$(bounded cheapshot ${cs_via:+--via} ${cs_via:+"$cs_via"} ${cs_all:+"$cs_all"} ${cs_sess:+--session} ${cs_sess:+"$cs_sess"} "$@" 2>&1 >&3 3>&-); } 3>&1
       rc=$?
     else
-      bounded cheapshot ${cs_all:+"$cs_all"} ${cs_sess:+--session} ${cs_sess:+"$cs_sess"} "$@" 2>"$errf"
+      bounded cheapshot ${cs_via:+--via} ${cs_via:+"$cs_via"} ${cs_all:+"$cs_all"} ${cs_sess:+--session} ${cs_sess:+"$cs_sess"} "$@" 2>"$errf"
       rc=$?
       cs_err=$(cat "$errf" 2>/dev/null)
     fi
     [ "$rc" = 2 ] || break
+    if [ -n "$cs_via" ] && printf '%s\n' "$cs_err" | /usr/bin/grep -qx 'cheapshot: unknown option --via'; then
+      cs_via=; continue
+    fi
     if [ -n "$cs_all" ] && printf '%s\n' "$cs_err" | /usr/bin/grep -qx 'cheapshot: unknown option --all-rules'; then
       cs_all=; continue
     fi
@@ -897,7 +901,11 @@ else
   # that copy, so the agent can see the layout without a person approving the raw pixels.
   model_line="cheapshot: $it image tokens -> $tt text tokens. If you need the layout, run in Bash: cheapshot mask $qpath, then Read the path it prints after \"masked: \" (a copy with redacted and low-confidence lines blacked out). The raw pixels still need the user's approval."
 fi
-user_line="cheapshot: $it image tokens -> $tt text tokens. To show the agent the pixels, run in a terminal: cheapshot allow $qpath"
+# CHE-95: the user's line opens with a success word. Claude Code and T3 show it as the hook's
+# block message, which reads as an error unless it says the read worked. The model's line keeps
+# its wording: the deny is how the text reaches it.
+user_ok="Done: read as text."
+user_line="cheapshot: $user_ok $it image tokens -> $tt text tokens. To show the agent the pixels, run in a terminal: cheapshot allow $qpath"
 [ "$mask_ok" != 1 ] && [ "$is_pdf" != pdf ] && [ "$ext" != pdf ] && [ -z "$tgt_pdf" ] && user_line="$user_line $mask_upgrade"
 # A plain allow line for an image was refused above: it came from an older binary, so another
 # `cheapshot allow` from that binary would loop. Say so (PR #19 second review).
@@ -906,7 +914,9 @@ user_line="cheapshot: $it image tokens -> $tt text tokens. To show the agent the
 # NOV-160: the flag goes first on both lines, so the deny reason still ends with the savings line.
 if [ -n "$flag" ]; then
   model_line="cheapshot: $flag ${model_line#cheapshot: }"
-  user_line="cheapshot: $flag ${user_line#cheapshot: }"
+  # A flagged read swaps "Done" for a milder word, so the gap warning is not read past as a
+  # success (PR #179 review); the flag follows it.
+  user_line="cheapshot: Read as text, with gaps: $flag ${user_line#"cheapshot: $user_ok "}"
 fi
 echo "$user_line" >&2
 jq -n --arg text "$text" --arg line "$model_line" --arg m "$user_line" \
