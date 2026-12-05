@@ -23,13 +23,11 @@ export async function runCheapshot(args: string[], timeoutMs: number = RUN_TIMEO
   // and exit 2. For the flags in DROPPABLE that is safe to answer by running the same read once
   // more without it, because such a binary already behaves as the flag asks. Each flag is dropped
   // at most once; any other failure is returned as it is.
-  // A flag in DROPPABLE_WITH_VALUE is dropped together with the value after it.
-  const droppable = [...DROPPABLE, ...DROPPABLE_WITH_VALUE];
-  for (let i = 0; i < droppable.length && run.code === 2; i++) {
+  for (let i = 0; i < DROPPABLE.length && run.code === 2; i++) {
     const lines = run.stderr.split("\n");
-    const flag = droppable.find((f) => current.includes(f) && lines.includes(unknownOptionLine(f)));
+    const flag = DROPPABLE.find((f) => current.includes(f) && lines.includes(unknownOptionLine(f)));
     if (flag === undefined) break;
-    current = DROPPABLE_WITH_VALUE.includes(flag) ? dropPair(current, flag) : current.filter((a) => a !== flag);
+    current = dropFlag(current, flag);
     run = await runOnce(current, timeoutMs, graceMs);
   }
   // Dropping --no-text-files rests on the binary having no text reader. A build that has the reader
@@ -66,18 +64,23 @@ export function textShapedFiles(stdout: string): string[] {
  *    warning), so every built-in still runs.
  *  - --no-text-files (before the CS-13 text lane): such a binary has no text reader, so a text
  *    name already goes to the image decoder. runCheapshot still checks the result shape after
- *    dropping it (textShapedFiles), so a build that breaks this assumption fails closed. */
-export const DROPPABLE: readonly string[] = [ALL_RULES, NO_TEXT_FILES];
+ *    dropping it (textShapedFiles), so a build that breaks this assumption fails closed.
+ *  - --via (before CHE-94): the tag only labels the ledger line; without it the read is the same
+ *    and the line simply has no via, which the ledger counts as real savings (CHE-271). Its value
+ *    is dropped with it (see dropFlag). */
+export const DROPPABLE: readonly string[] = [ALL_RULES, NO_TEXT_FILES, VIA];
 
-/** Flags that take a value, safe to drop with that value for an older binary:
- *  - --via (before CHE-94): it only tags the ledger line, so the read itself is the same; the line
- *    is written untagged, which the ledger counts as real savings (CHE-271). */
-export const DROPPABLE_WITH_VALUE: readonly string[] = [VIA];
+/** Flags in DROPPABLE that take a value: dropping one removes the value after it too. */
+const TAKES_VALUE: readonly string[] = [VIA];
 
-/** args without the first `flag` and the one value after it. */
-function dropPair(args: string[], flag: string): string[] {
-  const i = args.indexOf(flag);
-  return i < 0 ? args : [...args.slice(0, i), ...args.slice(i + 2)];
+/** args without flag (and its value, for a flag in TAKES_VALUE). */
+export function dropFlag(args: readonly string[], flag: string): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] !== flag) { out.push(args[i]); continue; }
+    if (TAKES_VALUE.includes(flag)) i++;
+  }
+  return out;
 }
 
 /** The stderr line a binary prints for an option it does not know. */

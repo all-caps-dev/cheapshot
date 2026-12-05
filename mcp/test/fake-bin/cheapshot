@@ -10,7 +10,7 @@
 # FAKE_OLD=1 (reject --all-rules like a pre-0.6.5 binary), FAKE_NOTEXT=1 (reject --no-text-files
 # like a binary from before the text reader), FAKE_NOSESSION=1 (reject --session
 # like a binary from before the ledger session tag), FAKE_NOVIA=1 (reject --via like a binary from
-# before CHE-94), FAKE_SPLIT=1 (--ledger --json also prints saved_real, saved_alongside and
+# before the ledger via field, CHE-95), FAKE_SPLIT=1 (--ledger --json also prints saved_real, saved_alongside and
 # percent_real, like a binary with CHE-94 and CHE-271). A --newest run answers
 # with the PDF result when FAKE_PAGES is set, else the image result. FAKE_VERSION is the version
 # every output reports (--version and the JSON "version" field), default 0.6.1, the first

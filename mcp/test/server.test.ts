@@ -216,7 +216,7 @@ test("cheapshot_ocr newest: the real run gets the probed paths, not --newest", a
     const calls = fs.readFileSync(log, "utf8").trim().split("\n");
     assert.equal(calls.length, 2);
     assert.match(calls[0], /--no-ledger --pages 1-1 --newest \/tmp\/inbox 2$/);
-    assert.equal(calls[1], "--json --all-rules --via mcp --no-text-files /tmp/report.pdf");
+    assert.equal(calls[1], "--json --via mcp --all-rules --no-text-files /tmp/report.pdf");
   } finally {
     delete process.env.FAKE_PAGES;
     delete process.env.FAKE_LOG;
@@ -316,7 +316,7 @@ test("cheapshot_ocr: a pdf probe sends no -- marker, so older binaries still wor
     await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/report.pdf"] } });
     const calls = fs.readFileSync(log, "utf8").trim().split("\n");
     assert.equal(calls[0], "--json --all-rules --no-text-files --no-ledger --pages 1-1 /tmp/report.pdf");
-    assert.equal(calls[1], "--json --all-rules --via mcp --no-text-files /tmp/report.pdf");
+    assert.equal(calls[1], "--json --via mcp --all-rules --no-text-files /tmp/report.pdf");
   } finally {
     delete process.env.FAKE_PAGES;
     delete process.env.FAKE_LOG;
@@ -349,7 +349,7 @@ test("cheapshot_ocr: raw with CHEAPSHOT_ALLOW_RAW=1 reaches the binary as --raw"
     const c = await connected();
     const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/shot.png"], raw: true } })) as ToolResult;
     assert.equal(r.isError ?? false, false);
-    assert.equal(fs.readFileSync(log, "utf8").trim(), "--json --all-rules --via mcp --raw --no-text-files /tmp/shot.png");
+    assert.equal(fs.readFileSync(log, "utf8").trim(), "--json --via mcp --all-rules --raw --no-text-files /tmp/shot.png");
   } finally {
     delete process.env.FAKE_LOG;
     delete process.env.CHEAPSHOT_ALLOW_RAW;
@@ -486,7 +486,7 @@ test("cheapshot_ocr and cheapshot_video tag their run --via mcp", async () => {
     await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/shot.png"] } });
     await c.callTool({ name: "cheapshot_video", arguments: { path: "/tmp/s.mp4" } });
     assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"),
-      ["--json --all-rules --via mcp --no-text-files /tmp/shot.png", "--json --all-rules --via mcp --video /tmp/s.mp4"]);
+      ["--json --via mcp --all-rules --no-text-files /tmp/shot.png", "--json --via mcp --all-rules --video /tmp/s.mp4"]);
   } finally {
     delete process.env.FAKE_LOG;
   }
@@ -502,7 +502,7 @@ test("cheapshot_ocr on a binary without --via retries once without the pair", as
     const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/shot.png"] } })) as ToolResult;
     assert.equal(r.isError ?? false, false);
     assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"),
-      ["--json --all-rules --via mcp --no-text-files /tmp/shot.png", "--json --all-rules --no-text-files /tmp/shot.png"]);
+      ["--json --via mcp --all-rules --no-text-files /tmp/shot.png", "--json --all-rules --no-text-files /tmp/shot.png"]);
   } finally {
     delete process.env.FAKE_LOG;
     delete process.env.FAKE_NOVIA;
