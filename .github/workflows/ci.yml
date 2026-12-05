@@ -184,7 +184,7 @@ jobs:
       # (the ledger location and the WinSDK append path), so they report without failing the job.
       - name: Other portable tests (layout, tokens, ledger), not gating
         continue-on-error: true
-        run: swift test --filter "CheapshotPortableTests.(LayoutTests|LayoutPitchTests|TokensTests|TokensEdgeTests|LedgerTests|LedgerMigrationTests|LedgerEdgeCaseTests|LedgerEntryCodingTests|LedgerMigrationOrderTests)"
+        run: swift test --filter "CheapshotPortableTests.(LayoutTests|LayoutPitchTests|TokensTests|TokensEdgeTests|LedgerTests|LedgerMigrationTests|LedgerEdgeCaseTests|LedgerEntryCodingTests|LedgerMigrationOrderTests|LedgerMigrationAtomicTests)"
       # Not gating either: a failed .NET install must not fail the job.
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         continue-on-error: true
@@ -242,6 +242,17 @@ jobs:
         run: scripts/check-readme.sh
       - name: docling-save check
         run: scripts/check-docling-save.sh
+      # CHE-390: two PRs can each add the same golden case number and both stay green, since
+      # GitHub does not rerun a PR's CI when main moves. This catches it on any run that sees the
+      # newer main; the merge step runs the same script after a fresh fetch (Golden/README.md).
+      - name: Golden case number check (self-test)
+        run: sh scripts/test-check-golden-numbers.sh
+      - name: Golden case number check against main
+        run: |
+          # Full history, so the script can find the merge base (checkout is shallow by default).
+          deep=; [ "$(git rev-parse --is-shallow-repository)" = true ] && deep=--unshallow
+          git fetch --no-tags --quiet $deep origin +refs/heads/main:refs/remotes/origin/main
+          sh scripts/check-golden-numbers.sh origin/main
 
   plugin-and-mcp:
     runs-on: ubuntu-latest
