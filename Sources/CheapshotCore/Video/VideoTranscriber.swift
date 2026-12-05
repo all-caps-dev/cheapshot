@@ -82,8 +82,10 @@ public struct VideoTranscriber {
         return Double(sa.intersection(sb).count) / Double(sa.union(sb).count)
     }
 
+    /// `mm:ss`, or `--:--` for a time with no Int value (NaN, an infinity, or past the Int range),
+    /// which `Int(_:)` would trap on (CHE-412).
     public static func stamp(_ seconds: TimeInterval) -> String {
-        let t = Int(seconds.rounded())
+        guard let t = Int(exactly: seconds.rounded()) else { return "--:--" }
         return String(format: "%02d:%02d", t / 60, t % 60)
     }
 }
