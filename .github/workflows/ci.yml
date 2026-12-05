@@ -78,8 +78,9 @@ jobs:
   # macOS suite, one runner each, beside test-core (CHE-226; the arms are CHE-133), with the same
   # docs-only gate. Two named jobs, not a matrix, so each reports its own check. The script fails
   # the job when fewer tests ran than the floor: `swift test --filter` passes with no tests when
-  # a suite is renamed or compiled out. Skipped tests do not count: the mask floor is 4 because
-  # three of its seven tests skip unless CHEAPSHOT_LARGE_FUZZ=1. Raise a floor with its suite.
+  # a suite is renamed or compiled out. Each floor is scripts/test-floors/slow/<Suite> (CHE-389), the
+  # file ios-core.yml's ios-slow jobs read too. Skipped tests do not count: three of the mask
+  # suite's tests skip unless CHEAPSHOT_LARGE_FUZZ=1. Raise a floor with its suite.
   # Both test-slow jobs run on GitHub's macos-latest unless the repo variable MACOS_RUNNER holds a
   # JSON label list, for example ["self-hosted","macOS","cheapshot-mini"] for the temporary
   # self-hosted runners on the mini. Deleting the variable switches them back. Pull requests from
@@ -105,7 +106,7 @@ jobs:
       - name: Swift version
         run: swift --version
       - name: OCRBandingTests
-        run: scripts/run-slow-suite.sh OCRBandingTests 9
+        run: scripts/run-slow-suite.sh OCRBandingTests
 
   test-slow-mask:
     needs: changes
@@ -117,7 +118,7 @@ jobs:
       - name: Swift version
         run: swift --version
       - name: MaskDifferentialTests
-        run: scripts/run-slow-suite.sh MaskDifferentialTests 4
+        run: scripts/run-slow-suite.sh MaskDifferentialTests
 
   # The one check that says every macOS test job passed (CHE-226): green only when test-core and
   # each test-slow job succeeded, or skipped on a docs-only pull request. always() keeps it running
@@ -137,10 +138,10 @@ jobs:
         run: scripts/ci-test-gate.sh
 
   # CheapshotPortable on Windows (cheapshot Windows investigation, section 7, "first step").
-  # Gating: the portable target builds, and the redaction tests and the redact engine's per-suite
-  # floors pass under Windows ICU, so the same rules redact the same way on both platforms. Not
-  # gating: the other portable tests and a probe that tries Windows.Media.Ocr from a plain
-  # unpackaged exe.
+  # Gating: the portable target builds, the redaction and ledger tests and the redact engine's
+  # per-suite floors pass under Windows ICU, so the same rules redact the same way on both
+  # platforms and the ledger reads and writes on Windows (CHE-48). Not gating: the layout and
+  # token tests and a probe that tries Windows.Media.Ocr from a plain unpackaged exe.
   windows-core:
     runs-on: windows-latest
     # A stuck toolchain install or build must not hold the runner for the 6-hour default. The
@@ -169,7 +170,7 @@ jobs:
       # The script fails unless every suite ran at least its floor from scripts/test-floors/redaction/
       # and testGoldenCases passed: swift test exits 0 when its filter matches nothing. The floors
       # live only in those files, so this comment cannot go stale again. Git Bash runs the POSIX sh script.
-      - name: Redaction tests (golden cases, redactor, validators, rule files)
+      - name: Redaction and ledger tests (golden cases, redactor, validators, rule files, ledger)
         shell: bash
         run: scripts/check-redaction-tests.sh
       # The redact engine's portable decisions, JPEG and PNG scrubbers, JPEG scan verifier and
@@ -180,11 +181,12 @@ jobs:
       - name: Redact engine portable tests (per-suite floors)
         shell: bash
         run: scripts/check-redact-portable-tests.sh
-      # Layout, token and ledger tests: expected to surface Windows path and file differences
-      # (the ledger location and the WinSDK append path), so they report without failing the job.
-      - name: Other portable tests (layout, tokens, ledger), not gating
+      # Layout and token tests report without failing the job. The ledger suites gate the job
+      # through the redaction step above (CHE-48); all six, LedgerMigrationAtomicTests included,
+      # passed here in run 47434686631. Their floors are in scripts/test-floors/redaction/.
+      - name: Other portable tests (layout, tokens), not gating
         continue-on-error: true
-        run: swift test --filter "CheapshotPortableTests.(LayoutTests|LayoutPitchTests|TokensTests|TokensEdgeTests|LedgerTests|LedgerMigrationTests|LedgerEdgeCaseTests|LedgerEntryCodingTests|LedgerMigrationOrderTests|LedgerMigrationAtomicTests)"
+        run: swift test --filter "CheapshotPortableTests.(LayoutTests|LayoutPitchTests|TokensTests|TokensEdgeTests)"
       # Not gating either: a failed .NET install must not fail the job.
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         continue-on-error: true
@@ -201,7 +203,7 @@ jobs:
   # (CHE-251) the way CHE-226 split the slow macOS suites: about 21 minutes of fuzz on Windows since
   # CHE-180, against windows-core's 30-minute limit. Gating like the floors step it came from; like
   # windows-core it is not part of the required test check. run-slow-suite.sh fails unless at least
-  # 4 tests ran, skipped tests not counted.
+  # 5 tests ran, skipped tests not counted.
   windows-cookie-fuzz:
     runs-on: windows-latest
     # Once about 24 minutes in all (toolchain, build, fuzz); a slower live chain later ran it past
@@ -224,9 +226,9 @@ jobs:
           swift-build: 6.4.3-RELEASE
       - name: Swift version
         run: swift --version
-      - name: Cookie differential fuzz (CookieChainDifferentialTests, floor 4)
+      - name: Cookie differential fuzz (CookieChainDifferentialTests, floor 5)
         shell: bash
-        run: scripts/run-slow-suite.sh CookieChainDifferentialTests 4 CheapshotPortableTests
+        run: scripts/run-slow-suite.sh CookieChainDifferentialTests 5 CheapshotPortableTests
 
   checks:
     runs-on: ubuntu-latest

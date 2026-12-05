@@ -92,10 +92,13 @@ and the name together, not the extension alone. A PDF-shaped result for a
 OCR status: denied when empty, flagged as possibly missing lines when it has
 text.
 
-Known limit: the binary only retries an image that looks like a screenshot. A
-photo or a JPEG scan of a document whose text Vision drops on a cold start reads
-as `"empty"` with no retry and `"screenshot_like": false`, so it passes as pixels
-in every mode, strict mode included, like a photo with no text.
+Known limit: the binary retries an image that does not look like a screenshot
+only when its empty first pass took 3 s or more, as a cold start does, or when
+Vision's fast recognizer found text the pass missed. A photo or a JPEG scan of a
+document whose text Vision drops on a faster pass, and that the fast recognizer
+misses too, reads as `"empty"` with no retry and `"screenshot_like": false`, so
+it passes as pixels in every mode, strict mode included, like a photo with no
+text.
 
 A failed OCR run on an image is denied in every mode too: `jq` or `cheapshot`
 missing from `PATH`, the binary exiting with an error, and output that is empty,

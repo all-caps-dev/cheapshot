@@ -46,9 +46,9 @@ make_log() {
 }
 
 fail=0
-# expect <pass|fail> <label> <script> [exit status of swift]
+# expect <pass|fail> <label> <script and its arguments, split on spaces> [exit status of swift]
 expect() {
-  if STUB_LOG="$stub/log" STUB_EXIT="${4:-0}" PATH="$stub:$PATH" sh "$3" >"$stub/out" 2>&1; then got=pass; else got=fail; fi
+  if STUB_LOG="$stub/log" STUB_EXIT="${4:-0}" PATH="$stub:$PATH" sh $3 >"$stub/out" 2>&1; then got=pass; else got=fail; fi
   [ "$got" = "$1" ] || { echo "FAIL: $2 ($3): want $1, got $got"; sed 's/^/    /' "$stub/out" | tail -n 5; fail=1; }
 }
 
@@ -79,6 +79,38 @@ make_log redact-portable "RedactOutcomeTests.testOther" none; expect fail "the t
 # A skipped test does not count toward a floor: XCTest reports floor tests executed, one skipped.
 make_log redact-portable "$gate" BlankCheckTests:skip
 expect fail "a skipped test counted toward a floor" $p
+
+# Windows and Linux XCTest (swift-corelibs) say "1 test" and "1 test skipped" in the singular
+# (CHE-330): the skip still comes off the count. BlankCheckTests reports its floor executed, one
+# of them skipped, in that phrasing.
+make_log redact-portable "$gate" none
+bf=$(floor_of scripts/test-floors/redact-portable/BlankCheckTests)
+sed "/Suite 'BlankCheckTests' passed/{n;s/with 0 tests skipped/with 1 test skipped/;}" "$stub/log" >"$stub/log.1" && mv "$stub/log.1" "$stub/log"
+expect fail "a skipped test in singular phrasing counted toward a floor" $p
+/usr/bin/grep -q "BlankCheckTests: ran $((bf - 1)), floor $bf" "$stub/out" || { echo "FAIL: singular skip phrasing was not subtracted"; fail=1; }
+printf "Test Suite 'OneTests' passed at 2026-12-03 00:00:01.000.\n\t Executed 1 test, with 1 test skipped and 0 failures (0 unexpected) in 0.1 (0.1) seconds\n" >"$stub/one"
+( . scripts/lib-test-floors.sh; [ "$(suite_count OneTests "$stub/one")" = 0 ] ) || { echo "FAIL: suite_count kept a test skipped as \"1 test, with 1 test skipped\""; fail=1; }
+
+# The slow suites' floors (CHE-389): scripts/run-slow-suite.sh <Suite> reads its floor from
+# scripts/test-floors/slow/<Suite>, so ci.yml and ios-core.yml carry no floor of their own.
+rs=scripts/run-slow-suite.sh
+# slow_log <Suite> <count> [skipped]: one suite block, as XCTest prints it.
+slow_log() {
+  printf "Test Suite '%s' passed at 2026-12-03 00:00:01.000.\n\t Executed %s tests, with %s tests skipped and 0 failures (0 unexpected) in 1.0 (1.0) seconds\n" "$1" "$2" "${3:-0}" >"$stub/log"
+}
+for f in scripts/test-floors/slow/*Tests; do
+  n=$(floor_of "$f"); suite=$(basename "$f")
+  slow_log "$suite" "$n";             expect pass "$suite at its floor file's $n" "$rs $suite"
+  STUB_LOG="$stub/log" PATH="$stub:$PATH" sh $rs "$suite" >"$stub/out" 2>&1 || true
+  /usr/bin/grep -q "floor $n\$" "$stub/out" || { echo "FAIL: $rs $suite did not take its floor from $f"; fail=1; }
+  slow_log "$suite" $((n - 1));       expect fail "$suite one under its floor file" "$rs $suite"
+  slow_log "$suite" "$n" 1;           expect fail "$suite with a skipped test counted toward its floor file" "$rs $suite"
+done
+slow_log OCRBandingTests 1
+expect pass "an explicit floor still wins (windows-cookie-fuzz)" "$rs OCRBandingTests 1"
+expect fail "a suite with no floor file" "$rs ZZNoFloorFileTests"
+/usr/bin/grep -q 'no floor file' "$stub/out" || { echo "FAIL: a suite with no floor file failed for another reason"; fail=1; }
+expect fail "a module given without a floor" "$rs OCRBandingTests CheapshotPortableTests"
 
 # A floor file must hold one whole number, so a typo cannot turn a floor into 0.
 make_log redaction "$golden" none

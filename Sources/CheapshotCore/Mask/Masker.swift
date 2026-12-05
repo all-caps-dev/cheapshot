@@ -650,6 +650,51 @@ public enum Masker {
         return by.insetBy(dx: -0.5, dy: -0.5).contains(r)
     }
 
+    /// True when the union of `painted` covers all of `r` (CHE-216), with `covered`'s half pixel of
+    /// slack taken once, off `r`'s outer edge, never per painted rect: a 1 px gap between two
+    /// rects is unpainted pixels, so it still counts as uncovered. Paint is the union of every painted rect, so a box that two
+    /// overlapping or abutting rects cover together shows nothing, though neither holds it alone;
+    /// `covered` alone took it for unpainted, so a correct blank re-read of such a line was refused
+    /// and a fresh box there was painted again every round. A zero-size box is covered, as in
+    /// `covered`; a non-finite box (`nonFinite`, CHE-353) never is. Works by cutting each painted
+    /// rect out of `r` and checking that nothing with area is left. `dedupe` keeps the one-rect
+    /// test: its padding argument holds for one outer box only.
+    static func coveredByPaint(_ r: CGRect, painted: [CGRect]) -> Bool {
+        if nonFinite(r) { return false }
+        guard r.width > 0, r.height > 0 else { return true }
+        let box = r.standardized
+        // Per axis, the part paint must cover: the box inset by half a pixel when it is over 1 px
+        // across ([min + 0.5, max - 0.5], `covered`'s slack), and the whole box when it is thinner,
+        // as a box clipped to an image edge can be. Never anything outside the box: paint is
+        // clipped to the image, so a span past an image edge could never be covered. The span is
+        // the center plus or minus |extent - 1| / 2 (1e-6 at least, so it cannot vanish at exactly
+        // 1 px or in rounding), clamped to the box. For a box under 1 px that asks for slightly more
+        // paint than `covered` with one rect, never less.
+        let halfW = max(abs(box.width - 1) / 2, 1e-6), halfH = max(abs(box.height - 1) / 2, 1e-6)
+        let x0 = max(box.midX - halfW, box.minX), x1 = min(box.midX + halfW, box.maxX)
+        let y0 = max(box.midY - halfH, box.minY), y1 = min(box.midY + halfH, box.maxY)
+        var left = [CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)]
+        for p in painted where !nonFinite(p) && !p.isNull {
+            left = left.flatMap { minus($0, p) }
+            if left.isEmpty { return true }
+        }
+        return false
+    }
+
+    /// The parts of `a` outside `b`: up to four rects (the bands above and below `b`, then the
+    /// pieces left and right of it), none with zero area.
+    static func minus(_ a: CGRect, _ b: CGRect) -> [CGRect] {
+        let i = a.intersection(b)
+        guard !i.isNull, i.width > 0, i.height > 0 else { return [a] }
+        let parts = [
+            CGRect(x: a.minX, y: a.minY, width: a.width, height: i.minY - a.minY),
+            CGRect(x: a.minX, y: i.maxY, width: a.width, height: a.maxY - i.maxY),
+            CGRect(x: a.minX, y: i.minY, width: i.minX - a.minX, height: i.height),
+            CGRect(x: i.maxX, y: i.minY, width: a.maxX - i.maxX, height: i.height),
+        ]
+        return parts.filter { $0.width > 0 && $0.height > 0 }
+    }
+
     /// The padding around a box: at least 4 px, and a fifth of the line height on taller text,
     /// since Vision's boxes hug the glyphs and descenders or antialiasing can poke out.
     public static func pad(for r: CGRect) -> CGFloat { max(4, (r.height * 0.2).rounded(.up)) }
@@ -683,7 +728,7 @@ public enum Masker {
 
     /// The refusal `mask` throws when `refusesBlank` says no. True whether the warm passes saw no
     /// text at all or saw clean text that produced no box, and never names the allow command.
-    static let blankRefusal = "OCR could not confirm a complete read of what looks like a screenshot, even after a retry, so nothing was masked or written; a person can approve the original from a terminal"
+    static let blankRefusal = "OCR could not confirm a complete read of this image, even after a retry, so nothing was masked or written; a person can approve the original from a terminal"
 
     /// The refusal `mask` throws when the checked read is thin (`OCR.CheckedLayout.thin`): the
     /// fast probe found text the read did not cover, even after a retry. Checked after
@@ -827,7 +872,7 @@ public enum Masker {
     }
 
     /// CHE-64 and CHE-209: when a confidence-0 read proves nothing, so it must be re-run, then
-    /// refused. A line an earlier read saw that lies outside every painted rect was not painted,
+    /// refused. A line an earlier read saw that the painted rects together do not cover (`coveredByPaint`, CHE-216) was not painted,
     /// so it still shows; a read that misses it is a failed or degraded Vision request, not a
     /// clean copy. Pure, so a test can pin it. A zero-size or empty seen rect is skipped, so it
     /// never trips this.
@@ -870,7 +915,7 @@ public enum Masker {
         // A non-finite rect fails closed with or without image bounds (Neon N1-4).
         let unpainted = seen.map { clipped($0, to: bounds) }
         .filter { r in
-            nonFinite(r) || (!r.isNull && r.width > 0 && r.height > 0 && !painted.contains { covered(r, by: $0) })
+            nonFinite(r) || (!r.isNull && r.width > 0 && r.height > 0 && !coveredByPaint(r, painted: painted))
         }
         guard !unpainted.isEmpty else { return false }
         // CHE-71: a box Vision found and could not read (`OCR.isUnread`) is painted, but it is no
@@ -1008,7 +1053,7 @@ public enum Masker {
         let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         let added = union(bandSets, textOutput: checked.lines, redactor: redactor, minConfidence: minConfidence)
             // A non-finite box is never covered (CHE-353): `covered`'s size guard passes NaN.
-            .filter { b in nonFinite(b.rect) || !onePainted.contains(where: { covered(clipped(b.rect, to: bounds), by: $0) }) }
+            .filter { b in nonFinite(b.rect) || !coveredByPaint(clipped(b.rect, to: bounds), painted: onePainted) }
         // Main's page of each masked copy is read in the floor round too, as phase 1 read it.
         func mainPage(_ img: CGImage) throws -> [MaskBox] {
             renderedBoxes(try ocr.mainFloor(img, minConfidence), redactor: redactor, minConfidence: minConfidence)
@@ -1042,7 +1087,7 @@ public enum Masker {
                     // edge is otherwise never covered, so it is painted again every round until
                     // `maxRounds` refuses. A non-finite box is never covered (CHE-353): `covered`'s
                     // size guard passes NaN, so it stays fresh and `maxRounds` refuses.
-                    .filter { b in nonFinite(b.rect) || !paintedRects.contains(where: { covered(clipped(b.rect, to: bounds), by: $0) }) }
+                    .filter { b in nonFinite(b.rect) || !coveredByPaint(clipped(b.rect, to: bounds), painted: paintedRects) }
             }
             var fresh = freshBoxes(textOutput: [])
             // CHE-152: nothing fresh, but a pass held a line under the floor. Every such line

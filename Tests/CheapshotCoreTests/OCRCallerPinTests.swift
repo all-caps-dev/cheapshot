@@ -47,7 +47,7 @@ final class OCRCallerPinTests: XCTestCase {
         "Masker.swift recognize banded",                      // bandedPlain
         "Masker.swift recognizeLayout banded",                // floor
         "Masker.swift recognizeLayout unbanded",              // mainFloor (second review S2)
-        "PDFSource.swift recognizeLayout unbanded",
+        "PDFSource.swift recognizeLayoutChecked unbanded",  // CHE-41 checked read per page
         "VideoTranscriber.swift recognizeLayout unbanded",
         "WarmUp.swift recognizeLayoutChecked banded",         // `cheapshot warm`, built-in image only (#109 follow-up)
         "RedactOCR.swift fastLines fast",                     // redact engine's fast probe (CHE-68)

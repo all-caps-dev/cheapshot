@@ -1,5 +1,6 @@
 #!/bin/sh
-# Runs the redaction tests (golden cases, redactor, validators, rule files and their error text, rule catalog, markup decoding) and fails unless
+# Runs the redaction tests (golden cases, redactor, validators, rule files and their error text, rule catalog, markup decoding)
+# and the ledger suites (CHE-48), and fails unless
 # they really ran: swift test exits 0 when a filter matches nothing, so the exit code alone
 # proves nothing. Used as the gating step of the windows-core job in ci.yml; runs on macOS too.
 #

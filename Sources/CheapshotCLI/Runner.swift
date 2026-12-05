@@ -324,8 +324,18 @@ public enum CLI {
     }
 
     /// Image types `allow` re-encodes into a metadata-free copy (NOV-117). Anything else (a PDF)
-    /// is allowed as the file itself, as before.
-    static let strippedExtensions: Set<String> = ["png", "jpg", "jpeg", "webp", "gif", "heic", "heif", "tif", "tiff", "bmp"]
+    /// is allowed as the file itself, as before. CHE-464: the same names the Read hook gates
+    /// (`cheapshot-read.sh`), every one an image type ImageIO decodes, so an allowed AVIF, JPEG
+    /// 2000 or camera raw gets the stripped copy too instead of a plain entry the hook refuses.
+    static let strippedExtensions: Set<String> = [
+        "png", "jpg", "jpeg", "jpe", "webp", "gif", "heic", "heif", "heics", "hif", "avif", "jxl",
+        "jp2", "j2k", "tif", "tiff", "bmp", "ico", "icns", "psd", "tga", "exr",
+        "dng", "cr2", "cr3", "nef", "nrw", "arw", "orf", "ori", "rw2", "raf", "pef", "srw",
+        "jpf", "jpx", "j2c", "heifs", "avci", "mpo", "pbm", "pgm", "ppm", "hdr", "sgi", "pict", "qtif",
+        "crw", "sr2", "srf", "3fr", "erf", "mrw", "dcr", "mos", "iiq", "rwl",
+        "dib", "dds", "ktx", "ktx2", "astc", "atx", "pvr", "dcm", "dicom", "pfm", "pct", "pic",
+        "fff", "dxo", "nefx", "axr", "raw",
+    ]
 
     static func runAllow(path: String, io: CLIIO) -> Int32 {
         // #290 item 3: allow is a person's decision. An agent's shell tool has no terminal on stdin,
@@ -667,7 +677,7 @@ public enum CLI {
                 }
             case .image(let read):
                 if read.retried && read.status == .empty {
-                    io.err("cheapshot: \(f): no text found after a retry, though it looks like a screenshot\n")
+                    io.err("cheapshot: \(f): no text found after a retry (a likely OCR failure)\n")
                 }
                 images.add(imageTokens: read.imageTokens, textTokens: read.textTokens, redactions: read.report.total)
                 results.append(imageEntry(read, file: f))
@@ -856,7 +866,7 @@ public enum CLI {
                 }
                 if read.status == .empty {
                     blank = read.retried
-                        ? ("no text found in the file copied to the clipboard after a retry, though it looks like a screenshot (likely a cold start; try again)", 3)
+                        ? ("no text found in the file copied to the clipboard after a retry (likely a cold start; try again)", 3)
                         : ("no text found in the file copied to the clipboard", 1)
                 }
             }
@@ -875,7 +885,7 @@ public enum CLI {
             }
             if read.status == .empty {
                 blank = read.retried
-                    ? ("no text found in the clipboard image after a retry, though it looks like a screenshot (likely a cold start; try again)", 3)
+                    ? ("no text found in the clipboard image after a retry (likely a cold start; try again)", 3)
                     : ("no text found in the clipboard image", 1)
             }
         } else {
