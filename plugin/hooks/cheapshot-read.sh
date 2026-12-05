@@ -19,12 +19,14 @@
 # "empty", retried false, text "", screenshot_like false or absent) or for a PDF result (a
 # whole-number .source.pages of 1 or more and no OCR status fields, on a .pdf name: both the
 # result shape and the file name must agree; an ambiguous result is denied like an unknown
-# status; CS-03). A screenshot
+# status; CS-03). An image
 # still blank after the cold-start retry, an unknown or malformed status, and any empty image
 # from a binary that does not report ocr_status (added in v0.6.0; it cannot tell a photo from a
-# failed read) are denied in every mode (NOV-160). Known limit: the binary only retries an image
-# that looks like a screenshot, so a photo or JPEG scan whose text Vision drops on a cold start
-# reads as "empty", retried false, screenshot_like false, and passes as pixels in every mode. A broken rules file named by $CHEAPSHOT_RULES
+# failed read) are denied in every mode (NOV-160). Known limit: the binary retries an image
+# that does not look like a screenshot only when its empty first pass took 3 s or more (CHE-34)
+# or the fast probe found text the pass missed (a thin read), so a photo or JPEG scan whose text
+# Vision drops on a faster pass that the probe misses too reads as "empty", retried false,
+# screenshot_like false, and passes as pixels in every mode. A broken rules file named by $CHEAPSHOT_RULES
 # denies in both modes: passing the pixels would skip the built-in redaction as well as the
 # custom rules. The same holds when the hook has no temp file to read the binary's error from
 # and CHEAPSHOT_RULES is set: any failed read is then denied (CHE-134). (A broken default
@@ -1077,7 +1079,8 @@ mask_upgrade="For a copy with its text blacked out, first update cheapshot (brew
 #                  absent (null is not absent: it denies; thin true means the fast probe saw
 #                  text, so it is unknown and denies too):
 #                  a photo or small image, the pixels are the content
-#   blank_retried  a screenshot-like image that still read empty after the retry: a likely OCR failure
+#   blank_retried  an image that still read empty after the retry (a screenshot, or since CHE-34
+#                  any image whose empty first pass was slow): a likely OCR failure
 #   legacy         neither field present: a binary without them (any build before v0.6.0's
 #                  cold-start retry, including dev builds that call themselves 0.6.0), which
 #                  cannot tell a photo from a failure
@@ -1171,7 +1174,7 @@ if [ -z "$text" ]; then
   extra=""
   case " $ocr " in
     *" blank_retried "*)
-      why="OCR read no text from $path even after a retry, though it looks like a screenshot (a likely OCR failure)" ;;
+      why="OCR read no text from $path even after a retry (a likely OCR failure)" ;;
     *" legacy "*)
       why="no text in $path; this cheapshot binary does not report ocr_status (added in v0.6.0), so it cannot say whether OCR failed"
       extra=" Or update to a cheapshot release that includes it (brew upgrade all-caps-dev/tap/cheapshot)." ;;

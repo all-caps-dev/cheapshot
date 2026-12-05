@@ -538,7 +538,7 @@ extension MaskTests {
     /// of the tail but specific enough that an unrelated failure does not pass. It says the read
     /// could not be confirmed, not that there was no text, because the gate also refuses when the
     /// warm passes saw clean text but produced no box (MaskGateTests).
-    static let blankMessage = "could not confirm a complete read of what looks like a screenshot"
+    static let blankMessage = "could not confirm a complete read of this image"
 
     /// Default output path, plain text: no copy in the scratch folder, no allow file at all,
     /// non-zero exit, the reason on stderr and nothing on stdout. On the old code this image was
