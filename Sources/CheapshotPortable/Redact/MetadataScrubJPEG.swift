@@ -16,7 +16,9 @@
 // at most 8 tables per run) and at most `maxDHTTables` times in the whole file, with no symbol
 // twice in one table; at most one DRI; at most `maxScans` scans. Frame and scan headers are
 // checked field by field (precision 8, 1 to 4 components, sampling 1 to 4, table ids 0 to 3,
-// scan selectors naming frame components, spectral and approximation values in range).
+// scan selectors naming frame components, and spectral and approximation values valid for the
+// frame type: baseline Ss 0, Se 63, Ah = Al = 0; progressive DC scans Se 0, AC scans one
+// component, refinement Al = Ah - 1, Ah and Al at most 13; CHE-425).
 // A JFIF APP0 is kept only straight after SOI, and an ICC APP2 only before the frame header and
 // only as one whole profile in a single chunk of at most `maxICCProfileBytes`
 // (`isOneICCProfile`); otherwise every ICC chunk is dropped.
@@ -99,10 +101,18 @@ public enum MetadataScrubJPEG {
     /// only what ImageIO writes. Input that will not parse always gives at least one violation
     /// (`.structure` for broken structure), never [].
     public static func check(_ data: Data) -> [Violation] {
+        check(data, keepingICC: true)
+    }
+
+    /// `check`, and with `keepingICC: false` the one whole ICC profile plain `check` accepts is a
+    /// violation too (`.segment` at its APP2), so empty means no APP2 at all: what
+    /// `strip(_:keepingICC: false)` leaves. For a reader of bytes that must already be
+    /// stripped that way, such as `FlatPDFCheck` reading a PDF's image bodies (CHE-416).
+    public static func check(_ data: Data, keepingICC: Bool) -> [Violation] {
         let bytes = [UInt8](data)
         var pieces: [Piece] = []
         var failure: ScrubError?
-        do { try walk(bytes, into: &pieces) } catch let error as ScrubError {
+        do { try walk(bytes, into: &pieces, keepingICC: keepingICC) } catch let error as ScrubError {
             failure = error
         } catch {
             failure = .malformed(offset: 0)   // walk only throws ScrubError; this keeps check total
@@ -150,8 +160,8 @@ public enum MetadataScrubJPEG {
 
     /// Walks the whole input, appending each piece as it is understood, and throws at the first
     /// thing outside the grammar. `pieces` is inout so `check` keeps what came before a throw.
-    /// `keepingICC: false` (strip only, never `check`) drops the ICC chunks even when they form one
-    /// profile.
+    /// `keepingICC: false` drops the ICC chunks even when they form one profile (strip and check
+    /// with that flag only; plain `check` keeps it true).
     static func walk(_ b: [UInt8], into pieces: inout [Piece], keepingICC: Bool = true) throws {
         guard b.count >= 2, b[0] == 0xFF, b[1] == 0xD8 else { throw ScrubError.notJPEG }
         pieces.append(Piece(range: 0..<2, marker: 0xD8, dropped: nil))
@@ -164,6 +174,7 @@ public enum MetadataScrubJPEG {
         var dhtTables = 0         // DHT tables defined in the whole file
         var restartIntervals = 0  // DRI segments seen; at most one per file
         var components: [UInt8] = []   // the frame's component ids, for checking scan selectors
+        var progressive = false        // the frame is SOF2; scan headers are checked against it
         var iccChunks: [ICCChunk] = []   // kept for now, judged as one profile at the frame header
 
         while true {
@@ -251,7 +262,9 @@ public enum MetadataScrubJPEG {
                 let ns = Int(payload.first ?? 0)
                 guard (1...4).contains(ns), length == 6 + 2 * ns else { throw ScrubError.malformed(offset: at) }
                 guard scans < maxScans else { throw ScrubError.malformed(offset: at) }
-                guard isValidScanHeader(payload, frameComponents: components) else { throw ScrubError.malformed(offset: at) }
+                guard isValidScanHeader(payload, frameComponents: components, progressive: progressive) else {
+                    throw ScrubError.malformed(offset: at)
+                }
                 let scanEnd = try endOfScan(b, from: end)
                 scans += 1
                 dhtRun = 0   // a new run: the next scan may use redefined Huffman tables
@@ -270,6 +283,7 @@ public enum MetadataScrubJPEG {
                 guard nf >= 1, length == 8 + 3 * nf else { throw ScrubError.malformed(offset: at) }
                 guard let ids = frameComponentIDs(payload) else { throw ScrubError.malformed(offset: at) }
                 components = ids
+                progressive = marker == 0xC2
                 pieces.append(Piece(range: at..<end, marker: marker, dropped: nil))
             }
             i = end
@@ -418,11 +432,15 @@ public enum MetadataScrubJPEG {
         return ids
     }
 
-    /// A scan header within range (the walk has already checked Ns is 1 to 4 and the length is
-    /// 6 + 2 * Ns). Each selector names a frame component, at most once per scan; the DC and AC
-    /// table ids Td and Ta are 0 to 3; Ss <= Se <= 63; Ah and Al are each 0 to 13.
-    /// Layout: Ns, then Ns x (Cs, Td<<4 | Ta), then Ss, Se, Ah<<4 | Al.
-    static func isValidScanHeader(_ p: ArraySlice<UInt8>, frameComponents: [UInt8]) -> Bool {
+    /// A scan header valid for its frame type (the walk has already checked Ns is 1 to 4 and the
+    /// length is 6 + 2 * Ns). Each selector names a frame component, at most once per scan; the DC
+    /// and AC table ids Td and Ta are 0 to 3. Then, per ITU-T T.81 (Table B.3, G.1.1.1) and the
+    /// checks libjpeg's decoder makes (CHE-425): baseline (SOF0) is Ss 0, Se 63, Ah = Al = 0.
+    /// Progressive (SOF2) has Ah and Al each 0 to 13; a DC scan (Ss 0) has Se 0; an AC scan
+    /// (Ss 1 to 63) has Ss <= Se <= 63 and exactly one component; a refinement scan (Ah not 0)
+    /// has Al = Ah - 1. Range checks alone let a two-component Ss = Se = 63, Ah = Al = 13 scan
+    /// through under SOF0. Layout: Ns, then Ns x (Cs, Td<<4 | Ta), then Ss, Se, Ah<<4 | Al.
+    static func isValidScanHeader(_ p: ArraySlice<UInt8>, frameComponents: [UInt8], progressive: Bool) -> Bool {
         let s = p.startIndex
         let ns = Int(p[s])
         var seen: [UInt8] = []
@@ -433,7 +451,10 @@ public enum MetadataScrubJPEG {
             seen.append(p[c])
         }
         let ss = p[s + 1 + 2 * ns], se = p[s + 2 + 2 * ns], approx = p[s + 3 + 2 * ns]
-        return ss <= se && se <= 63 && approx >> 4 <= 13 && approx & 0x0F <= 13
+        let ah = approx >> 4, al = approx & 0x0F
+        guard progressive else { return ss == 0 && se == 63 && approx == 0 }
+        guard ah <= 13, al <= 13, ah == 0 || al == ah - 1 else { return false }
+        return ss == 0 ? se == 0 : ss <= se && se <= 63 && ns == 1
     }
 
     static let jfifIdentifier: [UInt8] = Array("JFIF".utf8) + [0]

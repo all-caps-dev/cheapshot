@@ -1,5 +1,7 @@
 /** Pure argument builders. Each returns the argv the binary gets, so they are testable with no process. */
 
+import { randomUUID } from "node:crypto";
+
 export const PAGE_CAP = 20;
 
 export interface OcrInput {
@@ -55,10 +57,22 @@ export const ALL_RULES = "--all-rules";
 export const NO_TEXT_FILES = "--no-text-files";
 
 /** Every read the model asks for is tagged with where it came from (CHE-95), so the ledger can
- *  tell an MCP read from a Read hook saving. A binary from before the via field does not know the
- *  flag; runCheapshot then drops it and its value and runs the read once more (see run.ts). */
+ *  tell an MCP read from a Read hook saving. The page-count probe passes --no-ledger and writes no
+ *  line, so it carries none (CHE-271). A binary from before the via field does not know the flag;
+ *  runCheapshot then drops it and its value and runs the read once more (see run.ts), and the line
+ *  is written untagged, which the ledger counts as real savings. */
 export const VIA = "--via";
 export const VIA_MCP = [VIA, "mcp"] as const;
+
+/** Every read the model asks for is tagged with this server process's session id (CHE-230), so
+ *  its ledger lines can be grouped by session like the Read hook's. MCP over stdio is told no host
+ *  session id, so the id is minted once per server process: one id per server process, not per
+ *  conversation. A host that keeps one server for its whole lifetime puts every conversation under
+ *  the same id. Opaque to the binary. A binary from before the session tag
+ *  does not know the flag; runCheapshot then drops it and its value and runs the read once more. */
+export const SESSION = "--session";
+export const SESSION_ID: string = randomUUID();
+const SESSION_MCP = [SESSION, SESSION_ID] as const;
 
 const PAGES = /^(\d+)(?:-(\d+))?$/;
 
@@ -91,7 +105,7 @@ export function ocrArgs(input: OcrInput, env: NodeJS.ProcessEnv = process.env): 
   assertRawAllowed(input.raw, env);
   const hasPaths = Array.isArray(input.paths) && input.paths.length > 0;
   if (!hasPaths && !input.newest) throw new Error("cheapshot_ocr needs paths or newest");
-  const args = ["--json", ...VIA_MCP, ALL_RULES];
+  const args = ["--json", ...VIA_MCP, ...SESSION_MCP, ALL_RULES];
   if (input.raw) args.push("--raw");
   if (input.min_confidence !== undefined) args.push("--min-conf", String(input.min_confidence));
   if (input.pages !== undefined) {
@@ -121,7 +135,7 @@ export function ocrArgs(input: OcrInput, env: NodeJS.ProcessEnv = process.env): 
 export function videoArgs(input: VideoInput, env: NodeJS.ProcessEnv = process.env): string[] {
   assertRawAllowed(input.raw, env);
   assertNotOption("path", input.path);
-  const args = ["--json", ...VIA_MCP, ALL_RULES];
+  const args = ["--json", ...VIA_MCP, ...SESSION_MCP, ALL_RULES];
   if (input.raw) args.push("--raw");
   if (input.scene !== undefined) args.push("--scene", String(input.scene));
   if (input.max_frames !== undefined) args.push("--max-frames", String(input.max_frames));

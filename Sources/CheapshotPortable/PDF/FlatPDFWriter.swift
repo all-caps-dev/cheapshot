@@ -5,9 +5,9 @@
 // no /Info, /Metadata, /ID, annotations, forms, fonts, actions or object streams, so the PDF has
 // no text layer and no metadata. The same input always gives the same bytes.
 //
-// Fail closed: every page JPEG goes through MetadataScrubJPEG.strip first, so Exif, XMP and
-// thumbnails from the encoder never land in the PDF, and a JPEG the scrubber does not fully
-// understand is refused. Every page is checked before a byte is written, so a refusal never
+// Fail closed: every page JPEG goes through MetadataScrubJPEG.strip(keepingICC: false) first, so
+// Exif, XMP, thumbnails and any ICC profile from the encoder never land in the PDF (CHE-425), and
+// a JPEG the scrubber does not fully understand is refused. Every page is checked before a byte is written, so a refusal never
 // leaves a partial document.
 import Foundation
 
@@ -51,7 +51,10 @@ public enum FlatPDFWriter {
                 throw WriteError.invalidPageSize(page: index)
             }
             let clean: Data
-            do { clean = try MetadataScrubJPEG.strip(page.jpeg) } catch let e as MetadataScrubJPEG.ScrubError {
+            // keepingICC: false (CHE-425): the one whole ICC profile plain strip keeps is up to
+            // 8,192 bytes checked only for a size field and "acsp", so it would be a free channel
+            // into the PDF. The image is DeviceRGB or DeviceGray, so the profile was never used.
+            do { clean = try MetadataScrubJPEG.strip(page.jpeg, keepingICC: false) } catch let e as MetadataScrubJPEG.ScrubError {
                 throw WriteError.badJPEG(page: index, e)
             }
             guard let frame = frameHeader(clean) else { throw WriteError.badJPEG(page: index, .missingFrame) }
