@@ -5,7 +5,8 @@ name: iOS core
 # hand only, not on every push to main: each push run held a hosted macOS runner for about 35
 # minutes (358 runner-minutes on 2026-12-05 alone) that pull request CI needed, and the job gates
 # nothing. A failed scheduled run tests only the tip of main, so it does not name the commit
-# that broke it; bisect with workflow_dispatch. Until the 5 Simulator failures in CHE-497 are
+# that broke it. To bisect, push a temporary branch at each candidate commit and dispatch on it
+# (workflow_dispatch takes a branch or tag, not a SHA). Until the 5 Simulator failures in CHE-497 are
 # fixed every daily run is red, so a new iOS break looks the same as the old ones. GitHub's
 # default notification for a failed scheduled run goes to whoever last changed the cron line.
 # Run it by hand (workflow_dispatch) to check a change that touches iOS before or after merge.
