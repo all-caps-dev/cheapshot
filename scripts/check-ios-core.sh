@@ -7,7 +7,7 @@
 #
 # The Simulator is chosen on purpose and printed: the newest available iOS runtime that is 17 or
 # later (Core's iOS floor), and the first iPhone on it. The test run must report at least
-# MIN_TESTS executed tests, so a run that builds but runs nothing (a scheme or filter mistake)
+# MIN_TESTS tests run (executed less skipped), so a run that builds but runs nothing (a scheme or filter mistake)
 # fails instead of passing quietly. All golden cases run inside one method,
 # GoldenTests.testGoldenCases, which no count can see, so the log must also show it passed.
 #
