@@ -365,13 +365,32 @@ test("run: a run killed after the timeout still has its TMPDIR removed", async (
   assert.ok(!fs.existsSync(given), "a killed run's TMPDIR was left behind");
 });
 
-test("run: a failed spawn leaves no private TMPDIR behind", async () => {
+// Lists the cheapshot-mcp- folders that body leaves in a fresh TMPDIR of its own, so a run in
+// another test file or a real server on this machine cannot show up in the listing.
+async function leftInOwnTmp(body: () => Promise<void>): Promise<string[]> {
   const fs = await import("node:fs");
   const os = await import("node:os");
-  const before = new Set(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith("cheapshot-mcp-")));
-  process.env.CHEAPSHOT_BIN = path.dirname(fakeBin);   // a directory: EACCES on spawn
-  const r = await runCheapshot(["--version"]);
-  assert.equal(r.code, 1);
-  const after = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith("cheapshot-mcp-") && !before.has(n));
-  assert.deepEqual(after, []);
+  const own = fs.mkdtempSync(path.join(os.tmpdir(), "cs-mcp-own-"));
+  const saved = process.env.TMPDIR;
+  process.env.TMPDIR = own;   // os.tmpdir() reads TMPDIR on every call
+  try { await body(); } finally { if (saved === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = saved; }
+  return fs.readdirSync(own).filter((n) => n.startsWith("cheapshot-mcp-"));
+}
+
+test("run: a failed spawn leaves no private TMPDIR behind", async () => {
+  const left = await leftInOwnTmp(async () => {
+    process.env.CHEAPSHOT_BIN = path.dirname(fakeBin);   // a directory: EACCES on spawn
+    const r = await runCheapshot(["--version"]);
+    assert.equal(r.code, 1);
+  });
+  assert.deepEqual(left, []);
+});
+
+test("run: a spawn that throws at once leaves no private TMPDIR behind", async () => {
+  const left = await leftInOwnTmp(async () => {
+    process.env.CHEAPSHOT_BIN = fakeBin;
+    // Node refuses an argument with a NUL byte by throwing inside spawn(), before any event.
+    await assert.rejects(runCheapshot(["--json", "/tmp/a\u0000.png"]));
+  });
+  assert.deepEqual(left, []);
 });

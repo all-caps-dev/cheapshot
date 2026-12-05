@@ -1,4 +1,5 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcessByStdio } from "node:child_process";
+import type { Readable } from "node:stream";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -99,11 +100,15 @@ export const OLD_BINARY_LINE = unknownOptionLine(ALL_RULES);
  *  shuts the server down. SIGKILL, not SIGTERM: the server exits right after, so there is no time
  *  for a grace period and nothing left to collect, and a group that ignores SIGTERM would be orphaned. */
 const liveGroups = new Set<number>();
-/** The private TMPDIRs of runs still going (CHE-232), removed after their groups are killed. */
+/** The private TMPDIRs of runs still going (CHE-232), removed after their groups are killed. A
+ *  folder whose removal failed at the end of its run stays here, so the exit sweep tries again. */
 const liveTmps = new Set<string>();
+/** maxRetries: a dying ffmpeg can write one last frame while rmSync empties the folder, which
+ *  fails the final rmdir with ENOTEMPTY; rmSync retries that error itself. */
+const RM_TMP = { recursive: true, force: true, maxRetries: 3, retryDelay: 50 } as const;
 function stopLiveGroups(): void {
   for (const pid of liveGroups) { try { process.kill(-pid, "SIGKILL"); } catch { /* already exited */ } }
-  for (const dir of liveTmps) { try { rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ } }
+  for (const dir of liveTmps) { try { rmSync(dir, RM_TMP); } catch { /* best effort */ } }
 }
 process.on("exit", stopLiveGroups);
 // "exit" does not run when a signal kills the server, so stop the groups first, then exit with the
@@ -128,12 +133,16 @@ function runOnce(args: string[], timeoutMs: number, graceMs: number): Promise<Ru
     try { runTmp = mkdtempSync(join(tmpdir(), "cheapshot-mcp-")); liveTmps.add(runTmp); } catch { runTmp = undefined; }
     const removeRunTmp = () => {
       if (runTmp === undefined) return;
-      try { rmSync(runTmp, { recursive: true, force: true }); } catch { /* best effort */ }
-      liveTmps.delete(runTmp);
+      // Forget the folder only once it is gone; otherwise the exit sweep tries again.
+      try { rmSync(runTmp, RM_TMP); liveTmps.delete(runTmp); } catch { /* best effort */ }
       runTmp = undefined;
     };
     const env = runTmp === undefined ? process.env : { ...process.env, TMPDIR: runTmp };
-    const child = spawn(bin, args, { detached: true, stdio: ["ignore", "pipe", "pipe"], env });
+    let child: ChildProcessByStdio<null, Readable, Readable>;
+    // spawn() can throw before any event (an argument with a NUL byte), so no "error" or "close"
+    // handler would remove the folder.
+    try { child = spawn(bin, args, { detached: true, stdio: ["ignore", "pipe", "pipe"], env }); }
+    catch (error) { removeRunTmp(); throw error; }
     if (child.pid !== undefined) liveGroups.add(child.pid);
     const out: Buffer[] = [];
     const errOut: Buffer[] = [];
