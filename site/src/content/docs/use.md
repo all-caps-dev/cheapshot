@@ -151,7 +151,8 @@ The payload is one object: `version`, `results[]`, and the run totals
 
 `bbox` is `[minX, minY, maxX, maxY]` in image pixels, top left origin.
 `confidence` runs 0 to 1; lines under `--min-conf` (default `0.3`) are dropped,
-from `lines[]` and from `text` alike.
+from `lines[]` and from `text` alike. It is `null` when OCR gave a NaN or
+infinite score. A `bbox` with no usable edges reads `[0, 0, 0, 0]`.
 
 Image results can also carry four more fields:
 

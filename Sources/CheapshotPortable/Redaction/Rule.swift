@@ -39,6 +39,10 @@ public struct Rule: Sendable {
     /// theirs is lost to a token placed here first. A hit equal to one of the rule's own hits
     /// is skipped. Not validated.
     public let lateMatcher: (@Sendable (String) -> [NSRange])?
+    /// A hit may cover a `[NAME]` placeholder an earlier rule put in the text. When true, the
+    /// count of each placeholder a hit covers is taken back, so the report counts the one
+    /// token left in the text once (CHE-475).
+    public let absorbsPlaceholder: Bool
 
     public init(name: String, pattern: String,
                 options: NSRegularExpression.Options = [.caseInsensitive],
@@ -47,7 +51,8 @@ public struct Rule: Sendable {
                 replacesCaptureGroup: Bool = false,
                 matcher: (@Sendable (String) -> [NSRange])? = nil,
                 rescansValues: Bool = false,
-                lateMatcher: (@Sendable (String) -> [NSRange])? = nil) {
+                lateMatcher: (@Sendable (String) -> [NSRange])? = nil,
+                absorbsPlaceholder: Bool = false) {
         // The name is printed verbatim inside the `[NAME]` placeholder, so every Character that
         // is not an ASCII letter, digit, `_` or `-` becomes `_` (CHE-350): a newline in a name
         // split a redacted line, and with `--json` the line count and the text stopped matching.
@@ -60,6 +65,7 @@ public struct Rule: Sendable {
         self.pattern = pattern; self.options = options; self.validator = validator
         self.retryShorter = retryShorter; self.replacesCaptureGroup = replacesCaptureGroup
         self.matcher = matcher; self.rescansValues = rescansValues; self.lateMatcher = lateMatcher
+        self.absorbsPlaceholder = absorbsPlaceholder
     }
 
     /// True when `name` is non-empty and only ASCII letters, digits, `_` or `-`: a name that can
@@ -244,6 +250,14 @@ public struct Rule: Sendable {
         // tokens run to ~700 characters); its rules are in URLCreds.swift. Runs before EMAIL,
         // which would otherwise read "pass@host.com" as an address.
         Rule(name: "URL_CREDS", pattern: URLCreds.referencePattern, matcher: { URLCreds.ranges(in: $0) }),
+        // CHE-475: a Bearer token part of which an earlier rule already replaced
+        // (`[GITHUB_PAT]-tail`, `xy-[GITHUB_PAT]-tail`). Runs before the plain BEARER rule
+        // below, which stops at the `[` and left the rest in the clear. A linear scanner, as a
+        // regex for this shape overflowed ICU's stack on many glued placeholders; its rules
+        // are in BearerTail.swift. The swallowed placeholders' counts are taken back
+        // (`absorbsPlaceholder`): one token, one count.
+        Rule(name: "BEARER", pattern: BearerTail.referencePattern, matcher: { BearerTail.ranges(in: $0) },
+             absorbsPlaceholder: true),
         // `[ \t]+`, never `\s+`: a builtin that can cross a newline redacts a joined document
         // differently from the lines it was joined from, which changed the line count in the
         // `--json` line array and left the token in the clear there.

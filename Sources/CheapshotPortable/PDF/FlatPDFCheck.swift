@@ -5,16 +5,20 @@
 // and one DCTDecode image XObject. This check reads a PDF and lists every way it differs from that
 // shape in the ways that could carry data or behaviour (CLI parity plan, section 5.3):
 //   - a forbidden name anywhere outside image data: /Info, /Metadata, /Annots, /AcroForm,
-//     /EmbeddedFiles, /JavaScript, /OpenAction, /Font, /AA, /Encrypt. Names are compared after decoding
-//     #xx escapes, so /J#61vaScript is JavaScript, and #00 is a broken escape. Strings and
-//     comments are scanned too (fail closed: a false alarm costs a refused write, a miss leaks).
+//     /EmbeddedFiles, /JavaScript, /OpenAction, /Font, /AA, /Encrypt, and since CHE-416 /Outlines,
+//     /A, /URI, /Launch (an outline item has no /Type, and its /A action can open a URI or launch
+//     a file) and /ID (the writer writes no trailer /ID). Names are compared after decoding #xx
+//     escapes, so /J#61vaScript is JavaScript, and #00 is a broken escape. Strings and comments
+//     are scanned too, and a closed hex string is decoded and its bytes scanned the same way, so
+//     <2F496E666F> is /Info (fail closed: a false alarm costs a refused write, a miss leaks).
 //   - any literal string, and an unclosed hex string or one with a character that is not a hex
 //     digit. The writer writes no strings, and a literal string may span any bytes, whole
 //     objects included, which would hide them from the structure walk.
 //   - any object stream (/ObjStm), whose compressed objects a byte scan cannot see.
 //   - a /Type outside the writer's list, a /Subtype other than /Image.
 //   - a stream with a filter, except one /DCTDecode on an image XObject, or any /FFilter. A
-//     compressed content stream could hold anything.
+//     compressed content stream could hold anything. A stream object must be exactly one
+//     dictionary, so a second dictionary (or anything else) before "stream" counts as filtered.
 //   - an inline image (BI, ID or EI) in an unfiltered stream: it could carry raw or compressed
 //     pixels, with any filter, inside the page's own content stream.
 //   - a stream /Length that is missing, indirect, given twice, runs past the file or is not
@@ -23,9 +27,13 @@
 //     bad stream is still name-scanned.
 //   - a page with no /MediaBox, or one that is not [0 0 w h] with w and h inside the writer's
 //     page side range.
-//   - a file with no catalog, no page, or no %%EOF at its end (a header alone, a cut file).
-//   - an image XObject body that does not start FF D8 and end FF D9: it is flagged and
-//     name-scanned instead of skipped.
+//   - a file with no catalog, no page, or no %%EOF at its end (a header alone, a cut file). The
+//     catalog and the page are an object's own top-level /Type, never a nested one. When the walk
+//     reads the whole file, it must also end with xref, trailer, startxref and one number before
+//     %%EOF (the startxref offset itself is not checked).
+//   - an image XObject body that MetadataScrubJPEG.check(keepingICC: false) does not pass: an
+//     Exif, XMP or comment segment, an ICC profile, or bytes it cannot parse. It is flagged and
+//     name-scanned instead of skipped. The entropy-coded scan data is still not inspected.
 //
 // Stream and page checks read only the object's own top-level dictionary entries, so a nested
 // dictionary (/X << /Type /XObject /Subtype /Image >>) cannot make a stream count as an image,
@@ -33,15 +41,16 @@
 //
 // Limits. It checks the writer's own output before publishing; it is not a validator for PDFs
 // from elsewhere. Names are a denylist: an extra object, an extra unfiltered stream or a key not
-// on the list (/Outlines, /URI) passes. It trusts the xref table and does not check that it
-// points outside image bodies. It does not prove the file renders; PDFKit round trips do that on
+// on the list (/Names, /Dests) passes. It trusts the xref table and the startxref offset and does
+// not check that they point outside image bodies. It does not prove the file renders; PDFKit round trips do that on
 // macOS.
 import Foundation
 
 public enum FlatPDFCheck {
     /// Names that must not appear anywhere outside image data.
     public static let forbiddenNames = ["Info", "Metadata", "Annots", "AcroForm", "EmbeddedFiles",
-                                        "JavaScript", "OpenAction", "Font", "AA", "Encrypt"]
+                                        "JavaScript", "OpenAction", "Font", "AA", "Encrypt",
+                                        "Outlines", "A", "URI", "Launch", "ID"]
     /// The only /Type values FlatPDFWriter writes.
     public static let allowedTypes: Set<String> = ["Catalog", "Pages", "Page", "XObject"]
 
@@ -76,7 +85,7 @@ public enum FlatPDFCheck {
             case .badMediaBox: return "page media box missing or out of range"
             case .malformedString: return "literal string or broken hex string"
             case .inlineImage: return "inline image in a content stream"
-            case .incomplete: return "file incomplete: catalog, page or end marker missing"
+            case .incomplete: return "file incomplete: catalog, page, trailer or end marker missing"
             }
         }
 
@@ -93,9 +102,9 @@ public enum FlatPDFCheck {
         var found: [Violation] = []
         func add(_ v: Violation) { if !found.contains(v) { found.append(v) } }
 
-        let (skip, types) = walk(b, add)
+        let (skip, types, tailOK) = walk(b, add)
         scanNames(b, skipping: skip, add)
-        if !types.contains("Catalog") || !types.contains("Page") || !endsWithEOF(b) { add(.incomplete) }
+        if !types.contains("Catalog") || !types.contains("Page") || !tailOK || !endsWithEOF(b) { add(.incomplete) }
         return found
     }
 
@@ -131,20 +140,43 @@ public enum FlatPDFCheck {
     }
 
     /// Walks the objects, checks types, streams and media boxes, and returns the byte ranges of
-    /// image data the name scan must skip, and every direct /Type value seen. Stops at the first
-    /// bad stream length or broken string.
-    static func walk(_ b: [UInt8], _ add: (Violation) -> Void) -> (skip: [Range<Int>], types: Set<String>) {
+    /// image data the name scan must skip, each object's own top-level /Type, and whether the
+    /// file ends with the xref, trailer, startxref tail. Stops at the first bad stream length or
+    /// broken string; the tail then counts as seen, and the %%EOF check alone judges the end.
+    static func walk(_ b: [UInt8], _ add: (Violation) -> Void) -> (skip: [Range<Int>], types: Set<String>, tailOK: Bool) {
         var skip: [Range<Int>] = []
         var types: Set<String> = []
         var objectTokens: [Token] = []   // tokens since the last "obj"
         var i = 0
         var previous: Token?
         var hadStream = false   // this object already had its stream
+        // CHE-416: the tail, as a small state machine over the last tokens: 1 after "xref", 2 after
+        // "trailer", 3 after "startxref", 4 after its number. Only 4 at the end is a finished file.
+        var tail = 0
+        // Only an object's own top-level /Type counts toward "has a catalog and a page" (CHE-416):
+        // a nested << /Type /Page >> inside the catalog is not a page.
+        // Tokens count only inside an object opened by "obj": the trailer dictionary's /Type is
+        // not a page or a catalog (pre-push review).
+        var inObject = false
+        func endObject() {
+            guard inObject else { return }
+            if let type = ownType(objectTokens) { types.insert(type) }
+            if pageLacksGoodMediaBox(objectTokens) { add(.badMediaBox) }
+        }
         while let (token, next) = nextToken(b, from: i) {
             i = next
             if token == .badString {
                 add(.malformedString)
-                return (skip, types)   // the rest is name-scanned whole
+                endObject()
+                return (skip, types, true)   // the rest is name-scanned whole
+            }
+            switch (token, tail) {
+            case (.word("xref"), _): tail = 1
+            case (.word("trailer"), 1): tail = 2
+            case (.word("startxref"), 2): tail = 3
+            case (.word(let w), 3) where !w.isEmpty && w.count <= 20 && w.allSatisfy({ $0.isASCII && $0.isNumber }): tail = 4
+            case (_, 3), (_, 4), (.word("obj"), _), (.word("endobj"), _), (.word("stream"), _): tail = 0
+            default: break
             }
             // Types and subtypes, wherever they appear.
             // Types and subtypes must be direct names the check can read: a reference ("7 0 R")
@@ -154,7 +186,6 @@ public enum FlatPDFCheck {
                 switch token {
                 case .name(let value?):
                     if key == "Type" {
-                        types.insert(value)
                         if value == "ObjStm" { add(.objectStream) }
                         else if !allowedTypes.contains(value) { add(.disallowedType(value)) }
                     } else if value != "Image" {
@@ -169,21 +200,31 @@ public enum FlatPDFCheck {
             switch word {
             case "obj", "endobj":
                 // Check the object that just ended, also when its endobj is missing.
-                if pageLacksGoodMediaBox(objectTokens) { add(.badMediaBox) }
+                endObject()
                 objectTokens = []
                 hadStream = false
+                inObject = word == "obj"
+            case "xref", "trailer":
+                // The tail is not an object: close any object left open and stop counting.
+                endObject()
+                objectTokens = []
+                hadStream = false
+                inObject = false
             case "stream":
                 // One stream per object: a second one would reuse this dictionary and its skip.
                 guard !hadStream, let body = streamBody(b, after: i, dictionary: objectTokens) else {
                     add(.badStreamLength)
-                    return (skip, types)   // the rest is name-scanned whole
+                    endObject()
+                    return (skip, types, true)   // the rest is name-scanned whole
                 }
                 hadStream = true
                 let data = b[body.data]
                 switch streamKind(objectTokens) {
                 case .image:
-                    // The dictionary alone does not buy a skip: the body must look like a JPEG.
-                    if data.starts(with: [0xFF, 0xD8]), data.count >= 4, data.suffix(2).elementsEqual([0xFF, 0xD9]) {
+                    // The dictionary alone does not buy a skip: the body must be a JPEG the
+                    // scrubber passes with no ICC profile, as FlatPDFWriter writes it (CHE-416).
+                    // FF D8 ... FF D9 alone let an Exif APP1 or a comment ride inside.
+                    if MetadataScrubJPEG.check(Data(data), keepingICC: false).isEmpty {
                         skip.append(body.data)
                     } else {
                         add(.badImageData)   // and the name scan reads it
@@ -200,8 +241,20 @@ public enum FlatPDFCheck {
                 objectTokens.append(token)
             }
         }
-        if pageLacksGoodMediaBox(objectTokens) { add(.badMediaBox) }   // a page cut off at the end
-        return (skip, types)
+        endObject()   // a page cut off at the end
+        return (skip, types, tail == 4)
+    }
+
+    /// An object's own /Type: exactly one top-level /Type entry whose value is one direct name.
+    /// The object must be exactly one dictionary, as in `streamKind`: a dictionary inside an
+    /// array, or after or before another token, is not the object's own (CHE-416 bot review).
+    /// A real stream reaches here holding only its dictionary, since `walk` skips the body.
+    static func ownType(_ tokens: [Token]) -> String? {
+        guard tokens.first == .dictOpen, valueEnd(tokens, from: 0) == tokens.count,
+              let e = entries(tokens) else { return nil }
+        let t = e.filter { $0.key == "Type" }
+        guard t.count == 1, t[0].value.count == 1, case .name(let value?)? = t[0].value.first else { return nil }
+        return value
     }
 
     /// The next token from `i`, and the index after it. Nil at the end of the data.
@@ -271,8 +324,11 @@ public enum FlatPDFCheck {
 
     /// An image XObject with exactly one /DCTDecode filter is image data; a stream with no filter
     /// is plain; anything else is filtered. Only the top-level entries count, except /FFilter
-    /// (a filter for an external file), which marks the stream filtered wherever it is.
+    /// (a filter for an external file), which marks the stream filtered wherever it is. The
+    /// object must be exactly one dictionary before "stream" (CHE-416): `entries` reads only the
+    /// first, so a second one declaring /Filter /FlateDecode would otherwise go unread.
     static func streamKind(_ dictionary: [Token]) -> StreamKind {
+        guard dictionary.first == .dictOpen, valueEnd(dictionary, from: 0) == dictionary.count else { return .filtered }
         guard !dictionary.contains(.name("FFilter")), let e = entries(dictionary) else { return .filtered }
         func only(_ key: String) -> [Token]? {
             let m = e.filter { $0.key == key }
@@ -360,7 +416,9 @@ public enum FlatPDFCheck {
 
     // MARK: - Name scan
 
-    /// Every name outside the skipped ranges, decoded, checked against the forbidden list.
+    /// Every name outside the skipped ranges, decoded, checked against the forbidden list. A
+    /// closed hex string is decoded and its bytes scanned the same way (CHE-416), so a name
+    /// spelled in hex is still a name. Each decode halves the bytes, so the work stays linear.
     static func scanNames(_ b: [UInt8], skipping skip: [Range<Int>], _ add: (Violation) -> Void) {
         let ranges = skip.sorted { $0.lowerBound < $1.lowerBound }
         var r = 0
@@ -369,9 +427,29 @@ public enum FlatPDFCheck {
             if r < ranges.count, i >= ranges[r].lowerBound {
                 i = max(i, ranges[r].upperBound); r += 1; continue
             }
-            guard b[i] == 0x2F else { i += 1; continue }
-            // A name never runs into image data: cut it at the next skipped range.
+            // A name or hex string never runs into image data: cut it at the next skipped range.
             let limit = r < ranges.count ? ranges[r].lowerBound : b.count
+            if b[i] == 0x3C {   // <
+                if i + 1 < limit, b[i + 1] == 0x3C { i += 2; continue }   // << opens a dictionary
+                // Hex digits and white space up to >. Anything else stops the read, and the scan
+                // carries on from that byte, so a / there is still read as a name.
+                var nibbles: [UInt8] = []
+                var j = i + 1
+                while j < limit {
+                    if let d = hex(b[j]) { nibbles.append(d) } else if !isWhite(b[j]) { break }
+                    j += 1
+                }
+                if j < limit, b[j] == 0x3E {
+                    if nibbles.count % 2 == 1 { nibbles.append(0) }   // an odd last digit is followed by 0
+                    let decoded = stride(from: 0, to: nibbles.count, by: 2).map { nibbles[$0] << 4 | nibbles[$0 + 1] }
+                    scanNames(decoded, skipping: [], add)
+                    i = j + 1
+                } else {
+                    i = j
+                }
+                continue
+            }
+            guard b[i] == 0x2F else { i += 1; continue }
             let (name, end) = readName(b, from: i + 1, end: limit)
             if let name {
                 if forbiddenNames.contains(name) { add(.forbiddenName(name)) }
