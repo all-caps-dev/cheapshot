@@ -1000,19 +1000,30 @@ extension Redactor {
         let haystacks = before.map { Array($0.unicodeScalars) }
         var known = Set<[Unicode.Scalar]>()
         for h in haystacks { for w in words(h) { known.insert(w.word) } }
+        // Every run of n scalars (4 to 8) of the hidden texts, built once per length a word asks
+        // for, and each word's answer kept: linear in the hidden texts and the words (Fable review).
+        var hiddenWindows: [Int: Set<[Unicode.Scalar]>] = [:]
+        var holds: [[Unicode.Scalar]: Bool] = [:]
         /// Whether `w` holds `min(8, w.count)` scalars in a row that a hidden text holds.
         func holdsHidden(_ w: [Unicode.Scalar]) -> Bool {
+            if let known = holds[w] { return known }
             let n = min(Self.shownPieceLimit, w.count)
             guard n >= 4 else { return false }
-            let windows = (0...(w.count - n)).map { Array(w[$0..<($0 + n)]) }
-            return Self.containsEach(windows, in: hidden).contains(true)
+            if hiddenWindows[n] == nil {
+                var set = Set<[Unicode.Scalar]>()
+                for h in hidden where h.count >= n { for i in 0...(h.count - n) { set.insert(Array(h[i..<(i + n)])) } }
+                hiddenWindows[n] = set
+            }
+            let answer = (0...(w.count - n)).contains { hiddenWindows[n]!.contains(Array(w[$0..<($0 + n)])) }
+            holds[w] = answer
+            return answer
         }
         let sourceHaystacks = source.map { Array($0.unicodeScalars) }
-        var sourceKnown = Set<[Unicode.Scalar]>()
-        for h in sourceHaystacks { for w in words(h) where !holdsHidden(w.word) { sourceKnown.insert(w.word) } }
+        var sourceWords = Set<[Unicode.Scalar]>()
+        for h in sourceHaystacks { for w in words(h) { sourceWords.insert(w.word) } }
         var glued: [[Unicode.Scalar]] = []
         for w in words(Array(text.unicodeScalars)) where w.word.count >= 4 && !known.contains(w.word) {
-            if sourceKnown.contains(w.word) { continue }
+            if sourceWords.contains(w.word) && !holdsHidden(w.word) { continue }
             guard w.glued else { return false }
             glued.append(w.word)
         }
