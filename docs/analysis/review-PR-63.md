@@ -34,7 +34,9 @@ assertion skipped on the Simulator is the timing one.
 
 Later commits touched this file without changing the limit logic: `d9ac040d` and `cce23a9f` added shapes to
 this test's list, `905f6fa9` reworded a comment in another test, and `16911e93` and `2f201d00`
-appended new tests.
+appended new tests. The F3-era quadratic shapes that took 10 to 16 s are still
+in the list (`:165-169` at `6a1a96d3`, now `:167-171`), so the test still exercises the same shapes
+it did at the commit.
 
 ## Correctness risks
 
