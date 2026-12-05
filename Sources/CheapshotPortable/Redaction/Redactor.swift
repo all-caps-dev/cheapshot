@@ -563,14 +563,16 @@ public struct Redactor {
         a.widened ? (text as NSString).substring(with: ns) : String(text[a.range])
     }
 
-    /// Swift: sorted spans (by start) with every run of overlapping spans joined into one, so
+    /// Swift: `spans` sorted by start, with every run of overlapping spans joined into one, so
     /// two hits that widened into each other (``characterAligned(_:in:)``) are one replace, never
-    /// two that overlap. Spans that only touch stay apart, so spans that never widened come back
-    /// as they went in.
+    /// two that overlap. Spans that only touch stay apart, so sorted spans that never widened come
+    /// back as they went in. The input may be in any order: a custom `Rule.matcher` can hand
+    /// spans back unsorted, and joining them unsorted folded an earlier span into a later one and
+    /// lost it (CHE-329). Regex hits arrive sorted already, so the sort leaves them as they are.
     static func joiningOverlaps(_ spans: [Range<String.Index>]) -> [Range<String.Index>] {
         var out: [Range<String.Index>] = []
         out.reserveCapacity(spans.count)
-        for r in spans {
+        for r in spans.sorted(by: { $0.lowerBound < $1.lowerBound }) {
             if let last = out.last, r.lowerBound < last.upperBound {
                 out[out.count - 1] = last.lowerBound..<max(last.upperBound, r.upperBound)
             } else {

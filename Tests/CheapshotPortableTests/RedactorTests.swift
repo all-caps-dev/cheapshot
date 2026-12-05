@@ -694,6 +694,70 @@ final class RedactorTests: XCTestCase {
         XCTAssertEqual(Redactor(rules: [mark]).redact("cafe\u{301} ok").text, "caf[M] ok")
     }
 
+    /// CHE-329: a custom `Rule.matcher` may hand back spans out of order. Joining assumed sorted
+    /// spans, so an earlier span that came second was folded into the later one and lost: its
+    /// text was shown. Every span is replaced, and unsorted spans that overlap still join.
+    func testMatcherSpansOutOfOrderAreAllReplaced() {
+        let apart = Rule(name: "M", pattern: "(matcher)", matcher: { _ in
+            [NSRange(location: 10, length: 3), NSRange(location: 0, length: 3)]
+        })
+        let out = Redactor(rules: [apart]).redact("abc def g xyz end")
+        XCTAssertEqual(out.text, "[M] def g [M] end")
+        XCTAssertEqual(out.report.counts, ["M": 2])
+        let overlapping = Rule(name: "M", pattern: "(matcher)", matcher: { _ in
+            [NSRange(location: 4, length: 4), NSRange(location: 0, length: 6)]
+        })
+        let joined = Redactor(rules: [overlapping]).redact("abcdefgh ij")
+        XCTAssertEqual(joined.text, "[M] ij")
+        XCTAssertEqual(joined.report.counts, ["M": 1])
+        // A validator that refuses one span drops only that one.
+        let picky = Rule(name: "M", pattern: "(matcher)", validator: { $0 != "def" }, matcher: { _ in
+            [NSRange(location: 8, length: 3), NSRange(location: 4, length: 3), NSRange(location: 0, length: 3)]
+        })
+        XCTAssertEqual(Redactor(rules: [picky]).redact("abc def ghi").text, "[M] def [M]")
+    }
+
+    /// CHE-329: the CHE-243 widening cases above are pinned on the helper; these run them through
+    /// a rule, so the redactor's own path (regex and matcher) takes the whole Character too.
+    func testRuleHitsInsideACharacterWidenThroughTheRedactor() {
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"
+        func one(_ pattern: String, _ text: String) -> String {
+            Redactor(rules: [Rule(name: "R", pattern: pattern, options: [])]).redact(text).text
+        }
+        // A hit that ends on the CR of a CRLF takes the LF too, so the lines join.
+        XCTAssertEqual(one("tok\r", "a tok\r\nb"), "a [R]b")
+        // A hit that starts on the LF takes the CR.
+        XCTAssertEqual(one("\nb", "a\r\nb c"), "a[R] c")
+        // One person of a ZWJ family takes the whole family.
+        XCTAssertEqual(one("\u{1F468}", "x" + family + "y"), "x[R]y")
+        // The ZWJ alone takes the whole family.
+        XCTAssertEqual(one("\u{200D}", "x" + family + "y"), "x[R]y")
+        // Half a flag takes that flag, not its neighbour.
+        XCTAssertEqual(one("\u{1F1EB}", "\u{1F1FA}\u{1F1F8}\u{1F1EB}\u{1F1F7}"), "\u{1F1FA}\u{1F1F8}[R]")
+        // Half a surrogate pair, which only a matcher can hand back, takes the pair.
+        let half = Rule(name: "R", pattern: "(matcher)", matcher: { s in
+            let at = (s as NSString).range(of: "\u{1F511}", options: .literal)
+            return at.location == NSNotFound ? [] : [NSRange(location: at.location + 1, length: 1)]
+        })
+        let out = Redactor(rules: [half]).redact("key \u{1F511} here")
+        XCTAssertEqual(out.text, "key [R] here")
+        XCTAssertEqual(out.report.counts, ["R": 1])
+    }
+
+    /// CHE-329: `retryShorter` with a match that starts inside a Character (on a combining mark
+    /// after its base letter). The shorter prefix is measured from the hit as found, then
+    /// widened, so the base letter goes and the dropped tail stays.
+    func testRetryShorterWithAMatchStartingInsideACharacter() {
+        let even: @Sendable (String) -> Bool = { $0.filter(\.isNumber).count % 2 == 0 }
+        let retry = Rule(name: "N", pattern: "\u{301}\\d+(?: \\d+)*", options: [], validator: even, retryShorter: true)
+        let out = Redactor(rules: [retry]).redact("x e\u{301}12 34 5")
+        XCTAssertEqual(out.text, "x [N] 5")
+        XCTAssertEqual(out.report.counts, ["N": 1])
+        // No valid prefix: nothing goes, the Character included.
+        let none = "x e\u{301}123 y"
+        XCTAssertEqual(Redactor(rules: [retry]).redact(none).text, none)
+    }
+
     /// CHE-243 review: a Character has no length limit (a letter can carry any number of
     /// combining marks). Widening walked it one UTF-16 unit at a time, with a boundary check that
     /// rescans the cluster each step, so one hit before 16,000 marks took 15.9 s on Linux. Each
