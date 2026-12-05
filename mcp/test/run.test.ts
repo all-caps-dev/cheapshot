@@ -259,3 +259,185 @@ test("run: a timed-out binary that ignores SIGTERM is killed after the grace per
     delete process.env.FAKE_TERM_IGNORE;
   }
 });
+
+// CHE-95: a binary from before the via field rejects --via with exactly "unknown option --via".
+// runCheapshot drops the flag and its value together and runs the read once more; the ledger line
+// then has no via, as before. Any other refusal of --via is returned as it is (fails closed).
+test("run: a binary without --via is retried once without the flag and its value", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "cs-mcp-")), "argv.log");
+  process.env.FAKE_LOG = log;
+  process.env.FAKE_NOVIA = "1";
+  try {
+    const r = await runCheapshot(["--json", "--via", "mcp", "--all-rules", "/tmp/shot.png"]);
+    assert.equal(r.code, 0);
+    assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"),
+      ["--json --via mcp --all-rules /tmp/shot.png", "--json --all-rules /tmp/shot.png"]);
+    fs.writeFileSync(log, "");
+    process.env.FAKE_OLD = "1";
+    const r2 = await runCheapshot(["--json", "--via", "mcp", "--all-rules", "/tmp/shot.png"]);
+    assert.equal(r2.code, 0);
+    assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n").pop(), "--json /tmp/shot.png");
+  } finally {
+    delete process.env.FAKE_LOG;
+    delete process.env.FAKE_NOVIA;
+    delete process.env.FAKE_OLD;
+  }
+});
+
+test("run: --via refused any other way is not retried", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "cs-mcp-")), "argv.log");
+  process.env.FAKE_LOG = log;
+  process.env.FAKE_EXIT = "2";
+  process.env.FAKE_STDERR = "cheapshot: --via takes read_hook, prompt_hook, mcp, cli: mcp";
+  try {
+    const r = await runCheapshot(["--json", "--via", "mcp", "--all-rules", "/tmp/shot.png"]);
+    assert.equal(r.code, 2);
+    assert.equal(fs.readFileSync(log, "utf8").trim().split("\n").length, 1);
+  } finally {
+    delete process.env.FAKE_LOG;
+    delete process.env.FAKE_EXIT;
+    delete process.env.FAKE_STDERR;
+  }
+});
+
+// CHE-230: a binary from before the ledger session tag rejects --session with exactly "unknown
+// option --session". The read is the same without it, so runCheapshot drops the flag and its value
+// and runs the read once more; the ledger line then has no session, as before.
+test("run: a binary without --session is retried once without the flag and its value", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "cs-mcp-")), "argv.log");
+  process.env.FAKE_LOG = log;
+  process.env.FAKE_NOSESSION = "1";
+  try {
+    const r = await runCheapshot(["--json", "--via", "mcp", "--session", "abc", "--all-rules", "/tmp/shot.png"]);
+    assert.equal(r.code, 0);
+    assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"),
+      ["--json --via mcp --session abc --all-rules /tmp/shot.png", "--json --via mcp --all-rules /tmp/shot.png"]);
+  } finally {
+    delete process.env.FAKE_LOG;
+    delete process.env.FAKE_NOSESSION;
+  }
+});
+
+// CHE-232: each run gets its own TMPDIR, a fresh private folder the server made, and the server
+// removes it once the run is over, however it ended. A binary stopped by SIGKILL after a timeout
+// cannot clean up its ffmpeg frames itself, so the cleanup has to live in the server.
+async function tmpdirFake(body: string): Promise<{ bin: string; seen: string; dir: string }> {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cs-mcp-tmp-"));
+  const seen = path.join(dir, "tmpdir.txt");
+  const bin = path.join(dir, "cheapshot");
+  // A stand-in binary: records the TMPDIR it was given, leaves a "frame" there, then runs body.
+  fs.writeFileSync(bin, `#!/bin/sh\nprintf '%s' "$TMPDIR" > '${seen}'\nmkdir -p "$TMPDIR/cheapshot-frames"\n: > "$TMPDIR/cheapshot-frames/f_00001.jpg"\n${body}\n`, { mode: 0o755 });
+  return { bin, seen, dir };
+}
+
+test("run: each run gets a private TMPDIR that is removed when the run ends", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const { bin, seen } = await tmpdirFake(`printf '{"results":[]}'`);
+  process.env.CHEAPSHOT_BIN = bin;
+  const r = await runCheapshot(["--json", "/tmp/shot.png"]);
+  assert.equal(r.code, 0);
+  const given = fs.readFileSync(seen, "utf8");
+  assert.ok(given.length > 0, "the run was given no TMPDIR");
+  assert.notEqual(path.resolve(given), path.resolve(os.tmpdir()), "the run got the shared temp folder, not its own");
+  assert.equal(path.dirname(path.resolve(given)), path.resolve(os.tmpdir()), "the private folder is not under the temp folder");
+  assert.ok(!fs.existsSync(given), "the run's TMPDIR was left behind");
+});
+
+test("run: a run killed after the timeout still has its TMPDIR removed", async () => {
+  const fs = await import("node:fs");
+  // Ignores SIGTERM, like a binary stuck in a call, so only the SIGKILL after the grace ends it.
+  const { bin, seen } = await tmpdirFake(`trap '' TERM\nsleep 5`);
+  process.env.CHEAPSHOT_BIN = bin;
+  const r = await runCheapshot(["--json", "/tmp/shot.png"], 300, 300);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /timed out/);
+  const given = fs.readFileSync(seen, "utf8");
+  assert.ok(given.length > 0);
+  assert.ok(!fs.existsSync(given), "a killed run's TMPDIR was left behind");
+});
+
+test("run: a child that outlives a timed-out binary is killed before its TMPDIR is removed", async () => {
+  const fs = await import("node:fs");
+  // Like ffmpeg after cheapshot dies: the child ignores SIGTERM, its output goes elsewhere so it does
+  // not hold "close" back, and it keeps writing frames. The binary itself exits at once on SIGTERM.
+  const { bin, seen, dir } = await tmpdirFake(
+    `( trap '' TERM; i=0; while :; do i=$((i+1)); true > "$TMPDIR/cheapshot-frames/f_$i.jpg" 2>/dev/null; sleep 0.01; done ) >/dev/null 2>&1 &\necho $! > "$(dirname "$0")/child.pid"\ntrap 'exit 0' TERM\nsleep 5 & wait`);
+  process.env.CHEAPSHOT_BIN = bin;
+  const r = await runCheapshot(["--json", "/tmp/shot.png"], 300, 2000);
+  assert.equal(r.code, 1);
+  const given = fs.readFileSync(seen, "utf8");
+  const pid = Number(fs.readFileSync(path.join(dir, "child.pid"), "utf8").trim());
+  await new Promise((done) => setTimeout(done, 100));
+  // kill(pid, 0) also succeeds on a zombie, which a container whose PID 1 never reaps can leave,
+  // so read the process state and count a zombie (Z) or a missing process as gone.
+  const { execFileSync } = await import("node:child_process");
+  let stat = "";
+  try { stat = execFileSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).trim(); }
+  catch { try { process.kill(pid, 0); stat = "?"; } catch { stat = ""; } }   // ps failed: fall back to kill(pid, 0)
+  const alive = stat.length > 0 && !stat.startsWith("Z");
+  if (alive) { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } }
+  assert.equal(alive, false, "the child kept running after the run ended");
+  assert.ok(!fs.existsSync(given), "the run's TMPDIR was left behind");
+});
+
+test("run: a child that outlives a binary that crashed on its own is killed before its TMPDIR is removed", async () => {
+  const fs = await import("node:fs");
+  // cheapshot exits 1 partway through a video with no timeout; its ffmpeg-like child keeps writing.
+  const { bin, seen, dir } = await tmpdirFake(
+    `( trap '' TERM; i=0; while :; do i=$((i+1)); true > "$TMPDIR/cheapshot-frames/f_$i.jpg" 2>/dev/null; sleep 0.01; done ) >/dev/null 2>&1 &\necho $! > "$(dirname "$0")/child.pid"\nsleep 0.1\nexit 1`);
+  process.env.CHEAPSHOT_BIN = bin;
+  const r = await runCheapshot(["--json", "/tmp/shot.png"]);
+  assert.equal(r.code, 1);
+  const given = fs.readFileSync(seen, "utf8");
+  const pid = Number(fs.readFileSync(path.join(dir, "child.pid"), "utf8").trim());
+  await new Promise((done) => setTimeout(done, 100));
+  // kill(pid, 0) also succeeds on a zombie, which a container whose PID 1 never reaps can leave,
+  // so read the process state and count a zombie (Z) or a missing process as gone.
+  const { execFileSync } = await import("node:child_process");
+  let stat = "";
+  try { stat = execFileSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).trim(); }
+  catch { try { process.kill(pid, 0); stat = "?"; } catch { stat = ""; } }   // ps failed: fall back to kill(pid, 0)
+  const alive = stat.length > 0 && !stat.startsWith("Z");
+  if (alive) { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } }
+  assert.equal(alive, false, "the child kept running after the run ended");
+  assert.ok(!fs.existsSync(given), "the run's TMPDIR was left behind");
+});
+
+// Lists the cheapshot-mcp- folders that body leaves in a fresh TMPDIR of its own, so a run in
+// another test file or a real server on this machine cannot show up in the listing.
+async function leftInOwnTmp(body: () => Promise<void>): Promise<string[]> {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const own = fs.mkdtempSync(path.join(os.tmpdir(), "cs-mcp-own-"));
+  const saved = process.env.TMPDIR;
+  process.env.TMPDIR = own;   // os.tmpdir() reads TMPDIR on every call
+  try { await body(); } finally { if (saved === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = saved; }
+  return fs.readdirSync(own).filter((n) => n.startsWith("cheapshot-mcp-"));
+}
+
+test("run: a failed spawn leaves no private TMPDIR behind", async () => {
+  const left = await leftInOwnTmp(async () => {
+    process.env.CHEAPSHOT_BIN = path.dirname(fakeBin);   // a directory: EACCES on spawn
+    const r = await runCheapshot(["--version"]);
+    assert.equal(r.code, 1);
+  });
+  assert.deepEqual(left, []);
+});
+
+test("run: a spawn that throws at once leaves no private TMPDIR behind", async () => {
+  const left = await leftInOwnTmp(async () => {
+    process.env.CHEAPSHOT_BIN = fakeBin;
+    // Node refuses an argument with a NUL byte by throwing inside spawn(), before any event.
+    await assert.rejects(runCheapshot(["--json", "/tmp/a\u0000.png"]));
+  });
+  assert.deepEqual(left, []);
+});

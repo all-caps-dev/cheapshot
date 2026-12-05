@@ -195,6 +195,20 @@ final class MaskSpanTests: XCTestCase {
         XCTAssertTrue(paintedTexts(boxes, all).isSuperset(of: ["alpha", "bravo", "charlie"]), "\(paintedTexts(boxes, all).sorted())")
     }
 
+    /// CHE-71: an unread box (empty text at confidence 0) in the gutter bridges the panes the
+    /// same way, and at `--min-confidence 0` it is not under the floor, so the faint-line read
+    /// never drops it. A plain pass that holds one is also read sorted without it.
+    func testUnreadBoxInTheGutterDoesNotHideAHitDownOnePaneAtFloorZero() throws {
+        let r = try redactor([["name": "SPAN", "pattern": #"alpha\nbravo\ncharlie"#]])
+        let read = twoPanes.shown
+        let unread = OCRLine(text: "", bbox: CGRect(x: 420, y: 200, width: 80, height: 20), confidence: 0)
+        let all = read + [unread]
+        XCTAssertEqual(Layout.sorted(all).prefix(3).map(\.text), ["alpha", "right pane one", "bravo"], "the box merges the panes")
+        let boxes = Masker.boxes(layout: [], plain: [all], redactor: r, minConfidence: 0)
+        XCTAssertTrue(paintedTexts(boxes, all).isSuperset(of: ["alpha", "bravo", "charlie"]), "\(paintedTexts(boxes, all).sorted())")
+        XCTAssertTrue(boxes.contains(MaskBox(rect: unread.bbox, reason: .lowConfidence)), "the unread box is still painted")
+    }
+
     /// Each fix on its own: the plain passes sorted without the faint line, the layout pass
     /// sorted without it, and the text output's own lines (`mask` hands `checked.lines` in).
     func testEachReadingOfTheTwoPanesFindsTheHitOnItsOwn() throws {

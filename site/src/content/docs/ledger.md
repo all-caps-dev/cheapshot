@@ -126,12 +126,53 @@ The Claude Code plugin passes its session id automatically, so nothing is needed
 tool on the harness side can then read the session id off each line, find that session's
 transcript, and attribute the run to the model that was actually answering.
 
+cheapshot-mcp passes `--session` too. An MCP host tells a stdio server no session id, so the
+server makes a random one when it starts and tags every read with it: one id per server
+process, not per conversation. A host that keeps one server running across many conversations
+puts all of them under the same id. Its runs group together under that id, but nothing on the
+harness side can resolve it to a transcript.
+
 Join on the session id, never the timestamp. A clock-only join tops out near 70% on a real
 ledger and can attribute a run to a session that merely overlapped it. A run that cannot be
 resolved should be reported as unattributed, never guessed.
 
 `--by-session` adds a `sessions` array to `--json`, combines with `--by-mode` and `--days`, and
 without `--ledger` is a usage error (exit 2).
+
+## How the run was asked for (`--via`)
+
+`--via` records which caller asked for a run, as a `via` key on its ledger line:
+
+```bash
+cheapshot --via cli shot.png
+```
+
+| Value | Who passes it |
+|---|---|
+| `read_hook` | the Claude Code plugin's Read hook, when an agent opens an image |
+| `prompt_hook` | a hook that adds text beside an image pasted into a prompt |
+| `mcp` | cheapshot-mcp, on every `cheapshot_ocr` and `cheapshot_video` read |
+| `cli` | a person, or a script that wants its runs told apart |
+
+Any other value, or none after the flag, is a usage error (exit 2). `--via` is refused with
+`--ledger` and `--list-rules`, which write no line. A run without it writes no `via` key, so
+every older line still decodes and reads as unknown.
+
+`prompt_hook` is kept apart because the pixels of a pasted image have already gone to the
+model; the text beside them saves nothing. `--ledger --json` therefore carries the split:
+
+- `saved_real`: `saved` over every line not marked `prompt_hook`, unknown included.
+- `saved_alongside`: `saved` over the `prompt_hook` lines. The two add up to `saved`.
+- `percent_real`: the savings rate over the lines not marked `prompt_hook` only, so the
+  text beside a pasted image neither lifts nor drags it. With no `prompt_hook` line it equals
+  `percent`; with nothing but `prompt_hook` lines it is 0.
+
+`saved` and `percent` keep their meaning (every line). The plain `--ledger` text adds a
+`prompt_hook` row only when such a line exists. The status line segment and the MCP
+`cheapshot_ledger` text quote `saved_real` and `percent_real`, and fall back to `saved` and
+`percent` on a binary from before the split. Each `--by-mode` and `--by-session` row in
+`--json` carries its own `saved_real` and `percent_real`, by the same rule, and the MCP text
+rows quote them; `saved` and `percent` on a row still count every line.
 
 ## Migrating from 0.4.x
 
