@@ -1,2 +1,2 @@
-# CHE-55: 33 on macOS; testPDFKitReadsTheTableSizes is #if canImport(PDFKit), so 32.
-32
+# CHE-55: 39 on macOS (CHE-416 added 6); testPDFKitReadsTheTableSizes is #if canImport(PDFKit), so 38.
+38

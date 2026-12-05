@@ -105,7 +105,7 @@ jobs:
       - name: Swift version
         run: swift --version
       - name: OCRBandingTests
-        run: scripts/run-slow-suite.sh OCRBandingTests 8
+        run: scripts/run-slow-suite.sh OCRBandingTests 9
 
   test-slow-mask:
     needs: changes
@@ -155,7 +155,7 @@ jobs:
       # would change every golden redaction input and fail the parity check for the wrong reason.
       - name: Keep LF line endings
         run: git config --global core.autocrlf false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install Swift for Windows
         uses: compnerd/gha-setup-swift@9ff1ee4c44888c5817fc14d1b257ac8cabb4935f # v0.5.1
         with:
@@ -184,9 +184,9 @@ jobs:
       # (the ledger location and the WinSDK append path), so they report without failing the job.
       - name: Other portable tests (layout, tokens, ledger), not gating
         continue-on-error: true
-        run: swift test --filter "CheapshotPortableTests.(LayoutTests|LayoutPitchTests|TokensTests|TokensEdgeTests|LedgerTests|LedgerMigrationTests|LedgerEdgeCaseTests|LedgerEntryCodingTests|LedgerMigrationOrderTests)"
+        run: swift test --filter "CheapshotPortableTests.(LayoutTests|LayoutPitchTests|TokensTests|TokensEdgeTests|LedgerTests|LedgerMigrationTests|LedgerEdgeCaseTests|LedgerEntryCodingTests|LedgerMigrationOrderTests|LedgerMigrationAtomicTests)"
       # Not gating either: a failed .NET install must not fail the job.
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         continue-on-error: true
         with:
           dotnet-version: 8.0.x
@@ -204,7 +204,10 @@ jobs:
   # 4 tests ran, skipped tests not counted.
   windows-cookie-fuzz:
     runs-on: windows-latest
-    # About 24 minutes in all (toolchain, build, fuzz), so 45 leaves room without hiding a hang.
+    # Once about 24 minutes in all (toolchain, build, fuzz); a slower live chain later ran it past
+    # 45 (run 47326627788). CHE-402 runs the live redaction once per string instead of once per
+    # oracle: same inputs and tallies, locally 1227s to 750s. The windows-latest time after that
+    # change is not yet measured: read it off the first green run before touching this limit.
     timeout-minutes: 45
     defaults:
       run:
@@ -239,6 +242,17 @@ jobs:
         run: scripts/check-readme.sh
       - name: docling-save check
         run: scripts/check-docling-save.sh
+      # CHE-390: two PRs can each add the same golden case number and both stay green, since
+      # GitHub does not rerun a PR's CI when main moves. This catches it on any run that sees the
+      # newer main; the merge step runs the same script after a fresh fetch (Golden/README.md).
+      - name: Golden case number check (self-test)
+        run: sh scripts/test-check-golden-numbers.sh
+      - name: Golden case number check against main
+        run: |
+          # Full history, so the script can find the merge base (checkout is shallow by default).
+          deep=; [ "$(git rev-parse --is-shallow-repository)" = true ] && deep=--unshallow
+          git fetch --no-tags --quiet $deep origin +refs/heads/main:refs/remotes/origin/main
+          sh scripts/check-golden-numbers.sh origin/main
 
   plugin-and-mcp:
     runs-on: ubuntu-latest

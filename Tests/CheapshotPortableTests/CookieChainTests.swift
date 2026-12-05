@@ -812,6 +812,28 @@ final class CookieChainTests: XCTestCase {
         XCTAssertEqual(redact("Cookie: a=b -b 'sid=\(S)'"), "Cookie: a=b -b 'sid=[SECRET]")
     }
 
+    /// CHE-472 (review of CHE-404): a `$`-led name attached to `-b` is read like the spaced
+    /// `-b $sid=<v>`. `$'...'` and `$"..."` stay with the quoted reading, and a bare shell
+    /// variable with no `=` (`-b$COOKIES`) is not a pair.
+    func testAttachedDollarNamedCurlCookie() {
+        XCTAssertEqual(redact("curl -b$sid=\(S) https://example.com"), "curl -b$sid=[SECRET] https://example.com")
+        XCTAssertEqual(redact("curl -sSLb$sid=\(S);t=\(S2)"), "curl -sSLb$sid=[SECRET];t=[SECRET]")
+        XCTAssertEqual(redact("curl -b $sid=\(S)"), "curl -b $sid=[SECRET]")
+        XCTAssertEqual(redact("curl -b$'sid=\(S)'"), "curl -b$'sid=[SECRET]'")
+        XCTAssertEqual(redact("curl -b$COOKIES https://example.com"), "curl -b$COOKIES https://example.com")
+        XCTAssertEqual(redact("curl -b${JAR} https://example.com"), "curl -b${JAR} https://example.com")
+    }
+
+    /// CHE-473 (review of CHE-405): a value that opens with an escaped quote, as a header
+    /// pasted from a string literal writes it, is read up to its `\"`, `;` or WS.
+    func testEscapedQuoteValuesAreRead() {
+        XCTAssertEqual(redact("Cookie: uid=\\\"\(S); t=\\\"\(S2)\\\""), "Cookie: uid=\\\"[SECRET]; t=\\\"[SECRET]\\\"")
+        XCTAssertEqual(redact("curl -H \"Cookie: uid=\\\"\(S); t=\\\"\(S2)\\\"\" https://example.com"),
+                       "curl -H \"Cookie: uid=\\\"[SECRET]; t=\\\"[SECRET]\\\"\" https://example.com")
+        // Short plain values stay, as everywhere else.
+        XCTAssertEqual(redact("Cookie: theme=\\\"dark\\\"; lang=\\\"en\\\""), "Cookie: theme=\\\"dark\\\"; lang=\\\"en\\\"")
+    }
+
     /// CHE-177: the header name and value as two quoted call arguments.
     func testCookieAsACallArgument() {
         XCTAssertEqual(redact("xhr.setRequestHeader('Cookie', 'sid=\(S)')"), "xhr.setRequestHeader('Cookie', 'sid=[SECRET]')")
@@ -1129,6 +1151,20 @@ final class CookieChainTests: XCTestCase {
         XCTAssertEqual(redact(#"Cookie: prefs=j:{"sid":""# + S + #""}; t=1"#), "Cookie: prefs=[SECRET]; t=1")
         XCTAssertEqual(redact(#"Cookie: prefs=j:[""# + S + #""]"#), "Cookie: prefs=[SECRET]")
         XCTAssertEqual(redact("Cookie: prefs=j:{}; t=1"), "Cookie: prefs=j:{}; t=1")
+    }
+
+    /// CHE-474 (review of CHE-408): 15f, a third reading. A JSON value in single quotes, one
+    /// with a space after its opening `"` or after `j:`, and a pair glued to a quoted value
+    /// (`a="b"p={...}`) are masked; the other readings did not see them.
+    func testJSONValueLooseOpenings() {
+        let json = #"{"sid":""# + S + #""}"#
+        XCTAssertEqual(redact("Cookie: prefs='\(json)'; t=1"), "Cookie: prefs='[SECRET]'; t=1")
+        XCTAssertEqual(redact("Cookie: prefs=\" \(json)\"; t=1"), "Cookie: prefs=\" [SECRET]\"; t=1")
+        XCTAssertEqual(redact("Cookie: a=\"b\"p=\(json); t=1"), "Cookie: a=\"b\"p=[SECRET]; t=1")
+        XCTAssertEqual(redact("Cookie: prefs=j: \(json); t=1"), "Cookie: prefs=[SECRET]; t=1")
+        // Nothing to mask: brackets only, or no bracket after the opening.
+        XCTAssertEqual(redact("Cookie: prefs='{}'; t=1"), "Cookie: prefs='{}'; t=1")
+        XCTAssertEqual(redact("Cookie: prefs=' x'; t=1"), "Cookie: prefs=' x'; t=1")
     }
 
     /// Swift: a cue inside a JSON string does not take over the region (PR #135 review, N1-1):

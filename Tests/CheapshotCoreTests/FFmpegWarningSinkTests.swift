@@ -4,7 +4,7 @@ import XCTest
 import Foundation
 @testable import CheapshotCore
 
-/// Pins the "printed N timestamps for M frames" warning. A fake ffmpeg (a shell script) writes
+/// Pins the "N of M frames have no readable timestamp" warning. A fake ffmpeg (a shell script) writes
 /// three frame files and prints fewer pts_time lines than that, so no real ffmpeg is needed.
 final class FFmpegWarningSinkTests: XCTestCase {
     var tmp: URL!
@@ -51,7 +51,7 @@ final class FFmpegWarningSinkTests: XCTestCase {
     func testShortTimestampListWarnsThroughTheSink() throws {
         let sink = Collector()
         let frames = try extract(stamps: 1, sink: sink)
-        XCTAssertEqual(sink.all, ["cheapshot: ffmpeg printed 1 timestamps for 3 frames; later frames use their index as seconds"])
+        XCTAssertEqual(sink.all, ["cheapshot: 2 of 3 frames have no readable timestamp from ffmpeg; each takes the previous frame's time, or its index after the last timed frame"])
         XCTAssertEqual(frames.map(\.0), [0.5, 1, 2], "the first time is measured, the rest are the index")
     }
 

@@ -263,10 +263,16 @@ final class StripMetadataTests: XCTestCase {
             gated.formUnion(arm.dropLast(4).split(separator: "|").map(String.init))
         }
         XCTAssertEqual(gated, CLI.strippedExtensions.union(["pdf"]), "hook case vs strippedExtensions")
-        // The missing-jq pattern: the alternation after `\.(` on the image line.
-        let jqLine = try XCTUnwrap(hook.split(separator: "\n").first { $0.contains("grep -Eiq") && $0.contains("\\.(png|") })
-        let alt = try XCTUnwrap(jqLine.components(separatedBy: "\\.(").last?.components(separatedBy: ")").first)
-        XCTAssertEqual(Set(alt.split(separator: "|").map(String.init)), CLI.strippedExtensions, "missing-jq pattern vs strippedExtensions")
+        // The missing-jq path: raw_kind's `case "$rk_e" in` block, whose img arms are the gated names.
+        let rkBody = try XCTUnwrap(hook.components(separatedBy: "case \"$rk_e\" in\n").dropFirst().first?
+            .components(separatedBy: "      ''|pdf) ;;").first, "raw_kind case block not found")
+        var rawGated = Set<String>()
+        for line in rkBody.split(separator: "\n") {
+            let arm = line.trimmingCharacters(in: .whitespaces)
+            guard arm.hasSuffix(") echo img; return ;;") else { continue }
+            rawGated.formUnion(arm.dropLast(") echo img; return ;;".count).split(separator: "|").map(String.init))
+        }
+        XCTAssertEqual(rawGated, CLI.strippedExtensions, "missing-jq pattern vs strippedExtensions")
     }
 
     /// NOV-117 review: the copy is unredacted pixels, so it is 0600 in a 0700 folder, a stale
