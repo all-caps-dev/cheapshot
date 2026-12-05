@@ -130,6 +130,19 @@ ruby -ryaml -e '
     bad << "#{name}: runs-on must be macos-latest or the guarded MACOS_RUNNER expression of the test-slow jobs" unless ["macos-latest", guarded].include?(ro)
   end
   bad << "test-core and test-slow-*: must all use the same runs-on" unless (["test-core"] + jobs.keys).map { |n| y.dig("jobs", n, "runs-on") }.uniq.size == 1
+  # check-formula.sh may skip brew style only when CHEAPSHOT_BREW_STYLE_OPTIONAL is true: it must be
+  # set nowhere but on steps, always to the self-hosted test, and on test-core\x27s formula step.
+  opt = "${{ runner.environment == \x27self-hosted\x27 }}"
+  bad << "CHEAPSHOT_BREW_STYLE_OPTIONAL: set it on steps only, not workflow-wide" if (y["env"] || {}).key?("CHEAPSHOT_BREW_STYLE_OPTIONAL")
+  (y["jobs"] || {}).each do |jn, j|
+    bad << "#{jn}: CHEAPSHOT_BREW_STYLE_OPTIONAL: set it on steps only, not job-wide" if (j["env"] || {}).key?("CHEAPSHOT_BREW_STYLE_OPTIONAL")
+    (j["steps"] || []).each do |st|
+      e = st["env"] || {}
+      bad << "#{jn}: CHEAPSHOT_BREW_STYLE_OPTIONAL must be #{opt}" if e.key?("CHEAPSHOT_BREW_STYLE_OPTIONAL") && e["CHEAPSHOT_BREW_STYLE_OPTIONAL"] != opt
+    end
+  end
+  fs = (y.dig("jobs", "test-core", "steps") || []).select { |st| st["run"].to_s.include?("scripts/check-formula.sh") }
+  bad << "test-core: the scripts/check-formula.sh step must set CHEAPSHOT_BREW_STYLE_OPTIONAL: #{opt}" unless fs.size == 1 && fs[0].dig("env", "CHEAPSHOT_BREW_STYLE_OPTIONAL") == opt
   unless suites.empty?
     # The same set in any order: the skip alternation need not follow the job order.
     skip = "swift test --skip \x27CheapshotCoreTests\\.(#{suites.join("|")})/\x27"
