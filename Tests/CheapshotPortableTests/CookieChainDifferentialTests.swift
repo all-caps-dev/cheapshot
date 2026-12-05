@@ -95,16 +95,50 @@ final class CookieChainDifferentialTests: XCTestCase {
     /// Swift: what one fuzz run counts.
     private struct Tally { var rangesWidened = 0, outputsWidened = 0, losses = 0 }
 
-    /// Swift: both checks on one string `s` (case `i`). Returns false after a loss (already
-    /// reported with XCTFail), so the caller stops at the first one.
-    private static func check(_ s: String, _ i: Int, live: Redactor, oracle: Oracle,
+    /// Swift: the live side of one string, computed once and shared by every oracle (CHE-402).
+    /// Before, each oracle recomputed the live scanner, ranges(in:) and the whole live redactor,
+    /// so a three-oracle test paid for the live side three times; after #170 slowed the live
+    /// chain, that pushed windows-cookie-fuzz past its 45-minute limit. Same strings, same
+    /// comparisons: only the repeated work is gone.
+    private struct Live {
+        let scan: [NSRange], all: [NSRange], text: String
+    }
+
+    /// Swift: the live side of `s`, or nil after a shape problem (already reported with XCTFail
+    /// and counted as one loss on the first oracle's tally, as the per-oracle check did before it
+    /// stopped at the first oracle).
+    private static func live(_ s: String, _ i: Int, live: Redactor, token: NSRegularExpression,
+                             _ ts: inout [Tally]) -> Live? {
+        let liveScan = CookieChain.scannerRanges(in: s), liveAll = CookieChain.ranges(in: s)
+        if let p = CookieChainTests.shapeProblem(liveScan, in: s) ?? CookieChainTests.shapeProblem(liveAll, in: s) {
+            ts[0].losses += 1; XCTFail("case \(i): \(p): \(s.debugDescription)"); return nil
+        }
+        // The token guard of check 2 below, once per string: it reads only the input.
+        XCTAssertNil(token.firstMatch(in: s, range: NSRange(location: 0, length: (s as NSString).length)),
+                     "case \(i): the input holds a token shape, the comparison would be unsound")
+        return Live(scan: liveScan, all: liveAll, text: live.redact(s).text)
+    }
+
+    /// Swift: one string through the live side once, then both checks against every oracle in
+    /// order. Returns false after the first loss, so the caller stops there.
+    private static func checkAll(_ s: String, _ i: Int, live: Redactor, oracles: [Oracle],
+                                 token: NSRegularExpression, _ ts: inout [Tally]) throws -> Bool {
+        // One tally per oracle; a mismatch is a caller bug, so fail loudly instead of comparing nothing.
+        precondition(ts.count == oracles.count, "checkAll: \(ts.count) tallies for \(oracles.count) oracles")
+        // No oracles, nothing to compare (and no tally for live() to count a shape problem on).
+        guard !oracles.isEmpty else { return true }
+        guard let l = Self.live(s, i, live: live, token: token, &ts) else { return false }
+        for k in oracles.indices where try !check(s, i, live: l, oracle: oracles[k], token: token, &ts[k]) { return false }
+        return true
+    }
+
+    /// Swift: both checks on one string `s` (case `i`) against one oracle, given the live side.
+    /// Returns false after a loss (already reported with XCTFail).
+    private static func check(_ s: String, _ i: Int, live l: Live, oracle: Oracle,
                               token: NSRegularExpression, _ t: inout Tally) throws -> Bool {
         // Check 1, ranges: the copy's ranges inside the live ones, for both entry points.
-        let mainScan = oracle.scan(s), liveScan = CookieChain.scannerRanges(in: s)
-        let mainAll = oracle.all(s), liveAll = CookieChain.ranges(in: s)
-        if let p = CookieChainTests.shapeProblem(liveScan, in: s) ?? CookieChainTests.shapeProblem(liveAll, in: s) {
-            t.losses += 1; XCTFail("case \(i): \(p): \(s.debugDescription)"); return false
-        }
+        let mainScan = oracle.scan(s), liveScan = l.scan
+        let mainAll = oracle.all(s), liveAll = l.all
         if let w = uncovered(mainScan, by: liveScan) {
             t.losses += 1; XCTFail("case \(i): \(oracle.name) scanner range \(w) not covered by \(liveScan): \(s.debugDescription)"); return false
         }
@@ -118,10 +152,8 @@ final class CookieChainDifferentialTests: XCTestCase {
         // token stands for one or more characters of main's output). Sound only if no input holds
         // a token shape (`[NAME]`); the fragments cannot make one (a `[` is followed by `'`, `"`
         // or `{`), and this guard proves it per string.
-        let ns = s as NSString
-        XCTAssertNil(token.firstMatch(in: s, range: NSRange(location: 0, length: ns.length)),
-                     "case \(i): the input holds a token shape, the comparison would be unsound")
-        let a = oracle.redactor.redact(s).text, b = live.redact(s).text
+        // (The token guard runs once per string, in live(_:_:live:token:_:).)
+        let a = oracle.redactor.redact(s).text, b = l.text
         if a == b { return true }
         t.outputsWidened += 1
         let nb = b as NSString
@@ -203,7 +235,7 @@ final class CookieChainDifferentialTests: XCTestCase {
         cases: for i in 0..<count {
             var s = ""
             for _ in 0..<(2 + next(15)) { s += frags[next(frags.count)] }   // 2 to 16 fragments
-            for k in oracles.indices where try !Self.check(s, i, live: live, oracle: oracles[k], token: token, &ts[k]) { break cases }
+            if try !Self.checkAll(s, i, live: live, oracles: oracles, token: token, &ts) { break cases }
         }
         for (k, o) in oracles.enumerated() {
             print("cookie differential vs \(o.name): \(count) strings, \(ts[k].losses) losses, \(ts[k].rangesWidened) scanner ranges widened, \(ts[k].outputsWidened) redactor outputs widened")
@@ -276,7 +308,7 @@ final class CookieChainDifferentialTests: XCTestCase {
                     s += frags[next(frags.count)]
                 }
             }
-            for k in oracles.indices where try !Self.check(s, i, live: live, oracle: oracles[k], token: token, &ts[k]) { break cases }
+            if try !Self.checkAll(s, i, live: live, oracles: oracles, token: token, &ts) { break cases }
         }
         for (k, o) in oracles.enumerated() {
             print("cookie JSON differential vs \(o.name): \(count) strings, \(ts[k].losses) losses, \(ts[k].rangesWidened) scanner ranges widened, \(ts[k].outputsWidened) redactor outputs widened")
@@ -330,7 +362,7 @@ final class CookieChainDifferentialTests: XCTestCase {
                     s += frags[next(frags.count)]
                 }
             }
-            for k in oracles.indices where try !Self.check(s, i, live: live, oracle: oracles[k], token: token, &ts[k]) { break cases }
+            if try !Self.checkAll(s, i, live: live, oracles: oracles, token: token, &ts) { break cases }
         }
         for (k, o) in oracles.enumerated() {
             print("cookie nested-cue differential vs \(o.name): \(count) strings, \(ts[k].losses) losses, \(ts[k].rangesWidened) scanner ranges widened, \(ts[k].outputsWidened) redactor outputs widened")

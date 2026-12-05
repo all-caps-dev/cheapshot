@@ -263,6 +263,9 @@ ruby -ryaml -e '
   bad << "ios-slow-* floors (#{floors.sort.to_h}) must match ci.yml test-slow floors (#{slow_floors.sort.to_h})" unless floors == slow_floors
   abort("ios-core.yml: " + bad.join("; ")) unless bad.empty?
 ' $i .github/workflows/ci.yml
+# CHE-46: windows-core actions pinned to SHAs with a # vX.Y.Z comment.
+sh scripts/check-windows-pins.sh
+sh scripts/test-check-windows-pins.sh
 sh scripts/test-ci-changes.sh
 sh scripts/test-ci-test-gate.sh
 sh scripts/test-check-test-floors.sh
