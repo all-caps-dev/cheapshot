@@ -64,8 +64,9 @@ export const VIA_MCP = [VIA, "mcp"] as const;
 
 /** Every read the model asks for is tagged with this server process's session id (CHE-230), so
  *  its ledger lines can be grouped by session like the Read hook's. MCP over stdio is told no host
- *  session id, so the id is minted once per server process; a host starts one server per session,
- *  so one id covers every read in it. Opaque to the binary. A binary from before the session tag
+ *  session id, so the id is minted once per server process: one id per server process, not per
+ *  conversation. A host that keeps one server for its whole lifetime puts every conversation under
+ *  the same id. Opaque to the binary. A binary from before the session tag
  *  does not know the flag; runCheapshot then drops it and its value and runs the read once more. */
 export const SESSION = "--session";
 export const SESSION_ID: string = randomUUID();

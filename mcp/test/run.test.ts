@@ -377,8 +377,12 @@ test("run: a child that outlives a timed-out binary is killed before its TMPDIR 
   const given = fs.readFileSync(seen, "utf8");
   const pid = Number(fs.readFileSync(path.join(dir, "child.pid"), "utf8").trim());
   await new Promise((done) => setTimeout(done, 100));
-  let alive = true;
-  try { process.kill(pid, 0); } catch { alive = false; }
+  // kill(pid, 0) also succeeds on a zombie, which a container whose PID 1 never reaps can leave,
+  // so read the process state and count a zombie (Z) or a missing process as gone.
+  const { execFileSync } = await import("node:child_process");
+  let stat = "";
+  try { stat = execFileSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).trim(); } catch { stat = ""; }
+  const alive = stat.length > 0 && !stat.startsWith("Z");
   if (alive) { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } }
   assert.equal(alive, false, "the child kept running after the run ended");
   assert.ok(!fs.existsSync(given), "the run's TMPDIR was left behind");
