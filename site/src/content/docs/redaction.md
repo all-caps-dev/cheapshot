@@ -63,7 +63,11 @@ survives untouched.
 
 `SECRET` only fires after a credential keyword (`password`, `passwd`, `pwd`,
 `secret`, `token`, `credential`, `api_key`, `access_key`, `client_key`,
-`session_id` and similar) followed by `=`, `:`, `=>` or `:=`. Only the value is
+`session_id` and similar) followed by `=`, `:`, `=>` or `:=`. Since CHE-245 a
+key that ends in `session` or `sid` counts too, with no Cookie header around it:
+`{"session": ...}`, `sid=...`, `PHPSESSID=...`, `connect.sid: ...`. The Wi-Fi
+keys `ssid`, `bssid` and `ESSID` stay as written, and so do words that only end
+in `session` (`possession:`). Only the value is
 replaced, so the key name still reads. A quoted value runs to its closing quote,
 so a comma, semicolon or `&` inside it stays part of the secret. It lets through
 values another rule already replaced, whole references such as `${VAR}`,

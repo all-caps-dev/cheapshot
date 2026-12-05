@@ -22,6 +22,30 @@ final class RedactorTests: XCTestCase {
         XCTAssertEqual(r.redact("see INT-123456 and ryan@example.com").text, "see [TICKET] and [EMAIL]")
     }
 
+    /// CHE-245: a session cookie's name as a plain key, with no Cookie header, is a SECRET key.
+    /// The value is low-entropy on purpose, so TOKEN cannot be the rule that catches it.
+    func testSessionKeysWithNoCookieHeader() {
+        let v = GoldenTests.assemble("s3cret" + GoldenTests.joinMarker + "value99")
+        func redact(_ s: String) -> String { Redactor().redact(s).text }
+        XCTAssertEqual(redact(#"{"session":""# + v + #""}"#), #"{"session":"[SECRET]"}"#)
+        XCTAssertEqual(redact(#"{"sid": ""# + v + #""}"#), #"{"sid": "[SECRET]"}"#)
+        XCTAssertEqual(redact("session=\(v)"), "session=[SECRET]")
+        XCTAssertEqual(redact("sid=\(v)&page=2"), "sid=[SECRET]&page=2")
+        XCTAssertEqual(redact("PHPSESSID=\(v)"), "PHPSESSID=[SECRET]")
+        XCTAssertEqual(redact("connect.sid: \(v)"), "connect.sid: [SECRET]")
+        XCTAssertEqual(redact("user_session: \(v)"), "user_session: [SECRET]")
+        // Wi-Fi names and counts stay.
+        for line in ["ssid: MyHomeWifi5G", "ESSID:\"MyHomeWifi5G\"", "bssid: aa:bb:cc:dd:ee:ff",
+                     "session_count: 12", "sessions: 4", "session: 3"] {
+            XCTAssertEqual(redact(line), line)
+        }
+        // A word that ends in "session" is not the key.
+        XCTAssertEqual(redact("possession: \(v)"), "possession: \(v)")
+        XCTAssertEqual(redact("obsession: \(v)"), "obsession: \(v)")
+        // A Cookie header reads as before: the key rule runs after it.
+        XCTAssertEqual(redact("Cookie: sid=\(v) \(v)x; theme=dark"), "Cookie: sid=[SECRET]; theme=dark")
+    }
+
     func testEmptyRulesIsIdentity() {
         XCTAssertEqual(Redactor(rules: []).redact("ryan@example.com").text, "ryan@example.com")
     }

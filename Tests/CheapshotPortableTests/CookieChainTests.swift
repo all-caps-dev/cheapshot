@@ -6,8 +6,10 @@ import XCTest
 /// (no `#if`, no expected failures): this file is part of the Windows redaction gate.
 ///
 /// Every fake secret is committed as two halves joined with `GoldenTests.joinMarker` and
-/// assembled at runtime, so no whole secret-shaped string sits in the file. None of the cookie
-/// names below is a SECRET keyword, so only the Cookie rule can catch the value.
+/// assembled at runtime, so no whole secret-shaped string sits in the file. `sid` and `session`
+/// are SECRET keys since CHE-245, but that rule runs after the Cookie rules, so it never changes
+/// what the Cookie rule reads. A pin that the Cookie rule leaves a pair alone uses `uid`, which
+/// no rule reads as a key.
 final class CookieChainTests: XCTestCase {
     private static let m = GoldenTests.joinMarker
     private static func assemble(_ raw: String) -> String { GoldenTests.assemble(raw) }
@@ -255,8 +257,8 @@ final class CookieChainTests: XCTestCase {
     }
 
     func testChainNeverCrossesALine() {
-        XCTAssertEqual(redact("Cookie: a=b;\nsid=\(S)"), "Cookie: a=b;\nsid=\(S)")
-        XCTAssertEqual(redact("Cookie: a=b;\r\nsid=\(S)"), "Cookie: a=b;\r\nsid=\(S)")
+        XCTAssertEqual(redact("Cookie: a=b;\nuid=\(S)"), "Cookie: a=b;\nuid=\(S)")
+        XCTAssertEqual(redact("Cookie: a=b;\r\nuid=\(S)"), "Cookie: a=b;\r\nuid=\(S)")
         XCTAssertEqual(redact("Cookie: sid=\(S) trailing\nnext line x=1"), "Cookie: sid=[SECRET]\nnext line x=1")
     }
 
@@ -630,8 +632,8 @@ final class CookieChainTests: XCTestCase {
                      "Cookie: session expired at t=1700000000",
                      #"cookie = "enabled""#,
                      #"if (cookie == "abc=def123456") {"#,
-                     #"const cookieName = "sid=abcdef123456""#,
-                     #"set_cookie = "sid=abcdef123456""#] {
+                     #"const cookieName = "uid=abcdef123456""#,
+                     #"set_cookie = "uid=abcdef123456""#] {
             XCTAssertEqual(redact(line), line)
         }
         // Already fine on main: the chain takes the comma run whole, or the encoded JSON whole.
@@ -833,7 +835,7 @@ final class CookieChainTests: XCTestCase {
         for gap in [" ", "\t", "\u{00A0}", "\u{3000}"] {
             XCTAssertEqual(redact("Cookie: sid='" + gap + S), "Cookie: sid='" + gap + "[SECRET]", gap.debugDescription)
         }
-        XCTAssertEqual(redact("Cookie: sid=' \(S)'"), "Cookie: sid=' [SECRET]'")
+        XCTAssertEqual(redact("Cookie: uid=' \(S)'"), "Cookie: uid=' [SECRET]'")
         XCTAssertEqual(redact("Cookie: sid=' '\(S)"), "Cookie: sid=' '[SECRET]")
         XCTAssertEqual(redact("Cookie: a=b; sid=' \(S); c=d"), "Cookie: a=b; sid=' [SECRET]; c=d")
         XCTAssertEqual(redact("Cookie: a=b, sid=' \(S)"), "Cookie: a=b, sid=' [SECRET]")
@@ -841,8 +843,8 @@ final class CookieChainTests: XCTestCase {
         XCTAssertEqual(redact("Cookie: sid='' \(S)"), "Cookie: sid='' [SECRET]")
         // A comma run after the gap is judged whole, as rule 4 judges `sid=" abc,<v>`.
         XCTAssertEqual(redact("Cookie: sid=' abc,\(S)"), "Cookie: sid=' [SECRET]")
-        XCTAssertEqual(redact("Cookie: sid=' abc,\(S)'"), "Cookie: sid=' [SECRET]'")
-        XCTAssertEqual(redact("xhr.setRequestHeader('Cookie', \"sid=' \(S)')\")"), "xhr.setRequestHeader('Cookie', \"sid=' [SECRET]')\")")
+        XCTAssertEqual(redact("Cookie: uid=' abc,\(S)'"), "Cookie: uid=' [SECRET]'")
+        XCTAssertEqual(redact("xhr.setRequestHeader('Cookie', \"uid=' \(S)')\")"), "xhr.setRequestHeader('Cookie', \"uid=' [SECRET]')\")")
         // Already redacted before: the quote goes with the value there, as on main.
         XCTAssertEqual(redact("Cookie: sid='\(S)"), "Cookie: sid=[SECRET]")
         XCTAssertEqual(redact("Cookie: sid=''\(S)"), "Cookie: sid=[SECRET]")
@@ -852,16 +854,16 @@ final class CookieChainTests: XCTestCase {
     func testMissedSourcesLeaveOtherTextAlone() {
         for line in ["git checkout -b feature-x",
                      "git checkout -b feat=\(S)",          // a bare `-b` with no curl: not a cookie
-                     "git checkout -b feature/sid=\(S)",
+                     "git checkout -b feature/uid=\(S)",
                      "git checkout -sb 'feat=\(S)'",       // a cluster ending in b needs curl too
                      "git log -b'x=\(S)'",
                      "git checkout -buid=\(S)",           // attached, but no curl (CHE-199)
                      "curl -obuid=\(S)",                  // `-o` takes `buid=...` as its file name
                      "curl -ob_ga=\(S)",                  // ...and `b_ga=...` too (pre-push review)
                      "curl -4ob_ga=\(S)",                 // a digit flag first changes nothing (Neon review)
-                     "curl -5bsid=\(S)",                  // `-5` is not a curl flag
+                     "curl -5buid=\(S)",                  // `-5` is not a curl flag
                      // curl's value-taking flags each own the rest of the word (Fable review).
-                     "curl -sAbsid=\(S)", "curl -szbsid=\(S)", "curl -sTbsid=\(S)", "curl -ubsid=\(S)",
+                     "curl -sAbuid=\(S)", "curl -szbuid=\(S)", "curl -sTbuid=\(S)", "curl -ubuid=\(S)",
                      // Another command after `&&`, `|` or `;` is not curl's (Fable review).
                      "curl -LO https://example.com/f.json && go test -bench=BenchmarkDecodeJSON -benchmem",
                      "curl -s https://example.com/s.tf -o main.tf && terraform init -backend-config=bucket=tf-state-prod",
@@ -878,15 +880,15 @@ final class CookieChainTests: XCTestCase {
                      "sed -b 's/x=\(S)/y/'",
                      "ansible all -b -e 'ver=\(S)'",
                      "sort -b -k2 data.txt",
-                     "x-b 'sid=\(S)'",
-                     "a-b 'sid=\(S)'",
+                     "x-b 'uid=\(S)'",
+                     "a-b 'uid=\(S)'",
                      "curl -o out -b",
                      "curl --cookie-jar jar=\(S)",
                      "xhr.setRequestHeader('Cookie', token)",
                      "xhr.setRequestHeader('Cookie', 'enabled')",
                      "xhr.setRequestHeader('Cookie', 'theme=dark')",
-                     "set('Cookies', 'sid=\(S)')",
-                     "set('myCookie', 'sid=\(S)')",
+                     "set('Cookies', 'uid=\(S)')",
+                     "set('myCookie', 'uid=\(S)')",
                      "set('Cookie-Policy', 'v=\(S)')",
                      "set('my cookie', 'v=\(S)')",
                      "Cookie: note=' hello",
@@ -894,10 +896,15 @@ final class CookieChainTests: XCTestCase {
                      "Cookie: note=' hello world'"] {
             XCTAssertEqual(redact(line), line)
         }
+        // CHE-245: the same clusters with a word ending in `sid` are masked by the session-key
+        // rule, not the Cookie rule. Pinned so the over-mask is a decision.
+        for line in ["curl -5bsid=\(S)", "curl -ubsid=\(S)"] {
+            XCTAssertEqual(redact(line), String(line.prefix(while: { $0 != "=" })) + "=[SECRET]")
+        }
         // A known limit, as for its `"` twin (testChainContinuesPastAJSONOrQuotedValue): in a
         // header quoted with `'`, that `'` after `=` closes the header, so the value after it is
         // outside every region.
-        let closed = "curl -H 'Cookie: sid=' \(S)'"
+        let closed = "curl -H 'Cookie: uid=' \(S)'"
         XCTAssertEqual(redact(closed), closed)
         // The price of the `-b` guard, pinned so a change to it is a decision: `grep -b` with a
         // quoted pair is read as curl's flag.

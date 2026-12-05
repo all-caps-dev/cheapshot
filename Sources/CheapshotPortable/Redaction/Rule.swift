@@ -65,6 +65,14 @@ public struct Rule: Sendable {
         + #"(?:api|access|secret|private|account|client|master|signing|encryption|auth|app)[_\-.]?key|apikey|"#
         + #"session[_\-]?(?:id|token|key)|sessionid)"#
 
+    /// Session cookie names used as plain keys (CHE-245): `"session": "<v>"`, `sid=<v>`,
+    /// `PHPSESSID=<v>`, `connect.sid: <v>`. `sid` right after a word-initial `s`, `bs` or `es`
+    /// is a Wi-Fi name (`ssid`, `bssid`, `essid`, `wifi_ssid`), so those stay. `session` right
+    /// after a letter ends another word (`possession`, `obsession`), so it stays too; `_` and `.`
+    /// still lead in (`user_session`). These keys have their own rule after the Cookie rules
+    /// (see there), so they never cut a Cookie value short.
+    private static let sessionKeywords = #"(?:(?<![a-z])session|(?<!(?:^|[^a-z])[be]?s)sid)"#
+
     /// Keys that contain a keyword but name a number or a kind, not a credential: usage
     /// counters (`input_tokens`, `cache_read_input_tokens`, `max_tokens`), `token_count`,
     /// `token_type`, `pass_rate`. The value after one of these is never treated as a secret.
@@ -94,8 +102,8 @@ public struct Rule: Sendable {
     /// tables (`password:      value`) are caught, and a lone tab works as a separator
     /// (`password<TAB>value`, a TSV row). The two branches cannot both match the same text, so a
     /// long run of tabs does not backtrack.
-    private static func assignment(_ separator: String) -> String {
-        let key = secretKeywords + excludedTokenCounter + #"(?:[_\-.][\w\-.]{0,20}+)?"# + excludedKeySuffix
+    private static func assignment(_ separator: String, keywords: String = secretKeywords) -> String {
+        let key = keywords + excludedTokenCounter + #"(?:[_\-.][\w\-.]{0,20}+)?"# + excludedKeySuffix
         let gap = #"(?:["']?[ \t]{0,40}"# + separator + #"[ \t]{0,40}|\t[ \t]{0,40})"#
         // A number is a value only after a password key. The lookbehind runs once per keyword hit.
         let numericOnlyAfterPassword = "(?:(?<=" + passwordKeys + gap + ")"
@@ -291,6 +299,13 @@ public struct Rule: Sendable {
         Rule(name: "SECRET",
              pattern: #"\bSet-Cookie["']?[ \t]*:[ \t]*["']?[^\s=;,"]{1,256}="# + CookieChain.valuePattern,
              validator: { Validators.secretValue($0) }, replacesCaptureGroup: true),
+        // A session cookie's name as a plain key with no Cookie header (CHE-245): JSON
+        // (`"session": "<v>"`), env and query pairs (`sid=<v>`), `PHPSESSID=<v>`. It sits after
+        // both Cookie rules: a value it replaced first would read as "already replaced" to the
+        // Cookie scanner, which then drops that pair and the rest of its segment
+        // (`Cookie: sid=<v> <more>` would keep `<more>`).
+        Rule(name: "SECRET",      pattern: assignment(#"(?:=>?|:=?)"#, keywords: sessionKeywords),
+             validator: { Validators.secretValue($0) }, replacesCaptureGroup: true, rescansValues: true),
 
         // OPENAI_KEY's shape right after a key word, with no CSS-class veto (CS-05 gap 5). A
         // proxy key the user names can be short lowercase words joined by hyphens
