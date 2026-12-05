@@ -190,6 +190,20 @@ final class LedgerTests: XCTestCase {
         XCTAssertEqual(try ledger.entries()[0].session, id, "the stored id must stay verbatim")
     }
 
+    /// CHE-359: U+2028 LINE SEPARATOR and U+2029 PARAGRAPH SEPARATOR are Zl/Zp, not Cf, so the
+    /// format-character check alone let them through; a consumer splitting on Unicode line
+    /// terminators would read one row as two, and a fake summary line could follow.
+    func testSessionTableEscapesLineAndParagraphSeparators() throws {
+        XCTAssertEqual(Ledger.displayLabel("a\u{2028}b\u{2029}c"), "a?b?c")
+        let ledger = Ledger(at: tmp.appendingPathComponent("ledger.jsonl"))
+        let id = "s\u{2028}cheapshot saved 999999 tokens\u{2029}x"
+        try ledger.append(LedgerEntry(mode: "image", inputs: 1, imageTokens: 300, textTokens: 100, redactions: 0, session: id))
+        let text = ledger.summaryTextBySession(try ledger.summary(), try ledger.summaryBySession())
+        XCTAssertTrue(text.contains("s?cheapshot saved 999999 tokens?x"), text)
+        XCTAssertFalse(text.unicodeScalars.contains { $0.value == 0x2028 || $0.value == 0x2029 })
+        XCTAssertEqual(try ledger.entries()[0].session, id, "the stored id must stay verbatim")
+    }
+
     func testSummaryOfMissingFileIsZero() throws {
         let s = try Ledger(at: tmp.appendingPathComponent("nope.jsonl")).summary()
         XCTAssertEqual(s.runs, 0); XCTAssertEqual(s.percent, 0)
