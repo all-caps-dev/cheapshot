@@ -814,6 +814,124 @@ final class CookieChainTests: XCTestCase {
         XCTAssertEqual(redact("Cookie: a=b -b 'sid=\(S)'"), "Cookie: a=b -b 'sid=[SECRET]")
     }
 
+    /// CHE-402: attached `-b` values the CHE-199 reading missed (#170 review). Each line hands curl
+    /// a cookie: a name that starts with `^`, `[` or `:`, an escaped space, a quoted flag word, a
+    /// `\` line continuation after the flag, and quoting the gate did not model.
+    func testAttachedCurlCookieEdges() {
+        XCTAssertEqual(redact("curl -b^sid=\(S)"), "curl -b^sid=[SECRET]")
+        XCTAssertEqual(redact("curl -b[sid=\(S) https://example.com"), "curl -b[sid=[SECRET] https://example.com")
+        XCTAssertEqual(redact("curl -b:sid=\(S)"), "curl -b:sid=[SECRET]")
+        XCTAssertFalse(redact("curl -b`sid=\(S)").contains(S))
+        // An escaped space does not end the shell word, so the next pair is curl's too.
+        let escaped = redact("curl -bsid=\(S)\\;\\ t=\(S2)")
+        XCTAssertFalse(escaped.contains(S), escaped)
+        XCTAssertFalse(escaped.contains(S2), escaped)
+        // The whole flag word quoted.
+        XCTAssertEqual(redact("curl \"-bsid=\(S); t=\(S2)\""), "curl \"-bsid=[SECRET]; t=[SECRET]\"")
+        XCTAssertEqual(redact("curl '-bsid=\(S)' https://example.com"), "curl '-bsid=[SECRET]' https://example.com")
+        // A pipe glued to the value stays in it, as on main: a cut there showed values main
+        // masks (#196 reviews), so `|jq` over-masks until CHE-482 redoes the pipe stop.
+        XCTAssertEqual(redact("curl -bsid=\(S)|jq ."), "curl -bsid=[SECRET] .")
+        XCTAssertEqual(redact("curl -bsid=\(S)|tee out.txt"), "curl -bsid=[SECRET] out.txt")
+        // `\` and a line break between the flag and its value join the lines.
+        XCTAssertEqual(redact("curl -b\\\nsid=\(S)"), "curl -b\\\nsid=[SECRET]")
+        XCTAssertEqual(redact("curl -b\\\r\n  sid=\(S)"), "curl -b\\\r\n  sid=[SECRET]")
+        XCTAssertEqual(redact("curl -b \\\n  sid=\(S)"), "curl -b \\\n  sid=[SECRET]")
+        XCTAssertEqual(redact("curl -b \\\n  'sid=\(S)'"), "curl -b \\\n  'sid=[SECRET]'")
+        XCTAssertEqual(redact("curl -b\\\n  \"sid=\(S)\""), "curl -b\\\n  \"sid=[SECRET]\"")
+        XCTAssertEqual(redact("curl -sSLb\\\nsid=\(S)|jq ."), "curl -sSLb\\\nsid=[SECRET] .")
+        XCTAssertEqual(redact("curl -b \\\n  sid=\(S)|jq ."), "curl -b \\\n  sid=[SECRET] .")
+        // A PowerShell `"C:\tmp\"` ends at its `"` there, so the `\` before it is a doubt; a
+        // backtick before `;`, `|` or `&` outside quotes is PowerShell's escape.
+        for line in ["curl.exe -o \"C:\\tmp\\\" -H \"a; b\" -bsid=\(S)",
+                     "curl.exe -H \"X: C:\\tmp\\\" -d \"a|b\" -bsid=\(S)",
+                     "curl.exe -d a`;b`;c -bsid=\(S)",
+                     "curl.exe -d a`|b -bsid=\(S)",
+                     // A quoted value across a line break with no `\` keeps its quote open.
+                     "curl -d \"a\nb; c\" -bsid=\(S)",
+                     "curl -d 'a\nb; c' -bsid=\(S)"] {
+            let out = redact(line)
+            XCTAssertFalse(out.contains(S), line)
+            XCTAssertTrue(out.hasSuffix("-bsid=[SECRET]"), out)
+        }
+        // Still no curl, or a new command: the attached reading stays off.
+        for line in ["git checkout -b^x=\(S)", "git checkout -b[x=\(S)", "git log \"-bx=\(S)\"",
+                     "git checkout -b\\\nrel=\(S)", "echo \"a\n\ngit checkout -bx=\(S)",
+                     "curl -d \"a\"\ngit checkout -bx=\(S)"] {
+            XCTAssertEqual(redact(line), line)
+        }
+        // A stray quote on a line with no curl (prose) ends with its line, so curl's quoted
+        // separators on the next line stay quoted (Fable review).
+        for line in ["Here's the failing request:\ncurl -H 'Accept: text/html;q=0.9' -bsid=\(S) https://example.com",
+                     "# don't forget the cookie\ncurl -d 'a|b' -bsid=\(S) https://example.com"] {
+            XCTAssertFalse(redact(line).contains(S), line)
+        }
+        // A `|` escaped for PowerShell or cmd, or any other `|`, may be part of the value: it
+        // stays in the region, as on main (Fable review).
+        for line in ["curl.exe -bremember=1`|\(S2)", "curl -bremember=1^|\(S2)",
+                     "curl.exe -bsid=\(S)`|\(S2)", "curl -bsid=abc|\(S2)"] {
+            let out = redact(line)
+            XCTAssertFalse(out.contains(S2), out)
+        }
+        XCTAssertEqual(redact("curl -bsid=\(S)| jq ."), "curl -bsid=[SECRET] jq .")
+    }
+
+    /// CHE-402: a quote that opens inside a bare `-b` word runs to its close, as the shell reads
+    /// it (#170 review): `-buid="<v>; t=<v2>"` gives curl both pairs. CHE-245 makes `sid` a SECRET
+    /// key too, so that rule masks the whole quoted value as one span; this pin probes the Cookie
+    /// rule with `uid`, which no rule reads as a key, as the other pins above do.
+    func testQuoteOpenedInsideABareCookieWord() {
+        XCTAssertEqual(redact("curl -buid=\"\(S); t=\(S2)\""), "curl -buid=\"[SECRET]; t=[SECRET]\"")
+        XCTAssertEqual(redact("curl -b uid=\"\(S); t=\(S2)\""), "curl -b uid=\"[SECRET]; t=[SECRET]\"")
+        // A `'` is a value unit, so it goes with the value, as `Cookie: sid='<v>` does on main.
+        XCTAssertEqual(redact("curl -buid='\(S); t=\(S2)'"), "curl -buid=[SECRET]; t=[SECRET]")
+        XCTAssertEqual(redact("curl --cookie uid='\(S); t=\(S2)' https://example.com"),
+                       "curl --cookie uid=[SECRET]; t=[SECRET] https://example.com")
+        XCTAssertEqual(redact("curl -buid=\"\(S); t=\(S2)\" https://example.com"),
+                       "curl -buid=\"[SECRET]; t=[SECRET]\" https://example.com")
+        // An unclosed quote still ends at the line break.
+        XCTAssertEqual(redact("curl -buid=\"\(S); t=\(S2)\nnext line"), "curl -buid=\"[SECRET]; t=[SECRET]\nnext line")
+    }
+
+    /// CHE-402: the wider bare-word region never drops a later quoted cookie flag from `kept`
+    /// (pre-push review): a `'` or `"` in the first word must not swallow `--cookie '...'`.
+    func testQuoteInABareWordKeepsALaterQuotedFlag() {
+        for line in ["curl -b a=it's --cookie 'x=1 -b y=2; sid=\(S)'",
+                     "curl -b a=x\" --cookie 'x=1 -b y=2; sid=\(S)'"] {
+            let out = redact(line)
+            XCTAssertFalse(out.contains(S), out.debugDescription)
+        }
+    }
+
+    /// CHE-402: the CHE-149 tail after a second pair whose `=` has a no-break or wide space by
+    /// it, or whose name is empty (#169 review).
+    func testTwoDroppedClosingQuotesWithOddSpacing() {
+        let a = Self.assemble("alpha9" + Self.m + "pass"), b = Self.assemble("beta9" + Self.m + "pass")
+        let g = Self.assemble("gamma9" + Self.m + "pass"), d = Self.assemble("delta9" + Self.m + "pass")
+        for gap in ["\u{00A0}", "\u{3000}"] {
+            for pair in ["; t" + gap + "=\"", "; t=" + gap + "\"", "; t" + gap + "=" + gap + "\""] {
+                let out = redact("Cookie: uid=\"\(a) \(b)" + pair + "\(g) \(d)")
+                XCTAssertFalse(out.contains(d), out.debugDescription)
+                XCTAssertFalse(out.contains(g), out.debugDescription)
+            }
+        }
+        let empty = redact("Cookie: uid=\"\(a) \(b); =\"\(g) \(d)")
+        XCTAssertFalse(empty.contains(d), empty)
+        XCTAssertFalse(empty.contains(g), empty)
+        // A `"`-quoted curl header whose own closing quote comes after the second pair: already
+        // masked, pinned here.
+        for line in ["curl -H \"Cookie: uid=\"\(a) \(b); t=\" \(g) \(d)",
+                     "curl -H \"Cookie: uid=\"\(a) \(b); t=\" -d \"\(g) \(d)\"",
+                     "curl -H \"Cookie: uid=\"\(a) \(b); t=\"\" \(g) \(d)\"",
+                     "curl -H \"Cookie: uid=\"\(a) \(b); t=\(g) \(d); c=1\""] {
+            let out = redact(line)
+            XCTAssertFalse(out.contains(d), out)
+            XCTAssertFalse(out.contains(g), out)
+        }
+        // Prose with an empty name still stays.
+        XCTAssertEqual(redact("Cookie: a=\"1; =\"see RFC 6265 section 4.1"), "Cookie: a=\"1; =\"see RFC 6265 section 4.1")
+    }
+
     /// CHE-472 (review of CHE-404): a `$`-led name attached to `-b` is read like the spaced
     /// `-b $sid=<v>`. `$'...'` and `$"..."` stay with the quoted reading, and a bare shell
     /// variable with no `=` (`-b$COOKIES`) is not a pair.
