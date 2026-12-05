@@ -5,6 +5,8 @@ import CheapshotCore
 
 public enum CLI {
     public static func run(arguments: [String], io: CLIIO = .standard) async -> Int32 {
+        // `cheapshot warm` takes no options and no path (Warm.swift), so it skips the parser.
+        if arguments.first == "warm" { return Warm.run(arguments: Array(arguments.dropFirst()), io: io) }
         var opts: Options
         do { opts = try Options.parse(arguments) }
         catch let e as UsageError { io.err("cheapshot: \(e.message)\ntry: cheapshot --help\n"); return 2 }
@@ -156,8 +158,41 @@ public enum CLI {
     static func lineJSON(alreadyRedacted lines: [RenderedLine]) -> [[String: Any]] {
         lines.map { l in
             ["n": l.n, "text": l.text,
-             "bbox": [Int(l.bbox.minX.rounded()), Int(l.bbox.minY.rounded()), Int(l.bbox.maxX.rounded()), Int(l.bbox.maxY.rounded())],
-             "confidence": Double(l.confidence)]
+             "bbox": jsonBBox(l.bbox),
+             "confidence": jsonConfidence(l.confidence)]
+        }
+    }
+
+    /// A confidence as JSON: the number, or null when it is NaN or infinite. JSONSerialization
+    /// rejects a non-finite number, so one such line made the whole --json payload fail and the
+    /// run exit 1 with no results (CHE-412). Null, not 0: the line passed --min-conf, so a 0
+    /// would read as a real score that should have dropped it.
+    static func jsonConfidence(_ c: Float) -> Any {
+        c.isFinite ? Double(c) : NSNull()
+    }
+
+    /// A bbox as four JSON-safe Ints. `Int(_:)` traps on a NaN, an infinity, or a finite value
+    /// past the Int range, and the PDF text lane's `PDFSelection.bounds(for:)` boxes reach here
+    /// unfiltered (CHE-229, the same crash class as CHE-179 in `Layout.readingOrder`). The rect is
+    /// judged whole: if any rounded edge has no Int value (NaN, an infinity, or a finite value past
+    /// the Int range), it has no usable bounds and comes out as `[0, 0, 0, 0]`, the `.zero` that
+    /// `PDFLayerBoxes` and `PDFSource` already use for that, so a NaN width never turns into an
+    /// inverted box that looks placed and a 1e300 edge is never reported as a clamped coordinate.
+    /// Any other box keeps its edges exactly, including a finite edge past Int32 (CHE-412).
+    static func jsonBBox(_ r: CGRect) -> [Int] {
+        let edges = [r.minX, r.minY, r.maxX, r.maxY].compactMap { Int(exactly: $0.rounded()) }
+        return edges.count == 4 ? edges : [0, 0, 0, 0]
+    }
+
+    /// `cheapshot mask --json` boxes: each painted rect (padded, clipped to the image) with its
+    /// reason. A box that clips to nothing (wholly off the canvas gives CGRect.null, whose origin
+    /// is infinite) is left out, as `Masker.paint` skips it, instead of trapping in Int(_:)
+    /// (CHE-412). `box_count` still counts every box found, so it can exceed `boxes.count`.
+    static func maskBoxesJSON(_ boxes: [MaskBox], width: Int, height: Int) -> [[String: Any]] {
+        boxes.compactMap { b in
+            let r = Masker.painted(b.rect, width: width, height: height)
+            guard !r.isEmpty, [r.minX, r.minY, r.maxX, r.maxY].allSatisfy(\.isFinite) else { return nil }
+            return ["reason": b.reason.rawValue, "bbox": jsonBBox(r)]
         }
     }
 
@@ -210,6 +245,8 @@ public enum CLI {
         if let mark = opts.rulesMark { entry.rulesOff = mark.disabled.count }
         // --session: the caller's opaque id, on every line this run writes. Empty counts as unset.
         if let id = opts.session, !id.isEmpty { entry.session = id }
+        // --via: how the run was asked for, on every line this run writes (CS-89). Absent when unset.
+        if let via = opts.via { entry.via = via }
         do { try ledger(io).append(entry) } catch { io.err("cheapshot: ledger not written: \(error)\n") }
     }
 
@@ -237,13 +274,17 @@ public enum CLI {
                 var o: [String: Any] = ["days": s.days, "runs": s.runs, "inputs": s.inputs, "image_tokens": s.imageTokens,
                                         "text_tokens": s.textTokens, "saved": s.saved, "redactions": s.redactions,
                                         "percent": s.percent, "path": l.url.path,
-                                        "raw_runs": s.rawRuns, "passthroughs": s.passthroughs]
+                                        "raw_runs": s.rawRuns, "passthroughs": s.passthroughs,
+                                        // CS-89: the prompt_hook share apart from real savings.
+                                        "saved_real": s.savedReal, "saved_alongside": s.savedAlongside,
+                                        // CHE-271: the rate over real lines only, for the status line and MCP.
+                                        "percent_real": s.percentReal]
                 if let days = days { o["window_days"] = days }
                 if byMode {
                     o["modes"] = try l.summaryByMode(days: days).map { m in
                         ["mode": m.mode, "runs": m.runs, "inputs": m.inputs, "image_tokens": m.imageTokens,
                          "text_tokens": m.textTokens, "saved": m.saved, "redactions": m.redactions,
-                         "percent": m.percent]
+                         "percent": m.percent, "saved_real": m.savedReal, "percent_real": m.percentReal]
                     }
                 }
                 if bySession {
@@ -252,7 +293,8 @@ public enum CLI {
                     o["sessions"] = try l.summaryBySession(days: days).map { m -> [String: Any] in
                         ["session": m.session.map { $0 as Any } ?? NSNull(), "runs": m.runs, "inputs": m.inputs,
                          "image_tokens": m.imageTokens, "text_tokens": m.textTokens, "saved": m.saved,
-                         "redactions": m.redactions, "percent": m.percent]
+                         "redactions": m.redactions, "percent": m.percent,
+                         "saved_real": m.savedReal, "percent_real": m.percentReal]
                     }
                 }
                 io.out(try Output.json(o))
@@ -351,10 +393,17 @@ public enum CLI {
         return nil
     }
 
+    /// The flags `writePrivateFile` opens with. O_EXCL refuses an existing file and O_NOFOLLOW a
+    /// symlink. Through `open` the two overlap (O_CREAT|O_EXCL already refuses a symlink at the
+    /// path), so PrivateFileFlagsTests checks each flag here on its own.
+    static let privateFileFlags: Int32 = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW
+
     /// Writes `data` to a new file with mode 0600. O_EXCL refuses an existing file and O_NOFOLLOW
     /// a symlink, so nothing already there is overwritten or followed. nil means written.
     static func writePrivateFile(_ data: Data, to url: URL) -> String? {
-        let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+        // Must open with privateFileFlags, never inline flags: PrivateFileFlagsTests checks that
+        // constant, and no test through this function can tell O_NOFOLLOW from O_EXCL.
+        let fd = open(url.path, privateFileFlags, 0o600)
         guard fd >= 0 else { return String(cString: strerror(errno)) }
         let written = data.withUnsafeBytes { write(fd, $0.baseAddress, data.count) }
         close(fd)
@@ -396,10 +445,11 @@ public enum CLI {
         let absolute = absolutePath(path)
         // A newline, CR or tab in the path would let one call forge extra allow lines (for
         // example a far-future entry for another file with no hash). Refuse any control
-        // character (PR #18 second review).
-        let hasControl = { (s: String) in s.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) }
+        // character (PR #18 second review), and a bidi override, stray tag character or variation
+        // selector (CHE-348), with the set redact uses for names, so a path redact or mask accepts is allowed too (CHE-349).
+        let hasControl = { (s: String) in OutputNaming.containsRefusedCharacter(s) }
         guard !hasControl(absolute), !hasControl(copy ?? "") else {
-            io.err("cheapshot: refusing to allow a path with a control character in it\n"); return nil
+            io.err("cheapshot: refusing to allow a path with a control character, bidi override, tag character or variation selector in it\n"); return nil
         }
         let expiry = Int(Date().timeIntervalSince1970) + allowSeconds
         // "<expiry>\t<path>[\t<sha256>[\t<copy>]]"
@@ -453,7 +503,8 @@ public enum CLI {
 
         let result: MaskResult
         do {
-            let image = try Masker.loadPixels(path: path)
+            // The read path's decode (CHE-65), so mask reads the pixels a plain read would.
+            guard let image = ImageLoader.decodeFile(path: path)?.image else { return fail("cannot read image \(path)") }
             result = try maskForFile(image, redactor, opts.minConfidence)
         } catch { return fail("\(error)") }
 
@@ -499,11 +550,7 @@ public enum CLI {
         let redacted = result.boxes.filter { $0.reason == .redacted }.count
         let low = result.boxes.count - redacted
         if opts.json {
-            let boxes: [[String: Any]] = result.boxes.map { b in
-                let r = Masker.painted(b.rect, width: result.image.width, height: result.image.height)
-                return ["reason": b.reason.rawValue,
-                        "bbox": [Int(r.minX), Int(r.minY), Int(r.maxX), Int(r.maxY)]]
-            }
+            let boxes = maskBoxesJSON(result.boxes, width: result.image.width, height: result.image.height)
             var object: [String: Any] = ["version": cheapshotVersion, "file": path, "masked": allowed, "boxes": boxes,
                                          "box_count": result.boxes.count, "redactions": result.report.counts,
                                          "width": result.image.width, "height": result.image.height,
@@ -524,17 +571,32 @@ public enum CLI {
 
     static func runText(_ opts: Options, path: String, redactor: Redactor?, io: CLIIO) -> Int32 {
         let raw: String
-        if path == "-" {
+        if path == "-", let readData = io.readStdinData {
+            // Stdin decodes like a file (CHE-357): UTF-16 with a mark no longer reads as "".
+            // A read error (closed stdin, a directory on stdin) fails the same way as bad bytes.
+            let data = try? readData()
+            guard let s = data.flatMap(Pipeline.decodeText) else {
+                if opts.json { _ = emit(payload([["file": path, "error": "cannot read"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark), io) }
+                io.err(data == nil ? "cheapshot: cannot read stdin\n"
+                                   : "cheapshot: cannot read stdin: not UTF-8, or UTF-16 with a byte order mark\n")
+                return 1
+            }
+            raw = s
+        } else if path == "-" {
             raw = io.readStdin()
         } else {
-            guard let s = try? String(contentsOfFile: path, encoding: .utf8) else {
+            // A file decodes like the file lane's: UTF-8, or UTF-16 with a mark (CHE-255).
+            guard let data = FileManager.default.contents(atPath: path), let s = Pipeline.decodeText(data) else {
                 if opts.json { _ = emit(payload([["file": path, "error": "cannot read"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark), io) }
                 io.err("cheapshot: cannot read \(path)\n")
                 return 1
             }
             raw = s
         }
-        let read = Pipeline.readText(raw, redaction: redaction(redactor))
+        // A named RTF, HTML or XML file has its decoded text redacted too (CHE-254). Stdin has
+        // no name, so it reads as plain text.
+        let markup = path == "-" ? nil : Pipeline.markupFormat(ofPath: path)
+        let read = Pipeline.readText(raw, redaction: redaction(redactor), markup: markup)
         let (text, report, tt) = (read.text, read.report, read.textTokens)
         if opts.json {
             guard emit(payload([["file": path, "text": text, "redactions": report.counts,

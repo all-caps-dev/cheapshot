@@ -49,6 +49,7 @@ final class OCRCallerPinTests: XCTestCase {
         "Masker.swift recognizeLayout unbanded",              // mainFloor (second review S2)
         "PDFSource.swift recognizeLayout unbanded",
         "VideoTranscriber.swift recognizeLayout unbanded",
+        "WarmUp.swift recognizeLayoutChecked banded",         // `cheapshot warm`, built-in image only (#109 follow-up)
     ]
 
     func testEveryOCRCallerIsInTheTable() throws {

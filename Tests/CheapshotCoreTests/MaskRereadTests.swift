@@ -329,27 +329,460 @@ final class MaskRereadTests: XCTestCase {
 
     // MARK: - rereadProvesNothing, pinned directly (Neon N1-2)
 
+    /// The all-empty rule from CHE-64 holds at both call sites, unchanged by CHE-209.
     func testRereadProvesNothingPins() {
         let line = CGRect(x: 10, y: 10, width: 80, height: 16)
         let paint = line.insetBy(dx: -4, dy: -4)
         let someLayout = Layout.render([OCRLine(text: "x", bbox: line, confidence: 0.9)])
         let someLine = [OCRLine(text: "x", bbox: line, confidence: 0.9)]
-        // Blank passes, a seen line outside every painted rect: proves nothing.
-        XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [line], painted: []))
-        XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [line], painted: [CGRect(x: 0, y: 0, width: 5, height: 5)]))
-        // Blank passes, every seen line painted, or nothing seen: the blank read is an answer.
-        XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [line], painted: [paint]))
-        XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [], painted: []))
-        // A zero-size or empty seen rect never trips it, painted rects or not.
-        for degenerate in [CGRect.zero, CGRect(x: 30, y: 30, width: 0, height: 16), CGRect(x: 30, y: 30, width: 40, height: 0)] {
-            XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [degenerate], painted: []), "\(degenerate)")
-            XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [degenerate], painted: [paint]), "\(degenerate)")
+        for site in [Masker.ReadSite.first, .reread] {
+            func fires(_ layout: [RenderedLine], _ plain: [[OCRLine]], _ seen: [CGRect], _ painted: [CGRect]) -> Bool {
+                Masker.rereadProvesNothing(layout: layout, plain: plain, seen: seen, painted: painted, site: site)
+            }
+            // Blank passes, a seen line outside every painted rect: proves nothing.
+            XCTAssertTrue(fires([], [[], []], [line], []), "\(site)")
+            XCTAssertTrue(fires([], [[], []], [line], [CGRect(x: 0, y: 0, width: 5, height: 5)]), "\(site)")
+            // Blank passes, every seen line painted, or nothing seen: the blank read is an answer.
+            XCTAssertFalse(fires([], [[], []], [line], [paint]), "\(site)")
+            XCTAssertFalse(fires([], [[], []], [], []), "\(site)")
+            // A zero-size or empty seen rect never trips it, painted rects or not.
+            for degenerate in [CGRect.zero, CGRect(x: 30, y: 30, width: 0, height: 16), CGRect(x: 30, y: 30, width: 40, height: 0)] {
+                XCTAssertFalse(fires([], [[], []], [degenerate], []), "\(site) \(degenerate)")
+                XCTAssertFalse(fires([], [[], []], [degenerate], [paint]), "\(site) \(degenerate)")
+            }
+            XCTAssertTrue(fires([], [[], []], [.zero, line], []), "\(site)")
+            // A line in any pass that lands on the one seen line: it proves something.
+            XCTAssertFalse(fires(someLayout, [[], []], [line], []), "\(site)")
+            XCTAssertFalse(fires([], [[], someLine], [line], []), "\(site)")
+            XCTAssertFalse(fires([], [someLine, []], [line], []), "\(site)")
         }
-        XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [.zero, line], painted: []))
-        // Any line in any pass: not blank, so it proves something.
-        XCTAssertFalse(Masker.rereadProvesNothing(layout: someLayout, plain: [[], []], seen: [line], painted: []))
-        XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: [[], someLine], seen: [line], painted: []))
-        XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: [someLine, []], seen: [line], painted: []))
+    }
+
+    // MARK: - CHE-220: a seen box that pokes past the image edge
+
+    /// Vision can hand back a box that starts a few pixels outside the image (the 240 px
+    /// headline on the 1440 px tall pages read x = -2.66). Its paint is clipped to the image, so
+    /// the part outside has no pixels and cannot still show: clipped to `bounds`, the line is
+    /// painted, and a blank read is an answer. Inside the image nothing changes: a box that
+    /// sticks out of its paint there is still unpainted, and a blank read still proves nothing.
+    func testASeenBoxPastTheImageEdgeIsClippedBeforeTheCoverageTest() {
+        let bounds = CGRect(x: 0, y: 0, width: 200, height: 100)
+        let pastLeft = CGRect(x: -2.66, y: 10, width: 120, height: 40)
+        let paint = Masker.painted(pastLeft, width: Int(bounds.width), height: Int(bounds.height))
+        XCTAssertEqual(paint.minX, 0, "the paint is clipped to the image")
+        XCTAssertFalse(Masker.covered(pastLeft, by: paint), "unclipped, the box is not covered: the CHE-220 refusal")
+        for site in [Masker.ReadSite.first, .reread] {
+            XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [pastLeft], painted: [paint],
+                                                      site: site, bounds: bounds), "\(site)")
+            // A box wholly outside the image, or only touching its edge, is not clipped away: it
+            // can only come from a coordinate bug (a band offset, a normalized box), so it stays
+            // unpainted and a blank read still proves nothing (fails closed, as before CHE-220).
+            for outside in [CGRect(x: -50, y: 10, width: 40, height: 16), CGRect(x: -40, y: 10, width: 40, height: 16),
+                            CGRect(x: 20, y: 140, width: 60, height: 16)] {
+                XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [outside], painted: [],
+                                                         site: site, bounds: bounds), "\(site) \(outside)")
+                XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [pastLeft, outside], painted: [paint],
+                                                         site: site, bounds: bounds), "\(site) \(outside) beside a clipped line")
+            }
+            // Inside the image the rule is unchanged: a line sticking out of its paint by a
+            // pixel, or not painted at all, still makes a blank read prove nothing.
+            let inside = CGRect(x: 20, y: 10, width: 120, height: 40)
+            let short = CGRect(x: inside.minX, y: inside.minY, width: inside.width - 1.5, height: inside.height)
+            XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [inside], painted: [short],
+                                                     site: site, bounds: bounds), "\(site)")
+            XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [pastLeft, inside], painted: [paint],
+                                                     site: site, bounds: bounds), "\(site)")
+            // The same box past the edge on the right and the bottom.
+            let pastCorner = CGRect(x: 150, y: 70, width: 53, height: 33)
+            let cornerPaint = Masker.painted(pastCorner, width: Int(bounds.width), height: Int(bounds.height))
+            XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [pastCorner], painted: [cornerPaint],
+                                                      site: site, bounds: bounds), "\(site)")
+        }
+    }
+
+    /// CHE-353: a seen rect with a NaN or infinite coordinate or size is not clipped (a NaN x
+    /// clipped to a full-width strip, which full-image paint then covered) and is never dropped
+    /// as zero-size (NaN compares false): it stays unpainted, so a blank read proves nothing,
+    /// even when the whole image is painted. Vision is not known to return one; like a box
+    /// wholly outside the image it can only come from a bug, so it fails closed.
+    func testANonFiniteSeenBoxStaysUnpainted() {
+        let bounds = CGRect(x: 0, y: 0, width: 200, height: 100)
+        let line = CGRect(x: 20, y: 10, width: 120, height: 16)
+        let nonFinite = [CGRect(x: CGFloat.nan, y: 10, width: 120, height: 16), CGRect(x: 20, y: CGFloat.nan, width: 120, height: 16),
+                         CGRect(x: 20, y: 10, width: CGFloat.nan, height: 16), CGRect(x: 20, y: 10, width: 120, height: CGFloat.nan),
+                         CGRect(x: -CGFloat.infinity, y: 10, width: 120, height: 16), CGRect(x: 20, y: 10, width: CGFloat.infinity, height: 16),
+                         // CoreGraphics calls these two null (isNull, == .null) though they have a size.
+                         CGRect(x: CGFloat.infinity, y: 10, width: 120, height: 16), CGRect(x: 20, y: CGFloat.infinity, width: 120, height: 16),
+                         // Finite sentinel fields; clipped, it was the whole image (Neon N1-1).
+                         CGRect.infinite]
+        for site in [Masker.ReadSite.first, .reread] {
+            for r in nonFinite {
+                XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [r], painted: [bounds],
+                                                         site: site, bounds: bounds), "\(site) \(r)")
+                // No image bounds: the same rule (Neon N1-4).
+                XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [r], painted: [bounds],
+                                                         site: site), "\(site) \(r) without bounds")
+                XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [line, r], painted: [bounds],
+                                                         site: site, bounds: bounds), "\(site) \(r) beside a painted line")
+            }
+            // A finite line under the same paint is still painted: the blank read is an answer.
+            XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [line], painted: [bounds],
+                                                      site: site, bounds: bounds), "\(site)")
+            // The null rect is empty, and an empty seen rect never trips it (unchanged).
+            XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: [[], []], seen: [.null], painted: [],
+                                                      site: site, bounds: bounds), "\(site)")
+        }
+        // At the re-read site a non-blank read counts each non-finite rect as one line not back:
+        // alone, a read of a real line elsewhere brings none of one back; beside an unpainted
+        // line the read brings back, it is one of two, and exactly half is trusted, as for any
+        // dropped line. The first-read site keeps only the all-empty rule.
+        let other = CGRect(x: 20, y: 60, width: 120, height: 16)
+        let readOther = [[OCRLine(text: "x", bbox: other, confidence: 0.9)]]
+        for r in nonFinite {
+            XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: readOther, seen: [r], painted: [], site: .reread,
+                                                     bounds: bounds), "\(r)")
+            XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: readOther, seen: [other, r], painted: [], site: .reread,
+                                                      bounds: bounds), "\(r) beside a line read back")
+            XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: readOther, seen: [r], painted: [], site: .first,
+                                                      bounds: bounds), "\(r) at the first read")
+            // A read box with the same bad geometry does not bring the unpainted line back (Neon N1-2).
+            let readBad = [[OCRLine(text: "x", bbox: other, confidence: 0.9), OCRLine(text: "y", bbox: r, confidence: 0.9)]]
+            XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: readBad, seen: [CGRect(x: 20, y: 30, width: 120, height: 16)],
+                                                     painted: [], site: .reread, bounds: bounds), "read box \(r)")
+        }
+    }
+
+    /// End to end, with the scripted OCR: one email line whose box starts 3 px left of the
+    /// image. Before CHE-220 the blank re-read of the masked copy was refused; now the copy
+    /// comes back with the line painted.
+    func testAPaintedLinePastTheLeftEdgeIsNotRefused() throws {
+        let mail = OCRLine(text: MaskDifferentialTests.mail, bbox: CGRect(x: -3, y: 10, width: 200, height: 16),
+                           confidence: 0.95, cellWidth: 7, cellVariation: 0.2)
+        let script = MaskDifferentialTests.Script(lines: [mail])
+        let (result, showing, bad) = try run(script, Redactor())
+        XCTAssertEqual(showing, [], "the email line is painted")
+        XCTAssertEqual(bad, [])
+        XCTAssertEqual(result.boxes.map(\.reason), [.redacted])
+    }
+
+    // MARK: - CHE-351: the same clip in settle's `freshBoxes` and phase 2's `added` filter
+
+    /// The email line 3 px left of the image, and once it is painted a faint read inside its
+    /// paint that also starts left of the image (Vision reading the black bar). Clipped to the
+    /// image, the faint box lies inside the paint, so it is not fresh: one box, one round.
+    /// Before CHE-351 `freshBoxes` compared it unclipped, so every round painted it again (a
+    /// duplicate box) until `maxRounds` ran out and `mask` refused.
+    func testAFaintReadPastTheLeftEdgeInsidePaintIsNotFresh() throws {
+        let mail = OCRLine(text: MaskDifferentialTests.mail, bbox: CGRect(x: -3, y: 10, width: 200, height: 16),
+                           confidence: 0.95, cellWidth: 7, cellVariation: 0.2)
+        var script = MaskDifferentialTests.Script(lines: [mail])
+        script.phantom = OCRLine(text: "zz zzz zz", bbox: CGRect(x: -2, y: 12, width: 150, height: 12),
+                                 confidence: 0.1, cellWidth: 9, cellVariation: 0.5)
+        script.phantomHome = mail.bbox
+        let (result, showing, bad) = try run(script, Redactor())
+        XCTAssertEqual(showing, []); XCTAssertEqual(bad, [])
+        XCTAssertEqual(result.boxes.map(\.reason), [.redacted], "no duplicate box for the faint read")
+        XCTAssertEqual(result.rounds, 1, "no extra round")
+    }
+
+    /// The same email line on a page taller than one band, so `mask` runs phase 2. The banded
+    /// passes read the line phase 1 already painted; clipped to the image, its box lies inside
+    /// that paint, so phase 2 adds nothing. Before CHE-351 the `added` filter compared it
+    /// unclipped and painted it a second time.
+    func testPhaseTwoDoesNotAddALinePastTheLeftEdgeAgain() throws {
+        let mail = OCRLine(text: MaskDifferentialTests.mail, bbox: CGRect(x: -3, y: 10, width: 200, height: 16),
+                           confidence: 0.95, cellWidth: 7, cellVariation: 0.2)
+        let script = MaskDifferentialTests.Script(lines: [mail, prose("plain words far down", row: 0, dy: CGFloat(Bands.height) + 40)])
+        let image = MaskDifferentialTests.canvas(for: script.lines)
+        XCTAssertFalse(Bands.plan(height: image.height).isEmpty, "the page must be banded to reach phase 2")
+        let (result, showing, bad) = try run(script, Redactor())
+        XCTAssertEqual(showing, ["plain words far down"]); XCTAssertEqual(bad, [])
+        XCTAssertEqual(result.boxes.map(\.reason), [.redacted], "no duplicate box from phase 2")
+        XCTAssertEqual(result.rounds, 2, "one round in each phase")
+    }
+
+    /// End to end through `mask`: once the email line is painted, every re-read sees a faint box
+    /// wholly left of the image. Clipping keeps it as it is (no area inside), so it is never
+    /// covered by paint, stays fresh every round, and `mask` refuses rather than return.
+    func testAFaintReadWhollyPastTheLeftEdgeStillFailsClosed() throws {
+        let mail = OCRLine(text: MaskDifferentialTests.mail, bbox: CGRect(x: -3, y: 10, width: 200, height: 16),
+                           confidence: 0.95, cellWidth: 7, cellVariation: 0.2)
+        var script = MaskDifferentialTests.Script(lines: [mail])
+        script.phantom = OCRLine(text: "zz zzz zz", bbox: CGRect(x: -50, y: 12, width: 40, height: 12),
+                                 confidence: 0.1, cellWidth: 9, cellVariation: 0.5)
+        script.phantomHome = mail.bbox
+        assertUnconfirmed("the masked copy still showed risky text after \(Masker.maxRounds) rounds; nothing was written") {
+            try run(script, Redactor())
+        }
+    }
+
+    /// CHE-353, second review: the same with a phantom whose box has a NaN height, on an image
+    /// with no bands (phase 1 only). `covered`'s size guard passes NaN, so before the fix the box
+    /// was dropped as painted and the copy was written; now it stays fresh and `mask` refuses.
+    func testANonFiniteFreshBoxStillFailsClosed() throws {
+        let mail = OCRLine(text: MaskDifferentialTests.mail, bbox: CGRect(x: 10, y: 10, width: 200, height: 16),
+                           confidence: 0.95, cellWidth: 7, cellVariation: 0.2)
+        for bad in [CGRect(x: 20, y: 40, width: 40, height: CGFloat.nan), CGRect(x: CGFloat.nan, y: 40, width: 40, height: 12)] {
+            var script = MaskDifferentialTests.Script(lines: [mail])
+            script.phantom = OCRLine(text: "zz zzz zz", bbox: bad, confidence: 0.1, cellWidth: 9, cellVariation: 0.5)
+            script.phantomHome = mail.bbox
+            // The box stays fresh and is painted; the next re-read cannot bring its line back, so
+            // that read proves nothing and `mask` refuses (either refusal fails closed).
+            XCTAssertThrowsError(try run(script, Redactor()), "\(bad)") { error in
+                XCTAssertEqual((error as? Masker.Failure)?.kind, .unconfirmed, "\(bad): \(error)")
+            }
+        }
+    }
+
+    /// Clipped exactly as `rereadProvesNothing` clips (CHE-220): a fresh box with no area inside
+    /// the image is kept as it is, so it reads as unpainted and is painted (fails closed).
+    func testClippedToImageKeepsABoxWithNoAreaInside() {
+        let bounds = CGRect(x: 0, y: 0, width: 200, height: 100)
+        XCTAssertEqual(Masker.clipped(CGRect(x: -2.66, y: 10, width: 120, height: 40), to: bounds),
+                       CGRect(x: 0, y: 10, width: 117.34, height: 40))
+        for outside in [CGRect(x: -50, y: 10, width: 40, height: 16), CGRect(x: -40, y: 10, width: 40, height: 16),
+                        CGRect(x: 20, y: 140, width: 60, height: 16)] {
+            XCTAssertEqual(Masker.clipped(outside, to: bounds), outside)
+        }
+        let inside = CGRect(x: 20, y: 10, width: 120, height: 40)
+        XCTAssertEqual(Masker.clipped(inside, to: bounds), inside)
+        XCTAssertEqual(Masker.clipped(inside, to: .infinite), inside)
+    }
+
+    // MARK: - CHE-209: under half the distinct unpainted lines back, at the re-read site
+
+    /// Four unpainted lines, one under the other, and reads that land on some of them.
+    private let fourLines = (0..<4).map { CGRect(x: 10, y: 10 + CGFloat($0) * 30, width: 120, height: 16) }
+    private func onLines(_ rects: [CGRect]) -> [OCRLine] {
+        rects.map { OCRLine(text: "x", bbox: $0.insetBy(dx: 20, dy: 3).offsetBy(dx: 5, dy: 1), confidence: 0.9) }
+    }
+    private let speck = [OCRLine(text: ".", bbox: CGRect(x: 600, y: 600, width: 3, height: 3), confidence: 0.2)]
+
+    /// A speck read: one stray box that lands on none of the four lines. Main took it as an
+    /// answer, since it was not all empty; at the re-read site it now proves nothing.
+    func testASpeckReReadProvesNothing() {
+        XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [speck], seen: fourLines, painted: [], site: .reread))
+        XCTAssertTrue(Masker.rereadProvesNothing(layout: Layout.render(speck), plain: [speck], seen: fourLines, painted: [], site: .reread))
+    }
+
+    /// One of four distinct lines back is under half: proves nothing. Two of four is exactly
+    /// half: trusted. Three and four of four: trusted.
+    func testUnderHalfOfTheDistinctLinesBackFiresAndHalfDoesNot() {
+        for back in 0...4 {
+            let read = onLines(Array(fourLines.prefix(back))) + speck
+            let fires = Masker.rereadProvesNothing(layout: [], plain: [read], seen: fourLines, painted: [], site: .reread)
+            XCTAssertEqual(fires, back < 2, "\(back) of 4 back")
+            // The same read split across the layout pass and a plain pass counts the same.
+            let split = Masker.rereadProvesNothing(layout: Layout.render(Array(read.prefix(1))), plain: [[], Array(read.dropFirst())],
+                                                   seen: fourLines, painted: [], site: .reread)
+            XCTAssertEqual(split, back < 2, "\(back) of 4 back, split across passes")
+        }
+        // The Retina measurement's shape: one of two distinct lines back, so exactly half: trusted.
+        let two = Array(fourLines.prefix(2))
+        XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: [onLines([two[0]])], seen: two, painted: [], site: .reread))
+        // One line seen and missed: none of one back, under half.
+        XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [speck], seen: [two[0]], painted: [], site: .reread))
+    }
+
+    /// Painted lines and degenerate rects are not counted: two of four seen lines painted, and
+    /// one of the two left back, is half.
+    func testOnlyUnpaintedLinesAreCounted() {
+        let painted = [fourLines[2], fourLines[3]].map { $0.insetBy(dx: -4, dy: -4) }
+        XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: [onLines([fourLines[0]])], seen: fourLines + [.zero],
+                                                  painted: painted, site: .reread))
+        XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [speck], seen: fourLines + [.zero], painted: painted, site: .reread))
+    }
+
+    /// `seen` gathers boxes from every pass and every round, so one line shows up many times,
+    /// exactly or a pixel off. A line counts once however often it was seen, so duplicates
+    /// cannot outvote the distinct lines either way.
+    func testDuplicatesInSeenDoNotChangeTheAnswer() {
+        let a = fourLines[0], b = fourLines[1]
+        func nudged(_ r: CGRect) -> CGRect { CGRect(x: r.minX + 1, y: r.minY - 1, width: r.width - 1, height: r.height + 1) }
+        // Two of four back (b, c), with the missed `a` seen five times, twice a pixel off.
+        // Counted per entry it would be two of eight back and fire; per line it is half.
+        let missedRepeated = fourLines + [a, a, nudged(a), a, nudged(a)]
+        let twoBack = onLines([fourLines[1], fourLines[2]])
+        XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: [twoBack], seen: missedRepeated, painted: [], site: .reread))
+        XCTAssertEqual(Masker.distinctLines(missedRepeated).count, 4)
+        // One of four back (b), with `b` seen five times. Per entry it would be five of nine
+        // back and pass; per line it is one of four and fires.
+        let backRepeated = fourLines + [b, nudged(b), b, b, nudged(b)]
+        XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [onLines([b])], seen: backRepeated, painted: [], site: .reread))
+        XCTAssertEqual(Masker.distinctLines(backRepeated).count, 4)
+        // A word box inside its line is that line (PR #121 review); two lines that share only
+        // half their height or less are distinct.
+        let word = CGRect(x: a.minX, y: a.minY, width: 30, height: a.height)
+        XCTAssertEqual(Masker.distinctLines([a, word]).count, 1)
+        XCTAssertEqual(Masker.distinctLines([word, a]).count, 1)
+        XCTAssertEqual(Masker.distinctLines([a, a.offsetBy(dx: 0, dy: 8)]).count, 2)
+        // Order of `seen` does not change the count for exact and one-pixel duplicates.
+        XCTAssertEqual(Masker.distinctLines(missedRepeated.reversed()).count, 4)
+    }
+
+    /// PR #121 review: a neighbour's box that only grazes a line (ascenders and descenders make
+    /// tightly set line boxes overlap by a few pixels) does not bring that line back. Top, secret
+    /// and bottom overlap by 2 px each; a re-read of top alone is one of three, not two.
+    func testANeighboursSliverDoesNotBringALineBack() {
+        let top = CGRect(x: 10, y: 0, width: 120, height: 20)
+        let secret = CGRect(x: 10, y: 18, width: 120, height: 20)
+        let bottom = CGRect(x: 10, y: 36, width: 120, height: 20)
+        let seen = [top, secret, bottom]
+        func line(_ r: CGRect) -> OCRLine { OCRLine(text: "x", bbox: r, confidence: 0.9) }
+        XCTAssertEqual(Masker.distinctLines(seen).count, 3)
+        XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [[line(top)]], seen: seen, painted: [], site: .reread),
+                      "top alone is one of three lines back")
+        XCTAssertTrue(Masker.rereadProvesNothing(layout: Layout.render([line(top)]), plain: [[line(top)], [line(top)]], seen: seen,
+                                                 painted: [], site: .reread),
+                      "top on every pass is still one line back")
+        XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: [[line(top), line(bottom)]], seen: seen, painted: [], site: .reread),
+                       "top and bottom are two of three back")
+        // A word box inside the secret's row brings the secret back.
+        let word = CGRect(x: 40, y: 19, width: 30, height: 18)
+        XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: [[line(top), line(word)]], seen: seen, painted: [], site: .reread))
+        // One tall box over all three rows is no one row's line: it vouches for none of them.
+        let tall = CGRect(x: 10, y: 0, width: 120, height: 56)
+        XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [[line(tall)]], seen: seen, painted: [], site: .reread))
+    }
+
+    /// PR #121 second review: a box from the next column that touches a line by a pixel or two on
+    /// the same row does not bring that line back. Seen: a label L, the secret field S beside it
+    /// (2 px shared), and two lines below. A re-read of L alone is one of four, so it proves
+    /// nothing; a word box inside S, the same line read a few pixels off, or one box over both
+    /// cells still brings S back.
+    func testABoxFromTheNextColumnDoesNotBringALineBack() {
+        let label = CGRect(x: 0, y: 0, width: 200, height: 20)
+        let field = CGRect(x: 198, y: 0, width: 202, height: 20)
+        let a = CGRect(x: 0, y: 40, width: 200, height: 20)
+        let b = CGRect(x: 0, y: 80, width: 200, height: 20)
+        let seen = [label, field, a, b]
+        func line(_ r: CGRect) -> OCRLine { OCRLine(text: "x", bbox: r, confidence: 0.9) }
+        func proves(_ read: [CGRect]) -> Bool {
+            Masker.rereadProvesNothing(layout: [], plain: [read.map(line)], seen: seen, painted: [], site: .reread)
+        }
+        XCTAssertEqual(Masker.distinctLines(seen).count, 4)
+        XCTAssertTrue(proves([label]), "the label touches the field by 2 px: one of four lines back")
+        XCTAssertTrue(proves([field]), "the field touches the label by 2 px: one of four lines back")
+        XCTAssertFalse(proves([label, CGRect(x: 260, y: 1, width: 60, height: 18)]), "a word box inside the field brings it back")
+        XCTAssertFalse(proves([label, field.offsetBy(dx: 3, dy: 1)]), "the field read a few pixels off brings it back")
+        XCTAssertFalse(proves([label.union(field)]), "one box over both cells brings both back")
+    }
+
+    /// PR #121 review: a line seen once as a line box and again as word boxes inside it counts as
+    /// one line, so one re-read box over it cannot bring back several "lines" at once. Seen: the
+    /// four lines plus two word boxes inside the first; a re-read of the first alone is one of
+    /// four, whichever order `seen` lists them in.
+    func testWordBoxesInSeenCountAsTheirLine() {
+        let a = fourLines[0]
+        let words = [CGRect(x: a.minX, y: a.minY, width: 40, height: a.height),
+                     CGRect(x: a.minX + 50, y: a.minY + 1, width: 40, height: a.height - 2)]
+        for seen in [fourLines + words, words + fourLines, words.reversed() + fourLines.reversed()] {
+            XCTAssertEqual(Masker.distinctLines(seen).count, 4, "\(seen)")
+            XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [onLines([a])], seen: seen, painted: [], site: .reread), "\(seen)")
+            XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: [onLines([a, fourLines[2]])], seen: seen, painted: [],
+                                                      site: .reread), "\(seen)")
+        }
+    }
+
+    /// The first read of the original keeps main's rule: a speck, or one of four lines, is an
+    /// answer there, as before.
+    func testTheFirstReadSiteIsUnchanged() {
+        XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: [speck], seen: fourLines, painted: [], site: .first))
+        XCTAssertFalse(Masker.rereadProvesNothing(layout: [], plain: [onLines([fourLines[0]])], seen: fourLines, painted: [], site: .first))
+        XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [[]], seen: fourLines, painted: [], site: .first))
+    }
+
+    /// Never hides less: on random pages, whenever main's rule (the first-read site, which keeps
+    /// it) fires, the re-read rule fires too; and the first-read site matches main's formula.
+    func testTheReReadRuleIsStrictlyStricterThanMains() {
+        var g = MaskDifferentialTests.LCG(s: 209)
+        var mainFired = 0, onlyNew = 0
+        for _ in 0..<5000 {
+            func rect() -> CGRect {
+                switch g.below(6) {
+                case 0: return .zero
+                case 1: return CGRect(x: CGFloat(g.below(200)), y: CGFloat(g.below(200)), width: 0, height: 16)
+                default: return CGRect(x: CGFloat(g.below(200)), y: CGFloat(g.below(200)), width: CGFloat(1 + g.below(120)), height: CGFloat(1 + g.below(30)))
+                }
+            }
+            let seen = (0..<g.below(7)).map { _ in rect() }
+            let painted = (0..<g.below(3)).map { _ in rect().insetBy(dx: -CGFloat(g.below(60)), dy: -CGFloat(g.below(20))) }
+            let lines = { (0..<(g.below(3) == 0 ? 0 : g.below(4))).map { _ in OCRLine(text: "x", bbox: rect(), confidence: 0.5) } }
+            let layout = Layout.render(lines()), plain = [lines(), lines()]
+            let main = layout.isEmpty && plain.allSatisfy(\.isEmpty)
+                && seen.contains { r in r.width > 0 && r.height > 0 && !painted.contains { Masker.covered(r, by: $0) } }
+            let first = Masker.rereadProvesNothing(layout: layout, plain: plain, seen: seen, painted: painted, site: .first)
+            let reread = Masker.rereadProvesNothing(layout: layout, plain: plain, seen: seen, painted: painted, site: .reread)
+            XCTAssertEqual(first, main, "the first-read site keeps main's rule")
+            if main { XCTAssertTrue(reread, "the re-read rule must fire wherever main's does"); mainFired += 1 }
+            if reread && !main { onlyNew += 1 }
+        }
+        XCTAssertGreaterThan(mainFired, 200, "the pages must exercise main's rule")
+        XCTAssertGreaterThan(onlyNew, 200, "the pages must exercise the new rule")
+    }
+
+    // MARK: - CHE-209 through mask: the re-read site re-runs a partial read, the first read does not
+
+    /// Round 1's re-read comes back with one stray speck and nothing else, while `alpha` and
+    /// the monospace run still show: on main the speck made the read "not blank", so the round
+    /// ended with them unread. Now it is re-run once, and the re-run carries the round on.
+    func testASpeckOnlyReReadIsReRunAndTheRoundGoesOn() throws {
+        let calls = MaskDifferentialTests.Calls()
+        calls.speck = [1]
+        let (result, showing, bad) = try runCounted(oneColumn(phantom: false), try spanRule(), calls)
+        XCTAssertEqual(result.rounds, 2, "showing \(showing)")
+        XCTAssertFalse(showing.contains("alpha"), "showing \(showing)")
+        XCTAssertEqual(bad, [])
+        XCTAssertEqual(calls.layout, 4, "the first read, the speck round, its re-run, round 2")
+    }
+
+    /// A speck again after the re-run: refused, as an all-empty read is.
+    func testASpeckOnlyReReadTwiceIsRefused() throws {
+        let calls = MaskDifferentialTests.Calls()
+        calls.speck = [1, 2]
+        assertUnconfirmed(Masker.blankRereadRefusal) { try self.runCounted(self.oneColumn(phantom: false), try self.spanRule(), calls) }
+        XCTAssertEqual(calls.layout, 3, "the first read, the speck round, one re-run")
+    }
+
+    /// After round 0 paints the three secrets, five lines still show: `alpha`, `charlie1`,
+    /// `delta444`, `echo3333`, `foxtrot5`. A re-read that keeps two of them (under half) is
+    /// re-run, then refused; one that keeps three (over half) is trusted with no re-run.
+    func testAReReadThatKeepsUnderHalfIsRefusedAndOverHalfIsTrusted() throws {
+        let underHalf = MaskDifferentialTests.Calls()
+        underHalf.keep = [1: { $0.minY < 110 }, 2: { $0.minY < 110 }]
+        assertUnconfirmed(Masker.blankRereadRefusal) { try self.runCounted(self.oneColumn(phantom: false), try self.spanRule(), underHalf) }
+        XCTAssertEqual(underHalf.layout, 3, "the first read, the partial round, one re-run")
+
+        // Over half: no re-run, so the run makes exactly the calls frozen main makes, which never
+        // re-runs a read that is not all empty, and ends the same way.
+        let script = oneColumn(phantom: false)
+        let image = MaskDifferentialTests.canvas(for: script.lines)
+        let live = MaskDifferentialTests.Calls(), main = MaskDifferentialTests.Calls()
+        live.keep = [1: { $0.minY < 170 }]; main.keep = live.keep
+        let a = MaskDifferentialTests.run { try Masker.mask(image, redactor: try self.spanRule(), minConfidence: Self.floor,
+                                                            ocr: MaskDifferentialTests.counted(script.ocr, live)) }
+        let b = MaskDifferentialTests.run { try MaskerMainCE8487D.mask(image, redactor: try self.spanRule(), minConfidence: Self.floor,
+                                                                       ocr: MaskDifferentialTests.counted(script.ocr, main)) }
+        XCTAssertEqual(a, b)
+        XCTAssertEqual([live.checked, live.layout, live.plain, live.floor], [main.checked, main.layout, main.plain, main.floor],
+                       "three of five back is trusted: no re-run")
+    }
+
+    /// The first read of the original returns only a speck: main's rule there takes it as an
+    /// answer, with no re-run, as before CHE-209.
+    func testASpeckOnlyFirstReadIsNotReRun() throws {
+        for (label, script, rule) in [("secretsAndFaint", secretsAndFaint(), Redactor()),
+                                      ("oneColumn", oneColumn(phantom: false), try spanRule())] {
+            let live = MaskDifferentialTests.Calls(), main = MaskDifferentialTests.Calls()
+            live.speck = [0]; main.speck = [0]
+            let image = MaskDifferentialTests.canvas(for: script.lines)
+            let a = MaskDifferentialTests.run { try Masker.mask(image, redactor: rule, minConfidence: Self.floor,
+                                                                ocr: MaskDifferentialTests.counted(script.ocr, live)) }
+            let b = MaskDifferentialTests.run { try MaskerMainCE8487D.mask(image, redactor: rule, minConfidence: Self.floor,
+                                                                           ocr: MaskDifferentialTests.counted(script.ocr, main)) }
+            XCTAssertEqual(a, b, label)
+            XCTAssertEqual([live.checked, live.layout, live.plain, live.floor], [main.checked, main.layout, main.plain, main.floor], label)
+        }
     }
 
     /// The first-read refusal never hands the model the allow command and says nothing was written.
@@ -401,5 +834,99 @@ final class MaskRereadTests: XCTestCase {
         XCTAssertFalse(Masker.blankRereadRefusal.contains("cheapshot allow"))
         XCTAssertTrue(Masker.blankRereadRefusal.contains("nothing was written"))
         XCTAssertTrue(Masker.blankRereadRefusal.contains("a person can approve the original from a terminal"))
+    }
+    // MARK: - Unread boxes (CHE-71, CS-48)
+
+    /// A box Vision found and could not read (empty text, confidence 0, `OCR.observationLine`)
+    /// is painted as low confidence by the confidence-0 passes, and a read line beside it that
+    /// matches nothing is not.
+    func testAnUnreadBoxIsPaintedAsLowConfidence() {
+        let unread = OCRLine(text: "", bbox: CGRect(x: 10, y: 40, width: 120, height: 16), confidence: 0)
+        let plainLine = OCRLine(text: "hello there", bbox: CGRect(x: 10, y: 10, width: 120, height: 16), confidence: 0.9)
+        let boxes = Masker.boxes(layout: [], plain: [[plainLine, unread]], redactor: Redactor(), minConfidence: 0.3)
+        XCTAssertEqual(boxes, [MaskBox(rect: unread.bbox, reason: .lowConfidence)])
+        // At `--min-confidence 0` nothing is under the floor, and the unread box is still painted:
+        // the re-read counts it as seen, so an unpainted one would refuse the image.
+        let atZero = Masker.boxes(layout: [], plain: [[plainLine, unread]], redactor: Redactor(), minConfidence: 0)
+        XCTAssertEqual(atZero, [MaskBox(rect: unread.bbox, reason: .lowConfidence)])
+        // An empty line Vision read at a real confidence is not unread: unpainted at floor 0.
+        let blank = OCRLine(text: "", bbox: unread.bbox, confidence: 0.1)
+        XCTAssertEqual(Masker.boxes(layout: [], plain: [[plainLine, blank]], redactor: Redactor(), minConfidence: 0), [])
+    }
+
+    /// `oneColumn`'s script at `floor`, counted.
+    private func runAt(_ floor: Float, _ script: MaskDifferentialTests.Script, _ r: Redactor,
+                       _ calls: MaskDifferentialTests.Calls) throws -> MaskResult {
+        try Masker.mask(MaskDifferentialTests.canvas(for: script.lines), redactor: r, minConfidence: floor,
+                        ocr: MaskDifferentialTests.counted(script.ocr, calls))
+    }
+
+    /// `oneColumn` with an unread box (no text, confidence 0) that shows only once the email
+    /// line is painted, at `box`.
+    private func unreadPhantom(at box: CGRect?) throws -> MaskDifferentialTests.Script {
+        var script = oneColumn(phantom: true)
+        let home = try XCTUnwrap(script.phantom).bbox
+        script.phantom = OCRLine(text: "", bbox: box ?? home, confidence: 0)
+        return script
+    }
+
+    /// CHE-71, PR #204 review: an unread box that shows only on the masked copy, inside paint.
+    /// It is never fresh, so the boxes and rounds match the run without it at the floor and at
+    /// 0. Its cost: at the floor it is a line under the floor, so it buys the CHE-152 floor read
+    /// on a round that would otherwise end without one; at 0 it is not under the floor and buys
+    /// nothing.
+    func testAnUnreadBoxOnlyOnTheMaskedCopyInsidePaintSettles() throws {
+        let r = try spanRule()
+        for floor in [Self.floor, 0] {
+            let baseCalls = MaskDifferentialTests.Calls(), calls = MaskDifferentialTests.Calls()
+            let base = try runAt(floor, oneColumn(phantom: false), r, baseCalls)
+            let script = try unreadPhantom(at: nil)
+            let got = try runAt(floor, script, r, calls)
+            XCTAssertEqual(got.boxes.count, base.boxes.count, "floor \(floor)")
+            XCTAssertTrue(base.boxes.allSatisfy(got.boxes.contains), "floor \(floor): \(got.boxes)")
+            XCTAssertEqual(got.rounds, base.rounds, "floor \(floor)")
+            XCTAssertEqual(leaks(script, got.image, r), [], "floor \(floor)")
+            XCTAssertEqual(calls.layout, baseCalls.layout, "floor \(floor): no extra pass set")
+            XCTAssertEqual(calls.floor, baseCalls.floor + (floor > 0 ? 1 : 0),
+                           "floor \(floor): base \(baseCalls.floor), got \(calls.floor)")
+        }
+    }
+
+    /// The same box outside paint: it is fresh once and painted. Known limit (CHANGELOG): a box Vision keeps finding just outside paint on
+    /// every masked copy is fresh every round, runs `settle` to `maxRounds` and refuses the image
+    /// (`.unconfirmed`, nothing written), where main wrote a copy. Fails closed; the script here
+    /// shows the box once, which is the case this pins.
+    func testAnUnreadBoxOnlyOnTheMaskedCopyOutsidePaintIsPaintedOnce() throws {
+        let r = try spanRule()
+        let outside = CGRect(x: 560, y: 40, width: 60, height: 16)   // on the canvas, clear of every line
+        for floor in [Self.floor, 0] {
+            let base = try runAt(floor, oneColumn(phantom: false), r, MaskDifferentialTests.Calls())
+            let script = try unreadPhantom(at: outside)
+            let got = try runAt(floor, script, r, MaskDifferentialTests.Calls())
+            // Painted; the reason may be `.redacted` when that round's reading paints every line
+            // fail closed, so only the box is pinned.
+            XCTAssertTrue(got.boxes.contains { $0.rect == outside }, "floor \(floor): \(got.boxes)")
+            XCTAssertTrue(base.boxes.allSatisfy(got.boxes.contains), "floor \(floor)")
+            // It shows on the same re-read as the span hit, so it is painted in that round.
+            XCTAssertEqual(got.rounds, base.rounds, "floor \(floor)")
+            XCTAssertEqual(leaks(script, got.image, r), [], "floor \(floor)")
+        }
+    }
+
+    /// An unread box is no evidence that a pass read anything: a pass set holding only unread
+    /// boxes proves nothing, exactly as a blank one did before CHE-71, and an unread box does not
+    /// count as reading a line back on a re-read.
+    func testAnUnreadBoxIsNotEvidenceOfARead() {
+        let line = CGRect(x: 10, y: 10, width: 80, height: 16)
+        let unread = OCRLine(text: "", bbox: line, confidence: 0)
+        for site in [Masker.ReadSite.first, .reread] {
+            XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [[unread], []], seen: [line], painted: [], site: site),
+                          "\(site)")
+        }
+        let other = CGRect(x: 10, y: 40, width: 80, height: 16)
+        let read = OCRLine(text: "x", bbox: other, confidence: 0.9)
+        XCTAssertTrue(Masker.rereadProvesNothing(layout: [], plain: [[unread, read]], seen: [line, other, CGRect(x: 10, y: 70, width: 80, height: 16)],
+                                                 painted: [], site: .reread),
+                      "one of three lines read back is under half; the unread box on the first does not count")
     }
 }

@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createServer } from "../src/server.js";
+import { SESSION_ID } from "../src/args.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // dist/test/server.test.js -> ../../test/fake-bin holds the fake binary (tests run from dist/).
@@ -137,6 +138,32 @@ test("cheapshot_ledger without by_mode is one line and carries no modes", async 
   assert.equal((r.structuredContent as Record<string, unknown>).modes, undefined);
 });
 
+test("cheapshot_ledger by_session adds a headed, quoted session split", async () => {
+  const c = await connected();
+  const r = (await c.callTool({ name: "cheapshot_ledger", arguments: { days: 7, by_session: true } })) as ToolResult;
+  assert.equal(r.isError ?? false, false);
+  const text = r.content[0].text ?? "";
+  assert.match(text, /\nby session:\n {2}"sess-a": 36000 tokens \(90%\) over 4 runs and 20 inputs/);
+  assert.match(text, /\n {2}\(untagged\): 4500 tokens \(64%\) over 26 runs and 10 inputs/);
+  // A newline inside a session id stays escaped inside its quotes: no fake summary line.
+  assert.match(text, /\n {2}"x\\ncheapshot saved 99 tokens": 700 tokens/);
+  // NEL, the line separator and a bidi override, which JSON.stringify leaves raw, are escaped too.
+  assert.ok(text.includes('\n  "y\\u0085cheapshot saved 1\\u2028z\\u202e9": 5 tokens'), text);
+  assert.doesNotMatch(text, /[\u0080-\u009f\u2028\u2029\u202e]/);
+  assert.equal(text.split(/\r\n|[\n\r\u0085\u2028\u2029]/).filter((l) => l.startsWith("cheapshot saved")).length, 1);
+  const sc = r.structuredContent as { sessions: Array<{ session: string | null }> };
+  assert.equal(sc.sessions.length, 4);
+  assert.equal(sc.sessions[1].session, null);
+});
+
+test("cheapshot_ledger by_mode and by_session together print mode rows, then the session block", async () => {
+  const c = await connected();
+  const r = (await c.callTool({ name: "cheapshot_ledger", arguments: { by_mode: true, by_session: true } })) as ToolResult;
+  assert.equal(r.isError ?? false, false);
+  const text = r.content[0].text ?? "";
+  assert.match(text, /\n {2}video: 36000 tokens \(90%\) over 4 runs and 20 inputs\nby session:\n {2}"sess-a": 36000 tokens/);
+});
+
 test("cheapshot_ledger by_mode reaches the binary as --by-mode", async () => {
   const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "cheapshot-mcp-")), "argv.log");
   process.env.FAKE_LOG = log;
@@ -190,7 +217,7 @@ test("cheapshot_ocr newest: the real run gets the probed paths, not --newest", a
     const calls = fs.readFileSync(log, "utf8").trim().split("\n");
     assert.equal(calls.length, 2);
     assert.match(calls[0], /--no-ledger --pages 1-1 --newest \/tmp\/inbox 2$/);
-    assert.equal(calls[1], "--json --all-rules --no-text-files /tmp/report.pdf");
+    assert.equal(calls[1], `--json --via mcp --session ${SESSION_ID} --all-rules --no-text-files /tmp/report.pdf`);
   } finally {
     delete process.env.FAKE_PAGES;
     delete process.env.FAKE_LOG;
@@ -257,6 +284,30 @@ test("cheapshot_ocr: flag-shaped paths are an error result and the binary never 
   }
 });
 
+// CHE-253: the binary types a link by its target, so a PDF behind an image-named link is probed
+// for the page cap too; before, x.png -> big.pdf skipped the probe and every page was read.
+// (The fake binary picks its PDF answer from a .pdf argument, so this checks that the probe runs.)
+test("cheapshot_ocr: a pdf behind an image-named link is probed for the page cap", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cheapshot-mcp-"));
+  fs.writeFileSync(path.join(dir, "big.pdf"), "");
+  const link = path.join(dir, "x.png");
+  fs.symlinkSync(path.join(dir, "big.pdf"), link);
+  const log = path.join(dir, "argv.log");
+  process.env.FAKE_LOG = log;
+  try {
+    const c = await connected();
+    await c.callTool({ name: "cheapshot_ocr", arguments: { paths: [link] } });
+    const calls = fs.readFileSync(log, "utf8").trim().split("\n");
+    assert.equal(calls[0], `--json --all-rules --no-text-files --no-ledger --pages 1-1 ${link}`);
+    // A plain image name with no link behind it is still not probed.
+    fs.writeFileSync(log, "");
+    await c.callTool({ name: "cheapshot_ocr", arguments: { paths: [path.join(dir, "plain.png")] } });
+    assert.doesNotMatch(fs.readFileSync(log, "utf8"), /--pages/);
+  } finally {
+    delete process.env.FAKE_LOG;
+  }
+});
+
 test("cheapshot_ocr: a pdf probe sends no -- marker, so older binaries still work", async () => {
   const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "cheapshot-mcp-")), "argv.log");
   process.env.FAKE_PAGES = "3";
@@ -266,7 +317,7 @@ test("cheapshot_ocr: a pdf probe sends no -- marker, so older binaries still wor
     await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/report.pdf"] } });
     const calls = fs.readFileSync(log, "utf8").trim().split("\n");
     assert.equal(calls[0], "--json --all-rules --no-text-files --no-ledger --pages 1-1 /tmp/report.pdf");
-    assert.equal(calls[1], "--json --all-rules --no-text-files /tmp/report.pdf");
+    assert.equal(calls[1], `--json --via mcp --session ${SESSION_ID} --all-rules --no-text-files /tmp/report.pdf`);
   } finally {
     delete process.env.FAKE_PAGES;
     delete process.env.FAKE_LOG;
@@ -299,7 +350,7 @@ test("cheapshot_ocr: raw with CHEAPSHOT_ALLOW_RAW=1 reaches the binary as --raw"
     const c = await connected();
     const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/shot.png"], raw: true } })) as ToolResult;
     assert.equal(r.isError ?? false, false);
-    assert.equal(fs.readFileSync(log, "utf8").trim(), "--json --all-rules --raw --no-text-files /tmp/shot.png");
+    assert.equal(fs.readFileSync(log, "utf8").trim(), `--json --via mcp --session ${SESSION_ID} --all-rules --raw --no-text-files /tmp/shot.png`);
   } finally {
     delete process.env.FAKE_LOG;
     delete process.env.CHEAPSHOT_ALLOW_RAW;
@@ -422,6 +473,91 @@ test("cheapshot_video: an empty transcript is not judged by the image OCR status
     const c = await connected();
     const r = (await c.callTool({ name: "cheapshot_video", arguments: { path: "/tmp/screen.mp4" } })) as ToolResult;
     assert.equal(r.isError ?? false, false);
+  } finally {
+    delete process.env.FAKE_RAW;
+  }
+});
+
+// CHE-271: every read tags its ledger line --via mcp, and the probe (--no-ledger) carries none.
+test("cheapshot_ocr and cheapshot_video tag their run --via mcp", async () => {
+  const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "cheapshot-mcp-")), "argv.log");
+  process.env.FAKE_LOG = log;
+  try {
+    const c = await connected();
+    await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/shot.png"] } });
+    await c.callTool({ name: "cheapshot_video", arguments: { path: "/tmp/s.mp4" } });
+    assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"),
+      [`--json --via mcp --session ${SESSION_ID} --all-rules --no-text-files /tmp/shot.png`,
+        `--json --via mcp --session ${SESSION_ID} --all-rules --video /tmp/s.mp4`]);
+  } finally {
+    delete process.env.FAKE_LOG;
+  }
+});
+
+// CHE-271: a binary from before --via still reads; the run goes again without the --via pair.
+test("cheapshot_ocr on a binary without --via retries once without the pair", async () => {
+  const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "cheapshot-mcp-")), "argv.log");
+  process.env.FAKE_LOG = log;
+  process.env.FAKE_NOVIA = "1";
+  try {
+    const c = await connected();
+    const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/shot.png"] } })) as ToolResult;
+    assert.equal(r.isError ?? false, false);
+    assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"),
+      [`--json --via mcp --session ${SESSION_ID} --all-rules --no-text-files /tmp/shot.png`,
+        `--json --session ${SESSION_ID} --all-rules --no-text-files /tmp/shot.png`]);
+  } finally {
+    delete process.env.FAKE_LOG;
+    delete process.env.FAKE_NOVIA;
+  }
+});
+
+// CHE-271: the headline counts real savings only; text added beside a pasted image is left out.
+test("cheapshot_ledger text reports saved_real and percent_real when the binary has them", async () => {
+  process.env.FAKE_SPLIT = "1";
+  try {
+    const c = await connected();
+    const r = (await c.callTool({ name: "cheapshot_ledger", arguments: {} })) as ToolResult;
+    assert.match(r.content[0].text ?? "", /^cheapshot saved 30000 tokens \(79%\)/);
+    assert.equal((r.structuredContent as { saved: number }).saved, 41200);
+  } finally {
+    delete process.env.FAKE_SPLIT;
+  }
+});
+
+// CHE-271: mode and session rows quote real savings too, falling back per row to saved and
+// percent on a binary whose rows carry no split.
+test("cheapshot_ledger mode and session rows report saved_real and percent_real when the rows have them", async () => {
+  process.env.FAKE_RAW = JSON.stringify({
+    runs: 3, inputs: 3, saved: 2700, percent: 90, saved_real: 1800, percent_real: 90,
+    modes: [{ mode: "image", runs: 3, inputs: 3, saved: 2700, percent: 90, saved_real: 1800, percent_real: 90 }],
+    sessions: [
+      { session: "sess-a", runs: 2, inputs: 2, saved: 1700, percent: 85, saved_real: 800, percent_real: 80 },
+      { session: null, runs: 1, inputs: 1, saved: 1000, percent: 100 },
+    ],
+  });
+  try {
+    const c = await connected();
+    const r = (await c.callTool({ name: "cheapshot_ledger", arguments: { by_mode: true, by_session: true } })) as ToolResult;
+    assert.equal(r.isError ?? false, false);
+    const text = r.content[0].text ?? "";
+    assert.match(text, /\n {2}image: 1800 tokens \(90%\) over 3 runs and 3 inputs/);
+    assert.match(text, /\n {2}"sess-a": 800 tokens \(80%\) over 2 runs and 2 inputs/);
+    // A row with no split (older binary) keeps saved and percent.
+    assert.match(text, /\n {2}\(untagged\): 1000 tokens \(100%\) over 1 runs and 1 inputs/);
+  } finally {
+    delete process.env.FAKE_RAW;
+  }
+});
+
+// CHE-271: saved_real and percent_real are quoted only as a pair. A binary with the CHE-94 split
+// but not percent_real keeps the every-line pair, so the count and the rate describe the same lines.
+test("cheapshot_ledger text keeps saved and percent when the binary has saved_real but no percent_real", async () => {
+  process.env.FAKE_RAW = JSON.stringify({ runs: 31, inputs: 31, saved: 41200, percent: 85, saved_real: 30000, saved_alongside: 11200 });
+  try {
+    const c = await connected();
+    const r = (await c.callTool({ name: "cheapshot_ledger", arguments: {} })) as ToolResult;
+    assert.match(r.content[0].text ?? "", /^cheapshot saved 41200 tokens \(85%\)/);
   } finally {
     delete process.env.FAKE_RAW;
   }

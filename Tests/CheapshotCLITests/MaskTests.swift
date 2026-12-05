@@ -141,6 +141,40 @@ final class MaskTests: XCTestCase {
         XCTAssertFalse(allow.contains(fx.url.path), "the source must never be allowed by mask")
     }
 
+    /// CHE-65: mask decodes through ImageLoader, so check that its boxes land on the upright text
+    /// on all 8 EXIF orientations. Each file stores the upright fixture turned or mirrored the
+    /// other way and tags it with orientation `o`, so a viewer shows the upright fixture. The
+    /// copy must be that upright grid, the secret's ink fully black, the normal line untouched.
+    func testBoxesLandOnTheUprightTextOnEveryOrientation() async throws {
+        let normal = "Settings General Appearance"
+        let token = "token " + Self.fakeToken
+        let fx = try makeFixture(lines: [normal, token], name: "upright.png")
+        let upright = try XCTUnwrap(ImageLoader.decodeFile(path: fx.url.path)).image
+        let before = try pixels(fx.url)
+        for o in 1...8 {
+            // The stored pixels that orientation `o` turns into the upright fixture. 6 and 8 undo
+            // each other; every other orientation is its own inverse.
+            let inverse = o == 6 ? 8 : o == 8 ? 6 : o
+            let stored = try XCTUnwrap(ImageLoader.upright(upright, orientation: inverse))
+            let src = tmp.appendingPathComponent("o\(o).png")
+            let dest = try XCTUnwrap(CGImageDestinationCreateWithURL(src as CFURL, "public.png" as CFString, 1, nil))
+            CGImageDestinationAddImage(dest, stored, [kCGImagePropertyOrientation: o] as CFDictionary)
+            XCTAssertTrue(CGImageDestinationFinalize(dest))
+
+            let out = tmp.appendingPathComponent("o\(o)-masked.png")
+            let r = await run(["mask", "--out", out.path, src.path])
+            XCTAssertEqual(r.code, 0, "orientation \(o): \(r.err)")
+            let after = try pixels(out)
+            XCTAssertEqual([after.w, after.h], [fx.width, fx.height], "orientation \(o): copy is not upright")
+            XCTAssertEqual(blackFraction(after, in: try XCTUnwrap(fx.ink[token])), 1.0, accuracy: 0.0001, "orientation \(o)")
+            XCTAssertEqual(changed(before, after, in: try XCTUnwrap(fx.ink[normal])), 0, "orientation \(o)")
+            // The copy is already upright, so it must not carry the tag: a viewer would turn it twice.
+            let props = try XCTUnwrap(CGImageSourceCreateWithURL(out as CFURL, nil)
+                .flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] })
+            XCTAssertEqual(props[kCGImagePropertyOrientation] as? Int ?? 1, 1, "orientation \(o): tag kept on the copy")
+        }
+    }
+
     func testCleanImageGetsNoBoxesAndIsUnchanged() async throws {
         let fx = try makeFixture(lines: ["Display Brightness", "Night Shift Schedule"])
         let out = tmp.appendingPathComponent("clean.png")
@@ -191,6 +225,58 @@ final class MaskTests: XCTestCase {
         XCTAssertNil(CLI.writeAllowEntry("/tmp/x\n1\t/tmp/secret.png", io))
         let after = (try? String(contentsOf: tmp.appendingPathComponent("cheapshot-allow"), encoding: .utf8)) ?? ""
         XCTAssertFalse(after.contains("secret.png"), after)
+    }
+
+    /// CHE-349: the allow writer accepts an RGI flag path, as redact does, and the line it
+    /// writes is one line with the path intact; a tab, newline or bidi override is still refused.
+    func testAllowEntryAcceptsFlagNameAndRefusesForgingCharacters() throws {
+        var errors: [String] = []
+        let io = CLIIO(out: { _ in }, err: { errors.append($0) }, readStdin: { "" }, environment: ["TMPDIR": tmp.path], home: tmp.path)
+        let england = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"
+        let flagPath = tmp.appendingPathComponent("\(england).png").path
+        XCTAssertEqual(CLI.writeAllowEntry(flagPath, io, sha256: "ab", copy: flagPath), flagPath)
+        let entry = try String(contentsOf: tmp.appendingPathComponent("cheapshot-allow"), encoding: .utf8)
+        let lines = entry.split(separator: "\n")
+        XCTAssertEqual(lines.count, 1, entry)
+        let fields = lines[0].split(separator: "\t").map(String.init)
+        XCTAssertEqual(fields.count, 4, entry)
+        XCTAssertEqual(fields[1], flagPath)
+        XCTAssertEqual(fields[3], flagPath)
+        for bad in ["/tmp/a\tb.png", "/tmp/a\nb.png", "/tmp/a\u{202E}b.png", "/tmp/a\u{E0067}b.png",
+                    "/tmp/a\u{E0100}b.png", "/tmp/\u{845B}\u{E0100}/b.png"] {   // variation selectors (CHE-348)
+            XCTAssertNil(CLI.writeAllowEntry(bad, io), bad.debugDescription)
+            XCTAssertNil(CLI.writeAllowEntry(flagPath, io, sha256: "ab", copy: bad), bad.debugDescription)
+        }
+        let after = try String(contentsOf: tmp.appendingPathComponent("cheapshot-allow"), encoding: .utf8)
+        XCTAssertEqual(after, entry, "a refused call wrote nothing")
+        // Every refusal names the whole refused set, not only control characters (Neon N1-1).
+        XCTAssertEqual(errors.count, 12, errors.joined())
+        XCTAssertTrue(errors.allSatisfy { $0 == "cheapshot: refusing to allow a path with a control character, bidi override, tag character or variation selector in it\n" }, errors.joined())
+    }
+
+    /// CHE-349 (second review): the allow writer accepts the bidi marks (LRM, RLM, ALM) and the
+    /// zero-width space, as the --out parser does, so tightening one call site alone fails here.
+    func testAllowEntryAcceptsBidiMarksAndZeroWidthLikeMaskOut() throws {
+        let io = CLIIO(out: { _ in }, err: { _ in }, readStdin: { "" }, environment: ["TMPDIR": tmp.path], home: tmp.path)
+        // A single U+FE0F after an emoji (a red heart) is accepted too, as redact names accept it (CHE-348).
+        for mark in ["\u{200E}", "\u{200F}", "\u{061C}", "\u{200B}", "\u{2764}\u{FE0F}"] {
+            let path = tmp.appendingPathComponent("a\(mark)b.png").path
+            XCTAssertEqual(CLI.writeAllowEntry(path, io, sha256: "ab", copy: path), path, path.debugDescription)
+        }
+        let entry = try String(contentsOf: tmp.appendingPathComponent("cheapshot-allow"), encoding: .utf8)
+        XCTAssertEqual(entry.split(separator: "\n").count, 5, entry)
+    }
+
+    /// CHE-349 end to end: mask --out with a flag name writes the copy and its allow line.
+    func testMaskOutWithFlagNameWritesCopyAndAllowLine() async throws {
+        let fx = try makeFixture(lines: ["call " + Self.fakePhone])
+        let england = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"
+        let out = tmp.appendingPathComponent("\(england).png").path
+        let r = await run(["mask", "--out", out, fx.url.path])
+        XCTAssertEqual(r.code, 0, r.err)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: out))
+        let entry = try String(contentsOf: tmp.appendingPathComponent("cheapshot-allow"), encoding: .utf8)
+        XCTAssertTrue(entry.split(separator: "\n").contains { $0.split(separator: "\t").dropFirst().first.map(String.init) == out }, entry)
     }
 
     func testNeverOverwrites() async throws {
@@ -459,7 +545,7 @@ extension MaskTests {
     /// masked with zero boxes, so the "masked" copy was the original and it was allowed for Read.
     func testBlankScreenshotLikeImageFailsClosed() async throws {
         let blank = try makeBlankFixture(width: 480, height: 360, name: "blank-shot.png")
-        XCTAssertTrue(OCR.isScreenshotLike(try Masker.loadPixels(path: blank.path)),
+        XCTAssertTrue(OCR.isScreenshotLike(try XCTUnwrap(ImageLoader.decodeFile(path: blank.path)).image),
                       "the fixture must be screenshot-like or this test proves nothing")
         let r = await run(["mask", blank.path])
         XCTAssertEqual(r.code, 1, "blank screenshot-like input must fail closed: \(r.out)")
@@ -534,7 +620,7 @@ extension MaskTests {
     /// like a photo with no text, exit 0, copy written and allowed. Only screenshot-like blanks are gated.
     func testBlankSmallImageKeepsTheOldPath() async throws {
         let blank = try makeBlankFixture(width: 100, height: 100, name: "blank-small.png")
-        XCTAssertFalse(OCR.isScreenshotLike(try Masker.loadPixels(path: blank.path)))
+        XCTAssertFalse(OCR.isScreenshotLike(try XCTUnwrap(ImageLoader.decodeFile(path: blank.path)).image))
         let out = tmp.appendingPathComponent("small-masked.png")
         let r = await run(["mask", "--out", out.path, blank.path])
         XCTAssertEqual(r.code, 0, r.err)
@@ -560,7 +646,7 @@ extension MaskTests {
     /// now it fails closed like a blank screenshot: exit 1, no copy, no allow entry.
     func testColdBlankNonScreenshotImageFailsClosed() async throws {
         let blank = try makeBlankFixture(width: 100, height: 100, name: "blank-cold.png")
-        XCTAssertFalse(OCR.isScreenshotLike(try Masker.loadPixels(path: blank.path)))
+        XCTAssertFalse(OCR.isScreenshotLike(try XCTUnwrap(ImageLoader.decodeFile(path: blank.path)).image))
         let ocr = Masker.OCRSource(checked: { _, _ in OCR.CheckedLayout(lines: [], retried: true, screenshotLike: false, thin: false) },
                                    layout: { _ in [] }, plain: { _, _ in [] },
                                    // Never read: the image is under one band (CHE-133).
@@ -637,7 +723,7 @@ extension MaskTests {
     func testFaintTextUnderAHighFloorIsMaskedNotRefused() async throws {
         let lines = ["qzx7 Kp0w vrrt", "Jh8l mmq3 Zx"]          // nonsense, so Vision is unsure of it
         let url = try makeFaintFixture(lines: lines, grey: 0.95, name: "faint-shot.png")
-        let img = try Masker.loadPixels(path: url.path)
+        let img = try XCTUnwrap(ImageLoader.decodeFile(path: url.path)).image
         // The preconditions that make this the regression case, or the test proves nothing.
         XCTAssertTrue(OCR.isScreenshotLike(img))
         XCTAssertFalse(try OCR.recognizeLayout(image: img, minConfidence: 0).isEmpty, "Vision must see the faint text")

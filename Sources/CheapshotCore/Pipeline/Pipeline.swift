@@ -102,10 +102,10 @@ public enum Pipeline {
 
     /// The same lines with their text redacted; number, box, confidence and fence unchanged.
     ///
-    /// The lines are redacted joined and split back apart. This overload checks only that the
-    /// split gives one text per line; it does not compare with a read's laid-out `text` (fences,
-    /// page markers). `readImage` and `readPDF` use the checked overloads below, which also
-    /// withhold when the lines cannot rebuild that `text`. When the split does not give one text per
+    /// The lines are redacted joined and split back apart. This overload checks that the raw and
+    /// the redacted split each give one text per line, and that no line ends in CR; it does not
+    /// compare with a read's laid-out `text` (fences, page markers). `readImage` and `readPDF` use
+    /// the checked overloads below, which also withhold when the lines cannot rebuild that `text`. When the split does not give one text per
     /// line (a rule's match ate a newline, or a line's own text holds one), no per-line text can
     /// be trusted: every line of that page keeps its number, box, confidence and fence, and its
     /// text becomes `withheldLineText`. Redacting each line on its own was the old fallback, and it
@@ -117,8 +117,12 @@ public enum Pipeline {
         // Split on the Character "\n", the way PDFSource.textLines splits a page: a "\r\n" is one
         // Character there and stays inside its line. Foundation's components(separatedBy:) would
         // split inside it, so every page with CRLF text would be withheld for no reason.
-        let joined = redact(lines.map(\.text).joined(separator: "\n"), with: redaction).text
-            .split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let raw = lines.map(\.text).joined(separator: "\n")
+        // The raw lines must split back one part per line first (CHE-202): a line holding "\n"
+        // adds a part and a line ending in CR joins the LF after it, so the two can cancel out and
+        // leave the count right with every part shifted onto the wrong line.
+        guard !endsInCR(lines), textLines(raw).count == lines.count else { return withheld(lines) }
+        let joined = textLines(redact(raw, with: redaction).text)
         guard joined.count == lines.count else { return withheld(lines) }
         return zip(lines, joined).map { l, text in
             var out = l
@@ -127,27 +131,120 @@ public enum Pipeline {
         }
     }
 
-    /// A read's lines, redacted and checked against the read's redacted `text`, which was built
-    /// from these lines by `Layout.text`. They are kept only when `Layout.text` of the redacted
-    /// lines rebuilds exactly that `text`; otherwise every line is withheld. A rule can hit the
-    /// laid-out text and not the joined lines: one keyed on a fence line the layout inserts
-    /// (CHE-132). Equality means every kept line text is a whole line of `text`, so a line never
-    /// shows what `text` hides. `.raw` returns the lines unchanged.
+    /// A read's lines with each text taken from the read's redacted `text`, which was built from
+    /// these lines by `Layout.text`. Each line keeps its number, box, confidence and fence, and its
+    /// text becomes the line of `text` at the slot it had in the laid-out text; the ``` fence
+    /// slots `Layout.text` inserts are skipped (CHE-142 item 1). So every kept line text is a
+    /// whole line of `text`, and a line never shows what `text` hides (CHE-132), with no second
+    /// redaction that could disagree with the first: a rule keyed on, or rewriting, a fence line
+    /// no longer withholds the image. When `text` does not split into exactly as many lines as the
+    /// laid-out text had (a rule's match ate a newline, or a line's own text holds one), no slot
+    /// can be trusted and every line is withheld. A line whose text ends in CR is withheld the same
+    /// way: CR and the LF after it are one Character, so that line break does not split.
+    /// `.raw` returns the lines unchanged.
+    ///
+    /// The two cases cannot cancel out: a line holding a newline or ending in CR fails the raw
+    /// check below before `text` is looked at, and a redaction token holds no newline, so
+    /// redacting can only remove line breaks, never add one back.
     static func redactLines(_ lines: [RenderedLine], matching text: String, with redaction: Redaction) -> [RenderedLine] {
         guard redaction.isRedacting else { return lines }
-        let out = redactLines(lines, with: redaction)
-        return Layout.text(out) == text ? out : withheld(lines)
+        let slots = Layout.textParts(lines).map(\.line)
+        // The slots must describe the raw laid-out text line for line; a line holding a newline,
+        // or ending in CR, breaks that, and then nothing is kept.
+        guard !endsInCR(lines), textLines(Layout.text(lines)).count == max(slots.count, 1) else { return withheld(lines) }
+        return fill(lines, slots: slots, from: textLines(text)[...]) ?? withheld(lines)
     }
 
-    /// The same check for a PDF: the pages' redacted lines are kept only when `PDFSource.text`
-    /// of them (page markers, fences) rebuilds exactly the redacted document `text`; otherwise
-    /// every line on every page is withheld. Lines are redacted a page at a time, so a rule that
-    /// crosses a page break, or looks across one, hits only `text` (CHE-132).
+    /// The same for a PDF: `PDFSource.text` lays out each page as its `--- page N ---` marker and
+    /// its lines (with fences), pages joined by a blank line, and each line's text is taken from the
+    /// redacted document `text` at its slot. When the whole document lines up, every page is kept,
+    /// even when a rule rewrote a marker, a fence or a separator (CHE-142 items 1 and 4). When it
+    /// does not, each page is tried on its own (item 2): a page is kept only when its marker and
+    /// the next page's marker (or the end of `text`, for the last page) are found in `text` as
+    /// written, each on its own line after a blank one and in page order, and the lines between
+    /// them line up with the page's slots. Any other page is withheld. A rule that eats a marker
+    /// or crosses a page break so withholds the pages it touches, not the document.
+    ///
+    /// The per-page step trusts a marker in `text` only because no raw line reads as one: when any
+    /// line's text equals a marker of this document, every page is withheld instead, since such a
+    /// line could stand in for the real marker and place one page's text in another page's lines.
+    /// (Redaction always leaves a token, so a line of `text` that equals a marker is either a real
+    /// marker or an unchanged raw line.) The first page's marker is only taken at the top of `text`.
     static func redactPages(_ document: PDFDocumentResult, matching text: String, with redaction: Redaction) -> PDFDocumentResult {
         guard redaction.isRedacting else { return document }
         var out = document
-        for i in out.pages.indices { out.pages[i].lines = redactLines(out.pages[i].lines, with: redaction) }
-        guard PDFSource.text(of: out) != text else { return out }
+        let all = textLines(text)
+        // Each page's slots after its marker. A page with no lines still writes one empty line.
+        let pageSlots = document.pages.map { page -> [Int?] in
+            let parts = Layout.textParts(page.lines).map(\.line)
+            return parts.isEmpty ? [nil] : parts
+        }
+        let expected = pageSlots.reduce(0) { $0 + 1 + $1.count } + max(document.pages.count - 1, 0)
+        // The slots must describe the raw document text line for line, or nothing is kept.
+        let rawLines = document.pages.flatMap(\.lines)
+        guard !endsInCR(rawLines), textLines(PDFSource.text(of: document)).count == expected else { return withheldPages(document) }
+        if all.count == expected {
+            var at = 0
+            for (i, slots) in pageSlots.enumerated() {
+                at += i == 0 ? 1 : 2   // the marker, and the blank line before every later one
+                out.pages[i].lines = fill(document.pages[i].lines, slots: slots, from: all[at ..< at + slots.count])!
+                at += slots.count
+            }
+            return out
+        }
+        // Per page: find each marker as written, in order. A raw line that reads as a marker could
+        // be taken for one, so then nothing is placed per page.
+        let markers = Set(document.pages.map { "--- page \($0.n) ---" })
+        guard !rawLines.contains(where: { markers.contains($0.text) }) else { return withheldPages(document) }
+        var markerAt: [Int?] = []
+        var from = 0
+        for page in document.pages {
+            let marker = "--- page \(page.n) ---"
+            let hit = all.indices[from...].first { j in
+                all[j] == marker && (markerAt.isEmpty ? j == 0 : j > 0 && all[j - 1] == "")
+            }
+            markerAt.append(hit)
+            if let hit { from = hit + 1 }
+        }
+        for i in document.pages.indices {
+            let kept: [RenderedLine]?
+            if let start = markerAt[i] {
+                let end: Int? = i + 1 < document.pages.count ? markerAt[i + 1].map { $0 - 1 } : all.count
+                kept = end.flatMap { end in
+                    end > start ? fill(document.pages[i].lines, slots: pageSlots[i], from: all[(start + 1) ..< end]) : nil
+                }
+            } else {
+                kept = nil
+            }
+            out.pages[i].lines = kept ?? withheld(document.pages[i].lines)
+        }
+        return out
+    }
+
+    /// `text` split on the Character "\n", the way `PDFSource.textLines` splits a page: a "\r\n"
+    /// is one Character and stays inside its line.
+    /// True when a line's text ends in CR, which would join the LF written after it.
+    static func endsInCR(_ lines: [RenderedLine]) -> Bool { lines.contains { $0.text.unicodeScalars.last == "\r" } }
+
+    static func textLines(_ text: String) -> [String] {
+        text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    }
+
+    /// `lines` with each text taken from `texts` at its slot (`slots[k]` is the index in `lines` of
+    /// the line at `texts[k]`, or nil for a fence, marker or blank slot). Nil when `texts` does not
+    /// hold exactly one entry per slot.
+    static func fill(_ lines: [RenderedLine], slots: [Int?], from texts: ArraySlice<String>) -> [RenderedLine]? {
+        guard texts.count == slots.count else { return nil }
+        var out = lines
+        for (slot, text) in zip(slots, texts) {
+            if let i = slot { out[i].text = text }
+        }
+        return out
+    }
+
+    /// Every page's lines withheld.
+    static func withheldPages(_ document: PDFDocumentResult) -> PDFDocumentResult {
+        var out = document
         for i in out.pages.indices { out.pages[i].lines = withheld(document.pages[i].lines) }
         return out
     }
@@ -169,9 +266,20 @@ public enum Pipeline {
 
     /// Redacts plain text. One trailing newline is dropped first, so text read from a file or a
     /// pipe ends where its last line ends.
-    public static func readText(_ raw: String, redaction: Redaction) -> TextRead {
+    ///
+    /// `markup` names the source format of a file whose name says it is RTF, HTML or XML
+    /// (``markupFormat(ofPath:)``). Its decoded views are redacted too, and a view that holds a
+    /// secret the source hid behind an escape or markup replaces the output
+    /// (`Redactor.redactMarkup(_:format:)`, CHE-254). With nothing hidden the output is the
+    /// source, redacted, as for any text. `.raw` reads stay verbatim either way.
+    public static func readText(_ raw: String, redaction: Redaction, markup: MarkupDecode.Format? = nil) -> TextRead {
         let input = raw.hasSuffix("\n") ? String(raw.dropLast()) : raw
-        let (text, report) = redact(input, with: redaction)
+        let (text, report): (String, RedactionReport)
+        if let markup, case .redact(let redactor) = redaction {
+            (text, report) = redactor.redactMarkup(input, format: markup)
+        } else {
+            (text, report) = redact(input, with: redaction)
+        }
         return TextRead(text: text, report: report, textTokens: Tokens.text(text), redacted: redaction.isRedacting)
     }
 
@@ -183,13 +291,24 @@ public enum Pipeline {
         /// ``kind(ofPath:)`` found no content type it reads and the image decoder could not open
         /// the file either (``read(path:redaction:minConfidence:pages:forceOCR:)``).
         case unknownType
-        /// A text-typed file that is not UTF-8.
+        /// A text-typed file that is neither UTF-8 nor UTF-16 with a byte order mark.
         case unreadableText
+        /// A text-typed file bigger than ``Pipeline/textFileLimit``, refused before it is read.
+        case textTooLarge(bytes: Int)
+        /// A text-typed name that is a FIFO or a socket (or a link to one), refused before it is
+        /// opened, since opening it waits for a writer.
+        case notAFile
         public var description: String {
             switch self {
             case .unreadableImage: return "cannot read image"
             case .unknownType: return "unknown file type"
             case .unreadableText: return "cannot read text"
+            case .notAFile: return "not a regular file (a FIFO or socket)"
+            case .textTooLarge(let bytes):
+                // Rounded up, so a file just over the cap never reads as the cap's own size.
+                let unit = 1024 * 1024
+                let mb = { (n: Int) in n / unit + (n % unit > 0 ? 1 : 0) }
+                return "text file too large (\(mb(bytes)) MB, limit \(mb(Pipeline.textFileLimit)) MB); use cheapshot --text"
             }
         }
     }
@@ -476,8 +595,9 @@ public enum Pipeline {
     // MARK: - PDFs
 
     public struct PDFRead {
-        /// The document as PDFSource read it, with every page's lines redacted like ``text``, or
-        /// every line on every page withheld when they cannot rebuild ``text`` (`redactPages`).
+        /// The document as PDFSource read it, with each page's lines taken from ``text``; a page
+        /// whose lines cannot be placed in ``text`` has every line withheld, and when the pages
+        /// as read do not lay out line for line, every page is (`redactPages`).
         public var document: PDFDocumentResult
         /// All pages' text, with page markers, redacted.
         public var text: String
@@ -518,12 +638,33 @@ public enum Pipeline {
         case image, pdf, text
     }
 
+    /// A symlink is typed by what it points at, through any chain of links (CHE-253): the link's
+    /// own name says nothing about the file, so `shot.png -> notes.txt` is text. Only a path that
+    /// is itself a link is resolved: any other path, existing or not, goes by its own name, so a
+    /// dot path (`docs.md/.`) never borrows the name of the folder it points into. A dangling
+    /// link cannot be resolved and also goes by its own name; the read then fails as not found.
     public static func kind(ofPath path: String) -> InputKind? {
-        let ext = (path as NSString).pathExtension.lowercased()
+        var name = path
+        // attributesOfItem does not follow a final link, so this asks about the path itself.
+        if (try? FileManager.default.attributesOfItem(atPath: path))?[.type] as? FileAttributeType == .typeSymbolicLink {
+            name = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        }
+        let ext = (name as NSString).pathExtension.lowercased()
         guard !ext.isEmpty, let type = UTType(filenameExtension: ext) else { return nil }
         if type.conforms(to: .pdf) { return .pdf }
         if type.conforms(to: .image) { return .image }
         if type.conforms(to: .text) { return .text }
+        return nil
+    }
+
+    /// The markup a text-typed name holds, by its content type: RTF, or HTML and the XML family
+    /// (XHTML, storyboards, RSS and the rest that conform to public.xml). Nil for every other
+    /// name, which reads as plain text (CHE-254).
+    public static func markupFormat(ofPath path: String) -> MarkupDecode.Format? {
+        let ext = (path as NSString).pathExtension.lowercased()
+        guard !ext.isEmpty, let type = UTType(filenameExtension: ext) else { return nil }
+        if type.conforms(to: .rtf) { return .rtf }
+        if type.conforms(to: .html) || type.conforms(to: .xml) { return .markup }
         return nil
     }
 
@@ -558,8 +699,9 @@ public enum Pipeline {
                                     minConfidence: minConfidence, forceOCR: forceOCR, redaction: redaction))
         case .text:
             // An image saved under a text name (shot.txt) has always read by its bytes in the CLI,
-            // so bytes that are not UTF-8 go to the image decoder before the read gives up. Both
-            // readers redact; the text error stands when the decoder cannot open them either.
+            // so bytes that are neither UTF-8 nor BOM-marked UTF-16 go to the image decoder before
+            // the read gives up. Both readers redact; the text error stands when the decoder
+            // cannot open them either.
             do { return .text(try readTextFile(path: path, redaction: redaction)) }
             catch ReadError.unreadableText {
                 do { return .image(try readImage(path: path, redaction: redaction, minConfidence: minConfidence)) }
@@ -575,11 +717,72 @@ public enum Pipeline {
         }
     }
 
-    /// Redacts a text file, or throws ``ReadError/unreadableText`` when it is not UTF-8. The
-    /// CLI's --text lane refuses the same files with "cannot read".
+    /// The largest text file the file lane reads: 50 MB (CHE-252, Ryan's pick). Far above any
+    /// paste-sized text; it bounds memory and redaction time.
+    public static let textFileLimit = 50 * 1024 * 1024
+
+    /// Redacts a text file, or throws ``ReadError/unreadableText`` when it is not text and
+    /// ``ReadError/textTooLarge(bytes:)`` when it is over ``textFileLimit``. UTF-8 is the
+    /// default; a file that opens with a UTF-16 byte order mark (FF FE little-endian, FE FF
+    /// big-endian, as Windows tools write) is decoded as UTF-16 (CHE-255). UTF-16 with no mark is
+    /// not guessed at. The CLI's --text lane decodes a file the same way, through
+    /// ``decodeText(_:)``, and has no size cap.
     public static func readTextFile(path: String, redaction: Redaction) throws -> TextRead {
-        guard let raw = try? String(contentsOfFile: path, encoding: .utf8) else { throw ReadError.unreadableText }
-        return readText(raw, redaction: redaction)
+        // A file the size check already sees as too big is refused without a read (CHE-252).
+        // attributesOfItem does not follow a final link, and the read does, so the size is the
+        // link target's.
+        let target = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        let attributes = try? FileManager.default.attributesOfItem(atPath: target)
+        // A FIFO or socket is refused before the open, which would wait for a writer. It is not
+        // unreadableText, because read(path:) would then hand it to the image decoder, which opens
+        // it again and hangs there.
+        // FileAttributeType has no FIFO case, so this asks stat(2), which follows links.
+        var info = stat()
+        if stat(path, &info) == 0, [S_IFIFO, S_IFSOCK].contains(info.st_mode & S_IFMT) {
+            throw ReadError.notAFile
+        }
+        if let size = attributes?[.size] as? Int, size > textFileLimit {
+            throw ReadError.textTooLarge(bytes: size)
+        }
+        // The read itself is bounded too, so a file that grows after the check or a link to a
+        // device (sizes the check sees as small or 0) still stops one byte past the cap.
+        guard let handle = FileHandle(forReadingAtPath: path) else { throw ReadError.unreadableText }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: textFileLimit + 1) ?? Data() else { throw ReadError.unreadableText }
+        if data.count > textFileLimit { throw ReadError.textTooLarge(bytes: data.count) }
+        guard let raw = decodeText(data) else { throw ReadError.unreadableText }
+        return readText(raw, redaction: redaction, markup: markupFormat(ofPath: path))
+    }
+
+    /// UTF-16 when the bytes open with a mark and the rest is well-formed 16-bit units, otherwise
+    /// UTF-8. Nil when neither fits.
+    public static func decodeText(_ data: Data) -> String? {
+        // A UTF-32LE mark (FF FE 00 00) opens with the UTF-16LE one; read as UTF-16 it would be
+        // NUL-interleaved text that redaction patterns cannot match, so it is refused.
+        if data.starts(with: [0xff, 0xfe, 0x00, 0x00]) { return nil }
+        let marks: [([UInt8], Bool)] = [([0xff, 0xfe], true), ([0xfe, 0xff], false)]
+        for (mark, littleEndian) in marks where data.starts(with: mark) {
+            let body = Array(data.dropFirst(mark.count))
+            // An odd tail is not UTF-16; fall through to UTF-8, which rejects a leading FF or FE.
+            guard body.count % 2 == 0 else { break }
+            let units = stride(from: 0, to: body.count, by: 2).map { i -> UInt16 in
+                littleEndian ? UInt16(body[i]) | UInt16(body[i + 1]) << 8
+                             : UInt16(body[i]) << 8 | UInt16(body[i + 1])
+            }
+            // Decode by hand so a lone surrogate fails on every platform instead of turning
+            // into U+FFFD, which some Foundation builds do.
+            var scalars = String.UnicodeScalarView()
+            var parser = Unicode.UTF16.ForwardParser()
+            var iterator = units.makeIterator()
+            while true {
+                switch parser.parseScalar(from: &iterator) {
+                case .valid(let encoded): scalars.append(Unicode.UTF16.decode(encoded))
+                case .emptyInput: return String(scalars)
+                case .error: return nil
+                }
+            }
+        }
+        return String(data: data, encoding: .utf8)
     }
 
     // MARK: - totals and the ledger

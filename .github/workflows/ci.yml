@@ -80,22 +80,37 @@ jobs:
   # the job when fewer tests ran than the floor: `swift test --filter` passes with no tests when
   # a suite is renamed or compiled out. Skipped tests do not count: the mask floor is 4 because
   # three of its seven tests skip unless CHEAPSHOT_LARGE_FUZZ=1. Raise a floor with its suite.
+  # Both test-slow jobs run on GitHub's macos-latest unless the repo variable MACOS_RUNNER holds a
+  # JSON label list, for example ["self-hosted","macOS","cheapshot-mini"] for the temporary
+  # self-hosted runners on the mini. Deleting the variable switches them back. Pull requests from
+  # forks always stay on macos-latest, so their code never runs on that Mac. test-core stays on
+  # macos-latest: its mask end-to-end step times out in Vision OCR on the mini (macOS 27).
+  # While the variable is set:
+  # - A green `test` mixes two OS builds: test-core ran on macos-latest, these two suites ran on
+  #   the mini's macOS (27), so a banding or mask regression that shows only on macos-latest's
+  #   Vision can pass.
+  # - The mini's three runners are persistent (not --ephemeral), share one OS user and run at the
+  #   same time. A job from any branch in this repo can change a job running now on another
+  #   runner (its _work checkout or build products), leave code that keeps running between jobs
+  #   (the runner binaries, its .env and .path, ~/Library/LaunchAgents, shell rc files), and fill
+  #   the SwiftPM caches later runs use, main included. The gate trusts everyone who can push a
+  #   branch here, not only main.
   test-slow-banding:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
-    runs-on: macos-latest
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.MACOS_RUNNER || '"macos-latest"') }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Swift version
         run: swift --version
       - name: OCRBandingTests
-        run: scripts/run-slow-suite.sh OCRBandingTests 8
+        run: scripts/run-slow-suite.sh OCRBandingTests 9
 
   test-slow-mask:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
-    runs-on: macos-latest
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.MACOS_RUNNER || '"macos-latest"') }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -129,8 +144,8 @@ jobs:
   windows-core:
     runs-on: windows-latest
     # A stuck toolchain install or build must not hold the runner for the 6-hour default. The
-    # floors step runs the Cookie differential fuzz here too (CHE-204): about 15 minutes for the
-    # whole job on its first Windows run, so 30 leaves room without hiding a hang.
+    # Cookie differential fuzz runs in windows-cookie-fuzz instead (CHE-251): it grew to about 21
+    # minutes on Windows and pushed this job past 30. Without it the job takes about 9 minutes.
     timeout-minutes: 30
     defaults:
       run:
@@ -140,7 +155,7 @@ jobs:
       # would change every golden redaction input and fail the parity check for the wrong reason.
       - name: Keep LF line endings
         run: git config --global core.autocrlf false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install Swift for Windows
         uses: compnerd/gha-setup-swift@9ff1ee4c44888c5817fc14d1b257ac8cabb4935f # v0.5.1
         with:
@@ -151,16 +166,17 @@ jobs:
       # On Windows, Package.swift declares only CheapshotPortable and its tests.
       - name: Build the portable target
         run: swift build --target CheapshotPortable
-      # The script fails unless exactly as many tests ran as its `expected=` line says and
-      # testGoldenCases passed: swift test exits 0 when its filter matches nothing. The count lives
-      # only in the script, so this comment cannot go stale again. Git Bash runs the POSIX sh script.
+      # The script fails unless every suite ran at least its floor from scripts/test-floors/redaction/
+      # and testGoldenCases passed: swift test exits 0 when its filter matches nothing. The floors
+      # live only in those files, so this comment cannot go stale again. Git Bash runs the POSIX sh script.
       - name: Redaction tests (golden cases, redactor, validators, rule files)
         shell: bash
         run: scripts/check-redaction-tests.sh
       # The redact engine's portable decisions, JPEG and PNG scrubbers, JPEG scan verifier and
       # output naming (CHE-56, CHE-57), with per-suite floors. Gating since it passed on Windows
       # (CHE-136). A floor counts only tests that build on Windows too, so moving a test behind an
-      # Apple-only guard means lowering its floor in the script.
+      # Apple-only guard means lowering its floor in scripts/test-floors/redact-portable/. On Windows the script leaves out
+      # the Cookie differential fuzz, which windows-cookie-fuzz runs (CHE-251).
       - name: Redact engine portable tests (per-suite floors)
         shell: bash
         run: scripts/check-redact-portable-tests.sh
@@ -168,9 +184,9 @@ jobs:
       # (the ledger location and the WinSDK append path), so they report without failing the job.
       - name: Other portable tests (layout, tokens, ledger), not gating
         continue-on-error: true
-        run: swift test --filter "CheapshotPortableTests.(LayoutTests|TokensTests|LedgerTests|LedgerMigrationTests)"
+        run: swift test --filter "CheapshotPortableTests.(LayoutTests|LayoutPitchTests|TokensTests|TokensEdgeTests|LedgerTests|LedgerMigrationTests|LedgerEdgeCaseTests|LedgerEntryCodingTests|LedgerMigrationOrderTests|LedgerMigrationAtomicTests)"
       # Not gating either: a failed .NET install must not fail the job.
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         continue-on-error: true
         with:
           dotnet-version: 8.0.x
@@ -180,6 +196,37 @@ jobs:
       - name: Windows.Media.Ocr probe from an unpackaged exe, not gating
         continue-on-error: true
         run: dotnet run --project ci/windows/ocr-probe -- ci/windows/ocr-probe/fixture.png
+
+  # The Cookie rule's differential fuzz under Windows ICU (CHE-204), split out of windows-core
+  # (CHE-251) the way CHE-226 split the slow macOS suites: about 21 minutes of fuzz on Windows since
+  # CHE-180, against windows-core's 30-minute limit. Gating like the floors step it came from; like
+  # windows-core it is not part of the required test check. run-slow-suite.sh fails unless at least
+  # 4 tests ran, skipped tests not counted.
+  windows-cookie-fuzz:
+    runs-on: windows-latest
+    # Once about 24 minutes in all (toolchain, build, fuzz); a slower live chain later ran it past
+    # 45 (run 47326627788). CHE-402 runs the live redaction once per string instead of once per
+    # oracle: same inputs and tallies, locally 1227s to 750s. The windows-latest time after that
+    # change is not yet measured: read it off the first green run before touching this limit.
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      # Keep LF line endings, as in windows-core.
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - name: Install Swift for Windows
+        uses: compnerd/gha-setup-swift@9ff1ee4c44888c5817fc14d1b257ac8cabb4935f # v0.5.1
+        with:
+          swift-version: swift-6.4.3-release
+          swift-build: 6.4.3-RELEASE
+      - name: Swift version
+        run: swift --version
+      - name: Cookie differential fuzz (CookieChainDifferentialTests, floor 4)
+        shell: bash
+        run: scripts/run-slow-suite.sh CookieChainDifferentialTests 4 CheapshotPortableTests
 
   checks:
     runs-on: ubuntu-latest
@@ -195,6 +242,17 @@ jobs:
         run: scripts/check-readme.sh
       - name: docling-save check
         run: scripts/check-docling-save.sh
+      # CHE-390: two PRs can each add the same golden case number and both stay green, since
+      # GitHub does not rerun a PR's CI when main moves. This catches it on any run that sees the
+      # newer main; the merge step runs the same script after a fresh fetch (Golden/README.md).
+      - name: Golden case number check (self-test)
+        run: sh scripts/test-check-golden-numbers.sh
+      - name: Golden case number check against main
+        run: |
+          # Full history, so the script can find the merge base (checkout is shallow by default).
+          deep=; [ "$(git rev-parse --is-shallow-repository)" = true ] && deep=--unshallow
+          git fetch --no-tags --quiet $deep origin +refs/heads/main:refs/remotes/origin/main
+          sh scripts/check-golden-numbers.sh origin/main
 
   plugin-and-mcp:
     runs-on: ubuntu-latest

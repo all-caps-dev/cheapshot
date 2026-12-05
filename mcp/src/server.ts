@@ -1,8 +1,15 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { runCheapshot } from "./run.js";
 import { ocrArgs, videoArgs, ledgerArgs, PAGE_CAP, ALL_RULES, NO_TEXT_FILES, type OcrInput, type VideoInput, type LedgerInput } from "./args.js";
+
+/** True when a path names a PDF, judged by its symlink target as the binary judges it (CHE-253). */
+function pdfTarget(path: string): boolean {
+  let name = path;
+  try { name = realpathSync(path); } catch { /* missing or dangling: the binary goes by the name too */ }
+  return name.toLowerCase().endsWith(".pdf");
+}
 
 // TypeScript: read the version from package.json so the MCP handshake always reports the build
 // that is running. From dist/src/server.js, "../../package.json" is the package root, and npm
@@ -134,6 +141,18 @@ function overCap(p: Probed): string | undefined {
   return `${p.file} has ${p.pages} pages. Pass pages (for example "1-5") to read a range; cheapshot_ocr does not dump more than ${PAGE_CAP} pages at once.`;
 }
 
+// TypeScript. A session id for the text view: JSON-quoted (escapes C0 controls, `"` and `\`),
+// then every character JSON.stringify leaves raw that can break a line or reorder text is
+// escaped as \uXXXX too: C1 controls (U+0080 to U+009F, NEL and CSI among them), the line and
+// paragraph separators U+2028 and U+2029, and format characters (\p{Cf}: bidi overrides, zero
+// width). The binary's own table drops C1 and Cf the same way (Ledger.displayLabel).
+// A character above U+FFFF (the Cf tag block U+E0001 to U+E007F, U+1D173 to U+1D17A) is
+// escaped as its UTF-16 surrogate pair, so JSON.parse gives back the original id.
+export function quoteSessionId(id: string): string {
+  return JSON.stringify(id).replace(/[\u0080-\u009f\u2028\u2029\p{Cf}]/gu,
+    (c) => c.split("").map((u) => "\\u" + u.charCodeAt(0).toString(16).padStart(4, "0")).join(""));
+}
+
 export function createServer(): McpServer {
   const server = new McpServer({ name: "cheapshot", version: VERSION });
 
@@ -176,7 +195,9 @@ export function createServer(): McpServer {
           args = ocrArgs({ ...input, newest: undefined, paths: found.map((p) => p.file) });
         } else {
           for (const path of input.paths ?? []) {
-            if (!path.toLowerCase().endsWith(".pdf")) continue;
+            // The binary types a symlink by its target (CHE-253), so the cap follows the target
+            // too: x.png -> big.pdf is a PDF. A path that cannot be resolved keeps its own name.
+            if (!pdfTarget(path)) continue;
             // path already passed assertNotOption inside ocrArgs above, so it cannot read as a flag.
             const found = await probe([path]);
             for (const p of found ?? []) { const msg = overCap(p); if (msg !== undefined) return errorResult(msg); }
@@ -215,12 +236,16 @@ export function createServer(): McpServer {
       title: "Tokens saved so far",
       description:
         "Cumulative savings from the cheapshot ledger: runs, inputs, image tokens, text tokens, saved, redactions, percent. " +
+        "The text quotes real savings (saved_real, percent_real), which leave out text added beside a pasted image. " +
         "Pass by_mode to split the same window into video, image and pdf. Do that before quoting the total as money: " +
         "a screenshot is spend that would really have been paid, a video frame is one of thousands nobody was going to " +
-        "upload individually, and in a typical ledger the video share is most of the total.",
+        "upload individually, and in a typical ledger the video share is most of the total. " +
+        "Pass by_session to split the same window by session, so work tagged with a session id is " +
+        "separated from untagged runs.",
       inputSchema: {
         days: z.number().int().min(1).optional().describe("Only the last n days; default all time"),
         by_mode: z.boolean().optional().describe("Also split the totals by mode (video, image, pdf), biggest saving first"),
+        by_session: z.boolean().optional().describe("Also split the totals by session id, biggest saving first; untagged runs are grouped as (untagged)"),
       },
     },
     async (input: LedgerInput): Promise<ToolResult> => {
@@ -229,16 +254,44 @@ export function createServer(): McpServer {
       catch (e) { return errorResult(e instanceof Error ? e.message : String(e)); }
       const payload = parsePayload(run.stdout);
       if (run.code !== 0 || payload === undefined) return errorResult(run.stderr.trim() || `cheapshot exited ${run.code}`);
-      const s = payload as { saved?: number; percent?: number; runs?: number; inputs?: number; days?: number; window_days?: number };
+      const s = payload as { saved?: number; percent?: number; saved_real?: number; percent_real?: number;
+                             runs?: number; inputs?: number; days?: number; window_days?: number };
       const window = s.window_days !== undefined ? `last ${s.window_days} days` : "all time";
-      let text = `cheapshot saved ${s.saved ?? 0} tokens (${s.percent ?? 0}%) over ${s.runs ?? 0} runs and ${s.inputs ?? 0} inputs, ${window}.`;
+      // CHE-271: the headline is real savings. saved_real and percent_real leave out the text a
+      // prompt hook adds beside a pasted image (the pixels still went to the model). A binary
+      // from before the split prints neither, so fall back to saved and percent. The two are taken
+      // as a pair: a binary with saved_real but not percent_real (CHE-94 without CHE-271) would
+      // otherwise pair a real count with an every-line rate, over rows that carry no split.
+      const real = s.saved_real !== undefined && s.percent_real !== undefined;
+      const saved = (real ? s.saved_real : s.saved) ?? 0;
+      const percent = (real ? s.percent_real : s.percent) ?? 0;
+      // Mode and session rows follow the same rule, row by row: a binary from before the split
+      // prints rows without saved_real and percent_real, so each row falls back on its own.
+      const rowReal = (m: Record<string, unknown>) => m.saved_real !== undefined && m.percent_real !== undefined;
+      const rowSaved = (m: Record<string, unknown>) => Number((rowReal(m) ? m.saved_real : m.saved) ?? 0);
+      const rowPercent = (m: Record<string, unknown>) => Number((rowReal(m) ? m.percent_real : m.percent) ?? 0);
+      let text = `cheapshot saved ${saved} tokens (${percent}%) over ${s.runs ?? 0} runs and ${s.inputs ?? 0} inputs, ${window}.`;
       // An older binary ignores --by-mode and prints no `modes`, so the split is reported only
       // when it is really there rather than asserted from the flag.
       const modes = payload.modes as Array<Record<string, unknown>> | undefined;
       if (Array.isArray(modes) && modes.length > 0) {
         text += modes
-          .map((m) => `\n  ${String(m.mode ?? "?")}: ${Number(m.saved ?? 0)} tokens (${Number(m.percent ?? 0)}%) over ` +
+          .map((m) => `\n  ${String(m.mode ?? "?")}: ${rowSaved(m)} tokens (${rowPercent(m)}%) over ` +
                       `${Number(m.runs ?? 0)} runs and ${Number(m.inputs ?? 0)} inputs`)
+          .join("");
+      }
+      // --by-session: a binary from before it refuses the flag as an unknown option (exit 2), which
+      // comes back above as an error result with its stderr. The split is still reported only when
+      // `sessions` is really there. A null session is a run tagged with nothing, so it is labelled
+      // rather than left blank. The rows sit under their own "by session:" line so they cannot be
+      // read as more mode rows, and a session id (any string the caller chose) is printed by
+      // quoteSessionId, so a line break or a mode name inside it cannot pass for another summary
+      // line or a mode row, and a bidi override cannot reorder its row.
+      const sessions = payload.sessions as Array<Record<string, unknown>> | undefined;
+      if (Array.isArray(sessions) && sessions.length > 0) {
+        text += "\nby session:" + sessions
+          .map((m) => `\n  ${m.session == null ? "(untagged)" : quoteSessionId(String(m.session))}: ${rowSaved(m)} tokens ` +
+                      `(${rowPercent(m)}%) over ${Number(m.runs ?? 0)} runs and ${Number(m.inputs ?? 0)} inputs`)
           .join("");
       }
       return { content: [{ type: "text", text }], structuredContent: payload };

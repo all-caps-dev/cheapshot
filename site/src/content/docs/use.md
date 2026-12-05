@@ -52,7 +52,19 @@ recording, and `cheapshot --text <file|->` redacts text that is already text
 or any extension macOS types as text) is read the same way, with no OCR; a
 name that is not a PDF or text still goes to the image decoder. macOS types
 `.ts` as an MPEG-2 transport stream, so a TypeScript file named `.ts` goes to
-the image decoder and fails; use `cheapshot --text` for it. `--no-text-files`
+the image decoder and fails; use `cheapshot --text` for it. Text is read as
+UTF-8, or as UTF-16 when the file opens with a byte order mark, as Windows
+tools write it, and `--text <file>` and `--text -` read it the same way. Stdin
+with no UTF-16 mark that is not valid UTF-8 fails with `cannot read stdin` and
+exit 1. A symlink is typed by the file it points at, not by its own name.
+A text file over 50 MB is refused before it is read (`text file too
+large`, exit 1); pass it to `cheapshot --text` instead. An RTF, HTML or XML
+file read by name (either way) is also redacted as decoded text: when a secret
+in it is written with a character reference or an RTF escape, or split by a
+tag, comment, CDATA section or RTF group, the output is the redacted decoded
+text (for HTML and XML with an escape only, the source with its references
+decoded); otherwise it is the source, redacted as before. Stdin (`--text -`)
+has no name and reads as plain text. `--no-text-files`
 sends text names to the image decoder as well (cheapshot-mcp passes it, so its
 tool reads images and PDFs only). `--clipboard` keeps its own reader. `cheapshot --ledger [--json] [--migrate] [--days <n>]` reports instead of
 reading anything. Since 0.6.5, `cheapshot --clipboard` reads what you copied
@@ -117,10 +129,15 @@ A run with any built-in rule off says so: one stderr line, a `rules` key in
 `--json` emits JSON instead of plain text. `--stats` prints the token savings
 to stderr, so it composes with either output form.
 
+The two totals count different things. The `--json` run totals add up every
+result, text files read in the file lane included. The token figures on the
+`--stats` line count only images and PDFs, the inputs where OCR saved image
+tokens, as the ledger does (the `--stats` input count still includes text files): a text file costs its text either way, so it saves nothing.
+
 ### JSON output
 
 The payload is one object: `version`, `results[]`, and the run totals
-`image_tokens` and `text_tokens`. Each `results[]` entry is one input:
+`image_tokens` and `text_tokens`, each the sum over `results[]`. Each `results[]` entry is one input:
 
 | Field | Meaning |
 |---|---|
@@ -134,7 +151,8 @@ The payload is one object: `version`, `results[]`, and the run totals
 
 `bbox` is `[minX, minY, maxX, maxY]` in image pixels, top left origin.
 `confidence` runs 0 to 1; lines under `--min-conf` (default `0.3`) are dropped,
-from `lines[]` and from `text` alike.
+from `lines[]` and from `text` alike. It is `null` when OCR gave a NaN or
+infinite score. A `bbox` with no usable edges reads `[0, 0, 0, 0]`.
 
 Image results can also carry four more fields:
 

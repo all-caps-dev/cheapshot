@@ -1,8 +1,8 @@
 name: iOS core
 
 # CheapshotCore on iOS: build for device and Simulator, run the Core tests on a Simulator.
-# Moved out of ci.yml and off pull requests (CHE-182): it runs after each merge to main, once a
-# day, and by hand. An iOS break shows up after merge, as a failed run here; GitHub's default
+# Moved out of ci.yml and off pull requests (CHE-182): it runs after merges to main (only the
+# newest pending one is kept, see concurrency below), once a day, and by hand. An iOS break shows up after merge, as a failed run here; GitHub's default
 # notification for a failed scheduled run goes to whoever last changed the cron line.
 on:
   push:
@@ -19,17 +19,36 @@ on:
     - cron: '17 10 * * *'
   workflow_dispatch:
 
-# No concurrency group: ios-core gates nothing, so every merge keeps its own run and an iOS
-# break shows red on the commit that caused it. A shared group would cancel or drop the runs
-# for earlier merges, and a cancelled run shows grey and notifies nobody.
+# Push runs share one group per branch; schedule and workflow_dispatch runs get a group of their
+# own (the run id), so they never wait or drop. ios-core gates nothing, and each 35-minute run held
+# a macOS runner that pull request CI needed, so a burst of merges queued one run per merge.
+# cancel-in-progress is false: a running job finishes, and only the newest pending run is kept.
+# Trade-off: a middle merge whose run was dropped shows grey, not red or green, and has no iOS
+# result of its own; an iOS break shows red on the next run's commit, which may be a later merge.
+concurrency:
+  group: ios-core-${{ github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
+# The test run is split (CHE-182), like ci.yml's test-slow jobs (CHE-226). With the banded OCR
+# arms (CHE-133) in it, one run needed more than 35 minutes, and every run from c890474 on was
+# cancelled by the timeout before printing a result. ios-core runs every test except the slow
+# suites; each ios-slow-* job runs one of them against the same floor as its macOS job.
+# scripts/check-workflows.sh keeps the --skip list, the ios-slow-* suites and ci.yml's test-slow
+# suites the same.
+#
+# The ios-slow-* jobs run daily and by hand, not on every merge: merges land in bursts, and three
+# Mac runners per merge would queue behind pull request CI. ci.yml runs the same suites on macOS
+# on every pull request, so an iOS-only break in them shows up within a day.
 jobs:
   ios-core:
     runs-on: macos-latest
-    timeout-minutes: 35
+    # 50, not 35 (PR #113): after the split, run 47122863634 still ran its tests 32 minutes and
+    # was cancelled at 35. The check script streams each test as it runs, so a timeout names the
+    # slow suite.
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
       - name: Xcode version
@@ -37,4 +56,26 @@ jobs:
       - name: iOS check script self-test (fake xcodebuild, proves 0 tests fails)
         run: sh scripts/test-check-ios-core.sh
       - name: Core on iOS
-        run: scripts/check-ios-core.sh
+        run: scripts/check-ios-core.sh --skip OCRBandingTests --skip MaskDifferentialTests
+
+  ios-slow-banding:
+    if: ${{ github.event_name != 'push' }}
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Xcode version
+        run: xcodebuild -version
+      - name: OCRBandingTests on iOS
+        run: scripts/check-ios-core.sh --suite OCRBandingTests 9
+
+  ios-slow-mask:
+    if: ${{ github.event_name != 'push' }}
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Xcode version
+        run: xcodebuild -version
+      - name: MaskDifferentialTests on iOS
+        run: scripts/check-ios-core.sh --suite MaskDifferentialTests 4

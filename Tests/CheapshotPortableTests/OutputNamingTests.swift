@@ -569,21 +569,23 @@ final class OutputNamingTests: XCTestCase {
 
     // MARK: rule 23, format characters
 
-    func testFormatCharactersAreRefused() {
-        // General_Category Cf: bidi overrides and isolates, direction marks, zero-width space and
-        // joiners, the byte order mark. After U+202E the rest of a name displays right to left, so
-        // `invoice\u{202E}gnp.png` and its output name read differently from the bytes on disk.
-        let format: [Unicode.Scalar] = ["\u{202A}", "\u{202B}", "\u{202C}", "\u{202D}", "\u{202E}",
-                                        "\u{2066}", "\u{2067}", "\u{2068}", "\u{2069}", "\u{200E}", "\u{200F}",
-                                        "\u{200B}", "\u{200C}", "\u{200D}", "\u{FEFF}", "\u{00AD}", "\u{2060}"]
-        for scalar in format {
-            XCTAssertEqual(scalar.properties.generalCategory, .format, "U+\(String(scalar.value, radix: 16))")
+    /// The refused half of Cf (CHE-138, Ryan's pick A): every bidi override and isolate reorders or
+    /// hides the text around it, so `invoice\u{202E}gnp.png` reads differently from the bytes on
+    /// disk. One case per scalar, then the trap name under every clash policy and mode.
+    func testBidiOverridesAndIsolatesAreRefused() {
+        let bidi: [Unicode.Scalar] = ["\u{202A}", "\u{202B}", "\u{202C}", "\u{202D}", "\u{202E}",
+                                      "\u{2066}", "\u{2067}", "\u{2068}", "\u{2069}"]
+        for scalar in bidi {
+            let label = "U+" + String(scalar.value, radix: 16)
+            XCTAssertEqual(scalar.properties.generalCategory, .format, label)
             let name = "a" + String(scalar) + "b.png"
-            XCTAssertTrue(OutputNaming.isBadName(name), "U+\(String(scalar.value, radix: 16))")
-            XCTAssertNil(OutputNaming.outputName(forInputName: name, sameFolder: false), name.debugDescription)
+            XCTAssertTrue(OutputNaming.isBadName(name), label)
+            XCTAssertNil(OutputNaming.outputName(forInputName: name, sameFolder: false), label)
+            XCTAssertNil(OutputNaming.outputName(forInputName: name, naming: .originalName, sameFolder: false), label)
         }
         let trap = file("/in/invoice\u{202E}gnp.png")
         XCTAssertEqual(trap.lastPathComponent, "invoice\u{202E}gnp.png")
+        XCTAssertTrue(OutputNaming.isBadName("invoice\u{202E}gnp.png"))
         for policy in ClashPolicy.allCases {
             for mode in [OutputNaming.Mode.beside, .outDir(outDir)] {
                 XCTAssertEqual(checkedPlan([trap], mode, onClash: policy), [.fail(.badName)], "\(policy) \(mode)")
@@ -591,9 +593,255 @@ final class OutputNamingTests: XCTestCase {
             XCTAssertEqual(OutputNaming.candidates(for: trap, mode: .outDir(outDir), inputs: [trap], claimed: [:],
                                                    onClash: policy), .fail(.badName), "\(policy)")
         }
+    }
+
+    /// The accepted half of Cf (CHE-138, Ryan's pick A): every format character that is not a bidi
+    /// override or isolate, a deprecated format control or a tag character, direction marks included. A zero-width joiner in a joined emoji, a zero-width non-joiner in
+    /// Persian script and the byte order mark are the real cases this unblocks. One case per scalar.
+    func testOtherFormatCharactersAreAccepted() {
+        let accepted: [Unicode.Scalar] = ["\u{200B}", "\u{200C}", "\u{200D}", "\u{FEFF}",
+                                          "\u{200E}", "\u{200F}", "\u{00AD}", "\u{2060}"]
+        for scalar in accepted {
+            let label = "U+" + String(scalar.value, radix: 16)
+            XCTAssertEqual(scalar.properties.generalCategory, .format, label)
+            let name = "a" + String(scalar) + "b.png"
+            XCTAssertFalse(OutputNaming.isBadName(name), label)
+            XCTAssertEqual(OutputNaming.outputName(forInputName: name, sameFolder: false)?.name,
+                           "a" + String(scalar) + "b-redacted.png", label)
+        }
+        // A joined emoji name plans a copy, with its joiners kept in the output name.
+        let joined = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}.png"
+        XCTAssertEqual(names(checkedPlan([file("/in/" + joined)], .outDir(outDir))), [joined.replacingOccurrences(of: ".png", with: "-redacted.png")])
         // Visible non-ASCII is still fine: letters, marks, symbols, an emoji with no joiner.
         for name in ["caf\u{E9}.png", "cafe\u{301}.png", "\u{05D0}\u{05D1}.png", "\u{1F600}.png", "\u{2192}.png"] {
             XCTAssertFalse(OutputNaming.isBadName(name), name.debugDescription)
+        }
+    }
+
+    /// The deprecated format controls (U+206A to U+206F) and the tag block (U+E0000 to U+E007F) are
+    /// refused too (CHE-138 review): invisible, no real name needs them, and tag characters can spell
+    /// hidden text in a name. Every scalar of both ranges, as text and through the plan.
+    func testDeprecatedFormatControlsAndTagCharactersAreRefused() {
+        let values = Array(UInt32(0x206A)...0x206F) + Array(UInt32(0xE0000)...0xE007F)
+        for value in values {
+            let scalar = Unicode.Scalar(value)!
+            let label = "U+" + String(value, radix: 16)
+            let name = "a" + String(scalar) + "b.png"
+            XCTAssertTrue(OutputNaming.isBadName(name), label)
+            XCTAssertTrue(OutputNaming.containsRefusedCharacter(name), label)
+            XCTAssertNil(OutputNaming.outputName(forInputName: name, sameFolder: false), label)
+        }
+        // A name that spells "hi" in tag characters after a visible stem.
+        let hidden = file("/in/x\u{E0001}\u{E0068}\u{E0069}.png")
+        for mode in [OutputNaming.Mode.beside, .outDir(outDir)] {
+            XCTAssertEqual(checkedPlan([hidden], mode), [.fail(.badName)], "\(mode)")
+        }
+    }
+
+    /// CHE-274: a flag tag sequence is the black flag U+1F3F4, a subdivision code spelled in tag
+    /// letters, and the cancel tag U+E007F. The three RGI ones (England `gbeng`, Scotland `gbsct`,
+    /// Wales `gbwls`) are accepted everywhere the tag block is refused, so those flags no longer
+    /// make a name unredactable. Other codes stay refused (PR #151 review): chained, they would
+    /// spell hidden text.
+    static func tags(_ code: String) -> String {
+        String(String.UnicodeScalarView(code.unicodeScalars.map { Unicode.Scalar(0xE0000 + $0.value)! }))
+    }
+    static let flagBase = "\u{1F3F4}", cancelTag = "\u{E007F}"
+    static func flag(_ code: String) -> String { flagBase + tags(code) + cancelTag }
+
+    func testFlagTagSequencesAreAccepted() {
+        let flags = ["gbeng", "gbsct", "gbwls"].map(Self.flag)
+        for flag in flags + [flags[0] + flags[1], flags[2] + "x" + flags[2]] {
+            let name = "team " + flag + ".png"
+            let label = name.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: " ")
+            XCTAssertFalse(OutputNaming.isBadName(name), label)
+            XCTAssertFalse(OutputNaming.containsRefusedCharacter(name), label)
+            XCTAssertEqual(OutputNaming.outputName(forInputName: name, sameFolder: false)?.name,
+                           "team " + flag + "-redacted.png", label)
+        }
+        XCTAssertEqual(names(checkedPlan([file("/in/" + flags[0] + ".png")], .outDir(outDir))), [flags[0] + "-redacted.png"])
+        // Two flags are two names: the collision key keeps the tag characters of a flag, so the
+        // England and Scotland names do not fold to the same key (no file system ignores them).
+        XCTAssertNotEqual(OutputNaming.fold(flags[0] + ".png"), OutputNaming.fold(flags[1] + ".png"))
+        XCTAssertEqual(names(checkedPlan([file("/in/" + flags[0] + ".png"), file("/in/" + flags[1] + ".png")], .outDir(outDir))),
+                       [flags[0] + "-redacted.png", flags[1] + "-redacted.png"])
+    }
+
+    /// Every other use of a tag character stays refused: tags with no black flag before them, a
+    /// sequence with no cancel tag or an empty one, uppercase or space or language tags, a code too
+    /// short or too long, a well-formed but non-RGI code (`usca`, `jp13`), chained non-RGI flags
+    /// spelling text, a stray cancel tag, tags after an accepted flag, and a variation selector
+    /// between the flag and its tags.
+    func testMalformedTagSequencesAreRefused() {
+        let b = Self.flagBase, c = Self.cancelTag, t = Self.tags
+        let bad = [
+            "x" + t("gbeng") + c,            // no base
+            b + t("gbeng"),                  // unterminated
+            b + c,                           // empty code
+            b + t("GBENG") + c,              // uppercase tag letters (U+E0041 to U+E005A)
+            b + t("gb eng") + c,             // tag space
+            b + "\u{E0001}" + t("gbeng") + c, // language tag
+            b + t("gb") + c,                 // too short
+            b + t("gbengxx") + c,            // too long
+            b + t("1beng") + c,              // digit in the region part
+            Self.flag("usca"),               // well-formed, but not an RGI flag
+            Self.flag("jp13"),               // well-formed with a digit, not RGI
+            Self.flag("ignor") + Self.flag("eallp") + Self.flag("revio"), // chained flags spelling text
+            Self.flag("gbeng") + Self.flag("usca"), // an RGI flag then a non-RGI one
+            b + t("gbengx") + c,             // an RGI code with an extra letter
+            b + t("gbsc") + c,               // a prefix of an RGI code
+            b + t("g1eng") + c,              // a digit in the second place
+            b + t("gbeng") + Self.flag("gbsct"), // an unterminated run before an accepted flag
+            Self.flag("gbeng") + c,          // stray cancel tag after a flag
+            Self.flag("gbeng") + t("hi"),    // hidden tags after a flag
+            b + "\u{FE0F}" + t("gbeng") + c,  // variation selector before the tags
+            c,                               // lone cancel tag
+        ]
+        for core in bad {
+            let name = "a" + core + "b.png"
+            let label = name.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: " ")
+            XCTAssertTrue(OutputNaming.isBadName(name), label)
+            XCTAssertTrue(OutputNaming.containsRefusedCharacter(name), label)
+            XCTAssertNil(OutputNaming.outputName(forInputName: name, sameFolder: false), label)
+        }
+    }
+
+    // MARK: rule 23, variation selectors (CHE-348)
+
+    /// The 256 variation selectors (U+FE00 to U+FE0F, U+E0100 to U+E01EF) are invisible and enough
+    /// to spell any byte, the same hidden-text concern as the tag block. Refused: every selector
+    /// that is not a single U+FE0E or U+FE0F right after an emoji (`Emoji=Yes`), so a selector
+    /// after a plain letter, a run of selectors, the CJK and math selectors and the whole
+    /// supplementary block. One case per scalar, then the card's repro through the plan.
+    func testVariationSelectorsAreRefused() {
+        let values = Array(UInt32(0xFE00)...0xFE0F) + Array(UInt32(0xE0100)...0xE01EF)
+        XCTAssertEqual(values.count, 256)
+        for value in values {
+            let scalar = Unicode.Scalar(value)!
+            let label = "U+" + String(value, radix: 16)
+            XCTAssertTrue(scalar.properties.isVariationSelector, label)
+            // After a plain letter, which has no emoji form to select.
+            let name = "a" + String(scalar) + "b.png"
+            XCTAssertTrue(OutputNaming.isBadName(name), label)
+            XCTAssertTrue(OutputNaming.containsRefusedCharacter(name), label)
+            XCTAssertNil(OutputNaming.outputName(forInputName: name, sameFolder: false), label)
+            // After an emoji, only U+FE0E and U+FE0F select a presentation; the rest still hide bytes.
+            if value != 0xFE0E && value != 0xFE0F {
+                XCTAssertTrue(OutputNaming.isBadName("\u{2764}" + String(scalar) + ".png"), label)
+            }
+        }
+        let bad = [
+            "\u{2764}\u{FE0F}\u{FE0F}",          // a run after an emoji
+            "\u{2764}\u{FE0E}\u{FE0F}",          // text then emoji selector
+            "\u{2764}\u{FE0F}\u{E0100}",         // emoji selector then a supplementary one
+            "\u{FE0F}",                          // a selector with nothing before it
+            "\u{200D}\u{FE0F}",                  // after a joiner, not an emoji
+            "x\u{FE0F}",                         // after a letter
+            "\u{1F3F4}\u{FE0F}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}", // still refused (CHE-274)
+            "2\u{FE0F}0\u{FE0E}2\u{FE0F}6",    // keycap bases with no U+20E3 after (Neon's review)
+            "#\u{FE0F}",                        // a keycap base and selector at the end
+            "*\u{FE0E}x",                       // a keycap base, selector, then a letter
+            "\u{1820}\u{180B}\u{180C}",         // a run of Mongolian selectors after a letter
+            "x\u{180B}",                        // a Mongolian selector after a Latin letter
+            "\u{180F}",                         // a Mongolian selector after "a"
+            "\u{1885}\u{180B}",                 // after a Mongolian nonspacing mark (bot review)
+            "\u{1886}\u{180C}",                 // after the other baluda mark
+            "\u{18A9}\u{180D}",                 // after the dagalga mark
+        ]
+        for core in bad {
+            let name = "a" + core + "b.png"
+            let label = name.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: " ")
+            XCTAssertTrue(OutputNaming.isBadName(name), label)
+            XCTAssertTrue(OutputNaming.containsRefusedCharacter(name), label)
+        }
+        // A selector with nothing before it: index 0 is never exempt and never read out of bounds.
+        for name in ["\u{FE0F}", "\u{FE0F}.png", "\u{FE0E}", "\u{180B}.png"] {
+            let label = name.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: " ")
+            XCTAssertTrue(OutputNaming.isBadName(name), label)
+            XCTAssertTrue(OutputNaming.containsRefusedCharacter(name), label)
+        }
+        // Every Variation_Selector=Yes scalar is refused after a plain letter, so a selector added
+        // to Unicode later, or one this list missed (the Mongolian four), fails here (Neon's review).
+        for value in UInt32(0)...0x10FFFF {
+            guard let scalar = Unicode.Scalar(value), scalar.properties.isVariationSelector else { continue }
+            let label = "U+" + String(value, radix: 16)
+            XCTAssertTrue(OutputNaming.containsRefusedCharacter("a" + String(scalar) + "b.png"), label)
+        }
+        // The card's repro: "ignore" hidden as U+E0100 + (byte - 16), one selector per byte.
+        let hidden = "a" + String(String.UnicodeScalarView("ignore".utf8.map { Unicode.Scalar(0xE0100 + UInt32($0) - 16)! })) + ".png"
+        XCTAssertEqual(hidden.unicodeScalars.count, 11)
+        XCTAssertTrue(OutputNaming.containsRefusedCharacter(hidden))
+        XCTAssertTrue(OutputNaming.isBadName(hidden))
+        for policy in ClashPolicy.allCases {
+            for mode in [OutputNaming.Mode.beside, .outDir(outDir)] {
+                XCTAssertEqual(checkedPlan([file("/in/" + hidden)], mode, onClash: policy), [.fail(.badName)], "\(policy) \(mode)")
+            }
+        }
+    }
+
+    /// One U+FE0E (text style) or U+FE0F (emoji style) right after an emoji is how real emoji
+    /// names are spelled: a red heart, a smiling face, a keycap, a rainbow flag, a heart on fire.
+    /// Those stay accepted, and the output name keeps them.
+    func testEmojiPresentationSelectorsAreAccepted() {
+        let cores = [
+            "\u{2764}\u{FE0F}",                          // red heart
+            "\u{263A}\u{FE0F}",                          // smiling face
+            "\u{2708}\u{FE0E}",                          // airplane, text style
+            "\u{2122}\u{FE0F}",                          // trade mark sign
+            "#\u{FE0F}\u{20E3}",                         // keycap number sign
+            "1\u{FE0F}\u{20E3}",                         // keycap digit one
+            "\u{1F3F3}\u{FE0F}\u{200D}\u{1F308}",        // rainbow flag
+            "\u{2764}\u{FE0F}\u{200D}\u{1F525}",         // heart on fire
+            "\u{2764}\u{FE0F}\u{2764}\u{FE0F}",          // two hearts, one selector each
+            "*\u{FE0E}\u{20E3}",                         // keycap asterisk, text style
+            "\u{182A}\u{180B}\u{1820}",                  // Mongolian letter with a free variation selector
+            "\u{1820}\u{180F}",                          // the fourth Mongolian selector (U+180F)
+            "\u{1887}\u{180B}",                          // an Ali Gali letter in the U+1880 block
+        ]
+        for core in cores {
+            let name = "team " + core + ".png"
+            let label = name.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: " ")
+            XCTAssertFalse(OutputNaming.isBadName(name), label)
+            XCTAssertFalse(OutputNaming.containsRefusedCharacter(name), label)
+            XCTAssertEqual(OutputNaming.outputName(forInputName: name, sameFolder: false)?.name,
+                           "team " + core + "-redacted.png", label)
+        }
+        let heart = "\u{2764}\u{FE0F}.png"
+        XCTAssertEqual(names(checkedPlan([file("/in/" + heart)], .outDir(outDir))), ["\u{2764}\u{FE0F}-redacted.png"])
+    }
+
+    /// HFS+ ignores U+200C to U+200F, U+202A to U+202E, U+206A to U+206F and U+FEFF when it compares
+    /// names, so the key drops default-ignorable characters before NFC and case (CHE-138 review).
+    /// Otherwise the plan misses a collision with an input that publish then refuses.
+    func testDefaultIgnorableCharactersFoldAway() {
+        for scalar in ["\u{200B}", "\u{200C}", "\u{200D}", "\u{200E}", "\u{200F}", "\u{FEFF}",
+                       "\u{2060}", "\u{206A}", "\u{202E}", "\u{FE0F}", "\u{00AD}"] as [Unicode.Scalar] {
+            let label = "U+" + String(scalar.value, radix: 16)
+            XCTAssertEqual(Array(OutputNaming.fold("a" + String(scalar) + ".PNG").utf8), Array("a.png".utf8), label)
+        }
+        XCTAssertEqual(OutputNaming.key(file("/x/a\u{200C}.png")), OutputNaming.key(file("/x/a.png")))
+        // Visible characters still keep names apart.
+        XCTAssertNotEqual(OutputNaming.key(file("/x/a\u{301}.png")), OutputNaming.key(file("/x/a.png")))
+
+        // Rule 24 under skip and error: the base output of a\u{200C}.png is a\u{200C}-redacted.png,
+        // one file with the input a-redacted.png on HFS+.
+        let inputs = [file("/in/a-redacted.png"), file("/in/a\u{200C}.png")]
+        for policy in [ClashPolicy.skip, .error] {
+            XCTAssertEqual(names(checkedPlan(inputs, .beside, onClash: policy)),
+                           ["a-redacted-redacted.png", "fail:collides_with_input"], "\(policy)")
+        }
+        // Under suffix the second input moves past the input's name.
+        XCTAssertEqual(names(checkedPlan(inputs, .beside)),
+                       ["a-redacted-redacted.png", "a\u{200C}-redacted-2.png"])
+
+        // a.png and a\u{FEFF}.png into one folder no longer both claim the same base output name.
+        let pair = [file("/a/a.png"), file("/b/a\u{FEFF}.png")]
+        XCTAssertEqual(names(checkedPlan(pair, .outDir(outDir))), ["a-redacted.png", "a\u{FEFF}-redacted-2.png"])
+        let first = OutputNaming.Target(url: file("/out/a-redacted.png"), format: .png, converted: false)
+        let second = OutputNaming.Target(url: file("/out/a\u{FEFF}-redacted.png"), format: .png, converted: false)
+        for policy in [ClashPolicy.skip, .error] {
+            XCTAssertEqual(OutputNaming.plan(inputs: pair, mode: .outDir(outDir), onClash: policy, exists: { _ in false }),
+                           [.write(first), .claimed(second, by: file("/a/a.png"))], "\(policy)")
         }
     }
 

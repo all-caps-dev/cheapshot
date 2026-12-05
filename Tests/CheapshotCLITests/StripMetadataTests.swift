@@ -171,7 +171,7 @@ final class StripMetadataTests: XCTestCase {
     func testEveryOrientationLoadsUpright() throws {
         for o in 1...8 {
             let src = try makePhoto("o\(o).png", type: .png, orientation: o)
-            let img = try Masker.loadPixels(path: src.path)
+            let img = try XCTUnwrap(ImageLoader.decodeFile(path: src.path)).image
             XCTAssertEqual([img.width, img.height], o >= 5 ? [80, 120] : [120, 80], "orientation \(o)")
         }
     }

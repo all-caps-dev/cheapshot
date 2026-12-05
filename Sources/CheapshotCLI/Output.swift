@@ -43,6 +43,9 @@ public enum Output {
                                            the confidence floor, a rule across the ``` lines the text
                                            output puts around code), those lines in it too; 0.6.0 and
                                            earlier painted none of them
+          cheapshot warm                   load Vision's models by reading a built-in image, for the
+                                           Claude Code plugin's warm-up hook. Takes no arguments,
+                                           prints nothing, writes no ledger line; exit 3 if it fails
 
         OPTIONS
           --raw             do not redact (redaction is ON by default)
@@ -78,9 +81,13 @@ public enum Output {
                             runs with no id group under (untagged)
           --session <id>    tag this run's ledger line with an opaque caller id, so a later
                             tool can attribute the saving to whoever asked for it
+          --via <how>       with a run: record how it was asked for on the ledger line, one of
+                            read_hook, prompt_hook, mcp or cli. prompt_hook marks text added
+                            beside a pasted image, reported apart from real savings
           --no-ledger       do not record this run
           --no-text-files   send text names (.txt, .json, ...) to the image decoder; the MCP
                             server passes it, so its tool reads images and PDFs only
+          -h, --help        print this text
           --version
 
         EXIT CODES

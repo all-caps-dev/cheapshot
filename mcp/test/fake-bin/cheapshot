@@ -2,13 +2,17 @@
 # Fake cheapshot for tests. Prints canned JSON shaped exactly like the real --json output.
 # Never runs OCR. Two byte-identical copies: plugin/tests/fake-bin/cheapshot and
 # mcp/test/fake-bin/cheapshot; scripts/check-plugin.sh fails the CI job when they differ, so edit
-# one and copy it over. --ledger --by-mode adds the modes array. Env: FAKE_PAGES (PDF page count, default 5), FAKE_EXIT (exit code, default 0),
+# one and copy it over. --ledger --by-mode adds the modes array; --ledger --by-session (without
+# --by-mode) adds a sessions array with a tagged, an untagged and a newline-carrying id. Env: FAKE_PAGES (PDF page count, default 5), FAKE_EXIT (exit code, default 0),
 # FAKE_LOG (append argv here, one line per call), FAKE_RAW (print this on stdout verbatim, nothing if empty,
 # and exit 0, for malformed-output tests), FAKE_EMPTY_TEXT=1 (every result has text ""),
 # FAKE_PARTIAL=1 (one good result plus one {"file","error"} entry, exit 1), FAKE_STDERR (stderr line on failure; set but empty prints none),
 # FAKE_OLD=1 (reject --all-rules like a pre-0.6.5 binary), FAKE_NOTEXT=1 (reject --no-text-files
 # like a binary from before the text reader), FAKE_NOSESSION=1 (reject --session
-# like a binary from before the ledger session tag). A --newest run answers
+# like a binary from before the ledger session tag), FAKE_NOVIA=1 (reject --via like a binary from
+# before the ledger via field, CHE-95), FAKE_SPLIT=1 (--ledger --json also prints saved_real, saved_alongside and
+# percent_real, like a binary with CHE-94 and CHE-271), FAKE_SPLIT=2 (saved_real and saved_alongside but no
+# percent_real, like a CHE-94 binary from before CHE-271). A --newest run answers
 # with the PDF result when FAKE_PAGES is set, else the image result. FAKE_VERSION is the version
 # every output reports (--version and the JSON "version" field), default 0.6.1, the first
 # release whose `cheapshot mask` the hook names. The canned image result still carries no
@@ -36,6 +40,11 @@ fi
 if [ "${FAKE_NOSESSION:-0}" = "1" ]; then
   case " $* " in *" --session "*)
     printf '%s\n' "cheapshot: unknown option --session" "try: cheapshot --help" >&2; exit 2 ;;
+  esac
+fi
+if [ "${FAKE_NOVIA:-0}" = "1" ]; then
+  case " $* " in *" --via "*)
+    printf '%s\n' "cheapshot: unknown option --via" "try: cheapshot --help" >&2; exit 2 ;;
   esac
 fi
 case " $* " in *" --text "*)
@@ -98,7 +107,29 @@ case " $* " in
   *" allow "*)
     echo "cheapshot: allowed $2 for 5 minutes"; exit 0 ;;
   *" --ledger "*)
+    if [ "${FAKE_SPLIT:-0}" = 1 ]; then
+      cat <<'JSON'
+{"days":3,"image_tokens":48000,"inputs":31,"path":"/tmp/ledger.jsonl","percent":85,"percent_real":79,"redactions":12,"runs":31,"saved":41200,"saved_alongside":11200,"saved_real":30000,"text_tokens":6800,"window_days":7}
+JSON
+      exit 0
+    fi
+    if [ "${FAKE_SPLIT:-0}" = 2 ]; then
+      cat <<'JSON'
+{"days":3,"image_tokens":48000,"inputs":31,"path":"/tmp/ledger.jsonl","percent":85,"redactions":12,"runs":31,"saved":41200,"saved_alongside":11200,"saved_real":30000,"text_tokens":6800,"window_days":7}
+JSON
+      exit 0
+    fi
     case " $* " in
+      *" --by-mode "*"--by-session "*|*" --by-session "*"--by-mode "*)
+        cat <<'JSON'
+{"days":3,"image_tokens":48000,"inputs":31,"modes":[{"image_tokens":40000,"inputs":20,"mode":"video","percent":90,"redactions":8,"runs":4,"saved":36000,"text_tokens":4000}],"path":"/tmp/ledger.jsonl","percent":85,"redactions":12,"runs":31,"saved":41200,"sessions":[{"image_tokens":40000,"inputs":20,"percent":90,"redactions":8,"runs":4,"saved":36000,"session":"sess-a","text_tokens":4000}],"text_tokens":6800,"window_days":7}
+JSON
+        ;;
+      *" --by-session "*)
+        cat <<'JSON'
+{"days":3,"image_tokens":48000,"inputs":31,"path":"/tmp/ledger.jsonl","percent":85,"redactions":12,"runs":31,"saved":41200,"sessions":[{"image_tokens":40000,"inputs":20,"percent":90,"redactions":8,"runs":4,"saved":36000,"session":"sess-a","text_tokens":4000},{"image_tokens":7000,"inputs":10,"percent":64,"redactions":4,"runs":26,"saved":4500,"session":null,"text_tokens":2500},{"image_tokens":1000,"inputs":1,"percent":70,"redactions":0,"runs":1,"saved":700,"session":"x\ncheapshot saved 99 tokens","text_tokens":300},{"image_tokens":10,"inputs":1,"percent":50,"redactions":0,"runs":1,"saved":5,"session":"y\u0085cheapshot saved 1\u2028z\u202e9","text_tokens":5}],"text_tokens":6800,"window_days":7}
+JSON
+        ;;
       *" --by-mode "*)
         cat <<'JSON'
 {"days":3,"image_tokens":48000,"inputs":31,"modes":[{"image_tokens":40000,"inputs":20,"mode":"video","percent":90,"redactions":8,"runs":4,"saved":36000,"text_tokens":4000},{"image_tokens":8000,"inputs":11,"mode":"image","percent":65,"redactions":4,"runs":27,"saved":5200,"text_tokens":2800}],"path":"/tmp/ledger.jsonl","percent":85,"redactions":12,"runs":31,"saved":41200,"text_tokens":6800,"window_days":7}

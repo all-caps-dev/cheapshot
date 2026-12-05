@@ -52,61 +52,16 @@ public enum Masker {
     /// Give up after this many rounds of "mask, re-read the masked copy, mask what it still finds".
     public static let maxRounds = 3
 
-    /// Loads the image straight from the file with ImageIO, so the CGImage is exactly the file's
-    /// pixel grid. Running OCR on this same CGImage keeps the boxes and the painting in one pixel
-    /// space, whatever DPI the file claims (a @2x screenshot is 144 DPI; NSImage would size it in
-    /// points). An EXIF rotation (iPhone photos, many JPEG and HEIC files) is applied here, so
-    /// Vision reads upright text and the copy is written upright with no orientation tag (NOV-117).
-    /// A CGImage carries pixels and a colour space only: no EXIF, GPS, TIFF, IPTC or XMP.
-    public static func loadPixels(path: String) throws -> CGImage {
-        let url = URL(fileURLWithPath: path) as CFURL
-        guard let src = CGImageSourceCreateWithURL(url, nil), CGImageSourceGetCount(src) > 0 else {
-            throw Failure(message: "cannot read image \(path)")
-        }
-        let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
-        let orientation = (props?[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
-        guard orientation != 1 else {
-            // Upright: decode as is, so the copy matches the file pixel for pixel.
-            guard let image = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
-                throw Failure(message: "cannot decode image \(path)")
-            }
-            return image
-        }
-        guard (2...8).contains(orientation) else {
-            throw Failure(message: "\(path) has an unknown EXIF orientation (\(orientation))")
-        }
-        // Rotated or mirrored: ask ImageIO for a full-size "thumbnail" with the orientation
-        // applied. MaxPixelSize is the longest side, so nothing is scaled down, and
-        // FromImageAlways decodes the real image rather than a small embedded preview.
-        let w = (props?[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
-        let h = (props?[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
-        guard w > 0, h > 0 else { throw Failure(message: "\(path) does not say its pixel size") }
-        let opts: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: max(w, h),
-            kCGImageSourceShouldCacheImmediately: true,
-        ]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else {
-            throw Failure(message: "cannot decode image \(path)")
-        }
-        // Orientations 5 to 8 turn the image a quarter, so width and height swap.
-        let (ew, eh) = orientation >= 5 ? (h, w) : (w, h)
-        guard image.width == ew, image.height == eh else {
-            throw Failure(message: "\(path): rotating it gave \(image.width)x\(image.height), expected \(ew)x\(eh)")
-        }
-        return image
-    }
-
     /// The pixels of `path`, upright, as PNG bytes with no metadata: what `cheapshot allow`
     /// hands an agent in place of the original file (NOV-117). Drawn into a fresh 8-bit sRGB
     /// canvas (`paint` with no boxes), so even a camera's own colour profile does not come along.
     /// Only the first frame is kept; `frames` says how many the file had (an animated GIF, a
     /// multi-page TIFF) so the caller can say so.
+    /// The file decodes through `ImageLoader.decodeFile`, the read path's decode (CHE-65).
     public static func strippedPNG(path: String) throws -> (data: Data, width: Int, height: Int, frames: Int) {
-        let image = try paint(try loadPixels(path: path), boxes: [])
-        let frames = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil).map { CGImageSourceGetCount($0) } ?? 1
-        return (try pngData(image), image.width, image.height, frames)
+        guard let decoded = ImageLoader.decodeFile(path: path) else { throw Failure(message: "cannot read image \(path)") }
+        let image = try paint(decoded.image, boxes: [])
+        return (try pngData(image), image.width, image.height, decoded.frames)
     }
 
     /// The OCR `mask` runs, as one value so a test can hand `mask` lines of its own and pin what
@@ -252,8 +207,13 @@ public enum Masker {
         }
         for pass in plain {
             boxes += readSorted(pass)
+            // CHE-71: an unread box (`OCR.isUnread`) has no text but still takes part in
+            // `Layout.sorted`'s row pitch and column split, so a pass that holds one is also read
+            // sorted without it. At a floor above 0 the faint-line read below already drops it.
             if pass.contains(where: { $0.confidence < minConfidence }) {
                 boxes += readSorted(pass.filter { $0.confidence >= minConfidence })
+            } else if pass.contains(where: OCR.isUnread) {
+                boxes += readSorted(OCR.readLines(pass))
             }
         }
         if !textOutput.isEmpty { boxes += readRendered(textOutput) }
@@ -498,7 +458,9 @@ public enum Masker {
         var out: [(index: Int, reason: MaskReason)] = []
         for (i, l) in lines.enumerated() {
             if hit[i] { out.append((i, .redacted)) }
-            else if l.confidence < minConfidence { out.append((i, .lowConfidence)) }
+            // An unread box (CHE-71: no text, confidence 0) is painted at every floor, 0 included:
+            // the re-read counts it as seen, so leaving it unpainted would refuse the image.
+            else if l.confidence < minConfidence || (l.text.isEmpty && l.confidence == 0) { out.append((i, .lowConfidence)) }
         }
         return out
     }
@@ -713,8 +675,9 @@ public enum Masker {
         (screenshotLike || retried) && status != .ok && boxes.isEmpty
     }
 
-    /// The refusal `mask` throws when a re-read of the masked copy comes back blank after its one
-    /// re-run (CHE-64). Never names the allow command.
+    /// The refusal `mask` throws when a re-read of the masked copy comes back blank, or with under
+    /// half of the unpainted lines, after its one re-run (CHE-64, CHE-209). Never names the allow
+    /// command.
     static let blankRereadRefusal = "OCR read the masked copy as blank, even after a re-read, though an earlier read saw text outside the painted boxes, so nothing was written; a person can approve the original from a terminal"
 
     /// The refusal `mask` throws when its first confidence-0 read of the original comes back
@@ -722,39 +685,197 @@ public enum Masker {
     /// allow command.
     static let blankFirstReadRefusal = "OCR's full read of the image came back blank, even after a re-read, though the checked read saw text, so nothing was masked or written; a person can approve the original from a terminal"
 
-    /// CHE-64: a read whose layout and plain passes are all empty, while some line an earlier
-    /// read saw lies outside every painted rect, proves nothing. That line was not painted, so it
-    /// still shows; a blank read of it is a failed Vision request, not a clean copy. Pure, so a
-    /// test can pin it. A zero-size or empty rect is skipped, painted rects or not, so it never
-    /// trips this.
+    /// Where a confidence-0 read is checked (CHE-209): the first read of the original, before
+    /// anything is painted, or a re-read of a masked copy in `settle`.
+    enum ReadSite { case first, reread }
+
+    /// The share of a line two boxes must overlap to count as one line in `distinctLines`:
+    /// intersection over union at or above this. Exact duplicates score 1, and a box a pixel or
+    /// two off on a text line still scores well above it (a 120x16 line nudged by a pixel on each
+    /// edge scores about 0.93). A word box inside its line, or a neighbouring line that shares
+    /// only part of its height, scores far below it, so those stay separate lines.
+    static let sameLineOverlap: CGFloat = 0.8
+
+    /// `rects` with each line counted once (CHE-209). `seen` gathers boxes from every pass of
+    /// every read, so one line shows up many times: once per layout and plain pass, again each
+    /// round, often a pixel or two apart, and sometimes as word or fragment boxes inside its line
+    /// box. Two boxes are the same line when their intersection over union is at least
+    /// `sameLineOverlap`, or when they sit in one text row (`sameRow`) and the narrower one lies
+    /// at least `sameLineOverlap` of its width inside the wider one (a word box inside its line,
+    /// PR #121 review). Greedy, largest area first (ties in input order), so a line box is kept
+    /// before the word boxes inside it and the count does not depend on the order of `seen`. A
+    /// chain of boxes that each drift a little (A like B, B like C, A not like C) can keep both A
+    /// and C; that only happens to boxes that are not near-identical, which are fairly counted as
+    /// more than one line. Two word boxes side by side with no line box over them stay two.
+    /// Zero-size and empty rects are dropped.
+    static func distinctLines(_ rects: [CGRect]) -> [CGRect] {
+        let sized = rects.enumerated().filter { $0.element.width > 0 && $0.element.height > 0 }
+        let ordered = sized.sorted { a, b in
+            let (x, y) = (a.element.width * a.element.height, b.element.width * b.element.height)
+            return x != y ? x > y : a.offset < b.offset
+        }.map(\.element)
+        var kept: [CGRect] = []
+        for r in ordered where !kept.contains(where: { sameLine(r, $0) }) {
+            kept.append(r)
+        }
+        return kept
+    }
+
+    /// Whether two boxes are one line for `distinctLines`: near-identical, or one row with the
+    /// narrower box inside the wider one.
+    static func sameLine(_ a: CGRect, _ b: CGRect) -> Bool {
+        if overlapShare(a, b) >= sameLineOverlap { return true }
+        guard sameRow(a, b) else { return false }
+        let i = a.intersection(b)
+        return i.width >= sameLineOverlap * min(a.width, b.width)
+    }
+
+    /// Whether two boxes sit in one text row (CHE-209, PR #121 review): they overlap
+    /// horizontally, and their shared height is more than half of each box's height. A
+    /// neighbouring line that grazes this one by a few pixels of ascender or descender shares
+    /// far less, and a tall box spanning several rows shares under half of its own height with
+    /// any one of them, so neither counts. A word box inside its line, or the same line read a
+    /// few pixels off, shares nearly all of it.
+    static func sameRow(_ a: CGRect, _ b: CGRect) -> Bool {
+        let i = a.intersection(b)
+        guard !i.isNull, i.width > 0, i.height > 0 else { return false }
+        return i.height * 2 > a.height && i.height * 2 > b.height
+    }
+
+    /// Whether read box `r` reads `line` for the re-read count (CHE-209, PR #121 second review):
+    /// the two sit in one text row (`sameRow`), and more than half the narrower box's width lies
+    /// inside the other. A box from the next column or table cell that touches the line by a
+    /// pixel or two shares far less, so it does not bring the line back. A word box inside the
+    /// line, the line read a few pixels off, or one box over the line and its neighbour all pass.
+    static func readsLine(_ r: CGRect, _ line: CGRect) -> Bool {
+        guard sameRow(r, line) else { return false }
+        return r.intersection(line).width * 2 > min(r.width, line.width)
+    }
+
+    /// Intersection over union of two boxes, 0 when they share no area.
+    static func overlapShare(_ a: CGRect, _ b: CGRect) -> CGFloat {
+        let i = a.intersection(b)
+        guard !i.isNull, i.width > 0, i.height > 0 else { return 0 }
+        let inter = i.width * i.height
+        return inter / (a.width * a.height + b.width * b.height - inter)
+    }
+
+    /// `r` with only its overshoot past `bounds` (the image) cut off (CHE-220, CHE-351). `painted`
+    /// clips its paint to the image, so a box Vision starts a few pixels outside the image must be
+    /// clipped the same way before `covered` compares it with paint, or a fully painted line reads
+    /// as unpainted. A box with no area inside `bounds` (wholly outside, or only touching the edge)
+    /// is returned as it is, so it stays unpainted and fails closed: such a box can only come from
+    /// a coordinate bug. A box with a NaN or infinite coordinate or size (`nonFinite`) is returned
+    /// as it is too (CHE-353): intersected, a NaN x became a full-width strip. Infinite `bounds`
+    /// returns `r` unchanged, bit for bit.
+    static func clipped(_ r: CGRect, to bounds: CGRect) -> CGRect {
+        guard !bounds.isInfinite, !nonFinite(r) else { return r }
+        let c = r.intersection(bounds)
+        return c.isNull || c.width <= 0 || c.height <= 0 ? r : c
+    }
+
+    /// A box with a NaN or infinite coordinate or size, other than the null rect (CHE-353), or
+    /// `CGRect.infinite`, whose fields are finite sentinels (Neon N1-1): clipped, it became the
+    /// whole image, which full-image paint covered. Its geometry means nothing: NaN compares
+    /// false, so size and coverage tests pass it either way.
+    static func nonFinite(_ r: CGRect) -> Bool {
+        !isNullRect(r) && (r.isInfinite || ![r.origin.x, r.origin.y, r.size.width, r.size.height].allSatisfy(\.isFinite))
+    }
+
+    /// `CGRect.null` exactly: origin (+inf, +inf), size zero. Not `isNull` or `== .null`, which
+    /// are true for any rect with a +infinity x or y (CHE-353).
+    static func isNullRect(_ r: CGRect) -> Bool {
+        r.origin.x == .infinity && r.origin.y == .infinity && r.size == .zero
+    }
+
+    /// CHE-64 and CHE-209: when a confidence-0 read proves nothing, so it must be re-run, then
+    /// refused. A line an earlier read saw that lies outside every painted rect was not painted,
+    /// so it still shows; a read that misses it is a failed or degraded Vision request, not a
+    /// clean copy. Pure, so a test can pin it. A zero-size or empty seen rect is skipped, so it
+    /// never trips this.
     ///
-    /// Only an all-empty read is caught, at both call sites: the first read of the original and
-    /// each re-read. A partial read (one stray speck, or one of several unpainted lines) passes as
-    /// it did before CHE-64, even when other unpainted lines it should have seen are missing from
-    /// it; a per-line check at both sites is a follow-up (CHE-209).
-    static func rereadProvesNothing(layout: [RenderedLine], plain: [[OCRLine]], seen: [CGRect], painted: [CGRect]) -> Bool {
-        layout.isEmpty && plain.allSatisfy(\.isEmpty)
-            && seen.contains { r in r.width > 0 && r.height > 0 && !painted.contains { covered(r, by: $0) } }
+    /// At both sites (CHE-64): a read whose layout and plain passes are all empty proves nothing
+    /// while any such unpainted line exists.
+    ///
+    /// At the re-read site only (CHE-209): the unpainted lines are counted once each
+    /// (`distinctLines`), and a line is back when some box of the read, from any layout or plain
+    /// pass, reads it (`readsLine`): a neighbour's box that only grazes it, from the row above or
+    /// below or the next column, does not count (PR #121 reviews). The read proves nothing when fewer than half of the distinct
+    /// unpainted lines are back: a speck read, or one of four lines. Exactly half is trusted,
+    /// since real Vision drops a whole unpainted line on good images (a two-line Retina page
+    /// read one of two). A read that keeps at least half and drops the rest still passes, so a
+    /// secret on a dropped line can stay readable when the re-reads keep missing it.
+    ///
+    /// At the first read of the original only the all-empty rule applies, as before CHE-209:
+    /// the checked read's lines and the confidence-0 passes see different boxes there, so a
+    /// partial first read is common on good images. Both rules together fire wherever the
+    /// all-empty rule alone fires, so the re-read site never trusts a read the old rule refused,
+    /// counted on the same seen boxes (since CHE-220 those are clipped to the image, below).
+    ///
+    /// CHE-220: each seen rect is clipped to `bounds` (the image) first. Vision can return a box
+    /// that starts a few pixels outside the image, while `painted` clips its paint to the image,
+    /// so unclipped, a fully painted line read as unpainted and a correct blank re-read was
+    /// refused (the 1440 px tall pages). The part outside the image has no pixels, so it cannot
+    /// still show; inside the image the coverage test is unchanged. Only the overshoot is
+    /// clipped: a seen rect with no area inside the image (wholly outside, or only touching the
+    /// edge) is kept as it is, so it stays unpainted and a blank read still proves nothing. Such
+    /// a box can only come from a coordinate bug (a band offset, a normalized or point-space
+    /// box), and that has to fail closed.
+    ///
+    /// CHE-353: the same holds for a seen rect with a NaN or infinite coordinate or size. It is
+    /// not clipped (a NaN x clipped to a full-width strip, which full-image paint covered) and
+    /// not dropped as zero-size (NaN compares false): it always counts as unpainted. The null
+    /// rect itself is empty and still never trips the rule; a box with a +infinity x or y and a
+    /// real size, which CoreGraphics also calls null (`isNull`, and `== .null`), does.
+    static func rereadProvesNothing(layout: [RenderedLine], plain: [[OCRLine]], seen: [CGRect], painted: [CGRect],
+                                    site: ReadSite, bounds: CGRect = .infinite) -> Bool {
+        // A non-finite rect fails closed with or without image bounds (Neon N1-4).
+        let unpainted = seen.map { clipped($0, to: bounds) }
+        .filter { r in
+            nonFinite(r) || (!r.isNull && r.width > 0 && r.height > 0 && !painted.contains { covered(r, by: $0) })
+        }
+        guard !unpainted.isEmpty else { return false }
+        // CHE-71: a box Vision found and could not read (`OCR.isUnread`) is painted, but it is no
+        // evidence that the pass read anything, so it counts neither against the all-empty rule
+        // nor as a line read back. The layout passes never hold one (`recognizeLayout` lays out
+        // `OCR.readLines` only).
+        let plain = plain.map(OCR.readLines)
+        if layout.isEmpty && plain.allSatisfy(\.isEmpty) { return true }
+        guard site == .reread else { return false }
+        // CHE-353: a non-finite rect is one line that never comes back; its NaN geometry is kept
+        // out of `distinctLines` and `readsLine`, where it would merge with or match anything.
+        let missed = unpainted.filter(nonFinite).count
+        let lines = distinctLines(unpainted.filter { !nonFinite($0) })
+        // A non-finite read box is not a line read back either (Neon N1-2): NaN geometry in
+        // `readsLine` would match or miss anything.
+        let read = (layout.map(\.bbox) + plain.flatMap { $0.map(\.bbox) }).filter { !nonFinite($0) }
+        let back = lines.filter { line in read.contains { readsLine($0, line) } }.count
+        return back * 2 < lines.count + missed
     }
 
     /// One round's confidence-0 passes on `image`: the first read of the original (nothing
-    /// painted yet, `refusal` = `blankFirstReadRefusal`) or a re-read of a masked copy. A blank
-    /// read that proves nothing is re-run once per `mask` call (`rerunLeft`, shared by every
-    /// round, the first included); still blank, or blank again after the re-run is spent, throws
-    /// `.unconfirmed` with `refusal`. The bound: at most one extra pass set per `mask` call.
-    /// Only an all-empty read is re-run, on the first read as on a re-read; a partial read is
-    /// accepted (`rereadProvesNothing`; per-line follow-up CHE-209). `kind` picks the pass sets
-    /// (`passes`); with more than one (`.all` on a banded image), the read proves nothing when
-    /// every set is empty, or when the banded set alone is (Neon N1-3): merge rule 1 makes the
-    /// banded read a superset of main's, so a blank banded set beside a non-blank main set is a
-    /// failed banded request, and main's set, which cannot see small text, must not vouch for it.
-    /// Main's set alone reading blank is not checked: on some tall pages it legitimately does.
-    static func confirmedPasses(_ image: CGImage, ocr: OCRSource, kind: PassKind, seen: [CGRect], painted: [CGRect],
-                                rerunLeft: inout Bool, refusal: String) throws -> [PassSet] {
+    /// painted yet, `site` = `.first`, `refusal` = `blankFirstReadRefusal`) or a re-read of a
+    /// masked copy (`site` = `.reread`). A read that proves nothing (`rereadProvesNothing`) is
+    /// re-run once per `mask` call (`rerunLeft`, shared by every round, the first included); still
+    /// proving nothing, or proving nothing again after the re-run is spent, throws `.unconfirmed`
+    /// with `refusal`. The bound: at most one extra pass set per `mask` call. On the first read
+    /// only an all-empty read is re-run; on a re-read, also one that brings back under half of
+    /// the distinct unpainted lines (CHE-209). `kind` picks the pass sets (`passes`); with more
+    /// than one (`.all` on a banded image), the read proves nothing when every set together
+    /// does, or when the banded set alone is empty (Neon N1-3): merge rule 1 makes the banded
+    /// read a superset of main's, so a blank banded set beside a non-blank main set is a failed
+    /// banded request, and main's set, which cannot see small text, must not vouch for it. The
+    /// banded set alone is held to the all-empty rule only, not the CHE-209 share. Main's set
+    /// alone reading blank is not checked: on some tall pages it legitimately does.
+    static func confirmedPasses(_ image: CGImage, ocr: OCRSource, kind: PassKind, site: ReadSite, seen: [CGRect],
+                                painted: [CGRect], rerunLeft: inout Bool, refusal: String) throws -> [PassSet] {
+        let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         func provesNothing(_ sets: [PassSet]) -> Bool {
-            rereadProvesNothing(layout: sets.flatMap(\.layout), plain: sets.flatMap(\.plain), seen: seen, painted: painted)
+            rereadProvesNothing(layout: sets.flatMap(\.layout), plain: sets.flatMap(\.plain), seen: seen, painted: painted, site: site,
+                                bounds: bounds)
                 || (kind == .all && sets.count > 1
-                    && rereadProvesNothing(layout: sets[1].layout, plain: sets[1].plain, seen: seen, painted: painted))
+                    && rereadProvesNothing(layout: sets[1].layout, plain: sets[1].plain, seen: seen, painted: painted, site: .first,
+                                           bounds: bounds))
         }
         let read = try passes(image, ocr: ocr, kind: kind)
         guard provesNothing(read) else { return read }
@@ -774,7 +895,8 @@ public enum Masker {
     /// added and painted too, up to `maxRounds`. If the last re-read still finds something new,
     /// this throws rather than hand back a copy that may still show a secret. A read that comes
     /// back all blank while unpainted text was seen (the first read included, against the checked
-    /// read's lines) is re-run once per call, then refused (CHE-64).
+    /// read's lines), or a re-read that brings back under half of the distinct unpainted lines,
+    /// is re-run once per call, then refused (CHE-64, CHE-209).
     ///
     /// CHE-133: on an image taller than one band this runs in two phases. Phase 1 is main's own
     /// loop: main's unbanded passes only, from main's unbanded page, with main's floor read, so it
@@ -803,7 +925,7 @@ public enum Masker {
         // fence lines as the text the read path redacts (a faint line in the warm passes can
         // reorder them).
         var rerunLeft = true
-        let firstSets = try confirmedPasses(image, ocr: ocr, kind: .main, seen: mainShown.map(\.bbox), painted: [],
+        let firstSets = try confirmedPasses(image, ocr: ocr, kind: .main, site: .first, seen: mainShown.map(\.bbox), painted: [],
                                             rerunLeft: &rerunLeft, refusal: blankFirstReadRefusal)
         let firstBoxes = union(firstSets, textOutput: mainShown, redactor: redactor, minConfidence: minConfidence)
         // The blank gate on both pages: the checked one, and main's (the same page with no bands).
@@ -839,12 +961,16 @@ public enum Masker {
 
         // Phase 2: the banded passes and the banded page, read on the original as main's set was.
         seen += checked.lines.map(\.bbox)
-        let bandSets = try confirmedPasses(image, ocr: ocr, kind: .banded, seen: checked.lines.map(\.bbox), painted: [],
+        let bandSets = try confirmedPasses(image, ocr: ocr, kind: .banded, site: .first, seen: checked.lines.map(\.bbox), painted: [],
                                            rerunLeft: &rerunLeft, refusal: blankFirstReadRefusal)
         seen += bboxes(bandSets)
         let onePainted = one.boxes.map { painted($0.rect, width: image.width, height: image.height) }
+        // Clipped to the image as phase 1's paint is (CHE-351), so a line Vision boxed from just
+        // left of the image is not added a second time.
+        let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         let added = union(bandSets, textOutput: checked.lines, redactor: redactor, minConfidence: minConfidence)
-            .filter { b in !onePainted.contains(where: { covered(b.rect, by: $0) }) }
+            // A non-finite box is never covered (CHE-353): `covered`'s size guard passes NaN.
+            .filter { b in nonFinite(b.rect) || !onePainted.contains(where: { covered(clipped(b.rect, to: bounds), by: $0) }) }
         // Main's page of each masked copy is read in the floor round too, as phase 1 read it.
         func mainPage(_ img: CGImage) throws -> [MaskBox] {
             renderedBoxes(try ocr.mainFloor(img, minConfidence), redactor: redactor, minConfidence: minConfidence)
@@ -865,15 +991,20 @@ public enum Masker {
                        extra: (CGImage) throws -> [MaskBox]) throws -> (boxes: [MaskBox], masked: CGImage, rounds: Int) {
         var boxes = start
         var masked = try paint(image, boxes: boxes)
+        let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         for round in 1...maxRounds {
             let paintedRects = boxes.map { painted($0.rect, width: image.width, height: image.height) }
-            let sets = try confirmedPasses(masked, ocr: ocr, kind: kind, seen: seen, painted: paintedRects,
+            let sets = try confirmedPasses(masked, ocr: ocr, kind: kind, site: .reread, seen: seen, painted: paintedRects,
                                            rerunLeft: &rerunLeft, refusal: blankRereadRefusal)
             seen += bboxes(sets)
             func freshBoxes(textOutput: [RenderedLine], extra: [MaskBox] = []) -> [MaskBox] {
                 let read = union(sets, textOutput: textOutput, redactor: redactor, minConfidence: minConfidence)
                 return (extra.isEmpty ? read : dedupe(read + extra))
-                    .filter { b in !paintedRects.contains(where: { covered(b.rect, by: $0) }) }
+                    // Clipped to the image as the paint is (CHE-351): a box that starts past the
+                    // edge is otherwise never covered, so it is painted again every round until
+                    // `maxRounds` refuses. A non-finite box is never covered (CHE-353): `covered`'s
+                    // size guard passes NaN, so it stays fresh and `maxRounds` refuses.
+                    .filter { b in nonFinite(b.rect) || !paintedRects.contains(where: { covered(clipped(b.rect, to: bounds), by: $0) }) }
             }
             var fresh = freshBoxes(textOutput: [])
             // CHE-152: nothing fresh, but a pass held a line under the floor. Every such line

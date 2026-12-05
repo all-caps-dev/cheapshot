@@ -97,7 +97,7 @@ final class RedactionGapTests: XCTestCase {
     // after the keyword ("the token is abc...", no `=`, `:` or lone tab) is now redacted, with
     // or without the period. A SECRET rule takes `<key word> is|was <value>` when the value has
     // 8 or more characters with a letter and a digit. Letters-only, digits-only and shorter
-    // values after `is` are still kept (a product call, CHE-131); GoldenTests case 69 pins the
+    // values after `is` are still kept (a product call, CHE-131); GoldenTests case 70 pins the
     // prose that must stay.
     func testTokenNamedInProseWithoutSeparatorIsRedacted() {
         let value = Self.assemble("abc123" + Self.m + "xyz")

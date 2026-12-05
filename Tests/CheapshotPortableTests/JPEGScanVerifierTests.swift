@@ -299,7 +299,9 @@ final class JPEGScanVerifierTests: XCTestCase {
     // MARK: refused: frame and scan headers
 
     func testProgressiveFrameIsRefused() {
-        let b = Built(head: [H.app0, H.dqt(0), H.sof(8, 8, marker: 0xC2), H.dc0, H.ac0, H.sos()], scan: [0x3F])
+        // A DC first scan (Se 0): since CHE-425 the scrubber refuses Se 63 under SOF2 before this gate runs.
+        let b = Built(head: [H.app0, H.dqt(0), H.sof(8, 8, marker: 0xC2), H.dc0, H.ac0, H.sos(se: 0)], scan: [0x3F])
+        XCTAssertEqual(MetadataScrubJPEG.check(Data(b.bytes)), [], "the scrubber accepts a progressive DC scan")
         assertRefused(b.bytes, .progressive, at: b.at(2), "SOF2")
     }
 
@@ -325,8 +327,9 @@ final class JPEGScanVerifierTests: XCTestCase {
     }
 
     func testScanParametersOutsideBaselineAreRefused() {
+        // Se 62 under SOF0: since CHE-425 the scrubber refuses it first, at the same SOS offset.
         let se62 = Built(head: [H.app0, H.dqt(0), H.sof(8, 8), H.dc0, H.ac0, H.sos(se: 62)], scan: [0x3F])
-        assertRefused(se62.bytes, .notBaseline, at: se62.at(5), "Se 62")
+        assertRefused(se62.bytes, .notClean, at: se62.at(5), "Se 62")
         let td2 = Built(head: [H.app0, H.dqt(0), H.sof(8, 8), H.dht(0, 2, [1], [0]), H.ac0, H.sos([0x20])], scan: [0x3F])
         assertRefused(td2.bytes, .notBaseline, at: td2.at(5), "Td 2")
     }
@@ -356,7 +359,8 @@ final class JPEGScanVerifierTests: XCTestCase {
     /// One stripped ImageIO encode and what the tests need to know about it.
     private struct Encoded {
         let label: String
-        /// The stripped encode with any ICC APP2 taken out (the verifier refuses ICC).
+        /// `MetadataScrubJPEG.strip(_:keepingICC: false)` of the encode: no ICC APP2 (the verifier
+        /// refuses ICC).
         let bytes: [UInt8]
         let w: Int, h: Int
         /// The stripped encode as the scrubber left it, when that still held an ICC APP2 (ImageIO
@@ -398,7 +402,10 @@ final class JPEGScanVerifierTests: XCTestCase {
                         let label = "\(gray ? "gray" : "sRGB") \(noise ? "noise" : "flat") \(w)x\(h) q\(q)"
                         let raw = try encodeJPEG(image, quality: q, progressive: false)
                         let stripped = [UInt8](try MetadataScrubJPEG.strip(raw))
-                        let bytes = Self.droppingAPP2(stripped)
+                        // CHE-183: the lane's own ICC-dropping strip, checked against a
+                        // test-only oracle that removes APP2 segments and nothing else.
+                        let bytes = [UInt8](try MetadataScrubJPEG.strip(raw, keepingICC: false))
+                        XCTAssertEqual(bytes, Self.droppingAPP2(stripped), label)
                         out.append(Encoded(label: label, bytes: bytes, w: w, h: h, withICC: bytes == stripped ? nil : stripped))
                     }
                 }
@@ -408,7 +415,8 @@ final class JPEGScanVerifierTests: XCTestCase {
         return out
     }
 
-    /// The file with every APP2 segment before the scan removed; the rest is copied unchanged.
+    /// Test-only oracle: the file with every APP2 segment before the scan removed; the rest is
+    /// copied unchanged. The corpus asserts the Sources strip gives exactly this.
     private static func droppingAPP2(_ b: [UInt8]) -> [UInt8] {
         var out = Array(b[..<2])
         var i = 2

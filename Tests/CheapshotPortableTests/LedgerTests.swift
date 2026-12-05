@@ -190,6 +190,22 @@ final class LedgerTests: XCTestCase {
         XCTAssertEqual(try ledger.entries()[0].session, id, "the stored id must stay verbatim")
     }
 
+    /// CHE-359: U+2028 LINE SEPARATOR and U+2029 PARAGRAPH SEPARATOR are Zl/Zp, not Cf, so the
+    /// format-character check alone let them through; a consumer splitting on Unicode line
+    /// terminators would read one row as two, and a fake summary line could follow.
+    func testSessionTableEscapesLineAndParagraphSeparators() throws {
+        XCTAssertEqual(Ledger.displayLabel("a\u{2028}b\u{2029}c"), "a?b?c")
+        let ledger = Ledger(at: tmp.appendingPathComponent("ledger.jsonl"))
+        let id = "s\u{2028}cheapshot saved 999999 tokens\u{2029}x"
+        try ledger.append(LedgerEntry(mode: "image", inputs: 1, imageTokens: 300, textTokens: 100, redactions: 0, session: id))
+        let rows = try ledger.summaryBySession()
+        XCTAssertEqual(rows.map(\.session), [id], "the summary's session field must stay verbatim")
+        let text = ledger.summaryTextBySession(try ledger.summary(), rows)
+        XCTAssertTrue(text.contains("s?cheapshot saved 999999 tokens?x"), text)
+        XCTAssertFalse(text.unicodeScalars.contains { $0.value == 0x2028 || $0.value == 0x2029 })
+        XCTAssertEqual(try ledger.entries()[0].session, id, "the stored id must stay verbatim")
+    }
+
     func testSummaryOfMissingFileIsZero() throws {
         let s = try Ledger(at: tmp.appendingPathComponent("nope.jsonl")).summary()
         XCTAssertEqual(s.runs, 0); XCTAssertEqual(s.percent, 0)
@@ -233,5 +249,86 @@ final class LedgerTests: XCTestCase {
         let text = ledger.summaryText(try ledger.summary())
         XCTAssertFalse(text.contains("passthroughs"))
         XCTAssertTrue(text.hasSuffix("redactions     0\n"))
+    }
+
+    // MARK: - CS-89: the via field and the savings split
+
+    /// An old line has no via key and still decodes, with a nil via (read as unknown). A line
+    /// written with a via round-trips it.
+    func testViaIsOptionalAndOldLinesStillDecode() throws {
+        let ledger = Ledger(at: tmp.appendingPathComponent("ledger.jsonl"))
+        try Data((#"{"image_tokens":100,"inputs":1,"mode":"image","redactions":0,"saved":90,"text_tokens":10,"ts":"2026-09-01T00:00:00Z"}"# + "\n").utf8)
+            .write(to: ledger.url)
+        try ledger.append(LedgerEntry(ts: "2026-09-02T00:00:00Z", mode: "image", inputs: 1, imageTokens: 200, textTokens: 20, redactions: 0, via: "read_hook"))
+        let e = try ledger.entries()
+        XCTAssertEqual(e.count, 2)
+        XCTAssertNil(e[0].via)
+        XCTAssertEqual(e[1].via, "read_hook")
+        XCTAssertTrue(try String(contentsOf: ledger.url, encoding: .utf8).contains(#""via":"read_hook""#))
+    }
+
+    /// A run with no via writes no key, so its line stays byte-identical to today's encoding.
+    func testViaIsOmittedWhenUnset() throws {
+        let ledger = Ledger(at: tmp.appendingPathComponent("ledger.jsonl"))
+        try ledger.append(LedgerEntry(ts: "2026-09-08T01:05:35Z", mode: "image", inputs: 1, imageTokens: 1550, textTokens: 54, redactions: 10))
+        let body = try String(contentsOf: ledger.url, encoding: .utf8)
+        XCTAssertEqual(body, #"{"image_tokens":1550,"inputs":1,"mode":"image","redactions":10,"saved":1496,"text_tokens":54,"ts":"2026-09-08T01:05:35Z"}"# + "\n")
+        XCTAssertNil(try ledger.entries()[0].via)
+    }
+
+    /// prompt_hook savings are split out; every other line (a known via, an unknown one, no via)
+    /// counts as real savings, and the two halves add up to the flat total.
+    func testSummarySplitsSavedRealAndAlongside() throws {
+        let ledger = Ledger(at: tmp.appendingPathComponent("ledger.jsonl"))
+        try ledger.append(LedgerEntry(mode: "image", inputs: 1, imageTokens: 1000, textTokens: 100, redactions: 0, via: "prompt_hook"))
+        try ledger.append(LedgerEntry(mode: "image", inputs: 1, imageTokens: 2000, textTokens: 100, redactions: 0, via: "read_hook"))
+        try ledger.append(LedgerEntry(mode: "image", inputs: 1, imageTokens: 500, textTokens: 100, redactions: 0))
+        try ledger.append(LedgerEntry(mode: "image", inputs: 1, imageTokens: 300, textTokens: 100, redactions: 0, via: "mcp"))
+        let s = try ledger.summary()
+        XCTAssertEqual(s.saved, 3400)
+        XCTAssertEqual(s.savedAlongside, 900)
+        XCTAssertEqual(s.savedReal, 2500, "unknown via counts as real savings")
+        XCTAssertEqual(s.savedReal + s.savedAlongside, s.saved)
+        XCTAssertEqual(s.promptHookRuns, 1)
+    }
+
+    func testSummaryTextAddsThePromptHookLineOnlyWhenPresent() throws {
+        let ledger = Ledger(at: tmp.appendingPathComponent("ledger.jsonl"))
+        try ledger.append(LedgerEntry(mode: "image", inputs: 1, imageTokens: 1000, textTokens: 100, redactions: 0, via: "prompt_hook"))
+        let text = ledger.summaryText(try ledger.summary())
+        XCTAssertEqual(text, """
+        cheapshot ledger  (1 day)
+          runs           1
+          inputs         1
+          image tokens   1000
+          text tokens    100
+          saved          900  (90%)
+          redactions     0
+          prompt_hook    900  (of saved: text added beside a pasted image)
+
+        """)
+    }
+
+    /// The by-mode and by-session tables print a combined TOTAL, so they name the prompt_hook
+    /// share under it too, and only when such a line exists.
+    func testTableViewsAddThePromptHookLineOnlyWhenPresent() throws {
+        let row = "  prompt_hook    900  (of saved: text added beside a pasted image)"
+        let ledger = Ledger(at: tmp.appendingPathComponent("ledger.jsonl"))
+        try ledger.append(LedgerEntry(mode: "image", inputs: 1, imageTokens: 2000, textTokens: 100, redactions: 0, via: "read_hook"))
+        for text in [ledger.summaryTextByMode(try ledger.summary(), try ledger.summaryByMode()),
+                     ledger.summaryTextBySession(try ledger.summary(), try ledger.summaryBySession())] {
+            let lines = text.components(separatedBy: "\n")
+            XCTAssertEqual(lines.count, 6, text)
+            XCTAssertTrue(lines[3].contains("TOTAL"), text)
+            XCTAssertEqual(Array(lines[4...]), ["", ""], text)
+        }
+        try ledger.append(LedgerEntry(mode: "image", inputs: 1, imageTokens: 1000, textTokens: 100, redactions: 0, via: "prompt_hook"))
+        for text in [ledger.summaryTextByMode(try ledger.summary(), try ledger.summaryByMode()),
+                     ledger.summaryTextBySession(try ledger.summary(), try ledger.summaryBySession())] {
+            let lines = text.components(separatedBy: "\n")
+            XCTAssertEqual(lines.count, 7, text)
+            XCTAssertTrue(lines[3].contains("TOTAL") && lines[3].contains("2800"), text)
+            XCTAssertEqual(Array(lines[4...]), [row, "", ""], text)
+        }
     }
 }
