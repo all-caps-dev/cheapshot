@@ -264,15 +264,39 @@ final class OptionsTests: XCTestCase {
 
 // MARK: - cheapshot redact (CHE-74)
 //
-// Swift. These tests call Options.parseRedact directly. The parser exists on its own; the
-// `redact` subcommand is wired into Options.parse together with its Runner dispatch in CHE-75.
-// Until then Options.parse refuses the word (testRedactWordIsRefusedUntilBuilt).
+// Swift. Most of these tests call Options.parseRedact directly; CHE-75 wired the `redact`
+// subcommand into Options.parse (see testRedactIsWiredIntoParse).
 import CheapshotCore
 
 extension OptionsTests {
-    /// Parse a redact argument list (everything after the word "redact").
+    /// Parse a redact argument list (everything after the word "redact") and split the result
+    /// into the shared options and the redact-only ones. A command other than `.redact` fails.
     private func redact(_ args: [String]) throws -> (shared: Options, redact: Options.RedactOptions) {
-        try Options.parseRedact(args)
+        let o = try Options.parseRedact(args)
+        guard case .redact(let r) = o.command else {
+            XCTFail("parseRedact returned \(o.command), not .redact")
+            throw UsageError(message: "not a redact command")
+        }
+        return (o, r)
+    }
+
+    /// CHE-75: `cheapshot redact ...` is the subcommand, never the old placeholder `.help` and never
+    /// a read of a file named "redact".
+    func testRedactIsWiredIntoParse() throws {
+        let o = try Options.parse(["redact", "--out-dir", "o", "--json", "a.png", "b.png"])
+        var want = Options.RedactOptions(paths: ["a.png", "b.png"], destination: .outDir("o"))
+        want.onClash = RedactDefaults.onClash
+        XCTAssertEqual(o.command, .redact(want))
+        XCTAssertTrue(o.json)
+        XCTAssertTrue(o.redact, "redaction is never off in redact")
+        for args in [["redact", "--beside", "a.png"], ["redact", "--beside", "--dry-run", "--", "x.png"]] {
+            let c = try Options.parse(args).command
+            guard case .redact = c else { return XCTFail("\(args) parsed as \(c)") }
+        }
+        // Usage errors still come from the redact parser, not the read parser.
+        XCTAssertThrowsError(try Options.parse(["redact", "a.png"])) { e in
+            XCTAssertTrue((e as? UsageError)?.message.contains("redact needs --out-dir") == true, "\(e)")
+        }
     }
 
     /// A --quality value strictly inside RedactDefaults.qualityRange, rounded to 0.01, so the
@@ -424,20 +448,52 @@ extension OptionsTests {
     }
 
     func testRedactNotYetFlagsSayNotAvailable() {
-        for flag in ["--preset", "--pages", "--max-pages", "--dpi"] {
-            assertUsage(["--beside", flag, "1", "a.png"], contains: "redact: \(flag) is not available yet")
-        }
+        assertUsage(["--beside", "--preset", "1", "a.png"], contains: "redact: --preset is not available yet")
     }
 
-    // Audit P1 #1 and #2: until CHE-75 wires redact in, the word is refused plainly, with and
-    // without its own flags, instead of `--out-dir` failing as an unknown option or "redact"
-    // being read as a file name.
-    func testRedactWordIsRefusedUntilBuilt() {
-        for args in [["redact"], ["redact", "a.png"], ["redact", "--out-dir", "o", "a.png"], ["redact", "--beside", "--dry-run", "a.png"]] {
-            XCTAssertThrowsError(try Options.parse(args), "\(args)") { error in
-                XCTAssertEqual((error as? UsageError)?.message, Options.redactNotBuilt, "\(args)")
-            }
+    /// CHE-13 (parity plan 4.2, CS-65): the PDF flags parse, default to the engine's own defaults
+    /// (all pages, cap 200, 144 DPI, pages at q0.85), and refuse bad or conflicting values.
+    func testRedactPDFFlags() throws {
+        let d = try redact(["--beside", "a.pdf"])
+        XCTAssertNil(d.redact.pages)
+        XCTAssertEqual(d.redact.maxPages, 200)
+        XCTAssertEqual(d.redact.dpi, 144)
+        XCTAssertEqual(d.redact.pdfQuality, 0.85)
+        XCTAssertEqual(d.redact.maxPages, Redact.PDFOptions().maxPages)
+        XCTAssertEqual(d.redact.dpi, Redact.PDFOptions().dpi)
+        XCTAssertEqual(d.redact.pdfQuality, Redact.PDFOptions().quality)
+        XCTAssertEqual(d.redact.quality, RedactDefaults.quality, "images keep their own quality default")
+
+        let all = try redact(["--beside", "--pages", "2-4", "--max-pages", "3", "--dpi", "200", "a.pdf"])
+        XCTAssertEqual(all.redact.pages, 2...4)
+        XCTAssertEqual(all.redact.maxPages, 3)
+        XCTAssertEqual(all.redact.dpi, 200)
+        XCTAssertEqual(try redact(["--beside", "--pages", "7", "a.pdf"]).redact.pages, 7...7)
+        // --quality reaches the page pictures too.
+        let q = try redact(["--beside", "--quality", String(midQuality), "a.pdf"])
+        XCTAssertEqual(q.redact.quality, midQuality)
+        XCTAssertEqual(q.redact.pdfQuality, midQuality)
+        // The DPI bounds come from the engine and are inclusive.
+        let lo = Redact.PDFOptions.dpiRange.lowerBound, hi = Redact.PDFOptions.dpiRange.upperBound
+        XCTAssertEqual(try redact(["--beside", "--dpi", String(Int(lo)), "a.pdf"]).redact.dpi, lo)
+        XCTAssertEqual(try redact(["--beside", "--dpi", String(Int(hi)), "a.pdf"]).redact.dpi, hi)
+        for bad in [String(Int(lo) - 1), String(Int(hi) + 1), "144.5", "nan", "lots"] {
+            assertUsage(["--beside", "--dpi", bad, "a.pdf"], contains: "redact: --dpi must be a whole number from \(Int(lo)) to \(Int(hi))")
         }
+        for bad in ["0", "1.5", "many"] {
+            assertUsage(["--beside", "--max-pages", bad, "a.pdf"], contains: "redact: --max-pages must be a whole number of at least 1")
+        }
+        for bad in ["0", "3-2", "a", "2-", "1-2-3"] {
+            assertUsage(["--beside", "--pages", bad, "a.pdf"], contains: "redact: --pages: expected N or N-M")
+        }
+        // A value that looks like a flag is not taken as the value.
+        assertUsage(["--beside", "--pages", "-3", "a.pdf"], contains: "redact: --pages needs a value")
+        // The same value twice is fine; two different values is a guess.
+        XCTAssertEqual(try redact(["--beside", "--dpi", "150", "--dpi", "150", "a.pdf"]).redact.dpi, 150)
+        assertUsage(["--beside", "--dpi", "150", "--dpi", "200", "a.pdf"], contains: "redact: --dpi given twice with different values")
+        assertUsage(["--beside", "--pages", "1", "--pages", "2", "a.pdf"], contains: "redact: --pages given twice with different values")
+        assertUsage(["--beside", "--max-pages", "1", "--max-pages", "2", "a.pdf"],
+                    contains: "redact: --max-pages given twice with different values")
     }
 
     func testAFileNamedRedactStillReadsAfterDoubleDash() throws {

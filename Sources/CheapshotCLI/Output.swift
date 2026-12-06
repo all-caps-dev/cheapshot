@@ -90,15 +90,65 @@ public enum Output {
           -h, --help        print this text
           --version
 
+        REDACT
+          cheapshot redact (--out-dir <dir> | --beside) [options] [--] <file> ...
+            Writes a redacted copy of each image or PDF, every redacted line painted black. The
+            original is never changed and nothing is replaced: a copy is <name>-redacted.<ext>.
+          --out-dir <dir>   put every copy in this folder (made when the first copy lands)
+          --beside          put each copy next to its original
+          --on-clash <how>  suffix (default: -2, -3, ...), skip or error when a copy's name is taken
+          --quality <f>     JPEG and HEIC quality, \(Options.qualityBoundsText), default \(RedactDefaults.quality);
+                            for a PDF, the quality of its page pictures, default \(Redact.PDFOptions().quality)
+          --dry-run         run the engine and name each copy; write nothing
+          --rules, --min-conf (can only raise the floor), --json, --no-ledger: as above
+          --pages <N|N-M>   PDF only: redact these pages, default all
+          --max-pages <n>   PDF only: fail a PDF when more pages than this are chosen (all of
+                            them, or the --pages range), default \(Redact.PDFOptions().maxPages)
+          --dpi <n>         PDF only: page picture resolution, \(Int(Redact.PDFOptions.dpiRange.lowerBound)) to \(Int(Redact.PDFOptions.dpiRange.upperBound)), default \(Int(Redact.PDFOptions().dpi))
+            A PDF copy is a new PDF of page pictures (JPEG), one per page, at the same page size.
+            The output PDF is pictures of pages. Search, copy and screen readers find no text in it.
+            Exit 3 when any copy was refused (a refused PDF writes nothing), else 1 when any failed.
+
         EXIT CODES
           0 ok   1 an input failed   2 usage error
-          3 --clipboard only: the read was retried and still came back blank (a cold-start OCR
+          3 redact: a copy was refused (nothing written for it)
+          3 with --clipboard: the read was retried and still came back blank (a cold-start OCR
             failure is likely; try again), or --clipboard-out could not prove a safe masked copy
             (a blank screenshot, where a retry may work, or the mask kept finding new text)
           With --clipboard-out, 1 and 3 leave the clipboard untouched (a failed write says so if
           not), and once the clipboard is written the exit is 0
 
         """
+    }
+
+    // MARK: - redact (CHE-75)
+
+    /// Why a copy was refused, as one sentence for stderr and JSON. Every reason is listed with no
+    /// default, so a new one does not compile until it has words. Never says clean or safe (rule 31).
+    public static func redactRefusal(_ reason: RefusedReason) -> String {
+        switch reason {
+        case .unread:
+            return "no text found after a retry, though it looks like a screenshot; nothing was written"
+        case .unstableMask:
+            return "new text to paint kept turning up after \(Redact.maxRounds) rounds; nothing was written"
+        case .verifyFailed:
+            return "the painted copy did not pass its pixel check or could not be read back; nothing was written"
+        case .metadataCheckFailed:
+            return "the encoded copy held metadata outside the allowed list; nothing was written"
+        case .noText:
+            return "no text was found and photos without text are not written; nothing was written"
+        }
+    }
+
+    /// The one summary line on stderr, for example
+    /// `cheapshot: 2 written, 1 refused, 0 failed (5 boxes, 3 redactions, metadata removed from 2)`.
+    /// Skips are named only when there were some. A dry run says nothing was written.
+    public static func redactSummary(dryRun: Bool, written: Int, skipped: Int, refused: Int, failed: Int,
+                                     boxes: Int, redactions: Int, metadataFrom: Int) -> String {
+        let head = dryRun ? "dry run, nothing written: \(written) would be written" : "\(written) written"
+        let skips = skipped > 0 ? ", \(skipped) skipped" : ""
+        let metadata = dryRun ? "metadata to remove from \(metadataFrom)" : "metadata removed from \(metadataFrom)"
+        return "cheapshot: \(head)\(skips), \(refused) refused, \(failed) failed (\(boxes) boxes, \(redactions) redactions, \(metadata))\n"
     }
 
     /// The serializer behind `json`, swappable so a test can make it fail.
