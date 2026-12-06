@@ -589,6 +589,15 @@ final class MarkupDecodeTests: XCTestCase {
             XCTAssertFalse(out.text.contains("\(Self.body)X"), "leaks: \(src) -> \(out.text)")
             XCTAssertEqual(out.report.counts["AWS_KEY"], 1, "\(src) -> \(out.text)")
         }
+        // Pre-push review: where the joined view masked the stretch at its own place already, the
+        // copy inside a longer word is not masked by the fallback either. Any soft hyphen on the
+        // page turns the unjoined views on.
+        let ssn = Redactor().redactMarkup("<p>&#49;\(ssnTail)</p><p>build 1\(ssnTail)0</p><p>co&shy;op</p>", format: .markup)
+        XCTAssertTrue(ssn.text.contains("build 1\(ssnTail)0"), ssn.text)
+        XCTAssertEqual(ssn.report.counts["SSN"], 1, ssn.text)
+        let key = Redactor().redactMarkup("<p>AKIA&#73;OSF\(Self.body)</p><p>see AKIAIOSF\(Self.body)2</p><p>co&shy;op</p>", format: .markup)
+        XCTAssertTrue(key.text.contains("see AKIAIOSF\(Self.body)2"), key.text)
+        XCTAssertEqual(key.report.counts["AWS_KEY"], 1, key.text)
     }
 
     /// CHE-289 holds for the split views' runs too: ``MarkupDecode/textUnits(_:)`` reads a file

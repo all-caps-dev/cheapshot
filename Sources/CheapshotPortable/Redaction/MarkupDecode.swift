@@ -1353,6 +1353,9 @@ extension Redactor {
                 return b >= fjlig.count && v[(b - fjlig.count)..<b].elementsEqual(fjlig)
                     && tb >= fj.count && t[(tb - fj.count)..<tb].elementsEqual(fj)
             }
+            /// `placed[k]`: `target` already has a mask where stretch `k` anchors (the joined view
+            /// masked it at its own place), so it is not loose.
+            var placed = [Bool](repeating: false, count: pieces.count)
             func scan(anchored: Set<Int>) -> (out: [Unicode.Scalar], hits: [Int]) {
                 var out: [Unicode.Scalar] = [], i = 0
                 var hits = [Int](repeating: 0, count: pieces.count)
@@ -1360,6 +1363,10 @@ extension Redactor {
                 scan: while i < t.count {
                     if let e = MarkupDecode.maskEnd(t, at: i),
                        ruleNames.contains(String(String.UnicodeScalarView(t[(i + 1)..<(e - 1)]))) {
+                        for k in pieces.indices where !placed[k]
+                            && pieces[k].at.contains(where: { fitsBefore($0.lowerBound, i) && fitsAfter($0.upperBound, e) }) {
+                            placed[k] = true
+                        }
                         out += t[i..<e]; i = e; continue
                     }
                     for k in byFirst[t[i]] ?? [] {
@@ -1373,9 +1380,10 @@ extension Redactor {
                 }
                 return (out, hits)
             }
-            // First every stretch anchored; any that found no place then goes unanchored.
+            // First every stretch anchored; any that found no place, not even a mask already
+            // standing at its own place (pre-push review), then goes unanchored.
             var (out, hits) = scan(anchored: Set(pieces.indices))
-            let loose = Set(pieces.indices.filter { hits[$0] == 0 })
+            let loose = Set(pieces.indices.filter { hits[$0] == 0 && !placed[$0] })
             if !loose.isEmpty {
                 let again = scan(anchored: Set(pieces.indices).subtracting(loose))
                 if again.hits.enumerated().contains(where: { loose.contains($0.offset) && $0.element > 0 }) { (out, hits) = again }

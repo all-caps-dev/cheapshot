@@ -28,7 +28,6 @@ public enum BearerTail {
     public static let referencePattern =
         #"\bBearer[ \t]+(?:[A-Za-z0-9._~+/\-]++(?-i:\[[A-Z][A-Z0-9_]{0,63}\])|(?-i:\[[A-Z][A-Z0-9_]{0,63}\])(?:(?-i:\[[A-Z][A-Z0-9_]{0,63}\])|[._~+/\-])*+[A-Za-z0-9])[A-Za-z0-9._~+/\-]*+(?:(?-i:\[[A-Z][A-Z0-9_]{0,63}\])[A-Za-z0-9._~+/\-]*+)*+={0,64}"#
 
-    /// Swift: the NSRanges (UTF-16) of every match, left to right, not overlapping.
     /// Swift (CHE-605): the plain BEARER rule's match with token characters glued on after its
     /// `=` padding (`Bearer <token>==<tail>`, `Bearer <token>=/<tail>`), whole, from `Bearer`
     /// to the tail's end; only matches that have such a tail. They are the plain BEARER rule's
@@ -47,6 +46,7 @@ public enum BearerTail {
         pattern: #"\bBearer[ \t]+[A-Za-z0-9._~+/\-]{15}[A-Za-z0-9._~+/\-]+={0,64}(?<==)([.=]*[A-Za-z0-9_~+/\-][A-Za-z0-9._~+/=\-]*)"#,
         options: [.caseInsensitive])
 
+    /// Swift: the NSRanges (UTF-16) of every match, left to right, not overlapping.
     public static func ranges(in text: String) -> [NSRange] {
         let u = Array(text.utf16)
         let n = u.count
