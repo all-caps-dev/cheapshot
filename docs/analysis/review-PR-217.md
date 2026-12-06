@@ -47,7 +47,7 @@ No gate that used to run on pull requests is lost, because `ios-core` never ran 
 
 3. **Add one sentence to the header for the invisible-break case.** `.github/workflows/ios-core.yml:7-8` says a failed run does not name the commit that broke it; it should also say that a break fixed between two daily runs gets no red run at all (risk 1). One sentence, no code change.
 
-4. **Name the cheaper bisect recipe.** The header says to push a temporary branch per candidate commit (`.github/workflows/ios-core.yml:8-9`). A tag pointing at the candidate commit works the same way and is cheaper to clean up, so the header could say tag or branch, with one example command.
+4. **Give the bisect recipe one example command.** The header says to push a temporary branch per candidate commit and already notes that dispatch takes a branch or tag (`.github/workflows/ios-core.yml:8-9`). A tag is not cheaper to clean up: both need a remote delete, other clones keep a fetched tag until they remove it, and a tag named like `mcp-v*` would start `npm-publish.yml`. So the branch is the right default; one example push, dispatch and delete would make it quicker to follow.
 
 5. **Record why other triggers stay out.** The allowlist now refuses `workflow_run`, `merge_group` and `pull_request` as well as `push` (`scripts/check-workflows.sh:362-366`). That is the right default, but the header should say that widening it later is a deliberate edit, so a future PR that wants iOS on a release tag knows it has to touch the guard, not just the workflow.
 
