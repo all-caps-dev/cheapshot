@@ -160,4 +160,98 @@ final class ValidatorsTests: XCTestCase {
         XCTAssertTrue(Validators.secretValue("horse_battery.staple"))  // "_" alone: passphrase
         XCTAssertTrue(Validators.secretValue("my_secret.phrase"))
     }
+    // CHE-131 review: the prose veto refuses technical words, not passwords that resemble them.
+    func testProseSecretValue() {
+        for v in ["v3ryS3cret", "x7Yq9Lm2pQ", "es9fKw2LpZ", "md5aK29fLqP", "int8Xq9Lm2pQ7",
+                  "1234qwer", "2024Winter", "hupvEw-8nyrba-cyrqok", "Kq9-Lm2-Xp7-Wz4",
+                  "ab12-cd34-ef56-gh78", "Winter2024-rocks", "Tr0ub4dor-horse", "Summer1!",
+                  "0x4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318",
+                  // CHE-131 Fable round 2: a number glued to a word, a 128-bit 0x key, a narrow
+                  // technical-looking shape, and lowercase grouped recovery codes stay secrets.
+                  "1234qwerty", "2024winter", "007jamesbond", "1234abcde",
+                  "0x9f8e7d6c5b4a39281706f5e4d3c2b1a0", "v2abc1234", "x9zq4821",
+                  "x7k2-mfqz-91ab", "abcd-1234-efgh-5678",
+                  // CHE-131 second review: more number-and-word passwords, a 40-hex key, a
+                  // capitalised key file name, a value ending in `(`, trailing punctuation.
+                  "123password", "1qazxswedc", "0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                  "Hunter22.key", "Secr3t.pem", "Ocx7ZMSdx(", "Tr0ub4dor&3...", "Hunter2024;)",
+                  "pa55word,",
+                  // CHE-131 Fable round 3: a password with a hyphenated word after it, a value
+                  // with a `(` that is no call, and a capitalised word or short prefix with a
+                  // year or a long number stay secrets.
+                  "Winter2024-spring", "Dragon42-king", "Coffee99-table", "Tiger2024-elephant",
+                  "Passw0rd-changed", "Hunter2-red", "Qx7Lm2-bed", "P4ssw0rd-ring",
+                  "kT9(xQ2m", "tq(8Kd#mP2x", "kq7(mZp2x9", "abc(123456", "p(ssw0rd123",
+                  "my_pass(1234", "hunter2(prod)",
+                  "Blake2024", "Blake2024!", "Prime2024", "Curve2025", "Python2024", "Float2024",
+                  "Salsa2024", "Base2024", "Http2024", "Node2024x", "Ed19870623", "Rs19850412",
+                  "x1234567", "ed123456", "md5abc12",
+                  // CHE-131 Fable round 4: a technical word with a number it never takes, in
+                  // any case, a caps code with a year, and mixed-case values ending in `(`.
+                  "blake2024", "python2024", "prime2023", "salsa2024", "curve2025!", "float1999",
+                  "node2024x", "base1234abc", "http8080", "BLAKE2024", "PYTHON2024", "Blake1234",
+                  "Python123", "Blake24x", "Salsa007", "NYC2024-spring",
+                  "myS3cretPass(", "kqZp2x9m(", "ab1Xk9Qz7(", "abcD3fgh(ij",
+                  // CHE-131 Fable round 6: grouped codes with digits in one group, quotes inside
+                  // or around a value, and a password whose last part only looks like a suffix.
+                  "ux6f-zsby-hwgk", "k9x2-mfqz-abcd", "x7kq-mnbv-plok-wert",
+                  "Tr0\"ub4dor&3xyz", "P@ss'w0rd123", "(\"abc123xyz9\")", "Tiger2024-elephant"] {
+            XCTAssertTrue(Validators.proseSecretValue(v), v)
+        }
+        for v in ["8characters", "3600seconds", "base64url", "utf8mb4", "sha256sum", "node18",
+                  "secp256k1", "OAuth2.0", "base64url-encoded", "RS256-signed", "node18-compatible",
+                  "gpt-4o-mini", "ChaCha20-Poly1305", "XSalsa20-Poly1305", "HS512/RS256",
+                  "claude-3-5-sonnet-20241022", "0x1234abcd5678", "1024x768", "id_ed25519",
+                  "key1.pem", "getToken2(", "abc12",
+                  // CHE-131 Fable round 2: upper-case algorithm names, a word with a hyphenated
+                  // participle, versions, calls with arguments (the rule leaves the `)` out),
+                  // number-plus-unit words, and a 40-hex address are not secrets.
+                  "RSA-2048", "AES-256-GCM", "AES-128-CBC", "HMAC-SHA256", "ECDSA-P256",
+                  "PBKDF2-HMAC-SHA256", "JWT/HS256", "PKCS8-encoded", "SOC2-compliant",
+                  "K8s-managed", "ISO8601-formatted", "v1.2.3-beta.1", "v2.0.0-rc1",
+                  "getToken(userId2", "hmacSha256(secret", "sha256(password+salt", "env(API_KEY_2",
+                  "4096bits", "3600secs", "32bytes/256bits", "bcrypt/12rounds",
+                  // CHE-131 second review: `!` and `?` after a refused word are dropped first.
+                  "3600seconds?", "base64url-encoded!", "getToken(userId2).",
+                  // CHE-131 Fable round 3: the tightened vetoes still refuse these, a reference
+                  // shape keeps its veto behind `!` or `?`, and calls with digits or a nested
+                  // call in the name are calls.
+                  "UTF8-encoded", "SHA256-hashed", "X509-signed", "Base64-encoded",
+                  "md5sum", "rsa2048", "RSA2048", "poly1305", "sha512", "prime256v1",
+                  "$API_TOKEN_V2!", "${GITHUB_TOKEN_2}?", "{{api_token_2}}!",
+                  "getV2Token(", "oauth2Client.getToken(", "base64Encode(token",
+                  "base64(hmac(key2", "sha256(hmac(secret",
+                  // CHE-131 Fable round 4: real family numbers and tails, and a `v` or five-digit
+                  // caps code before a participle.
+                  "curve25519", "Curve25519", "X25519/Curve25519", "JWT/ES256K", "ES256K-signed",
+                  "UUIDv4-formatted", "ISO27001-compliant", "python3.12", "utf16le", "blake2b",
+                  "int64", "x86", "tls1.3", "brainpoolP256r1", "sect233k1", "Base58",
+                  "aes128gcm", "aes256cbc", "aes256ctr", "base32hex", "sha256hex", "rsa2048pss", "blake2bp",
+                  // CHE-131 Fable round 6: an algorithm, a number and a participle or `bit`, a
+                  // quoted short word, and wrapper punctuation around a technical word.
+                  "SHA-256-hashed", "SHA-1-hashed", "AES-256-encrypted", "UTF-8-encoded",
+                  "HMAC-SHA256-signed", "OAuth2.0-compliant", "RSA-2048-bit", "\"hunter2\"",
+                  "(base64url-encoded)", "\u{201C}base64url\u{201D}", "**base64url**", "_utf8mb4_",
+                  "[8characters]", "{base64url}", "base64url\u{2026}"] {
+            XCTAssertFalse(Validators.proseSecretValue(v), v)
+        }
+    }
+
+    // CHE-131 Fable round 3: trimming sentence punctuation is linear, so a value that ends in a
+    // long run of `.` or `)` cannot stall the redactor.
+    func testProseSecretValueTrimIsLinear() {
+        for tail in [".", ")"] {
+            let v = "Xq9Lm2pQ" + String(repeating: tail, count: 400_000)
+            let start = Date()
+            XCTAssertTrue(Validators.proseSecretValue(v))
+            XCTAssertLessThan(Date().timeIntervalSince(start), 2.0, "tail \(tail)")
+        }
+    }
+
+    // PR #23 again: compile the prose veto's patterns strictly too.
+    func testProseShapesAreValidICU() {
+        for p in Validators.proseVetoShapes + [Validators.proseTechnicalWord, Validators.proseAlgorithmName] {
+            XCTAssertNoThrow(try NSRegularExpression(pattern: p), p)
+        }
+    }
 }

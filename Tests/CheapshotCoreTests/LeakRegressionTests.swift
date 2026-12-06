@@ -393,4 +393,27 @@ final class LeakRegressionTests: XCTestCase {
             }
         }
     }
+    // CHE-131 review: the prose SECRET value has no length cap (a 256 cap leaked the tail of a
+    // longer value) and no counted loop, so a run of hundreds of thousands of characters after
+    // `the token is` neither leaks its tail nor overflows ICU's stack and silences later secrets.
+    func testLongProseSecretRunIsCoveredAndDoesNotStopLaterSecret() {
+        for n in [300, 400_000] {
+            let run = String(repeating: "aB3dE5fG7h", count: n / 10)
+            let later = "Tr0ub4" + "dor&3"
+            let out = r.redact("The token is " + run + " ok\nThe password is " + later).text
+            XCTAssertFalse(out.contains("aB3dE5fG7h"), "n=\(n): \(out.prefix(80))")
+            XCTAssertTrue(out.hasSuffix("\nThe password is [SECRET]"), "n=\(n): \(out.suffix(80))")
+        }
+    }
+    // CHE-131 Fable round 6: long values that run through the veto regexes (a hyphenated chain
+    // and one long word) neither stall nor silence a later secret.
+    func testLongProseValuesThroughTheVetoesDoNotStopLaterSecret() {
+        let later = "Tr0ub4" + "dor&3"
+        for run in ["a9" + String(repeating: "-bb", count: 140_000), "a9" + String(repeating: "a", count: 400_000)] {
+            let start = Date()
+            let out = r.redact("The token is " + run + " ok\nThe password is " + later).text
+            XCTAssertTrue(out.hasSuffix("\nThe password is [SECRET]"), "\(run.prefix(8)): \(out.suffix(80))")
+            XCTAssertLessThan(Date().timeIntervalSince(start), 20.0, String(run.prefix(8)))
+        }
+    }
 }
