@@ -134,7 +134,8 @@ import Foundation
 ///       the cue has a Q (rule 2), the first Q not right after a backslash whose next unit is
 ///       the end, WS, `;` or a closer. Regions are disjoint (cues of both kinds never overlap:
 ///       each is `cookie` followed only by quotes, `]`, SP, `:` or `=`).
-///    c. Pair: a run of 1 to 256 name units, then `=` whose next unit is not `=`, then an
+///    c. Pair: a run of 1 to 256 name units (or none at a hard boundary, 13d: CHE-606,
+///       `Cookie:= <v>`), then `=` whose next unit is not `=`, then an
 ///       optional single `"`, then the value: the longest run of value units, also stopping
 ///       at `,` and at the region's end.
 ///    d. Hard boundary: a name at the region start or after `;` or `,`, each plus inline WS.
@@ -1280,9 +1281,12 @@ public enum CookieChain {
             var e = p
             while e < r1, isNameUnit(u[e]) { e += 1 }
             let nameOK = e > p && e - p <= 256
+            // CHE-606: at a hard boundary the name may be empty (`Cookie:= <v>`, `a=1; = <v>`):
+            // rules 1 to 11 read no WS after an empty name, so no reading saw that value.
+            let emptyName = e == p && at == .hard
             // Then `=` (not `==`). After a hard boundary inline WS may come before it.
             let eqAt = at == .hard ? skipWS(e) : e
-            if nameOK, eqAt < r1, u[eqAt] == eq, !(eqAt + 1 < u.count && u[eqAt + 1] == eq) {
+            if nameOK || emptyName, eqAt < r1, u[eqAt] == eq, !(eqAt + 1 < u.count && u[eqAt + 1] == eq) {
                 // The value, after optional inline WS (hard boundary only) and one optional `"`.
                 var v0 = at == .hard ? skipWS(eqAt + 1) : eqAt + 1
                 let opened = v0 < r1 && u[v0] == dq

@@ -997,6 +997,24 @@ final class CookieChainTests: XCTestCase {
         XCTAssertEqual(redact("Cookie: sid=''\(S)"), "Cookie: sid=[SECRET]")
     }
 
+    /// CHE-606 (review of CHE-553): a pair with an empty name and inline WS after its `=` hid its
+    /// value from every reading, since rule 13 needed 1 to 256 name units and rules 1 to 11 read
+    /// no WS after an empty name. Rule 13 now takes an empty name at a hard boundary (13c).
+    func testEmptyNameWithAGapAfterEqualsIsRedacted() {
+        XCTAssertEqual(redact("Cookie:= \(S)"), "Cookie:= [SECRET]")
+        XCTAssertEqual(redact("Cookie: = \(S)"), "Cookie: = [SECRET]")
+        XCTAssertEqual(redact("Cookie: =\t\(S)"), "Cookie: =\t[SECRET]")
+        XCTAssertEqual(redact("Cookie: a=1; = \(S)"), "Cookie: a=1; = [SECRET]")
+        XCTAssertEqual(redact("Cookie:= \" \(S)\""), "Cookie:= \" [SECRET]\"")
+        XCTAssertEqual(redact("Cookie: a=1; = \" \(S)\""), "Cookie: a=1; = \" [SECRET]\"")
+        // A second header inside the first one's quoted value reads its own empty-name pair.
+        XCTAssertFalse(redact("Cookie: sid=\" \(S2) Cookie:= \" \(S)\"").contains(S))
+        // Already masked before, and a plain empty-name value, stay as they were.
+        XCTAssertEqual(redact("Cookie: =\(S)"), "Cookie: =[SECRET]")
+        XCTAssertEqual(redact("Cookie: = dark"), "Cookie: = dark")
+        XCTAssertEqual(redact("Cookie: a=b; =orphan; sid=\(S)"), "Cookie: a=b; =orphan; sid=[SECRET]")
+    }
+
     /// Text that only looks like those sources stays as it is (green before the fix too).
     func testMissedSourcesLeaveOtherTextAlone() {
         for line in ["git checkout -b feature-x",
