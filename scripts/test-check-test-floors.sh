@@ -97,6 +97,12 @@ expect_log fail "no log file" "$stub/no-such.log"
 make_log redact-portable "$gate" none
 printf "Test Case '-[CheapshotPortableTests.BlankCheckTests testBlank]' failed (0.001 seconds).\n" >>"$stub/log"
 expect_log fail "a failed test case in the log" "$stub/log"
+make_log redact-portable "$gate" none
+printf "Test Suite 'CheapshotCoreTests.xctest' failed at 2026-12-03 00:00:02.000.\n" >>"$stub/log"
+expect_log fail "a failed suite in the log" "$stub/log"
+make_log redact-portable "$gate" none
+printf "error: Exited with unexpected signal code 6\n" >>"$stub/log"
+expect_log fail "a test process killed by a signal" "$stub/log"
 # A class whose name only ends in RedactOutcomeTests does not stand in for the three-gate test.
 make_log redact-portable "-[CheapshotCoreTests.LegacyRedactOutcomeTests testNoWritableOutcomeWithoutAllThreeGates]" none
 expect_log fail "the three-gate test from a look-alike class" "$stub/log"

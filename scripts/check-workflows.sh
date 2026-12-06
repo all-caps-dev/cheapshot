@@ -100,12 +100,15 @@ ruby -ryaml -e '
   if ti
     bad << "test-core: the swift test step must gate (no continue-on-error)" if tcs[ti].key?("continue-on-error") && tcs[ti]["continue-on-error"] != false
     bad << "test-core: the swift test step must not be conditional (no if:)" if tcs[ti].key?("if")
+    # Checked here as well as in the CHE-226 block, which skips itself when no test-slow job exists.
+    bad << "test-core: the swift test step needs shell: bash (pipefail through tee)" unless tcs[ti]["shell"] == "bash"
+    bad << "test-core: the swift test step must end 2>&1 | tee \"$RUNNER_TEMP/swift-test.log\"" unless tcs[ti]["run"].to_s.strip.end_with?(" 2>&1 | tee \"$RUNNER_TEMP/swift-test.log\"")
   end
   t = y.dig("jobs", "test-core", "timeout-minutes")
   bad << "test-core: needs timeout-minutes, a whole number from 1 to 60" unless t.is_a?(Integer) && t >= 1 && t <= 60
   others = Dir.glob("Tests/**/*.swift").reject { |f| f.start_with?("Tests/CheapshotPortableTests/") }
-  Dir.children("scripts/test-floors/redact-portable").each do |suite|
-    dup = others.select { |f| File.read(f, encoding: "UTF-8").scrub.match?(/\bclass\s+#{suite}\b/) }
+  Dir.children("scripts/test-floors/redact-portable").reject { |f| f.start_with?(".") }.each do |suite|
+    dup = others.select { |f| File.read(f, encoding: "UTF-8").scrub.match?(/\bclass\s+#{Regexp.escape(suite)}\b/) }
     bad << "#{suite}: also declared in #{dup.join(", ")}; check-redact-portable-tests.sh --log would count that class too" unless dup.empty?
   end
   abort("ci.yml: " + bad.join("; ")) unless bad.empty?

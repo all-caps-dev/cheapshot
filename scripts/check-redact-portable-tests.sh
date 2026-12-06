@@ -18,7 +18,7 @@
 # Tests step, so the 11 suites run once there, not twice (the second run cost about 16 minutes on
 # the hosted Mac). A missing or empty log fails, and so does a suite that log did not run.
 # A relative --log path is the caller's, so resolve it before the cd below.
-case "${1:-}:${2:-}" in --log:/*|--log:) ;; --log:*) set -- --log "$PWD/$2" ;; esac
+case "${1:-}:${2:-}" in --log:/*|--log:|--log:[A-Za-z]:*) ;; --log:*) set -- --log "$PWD/$2" ;; esac
 cd "$(dirname "$0")/.." || exit 1
 from_log=
 if [ "${1:-}" = --log ]; then
@@ -39,11 +39,12 @@ case "$(uname -s)" in
   Darwin) notes= ;;
 esac
 if [ -n "$from_log" ]; then
-  # The step that wrote the log already printed it and failed on a nonzero swift test exit. A
-  # failed test case in the log still fails here, so a Tests step that stopped gating (or a
-  # failing suite still counted toward its floor) cannot pass this one.
+  # The step that wrote the log already printed it and failed on a nonzero swift test exit. Any
+  # failure in the log still fails here (a failed case or suite, a nonzero failure count, a test
+  # process killed by a signal), so a Tests step that stopped gating, or a failing suite still
+  # counted toward its floor, cannot pass this one.
   log="$from_log"; status=0
-  if grep -Eq "Test Case '.*' failed" "$log"; then status=1; fi
+  if grep -Eq "Test (Case|Suite) '.*' failed|with [1-9][0-9]* failures?|Exited with .*signal code" "$log"; then status=1; fi
 else
   filter="${1:-$(floors_filter CheapshotPortableTests "$floors")}"
   log="${TMPDIR:-/tmp}/cheapshot-redact-portable-tests.$$.log"
