@@ -38,8 +38,11 @@ cat > "$W/page.html" <<'HTML'
 <script>document.getElementById('t').textContent = 'API token: ' + 'ghp_' + 'Fake1234Test5678' + 'Demo9012Abcd';</script>
 HTML
 
-# Burst run, no server: a throwaway profile, one screenshot, exit.
+# Burst run, no server: a throwaway profile, one screenshot, exit. The mock keychain and no
+# background networking or component updates keep Chrome from leaving state in the login
+# keychain or ~/Library, which persists on a self-hosted runner.
 "$chrome" --headless=new --disable-gpu --no-first-run --user-data-dir="$W/profile" \
+  --use-mock-keychain --disable-background-networking --disable-component-update \
   --force-device-scale-factor=2 --window-size=1000,520 --screenshot="$W/page.png" "file://$W/page.html" >/dev/null 2>&1
 [ -s "$W/page.png" ] || { echo "Chrome wrote no screenshot"; exit 1; }
 
