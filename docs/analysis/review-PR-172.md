@@ -1,7 +1,7 @@
 # Advisory review: PR #172, Read hook fails closed on jq failures, links and extensionless images (CHE-331, 394, 396, 356, 399, 400)
 
 Reviewed commit: `6bd88713f421a5f41a3e71cc131f776170ae37f5`, "plugin: Read hook fails closed on jq failures, links and extensionless images (CHE-331, 394, 396, 356, 399, 400) (#172)", 2026-12-05.
-Scope: advisory only. This is not a pre-push-review and it ships nothing. It reads the squash commit `6bd88713`, its parent, and the files at that commit. The line numbers below hold at `6bd88713`; the hook and its tests have changed in later commits on origin/main, so a citation here is not a current-tree line. The focus is whether the change can mask or redact less than before, fail open, or leave a case the new tests do not pin.
+Scope: advisory only. This is not a pre-push-review and it ships nothing. It reads the squash commit `6bd88713`, its parent, and the files at that commit. The line numbers below hold at `6bd88713`; the hook and its tests have changed in later commits on origin/main, so a citation here is not a current-tree line. In particular PR #206 (`716579e0`) rewrote the link-typing block, and `ask()` now sits at `cheapshot-read.sh:423-429` on `6f0ac742`. Two follow-ups were re-checked there and still stand: `ask()` is still unbuffered (`:423-429`) and `sniff_img` still has no AVIF, JP2 or `heif` magic (`:101-117`); re-check the rest against the current tree before filing them. The focus is whether the change can mask or redact less than before, fail open, or leave a case the new tests do not pin.
 
 ## Summary
 
@@ -25,7 +25,7 @@ The fail-open holes the commit closes are real. A jq failure on the path parse u
 
 ## Test gaps
 
-1. **No extensionless AVIF, JP2 or `heif`-brand test.** The extensionless tests cover PNG (`plugin/tests/test-hook.sh:510-518`), JPEG, GIF, WebP, TIFF and HEIC (`test-hook.sh:532`), and the brands `heix`, `hevc`, `hevx`, `mif1`, `msf1` (`test-hook.sh:559-561`). There is no case for an `ftypavif` or `ftypjp2` body, none for the `heif` brand, and none for `heim`, `heis`, `hevm` or `hevs`, which are in the sniff pattern but untested (`cheapshot-read.sh:103-109`). Risk 1 is unpinned.
+1. **No extensionless AVIF, JP2 or `heif`-brand test.** The extensionless tests cover PNG (`plugin/tests/test-hook.sh:510-518`), JPEG, GIF, WebP, TIFF and HEIC (`test-hook.sh:532`), and the brands `heix`, `hevc`, `hevx`, `mif1`, `msf1` (`test-hook.sh:559-561`). There is no case for an `ftypavif` body or a JPEG 2000 signature-box body, none for the `heif` brand, and none for `heim`, `heis`, `hevm` or `hevs`, which are in the sniff pattern but untested (`cheapshot-read.sh:103-109`). Risk 1 is unpinned.
 
 2. **The `raw_kind` "strictest answer wins" rule is untested.** The comment says every `file_path` string is checked and the strictest answer wins (`cheapshot-read.sh:119-122`, `165-217`), but no test sends two `file_path` keys in one JSON, so a second key hiding or overriding the real one is not pinned.
 
@@ -43,7 +43,7 @@ The fail-open holes the commit closes are real. A jq failure on the path parse u
 
 ## Follow-ups
 
-1. **Widen `sniff_img` to the image types the parsed path already accepts, or document the limit.** Add `ftypheif`, `ftypavif`, `ftypavis` and `ftypjp2` to the magic list (`cheapshot-read.sh:103-109`) and a test for each. Widening only adds denies, which the rule allows. If the team prefers to leave them out, the CHE-399 CHANGELOG entry already names the covered types, so the limit is at least written down.
+1. **Widen `sniff_img` to the image types the parsed path already accepts, or document the limit.** Add `ftypheif`, `ftypavif` and `ftypavis` to the `ftyp` magic list (`cheapshot-read.sh:103-109`). JP2/JPX need a different match: the file opens with the 12-byte JPEG 2000 signature box (`00 00 00 0C 6A 50 20 20 0D 0A 87 0A`), so its `ftyp` box starts at byte 12 and the `jp2 ` brand sits at bytes 20-23, past the 12 bytes `sniff_img` reads (`cheapshot-read.sh:102`); match the signature box at offset 0 instead. Add a test for each. Widening only adds denies, which the rule allows. If the team prefers to leave them out, the CHE-399 CHANGELOG entry already names the covered types, so the limit is at least written down.
 
 2. **Make `qp` fall back to `$cpath` when `$t` is empty.** At `cheapshot-read.sh:320`, use `$cpath` when `tgt_img` is set but `$t` is empty, so the allow hint names a path the user can paste. Add a test that reads the hint on the failing-`readlink` case (`plugin/tests/test-hook.sh:527`).
 

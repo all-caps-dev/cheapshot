@@ -11,7 +11,7 @@ Both focus questions come out well at the product level. The commit touches only
 
 ## Correctness risks
 
-1. **No source change, so no reduction in masking.** The commit adds one test file and edits nothing else (`git diff --stat aae62dd4~1 aae62dd4`: one file, 348 insertions). `ImageEncoder.encode` (`Sources/CheapshotCore/Redact/ImageEncoder.swift:58-69`) and `Redact.publish` (`Sources/CheapshotCore/Redact/Publish.swift:122-250`) are unchanged from the parent, so every range and every pixel main masked is still masked. Rule 4 is met structurally, not by an assertion in this file.
+1. **No source change, so no reduction in masking.** The commit adds one test file and edits nothing else (`git diff --stat aae62dd4~1 aae62dd4`: one file, 348 insertions). `ImageEncoder.encode` (`Sources/CheapshotCore/Redact/ImageEncoder.swift:58-69`) and `Redact.publish` (`Sources/CheapshotCore/Redact/Publish.swift:122-250`) are unchanged from the parent, so every range and every pixel main masked is still masked. The "cannot mask or redact less than main" focus question is met structurally, not by an assertion in this file.
 
 2. **The metadata-tree check fails open when XMP serialization fails.** `canariesInMetadataTree` returns `[]` both when there is no metadata tree and when `CGImageMetadataCreateXMPData` returns nil for a tree that does exist (`Tests/CheapshotCoreTests/MetadataCanaryTests.swift:200-202`). The output-side assertion at `MetadataCanaryTests.swift:270` then treats that empty result as clean. The raw byte search at `MetadataCanaryTests.swift:266` and the encoder's own tag check (`Sources/CheapshotCore/Redact/ImageMetadata.swift:255-263`) still cover most leaks, but a HEIC or GIF output whose metadata is visible only through the parsed tree would pass in the unlikely case that ImageIO builds the tree yet cannot serialize it. The encoder runs the same tag check on every output before it returns (`Sources/CheapshotCore/Redact/ImageMetadata.swift:93-97`), so this is a weakness of the test, not of the product. The fix is to distinguish "no tree" from "tree that would not serialize", and fail on the second.
 
@@ -45,7 +45,7 @@ Both focus questions come out well at the product level. The commit touches only
 
 1. **Make `canariesInMetadataTree` fail closed.** When `CGImageSourceCopyMetadataAtIndex` returns a tree and `CGImageMetadataCreateXMPData` returns nil, throw or record a failure instead of returning `[]`, so the output assertion at `MetadataCanaryTests.swift:270` cannot pass vacuously.
 
-2. **Assert the thumbnail per source, not only for JPEG.** Check `hasThumbnail` on each `canarySource` result and skip or fail the thumbnail assertion for a format whose source carries none, so the output check at `MetadataCanaryTests.swift:267` is never vacuous.
+2. **Assert the thumbnail per source, not only for JPEG.** Check `hasThumbnail` on each `canarySource` result and fail when a source written with `kCGImageDestinationEmbedThumbnail: true` (`MetadataCanaryTests.swift:101`) carries none, so a source that silently drops its thumbnail fails instead of passing. Leave out only a format recorded as not keeping a thumbnail, so the output check at `MetadataCanaryTests.swift:267` is never vacuous.
 
 3. **Widen the rewritten-value canaries.** Add a longitude byte canary, and search for a couple more GPS text forms (decimal degrees, DMS) and date forms, so a value ImageIO rewrites into a shape the test does not name is still caught.
 

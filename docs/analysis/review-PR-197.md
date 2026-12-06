@@ -99,8 +99,11 @@ covers the zeroing cases (LineJSONEdgeTests.swift:26-71).
 ## Test gaps
 
 1. No test exercises the finite-edge guard in `maskBoxesJSON` (Runner.swift:196). The mask tests
-   cover a null rect and an empty rect only (JSONNonFiniteTests.swift:19-38); no case passes a
-   non-empty painted rect with a non-finite edge.
+   cover a null rect and an empty rect only (JSONNonFiniteTests.swift:19-38). A non-empty painted
+   rect with a non-finite edge cannot be built through `maskBoxesJSON`'s input: it computes the
+   rect itself with `Masker.painted` (Runner.swift:195) against an integer canvas
+   (Masker.swift:703-706, Correctness risk 1), so the guard can only be pinned by testing the
+   predicate on its own.
 
 2. No test serializes a mask payload whose boxes list is empty after omission. The empty-clip test
    checks the array count and stops (JSONNonFiniteTests.swift:33-38); only the off-canvas test
@@ -140,7 +143,8 @@ covers the zeroing cases (LineJSONEdgeTests.swift:26-71).
 ## Follow-ups
 
 1. Make `maskBoxesJSON` and `Masker.paint` share one predicate, or make `paint` apply the same
-   finite check, and add the non-finite non-empty rect test (Test gap 1). This closes Correctness
+   finite check, and test that predicate directly with a non-empty rect that has a non-finite edge
+   (Test gap 1); the case is unreachable through `maskBoxesJSON` itself. This closes Correctness
    risk 1.
 
 2. Route the image boxes in `redactResultJSON` through `maskBoxesJSON`, or skip empty painted
