@@ -37,7 +37,7 @@ The change is narrow and does what the commit says. The known-size message is by
 
 1. Optional: a `Pipeline.read(path:)` assertion on the device link next to `PipelineTests.swift:630-638`, to pin the nil payload through the dispatcher too (`Pipeline.swift:750-753`). Low value: the catch cannot match `textTooLarge`, and the known-size case is already pinned through `read(path:)` (`PipelineTests.swift:598-604`).
 2. Optional: a CLI test with a device link so the nil message is pinned end to end (`RunnerTests.swift:132-144`).
-3. If downstream consumers matter, consider a non-breaking API: keep the `Int` payload and add a separate case, or expose a computed `byteCount: Int?`. The CHANGELOG already documents the break (`CHANGELOG.md:88`).
+3. If downstream consumers matter, note that no shape here is fully source-compatible. A separate case would keep `textTooLarge(bytes: Int)` intact, but adding any case to the public `ReadError` (`Pipeline.swift:288`) still breaks downstream exhaustive `switch` statements, since `Package.swift` builds `CheapshotCore` from source without library evolution; and a plain `Int` payload has no honest value for the unknown-size read. The CHANGELOG already documents the break (`CHANGELOG.md:88`), so leaving the `Int?` change as shipped is reasonable.
 
 (Struck in review: a Windows-only description test, since `CheapshotCore` does not build on Windows (`Package.swift:18-33`); and a `readTextFile` doc-comment note, since the case's own doc comment already says `bytes` is nil when only the bounded read found the file over the cap (`Pipeline.swift:296-298`), and the `readTextFile` comment links to that case (`Pipeline.swift:770`).)
 
