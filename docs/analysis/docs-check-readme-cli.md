@@ -12,7 +12,7 @@ current tree origin/main 6f0ac742 (review pass, 2026-12-06).
 `README.md` documents 18 of the parser's options and subcommands (the ones in the
 `Use`, `Redaction`, `Video`, `PDF` and `Ledger` blocks, plus `allow`). The parser in
 `Sources/CheapshotCLI/Options.swift` accepts 26 more options or subcommands (the 25 rows
-below, one of which holds both `mask` and its `--out`) that the README never names, including the whole `redact` and `mask` commands and
+below, one of which holds both `mask` and its `--out`; two spellings of one option, such as `-h` and `--help`, count once, and a subcommand counts apart from its flags) that the README never names, including the whole `redact` and `mask` commands and
 their flags. Three README statements are narrower than the binary: the exit-3 line, the
 rules file form and `--session` on an empty value. Five more describe behaviour the parser
 does not own but `Runner.swift`, the core or the hook does; the review confirmed each, so
