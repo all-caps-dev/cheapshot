@@ -55,13 +55,17 @@ jobs:
       - name: Swift version
         run: swift --version
       # Every test except the suites the test-slow jobs run; scripts/check-workflows.sh keeps this
-      # skip list and those jobs the same, so no suite drops out of CI or runs twice.
+      # skip list and those jobs the same, so no suite drops out of CI or runs twice. The log feeds
+      # the floors step below. shell: bash runs with pipefail, so a failing swift test still fails
+      # the step through tee.
       - name: Tests
-        run: swift test --skip 'CheapshotCoreTests\.(OCRBandingTests|MaskDifferentialTests|RedactLargePageTests)/'
+        shell: bash
+        run: swift test --skip 'CheapshotCoreTests\.(OCRBandingTests|MaskDifferentialTests|RedactLargePageTests)/' 2>&1 | tee "$RUNNER_TEMP/swift-test.log"
       # Per-suite floors for the redact engine's portable tests (CHE-136): plain `swift test` stays
-      # green when a redact suite is deleted or renamed; this step does not. Reuses the build above.
+      # green when a redact suite is deleted or renamed; this step does not. It reads the Tests
+      # step's log instead of running the 11 suites a second time (about 16 minutes on macos-latest).
       - name: Redact engine portable tests (per-suite floors)
-        run: scripts/check-redact-portable-tests.sh
+        run: scripts/check-redact-portable-tests.sh --log "$RUNNER_TEMP/swift-test.log"
       - name: Universal release build and gate
         run: make build check
       # brew style needs write access to Homebrew; only a self-hosted runner may skip it (see the script).
