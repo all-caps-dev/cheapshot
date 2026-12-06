@@ -167,7 +167,7 @@ doc comment) is pinned by `testReportCountsAMaskTheWinningViewDrops`
    paths (Test gap 8).
 
 5. **Add a timing case with an alternating pattern that needs one edit per pass,** so the pass cap is
-   measured, not assumed (Correctness risk 3, Test gap 4).
+   measured, not assumed (Correctness risk 3; no test gap above covers it).
 
 6. **Make the RTF per-edit `around` match the final check** (separate the neighbour with a mark, or
    read the actual separated view), or document the mismatch (Correctness risk 4, Test gap 10).

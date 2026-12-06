@@ -2,7 +2,7 @@
 
 Reviewed commit: `6f0ac742698aadc3fdce5867f5e926eb213eb66f`, "Redact RTF keys split by footnote formatting or a Word comment (CHE-488, CHE-489) (#216)", 2026-12-06. Parent `6f0ac742~1`. Scope: advisory only. This is not a pre-push-review and it ships nothing. It reads the squash commit, its parent and the current tree at that commit. The line numbers below hold at `6f0ac742`. No source or test file was changed.
 
-Builder evidence on this tree: `swift build` passed, and `swift test --filter MarkupDecodeTests` executed 67 tests with 0 failures at 2026-12-06T07:41Z (this review's own run; the full suite was not run, per the worktree rules). The change has no separate fuzz harness; the measured 30,000 bookmark files and 150,000 other RTF files quoted in `CHANGELOG.md:40` are the builder's own numbers, not rerun here.
+Review evidence on this tree: `swift build` passed, and `swift test --filter MarkupDecodeTests` executed 67 tests with 0 failures at 2026-12-06T07:41Z (this review's own run; the full suite was not run, per the worktree rules). The change has no separate fuzz harness; the measured 30,000 bookmark files and 150,000 other RTF files quoted in `CHANGELOG.md:40` are the builder's own numbers, not rerun here.
 
 ## Summary
 

@@ -60,5 +60,3 @@ Both focus questions come out well. The new rule only adds a replacement after t
 sound with follow-ups.
 
 The new session rule and the span sort cannot mask less than main: the rule only adds a replacement after the Cookie rules, and the sort merges into the union of its input spans. The odd shapes that still show are the documented gaps (`CHANGELOG.md:44`), and the extra masking is the documented cost. The follow-ups are tests for the named suffix, separator and case forms, a differential guard for the new rule, and a decision on the `session: token=[SECRET]` over-mask. No fix is required for the change to ship as it did.
-
-Note: the Golden and Mask filtered run was started separately (`swift test --filter 'GoldenTests|GoldenRulesTests|Mask'`) and is reported by that job; this review's source and test citations do not depend on it.
