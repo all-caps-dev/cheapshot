@@ -43,7 +43,7 @@ No fail-open path found. A failed retry keeps the first pass (`OCR.swift:286-291
 
 ## Follow-ups
 
-1. **Pin the retry choice with a non-empty probe.** Add a `scripted` case whose probe returns at least five boxes and whose first and second passes differ, then assert which pass the page emits and that no first-pass-only line is lost. If dropping a first-pass-only line is acceptable, say so in the `PDFPageResult` docs; if not, make `keep` prefer a superset of the first pass on the PDF path, or union the passes before redaction.
+1. **Pin the retry choice with a non-empty probe.** Add a `scripted` case whose probe returns at least five boxes and whose first and second passes differ, then assert which pass the page emits and whether a first-pass-only line survives (today it can be lost when the shorter second pass wins on coverage, `OCR.swift:302-306`, so a "no line lost" assertion fails until the choice changes). If dropping a first-pass-only line is acceptable, say so in the `PDFPageResult` docs; if not, make `keep` prefer a superset of the first pass on the PDF path. Unioning the two passes' lines into one page before redaction is not a fix: lines both passes read would be printed twice, and a line from one pass could sit between two adjacent lines of the other and break the adjacency a cross-line rule or a fence needs.
 
 2. **Add an out-of-budget PDF test.** Give `pages(ocr:)` a reader or probe that throws `OCR.Failure(..., outOfBudget: true)` after the budget, and assert the document read throws rather than returning a partial document. This pins the fail-closed promise at `CHANGELOG.md:69` and the hook's out-of-time handling (`cheapshot-read.sh:513-530`).
 

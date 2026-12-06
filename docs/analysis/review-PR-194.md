@@ -34,13 +34,13 @@ The new tests pin the left-edge overshoot end to end (`Tests/CheapshotCoreTests/
 
 5. **`clipped` is never called with a non-finite rect in a direct assertion.** `testClippedToImageKeepsABoxWithNoAreaInside` uses only finite rects (`MaskRereadTests.swift:539-550`). The non-finite guard is exercised through `rereadProvesNothing` (`MaskRereadTests.swift:420-426`) and `settle` (`MaskRereadTests.swift:522`), but not as the helper's own contract.
 
-6. **The right, top and bottom touch cases are untested.** `testClippedToImageKeepsABoxWithNoAreaInside` pins a left-touch box (`x=-40, width=40`) and a wholly-below box (`y=140`), but not a box that touches the right edge (`x=200, width=10`), the top edge (`y=0` with a zero-height intersection) or the bottom edge (`y=100, height=10`) (`MaskRereadTests.swift:543-544`).
+6. **The right, top and bottom touch cases are untested.** `testClippedToImageKeepsABoxWithNoAreaInside` pins a left-touch box (`x=-40, width=40`) and a wholly-below box (`y=140`), but not a box that touches the right edge (`x=200, width=10`), the top edge (`y=-10, height=10`) or the bottom edge (`y=100, height=10`) (`MaskRereadTests.swift:543-544`).
 
 7. **`CGRect.infinite` is not tested in `freshBoxes`.** `testANonFiniteFreshBoxStillFailsClosed` uses a NaN height and a NaN x only (`MaskRereadTests.swift:525`). `CGRect.infinite` is covered at the re-read site (`MaskRereadTests.swift:417`) and in the banding helper (`OCRBandingTests.swift:242`, `246`), but not through the settle filter.
 
 ## Follow-ups
 
-1. **Count distinct non-finite seen boxes, or make the comment say occurrences.** Either dedupe the non-finite rects before `missed` (`Masker.swift:835`) or change the comment at `Masker.swift:833` to "every occurrence". The dedupe is the better fix: it makes the threshold match the finite-line rule and stops a repeated bug box from refusing a mask. Add a test with the same non-finite rect twice in `seen`.
+1. **Count distinct non-finite seen boxes, or make the comment say occurrences.** Either dedupe the non-finite rects before `missed` (`Masker.swift:835`), comparing their fields bit for bit, since a NaN field never compares equal and `==` would leave two identical NaN boxes as two, or change the comment at `Masker.swift:833` to "every occurrence". The dedupe is the better fix: it makes the threshold match the finite-line rule and stops a repeated bug box from refusing a mask. Add a test with the same non-finite rect twice in `seen`.
 
 2. **Add end-to-end tests for the top, right, bottom and corner overshoot, and for a partial overshoot.** Start with a box at `y = -3` (a line at the top of the image) and a box at `x = image.width - 100` that extends past the right edge, then a box that overshoots a corner. The partial-coverage case should assert that the box is painted, not dropped.
 
@@ -48,7 +48,7 @@ The new tests pin the left-edge overshoot end to end (`Tests/CheapshotCoreTests/
 
 4. **Add a direct `clipped(nonFinite)` assertion and the right/top/bottom touch cases** to `testClippedToImageKeepsABoxWithNoAreaInside` (`MaskRereadTests.swift:539-550`). The helper is the shared primitive for three sites, so its contract should be pinned directly.
 
-5. **Decide whether a box that only touches an edge should count as unpainted.** It has no visible pixels, so keeping it as-is forces a refusal for a box that cannot show anything. The CHE-220 policy says fail closed, and this PR keeps it, which is safe. If it ever refuses a real page, the fix is to treat a zero-area intersection as covered rather than unpainted; add a test either way.
+5. **Decide whether a box that only touches an edge should count as unpainted.** It has no visible pixels, so keeping it as-is forces a refusal for a box that cannot show anything. The CHE-220 policy says fail closed, and this PR keeps it, which is safe. If it ever refuses a real page, the fix is to treat a non-null zero-area intersection (an edge touch) as covered rather than unpainted, while a null intersection (a box wholly outside, which `isEmpty` also calls empty) stays unpainted, so `testAFaintReadWhollyPastTheLeftEdgeStillFailsClosed` (`MaskRereadTests.swift:507`) still refuses; add a test either way.
 
 6. **Consider a `nonFinite` unit test for `CGRect.infinite` and for an origin with `-infinity`.** The current tests cover `CGRect.infinite` indirectly; a direct test would document that `isNullRect` exempts only `CGRect.null` and not every rect CoreGraphics calls null (`Masker.swift:780-782`).
 

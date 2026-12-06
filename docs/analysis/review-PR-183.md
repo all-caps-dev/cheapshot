@@ -4,8 +4,9 @@ Advisory review of merged PR #183, commit `c43cd8f8`. Nothing here changes code.
 
 Line numbers are from the current tree at origin/main (`6f0ac742`). `Sources/CheapshotCore/Redact/JPEGExit.swift`
 and `Tests/CheapshotCoreTests/JPEGExitTests.swift` are unchanged between `c43cd8f8` and `6f0ac742`
-(`git diff --stat c43cd8f8 HEAD` on both files is empty), so every citation below is also a
-`c43cd8f8` line. This review read the commit and the tree; it did not run the test suite.
+(`git diff --stat c43cd8f8 HEAD` on both files is empty), so every citation of those two files below is
+also a `c43cd8f8` line; `Redact.swift`, `RedactPDF.swift`, `ImageEncoder.swift` and `Output.swift` are
+cited from `6f0ac742` only. This review read the commit and the tree; it did not run the test suite.
 
 ## Summary
 
@@ -140,7 +141,8 @@ regression would not fail CI. Performance only; no correctness effect.
 4. Give `jpeg:premultiplied` its own refusal reason or message instead of folding it into
    `.metadataCheckFailed` (`ImageEncoder.swift:127`, `Redact.swift:371`, `Output.swift:136-137`).
 5. If a non-`makeImage` provider ever reaches the exit, read the provider once and encode from
-   those bytes, or add the test from gap 7 so the contract is enforced rather than documented.
+   those bytes, or add the test from gap 7 to pin the single-read limitation; only encoding from
+   the scanned bytes enforces the contract.
 6. Keep `testPERF_exitCostOnALargeCanvas` (`JPEGExitTests.swift:722`) in view: the pixel walk is
    O(width * height) per JPEG and PDF page pictures go through the same path
    (`RedactPDF.swift:335`).
