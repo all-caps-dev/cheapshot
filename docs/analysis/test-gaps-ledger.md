@@ -123,7 +123,7 @@ directory returns an empty report (`LedgerMigration.swift:52`, tested), but an u
 throws and no test covers that.
 
 - Grep that found no match: `grep -rn 'contentsOfDirectory' Tests/CheapshotPortableTests/Ledger*.swift`
-- Why it matters: a permission change on `~/.claude/cheapshot-ledger` would surface as a raw
+- Why it matters: a permission change on the old TSV ledger directory (`LedgerMigration.swift:6`) would surface as a raw
   Foundation error from `--migrate`; the CLI's error text for it is unpinned.
 - Test idea: `chmod 000` the TSV directory, assert `migrate` throws and writes no marker.
 
