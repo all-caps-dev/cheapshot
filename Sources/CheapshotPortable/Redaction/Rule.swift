@@ -311,8 +311,12 @@ public struct Rule: Sendable {
              lateMatcher: { BearerTail.paddedTailRanges(in: $0) }),
         // HTTP Basic credentials: base64 of user:password. The validator decodes the match and
         // requires a colon, so the English word "basic" followed by a word never fires.
+        // CHE-626 item 3: token characters glued on after the padding (`Basic <b64>===<tail>`,
+        // `Basic <b64>=/<tail>`) are a late hit, as BEARER's are (CHE-605), checked by the same
+        // validator on the value before the padding (``BearerTail/basicPaddedTailRanges(in:)``).
         Rule(name: "BASIC_AUTH",  pattern: #"\bBasic[ \t]+[A-Za-z0-9+/]{6,}={0,2}"#,
-             validator: { Validators.basicAuth($0) }),
+             validator: { Validators.basicAuth($0) },
+             lateMatcher: { BearerTail.basicPaddedTailRanges(in: $0) }),
         // KEY=value and KEY: value lines (.env files, YAML, JSON, headers, query strings).
         // Only the value goes. The validator drops placeholders, code references such as
         // process.env.X, and values another rule already replaced.

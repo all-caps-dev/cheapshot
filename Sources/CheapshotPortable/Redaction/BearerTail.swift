@@ -46,6 +46,29 @@ public enum BearerTail {
         pattern: #"\bBearer[ \t]+[A-Za-z0-9._~+/\-]{15}[A-Za-z0-9._~+/\-]+={0,64}(?<==)([.=]*[A-Za-z0-9_~+/\-][A-Za-z0-9._~+/=\-]*)"#,
         options: [.caseInsensitive])
 
+    /// Swift (CHE-626 item 3): the BASIC_AUTH match with token characters glued on after its
+    /// `=` padding (`Basic <b64>===<tail>`, `Basic <b64>=/<tail>`, or the tail right after the
+    /// value's own padding), whole, from `Basic` to the tail's end; only matches that have such
+    /// a tail and whose value the BASIC_AUTH validator accepts (``Validators/basicAuth(_:)``
+    /// on the value before the padding), so `Basic training==fun` stays prose. They are
+    /// BASIC_AUTH's late hits (``Rule/lateMatcher``): the plain rule ends at `={0,2}` and the
+    /// tail showed. The tail is read as ``paddedTailRanges(in:)`` reads Bearer's: right after an
+    /// `=`, more `.` or `=`, then a token character other than `.`, then token characters and
+    /// `=`, so a full stop after the padding stays text. Plain greedy single-class loops only,
+    /// for the same ICU stack reason.
+    public static func basicPaddedTailRanges(in text: String) -> [NSRange] {
+        let ns = text as NSString
+        return basicPaddedTail.matches(in: text, range: NSRange(location: 0, length: ns.length))
+            .filter { m in
+                let v = m.range(at: 1)
+                return v.location != NSNotFound && Validators.basicAuth(ns.substring(with: v))
+            }.map(\.range)
+    }
+
+    private static let basicPaddedTail = try! NSRegularExpression(
+        pattern: #"\bBasic[ \t]+([A-Za-z0-9+/]{6}[A-Za-z0-9+/]*)={0,64}(?<==)([.=]*[A-Za-z0-9_~+/\-][A-Za-z0-9._~+/=\-]*)"#,
+        options: [.caseInsensitive])
+
     /// Swift: the NSRanges (UTF-16) of every match, left to right, not overlapping.
     public static func ranges(in text: String) -> [NSRange] { scan(text, tails: false) }
 

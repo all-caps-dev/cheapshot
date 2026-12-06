@@ -302,6 +302,54 @@ final class RedactorTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(start), 20.0)
     }
 
+    /// CHE-626 item 3: token characters glued on after a Basic credential's padding
+    /// (`Basic <b64>===<tail>`, `Basic <b64>=/<tail>`, or the tail right after the value's own
+    /// padding) showed: BASIC_AUTH ends at `={0,2}` and had no late hit, unlike BEARER (CHE-605).
+    func testBasicTailAfterPaddingIsMasked() {
+        let m = GoldenTests.joinMarker
+        let hex = GoldenTests.assemble("9f8e7d6c5b" + m + "4a3f2e1d0c")
+        let long = GoldenTests.assemble("Xy9AbCdEfG" + m + "hIjKlMnOpQrStUvWx")
+        // `user:` plus 11, 12 and 13 characters: two, one and no `=` of the value's own.
+        let creds = ["hunter2" + m + "xQ9z", "hunter2" + m + "xQ9zz", "hunter2" + m + "xQ9zzy"].map {
+            Data(("user:" + GoldenTests.assemble($0)).utf8).base64EncodedString()
+        }
+        XCTAssertEqual(creds.map { $0.filter { $0 == "=" }.count }, [2, 1, 0])
+        for b64 in creds {
+            for glue in ["", "=", "==", "===", "=/", "=.", "/"] {
+                let value = b64 + glue
+                // The tail starts right after an `=` (or `=.`, `=/`): a value with no `=` is
+                // left to TOKEN, as before.
+                guard value.contains("=") else { continue }
+                for tail in [hex, long] {
+                    for (lead, end) in [("", ""), ("send ", " now")] {
+                        let r = Redactor().redact(lead + "Basic " + value + tail + end)
+                        XCTAssertEqual(r.text, lead + "[BASIC_AUTH]" + end, b64.suffix(2) + glue)
+                        XCTAssertEqual(r.report.counts, ["BASIC_AUTH": 1], b64.suffix(2) + glue)
+                    }
+                }
+            }
+            // Over-mask pins: the padding alone, a full stop after it, a comma after it.
+            let padded = b64.contains("=") ? b64 : b64 + "="
+            XCTAssertEqual(Redactor().redact("I sent Basic " + padded + ".").text, "I sent [BASIC_AUTH].")
+            XCTAssertEqual(Redactor().redact("I sent Basic " + padded + "==.").text.hasSuffix("."), true)
+            XCTAssertEqual(Redactor().redact("send Basic " + padded + " now").text, "send [BASIC_AUTH] now")
+            XCTAssertEqual(Redactor().redact("Basic " + padded + ", next").text, "[BASIC_AUTH], next")
+        }
+        // Prose: the validator still refuses a word that does not decode to `user:password`.
+        XCTAssertEqual(Redactor().redact("Basic training==fun").text, "Basic training==fun")
+        XCTAssertEqual(Redactor().redact("Basic training==fun").report.counts, [:])
+        // A 350,000-character body and a 350,000-character tail: plain greedy single-class loops,
+        // so the Basic credentials after them are still masked.
+        let creds1 = creds[1]
+        let start = Date()
+        let body = Redactor().redact("Basic " + String(repeating: "ab", count: 175_000) + "==x end\nlast Basic " + creds1 + " ok").text
+        XCTAssertEqual(body, "Basic " + String(repeating: "ab", count: 175_000) + "==x end\nlast [BASIC_AUTH] ok")
+        let tail = Redactor().redact("first Basic " + creds1 + " ok\nBasic " + creds1 + "=" + String(repeating: "ab", count: 175_000)
+                                     + " end\nlast Basic " + creds1 + " ok").text
+        XCTAssertEqual(tail, "first [BASIC_AUTH] ok\n[BASIC_AUTH] end\nlast [BASIC_AUTH] ok")
+        XCTAssertLessThan(Date().timeIntervalSince(start), 20.0)
+    }
+
     // Hex is a secret only with a keyword: a bare digest stays readable for code screenshots.
     func testHexSecretNeedsKeyword() {
         let hex = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
