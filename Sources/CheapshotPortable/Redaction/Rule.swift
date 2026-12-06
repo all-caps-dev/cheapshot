@@ -43,6 +43,12 @@ public struct Rule: Sendable {
     /// count of each placeholder a hit covers is taken back, so the report counts the one
     /// token left in the text once (CHE-475).
     public let absorbsPlaceholder: Bool
+    /// Names of later rules that also read this rule's text before its hits are replaced. Their
+    /// hits there that do not overlap one of this rule's go in late (see ``lateMatcher``), so a
+    /// cue word inside a value this rule takes still works for them (CHE-607:
+    /// `sid=acct:x <number>`, where taking `acct:x` hid the cue from BANK_ACCT and left the
+    /// number in the clear). Every rule still reads the text it read before; this only adds.
+    public let cueRules: [String]
 
     public init(name: String, pattern: String,
                 options: NSRegularExpression.Options = [.caseInsensitive],
@@ -52,7 +58,8 @@ public struct Rule: Sendable {
                 matcher: (@Sendable (String) -> [NSRange])? = nil,
                 rescansValues: Bool = false,
                 lateMatcher: (@Sendable (String) -> [NSRange])? = nil,
-                absorbsPlaceholder: Bool = false) {
+                absorbsPlaceholder: Bool = false,
+                cueRules: [String] = []) {
         // The name is printed verbatim inside the `[NAME]` placeholder, so every Character that
         // is not an ASCII letter, digit, `_` or `-` becomes `_` (CHE-350): a newline in a name
         // split a redacted line, and with `--json` the line count and the text stopped matching.
@@ -65,7 +72,7 @@ public struct Rule: Sendable {
         self.pattern = pattern; self.options = options; self.validator = validator
         self.retryShorter = retryShorter; self.replacesCaptureGroup = replacesCaptureGroup
         self.matcher = matcher; self.rescansValues = rescansValues; self.lateMatcher = lateMatcher
-        self.absorbsPlaceholder = absorbsPlaceholder
+        self.absorbsPlaceholder = absorbsPlaceholder; self.cueRules = cueRules
     }
 
     /// True when `name` is non-empty and only ASCII letters, digits, `_` or `-`: a name that can
@@ -289,7 +296,16 @@ public struct Rule: Sendable {
         // every later Bearer token in the document went unredacted (see `assignment`). The `=`
         // padding is bounded, `{0,64}`, for the same reason: an unbounded `=*` on a literal kept
         // one frame per `=`, and a run of ~400,000 `=` after a token failed the same way.
-        Rule(name: "BEARER",      pattern: #"\bBearer[ \t]+[A-Za-z0-9._~+/\-]{15}[A-Za-z0-9._~+/\-]+={0,64}"#),
+        // CHE-605 (review of #143): token characters glued on after the padding
+        // (`Bearer <token>=/<tail>`, `Bearer <token>==<tail>`) are part of the token, but the
+        // plain pattern ends at the padding and the tail, too short for TOKEN or refused by it as
+        // a path, was left in the clear (before #143, TOKEN took it from the `=`). The whole
+        // token with its tail is a late hit (``BearerTail/paddedTailRanges(in:)``): the plain
+        // hit is unchanged, so every later rule still reads a cue word glued to the padding
+        // (`Bearer <token>=acct <number>` keeps BANK_ACCT's number masked), and the late hit
+        // takes in the tail and the tokens inside it at the end.
+        Rule(name: "BEARER",      pattern: #"\bBearer[ \t]+[A-Za-z0-9._~+/\-]{15}[A-Za-z0-9._~+/\-]+={0,64}"#,
+             lateMatcher: { BearerTail.paddedTailRanges(in: $0) }),
         // HTTP Basic credentials: base64 of user:password. The validator decodes the match and
         // requires a colon, so the English word "basic" followed by a word never fires.
         Rule(name: "BASIC_AUTH",  pattern: #"\bBasic[ \t]+[A-Za-z0-9+/]{6,}={0,2}"#,
@@ -351,9 +367,12 @@ public struct Rule: Sendable {
         // keeps the gap and judges a dropped quote (`sid=' <v>; theme='dark'`) on its own; taking
         // it here swallowed the gap and the next pair, and hid the Cookie rule's later hit inside
         // it (Neon review). Outside a Cookie header such a value shows, as on main.
+        // BANK_ACCT also reads the text before its values go (CHE-607, review of #209): a value
+        // can hold an account cue (`sid=acct:x <number>`), and replacing it hid the cue, so the
+        // number after it showed where main masked it.
         Rule(name: "SECRET",      pattern: assignment(#"(?:=>?|:=?)"#, keywords: sessionKeywords),
              validator: { !startsWithGap($0) && Validators.secretValue($0) },
-             replacesCaptureGroup: true, rescansValues: true),
+             replacesCaptureGroup: true, rescansValues: true, cueRules: ["BANK_ACCT"]),
         // A value named in prose with no separator: `the token is <v>`, `my password was <v>`
         // (CHE-131). Only `is` or `was` after the key word, then one bare or quoted word. This is
         // the safe subset of the gap: the value needs 8 or more characters with a letter and a

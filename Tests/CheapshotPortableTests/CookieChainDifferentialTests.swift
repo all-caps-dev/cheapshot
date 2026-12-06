@@ -29,12 +29,18 @@ final class CookieChainDifferentialTests: XCTestCase {
     private static let m = GoldenTests.joinMarker
     private static func assemble(_ raw: String) -> String { GoldenTests.assemble(raw) }
 
+    /// Swift: the Cookie rule, whose late hits each frozen copy swaps in. Found by its pattern:
+    /// since CHE-605 the plain BEARER rule has late hits too, and it keeps its own.
+    private static func isCookieRule(_ r: Rule) -> Bool {
+        r.lateMatcher != nil && r.pattern == CookieChain.referencePattern
+    }
+
     private static var large: Bool { ProcessInfo.processInfo.environment["CHEAPSHOT_LARGE_FUZZ"] == "1" }
 
     /// Swift: the builtins with the Cookie rule's late hits read by the frozen copy of main, so
     /// `Redactor(rules: mainRules)` redacts exactly as ce8487d did.
     private static let mainRules: [Rule] = Rule.builtin.map { r in
-        guard r.lateMatcher != nil else { return r }
+        guard CookieChainDifferentialTests.isCookieRule(r) else { return r }
         return Rule(name: r.name, pattern: r.pattern, options: r.options, validator: r.validator,
                     retryShorter: r.retryShorter, replacesCaptureGroup: r.replacesCaptureGroup,
                     matcher: r.matcher, rescansValues: r.rescansValues,
@@ -44,7 +50,7 @@ final class CookieChainDifferentialTests: XCTestCase {
     /// Swift: the builtins with the Cookie rule's late hits read by the frozen copy of main at
     /// 85b3121, so `Redactor(rules: base85Rules)` redacts exactly as that main did.
     private static let base85Rules: [Rule] = Rule.builtin.map { r in
-        guard r.lateMatcher != nil else { return r }
+        guard CookieChainDifferentialTests.isCookieRule(r) else { return r }
         return Rule(name: r.name, pattern: r.pattern, options: r.options, validator: r.validator,
                     retryShorter: r.retryShorter, replacesCaptureGroup: r.replacesCaptureGroup,
                     matcher: r.matcher, rescansValues: r.rescansValues,
@@ -54,7 +60,7 @@ final class CookieChainDifferentialTests: XCTestCase {
     /// Swift: the builtins with the Cookie rule's late hits read by the frozen copy of main at
     /// af48ce4 (after #112), so `Redactor(rules: baseAFRules)` redacts exactly as that main did.
     private static let baseAFRules: [Rule] = Rule.builtin.map { r in
-        guard r.lateMatcher != nil else { return r }
+        guard CookieChainDifferentialTests.isCookieRule(r) else { return r }
         return Rule(name: r.name, pattern: r.pattern, options: r.options, validator: r.validator,
                     retryShorter: r.retryShorter, replacesCaptureGroup: r.replacesCaptureGroup,
                     matcher: r.matcher, rescansValues: r.rescansValues,
@@ -65,7 +71,7 @@ final class CookieChainDifferentialTests: XCTestCase {
     /// b86e4e0 (after #202, so with rule 15 and CHE-199), so `Redactor(rules: baseB86Rules)`
     /// redacts exactly as that main did.
     private static let baseB86Rules: [Rule] = Rule.builtin.map { r in
-        guard r.lateMatcher != nil else { return r }
+        guard CookieChainDifferentialTests.isCookieRule(r) else { return r }
         return Rule(name: r.name, pattern: r.pattern, options: r.options, validator: r.validator,
                     retryShorter: r.retryShorter, replacesCaptureGroup: r.replacesCaptureGroup,
                     matcher: r.matcher, rescansValues: r.rescansValues,
@@ -195,10 +201,10 @@ final class CookieChainDifferentialTests: XCTestCase {
     /// Rule 13's shapes (CHE-146, CHE-151) mixed with the chain's and the late-hit test's
     /// fragments.
     func testNeverLessThanMain() throws {
-        // Exactly one builtin has late hits (the Cookie rule), and the swap above reached it.
-        XCTAssertEqual(Rule.builtin.filter { $0.lateMatcher != nil }.count, 1)
-        XCTAssertEqual(Self.mainRules.filter { $0.lateMatcher != nil }.count, 1)
-        XCTAssertEqual(Self.base85Rules.filter { $0.lateMatcher != nil }.count, 1)
+        // Exactly one builtin is the Cookie rule with late hits, and the swap above reached it.
+        XCTAssertEqual(Rule.builtin.filter(Self.isCookieRule).count, 1)
+        XCTAssertEqual(Self.mainRules.filter(Self.isCookieRule).count, 1)
+        XCTAssertEqual(Self.base85Rules.filter(Self.isCookieRule).count, 1)
         let live = Redactor(), oracles = Self.oracles()
         let token = try NSRegularExpression(pattern: #"\[[A-Z0-9_]+\]"#)
         let m = Self.m
@@ -271,9 +277,9 @@ final class CookieChainDifferentialTests: XCTestCase {
     /// bracket comes with a quote beside it (`["`, `"]`, and a `]` follower always comes after a
     /// `"`), so no input holds a token shape. Checked against main at af48ce4 and b86e4e0.
     func testJSONValueNeverLessThanMain() throws {
-        XCTAssertEqual(Rule.builtin.filter { $0.lateMatcher != nil }.count, 1)
-        XCTAssertEqual(Self.baseAFRules.filter { $0.lateMatcher != nil }.count, 1)
-        XCTAssertEqual(Self.baseB86Rules.filter { $0.lateMatcher != nil }.count, 1)
+        XCTAssertEqual(Rule.builtin.filter(Self.isCookieRule).count, 1)
+        XCTAssertEqual(Self.baseAFRules.filter(Self.isCookieRule).count, 1)
+        XCTAssertEqual(Self.baseB86Rules.filter(Self.isCookieRule).count, 1)
         let live = Redactor(), oracles = [Self.newestOracle(), Self.rule15Oracle()]
         let token = try NSRegularExpression(pattern: #"\[[A-Z0-9_]+\]"#)
         let m = Self.m
@@ -343,9 +349,9 @@ final class CookieChainDifferentialTests: XCTestCase {
     /// Rule 10b's shapes (CHE-175): a cue, an opening and a value in a row, so an accepted head
     /// with a cue inside it comes up often.
     func testNestedCueNeverLessThanMain() throws {
-        XCTAssertEqual(Rule.builtin.filter { $0.lateMatcher != nil }.count, 1)
-        XCTAssertEqual(Self.mainRules.filter { $0.lateMatcher != nil }.count, 1)
-        XCTAssertEqual(Self.base85Rules.filter { $0.lateMatcher != nil }.count, 1)
+        XCTAssertEqual(Rule.builtin.filter(Self.isCookieRule).count, 1)
+        XCTAssertEqual(Self.mainRules.filter(Self.isCookieRule).count, 1)
+        XCTAssertEqual(Self.base85Rules.filter(Self.isCookieRule).count, 1)
         let live = Redactor(), oracles = Self.oracles()
         let token = try NSRegularExpression(pattern: #"\[[A-Z0-9_]+\]"#)
         let m = Self.m

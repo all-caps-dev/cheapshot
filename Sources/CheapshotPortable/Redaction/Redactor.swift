@@ -63,6 +63,11 @@ public struct Redactor {
         self.init(rules: customRules + Rule.builtin)
     }
 
+    /// How far after a hit of a rule with ``Rule/cueRules`` a named later rule's hit may start
+    /// and still count as cued from inside that hit: BANK_ACCT's lookbehind allows up to 20
+    /// units that are not digits or a line break between its cue word and the number.
+    static let cueReach = 20
+
     public func redact(_ input: String) -> (text: String, report: RedactionReport) {
         var text = input
         var report = RedactionReport()
@@ -109,6 +114,30 @@ public struct Redactor {
                     if track == nil { track = FenceTrack() }
                     for r in extra {
                         track?.pending.append(.init(start: r.location, end: NSMaxRange(r), name: c.rule.name, order: index))
+                    }
+                }
+            }
+            // Cue rules (``Rule/cueRules``): each later rule named there also reads the text now,
+            // before this rule's hits replace a cue word it needs. Its hits there that do not
+            // overlap one of this rule's and start at most ``cueReach`` units after one, on the
+            // same line, are recorded like the late hits above: the cue sat in that hit. A hit
+            // anywhere else is left to that rule's own pass, so a cue elsewhere never relabels
+            // another rule's hit (`acct <card>` stays CARD). Only when this rule hit, so text it
+            // leaves alone costs nothing more. Both lists are sorted: one merge walk.
+            if !c.rule.cueRules.isEmpty, !plainHits.isEmpty {
+                let own = plainHits.map { NSRange($0, in: text) }.sorted { $0.location < $1.location }
+                let ns = text as NSString
+                for (later, d) in compiled.enumerated() where later > index && c.rule.cueRules.contains(d.rule.name) {
+                    var k = 0  // the first own hit that ends after the current hit's start
+                    for h in hits(of: d, in: text).map({ NSRange($0, in: text) }).sorted(by: { $0.location < $1.location }) {
+                        while k < own.count, NSMaxRange(own[k]) <= h.location { k += 1 }
+                        if k < own.count, own[k].location < NSMaxRange(h) { continue }  // overlaps an own hit
+                        guard k > 0 else { continue }
+                        let gap = NSRange(location: NSMaxRange(own[k - 1]), length: h.location - NSMaxRange(own[k - 1]))
+                        guard gap.length <= Self.cueReach,
+                              ns.substring(with: gap).rangeOfCharacter(from: .newlines) == nil else { continue }
+                        if track == nil { track = FenceTrack() }
+                        track?.pending.append(.init(start: h.location, end: NSMaxRange(h), name: d.rule.name, order: later))
                     }
                 }
             }
