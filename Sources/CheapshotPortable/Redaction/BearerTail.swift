@@ -47,7 +47,25 @@ public enum BearerTail {
         options: [.caseInsensitive])
 
     /// Swift: the NSRanges (UTF-16) of every match, left to right, not overlapping.
-    public static func ranges(in text: String) -> [NSRange] {
+    public static func ranges(in text: String) -> [NSRange] { scan(text, tails: false) }
+
+    /// Swift (CHE-624, Neon N1-3 on #228): a match of ``ranges(in:)`` with token units glued on
+    /// after its `=` padding (`Bearer xy-[GITHUB_PAT]==<tail>`, `Bearer [GITHUB_PAT]-zz=/<tail>`),
+    /// whole, from `Bearer` to the tail's end; only matches that have such a tail. They are the
+    /// placeholder rule's late hits (``Rule/lateMatcher``), as ``paddedTailRanges(in:)`` are the
+    /// plain rule's: neither the plain rule nor its padded tail can cross the `[`, so the tail
+    /// showed. The tail is read as ``paddedTailRanges(in:)`` reads it: right after an `=`, more
+    /// `.` or `=`, then a token unit other than `.`, then token units and `=`. It holds no
+    /// placeholder, so the count stays one. Part of the same forward walk, so linear.
+    /// A run that fails rule 3 only because the placeholder stands alone before the padding
+    /// (`Bearer [GITHUB_PAT]==<tail>`) gives the padding and its tail, when the tail holds a
+    /// letter or digit: the placeholder was placed before any late hit could take its count
+    /// back, so it stays a token of its own.
+    public static func placeholderTailRanges(in text: String) -> [NSRange] { scan(text, tails: true) }
+
+    /// Swift: rules 1 to 3 over `text`; with `tails`, only the matches with a padded tail, each
+    /// through that tail. The walk resumes where ``ranges(in:)`` resumes either way.
+    private static func scan(_ text: String, tails: Bool) -> [NSRange] {
         let u = Array(text.utf16)
         let n = u.count
         var out: [NSRange] = []
@@ -72,15 +90,42 @@ public enum BearerTail {
             if sawPlaceholder && (prefix || alnumAfter) {
                 var pad = 0
                 while j < n, u[j] == equals, pad < 64 { j += 1; pad += 1 }
-                out.append(NSRange(location: i, length: j - i))
+                if !tails {
+                    out.append(NSRange(location: i, length: j - i))
+                } else if pad > 0, let e = tailEnd(u, at: j) {
+                    out.append(NSRange(location: i, length: e - i))
+                }
                 i = j
             } else {
+                // The key alone before the padding (`Bearer [GITHUB_PAT]==<tail>`, CHE-624): the
+                // padding and a tail with a letter or digit in it are a hit of their own. The
+                // placeholder keeps its label and its count, so nothing is taken back.
+                if tails && sawPlaceholder {
+                    let p0 = j
+                    var pad = 0
+                    while j < n, u[j] == equals, pad < 64 { j += 1; pad += 1 }
+                    if pad > 0, let e = tailEnd(u, at: j), u[j..<e].contains(where: isAlnum) {
+                        out.append(NSRange(location: p0, length: e - p0))
+                    }
+                }
                 // A later `Bearer` can only start at or after the run's last word, and its own
                 // run starts after `j`, so the text is still read a bounded number of times.
                 i += 1
             }
         }
         return out
+    }
+
+    /// Swift: the end of a padded tail that starts at `k`, right after an `=`: `[.=]*`, one
+    /// token unit other than `.`, then token units and `=`. Nil when there is none, so a
+    /// sentence's full stop after the padding (`...==.`) stays text.
+    private static func tailEnd(_ u: [UInt16], at start: Int) -> Int? {
+        var k = start
+        while k < u.count, u[k] == dot || u[k] == equals { k += 1 }
+        guard k < u.count, isB64(u[k]), u[k] != dot else { return nil }
+        k += 1
+        while k < u.count, isB64(u[k]) || u[k] == equals { k += 1 }
+        return k
     }
 
     /// Swift: how many times each `[NAME]` placeholder appears in `s`, read with the same shape
@@ -131,6 +176,6 @@ public enum BearerTail {
     private static func isUpper(_ c: UInt16) -> Bool { c >= 0x41 && c <= 0x5A }
     private static func isDigit(_ c: UInt16) -> Bool { c >= 0x30 && c <= 0x39 }
 
-    private static let space: UInt16 = 0x20, tab: UInt16 = 0x09, equals: UInt16 = 0x3D
+    private static let space: UInt16 = 0x20, tab: UInt16 = 0x09, equals: UInt16 = 0x3D, dot: UInt16 = 0x2E
     private static let lbracket: UInt16 = 0x5B, rbracket: UInt16 = 0x5D, underscore: UInt16 = 0x5F
 }

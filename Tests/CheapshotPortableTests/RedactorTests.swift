@@ -245,6 +245,63 @@ final class RedactorTests: XCTestCase {
         XCTAssertEqual(Redactor().redact(head + "==, next").text, "[BEARER], next")
     }
 
+    /// CHE-624 (Neon N1-3 on #228) and CHE-626 item 4: a Bearer token with another rule's key
+    /// inside it (`Bearer xy-ghp_<36>==<tail>`) reads `Bearer xy-[GITHUB_PAT]==<tail>` by the
+    /// time BEARER runs. The placeholder rule (CHE-475) stopped after the padding, and neither
+    /// the plain BEARER rule nor its padded tail can cross the `[`, so the tail showed.
+    func testBearerTailAfterPaddingWithAnInnerKeyIsMasked() {
+        let m = GoldenTests.joinMarker
+        let pat = GoldenTests.assemble("gh" + m + "p_aB3dE6gH9jK2mN5pQ8sT" + m + "1vW4yZ7bC0eF3hI6k")
+        let hex = GoldenTests.assemble("9f8e7d6c5b" + m + "4a3f2e1d0c")
+        let long = GoldenTests.assemble("Xy9AbCdEfG" + m + "hIjKlMnOpQrStUvWx")
+        let digits = GoldenTests.assemble("1234" + m + "5678")
+        for token in ["xy-" + pat, pat + "-zz"] {
+            for glue in ["=", "==", "=/", "=.", "=.="] {
+                for tail in [hex, long] {
+                    for (lead, end) in [("", ""), ("send ", " now")] {
+                        let r = Redactor().redact(lead + "Bearer " + token + glue + tail + end)
+                        XCTAssertEqual(r.text, lead + "[BEARER]" + end, token.prefix(3) + glue)
+                        XCTAssertEqual(r.report.counts, ["BEARER": 1], token.prefix(3) + glue)
+                    }
+                }
+            }
+            // After `Authorization: ` the header rule takes the line, as for the plain tail.
+            XCTAssertEqual(Redactor().redact("Authorization: Bearer " + token + "==" + hex).text, "Authorization: [BEARER]")
+            // Over-mask pins: no tail after the padding, so the text stays as before.
+            XCTAssertEqual(Redactor().redact("I sent Bearer " + token + "==.").text, "I sent [BEARER].")
+            XCTAssertEqual(Redactor().redact("I sent Bearer " + token + "==..").text, "I sent [BEARER]..")
+            XCTAssertEqual(Redactor().redact("send Bearer " + token + "== now").text, "send [BEARER] now")
+            XCTAssertEqual(Redactor().redact("Bearer " + token + "==, next").text, "[BEARER], next")
+            // A cue glued to the padding still cues its own rule.
+            let acct = Redactor().redact("send Bearer " + token + "=acct " + digits)
+            XCTAssertEqual(acct.text, "send [BEARER] [BANK_ACCT]")
+            XCTAssertEqual(acct.report.counts, ["BEARER": 1, "BANK_ACCT": 1])
+        }
+        // The key alone before the padding (`Bearer [GITHUB_PAT]==<tail>`): the key keeps its
+        // label, as with no tail, and the padding with the tail is one more token, so the text
+        // and the counts agree with no count taken back.
+        for glue in ["=", "==", "=/", "=.", "-=="] {
+            for tail in [hex, long] {
+                let r = Redactor().redact("send Bearer " + pat + glue + tail + " now")
+                // TOKEN takes a long tail with the `-` before it, and the late hit takes TOKEN's.
+                let kept = glue.hasPrefix("-") && tail == hex ? "-" : ""
+                XCTAssertEqual(r.text, "send Bearer [GITHUB_PAT]" + kept + "[BEARER] now", glue)
+                XCTAssertEqual(r.report.counts, ["GITHUB_PAT": 1, "BEARER": 1], glue)
+            }
+        }
+        for benign in ["==.", "== now", "==, next", "==-"] {
+            XCTAssertEqual(Redactor().redact("Bearer " + pat + benign).text, "Bearer [GITHUB_PAT]" + benign)
+        }
+        // A 350,000-character tail is one forward walk, and the Bearer tokens around it are
+        // still masked.
+        let head = GoldenTests.assemble("Bearer abcdefgh" + m + "ijklmnop")
+        let start = Date()
+        let out = Redactor().redact("first " + head + " ok\nBearer xy-" + pat + "=="
+                                    + String(repeating: "ab", count: 175_000) + " end\nlast " + head + " ok").text
+        XCTAssertEqual(out, "first [BEARER] ok\n[BEARER] end\nlast [BEARER] ok")
+        XCTAssertLessThan(Date().timeIntervalSince(start), 20.0)
+    }
+
     // Hex is a secret only with a keyword: a bare digest stays readable for code screenshots.
     func testHexSecretNeedsKeyword() {
         let hex = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"

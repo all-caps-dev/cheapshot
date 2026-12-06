@@ -280,9 +280,12 @@ public struct Rule: Sendable {
         // below, which stops at the `[` and left the rest in the clear. A linear scanner, as a
         // regex for this shape overflowed ICU's stack on many glued placeholders; its rules
         // are in BearerTail.swift. The swallowed placeholders' counts are taken back
-        // (`absorbsPlaceholder`): one token, one count.
+        // (`absorbsPlaceholder`): one token, one count. CHE-624 (Neon N1-3 on #228): token
+        // units glued on after the padding (`xy-[GITHUB_PAT]==<tail>`) are a late hit, as for the
+        // plain BEARER rule below (``BearerTail/placeholderTailRanges(in:)``), since neither
+        // that rule nor its padded tail can cross the `[`.
         Rule(name: "BEARER", pattern: BearerTail.referencePattern, matcher: { BearerTail.ranges(in: $0) },
-             absorbsPlaceholder: true),
+             lateMatcher: { BearerTail.placeholderTailRanges(in: $0) }, absorbsPlaceholder: true),
         // `[ \t]+`, never `\s+`: a builtin that can cross a newline redacts a joined document
         // differently from the lines it was joined from, which changed the line count in the
         // `--json` line array and left the token in the clear there.
