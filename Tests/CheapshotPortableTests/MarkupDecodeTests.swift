@@ -299,6 +299,14 @@ final class MarkupDecodeTests: XCTestCase {
         return Date().timeIntervalSince(start)
     }
     private static let linearBound = 3.0
+    /// The split-view timing cases run the whole redactor on 2,000 to 5,000 pairs, and the Windows
+    /// runner took 3.1 s for one that macOS reads in about 1 s (PR #212). A quadratic pass takes
+    /// minutes at these sizes, so the Windows cap still catches one.
+    #if os(Windows)
+    private static let splitBound = 10.0
+    #else
+    private static let splitBound = linearBound
+    #endif
 
     /// Every `<!--` with no closer anywhere after it: only the opener goes, and finding that out
     /// takes one scan, not one per opener.
@@ -426,6 +434,167 @@ final class MarkupDecodeTests: XCTestCase {
         XCTAssertEqual(MarkupDecode.alignMasked(pem, masked)?[pem.count - 1] ?? nil, masked.count - 1)
     }
 
+    // MARK: - CHE-403: decode leaks found in the review of #140 (CHE-338), each leaked before its fix
+
+    /// Item 1: `&fjlig;` stands for ASCII `fj`, like the other names in the table.
+    func testFjligDecodes() {
+        XCTAssertEqual(MarkupDecode.decodeReferences("a&fjlig;b"), "afjb")
+        let tail = "abcde&fjlig;klmnopqrstuvwxyz0123456789abc"
+        let r = Redactor().redactMarkup("<p>token " + "gh" + "p_" + tail + "</p>", format: .markup)
+        XCTAssertFalse(r.text.contains("klmnopqrstuvwxyz"), r.text)
+        XCTAssertEqual(r.report.counts["GITHUB_PAT"], 1, r.text)
+    }
+
+    /// Item 2: a soft hyphen renders as nothing (unless a line breaks there), so it goes from
+    /// every view, written as a reference or raw.
+    func testSoftHyphenGoes() {
+        XCTAssertEqual(MarkupDecode.decodeReferences("a&shy;b&#173;c&#xAD;d\u{AD}e&shyf"), "abcdef")
+        XCTAssertEqual(MarkupDecode.renderedText("A\u{AD}B"), "AB")
+        assertNoKey("<p>AKIA&shy;IOSF\(Self.body)</p>", .markup, keys: 1)
+        assertNoKey("<p>AKIA&#173;IOSF\(Self.body)</p>", .markup, keys: 1)
+        assertNoKey("<p>AKIA&#xad;IOSF\(Self.body)</p>", .markup, keys: 1)
+        assertNoKey("<p>AKIA\u{AD}IOSF\(Self.body)</p>", .markup, keys: 1)
+    }
+
+    /// Item 3: a key split by markup whose first half is glued to a word before it (through an
+    /// inline tag, a comment, or a block tag that the joined view removes) is found, and the
+    /// tags around it stay.
+    func testSplitKeyGluedToTheWordBefore() {
+        assertNoKey("<p><span>ID</span>AKIA<b></b>IOSF\(Self.body)</p>", .markup, keys: 1)
+        assertNoKey("<p>ID<!-- x -->AKIA<b></b>IOSF\(Self.body)</p>", .markup, keys: 1)
+        assertNoKey("<table><tr><td>ID</td><td>AKIA<div></div>IOSF\(Self.body)</td></tr></table>", .markup, keys: 1)
+        assertNoKey("<p>user<i>AKIA</i>IOSF\(Self.body)</p>", .markup, keys: 1)
+        XCTAssertEqual(Redactor().redactMarkup("<p><span>ID</span>AKIA<b></b>IOSF\(Self.body)</p>", format: .markup).text,
+                       "<p><span>ID</span>[AWS_KEY]<b></b></p>")
+        // A space before the first half was already caught by the joined view: unchanged.
+        XCTAssertEqual(Redactor().redactMarkup("<p> AKIA<div></div>IOSF\(Self.body)</p>", format: .markup).text, " [AWS_KEY]")
+    }
+
+    /// Item 4: a tag still open at the end of the file, and a key split between a quoted
+    /// attribute value and the body. A browser shows neither as one word, but a model reading
+    /// the output reads both halves.
+    func testTagOpenAtEOFAndAttributeToBodySplit() {
+        assertNoKey("<p>AKIA<b IOSF\(Self.body)\n", .markup, keys: 1)
+        assertNoKey("<p>AKIA</b IOSF\(Self.body)", .markup, keys: 1)
+        assertNoKey("<input type=\"hidden\" value=\"AKIA\"><span>IOSF\(Self.body)</span>", .markup, keys: 1)
+        assertNoKey("<p>AKIA<span title='IOSF\(Self.body)'></span></p>", .markup, keys: 1)
+        XCTAssertEqual(
+            Redactor().redactMarkup("<input type=\"hidden\" value=\"AKIA\"><span>IOSF\(Self.body)</span>", format: .markup).text,
+            "<input type=\"hidden\" value=\"[AWS_KEY]\"><span></span>")
+    }
+
+    /// Item 5, as documented on `redactMarkup`: the report counts a mask that only an earlier
+    /// view made, even when the view that wins does not show that text at all.
+    func testReportCountsAMaskTheWinningViewDrops() {
+        let mail = "jane.doe" + "@" + "example.com"
+        let r = Redactor().redactMarkup("<p><!-- \(mail) --></p><p>AKIA<b></b>IOSF\(Self.body)</p>", format: .markup)
+        XCTAssertEqual(r.text, "\n\n\n[AWS_KEY]\n")
+        XCTAssertEqual(r.report.counts["EMAIL"], 1)
+        XCTAssertEqual(r.report.counts["AWS_KEY"], 1)
+    }
+
+    /// CHE-289 holds for the split views' runs too: ``MarkupDecode/textUnits(_:)`` reads a file
+    /// of unclosed comments or unclosed tags in one pass, as the rendered views do.
+    func testTextUnitsReadUnclosedOpenersInLinearTime() {
+        let cases: [(String, [String])] = [
+            (String(repeating: "<!--", count: 20_000) + "AKIA", ["AKIA"]),
+            (String(repeating: "<a", count: 20_000), []),
+        ]
+        for (src, want) in cases {
+            var units: [MarkupDecode.TextUnit] = []
+            let t = seconds { units = MarkupDecode.textUnits(src) }
+            XCTAssertEqual(units.map(\.text), want)
+            XCTAssertLessThan(t, Self.linearBound, "textUnits took \(t) s")
+        }
+    }
+
+    /// Pre-push review of CHE-403: an edit by the first split view removes a run, which shifts
+    /// which meetings the second view joins, so a later glued key in the same file was joined in
+    /// neither view and showed.
+    func testSecondGluedKeyAfterAnEditShiftsTheMeetings() {
+        let row = "<tr><td>ID</td><td>AKIA<div></div>IOSF\(Self.body)</td></tr>"
+        assertNoKey("<table>\(row)\(row)</table>", .markup, keys: 2)
+        assertNoKey("<p><span>ID</span>AKIA<b></b>IOSF\(Self.body)</p>\n<p><span>Key</span><span>ID</span>AKIA<b></b>IOSF\(Self.body)</p>",
+                    .markup, keys: 2)
+    }
+
+    // MARK: - RTF key glued to the word before a group (CHE-434, from the CHE-338 review), each leaked before its fix
+
+    /// A key whose first half is in a group glued to the word before it: separated, a destination
+    /// breaks it at the group; joined, it is glued to that word, where a rule anchored on a word
+    /// boundary finds nothing. With a space before the group it was already caught.
+    func testRTFKeyGluedToTheWordBeforeAGroup() {
+        for group in ["{\\footnote AKIA}", "{\\b AKIA}", "{\\*\\fldinst AKIA}", "{\\field{\\*\\fldinst AKIA}}",
+                      "{\\i AKIA}", "{\\annotation AKIA}", "{\\b\\i AKIA}"] {
+            assertNoKey("{\\rtf1\\ansi see\(group)IOSF\(Self.body)\\par}", .rtf, keys: 1)
+        }
+        assertNoKey("{\\rtf1\\ansi ID{\\b AK}IAIOSF\(Self.body)\\par}", .rtf, keys: 1)
+        XCTAssertEqual(Redactor().redactMarkup("{\\rtf1\\ansi ID{\\b AKIA}IOSF\(Self.body)\\par}", format: .rtf).text,
+                       "ID[AWS_KEY]\n")
+    }
+
+    /// The split views run with every other view: two glued keys in one file, a glued key beside
+    /// one only the joined view finds, and one beside a bookmark-split key (CHE-288), whose marks
+    /// the split views keep in place.
+    func testRTFGluedKeyBesideOtherSplitKeys() {
+        let glued = "ID{\\b AKIA}IOSF\(Self.body)"
+        assertNoKey("{\\rtf1\\ansi \(glued)\\par \(glued)\\par}", .rtf, keys: 2)
+        assertNoKey("{\\rtf1\\ansi see{\\footnote AKIA}IOSF\(Self.body) and \(glued)\\par}", .rtf, keys: 2)
+        assertNoKey("{\\rtf1\\ansi AKIA{\\footnote }IOSF\(Self.body)\\par \(glued)\\par}", .rtf, keys: 2)
+        assertNoKey("{\\rtf1\\ansi key AKIA{\\*\\bkmkstart _GoBack}{\\*\\bkmkend _GoBack}IOSF\(Self.body)\\par \(glued)\\par}",
+                    .rtf, keys: 2)
+    }
+
+    // MARK: - Pre-push review of CHE-434 (Fable), each failed before its fix
+
+    /// A split edit keeps the text after the mask where it was. It used to move the whole pair
+    /// into the first run, which carried the start of a second key away from the run that ends
+    /// it, so the second key, masked before, showed.
+    func testSplitEditLeavesTheNextKeyWhereItWas() {
+        let second = "AKIA" + "ABCD", secondEnd = "EFGH" + "IJKLMNOP"
+        assertNoKey("{\\rtf1\\ansi see{\\footnote AKIA}IOSF\(Self.body) \(second){\\b \(secondEnd)}{\\footnote note}\\par}",
+                    .rtf, keys: 2, leak: secondEnd)
+        assertNoKey("{\\rtf1\\ansi see{\\footnote AKIA}IOSF\(Self.body) \(second){\\b \(secondEnd)}{\\footnote note}\\par}",
+                    .rtf, keys: 2)
+        let html = "<table><tr><td>ID</td><td>AKIA<div></div>IOSF\(Self.body) \(second)<b></b>\(secondEnd)</td><td>note</td></tr></table>"
+        assertNoKey(html, .markup, keys: 2, leak: secondEnd)
+        assertNoKey(html, .markup, keys: 2)
+    }
+
+    /// The shown check looks for the key's piece next to where the runs meet, not the whole
+    /// changed stretch: a second secret an earlier view already masked, later in the same pair,
+    /// is not in the output as written, so the glued key's edit was dropped and the key showed.
+    func testGluedKeyBesideASecretAnEarlierViewMasked() {
+        let mail = "jane.doe" + "@exam\nple.com"
+        assertNoKey("{\\rtf1\\ansi ID{\\b AKIA}IOSF\(Self.body) and \(mail)\\par}", .rtf, keys: 1)
+        assertNoKey("{\\rtf1\\ansi ID{\\b AKIA}IOSF\(Self.body) and \\'41KIAIOSF\(Self.body)\\par}", .rtf, keys: 2)
+    }
+
+    /// The split views read many keys the views before already masked in about the time those
+    /// views take: each is looked for in the output once per pass, not one scan of the output per key.
+    func testSplitViewsReadManyMaskedKeysInLinearTime() {
+        let n = 5_000
+        let cases: [(String, MarkupDecode.Format)] = [
+            ("{\\rtf1 " + String(repeating: " {\\b AKIA}IOSF\(Self.body)", count: n) + "}", .rtf),
+            (String(repeating: "<p> AKIA<b></b>IOSF\(Self.body)</p>", count: n), .markup),
+            ("{\\rtf1 " + String(repeating: " ID{\\b AKIA}IOSF\(Self.body)", count: n) + "}", .rtf),
+        ]
+        for (src, format) in cases {
+            var out = ""
+            let t = seconds { out = Redactor().redactMarkup(src, format: format).text }
+            XCTAssertFalse(out.contains(Self.body), "leaks in \(format)")
+            XCTAssertLessThan(t, Self.splitBound, "\(n) masked keys in \(format) took \(t) s")
+        }
+    }
+
+    /// A U+FDD0 the source spells (`\u-560`) is text, not a group mark: the split views stay out
+    /// of the way and the key beside it is still masked.
+    func testRTFSourceGroupMarkScalarHidesNoKey() {
+        let src = "{\\rtf1 \\'41KIAIOSF\(Self.body)\\u-560?N1 ID{\\b AKIA}IOSF\(Self.body)\\par}"
+        let r = Redactor().redactMarkup(src, format: .rtf)
+        XCTAssertFalse(r.text.contains("KIAIOSF"), "leaks: \(r.text)")
+    }
+
     /// Neon review of int-288 (N1-1): a mask the earlier view already made that the later pass
     /// widens still aligns, and a widened mask must be a real `[NAME]` (pre-push review).
     func testAlignMaskedWidenedMask() {
@@ -444,5 +613,104 @@ final class MarkupDecodeTests: XCTestCase {
         let m3 = MarkupDecode.alignMasked(u("KEY1\nKEY2\n[AWS_KEY]\n"), u("[AWS_KEY]\n[AWS_KEY]\n[AWS_KEY]\n"))
         XCTAssertEqual(m3?[4] ?? nil, 9)
         XCTAssertEqual(m3?[9] ?? nil, 19)
+    }
+    /// Neon review of int-rtf-glued: a pair the split views join masks only the stretch that
+    /// crosses the meeting (N1-1, N1-2), and a split view that masks a key wins even when the
+    /// text before it held bracketed text the output drops (N1-4). None of these may leak.
+    func testSplitViewsNeverUnmaskOrDropAKey() {
+        func noLeak(_ src: String, _ f: MarkupDecode.Format, _ leak: String, file: StaticString = #filePath, line: UInt = #line) {
+            let out = Redactor().redactMarkup(src, format: f).text
+            XCTAssertFalse(out.contains(leak), "leaks \(leak): \(src) -> \(out)", file: file, line: line)
+        }
+        // N1-1: a bookmark-split key the views masked stays masked when a pair beside it is joined.
+        noLeak("{\\rtf1\\ansi \\'41KIAIOSFODNN7EXAMP1E x AKIA{\\*\\bkmkstart :hello world \\'41KIAIOSFODNN7EXAMP2E}"
+               + "{\\*\\bkmkend _GoBack}IOSF\(Self.body)\\par ID{\\b AKIA}IOSF\(Self.body)\\par ID{\\b AKIA}IOSF\(Self.body)\\par}",
+               .rtf, "IOSF\(Self.body)")
+        // N1-2: a glued key beside a secret the views already masked is still found.
+        noLeak("{\\rtf1\\ansi ID{\\b AKIAIOSFODNN7EXA}MPLE jane.doe@exam\nple.com\\par}", .rtf, "IOSFODNN7EXA")
+        noLeak("{\\rtf1\\ansi ID{\\b AKIAIOSFODNN7EXA}MPLE, \\'41KIAIOSFODNN7EXAMP2E\\par}", .rtf, "IOSFODNN7EXA")
+        noLeak("<p><span>ID</span><b>AKIAIOSFODNN7EXA</b>MPLE jane.doe@example.com</p>", .markup, "IOSFODNN7EXA")
+        // N1-4: bracketed text the split views' output drops does not hold back their masks.
+        noLeak("{\\rtf1\\ansi \\uc3\\u65[1] ID{\\b AKIA}IOSF\(Self.body)\\par}", .rtf, Self.body)
+        noLeak("<!-- [1] [2] --><p><span>ID</span>AKIA<b></b>IOSF\(Self.body)<span></span>AKIA<b></b>IOSF<b></b>\(Self.body)</p>",
+               .markup, Self.body)
+        // A word with an escaped letter beside a destination (an escaped é in a title) reads whole
+        // only in the separated view; the backstop must count it as shown (Fable review).
+        noLeak("{\\rtf1\\ansi{\\info{\\title Caf\\'e9}{\\author Ren\\'e9 Dupont}} ID{\\b AKIA}IOSF\(Self.body)\\par}", .rtf, "IOSF\(Self.body)")
+        // An edit that writes a quote back as `&quot;` is not a new word (Fable review).
+        noLeak("<p><span>ID</span>AKIA<b></b>IOSF\(Self.body)\" is the key</p>", .markup, "IOSF\(Self.body)")
+        // When the split views' result is another kind of text than the first run's output (the
+        // source with its tags, or the separated view where the output is the joined one), its
+        // words are still words that text showed (Fable review): `span`, `Report` and `Summary`.
+        noLeak("<p>AKIA<b></b>IOSFODNN7EXAMPLE</p><p><span>ID</span>AKIA<b></b>IOSFODNN7EXAMPLE</p>", .markup, "IOSFODNN7EXAMPLE")
+        noLeak("{\\rtf1\\ansi{\\info{\\title Report}}Summary {\\*\\fldinst AKIA}IOSFODNN7EXAMPLE\\par ID{\\b AKIA}IOSFODNN7EXAMPLE\\par}",
+               .rtf, "IOSFODNN7EXAMPLE")
+        // Text masked elsewhere in the file (an email holding `span`, a name next to it, a word
+        // ending like a masked key) does not hold back a word of the source (Fable review).
+        noLeak("<p>jane@spanish.io</p><p>AKIA<b></b>IOSFODNN7EXAMPLE</p><p><span>ID</span>AKIA<b></b>IOSFODNN7EXAMPLE</p>",
+               .markup, "IOSFODNN7EXAMPLE")
+        noLeak("{\\rtf1\\ansi{\\info{\\author John Smith}}Dear john.smith@corp.com {\\*\\fldinst AKIA}IOSFODNN7EXAMPLE\\par ID{\\b AKIA}IOSFODNN7EXAMPLE\\par}",
+               .rtf, "IOSFODNN7EXAMPLE")
+        noLeak("{\\rtf1\\ansi{\\info{\\title SAMPLE}}Summary {\\*\\fldinst AKIA}IOSFODNN7EXAMPLE\\par ID{\\b AKIA}IOSFODNN7EXAMPLE\\par}",
+               .rtf, "IOSFODNN7EXAMPLE")
+        // A glued key that starts right at the meeting, ahead of a longer secret an earlier view
+        // masked, is the piece the shown check looks for (Fable review).
+        noLeak("{\\rtf1\\ansi ID{\\b AKIAIOSFODNN7EXAMPLE,j\\'61ne.doe@example.org.uk}\\par}", .rtf, "IOSFODNN7EXAMPLE")
+        let near = Redactor.splitPairEdit(Array("IDAKIAIOSF\(Self.body),jane.doe@example.org.uk".unicodeScalars),
+                                          Array("ID[AWS_KEY],[EMAIL]".unicodeScalars), cutAt: 2)
+        XCTAssertEqual(String(String.UnicodeScalarView(near.piece)), "AKIAIOSF")
+        // Words of the source count only when they hold nothing a view masked: a piece of a masked
+        // key that an edit left showing fails, though the source spells it.
+        XCTAssertFalse(Redactor.showsNothingMasked("IOSF\(Self.body) x", before: ["[AWS_KEY] x"],
+                                                   source: ["AKIA IOSF\(Self.body) x"],
+                                                   hidden: [Array("AKIAIOSF\(Self.body)".unicodeScalars)]))
+        XCTAssertTrue(Redactor.showsNothingMasked("span x [AWS_KEY]", before: ["[AWS_KEY] x"],
+                                                  source: ["<span>x</span> AKIA IOSF\(Self.body)"],
+                                                  hidden: [Array("AKIAIOSF\(Self.body)".unicodeScalars)]))
+    }
+
+    /// Claude bot review of #212: a split edit the backstop rejects costs only its own mask. A
+    /// token a later view masked whole (`ghp_user` with a key glued on) used to make the backstop
+    /// drop every split edit in the file, so an unrelated glued key showed again.
+    func testRejectedSplitEditKeepsTheOtherMasks() {
+        let cases: [(String, MarkupDecode.Format)] = [
+            ("{\\rtf1\\ansi ghp_user{\\b AKIA}IOSF\(Self.body)\\par ID{\\b AKIA}IOSF\(Self.body)\\par}", .rtf),
+            ("<p>ghp_user<i>AKIA</i>IOSF\(Self.body)</p>\n<p><span>ID</span>AKIA<b></b>IOSF\(Self.body)</p>", .markup),
+        ]
+        for (src, format) in cases {
+            let out = Redactor().redactMarkup(src, format: format).text
+            XCTAssertFalse(out.contains("IOSF\(Self.body)"), "leaks in \(format): \(out)")
+            // The token the later view masked whole stays masked: no piece of it comes back.
+            XCTAssertFalse(out.contains("user"), "unmasks in \(format): \(out)")
+            XCTAssertTrue(out.contains("[AWS_KEY]"), "no key mask in \(format): \(out)")
+        }
+        // In HTML a tag stands between a pair and the word before it, so each pair's own check reads
+        // that word alone, as the final check does (second review of #212). A pair whose neighbour
+        // sits in a stretch a later view masked whole is dropped on its own...
+        let one = "<p><span>Jones</span>AKIA<b></b>IOSF\(Self.body) ok</p>\n<p><span>Smith</span>ghp_<b></b>IOSF\(Self.body)more</p>"
+        var out = Redactor().redactMarkup(one, format: .markup).text
+        XCTAssertFalse(out.contains("AKIAIOSF"), "unmasks the first key: \(out)")
+        XCTAssertTrue(out.contains("[AWS_KEY]") && out.contains("[TOKEN]"), "masks lost: \(out)")
+        // ...but the backstop reads words file-wide: when that word also stands next to the other
+        // pair, every pair fails and the file keeps the views' output, which still masks the token
+        // (documented in CHANGELOG as not covered).
+        let twice = one.replacingOccurrences(of: "Jones", with: "Smith")
+        out = Redactor().redactMarkup(twice, format: .markup).text
+        XCTAssertTrue(out.contains("[TOKEN]") && !out.contains("IOSF\(Self.body)more"), "unmasks the token: \(out)")
+        // Each edit is checked on its own only after the whole result fails, and in about the time
+        // the views take, with many pairs to reject.
+        let n = 2_000
+        let many: [(String, MarkupDecode.Format)] = [
+            ("{\\rtf1\\ansi " + String(repeating: "ghp_user{\\b AKIA}IOSF\(Self.body)\\par ", count: n)
+             + "ID{\\b AKIA}IOSF\(Self.body)\\par}", .rtf),
+            (String(repeating: "<p>ghp_user<i>AKIA</i>IOSF\(Self.body)</p>\n", count: n)
+             + "<p><span>ID</span>AKIA<b></b>IOSF\(Self.body)</p>", .markup),
+        ]
+        for (src, format) in many {
+            var out = ""
+            let t = seconds { out = Redactor().redactMarkup(src, format: format).text }
+            XCTAssertFalse(out.contains("IDAKIA"), "leaks in \(format)")
+            XCTAssertLessThan(t, Self.splitBound, "\(n) rejected pairs in \(format) took \(t) s")
+        }
     }
 }
