@@ -42,9 +42,11 @@ public enum MarkupDecode {
     /// decoded `&lt;!--` never opens a comment that hides the rest of the file from the rendered
     /// views built after this one.
     ///
-    /// `unjoined` builds the unjoined view (``decodeReferences(_:keepMarkup:unjoined:)``).
-    public static func decodedSource(_ text: String, unjoined: Bool = false) -> String {
-        decodeReferencesToFixedPoint(escapingCDATA(text), keepMarkup: true, unjoined: unjoined)
+    /// `unjoined` builds the unjoined view, `keepSoftHyphens` the one the mixed twin starts
+    /// from (``decodeReferences(_:keepMarkup:unjoined:keepSoftHyphens:)``).
+    public static func decodedSource(_ text: String, unjoined: Bool = false, keepSoftHyphens: Bool = false) -> String {
+        decodeReferencesToFixedPoint(escapingCDATA(text), keepMarkup: true, unjoined: unjoined,
+                                     keepSoftHyphens: keepSoftHyphens)
     }
 
     /// The text a reader sees: comments removed, CDATA content kept, references decoded.
@@ -67,16 +69,18 @@ public enum MarkupDecode {
     /// `7`). An unclosed comment hides the rest of the file in a browser; here only its `<!--`
     /// goes, so the view keeps what follows.
     ///
-    /// `unjoined` builds the unjoined view (``decodeReferences(_:keepMarkup:unjoined:)``).
+    /// `unjoined` builds the unjoined view, `keepSoftHyphens` the one the mixed twin starts
+    /// from (``decodeReferences(_:keepMarkup:unjoined:keepSoftHyphens:)``).
     public static func renderedText(_ text: String, separated: Bool = false, breakMark: String = "\n",
-                                    unjoined: Bool = false) -> String {
+                                    unjoined: Bool = false, keepSoftHyphens: Bool = false) -> String {
         let u = Array(text.unicodeScalars)
         var out = String.UnicodeScalarView()
         var aside = String.UnicodeScalarView()   // markup inside attribute values, after the body
         var segment = String.UnicodeScalarView()
         func flush() {
             guard !segment.isEmpty else { return }
-            out.append(contentsOf: decodeReferencesToFixedPoint(String(segment), unjoined: unjoined).unicodeScalars)
+            out.append(contentsOf: decodeReferencesToFixedPoint(String(segment), unjoined: unjoined,
+                                                                keepSoftHyphens: keepSoftHyphens).unicodeScalars)
             segment.removeAll()
         }
         // CHE-289: each closer is looked for once and remembered, so a file of unclosed openers
@@ -117,7 +121,8 @@ public enum MarkupDecode {
                 // starts on a real line break, which a caller removing `breakMark` keeps, so the
                 // value is never glued onto the end of the body or onto the value before it.
                 for value in markupValues(u, from: i, to: end) {
-                    let rendered = renderedText(value, separated: separated, breakMark: breakMark, unjoined: unjoined)
+                    let rendered = renderedText(value, separated: separated, breakMark: breakMark, unjoined: unjoined,
+                                                keepSoftHyphens: keepSoftHyphens)
                     aside.append("\n")
                     if separated { aside.append(contentsOf: breakMark.unicodeScalars) }
                     aside.append(contentsOf: rendered.unicodeScalars)
@@ -392,10 +397,11 @@ public enum MarkupDecode {
         c == " " || c == "\t" || c == "\n" || c == "\r" || c == "\u{0C}"
     }
 
-    static func decodeReferencesToFixedPoint(_ s: String, keepMarkup: Bool = false, unjoined: Bool = false) -> String {
+    static func decodeReferencesToFixedPoint(_ s: String, keepMarkup: Bool = false, unjoined: Bool = false,
+                                             keepSoftHyphens: Bool = false) -> String {
         var cur = s
         for _ in 0..<3 {
-            let next = decodeReferences(cur, keepMarkup: keepMarkup, unjoined: unjoined)
+            let next = decodeReferences(cur, keepMarkup: keepMarkup, unjoined: unjoined, keepSoftHyphens: keepSoftHyphens)
             if next == cur { break }
             cur = next
         }
@@ -419,6 +425,9 @@ public enum MarkupDecode {
     /// ``named`` for the unjoined views: `fjlig` stays as written and `shy` is a soft hyphen,
     /// which those views write as a space.
     static let namedUnjoined: [String: String] = named.filter { $0.key != "fjlig" }.merging(["shy": "\u{00AD}"]) { $1 }
+    /// ``named`` for the view the mixed twin starts from (CHE-625): `shy` is a soft hyphen,
+    /// which that view keeps, and `fjlig` is `fj` as in the joined views.
+    static let namedKeep: [String: String] = named.merging(["shy": "\u{00AD}"]) { $1 }
     /// The names a browser still decodes with no `;` after them.
     static let legacyNoSemicolon: Set<String> = ["amp", "AMP", "lt", "LT", "gt", "GT", "quot", "QUOT", "nbsp", "shy"]
 
@@ -438,19 +447,25 @@ public enum MarkupDecode {
     /// `...EXAMPLEX`), where a rule that must end at a word edge finds nothing, so
     /// ``Redactor/redactMarkup(_:format:)`` reads both. A space, not the U+00AD main kept: ICU's
     /// `\b` looks through a format character, so a raw or numeric soft hyphen never ended a word.
-    static func decodeReferences(_ s: String, keepMarkup: Bool = false, unjoined: Bool = false) -> String {
+    ///
+    /// `keepSoftHyphens` (CHE-625): every soft hyphen, raw or as a reference, stays as U+00AD and
+    /// `&fjlig;` decodes, so ``mixedReadings(_:mark:maxBreaks:)`` can tell where each one was.
+    /// `unjoined` wins when both are set.
+    static func decodeReferences(_ s: String, keepMarkup: Bool = false, unjoined: Bool = false,
+                                 keepSoftHyphens: Bool = false) -> String {
         guard s.contains("&") || s.unicodeScalars.contains(softHyphen) else { return s }
-        let table = unjoined ? namedUnjoined : named
+        let keep = keepSoftHyphens && !unjoined
+        let table = unjoined ? namedUnjoined : keep ? namedKeep : named
         let u = Array(s.unicodeScalars)
         var out = String.UnicodeScalarView()
         func put(_ c: Unicode.Scalar) {
-            if c == softHyphen { if unjoined { out.append(" ") }; return }
+            if c == softHyphen { if unjoined { out.append(" ") } else if keep { out.append(softHyphen) }; return }
             if keepMarkup, let e = markupEscape[c] { out.append(contentsOf: e.unicodeScalars) } else { out.append(c) }
         }
         var i = 0
         while i < u.count {
             guard u[i] == "&", i + 1 < u.count else {
-                if u[i] != softHyphen { out.append(u[i]) } else if unjoined { out.append(" ") }
+                if u[i] != softHyphen { out.append(u[i]) } else if unjoined { out.append(" ") } else if keep { out.append(softHyphen) }
                 i += 1; continue
             }
             if u[i + 1] == "#" {
@@ -496,6 +511,48 @@ public enum MarkupDecode {
     }
 
     private static let softHyphen: Unicode.Scalar = "\u{00AD}"
+
+    /// Swift (CHE-625 item 3): the mixed twin's view. `kept` is a rendered view with its soft
+    /// hyphens kept (``renderedText(_:separated:breakMark:unjoined:keepSoftHyphens:)``). Each
+    /// run of it with no whitespace or `mark` that holds 2 to `maxBreaks` soft hyphens is written
+    /// once per choice of one or two of them as a space, the others dropped, each reading on a
+    /// line of its own; nothing else is written. So `AKIAIOSF<shy>ODNN7EXAMPLE<shy>X` has a
+    /// line `AKIAIOSFODNN7EXAMPLE X`, which neither the joined view (`...EXAMPLEX`) nor the
+    /// unjoined one (`AKIAIOSF ODNN7EXAMPLE X`) has. Nil when there is no such run.
+    ///
+    /// At most 10 readings per run, and only runs of up to `maxRun` scalars, far longer than any
+    /// key with its neighbours: so the view is at most 10 times `kept`, linear. A cap per run,
+    /// not a budget for the whole view: a budget let 5,000 hyphenated words before a key use it
+    /// up, and the key was never read.
+    static func mixedReadings(_ kept: String, mark: String, maxBreaks: Int = 4, maxRun: Int = 256) -> String? {
+        let u = Array(kept.unicodeScalars)
+        let markScalars = Set(mark.unicodeScalars)
+        func isGap(_ c: Unicode.Scalar) -> Bool { markScalars.contains(c) || c.properties.isWhitespace }
+        var out = String.UnicodeScalarView()
+        var i = 0
+        while i < u.count {
+            if isGap(u[i]) { i += 1; continue }
+            var j = i
+            var cuts: [Int] = []
+            while j < u.count, !isGap(u[j]) {
+                if u[j] == softHyphen { cuts.append(j) }
+                j += 1
+            }
+            if cuts.count >= 2, cuts.count <= maxBreaks, j - i <= maxRun {
+                // Every choice of one break (a == b) or two (a < b); the other soft hyphens go.
+                for a in cuts.indices {
+                    for b in a..<cuts.count {
+                        for x in i..<j {
+                            if u[x] != softHyphen { out.append(u[x]) } else if x == cuts[a] || x == cuts[b] { out.append(" ") }
+                        }
+                        out.append("\n")
+                    }
+                }
+            }
+            i = j
+        }
+        return out.isEmpty ? nil : String(out)
+    }
 
     private static func digit(_ c: Unicode.Scalar, hex: Bool) -> UInt32? {
         switch c.value {
@@ -1412,6 +1469,8 @@ extension Redactor {
         }
         /// The unjoined decoded source, redacted: what the unjoined rendered views read.
         var unjoinedSource: String? = nil
+        /// The source as the markup pass got it, for the mixed twin (CHE-625 item 3).
+        var mixedSource: String? = nil
         let mark = MarkupDecode.viewBreak
         let separatedView: String
         var anchors: [(open: Int, close: Int)] = []
@@ -1421,6 +1480,7 @@ extension Redactor {
         switch format {
         case .markup:
             let sourcePass = current
+            mixedSource = sourcePass
             let decoded = MarkupDecode.decodedSource(current)
             var base = decoded
             if decoded != current, let masked = found(decoded) { base = masked; current = masked; output = masked }
@@ -1469,6 +1529,21 @@ extension Redactor {
                 output = p.replacingOccurrences(of: mark, with: "\n")
             }
             unjoinedJoined = masked.replacingOccurrences(of: mark, with: "")
+        }
+        // CHE-625 item 3: a soft hyphen inside a key and another next to it
+        // (`AKIAIOSF&shy;ODNN7EXAMPLE&shy;X`) beat both readings above: joined, `X` is glued to
+        // the key; unjoined, the key is split. The mixed twin reads each word with 2 to 4 soft
+        // hyphens with one or two of them as breaks and the rest joined
+        // (``MarkupDecode/mixedReadings(_:mark:maxBreaks:)``), and its masks go onto the
+        // separated view like the unjoined twin's. Only when an unjoined twin ran, so a page with
+        // no soft hyphen or `&fjlig;` costs nothing more.
+        if let base = mixedSource, unjoinedSource != nil,
+           let view = MarkupDecode.mixedReadings(
+               MarkupDecode.renderedText(MarkupDecode.decodedSource(base, keepSoftHyphens: true), separated: true,
+                                         breakMark: mark, keepSoftHyphens: true), mark: mark),
+           let p = patched(separated, view: view, masked: redact(view).text) {
+            separated = p
+            output = p.replacingOccurrences(of: mark, with: "\n")
         }
         let joined = separated.replacingOccurrences(of: mark, with: "")
         var joinedMasked: String? = nil

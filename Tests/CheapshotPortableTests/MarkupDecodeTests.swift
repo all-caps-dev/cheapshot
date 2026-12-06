@@ -525,6 +525,41 @@ final class MarkupDecodeTests: XCTestCase {
         XCTAssertEqual(r.redactMarkup("<p>AKIA&#73;OSF\(Self.body)&amp;X</p>", format: .markup).text, "<p>[AWS_KEY]&X</p>")
     }
 
+    /// CHE-625 item 3: a soft hyphen inside a key and another right after it
+    /// (`AKIAIOSF&shy;ODNN7EXAMPLE&shy;X`) beat both readings: the joined view glues `X` to the
+    /// key, and the unjoined twin splits the key at the inner one. A mixed twin reads each
+    /// word with 2 to 4 soft hyphens once per choice of one or two of them as breaks, the rest
+    /// joined, and lays what it masks onto the joined view.
+    func testSoftHyphenInsideAndBesideAKeyIsMasked() {
+        let r = Redactor()
+        let head = "AKIAIOSF", tail = Self.body
+        for shy in ["&shy;", "\u{AD}", "&#173;"] {
+            for (src, want) in [("<p>\(head)\(shy)\(tail)\(shy)X</p>", "\n[AWS_KEY]X\n"),
+                                ("<p>X\(shy)\(head)\(shy)\(tail)</p>", "\nX[AWS_KEY]\n"),
+                                ("<p>X\(shy)\(head)\(shy)\(tail)\(shy)X</p>", "\nX[AWS_KEY]X\n"),
+                                ("<p>AKIA\(shy)IOSF\(shy)\(tail)\(shy)X</p>", "\n[AWS_KEY]X\n")] {
+                let out = r.redactMarkup(src, format: .markup)
+                XCTAssertEqual(out.text, want, src)
+                XCTAssertEqual(out.report.counts, ["AWS_KEY": 1], src)
+            }
+        }
+        // Over-mask pins: a long hyphenated word and a digit run with soft hyphens stay.
+        for src in ["<p>inter&shy;nation&shy;al&shy;iza&shy;tion</p>", "<p>123&shy;45&shy;6789</p>"] {
+            XCTAssertEqual(r.redactMarkup(src, format: .markup).report.counts, [:], src)
+        }
+        // Linear: 2,500 words with 4 soft hyphens each (10 readings apiece), and 20 words of
+        // 2,000 characters with 3 (longer than any key, so not read again), then the key, which
+        // is still read: no earlier word uses up a shared budget.
+        let word = "ab&shy;cd&shy;ef&shy;gh&shy;ij "
+        let long = String(repeating: "ab", count: 500) + "&shy;" + String(repeating: "cd", count: 500) + "&shy;x&shy;y "
+        for filler in [String(repeating: word, count: 2_500), String(repeating: long, count: 20)] {
+            var out = ""
+            let t = seconds { out = r.redactMarkup("<p>\(filler)\(head)&shy;\(tail)&shy;X</p>", format: .markup).text }
+            XCTAssertTrue(out.hasSuffix(" [AWS_KEY]X\n"), String(out.suffix(40)))
+            XCTAssertLessThan(t, Self.splitBound, "\(filler.prefix(16)) took \(t) s")
+        }
+    }
+
     /// CHE-624, Neon N1-4 on #228: the unjoined twins ran only when the source itself decoded a
     /// soft hyphen or `&fjlig;`. When another key's reference made the decoded, masked source
     /// the text the rendered views read, those views decoded three more rounds, so
