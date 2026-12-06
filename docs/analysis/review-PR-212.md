@@ -196,10 +196,15 @@ doc comment) is pinned by `testReportCountsAMaskTheWinningViewDrops`
 6. **Make the RTF per-edit `around` match the final check** (separate the neighbour with a mark, or
    read the actual separated view), or document the mismatch (Correctness risk 4, Test gap 10).
 
-7. **Add a test for a soft hyphen or `fjlig` gluing a key to a following letter,** and either accept
-   the gap in the CHANGELOG or widen AWS_KEY's trailing boundary (Test gap 6). For the regression,
-   also keep main's decoded view (soft hyphen and `fjlig` left as they were) as an additional view,
-   so the new decoding only adds masks (Correctness risk 6).
+7. **Soft hyphen and `fjlig` beside a key.**
+   - 7a (optional, for the gap main also had): add a test for a soft hyphen or `fjlig` gluing a key
+     to a following letter, and either accept the gap in the CHANGELOG or widen AWS_KEY's trailing
+     boundary (Test gap 6).
+   - 7b (required, for the regression): add a `RedactionGapTests` pin with
+     `XCTExpectFailure(strict: true)` for the reproduced inputs, and keep main's decoded view (soft
+     hyphen and `fjlig` left as they were) as an additional view, so the new decoding only adds masks
+     (Correctness risk 6). Accepting the gap in the CHANGELOG does not close 7b. No card tracks 7b
+     yet.
 
 8. **Add an exact-output test for a file with an email or token beside a split pair** (Test gap 7).
 
@@ -213,7 +218,7 @@ show a secret those views masked unless the backstop is wrong. `pass.text` itsel
 main's output: the new soft-hyphen and `fjlig` decoding unmasks a key main's decoded view masked
 (Correctness risk 6, reproduced on main), the one regression outside the backstop, and it needs a fix:
 a `RedactionGapTests` pin with `XCTExpectFailure(strict: true)` to track it, and a fix such as keeping
-main's decoded view as an extra view (follow-up 7). The backstop is wrong only in narrow ways: a fragment
+main's decoded view as an extra view (follow-up 7b). The backstop is wrong only in narrow ways: a fragment
 under four scalars, a glued word that is a substring of an unrelated shown word, and a bracketed word
 that is not a mask (Correctness risks 1 and 2). The remaining findings are cost and robustness, not
 leaks: a quadratic worst case the timing tests do not pin (risk 3), a per-edit check that can be
