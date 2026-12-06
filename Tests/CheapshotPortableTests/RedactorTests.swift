@@ -77,6 +77,42 @@ final class RedactorTests: XCTestCase {
         }
     }
 
+    /// CHE-625 items 1 and 2: ICU's `\b` looks through a format character (soft hyphen, zero
+    /// width space, ZWNJ, ZWJ, word joiner, BOM), so a key with one between it and a letter
+    /// (`key <AWS><U+200B>X end`) never ended at a word edge and showed in full. Every rule
+    /// whose pattern holds `\b` also reads a copy with those characters as spaces; a hit there
+    /// fills only a hole, as a cue hit does, so no other rule's token is relabelled.
+    func testKeyBesideAFormatCharacterIsMasked() {
+        let m = GoldenTests.joinMarker
+        let key = GoldenTests.assemble("AKIAIOSF" + m + "ODNN7EXAMPLE")
+        let hex = GoldenTests.assemble("9f8e7d6c5b" + m + "4a3f2e1d0c")
+        for f in ["\u{00AD}", "\u{200B}", "\u{200C}", "\u{200D}", "\u{2060}", "\u{FEFF}"] {
+            let name = String(format: "U+%04X", f.unicodeScalars.first!.value)
+            // ZWNJ and ZWJ extend the Character before them (UAX #29 GB9), so the mask, widened to
+            // Character edges, takes one right after the key with the key's last letter.
+            let kept = f == "\u{200C}" || f == "\u{200D}" ? "" : f
+            for (src, want) in [("key " + key + f + "X end", "key [AWS_KEY]" + kept + "X end"),
+                                ("X" + f + key + " end", "X" + f + "[AWS_KEY] end"),
+                                ("key " + key + f + " end", "key [AWS_KEY]" + kept + " end"),
+                                ("X" + f + key + f + "X", "X" + f + "[AWS_KEY]" + kept + "X")] {
+                let r = Redactor().redact(src)
+                XCTAssertEqual(r.text, want, name)
+                XCTAssertEqual(r.report.counts, ["AWS_KEY": 1], name)
+            }
+            // A value another rule already takes whole keeps its one token and label.
+            let t = Redactor().redact("token=" + hex + f + hex)
+            XCTAssertEqual(t.text, "token=[SECRET]", name)
+            XCTAssertEqual(t.report.counts, ["SECRET": 1], name)
+        }
+        // Over-mask pins: words, Persian with ZWNJ, an emoji ZWJ sequence and digits stay.
+        for text in ["zero\u{200B}width", "\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}",
+                     "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}", "12\u{200B}34", "co\u{00AD}operate"] {
+            let r = Redactor().redact(text)
+            XCTAssertEqual(r.text, text)
+            XCTAssertEqual(r.report.counts, [:])
+        }
+    }
+
     /// CHE-245: a session cookie's name as a plain key, with no Cookie header, is a SECRET key.
     /// The value is low-entropy on purpose, so TOKEN cannot be the rule that catches it.
     func testSessionKeysWithNoCookieHeader() {
@@ -538,6 +574,9 @@ final class RedactorTests: XCTestCase {
             String(repeating: "~", count: n),
             String(repeating: "```a`\n", count: n / 6),
             "```\n" + String(repeating: "token: ", count: n / 7) + "\n```",
+            // CHE-625: format characters turn on the spaced second reading for every `\b` rule.
+            String(repeating: "\u{200B}", count: n),
+            String(repeating: "a\u{00AD}", count: n / 2),
         ]
         let redactor = Redactor()
         var slowest = (0.0, "")

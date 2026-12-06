@@ -525,6 +525,32 @@ final class MarkupDecodeTests: XCTestCase {
         XCTAssertEqual(r.redactMarkup("<p>AKIA&#73;OSF\(Self.body)&amp;X</p>", format: .markup).text, "<p>[AWS_KEY]&X</p>")
     }
 
+    /// CHE-625 item 1: a raw format character other than the soft hyphen between a key and a
+    /// letter (`<p><AWS><U+200B>X</p>`) stayed in every view, and ICU's `\b` looks through it,
+    /// so no view ended the key and it showed in full. The engine's spaced reading
+    /// (``Redactor/redact(_:)``) ends it in the source pass. A raw soft hyphen is masked there
+    /// too now, so the source keeps it (`[AWS_KEY]<U+00AD>X`) where the unjoined twin dropped it.
+    func testKeyBesideARawFormatCharacterInMarkupIsMasked() {
+        let r = Redactor()
+        for f in ["\u{00AD}", "\u{200B}", "\u{200C}", "\u{200D}", "\u{2060}", "\u{FEFF}"] {
+            let name = String(format: "U+%04X", f.unicodeScalars.first!.value)
+            // ZWNJ and ZWJ extend the key's last letter (UAX #29 GB9) and go with the mask.
+            let kept = f == "\u{200C}" || f == "\u{200D}" ? "" : f
+            for (src, want) in [("<p>\(Self.key)\(f)X</p>", "<p>[AWS_KEY]\(kept)X</p>"),
+                                ("<p>X\(f)\(Self.key)</p>", "<p>X\(f)[AWS_KEY]</p>")] {
+                let out = r.redactMarkup(src, format: .markup)
+                XCTAssertEqual(out.text, want, name)
+                XCTAssertEqual(out.report.counts, ["AWS_KEY": 1], name)
+            }
+        }
+        // Over-mask pins: a word with a zero width space and an emoji ZWJ sequence stay.
+        for text in ["<p>zero\u{200B}width</p>", "<p>\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}</p>"] {
+            let out = r.redactMarkup(text, format: .markup)
+            XCTAssertEqual(out.text, text)
+            XCTAssertEqual(out.report.counts, [:])
+        }
+    }
+
     /// The same class for every other built-in whose match must end at a word edge or a fixed
     /// length (`\b`, `(?!\w)`): a letter or digit glued on after a soft hyphen or `&fjlig;` used
     /// to cost the whole match.

@@ -20,6 +20,9 @@ public struct Redactor {
         /// False for a builtin. No builtin crosses a newline (`testNewRulesStayOnOneLine`), so
         /// only the other rules get the fence-free second reading in ``redact(_:)``.
         let readsPastFences: Bool
+        /// The pattern holds `\b`, which looks through a format character (CHE-625): such a
+        /// rule also reads the text with those characters as spaces (``formatSpaced(_:)``).
+        var readsWordEdges: Bool { rule.pattern.contains("\\b") }
     }
 
     /// Name and pattern of every builtin, to tell a builtin from a custom rule.
@@ -69,6 +72,22 @@ public struct Redactor {
     /// Counted in Unicode scalars, as ICU counts the lookbehind (Neon review, N1-5).
     static let cueReach = 20
 
+    /// The format characters ICU's `\b` looks through (CHE-625): soft hyphen, zero width space,
+    /// ZWNJ, ZWJ, word joiner and BOM. All are single UTF-16 units.
+    static func isFormatUnit(_ c: UInt16) -> Bool {
+        c == 0x00AD || c == 0x200B || c == 0x200C || c == 0x200D || c == 0x2060 || c == 0xFEFF
+    }
+
+    /// Swift (CHE-625): `text` with every ``isFormatUnit(_:)`` unit written as a space, the same
+    /// UTF-16 length, so an offset there is the same offset in `text`; nil when it holds none.
+    /// One pass, linear.
+    static func formatSpaced(_ text: String) -> String? {
+        var u = Array(text.utf16)
+        var changed = false
+        for i in u.indices where isFormatUnit(u[i]) { u[i] = 0x20; changed = true }
+        return changed ? String(decoding: u, as: UTF16.self) : nil
+    }
+
     public func redact(_ input: String) -> (text: String, report: RedactionReport) {
         var text = input
         var report = RedactionReport()
@@ -79,6 +98,9 @@ public struct Redactor {
         // (``Rule/lateMatcher``) create the track below when there are any.
         var track: FenceTrack? = compiled.contains(where: \.readsPastFences) && FenceFreeView.mayHaveFence(input)
             ? FenceTrack() : nil
+        // CHE-625: the spaced reading below runs only when the input holds a format character,
+        // so text without one costs what it did before.
+        let hasFormatUnit = input.utf16.contains(where: Self.isFormatUnit)
         for (index, c) in compiled.enumerated() {
             let plainHits = hits(of: c, in: text)
             // Alongside its own plain pass, a custom rule also reads the text with its fence
@@ -116,6 +138,22 @@ public struct Redactor {
                     for r in extra {
                         track?.pending.append(.init(start: r.location, end: NSMaxRange(r), name: c.rule.name, order: index))
                     }
+                }
+            }
+            // CHE-625: ICU's `\b` looks through a format character, so a key with one between it
+            // and a letter (`<key><U+200B>X`) never ends at a word edge and no rule with `\b` in
+            // its pattern takes it. Such a rule also reads the text with those characters as
+            // spaces (same offsets). Its hits there that its plain pass did not find are recorded
+            // like the cue hits below: soft, so one only fills a hole and is dropped when other
+            // tokens cover it whole by the end (`token=<v><U+200B><v>` stays one SECRET).
+            if hasFormatUnit, c.readsWordEdges, let view = Self.formatSpaced(text) {
+                let plainNow = Set(plainHits.map { NSRange($0, in: text) })
+                for h in hits(of: c, in: view).map({ NSRange($0, in: view) }) {
+                    guard let a = Self.characterAligned(h, in: text) else { continue }
+                    let r = NSRange(a, in: text)
+                    if plainNow.contains(r) { continue }
+                    if track == nil { track = FenceTrack() }
+                    track?.pending.append(.init(start: r.location, end: NSMaxRange(r), name: c.rule.name, order: index, soft: true))
                 }
             }
             // Cue rules (``Rule/cueRules``): each later rule named there also reads the text now,
