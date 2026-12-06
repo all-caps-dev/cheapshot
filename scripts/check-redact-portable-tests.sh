@@ -11,8 +11,21 @@
 # scripts/test-check-test-floors.sh tests this script against a stub swift.
 #
 # Usage: scripts/check-redact-portable-tests.sh [filter]
+#        scripts/check-redact-portable-tests.sh --log <file>
 # The filter argument exists only to prove the guard: a filter that matches nothing must fail.
+# --log runs no tests: it checks the floors and the three-gate test against <file>, the saved
+# output of a swift test run that already ran these suites. macOS test-core passes the log of its
+# Tests step, so the 11 suites run once there, not twice (the second run cost about 16 minutes on
+# the hosted Mac). A missing or empty log fails, and so does a suite that log did not run.
+# A relative --log path is the caller's, so resolve it before the cd below.
+case "${1:-}:${2:-}" in --log:/*|--log:|--log:[A-Za-z]:*) ;; --log:*) set -- --log "$PWD/$2" ;; esac
 cd "$(dirname "$0")/.." || exit 1
+from_log=
+if [ "${1:-}" = --log ]; then
+  from_log="${2:-}"
+  [ -n "$from_log" ] || { echo "usage: $0 --log <file>"; exit 2; }
+  [ -s "$from_log" ] || { echo "FAIL: no swift test log at $from_log"; exit 1; }
+fi
 . scripts/lib-test-floors.sh
 floors=$(floors_list scripts/test-floors/redact-portable) || exit 1
 # On Windows the Cookie differential fuzz takes about 21 minutes (CHE-180 grew its inputs), which
@@ -25,28 +38,44 @@ case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*) floors=$(printf '%s\n' "$floors" | grep -v '^CookieChainDifferentialTests ') ;;
   Darwin) notes= ;;
 esac
-filter="${1:-$(floors_filter CheapshotPortableTests "$floors")}"
-log="${TMPDIR:-/tmp}/cheapshot-redact-portable-tests.$$.log"
-
-swift test --filter "$filter" >"$log" 2>&1
-status=$?
-cat "$log"
+if [ -n "$from_log" ]; then
+  # The step that wrote the log already printed it and failed on a nonzero swift test exit. Any
+  # failure in the log still fails here, so a Tests step that stopped gating, or a failing suite
+  # still counted toward its floor, cannot pass this one. The gate is the "Test Case '...' failed"
+  # and "Test Suite '...' failed" lines: every assertion failure, and a failed class setUp, prints
+  # one. The "(N unexpected)" count (thrown errors) and a signal exit are backstops. The plain
+  # failure count is not used: the log covers the whole run, where an XCTExpectFailure
+  # (RedactionGapTests) adds to it without failing the test.
+  log="$from_log"; status=0
+  if grep -Eq "Test (Case|Suite) '.*' failed|\([1-9][0-9]* unexpected\)|Exited with .*signal code" "$log"; then status=1; fi
+else
+  filter="${1:-$(floors_filter CheapshotPortableTests "$floors")}"
+  log="${TMPDIR:-/tmp}/cheapshot-redact-portable-tests.$$.log"
+  swift test --filter "$filter" >"$log" 2>&1
+  status=$?
+  cat "$log"
+fi
 
 # The largest "Executed N tests" line is the selected-tests total for the portable bundle
-# (the Apple-only bundles, present on macOS, report 0).
+# (the Apple-only bundles, present on macOS, report 0); with --log, the whole run's total.
 executed=$(sed -n 's/.*Executed \([0-9][0-9]*\) tests\{0,1\},.*/\1/p' "$log" | sort -n | tail -n 1)
 # The fail-closed property itself must be among the tests that passed, by name. XCTest names the
 # case "-[Module.Suite test]" on macOS and "Suite.test" on Windows and Linux; accept both.
-if grep -Eq "Test Case '.*RedactOutcomeTests[ .]testNoWritableOutcomeWithoutAllThreeGates\]?' passed" "$log"; then gate=yes; else gate=no; fi
+if grep -Eq "Test Case '(.*[.])?RedactOutcomeTests[ .]testNoWritableOutcomeWithoutAllThreeGates\]?' passed" "$log"; then gate=yes; else gate=no; fi
 
 counts=$(floors_short "$floors" "$log" "$notes")
-rm -f "$log"
+[ -n "$from_log" ] || rm -f "$log"
 printf '%s\n' "$counts" | sed '$d'
 short=$(printf '%s\n' "$counts" | sed -n '$s/^short://p')
 
-echo "== redact portable tests: exit $status, executed ${executed:-0}, testNoWritableOutcomeWithoutAllThreeGates passed: $gate"
+if [ -n "$from_log" ]; then scope="executed in the whole run"; else scope=executed; fi
+echo "== redact portable tests: exit $status, $scope ${executed:-0}, testNoWritableOutcomeWithoutAllThreeGates passed: $gate"
 [ "$status" -eq 0 ] || { echo "FAIL: swift test exited $status"; exit 1; }
 [ "${executed:-0}" -gt 0 ] || { echo "FAIL: no tests ran"; exit 1; }
 [ -z "$short" ] || { echo "FAIL: suites under their floor:$short"; exit 1; }
 [ "$gate" = yes ] || { echo "FAIL: testNoWritableOutcomeWithoutAllThreeGates did not pass"; exit 1; }
-echo "ok: ${executed} redact portable tests ran and passed, every suite at its floor, the three-gate test among them"
+if [ -n "$from_log" ]; then
+  echo "ok: every redact portable suite in $from_log at its floor, the three-gate test among them"
+else
+  echo "ok: ${executed} redact portable tests ran and passed, every suite at its floor, the three-gate test among them"
+fi
