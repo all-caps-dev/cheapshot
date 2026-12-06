@@ -6,7 +6,7 @@
 
 TLDR: the hook docs understate the hook; the script does more than any README says, and several README statements are now wrong.
 
-The script is stricter and more detailed than the READMEs. The largest gaps are link-target typing, the extensionless-image sniff, the jq parse-failure deny, the newer-type blank-image deny, the allow-entry copy redirect, and the error-detail and success-line wording. The three READMEs also disagree with each other on the intercepted type list and on what a PDF over 20 pages does. Review note: several "contradicts" items below are exceptions the same docs page already states in another section (strict mode, custom rules); those are marked as overstated, and the real contradictions are items 1, 2 and 8, plus the link-target cases in 5 and 6.
+The script is stricter and more detailed than the READMEs. The largest gaps are link-target typing, the extensionless-image sniff, the jq parse-failure deny, the newer-type blank-image deny, the allow-entry copy redirect, and the error-detail and success-line wording. The three READMEs also disagree with each other on the intercepted type list and on what a PDF over 20 pages does. Review note: several "contradicts" items below are exceptions the same docs page already states in another section (strict mode, custom rules); those are marked as overstated, and the real contradictions are items 1, 2, 8 and 9, plus the link-target cases in 5 and 6.
 
 ## Script behaviour the README omits
 

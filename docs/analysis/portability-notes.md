@@ -7,8 +7,9 @@ guarded.
 
 ## Summary
 
-The portable target is clean at the framework level. Its only non-Foundation import is CoreGraphics,
-and every one of those imports sits behind `#if canImport(CoreGraphics)`. There is no `import Vision`,
+The portable target is clean at the framework level. Its only imports besides Foundation are
+CoreGraphics, each behind `#if canImport(CoreGraphics)`, and WinSDK, behind `#if os(Windows)`
+(`Ledger/Ledger.swift:2-4`). There is no `import Vision`,
 `import ImageIO`, `import AppKit`, `import UIKit` or `import PDFKit` anywhere under
 `Sources/CheapshotPortable`. Those live in `CheapshotCore`, which `Package.swift` leaves out of the
 manifest on Windows (`Package.swift:18-20`).
@@ -58,13 +59,16 @@ Windows, and is called out only where that is a portability risk.
 | `FileManager` and `Data(contentsOf:)` file, directory and read calls | `Ledger/LedgerMigration.swift:17,24,52,57,60,105,115`; `Ledger/Ledger.swift:326,360,371-372` | Unguarded; `FileManager` is corelibs Foundation. Path forms differ on Windows, which the ledger handles through `windowsJoin`/`windowsExtended`, not through these calls |
 | `CGImage` | only a comment in `Redact/ImageFormat.swift:9` | No code use in the portable target; the encoders that own `CGImage` are in `CheapshotCore` |
 
-Commands used for the "no Vision, ImageIO, AppKit" finding, run from the worktree root:
+Commands used for the "no Vision, ImageIO, AppKit" finding, run from the worktree root. The first
+lists every line holding the word `import`, so any other module or an access-level or scoped import
+would show:
 
 ```
-grep -rnE '^[[:space:]]*(@preconcurrency )?import (Vision|CoreGraphics|ImageIO|AppKit|UIKit|PDFKit|CoreImage|CoreText|WinSDK)' Sources/CheapshotPortable
+grep -rnw 'import' Sources/CheapshotPortable | grep -v 'import Foundation$'
 ```
 
-That returned only `Ledger/Ledger.swift:3` (`WinSDK`) and the three `CoreGraphics` imports above.
+Apart from comments and one string literal (`Redaction/Validators.swift:228`, `"import.meta"`), that
+returned only `Ledger/Ledger.swift:3` (`WinSDK`) and the three `CoreGraphics` imports above.
 
 ```
 grep -rn '#if os' Sources/CheapshotPortable

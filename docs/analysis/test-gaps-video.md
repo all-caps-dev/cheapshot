@@ -114,9 +114,11 @@ match, and a one-line test idea.
    `pts_time:`. Every stub prints UTF-8 pts lines (`FFmpegExtractStubTests.swift:30-42`), so
    the `?? ""` fallback is unexercised. The `continue` guard is reached only by the real-clip
    tests (`FFmpegFrameSourceTests.swift:39`, skipped without ffmpeg), because real
-   `metadata=print` output also carries `lavfi.scene_score=` lines; no stub pins it. Test idea: a stub that
-   prints an invalid UTF-8 line, a noise line, and one valid pts line; assert the valid time
-   is still parsed and the rest is skipped.
+   `metadata=print` output also carries `lavfi.scene_score=` lines; no stub pins it. The
+   stdout is decoded as one buffer, so a single invalid byte turns all of it into `""` and
+   no time is parsed. Test ideas, two stubs: one whose stdout holds an invalid UTF-8 byte
+   plus a pts line, asserting no time is parsed; one with valid UTF-8, a noise line and one
+   pts line, asserting the valid time is parsed and the noise line skipped.
 7. `FFmpegFrameSource.swift:149-150`: `extract` with zero `.jpg` files (and the `try?`
    fallback to `[]` when `contentsOfDirectory` fails). Test idea: a stub that writes only
    `notes.txt`; assert an empty result and no warning.
@@ -165,5 +167,6 @@ match, and a one-line test idea.
   it stays; no test is warranted.
 - Priority if only a few are added: 1, 2 and 3. They cover a user-visible failure message,
   a temp-dir leak on a failed run, and a silently skipped frame.
-- No production code change is needed for any of these; the branches already behave as
-  commented, they are just unproven.
+- No production code change is needed for any of these except possibly item 12, where
+  pinning `stamp(-1)` to `00:00` or `--:--` would change today's `"00:-1"`; the other
+  branches already behave as commented, they are just unproven.

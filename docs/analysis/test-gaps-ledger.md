@@ -90,7 +90,7 @@ test that reaches it. Tests are cited as `file:line`; the test names are in thos
 Ranked by how much a silent regression could cost. Each item gives the source line, the grep
 that found no match, and a one-line test idea.
 
-### 1. `entries()` does not throw when the ledger is not valid UTF-8
+### 1. `entries()` throwing on a ledger that is not valid UTF-8 is untested
 
 `Sources/CheapshotPortable/Ledger/Ledger.swift:361` calls
 `String(contentsOf: url, encoding: .utf8)`, which throws on a byte sequence that is not valid
@@ -116,13 +116,15 @@ writable file, so the failure branch never runs.
 - Test idea: point `Ledger` at an existing directory and assert `append` throws a `LedgerError`
   whose message names the path.
 
-### 3. `migrateReport` does not throw when the TSV directory cannot be listed
+### 3. `migrateReport` throwing when the TSV directory cannot be listed is untested
 
 `Sources/CheapshotPortable/Ledger/LedgerMigration.swift:57` calls `contentsOfDirectory`. A missing
 directory returns an empty report (`LedgerMigration.swift:52`, tested), but an unreadable directory
 throws and no test covers that.
 
-- Grep that found no match: `grep -rn 'contentsOfDirectory' Tests/CheapshotPortableTests/Ledger*.swift`
+- Grep: `grep -rn 'posixPermissions' Tests/CheapshotPortableTests/Ledger*.swift` shows only
+  `LedgerMigrationResumeTests.swift:38`, `:39` and `:44`, which set the ledger's folder to `0o555` so the
+  marker write fails; the TSV directory inside it stays listable, so no test makes it unreadable.
 - Why it matters: a permission change on the old TSV ledger directory (`LedgerMigration.swift:6`) would surface as a raw
   Foundation error from `--migrate`; the CLI's error text for it is unpinned.
 - Test idea: `chmod 000` the TSV directory, assert `migrate` throws and writes no marker.
@@ -181,7 +183,7 @@ Every test passes `.macOS` or `.windows` explicitly, so the selector itself is n
 `sources` nor `from`, which makes `isMigrated` true. Only a marker that is not JSON is tested
 (`LedgerMigrationResumeTests.swift:182`).
 
-- Grep that found no match: `grep -n 'JSONSerialization\|\[:\]' Tests/CheapshotPortableTests/LedgerMigrationResumeTests.swift` shows only the pre-CHE-332 fixture at `:175` and the `"not json"` fixture at `:185`; no `{}`.
+- Grep: `grep -rn 'write(to: ledger.migrationMarker)' Tests` shows only the pre-CHE-332 fixture at `LedgerMigrationResumeTests.swift:175` and the `"not json"` fixture at `:185`; no `{}`.
 - Why it matters: an empty marker must still block an import, or a zero-row marker written by an
   older build would let every row import twice.
 - Test idea: write `{}` to `migrationMarker`, assert `isMigrated` is true and `migrate` returns 0.
@@ -229,7 +231,10 @@ since no test builds those types directly. No source caller passes nil either
 `Sources/CheapshotPortable/Ledger/Ledger.swift:239` special-cases a `:\` suffix so a drive root is
 not stripped. No test passes `LOCALAPPDATA` as a bare `C:\`.
 
-- Grep that found no match: `grep -rn 'windowsJoin' Tests` and `grep -rn 'LOCALAPPDATA": "C:/"' Tests` (no direct call and no bare-drive fixture)
+- Grep: `grep -rn 'windowsJoin' Tests` finds no direct call, and `grep -rn 'LOCALAPPDATA' Tests` finds 13 lines,
+  all in `LedgerTests.swift`; every value there is empty or a drive or UNC path with at least one folder
+  after the root (backslash or forward-slash form, `C:\L`, `C:\` plus 240 or more characters); none
+  is a bare `C:\`.
 - Why it matters: a user who sets `LOCALAPPDATA` to a drive root would otherwise get a doubled or
   stripped separator.
 - Test idea: `location(platform: .windows, environment: ["LOCALAPPDATA": #"C:\"#], home: nil)` and

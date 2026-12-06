@@ -6,7 +6,11 @@ The scope is `Sources/`, `plugin/`, `mcp/src/`, `scripts/` and `ci/`.
 ## Summary
 
 No TODO, FIXME, XXX or HACK marker exists in any of the five directories, and no
-"not implemented" placeholder text exists either. The tree is marker-clean.
+"not implemented" text exists either. A wider search for `not yet`, `not built yet`,
+`not available yet`, `unimplemented`, `TBD` and `WIP` finds one deliberate stub and no marker:
+`redact --preset` is refused with "is not available yet" (`Sources/CheapshotCLI/Options.swift:469-470`
+and `:513`), a usage error pinned at `Tests/CheapshotCLITests/OptionsTests.swift:450-452`. The tree
+is marker-clean.
 
 Two loose searches return hits that are not markers:
 
@@ -30,12 +34,16 @@ manifests under `scripts/test-floors/`.
 ```
 grep -rnE '(^|[^A-Za-z0-9])(TODO|FIXME|XXX|HACK)([^A-Za-z0-9]|$)' Sources plugin mcp/src scripts ci
 grep -rniE 'not implemented' Sources plugin mcp/src scripts ci
+grep -rniE 'not (built |available )?yet|unimplemented|(^|[^A-Za-z])(TBD|WIP)([^A-Za-z]|$)' Sources plugin mcp/src scripts ci
 ```
 
 The first pattern requires a non-alphanumeric character (or start of line) on each side of
 the marker, so it does not match `XXXXXX` or `\uXXXX`; a plain `grep -rn XXX` would. The
 second is case-insensitive and has no word-boundary constraint, because the placeholder
-phrase is prose and can appear mid-sentence.
+phrase is prose and can appear mid-sentence. The third returns four lines: the `redact --preset`
+stub above (`Options.swift:469` and `:513`) and two comments that use "not yet" in its plain sense
+(`Sources/CheapshotCore/Pipeline/Pipeline.swift:519`,
+`Sources/CheapshotPortable/Redaction/CookieChain.swift:1238`).
 
 For transparency, the hits a looser search returns, none of which is a marker:
 
@@ -46,7 +54,7 @@ For transparency, the hits a looser search returns, none of which is a marker:
 | `scripts/check-golden-numbers.sh:26`, `scripts/check-workflows.sh:328`, `scripts/docling-save:65`, `scripts/test-check-golden-numbers.sh:9`, `scripts/test-check-test-floors.sh:9`, `scripts/test-check-windows-pins.sh:6` | `...XXXXXX` | `mktemp` random suffix | n/a, not a marker |
 | `mcp/src/server.ts:146` | `escaped as \uXXXX too` | prose about JSON hex escapes | n/a, not a marker |
 
-`Sources/` and `ci/` have no hits under either pattern above, loose or strict.
+`Sources/` and `ci/` have no hits under the two marker patterns above, loose or strict.
 
 A case-insensitive loose search (`grep -rniE 'todo|fixme|hack|xxx'`) adds more non-markers: the
 Mongolian "Todo" script name at `Sources/CheapshotPortable/Redact/OutputNaming.swift:207`,

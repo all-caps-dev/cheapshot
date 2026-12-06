@@ -11,8 +11,8 @@ current tree origin/main 6f0ac742 (review pass, 2026-12-06).
 
 `README.md` documents 18 of the parser's options and subcommands (the ones in the
 `Use`, `Redaction`, `Video`, `PDF` and `Ledger` blocks, plus `allow`). The parser in
-`Sources/CheapshotCLI/Options.swift` accepts 25 more options or subcommands (the rows
-below) that the README never names, including the whole `redact` and `mask` commands and
+`Sources/CheapshotCLI/Options.swift` accepts 26 more options or subcommands (the 25 rows
+below, one of which holds both `mask` and its `--out`) that the README never names, including the whole `redact` and `mask` commands and
 their flags. Three README statements are narrower than the binary: the exit-3 line, the
 rules file form and `--session` on an empty value. Five more describe behaviour the parser
 does not own but `Runner.swift`, the core or the hook does; the review confirmed each, so
@@ -25,7 +25,10 @@ bug; the parser's own usage text in `Output.swift` lists most of the missing fla
 ## Flags missing from the README
 
 Each row is a parser option or subcommand that `README.md` never names. The README
-column points at the section where the option belongs.
+column points at the section where the option belongs. A `mask` or `redact` flag gets a
+row only when its name appears nowhere in the README or in another row, so `mask --rules`,
+`--all-rules`, `--min-conf` and `redact --rules`, `--min-conf`, `--pages`, `--json`,
+`--no-ledger` are left out.
 
 | Option or command | Parser (Options.swift) | What it does | README (omitted at) |
 |---|---|---|---|
@@ -50,7 +53,6 @@ column points at the section where the option belongs.
 | `redact --beside` | Options.swift:532 | writes each redacted copy next to its original | README.md:62 |
 | `redact --on-clash` | Options.swift:533 | suffix, skip or error when a copy name is taken | README.md:62 |
 | `redact --quality` | Options.swift:567 | JPEG and HEIC quality, also the PDF page-picture quality | README.md:62 |
-| `redact --pages` | Options.swift:577 | PDF page range for redaction | README.md:62 |
 | `redact --max-pages` | Options.swift:588 | fails a PDF above this page count | README.md:62 |
 | `redact --dpi` | Options.swift:598 | PDF page-picture resolution | README.md:62 |
 | `redact --dry-run` | Options.swift:609 | runs the engine and names each copy, writes nothing | README.md:62 |
