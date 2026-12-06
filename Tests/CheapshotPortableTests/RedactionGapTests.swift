@@ -202,5 +202,19 @@ final class RedactionGapTests: XCTestCase {
         // A bracketed label no builtin writes is the user's text and still counts as a key word.
         XCTAssertEqual(Redactor().redact("[API_KEY] \(key)").text, "[API_KEY] [OPENAI_KEY]")
     }
+
+    // Gap 6, fixed (CHE-557, review of #212, correctness risk 6): #212 decoded `&shy;` to nothing and
+    // `&fjlig;` to `fj` in the decoded views of HTML, so a key with a letter after either
+    // (`AKIA&#73;OSF...EXAMPLE&shy;X`) read as one word with it, and AWS_KEY's closing `\b`
+    // found nothing. Each decoded view now has an unjoined twin, soft hyphens as spaces and
+    // `&fjlig;` as written, whose masks are added to it. Gated on every platform by
+    // MarkupDecodeTests.testSoftHyphenOrFjligAfterAKeyStillEndsIt and its two neighbours.
+    func testKeyBeforeSoftHyphenOrFjligInHTMLIsRedacted() {
+        let body = Self.assemble("OSFODNN" + Self.m + "7EXAMPLE")
+        // Control: `&amp;` ended the key before and after #212.
+        XCTAssertEqual(Redactor().redactMarkup("<p>AKIA&#73;\(body)&amp;X</p>", format: .markup).text, "<p>[AWS_KEY]&X</p>")
+        XCTAssertEqual(Redactor().redactMarkup("<p>AKIA&#73;\(body)&shy;X</p>", format: .markup).text, "<p>[AWS_KEY]X</p>")
+        XCTAssertEqual(Redactor().redactMarkup("<p>AKIA&#73;\(body)&fjlig;</p>", format: .markup).text, "<p>[AWS_KEY]fj</p>")
+    }
 }
 #endif

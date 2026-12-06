@@ -41,8 +41,10 @@ public enum MarkupDecode {
     /// `'`, and those characters inside CDATA, come out as references (`&lt;` and the like), so a
     /// decoded `&lt;!--` never opens a comment that hides the rest of the file from the rendered
     /// views built after this one.
-    public static func decodedSource(_ text: String) -> String {
-        decodeReferencesToFixedPoint(escapingCDATA(text), keepMarkup: true)
+    ///
+    /// `unjoined` builds the unjoined view (``decodeReferences(_:keepMarkup:unjoined:)``).
+    public static func decodedSource(_ text: String, unjoined: Bool = false) -> String {
+        decodeReferencesToFixedPoint(escapingCDATA(text), keepMarkup: true, unjoined: unjoined)
     }
 
     /// The text a reader sees: comments removed, CDATA content kept, references decoded.
@@ -64,14 +66,17 @@ public enum MarkupDecode {
     /// between them is decoded on its own, so a tag ends a reference with no `;` (`&#x37<b>` is
     /// `7`). An unclosed comment hides the rest of the file in a browser; here only its `<!--`
     /// goes, so the view keeps what follows.
-    public static func renderedText(_ text: String, separated: Bool = false, breakMark: String = "\n") -> String {
+    ///
+    /// `unjoined` builds the unjoined view (``decodeReferences(_:keepMarkup:unjoined:)``).
+    public static func renderedText(_ text: String, separated: Bool = false, breakMark: String = "\n",
+                                    unjoined: Bool = false) -> String {
         let u = Array(text.unicodeScalars)
         var out = String.UnicodeScalarView()
         var aside = String.UnicodeScalarView()   // markup inside attribute values, after the body
         var segment = String.UnicodeScalarView()
         func flush() {
             guard !segment.isEmpty else { return }
-            out.append(contentsOf: decodeReferencesToFixedPoint(String(segment)).unicodeScalars)
+            out.append(contentsOf: decodeReferencesToFixedPoint(String(segment), unjoined: unjoined).unicodeScalars)
             segment.removeAll()
         }
         // CHE-289: each closer is looked for once and remembered, so a file of unclosed openers
@@ -112,7 +117,7 @@ public enum MarkupDecode {
                 // starts on a real line break, which a caller removing `breakMark` keeps, so the
                 // value is never glued onto the end of the body or onto the value before it.
                 for value in markupValues(u, from: i, to: end) {
-                    let rendered = renderedText(value, separated: separated, breakMark: breakMark)
+                    let rendered = renderedText(value, separated: separated, breakMark: breakMark, unjoined: unjoined)
                     aside.append("\n")
                     if separated { aside.append(contentsOf: breakMark.unicodeScalars) }
                     aside.append(contentsOf: rendered.unicodeScalars)
@@ -387,10 +392,10 @@ public enum MarkupDecode {
         c == " " || c == "\t" || c == "\n" || c == "\r" || c == "\u{0C}"
     }
 
-    static func decodeReferencesToFixedPoint(_ s: String, keepMarkup: Bool = false) -> String {
+    static func decodeReferencesToFixedPoint(_ s: String, keepMarkup: Bool = false, unjoined: Bool = false) -> String {
         var cur = s
         for _ in 0..<3 {
-            let next = decodeReferences(cur, keepMarkup: keepMarkup)
+            let next = decodeReferences(cur, keepMarkup: keepMarkup, unjoined: unjoined)
             if next == cur { break }
             cur = next
         }
@@ -411,6 +416,9 @@ public enum MarkupDecode {
         "VerticalLine": "|", "rcub": "}", "rbrace": "}", "nbsp": "\u{00A0}",
         "NonBreakingSpace": "\u{00A0}", "fjlig": "fj", "shy": "",
     ]
+    /// ``named`` for the unjoined views: `fjlig` stays as written and `shy` is a soft hyphen,
+    /// which those views write as a space.
+    static let namedUnjoined: [String: String] = named.filter { $0.key != "fjlig" }.merging(["shy": "\u{00AD}"]) { $1 }
     /// The names a browser still decodes with no `;` after them.
     static let legacyNoSemicolon: Set<String> = ["amp", "AMP", "lt", "LT", "gt", "GT", "quot", "QUOT", "nbsp", "shy"]
 
@@ -423,18 +431,26 @@ public enum MarkupDecode {
     ///
     /// A soft hyphen (U+00AD), raw or as a reference, goes: a browser shows it only where it
     /// breaks a line, so `AKIA&shy;IOSF...` reads as one word.
-    static func decodeReferences(_ s: String, keepMarkup: Bool = false) -> String {
+    ///
+    /// `unjoined` (review of #212, correctness risk 6): every soft hyphen is a space instead and
+    /// `&fjlig;` stays as written, so each still ends a word, as `&shy;` and `&fjlig;` did before
+    /// #212 decoded them. Joining glues a key to the letter after it (`...EXAMPLE&shy;X` reads
+    /// `...EXAMPLEX`), where a rule that must end at a word edge finds nothing, so
+    /// ``Redactor/redactMarkup(_:format:)`` reads both. A space, not the U+00AD main kept: ICU's
+    /// `\b` looks through a format character, so a raw or numeric soft hyphen never ended a word.
+    static func decodeReferences(_ s: String, keepMarkup: Bool = false, unjoined: Bool = false) -> String {
         guard s.contains("&") || s.unicodeScalars.contains(softHyphen) else { return s }
+        let table = unjoined ? namedUnjoined : named
         let u = Array(s.unicodeScalars)
         var out = String.UnicodeScalarView()
         func put(_ c: Unicode.Scalar) {
-            if c == softHyphen { return }
+            if c == softHyphen { if unjoined { out.append(" ") }; return }
             if keepMarkup, let e = markupEscape[c] { out.append(contentsOf: e.unicodeScalars) } else { out.append(c) }
         }
         var i = 0
         while i < u.count {
             guard u[i] == "&", i + 1 < u.count else {
-                if u[i] != softHyphen { out.append(u[i]) }
+                if u[i] != softHyphen { out.append(u[i]) } else if unjoined { out.append(" ") }
                 i += 1; continue
             }
             if u[i + 1] == "#" {
@@ -460,7 +476,7 @@ public enum MarkupDecode {
                 var j = i + 1
                 while j < u.count, j - i <= 32, isAlnum(u[j]) { j += 1 }
                 let name = String(String.UnicodeScalarView(u[(i + 1)..<j]))
-                if let v = named[name] {
+                if let v = table[name] {
                     if j < u.count && u[j] == ";" {
                         v.unicodeScalars.forEach(put); i = j + 1; continue
                     }
@@ -470,7 +486,7 @@ public enum MarkupDecode {
                 }
                 // A legacy name with letters glued after it (Neon N1-5): the longest such prefix.
                 if let legacy = legacyNoSemicolon.filter({ name.count > $0.count && name.hasPrefix($0) })
-                    .max(by: { $0.count < $1.count }), let v = named[legacy] {
+                    .max(by: { $0.count < $1.count }), let v = table[legacy] {
                     v.unicodeScalars.forEach(put); i += 1 + legacy.unicodeScalars.count; continue
                 }
             }
@@ -959,7 +975,7 @@ public enum MarkupDecode {
     }
 
     /// Just past the `[NAME]` mask starting at `i` in `b`, or nil when none starts there.
-    private static func maskEnd(_ b: [Unicode.Scalar], at i: Int) -> Int? {
+    static func maskEnd(_ b: [Unicode.Scalar], at i: Int) -> Int? {
         guard i < b.count, b[i] == "[" else { return nil }
         var e = i + 1
         while e < b.count, isAlnum(b[e]) || b[e] == "_" || b[e] == "-" { e += 1 }
@@ -1273,6 +1289,129 @@ extension Redactor {
             hide(view, masked)
             return masked
         }
+        // Review of #212, correctness risk 6: the unjoined views. #212 joins a word across a soft
+        // hyphen and decodes `&fjlig;`, so `...EXAMPLE&shy;X` reads `...EXAMPLEX` and a rule that
+        // must end at a word edge (AWS_KEY's `\b`) finds nothing there. Each joined view keeps
+        // reading as before, and an unjoined twin (soft hyphens as spaces, `&fjlig;` as written)
+        // runs beside it; every stretch the twin masks is masked in the joined view too, wherever
+        // the joined view still shows it as written. That only adds masks.
+        // They run only when a twin reads differently from its joined view, that is when the
+        // source decodes a soft hyphen or `&fjlig;` somewhere: comparing decodes costs far less
+        // than redacting three more views of every page with a `&` in it (Fable review).
+        let unjoined = format == .markup
+            && (current.contains("&") || current.unicodeScalars.contains("\u{00AD}"))
+            && (MarkupDecode.decodedSource(current, unjoined: true) != MarkupDecode.decodedSource(current)
+                || MarkupDecode.renderedText(current, separated: true, breakMark: MarkupDecode.viewBreak, unjoined: true)
+                    != MarkupDecode.renderedText(current, separated: true, breakMark: MarkupDecode.viewBreak))
+        /// The rule names, so a `[NAME]` already in a view is told from bracketed text that only
+        /// looks like one (`[<key>&shy;X]` joins to `[<key>X]`, which must still be read).
+        let ruleNames = Set(rules.map(\.name))
+        /// `target` with each stretch that `view` redacts to `masked` masked where `target` still
+        /// shows it outside a mask; nil when that changes nothing. Its counts go into the report.
+        /// One pass over `target`: at each place the longest stretch that starts there is masked.
+        ///
+        /// Anchored (Neon review, N1-1): a stretch is masked only where its neighbours in `target`
+        /// are the ones it had in `view`, allowing for what tells the two apart (a soft hyphen the
+        /// view reads as a space and `target` drops or keeps raw, `&fjlig;` against `fj`, and a
+        /// mask edge on either side). The same text inside a longer word elsewhere is left as it
+        /// was (`123-45-6789` in `123-45-67890`). A stretch with a place in `view` that anchors
+        /// nowhere in `target` is masked everywhere `target` shows it, as before, so anchoring
+        /// never unmasks anything.
+        func patched(_ target: String, view: String, masked: String) -> String? {
+            guard masked != view else { return nil }
+            let v = Array(view.unicodeScalars), m = Array(masked.unicodeScalars)
+            // Each distinct stretch once, with its mask and every place the view has it, listed
+            // under its first scalar, longest first.
+            var pieces: [(piece: [Unicode.Scalar], mask: [Unicode.Scalar], at: [Range<Int>])] = []
+            var indexOf: [[Unicode.Scalar]: Int] = [:]
+            for h in Self.maskedStretches(v, m) where !h.s.isEmpty {
+                let piece = Array(v[h.s])
+                if let k = indexOf[piece] { pieces[k].at.append(h.s) } else {
+                    indexOf[piece] = pieces.count
+                    pieces.append((piece, Array(m[h.m]), [h.s]))
+                }
+            }
+            guard !pieces.isEmpty else { return nil }
+            var byFirst: [Unicode.Scalar: [Int]] = [:]
+            for (k, p) in pieces.enumerated() { byFirst[p.piece[0], default: []].append(k) }
+            for key in byFirst.keys { byFirst[key]!.sort { pieces[$0].piece.count > pieces[$1].piece.count } }
+            let t = Array(target.unicodeScalars)
+            let space: Unicode.Scalar = " ", shy: Unicode.Scalar = "\u{00AD}"
+            let fjlig = Array("&fjlig;".unicodeScalars), fj = Array("fj".unicodeScalars)
+            /// A mask edge: `]` closing or `[` opening a bracket, where the two texts may differ.
+            func edge(_ c: Unicode.Scalar) -> Bool { c == "]" || c == "[" }
+            /// Whether `target` after `te` goes on as `view` does after `e`. A run of spaces in the
+            /// view (soft hyphens, `&shy;&shy;` or `&shy;` and a raw one) is skipped as one, and so
+            /// is a run then `&fjlig;` (Claude bot review of #228).
+            func fitsAfter(_ e: Int, _ te: Int) -> Bool {
+                if e >= v.count || te >= t.count || t[te] == v[e] || edge(t[te]) || edge(v[e]) { return true }
+                var j = e
+                while j < v.count, v[j] == space { j += 1 }
+                if j > e, t[te] == shy || j >= v.count || t[te] == v[j] || edge(v[j]) { return true }
+                return j + fjlig.count <= v.count && v[j..<(j + fjlig.count)].elementsEqual(fjlig)
+                    && te + fj.count <= t.count && t[te..<(te + fj.count)].elementsEqual(fj)
+            }
+            /// Whether `target` before `tb` (exclusive) reads as `view` does before `b`, the same way.
+            func fitsBefore(_ b: Int, _ tb: Int) -> Bool {
+                if b <= 0 || tb <= 0 || t[tb - 1] == v[b - 1] || edge(t[tb - 1]) || edge(v[b - 1]) { return true }
+                var j = b
+                while j > 0, v[j - 1] == space { j -= 1 }
+                if j < b, t[tb - 1] == shy || j <= 0 || t[tb - 1] == v[j - 1] || edge(v[j - 1]) { return true }
+                return j >= fjlig.count && v[(j - fjlig.count)..<j].elementsEqual(fjlig)
+                    && tb >= fj.count && t[(tb - fj.count)..<tb].elementsEqual(fj)
+            }
+            /// `placed[k]`: how many masks `target` already has that are stretch `k`'s own mask
+            /// (its placeholder, not any rule's) standing where one of its places anchors: the
+            /// joined view masked it there. A mask counts once, for the longest stretch it fits that
+            /// still has a place left, so no stretch takes more masks than it has places and two
+            /// values with one placeholder each keep their own (Claude second review of #228).
+            /// Counted per place, so the same stretch masked in one paragraph does not stand in
+            /// for its copy in another (Claude bot review of #228).
+            var placed = [Int](repeating: 0, count: pieces.count)
+            func scan(anchored: Set<Int>, count: Bool) -> (out: [Unicode.Scalar], hits: [Int]) {
+                var out: [Unicode.Scalar] = [], i = 0
+                var hits = [Int](repeating: 0, count: pieces.count)
+                out.reserveCapacity(t.count)
+                scan: while i < t.count {
+                    if let e = MarkupDecode.maskEnd(t, at: i),
+                       ruleNames.contains(String(String.UnicodeScalarView(t[(i + 1)..<(e - 1)]))) {
+                        if count, let k = pieces.indices.filter({ placed[$0] < pieces[$0].at.count
+                            && pieces[$0].mask.elementsEqual(t[i..<e])
+                            && pieces[$0].at.contains(where: { fitsBefore($0.lowerBound, i) && fitsAfter($0.upperBound, e) }) })
+                            .max(by: { pieces[$0].piece.count < pieces[$1].piece.count }) {
+                            placed[k] += 1
+                        }
+                        out += t[i..<e]; i = e; continue
+                    }
+                    for k in byFirst[t[i]] ?? [] {
+                        let piece = pieces[k].piece, end = i + piece.count
+                        guard end <= t.count, t[i..<end].elementsEqual(piece) else { continue }
+                        if anchored.contains(k),
+                           !pieces[k].at.contains(where: { fitsBefore($0.lowerBound, i) && fitsAfter($0.upperBound, end) }) { continue }
+                        out += pieces[k].mask; i = end; hits[k] += 1; continue scan
+                    }
+                    out.append(t[i]); i += 1
+                }
+                return (out, hits)
+            }
+            // First every stretch anchored; any with a place left over, neither masked here nor
+            // already masked by the joined view (pre-push review), then goes unanchored.
+            var (out, hits) = scan(anchored: Set(pieces.indices), count: true)
+            let loose = Set(pieces.indices.filter { hits[$0] + placed[$0] < pieces[$0].at.count })
+            if !loose.isEmpty {
+                let again = scan(anchored: Set(pieces.indices).subtracting(loose), count: false)
+                if again.hits.enumerated().contains(where: { loose.contains($0.offset) && $0.element > 0 }) { (out, hits) = again }
+            }
+            guard hits.contains(where: { $0 > 0 }) else { return nil }
+            for (k, n) in hits.enumerated() where n > 0 {
+                hidden.append(pieces[k].piece)
+                let names = BearerTail.placeholderCounts(in: String(String.UnicodeScalarView(pieces[k].mask))[...])
+                for (name, c) in names { report.counts[name, default: 0] += c * n }
+            }
+            return String(String.UnicodeScalarView(out))
+        }
+        /// The unjoined decoded source, redacted: what the unjoined rendered views read.
+        var unjoinedSource: String? = nil
         let mark = MarkupDecode.viewBreak
         let separatedView: String
         var anchors: [(open: Int, close: Int)] = []
@@ -1281,8 +1420,16 @@ extension Redactor {
         var marks = 0
         switch format {
         case .markup:
+            let sourcePass = current
             let decoded = MarkupDecode.decodedSource(current)
-            if decoded != current, let masked = found(decoded) { current = masked; output = masked }
+            var base = decoded
+            if decoded != current, let masked = found(decoded) { base = masked; current = masked; output = masked }
+            if unjoined {
+                let view = MarkupDecode.decodedSource(sourcePass, unjoined: true)
+                let masked = redact(view).text
+                if let p = patched(base, view: view, masked: masked) { current = p; output = p }
+                unjoinedSource = masked
+            }
             separatedView = MarkupDecode.renderedText(current, separated: true, breakMark: mark)
         case .rtf:
             let view = MarkupDecode.rtfView(current, separated: true, breakMark: mark)
@@ -1303,9 +1450,21 @@ extension Redactor {
             separatedMasked = masked
             output = masked.replacingOccurrences(of: mark, with: "\n")
         }
+        var unjoinedJoined: String? = nil
+        if let source = unjoinedSource {
+            let view = MarkupDecode.renderedText(source, separated: true, breakMark: mark, unjoined: true)
+            let masked = redact(view).text
+            if let p = patched(separated, view: view, masked: masked) {
+                separated = p
+                output = p.replacingOccurrences(of: mark, with: "\n")
+            }
+            unjoinedJoined = masked.replacingOccurrences(of: mark, with: "")
+        }
         let joined = separated.replacingOccurrences(of: mark, with: "")
         var joinedMasked: String? = nil
         if joined != separated, let masked = found(joined) { output = masked; joinedMasked = masked }
+        if let view = unjoinedJoined,
+           let p = patched(joinedMasked ?? joined, view: view, masked: redact(view).text) { output = p }
         // CHE-288, CHE-488, CHE-489: the RTF reader views, built on the segments of the separated
         // view with every mask above laid back onto them, each separated and then joined. First
         // the anchors alone moved (CHE-288); then the comment groups moved too and formatting

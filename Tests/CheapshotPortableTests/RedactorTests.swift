@@ -22,6 +22,38 @@ final class RedactorTests: XCTestCase {
         XCTAssertEqual(r.redact("see INT-123456 and ryan@example.com").text, "see [TICKET] and [EMAIL]")
     }
 
+    /// CHE-607 (review of CHE-523, a regression of #209): a session value that holds an account
+    /// cue (`sid=acct:x <number>`) went whole to SECRET, which hid the cue from BANK_ACCT, so the
+    /// number after it showed where main masked it. BANK_ACCT now reads that text too, but only
+    /// just after a SECRET hit, so a cue elsewhere never relabels another rule's hit.
+    func testAccountNumberAfterACueInsideASessionValueIsMasked() {
+        let m = GoldenTests.joinMarker
+        let digits = GoldenTests.assemble("1234" + m + "5678")
+        let r = Redactor().redact("sid=acct:x " + digits)
+        XCTAssertEqual(r.text, "sid=[SECRET] [BANK_ACCT]")
+        XCTAssertEqual(r.report.counts, ["SECRET": 1, "BANK_ACCT": 1])
+        XCTAssertEqual(Redactor().redact("session=acct:x " + digits).text, "session=[SECRET] [BANK_ACCT]")
+        // A number with no cue in or before it stays.
+        XCTAssertEqual(Redactor().redact("sid=x " + digits).text, "sid=x " + digits)
+        // Fable review: a session hit elsewhere in the text does not relabel a card after an
+        // account cue as BANK_ACCT, on the next line or far along the same one.
+        let v = GoldenTests.assemble("s3cret" + m + "value99")
+        let card = GoldenTests.assemble("411111" + m + "1111111111")
+        let alone = Redactor().redact("acct " + card).text
+        XCTAssertEqual(Redactor().redact("sid=\(v)\nacct " + card).text, "sid=[SECRET]\n" + alone)
+        XCTAssertEqual(Redactor().redact("sid=\(v) and later, after a while, acct " + card).text,
+                       "sid=[SECRET] and later, after a while, " + alone)
+        // Neon review, N1-2: close by on the same line, a number another rule masks keeps that
+        // rule's label, whether the cue sits outside the session value or inside it.
+        XCTAssertEqual(Redactor().redact("sid=\(v) acct " + card).text, "sid=[SECRET] " + alone)
+        let inside = Redactor().redact("sid=acct:x " + card)
+        XCTAssertEqual(inside.text, "sid=[SECRET] [CARD]")
+        XCTAssertEqual(inside.report.counts, ["SECRET": 1, "CARD": 1])
+        // N1-5: the reach counts characters, as BANK_ACCT's lookbehind does, not UTF-16 units.
+        let wide = String(repeating: "\u{1F600}", count: 10)
+        XCTAssertEqual(Redactor().redact("sid=acct:x \(wide) " + digits).text, "sid=[SECRET] \(wide) [BANK_ACCT]")
+    }
+
     /// CHE-245: a session cookie's name as a plain key, with no Cookie header, is a SECRET key.
     /// The value is low-entropy on purpose, so TOKEN cannot be the rule that catches it.
     func testSessionKeysWithNoCookieHeader() {
@@ -169,6 +201,48 @@ final class RedactorTests: XCTestCase {
             XCTAssertEqual(Redactor().redact("Bearer [GITHUB_PAT]" + tail).text, "[BEARER]")
         }
         XCTAssertEqual(Redactor().redact("xBearer [GITHUB_PAT]-tail").text, "xBearer [GITHUB_PAT]-tail")
+    }
+
+    /// CHE-605 (review of CHE-554, a regression of #143): token characters glued on after the `=`
+    /// padding are part of the Bearer token. BEARER stopped at the padding and the tail, too short
+    /// for TOKEN or refused by it as a path, was left in the clear. A full stop after the padding
+    /// is still text.
+    func testBearerTailAfterPaddingIsMasked() {
+        let m = GoldenTests.joinMarker
+        let tail = GoldenTests.assemble("Xy9AbCdEfG" + m + "hIjKlMnOpQrStUvWx")
+        let short = GoldenTests.assemble("Xy9AbCdEfG" + m + "hIjKlMnOp")
+        let hex = GoldenTests.assemble("9f8e7d6c5b" + m + "4a3f2e1d0c")
+        let head = GoldenTests.assemble("Bearer abcdefgh" + m + "ijklmnop")
+        for glue in ["=", "==", "=/", "=.", "=-", "=_", "=+"] {
+            for lead in ["", "send ", "Authorization: "] {
+                let r = Redactor().redact(lead + head + glue + tail)
+                XCTAssertEqual(r.text, lead + "[BEARER]", lead + glue)
+                // After `Authorization: ` the header rule replaces the plain hit's token without
+                // taking its count back, so that line counts 2, as main counted it (SECRET and
+                // BEARER there); a follow-up, not this change.
+                if lead.isEmpty || lead == "send " { XCTAssertEqual(r.report.counts, ["BEARER": 1], lead + glue) }
+            }
+        }
+        XCTAssertEqual(Redactor().redact(head + "=" + short).text, "[BEARER]")
+        XCTAssertEqual(Redactor().redact(GoldenTests.assemble("Bearer a1b2c3d4" + m + "e5f6a7b8") + "==" + hex).text, "[BEARER]")
+        // Fable review: a cue word glued to the padding still cues its own rule, as on main.
+        let digits = GoldenTests.assemble("1234" + m + "5678")
+        let pw = GoldenTests.assemble("hunter2" + m + "xQ9zz")
+        let acct = Redactor().redact("send " + head + "=acct " + digits)
+        XCTAssertEqual(acct.text, "send [BEARER] [BANK_ACCT]")
+        XCTAssertEqual(acct.report.counts, ["BEARER": 1, "BANK_ACCT": 1])
+        XCTAssertFalse(Redactor().redact(head + "==password: " + pw).text.contains(pw))
+        XCTAssertFalse(Redactor().redact(head + "=.api_key: " + pw).text.contains(pw))
+        // Fable review: a very long tail must not switch the rule off for the whole text (ICU's
+        // stack); the Bearer tokens before and after it are still masked.
+        let long = Redactor().redact("first " + head + " ok\n" + head + "==" + String(repeating: "ab", count: 175_000)
+                                     + " end\nlast " + head + " ok").text
+        XCTAssertEqual(long, "first [BEARER] ok\n[BEARER] end\nlast [BEARER] ok")
+        // The padding alone, a full stop after it, and a comma after it stay as before.
+        XCTAssertEqual(Redactor().redact("send " + head + "== now").text, "send [BEARER] now")
+        XCTAssertEqual(Redactor().redact("I sent " + head + "==.").text, "I sent [BEARER].")
+        XCTAssertEqual(Redactor().redact("I sent " + head + "==..").text, "I sent [BEARER]..")
+        XCTAssertEqual(Redactor().redact(head + "==, next").text, "[BEARER], next")
     }
 
     // Hex is a secret only with a keyword: a bare digest stays readable for code screenshots.

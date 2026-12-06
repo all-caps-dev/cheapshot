@@ -28,6 +28,24 @@ public enum BearerTail {
     public static let referencePattern =
         #"\bBearer[ \t]+(?:[A-Za-z0-9._~+/\-]++(?-i:\[[A-Z][A-Z0-9_]{0,63}\])|(?-i:\[[A-Z][A-Z0-9_]{0,63}\])(?:(?-i:\[[A-Z][A-Z0-9_]{0,63}\])|[._~+/\-])*+[A-Za-z0-9])[A-Za-z0-9._~+/\-]*+(?:(?-i:\[[A-Z][A-Z0-9_]{0,63}\])[A-Za-z0-9._~+/\-]*+)*+={0,64}"#
 
+    /// Swift (CHE-605): the plain BEARER rule's match with token characters glued on after its
+    /// `=` padding (`Bearer <token>==<tail>`, `Bearer <token>=/<tail>`), whole, from `Bearer`
+    /// to the tail's end; only matches that have such a tail. They are the plain BEARER rule's
+    /// late hits (``Rule/lateMatcher``). The tail starts right after an `=`, may open with
+    /// more `.` or `=`, and must then hold a token character other than `.`, so a sentence's
+    /// full stop after the padding (`...Ng==.`) stays text. Its loops are plain greedy
+    /// single-class loops: possessive ones kept backtrack frames in ICU and overflowed its
+    /// stack on a tail of ~350,000 characters, which turned the whole rule off (Fable review).
+    public static func paddedTailRanges(in text: String) -> [NSRange] {
+        let ns = text as NSString
+        return paddedTail.matches(in: text, range: NSRange(location: 0, length: ns.length))
+            .filter { $0.range(at: 1).location != NSNotFound }.map(\.range)
+    }
+
+    private static let paddedTail = try! NSRegularExpression(
+        pattern: #"\bBearer[ \t]+[A-Za-z0-9._~+/\-]{15}[A-Za-z0-9._~+/\-]+={0,64}(?<==)([.=]*[A-Za-z0-9_~+/\-][A-Za-z0-9._~+/=\-]*)"#,
+        options: [.caseInsensitive])
+
     /// Swift: the NSRanges (UTF-16) of every match, left to right, not overlapping.
     public static func ranges(in text: String) -> [NSRange] {
         let u = Array(text.utf16)
