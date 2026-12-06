@@ -1309,36 +1309,76 @@ extension Redactor {
         /// `target` with each stretch that `view` redacts to `masked` masked where `target` still
         /// shows it outside a mask; nil when that changes nothing. Its counts go into the report.
         /// One pass over `target`: at each place the longest stretch that starts there is masked.
+        ///
+        /// Anchored (Neon review, N1-1): a stretch is masked only where its neighbours in `target`
+        /// are the ones it had in `view`, allowing for what tells the two apart (a soft hyphen the
+        /// view reads as a space and `target` drops or keeps raw, `&fjlig;` against `fj`, and a
+        /// mask edge on either side). The same text inside a longer word elsewhere is left as it
+        /// was (`123-45-6789` in `123-45-67890`). A stretch that anchors nowhere is masked
+        /// everywhere `target` shows it, as before, so anchoring never unmasks anything.
         func patched(_ target: String, view: String, masked: String) -> String? {
             guard masked != view else { return nil }
             let v = Array(view.unicodeScalars), m = Array(masked.unicodeScalars)
-            // Each distinct stretch once, with its mask, listed under its first scalar, longest first.
-            var pieces: [(piece: [Unicode.Scalar], mask: [Unicode.Scalar])] = []
-            var seen = Set<[Unicode.Scalar]>()
+            // Each distinct stretch once, with its mask and every place the view has it, listed
+            // under its first scalar, longest first.
+            var pieces: [(piece: [Unicode.Scalar], mask: [Unicode.Scalar], at: [Range<Int>])] = []
+            var indexOf: [[Unicode.Scalar]: Int] = [:]
             for h in Self.maskedStretches(v, m) where !h.s.isEmpty {
                 let piece = Array(v[h.s])
-                if seen.insert(piece).inserted { pieces.append((piece, Array(m[h.m]))) }
+                if let k = indexOf[piece] { pieces[k].at.append(h.s) } else {
+                    indexOf[piece] = pieces.count
+                    pieces.append((piece, Array(m[h.m]), [h.s]))
+                }
             }
             guard !pieces.isEmpty else { return nil }
             var byFirst: [Unicode.Scalar: [Int]] = [:]
             for (k, p) in pieces.enumerated() { byFirst[p.piece[0], default: []].append(k) }
             for key in byFirst.keys { byFirst[key]!.sort { pieces[$0].piece.count > pieces[$1].piece.count } }
             let t = Array(target.unicodeScalars)
-            var out: [Unicode.Scalar] = [], i = 0
-            var hits = [Int](repeating: 0, count: pieces.count)
-            out.reserveCapacity(t.count)
-            scan: while i < t.count {
-                if let e = MarkupDecode.maskEnd(t, at: i),
-                   ruleNames.contains(String(String.UnicodeScalarView(t[(i + 1)..<(e - 1)]))) {
-                    out += t[i..<e]; i = e; continue
-                }
-                for k in byFirst[t[i]] ?? [] {
-                    let piece = pieces[k].piece
-                    if i + piece.count <= t.count, t[i..<(i + piece.count)].elementsEqual(piece) {
-                        out += pieces[k].mask; i += piece.count; hits[k] += 1; continue scan
+            let space: Unicode.Scalar = " ", shy: Unicode.Scalar = "\u{00AD}"
+            let fjlig = Array("&fjlig;".unicodeScalars), fj = Array("fj".unicodeScalars)
+            /// A mask edge: `]` closing or `[` opening a bracket, where the two texts may differ.
+            func edge(_ c: Unicode.Scalar) -> Bool { c == "]" || c == "[" }
+            /// Whether `target` after `te` goes on as `view` does after `e`.
+            func fitsAfter(_ e: Int, _ te: Int) -> Bool {
+                if e >= v.count || te >= t.count || t[te] == v[e] || edge(t[te]) || edge(v[e]) { return true }
+                if v[e] == space, t[te] == shy || e + 1 >= v.count || t[te] == v[e + 1] { return true }
+                return e + fjlig.count <= v.count && v[e..<(e + fjlig.count)].elementsEqual(fjlig)
+                    && te + fj.count <= t.count && t[te..<(te + fj.count)].elementsEqual(fj)
+            }
+            /// Whether `target` before `tb` (exclusive) reads as `view` does before `b`.
+            func fitsBefore(_ b: Int, _ tb: Int) -> Bool {
+                if b <= 0 || tb <= 0 || t[tb - 1] == v[b - 1] || edge(t[tb - 1]) || edge(v[b - 1]) { return true }
+                if v[b - 1] == space, t[tb - 1] == shy || b - 1 <= 0 || t[tb - 1] == v[b - 2] { return true }
+                return b >= fjlig.count && v[(b - fjlig.count)..<b].elementsEqual(fjlig)
+                    && tb >= fj.count && t[(tb - fj.count)..<tb].elementsEqual(fj)
+            }
+            func scan(anchored: Set<Int>) -> (out: [Unicode.Scalar], hits: [Int]) {
+                var out: [Unicode.Scalar] = [], i = 0
+                var hits = [Int](repeating: 0, count: pieces.count)
+                out.reserveCapacity(t.count)
+                scan: while i < t.count {
+                    if let e = MarkupDecode.maskEnd(t, at: i),
+                       ruleNames.contains(String(String.UnicodeScalarView(t[(i + 1)..<(e - 1)]))) {
+                        out += t[i..<e]; i = e; continue
                     }
+                    for k in byFirst[t[i]] ?? [] {
+                        let piece = pieces[k].piece, end = i + piece.count
+                        guard end <= t.count, t[i..<end].elementsEqual(piece) else { continue }
+                        if anchored.contains(k),
+                           !pieces[k].at.contains(where: { fitsBefore($0.lowerBound, i) && fitsAfter($0.upperBound, end) }) { continue }
+                        out += pieces[k].mask; i = end; hits[k] += 1; continue scan
+                    }
+                    out.append(t[i]); i += 1
                 }
-                out.append(t[i]); i += 1
+                return (out, hits)
+            }
+            // First every stretch anchored; any that found no place then goes unanchored.
+            var (out, hits) = scan(anchored: Set(pieces.indices))
+            let loose = Set(pieces.indices.filter { hits[$0] == 0 })
+            if !loose.isEmpty {
+                let again = scan(anchored: Set(pieces.indices).subtracting(loose))
+                if again.hits.enumerated().contains(where: { loose.contains($0.offset) && $0.element > 0 }) { (out, hits) = again }
             }
             guard hits.contains(where: { $0 > 0 }) else { return nil }
             for (k, n) in hits.enumerated() where n > 0 {

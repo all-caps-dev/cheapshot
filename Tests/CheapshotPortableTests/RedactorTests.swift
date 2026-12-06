@@ -43,6 +43,15 @@ final class RedactorTests: XCTestCase {
         XCTAssertEqual(Redactor().redact("sid=\(v)\nacct " + card).text, "sid=[SECRET]\n" + alone)
         XCTAssertEqual(Redactor().redact("sid=\(v) and later, after a while, acct " + card).text,
                        "sid=[SECRET] and later, after a while, " + alone)
+        // Neon review, N1-2: close by on the same line, a number another rule masks keeps that
+        // rule's label, whether the cue sits outside the session value or inside it.
+        XCTAssertEqual(Redactor().redact("sid=\(v) acct " + card).text, "sid=[SECRET] " + alone)
+        let inside = Redactor().redact("sid=acct:x " + card)
+        XCTAssertEqual(inside.text, "sid=[SECRET] [CARD]")
+        XCTAssertEqual(inside.report.counts, ["SECRET": 1, "CARD": 1])
+        // N1-5: the reach counts characters, as BANK_ACCT's lookbehind does, not UTF-16 units.
+        let wide = String(repeating: "\u{1F600}", count: 10)
+        XCTAssertEqual(Redactor().redact("sid=acct:x \(wide) " + digits).text, "sid=[SECRET] \(wide) [BANK_ACCT]")
     }
 
     /// CHE-245: a session cookie's name as a plain key, with no Cookie header, is a SECRET key.

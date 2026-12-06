@@ -569,6 +569,28 @@ final class MarkupDecodeTests: XCTestCase {
         }
     }
 
+    /// An unjoined view's mask lands where that view read it, not on every copy of its text
+    /// (Neon review, N1-1): the same digits or key head inside a longer word elsewhere in the
+    /// page are text, as they were before the unjoined views, and the count is one. Each head
+    /// reaches a different view: the decoded source, the separated and the joined rendered view.
+    func testUnjoinedMaskLandsOnlyWhereItsViewReadIt() {
+        let ssnTail = "23-45-" + "6789"
+        for head in ["&#49;", "1<b></b>", "1</p><p>"] {
+            let src = "<p>\(head)\(ssnTail)&shy;x</p><p>build 1\(ssnTail)0</p>"
+            let out = Redactor().redactMarkup(src, format: .markup)
+            XCTAssertTrue(out.text.contains("build 1\(ssnTail)0"), "\(src) -> \(out.text)")
+            XCTAssertFalse(out.text.contains("\(ssnTail)x"), "leaks: \(src) -> \(out.text)")
+            XCTAssertEqual(out.report.counts["SSN"], 1, "\(src) -> \(out.text)")
+        }
+        for head in ["AKIA&#73;OSF", "AK<b></b>IAIOSF", "AK</p><p>IAIOSF"] {
+            let src = "<p>\(head)\(Self.body)&shy;X</p><p>see AKIAIOSF\(Self.body)2 there</p>"
+            let out = Redactor().redactMarkup(src, format: .markup)
+            XCTAssertTrue(out.text.contains("see AKIAIOSF\(Self.body)2 there"), "\(src) -> \(out.text)")
+            XCTAssertFalse(out.text.contains("\(Self.body)X"), "leaks: \(src) -> \(out.text)")
+            XCTAssertEqual(out.report.counts["AWS_KEY"], 1, "\(src) -> \(out.text)")
+        }
+    }
+
     /// CHE-289 holds for the split views' runs too: ``MarkupDecode/textUnits(_:)`` reads a file
     /// of unclosed comments or unclosed tags in one pass, as the rendered views do.
     func testTextUnitsReadUnclosedOpenersInLinearTime() {

@@ -65,7 +65,8 @@ public struct Redactor {
 
     /// How far after a hit of a rule with ``Rule/cueRules`` a named later rule's hit may start
     /// and still count as cued from inside that hit: BANK_ACCT's lookbehind allows up to 20
-    /// units that are not digits or a line break between its cue word and the number.
+    /// characters that are not digits or a line break between its cue word and the number.
+    /// Counted in Unicode scalars, as ICU counts the lookbehind (Neon review, N1-5).
     static let cueReach = 20
 
     public func redact(_ input: String) -> (text: String, report: RedactionReport) {
@@ -122,8 +123,10 @@ public struct Redactor {
             // overlap one of this rule's and start at most ``cueReach`` units after one, on the
             // same line, are recorded like the late hits above: the cue sat in that hit. A hit
             // anywhere else is left to that rule's own pass, so a cue elsewhere never relabels
-            // another rule's hit (`acct <card>` stays CARD). Only when this rule hit, so text it
-            // leaves alone costs nothing more. Both lists are sorted: one merge walk.
+            // another rule's hit (`acct <card>` stays CARD). Such a hit is soft: if other rules'
+            // tokens cover it whole by the end, it is dropped, so it only fills a hole and never
+            // relabels (`sid=acct:x <card>` stays CARD; Neon review, N1-2). Only when this rule
+            // hit, so text it leaves alone costs nothing more. Both lists are sorted: one merge walk.
             if !c.rule.cueRules.isEmpty, !plainHits.isEmpty {
                 let own = plainHits.map { NSRange($0, in: text) }.sorted { $0.location < $1.location }
                 let ns = text as NSString
@@ -134,10 +137,11 @@ public struct Redactor {
                         if k < own.count, own[k].location < NSMaxRange(h) { continue }  // overlaps an own hit
                         guard k > 0 else { continue }
                         let gap = NSRange(location: NSMaxRange(own[k - 1]), length: h.location - NSMaxRange(own[k - 1]))
-                        guard gap.length <= Self.cueReach,
-                              ns.substring(with: gap).rangeOfCharacter(from: .newlines) == nil else { continue }
+                        let between = ns.substring(with: gap)
+                        guard between.unicodeScalars.count <= Self.cueReach,
+                              between.rangeOfCharacter(from: .newlines) == nil else { continue }
                         if track == nil { track = FenceTrack() }
-                        track?.pending.append(.init(start: h.location, end: NSMaxRange(h), name: d.rule.name, order: later))
+                        track?.pending.append(.init(start: h.location, end: NSMaxRange(h), name: d.rule.name, order: later, soft: true))
                     }
                 }
             }
@@ -201,7 +205,9 @@ public struct Redactor {
     /// and kept fence lines included, still counted once.
     struct FenceTrack {
         /// One early hit. A replace it overlaps widens it to cover that whole new token.
-        struct Pending { var start: Int; var end: Int; let name: String; let order: Int }
+        /// `soft`: a cue hit (``Rule/cueRules``), dropped at the end when other tokens already
+        /// cover it whole.
+        struct Pending { var start: Int; var end: Int; let name: String; let order: Int; var soft = false }
         var pending: [Pending] = []
         /// Every `[NAME]` token placed since the start that is still whole: sorted, never
         /// overlapping. The end step folds the tokens an early hit swallows into its own, and
@@ -266,7 +272,6 @@ public struct Redactor {
         /// is counted once. A span over several lines keeps them (``lineKeepingToken(_:name:)``).
         mutating func apply(to text: inout String, report: inout RedactionReport) {
             guard !pending.isEmpty else { return }
-            let sorted = pending.sorted { ($0.start, $0.order) < ($1.start, $1.order) }
             // The first token that ends after offset p.
             func firstTokenEndingAfter(_ p: Int) -> Int {
                 var lo = 0, hi = tokens.count
@@ -276,6 +281,15 @@ public struct Redactor {
                 }
                 return lo
             }
+            /// Whether tokens already cover `p` whole, with no gap.
+            func covered(_ p: Pending) -> Bool {
+                var at = p.start, t = firstTokenEndingAfter(p.start)
+                while at < p.end, t < tokens.count, tokens[t].start <= at { at = max(at, tokens[t].end); t += 1 }
+                return at >= p.end
+            }
+            let sorted = pending.filter { !($0.soft && covered($0)) }
+                .sorted { ($0.start, $0.order) < ($1.start, $1.order) }
+            guard !sorted.isEmpty else { pending = []; return }
             var spans: [Pending] = []
             for var s in sorted {
                 var t = firstTokenEndingAfter(s.start)
