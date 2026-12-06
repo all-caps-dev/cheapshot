@@ -21,6 +21,7 @@ public struct Options: Equatable {
         case listRules(json: Bool)       // the rule catalog with each rule on or off (NOV-156)
         /// Image bytes or one copied file from the general pasteboard, always redacted (NOV-155).
         case clipboard
+        case redact(RedactOptions)       // redacted copies written to disk (CHE-75)
     }
 
     public var command: Command
@@ -188,11 +189,7 @@ public struct Options: Equatable {
             return Options(command: .allow(path: args[1]))
         }
         if args.first == "mask" { return try parseMask(Array(args.dropFirst())) }
-        // `cheapshot redact` is not built yet (CHE-75): parseRedact below is its parser, tested on
-        // its own, and nothing runs it. Refuse the word plainly (audit P1 #1 and #2) instead of
-        // reading a file named "redact" or failing on --out-dir as an unknown option. A file
-        // named redact still reads after "--".
-        if args.first == "redact" { throw UsageError(message: redactNotBuilt) }
+        if args.first == "redact" { return try parseRedact(Array(args.dropFirst())) }
         if args.first == "--note-passthrough" {
             // Only a fixed set of reasons, never a path, so the ledger cannot collect file names.
             guard args.count == 2, LedgerEntry.passthroughReasons.contains(args[1]) else {
@@ -406,18 +403,12 @@ public struct RulesMark: Equatable {
     }
 }
 
-// MARK: - cheapshot redact (CHE-74)
+// MARK: - cheapshot redact (CHE-74, CHE-75)
 //
-// Swift. The argument parser for `cheapshot redact`, built on its own here. The subcommand
-// is wired into `Options.parse` (and given a `Command` case) in the same PR as its Runner
-// dispatch (CHE-75), because Runner switches over every `Command` case: adding the case
-// here alone would not compile. Until then `Options.parse` refuses `cheapshot redact ...`
-// with `redactNotBuilt`, so its flags (--out-dir, --beside, --on-clash, --dry-run, --quality)
-// are not part of the CLI yet and no doc names them.
+// Swift. The argument parser for `cheapshot redact`. `Options.parse` hands it everything after
+// the word "redact" (CHE-75), and the result's command is always `.redact`; the loop that runs
+// it is `CLI.runRedact` in RedactCommand.swift.
 extension Options {
-    /// The usage error for `cheapshot redact ...` until CHE-75 wires the subcommand in.
-    static let redactNotBuilt = "redact is not available yet; for one image, cheapshot mask <image> writes a copy with every redacted line painted black"
-
     /// Where the redacted copies go. There is no default: the caller must pick one.
     public enum RedactDestination: Equatable {
         case outDir(String)   // every copy into this folder
@@ -432,6 +423,12 @@ extension Options {
         public var onClash: ClashPolicy = RedactDefaults.onClash   // Q2 pick, overridable per run
         public var quality: Double = RedactDefaults.quality        // JPEG and HEIC quality
         public var dryRun = false
+        // PDF inputs only (CHE-13, parity plan 4.2). Defaults come from the engine so a change
+        // there changes the CLI too; an image run ignores all four.
+        public var pages: ClosedRange<Int>? = nil                // --pages N|N-M; nil means every page
+        public var maxPages: Int = Redact.PDFOptions().maxPages   // --max-pages, the page cap
+        public var dpi: Double = Redact.PDFOptions().dpi          // --dpi, size of each page picture
+        public var pdfQuality: Double = Redact.PDFOptions().quality // page JPEG quality; --quality sets it too
 
         public init(paths: [String], destination: RedactDestination) {
             self.paths = paths
@@ -444,13 +441,13 @@ extension Options {
     /// fall through to "unknown option" or, worse, be taken as a file.
     private static let redactRejected: [String: String] = [
         "--raw": "a redact with redaction off paints nothing",
-        "--text": "a different mode; redact takes image files",
-        "--video": "a different mode; redact takes image files",
-        "--frames-at": "a different mode (video); redact takes image files",
-        "--chapters": "a different mode (video); redact takes image files",
-        "--scene": "a different mode (video); redact takes image files",
-        "--max-frames": "a different mode (video); redact takes image files",
-        "--dedupe": "a different mode (video); redact takes image files",
+        "--text": "a different mode; redact takes image and PDF files",
+        "--video": "a different mode; redact takes image and PDF files",
+        "--frames-at": "a different mode (video); redact takes image and PDF files",
+        "--chapters": "a different mode (video); redact takes image and PDF files",
+        "--scene": "a different mode (video); redact takes image and PDF files",
+        "--max-frames": "a different mode (video); redact takes image and PDF files",
+        "--dedupe": "a different mode (video); redact takes image and PDF files",
         "--ledger": "a different mode; run cheapshot --ledger on its own",
         "--newest": "not available in redact yet; pass the files",
         "--cleanshot": "not available in redact yet; pass the files",
@@ -469,24 +466,32 @@ extension Options {
         return "\(text(RedactDefaults.qualityRange.lowerBound)) and \(text(RedactDefaults.qualityRange.upperBound))"
     }
 
-    /// Flags that belong to `redact` but are not built yet: rules v2 presets, and the PDF card.
-    private static let redactNotYet: Set<String> = ["--preset", "--pages", "--max-pages", "--dpi"]
+    /// Flags that belong to `redact` but are not built yet: rules v2 presets.
+    private static let redactNotYet: Set<String> = ["--preset"]
 
     /// `cheapshot redact (--out-dir <dir> | --beside) [--on-clash suffix|skip|error] [--rules <file>]
-    ///                   [--min-conf <f>] [--quality <f>] [--dry-run] [--json] [--no-ledger] [--] <file> ...`
+    ///                   [--min-conf <f>] [--quality <f>] [--pages N|N-M] [--max-pages <n>] [--dpi <n>]
+    ///                   [--dry-run] [--json] [--no-ledger] [--] <file> ...`
+    ///
+    /// --pages, --max-pages and --dpi apply to PDF inputs only (CHE-13); an image run ignores them.
     ///
     /// `args` is everything after the word "redact". Its own small parser, like `parseMask`:
     /// every token before "--" that starts with "-" is an option, so a typo is a usage error
-    /// (exit 2) instead of a file name. Returns the shared settings on `Options` plus the
-    /// redact-only ones.
-    static func parseRedact(_ args: [String]) throws -> (shared: Options, redact: RedactOptions) {
-        var o = Options(command: .help)   // placeholder command; CHE-75 sets .redact
+    /// (exit 2) instead of a file name. Returns the shared settings on `Options` with the
+    /// redact-only ones in `.redact(RedactOptions)`.
+    static func parseRedact(_ args: [String]) throws -> Options {
+        // The command is replaced by `.redact(...)` below; every path out of here either throws
+        // or returns that, so this starting value is never seen by a caller.
+        var o = Options(command: .help)
         var outDir: String? = nil
         var beside = false
         var onClash: ClashPolicy? = nil   // nil until the flag is given; the default fills in at the end
         var quality: Double? = nil        // nil until --quality is given
         var minConf: Float? = nil         // nil until --min-conf is given
         var dryRun = false
+        var pages: ClosedRange<Int>? = nil   // nil until --pages is given
+        var maxPages: Int? = nil              // nil until --max-pages is given
+        var dpi: Double? = nil                // nil until --dpi is given
         var positional: [String] = []
         var i = 0
 
@@ -569,6 +574,38 @@ extension Options {
                     throw UsageError(message: "redact: --quality given twice with different values")
                 }
                 quality = q
+            case "--pages":
+                let v = try value(a)
+                // The shared parser's message, with the "redact: " prefix every redact error carries.
+                let range: ClosedRange<Int>
+                do { range = try Options.parsePages(v) } catch let e as UsageError {
+                    throw UsageError(message: "redact: " + e.message)
+                }
+                if let earlier = pages, earlier != range {
+                    throw UsageError(message: "redact: --pages given twice with different values")
+                }
+                pages = range
+            case "--max-pages":
+                let v = try value(a)
+                // Whole numbers only: Int("1.5") is nil, so a fraction is refused, not rounded.
+                guard let n = Int(v), n >= 1 else {
+                    throw UsageError(message: "redact: --max-pages must be a whole number of at least 1: \(v)")
+                }
+                if let earlier = maxPages, earlier != n {
+                    throw UsageError(message: "redact: --max-pages given twice with different values")
+                }
+                maxPages = n
+            case "--dpi":
+                let v = try value(a)
+                // The bounds are the engine's, so the CLI cannot accept a size the engine refuses.
+                let range = Redact.PDFOptions.dpiRange
+                guard let n = Int(v), range.contains(Double(n)) else {
+                    throw UsageError(message: "redact: --dpi must be a whole number from \(Int(range.lowerBound)) to \(Int(range.upperBound)): \(v)")
+                }
+                if let earlier = dpi, earlier != Double(n) {
+                    throw UsageError(message: "redact: --dpi given twice with different values")
+                }
+                dpi = Double(n)
             case "--dry-run":   dryRun = true
             case "--json":      o.json = true
             case "--no-ledger": o.noLedger = true
@@ -602,6 +639,13 @@ extension Options {
         r.onClash = onClash ?? RedactDefaults.onClash   // Q2 pick when --on-clash was not given
         r.quality = quality ?? RedactDefaults.quality
         r.dryRun = dryRun
-        return (o, r)
+        let pdfDefaults = Redact.PDFOptions()
+        r.pages = pages
+        r.maxPages = maxPages ?? pdfDefaults.maxPages
+        r.dpi = dpi ?? pdfDefaults.dpi
+        // One --quality for both: the person asked for that quality, image or page picture.
+        r.pdfQuality = quality ?? pdfDefaults.quality
+        o.command = .redact(r)
+        return o
     }
 }

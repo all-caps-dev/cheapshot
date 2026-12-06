@@ -55,13 +55,17 @@ jobs:
       - name: Swift version
         run: swift --version
       # Every test except the suites the test-slow jobs run; scripts/check-workflows.sh keeps this
-      # skip list and those jobs the same, so no suite drops out of CI or runs twice.
+      # skip list and those jobs the same, so no suite drops out of CI or runs twice. The log feeds
+      # the floors step below. shell: bash runs with pipefail, so a failing swift test still fails
+      # the step through tee.
       - name: Tests
-        run: swift test --skip 'CheapshotCoreTests\.(OCRBandingTests|MaskDifferentialTests)/'
+        shell: bash
+        run: swift test --skip 'CheapshotCoreTests\.(OCRBandingTests|MaskDifferentialTests|RedactLargePageTests)/' 2>&1 | tee "$RUNNER_TEMP/swift-test.log"
       # Per-suite floors for the redact engine's portable tests (CHE-136): plain `swift test` stays
-      # green when a redact suite is deleted or renamed; this step does not. Reuses the build above.
+      # green when a redact suite is deleted or renamed; this step does not. It reads the Tests
+      # step's log instead of running the 11 suites a second time (about 16 minutes on macos-latest).
       - name: Redact engine portable tests (per-suite floors)
-        run: scripts/check-redact-portable-tests.sh
+        run: scripts/check-redact-portable-tests.sh --log "$RUNNER_TEMP/swift-test.log"
       - name: Universal release build and gate
         run: make build check
       # brew style needs write access to Homebrew; only a self-hosted runner may skip it (see the script).
@@ -121,6 +125,20 @@ jobs:
       - name: MaskDifferentialTests
         run: scripts/run-slow-suite.sh MaskDifferentialTests
 
+  # The large-page Redact.image test (PR #185): about 18 minutes on GitHub's runner Vision, which
+  # pushed test-core toward its 60-minute limit.
+  test-slow-redact:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.MACOS_RUNNER || '"macos-latest"') }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Swift version
+        run: swift --version
+      - name: RedactLargePageTests
+        run: scripts/run-slow-suite.sh RedactLargePageTests
+
   # The only end-to-end proof of mask plus the plugin's Read hook plus the metadata strip, run on
   # a universal binary built here (audit P1 #7: the script sat unrun, mode 644). Always GitHub's
   # macos-latest, never MACOS_RUNNER: check-mask.sh renders its page in headless Chrome, and Chrome
@@ -149,7 +167,7 @@ jobs:
   # instead of a skip, which GitHub would show as Success. scripts/ci-test-gate.sh decides; scripts/check-workflows.sh keeps this
   # job's needs and the test jobs the same.
   test:
-    needs: [changes, test-core, test-mask-e2e, test-slow-banding, test-slow-mask]
+    needs: [changes, test-core, test-mask-e2e, test-slow-banding, test-slow-mask, test-slow-redact]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

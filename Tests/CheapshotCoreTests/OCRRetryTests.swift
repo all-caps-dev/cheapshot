@@ -19,11 +19,18 @@ final class OCRRetryTests: XCTestCase {
     /// `whole`, when given, is the banded read's whole-image request (count, seconds) on the first run.
     func drive(_ passes: [[RenderedLine]], seconds: Double = 0.4, screenshotLike: Bool = true, whole: OCR.WholeRead? = nil,
                probe: [CGRect]?) throws -> (result: OCR.CheckedLayout, runs: Int, probes: Int) {
+        try drive(passes, seconds: seconds, screenshotLike: screenshotLike, whole: whole, probes: [probe])
+    }
+
+    /// The same with probes that return the given box sets in order (the last one repeats), for
+    /// the re-probe after a failed probe (CHE-222, N1-6).
+    func drive(_ passes: [[RenderedLine]], seconds: Double = 0.4, screenshotLike: Bool = true, whole: OCR.WholeRead? = nil,
+               probes probeSeq: [[CGRect]?]) throws -> (result: OCR.CheckedLayout, runs: Int, probes: Int) {
         var runs = 0, probes = 0, clock = 0.0
         let r = try OCR.checked(screenshotLike: screenshotLike,
                                 run: { defer { runs += 1; clock += seconds }; return passes[min(runs, passes.count - 1)] },
                                 whole: { whole },
-                                probe: { probes += 1; return probe },
+                                probe: { defer { probes += 1 }; return probeSeq[min(probes, probeSeq.count - 1)] },
                                 now: { clock })
         return (r, runs, probes)
     }
@@ -182,14 +189,46 @@ final class OCRRetryTests: XCTestCase {
         XCTAssertEqual(d.runs, 2); XCTAssertTrue(d.result.retried); XCTAssertTrue(d.result.thin)
     }
 
-    /// A probe that failed is nil: the read is retried and stays thin, however complete it looks.
+    /// A probe that failed is nil: it is run once more (CHE-222, N1-6), and still nil the read is
+    /// retried and stays thin, however complete it looks.
     func testProbeFailureIsThin() throws {
         let d = try drive([40], probe: nil)
+        XCTAssertEqual(d.probes, 2, "a failed probe is re-run once")
         XCTAssertEqual(d.runs, 2); XCTAssertTrue(d.result.retried); XCTAssertTrue(d.result.thin)
     }
 
-    /// Thin is judged on the pass kept (the one with more lines), not on the first: a thin first
-    /// pass rescued by the retry is not thin, and a retry with more lines in the wrong place is.
+    /// CHE-222 (N1-6): a probe that fails once and then succeeds is judged on the second probe.
+    func testAProbeThatFailsOnceIsJudgedOnTheReProbe() throws {
+        let complete = try drive([lines(40)], probes: [nil, rows(40)])
+        XCTAssertEqual(complete.probes, 2); XCTAssertEqual(complete.runs, 1)
+        XCTAssertFalse(complete.result.retried); XCTAssertFalse(complete.result.thin)
+        XCTAssertFalse(complete.result.thin(emitting: lines(40)), "the re-probe's boxes are the ones kept")
+        let short = try drive([lines(10), lines(40)], probes: [nil, rows(40)])
+        XCTAssertEqual(short.probes, 2); XCTAssertEqual(short.runs, 2, "thin against the re-probe, so retried")
+        XCTAssertTrue(short.result.retried); XCTAssertEqual(short.result.lines.count, 40); XCTAssertFalse(short.result.thin)
+    }
+
+    /// A probe that fails twice still retries (pre-push review of CHE-222): the text path prints
+    /// the retry's lines even when thin, and callers read `retried` with an empty status as a
+    /// likely OCR failure. Skipping it left a warm empty photo `empty`, not retried and thin,
+    /// which cheapshot-mcp and the CLI report as a photo with no text; and a cold pass that
+    /// dropped 8 of 40 lines kept its 32.
+    func testAProbeThatFailsTwiceStillRetries() throws {
+        let warmPhoto = try drive([lines(0), lines(40)], screenshotLike: false, probes: [nil, nil])
+        XCTAssertEqual(warmPhoto.probes, 2); XCTAssertEqual(warmPhoto.runs, 2)
+        XCTAssertTrue(warmPhoto.result.retried); XCTAssertEqual(warmPhoto.result.lines.count, 40)
+        XCTAssertTrue(warmPhoto.result.thin)
+        let empty = try drive([lines(0), lines(0)], screenshotLike: false, probes: [nil, nil])
+        XCTAssertTrue(empty.result.retried, "empty and retried, the shape callers call a likely OCR failure")
+        XCTAssertTrue(empty.result.lines.isEmpty)
+        let coldShort = try drive([lines(32), lines(40)], seconds: 41, probes: [nil, nil])
+        XCTAssertEqual(coldShort.runs, 2); XCTAssertEqual(coldShort.result.lines.count, 40, "no probe: the longer pass is kept")
+        XCTAssertTrue(coldShort.result.thin)
+    }
+
+    /// Thin is judged on the pass kept, not on the first: a thin first pass rescued by the retry
+    /// is not thin. CHE-222 (N1-5): the pass kept is the one leaving fewer probe boxes unread, so a
+    /// retry with more lines in the wrong place no longer replaces the first pass.
     func testThinIsJudgedOnTheKeptPass() throws {
         let rescued = try drive([10, 40], probe: rows(40))
         XCTAssertTrue(rescued.result.retried); XCTAssertEqual(rescued.result.lines.count, 40)
@@ -198,8 +237,75 @@ final class OCRRetryTests: XCTestCase {
             RenderedLine(n: $0 + 1, text: "x \($0)", bbox: row(60 + $0), confidence: 1, fenced: false)
         }
         let wrong = try drive([lines(10), elsewhere], probe: rows(40))
-        XCTAssertEqual(wrong.result.lines.count, 20, "the retry has more lines, so it is kept")
-        XCTAssertTrue(wrong.result.thin, "the kept pass covers none of the probe rows")
+        XCTAssertEqual(wrong.result.lines.count, 10, "the first pass reads 10 probe rows, the retry none")
+        XCTAssertTrue(wrong.result.thin, "10 of 40 rows is still thin")
+    }
+
+    // MARK: - The pass kept (CHE-222, N1-5)
+
+    /// `k` fragments per row on rows 0..<n: `k * n` lines that cover n rows.
+    func fragments(_ n: Int, _ k: Int) -> [RenderedLine] {
+        (0..<n).flatMap { i in (0..<k).map { j in
+            let r = row(i)
+            return RenderedLine(n: i * k + j + 1, text: "f \(i) \(j)",
+                                bbox: CGRect(x: r.minX + CGFloat(j) * r.width / CGFloat(k), y: r.minY,
+                                             width: r.width / CGFloat(k), height: r.height),
+                                confidence: 1, fenced: false)
+        } }
+    }
+
+    /// `n` lines that each span two rows (2i and 2i+1): 2n rows read in n lines.
+    func merged(_ n: Int) -> [RenderedLine] {
+        (0..<n).map { RenderedLine(n: $0 + 1, text: "m \($0)", bbox: row(2 * $0).union(row(2 * $0 + 1)), confidence: 1, fenced: false) }
+    }
+
+    /// A complete retry with fewer, merged lines (20 lines over 40 rows) wins over a thin first
+    /// pass with more, fragmented lines (30 pieces over 10 rows). By count the first pass was
+    /// kept, and mask refused a read the retry had made whole.
+    func testACompleteRetryWithFewerMergedLinesWins() throws {
+        let d = try drive([fragments(10, 3), merged(20)], probe: rows(40))
+        XCTAssertEqual(d.runs, 2); XCTAssertTrue(d.result.retried)
+        XCTAssertEqual(d.result.lines.count, 20, "the retry reads every probe row")
+        XCTAssertFalse(d.result.thin)
+    }
+
+    /// A thin retry with more, fragmented lines (35 pieces over 7 rows) does not replace a first
+    /// pass that read every probe box. The retry ran on main's cold count trigger (30 lines
+    /// against 40 boxes, 10 rows boxed twice), not on coverage.
+    func testAThinRetryWithMoreFragmentedLinesKeepsACompleteFirstPass() throws {
+        var probe = rows(30)
+        for i in 0..<10 { probe.append(row(i).insetBy(dx: 100, dy: 0)) }
+        let d = try drive([lines(30), fragments(7, 5)], seconds: 41, probe: probe)
+        XCTAssertEqual(d.runs, 2); XCTAssertTrue(d.result.retried)
+        XCTAssertEqual(d.result.lines.count, 30, "the first pass reads every probe box")
+        XCTAssertFalse(d.result.thin)
+    }
+
+    /// With the same unread boxes, the pass with more lines is kept; with the same count too, the
+    /// first pass.
+    func testATieOnCoverageGoesToTheLongerPassThenTheFirst() throws {
+        var probe = rows(30)
+        for i in 0..<10 { probe.append(row(i).insetBy(dx: 100, dy: 0)) }
+        let extra = lines(30) + (0..<5).map {
+            RenderedLine(n: 31 + $0, text: "e \($0)", bbox: row(60 + $0), confidence: 1, fenced: false)
+        }
+        let longer = try drive([lines(30), extra], seconds: 41, probe: probe)
+        XCTAssertEqual(longer.result.lines.count, 35)
+        let relabelled = lines(30).map { RenderedLine(n: $0.n, text: "retry", bbox: $0.bbox, confidence: 1, fenced: false) }
+        let same = try drive([lines(30), relabelled], seconds: 41, probe: probe)
+        XCTAssertEqual(same.result.lines.map(\.text), lines(30).map(\.text), "a full tie keeps the first pass")
+    }
+
+    /// A probe below `ReadCoverage.minProbe` usable boxes is noise to `isThin`, so it does not pick
+    /// the pass either (PR #214 review): a banded read whose whole request came back empty retries,
+    /// and a 40-line retry that misses one of 2 probe boxes still beats a 3-line first pass.
+    func testAProbeBelowMinProbeLeavesTheChoiceToTheLineCount() throws {
+        let retry = [RenderedLine(n: 1, text: "r 0", bbox: row(0), confidence: 1, fenced: false)]
+            + (2..<41).map { RenderedLine(n: $0, text: "r \($0)", bbox: row($0), confidence: 1, fenced: false) }
+        let d = try drive([lines(3), retry], whole: OCR.WholeRead(count: 0, elapsed: 0.4), probe: rows(2))
+        XCTAssertEqual(d.runs, 2); XCTAssertTrue(d.result.retried)
+        XCTAssertEqual(d.result.lines.count, 40, "kept by line count, as on main")
+        XCTAssertFalse(d.result.thin)
     }
 
     /// Main's cold count trigger survives: 30 cold lines against a probe of 40 boxes retries even
