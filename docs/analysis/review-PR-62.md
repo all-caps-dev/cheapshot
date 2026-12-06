@@ -145,9 +145,9 @@ switches let a user narrow it on purpose, which `--all-rules` undoes for the hoo
 
 ## Follow-ups
 
-1. Done in the current tree. Was: fix the plugin version attribution. Change `site/src/content/docs/claude-code.md:162` and
+1. Partly done in the current tree: both pages now say plugin 0.1.4, but `claude-code.md:205` at 6f0ac742 still ties it to 0.6.5 (see review-PR-71 risk 1). Was: fix the plugin version attribution. Change `site/src/content/docs/claude-code.md:162` and
    `site/src/content/docs/redaction.md:182` to say plugin 0.1.4, or "the current plugin", and
-   qualify a cached 0.1.3 hook the way `CHANGELOG.md:7` and `:31` do. This closes risk 1 and
+   qualify a cached 0.1.3 hook the way `CHANGELOG.md:7` and `:31` do. This closes the plugin-number half of risk 1 and
    makes the hook and mcp sentences use the same published-version convention.
 
 2. Still open (`site/src/content/docs/use.md:257-260` at 6f0ac742). Fix the mask blank sentence at `site/src/content/docs/use.md:227-230` to match
@@ -196,5 +196,4 @@ broadly than `Masker.refusesBlank` implements (risk 4, low), and the mask folder
 a `chmod` for cases where it does not (risk 3). The mcp 0.1.3/0.1.4 claim is right for the
 published package but not checkable from the tree's stale version label (risk 2). None of these
 changes what the binary redacts or masks; each is a follow-up that can land as its own docs
-change. No follow-up is a merge blocker. In the current tree 6f0ac742 risks 1, 2 and 5 are fixed or
-moot; the two `use.md` mask sentences (risks 3 and 4) are still wrong.
+change. No follow-up is a merge blocker. In the current tree 6f0ac742 risks 2 and 5 are fixed or moot, risk 1 is fixed for the plugin number but still ties the flag to 0.6.5 (`claude-code.md:205`); the two `use.md` mask sentences (risks 3 and 4) are still wrong.
