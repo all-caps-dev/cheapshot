@@ -135,17 +135,18 @@ import Foundation
 ///       the end, WS, `;` or a closer. Regions are disjoint (cues of both kinds never overlap:
 ///       each is `cookie` followed only by quotes, `]`, SP, `:` or `=`).
 ///    c. Pair: a run of 1 to 256 name units (or none at a hard boundary, 13d: CHE-606,
-///       `Cookie:= <v>`), then `=` whose next unit is not `=`, then an
-///       optional single `"`, then the value: the longest run of value units, also stopping
-///       at `,` and at the region's end.
+///       `Cookie:= <v>`, or right after a value, 13e: CHE-626, `a=1 = <v>`), then `=` whose
+///       next unit is not `=`, then an optional single `"`, then the value: the longest run of
+///       value units, also stopping at `,` and at the region's end.
 ///    d. Hard boundary: a name at the region start or after `;` or `,`, each plus inline WS.
 ///       Inline WS may also stand between the name and `=` and between `=` and the value.
 ///    e. Soft boundary: a name after inline WS that follows the previous pair's value (or, when
 ///       13c took an opening `"`, the `"` right after that value: `sid="abc" tok=<v>`), or
 ///       after exactly one bare word (1 to 256 name units, then inline WS, with no `=` next)
 ///       that itself starts at a hard boundary or right after a value. The pair must be tight
-///       here: nothing between the name, `=` and the value. Anywhere else the pass skips to
-///       the next `;` or `,` in the region.
+///       here: nothing between the name, `=` and the value, except that an empty name after a
+///       value may have inline WS between its `=` and the value (`a=1 = <v>`, CHE-626).
+///       Anywhere else the pass skips to the next `;` or `,` in the region.
 ///    f. Verdict: rule 5 on the value. An accepted value is one hit, the value only: no tail,
 ///       no quote. Ranges hold only value units, so rule 11's shape holds after the union.
 ///       Second reading (CHE-178): at a hard boundary, when that value is empty or refused and
@@ -1283,12 +1284,14 @@ public enum CookieChain {
             let nameOK = e > p && e - p <= 256
             // CHE-606: at a hard boundary the name may be empty (`Cookie:= <v>`, `a=1; = <v>`):
             // rules 1 to 11 read no WS after an empty name, so no reading saw that value.
-            let emptyName = e == p && at == .hard
+            // CHE-626: right after a value and inline WS too (`a=1 = <v>`, `a=1 =<v>`).
+            let emptyName = e == p && (at == .hard || at == .afterValue)
             // Then `=` (not `==`). After a hard boundary inline WS may come before it.
             let eqAt = at == .hard ? skipWS(e) : e
             if nameOK || emptyName, eqAt < r1, u[eqAt] == eq, !(eqAt + 1 < u.count && u[eqAt + 1] == eq) {
-                // The value, after optional inline WS (hard boundary only) and one optional `"`.
-                var v0 = at == .hard ? skipWS(eqAt + 1) : eqAt + 1
+                // The value, after optional inline WS (hard boundary or empty name only) and one
+                // optional `"`.
+                var v0 = at == .hard || e == p ? skipWS(eqAt + 1) : eqAt + 1
                 let opened = v0 < r1 && u[v0] == dq
                 if opened { v0 += 1 }
                 var v1 = v0

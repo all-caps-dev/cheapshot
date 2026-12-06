@@ -1015,6 +1015,29 @@ final class CookieChainTests: XCTestCase {
         XCTAssertEqual(redact("Cookie: a=b; =orphan; sid=\(S)"), "Cookie: a=b; =orphan; sid=[SECRET]")
     }
 
+    /// CHE-626 item 2: the same empty-name pair right after another pair's value and a space
+    /// (`Cookie: a=1 = <v>`) still showed: rule 13 took an empty name only at a hard boundary,
+    /// and after `1` the pass was at a soft one, where it then fell to resync. It now takes an
+    /// empty name after a value too, with inline WS after its `=` (13c, 13e).
+    func testEmptyNameAfterAValueIsRedacted() {
+        let v = S + S2
+        func check(_ src: String, _ want: String, _ counts: [String: Int], line: UInt = #line) {
+            let r = Redactor().redact(src)
+            XCTAssertEqual(r.text, want, line: line)
+            XCTAssertEqual(r.report.counts, counts, line: line)
+        }
+        check("Cookie: a=1 = \(v)", "Cookie: a=1 = [SECRET]", ["SECRET": 1])
+        check("Cookie: a=1 =\(v)", "Cookie: a=1 =[SECRET]", ["SECRET": 1])
+        check("Cookie: a=1 =\t\(v)", "Cookie: a=1 =\t[SECRET]", ["SECRET": 1])
+        check("Cookie: a = 1 = \(v)", "Cookie: a = 1 = [SECRET]", ["SECRET": 1])
+        check("Cookie: a=1; b=2 = \(v)", "Cookie: a=1; b=2 = [SECRET]", ["SECRET": 1])
+        check("Cookie: a=1 = \(v); theme=dark", "Cookie: a=1 = [SECRET]; theme=dark", ["SECRET": 1])
+        check("document.cookie = \"a=1 = \(v)\"", "document.cookie = \"a=1 = [SECRET]\"", ["SECRET": 1])
+        // Over-mask pins: short plain values after an empty name stay, as at a hard boundary.
+        check("Cookie: a=1 = 2; theme=dark = light", "Cookie: a=1 = 2; theme=dark = light", [:])
+        check("Cookie: lang=en = default value here", "Cookie: lang=en = default value here", [:])
+    }
+
     /// Text that only looks like those sources stays as it is (green before the fix too).
     func testMissedSourcesLeaveOtherTextAlone() {
         for line in ["git checkout -b feature-x",
