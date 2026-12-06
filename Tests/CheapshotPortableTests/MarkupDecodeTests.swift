@@ -592,12 +592,32 @@ final class MarkupDecodeTests: XCTestCase {
         // Pre-push review: where the joined view masked the stretch at its own place already, the
         // copy inside a longer word is not masked by the fallback either. Any soft hyphen on the
         // page turns the unjoined views on.
-        let ssn = Redactor().redactMarkup("<p>&#49;\(ssnTail)</p><p>build 1\(ssnTail)0</p><p>co&shy;op</p>", format: .markup)
-        XCTAssertTrue(ssn.text.contains("build 1\(ssnTail)0"), ssn.text)
-        XCTAssertEqual(ssn.report.counts["SSN"], 1, ssn.text)
+        // A run of them too (Claude bot review of #228).
+        for shy in ["&shy;", "&shy;&shy;"] {
+            let ssn = Redactor().redactMarkup("<p>&#49;\(ssnTail)</p><p>build 1\(ssnTail)0</p><p>co\(shy)op</p>", format: .markup)
+            XCTAssertTrue(ssn.text.contains("build 1\(ssnTail)0"), ssn.text)
+            XCTAssertEqual(ssn.report.counts["SSN"], 1, ssn.text)
+        }
         let key = Redactor().redactMarkup("<p>AKIA&#73;OSF\(Self.body)</p><p>see AKIAIOSF\(Self.body)2</p><p>co&shy;op</p>", format: .markup)
         XCTAssertTrue(key.text.contains("see AKIAIOSF\(Self.body)2"), key.text)
         XCTAssertEqual(key.report.counts["AWS_KEY"], 1, key.text)
+    }
+
+    /// Claude bot review of #228: a run of soft hyphens (or one then `&fjlig;`) after a key, and
+    /// a mask elsewhere on the page whose neighbours look like the key's (an `[EMAIL]`, literal
+    /// `[AWS_KEY]` text, the same key masked in another paragraph), must not leave the key in the
+    /// clear: whether it is masked cannot depend on what else the page holds.
+    func testUnjoinedMaskDoesNotDependOnOtherMasksOnThePage() {
+        let mail = "user" + "@" + "example.com"
+        for head in ["AKIA&#73;OSF", "AKIAIOSF"] {
+            for run in ["&shy;&shy;", "&shy;\u{AD}", "\u{AD}&shy;", "&shy;&fjlig;", "&shy;&shy;&shy;"] {
+                let key = "\(head)\(Self.body)\(run)X"
+                assertNoKey("<p>\(key)</p>", .markup, keys: 1)
+                assertNoKey("<p>\(key)</p><p>\(mail) more</p>", .markup, keys: 1)
+                assertNoKey("<p>\(key)</p>\n<p>[AWS_KEY] more</p>", .markup, keys: 1)
+                assertNoKey("<p>\(head)\(Self.body) y</p><p>\(key)</p>", .markup, keys: 2)
+            }
+        }
     }
 
     /// CHE-289 holds for the split views' runs too: ``MarkupDecode/textUnits(_:)`` reads a file

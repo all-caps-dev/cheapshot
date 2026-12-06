@@ -1314,8 +1314,9 @@ extension Redactor {
         /// are the ones it had in `view`, allowing for what tells the two apart (a soft hyphen the
         /// view reads as a space and `target` drops or keeps raw, `&fjlig;` against `fj`, and a
         /// mask edge on either side). The same text inside a longer word elsewhere is left as it
-        /// was (`123-45-6789` in `123-45-67890`). A stretch that anchors nowhere is masked
-        /// everywhere `target` shows it, as before, so anchoring never unmasks anything.
+        /// was (`123-45-6789` in `123-45-67890`). A stretch with a place in `view` that anchors
+        /// nowhere in `target` is masked everywhere `target` shows it, as before, so anchoring
+        /// never unmasks anything.
         func patched(_ target: String, view: String, masked: String) -> String? {
             guard masked != view else { return nil }
             let v = Array(view.unicodeScalars), m = Array(masked.unicodeScalars)
@@ -1339,33 +1340,43 @@ extension Redactor {
             let fjlig = Array("&fjlig;".unicodeScalars), fj = Array("fj".unicodeScalars)
             /// A mask edge: `]` closing or `[` opening a bracket, where the two texts may differ.
             func edge(_ c: Unicode.Scalar) -> Bool { c == "]" || c == "[" }
-            /// Whether `target` after `te` goes on as `view` does after `e`.
+            /// Whether `target` after `te` goes on as `view` does after `e`. A run of spaces in the
+            /// view (soft hyphens, `&shy;&shy;` or `&shy;` and a raw one) is skipped as one, and so
+            /// is a run then `&fjlig;` (Claude bot review of #228).
             func fitsAfter(_ e: Int, _ te: Int) -> Bool {
                 if e >= v.count || te >= t.count || t[te] == v[e] || edge(t[te]) || edge(v[e]) { return true }
-                if v[e] == space, t[te] == shy || e + 1 >= v.count || t[te] == v[e + 1] { return true }
-                return e + fjlig.count <= v.count && v[e..<(e + fjlig.count)].elementsEqual(fjlig)
+                var j = e
+                while j < v.count, v[j] == space { j += 1 }
+                if j > e, t[te] == shy || j >= v.count || t[te] == v[j] || edge(v[j]) { return true }
+                return j + fjlig.count <= v.count && v[j..<(j + fjlig.count)].elementsEqual(fjlig)
                     && te + fj.count <= t.count && t[te..<(te + fj.count)].elementsEqual(fj)
             }
-            /// Whether `target` before `tb` (exclusive) reads as `view` does before `b`.
+            /// Whether `target` before `tb` (exclusive) reads as `view` does before `b`, the same way.
             func fitsBefore(_ b: Int, _ tb: Int) -> Bool {
                 if b <= 0 || tb <= 0 || t[tb - 1] == v[b - 1] || edge(t[tb - 1]) || edge(v[b - 1]) { return true }
-                if v[b - 1] == space, t[tb - 1] == shy || b - 1 <= 0 || t[tb - 1] == v[b - 2] { return true }
-                return b >= fjlig.count && v[(b - fjlig.count)..<b].elementsEqual(fjlig)
+                var j = b
+                while j > 0, v[j - 1] == space { j -= 1 }
+                if j < b, t[tb - 1] == shy || j <= 0 || t[tb - 1] == v[j - 1] || edge(v[j - 1]) { return true }
+                return j >= fjlig.count && v[(j - fjlig.count)..<j].elementsEqual(fjlig)
                     && tb >= fj.count && t[(tb - fj.count)..<tb].elementsEqual(fj)
             }
-            /// `placed[k]`: `target` already has a mask where stretch `k` anchors (the joined view
-            /// masked it at its own place), so it is not loose.
-            var placed = [Bool](repeating: false, count: pieces.count)
-            func scan(anchored: Set<Int>) -> (out: [Unicode.Scalar], hits: [Int]) {
+            /// `placed[k]`: how many masks `target` already has that are stretch `k`'s own mask
+            /// (its placeholder, not any rule's) standing where one of its places anchors: the
+            /// joined view masked it there. A mask counts once, for the longest stretch it fits.
+            /// Counted per place, so the same stretch masked in one paragraph does not stand in
+            /// for its copy in another (Claude bot review of #228).
+            var placed = [Int](repeating: 0, count: pieces.count)
+            func scan(anchored: Set<Int>, count: Bool) -> (out: [Unicode.Scalar], hits: [Int]) {
                 var out: [Unicode.Scalar] = [], i = 0
                 var hits = [Int](repeating: 0, count: pieces.count)
                 out.reserveCapacity(t.count)
                 scan: while i < t.count {
                     if let e = MarkupDecode.maskEnd(t, at: i),
                        ruleNames.contains(String(String.UnicodeScalarView(t[(i + 1)..<(e - 1)]))) {
-                        for k in pieces.indices where !placed[k]
-                            && pieces[k].at.contains(where: { fitsBefore($0.lowerBound, i) && fitsAfter($0.upperBound, e) }) {
-                            placed[k] = true
+                        if count, let k = pieces.indices.filter({ pieces[$0].mask.elementsEqual(t[i..<e])
+                            && pieces[$0].at.contains(where: { fitsBefore($0.lowerBound, i) && fitsAfter($0.upperBound, e) }) })
+                            .max(by: { pieces[$0].piece.count < pieces[$1].piece.count }) {
+                            placed[k] += 1
                         }
                         out += t[i..<e]; i = e; continue
                     }
@@ -1380,12 +1391,12 @@ extension Redactor {
                 }
                 return (out, hits)
             }
-            // First every stretch anchored; any that found no place, not even a mask already
-            // standing at its own place (pre-push review), then goes unanchored.
-            var (out, hits) = scan(anchored: Set(pieces.indices))
-            let loose = Set(pieces.indices.filter { hits[$0] == 0 && !placed[$0] })
+            // First every stretch anchored; any with a place left over, neither masked here nor
+            // already masked by the joined view (pre-push review), then goes unanchored.
+            var (out, hits) = scan(anchored: Set(pieces.indices), count: true)
+            let loose = Set(pieces.indices.filter { hits[$0] + placed[$0] < pieces[$0].at.count })
             if !loose.isEmpty {
-                let again = scan(anchored: Set(pieces.indices).subtracting(loose))
+                let again = scan(anchored: Set(pieces.indices).subtracting(loose), count: false)
                 if again.hits.enumerated().contains(where: { loose.contains($0.offset) && $0.element > 0 }) { (out, hits) = again }
             }
             guard hits.contains(where: { $0 > 0 }) else { return nil }
