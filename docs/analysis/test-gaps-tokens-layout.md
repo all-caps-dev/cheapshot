@@ -11,7 +11,7 @@ Scope: built on main 6f0ac742 and checked by the review against the current tree
 
 - Tokens.swift is fully reached: every guard, the downscale arm and the text floor have a test.
 - Layout.swift: every branch that shapes fenced text, indents, column order and the reading order
-  is reached except eight. Five are behavioural gaps a test could close (an out-of-range run, a
+  is reached except nine. Five are behavioural gaps a test could close (an out-of-range run, a
   run with no evidence at all, a measured cell width of zero or less, the explicit-run fallback
   to `cellWidth` when no line votes, and a zero cell that makes the indent count NaN), one is
   executed only by the oracle fuzz against a copy of the same code (the same-row same-left
