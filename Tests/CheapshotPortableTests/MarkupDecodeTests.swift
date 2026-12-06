@@ -525,6 +525,28 @@ final class MarkupDecodeTests: XCTestCase {
         XCTAssertEqual(r.redactMarkup("<p>AKIA&#73;OSF\(Self.body)&amp;X</p>", format: .markup).text, "<p>[AWS_KEY]&X</p>")
     }
 
+    /// CHE-624, Neon N1-4 on #228: the unjoined twins ran only when the source itself decoded a
+    /// soft hyphen or `&fjlig;`. When another key's reference made the decoded, masked source
+    /// the text the rendered views read, those views decoded three more rounds, so
+    /// `&amp;amp;amp;shy;` became a soft hyphen there, glued `X` to the second key, and no twin
+    /// ran to end it. The twin now also runs when that rendered text decodes differently.
+    func testUnjoinedTwinRunsWhenDecodingRevealsASoftHyphen() {
+        let r = Redactor()
+        let first = "<p>AKIA&#73;OSF\(Self.body)</p>"
+        for (tail, shown) in [("&amp;amp;amp;shy;X", "X"), ("&amp;amp;amp;amp;shy;X", "X"),
+                              ("&amp;amp;amp;fjlig;", "fj"), ("&amp;amp;amp;fjlig;X", "fjX")] {
+            let src = first + "<p>AK<b></b>IAIOSF\(Self.body)\(tail)</p>"
+            let out = r.redactMarkup(src, format: .markup)
+            XCTAssertEqual(out.text, "\n[AWS_KEY]\n\n[AWS_KEY]\(shown)\n", tail)
+            XCTAssertEqual(out.report.counts, ["AWS_KEY": 2], tail)
+        }
+        // Over-mask pin: the same deep reference inside a plain word masks nothing.
+        let plain = r.redactMarkup(first + "<p>co&amp;amp;amp;shy;operate</p>", format: .markup)
+        XCTAssertEqual(plain.report.counts, ["AWS_KEY": 1])
+        let alone = r.redactMarkup("<p>co&amp;amp;amp;shy;operate</p>", format: .markup)
+        XCTAssertEqual(alone.report.counts, [:])
+    }
+
     /// CHE-625 item 1: a raw format character other than the soft hyphen between a key and a
     /// letter (`<p><AWS><U+200B>X</p>`) stayed in every view, and ICU's `\b` looks through it,
     /// so no view ended the key and it showed in full. The engine's spaced reading

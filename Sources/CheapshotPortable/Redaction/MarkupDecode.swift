@@ -1431,6 +1431,16 @@ extension Redactor {
                 unjoinedSource = masked
             }
             separatedView = MarkupDecode.renderedText(current, separated: true, breakMark: mark)
+            // CHE-624 (Neon N1-4 on #228): the gate above reads the source. When a mask of the
+            // decoded source took its place, the rendered views decode that text again, so a
+            // deeper reference (`&amp;amp;amp;shy;`) can turn into a soft hyphen or `fj` only
+            // there and glue a key to the letter after it. Then the unjoined rendered twins run
+            // on that text too; the decoded-source twin above is not needed, since the source
+            // pass already read that text as written.
+            if !unjoined, current != sourcePass, current.contains("&"),
+               MarkupDecode.renderedText(current, separated: true, breakMark: mark, unjoined: true) != separatedView {
+                unjoinedSource = current
+            }
         case .rtf:
             let view = MarkupDecode.rtfView(current, separated: true, breakMark: mark)
             separatedView = given ?? view.text
