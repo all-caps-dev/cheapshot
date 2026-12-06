@@ -1362,7 +1362,9 @@ extension Redactor {
             }
             /// `placed[k]`: how many masks `target` already has that are stretch `k`'s own mask
             /// (its placeholder, not any rule's) standing where one of its places anchors: the
-            /// joined view masked it there. A mask counts once, for the longest stretch it fits.
+            /// joined view masked it there. A mask counts once, for the longest stretch it fits that
+            /// still has a place left, so no stretch takes more masks than it has places and two
+            /// values with one placeholder each keep their own (Claude second review of #228).
             /// Counted per place, so the same stretch masked in one paragraph does not stand in
             /// for its copy in another (Claude bot review of #228).
             var placed = [Int](repeating: 0, count: pieces.count)
@@ -1373,7 +1375,8 @@ extension Redactor {
                 scan: while i < t.count {
                     if let e = MarkupDecode.maskEnd(t, at: i),
                        ruleNames.contains(String(String.UnicodeScalarView(t[(i + 1)..<(e - 1)]))) {
-                        if count, let k = pieces.indices.filter({ pieces[$0].mask.elementsEqual(t[i..<e])
+                        if count, let k = pieces.indices.filter({ placed[$0] < pieces[$0].at.count
+                            && pieces[$0].mask.elementsEqual(t[i..<e])
                             && pieces[$0].at.contains(where: { fitsBefore($0.lowerBound, i) && fitsAfter($0.upperBound, e) }) })
                             .max(by: { pieces[$0].piece.count < pieces[$1].piece.count }) {
                             placed[k] += 1

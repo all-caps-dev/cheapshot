@@ -601,6 +601,21 @@ final class MarkupDecodeTests: XCTestCase {
         let key = Redactor().redactMarkup("<p>AKIA&#73;OSF\(Self.body)</p><p>see AKIAIOSF\(Self.body)2</p><p>co&shy;op</p>", format: .markup)
         XCTAssertTrue(key.text.contains("see AKIAIOSF\(Self.body)2"), key.text)
         XCTAssertEqual(key.report.counts["AWS_KEY"], 1, key.text)
+        // Claude second review of #228: two values with one placeholder and the same neighbours
+        // each keep the mask the joined view gave them, so neither is masked inside a longer word.
+        // Written with references, so only the decoded views read them.
+        let ssn2Tail = "34-56-" + "7890"
+        let two = Redactor().redactMarkup(
+            "<p>&#49;\(ssnTail)</p><p>&#50;\(ssn2Tail)</p><p>build 12\(ssn2Tail)0 and 11\(ssnTail)0</p><p>co&shy;op</p>",
+            format: .markup)
+        XCTAssertTrue(two.text.contains("build 12\(ssn2Tail)0 and 11\(ssnTail)0"), two.text)
+        XCTAssertEqual(two.report.counts["SSN"], 2, two.text)
+        let otherTail = "ZZZ" + Self.body
+        let keys = Redactor().redactMarkup(
+            "<p>AKIA&#73;OSF\(Self.body)</p><p>AKIA&#90;\(otherTail)</p><p>see AKIAZ\(otherTail)2 there</p><p>co&shy;op</p>",
+            format: .markup)
+        XCTAssertTrue(keys.text.contains("see AKIAZ\(otherTail)2 there"), keys.text)
+        XCTAssertEqual(keys.report.counts["AWS_KEY"], 2, keys.text)
     }
 
     /// Claude bot review of #228: a run of soft hyphens (or one then `&fjlig;`) after a key, and
