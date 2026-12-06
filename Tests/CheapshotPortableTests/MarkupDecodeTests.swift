@@ -495,6 +495,80 @@ final class MarkupDecodeTests: XCTestCase {
         XCTAssertEqual(r.report.counts["AWS_KEY"], 1)
     }
 
+    // MARK: - Review of #212, correctness risk 6: a soft hyphen or `&fjlig;` after a key
+
+    /// #212 drops the soft hyphen and writes `&fjlig;` as `fj` in every decoded view, which glues
+    /// a key to the letter after it: `...EXAMPLE&shy;X` reads `...EXAMPLEX`, AWS_KEY's closing
+    /// `\b` fails, and a key the views masked before #212 showed in full. Each key here holds a
+    /// reference or a tag, so the source pass misses it and only a decoded view can mask it: the
+    /// decoded source (a reference), the separated rendered view (an inline tag) and the joined
+    /// view (a block tag). Every case leaked on main at 6f0ac74.
+    func testSoftHyphenOrFjligAfterAKeyStillEndsIt() {
+        let heads = ["AKIA&#73;OSF", "AK<b></b>IAIOSF", "AK</p><p>IAIOSF"]
+        let tails = ["&shy;X", "&shyX", "&#173;X", "&#xAD;X", "\u{AD}X", "&amp;shy;X", "&fjlig;", "&fjlig;X"]
+        for head in heads {
+            for tail in tails {
+                assertNoKey("<p>\(head)\(Self.body)\(tail)</p>", .markup, keys: 1)
+            }
+            // Control: `&amp;` ends the key in every view, before and after #212.
+            assertNoKey("<p>\(head)\(Self.body)&amp;X</p>", .markup, keys: 1)
+        }
+        // In brackets (Fable review): the joined `[<key>X]` looks like a `[NAME]` mask, but no
+        // rule writes that name, so it is text and the twin's mask still goes in.
+        for tail in ["&shy;X]", "&fjlig;]", "\u{AD}X]"] {
+            assertNoKey("<p>[AKIA&#73;OSF\(Self.body)\(tail)</p>", .markup, keys: 1)
+        }
+        // The inputs the ship lane reproduced with `cheapshot --text`, whole.
+        let r = Redactor()
+        XCTAssertEqual(r.redactMarkup("<p>AKIA&#73;OSF\(Self.body)&shy;X</p>", format: .markup).text, "<p>[AWS_KEY]X</p>")
+        XCTAssertEqual(r.redactMarkup("<p>AKIA&#73;OSF\(Self.body)&fjlig;</p>", format: .markup).text, "<p>[AWS_KEY]fj</p>")
+        XCTAssertEqual(r.redactMarkup("<p>AKIA&#73;OSF\(Self.body)&amp;X</p>", format: .markup).text, "<p>[AWS_KEY]&X</p>")
+    }
+
+    /// The same class for every other built-in whose match must end at a word edge or a fixed
+    /// length (`\b`, `(?!\w)`): a letter or digit glued on after a soft hyphen or `&fjlig;` used
+    /// to cost the whole match.
+    func testSoftHyphenOrFjligAfterOtherBoundedSecretsStillEndsThem() {
+        let google = "AI" + "za" + "syd3x9kq" + "lm2np4rs6tu8vw0yz1ab3cd5ef7"
+        let npm = "np" + "m_" + "ab3cd5ef7gh9" + "ij1kl3mn5op7qr9st1uv3wxy"
+        let twilio = "S" + "K" + "0123456789abcdef" + "0123456789abcdef"
+        let cases: [(rule: String, head: String, rest: String)] = [
+            ("GOOGLE_API_KEY", "A&#73;", String(google.dropFirst(2))),
+            ("NPM_TOKEN", "&#110;", String(npm.dropFirst())),
+            ("TWILIO_KEY", "&#83;", String(twilio.dropFirst())),
+            ("SSN", "&#49;", "23-45-" + "6789"),
+            ("IPV4", "&#49;", "0.20." + "30.40"),
+        ]
+        for c in cases {
+            for tail in ["&shy;x", "\u{AD}x", "&fjlig;"] {
+                let src = "<p>\(c.head)\(c.rest)\(tail)</p>"
+                let out = Redactor().redactMarkup(src, format: .markup)
+                XCTAssertFalse(out.text.contains(String(c.rest.suffix(8))), "leaks: \(src) -> \(out.text)")
+                // A Google key glued to the letter after it still has both cases, so the joined
+                // view's TOKEN takes it whole first, and the unjoined view finds it masked already.
+                let named = out.report.counts[c.rule] ?? 0
+                let token = c.rule == "GOOGLE_API_KEY" ? out.report.counts["TOKEN"] ?? 0 : 0
+                XCTAssertEqual(named + token, 1, "\(src) -> \(out.text)")
+            }
+        }
+    }
+
+    /// The fix only adds masks: a key the #212 decoding reads whole across a soft hyphen or
+    /// `&fjlig;` is still masked whole, even where the word the soft hyphen ends is a key on its
+    /// own (an Anthropic key's head) and only its tail would show. Lowercase, so TOKEN (which
+    /// wants both cases) takes no part of it and only ANTHROPIC_KEY in a decoded view can.
+    func testSoftHyphenInsideAKeyStillJoinsIt() {
+        let head = "sk-ant-" + "&#97;pi03-" + "ab3cd5ef7gh9ij1kl3mn5"
+        let tail = "zq8wx6vu4ts2"
+        for joiner in ["&shy;", "\u{AD}", "&fjlig;"] {
+            let src = "<p>\(head)\(joiner)\(tail)</p>"
+            let out = Redactor().redactMarkup(src, format: .markup)
+            XCTAssertFalse(out.text.contains(tail), "the tail shows: \(src) -> \(out.text)")
+            XCTAssertFalse(out.text.contains("kl3mn5"), "the head shows: \(src) -> \(out.text)")
+            XCTAssertEqual(out.report.counts["ANTHROPIC_KEY"], 1, "\(src) -> \(out.text)")
+        }
+    }
+
     /// CHE-289 holds for the split views' runs too: ``MarkupDecode/textUnits(_:)`` reads a file
     /// of unclosed comments or unclosed tags in one pass, as the rendered views do.
     func testTextUnitsReadUnclosedOpenersInLinearTime() {
