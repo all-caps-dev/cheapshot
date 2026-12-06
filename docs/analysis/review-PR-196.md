@@ -2,7 +2,10 @@
 
 Read-only review. Nothing here ships; it feeds the morning Claude review. The change was already
 through pre-push, Fable and Neon rounds, so this looks for anything they left open, especially a
-case that masks less than main or fails open.
+case that masks less than main or fails open. Line numbers are from the current tree `6f0ac742`:
+`CookieChain.swift` and `CookieChainDifferentialTests.swift` are unchanged since `ef900160`, so
+their numbers hold at the commit too; `CookieChainTests.swift` changed after it, so its numbers
+are the current tree's. This review records no test run; it is a read of the code and tests.
 
 ## Summary
 
@@ -38,7 +41,7 @@ masks less than main. The gaps below are forms the widening does not reach, not 
    `curl --cookie=\` newline `sid=<v>` reads the `\` as an ordinary name unit and the bare-word
    region ends at the line break (`:1142`). The spaced form `curl --cookie \` newline `sid=<v>`
    works because it goes through the `needSpace: true` path. Not a regression, but the new
-   continuation covers `-b` and `-b \` only (`:995`, `:858`), not `--cookie=`.
+   continuation covers `-b \`, `-b\` and `--cookie \` (`:858`, `:995`, `:1032`), not `--cookie=\`.
 
 3. Rule 15's region for a bare word is narrower than rule 13's. `jsonPass` still ends a bare-word
    region at the first whitespace (`Sources/CheapshotPortable/Redaction/CookieChain.swift:530`),

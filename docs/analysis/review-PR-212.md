@@ -26,14 +26,15 @@ views (MarkupDecode.swift:920 [1035]) and returns their result only when `maskCh
 (MarkupDecode.swift:992 [1171]); otherwise it returns `pass.text`, the output of the views that
 existed before this commit.
 
-The change is monotone by construction. `redactMarkupViews` (MarkupDecode.swift:1073 [1252]) is the
+The split-view part of the change is monotone by construction. `redactMarkupViews` (MarkupDecode.swift:1073 [1252]) is the
 old `redactMarkup` minus the split views, with `hidden` bookkeeping that does not change which view
 wins, and the `groupMark` argument is nil for every existing caller of `rtfView` (MarkupDecode.swift:535,
 and `rtfText` at MarkupDecode.swift:516), so the existing views produce the same text. The split
 views only run after them, and every path either returns `pass.text` or a text the backstop passed.
-The decoded views are built from already redacted text, so the new `fjlig` and `shy` decoding can
-add a match but cannot remove a mask. The one way the change can mask less than main is a false
-pass from the backstop, which is a word heuristic (Correctness risks 1 and 2).
+The decoded views are built from already redacted text, but the new `fjlig` and `shy` decoding
+is not monotone: it can add a match, and it can also remove one main's decoded view made, by gluing
+a key to a following letter (Correctness risk 6). The other way the change can mask less than main
+is a false pass from the backstop, which is a word heuristic (Correctness risks 1 and 2).
 
 The new tests pin the intended shapes end to end: a glued key through an inline tag, a comment and
 a block tag (Tests/CheapshotPortableTests/MarkupDecodeTests.swift:462-474), a key split between a
@@ -41,7 +42,7 @@ quoted attribute value and the body or by a tag open at the end of the file (:47
 keys where the first edit shifts the meetings (:514-524), the RTF glued key in a formatting and a
 destination group (:526-537), the mask placement beside a second key (:553-565), the Neon N1-1,
 N1-2 and N1-4 shapes (:620-668), the Claude bot review's per-edit rejection (:675-714), and the
-U+FDD0 source case (:592-598). The report note (MarkupDecode.swift:914-919, `redactMarkup`'s
+U+FDD0 source case (:592-598). The report note (MarkupDecode.swift:914-919 [1029-1034], `redactMarkup`'s
 doc comment) is pinned by `testReportCountsAMaskTheWinningViewDrops`
 (Tests/CheapshotPortableTests/MarkupDecodeTests.swift:487-495).
 
@@ -61,9 +62,11 @@ doc comment) is pinned by `testReportCountsAMaskTheWinningViewDrops`
 
 2. **Any bracketed uppercase word in the text is read as a mask, so a real bracketed word is not
    checked (low).** `maskEnd` accepts `[` plus `A-Z`, `0-9`, `_` or `-` plus `]`
-   (MarkupDecode.swift:996-1000 [1175-1179]). Failure scenario: a file shows `[HTTP]` or `[1]` as
-   text; a split edit leaves it beside a mask; `words` skips it (MarkupDecode.swift:1007 [1186])
-   and the backstop cannot tell that the edit moved it. The same shape is what makes the N1-4 test
+   (MarkupDecode.swift:996-1000 [1175-1179]). Failure scenario: a split-view result shows, in
+   brackets, uppercase text the earlier views masked (`[AKIAIOSFODNN7EXAMPLE]`; an AWS key is all
+   `A-Z0-9`); `words` skips it as a mask (MarkupDecode.swift:1007 [1186]), so the backstop passes
+   a result that shows it. A bracketed word that was already shown (`[HTTP]`, `[1]`) is the
+   harmless case of the same skip. The same shape is what makes the N1-4 test
    pass (bracketed text in a masked stretch, Tests/CheapshotPortableTests/MarkupDecodeTests.swift:620-668),
    so the leniency is intentional; it is only wrong for a bracketed word that is not a mask.
 
@@ -84,16 +87,27 @@ doc comment) is pinned by `testReportCountsAMaskTheWinningViewDrops`
    (MarkupDecode.swift:1227 [1453]), so it is more lenient than the final check on the separated
    view, where a mark separates them. A pair the RTF per-edit check accepts can still fail the final
    check (MarkupDecode.swift:939-940 [1093-1094]); the loop retries once with the per-edit check
-   (MarkupDecode.swift:934), and if that result fails too, every split mask is dropped and
+   (MarkupDecode.swift:934 [1084]), and if that result fails too, every split mask is dropped and
    `pass.text` stands. The CHANGELOG documents the HTML version of this (CHANGELOG.md:35, the
    `Smith` example); the RTF mismatch is not documented.
 
 5. **The RTF backstop re-parses the output as RTF source, which can change the word set (low).**
    `before` includes `MarkupDecode.rtfText(pass.text)` and `rtfText(pass.text, separated: true)`
-   (MarkupDecode.swift:929-930). When the output is the joined view, a literal `\` or `{` in it is
+   (MarkupDecode.swift:929-930 [1046-1047]). When the output is the joined view, a literal `\` or `{` in it is
    read as RTF syntax, so a word can be truncated or merged, and a leaked fragment can pass on the
    changed word. The joined output normally has no braces, but it can hold one from `\{`, which
    `rtfView` decodes as text.
+
+6. **Dropping the soft hyphen and decoding `fjlig` can glue a key to a following letter that
+   main's decoded view kept apart, so a key main masked shows (medium).** On main, `shy` and
+   `fjlig` were not named references (the commit adds them, MarkupDecode.swift:412), so `&shy;`
+   and `&fjlig;` stayed literal in the decoded view, and a raw or numeric soft hyphen stayed as
+   U+00AD; every view now drops U+00AD (MarkupDecode.swift:426-437) and writes `fj`. Failure
+   scenario: `AKIA&#73;OSFODNN7EXAMPLE&shy;X` (or `...EXAMPLE&fjlig;`). The source pass misses
+   the key because of `&#73;`; main's decoded view read `AKIAIOSFODNN7EXAMPLE&shy;X`, where
+   AWS_KEY's trailing `\b` (Sources/CheapshotPortable/Redaction/Rule.swift:196) holds before `&`,
+   and masked it; the commit's decoded view reads `...EXAMPLEX`, the `\b` fails, no view masks
+   it, and `pass.text` shows the key. `maskCheck` only gates the split views, so nothing catches it.
 
 ## Test gaps
 
@@ -121,7 +135,8 @@ doc comment) is pinned by `testReportCountsAMaskTheWinningViewDrops`
    cases end the key at a tag (Tests/CheapshotPortableTests/MarkupDecodeTests.swift:450-458), where
    AWS_KEY's trailing `\b` holds (Sources/CheapshotPortable/Redaction/Rule.swift:196);
    `AKIA&shy;IOSF...X` joins to `...EXAMPLEX`, the `\b` fails, and the key still shows. Main also
-   showed it, so this is not a regression, but the new decoding makes the case reachable and the
+   showed that one, but a key whose source match fails for another reason and that main's decoded
+   view masked before a following `&shy;` or `&fjlig;` now shows (Correctness risk 6), and the
    CHANGELOG does not list it (CHANGELOG.md:35 lists a soft hyphen in RTF as not covered, not this).
 
 7. No test asserts the whole output for a file with a second secret beside a split pair, so an
@@ -148,19 +163,22 @@ doc comment) is pinned by `testReportCountsAMaskTheWinningViewDrops`
 ## Follow-ups
 
 1. **Check fragments of masked stretches, not only whole words.** For each word under four scalars
-   that sits beside a mask, check it against `before` as a substring, and record any known gap in
+   that sits beside a mask, require `before` to hold it as a whole word (a substring check passes
+   coincidental fragments, `IO` in `SESSION`), and record any known gap in
    `RedactionGapTests` with `XCTExpectFailure(strict: true)` if it is left open. This addresses
    Correctness risk 1 and Test gap 1.
 
 2. **Make the glued-word allowance word-based where the word is a fragment.** Accept it only when
-   `before` holds it as a word, or when it is a substring of a word `before` shows and that word was
-   not masked. This removes the coincidental-substring pass (Correctness risk 1, Test gap 2). Keep
+   `before` holds it as a whole word, or track where it came from (an unedited source word) instead
+   of a substring search: a substring of an unmasked word `before` shows still passes risk 1's
+   `AKIA` beside `AKIAZZZZ`, since every word `before` shows is unmasked. This removes the
+   coincidental-substring pass (Correctness risk 1, Test gap 2). Keep
    the change monotone: the new allowance must be a subset of the old one.
 
 3. **Stop treating a bracketed word as a mask unless the redactor produced it.** Build the mask set
    from the report's rule names, or require the name to be in the loaded rule list. This addresses
    Correctness risk 2 and Test gap 3. Keep the current `[NAME]` acceptance for an earlier view's
-   mask, which the aligner needs (MarkupDecode.swift:852-858).
+   mask, which the aligner needs (MarkupDecode.swift:852-858 [962-968]).
 
 4. **Add tests for the fallback branches:** more than 32 distinct piece lengths (Test gap 4), all 32
    noncharacters in the source (Test gap 5), and the `again.text == pass.text` and failed-check
@@ -173,7 +191,9 @@ doc comment) is pinned by `testReportCountsAMaskTheWinningViewDrops`
    read the actual separated view), or document the mismatch (Correctness risk 4, Test gap 10).
 
 7. **Add a test for a soft hyphen or `fjlig` gluing a key to a following letter,** and either accept
-   the gap in the CHANGELOG or widen AWS_KEY's trailing boundary (Test gap 6).
+   the gap in the CHANGELOG or widen AWS_KEY's trailing boundary (Test gap 6). For the regression,
+   also keep main's decoded view (soft hyphen and `fjlig` left as they were) as an additional view,
+   so the new decoding only adds masks (Correctness risk 6).
 
 8. **Add an exact-output test for a file with an email or token beside a split pair** (Test gap 7).
 
@@ -181,9 +201,11 @@ doc comment) is pinned by `testReportCountsAMaskTheWinningViewDrops`
 
 sound with follow-ups
 
-The change is additive and gated: every split-view result must pass a backstop, and a failure falls
-back to `pass.text`, which is the output main produced, so no path can show a secret the earlier
-views masked unless the backstop is wrong. The backstop is wrong only in narrow ways: a fragment
+The split views are additive and gated: every split-view result must pass a backstop, and a failure
+falls back to `pass.text`, the output of the views before the split views, so no split-view path can
+show a secret those views masked unless the backstop is wrong. `pass.text` itself is not always
+main's output: the new soft-hyphen and `fjlig` decoding can unmask a key main's decoded view masked
+(Correctness risk 6), the one regression outside the backstop. The backstop is wrong only in narrow ways: a fragment
 under four scalars, a glued word that is a substring of an unrelated shown word, and a bracketed word
 that is not a mask (Correctness risks 1 and 2). The remaining findings are cost and robustness, not
 leaks: a quadratic worst case the timing tests do not pin (risk 3), a per-edit check that can be

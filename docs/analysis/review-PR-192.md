@@ -31,12 +31,15 @@ The commit changes four checks and adds nine tests plus a changelog entry.
 5. `CHANGELOG.md:33` and `:56` describe the two halves.
 
 On the card's focus questions. For `redact` names the accepted set narrows: variation selectors
-were Cf and accepted under CHE-138, and are now refused outside the emoji and Mongolian positions,
-so a file that main redacted can now be refused. That fails closed (the file gets no copy, or the
-hook denies the Read). For `mask --out` and the allow writer the accepted set widens, from Cc plus
-Cf to the CHE-138 set; a refusal there is not what protects content, and the allow path is still
-compared byte for byte and the mask copy hash-checked. I found no fail-open path. The unpinned cases
-are in "Test gaps".
+are Mn (nonspacing marks), not in the CHE-138 refused set, so they were accepted; they are now
+refused outside the emoji and Mongolian positions, so a file that main redacted can now be refused.
+That fails closed (the file gets no copy, or the hook denies the Read). For `mask --out` and the
+allow writer the refused set changes from `CharacterSet.controlCharacters` (Cc plus Cf) to the
+CHE-138 set plus selectors (`OutputNaming.swift:259-268`): it narrows on the selectors, which as Mn
+passed the old check, and widens on the Cf scalars CHE-138 accepts (U+200D, U+200C, U+FEFF and
+the direction marks, `OutputNaming.swift:139-143`, `:162-164`); a refusal there is not what
+protects content, and the allow path is still compared byte for byte and the mask copy hash-checked.
+I found no fail-open path. The unpinned cases are in "Test gaps".
 
 ## Correctness risks
 
@@ -48,7 +51,7 @@ name". The later name check is on `URL.lastPathComponent` only (`OutputNaming.sw
 the two checks disagree on scope.
 
 Failure scenario: `cheapshot redact --beside "/Users/x/葛\u{E0100}/shot.png"` now exits with the
-usage error. On main the selector was Cf and accepted, and the file was redacted. This fails closed,
+usage error. On main the selector (Mn) was accepted, and the file was redacted. This fails closed,
 but the file gets no copy until it is renamed or moved, and `CHANGELOG.md:33` says "file name", not
 "path", so the reach is understated. The same whole-string check refuses `--out-dir
 "/tmp/葛\u{E0100}"` at `Options.swift:524`.
@@ -73,8 +76,8 @@ and throws it away, and the changelog covers the allow writer's whole-path check
 registered ideographic variation sequence (a CJK ideograph plus a supplementary selector) is refused
 as a bad name.
 
-Failure scenario: `葛\u{E0100}.png` was accepted and redacted on main (the selector was Cf under
-CHE-138). Now `outputName` returns nil (`OutputNaming.swift:87`) and the plan fails `.badName`
+Failure scenario: `葛\u{E0100}.png` was accepted and redacted on main (the selector is Mn, outside
+the CHE-138 refused set). Now `outputName` returns nil (`OutputNaming.swift:87`) and the plan fails `.badName`
 (`OutputNaming.swift:369`). `CHANGELOG.md:33` records this as an accepted cost, and it fails closed,
 but it is the one place where main redacted a file that this commit does not.
 
@@ -130,8 +133,10 @@ so nothing unlocks wrongly, but the printed path can break visually. Low severit
 ## Follow-ups
 
 1. Validate at parse time the same string the allow writer will check: run `absolutePath(--out)`
-   through `containsRefusedCharacter` in `parseMask`, or check only the last component, so a clean
-   `--out` never fails after the copy is written (risk 2).
+   through `containsRefusedCharacter` in `parseMask`, so a clean `--out` never fails after the copy
+   is written (risk 2). Checking only the last component would not fix it (the writer still checks
+   the whole path), and narrowing the writer to the last component would drop its guard against a
+   control character in a parent folder forging an allow line.
 2. Decide whether a selector in a parent folder should refuse a redact input, and say so in the
    usage text and the changelog; today `Options.swift:634` checks the whole path while the message
    says "a file name" (risk 1).
