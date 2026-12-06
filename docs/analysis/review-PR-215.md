@@ -2,7 +2,7 @@
 
 Reviewed commit: `23553dc3`, "mask: count a line painted when painted rects cover it together; retried-read refusals stop saying 'screenshot' (CHE-216, CHE-217) (#215)", 2026-12-05.
 
-Scope: advisory only. It ships nothing and does not stand in for pre-push-review. The cited line numbers are the current tree at origin/main `6f0ac742`; the acceptance allows current-tree lines. After `23553dc3`, `Sources/CheapshotCore/Mask/Masker.swift` gained a 38-line `Scan` block above the reviewed code and `Sources/CheapshotCLI/Runner.swift` gained unrelated ledger and redact changes above the reviewed lines, so the cited numbers are shifted by those additions; the reviewed code itself is identical between `23553dc3` and `6f0ac742`. Builder evidence on this tree: `swift build` passed, and at 2026-12-06T07:39Z to 07:42Z `swift test --filter MaskUnionCoverageTests` ran 11 tests with 0 failures, `swift test --filter MaskGateTests` ran 17 tests with 0 failures, and `swift test --filter MaskRereadTests` ran 42 tests with 0 failures. Those are filtered runs, not the full suite.
+Scope: advisory only. It ships nothing and does not stand in for pre-push-review. The cited line numbers are the current tree at origin/main `6f0ac742`; the acceptance allows current-tree lines. After `23553dc3`, `Sources/CheapshotCore/Mask/Masker.swift` gained a 38-line `Scan` block above the reviewed code and `Sources/CheapshotCLI/Runner.swift` gained unrelated ledger and redact changes above the reviewed lines, so the cited numbers are shifted by those additions; the reviewed code itself is identical between `23553dc3` and `6f0ac742`.
 
 ## Summary
 

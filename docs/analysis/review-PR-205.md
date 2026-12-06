@@ -1,7 +1,7 @@
 # Advisory review: PR #205, the flat PDF check and the JPEG scrubber (CHE-416, CHE-425)
 
 Reviewed commit: `43c8bde0`, "portable: flat PDF check reads hex names, own /Type and the file tail; scrubbed images only (CHE-416, CHE-425) (#205)", 2026-12-05.
-Scope: advisory only. This is not a pre-push-review and it ships nothing. It reads the squash commit `43c8bde0`, its parent `43c8bde0~1`, and the current tree at origin/main `6f0ac742`. The line numbers below hold at the current tree; a later commit (#208, CHE-360) expanded one comment in `FlatPDFCheck.swift` and one test comment, which shifts no line cited here. Filtered run on this tree: `swift build` passed, and `swift test --filter 'FlatPDFCheckTests|FlatPDFWriterTests|MetadataScrubJPEGTests|JPEGScanVerifierTests'` executed 124 tests with 0 failures at 2026-12-06T06:26Z. The full suite was not run.
+Scope: advisory only. This is not a pre-push-review and it ships nothing. It reads the squash commit `43c8bde0`, its parent `43c8bde0~1`, and the current tree at origin/main `6f0ac742`. The line numbers below hold at the current tree; a later commit (#208, CHE-360) expanded one comment in `FlatPDFCheck.swift` and one test comment, which shifts every cite below `FlatPDFCheck.swift:122` by one line and every test cite below `FlatPDFCheckTests.swift:351` by two; the numbers here are the current tree's.
 
 ## Summary
 
@@ -68,4 +68,4 @@ Both focus questions come out well. The change cannot mask or redact less: every
 
 sound with follow-ups.
 
-The change is fail-closed on every axis I could test: it adds violations and refuses more input, and no edit removes a violation. The filtered suites on the current tree are green (124 tests, 0 failures). The follow-ups are a startxref check (or a pinned fabricated-tail limit), a progressive-page integration test, and the small image-body and hex-name gaps. No case where the change masks or redacts less than main survived.
+The change is fail-closed on every axis I checked: it adds violations and refuses more input, and no edit removes a violation. The follow-ups are a startxref check (or a pinned fabricated-tail limit), a progressive-page integration test, and the small image-body and hex-name gaps. No case where the change masks or redacts less than main survived.
