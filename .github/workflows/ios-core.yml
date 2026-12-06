@@ -67,7 +67,6 @@ jobs:
         run: scripts/check-ios-core.sh --suite MaskDifferentialTests
 
   ios-slow-redact:
-    if: ${{ github.event_name != 'push' }}
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
