@@ -40,11 +40,13 @@ case "$(uname -s)" in
 esac
 if [ -n "$from_log" ]; then
   # The step that wrote the log already printed it and failed on a nonzero swift test exit. Any
-  # failure in the log still fails here (a failed case or suite, a nonzero failure count, a test
-  # process killed by a signal), so a Tests step that stopped gating, or a failing suite still
-  # counted toward its floor, cannot pass this one.
+  # failure in the log still fails here (a failed case or suite, a nonzero unexpected-failure
+  # count, a test process killed by a signal), so a Tests step that stopped gating, or a failing
+  # suite still counted toward its floor, cannot pass this one. The unexpected count, not the
+  # failure count: the log covers the whole run, where an XCTExpectFailure (RedactionGapTests)
+  # prints "with 1 failure (0 unexpected)" and is not a failure.
   log="$from_log"; status=0
-  if grep -Eq "Test (Case|Suite) '.*' failed|with [1-9][0-9]* failures?|Exited with .*signal code" "$log"; then status=1; fi
+  if grep -Eq "Test (Case|Suite) '.*' failed|\([1-9][0-9]* unexpected\)|Exited with .*signal code" "$log"; then status=1; fi
 else
   filter="${1:-$(floors_filter CheapshotPortableTests "$floors")}"
   log="${TMPDIR:-/tmp}/cheapshot-redact-portable-tests.$$.log"
@@ -65,7 +67,8 @@ counts=$(floors_short "$floors" "$log" "$notes")
 printf '%s\n' "$counts" | sed '$d'
 short=$(printf '%s\n' "$counts" | sed -n '$s/^short://p')
 
-echo "== redact portable tests: exit $status, executed ${executed:-0}, testNoWritableOutcomeWithoutAllThreeGates passed: $gate"
+if [ -n "$from_log" ]; then scope="executed in the whole run"; else scope=executed; fi
+echo "== redact portable tests: exit $status, $scope ${executed:-0}, testNoWritableOutcomeWithoutAllThreeGates passed: $gate"
 [ "$status" -eq 0 ] || { echo "FAIL: swift test exited $status"; exit 1; }
 [ "${executed:-0}" -gt 0 ] || { echo "FAIL: no tests ran"; exit 1; }
 [ -z "$short" ] || { echo "FAIL: suites under their floor:$short"; exit 1; }

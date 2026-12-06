@@ -103,6 +103,13 @@ expect_log fail "a failed suite in the log" "$stub/log"
 make_log redact-portable "$gate" none
 printf "error: Exited with unexpected signal code 6\n" >>"$stub/log"
 expect_log fail "a test process killed by a signal" "$stub/log"
+make_log redact-portable "$gate" none
+printf '\t Executed 3 tests, with 1 failure (1 unexpected) in 1.0 (1.0) seconds\n' >>"$stub/log"
+expect_log fail "an unexpected failure in a summary line" "$stub/log"
+# An XCTExpectFailure elsewhere in the run is an expected failure, not a red run.
+make_log redact-portable "$gate" none
+printf '\t Executed 3 tests, with 1 failure (0 unexpected) in 1.0 (1.0) seconds\n' >>"$stub/log"
+expect_log pass "an expected failure elsewhere in the run" "$stub/log"
 # A class whose name only ends in RedactOutcomeTests does not stand in for the three-gate test.
 make_log redact-portable "-[CheapshotCoreTests.LegacyRedactOutcomeTests testNoWritableOutcomeWithoutAllThreeGates]" none
 expect_log fail "the three-gate test from a look-alike class" "$stub/log"
