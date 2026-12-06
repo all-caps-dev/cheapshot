@@ -18,7 +18,7 @@ No tests were run for this review; it is a read of the code and tests.
 
 ## Correctness risks
 
-1. **A silent rename changes the caller-visible count key.** `Rule.init` rewrites the name (`Rule.swift:63-64`), and `Redactor.replace` stores the count under the rewritten name (`Redactor.swift:333`). A caller that passes `Rule(name: "MY.RULE", ...)` and then reads `report.counts["MY.RULE"]` now gets nil; the count is under `"MY_RULE"`. The existing test at `Tests/CheapshotPortableTests/MarkupDecodeTests.swift:694` already builds `"MY.RULE"` and stays green because it asserts only that the secret is gone, not the key. This is the intended fix, but it is a behaviour change for library callers. Masking is unaffected.
+1. **A silent rename changes the caller-visible count key.** `Rule.init` rewrites the name (`Rule.swift:63-64`), and `Redactor.replace` stores the count under the rewritten name (`Redactor.swift:333`). A caller that passes `Rule(name: "MY.RULE", ...)` and then reads `report.counts["MY.RULE"]` now gets nil; the count is under `"MY_RULE"`. The existing test at `Tests/CheapshotPortableTests/MarkupDecodeTests.swift:694` already builds `"MY.RULE"` but asserts only that the secret is gone, not the key, so it does not catch the change. This is the intended fix, but it is a behaviour change for library callers. Masking is unaffected.
 
 2. **Colliding sanitized names merge report counts.** `Rule.swift:63-64` maps distinct names to the same token: `"A B"` and `"A_B"` both become `"A_B"`, and `Redactor.swift:333` adds both under one key. `RuleFile` rejects duplicates after uppercasing (`RuleFile.swift:186-188`), but the code path has no such guard. The text is still fully redacted; only per-rule attribution is wrong.
 

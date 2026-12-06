@@ -2,13 +2,12 @@
 
 Reviewed commit: `55092af1e1f0c23e2262b5ea60a663bd54e8c7a7`, "Redaction leaks: cookie and Bearer fixes (CHE-472, CHE-473, CHE-474, CHE-475) (#203)", 2026-12-05.
 Scope: advisory only. This is not a pre-push-review and it ships nothing. It reads the squash commit `55092af1`, its parent `4de2e49f`, and the current tree. Line numbers below are at `55092af1`. On the current tree the CHANGELOG entry cited is line 27 (line 25 at `55092af1`), and the source and test files have later commits, so their line numbers differ there.
-Test evidence: `swift build` passed. Filtered runs on the current tree (`6f0ac742`, which includes later commits): `CookieChainTests` 55 tests, 0 failures; `RedactorTests` 38 tests, 0 failures; `GoldenTests` 4 tests, 0 failures; `CookieChainDifferentialTests` 5 tests, 0 failures, with 0 losses in every arm (40,000 strings for the two JSON arms, 60,000 for the three cookie arms), including the `b86e4e0` oracle. The differential run is on the current tree, not `55092af1` alone.
 
 ## Summary
 
 PR #203 closes four leaks: a `$`-led cookie attached to curl's `-b` (CHE-472, `CookieChain.swift:964-970`), a Cookie value that opens with an escaped quote (CHE-473, new `escapedQuoteRanges` at `CookieChain.swift:1041-1062`), JSON cookie values with looser openings (CHE-474, a third `jsonPass` at `CookieChain.swift:466-469` and the loose opener at `:542-577`), and a Bearer token whose tail follows a placeholder (CHE-475, new `BearerTail.swift` and a `Rule(name: "BEARER", ...)` at `Rule.swift:240-241`). The squash also carries review fixes: a linear Bearer scanner, a looser Bearer word boundary, a count take-back for swallowed placeholders (`Redactor.swift:304-314`), and prose guards on the new Bearer rule.
 
-The design is additive by construction. The CookieChain changes union a new reading into the existing readings (`CookieChain.swift:441`, `:456`, `:466-469`), and `union` only merges (`CookieChain.swift:400-410`). The Bearer change adds a rule before the plain BEARER rule (`Rule.swift:240-241` then `:255`); the absorbing rule's span starts at the same `Bearer` and ends at or past the plain rule's span (`BearerTail.swift:37-64`), and the plain rule still runs on the text the absorbing rule leaves. So no path can mask less than the parent. The differential suite on the current tree agrees: 0 losses against every frozen main copy, including `b86e4e0`.
+The design is additive by construction. The CookieChain changes union a new reading into the existing readings (`CookieChain.swift:441`, `:456`, `:466-469`), and `union` only merges (`CookieChain.swift:400-410`). The Bearer change adds a rule before the plain BEARER rule (`Rule.swift:240-241` then `:255`); the absorbing rule's span starts at the same `Bearer` and ends at or past the plain rule's span (`BearerTail.swift:37-64`), and the plain rule still runs on the text the absorbing rule leaves. So no path can mask less than the parent. The differential suite (`CookieChainDifferentialTests`) checks this against frozen main copies, including `b86e4e0`; it was not rerun here.
 
 No fail-open path was found. A Bearer run the new scanner declines is still read by the plain BEARER rule (`Rule.swift:255`), and a Cookie reading that declines adds nothing rather than replacing a range. The one force-unwrap, `typed!` at `Redactor.swift:117`, is reached only when `plainHits` is non-empty, and `typed` is set on the line above (`Redactor.swift:116`).
 
@@ -55,4 +54,4 @@ The tests pin the four named shapes (`CookieChainTests.swift:818`, `:829`, `:115
 
 sound with follow-ups.
 
-The four fixes do what the commit says, every path is additive, and the current tree's differential suite finds no loss against the frozen main copies. The follow-ups are tests for the WS and single-quote limits, a CHANGELOG entry, and two small shape decisions (the escaped-quote leading space and the uppercase-only placeholder).
+The four fixes do what the commit says, and every path is additive. The follow-ups are tests for the WS and single-quote limits, a CHANGELOG entry, and two small shape decisions (the escaped-quote leading space and the uppercase-only placeholder).

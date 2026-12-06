@@ -4,9 +4,9 @@ Advisory review of squash commit `023a5c4d`, merged. Nothing here ships code; no
 file was changed. Read with `git log -p -1 023a5c4d` against the current tree `6f0ac742` (the
 CHE-488/CHE-489 follow-up, #216, changed the RTF reader views and the RTF backstop; the split-view
 functions cited below are unchanged but moved, so every `MarkupDecode.swift` line number is
-`023a5c4d`'s, with the current tree's number in brackets where it differs). The suite ran green on
-the current tree: `swift test --filter MarkupDecodeTests` executed 67 tests with 0 failures; at the
-commit the suite is 59 tests, matching `scripts/test-floors/redaction/MarkupDecodeTests:1`. The test
+`023a5c4d`'s, with the current tree's number in brackets where it differs). In the source, `MarkupDecodeTests`
+has 67 tests on the current tree and 59 at the commit, matching
+`scripts/test-floors/redaction/MarkupDecodeTests:1`. The test
 diff removes no line, so no existing expected output changed. The commit message also lists the
 CHE-289 and CHE-288 commits; those are already on main (`Finder` at MarkupDecode.swift:199,
 `TagScanner` at :222 in the parent), so this diff carries only the CHE-403/CHE-434 parts, and its
@@ -99,7 +99,7 @@ doc comment) is pinned by `testReportCountsAMaskTheWinningViewDrops`
    `rtfView` decodes as text.
 
 6. **Dropping the soft hyphen and decoding `fjlig` can glue a key to a following letter that
-   main's decoded view kept apart, so a key main masked shows (medium).** On main, `shy` and
+   main's decoded view kept apart, so a key main masked shows (high, reproduced).** On main, `shy` and
    `fjlig` were not named references (the commit adds them, MarkupDecode.swift:412), so `&shy;`
    and `&fjlig;` stayed literal in the decoded view, and a raw or numeric soft hyphen stayed as
    U+00AD; every view now drops U+00AD (MarkupDecode.swift:426-437) and writes `fj`. Failure
@@ -108,6 +108,12 @@ doc comment) is pinned by `testReportCountsAMaskTheWinningViewDrops`
    AWS_KEY's trailing `\b` (Sources/CheapshotPortable/Redaction/Rule.swift:196) holds before `&`,
    and masked it; the commit's decoded view reads `...EXAMPLEX`, the `\b` fails, no view masks
    it, and `pass.text` shows the key. `maskCheck` only gates the split views, so nothing catches it.
+   Reproduced on macOS, 2026-12-06, with `cheapshot --text <file.html>` built at `ae53a2e` (the
+   parent of `023a5c4d`) and at `6f0ac742`: `<p>AKIA&#73;OSFODNN7EXAMPLE&shy;X</p>` gives
+   `<p>[AWS_KEY]&shy;X</p>` at the parent and is unchanged on main, key showing;
+   `<p>AKIA&#73;OSFODNN7EXAMPLE&fjlig;</p>` gives `<p>[AWS_KEY]&fjlig;</p>` at the parent and is
+   unchanged on main; the control `<p>AKIA&#73;OSFODNN7EXAMPLE&amp;X</p>` gives `<p>[AWS_KEY]&X</p>`
+   on both. This is a shipped fail-open regression, live on main.
 
 ## Test gaps
 
@@ -199,17 +205,19 @@ doc comment) is pinned by `testReportCountsAMaskTheWinningViewDrops`
 
 ## Verdict
 
-sound with follow-ups
+needs fix (Correctness risk 6); risks 1 to 5 are follow-ups
 
 The split views are additive and gated: every split-view result must pass a backstop, and a failure
 falls back to `pass.text`, the output of the views before the split views, so no split-view path can
 show a secret those views masked unless the backstop is wrong. `pass.text` itself is not always
-main's output: the new soft-hyphen and `fjlig` decoding can unmask a key main's decoded view masked
-(Correctness risk 6), the one regression outside the backstop. The backstop is wrong only in narrow ways: a fragment
+main's output: the new soft-hyphen and `fjlig` decoding unmasks a key main's decoded view masked
+(Correctness risk 6, reproduced on main), the one regression outside the backstop, and it needs a fix:
+a `RedactionGapTests` pin with `XCTExpectFailure(strict: true)` to track it, and a fix such as keeping
+main's decoded view as an extra view (follow-up 7). The backstop is wrong only in narrow ways: a fragment
 under four scalars, a glued word that is a substring of an unrelated shown word, and a bracketed word
 that is not a mask (Correctness risks 1 and 2). The remaining findings are cost and robustness, not
 leaks: a quadratic worst case the timing tests do not pin (risk 3), a per-edit check that can be
 stricter or more lenient than the final check (risk 4), and an RTF backstop that re-parses the output
 as source (risk 5). The new tests pin the intended shapes end to end, the report note, and the Neon
-and Claude bot review cases, and every existing test stays green with no expected output changed.
-None of these is a reason to revert; they are follow-ups.
+and Claude bot review cases, and the test diff changes no existing expected output.
+Risks 1 to 5 are follow-ups, not a reason to revert; risk 6 is a shipped regression and needs the fix above.
