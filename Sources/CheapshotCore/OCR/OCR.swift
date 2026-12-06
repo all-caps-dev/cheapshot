@@ -327,17 +327,24 @@ public enum OCR {
     }
 
     /// The fast recognizer's whole-image boxes: no language correction, no Neural Engine compile,
-    /// never banded. Used only to check a read's coverage; its text never leaves this function
-    /// (it misreads IPs as "192. 168. 42.17", which would slip past redaction).
+    /// never banded. Used only to check a read's coverage (`fastLines` without the text).
+    /// Read lines only, like the read it is compared with: an unread box (CHE-71) at
+    /// `--min-confidence 0` would otherwise count as coverage the read missed.
     static func fastBoxes(image: CGImage, minConfidence: Float, budget: ReadBudget) throws -> [CGRect]? {
+        try fastLines(image: image, minConfidence: minConfidence, budget: budget).map { readLines($0).map(\.bbox) }
+    }
+
+    /// The fast recognizer's whole-image lines, text included. Its text is never output: it
+    /// misreads IPs as "192. 168. 42.17", which would slip past redaction. The one reader of the
+    /// text is the redact engine (CHE-68), which only ever adds paint from it (a rule match, or a
+    /// line the accurate read missed), so a misread can cost a box, never remove one.
+    static func fastLines(image: CGImage, minConfidence: Float, budget: ReadBudget) throws -> [OCRLine]? {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .fast
         request.usesLanguageCorrection = false
         // A failed or timed-out probe is nil, which is thin. A spent read budget is rethrown: the
         // read has run out of time and must fail, not return its first pass late.
-        // Read lines only, like the read it is compared with: an unread box (CHE-71) at
-        // `--min-confidence 0` would otherwise count as coverage the read missed.
-        do { return try readLines(perform(request, on: image, minConfidence: minConfidence, roi: nil, budget: budget)).map(\.bbox) }
+        do { return try perform(request, on: image, minConfidence: minConfidence, roi: nil, budget: budget) }
         catch let f as Failure where f.outOfBudget { throw f }
         catch { return nil }
     }

@@ -29,6 +29,9 @@ public enum OutputNaming {
         public let format: ImageFormat
         /// True when the source type cannot be written (webp and friends, Q4) and this is a PNG instead.
         public let converted: Bool
+        /// True for a PDF's copy (planned only with `pdf: true`): `format` is then the encoding of
+        /// its page pictures, not the container.
+        public var isPDF: Bool { url.pathExtension.lowercased() == "pdf" }
 
         public init(url: URL, format: ImageFormat, converted: Bool) {
             self.url = url
@@ -75,9 +78,12 @@ public enum OutputNaming {
     ///
     /// `naming` is the Q3 pick and is read only here. `sameFolder` says the output folder is the
     /// input's own folder, which is what `.originalUnlessSameFolder` looks at.
+    ///
+    /// `pdf` true makes a `.pdf` name plannable ("Report.PDF" gives "Report-redacted.pdf"); the
+    /// default false keeps PDF an unsupported type for callers that only write images.
     public static func outputName(forInputName name: String, counter: Int? = nil,
                                   naming: OutDirNaming = RedactDefaults.outDirNaming, sameFolder: Bool,
-                                  webP: UnwritableFormatPolicy = RedactDefaults.webP) -> (name: String, output: ImageFormat.Output)? {
+                                  webP: UnwritableFormatPolicy = RedactDefaults.webP, pdf: Bool = false) -> (name: String, output: ImageFormat.Output)? {
         guard !isBadName(name) else { return nil }
         if let counter = counter, counter < 2 { return nil }
 
@@ -89,7 +95,15 @@ public enum OutputNaming {
         guard !stem.isEmpty, !ext.isEmpty else { return nil }
 
         // The Q4 policy lives inside ImageFormat.output, so the name and the encoder always agree.
-        guard let output = ImageFormat.output(forSourceExtension: ext, policy: webP) else { return nil }
+        // A PDF (only when the caller opts in) keeps the .pdf extension (CHE-13, parity plan 4.2):
+        // its copy is a PDF of page pictures, and `format` is the encoding of those pictures (JPEG).
+        let output: ImageFormat.Output
+        if pdf && ext.lowercased() == "pdf" {
+            output = ImageFormat.Output(format: .jpeg, fileExtension: "pdf", converted: false)
+        } else {
+            guard let image = ImageFormat.output(forSourceExtension: ext, policy: webP) else { return nil }
+            output = image
+        }
 
         // Q3: whether this copy keeps the "-redacted" marker.
         let marked: Bool
@@ -346,7 +360,7 @@ public enum OutputNaming {
     private typealias Context = (name: String, folder: URL, sameFolder: Bool, naming: OutDirNaming)
 
     /// The input's name and the context every candidate shares, or why there can be none.
-    private static func prepare(_ input: URL, mode: Mode, naming: OutDirNaming, webP: UnwritableFormatPolicy)
+    private static func prepare(_ input: URL, mode: Mode, naming: OutDirNaming, webP: UnwritableFormatPolicy, pdf: Bool)
         -> Result<Context, FailReason> {
         // Inputs are file URLs made with URL(fileURLWithPath:). The name is read once, here, and
         // nothing below decodes it (rule 22).
@@ -361,16 +375,16 @@ public enum OutputNaming {
         case .beside: effective = .redactedSuffix
         case .outDir: effective = naming
         }
-        guard outputName(forInputName: name, naming: effective, sameFolder: place.sameFolder, webP: webP) != nil else {
+        guard outputName(forInputName: name, naming: effective, sameFolder: place.sameFolder, webP: webP, pdf: pdf) != nil else {
             return .failure(.unsupportedType)
         }
         return .success((name, place.folder, place.sameFolder, effective))
     }
 
     /// The target for one counter (nil for the base name), with the length and escape checks applied.
-    private static func target(_ ctx: Context, counter: Int?, webP: UnwritableFormatPolicy) -> Result<Target, FailReason> {
+    private static func target(_ ctx: Context, counter: Int?, webP: UnwritableFormatPolicy, pdf: Bool) -> Result<Target, FailReason> {
         guard let made = outputName(forInputName: ctx.name, counter: counter, naming: ctx.naming,
-                                    sameFolder: ctx.sameFolder, webP: webP) else {
+                                    sameFolder: ctx.sameFolder, webP: webP, pdf: pdf) else {
             return .failure(.unsupportedType)
         }
         // A name the file system cannot hold is refused here, so a dry run never promises it.
@@ -401,12 +415,12 @@ public enum OutputNaming {
     /// candidate merely because it is about to be tried.
     public static func candidates(for input: URL, mode: Mode, inputs: [URL], claimed: Claims, onClash: ClashPolicy,
                                   naming: OutDirNaming = RedactDefaults.outDirNaming,
-                                  webP: UnwritableFormatPolicy = RedactDefaults.webP) -> Candidates {
+                                  webP: UnwritableFormatPolicy = RedactDefaults.webP, pdf: Bool = false) -> Candidates {
         // Every input of the run, plus the input itself in case the caller left it out.
         let inputKeys = Set((inputs + [input]).map(key))
         var list: [Target] = []
         let stop = decide(input, mode: mode, onClash: onClash, inputKeys: inputKeys, claimed: claimed,
-                          naming: naming, webP: webP, visit: { list.append($0); return false })
+                          naming: naming, webP: webP, pdf: pdf, visit: { list.append($0); return false })
         switch stop {
         case .fail(let reason)?: return .fail(reason)
         case .claimed(let base, let earlier)?: return .claimed(base, by: earlier)
@@ -421,19 +435,19 @@ public enum OutputNaming {
     /// to, in order, until `visit` returns true, and returns nil; or returns why there are none.
     /// Under skip and error `visit` sees only the base name.
     private static func decide(_ input: URL, mode: Mode, onClash: ClashPolicy, inputKeys: Set<String>,
-                               claimed: Claims, naming: OutDirNaming, webP: UnwritableFormatPolicy,
+                               claimed: Claims, naming: OutDirNaming, webP: UnwritableFormatPolicy, pdf: Bool,
                                visit: (Target) -> Bool) -> Stop? {
         let ctx: Context
-        switch prepare(input, mode: mode, naming: naming, webP: webP) {
+        switch prepare(input, mode: mode, naming: naming, webP: webP, pdf: pdf) {
         case .failure(let reason): return .fail(reason)
         case .success(let value): ctx = value
         }
         switch onClash {
         case .suffix:
-            return walk(ctx, inputKeys: inputKeys, claimed: claimed, webP: webP, visit: visit).map { .fail($0) }
+            return walk(ctx, inputKeys: inputKeys, claimed: claimed, webP: webP, pdf: pdf, visit: visit).map { .fail($0) }
         case .skip, .error:
             let base: Target
-            switch target(ctx, counter: nil, webP: webP) {
+            switch target(ctx, counter: nil, webP: webP, pdf: pdf) {
             case .failure(let reason): return .fail(reason)
             case .success(let t): base = t
             }
@@ -452,10 +466,10 @@ public enum OutputNaming {
     /// be made; a counter name that is too long ends the walk quietly, because every later counter is
     /// at least as long.
     private static func walk(_ ctx: Context, inputKeys: Set<String>, claimed: Claims,
-                             webP: UnwritableFormatPolicy, visit: (Target) -> Bool) -> FailReason? {
+                             webP: UnwritableFormatPolicy, pdf: Bool, visit: (Target) -> Bool) -> FailReason? {
         for n in 1...RedactDefaults.maxSuffix {
             let counter: Int? = n == 1 ? nil : n      // the first candidate has no counter, then -2 on
-            switch target(ctx, counter: counter, webP: webP) {
+            switch target(ctx, counter: counter, webP: webP, pdf: pdf) {
             case .failure(.badName) where counter != nil:
                 return nil
             case .failure(let reason):
@@ -481,7 +495,7 @@ public enum OutputNaming {
     ///   row is `skip(existing:)` or `fail(.clash)`.
     public static func plan(inputs: [URL], mode: Mode, onClash: ClashPolicy = RedactDefaults.onClash,
                             naming: OutDirNaming = RedactDefaults.outDirNaming,
-                            webP: UnwritableFormatPolicy = RedactDefaults.webP,
+                            webP: UnwritableFormatPolicy = RedactDefaults.webP, pdf: Bool = false,
                             exists: (URL) -> Bool) -> [Planned] {
         // Built once for the run, not once per input.
         let inputKeys = Set(inputs.map(key))
@@ -492,7 +506,7 @@ public enum OutputNaming {
             var free: Target?
             var taken: Target?        // the first candidate found on disk
             let stop = decide(input, mode: mode, onClash: onClash, inputKeys: inputKeys, claimed: claimed,
-                              naming: naming, webP: webP, visit: { t in
+                              naming: naming, webP: webP, pdf: pdf, visit: { t in
                 guard !exists(t.url) else {
                     if taken == nil { taken = t }
                     return false

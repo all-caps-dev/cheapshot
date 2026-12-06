@@ -29,15 +29,60 @@ public struct CLIIO {
     /// use, and the mode says so. Defaults to nil so a test or embedder never touches the real
     /// pasteboard by accident; only `standard` wires up the general pasteboard.
     public var clipboard: ClipboardSource?
+    /// A stdout write that reports failure instead of raising, for commands that must finish their
+    /// work when stdout is closed or a pipe reader has gone (`redact`, CHE-75 review). nil means
+    /// "use `out`, which cannot fail" (test captures and embedders). `out` itself is unchanged:
+    /// on the standard handles it still raises on a closed descriptor, as before.
+    public var tryOut: ((String) -> Bool)?
+    /// The same for stderr (`redact` runs with SIGPIPE ignored, so `2>&1 | head -1` must not
+    /// raise either). nil means "use `err`". `err` itself is unchanged.
+    public var tryErr: ((String) -> Bool)?
 
     public init(out: @escaping (String) -> Void, err: @escaping (String) -> Void,
                 readStdin: @escaping () -> String, environment: [String: String], home: String,
                 isInteractive: Bool = false, clipboard: ClipboardSource? = nil,
-                readStdinData: (() throws -> Data)? = nil) {
+                readStdinData: (() throws -> Data)? = nil,
+                tryOut: ((String) -> Bool)? = nil, tryErr: ((String) -> Bool)? = nil) {
         self.out = out; self.err = err; self.readStdin = readStdin; self.environment = environment; self.home = home
         self.readStdinData = readStdinData
         self.isInteractive = isInteractive
         self.clipboard = clipboard
+        self.tryOut = tryOut
+        self.tryErr = tryErr
+    }
+
+    /// Writes to stdout through `tryOut` when there is one, else through `out`. False means the
+    /// bytes did not all go out.
+    public func writeOut(_ s: String) -> Bool {
+        guard let tryOut = tryOut else { out(s); return true }
+        return tryOut(s)
+    }
+
+    /// Writes to stderr through `tryErr` when there is one, else through `err`. False means the
+    /// bytes did not all go out.
+    public func writeErr(_ s: String) -> Bool {
+        guard let tryErr = tryErr else { err(s); return true }
+        return tryErr(s)
+    }
+
+    /// A writer on a raw descriptor (stdout or stderr): write(2) in a loop, retrying EINTR. False on any
+    /// error (EBADF for a closed descriptor, EPIPE when the reader has gone and SIGPIPE is
+    /// ignored, ENOSPC). Never raises.
+    public static func descriptorWriter(_ fd: Int32) -> (String) -> Bool {
+        { s in
+            let bytes = Array(s.utf8)
+            var off = 0
+            while off < bytes.count {
+                let n = bytes[off...].withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+                if n < 0 {
+                    if errno == EINTR { continue }
+                    return false
+                }
+                if n == 0 { return false }
+                off += n
+            }
+            return true
+        }
     }
 
     public static var standard: CLIIO {
@@ -50,7 +95,9 @@ public struct CLIIO {
               clipboard: standardClipboard(),
               // readToEnd throws on EBADF or EISDIR where readDataToEndOfFile raises an
               // Objective-C exception and aborts the process.
-              readStdinData: { try FileHandle.standardInput.readToEnd() ?? Data() })
+              readStdinData: { try FileHandle.standardInput.readToEnd() ?? Data() },
+              tryOut: descriptorWriter(STDOUT_FILENO),
+              tryErr: descriptorWriter(STDERR_FILENO))
     }
 
     /// The general pasteboard on macOS, nil elsewhere. Building the wrapper reads nothing:

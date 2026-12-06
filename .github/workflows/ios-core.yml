@@ -44,7 +44,7 @@ jobs:
       - name: iOS check script self-test (fake xcodebuild, proves 0 tests fails)
         run: sh scripts/test-check-ios-core.sh
       - name: Core on iOS
-        run: scripts/check-ios-core.sh --skip OCRBandingTests --skip MaskDifferentialTests
+        run: scripts/check-ios-core.sh --skip OCRBandingTests --skip MaskDifferentialTests --skip RedactLargePageTests
 
   ios-slow-banding:
     runs-on: macos-latest
@@ -65,3 +65,14 @@ jobs:
         run: xcodebuild -version
       - name: MaskDifferentialTests on iOS
         run: scripts/check-ios-core.sh --suite MaskDifferentialTests
+
+  ios-slow-redact:
+    if: ${{ github.event_name != 'push' }}
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Xcode version
+        run: xcodebuild -version
+      - name: RedactLargePageTests on iOS
+        run: scripts/check-ios-core.sh --suite RedactLargePageTests
