@@ -54,8 +54,8 @@ switches let a user narrow it on purpose, which `--all-rules` undoes for the hoo
    stale `plugin/.claude-plugin/plugin.json:4` version 0.1.3, so the tree alone cannot settle
    which release carries it; the changelog does. This is the strongest finding because a 0.1.3
    user with a version 2 rules file and a preset gets a thinner Read than the docs promise.
-   Current tree: fixed; both pages say plugin 0.1.4 (`site/src/content/docs/claude-code.md:205`,
-   `site/src/content/docs/redaction.md:194` at 6f0ac742).
+   Current tree: fixed for the plugin number; both pages say plugin 0.1.4 (`site/src/content/docs/claude-code.md:205`,
+   `site/src/content/docs/redaction.md:194` at 6f0ac742). The "Since 0.6.5" half is still open: the plugin at the v0.6.5 tag was 0.1.3 (see review-PR-71 risk 1).
 
 2. The docs' mcp version boundary is contradicted by the tree's own version label.
    `site/src/content/docs/mcp.md:153` and `site/src/content/docs/claude-code.md:166-167` say
