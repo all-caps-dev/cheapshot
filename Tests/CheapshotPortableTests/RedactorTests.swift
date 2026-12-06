@@ -54,6 +54,29 @@ final class RedactorTests: XCTestCase {
         XCTAssertEqual(Redactor().redact("sid=acct:x \(wide) " + digits).text, "sid=[SECRET] \(wide) [BANK_ACCT]")
     }
 
+    /// CHE-626 item 1: the CHE-607 cue read covered only the session-key rule, so an account
+    /// cue inside any other secret value (`token=acct:x <number>`, `password=`, `api_key: `,
+    /// `Set-Cookie: a=`, `Authorization: `, `--token `) went with that value and the number
+    /// after it showed. Those four SECRET rules now let BANK_ACCT read the text first too.
+    func testAccountCueInsideOtherSecretValuesIsMasked() {
+        let m = GoldenTests.joinMarker
+        let digits = GoldenTests.assemble("1234" + m + "5678")
+        let card = GoldenTests.assemble("411111" + m + "1111111111")
+        for lead in ["token=", "password=", "api_key: ", "Set-Cookie: a=", "Authorization: ", "--token "] {
+            let r = Redactor().redact(lead + "acct:x " + digits)
+            XCTAssertEqual(r.text, lead + "[SECRET] [BANK_ACCT]", lead)
+            XCTAssertEqual(r.report.counts, ["SECRET": 1, "BANK_ACCT": 1], lead)
+            // Over-mask pins: a card keeps its own label; a cue more than 20 characters back,
+            // or on the line before, relabels nothing and leaves a bare number as it was.
+            let c = Redactor().redact(lead + "acct:x " + card)
+            XCTAssertEqual(c.text, lead + "[SECRET] [CARD]", lead)
+            XCTAssertEqual(c.report.counts, ["SECRET": 1, "CARD": 1], lead)
+            XCTAssertEqual(Redactor().redact(lead + "acct:x and later, after a while, " + digits).text,
+                           lead + "[SECRET] and later, after a while, " + digits, lead)
+            XCTAssertEqual(Redactor().redact(lead + "acct:x\n" + digits).text, lead + "[SECRET]\n" + digits, lead)
+        }
+    }
+
     /// CHE-245: a session cookie's name as a plain key, with no Cookie header, is a SECRET key.
     /// The value is low-entropy on purpose, so TOKEN cannot be the rule that catches it.
     func testSessionKeysWithNoCookieHeader() {

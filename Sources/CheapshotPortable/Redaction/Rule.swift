@@ -320,13 +320,17 @@ public struct Rule: Sendable {
         // KEY=value and KEY: value lines (.env files, YAML, JSON, headers, query strings).
         // Only the value goes. The validator drops placeholders, code references such as
         // process.env.X, and values another rule already replaced.
+        // CHE-626 item 1: BANK_ACCT reads the text before these values go, as it does for the
+        // session keys below (CHE-607): a value can hold an account cue (`token=acct:x <number>`).
+        // The same cue read is on the `--flag`, Authorization and Set-Cookie rules.
         Rule(name: "SECRET",      pattern: assignment(#"(?:=>?|:=?)"#),
-             validator: { Validators.secretValue($0) }, replacesCaptureGroup: true, rescansValues: true),
+             validator: { Validators.secretValue($0) }, replacesCaptureGroup: true, rescansValues: true,
+             cueRules: ["BANK_ACCT"]),
         // Long command-line flags with a space instead of "=": `--password X`, `--token X`,
         // `--api-key X`, `--http-password X`. A value that starts with "-" is the next flag.
         Rule(name: "SECRET",
              pattern: #"(?<![\w\-])--(?:[\w\-]{0,20}-)?(?:password|passwd|pass|token|secret|api-?key|access-key|secret-key|auth-token|access-token)[ \t]+(?!-)"# + flagValue,
-             validator: { Validators.secretValue($0) }, replacesCaptureGroup: true),
+             validator: { Validators.secretValue($0) }, replacesCaptureGroup: true, cueRules: ["BANK_ACCT"]),
         // `-p X` only after a command where -p means password, never as a bare flag (`mkdir -p`,
         // `ssh -p 22`). sshpass takes `-p X` or `-pX`; docker, podman and helm registry login
         // take `-p X`. mysql takes only `-pX`: with a space, the next word is the database name.
@@ -348,7 +352,7 @@ public struct Rule: Sendable {
         // Bearer and Basic, which have their own rules above (`token <hex>` is GitHub's form).
         Rule(name: "SECRET",
              pattern: #"\bAuthorization["']?[ \t]*[:=][ \t]*["']?(?:(?!(?:Bearer|Basic)\b)[A-Za-z][\w\-]{0,20}[ \t]+)?([^\s"'`,;]{1,1024})"#,
-             validator: { Validators.secretValue($0) }, replacesCaptureGroup: true),
+             validator: { Validators.secretValue($0) }, replacesCaptureGroup: true, cueRules: ["BANK_ACCT"]),
         // Cookie header: every name=value pair on the line whose value secretValue accepts, so
         // short plain values such as `theme=dark` stay. The rule's own pass is the chained regex
         // it always was (each later pair chained with \G and a ";"), so every rule after it reads
@@ -364,7 +368,7 @@ public struct Rule: Sendable {
         // Set-Cookie: only the first pair is the cookie; the rest are attributes (Path=/).
         Rule(name: "SECRET",
              pattern: #"\bSet-Cookie["']?[ \t]*:[ \t]*["']?[^\s=;,"]{1,256}="# + CookieChain.valuePattern,
-             validator: { Validators.secretValue($0) }, replacesCaptureGroup: true),
+             validator: { Validators.secretValue($0) }, replacesCaptureGroup: true, cueRules: ["BANK_ACCT"]),
         // A session cookie's name as a plain key with no Cookie header (CHE-245): JSON
         // (`"session": "<v>"`), env and query pairs (`sid=<v>`), `PHPSESSID=<v>`. It sits after
         // both Cookie rules: a value it replaced first would read as "already replaced" to the
