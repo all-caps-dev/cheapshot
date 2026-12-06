@@ -6,44 +6,105 @@ extension Ledger {
         URL(fileURLWithPath: home).appendingPathComponent(".claude/cheapshot-ledger")
     }
 
-    /// Written once a real import has happened; its presence is what makes a later migrate a no-op.
+    /// Written once a real import has happened. It lists every directory imported, so a later
+    /// migrate from one of them is a no-op (see ``isMigrated(from:)``).
     public var migrationMarker: URL { url.deletingLastPathComponent().appendingPathComponent("migrated-tsv.json") }
+
+    /// True when the marker lists `dir`. A marker written before CHE-332 holds only `from`, which
+    /// still counts. A marker that cannot be read counts as covering every directory, as the old
+    /// existence-only check did, since importing again could count every row twice.
+    public func isMigrated(from dir: URL) -> Bool {
+        guard FileManager.default.fileExists(atPath: migrationMarker.path) else { return false }
+        guard let sources = markedSources() else { return true }
+        return sources.contains(dir.standardizedFileURL.path)
+    }
+
+    /// The directories the marker lists, or nil when it cannot be read.
+    private func markedSources() -> [String]? {
+        guard let data = try? Data(contentsOf: migrationMarker),
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        var paths = (o["sources"] as? [String]) ?? []
+        if let from = o["from"] as? String, !paths.contains(from) { paths.insert(from, at: 0) }
+        guard !paths.isEmpty else { return nil }
+        return paths.map { URL(fileURLWithPath: $0).standardizedFileURL.path }
+    }
 
     /// Imports every `*.tsv` line (ISO time, mode, inputs, image tokens, text tokens, saved,
     /// redactions) once. Leaves the TSV files in place. Returns the number of lines imported;
     /// 0 when already migrated or when the directory does not exist.
     public func migrate(fromTSVDirectory dir: URL) throws -> Int {
-        guard FileManager.default.fileExists(atPath: dir.path) else { return 0 }
-        guard !FileManager.default.fileExists(atPath: migrationMarker.path) else { return 0 }
-        let files = try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasSuffix(".tsv") }.sorted()
+        try migrateReport(fromTSVDirectory: dir).imported
+    }
+
+    /// What one migrate did. `imported` rows were appended; `alreadyPresent` rows matched rows the
+    /// ledger already held (usually an earlier import that stopped before its marker, but a match
+    /// only means equal fields) and were not added again; `dropped` rows did not parse and were
+    /// skipped.
+    public struct MigrationReport: Equatable {
+        public var imported = 0, alreadyPresent = 0, dropped = 0
+        public init(imported: Int = 0, alreadyPresent: Int = 0, dropped: Int = 0) {
+            self.imported = imported; self.alreadyPresent = alreadyPresent; self.dropped = dropped
+        }
+    }
+
+    public func migrateReport(fromTSVDirectory dir: URL) throws -> MigrationReport {
+        var report = MigrationReport()
+        guard FileManager.default.fileExists(atPath: dir.path) else { return report }
+        guard !isMigrated(from: dir) else { return report }
+        // Skip directories: one named *.tsv used to abort the whole import (CHE-332). Only an entry
+        // that exists and is a directory is skipped; anything else, a dangling symlink included, is
+        // read and throws, so a missing file never ends in a marker that locks it out.
+        let files = try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { name in
+            guard name.hasSuffix(".tsv") else { return false }
+            var isDir: ObjCBool = false
+            let exists = FileManager.default.fileExists(atPath: dir.appendingPathComponent(name).path, isDirectory: &isDir)
+            return !(exists && isDir.boolValue)
+        }.sorted()
 
         // Decode and parse every file before the first append, so a file that fails to decode leaves
-        // ledger.jsonl untouched.
-        // Appending inside the loop left the earlier files' lines in ledger.jsonl when a later file
-        // threw, and the throw skipped the marker, so the rerun after the fix imported those lines
-        // again (CHE-246). The likely culprit is UTF-16LE from Windows PowerShell 5.1, which is still
-        // a throw: only UTF-8 is decoded. Still open (CHE-332): an append that fails part way, or a
-        // marker write that fails after every append, leaves rows with no marker, and the rerun
-        // imports them again.
+        // ledger.jsonl untouched (CHE-246). Only UTF-8 is decoded: a UTF-16 file from Windows
+        // PowerShell 5.1 still throws, and with nothing written the rerun after a fix is clean.
         var entries: [LedgerEntry] = []
         for f in files {
             let body = try Self.readUTF8KeepingBOM(dir.appendingPathComponent(f))
             for c in Self.tsvLines(body) {
-                guard c.count >= 7, let inputs = Int(c[2]), let img = Int(c[3]), let txt = Int(c[4]), let red = Int(c[6]) else { continue }
+                guard c.count >= 7, let inputs = Int(c[2]), let img = Int(c[3]), let txt = Int(c[4]), let red = Int(c[6]) else {
+                    report.dropped += 1
+                    continue
+                }
                 entries.append(LedgerEntry(ts: c[0], mode: c[1], inputs: inputs, imageTokens: img, textTokens: txt, redactions: red))
             }
         }
-        for entry in entries { try append(entry) }
-        let count = entries.count
         // Only a real import gets a marker. Writing one after importing nothing locked out every
         // later `--migrate`, and the 0.4.x files may simply not be there yet the first time a
         // summary is asked for.
-        if count > 0 {
-            let marker: [String: Any] = ["from": dir.path, "count": count, "at": LedgerEntry.now()]
-            try FileManager.default.createDirectory(at: migrationMarker.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try JSONSerialization.data(withJSONObject: marker, options: [.sortedKeys]).write(to: migrationMarker)
+        guard !entries.isEmpty else { return report }
+
+        // CHE-332: an import that stopped part way (a failed append, or a marker write that failed
+        // after every append) left rows with no marker, and the rerun imported them again. With no
+        // marker for this directory, every row the ledger already holds is skipped, counted per row
+        // so two identical TSV rows (two runs in one second) still import as two. A live run with
+        // no --session or --via writes the same keys, so one with the same second and counts as a
+        // not-yet-imported row would be taken as that row (CHANGELOG, known limits).
+        // Keyed on the encoded line, the form the ledger stores (LedgerEntry is not Hashable).
+        func key(_ e: LedgerEntry) throws -> Data { try Ledger.encoder.encode(e) }
+        var present: [Data: Int] = [:]
+        for e in try self.entriesSkippingUndecodable() { present[try key(e), default: 0] += 1 }
+        var fresh: [LedgerEntry] = []
+        for e in entries {
+            let k = try key(e)
+            if let n = present[k], n > 0 { present[k] = n - 1; report.alreadyPresent += 1 } else { fresh.append(e) }
         }
-        return count
+        try append(contentsOf: fresh)
+        report.imported = fresh.count
+
+        var sources = markedSources() ?? []
+        let path = dir.standardizedFileURL.path
+        if !sources.contains(path) { sources.append(path) }
+        let marker: [String: Any] = ["from": path, "sources": sources, "count": entries.count, "at": LedgerEntry.now()]
+        try FileManager.default.createDirectory(at: migrationMarker.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONSerialization.data(withJSONObject: marker, options: [.sortedKeys]).write(to: migrationMarker, options: .atomic)
+        return report
     }
 
     /// Reads a file as UTF-8 with any byte order mark still in the text, so `tsvLines` is the one

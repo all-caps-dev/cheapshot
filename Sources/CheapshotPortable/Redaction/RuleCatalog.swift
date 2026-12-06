@@ -75,7 +75,7 @@ public enum RuleCatalog {
         e("URL_CREDS", .credentials, "Password in a URL", "The user:password part of a URL."),
         e("BEARER", .credentials, "Bearer token", "Bearer tokens after the word Bearer."),
         e("BASIC_AUTH", .credentials, "Basic auth", "HTTP Basic credentials (base64 of user:password)."),
-        e("SECRET", .credentials, "Password or secret value", "Values after password, token, secret and key names; secret flags, cookies and Authorization headers."),
+        e("SECRET", .credentials, "Password or secret value", "Values after password, token, secret and key names, also in prose (the token is <value>); secret flags, cookies and Authorization headers."),
         e("EMAIL", .personal, "Email address", "Email addresses."),
         e("SSN", .personal, "US Social Security number", "US Social Security numbers (123-45-6789)."),
         e("PRODUCT_KEY", .credentials, "Product key", "Windows and Office product keys (five groups of five)."),

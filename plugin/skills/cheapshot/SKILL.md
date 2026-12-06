@@ -17,8 +17,10 @@ The plugin does not ship the binary. Install it once:
 brew install all-caps-dev/tap/cheapshot
 ```
 
-With the plugin installed, a `Read` of a png, jpg, jpeg, webp, gif, or pdf path is intercepted:
-the hook returns the redacted text and one savings line, and the pixels never enter context.
+With the plugin installed, a `Read` of an image or pdf path is intercepted (png, jpg, webp, gif,
+heic, avif, jxl, jp2, tiff, bmp, ico, psd, camera raw and the other types listed under "Known
+limits"; not svg, which Read shows as text): the hook returns the redacted text and one savings
+line, and the pixels never enter context.
 The user can turn that off for a session with `CHEAPSHOT_PASSTHROUGH=1`.
 
 ## Commands
@@ -53,7 +55,7 @@ Settings the user controls (never set or unset them yourself):
 | Variable | Effect |
 |---|---|
 | `CHEAPSHOT_PASSTHROUGH=1` | The Read hook steps aside for the session. |
-| `CHEAPSHOT_STRICT=1` | The Read hook denies the Read on any failure (missing binary or `jq`, a binary error, a PDF over 20 pages with no range) instead of passing the pixels through. A read that runs out of time is denied in place of the yes/no question the user gets without it (on the hook's budget, 30 s for an image and 100 s for a PDF, or a PDF's own Vision timeout; an image's own Vision timeout is denied in both modes). On an image, a broken install or failed OCR run (missing binary or `jq`, a binary error, unreadable output) and a blank read that is not a plain photo (a screenshot still blank after the retry, or a binary that does not report `ocr_status`) are denied with or without it. |
+| `CHEAPSHOT_STRICT=1` | The Read hook denies the Read on any failure (missing binary or `jq`, a binary error, a PDF over 20 pages with no range) instead of passing the pixels through. A read that runs out of time is denied in place of the yes/no question the user gets without it (on the hook's budget, 30 s for an image and 100 s for a PDF, or a PDF's own Vision timeout; an image's own Vision timeout is denied in both modes). On an image, a broken install or failed OCR run (missing binary or `jq`, a binary error, unreadable output) and a blank read that is not a plain photo under one of the ten older image names (a screenshot still blank after the retry, a no-text file under a newer name such as .avif or a camera raw, or a binary that does not report `ocr_status`) are denied with or without it. |
 | `CHEAPSHOT_NO_WARM=1` | The plugin stops reading its small warm-up image in the background at session start and on prompts. The first image read after a pause can then be slow, or refused as out of time. |
 | `CHEAPSHOT_ALLOW_RAW=1` | The MCP tools accept `raw: true` (cheapshot-mcp 0.1.3 or later). |
 | `CHEAPSHOT_RULES=<file>` | Extra redaction rules for runs without `--rules` (the hook, the MCP server); else `rules.json` next to the ledger. A broken named file denies the Read; a broken default file is skipped with a warning. Needs cheapshot 0.6.0. |
@@ -112,8 +114,12 @@ not a hostile agent.
   `cheapshot allow` makes of an image, are re-encoded PNGs with no EXIF, GPS, TIFF Make, Model
   or Software, IPTC, XMP, MakerNote or orientation tag: ImageIO's own eXIf chunk (colour space
   and size) is dropped too. EXIF-rotated photos (iPhone JPEG and HEIC) are turned upright first.
-- The hook intercepts png, jpg, jpeg, webp, gif, heic, heif, tif, tiff, bmp and pdf Reads, the
-  same image types `allow` strips, so a Read of an allowed HEIC is rewritten to its copy.
+- The hook intercepts png, jpg, jpeg, jpe, webp, gif, heic, heif, heics, hif, avif, jxl, jp2,
+  j2k, jpf, jpx, j2c, heifs, avci, mpo, tif, tiff, bmp, ico, icns, psd, tga, exr, pbm, pgm, ppm,
+  hdr, sgi, pict, qtif, the camera raws dng, cr2, cr3, crw, nef, nrw, arw, orf, ori, rw2, raf, pef, srw,
+  sr2, srf, 3fr, erf, mrw, dcr, mos, iiq, rwl, fff, dxo, nefx, axr and raw, dib, dds, ktx, ktx2,
+  astc, atx, pvr, dcm, dicom, pfm, pct, pic, and pdf Reads, the same image types `allow` strips, so a Read of an
+  allowed HEIC is rewritten to its copy. SVG is not intercepted: Read shows it as XML text.
 - The copies are private: `$TMPDIR/cheapshot-allowed` must be a 0700 directory owned by the user
   (`allow` refuses anything else, symlinks included) and each copy is 0600. The hook deletes an
   allow copy as soon as its entry is used or expires, and every hook run removes its own

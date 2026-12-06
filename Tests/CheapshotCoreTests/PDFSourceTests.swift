@@ -167,6 +167,82 @@ final class PDFSourceTests: XCTestCase {
         XCTAssertEqual(p.width, 1224)
     }
 
+    // MARK: - checked OCR per page (CHE-41, CS-10b)
+
+    /// A checked reader for `PDFSource.pages(ocr:)` that runs OCR.checked's real retry decision
+    /// over scripted passes instead of Vision: every pass is timed as cold (10 s) and pass i
+    /// returns `passes[i]` (the last one repeats). The probe finds nothing, so only the empty or
+    /// cold rules can ask for the retry.
+    func scripted(_ passes: [[String]], screenshotLike: Bool = false) -> (CGImage, Float) throws -> OCR.CheckedLayout {
+        var i = 0
+        return { _, _ in
+            var clock = 0.0
+            return try OCR.checked(
+                screenshotLike: screenshotLike,
+                run: {
+                    defer { i += 1 }
+                    let texts = passes[min(i, passes.count - 1)]
+                    return texts.enumerated().map { RenderedLine(n: $0.offset + 1, text: $0.element,
+                                                                 bbox: CGRect(x: 10, y: 10 + 30 * $0.offset, width: 200, height: 20),
+                                                                 confidence: 0.9, fenced: false) }
+                },
+                probe: { [] },
+                now: { defer { clock += 10 }; return clock })
+        }
+    }
+
+    /// The card's acceptance: a scanned page whose cold first pass reads empty is read again,
+    /// the retry's lines are the page, and the page says so.
+    func testColdEmptyScanPageIsRetriedAndReported() throws {
+        let url = try makePDF([.blank])
+        let p = try PDFSource.pages(of: url, range: nil, minConfidence: 0.3,
+                                    ocr: scripted([[], ["Recovered on the warm second pass"]])).pages[0]
+        XCTAssertEqual(p.lane, .scan)
+        XCTAssertEqual(p.lines.map(\.text), ["Recovered on the warm second pass"])
+        XCTAssertEqual(p.ocrStatus, .ok)
+        XCTAssertTrue(p.retried)
+        XCTAssertFalse(p.thin)
+    }
+
+    /// Still empty after the retry: the page reports "empty" with the retry, so a caller can tell
+    /// a failed read from a page with no text.
+    func testScanPageStillEmptyAfterRetryReportsEmpty() throws {
+        let url = try makePDF([.blank])
+        let p = try PDFSource.pages(of: url, range: nil, minConfidence: 0.3, ocr: scripted([[]])).pages[0]
+        XCTAssertEqual(p.lane, .scan)
+        XCTAssertTrue(p.lines.isEmpty)
+        XCTAssertEqual(p.ocrStatus, .empty)
+        XCTAssertTrue(p.retried)
+    }
+
+    /// A text-lane page is judged by the same checked pass, and carries what that pass reported.
+    func testTextLanePageCarriesTheCheckedPass() throws {
+        let url = try makePDF([.text(Self.prose, font: "Helvetica")])
+        let p = try PDFSource.pages(of: url, range: nil, minConfidence: 0.3, ocr: scripted([[], Self.prose])).pages[0]
+        XCTAssertEqual(p.lane, .text)
+        XCTAssertEqual(p.lines.map(\.text), Self.prose, "the layer's lines, not the OCR's")
+        XCTAssertEqual(p.ocrStatus, .ok)
+        XCTAssertTrue(p.retried)
+    }
+
+    /// Real Vision: every page PDFSource reads carries a status. A blank white page is
+    /// screenshot-like, so its empty read is retried and still reports "empty".
+    func testRealReadReportsStatusPerPage() throws {
+        let url = try makePDF([.text(Self.prose, font: "Helvetica"), .blank])
+        let pages = try PDFSource.pages(of: url, range: nil, minConfidence: 0.3).pages
+        XCTAssertEqual(pages[0].ocrStatus, .ok)
+        XCTAssertEqual(pages[1].ocrStatus, .empty)
+        XCTAssertTrue(pages[1].retried, "an empty read of a flat page is always retried")
+    }
+
+    /// A page built by hand, not read, has no status.
+    func testHandBuiltPageHasNoStatus() {
+        let p = PDFPageResult(n: 1, lane: .text, lines: [], width: 1, height: 1)
+        XCTAssertNil(p.ocrStatus)
+        XCTAssertFalse(p.retried)
+        XCTAssertFalse(p.thin)
+    }
+
     func testPageRangeAndValidation() throws {
         let url = try makePDF([.text(["one"], font: "Helvetica"), .text(["two two two two two"], font: "Helvetica"), .text(["three three three three"], font: "Helvetica")])
         let doc = try PDFSource.pages(of: url, range: 2...2, minConfidence: 0.3)

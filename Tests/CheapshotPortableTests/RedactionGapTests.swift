@@ -93,22 +93,56 @@ final class RedactionGapTests: XCTestCase {
         XCTAssertEqual(Redactor().redact("password: \(value). Next").text, "password: [SECRET] Next")
     }
 
-    // Gap 3b, CHE-20's own wording, still open: a value named in prose with no separator after
-    // the keyword ("the token is abc...", no `=`, `:` or lone tab) is not redacted, with or
-    // without the period. SECRET needs a separator after the keyword, and the TOKEN catch-all
-    // needs 20 or more characters with both cases. The period plays no part: each form has its
-    // own strict wrapper, so a fix for one form alone turns that one red. Behaviour is unchanged
-    // until a fix is picked. Confirmed red 2026-11-28.
+    // Gap 3b, fixed for the safe subset (CHE-131): a value named in prose with no separator
+    // after the keyword ("the token is abc...", no `=`, `:` or lone tab) is now redacted, with
+    // or without the period. A SECRET rule takes `<key word> is|was <value>` when the value has
+    // 8 or more characters with a letter and a digit. Letters-only, digits-only and shorter
+    // values after `is` are still kept (a product call, CHE-131); GoldenTests case 70 pins the
+    // prose that must stay.
     func testTokenNamedInProseWithoutSeparatorIsRedacted() {
         let value = Self.assemble("abc123" + Self.m + "xyz")
         // Control: the same value after a separator is caught, with and without the period.
         XCTAssertEqual(Redactor().redact("token: \(value).").text, "token: [SECRET]")
         XCTAssertEqual(Redactor().redact("token: \(value)").text, "token: [SECRET]")
-        for s in ["the token is \(value).", "the token is \(value)"] {
-            XCTExpectFailure("CS-05 gap 3b: a token named in prose with no separator is kept", strict: true) {
-                let out = Redactor().redact(s).text
-                XCTAssertFalse(out.contains(value), "the value should not survive: \(out.debugDescription)")
-            }
+        // The prose form redacts punctuation after the value with it, as the `token:` form does: a
+        // final `.` or `!` can be the value's own last character (CHE-131 second review).
+        XCTAssertEqual(Redactor().redact("the token is \(value).").text, "the token is [SECRET]")
+        XCTAssertEqual(Redactor().redact("the token is \(value)").text, "the token is [SECRET]")
+    }
+
+    // CHE-131 Fable round 6: a quote inside an unquoted prose value no longer ends it, so a quote
+    // in the first 8 characters no longer hides the whole value from the rule, and a late quote
+    // no longer shows the tail. Only a value that opens with a quote stops at a quote, so a
+    // quoted value keeps its closing quote and what follows it (known limit, pinned below).
+    func testProseValueWithEmbeddedQuoteIsRedactedWhole() {
+        let early = Self.assemble("Tr0\"ub" + Self.m + "4dor&3xyz")
+        XCTAssertEqual(Redactor().redact("the password is \(early)").text, "the password is [SECRET]")
+        let apostrophe = Self.assemble("P@ss'w0" + Self.m + "rd123")
+        XCTAssertEqual(Redactor().redact("The password is \(apostrophe)").text, "The password is [SECRET]")
+        let late = Self.assemble("Tr0ub4" + Self.m + "dor")
+        XCTAssertEqual(Redactor().redact("the password is \(late)\"xyz").text, "the password is [SECRET]")
+        let wrapped = Self.assemble("abc123" + Self.m + "xyz9")
+        XCTAssertEqual(Redactor().redact("the token is (\"\(wrapped)\")").text, "the token is [SECRET]")
+        // Quoted: the value stops at its own quote, and a short quoted word is still too short.
+        XCTAssertEqual(Redactor().redact("the password is \"\(late)\"xyz").text, "the password is \"[SECRET]\"xyz")
+        XCTAssertEqual(Redactor().redact("The password is \"hunter2\"").text, "The password is \"hunter2\"")
+        XCTAssertEqual(Redactor().redact("the token is \"valid\".").text, "the token is \"valid\".")
+    }
+
+    // CHE-131 Fable round 6: a key with up to three `_`/`-` suffix parts, a lowercase grouped
+    // recovery code with digits in one group, and prose with an algorithm, a number and a
+    // participle or wrapper punctuation.
+    func testProseRoundSixShapes() {
+        let value = Self.assemble("abc123" + Self.m + "xyz9")
+        XCTAssertEqual(Redactor().redact("API_KEY_PROD_2 is \(value)").text, "API_KEY_PROD_2 is [SECRET]")
+        XCTAssertEqual(Redactor().redact("GITHUB_TOKEN_PROD_EU is \(value)").text, "GITHUB_TOKEN_PROD_EU is [SECRET]")
+        let code = Self.assemble("ux6f-zs" + Self.m + "by-hwgk")
+        XCTAssertEqual(Redactor().redact("The token is \(code)").text, "The token is [SECRET]")
+        for prose in ["The password is SHA-256-hashed.", "The password is AES-256-encrypted.",
+                      "The token is HMAC-SHA256-signed.", "The token is UTF-8-encoded.",
+                      "The token is OAuth2.0-compliant.", "The private key is RSA-2048-bit.",
+                      "The token is (base64url-encoded).", "The token is **base64url**."] {
+            XCTAssertEqual(Redactor().redact(prose).text, prose)
         }
     }
 

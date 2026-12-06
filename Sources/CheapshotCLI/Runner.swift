@@ -257,15 +257,29 @@ public enum CLI {
                 let dir = Ledger.defaultTSVDirectory(home: io.home)
                 // "imported 0" on its own could not tell an earlier migrate from an empty or
                 // missing TSV directory, and only the second is worth retrying after a restore.
-                guard !FileManager.default.fileExists(atPath: l.migrationMarker.path) else {
+                guard !l.isMigrated(from: dir) else {
                     io.out("cheapshot: ledger already migrated from \(dir.path) (marker \(l.migrationMarker.path))\n")
                     return 0
                 }
-                let n = try l.migrate(fromTSVDirectory: dir)
+                let r = try l.migrateReport(fromTSVDirectory: dir)
+                let n = r.imported
                 io.out("cheapshot: imported \(n) ledger line(s) into \(l.url.path)\n")
-                if n == 0 {
-                    let why = FileManager.default.fileExists(atPath: dir.path) ? "no TSV lines found in" : "no TSV directory at"
-                    io.out("cheapshot: \(why) \(dir.path); nothing marked, run --migrate again after restoring them\n")
+                // CHE-332: a rerun after an import that stopped part way finishes it; say what it
+                // skipped. A match only means equal fields, so the line does not claim where it came from.
+                if r.alreadyPresent > 0 {
+                    io.out("cheapshot: \(r.alreadyPresent) line(s) matched lines already in the ledger and were not added again\n")
+                }
+                if r.dropped > 0 {
+                    io.out("cheapshot: \(r.dropped) TSV line(s) did not parse and were skipped\n")
+                }
+                if n == 0 && r.alreadyPresent == 0 {
+                    if r.dropped > 0 {
+                        // Lines were found, none parsed: restoring files would not help.
+                        io.out("cheapshot: no TSV line in \(dir.path) parsed; nothing marked\n")
+                    } else {
+                        let why = FileManager.default.fileExists(atPath: dir.path) ? "no TSV lines found in" : "no TSV directory at"
+                        io.out("cheapshot: \(why) \(dir.path); nothing marked, run --migrate again after restoring them\n")
+                    }
                 }
                 return 0
             }
@@ -322,8 +336,18 @@ public enum CLI {
     }
 
     /// Image types `allow` re-encodes into a metadata-free copy (NOV-117). Anything else (a PDF)
-    /// is allowed as the file itself, as before.
-    static let strippedExtensions: Set<String> = ["png", "jpg", "jpeg", "webp", "gif", "heic", "heif", "tif", "tiff", "bmp"]
+    /// is allowed as the file itself, as before. CHE-464: the same names the Read hook gates
+    /// (`cheapshot-read.sh`), every one an image type ImageIO decodes, so an allowed AVIF, JPEG
+    /// 2000 or camera raw gets the stripped copy too instead of a plain entry the hook refuses.
+    static let strippedExtensions: Set<String> = [
+        "png", "jpg", "jpeg", "jpe", "webp", "gif", "heic", "heif", "heics", "hif", "avif", "jxl",
+        "jp2", "j2k", "tif", "tiff", "bmp", "ico", "icns", "psd", "tga", "exr",
+        "dng", "cr2", "cr3", "nef", "nrw", "arw", "orf", "ori", "rw2", "raf", "pef", "srw",
+        "jpf", "jpx", "j2c", "heifs", "avci", "mpo", "pbm", "pgm", "ppm", "hdr", "sgi", "pict", "qtif",
+        "crw", "sr2", "srf", "3fr", "erf", "mrw", "dcr", "mos", "iiq", "rwl",
+        "dib", "dds", "ktx", "ktx2", "astc", "atx", "pvr", "dcm", "dicom", "pfm", "pct", "pic",
+        "fff", "dxo", "nefx", "axr", "raw",
+    ]
 
     static func runAllow(path: String, io: CLIIO) -> Int32 {
         // #290 item 3: allow is a person's decision. An agent's shell tool has no terminal on stdin,
@@ -665,7 +689,7 @@ public enum CLI {
                 }
             case .image(let read):
                 if read.retried && read.status == .empty {
-                    io.err("cheapshot: \(f): no text found after a retry, though it looks like a screenshot\n")
+                    io.err("cheapshot: \(f): no text found after a retry (a likely OCR failure)\n")
                 }
                 images.add(imageTokens: read.imageTokens, textTokens: read.textTokens, redactions: read.report.total)
                 results.append(imageEntry(read, file: f))
@@ -854,7 +878,7 @@ public enum CLI {
                 }
                 if read.status == .empty {
                     blank = read.retried
-                        ? ("no text found in the file copied to the clipboard after a retry, though it looks like a screenshot (likely a cold start; try again)", 3)
+                        ? ("no text found in the file copied to the clipboard after a retry (likely a cold start; try again)", 3)
                         : ("no text found in the file copied to the clipboard", 1)
                 }
             }
@@ -873,7 +897,7 @@ public enum CLI {
             }
             if read.status == .empty {
                 blank = read.retried
-                    ? ("no text found in the clipboard image after a retry, though it looks like a screenshot (likely a cold start; try again)", 3)
+                    ? ("no text found in the clipboard image after a retry (likely a cold start; try again)", 3)
                     : ("no text found in the clipboard image", 1)
             }
         } else {

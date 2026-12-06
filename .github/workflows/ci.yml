@@ -43,7 +43,9 @@ jobs:
     # Skipped only when `changes` succeeded and found documentation alone. The aggregate `test`
     # job below counts that skip as passing, so `test` stays green on a docs-only PR.
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
-    runs-on: macos-latest
+    # The same runner as the test-slow jobs: MACOS_RUNNER when set, else macos-latest. See the note
+    # above test-slow-banding for what that means while the variable is set.
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.MACOS_RUNNER || '"macos-latest"') }}
     # A hung test or build must not hold the runner for the 6-hour default (CHE-135). The two
     # slowest suites run in the test-slow jobs below (CHE-226): with them, this job took 51 of its 60
     # minutes on main (c890474).
@@ -62,33 +64,33 @@ jobs:
         run: scripts/check-redact-portable-tests.sh
       - name: Universal release build and gate
         run: make build check
+      # brew style needs write access to Homebrew; only a self-hosted runner may skip it (see the script).
       - name: Homebrew formula check
-        run: scripts/check-formula.sh
-      # The only end-to-end proof of mask plus the plugin's Read hook plus the metadata strip, run
-      # on the universal binary just built (audit P1 #7: the script sat unrun, mode 644). Chrome and
-      # jq ship on the macOS runner image; exiftool does not.
-      - name: Mask end to end (render, mask, hook, metadata strip)
         env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-        run: |
-          brew install exiftool
-          scripts/check-mask.sh ./cheapshot
+          CHEAPSHOT_BREW_STYLE_OPTIONAL: ${{ runner.environment == 'self-hosted' }}
+        run: scripts/check-formula.sh
 
   # The banded OCR arms (about 20 minutes) and the mask differential arms (about 12) of the
   # macOS suite, one runner each, beside test-core (CHE-226; the arms are CHE-133), with the same
   # docs-only gate. Two named jobs, not a matrix, so each reports its own check. The script fails
   # the job when fewer tests ran than the floor: `swift test --filter` passes with no tests when
-  # a suite is renamed or compiled out. Skipped tests do not count: the mask floor is 4 because
-  # three of its seven tests skip unless CHEAPSHOT_LARGE_FUZZ=1. Raise a floor with its suite.
-  # Both test-slow jobs run on GitHub's macos-latest unless the repo variable MACOS_RUNNER holds a
-  # JSON label list, for example ["self-hosted","macOS","cheapshot-mini"] for the temporary
-  # self-hosted runners on the mini. Deleting the variable switches them back. Pull requests from
-  # forks always stay on macos-latest, so their code never runs on that Mac. test-core stays on
-  # macos-latest: its mask end-to-end step times out in Vision OCR on the mini (macOS 27).
+  # a suite is renamed or compiled out. Each floor is scripts/test-floors/slow/<Suite> (CHE-389), the
+  # file ios-core.yml's ios-slow jobs read too. Skipped tests do not count: three of the mask
+  # suite's tests skip unless CHEAPSHOT_LARGE_FUZZ=1. Raise a floor with its suite.
+  # Both test-slow jobs and test-core run on GitHub's macos-latest unless the repo variable
+  # MACOS_RUNNER holds a JSON label list, for example ["self-hosted","macOS","cheapshot-mini"] for
+  # the temporary self-hosted runners on the mini. Deleting the variable switches them back.
+  # test-core joined them once its mask end-to-end step moved to test-mask-e2e, which stays on
+  # macos-latest because headless Chrome needs a GUI session the mini's runners do not have.
+  # The runs-on expression keeps pull requests from forks on macos-latest, but only while the
+  # fork leaves it alone: a pull_request run uses the PR's own copy of this file, so a fork can
+  # name any runner label (CHE-485). What keeps fork code off the mini is repo settings this file
+  # cannot show: Actions approval for pull requests from outside contributors, which runners are
+  # registered to the repo, and whether MACOS_RUNNER is set.
   # While the variable is set:
-  # - A green `test` mixes two OS builds: test-core ran on macos-latest, these two suites ran on
-  #   the mini's macOS (27), so a banding or mask regression that shows only on macos-latest's
-  #   Vision can pass.
+  # - A green `test` ran every ci.yml macOS test but the mask end-to-end check on the mini's
+  #   macOS (27) only, so a regression that shows only on macos-latest's Vision or toolchain can
+  #   pass; test-mask-e2e, ios-core.yml and release.yml still run on GitHub's hosted Mac.
   # - The mini's three runners are persistent (not --ephemeral), share one OS user and run at the
   #   same time. A job from any branch in this repo can change a job running now on another
   #   runner (its _work checkout or build products), leave code that keeps running between jobs
@@ -105,7 +107,7 @@ jobs:
       - name: Swift version
         run: swift --version
       - name: OCRBandingTests
-        run: scripts/run-slow-suite.sh OCRBandingTests 9
+        run: scripts/run-slow-suite.sh OCRBandingTests
 
   test-slow-mask:
     needs: changes
@@ -117,15 +119,37 @@ jobs:
       - name: Swift version
         run: swift --version
       - name: MaskDifferentialTests
-        run: scripts/run-slow-suite.sh MaskDifferentialTests 4
+        run: scripts/run-slow-suite.sh MaskDifferentialTests
 
-  # The one check that says every macOS test job passed (CHE-226): green only when test-core and
-  # each test-slow job succeeded, or skipped on a docs-only pull request. always() keeps it running
-  # when one of them fails or is cancelled, so it reports a failure instead of a skip, which GitHub
-  # would show as Success. scripts/ci-test-gate.sh decides; scripts/check-workflows.sh keeps this
+  # The only end-to-end proof of mask plus the plugin's Read hook plus the metadata strip, run on
+  # a universal binary built here (audit P1 #7: the script sat unrun, mode 644). Always GitHub's
+  # macos-latest, never MACOS_RUNNER: check-mask.sh renders its page in headless Chrome, and Chrome
+  # crashes on the mini's runners, which run as a LaunchDaemon with no GUI session. Chrome and jq
+  # ship on GitHub's macOS runner image; exiftool does not. Same docs-only gate as test-core; the
+  # `test` job below needs it.
+  test-mask-e2e:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Universal release build
+        run: make build
+      - name: Install exiftool
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: brew install exiftool
+      - name: Mask end to end (render, mask, hook, metadata strip)
+        run: scripts/check-mask.sh ./cheapshot
+
+  # The one check that says every macOS test job passed (CHE-226): green only when test-core,
+  # test-mask-e2e and each test-slow job succeeded, or skipped on a docs-only pull request.
+  # always() keeps it running when one of them fails or is cancelled, so it reports a failure
+  # instead of a skip, which GitHub would show as Success. scripts/ci-test-gate.sh decides; scripts/check-workflows.sh keeps this
   # job's needs and the test jobs the same.
   test:
-    needs: [changes, test-core, test-slow-banding, test-slow-mask]
+    needs: [changes, test-core, test-mask-e2e, test-slow-banding, test-slow-mask]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -202,7 +226,7 @@ jobs:
   # (CHE-251) the way CHE-226 split the slow macOS suites: about 21 minutes of fuzz on Windows since
   # CHE-180, against windows-core's 30-minute limit. Gating like the floors step it came from; like
   # windows-core it is not part of the required test check. run-slow-suite.sh fails unless at least
-  # 4 tests ran, skipped tests not counted.
+  # 5 tests ran, skipped tests not counted.
   windows-cookie-fuzz:
     runs-on: windows-latest
     # Once about 24 minutes in all (toolchain, build, fuzz); a slower live chain later ran it past
@@ -225,9 +249,9 @@ jobs:
           swift-build: 6.4.3-RELEASE
       - name: Swift version
         run: swift --version
-      - name: Cookie differential fuzz (CookieChainDifferentialTests, floor 4)
+      - name: Cookie differential fuzz (CookieChainDifferentialTests, floor 5)
         shell: bash
-        run: scripts/run-slow-suite.sh CookieChainDifferentialTests 4 CheapshotPortableTests
+        run: scripts/run-slow-suite.sh CookieChainDifferentialTests 5 CheapshotPortableTests
 
   checks:
     runs-on: ubuntu-latest
