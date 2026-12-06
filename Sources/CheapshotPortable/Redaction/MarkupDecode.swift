@@ -1051,20 +1051,34 @@ extension Redactor {
             // views' masks, so a result can mask a line a reader view read whole in pieces
             // instead (`IOSF` and `ODNN` alone where the output showed `ODNNAKIA`); against that
             // output the pieces are words it still had, and only what the views before it masked
-            // stays hidden. Each word such a result shows must still be somewhere in the text the
-            // output shows, so it reveals nothing the output hid.
+            // stays hidden. Each word such a result shows must still be in the text the output
+            // shows, whole or glued from its words, so it reveals no letter the output hid.
             let early = pass.beforeReaders
             let fallback = early.text == pass.text ? nil
                 : Self.maskCheck(before: [early.text, MarkupDecode.rtfText(early.text),
                                           MarkupDecode.rtfText(early.text, separated: true)],
                                  source: sourceViews, hidden: early.hidden)
-            let shownText = Self.unmaskedRuns(pass.text).joined(separator: " ")
+            // A word passes when the output shows it whole (one set lookup), shows it inside a
+            // word (`AKIA` in `AKIAAKIA`), or shows the words the joined view glued it from
+            // (`1ODNNODNNx...` from `1`, `ODNN` and `ODNNx`). Each distinct word is answered once,
+            // so only words the output does not show whole scan its text.
+            let shownList = Self.unmaskedRuns(pass.text)
+            let shownWords = Set(shownList)
+            let shownText = shownList.joined(separator: " ")
+            let longest = shownWords.map { $0.unicodeScalars.count }.max() ?? 0
+            var answers: [String: Bool] = [:]
+            func shows(_ word: String) -> Bool {
+                if word.unicodeScalars.count < 4 || shownWords.contains(word) { return true }
+                if let known = answers[word] { return known }
+                let r = shownText.contains(word) || Self.isGlued(word, from: shownWords, maxLength: longest)
+                answers[word] = r
+                return r
+            }
             let check: ([String]) -> [Bool] = { texts in
                 let a = full(texts)
                 guard let fallback else { return a }
                 return zip(texts, zip(a, fallback(texts))).map { text, r in
-                    r.0 || (r.1 && Self.unmaskedRuns(text).allSatisfy { word in
-                        word.unicodeScalars.count < 4 || shownText.contains(word) })
+                    r.0 || (r.1 && Self.unmaskedRuns(text).allSatisfy(shows))
                 }
             }
             for accept in [nil, check] {
@@ -1125,17 +1139,35 @@ extension Redactor {
         maskCheck(before: before, source: source, hidden: hidden)([text])[0]
     }
 
-    /// ``showsNothingMasked(_:before:source:hidden:)`` with its texts read once, for checking many
-    /// texts against the same views: the split views check each edit's own stretch with it when
-    /// the whole result fails (Claude bot review of #212). Each call answers a batch with one scan
-    /// of the views, so a pass with many edits stays linear.
-    /// The words of `text` outside its `[NAME]` masks: runs of letters and digits.
+    /// A mask as ``maskCheck(before:source:hidden:)`` reads one: `[NAME]`, the name in capitals,
+    /// digits, `_` and `-`.
+    static let maskPattern = #"\[[A-Z0-9_-]+\]"#
+
+    /// The words of `text` outside its masks: runs of letters and digits.
     static func unmaskedRuns(_ text: String) -> [String] {
-        let bare = text.replacingOccurrences(of: #"\[[A-Z][A-Z0-9_]*\]"#, with: " ", options: .regularExpression)
+        let bare = text.replacingOccurrences(of: maskPattern, with: " ", options: .regularExpression)
         return bare.unicodeScalars.split { !($0.properties.isAlphabetic || $0.properties.numericType != nil) }
             .map { String(String.UnicodeScalarView($0)) }
     }
 
+    /// Whether `word` splits into words of `words`, each `maxLength` scalars or fewer: a run the
+    /// joined view glued from shown words, in any order (`1ODNNODNNx...` from `1`, `ODNN` and
+    /// `ODNNx`). Linear in the word times `maxLength`.
+    static func isGlued(_ word: String, from words: Set<String>, maxLength: Int) -> Bool {
+        let s = Array(word.unicodeScalars)
+        var reach = [Bool](repeating: false, count: s.count + 1)
+        reach[0] = true
+        for i in 0..<s.count where reach[i] {
+            for j in (i + 1)...min(s.count, i + maxLength) where !reach[j]
+                && words.contains(String(String.UnicodeScalarView(s[i..<j]))) { reach[j] = true }
+        }
+        return reach[s.count]
+    }
+
+    /// ``showsNothingMasked(_:before:source:hidden:)`` with its texts read once, for checking many
+    /// texts against the same views: the split views check each edit's own stretch with it when
+    /// the whole result fails (Claude bot review of #212). Each call answers a batch with one scan
+    /// of the views, so a pass with many edits stays linear.
     static func maskCheck(before: [String], source: [String] = [],
                           hidden: [[Unicode.Scalar]] = []) -> ([String]) -> [Bool] {
         func isWord(_ c: Unicode.Scalar) -> Bool { c.properties.isAlphabetic || c.properties.numericType != nil }

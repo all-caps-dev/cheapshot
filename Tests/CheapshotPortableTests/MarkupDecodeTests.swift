@@ -688,8 +688,6 @@ final class MarkupDecodeTests: XCTestCase {
         XCTAssertEqual(segs.segments.count, 3)
     }
 
-    /// Nothing hidden reads exactly as before: footnote and comment text with formatting inside,
-    /// and no key, leave the output unchanged.
     /// Pre-push review: a mask from the separated view reaches the reader view without being
     /// aligned again, so the bookmark still moves and the key split by it is masked, as on main.
     func testRTFReaderViewKeepsSeparatedMasksWithoutAligning() {
@@ -710,6 +708,8 @@ final class MarkupDecodeTests: XCTestCase {
         for fragment in ["AKIA", "IOSF", Self.body] { XCTAssertFalse(r.text.contains(fragment), r.text) }
     }
 
+    /// Nothing hidden reads exactly as before: footnote and comment text with formatting inside,
+    /// and no key, leave the output unchanged.
     func testRTFFootnoteAndCommentWithoutAKeyStayUnchanged() {
         for src in [
             "{\\rtf1\\ansi {\\footnote see {\\b page} 4}x\\par}",
@@ -743,6 +743,9 @@ final class MarkupDecodeTests: XCTestCase {
             ("{\\rtf1\\ansi {\\*\\annotation \\pard AKIAIOSF{\\b AKIA}}{\\*\\bkmkstart _GoBack}{\\*\\bkmkend _GoBack}AKIAIOSF{\\*\\annotation \\pard AKIAIOSF{\\b ODNN7EXAMPLE}}{\\*\\annotation \\pard x{\\b x}}\\par}",
              ["AKIA", "IOSF", "ODNN", "7EXAMPLE"]),
             ("{\\rtf1\\ansi {\\footnote AKIAIOSFAKIAIOSF{\\i IOSF}}{\\*\\bkmkstart _GoBack}{\\*\\bkmkend _GoBack}{\\footnote AKIAIOSFAKIA{\\i AKIAIOSF}}{\\b AKIAIOSF}{\\*\\annotation \\pard ODNN7EXAMPLE{\\b IOSF}}{\\*\\bkmkstart _GoBack}{\\*\\bkmkend _GoBack}{\\*\\bkmkstart _GoBack}{\\*\\bkmkend _GoBack}{\\*\\annotation \\pard ODNN{\\b AKIA}}\\par}",
+             ["7EXAMPLE"]),
+            // The joined view glues shown words into one run here (`1ODNNODNNxAKIAIOSF`).
+            ("{\\rtf1\\ansi \\par {\\*\\atrfstart 1}AKIAIOSFODNN7EXAMPLE{\\*\\atrfend 1}{\\b ODNN}{\\*\\annotation \\pard ODNN{\\b x}}{\\*\\bkmkend AKIAIOSF}{\\footnote AKIAODNN{\\i ODNN7EXAMPLE}}{\\*\\bkmkstart _GoBack}{\\*\\bkmkend _GoBack}{\\*\\bkmkstart xODNN7EXAMPLE}\\par}",
              ["7EXAMPLE"]),
         ]
         for (src, hidden) in cases {
