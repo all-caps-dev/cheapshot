@@ -66,7 +66,7 @@ ruby -ryaml -e '
     bad << "changes: must not continue on error (test runs when changes fails)" if ch.key?("continue-on-error")
   end
   bad << "ios-core: runs from ios-core.yml now, not ci.yml (CHE-182)" if y.dig("jobs", "ios-core")
-  # The Catalyst guard needs no Xcode, so it stays on every PR now that ios-core runs after merge.
+  # The Catalyst guard needs no Xcode, so it stays on every PR now that ios-core runs only daily and by hand.
   ck = (y.dig("jobs", "checks", "steps") || []).map { |s| s["run"].to_s.strip }
   bad << "checks: must run scripts/check-no-canimport-appkit.sh" unless ck.include?("scripts/check-no-canimport-appkit.sh")
   { "test-core" => nil, "windows-core" => "bash" }.each do |job, shell|
@@ -313,7 +313,8 @@ echo "$mac" | grep -q 'STUB_SWIFT test --filter .*CookieChainDifferential' || { 
 echo "$mac" | grep -Eq 'CookieChainDifferentialTests: ran 0, floor ([3-9]|[1-9][0-9]+)$' || { echo "$p: on macOS CookieChainDifferentialTests must keep a floor of at least 3"; exit 1; }
 echo "$win" | grep -q 'STUB_SWIFT test --filter' || { echo "$p: the Windows stub run never reached swift test"; exit 1; }
 if echo "$win" | grep -q 'CookieChainDifferential'; then echo "$p: on Windows CookieChainDifferential must be left to windows-cookie-fuzz"; exit 1; fi
-# CHE-182: ios-core runs after merge, daily and by hand, never on pull requests. Its one test run
+# CHE-182: ios-core never runs on pull requests; since CHE-496 it runs daily and by hand only, not on
+# push to main (each push run held a hosted Mac runner the PR queue needed). Its one test run
 # outgrew the timeout, so it is split like ci.yml's test-slow jobs: ios-core skips the slow suites,
 # and each ios-slow-* job runs one of them against its floor file, the same suites as ci.yml's test-slow
 # jobs, so none drops out of the iOS run or runs twice.
@@ -324,10 +325,12 @@ ruby -ryaml -e '
   ci = YAML.load_file(ARGV[1])
   on = y["on"] || y[true]
   bad = []
-  bad << "must not run on pull_request" if on.key?("pull_request") || on.key?("pull_request_target")
-  bad << "must run on push to main" unless on.dig("push", "branches") == ["main"]
+  # CHE-496: an allowlist, not a list of refused triggers, so push, pull_request, merge_group,
+  # workflow_run and the rest cannot bring back a macOS run per PR or merge.
+  got = on.is_a?(Hash) ? on.keys.map(&:to_s).sort.join(", ") : on.inspect
+  on = {} unless on.is_a?(Hash)
+  bad << "triggers must be exactly schedule and workflow_dispatch, never push or pull_request (CHE-496: daily and by hand only; got #{got})" unless on.keys.map(&:to_s).sort == ["schedule", "workflow_dispatch"]
   bad << "needs a schedule" unless on["schedule"].is_a?(Array) && !on["schedule"].empty?
-  bad << "needs workflow_dispatch" unless on.key?("workflow_dispatch")
   jobs = y["jobs"] || {}
   jobs.each do |name, j|
     t = j["timeout-minutes"]
@@ -352,8 +355,8 @@ ruby -ryaml -e '
     sm = st.size == 1 && st[0]["run"].to_s.strip.match(/\Ascripts\/check-ios-core\.sh --suite ([A-Za-z0-9_]+)\z/)
     if sm then suites << sm[1] else bad << "#{name}: needs exactly one step that runs exactly scripts/check-ios-core.sh --suite <Suite>, with its floor in scripts/test-floors/slow/<Suite>" end
     st.each { |s| bad << "#{name}: the check-ios-core.sh step must gate (no continue-on-error, no if:)" if s.key?("if") || (s.key?("continue-on-error") && s["continue-on-error"] != false) }
-    # PR #113 review: a job-level if: false would drop the suite from iOS while ios-core still skips it.
-    bad << "#{name}: job if: must be absent or exactly ${{ github.event_name != \x27push\x27 }}" if jobs[name].key?("if") && jobs[name]["if"] != "${{ github.event_name != \x27push\x27 }}"
+    # PR #113 review: a job-level if: would drop the suite from iOS while ios-core still skips it.
+    bad << "#{name}: job must not set if:" if jobs[name].key?("if")
     bad << "#{name}: job must not set continue-on-error" if jobs[name].key?("continue-on-error") && jobs[name]["continue-on-error"] != false
   end
   bad << "ios-slow-*: each suite once" unless suites.uniq.size == suites.size

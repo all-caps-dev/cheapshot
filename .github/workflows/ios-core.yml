@@ -1,33 +1,21 @@
 name: iOS core
 
 # CheapshotCore on iOS: build for device and Simulator, run the Core tests on a Simulator.
-# Moved out of ci.yml and off pull requests (CHE-182): it runs after merges to main (only the
-# newest pending one is kept, see concurrency below), once a day, and by hand. An iOS break shows up after merge, as a failed run here; GitHub's default
-# notification for a failed scheduled run goes to whoever last changed the cron line.
+# Moved out of ci.yml and off pull requests (CHE-182). Since CHE-496 it runs once a day and by
+# hand only, not on every push to main: each push run held a hosted macOS runner for about 35
+# minutes (358 runner-minutes on 2026-12-05 alone) that pull request CI needed, and the job gates
+# nothing. A failed scheduled run tests only the tip of main, so it does not name the commit
+# that broke it. To bisect, push a temporary branch at each candidate commit and dispatch on it
+# (workflow_dispatch takes a branch or tag, not a SHA). Until the 5 Simulator failures in CHE-497 are
+# fixed every daily run is red, so a new iOS break looks the same as the old ones. GitHub's
+# default notification for a failed scheduled run goes to whoever last changed the cron line.
+# Run it by hand (workflow_dispatch) to check a change that touches iOS before or after merge.
 on:
-  push:
-    branches: [main]
-    # Skip site-only merges, except the site docs pages that `swift test` reads
-    # (testRepoTextSweep). Later patterns win, so the last line re-includes them.
-    paths:
-      - '**'
-      - '!site/**'
-      - 'site/src/content/docs/**.md'
   schedule:
     # 10:17 UTC daily (5:17am EST): off the top of the hour, when GitHub queues scheduled runs,
     # and before the day's pushes start. Scheduled runs use the default branch.
     - cron: '17 10 * * *'
   workflow_dispatch:
-
-# Push runs share one group per branch; schedule and workflow_dispatch runs get a group of their
-# own (the run id), so they never wait or drop. ios-core gates nothing, and each 35-minute run held
-# a macOS runner that pull request CI needed, so a burst of merges queued one run per merge.
-# cancel-in-progress is false: a running job finishes, and only the newest pending run is kept.
-# Trade-off: a middle merge whose run was dropped shows grey, not red or green, and has no iOS
-# result of its own; an iOS break shows red on the next run's commit, which may be a later merge.
-concurrency:
-  group: ios-core-${{ github.event_name == 'push' && github.ref || github.run_id }}
-  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -40,8 +28,7 @@ permissions:
 # scripts/check-workflows.sh keeps the --skip list, the ios-slow-* suites and ci.yml's test-slow
 # suites the same.
 #
-# The ios-slow-* jobs run daily and by hand, not on every merge: merges land in bursts, and three
-# Mac runners per merge would queue behind pull request CI. ci.yml runs the same suites on macOS
+# Like ios-core, the ios-slow-* jobs run daily and by hand. ci.yml runs the same suites on macOS
 # on every pull request, so an iOS-only break in them shows up within a day.
 jobs:
   ios-core:
@@ -60,7 +47,6 @@ jobs:
         run: scripts/check-ios-core.sh --skip OCRBandingTests --skip MaskDifferentialTests
 
   ios-slow-banding:
-    if: ${{ github.event_name != 'push' }}
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
@@ -71,7 +57,6 @@ jobs:
         run: scripts/check-ios-core.sh --suite OCRBandingTests
 
   ios-slow-mask:
-    if: ${{ github.event_name != 'push' }}
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
