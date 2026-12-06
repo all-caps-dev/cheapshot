@@ -40,11 +40,12 @@ case "$(uname -s)" in
 esac
 if [ -n "$from_log" ]; then
   # The step that wrote the log already printed it and failed on a nonzero swift test exit. Any
-  # failure in the log still fails here (a failed case or suite, a nonzero unexpected-failure
-  # count, a test process killed by a signal), so a Tests step that stopped gating, or a failing
-  # suite still counted toward its floor, cannot pass this one. The unexpected count, not the
-  # failure count: the log covers the whole run, where an XCTExpectFailure (RedactionGapTests)
-  # prints "with 1 failure (0 unexpected)" and is not a failure.
+  # failure in the log still fails here, so a Tests step that stopped gating, or a failing suite
+  # still counted toward its floor, cannot pass this one. The gate is the "Test Case '...' failed"
+  # and "Test Suite '...' failed" lines: every assertion failure, and a failed class setUp, prints
+  # one. The "(N unexpected)" count (thrown errors) and a signal exit are backstops. The plain
+  # failure count is not used: the log covers the whole run, where an XCTExpectFailure
+  # (RedactionGapTests) adds to it without failing the test.
   log="$from_log"; status=0
   if grep -Eq "Test (Case|Suite) '.*' failed|\([1-9][0-9]* unexpected\)|Exited with .*signal code" "$log"; then status=1; fi
 else

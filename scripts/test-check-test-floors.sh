@@ -106,10 +106,12 @@ expect_log fail "a test process killed by a signal" "$stub/log"
 make_log redact-portable "$gate" none
 printf '\t Executed 3 tests, with 1 failure (1 unexpected) in 1.0 (1.0) seconds\n' >>"$stub/log"
 expect_log fail "an unexpected failure in a summary line" "$stub/log"
-# An XCTExpectFailure elsewhere in the run is an expected failure, not a red run.
+# An XCTExpectFailure elsewhere in the run counts in the failure total but prints no failed-case
+# line, so it passes. An ordinary assertion failure prints the same summary plus a failed-case
+# line, which the "a failed test case in the log" case above already fails on.
 make_log redact-portable "$gate" none
 printf '\t Executed 3 tests, with 1 failure (0 unexpected) in 1.0 (1.0) seconds\n' >>"$stub/log"
-expect_log pass "an expected failure elsewhere in the run" "$stub/log"
+expect_log pass "an expected failure (summary count, no failed-case line)" "$stub/log"
 # A class whose name only ends in RedactOutcomeTests does not stand in for the three-gate test.
 make_log redact-portable "-[CheapshotCoreTests.LegacyRedactOutcomeTests testNoWritableOutcomeWithoutAllThreeGates]" none
 expect_log fail "the three-gate test from a look-alike class" "$stub/log"
