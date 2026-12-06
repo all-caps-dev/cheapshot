@@ -33,7 +33,9 @@ rule are in `Sources/CheapshotPortable/Redaction/CookieChain.swift:104-115`,
 `Sources/CheapshotPortable/Redaction/Redactor.swift:69-145`.
 
 The risks below are version-attribution and wording problems in the docs, not live redaction
-leaks. The code at ec87c127 widens redaction relative to main on every path the PR documents.
+leaks. The PR changes no code, so ec87c127 carries its parent's code. Relative to v0.6.0, the
+CS-05 fixes and `--all-rules` in the hook and cheapshot-mcp widen redaction; rules v2 presets and
+switches let a user narrow it on purpose, which `--all-rules` undoes for the hook and MCP paths.
 
 ## Correctness risks
 
@@ -131,11 +133,13 @@ leaks. The code at ec87c127 widens redaction relative to main on every path the 
    `ok`" at `site/src/content/docs/use.md:229` is contradicted by those tests; that is risk 4, a
    docs wording fix, and no further test is needed.
 
-5. No test asserts a `chmod` hint for the symlink or foreign-owner refusal.
+5. Narrowed in the Neon review: the code is right to give no `chmod` hint for the symlink or
+   foreign-owner refusal (`Sources/CheapshotCLI/Runner.swift:331-332`), so a test asserting one
+   would fail on correct code, and risk 3 is a docs wording fix like risk 4. The real gap is that
+   the actual refusal messages are not asserted:
    `Tests/CheapshotCLITests/MaskTests.swift:302-323` asserts the symlink is refused and nothing is
    written, but not the message; `:327-353` asserts the `chmod 700` hint for the mode case only.
-   The docs' blanket claim at `site/src/content/docs/use.md:225-226` is untested for the other
-   cases, so risk 3 shipped. Current tree: the symlink message is now asserted via `allow`
+   Current tree: the symlink message is now asserted via `allow`
    (`Tests/CheapshotCLITests/StripMetadataTests.swift:306` at 6f0ac742); the foreign-owner
    message is not.
 
