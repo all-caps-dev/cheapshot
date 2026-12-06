@@ -80,6 +80,34 @@ make_log redact-portable "RedactOutcomeTests.testOther" none; expect fail "the t
 make_log redact-portable "$gate" BlankCheckTests:skip
 expect fail "a skipped test counted toward a floor" $p
 
+# --log (macOS test-core): the same checks against a saved swift test log, with no swift test of
+# its own. The stub swift exits 1 here, so a run that called it would fail every case.
+expect_log() {
+  if STUB_LOG=/dev/null STUB_EXIT=1 PATH="$stub:$PATH" sh $p --log "$3" >"$stub/out" 2>&1; then got=pass; else got=fail; fi
+  [ "$got" = "$1" ] || { echo "FAIL: --log $2: want $1, got $got"; sed 's/^/    /' "$stub/out" | tail -n 5; fail=1; }
+}
+make_log redact-portable "$gate" none;                        expect_log pass "every suite at its floor" "$stub/log"
+make_log redact-portable "$gate" FlatPDFWriterTests:drop;     expect_log fail "a whole suite missing" "$stub/log"
+make_log redact-portable "$gate" OutputNamingTests:-1;        expect_log fail "a suite one under its floor" "$stub/log"
+make_log redact-portable "RedactOutcomeTests.testOther" none; expect_log fail "the three-gate test did not pass" "$stub/log"
+make_log redact-portable "$gate" BlankCheckTests:skip;        expect_log fail "a skipped test counted toward a floor" "$stub/log"
+expect_log fail "no log file" "$stub/no-such.log"
+: >"$stub/empty.log"; expect_log fail "an empty log" "$stub/empty.log"
+# A failed test case fails --log even when every suite reaches its floor (failed suites still count).
+make_log redact-portable "$gate" none
+printf "Test Case '-[CheapshotPortableTests.BlankCheckTests testBlank]' failed (0.001 seconds).\n" >>"$stub/log"
+expect_log fail "a failed test case in the log" "$stub/log"
+# A class whose name only ends in RedactOutcomeTests does not stand in for the three-gate test.
+make_log redact-portable "-[CheapshotCoreTests.LegacyRedactOutcomeTests testNoWritableOutcomeWithoutAllThreeGates]" none
+expect_log fail "the three-gate test from a look-alike class" "$stub/log"
+# A relative --log path is read from the caller's directory.
+make_log redact-portable "$gate" none
+if (cd "$stub" && STUB_LOG=/dev/null STUB_EXIT=1 PATH="$stub:$PATH" sh "$OLDPWD/$p" --log log >"$stub/out" 2>&1); then :; else echo "FAIL: --log with a relative path"; sed 's/^/    /' "$stub/out" | tail -n 5; fail=1; fi
+if STUB_LOG=/dev/null PATH="$stub:$PATH" sh $p --log >"$stub/out" 2>&1; then echo "FAIL: --log with no file passed"; fail=1; fi
+make_log redact-portable "$gate" none
+STUB_LOG=/dev/null STUB_EXIT=1 PATH="$stub:$PATH" sh $p --log "$stub/log" >/dev/null 2>&1 || true
+[ -f "$stub/log" ] || { echo "FAIL: --log deleted the log it read"; fail=1; }
+
 # Windows and Linux XCTest (swift-corelibs) say "1 test" and "1 test skipped" in the singular
 # (CHE-330): the skip still comes off the count. BlankCheckTests reports its floor executed, one
 # of them skipped, in that phrasing.
