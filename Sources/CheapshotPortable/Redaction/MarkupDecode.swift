@@ -1041,13 +1041,38 @@ extension Redactor {
         if format == .rtf {
             // The result is the separated view when the output was the joined one, so the words
             // of the source's views count too, where they hold nothing a view masked (Fable review).
-            let check = Self.maskCheck(before: [pass.text, MarkupDecode.rtfText(pass.text),
-                                                MarkupDecode.rtfText(pass.text, separated: true)],
-                                       source: [pass.source, MarkupDecode.rtfText(pass.source),
-                                                MarkupDecode.rtfText(pass.source, separated: true)],
-                                       hidden: pass.hidden)
+            let sourceViews = [pass.source, MarkupDecode.rtfText(pass.source),
+                               MarkupDecode.rtfText(pass.source, separated: true)]
+            let full = Self.maskCheck(before: [pass.text, MarkupDecode.rtfText(pass.text),
+                                               MarkupDecode.rtfText(pass.text, separated: true)],
+                                      source: sourceViews, hidden: pass.hidden)
+            // CHE-488, CHE-489: or the backstop of the output before the reader views, the result
+            // those views started from. The second run reads the same reader views on the split
+            // views' masks, so a result can mask a line a reader view read whole in pieces
+            // instead (`IOSF` and `ODNN` alone where the output showed `ODNNAKIA`); against that
+            // output the pieces are words it still had, and only what the views before it masked
+            // stays hidden. Each word such a result shows must still be somewhere in the text the
+            // output shows, so it reveals nothing the output hid.
+            let early = pass.beforeReaders
+            let fallback = early.text == pass.text ? nil
+                : Self.maskCheck(before: [early.text, MarkupDecode.rtfText(early.text),
+                                          MarkupDecode.rtfText(early.text, separated: true)],
+                                 source: sourceViews, hidden: early.hidden)
+            let shownText = Self.unmaskedRuns(pass.text).joined(separator: " ")
+            let check: ([String]) -> [Bool] = { texts in
+                let a = full(texts)
+                guard let fallback else { return a }
+                return zip(texts, zip(a, fallback(texts))).map { text, r in
+                    r.0 || (r.1 && Self.unmaskedRuns(text).allSatisfy { word in
+                        word.unicodeScalars.count < 4 || shownText.contains(word) })
+                }
+            }
             for accept in [nil, check] {
-                guard let split = rtfSplitViewEdits(pass.source, shown: pass.text, accept: accept) else { break }
+                // The split views compare against the output before the reader views (CHE-488,
+                // CHE-489): a pair a reader view masked as one line is still split in the
+                // separated view, and the second run starts from that view, so the pair needs the
+                // split views' mask too, or the joined view reads it across groups.
+                guard let split = rtfSplitViewEdits(pass.source, shown: pass.beforeReaders.text, accept: accept) else { break }
                 // The views after the separated one run again on the split view's masks; the source
                 // pass and every view count as in that run, plus the split views' own finds.
                 let again = redactMarkupViews(input, format: .rtf, separated: split.text)
@@ -1104,6 +1129,13 @@ extension Redactor {
     /// texts against the same views: the split views check each edit's own stretch with it when
     /// the whole result fails (Claude bot review of #212). Each call answers a batch with one scan
     /// of the views, so a pass with many edits stays linear.
+    /// The words of `text` outside its `[NAME]` masks: runs of letters and digits.
+    static func unmaskedRuns(_ text: String) -> [String] {
+        let bare = text.replacingOccurrences(of: #"\[[A-Z][A-Z0-9_]*\]"#, with: " ", options: .regularExpression)
+        return bare.unicodeScalars.split { !($0.properties.isAlphabetic || $0.properties.numericType != nil) }
+            .map { String(String.UnicodeScalarView($0)) }
+    }
+
     static func maskCheck(before: [String], source: [String] = [],
                           hidden: [[Unicode.Scalar]] = []) -> ([String]) -> [Bool] {
         func isWord(_ c: Unicode.Scalar) -> Bool { c.properties.isAlphabetic || c.properties.numericType != nil }
@@ -1186,9 +1218,13 @@ extension Redactor {
     /// For RTF, `separated` replaces the separated view (the RTF split views' masks in it, its
     /// marks where the separated view has them), and the output starts from it.
     private func redactMarkupViews(_ input: String, format: MarkupDecode.Format, separated given: String? = nil)
-        -> (text: String, report: RedactionReport, source: String, sourceReport: RedactionReport, hidden: [[Unicode.Scalar]]) {
+        -> (text: String, report: RedactionReport, source: String, sourceReport: RedactionReport, hidden: [[Unicode.Scalar]],
+            beforeReaders: (text: String, hidden: [[Unicode.Scalar]])) {
         var (current, report) = redact(input)
         var output = current
+        /// The output before the RTF reader views, nil until they start: what the RTF split views
+        /// compare against (see ``redactMarkup(_:format:)``).
+        var beforeReaders: (text: String, hidden: [[Unicode.Scalar]])? = nil
         /// The text of every stretch a view after `source` masked, read where it masked it: what
         /// `source` may still spell though the output masks it. What the source pass and the
         /// decoded source masked, `source` shows masked already.
@@ -1227,7 +1263,7 @@ extension Redactor {
         }
         let source = current, sourceReport = report
         hidden = []
-        guard separatedView != current else { return (output, report, source, sourceReport, hidden) }
+        guard separatedView != current else { return (output, report, source, sourceReport, hidden, beforeReaders ?? (output, hidden)) }
         var separated = separatedView
         var separatedMasked: String? = nil
         if let masked = found(separatedView) {
@@ -1246,24 +1282,25 @@ extension Redactor {
         // mask; when they cannot be placed for certain, no later view runs.
         guard format == .rtf, let markScalar = mark.unicodeScalars.first,
               var segments = MarkupDecode.MarkedSegments(separatedView, mark: markScalar, marks: marks)
-        else { return (output, report, source, sourceReport, hidden) }
+        else { return (output, report, source, sourceReport, hidden, beforeReaders ?? (output, hidden)) }
         // The separated masks need no alignment: the masked separated view still holds its marks,
         // so it splits into segments as the view did (pre-push review). A mask that took a mark
         // leaves too few, and no reader view runs, as before these views existed.
         if let masked = separatedMasked {
             guard let split = MarkupDecode.MarkedSegments(masked, mark: markScalar, marks: marks)
-            else { return (output, report, source, sourceReport, hidden) }
+            else { return (output, report, source, sourceReport, hidden, beforeReaders ?? (output, hidden)) }
             segments = split
         }
         let separatedPieces = MarkupDecode.separatedPieces(marks: marks)
         if let masked = joinedMasked,
-           !segments.absorb(separatedPieces, marks: false, masked: masked) { return (output, report, source, sourceReport, hidden) }
+           !segments.absorb(separatedPieces, marks: false, masked: masked) { return (output, report, source, sourceReport, hidden, beforeReaders ?? (output, hidden)) }
         // Groups with a mark a mask covered stay in place (Neon N1-1), so each view is built only
         // once the masks before it are laid onto the segments.
         func intact(_ groups: [(open: Int, close: Int)]) -> [(open: Int, close: Int)] {
             groups.filter { !segments.swallowed.contains($0.open) && !segments.swallowed.contains($0.close) }
         }
         var built: [[MarkupDecode.ViewPiece]] = []
+        beforeReaders = (output, hidden)
         for step in 0..<2 {
             let view = step == 0
                 ? MarkupDecode.readerPieces(marks: marks, moving: intact(anchors), joins: [])
@@ -1278,16 +1315,16 @@ extension Redactor {
                     // read joined, from its masked text with the marks taken out.
                     let joined = masked.replacingOccurrences(of: mark, with: "")
                     if joined != masked, let more = found(joined) { output = more }
-                    return (output, report, source, sourceReport, hidden)
+                    return (output, report, source, sourceReport, hidden, beforeReaders ?? (output, hidden))
                 }
             }
             let joined = segments.text(pieces, marks: false)
             if joined != segments.text(pieces, marks: true), let masked = found(joined) {
                 output = masked
-                guard segments.absorb(pieces, marks: false, masked: masked) else { return (output, report, source, sourceReport, hidden) }
+                guard segments.absorb(pieces, marks: false, masked: masked) else { return (output, report, source, sourceReport, hidden, beforeReaders ?? (output, hidden)) }
             }
         }
-        return (output, report, source, sourceReport, hidden)
+        return (output, report, source, sourceReport, hidden, beforeReaders ?? (output, hidden))
     }
 
     /// The RTF split views of `source`, the RTF source the views have already read; `shown` is

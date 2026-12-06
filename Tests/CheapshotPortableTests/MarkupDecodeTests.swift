@@ -721,6 +721,36 @@ final class MarkupDecodeTests: XCTestCase {
         }
     }
 
+    /// After main's RTF split views (CHE-434, #212) met these reader views: a footnote or comment
+    /// with a key in it and a bookmark (Word's `_GoBack`) made the bookmark reader view win the
+    /// first pass, so the split views' second run fell back to that view and showed a key split
+    /// around a comment or footnote that main masks. Fuzz inputs; each piece listed is one main
+    /// hides, and none may show.
+    func testRTFReaderViewsKeepTheSplitViewMasks() {
+        let cases: [(String, [String])] = [
+            ("{\\rtf1\\ansi {\\b x}{\\b  }{\\*\\bkmkend IOSF x}AKIA{\\footnote AKIAODNN7EXAMPLE{\\i IOSF}}\\par}",
+             ["AKIA", "ODNN", "7EXAMPLE"]),
+            ("{\\rtf1\\ansi {\\*\\bkmkstart x ODNN}AKIA{\\footnote AKIAIOSFAKIAIOSF{\\i ODNN}}ODNN7EXAMPLE{\\b  }\\par}",
+             ["AKIA", "IOSF"]),
+            ("{\\rtf1\\ansi {\\footnote AKIAIOSFAKIAIOSF{\\i AKIA}}x{\\*\\bkmkstart _GoBack}{\\*\\bkmkend _GoBack}{\\*\\bkmkend ODNN7EXAMPLE}\\par}",
+             ["AKIA", "IOSF", "ODNN", "7EXAMPLE"]),
+            ("{\\rtf1\\ansi {\\b x}{\\b ODNN7EXAMPLE}{\\*\\bkmkstart _GoBack}{\\*\\bkmkend _GoBack}IOSF{\\footnote AKIAIOSFAKIAIOSF{\\i IOSF}}AKIA\\par}",
+             ["IOSF", "ODNN", "7EXAMPLE"]),
+            ("{\\rtf1\\ansi {\\*\\bkmkend IOSFAKIAIOSF}{\\*\\bkmkstart AKIAAKIAIOSF}{\\footnote AKIAODNN7EXAMPLE{\\i AKIA}}AKIA{\\*\\bkmkstart ODNN7EXAMPLEODNN}AKIA\\par}",
+             ["ODNN", "7EXAMPLE"]),
+            ("{\\rtf1\\ansi AKIAODNN7EXAMPLE{\\*\\annotation \\pard ODNN{\\b IOSF}}{\\*\\bkmkstart AKIAIOSFODNN7EXAMPLE AKIAIOSF}{\\*\\bkmkstart _GoBack}{\\*\\bkmkend _GoBack}AKIA\\par}",
+             ["ODNN", "7EXAMPLE"]),
+            ("{\\rtf1\\ansi {\\*\\annotation \\pard AKIAIOSF{\\b AKIA}}{\\*\\bkmkstart _GoBack}{\\*\\bkmkend _GoBack}AKIAIOSF{\\*\\annotation \\pard AKIAIOSF{\\b ODNN7EXAMPLE}}{\\*\\annotation \\pard x{\\b x}}\\par}",
+             ["AKIA", "IOSF", "ODNN", "7EXAMPLE"]),
+            ("{\\rtf1\\ansi {\\footnote AKIAIOSFAKIAIOSF{\\i IOSF}}{\\*\\bkmkstart _GoBack}{\\*\\bkmkend _GoBack}{\\footnote AKIAIOSFAKIA{\\i AKIAIOSF}}{\\b AKIAIOSF}{\\*\\annotation \\pard ODNN7EXAMPLE{\\b IOSF}}{\\*\\bkmkstart _GoBack}{\\*\\bkmkend _GoBack}{\\*\\bkmkstart _GoBack}{\\*\\bkmkend _GoBack}{\\*\\annotation \\pard ODNN{\\b AKIA}}\\par}",
+             ["7EXAMPLE"]),
+        ]
+        for (src, hidden) in cases {
+            let out = Redactor().redactMarkup(src, format: .rtf).text
+            for piece in hidden { XCTAssertFalse(out.contains(piece), "shows \(piece): \(src) -> \(out)") }
+        }
+    }
+
     /// Neon review of int-rtf-glued: a pair the split views join masks only the stretch that
     /// crosses the meeting (N1-1, N1-2), and a split view that masks a key wins even when the
     /// text before it held bracketed text the output drops (N1-4). None of these may leak.
