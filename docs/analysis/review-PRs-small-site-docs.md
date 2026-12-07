@@ -78,7 +78,7 @@ What holds:
 - The inline bootstrap runs during parsing and defines the queue stub; the deferred external script runs after parsing, so the queue is drained. This is the standard Plausible pattern. Plausible's own snippet uses `async`; `defer` is safe here because the stub runs first.
 - The absolute URL is unaffected by the site's `/cheapshot/` base.
 
-Not verified: the code comment says the script is self-hosted at stats.ilano.fyi and sets no cookies (`site/astro.config.mjs:19`), and cookieless is how Plausible is designed, but no network was used for this review (Scope), so neither the host nor the served script was checked. The tag has no `integrity` attribute (`site/astro.config.mjs:21`), so whatever stats.ilano.fyi serves runs on every page, and a change there needs no repo diff.
+Not verified: the code comment says the script is self-hosted at stats.ilano.fyi and sets no cookies (`site/astro.config.mjs:19`), and cookieless is how Plausible is designed, but no network was used for this review (Scope), so neither the host nor the served script was checked. The external script tag has no `integrity` attribute (`site/astro.config.mjs:20`), so whatever stats.ilano.fyi serves runs on every page, and a change there needs no repo diff.
 
 Correctness risks:
 
