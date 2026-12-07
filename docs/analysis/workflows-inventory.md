@@ -79,7 +79,7 @@ One row per workflow file. Each cell cites the line that establishes it.
   place (`.github/workflows/ci.yml:200`), and `@v6` in the review workflows
   (`.github/workflows/claude-review.yml:21`, `.github/workflows/claude-second-review.yml:125`).
   `compnerd/gha-setup-swift` and `setup-dotnet` are pinned to SHAs
-  (`.github/workflows/ci.yml:202`, `:232`), while `withastro/action`, `deploy-pages` and
+  (`.github/workflows/ci.yml:202`, `:232`, `:264`), while `withastro/action`, `deploy-pages` and
   `softprops/action-gh-release` are tags (`.github/workflows/pages.yml:33`, `:46`,
   `.github/workflows/release.yml:102`).
 - `pages.yml` has no concurrency group (`.github/workflows/pages.yml:1-46`), so two pushes to
@@ -100,7 +100,7 @@ Advisory only; none of these changes a workflow in this card.
    (`.github/workflows/pages.yml:25-26`), so a site break fails before merge instead of after.
 2. (Also in ci-inventory.md.) Track CHE-497, then decide whether `ios-core.yml` should gate anything or only alert; today it
    gates nothing and is red daily (`.github/workflows/ios-core.yml:5-11`).
-3. (Also in ci-inventory.md.) Pin every action to a commit SHA, matching the three that
+3. (Also in ci-inventory.md.) Pin every action to a commit SHA, matching the four that
    already are (`.github/workflows/ci.yml:200`, `:202`, `:232`, `:264`).
 4. Add a `concurrency` group to `pages.yml` and `release.yml` so overlapping pushes and tags
    serialize instead of racing.

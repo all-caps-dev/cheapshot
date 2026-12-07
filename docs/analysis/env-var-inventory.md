@@ -12,8 +12,8 @@ No source file was changed for this inventory.
 
 ## Summary
 
-Fifty-two distinct variables are read. Twenty-six affect shipped behaviour, the build,
-CI or the test suite; the other twenty-six are test-fixture knobs that never run in
+Fifty-four distinct variables are read. Twenty-six affect shipped behaviour, the build,
+CI or the test suite; the other twenty-eight are test-fixture knobs that never run in
 production.
 
 - **Redaction safety switches are opt-in and cannot loosen redaction by default.**
@@ -27,7 +27,7 @@ production.
   `LOCALAPPDATA` and `HOME` decide where the ledger, rules, temp files, masked
   copies and binary live. `CHEAPSHOT_BIN` is the only one that can point the MCP
   server at a binary other than `cheapshot` on PATH.
-- **The README documents only seven of the fifty-two:** `CHEAPSHOT_HOME`,
+- **The README documents only seven of the fifty-four:** `CHEAPSHOT_HOME`,
   `CHEAPSHOT_RULES`, `CHEAPSHOT_STRICT`, `CHEAPSHOT_PASSTHROUGH`,
   `CHEAPSHOT_NO_WARM`, `PATH` and `PREFIX`. The rest are undocumented there,
   including the safety-relevant `CHEAPSHOT_ALLOW_RAW` and the new
@@ -129,6 +129,8 @@ These are read only by test harnesses. They never affect a shipped run.
 | `FAKE_PARTIAL` | `plugin/tests/fake-bin/cheapshot:90` | `1` prints one good result plus one error entry and exits 1. | Unset. |
 | `FAKE_PAGES` | `plugin/tests/fake-bin/cheapshot:102` | PDF page count for a `--newest` run. | `5`. |
 | `FAKE_SPLIT` | `plugin/tests/fake-bin/cheapshot:113` | `1` or `2` adds the split ledger fields (`saved_real`, `saved_alongside`, `percent_real`) like a CHE-94 binary. | Unset. |
+| `CHEAPSHOT_MEASURE_OUT` | `Tests/CheapshotCoreTests/PDFRedactMeasurementTests.swift:166`; `Tests/CheapshotCoreTests/MaskFenceCostMeasurementTests.swift:81`; `Tests/CheapshotCoreTests/LoaderDiffMeasurementTests.swift:232`; `Tests/CheapshotPortableTests/TokenRuleScalingMeasurementTests.swift:66` | Path of the markdown report a measurement test writes; set, the gated measurement test runs. | Unset: the measurement tests skip. |
+| `CHEAPSHOT_MEASURE_COMMIT` | `Tests/CheapshotPortableTests/TokenRuleScalingMeasurementTests.swift:144` | Commit recorded in the token-rule scaling report. | Unset: the report says "not recorded". |
 
 ## Variables the README does not mention
 
@@ -165,7 +167,7 @@ mention the following.
   and CI comments.
 
 **Test fixtures:** `ARGS`, `FAKE_DIR`, `FAKE_GREP_RC`, `STUB_UNAME`, `STUB_LOG`,
-`STUB_EXIT` and every `FAKE_*` knob, including `FAKE_ENV_LOG`, in the fake binary. These are documented in
+`STUB_EXIT`, `CHEAPSHOT_MEASURE_OUT`, `CHEAPSHOT_MEASURE_COMMIT` and every `FAKE_*` knob, including `FAKE_ENV_LOG`, in the fake binary. These are documented in
 `plugin/tests/fake-bin/cheapshot:6-28` and in the test scripts, not in the README.
 
 ## Follow-ups
