@@ -560,6 +560,42 @@ final class MarkupDecodeTests: XCTestCase {
         }
     }
 
+    /// Neon review of the CHE-624 branch, N1-1 and N1-3: the mixed twin read each word alone, so
+    /// a cue word before it (`Basic `, `account: `) was never read, and a stretch it masked
+    /// whose place anchored nowhere in the separated view (each reading sat on a line of its
+    /// own) fell back to masking every copy, even inside a longer word elsewhere on the page.
+    /// Each reading now carries the text before the word on its line, up to 32 scalars, and
+    /// its masks go only where they anchor. N1-2 (a key split by an inline tag) is held by the
+    /// views that already read it; it is pinned here.
+    func testMixedTwinIsAnchoredAndReadsCueWords() {
+        let r = Redactor()
+        let m = GoldenTests.joinMarker
+        let ssn = GoldenTests.assemble("123-45" + m + "-6789")
+        let b64 = Data("user:pass".utf8).base64EncodedString()
+        func check(_ src: String, _ want: String, _ counts: [String: Int], line: UInt = #line) {
+            let out = r.redactMarkup(src, format: .markup)
+            XCTAssertEqual(out.text, want, src, line: line)
+            XCTAssertEqual(out.report.counts, counts, src, line: line)
+        }
+        // N1-1: anchored, so the longer number in the next paragraph stays.
+        check("<p>123-45&shy;-6789&shy;X</p><p>\(ssn)0</p>", "\n[SSN]X\n\n\(ssn)0\n", ["SSN": 1])
+        check("<p>\(ssn)&shy;foo&shy;bar</p><p>\(ssn)0</p>",
+              "<p>[SSN]&shy;foo&shy;bar</p><p>\(ssn)0</p>", ["SSN": 1])
+        // N1-3: the cue word before the word is read with it.
+        check("<p>Basic \(b64.prefix(4))&shy;\(b64.dropFirst(4))&shy;X</p>", "\n[BASIC_AUTH]X\n", ["BASIC_AUTH": 1])
+        check("<p>account: 1234&shy;5678&shy;X</p>", "\naccount: [BANK_ACCT]X\n", ["BANK_ACCT": 1])
+        check("<p>see the account: 1234&shy;5678&shy;X</p>", "\nsee the account: [BANK_ACCT]X\n", ["BANK_ACCT": 1])
+        // N1-2: a key split by an inline tag as well.
+        check("<p>AK<b></b>IA&shy;IOSF\(Self.body)&shy;X</p>", "\n[AWS_KEY]X\n", ["AWS_KEY": 1])
+        check("<p><span>AKIA</span>&shy;<span>IOSF\(Self.body)</span>&shy;X</p>", "\n[AWS_KEY]X\n", ["AWS_KEY": 1])
+        // Over-mask pins: no cue, a cue in another paragraph, a cue too far back, and words.
+        for src in ["<p>1234&shy;5678&shy;X</p>", "<p>account:</p><p>1234&shy;5678&shy;X</p>",
+                    "<p>account: and then, much later on, 1234&shy;5678&shy;X</p>",
+                    "<p>Basic train&shy;ing&shy;X</p>", "<p>123-45&shy;-67&shy;890</p>"] {
+            XCTAssertEqual(r.redactMarkup(src, format: .markup).report.counts, [:], src)
+        }
+    }
+
     /// CHE-624, Neon N1-4 on #228: the unjoined twins ran only when the source itself decoded a
     /// soft hyphen or `&fjlig;`. When another key's reference made the decoded, masked source
     /// the text the rendered views read, those views decoded three more rounds, so

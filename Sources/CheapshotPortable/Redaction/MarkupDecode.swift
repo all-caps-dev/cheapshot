@@ -449,7 +449,7 @@ public enum MarkupDecode {
     /// `\b` looks through a format character, so a raw or numeric soft hyphen never ended a word.
     ///
     /// `keepSoftHyphens` (CHE-625): every soft hyphen, raw or as a reference, stays as U+00AD and
-    /// `&fjlig;` decodes, so ``mixedReadings(_:mark:maxBreaks:)`` can tell where each one was.
+    /// `&fjlig;` decodes, so ``mixedReadings(_:mark:maxBreaks:maxRun:context:)`` can tell where each one was.
     /// `unjoined` wins when both are set.
     static func decodeReferences(_ s: String, keepMarkup: Bool = false, unjoined: Bool = false,
                                  keepSoftHyphens: Bool = false) -> String {
@@ -520,11 +520,20 @@ public enum MarkupDecode {
     /// line `<key start><key end> X`, which neither the joined view (`<key end>X` glued) nor
     /// the unjoined one (`<key start> <key end> X`) has. Nil when there is no such run.
     ///
+    /// Each reading carries its line's text before the run, back to the `mark` or whitespace
+    /// unit at or after `context` scalars before it (or the view's start), and the gap unit
+    /// after the run, all with their soft hyphens dropped as the separated view drops them
+    /// (Neon review of the CHE-624 branch): so a cue word before the run is read with it
+    /// (`Basic <b64><shy><b64><shy>X`, `account: <digits><shy><digits><shy>X`, N1-3), and
+    /// every stretch the reading masks has the neighbours it has in the separated view, where
+    /// ``Redactor/redactMarkup(_:format:)`` lays it only where those neighbours match (N1-1).
+    ///
     /// At most 10 readings per run, and only runs of up to `maxRun` scalars, far longer than any
-    /// key with its neighbours: so the view is at most 10 times `kept`, linear. A cap per run,
-    /// not a budget for the whole view: a budget let 5,000 hyphenated words before a key use it
-    /// up, and the key was never read.
-    static func mixedReadings(_ kept: String, mark: String, maxBreaks: Int = 4, maxRun: Int = 256) -> String? {
+    /// key with its neighbours: so the view is at most 10 times `kept` plus the context, linear.
+    /// A cap per run, not a budget for the whole view: a budget let 5,000 hyphenated words before
+    /// a key use it up, and the key was never read.
+    static func mixedReadings(_ kept: String, mark: String, maxBreaks: Int = 4, maxRun: Int = 256,
+                              context: Int = 32) -> String? {
         let u = Array(kept.unicodeScalars)
         let markScalars = Set(mark.unicodeScalars)
         func isGap(_ c: Unicode.Scalar) -> Bool { markScalars.contains(c) || c.properties.isWhitespace }
@@ -539,10 +548,19 @@ public enum MarkupDecode {
                 j += 1
             }
             if cuts.count >= 2, cuts.count <= maxBreaks, j - i <= maxRun {
+                // The context: back to the earliest gap within `context` scalars, stopping at a
+                // mark (the line's start); the view's start when that is within reach.
+                var s = i, k = i - 1
+                while k >= 0, i - k <= context {
+                    if isGap(u[k]) { s = k; if markScalars.contains(u[k]) { break } }
+                    k -= 1
+                }
+                if k < 0 { s = 0 }
+                let after = j < u.count ? j + 1 : j
                 // Every choice of one break (a == b) or two (a < b); the other soft hyphens go.
                 for a in cuts.indices {
                     for b in a..<cuts.count {
-                        for x in i..<j {
+                        for x in s..<after {
                             if u[x] != softHyphen { out.append(u[x]) } else if x == cuts[a] || x == cuts[b] { out.append(" ") }
                         }
                         out.append("\n")
@@ -1374,7 +1392,12 @@ extension Redactor {
         /// was (`123-45-6789` in `123-45-67890`). A stretch with a place in `view` that anchors
         /// nowhere in `target` is masked everywhere `target` shows it, as before, so anchoring
         /// never unmasks anything.
-        func patched(_ target: String, view: String, masked: String) -> String? {
+        ///
+        /// `anchoredOnly` (the mixed twin; Neon review of the CHE-624 branch, N1-1): a stretch is
+        /// masked only where it anchors, never everywhere. Its readings repeat each word up to 10
+        /// times, so a place that anchors nowhere is no sign of a key the view lost; masking
+        /// every copy then reached into longer words elsewhere on the page.
+        func patched(_ target: String, view: String, masked: String, anchoredOnly: Bool = false) -> String? {
             guard masked != view else { return nil }
             let v = Array(view.unicodeScalars), m = Array(masked.unicodeScalars)
             // Each distinct stretch once, with its mask and every place the view has it, listed
@@ -1455,7 +1478,7 @@ extension Redactor {
             // already masked by the joined view (pre-push review), then goes unanchored.
             var (out, hits) = scan(anchored: Set(pieces.indices), count: true)
             let loose = Set(pieces.indices.filter { hits[$0] + placed[$0] < pieces[$0].at.count })
-            if !loose.isEmpty {
+            if !loose.isEmpty, !anchoredOnly {
                 let again = scan(anchored: Set(pieces.indices).subtracting(loose), count: false)
                 if again.hits.enumerated().contains(where: { loose.contains($0.offset) && $0.element > 0 }) { (out, hits) = again }
             }
@@ -1534,14 +1557,15 @@ extension Redactor {
         // (`AKIAIOSF&shy;ODNN7EXAMPLE&shy;X`) beat both readings above: joined, `X` is glued to
         // the key; unjoined, the key is split. The mixed twin reads each word with 2 to 4 soft
         // hyphens with one or two of them as breaks and the rest joined
-        // (``MarkupDecode/mixedReadings(_:mark:maxBreaks:)``), and its masks go onto the
-        // separated view like the unjoined twin's. Only when an unjoined twin ran, so a page with
-        // no soft hyphen or `&fjlig;` costs nothing more.
+        // (``MarkupDecode/mixedReadings(_:mark:maxBreaks:maxRun:context:)``), with the text
+        // before it on its line, and its masks go onto the separated view where they anchor
+        // (Neon review of the CHE-624 branch, N1-1 and N1-3). Only when an unjoined twin ran, so
+        // a page with no soft hyphen or `&fjlig;` costs nothing more.
         if let base = mixedSource, unjoinedSource != nil,
            let view = MarkupDecode.mixedReadings(
                MarkupDecode.renderedText(MarkupDecode.decodedSource(base, keepSoftHyphens: true), separated: true,
                                          breakMark: mark, keepSoftHyphens: true), mark: mark),
-           let p = patched(separated, view: view, masked: redact(view).text) {
+           let p = patched(separated, view: view, masked: redact(view).text, anchoredOnly: true) {
             separated = p
             output = p.replacingOccurrences(of: mark, with: "\n")
         }
