@@ -74,9 +74,11 @@ Diff: `site/astro.config.mjs:19-23`, 5 insertions and no deletions. It adds a St
 
 What holds:
 
-- The script is self-hosted at stats.ilano.fyi and cookieless, so the "No cookies" comment is accurate; the script ID is a public site key, not a secret.
+- The script ID is a public site key, not a secret.
 - The inline bootstrap runs during parsing and defines the queue stub; the deferred external script runs after parsing, so the queue is drained. This is the standard Plausible pattern. Plausible's own snippet uses `async`; `defer` is safe here because the stub runs first.
 - The absolute URL is unaffected by the site's `/cheapshot/` base.
+
+Not verified: the code comment says the script is self-hosted at stats.ilano.fyi and sets no cookies (`site/astro.config.mjs:19`), and cookieless is how Plausible is designed, but no network was used for this review (Scope), so neither the host nor the served script was checked. The tag has no `integrity` attribute (`site/astro.config.mjs:21`), so whatever stats.ilano.fyi serves runs on every page, and a change there needs no repo diff.
 
 Correctness risks:
 
@@ -128,8 +130,8 @@ Verdict: correct and correctly ordered; the stale PR range is the only open item
 ## Follow-ups
 
 1. **#10:** keep the landing and doc widths in separate variables (the current tree already does), add a comment naming the theme's `TwoColumnContent` TOC branch and Starlight's `data-has-hero`, and add a site-check assertion for the landing cap, or a visual check, so a theme upgrade cannot silently uncap the landing page.
-2. **#11:** soften the hero title to match the docs' best-effort wording in `site/src/content/docs/redaction.md`. Avoid "never" unless the rule set is complete. The current tree's later title is already less absolute, but the #11 wording is what this review records.
+2. **#11:** soften the hero title to match the docs' best-effort wording in `site/src/content/docs/redaction.md`. Avoid "never" unless the rule set is complete. The current title (`site/src/content/docs/index.mdx:6` at `e5a2ec19`, "Keep your secrets safe!") drops "never" but still promises more than the caution at `:54-56`; that live item is `review-PR-13.md` risk 2 and follow-up 8. The #11 wording is what this review records.
 3. **#12:** the current tree generalizes the runbook title (`docs/release.md:1`) and adds the current "Binary release order" (`:27`); optionally mark the v0.5.0 steps from `:42` on as historical, add a clause to line 3 naming the release workflow and the tap job, move the 403 troubleshooting out of the status section, and optionally add a status-date-versus-tag check.
-4. **#14:** add a visible privacy note for analytics (pageviews go to stats.ilano.fyi, cookieless), add a site-check assertion for the analytics tags, and note the CSP requirement if a CSP is added later.
+4. **#14:** add a visible privacy note for analytics (pageviews go to stats.ilano.fyi; say cookieless once the served script is confirmed to set none), add a site-check assertion for the analytics tags, and note the CSP requirement if a CSP is added later.
 5. **#24 and #70:** add a changelog-date-versus-tag check in the release workflow, or keep the manual rule and say so. For #24, the tag tree still says unreleased, so the check would have caught it; for #70, the manual order worked.
 6. **Test gaps across the set:** no automated landing-width check, no analytics-tag check, no changelog-date check and no release-status-date check. None blocks the site or a release, but each is a silent-regression path.

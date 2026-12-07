@@ -37,13 +37,13 @@ Verdict: sound with follow-ups. The gate is the right shape and the config is in
 - `site/package.json:7-13` has no test script, and there is no test file for `site/i18n.mjs`. Untested: a complete locale turning on, an incomplete one staying off, the `!<locale>/**` exclusion actually removing files, `isPreview()` throwing in CI, `en()` throwing on a missing key, and the `{ label, translations }` and footer shapes that Starlight and lucode consume (`site/astro.config.mjs:26-53`).
 - The `--disabled` output has no consumer (`site/scripts/i18n-status.mjs:12-15`), so it is untested end to end.
 - The zh-Hans copy is not compared with Starlight's built-in key set (`site/src/content/i18n/zh-Hans.json:2-32`), so a missing string would silently fall back to English.
-- No CI run builds a multilingual site: `I18N_PREVIEW=1` throws when `CI` is set (`site/i18n.mjs:146-151`), and the deploy build runs without it (`scripts/check-site.sh:9`).
+- No CI run builds a multilingual site: `I18N_PREVIEW=1` throws when `CI` or `GITHUB_ACTIONS` is set (`site/i18n.mjs:146-151`), and the deploy build runs without it (`scripts/check-site.sh:9`).
 
 ## Follow-ups
 
 1. Teach `scripts/check-site.sh:13-16` to skip disabled locale folders, using `npm run i18n:status -- --disabled` (`site/scripts/i18n-status.mjs:12-15`) or an equivalent guard, before the first translation PR lands. This is the one change needed to keep CI green as translations start.
 2. Add a small `node:test` suite for `site/i18n.mjs` with fixture trees: complete and incomplete locales, a disabled folder that must be excluded, preview refusal under `CI`, a missing `en.json` key, and the shape of `label()` and `localized()`. This is the cheapest way to exercise the branches CI cannot.
-3. Add a non-deploying CI job that runs `I18N_PREVIEW=1` with `CI` cleared (or a documented override) so the multilingual build is exercised without deploying; keep the deploy job English-only unless a language is complete.
+3. Add a non-deploying CI job that runs `I18N_PREVIEW=1` with both `CI` and `GITHUB_ACTIONS` cleared (GitHub Actions sets both, and `site/i18n.mjs:148` throws on either), or with a documented override, so the multilingual build is exercised without deploying; keep the deploy job English-only unless a language is complete.
 4. Run `npm run i18n:status` in CI (or print its output in the check job) so completeness drift is visible before a build fails.
 5. Document the translation workflow: where files go (`src/content/docs/<locale>/`, `src/i18n/ui/<locale>.json`), the all-or-nothing rule, and the status command. Today the only description is the module header (`site/i18n.mjs:1-19`); README has no mention.
 6. Decide whether a translated page with no English counterpart should block completeness; today `localeStatus()` ignores extra locale files (`site/i18n.mjs:103-113`), so they would publish under that locale.

@@ -77,10 +77,11 @@ Nothing in this PR touches redaction or masking code, so the "never redact or pa
 1. Change the hero note to "any Mac that runs macOS 13 or later" and drop "made after 2019" (`index.mdx:24`), so it matches `install.md:8` and `cheapshot.rb:9`.
 2. Bring the site-wide description at `astro.config.mjs:17` onto the same any-LLM framing as `index.mdx:3`, since that is the string that leaves the site.
 3. Either point "Get started" at `/cheapshot/install/` (`index.mdx:10`) or move the install link to the top of the introduction (`introduction.mdx:26`), so the primary action and the install page agree.
-4. Add a `check-site.sh` assertion that the built HTML for `/cheapshot/install/` exists and that the sidebar and header contain the install entry (`astro.config.mjs:28`, `astro.config.mjs:52`), and a link/anchor check for `introduction.mdx:10` and `index.mdx:57`.
+4. Add a `check-site.sh` assertion that the built HTML for `/cheapshot/install/` exists and that the sidebar and header contain the install entry (`astro.config.mjs:28`, `astro.config.mjs:52` at the commit; PR #14 inserted five lines at `astro.config.mjs:19-23`, so they are `:33` and `:57` at `e5a2ec19`), and a link/anchor check for `introduction.mdx:10` and `index.mdx:57`.
 5. Add the hero button colour pairs to `docs/site-colors.txt` and the contrast gate, so `custom.css:52-54` and `custom.css:59-63` are measured like the theme body text.
 6. Keep the requirements list in one place. If `install.md:6-17` is the canonical list, have the hook page link to it for `jq` instead of restating it, and state the Intel caveat once (`install.md:9`, `install.md:25`).
 7. Either drop the OpenRouter count from `introduction.mdx:70-72` or state the date as a snapshot, and give the first 4,800-token mention at `introduction.mdx:31-33` the same "Claude 4.7 and later" qualifier as `:52`, plus one clause on the 4,784-token per-image cap, so it no longer reads as a slip against the formula.
+8. Bring the hero title in line with the caution below it (risk 2): replace "Keep your secrets safe!" (`index.mdx:6`, still live at `e5a2ec19`) with wording that matches `introduction.mdx:3`, such as "redacts secrets before the text leaves your Mac", so the hero does not promise more than `index.mdx:54-56` allows.
 
 ## Verdict
 
