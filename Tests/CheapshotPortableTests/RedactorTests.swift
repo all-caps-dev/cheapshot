@@ -138,6 +138,54 @@ final class RedactorTests: XCTestCase {
         }
     }
 
+    /// Fable review of the CHE-624 branch, F-1: the spaced reading went per UTF-16 unit, so a
+    /// format character outside the BMP (tags, U+110BD, U+13430, U+1BCA0) was never spaced, and
+    /// the combining marks ICU's `\b` also looks through (U+FE0F, U+034F, U+0301) were not
+    /// covered at all, so `key <AWS><U+E0041>X end` printed the key. A mask snaps to whole
+    /// characters, so a mark that joins the key's last character goes with the mask.
+    func testKeyBesideANonBMPFormatOrCombiningCharacterIsMasked() {
+        let m = GoldenTests.joinMarker
+        let key = GoldenTests.assemble("AKIAIOSF" + m + "ODNN7EXAMPLE")
+        // The expected text: `part` replaced by `[label]`, widened to whole characters.
+        func snapped(_ s: String, _ part: String, _ label: String) -> String {
+            let units = Array(s.utf16), p = Array(part.utf16)
+            var at = 0
+            while !units[at..<min(units.count, at + p.count)].elementsEqual(p) { at += 1 }
+            var bounds: [Int] = [0], o = 0
+            for ch in s { o += ch.utf16.count; bounds.append(o) }
+            let lo = bounds.last(where: { $0 <= at })!, hi = bounds.first(where: { $0 >= at + p.count })!
+            return String(decoding: units[..<lo], as: UTF16.self) + "[\(label)]"
+                + String(decoding: units[hi...], as: UTF16.self)
+        }
+        let wordEdge = try! NSRegularExpression(pattern: #"\bAKIA[A-Z0-9]{16}\b"#)
+        for f in ["\u{E0041}", "\u{E0001}", "\u{110BD}", "\u{13430}", "\u{1BCA0}", "\u{FE0F}", "\u{034F}", "\u{0301}"] {
+            let name = String(format: "U+%04X", f.unicodeScalars.first!.value)
+            // ICU's `\b` looks through each of them: the key glued to X past one is no word.
+            let glued = key + f + "X"
+            XCTAssertNil(wordEdge.firstMatch(in: glued, range: NSRange(glued.startIndex..., in: glued)), name)
+            for src in ["key " + key + f + "X end", "X" + f + key + " end", "X" + f + key + f + "X",
+                        "ssn 123-45-6789" + f + "5"] {
+                let r = Redactor().redact(src)
+                let label = src.hasPrefix("ssn") ? "SSN" : "AWS_KEY"
+                XCTAssertEqual(r.text, snapped(src, label == "SSN" ? "123-45-6789" : key, label), name)
+                XCTAssertEqual(r.report.counts, [label: 1], name)
+            }
+            let acct = Redactor().redact("account" + f + ": 12345678")
+            XCTAssertEqual(acct.text, "account" + f + ": [BANK_ACCT]", name)
+            XCTAssertEqual(acct.report.counts, ["BANK_ACCT": 1], name)
+        }
+        // Over-mask pins: accents (composed and combining), an emoji with U+FE0F, a tag flag,
+        // Devanagari and Thai marks, a grapheme joiner inside a word.
+        for text in ["caf\u{E9} and cafe\u{0301} and re\u{0301}sume\u{0301} 2024", "\u{2764}\u{FE0F} ok 1234",
+                     "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F} flag",
+                     "\u{0928}\u{092E}\u{0938}\u{094D}\u{0924}\u{0947} \u{0926}\u{0941}\u{0928}\u{093F}\u{092F}\u{093E}",
+                     "\u{0E17}\u{0E35}\u{0E48}\u{0E19}\u{0E35}\u{0E48}", "Ha\u{034F}llo 12\u{0301}34"] {
+            let r = Redactor().redact(text)
+            XCTAssertEqual(r.text, text)
+            XCTAssertEqual(r.report.counts, [:])
+        }
+    }
+
     /// Neon review of the CHE-624 branch, N1-4: the format-spaced reading ran only a rule's
     /// plain pattern, never its late hits, so with a format character before `Bearer` the
     /// padded tail (CHE-605) was not read and showed after the mask.
@@ -210,6 +258,27 @@ final class RedactorTests: XCTestCase {
             XCTAssertEqual(r.text, "[BEARER][GITHUB_PAT]" + String(tail.dropFirst(2 + pat.count)), tail)
             XCTAssertEqual(r.report.counts, ["BEARER": 1, "GITHUB_PAT": 1], tail)
         }
+    }
+
+    /// Fable review of the CHE-624 branch, F-3: the key-alone tail (`Bearer [GITHUB_PAT]==<tail>`)
+    /// fired on any bracketed word, so typed text (`Bearer [TOKEN]=abc`) became
+    /// `Bearer [TOKEN][BEARER]`. It fires only when a rule in this run placed that placeholder.
+    func testTypedPlaceholderBeforeBearerPaddingStaysText() {
+        for text in ["Bearer [TOKEN]=abc", "Authorization: Bearer [REDACTED]=abc", "Bearer [FOO]=1"] {
+            let r = Redactor().redact(text)
+            XCTAssertEqual(r.text, text)
+            XCTAssertEqual(r.report.counts, [:], text)
+        }
+        // A whole token right after a typed bracketed word is still one BEARER.
+        let n = Redactor().redact("[NOTE]Bearer xy-" + GoldenTests.assemble("gh" + GoldenTests.joinMarker + "p_aB3dE6gH9jK2mN5pQ8sT1vW4yZ7bC0eF3hI6k") + "==abc")
+        XCTAssertEqual(n.text, "[NOTE][BEARER]")
+        XCTAssertEqual(n.report.counts, ["BEARER": 1])
+        // A placed key before the padding still has its tail masked.
+        let m = GoldenTests.joinMarker
+        let pat = GoldenTests.assemble("gh" + m + "p_aB3dE6gH9jK2mN5pQ8sT" + m + "1vW4yZ7bC0eF3hI6k")
+        let r = Redactor().redact("Bearer " + pat + "==abc")
+        XCTAssertEqual(r.text, "Bearer [GITHUB_PAT][BEARER]")
+        XCTAssertEqual(r.report.counts, ["GITHUB_PAT": 1, "BEARER": 1])
     }
 
     /// CHE-245: a session cookie's name as a plain key, with no Cookie header, is a SECRET key.
@@ -489,7 +558,10 @@ final class RedactorTests: XCTestCase {
             // Over-mask pins: the padding alone, a full stop after it, a comma after it.
             let padded = b64.contains("=") ? b64 : b64 + "="
             XCTAssertEqual(Redactor().redact("I sent Basic " + padded + ".").text, "I sent [BASIC_AUTH].")
-            XCTAssertEqual(Redactor().redact("I sent Basic " + padded + "==.").text.hasSuffix("."), true)
+            // BASIC_AUTH takes two `=`; the rest of the padding and the full stop stay, nothing else
+            // (Fable review of the CHE-624 branch, F-8: this checked only the full stop).
+            XCTAssertEqual(Redactor().redact("I sent Basic " + padded + "==.").text,
+                           "I sent [BASIC_AUTH]" + String(repeating: "=", count: padded.filter { $0 == "=" }.count) + ".")
             XCTAssertEqual(Redactor().redact("send Basic " + padded + " now").text, "send [BASIC_AUTH] now")
             XCTAssertEqual(Redactor().redact("Basic " + padded + ", next").text, "[BASIC_AUTH], next")
         }

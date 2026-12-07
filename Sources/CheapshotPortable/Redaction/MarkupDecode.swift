@@ -1448,6 +1448,34 @@ extension Redactor {
             /// Counted per place, so the same stretch masked in one paragraph does not stand in
             /// for its copy in another (Claude bot review of #228).
             var placed = [Int](repeating: 0, count: pieces.count)
+            // Fable review of the CHE-624 branch, F-2: checking every place of a stretch at every
+            // spot it shows in `target` was places times spots (the mixed twin repeats a word's
+            // stretch once per reading, so 10,000 repeats of one word took 44 s). `fitsBefore`
+            // reads the view only through what it sees back from a place (the scalar before it,
+            // the scalar past a run of spaces, whether `&fjlig;` ends there, the view's start),
+            // and `fitsAfter` likewise forward, so two places alike in both give the same answer
+            // at every spot. `reps[k]` keeps one place per such pair; `at` keeps them all for the
+            // counts. Same results, each spot now checks a handful of places.
+            struct Side: Hashable { let edge: Bool; let near: Unicode.Scalar?; let past: Unicode.Scalar?; let pastEdge: Bool; let fj: Bool }
+            func before(_ b: Int) -> Side {
+                var j = b
+                while j > 0, v[j - 1] == space { j -= 1 }
+                return Side(edge: b <= 0, near: b > 0 ? v[b - 1] : nil, past: j > 0 ? v[j - 1] : nil, pastEdge: j <= 0,
+                            fj: j >= fjlig.count && v[(j - fjlig.count)..<j].elementsEqual(fjlig))
+            }
+            func after(_ e: Int) -> Side {
+                var j = e
+                while j < v.count, v[j] == space { j += 1 }
+                return Side(edge: e >= v.count, near: e < v.count ? v[e] : nil, past: j < v.count ? v[j] : nil, pastEdge: j >= v.count,
+                            fj: j + fjlig.count <= v.count && v[j..<(j + fjlig.count)].elementsEqual(fjlig))
+            }
+            struct Pair: Hashable { let b: Side; let a: Side }
+            let reps: [[Range<Int>]] = pieces.map { p in
+                var seen = Set<Pair>()
+                return p.at.filter { seen.insert(Pair(b: before($0.lowerBound), a: after($0.upperBound))).inserted }
+            }
+            var byMask: [[Unicode.Scalar]: [Int]] = [:]
+            for (k, p) in pieces.enumerated() { byMask[p.mask, default: []].append(k) }
             func scan(anchored: Set<Int>, count: Bool) -> (out: [Unicode.Scalar], hits: [Int]) {
                 var out: [Unicode.Scalar] = [], i = 0
                 var hits = [Int](repeating: 0, count: pieces.count)
@@ -1455,9 +1483,8 @@ extension Redactor {
                 scan: while i < t.count {
                     if let e = MarkupDecode.maskEnd(t, at: i),
                        ruleNames.contains(String(String.UnicodeScalarView(t[(i + 1)..<(e - 1)]))) {
-                        if count, let k = pieces.indices.filter({ placed[$0] < pieces[$0].at.count
-                            && pieces[$0].mask.elementsEqual(t[i..<e])
-                            && pieces[$0].at.contains(where: { fitsBefore($0.lowerBound, i) && fitsAfter($0.upperBound, e) }) })
+                        if count, let k = (byMask[Array(t[i..<e])] ?? []).filter({ placed[$0] < pieces[$0].at.count
+                            && reps[$0].contains(where: { fitsBefore($0.lowerBound, i) && fitsAfter($0.upperBound, e) }) })
                             .max(by: { pieces[$0].piece.count < pieces[$1].piece.count }) {
                             placed[k] += 1
                         }
@@ -1467,7 +1494,7 @@ extension Redactor {
                         let piece = pieces[k].piece, end = i + piece.count
                         guard end <= t.count, t[i..<end].elementsEqual(piece) else { continue }
                         if anchored.contains(k),
-                           !pieces[k].at.contains(where: { fitsBefore($0.lowerBound, i) && fitsAfter($0.upperBound, end) }) { continue }
+                           !reps[k].contains(where: { fitsBefore($0.lowerBound, i) && fitsAfter($0.upperBound, end) }) { continue }
                         out += pieces[k].mask; i = end; hits[k] += 1; continue scan
                     }
                     out.append(t[i]); i += 1

@@ -594,6 +594,31 @@ final class MarkupDecodeTests: XCTestCase {
                     "<p>Basic train&shy;ing&shy;X</p>", "<p>123-45&shy;-67&shy;890</p>"] {
             XCTAssertEqual(r.redactMarkup(src, format: .markup).report.counts, [:], src)
         }
+        // Fable review of the CHE-624 branch, F-8: the same key glued to X later on the page,
+        // between the same neighbours, is the same secret and is masked too; inside a longer
+        // word (`z<key>Q`) it stays text.
+        let k = Self.key, a = k.prefix(8), b = k.dropFirst(8)
+        check("<p>\(a)&shy;\(b)&shy;X</p><p>\(k)X</p>", "\n[AWS_KEY]X\n\n[AWS_KEY]X\n", ["AWS_KEY": 2])
+        check("<p>\(a)&shy;\(b)&shy;X</p><p>z\(k)Q</p>", "\n[AWS_KEY]X\n\nz\(k)Q\n", ["AWS_KEY": 1])
+    }
+
+    /// Fable review of the CHE-624 branch, F-2: the mixed twin's masks were laid on with every
+    /// place of a stretch checked at every spot it shows, so one paragraph repeating a split key
+    /// and a longer word holding it grew with the square of the repeats (4.8 s at 2,500, 13.6 s
+    /// at 5,000, debug). Four times the repeats must now take well under 5.5 times as long
+    /// (about 4 times now, over 7 before).
+    func testMixedTwinOnARepeatedWordIsLinear() {
+        let r = Redactor()
+        let k = Self.key, a = k.prefix(8), b = k.dropFirst(8)
+        func run(_ n: Int) -> Double {
+            let src = "<p>" + String(repeating: "\(a)&shy;\(b)&shy;X z\(k)Q ", count: n) + "</p>"
+            var counts: [String: Int] = [:]
+            let t = seconds { counts = r.redactMarkup(src, format: .markup).report.counts }
+            XCTAssertEqual(counts, ["AWS_KEY": n])
+            return t
+        }
+        let small = run(1_250), big = run(5_000)
+        XCTAssertLessThan(big / small, 5.5, "1,250 repeats took \(small) s, 5,000 took \(big) s")
     }
 
     /// CHE-624, Neon N1-4 on #228: the unjoined twins ran only when the source itself decoded a
@@ -638,6 +663,28 @@ final class MarkupDecodeTests: XCTestCase {
         }
         // Over-mask pins: a word with a zero width space and an emoji ZWJ sequence stay.
         for text in ["<p>zero\u{200B}width</p>", "<p>\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}</p>"] {
+            let out = r.redactMarkup(text, format: .markup)
+            XCTAssertEqual(out.text, text)
+            XCTAssertEqual(out.report.counts, [:])
+        }
+    }
+
+    /// Fable review of the CHE-624 branch, F-1: the same for a format character outside the
+    /// BMP and a combining mark, raw in markup (`<p><AWS><U+E0041>X</p>`).
+    func testKeyBesideANonBMPFormatOrCombiningCharacterInMarkupIsMasked() {
+        let r = Redactor()
+        for f in ["\u{E0041}", "\u{1BCA0}", "\u{FE0F}", "\u{0301}"] {
+            let name = String(format: "U+%04X", f.unicodeScalars.first!.value)
+            // A tag, U+FE0F and U+0301 extend the key's last letter and go with the mask.
+            let kept = f == "\u{1BCA0}" ? f : ""
+            for (src, want) in [("<p>\(Self.key)\(f)X</p>", "<p>[AWS_KEY]\(kept)X</p>"),
+                                ("<p>X\(f)\(Self.key)</p>", "<p>X\(f)[AWS_KEY]</p>")] {
+                let out = r.redactMarkup(src, format: .markup)
+                XCTAssertEqual(out.text, want, name)
+                XCTAssertEqual(out.report.counts, ["AWS_KEY": 1], name)
+            }
+        }
+        for text in ["<p>cafe\u{0301} \u{2764}\u{FE0F}</p>"] {
             let out = r.redactMarkup(text, format: .markup)
             XCTAssertEqual(out.text, text)
             XCTAssertEqual(out.report.counts, [:])

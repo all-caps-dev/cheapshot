@@ -122,7 +122,10 @@ public enum BearerTail {
             } else {
                 // The key alone before the padding (`Bearer [GITHUB_PAT]==<tail>`, CHE-624): the
                 // padding and a tail with a letter or digit in it are a hit of their own. The
-                // placeholder keeps its label and its count, so nothing is taken back.
+                // placeholder keeps its label and its count, so nothing is taken back. Such a hit
+                // starts right after a placeholder; ``Redactor`` keeps it only when a rule in that
+                // run placed one with that name, so typed text (`Bearer [TOKEN]=abc`) stays
+                // (Fable review of the CHE-624 branch, F-3).
                 if tails && sawPlaceholder {
                     let p0 = j
                     var pad = 0
@@ -170,6 +173,19 @@ public enum BearerTail {
             if alnum { end = k }
         }
         return end
+    }
+
+    /// Swift: the placeholder (rule 2's shape) that ends right before `end` in the UTF-16 units
+    /// `u`, or nil. A placeholder holds no `[`, so the first `[` back from `end` is the only
+    /// start it can have: at most 65 units are read.
+    static func placeholderEnding(at end: Int, in u: [UInt16]) -> NSRange? {
+        guard end > 2, end <= u.count, u[end - 1] == rbracket else { return nil }
+        var i = end - 2
+        while i >= 0, end - i <= 66 {
+            if u[i] == lbracket { return placeholderEnd(u, at: i) == end ? NSRange(location: i, length: end - i) : nil }
+            i -= 1
+        }
+        return nil
     }
 
     /// Swift: the ranges of the placeholders (rule 2's shape) inside `range` of the UTF-16

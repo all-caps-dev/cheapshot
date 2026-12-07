@@ -20,8 +20,9 @@ public struct Redactor {
         /// False for a builtin. No builtin crosses a newline (`testNewRulesStayOnOneLine`), so
         /// only the other rules get the fence-free second reading in ``redact(_:)``.
         let readsPastFences: Bool
-        /// The pattern holds `\b`, which looks through a format character (CHE-625): such a
-        /// rule also reads the text with those characters as spaces (``formatSpaced(_:)``).
+        /// The pattern holds `\b`, which looks through a format character or combining mark
+        /// (CHE-625, ``isTransparent(_:)``): such a rule also reads the text with those
+        /// characters as spaces (``formatSpaced(_:)``).
         var readsWordEdges: Bool { rule.pattern.contains("\\b") }
     }
 
@@ -72,22 +73,34 @@ public struct Redactor {
     /// Counted in Unicode scalars, as ICU counts the lookbehind (Neon review, N1-5).
     static let cueReach = 20
 
-    /// The format characters ICU's `\b` looks through (CHE-625): every BMP character of general
-    /// category Cf (format), such as the soft hyphen, zero width space, ZWNJ, ZWJ, word joiner,
-    /// BOM, bidi marks, embeddings and isolates, and the Arabic letter mark (Neon review of the
-    /// CHE-624 branch, N1-5: the first list had only six). Each is a single UTF-16 unit; none
-    /// is below U+00AD, so ASCII and Latin-1 text costs one compare per unit.
-    static func isFormatUnit(_ c: UInt16) -> Bool {
-        c >= 0x00AD && Unicode.Scalar(c).map { $0.properties.generalCategory == .format } ?? false
+    /// The characters ICU's `\b` looks through (CHE-625): ICU skips every character of general
+    /// category Cf (format) and every Grapheme_Extend character when it decides a word edge.
+    /// That is the soft hyphen, zero width space, ZWNJ, ZWJ, word joiner, BOM, bidi marks,
+    /// embeddings and isolates and the Arabic letter mark (Neon review of the CHE-624 branch,
+    /// N1-5), and also the format characters outside the BMP (tags, U+110BD, U+13430, U+1BCA0)
+    /// and the combining marks and variation selectors (U+0301, U+034F, U+FE0F) (Fable review
+    /// of the CHE-624 branch, F-1: the per-unit check missed both). None is below U+00AD, so
+    /// ASCII and Latin-1 text costs one compare per scalar.
+    static func isTransparent(_ v: Unicode.Scalar) -> Bool {
+        v.value >= 0x00AD && (v.properties.generalCategory == .format || v.properties.isGraphemeExtend)
     }
 
-    /// Swift (CHE-625): `text` with every ``isFormatUnit(_:)`` unit written as a space, the same
-    /// UTF-16 length, so an offset there is the same offset in `text`; nil when it holds none.
-    /// One pass, linear.
+    /// Swift (CHE-625): `text` with every ``isTransparent(_:)`` scalar written as spaces, one per
+    /// UTF-16 unit (two for a scalar outside the BMP), so the view has the same UTF-16 length and
+    /// an offset there is the same offset in `text`; nil when it holds none. One pass, linear.
     static func formatSpaced(_ text: String) -> String? {
-        var u = Array(text.utf16)
+        var u: [UInt16] = []
+        u.reserveCapacity(text.utf16.count)
         var changed = false
-        for i in u.indices where isFormatUnit(u[i]) { u[i] = 0x20; changed = true }
+        for v in text.unicodeScalars {
+            if isTransparent(v) {
+                changed = true
+                u.append(0x20)
+                if v.value > 0xFFFF { u.append(0x20) }
+            } else {
+                u.append(contentsOf: UTF16.encode(v)!)
+            }
+        }
         return changed ? String(decoding: u, as: UTF16.self) : nil
     }
 
@@ -101,9 +114,10 @@ public struct Redactor {
         // (``Rule/lateMatcher``) create the track below when there are any.
         var track: FenceTrack? = compiled.contains(where: \.readsPastFences) && FenceFreeView.mayHaveFence(input)
             ? FenceTrack() : nil
-        // CHE-625: the spaced reading below runs only when the input holds a format character,
+        // CHE-625: the spaced reading below runs only when the input holds a format character
+        // or a combining mark (``isTransparent(_:)``),
         // so text without one costs what it did before.
-        let hasFormatUnit = input.utf16.contains(where: Self.isFormatUnit)
+        let hasFormatUnit = input.unicodeScalars.contains(where: Self.isTransparent)
         /// The text with its format characters as spaces, made on first use and dropped when a
         /// rule's replace changes the text (`.some(nil)`: it holds none).
         var spaced: String?? = nil
@@ -138,6 +152,7 @@ public struct Redactor {
             if let late = c.rule.lateMatcher {
                 let plainNow = Set(plainHits.map { NSRange($0, in: text) })
                 lateNow = late(text)
+                if c.rule.absorbsPlaceholder { lateNow = Self.droppingTypedKeyTails(lateNow, in: text, report: report) }
                 let extra = lateNow.filter { $0.length > 0 }
                     .compactMap { Self.characterAligned($0, in: text).map { NSRange($0, in: text) } }
                     .filter { !plainNow.contains($0) }
@@ -182,7 +197,9 @@ public struct Redactor {
                     var found = hits(of: c, in: view).map { NSRange($0, in: view) }
                     if let late = c.rule.lateMatcher {
                         let own = Set(lateNow)
-                        found += late(view).filter { $0.length > 0 && !own.contains($0) }
+                        var more = late(view)
+                        if c.rule.absorbsPlaceholder { more = Self.droppingTypedKeyTails(more, in: view, report: report) }
+                        found += more.filter { $0.length > 0 && !own.contains($0) }
                     }
                     for h in found {
                         guard let a = Self.characterAligned(h, in: text) else { continue }
@@ -412,6 +429,26 @@ public struct Redactor {
     /// OCR'd fence line the same way.
     public static func isCodeFenceLine(_ line: String) -> Bool {
         FenceFreeView.isFence(ArraySlice(Array(line.utf16)))
+    }
+
+    /// Swift (Fable review of the CHE-624 branch, F-3): `hits` without the late hits that start
+    /// right after a `[NAME]` no rule has placed in this run (`report` counts none of NAME) and open with `=`.
+    /// Such a hit is the padded tail after a key placeholder alone (`Bearer [GITHUB_PAT]==<tail>`,
+    /// ``BearerTail``); after a bracketed word the input already held (`Bearer [TOKEN]=abc`,
+    /// `Bearer [FOO]=1`) it masked plain text. A label cannot tell a placed `[NAME]` from a
+    /// typed one, so when the run placed one of that name anywhere, the hit stays: it can mask
+    /// more than needed, never less. Linear: each hit reads at most 66 units back.
+    static func droppingTypedKeyTails(_ hits: [NSRange], in text: String, report: RedactionReport) -> [NSRange] {
+        if hits.isEmpty { return hits }
+        let units = Array(text.utf16)
+        return hits.filter { r in
+            // The key-alone tail opens with its `=` padding; a whole-token hit opens with `Bearer`,
+            // which may follow a typed `[NOTE]` and stays.
+            guard r.location < units.count, units[r.location] == 0x3D,
+                  let p = BearerTail.placeholderEnding(at: r.location, in: units) else { return true }
+            let name = String(decoding: units[(p.location + 1)..<(NSMaxRange(p) - 1)], as: UTF16.self)
+            return report.counts[name, default: 0] > 0
+        }
     }
 
     /// Swift: for a ``Rule/absorbsPlaceholder`` hit, takes back one count for each `[NAME]` in
