@@ -16,11 +16,14 @@ Fifty-nine distinct variables are read. Twenty-six affect shipped behaviour, the
 CI or the test suite; the other thirty-three are test-fixture knobs that never run in
 production.
 
-- **Redaction safety switches are opt-in and cannot loosen redaction by default.**
+- **Redaction safety switches are opt-in, and what an agent reads always gets every built-in rule.**
   `CHEAPSHOT_STRICT` and `CHEAPSHOT_NO_WARM` only make the hook stricter or cheaper.
   `CHEAPSHOT_PASSTHROUGH=1` and `CHEAPSHOT_ALLOW_RAW=1` are the two deliberate
-  bypasses; both require a person to set them. `CHEAPSHOT_RULES` can add rules; a
-  named file that is broken makes the hook deny, never pass pixels.
+  bypasses; both require a person to set them. `CHEAPSHOT_RULES` can add rules, and a version 2
+  file's `preset` and `disabled` list can switch built-in rules off for a person's own CLI runs
+  (`cheapshot <file>`, `redact`, `--clipboard`, `--clipboard-out`; `Sources/CheapshotCLI/Runner.swift:97`).
+  The Read hook, the MCP server and `mask` ignore those switches (`--all-rules`). A named file
+  that is broken makes the hook deny, never pass pixels.
   `CHEAPSHOT_READ_BUDGET` (added in #231) can only raise the CLI read budget, up to
   100 s, and both hooks unset it before they run the binary.
 - **Location knobs:** `CHEAPSHOT_HOME`, `TMPDIR`, `PATH`, `CHEAPSHOT_BIN`,
@@ -50,7 +53,7 @@ a directory is under `plugin/hooks/` or `scripts/` as named.
 
 | Variable | Where read | What it changes | Default |
 |---|---|---|---|
-| `CHEAPSHOT_RULES` | `Sources/CheapshotCore/Pipeline/Pipeline.swift:30`; checked as set at `plugin/hooks/cheapshot-read.sh:737` | Names a custom rules JSON file ahead of the default `rules.json`. A named file is strict: missing or broken is an error, not a warning. The Read hook treats a set value as fail-closed when it cannot capture the binary's stderr. | Unset: `rules.json` beside the ledger if it exists (`Pipeline.swift:31-33`), else built-in rules only. |
+| `CHEAPSHOT_RULES` | `Sources/CheapshotCore/Pipeline/Pipeline.swift:30`; checked as set at `plugin/hooks/cheapshot-read.sh:737` | Names a custom rules JSON file ahead of the default `rules.json`. A version 2 file can add rules and, through `preset` and `disabled` (`Sources/CheapshotPortable/Redaction/RuleFile.swift:7`), switch built-in rules off for a person's own CLI runs; the Read hook, the MCP server and `mask` ignore those switches (`--all-rules`, `Sources/CheapshotCLI/Runner.swift:102-106`). A named file is strict: missing or broken is an error, not a warning. The Read hook treats a set value as fail-closed when it cannot capture the binary's stderr. | Unset: `rules.json` beside the ledger if it exists (`Pipeline.swift:31-33`), else built-in rules only. |
 | `CHEAPSHOT_HOME` | `Sources/CheapshotPortable/Ledger/Ledger.swift:181`, `:212` | Directory that holds `ledger.jsonl`; also where the fallback `rules.json` is looked for. | Unset: `~/Library/Application Support/cheapshot` on macOS; `%LOCALAPPDATA%\cheapshot` on Windows; an error when macOS has no home or Windows has neither variable. |
 | `TMPDIR` | `Sources/CheapshotCLI/Runner.swift:336`, `:510`; `Sources/CheapshotCore/Video/FFmpegFrameSource.swift:72`; `plugin/hooks/cheapshot-read.sh:389`; `plugin/hooks/cheapshot-warm.sh:61`; `mcp/src/run.ts:134`, `:141`; `scripts/check-mask.sh:49` (sets it for its own runs); `scripts/docling-save:65`; every `scripts/*.sh` that calls `mktemp` | Base for the one-shot allow file, masked and stripped copies, ffmpeg frames, the hook's temp copies and warm-up stamp, and each MCP run's private folder. The MCP server overrides it per run. | Unset or empty: `/tmp` in the CLI and hooks; `NSTemporaryDirectory()` for video; `os.tmpdir()` in the MCP server. |
 | `PATH` | `Sources/CheapshotCore/Video/FFmpegFrameSource.swift:84`; `plugin/hooks/cheapshot-read.sh:234`, `:618`, `:772`; `plugin/hooks/cheapshot-warm.sh:56`; `plugin/scripts/cheapshot-statusline.sh:29-30`; `scripts/docling-save:30`, `:82`; `scripts/check-mask.sh:55` | Finds `ffmpeg`, the `cheapshot` binary, `jq` and `docling`; the hook and MCP server invoke `cheapshot` by name. | Unset: `ffmpeg` falls back to `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin` and `/usr/bin`; `cheapshot` must otherwise be on PATH or set through `CHEAPSHOT_BIN`. |
@@ -137,7 +140,7 @@ These are read only by test harnesses. They never affect a shipped run.
 | `HOOK_SH` | `plugin/tests/test-hook.sh:28-30`, `:425`; `plugin/tests/test-warm.sh:3`, `:30`, `:167` | Shell that runs the hook under test, for example `HOOK_SH=dash`. | Unset: `sh`. |
 | `WARM_EXIT` | `plugin/tests/test-warm.sh:192` (the "new" stub binary the suite writes), set at `:233` | Exit code of the stub's `warm` run. | `0`. |
 
-`BIN` (`plugin/tests/test-warm.sh:26-30`) and `OCR_VER` (`plugin/tests/test-hook.sh:771-775`) are shell variables that each suite sets inline for one call, not knobs read from the caller's environment, so they are not counted.
+`BIN` (`plugin/tests/test-warm.sh:26-30`) and `OCR_VER` (`plugin/tests/test-hook.sh:771-775`) are shell variables that each suite sets inline for one call, not knobs read from the caller's environment, so they are not counted. `WARM_EXIT` is also set for one call (`plugin/tests/test-warm.sh:233`) but is counted, because it crosses a process boundary: the stub binary reads it from its environment, while `BIN` and `OCR_VER` stay inside the test shell.
 
 ## Variables the README does not mention
 
