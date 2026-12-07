@@ -266,6 +266,17 @@ printf '1 %s\n' "$(date +%s)" > "$pidf"
 sleep 2
 [ "$(cut -d' ' -f1 "$pidf" 2>/dev/null)" = 1 ] && pass "pid file: another run's entry is left alone" || fail "pid file: another run's entry was removed or changed"
 
+# 22. CHEAPSHOT_READ_BUDGET (CHE-287 follow-up) is CLI-only: neither `warm` nor the older-binary
+# fallback read sees it. The shared fake (BIN set, since case 21 left BIN on its stub) exits 1, so
+# the run takes the fallback (two calls).
+fresh
+export FAKE_ENV_LOG="$T/env.log"; : > "$FAKE_ENV_LOG"
+BIN="$fake" run prompt "$(prompt "x")" FAKE_EXIT=1 CHEAPSHOT_READ_BUDGET=100
+await_calls 2; settle
+if [ "$(wc -l < "$FAKE_ENV_LOG" | tr -d ' ')" = 2 ] && ! grep -qv '^unset$' "$FAKE_ENV_LOG"; then pass "warm and fallback run with CHEAPSHOT_READ_BUDGET unset"
+else fail "warm and fallback run with CHEAPSHOT_READ_BUDGET unset: $(cat "$FAKE_ENV_LOG")"; fi
+unset FAKE_ENV_LOG
+
 # 15. hooks.json wires both events to this script, with a numeric timeout
 hj="$here/../hooks/hooks.json"
 for ev in SessionStart:session UserPromptSubmit:prompt; do

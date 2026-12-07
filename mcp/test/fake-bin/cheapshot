@@ -24,7 +24,10 @@
 # included) from one that ran out on its own. A --text run (CHE-240) prints its file with AWS key ids
 # swapped for [AWS_KEY] and exits 0 whatever FAKE_EXIT says; FAKE_TEXT_EXIT=<n> makes it print
 # nothing and exit n instead. FAKE_RAW_STDERR is a line a FAKE_RAW run also prints on stderr.
+# FAKE_ENV_LOG names a file that gets one line per call: CHEAPSHOT_READ_BUDGET's value, or "unset",
+# so a test can prove the hook never passes the CLI-only read budget on.
 [ -n "$FAKE_LOG" ] && printf '%s\n' "$*" >> "$FAKE_LOG"
+[ -n "${FAKE_ENV_LOG:-}" ] && printf '%s\n' "${CHEAPSHOT_READ_BUDGET-unset}" >> "$FAKE_ENV_LOG"
 v="${FAKE_VERSION:-0.6.1}"
 # FAKE_OLD=1: a binary older than 0.6.5, which rejects --all-rules the way the real parser does.
 if [ "${FAKE_OLD:-0}" = "1" ]; then

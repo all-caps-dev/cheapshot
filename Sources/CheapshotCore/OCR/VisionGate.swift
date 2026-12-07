@@ -88,17 +88,26 @@ final class VisionGate: @unchecked Sendable {
 final class ReadBudget: @unchecked Sendable {
     let total: TimeInterval
     /// The most one request in this read may take before the cut to `remaining`. A user read
-    /// keeps `OCR.requestDeadline`; only the warm-up's budget (`WarmUp.budget()`) raises it.
+    /// keeps `OCR.requestDeadline` unless a valid `CHEAPSHOT_READ_BUDGET` raises it to the
+    /// raised total (`OCR.userReadBudget`); the warm-up's budget (`WarmUp.budget()`) also raises it.
     let requestDeadline: TimeInterval
     private let now: () -> Double
     private let start: Double
 
     /// `now` is a monotonic clock in seconds (uptime, so a wall-clock change cannot stretch the
     /// budget). Tests pass a fake one.
-    init(total: TimeInterval = OCR.readBudget, requestDeadline: TimeInterval = OCR.requestDeadline,
+    /// A nil `total` means a user read: `OCR.userReadBudget(environment:)`, which is
+    /// `OCR.readBudget` unless `CHEAPSHOT_READ_BUDGET` raises it. A raised total also raises a nil
+    /// `requestDeadline` to match (`OCR.requestDeadline` equals `OCR.readBudget`); a named one is
+    /// kept. `environment` is the process's own unless a test passes one, so tests never `setenv`.
+    init(total: TimeInterval? = nil, requestDeadline: TimeInterval? = nil,
+         environment: [String: String] = ProcessInfo.processInfo.environment,
          now: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime }) {
-        self.total = total
-        self.requestDeadline = requestDeadline
+        // Only a call that names no total is a user read; explicit totals (warm-up, tests) keep
+        // the old defaults whatever the environment says.
+        let user = total == nil ? OCR.userReadBudget(environment: environment) : OCR.readBudget
+        self.total = total ?? user
+        self.requestDeadline = requestDeadline ?? (user > OCR.readBudget ? user : OCR.requestDeadline)
         self.now = now
         self.start = now()
     }

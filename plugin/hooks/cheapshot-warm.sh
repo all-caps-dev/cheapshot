@@ -38,6 +38,10 @@
 # - CHEAPSHOT_NO_WARM=1 turns it off, and so does CHEAPSHOT_PASSTHROUGH=1 (the Read hook steps
 #   aside then, so nothing would use a warm Vision). No cheapshot on PATH also means no warm-up.
 set -u
+# The binary's opt-in longer read budget (CHEAPSHOT_READ_BUDGET, OCR.userReadBudget) is for CLI
+# use only. The older-binary fallback below is a plain read, so without this it would inherit a
+# raised budget and could run past `warm_stale` in the Read hook. test-warm.sh pins this.
+unset CHEAPSHOT_READ_BUDGET
 input=$(cat)
 [ "${CHEAPSHOT_NO_WARM:-0}" = "1" ] && exit 0
 [ "${CHEAPSHOT_PASSTHROUGH:-0}" = "1" ] && exit 0

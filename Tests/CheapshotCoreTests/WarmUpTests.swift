@@ -32,7 +32,8 @@ final class WarmUpTests: XCTestCase {
     }
 
     func testAUserReadKeepsTheShortBudgetAndRequestDeadline() {
-        let b = ReadBudget()
+        // An empty environment: a developer's CHEAPSHOT_READ_BUDGET cannot change this answer.
+        let b = ReadBudget(environment: [:])
         XCTAssertEqual(b.total, OCR.readBudget)
         XCTAssertEqual(b.requestDeadline, OCR.requestDeadline)
         XCTAssertEqual(b.deadline(for: nil), OCR.requestDeadline, "perform's default for a user read is unchanged")

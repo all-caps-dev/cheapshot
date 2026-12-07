@@ -57,6 +57,10 @@ set -u
 # VisionGateTests reads this line and pins both. CHEAPSHOT_TEST_HOOK_BUDGET is for the tests and
 # can only shrink it (a whole number from 1 to 29; anything else is ignored).
 budget=30
+# The binary's opt-in longer read budget (CHEAPSHOT_READ_BUDGET, OCR.userReadBudget) is for CLI
+# use only: a read longer than this watchdog would fail open, so the hook never passes it on.
+# ReadBudgetEnvironmentTests pins this line.
+unset CHEAPSHOT_READ_BUDGET
 # A PDF keeps the old 100 s (CHE-201 review): its probe and read OCR every page, each page with its
 # own 25 s read budget, so a 20-page scan at 1.5 s a page already passes 30 s. Each page now also
 # runs a fast probe, and a blank scanned page gets a second pass, so the real per-page cost is
