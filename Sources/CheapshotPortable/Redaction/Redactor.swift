@@ -72,10 +72,13 @@ public struct Redactor {
     /// Counted in Unicode scalars, as ICU counts the lookbehind (Neon review, N1-5).
     static let cueReach = 20
 
-    /// The format characters ICU's `\b` looks through (CHE-625): soft hyphen, zero width space,
-    /// ZWNJ, ZWJ, word joiner and BOM. All are single UTF-16 units.
+    /// The format characters ICU's `\b` looks through (CHE-625): every BMP character of general
+    /// category Cf (format), such as the soft hyphen, zero width space, ZWNJ, ZWJ, word joiner,
+    /// BOM, bidi marks, embeddings and isolates, and the Arabic letter mark (Neon review of the
+    /// CHE-624 branch, N1-5: the first list had only six). Each is a single UTF-16 unit; none
+    /// is below U+00AD, so ASCII and Latin-1 text costs one compare per unit.
     static func isFormatUnit(_ c: UInt16) -> Bool {
-        c == 0x00AD || c == 0x200B || c == 0x200C || c == 0x200D || c == 0x2060 || c == 0xFEFF
+        c >= 0x00AD && Unicode.Scalar(c).map { $0.properties.generalCategory == .format } ?? false
     }
 
     /// Swift (CHE-625): `text` with every ``isFormatUnit(_:)`` unit written as a space, the same
@@ -101,6 +104,9 @@ public struct Redactor {
         // CHE-625: the spaced reading below runs only when the input holds a format character,
         // so text without one costs what it did before.
         let hasFormatUnit = input.utf16.contains(where: Self.isFormatUnit)
+        /// The text with its format characters as spaces, made on first use and dropped when a
+        /// rule's replace changes the text (`.some(nil)`: it holds none).
+        var spaced: String?? = nil
         for (index, c) in compiled.enumerated() {
             let plainHits = hits(of: c, in: text)
             // Alongside its own plain pass, a custom rule also reads the text with its fence
@@ -128,11 +134,31 @@ public struct Redactor {
             // Each one widens to Character boundaries first (``characterAligned(_:in:)``,
             // CHE-243): a hit that starts inside a Character (`"` + U+0301) used to be dropped
             // wherever Foundation will not convert it (Linux, Windows).
+            var lateNow: [NSRange] = []
             if let late = c.rule.lateMatcher {
                 let plainNow = Set(plainHits.map { NSRange($0, in: text) })
-                let extra = late(text).filter { $0.length > 0 }
+                lateNow = late(text)
+                let extra = lateNow.filter { $0.length > 0 }
                     .compactMap { Self.characterAligned($0, in: text).map { NSRange($0, in: text) } }
                     .filter { !plainNow.contains($0) }
+                // Neon review of the CHE-624 branch, N1-7: a late hit of a rule that absorbs
+                // placeholders (`Bearer xy-[GITHUB_PAT]==[GITHUB_PAT]==<tail>`) swallows the
+                // placeholders outside this rule's own plain hits too. Their counts go back now,
+                // as the plain hits' do below, unless the track already holds them as tokens,
+                // whose counts the end step takes back itself: one token, one count.
+                if c.rule.absorbsPlaceholder, !extra.isEmpty {
+                    let units = Array(text.utf16)
+                    let tokenStarts = Set(track?.tokens.map(\.start) ?? [])
+                    for r in extra {
+                        for p in BearerTail.placeholderRanges(in: units, within: r)
+                        where !tokenStarts.contains(p.location)
+                            && !plainNow.contains(where: { NSIntersectionRange($0, p).length > 0 }) {
+                            if typed == nil { typed = BearerTail.placeholderCounts(in: input[...]) }
+                            Self.takeBackPlaceholders(in: Substring(String(decoding: units[p.location..<NSMaxRange(p)], as: UTF16.self)),
+                                                      typed: &typed!, report: &report)
+                        }
+                    }
+                }
                 if !extra.isEmpty {
                     if track == nil { track = FenceTrack() }
                     for r in extra {
@@ -146,14 +172,25 @@ public struct Redactor {
             // spaces (same offsets). Its hits there that its plain pass did not find are recorded
             // like the cue hits below: soft, so one only fills a hole and is dropped when other
             // tokens cover it whole by the end (`token=<v><U+200B><v>` stays one SECRET).
-            if hasFormatUnit, c.readsWordEdges, let view = Self.formatSpaced(text) {
-                let plainNow = Set(plainHits.map { NSRange($0, in: text) })
-                for h in hits(of: c, in: view).map({ NSRange($0, in: view) }) {
-                    guard let a = Self.characterAligned(h, in: text) else { continue }
-                    let r = NSRange(a, in: text)
-                    if plainNow.contains(r) { continue }
-                    if track == nil { track = FenceTrack() }
-                    track?.pending.append(.init(start: r.location, end: NSMaxRange(r), name: c.rule.name, order: index, soft: true))
+            // Neon review of the CHE-624 branch: the rule's late hits read that copy too (N1-4:
+            // a padded Bearer tail after `X<U+200B>Bearer`), skipping those the text itself gave;
+            // and the copy is made once per change of the text, not once per rule (N1-9).
+            if hasFormatUnit, c.readsWordEdges {
+                if spaced == nil { spaced = .some(Self.formatSpaced(text)) }
+                if let view = spaced ?? nil {
+                    let plainNow = Set(plainHits.map { NSRange($0, in: text) })
+                    var found = hits(of: c, in: view).map { NSRange($0, in: view) }
+                    if let late = c.rule.lateMatcher {
+                        let own = Set(lateNow)
+                        found += late(view).filter { $0.length > 0 && !own.contains($0) }
+                    }
+                    for h in found {
+                        guard let a = Self.characterAligned(h, in: text) else { continue }
+                        let r = NSRange(a, in: text)
+                        if plainNow.contains(r) { continue }
+                        if track == nil { track = FenceTrack() }
+                        track?.pending.append(.init(start: r.location, end: NSMaxRange(r), name: c.rule.name, order: index, soft: true))
+                    }
                 }
             }
             // Cue rules (``Rule/cueRules``): each later rule named there also reads the text now,
@@ -188,6 +225,7 @@ public struct Redactor {
                 for r in plainHits { Self.takeBackPlaceholders(in: text[r], typed: &typed!, report: &report) }
             }
             Self.replace(plainHits, with: c.rule.name, in: &text, report: &report, track: &track)
+            if !plainHits.isEmpty { spaced = nil }
         }
         // Second reading, for rules that may span lines: the text with its code-fence lines
         // taken out. ``Layout/text(_:)`` puts a ```` ``` ```` line between a fenced line and the

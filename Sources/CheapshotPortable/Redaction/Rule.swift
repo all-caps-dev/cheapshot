@@ -335,15 +335,16 @@ public struct Rule: Sendable {
         // `ssh -p 22`). sshpass takes `-p X` or `-pX`; docker, podman and helm registry login
         // take `-p X`. mysql takes only `-pX`: with a space, the next word is the database name.
         // Case-sensitive so mysql's `-P 3306` (port) is not read as a password.
+        // Neon review of the CHE-624 branch, N1-6: these read account cues in their value too.
         Rule(name: "SECRET",
              pattern: #"\bsshpass(?:[ \t]+-[A-Za-oq-z][^\s]*){0,4}[ \t]+-p[ \t]*"# + flagValue,
-             options: [], validator: { Validators.secretValue($0) }, replacesCaptureGroup: true),
+             options: [], validator: { Validators.secretValue($0) }, replacesCaptureGroup: true, cueRules: ["BANK_ACCT"]),
         Rule(name: "SECRET",
              pattern: #"\b(?:docker|podman|nerdctl|buildah|skopeo|oras|helm[ \t]+registry)[ \t]+login\b[^\n|;&]{0,120}?[ \t]-p[ \t]+(?!-)"# + flagValue,
-             options: [], validator: { Validators.secretValue($0) }, replacesCaptureGroup: true),
+             options: [], validator: { Validators.secretValue($0) }, replacesCaptureGroup: true, cueRules: ["BANK_ACCT"]),
         Rule(name: "SECRET",
              pattern: #"\b(?:mysql|mysqldump|mysqladmin|mariadb)\b[^\n|;&]{0,120}?[ \t]-p(?=[^\s])"# + flagValue,
-             options: [], validator: { Validators.secretValue($0) }, replacesCaptureGroup: true),
+             options: [], validator: { Validators.secretValue($0) }, replacesCaptureGroup: true, cueRules: ["BANK_ACCT"]),
         // `curl -u user:password` and `--user user:password`. Only the password goes.
         Rule(name: "SECRET",
              pattern: #"\bcurl\b[^\n|;&]{0,200}?[ \t](?:-u|--user)(?:[ \t]+|=)["']?[^\s:"']{0,128}:([^\s"']{1,256})"#,

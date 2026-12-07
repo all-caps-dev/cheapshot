@@ -149,7 +149,8 @@ import Foundation
 ///       Anywhere else the pass skips to the next `;` or `,` in the region.
 ///    f. Verdict: rule 5 on the value. An accepted value is one hit, the value only: no tail,
 ///       no quote. Ranges hold only value units, so rule 11's shape holds after the union.
-///       Second reading (CHE-178): at a hard boundary, when that value is empty or refused and
+///       Second reading (CHE-178): at a hard boundary, or for an empty name after a value
+///       (`a=1 = " <v>"`), when that value is empty or refused and
 ///       the text after `=` (and its inline WS) is a run of `"`, `'` and inline WS holding a
 ///       quote with WS after it (`sid=' <v>`, `sid=' '<v>`, the single-quote twin of rule 4's
 ///       `sid=" <v>`), the value after the run is judged too, and with its whole comma run when
@@ -1304,7 +1305,9 @@ public enum CookieChain {
                 // stops at the gap. When that reading found nothing, the value after the run is
                 // judged too, with a closing `'` dropped. The flow below is unchanged, so no later
                 // pair is lost.
-                if !plainHit, at == .hard { secondReading(after: eqAt + 1) }
+                // Neon review of the CHE-624 branch, N1-8: an empty name after a value too
+                // (`a=1 = " <v>"`), the pair CHE-626 let this pass read.
+                if !plainHit, at == .hard || emptyName { secondReading(after: eqAt + 1) }
                 // 13g: a value that stopped at `,` is judged whole too, where no chain judges the
                 // run with its commas: an assignment cue's or rule 14's region, and a header past its first
                 // pair (CHE-180; there trailing commas are dropped first). A pair inside a run

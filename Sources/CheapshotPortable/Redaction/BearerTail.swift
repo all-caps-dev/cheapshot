@@ -142,13 +142,51 @@ public enum BearerTail {
     /// Swift: the end of a padded tail that starts at `k`, right after an `=`: `[.=]*`, one
     /// token unit other than `.`, then token units and `=`. Nil when there is none, so a
     /// sentence's full stop after the padding (`...==.`) stays text.
+    ///
+    /// Then (Neon review of the CHE-624 branch, N1-7) it reads on across placeholders glued in
+    /// the tail (`==[GITHUB_PAT]==<rest>`, `==abc-[GITHUB_PAT]-<rest>`), with the token units
+    /// and `=` after them, and ends there only once a letter or digit outside a placeholder has
+    /// followed one, so a key placeholder that only ends the token (`==[GITHUB_PAT].`) keeps its
+    /// label. Each unit is read once, so still linear.
     private static func tailEnd(_ u: [UInt16], at start: Int) -> Int? {
         var k = start
         while k < u.count, u[k] == dot || u[k] == equals { k += 1 }
-        guard k < u.count, isB64(u[k]), u[k] != dot else { return nil }
-        k += 1
-        while k < u.count, isB64(u[k]) || u[k] == equals { k += 1 }
-        return k
+        var end: Int? = nil
+        if k < u.count, isB64(u[k]), u[k] != dot {
+            k += 1
+            while k < u.count, isB64(u[k]) || u[k] == equals { k += 1 }
+            end = k
+        }
+        var crossed = false, alnum = false
+        while k < u.count {
+            if let e = placeholderEnd(u, at: k) {
+                k = e; crossed = true
+            } else if crossed, isB64(u[k]) || u[k] == equals {
+                if isAlnum(u[k]) { alnum = true }
+                k += 1
+            } else {
+                break
+            }
+            if alnum { end = k }
+        }
+        return end
+    }
+
+    /// Swift: the ranges of the placeholders (rule 2's shape) inside `range` of the UTF-16
+    /// units `u`.
+    static func placeholderRanges(in u: [UInt16], within range: NSRange) -> [NSRange] {
+        var out: [NSRange] = []
+        var i = range.location
+        let end = min(NSMaxRange(range), u.count)
+        while i < end {
+            if let e = placeholderEnd(u, at: i), e <= end {
+                out.append(NSRange(location: i, length: e - i))
+                i = e
+            } else {
+                i += 1
+            }
+        }
+        return out
     }
 
     /// Swift: how many times each `[NAME]` placeholder appears in `s`, read with the same shape

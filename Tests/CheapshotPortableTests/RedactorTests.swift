@@ -113,6 +113,105 @@ final class RedactorTests: XCTestCase {
         }
     }
 
+    /// Neon review of the CHE-624 branch, N1-5: ICU's `\b` looks through every format character
+    /// (general category Cf), not only the six CHE-625 listed: bidi marks, embeddings and
+    /// isolates, the Arabic letter mark and the invisible operators glued a key to the letter
+    /// after it the same way.
+    func testKeyBesideAnyFormatCharacterIsMasked() {
+        let m = GoldenTests.joinMarker
+        let key = GoldenTests.assemble("AKIAIOSF" + m + "ODNN7EXAMPLE")
+        for f in ["\u{200E}", "\u{200F}", "\u{061C}", "\u{202A}", "\u{202E}", "\u{2066}", "\u{2069}", "\u{2064}"] {
+            let name = String(format: "U+%04X", f.unicodeScalars.first!.value)
+            for (src, want) in [("key " + key + f + "X end", "key [AWS_KEY]" + f + "X end"),
+                                ("X" + f + key + " end", "X" + f + "[AWS_KEY] end"),
+                                ("X" + f + key + f + "X", "X" + f + "[AWS_KEY]" + f + "X")] {
+                let r = Redactor().redact(src)
+                XCTAssertEqual(r.text, want, name)
+                XCTAssertEqual(r.report.counts, ["AWS_KEY": 1], name)
+            }
+        }
+        // Over-mask pins: Hebrew with a right-to-left mark, digits, and an isolated word stay.
+        for text in ["\u{05E9}\u{05DC}\u{05D5}\u{05DD}\u{200F} world", "12\u{200E}34", "\u{2066}word\u{2069}"] {
+            let r = Redactor().redact(text)
+            XCTAssertEqual(r.text, text)
+            XCTAssertEqual(r.report.counts, [:])
+        }
+    }
+
+    /// Neon review of the CHE-624 branch, N1-4: the format-spaced reading ran only a rule's
+    /// plain pattern, never its late hits, so with a format character before `Bearer` the
+    /// padded tail (CHE-605) was not read and showed after the mask.
+    func testPaddedTailAfterAFormatCharacterIsMasked() {
+        let m = GoldenTests.joinMarker
+        let hex = GoldenTests.assemble("9f8e7d6c5b" + m + "4a3f2e1d0c")
+        let token = GoldenTests.assemble("abcdefgh" + m + "ijklmnop")
+        let b64 = Data("user:password".utf8).base64EncodedString()
+        for f in ["\u{200B}", "\u{200E}", "\u{00AD}"] {
+            let name = String(format: "U+%04X", f.unicodeScalars.first!.value)
+            for (src, want, label) in [("X" + f + "Bearer " + token + "==" + hex, "X" + f + "[BEARER]", "BEARER"),
+                                       ("X" + f + "Bearer " + token + "=/" + hex + " end", "X" + f + "[BEARER] end", "BEARER"),
+                                       ("X" + f + "Basic " + b64 + hex, "X" + f + "[BASIC_AUTH]", "BASIC_AUTH")] {
+                let r = Redactor().redact(src)
+                XCTAssertEqual(r.text, want, name)
+                XCTAssertEqual(r.report.counts, [label: 1], name)
+            }
+            // Over-mask pin: a full stop after the padding stays text.
+            XCTAssertEqual(Redactor().redact("X" + f + "Bearer " + token + "==.").text, "X" + f + "[BEARER].", name)
+        }
+    }
+
+    /// Neon review of the CHE-624 branch, N1-6: the `-p` password rules (sshpass, registry
+    /// logins, mysql) took an account cue inside their value, as the rules CHE-626 item 1 gave
+    /// cue reads to did, and the number after it showed.
+    func testAccountCueInsidePasswordFlagValuesIsMasked() {
+        let m = GoldenTests.joinMarker
+        let digits = GoldenTests.assemble("1234" + m + "5678")
+        let card = GoldenTests.assemble("411111" + m + "1111111111")
+        // mysql takes only `-p<value>`, so its value opens with a letter before the cue
+        // (`-pacct` would hide the cue word from BANK_ACCT's own word edge).
+        for (lead, value) in [("docker login -p ", "acct:x "), ("sshpass -p ", "acct:x "),
+                              ("helm registry login -u me -p ", "acct:x "), ("mysql -p", "x-acct:x ")] {
+            let r = Redactor().redact(lead + value + digits)
+            XCTAssertEqual(r.text, lead + "[SECRET] [BANK_ACCT]", lead)
+            XCTAssertEqual(r.report.counts, ["SECRET": 1, "BANK_ACCT": 1], lead)
+            // Over-mask pins: a card keeps its label; a cue far back or on the line before
+            // leaves a bare number as it was.
+            let c = Redactor().redact(lead + value + card)
+            XCTAssertEqual(c.text, lead + "[SECRET] [CARD]", lead)
+            XCTAssertEqual(c.report.counts, ["SECRET": 1, "CARD": 1], lead)
+            XCTAssertEqual(Redactor().redact(lead + value + "and later, after a while, " + digits).text,
+                           lead + "[SECRET] and later, after a while, " + digits, lead)
+            XCTAssertEqual(Redactor().redact(lead + value.dropLast() + "\n" + digits).text, lead + "[SECRET]\n" + digits, lead)
+        }
+        // The Cookie header already takes the whole value with the number (no change needed).
+        let k = Redactor().redact("Cookie: a=acct:x " + digits)
+        XCTAssertEqual(k.text, "Cookie: a=[SECRET]")
+        XCTAssertEqual(k.report.counts, ["SECRET": 1])
+    }
+
+    /// Neon review of the CHE-624 branch, N1-7: a second key placeholder in a Bearer token's
+    /// padded tail (`Bearer xy-<key>==<key>==<tail>`) stopped the tail at its `[`, so the rest
+    /// showed. The tail now reads across placeholders when token units with a letter or digit
+    /// follow, and the swallowed placeholder's count goes back: one token, one count.
+    func testBearerTailWithASecondInnerKeyIsMasked() {
+        let m = GoldenTests.joinMarker
+        let pat = GoldenTests.assemble("gh" + m + "p_aB3dE6gH9jK2mN5pQ8sT" + m + "1vW4yZ7bC0eF3hI6k")
+        let hex = GoldenTests.assemble("9f8e7d6c5b" + m + "4a3f2e1d0c")
+        for (lead, end) in [("", ""), ("send ", " now")] {
+            for tail in ["==" + pat + "==" + hex, "==abc-" + pat + "-secret", "=/" + pat + "-" + hex, "==" + pat + "." + hex] {
+                let r = Redactor().redact(lead + "Bearer xy-" + pat + tail + end)
+                XCTAssertEqual(r.text, lead + "[BEARER]" + end, tail)
+                XCTAssertEqual(r.report.counts, ["BEARER": 1], tail)
+            }
+        }
+        // Over-mask pins: a placeholder with no token unit after it keeps its label and count.
+        for tail in ["==" + pat + ".", "==" + pat + " now", "==" + pat + "=="] {
+            let r = Redactor().redact("Bearer xy-" + pat + tail)
+            XCTAssertEqual(r.text, "[BEARER][GITHUB_PAT]" + String(tail.dropFirst(2 + pat.count)), tail)
+            XCTAssertEqual(r.report.counts, ["BEARER": 1, "GITHUB_PAT": 1], tail)
+        }
+    }
+
     /// CHE-245: a session cookie's name as a plain key, with no Cookie header, is a SECRET key.
     /// The value is low-entropy on purpose, so TOKEN cannot be the rule that catches it.
     func testSessionKeysWithNoCookieHeader() {

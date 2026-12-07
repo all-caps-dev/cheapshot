@@ -1038,6 +1038,25 @@ final class CookieChainTests: XCTestCase {
         check("Cookie: lang=en = default value here", "Cookie: lang=en = default value here", [:])
     }
 
+    /// Neon review of the CHE-624 branch, N1-8: an empty name right after a value with a quote
+    /// and a gap before its value (`a=1 = " <v>"`) read an empty value, and the second reading
+    /// (CHE-178) ran only at a hard boundary, so the value showed. It runs for an empty name
+    /// after a value too, as CHE-626 let rule 13 read that pair.
+    func testEmptyNameAfterAValueWithAQuotedGapIsRedacted() {
+        let v = S + S2
+        func check(_ src: String, _ want: String, _ counts: [String: Int], line: UInt = #line) {
+            let r = Redactor().redact(src)
+            XCTAssertEqual(r.text, want, line: line)
+            XCTAssertEqual(r.report.counts, counts, line: line)
+        }
+        check("Cookie: a=1 = \" \(v)\"", "Cookie: a=1 = \" [SECRET]\"", ["SECRET": 1])
+        check("Cookie: a=1 = ' \(v)'", "Cookie: a=1 = ' [SECRET]'", ["SECRET": 1])
+        check("Cookie: a=1 =\" \(v)\"; theme=dark", "Cookie: a=1 =\" [SECRET]\"; theme=dark", ["SECRET": 1])
+        // Over-mask pins: a short plain value after the gap stays.
+        check("Cookie: a=1 = \" dark\"", "Cookie: a=1 = \" dark\"", [:])
+        check("Cookie: a=1 = ' light'; theme=dark", "Cookie: a=1 = ' light'; theme=dark", [:])
+    }
+
     /// Text that only looks like those sources stays as it is (green before the fix too).
     func testMissedSourcesLeaveOtherTextAlone() {
         for line in ["git checkout -b feature-x",
