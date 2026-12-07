@@ -30,8 +30,8 @@ No source and no test was changed. No test was run for this doc.
   checked file, and the two `Failure.description` strings.
 
 TLDR: the main decode and encode paths are tested; what is left is almost all failure handling,
-and about nine of the 23 gaps (L4, E1, E10 to E12, E14, E15, E17, and L8 with a crafted file) can
-be closed with direct calls.
+and about eight of the 23 gaps (L4, E1, E11, E12, E14, E15, E17, and L8 with a crafted file) can
+be closed with direct calls (E10 cannot: junk bytes land on E11, so its arm stays defensive).
 
 ## Covered paths
 

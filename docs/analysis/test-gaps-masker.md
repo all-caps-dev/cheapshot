@@ -112,7 +112,7 @@ would paint less on a tall page with a faint line, and only a live Vision test m
 
 ## Follow-ups
 
-1. Add a pure test for `pngData` and `dropMetadataChunks` failure arms by calling
+1. Add a pure test for the `dropMetadataChunks` failure arms (`pngData` rethrows them) by calling
    `Masker.dropMetadataChunks` with hand-built bytes: a non-PNG signature, a chunk whose length
    runs past the data, and a valid PNG with trailing bytes. No image or Vision call needed.
 2. Do this one first: add a scripted `scan(floorRead: true)` test on a canvas taller than

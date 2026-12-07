@@ -24,12 +24,15 @@ runs (`scripts/lib-test-floors.sh:2-6`); adding tests without raising a floor st
   (`ci.yml:68`, `scripts/check-redact-portable-tests.sh:41-50`) and windows-core bare
   (`ci.yml:224`). It also requires the named three-gate test to pass
   (`scripts/check-redact-portable-tests.sh:64,76`). On macOS the over-floor warning is off because
-  three suites run extra Apple-only tests (`scripts/check-redact-portable-tests.sh:34-40`).
+  four suites run extra Apple-only tests (`scripts/check-redact-portable-tests.sh:34-40`; the
+  script's comment there says three, but the Floors table below lists four). Windows drops
+  CookieChainDifferentialTests from this gate (`scripts/check-redact-portable-tests.sh:38`); there
+  windows-cookie-fuzz runs it through `scripts/run-slow-suite.sh` and passes its floor explicitly
+  (`ci.yml:272`), and `check-workflows.sh:305-307` asserts that number matches
+  `scripts/test-floors/redact-portable/CookieChainDifferentialTests`.
 - The `slow` group is read by `scripts/run-slow-suite.sh:12-17` for the test-slow-* jobs
   (`ci.yml:114,126,140`) and by `scripts/check-ios-core.sh:50-53` for the ios-slow-* jobs
-  (`ios-core.yml:57,67,77`). CookieChainDifferentialTests is the exception: windows-cookie-fuzz
-  passes its floor explicitly (`ci.yml:272`), and `check-workflows.sh:305-307` asserts that number
-  matches the floor file.
+  (`ios-core.yml:57,67,77`).
 - Three floors sit below the number of tests their suite runs on every gating platform (see
   below). No floor is above its suite's count, so no floor fails a gate; the three leave newer
   tests unguarded.

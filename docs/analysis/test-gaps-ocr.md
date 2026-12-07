@@ -104,7 +104,7 @@ lower).
 
 One test name and one assertion per gap. Where a gap needs a seam that does not exist yet, the
 suggestion says so; the seam can be a small extraction (for example passing the image data into
-`WarmUp.run`) rather than a new public API. G1, G4, G6, G10 and G11 need no new seam.
+`WarmUp.run`) rather than a new public API. G1, G4, G10 and G11 need no new seam.
 
 - G1 `ReadBudgetTests.testABandRectPastTheImageHeightFailsTheRead`: call `OCR.readBands` with a
   `tops` array whose first entry is `image.height - 10` on a `3 * Bands.height` image and assert
@@ -122,9 +122,12 @@ suggestion says so; the seam can be a small extraction (for example passing the 
   (no known image makes `VNImageRequestHandler.perform` throw), assert the thrown `OCR.Failure`
   message starts with "vision: " and `timedOut` is false.
 - G6 `OCRBandingTests.testATimedOutFastRequestIsANilProbe`: call `OCR.fastLines` on a tiny image
-  with `ReadBudget(total: 100, requestDeadline: 1e-4)` and assert it returns nil rather than
-  throwing. It starts one real Vision request through `VisionGate.shared`, so it belongs with the
-  live reads that run under the Vision lock.
+  with `ReadBudget(total: 100, requestDeadline: 1e-4)` and a fresh `VisionGate()`, and assert it
+  returns nil rather than throwing. `fastLines` has no gate parameter today and always runs through
+  `VisionGate.shared` (`Sources/CheapshotCore/OCR/OCR.swift:382-388`), so this needs a small seam
+  that passes a gate through to `perform` (which already takes one, `:427`). Timing out the shared
+  gate could leave it marked stuck and fail later live reads in the same process, the hazard G11
+  avoids with its own gate. It starts one real Vision request, so it runs under the Vision lock.
 - G7 `OCRRetryTests.testFlatColorShareIsZeroWhenTheContextCannotBeMade`: with a context-creation
   seam, assert `OCR.flatColorShare` returns 0 and `OCR.isScreenshotLike` is false.
 - G8 `OCRRetryTests.testFlatColorShareIsZeroWhenTheBufferIsMissing`: with a nil-buffer seam,

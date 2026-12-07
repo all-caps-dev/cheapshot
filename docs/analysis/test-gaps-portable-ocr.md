@@ -32,9 +32,10 @@ Gaps found (after the review):
   outcome (`readingOrder`'s top tie-break).
 - 1 compile-time arm (`Layout.edges` off Apple) never runs on macOS; it runs only in the
   non-gating Windows CI step (`.github/workflows/ci.yml:230`).
-- `ReadCoverage.usableCount` has no direct test, though production uses it
-  (`Sources/CheapshotCore/OCR/OCR.swift:324`) and Vision-dependent core tests may reach
-  it indirectly.
+- `ReadCoverage.usableCount` has no direct portable test, though production uses it
+  (`Sources/CheapshotCore/OCR/OCR.swift:324`). The core suite reaches it deterministically,
+  with no Vision call: `OCRRetryTests` drives `OCR.checked` through stub passes into `OCR.keep`
+  (`Tests/CheapshotCoreTests/OCRRetryTests.swift:265-309`), with probes at and below `minProbe`.
 
 No gap is a defect found by this read: each is a missing test. Most sit in input sanitation
 or in `Layout` paths that masking does not depend on (mask paints every rendered line whatever
@@ -204,7 +205,9 @@ decide what reaches the page or `alternates`; none of them is shown to be wrong.
 
 Additional note: `ReadCoverage.usableCount` (`Sources/CheapshotPortable/OCR/ReadCoverage.swift:39`)
 has no direct test. It is used in production (`OCR.keep`, `Sources/CheapshotCore/OCR/OCR.swift:324`),
-which no test calls directly; Vision-dependent retry tests may reach it, but no test asserts its count.
+which `OCRRetryTests` exercises deterministically through the `OCR.checked` stub seam, no Vision call
+(`Tests/CheapshotCoreTests/OCRRetryTests.swift:265-309`; the last of those tests probes 2 boxes, under
+`minProbe`). Both arms of the `usableCount >= minProbe` test run there, but no test asserts the count itself.
 
 ## Follow-ups
 

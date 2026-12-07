@@ -35,7 +35,7 @@ reports them as skipped: `LoaderDiffMeasurementTests`, `MaskFenceCostMeasurement
 
 | Test file:line | Source file:line | Tests | What it exercises |
 |---|---|---|---|
-| `Tests/CheapshotCoreTests/BandsTextPathTests.swift:10` | `Sources/CheapshotCore/OCR/OCR.swift:123` | 1 | Banded read plus `Pipeline.readImage` text path, with Vision stubbed |
+| `Tests/CheapshotCoreTests/BandsTextPathTests.swift:10` | `Sources/CheapshotCore/OCR/OCR.swift:123` | 1 | Banded read plus the redaction and `Pipeline.bandsShow` steps that `Pipeline.readImage` runs, replayed one by one with Vision stubbed; it never calls `readImage` itself (`BandsTextPathTests.swift:36-50`) |
 | `Tests/CheapshotCoreTests/ClipboardDefaultsTests.swift:9` | `Sources/CheapshotCore/Clipboard/Clipboard.swift:44` | 4 | `ClipboardSource` protocol extension defaults |
 | `Tests/CheapshotCoreTests/FFmpegExtractStubTests.swift:8` | `Sources/CheapshotCore/Video/FFmpegFrameSource.swift:114` | 6 | `extract` argv, pts parsing and stderr tail against a stub ffmpeg |
 | `Tests/CheapshotCoreTests/FFmpegFrameSourceTests.swift:9` | `Sources/CheapshotCore/Video/FFmpegFrameSource.swift:99` | 9 | `frames` on a real generated clip |

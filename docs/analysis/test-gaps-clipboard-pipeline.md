@@ -73,7 +73,7 @@ regression in how `readImage` swaps in main's page would not fail any test.
 | G5 | `testReadImageEmitsMainPageWhenBandsShow` | `XCTAssertFalse(r.text.contains(token))` on a tall fixture where the banded page alone leaves a cross-line token in clear. |
 | G6 | `testReadImageMeasuresThinAgainstTheEmittedMainPage` | `XCTAssertFalse(r.thin)` on a fixture where main's page reads in full but the banded page is thin. |
 | G7 | `testPlaceholderNamesIsEmptyForRaw` | `XCTAssertEqual(Pipeline.placeholderNames(.raw), [])`. |
-| G8 | `testPiecesKeepsAnUnclosedBracketLiteral` | `XCTAssertNil(Pipeline.pieces("a [bc", names: ["R"]).first?.token)`. |
+| G8 | `testPiecesKeepsAnUnclosedBracketLiteral` | With `let p = Pipeline.pieces("a [bc", names: ["R"])`, assert `p.count == 1`, `p[0].literal == "a [bc"` and `p[0].token == nil` (the tuple array is not `Equatable`, and a `.first?.token` check alone would also pass on an empty result; one piece is what `Pipeline.swift:457` appends). |
 | G9 | `testHiddenSpansDropsAnEmptySpan` | `XCTAssertEqual(Pipeline.hiddenSpans(raw: "x", redacted: "[R]x", names: ["R"]), [])`. |
 | G10 | `testOverlapsHalfRefusesAZeroAreaIntersection` | `XCTAssertFalse(Pipeline.overlapsHalf(CGRect(x: 0, y: 0, width: 0, height: 10), CGRect(x: 0, y: 0, width: 10, height: 10)))` (a zero-width box inside another; touching boxes would pass without the guard too). |
 | G11 | `testMissingTextFileThrowsUnreadableText` | `XCTAssertEqual(error as? Pipeline.ReadError, .unreadableText)` for a path that does not exist. |
