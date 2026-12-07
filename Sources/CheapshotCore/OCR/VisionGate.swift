@@ -88,7 +88,8 @@ final class VisionGate: @unchecked Sendable {
 final class ReadBudget: @unchecked Sendable {
     let total: TimeInterval
     /// The most one request in this read may take before the cut to `remaining`. A user read
-    /// keeps `OCR.requestDeadline`; only the warm-up's budget (`WarmUp.budget()`) raises it.
+    /// keeps `OCR.requestDeadline` unless a valid `CHEAPSHOT_READ_BUDGET` raises it to the
+    /// raised total (`OCR.userReadBudget`); the warm-up's budget (`WarmUp.budget()`) also raises it.
     let requestDeadline: TimeInterval
     private let now: () -> Double
     private let start: Double
