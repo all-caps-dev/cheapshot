@@ -37,8 +37,13 @@ bin="${1:-./cheapshot}"
 test -f "$bin" || { echo "sign-local.sh: no binary at $bin (run make build first)" >&2; exit 1; }
 
 # Read-only lookup: -v lists only valid identities, -p codesigning only signing ones.
-if security find-identity -v -p codesigning 2>/dev/null | grep -qF "\"$identity\""; then
-  codesign --force --timestamp --options runtime --sign "$identity" "$bin"
+# Sign by the first match's SHA-1, not its name: a renewed certificate or a second copy
+# from Xcode gives two valid identities with one name, and codesign rejects a name
+# that matches both as ambiguous.
+hash="$(security find-identity -v -p codesigning 2>/dev/null \
+  | awk -v id="\"$identity\"" 'index($0, id) { print $2; exit }')"
+if [ -n "$hash" ]; then
+  codesign --force --timestamp --options runtime --sign "$hash" "$bin"
   codesign --verify --strict --verbose=2 "$bin"
   echo "signed $bin with $identity"
 else
