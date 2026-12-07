@@ -61,8 +61,10 @@ final class ReadBudgetEnvironmentTests: XCTestCase {
         let unset = try XCTUnwrap(lines.firstIndex(of: "unset \(key)"), "cheapshot-read.sh must unset \(key)")
         let budget = try XCTUnwrap(lines.firstIndex { $0.hasPrefix("budget=") })
         XCTAssertLessThan(abs(unset - budget), 6, "keep the unset beside budget= so it runs before any read")
-        let firstExec = try XCTUnwrap(lines.firstIndex { !$0.hasPrefix("#") && $0.contains("cheapshot ") },
-                                      "no call of the binary found in cheapshot-read.sh")
+        // Every call of the binary goes through the hook's watchdog, `bounded cheapshot ...`; a
+        // bare "cheapshot " also matches message strings, which would weaken this check.
+        let firstExec = try XCTUnwrap(lines.firstIndex { !$0.hasPrefix("#") && $0.contains("bounded cheapshot ") },
+                                      "no `bounded cheapshot` call found in cheapshot-read.sh")
         XCTAssertLessThan(unset, firstExec, "unset must come before the binary runs")
         // plugin/tests/test-hook.sh also runs the hook with CHEAPSHOT_READ_BUDGET=100 against the
         // fake binary and checks the binary saw it unset.
