@@ -525,6 +525,224 @@ final class MarkupDecodeTests: XCTestCase {
         XCTAssertEqual(r.redactMarkup("<p>AKIA&#73;OSF\(Self.body)&amp;X</p>", format: .markup).text, "<p>[AWS_KEY]&X</p>")
     }
 
+    /// CHE-625 item 3: a soft hyphen inside a key and another right after it
+    /// (`AKIAIOSF&shy;ODNN7EXAMPLE&shy;X`) beat both readings: the joined view glues `X` to the
+    /// key, and the unjoined twin splits the key at the inner one. A mixed twin reads each
+    /// word with 2 to 4 soft hyphens once per choice of one or two of them as breaks, the rest
+    /// joined, and lays what it masks onto the joined view.
+    func testSoftHyphenInsideAndBesideAKeyIsMasked() {
+        let r = Redactor()
+        let head = "AKIAIOSF", tail = Self.body
+        for shy in ["&shy;", "\u{AD}", "&#173;"] {
+            for (src, want) in [("<p>\(head)\(shy)\(tail)\(shy)X</p>", "\n[AWS_KEY]X\n"),
+                                ("<p>X\(shy)\(head)\(shy)\(tail)</p>", "\nX[AWS_KEY]\n"),
+                                ("<p>X\(shy)\(head)\(shy)\(tail)\(shy)X</p>", "\nX[AWS_KEY]X\n"),
+                                ("<p>AKIA\(shy)IOSF\(shy)\(tail)\(shy)X</p>", "\n[AWS_KEY]X\n")] {
+                let out = r.redactMarkup(src, format: .markup)
+                XCTAssertEqual(out.text, want, src)
+                XCTAssertEqual(out.report.counts, ["AWS_KEY": 1], src)
+            }
+        }
+        // Over-mask pins: a long hyphenated word and a digit run with soft hyphens stay.
+        for src in ["<p>inter&shy;nation&shy;al&shy;iza&shy;tion</p>", "<p>123&shy;45&shy;6789</p>"] {
+            XCTAssertEqual(r.redactMarkup(src, format: .markup).report.counts, [:], src)
+        }
+        // Linear: 2,500 words with 4 soft hyphens each (10 readings apiece), and 20 words of
+        // 2,000 characters with 3 (longer than any key, so not read again), then the key, which
+        // is still read: no earlier word uses up a shared budget.
+        let word = "ab&shy;cd&shy;ef&shy;gh&shy;ij "
+        let long = String(repeating: "ab", count: 500) + "&shy;" + String(repeating: "cd", count: 500) + "&shy;x&shy;y "
+        for filler in [String(repeating: word, count: 2_500), String(repeating: long, count: 20)] {
+            var out = ""
+            let t = seconds { out = r.redactMarkup("<p>\(filler)\(head)&shy;\(tail)&shy;X</p>", format: .markup).text }
+            XCTAssertTrue(out.hasSuffix(" [AWS_KEY]X\n"), String(out.suffix(40)))
+            XCTAssertLessThan(t, Self.splitBound, "\(filler.prefix(16)) took \(t) s")
+        }
+    }
+
+    /// Neon review of the CHE-624 branch, N1-1 and N1-3: the mixed twin read each word alone, so
+    /// a cue word before it (`Basic `, `account: `) was never read, and a stretch it masked
+    /// whose place anchored nowhere in the separated view (each reading sat on a line of its
+    /// own) fell back to masking every copy, even inside a longer word elsewhere on the page.
+    /// Each reading now carries the text before the word on its line, up to 32 scalars, and
+    /// its masks go only where they anchor. N1-2 (a key split by an inline tag) is held by the
+    /// views that already read it; it is pinned here.
+    func testMixedTwinIsAnchoredAndReadsCueWords() {
+        let r = Redactor()
+        let m = GoldenTests.joinMarker
+        let ssn = GoldenTests.assemble("123-45" + m + "-6789")
+        let b64 = Data("user:pass".utf8).base64EncodedString()
+        func check(_ src: String, _ want: String, _ counts: [String: Int], line: UInt = #line) {
+            let out = r.redactMarkup(src, format: .markup)
+            XCTAssertEqual(out.text, want, src, line: line)
+            XCTAssertEqual(out.report.counts, counts, src, line: line)
+        }
+        // N1-1: anchored, so the longer number in the next paragraph stays.
+        check("<p>123-45&shy;-6789&shy;X</p><p>\(ssn)0</p>", "\n[SSN]X\n\n\(ssn)0\n", ["SSN": 1])
+        check("<p>\(ssn)&shy;foo&shy;bar</p><p>\(ssn)0</p>",
+              "<p>[SSN]&shy;foo&shy;bar</p><p>\(ssn)0</p>", ["SSN": 1])
+        // N1-3: the cue word before the word is read with it.
+        check("<p>Basic \(b64.prefix(4))&shy;\(b64.dropFirst(4))&shy;X</p>", "\n[BASIC_AUTH]X\n", ["BASIC_AUTH": 1])
+        check("<p>account: 1234&shy;5678&shy;X</p>", "\naccount: [BANK_ACCT]X\n", ["BANK_ACCT": 1])
+        check("<p>see the account: 1234&shy;5678&shy;X</p>", "\nsee the account: [BANK_ACCT]X\n", ["BANK_ACCT": 1])
+        // N1-2: a key split by an inline tag as well.
+        check("<p>AK<b></b>IA&shy;IOSF\(Self.body)&shy;X</p>", "\n[AWS_KEY]X\n", ["AWS_KEY": 1])
+        check("<p><span>AKIA</span>&shy;<span>IOSF\(Self.body)</span>&shy;X</p>", "\n[AWS_KEY]X\n", ["AWS_KEY": 1])
+        // Over-mask pins: no cue, a cue in another paragraph, a cue too far back, and words.
+        for src in ["<p>1234&shy;5678&shy;X</p>", "<p>account:</p><p>1234&shy;5678&shy;X</p>",
+                    "<p>account: and then, much later on, 1234&shy;5678&shy;X</p>",
+                    "<p>Basic train&shy;ing&shy;X</p>", "<p>123-45&shy;-67&shy;890</p>"] {
+            XCTAssertEqual(r.redactMarkup(src, format: .markup).report.counts, [:], src)
+        }
+        // Fable review of the CHE-624 branch, F-8: the same key glued to X later on the page,
+        // between the same neighbours, is the same secret and is masked too; inside a longer
+        // word (`z<key>Q`) it stays text.
+        let k = Self.key, a = k.prefix(8), b = k.dropFirst(8)
+        check("<p>\(a)&shy;\(b)&shy;X</p><p>\(k)X</p>", "\n[AWS_KEY]X\n\n[AWS_KEY]X\n", ["AWS_KEY": 2])
+        check("<p>\(a)&shy;\(b)&shy;X</p><p>z\(k)Q</p>", "\n[AWS_KEY]X\n\nz\(k)Q\n", ["AWS_KEY": 1])
+    }
+
+    /// Pre-push review of cada361c, item 1: the key-alone Bearer tail is kept only after a
+    /// placeholder a rule placed, and each markup view runs its own `redact`, which counted no
+    /// GITHUB_PAT of its own. With the padding written as entities (`&#61;&#61;`, as Go's
+    /// html/template writes it) the source pass placed the key and stopped at `&`, the decoded
+    /// source read `Bearer [GITHUB_PAT]==<tail>`, dropped the tail hit, and printed the tail.
+    /// A placeholder is typed only when the markup input itself held it.
+    func testPlacedKeyTailWithEntityPaddingIsMasked() {
+        let r = Redactor()
+        let m = GoldenTests.joinMarker
+        let pat = GoldenTests.assemble("gh" + m + "p_aB3dE6gH9jK2mN5pQ8sT" + m + "1vW4yZ7bC0eF3hI6k")
+        let hex = GoldenTests.assemble("9f8e7d6c5b" + m + "4a3f2e1d0c")
+        let out = r.redactMarkup("<p>Bearer \(pat)&#61;&#61;\(hex)</p>", format: .markup)
+        XCTAssertFalse(out.text.contains(hex), out.text)
+        XCTAssertEqual(out.text, "<p>Bearer [GITHUB_PAT][BEARER]</p>")
+        XCTAssertEqual(out.report.counts, ["GITHUB_PAT": 1, "BEARER": 1], out.text)
+        // Over-mask pins: a placeholder typed in the markup itself stays text, raw or written
+        // as entities.
+        for text in ["<p>Bearer [GITHUB_PAT]&#61;&#61;abc</p>", "<p>Bearer &#91;GITHUB_PAT&#93;&#61;&#61;abc</p>",
+                     "<p>Bearer [TODO]-&#61;abc</p>"] {
+            let typed = r.redactMarkup(text, format: .markup)
+            XCTAssertEqual(typed.text, text)
+            XCTAssertEqual(typed.report.counts, [:], text)
+        }
+    }
+
+    /// Second bot review of #229: the source pass ends a placed key's Bearer tail at the first `&`
+    /// or `<`, and a later view reads `Bearer [GITHUB_PAT][BEARER]<rest>`, where `<rest>` is the
+    /// same token (`Bearer <key>==abc-def` is one tail in plain text). Stopping BEARER at its own
+    /// `[BEARER]` printed `<rest>`, so the walk reads on across it. Known limit: when the next
+    /// block is glued on in the joined view (`<p>Bearer <key>==abc</p><p>after text</p>`), its
+    /// first word is masked with the token (over-mask only).
+    func testPlacedKeyTailSplitByMarkupIsMasked() {
+        let r = Redactor()
+        let m = GoldenTests.joinMarker
+        let pat = GoldenTests.assemble("gh" + m + "p_aB3dE6gH9jK2mN5pQ8sT" + m + "1vW4yZ7bC0eF3hI6k")
+        let rest = GoldenTests.assemble("s3cr" + m + "3tQ9")
+        for split in ["/", "-", "&#47;", "&#45;", "&#43;", "&sol;", "<b>", "<span>", "<i>-", "<wbr>"] {
+            let out = r.redactMarkup("<p>Bearer \(pat)==abc\(split)\(rest)</p>", format: .markup)
+            XCTAssertFalse(out.text.contains(rest), "\(split): \(out.text)")
+            XCTAssertFalse(out.text.contains(pat), "\(split): \(out.text)")
+        }
+        let pre = r.redactMarkup("<pre>Authorization: Bearer \(pat)==abc&#x2B;\(rest)</pre>", format: .markup)
+        XCTAssertFalse(pre.text.contains(rest), pre.text)
+        // Plain text: a typed `[BEARER]` with a token glued on is still one token.
+        let typed = r.redact("Bearer [BEARER]" + rest + "value")
+        XCTAssertEqual(typed.text, "[BEARER]")
+        // The next block's text: no secret, and the placeholders stay.
+        let next = r.redactMarkup("<p>Bearer \(pat)==abc</p><p>after text</p>", format: .markup)
+        XCTAssertFalse(next.text.contains(pat), next.text)
+        XCTAssertTrue(next.text.contains("[BEARER]") && next.text.contains("text</p>"), next.text)
+    }
+
+    /// Fable review of the CHE-624 branch, F-2: the mixed twin's masks were laid on with every
+    /// place of a stretch checked at every spot it shows, so one paragraph repeating a split key
+    /// and a longer word holding it grew with the square of the repeats (4.8 s at 2,500, 13.6 s
+    /// at 5,000, debug). Four times the repeats must now take well under 5.5 times as long
+    /// (about 4 times now, over 7 before).
+    func testMixedTwinOnARepeatedWordIsLinear() {
+        let r = Redactor()
+        let k = Self.key, a = k.prefix(8), b = k.dropFirst(8)
+        func run(_ n: Int) -> Double {
+            let src = "<p>" + String(repeating: "\(a)&shy;\(b)&shy;X z\(k)Q ", count: n) + "</p>"
+            var counts: [String: Int] = [:]
+            let t = seconds { counts = r.redactMarkup(src, format: .markup).report.counts }
+            XCTAssertEqual(counts, ["AWS_KEY": n])
+            return t
+        }
+        let small = run(1_250), big = run(5_000)
+        XCTAssertLessThan(big / small, 5.5, "1,250 repeats took \(small) s, 5,000 took \(big) s")
+    }
+
+    /// CHE-624, Neon N1-4 on #228: the unjoined twins ran only when the source itself decoded a
+    /// soft hyphen or `&fjlig;`. When another key's reference made the decoded, masked source
+    /// the text the rendered views read, those views decoded three more rounds, so
+    /// `&amp;amp;amp;shy;` became a soft hyphen there, glued `X` to the second key, and no twin
+    /// ran to end it. The twin now also runs when that rendered text decodes differently.
+    func testUnjoinedTwinRunsWhenDecodingRevealsASoftHyphen() {
+        let r = Redactor()
+        let first = "<p>AKIA&#73;OSF\(Self.body)</p>"
+        for (tail, shown) in [("&amp;amp;amp;shy;X", "X"), ("&amp;amp;amp;amp;shy;X", "X"),
+                              ("&amp;amp;amp;fjlig;", "fj"), ("&amp;amp;amp;fjlig;X", "fjX")] {
+            let src = first + "<p>AK<b></b>IAIOSF\(Self.body)\(tail)</p>"
+            let out = r.redactMarkup(src, format: .markup)
+            XCTAssertEqual(out.text, "\n[AWS_KEY]\n\n[AWS_KEY]\(shown)\n", tail)
+            XCTAssertEqual(out.report.counts, ["AWS_KEY": 2], tail)
+        }
+        // Over-mask pin: the same deep reference inside a plain word masks nothing.
+        let plain = r.redactMarkup(first + "<p>co&amp;amp;amp;shy;operate</p>", format: .markup)
+        XCTAssertEqual(plain.report.counts, ["AWS_KEY": 1])
+        let alone = r.redactMarkup("<p>co&amp;amp;amp;shy;operate</p>", format: .markup)
+        XCTAssertEqual(alone.report.counts, [:])
+    }
+
+    /// CHE-625 item 1: a raw format character other than the soft hyphen between a key and a
+    /// letter (`<p><AWS><U+200B>X</p>`) stayed in every view, and ICU's `\b` looks through it,
+    /// so no view ended the key and it showed in full. The engine's spaced reading
+    /// (``Redactor/redact(_:)``) ends it in the source pass. A raw soft hyphen is masked there
+    /// too now, so the source keeps it (`[AWS_KEY]<U+00AD>X`) where the unjoined twin dropped it.
+    func testKeyBesideARawFormatCharacterInMarkupIsMasked() {
+        let r = Redactor()
+        for f in ["\u{00AD}", "\u{200B}", "\u{200C}", "\u{200D}", "\u{2060}", "\u{FEFF}"] {
+            let name = String(format: "U+%04X", f.unicodeScalars.first!.value)
+            // ZWNJ and ZWJ extend the key's last letter (UAX #29 GB9) and go with the mask.
+            let kept = f == "\u{200C}" || f == "\u{200D}" ? "" : f
+            for (src, want) in [("<p>\(Self.key)\(f)X</p>", "<p>[AWS_KEY]\(kept)X</p>"),
+                                ("<p>X\(f)\(Self.key)</p>", "<p>X\(f)[AWS_KEY]</p>")] {
+                let out = r.redactMarkup(src, format: .markup)
+                XCTAssertEqual(out.text, want, name)
+                XCTAssertEqual(out.report.counts, ["AWS_KEY": 1], name)
+            }
+        }
+        // Over-mask pins: a word with a zero width space and an emoji ZWJ sequence stay.
+        for text in ["<p>zero\u{200B}width</p>", "<p>\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}</p>"] {
+            let out = r.redactMarkup(text, format: .markup)
+            XCTAssertEqual(out.text, text)
+            XCTAssertEqual(out.report.counts, [:])
+        }
+    }
+
+    /// Fable review of the CHE-624 branch, F-1: the same for a format character outside the
+    /// BMP and a combining mark, raw in markup (`<p><AWS><U+E0041>X</p>`).
+    func testKeyBesideANonBMPFormatOrCombiningCharacterInMarkupIsMasked() {
+        let r = Redactor()
+        for f in ["\u{E0041}", "\u{1BCA0}", "\u{FE0F}", "\u{0301}"] {
+            let name = String(format: "U+%04X", f.unicodeScalars.first!.value)
+            // A tag, U+FE0F and U+0301 extend the key's last letter and go with the mask.
+            let kept = f == "\u{1BCA0}" ? f : ""
+            for (src, want) in [("<p>\(Self.key)\(f)X</p>", "<p>[AWS_KEY]\(kept)X</p>"),
+                                ("<p>X\(f)\(Self.key)</p>", "<p>X\(f)[AWS_KEY]</p>")] {
+                let out = r.redactMarkup(src, format: .markup)
+                XCTAssertEqual(out.text, want, name)
+                XCTAssertEqual(out.report.counts, ["AWS_KEY": 1], name)
+            }
+        }
+        for text in ["<p>cafe\u{0301} \u{2764}\u{FE0F}</p>"] {
+            let out = r.redactMarkup(text, format: .markup)
+            XCTAssertEqual(out.text, text)
+            XCTAssertEqual(out.report.counts, [:])
+        }
+    }
+
     /// The same class for every other built-in whose match must end at a word edge or a fixed
     /// length (`\b`, `(?!\w)`): a letter or digit glued on after a soft hyphen or `&fjlig;` used
     /// to cost the whole match.

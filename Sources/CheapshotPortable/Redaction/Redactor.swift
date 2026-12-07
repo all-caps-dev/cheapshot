@@ -12,6 +12,44 @@ public struct Redactor {
     /// redactor from untrusted rules must check this (or use ``init(validating:)``).
     public let compileFailures: [Rule]
     private let compiled: [Compiled]
+    /// Set only for the run of one ``redactMarkup(_:format:)`` call, on a copy of this redactor:
+    /// what tells a placed `[NAME]` from a typed one across that call's `redact` passes
+    /// (pre-push review of cada361c). Nil for a plain ``redact(_:)``.
+    var ledger: PlaceholderLedger?
+
+    /// Swift: the placeholders of one ``redactMarkup(_:format:)`` call. Each markup view runs a
+    /// `redact` of its own over text an earlier pass already masked (`Bearer [GITHUB_PAT]==<tail>`
+    /// in the decoded source, after the source pass placed the key and stopped at `&#61;`), so
+    /// that pass's report counts none of the names the earlier passes placed. A class, so every
+    /// pass of the call writes to the same one.
+    final class PlaceholderLedger {
+        /// Every name a pass of this call counted.
+        var placed: Set<String> = []
+        private let input: String
+        private let format: MarkupDecode.Format
+        private var typedCache: [String: Int]?
+        init(input: String, format: MarkupDecode.Format) { self.input = input; self.format = format }
+        /// How many of each `[NAME]` the raw input held, read in the raw text and in each way a
+        /// view reads it (an entity-written `&#91;TOKEN&#93;` is typed too), the most of any;
+        /// made on first use.
+        var typed: [String: Int] {
+            if let typedCache { return typedCache }
+            let views: [String]
+            switch format {
+            case .markup:
+                views = [input, MarkupDecode.decodedSource(input), MarkupDecode.decodeReferencesToFixedPoint(input),
+                         MarkupDecode.renderedText(input)]
+            case .rtf:
+                views = [input, MarkupDecode.rtfText(input), MarkupDecode.rtfText(input, separated: true)]
+            }
+            var out: [String: Int] = [:]
+            for v in views {
+                for (n, k) in BearerTail.placeholderCounts(in: v[...]) { out[n] = max(out[n, default: 0], k) }
+            }
+            typedCache = out
+            return out
+        }
+    }
 
     /// A rule with its regex built once.
     private struct Compiled {
@@ -20,6 +58,10 @@ public struct Redactor {
         /// False for a builtin. No builtin crosses a newline (`testNewRulesStayOnOneLine`), so
         /// only the other rules get the fence-free second reading in ``redact(_:)``.
         let readsPastFences: Bool
+        /// The pattern holds `\b`, which looks through a format character or combining mark
+        /// (CHE-625, ``isTransparent(_:)``): such a rule also reads the text with those
+        /// characters as spaces (``formatSpaced(_:)``).
+        var readsWordEdges: Bool { rule.pattern.contains("\\b") }
     }
 
     /// Name and pattern of every builtin, to tell a builtin from a custom rule.
@@ -69,6 +111,37 @@ public struct Redactor {
     /// Counted in Unicode scalars, as ICU counts the lookbehind (Neon review, N1-5).
     static let cueReach = 20
 
+    /// The characters ICU's `\b` looks through (CHE-625): ICU skips every character of general
+    /// category Cf (format) and every Grapheme_Extend character when it decides a word edge.
+    /// That is the soft hyphen, zero width space, ZWNJ, ZWJ, word joiner, BOM, bidi marks,
+    /// embeddings and isolates and the Arabic letter mark (Neon review of the CHE-624 branch,
+    /// N1-5), and also the format characters outside the BMP (tags, U+110BD, U+13430, U+1BCA0)
+    /// and the combining marks and variation selectors (U+0301, U+034F, U+FE0F) (Fable review
+    /// of the CHE-624 branch, F-1: the per-unit check missed both). None is below U+00AD, so
+    /// ASCII and Latin-1 text costs one compare per scalar.
+    static func isTransparent(_ v: Unicode.Scalar) -> Bool {
+        v.value >= 0x00AD && (v.properties.generalCategory == .format || v.properties.isGraphemeExtend)
+    }
+
+    /// Swift (CHE-625): `text` with every ``isTransparent(_:)`` scalar written as spaces, one per
+    /// UTF-16 unit (two for a scalar outside the BMP), so the view has the same UTF-16 length and
+    /// an offset there is the same offset in `text`; nil when it holds none. One pass, linear.
+    static func formatSpaced(_ text: String) -> String? {
+        var u: [UInt16] = []
+        u.reserveCapacity(text.utf16.count)
+        var changed = false
+        for v in text.unicodeScalars {
+            if isTransparent(v) {
+                changed = true
+                u.append(0x20)
+                if v.value > 0xFFFF { u.append(0x20) }
+            } else {
+                u.append(contentsOf: UTF16.encode(v)!)
+            }
+        }
+        return changed ? String(decoding: u, as: UTF16.self) : nil
+    }
+
     public func redact(_ input: String) -> (text: String, report: RedactionReport) {
         var text = input
         var report = RedactionReport()
@@ -79,6 +152,13 @@ public struct Redactor {
         // (``Rule/lateMatcher``) create the track below when there are any.
         var track: FenceTrack? = compiled.contains(where: \.readsPastFences) && FenceFreeView.mayHaveFence(input)
             ? FenceTrack() : nil
+        // CHE-625: the spaced reading below runs only when the input holds a format character
+        // or a combining mark (``isTransparent(_:)``),
+        // so text without one costs what it did before.
+        let hasFormatUnit = input.unicodeScalars.contains(where: Self.isTransparent)
+        /// The text with its format characters as spaces, made on first use and dropped when a
+        /// rule's replace changes the text (`.some(nil)`: it holds none).
+        var spaced: String?? = nil
         for (index, c) in compiled.enumerated() {
             let plainHits = hits(of: c, in: text)
             // Alongside its own plain pass, a custom rule also reads the text with its fence
@@ -106,15 +186,65 @@ public struct Redactor {
             // Each one widens to Character boundaries first (``characterAligned(_:in:)``,
             // CHE-243): a hit that starts inside a Character (`"` + U+0301) used to be dropped
             // wherever Foundation will not convert it (Linux, Windows).
+            var lateNow: [NSRange] = []
             if let late = c.rule.lateMatcher {
                 let plainNow = Set(plainHits.map { NSRange($0, in: text) })
-                let extra = late(text).filter { $0.length > 0 }
+                lateNow = late(text)
+                if c.rule.absorbsPlaceholder { lateNow = droppingTypedKeyTails(lateNow, in: text, input: input, report: report) }
+                let extra = lateNow.filter { $0.length > 0 }
                     .compactMap { Self.characterAligned($0, in: text).map { NSRange($0, in: text) } }
                     .filter { !plainNow.contains($0) }
+                // Neon review of the CHE-624 branch, N1-7: a late hit of a rule that absorbs
+                // placeholders (`Bearer xy-[GITHUB_PAT]==[GITHUB_PAT]==<tail>`) swallows the
+                // placeholders outside this rule's own plain hits too. Their counts go back now,
+                // as the plain hits' do below, unless the track already holds them as tokens,
+                // whose counts the end step takes back itself: one token, one count.
+                if c.rule.absorbsPlaceholder, !extra.isEmpty {
+                    let units = Array(text.utf16)
+                    let tokenStarts = Set(track?.tokens.map(\.start) ?? [])
+                    for r in extra {
+                        for p in BearerTail.placeholderRanges(in: units, within: r)
+                        where !tokenStarts.contains(p.location)
+                            && !plainNow.contains(where: { NSIntersectionRange($0, p).length > 0 }) {
+                            if typed == nil { typed = BearerTail.placeholderCounts(in: input[...]) }
+                            Self.takeBackPlaceholders(in: Substring(String(decoding: units[p.location..<NSMaxRange(p)], as: UTF16.self)),
+                                                      typed: &typed!, report: &report)
+                        }
+                    }
+                }
                 if !extra.isEmpty {
                     if track == nil { track = FenceTrack() }
                     for r in extra {
                         track?.pending.append(.init(start: r.location, end: NSMaxRange(r), name: c.rule.name, order: index))
+                    }
+                }
+            }
+            // CHE-625: ICU's `\b` looks through a format character, so a key with one between it
+            // and a letter (`<key><U+200B>X`) never ends at a word edge and no rule with `\b` in
+            // its pattern takes it. Such a rule also reads the text with those characters as
+            // spaces (same offsets). Its hits there that its plain pass did not find are recorded
+            // like the cue hits below: soft, so one only fills a hole and is dropped when other
+            // tokens cover it whole by the end (`token=<v><U+200B><v>` stays one SECRET).
+            // Neon review of the CHE-624 branch: the rule's late hits read that copy too (N1-4:
+            // a padded Bearer tail after `X<U+200B>Bearer`), skipping those the text itself gave;
+            // and the copy is made once per change of the text, not once per rule (N1-9).
+            if hasFormatUnit, c.readsWordEdges {
+                if spaced == nil { spaced = .some(Self.formatSpaced(text)) }
+                if let view = spaced ?? nil {
+                    let plainNow = Set(plainHits.map { NSRange($0, in: text) })
+                    var found = hits(of: c, in: view).map { NSRange($0, in: view) }
+                    if let late = c.rule.lateMatcher {
+                        let own = Set(lateNow)
+                        var more = late(view)
+                        if c.rule.absorbsPlaceholder { more = droppingTypedKeyTails(more, in: view, input: input, report: report) }
+                        found += more.filter { $0.length > 0 && !own.contains($0) }
+                    }
+                    for h in found {
+                        guard let a = Self.characterAligned(h, in: text) else { continue }
+                        let r = NSRange(a, in: text)
+                        if plainNow.contains(r) { continue }
+                        if track == nil { track = FenceTrack() }
+                        track?.pending.append(.init(start: r.location, end: NSMaxRange(r), name: c.rule.name, order: index, soft: true))
                     }
                 }
             }
@@ -150,6 +280,7 @@ public struct Redactor {
                 for r in plainHits { Self.takeBackPlaceholders(in: text[r], typed: &typed!, report: &report) }
             }
             Self.replace(plainHits, with: c.rule.name, in: &text, report: &report, track: &track)
+            if !plainHits.isEmpty { spaced = nil }
         }
         // Second reading, for rules that may span lines: the text with its code-fence lines
         // taken out. ``Layout/text(_:)`` puts a ```` ``` ```` line between a fenced line and the
@@ -185,6 +316,7 @@ public struct Redactor {
             }
         }
         track?.apply(to: &text, report: &report)
+        ledger?.placed.formUnion(report.counts.keys)
         return (text, report)
     }
 
@@ -336,6 +468,57 @@ public struct Redactor {
     /// OCR'd fence line the same way.
     public static func isCodeFenceLine(_ line: String) -> Bool {
         FenceFreeView.isFence(ArraySlice(Array(line.utf16)))
+    }
+
+    /// Swift (Fable review of the CHE-624 branch, F-3; pre-push review of cada361c): `hits`
+    /// without the late hits that open with `=` right after a run of placeholders and glue
+    /// (``BearerTail/placeholderRun(endingAt:in:floor:)``) none of which was placed. Such a hit
+    /// is the padded tail after a key placeholder alone (`Bearer [GITHUB_PAT]==<tail>`,
+    /// ``BearerTail``); after a bracketed word the input already held (`Bearer [TOKEN]=abc`,
+    /// `Bearer [TODO]-=abc`) it masked plain text. A `[NAME]` counts as placed when this pass
+    /// counted NAME, when an earlier pass of the same ``redactMarkup(_:format:)`` call did
+    /// (``ledger``), or when `text` holds more of it than the raw input held: a label cannot tell
+    /// one placed `[NAME]` from a typed one, so the hit stays whenever one may have been placed.
+    /// It can mask more than needed, never less. Linear: each hit reads back no further than the
+    /// end of the hit before it, and the counts of `text` are made at most once.
+    ///
+    /// Bot review of #229: a tail also ends before the first bracketed word after its padding
+    /// that was not placed (`Bearer <key>==[TODO]abc`), read again up to there with
+    /// ``BearerTail/tailEnd(_:at:limit:)``; a hit with no tail left is dropped.
+    func droppingTypedKeyTails(_ hits: [NSRange], in text: String, input: String,
+                               report: RedactionReport) -> [NSRange] {
+        if hits.isEmpty { return hits }
+        let units = Array(text.utf16)
+        var inText: [String: Int]?
+        var inInput: [String: Int]?
+        func placed(_ p: NSRange) -> Bool {
+            let name = String(decoding: units[(p.location + 1)..<(NSMaxRange(p) - 1)], as: UTF16.self)
+            if report.counts[name, default: 0] > 0 || ledger?.placed.contains(name) == true { return true }
+            if inText == nil { inText = BearerTail.placeholderCounts(in: text[...]) }
+            if inInput == nil { inInput = ledger?.typed ?? BearerTail.placeholderCounts(in: input[...]) }
+            return inText![name, default: 0] > inInput![name, default: 0]
+        }
+        var floor = 0
+        return hits.sorted { $0.location < $1.location }.compactMap { r0 in
+            defer { floor = max(floor, NSMaxRange(r0)) }
+            guard r0.location < units.count else { return r0 }
+            var r = r0
+            // The padding is the hit's first `=`: the run before it holds none.
+            let end = min(NSMaxRange(r), units.count)
+            if let pad = (r.location..<end).first(where: { units[$0] == 0x3D }),
+               let typed = BearerTail.placeholderRanges(in: units, within: NSRange(location: pad, length: end - pad))
+                   .first(where: { !placed($0) }) {
+                guard let e = BearerTail.tailEnd(units, at: pad + 1, limit: typed.location) else { return nil }
+                if units[r.location] == 0x3D, !units[pad..<e].contains(where: { ($0 | 0x20) >= 0x61 && ($0 | 0x20) <= 0x7A || ($0 >= 0x30 && $0 <= 0x39) }) { return nil }
+                r = NSRange(location: r.location, length: e - r.location)
+            }
+            // The key-alone tail opens with its `=` padding; a whole-token hit opens with `Bearer`,
+            // which may follow a typed `[NOTE]` and stays.
+            guard units[r.location] == 0x3D else { return r }
+            let run = BearerTail.placeholderRun(endingAt: r.location, in: units, floor: floor)
+            if run.isEmpty || run.contains(where: placed) { return r }
+            return nil
+        }
     }
 
     /// Swift: for a ``Rule/absorbsPlaceholder`` hit, takes back one count for each `[NAME]` in

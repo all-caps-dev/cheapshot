@@ -54,6 +54,245 @@ final class RedactorTests: XCTestCase {
         XCTAssertEqual(Redactor().redact("sid=acct:x \(wide) " + digits).text, "sid=[SECRET] \(wide) [BANK_ACCT]")
     }
 
+    /// CHE-626 item 1: the CHE-607 cue read covered only the session-key rule, so an account
+    /// cue inside any other secret value (`token=acct:x <number>`, `password=`, `api_key: `,
+    /// `Set-Cookie: a=`, `Authorization: `, `--token `) went with that value and the number
+    /// after it showed. Those four SECRET rules now let BANK_ACCT read the text first too.
+    func testAccountCueInsideOtherSecretValuesIsMasked() {
+        let m = GoldenTests.joinMarker
+        let digits = GoldenTests.assemble("1234" + m + "5678")
+        let card = GoldenTests.assemble("411111" + m + "1111111111")
+        for lead in ["token=", "password=", "api_key: ", "Set-Cookie: a=", "Authorization: ", "--token "] {
+            let r = Redactor().redact(lead + "acct:x " + digits)
+            XCTAssertEqual(r.text, lead + "[SECRET] [BANK_ACCT]", lead)
+            XCTAssertEqual(r.report.counts, ["SECRET": 1, "BANK_ACCT": 1], lead)
+            // Over-mask pins: a card keeps its own label; a cue more than 20 characters back,
+            // or on the line before, relabels nothing and leaves a bare number as it was.
+            let c = Redactor().redact(lead + "acct:x " + card)
+            XCTAssertEqual(c.text, lead + "[SECRET] [CARD]", lead)
+            XCTAssertEqual(c.report.counts, ["SECRET": 1, "CARD": 1], lead)
+            XCTAssertEqual(Redactor().redact(lead + "acct:x and later, after a while, " + digits).text,
+                           lead + "[SECRET] and later, after a while, " + digits, lead)
+            XCTAssertEqual(Redactor().redact(lead + "acct:x\n" + digits).text, lead + "[SECRET]\n" + digits, lead)
+        }
+    }
+
+    /// CHE-625 items 1 and 2: ICU's `\b` looks through a format character (soft hyphen, zero
+    /// width space, ZWNJ, ZWJ, word joiner, BOM), so a key with one between it and a letter
+    /// (`key <AWS><U+200B>X end`) never ended at a word edge and showed in full. Every rule
+    /// whose pattern holds `\b` also reads a copy with those characters as spaces; a hit there
+    /// fills only a hole, as a cue hit does, so no other rule's token is relabelled.
+    func testKeyBesideAFormatCharacterIsMasked() {
+        let m = GoldenTests.joinMarker
+        let key = GoldenTests.assemble("AKIAIOSF" + m + "ODNN7EXAMPLE")
+        let hex = GoldenTests.assemble("9f8e7d6c5b" + m + "4a3f2e1d0c")
+        for f in ["\u{00AD}", "\u{200B}", "\u{200C}", "\u{200D}", "\u{2060}", "\u{FEFF}"] {
+            let name = String(format: "U+%04X", f.unicodeScalars.first!.value)
+            // ZWNJ and ZWJ extend the Character before them (UAX #29 GB9), so the mask, widened to
+            // Character edges, takes one right after the key with the key's last letter.
+            let kept = f == "\u{200C}" || f == "\u{200D}" ? "" : f
+            for (src, want) in [("key " + key + f + "X end", "key [AWS_KEY]" + kept + "X end"),
+                                ("X" + f + key + " end", "X" + f + "[AWS_KEY] end"),
+                                ("key " + key + f + " end", "key [AWS_KEY]" + kept + " end"),
+                                ("X" + f + key + f + "X", "X" + f + "[AWS_KEY]" + kept + "X")] {
+                let r = Redactor().redact(src)
+                XCTAssertEqual(r.text, want, name)
+                XCTAssertEqual(r.report.counts, ["AWS_KEY": 1], name)
+            }
+            // A value another rule already takes whole keeps its one token and label.
+            let t = Redactor().redact("token=" + hex + f + hex)
+            XCTAssertEqual(t.text, "token=[SECRET]", name)
+            XCTAssertEqual(t.report.counts, ["SECRET": 1], name)
+        }
+        // Over-mask pins: words, Persian with ZWNJ, an emoji ZWJ sequence and digits stay.
+        for text in ["zero\u{200B}width", "\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}",
+                     "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}", "12\u{200B}34", "co\u{00AD}operate"] {
+            let r = Redactor().redact(text)
+            XCTAssertEqual(r.text, text)
+            XCTAssertEqual(r.report.counts, [:])
+        }
+    }
+
+    /// Neon review of the CHE-624 branch, N1-5: ICU's `\b` looks through every format character
+    /// (general category Cf), not only the six CHE-625 listed: bidi marks, embeddings and
+    /// isolates, the Arabic letter mark and the invisible operators glued a key to the letter
+    /// after it the same way.
+    func testKeyBesideAnyFormatCharacterIsMasked() {
+        let m = GoldenTests.joinMarker
+        let key = GoldenTests.assemble("AKIAIOSF" + m + "ODNN7EXAMPLE")
+        for f in ["\u{200E}", "\u{200F}", "\u{061C}", "\u{202A}", "\u{202E}", "\u{2066}", "\u{2069}", "\u{2064}"] {
+            let name = String(format: "U+%04X", f.unicodeScalars.first!.value)
+            for (src, want) in [("key " + key + f + "X end", "key [AWS_KEY]" + f + "X end"),
+                                ("X" + f + key + " end", "X" + f + "[AWS_KEY] end"),
+                                ("X" + f + key + f + "X", "X" + f + "[AWS_KEY]" + f + "X")] {
+                let r = Redactor().redact(src)
+                XCTAssertEqual(r.text, want, name)
+                XCTAssertEqual(r.report.counts, ["AWS_KEY": 1], name)
+            }
+        }
+        // Over-mask pins: Hebrew with a right-to-left mark, digits, and an isolated word stay.
+        for text in ["\u{05E9}\u{05DC}\u{05D5}\u{05DD}\u{200F} world", "12\u{200E}34", "\u{2066}word\u{2069}"] {
+            let r = Redactor().redact(text)
+            XCTAssertEqual(r.text, text)
+            XCTAssertEqual(r.report.counts, [:])
+        }
+    }
+
+    /// Fable review of the CHE-624 branch, F-1: the spaced reading went per UTF-16 unit, so a
+    /// format character outside the BMP (tags, U+110BD, U+13430, U+1BCA0) was never spaced, and
+    /// the combining marks ICU's `\b` also looks through (U+FE0F, U+034F, U+0301) were not
+    /// covered at all, so `key <AWS><U+E0041>X end` printed the key. A mask snaps to whole
+    /// characters, so a mark that joins the key's last character goes with the mask.
+    func testKeyBesideANonBMPFormatOrCombiningCharacterIsMasked() {
+        let m = GoldenTests.joinMarker
+        let key = GoldenTests.assemble("AKIAIOSF" + m + "ODNN7EXAMPLE")
+        // The expected text: `part` replaced by `[label]`, widened to whole characters.
+        func snapped(_ s: String, _ part: String, _ label: String) -> String {
+            let units = Array(s.utf16), p = Array(part.utf16)
+            var at = 0
+            while !units[at..<min(units.count, at + p.count)].elementsEqual(p) { at += 1 }
+            var bounds: [Int] = [0], o = 0
+            for ch in s { o += ch.utf16.count; bounds.append(o) }
+            let lo = bounds.last(where: { $0 <= at })!, hi = bounds.first(where: { $0 >= at + p.count })!
+            return String(decoding: units[..<lo], as: UTF16.self) + "[\(label)]"
+                + String(decoding: units[hi...], as: UTF16.self)
+        }
+        let wordEdge = try! NSRegularExpression(pattern: #"\bAKIA[A-Z0-9]{16}\b"#)
+        for f in ["\u{E0041}", "\u{E0001}", "\u{110BD}", "\u{13430}", "\u{1BCA0}", "\u{FE0F}", "\u{034F}", "\u{0301}"] {
+            let name = String(format: "U+%04X", f.unicodeScalars.first!.value)
+            // ICU's `\b` looks through each of them: the key glued to X past one is no word.
+            let glued = key + f + "X"
+            XCTAssertNil(wordEdge.firstMatch(in: glued, range: NSRange(glued.startIndex..., in: glued)), name)
+            for src in ["key " + key + f + "X end", "X" + f + key + " end", "X" + f + key + f + "X",
+                        "ssn 123-45-6789" + f + "5"] {
+                let r = Redactor().redact(src)
+                let label = src.hasPrefix("ssn") ? "SSN" : "AWS_KEY"
+                XCTAssertEqual(r.text, snapped(src, label == "SSN" ? "123-45-6789" : key, label), name)
+                XCTAssertEqual(r.report.counts, [label: 1], name)
+            }
+            let acct = Redactor().redact("account" + f + ": 12345678")
+            XCTAssertEqual(acct.text, "account" + f + ": [BANK_ACCT]", name)
+            XCTAssertEqual(acct.report.counts, ["BANK_ACCT": 1], name)
+        }
+        // Over-mask pins: accents (composed and combining), an emoji with U+FE0F, a tag flag,
+        // Devanagari and Thai marks, a grapheme joiner inside a word.
+        for text in ["caf\u{E9} and cafe\u{0301} and re\u{0301}sume\u{0301} 2024", "\u{2764}\u{FE0F} ok 1234",
+                     "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F} flag",
+                     "\u{0928}\u{092E}\u{0938}\u{094D}\u{0924}\u{0947} \u{0926}\u{0941}\u{0928}\u{093F}\u{092F}\u{093E}",
+                     "\u{0E17}\u{0E35}\u{0E48}\u{0E19}\u{0E35}\u{0E48}", "Ha\u{034F}llo 12\u{0301}34"] {
+            let r = Redactor().redact(text)
+            XCTAssertEqual(r.text, text)
+            XCTAssertEqual(r.report.counts, [:])
+        }
+    }
+
+    /// Neon review of the CHE-624 branch, N1-4: the format-spaced reading ran only a rule's
+    /// plain pattern, never its late hits, so with a format character before `Bearer` the
+    /// padded tail (CHE-605) was not read and showed after the mask.
+    func testPaddedTailAfterAFormatCharacterIsMasked() {
+        let m = GoldenTests.joinMarker
+        let hex = GoldenTests.assemble("9f8e7d6c5b" + m + "4a3f2e1d0c")
+        let token = GoldenTests.assemble("abcdefgh" + m + "ijklmnop")
+        let b64 = Data("user:password".utf8).base64EncodedString()
+        for f in ["\u{200B}", "\u{200E}", "\u{00AD}"] {
+            let name = String(format: "U+%04X", f.unicodeScalars.first!.value)
+            for (src, want, label) in [("X" + f + "Bearer " + token + "==" + hex, "X" + f + "[BEARER]", "BEARER"),
+                                       ("X" + f + "Bearer " + token + "=/" + hex + " end", "X" + f + "[BEARER] end", "BEARER"),
+                                       ("X" + f + "Basic " + b64 + hex, "X" + f + "[BASIC_AUTH]", "BASIC_AUTH")] {
+                let r = Redactor().redact(src)
+                XCTAssertEqual(r.text, want, name)
+                XCTAssertEqual(r.report.counts, [label: 1], name)
+            }
+            // Over-mask pin: a full stop after the padding stays text.
+            XCTAssertEqual(Redactor().redact("X" + f + "Bearer " + token + "==.").text, "X" + f + "[BEARER].", name)
+        }
+    }
+
+    /// Neon review of the CHE-624 branch, N1-6: the `-p` password rules (sshpass, registry
+    /// logins, mysql) took an account cue inside their value, as the rules CHE-626 item 1 gave
+    /// cue reads to did, and the number after it showed.
+    func testAccountCueInsidePasswordFlagValuesIsMasked() {
+        let m = GoldenTests.joinMarker
+        let digits = GoldenTests.assemble("1234" + m + "5678")
+        let card = GoldenTests.assemble("411111" + m + "1111111111")
+        // mysql takes only `-p<value>`, so its value opens with a letter before the cue
+        // (`-pacct` would hide the cue word from BANK_ACCT's own word edge).
+        for (lead, value) in [("docker login -p ", "acct:x "), ("sshpass -p ", "acct:x "),
+                              ("helm registry login -u me -p ", "acct:x "), ("mysql -p", "x-acct:x ")] {
+            let r = Redactor().redact(lead + value + digits)
+            XCTAssertEqual(r.text, lead + "[SECRET] [BANK_ACCT]", lead)
+            XCTAssertEqual(r.report.counts, ["SECRET": 1, "BANK_ACCT": 1], lead)
+            // Over-mask pins: a card keeps its label; a cue far back or on the line before
+            // leaves a bare number as it was.
+            let c = Redactor().redact(lead + value + card)
+            XCTAssertEqual(c.text, lead + "[SECRET] [CARD]", lead)
+            XCTAssertEqual(c.report.counts, ["SECRET": 1, "CARD": 1], lead)
+            XCTAssertEqual(Redactor().redact(lead + value + "and later, after a while, " + digits).text,
+                           lead + "[SECRET] and later, after a while, " + digits, lead)
+            XCTAssertEqual(Redactor().redact(lead + value.dropLast() + "\n" + digits).text, lead + "[SECRET]\n" + digits, lead)
+        }
+        // The Cookie header already takes the whole value with the number (no change needed).
+        let k = Redactor().redact("Cookie: a=acct:x " + digits)
+        XCTAssertEqual(k.text, "Cookie: a=[SECRET]")
+        XCTAssertEqual(k.report.counts, ["SECRET": 1])
+    }
+
+    /// Neon review of the CHE-624 branch, N1-7: a second key placeholder in a Bearer token's
+    /// padded tail (`Bearer xy-<key>==<key>==<tail>`) stopped the tail at its `[`, so the rest
+    /// showed. The tail now reads across placeholders when token units with a letter or digit
+    /// follow, and the swallowed placeholder's count goes back: one token, one count.
+    func testBearerTailWithASecondInnerKeyIsMasked() {
+        let m = GoldenTests.joinMarker
+        let pat = GoldenTests.assemble("gh" + m + "p_aB3dE6gH9jK2mN5pQ8sT" + m + "1vW4yZ7bC0eF3hI6k")
+        let hex = GoldenTests.assemble("9f8e7d6c5b" + m + "4a3f2e1d0c")
+        for (lead, end) in [("", ""), ("send ", " now")] {
+            for tail in ["==" + pat + "==" + hex, "==abc-" + pat + "-secret", "=/" + pat + "-" + hex, "==" + pat + "." + hex] {
+                let r = Redactor().redact(lead + "Bearer xy-" + pat + tail + end)
+                XCTAssertEqual(r.text, lead + "[BEARER]" + end, tail)
+                XCTAssertEqual(r.report.counts, ["BEARER": 1], tail)
+            }
+        }
+        // Over-mask pins: a placeholder with no token unit after it keeps its label and count.
+        for tail in ["==" + pat + ".", "==" + pat + " now", "==" + pat + "=="] {
+            let r = Redactor().redact("Bearer xy-" + pat + tail)
+            XCTAssertEqual(r.text, "[BEARER][GITHUB_PAT]" + String(tail.dropFirst(2 + pat.count)), tail)
+            XCTAssertEqual(r.report.counts, ["BEARER": 1, "GITHUB_PAT": 1], tail)
+        }
+    }
+
+    /// Fable review of the CHE-624 branch, F-3: the key-alone tail (`Bearer [GITHUB_PAT]==<tail>`)
+    /// fired on any bracketed word, so typed text (`Bearer [TOKEN]=abc`) became
+    /// `Bearer [TOKEN][BEARER]`. It fires only when a rule in this run placed that placeholder.
+    func testTypedPlaceholderBeforeBearerPaddingStaysText() {
+        // Pre-push review of cada361c, item 2: glue between the bracketed word and the padding.
+        for text in ["Bearer [TOKEN]=abc", "Authorization: Bearer [REDACTED]=abc", "Bearer [FOO]=1",
+                     "Bearer [TODO]-=abc", "Bearer [TODO].=abc", "Bearer [GITHUB_PAT]==abc"] {
+            let r = Redactor().redact(text)
+            XCTAssertEqual(r.text, text)
+            XCTAssertEqual(r.report.counts, [:], text)
+        }
+        // A whole token right after a typed bracketed word is still one BEARER.
+        let n = Redactor().redact("[NOTE]Bearer xy-" + GoldenTests.assemble("gh" + GoldenTests.joinMarker + "p_aB3dE6gH9jK2mN5pQ8sT1vW4yZ7bC0eF3hI6k") + "==abc")
+        XCTAssertEqual(n.text, "[NOTE][BEARER]")
+        XCTAssertEqual(n.report.counts, ["BEARER": 1])
+        // A placed key before the padding still has its tail masked.
+        let m = GoldenTests.joinMarker
+        let pat = GoldenTests.assemble("gh" + m + "p_aB3dE6gH9jK2mN5pQ8sT" + m + "1vW4yZ7bC0eF3hI6k")
+        let r = Redactor().redact("Bearer " + pat + "==abc")
+        XCTAssertEqual(r.text, "Bearer [GITHUB_PAT][BEARER]")
+        XCTAssertEqual(r.report.counts, ["GITHUB_PAT": 1, "BEARER": 1])
+        // Bot review of #229: a typed bracketed word inside the tail ends it, so it stays text.
+        for (tail, want) in [("==[TODO]abc", "Bearer [GITHUB_PAT]==[TODO]abc"),
+                             ("==xy[TODO]abc", "Bearer [GITHUB_PAT][BEARER][TODO]abc")] {
+            let t = Redactor().redact("Bearer " + pat + tail)
+            XCTAssertEqual(t.text, want, tail)
+            XCTAssertEqual(t.report.counts, tail.hasPrefix("==xy") ? ["GITHUB_PAT": 1, "BEARER": 1] : ["GITHUB_PAT": 1], tail)
+        }
+        let w = Redactor().redact("Bearer xy-" + pat + "==ab[TODO]cd")
+        XCTAssertEqual(w.text, "[BEARER][TODO]cd")
+        XCTAssertEqual(w.report.counts, ["BEARER": 1])
+    }
+
     /// CHE-245: a session cookie's name as a plain key, with no Cookie header, is a SECRET key.
     /// The value is low-entropy on purpose, so TOKEN cannot be the rule that catches it.
     func testSessionKeysWithNoCookieHeader() {
@@ -245,6 +484,114 @@ final class RedactorTests: XCTestCase {
         XCTAssertEqual(Redactor().redact(head + "==, next").text, "[BEARER], next")
     }
 
+    /// CHE-624 (Neon N1-3 on #228) and CHE-626 item 4: a Bearer token with another rule's key
+    /// inside it (`Bearer xy-ghp_<36>==<tail>`) reads `Bearer xy-[GITHUB_PAT]==<tail>` by the
+    /// time BEARER runs. The placeholder rule (CHE-475) stopped after the padding, and neither
+    /// the plain BEARER rule nor its padded tail can cross the `[`, so the tail showed.
+    func testBearerTailAfterPaddingWithAnInnerKeyIsMasked() {
+        let m = GoldenTests.joinMarker
+        let pat = GoldenTests.assemble("gh" + m + "p_aB3dE6gH9jK2mN5pQ8sT" + m + "1vW4yZ7bC0eF3hI6k")
+        let hex = GoldenTests.assemble("9f8e7d6c5b" + m + "4a3f2e1d0c")
+        let long = GoldenTests.assemble("Xy9AbCdEfG" + m + "hIjKlMnOpQrStUvWx")
+        let digits = GoldenTests.assemble("1234" + m + "5678")
+        for token in ["xy-" + pat, pat + "-zz"] {
+            for glue in ["=", "==", "=/", "=.", "=.="] {
+                for tail in [hex, long] {
+                    for (lead, end) in [("", ""), ("send ", " now")] {
+                        let r = Redactor().redact(lead + "Bearer " + token + glue + tail + end)
+                        XCTAssertEqual(r.text, lead + "[BEARER]" + end, token.prefix(3) + glue)
+                        XCTAssertEqual(r.report.counts, ["BEARER": 1], token.prefix(3) + glue)
+                    }
+                }
+            }
+            // After `Authorization: ` the header rule takes the line, as for the plain tail.
+            XCTAssertEqual(Redactor().redact("Authorization: Bearer " + token + "==" + hex).text, "Authorization: [BEARER]")
+            // Over-mask pins: no tail after the padding, so the text stays as before.
+            XCTAssertEqual(Redactor().redact("I sent Bearer " + token + "==.").text, "I sent [BEARER].")
+            XCTAssertEqual(Redactor().redact("I sent Bearer " + token + "==..").text, "I sent [BEARER]..")
+            XCTAssertEqual(Redactor().redact("send Bearer " + token + "== now").text, "send [BEARER] now")
+            XCTAssertEqual(Redactor().redact("Bearer " + token + "==, next").text, "[BEARER], next")
+            // A cue glued to the padding still cues its own rule.
+            let acct = Redactor().redact("send Bearer " + token + "=acct " + digits)
+            XCTAssertEqual(acct.text, "send [BEARER] [BANK_ACCT]")
+            XCTAssertEqual(acct.report.counts, ["BEARER": 1, "BANK_ACCT": 1])
+        }
+        // The key alone before the padding (`Bearer [GITHUB_PAT]==<tail>`): the key keeps its
+        // label, as with no tail, and the padding with the tail is one more token, so the text
+        // and the counts agree with no count taken back.
+        for glue in ["=", "==", "=/", "=.", "-=="] {
+            for tail in [hex, long] {
+                let r = Redactor().redact("send Bearer " + pat + glue + tail + " now")
+                // TOKEN takes a long tail with the `-` before it, and the late hit takes TOKEN's.
+                let kept = glue.hasPrefix("-") && tail == hex ? "-" : ""
+                XCTAssertEqual(r.text, "send Bearer [GITHUB_PAT]" + kept + "[BEARER] now", glue)
+                XCTAssertEqual(r.report.counts, ["GITHUB_PAT": 1, "BEARER": 1], glue)
+            }
+        }
+        for benign in ["==.", "== now", "==, next", "==-"] {
+            XCTAssertEqual(Redactor().redact("Bearer " + pat + benign).text, "Bearer [GITHUB_PAT]" + benign)
+        }
+        // A 350,000-character tail is one forward walk, and the Bearer tokens around it are
+        // still masked.
+        let head = GoldenTests.assemble("Bearer abcdefgh" + m + "ijklmnop")
+        let start = Date()
+        let out = Redactor().redact("first " + head + " ok\nBearer xy-" + pat + "=="
+                                    + String(repeating: "ab", count: 175_000) + " end\nlast " + head + " ok").text
+        XCTAssertEqual(out, "first [BEARER] ok\n[BEARER] end\nlast [BEARER] ok")
+        XCTAssertLessThan(Date().timeIntervalSince(start), 20.0)
+    }
+
+    /// CHE-626 item 3: token characters glued on after a Basic credential's padding
+    /// (`Basic <b64>===<tail>`, `Basic <b64>=/<tail>`, or the tail right after the value's own
+    /// padding) showed: BASIC_AUTH ends at `={0,2}` and had no late hit, unlike BEARER (CHE-605).
+    func testBasicTailAfterPaddingIsMasked() {
+        let m = GoldenTests.joinMarker
+        let hex = GoldenTests.assemble("9f8e7d6c5b" + m + "4a3f2e1d0c")
+        let long = GoldenTests.assemble("Xy9AbCdEfG" + m + "hIjKlMnOpQrStUvWx")
+        // `user:` plus 11, 12 and 13 characters: two, one and no `=` of the value's own.
+        let creds = ["hunter2" + m + "xQ9z", "hunter2" + m + "xQ9zz", "hunter2" + m + "xQ9zzy"].map {
+            Data(("user:" + GoldenTests.assemble($0)).utf8).base64EncodedString()
+        }
+        XCTAssertEqual(creds.map { $0.filter { $0 == "=" }.count }, [2, 1, 0])
+        for b64 in creds {
+            for glue in ["", "=", "==", "===", "=/", "=.", "/"] {
+                let value = b64 + glue
+                // The tail starts right after an `=` (or `=.`, `=/`): a value with no `=` is
+                // left to TOKEN, as before.
+                guard value.contains("=") else { continue }
+                for tail in [hex, long] {
+                    for (lead, end) in [("", ""), ("send ", " now")] {
+                        let r = Redactor().redact(lead + "Basic " + value + tail + end)
+                        XCTAssertEqual(r.text, lead + "[BASIC_AUTH]" + end, b64.suffix(2) + glue)
+                        XCTAssertEqual(r.report.counts, ["BASIC_AUTH": 1], b64.suffix(2) + glue)
+                    }
+                }
+            }
+            // Over-mask pins: the padding alone, a full stop after it, a comma after it.
+            let padded = b64.contains("=") ? b64 : b64 + "="
+            XCTAssertEqual(Redactor().redact("I sent Basic " + padded + ".").text, "I sent [BASIC_AUTH].")
+            // BASIC_AUTH takes two `=`; the rest of the padding and the full stop stay, nothing else
+            // (Fable review of the CHE-624 branch, F-8: this checked only the full stop).
+            XCTAssertEqual(Redactor().redact("I sent Basic " + padded + "==.").text,
+                           "I sent [BASIC_AUTH]" + String(repeating: "=", count: padded.filter { $0 == "=" }.count) + ".")
+            XCTAssertEqual(Redactor().redact("send Basic " + padded + " now").text, "send [BASIC_AUTH] now")
+            XCTAssertEqual(Redactor().redact("Basic " + padded + ", next").text, "[BASIC_AUTH], next")
+        }
+        // Prose: the validator still refuses a word that does not decode to `user:password`.
+        XCTAssertEqual(Redactor().redact("Basic training==fun").text, "Basic training==fun")
+        XCTAssertEqual(Redactor().redact("Basic training==fun").report.counts, [:])
+        // A 350,000-character body and a 350,000-character tail: plain greedy single-class loops,
+        // so the Basic credentials after them are still masked.
+        let creds1 = creds[1]
+        let start = Date()
+        let body = Redactor().redact("Basic " + String(repeating: "ab", count: 175_000) + "==x end\nlast Basic " + creds1 + " ok").text
+        XCTAssertEqual(body, "Basic " + String(repeating: "ab", count: 175_000) + "==x end\nlast [BASIC_AUTH] ok")
+        let tail = Redactor().redact("first Basic " + creds1 + " ok\nBasic " + creds1 + "=" + String(repeating: "ab", count: 175_000)
+                                     + " end\nlast Basic " + creds1 + " ok").text
+        XCTAssertEqual(tail, "first [BASIC_AUTH] ok\n[BASIC_AUTH] end\nlast [BASIC_AUTH] ok")
+        XCTAssertLessThan(Date().timeIntervalSince(start), 20.0)
+    }
+
     // Hex is a secret only with a keyword: a bare digest stays readable for code screenshots.
     func testHexSecretNeedsKeyword() {
         let hex = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -410,6 +757,9 @@ final class RedactorTests: XCTestCase {
             String(repeating: "~", count: n),
             String(repeating: "```a`\n", count: n / 6),
             "```\n" + String(repeating: "token: ", count: n / 7) + "\n```",
+            // CHE-625: format characters turn on the spaced second reading for every `\b` rule.
+            String(repeating: "\u{200B}", count: n),
+            String(repeating: "a\u{00AD}", count: n / 2),
         ]
         let redactor = Redactor()
         var slowest = (0.0, "")

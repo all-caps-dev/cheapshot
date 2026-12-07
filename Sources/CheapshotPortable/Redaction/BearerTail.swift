@@ -46,8 +46,49 @@ public enum BearerTail {
         pattern: #"\bBearer[ \t]+[A-Za-z0-9._~+/\-]{15}[A-Za-z0-9._~+/\-]+={0,64}(?<==)([.=]*[A-Za-z0-9_~+/\-][A-Za-z0-9._~+/=\-]*)"#,
         options: [.caseInsensitive])
 
+    /// Swift (CHE-626 item 3): the BASIC_AUTH match with token characters glued on after its
+    /// `=` padding (`Basic <b64>===<tail>`, `Basic <b64>=/<tail>`, or the tail right after the
+    /// value's own padding), whole, from `Basic` to the tail's end; only matches that have such
+    /// a tail and whose value the BASIC_AUTH validator accepts (``Validators/basicAuth(_:)``
+    /// on the value before the padding), so `Basic training==fun` stays prose. They are
+    /// BASIC_AUTH's late hits (``Rule/lateMatcher``): the plain rule ends at `={0,2}` and the
+    /// tail showed. The tail is read as ``paddedTailRanges(in:)`` reads Bearer's: right after an
+    /// `=`, more `.` or `=`, then a token character other than `.`, then token characters and
+    /// `=`, so a full stop after the padding stays text. Plain greedy single-class loops only,
+    /// for the same ICU stack reason.
+    public static func basicPaddedTailRanges(in text: String) -> [NSRange] {
+        let ns = text as NSString
+        return basicPaddedTail.matches(in: text, range: NSRange(location: 0, length: ns.length))
+            .filter { m in
+                let v = m.range(at: 1)
+                return v.location != NSNotFound && Validators.basicAuth(ns.substring(with: v))
+            }.map(\.range)
+    }
+
+    private static let basicPaddedTail = try! NSRegularExpression(
+        pattern: #"\bBasic[ \t]+([A-Za-z0-9+/]{6}[A-Za-z0-9+/]*)={0,64}(?<==)([.=]*[A-Za-z0-9_~+/\-][A-Za-z0-9._~+/=\-]*)"#,
+        options: [.caseInsensitive])
+
     /// Swift: the NSRanges (UTF-16) of every match, left to right, not overlapping.
-    public static func ranges(in text: String) -> [NSRange] {
+    public static func ranges(in text: String) -> [NSRange] { scan(text, tails: false) }
+
+    /// Swift (CHE-624, Neon N1-3 on #228): a match of ``ranges(in:)`` with token units glued on
+    /// after its `=` padding (`Bearer xy-[GITHUB_PAT]==<tail>`, `Bearer [GITHUB_PAT]-zz=/<tail>`),
+    /// whole, from `Bearer` to the tail's end; only matches that have such a tail. They are the
+    /// placeholder rule's late hits (``Rule/lateMatcher``), as ``paddedTailRanges(in:)`` are the
+    /// plain rule's: neither the plain rule nor its padded tail can cross the `[`, so the tail
+    /// showed. The tail is read as ``paddedTailRanges(in:)`` reads it: right after an `=`, more
+    /// `.` or `=`, then a token unit other than `.`, then token units and `=`. It holds no
+    /// placeholder, so the count stays one. Part of the same forward walk, so linear.
+    /// A run that fails rule 3 only because the placeholder stands alone before the padding
+    /// (`Bearer [GITHUB_PAT]==<tail>`) gives the padding and its tail, when the tail holds a
+    /// letter or digit: the placeholder was placed before any late hit could take its count
+    /// back, so it stays a token of its own.
+    public static func placeholderTailRanges(in text: String) -> [NSRange] { scan(text, tails: true) }
+
+    /// Swift: rules 1 to 3 over `text`; with `tails`, only the matches with a padded tail, each
+    /// through that tail. The walk resumes where ``ranges(in:)`` resumes either way.
+    private static func scan(_ text: String, tails: Bool) -> [NSRange] {
         let u = Array(text.utf16)
         let n = u.count
         var out: [NSRange] = []
@@ -72,11 +113,118 @@ public enum BearerTail {
             if sawPlaceholder && (prefix || alnumAfter) {
                 var pad = 0
                 while j < n, u[j] == equals, pad < 64 { j += 1; pad += 1 }
-                out.append(NSRange(location: i, length: j - i))
+                if !tails {
+                    out.append(NSRange(location: i, length: j - i))
+                } else if pad > 0, let e = tailEnd(u, at: j) {
+                    out.append(NSRange(location: i, length: e - i))
+                }
                 i = j
             } else {
+                // The key alone before the padding (`Bearer [GITHUB_PAT]==<tail>`, CHE-624): the
+                // padding and a tail with a letter or digit in it are a hit of their own. The
+                // placeholder keeps its label and its count, so nothing is taken back. Such a hit
+                // starts right after a run of placeholders and glue; ``Redactor`` keeps it only
+                // when one of them was placed, not typed in the input, so typed text
+                // (`Bearer [TOKEN]=abc`, `Bearer [TODO]-=abc`) stays (Fable review of the CHE-624
+                // branch, F-3; pre-push review of cada361c).
+                if tails && sawPlaceholder {
+                    let p0 = j
+                    var pad = 0
+                    while j < n, u[j] == equals, pad < 64 { j += 1; pad += 1 }
+                    if pad > 0, let e = tailEnd(u, at: j), u[j..<e].contains(where: isAlnum) {
+                        out.append(NSRange(location: p0, length: e - p0))
+                    }
+                }
                 // A later `Bearer` can only start at or after the run's last word, and its own
                 // run starts after `j`, so the text is still read a bounded number of times.
+                i += 1
+            }
+        }
+        return out
+    }
+
+    /// Swift: the end of a padded tail that starts at `k`, right after an `=`: `[.=]*`, one
+    /// token unit other than `.`, then token units and `=`. Nil when there is none, so a
+    /// sentence's full stop after the padding (`...==.`) stays text.
+    ///
+    /// Then (Neon review of the CHE-624 branch, N1-7) it reads on across placeholders glued in
+    /// the tail (`==[GITHUB_PAT]==<rest>`, `==abc-[GITHUB_PAT]-<rest>`), with the token units
+    /// and `=` after them, and ends there only once a letter or digit outside a placeholder has
+    /// followed one, so a key placeholder that only ends the token (`==[GITHUB_PAT].`) keeps its
+    /// label. Each unit is read once, so still linear.
+    ///
+    /// `limit` (bot review of #229) ends the read there: ``Redactor`` cuts a tail at a bracketed
+    /// word the input already held, and reads what is left before it.
+    static func tailEnd(_ u: [UInt16], at start: Int, limit: Int? = nil) -> Int? {
+        let n = min(limit ?? u.count, u.count)
+        var k = start
+        while k < n, u[k] == dot || u[k] == equals { k += 1 }
+        var end: Int? = nil
+        if k < n, isB64(u[k]), u[k] != dot {
+            k += 1
+            while k < n, isB64(u[k]) || u[k] == equals { k += 1 }
+            end = k
+        }
+        var crossed = false, alnum = false
+        while k < n {
+            if let e = placeholderEnd(u, at: k), e <= n {
+                k = e; crossed = true
+            } else if crossed, isB64(u[k]) || u[k] == equals {
+                if isAlnum(u[k]) { alnum = true }
+                k += 1
+            } else {
+                break
+            }
+            if alnum { end = k }
+        }
+        return end
+    }
+
+    /// Swift: the placeholder (rule 2's shape) that ends right before `end` in the UTF-16 units
+    /// `u`, or nil. A placeholder holds no `[`, so the first `[` back from `end` is the only
+    /// start it can have: at most 65 units are read.
+    static func placeholderEnding(at end: Int, in u: [UInt16]) -> NSRange? {
+        guard end > 2, end <= u.count, u[end - 1] == rbracket else { return nil }
+        var i = end - 2
+        while i >= 0, end - i <= 66 {
+            if u[i] == lbracket { return placeholderEnd(u, at: i) == end ? NSRange(location: i, length: end - i) : nil }
+            i -= 1
+        }
+        return nil
+    }
+
+    /// Swift (pre-push review of cada361c, item 2): the placeholders of the run of placeholders
+    /// and glue (`-` `.` `_` `~` `+` `/`, a token unit that is not a letter or digit) that ends
+    /// right before `end`, nearest first; the run the key-alone branch of ``scan(_:tails:)``
+    /// reads before the padding (`Bearer [TODO]-=abc`). Reads no further back than `floor`, so
+    /// callers that pass the end of the previous hit read each unit once.
+    static func placeholderRun(endingAt end: Int, in u: [UInt16], floor: Int) -> [NSRange] {
+        var out: [NSRange] = []
+        var e = min(end, u.count)
+        while e > floor {
+            if let p = placeholderEnding(at: e, in: u), p.location >= floor {
+                out.append(p)
+                e = p.location
+            } else if isB64(u[e - 1]), !isAlnum(u[e - 1]) {
+                e -= 1
+            } else {
+                break
+            }
+        }
+        return out
+    }
+
+    /// Swift: the ranges of the placeholders (rule 2's shape) inside `range` of the UTF-16
+    /// units `u`.
+    static func placeholderRanges(in u: [UInt16], within range: NSRange) -> [NSRange] {
+        var out: [NSRange] = []
+        var i = range.location
+        let end = min(NSMaxRange(range), u.count)
+        while i < end {
+            if let e = placeholderEnd(u, at: i), e <= end {
+                out.append(NSRange(location: i, length: e - i))
+                i = e
+            } else {
                 i += 1
             }
         }
@@ -131,6 +279,6 @@ public enum BearerTail {
     private static func isUpper(_ c: UInt16) -> Bool { c >= 0x41 && c <= 0x5A }
     private static func isDigit(_ c: UInt16) -> Bool { c >= 0x30 && c <= 0x39 }
 
-    private static let space: UInt16 = 0x20, tab: UInt16 = 0x09, equals: UInt16 = 0x3D
+    private static let space: UInt16 = 0x20, tab: UInt16 = 0x09, equals: UInt16 = 0x3D, dot: UInt16 = 0x2E
     private static let lbracket: UInt16 = 0x5B, rbracket: UInt16 = 0x5D, underscore: UInt16 = 0x5F
 }

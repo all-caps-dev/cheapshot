@@ -280,9 +280,12 @@ public struct Rule: Sendable {
         // below, which stops at the `[` and left the rest in the clear. A linear scanner, as a
         // regex for this shape overflowed ICU's stack on many glued placeholders; its rules
         // are in BearerTail.swift. The swallowed placeholders' counts are taken back
-        // (`absorbsPlaceholder`): one token, one count.
+        // (`absorbsPlaceholder`): one token, one count. CHE-624 (Neon N1-3 on #228): token
+        // units glued on after the padding (`xy-[GITHUB_PAT]==<tail>`) are a late hit, as for the
+        // plain BEARER rule below (``BearerTail/placeholderTailRanges(in:)``), since neither
+        // that rule nor its padded tail can cross the `[`.
         Rule(name: "BEARER", pattern: BearerTail.referencePattern, matcher: { BearerTail.ranges(in: $0) },
-             absorbsPlaceholder: true),
+             lateMatcher: { BearerTail.placeholderTailRanges(in: $0) }, absorbsPlaceholder: true),
         // `[ \t]+`, never `\s+`: a builtin that can cross a newline redacts a joined document
         // differently from the lines it was joined from, which changed the line count in the
         // `--json` line array and left the token in the clear there.
@@ -308,31 +311,40 @@ public struct Rule: Sendable {
              lateMatcher: { BearerTail.paddedTailRanges(in: $0) }),
         // HTTP Basic credentials: base64 of user:password. The validator decodes the match and
         // requires a colon, so the English word "basic" followed by a word never fires.
+        // CHE-626 item 3: token characters glued on after the padding (`Basic <b64>===<tail>`,
+        // `Basic <b64>=/<tail>`) are a late hit, as BEARER's are (CHE-605), checked by the same
+        // validator on the value before the padding (``BearerTail/basicPaddedTailRanges(in:)``).
         Rule(name: "BASIC_AUTH",  pattern: #"\bBasic[ \t]+[A-Za-z0-9+/]{6,}={0,2}"#,
-             validator: { Validators.basicAuth($0) }),
+             validator: { Validators.basicAuth($0) },
+             lateMatcher: { BearerTail.basicPaddedTailRanges(in: $0) }),
         // KEY=value and KEY: value lines (.env files, YAML, JSON, headers, query strings).
         // Only the value goes. The validator drops placeholders, code references such as
         // process.env.X, and values another rule already replaced.
+        // CHE-626 item 1: BANK_ACCT reads the text before these values go, as it does for the
+        // session keys below (CHE-607): a value can hold an account cue (`token=acct:x <number>`).
+        // The same cue read is on the `--flag`, Authorization and Set-Cookie rules.
         Rule(name: "SECRET",      pattern: assignment(#"(?:=>?|:=?)"#),
-             validator: { Validators.secretValue($0) }, replacesCaptureGroup: true, rescansValues: true),
+             validator: { Validators.secretValue($0) }, replacesCaptureGroup: true, rescansValues: true,
+             cueRules: ["BANK_ACCT"]),
         // Long command-line flags with a space instead of "=": `--password X`, `--token X`,
         // `--api-key X`, `--http-password X`. A value that starts with "-" is the next flag.
         Rule(name: "SECRET",
              pattern: #"(?<![\w\-])--(?:[\w\-]{0,20}-)?(?:password|passwd|pass|token|secret|api-?key|access-key|secret-key|auth-token|access-token)[ \t]+(?!-)"# + flagValue,
-             validator: { Validators.secretValue($0) }, replacesCaptureGroup: true),
+             validator: { Validators.secretValue($0) }, replacesCaptureGroup: true, cueRules: ["BANK_ACCT"]),
         // `-p X` only after a command where -p means password, never as a bare flag (`mkdir -p`,
         // `ssh -p 22`). sshpass takes `-p X` or `-pX`; docker, podman and helm registry login
         // take `-p X`. mysql takes only `-pX`: with a space, the next word is the database name.
         // Case-sensitive so mysql's `-P 3306` (port) is not read as a password.
+        // Neon review of the CHE-624 branch, N1-6: these read account cues in their value too.
         Rule(name: "SECRET",
              pattern: #"\bsshpass(?:[ \t]+-[A-Za-oq-z][^\s]*){0,4}[ \t]+-p[ \t]*"# + flagValue,
-             options: [], validator: { Validators.secretValue($0) }, replacesCaptureGroup: true),
+             options: [], validator: { Validators.secretValue($0) }, replacesCaptureGroup: true, cueRules: ["BANK_ACCT"]),
         Rule(name: "SECRET",
              pattern: #"\b(?:docker|podman|nerdctl|buildah|skopeo|oras|helm[ \t]+registry)[ \t]+login\b[^\n|;&]{0,120}?[ \t]-p[ \t]+(?!-)"# + flagValue,
-             options: [], validator: { Validators.secretValue($0) }, replacesCaptureGroup: true),
+             options: [], validator: { Validators.secretValue($0) }, replacesCaptureGroup: true, cueRules: ["BANK_ACCT"]),
         Rule(name: "SECRET",
              pattern: #"\b(?:mysql|mysqldump|mysqladmin|mariadb)\b[^\n|;&]{0,120}?[ \t]-p(?=[^\s])"# + flagValue,
-             options: [], validator: { Validators.secretValue($0) }, replacesCaptureGroup: true),
+             options: [], validator: { Validators.secretValue($0) }, replacesCaptureGroup: true, cueRules: ["BANK_ACCT"]),
         // `curl -u user:password` and `--user user:password`. Only the password goes.
         Rule(name: "SECRET",
              pattern: #"\bcurl\b[^\n|;&]{0,200}?[ \t](?:-u|--user)(?:[ \t]+|=)["']?[^\s:"']{0,128}:([^\s"']{1,256})"#,
@@ -341,7 +353,7 @@ public struct Rule: Sendable {
         // Bearer and Basic, which have their own rules above (`token <hex>` is GitHub's form).
         Rule(name: "SECRET",
              pattern: #"\bAuthorization["']?[ \t]*[:=][ \t]*["']?(?:(?!(?:Bearer|Basic)\b)[A-Za-z][\w\-]{0,20}[ \t]+)?([^\s"'`,;]{1,1024})"#,
-             validator: { Validators.secretValue($0) }, replacesCaptureGroup: true),
+             validator: { Validators.secretValue($0) }, replacesCaptureGroup: true, cueRules: ["BANK_ACCT"]),
         // Cookie header: every name=value pair on the line whose value secretValue accepts, so
         // short plain values such as `theme=dark` stay. The rule's own pass is the chained regex
         // it always was (each later pair chained with \G and a ";"), so every rule after it reads
@@ -357,7 +369,7 @@ public struct Rule: Sendable {
         // Set-Cookie: only the first pair is the cookie; the rest are attributes (Path=/).
         Rule(name: "SECRET",
              pattern: #"\bSet-Cookie["']?[ \t]*:[ \t]*["']?[^\s=;,"]{1,256}="# + CookieChain.valuePattern,
-             validator: { Validators.secretValue($0) }, replacesCaptureGroup: true),
+             validator: { Validators.secretValue($0) }, replacesCaptureGroup: true, cueRules: ["BANK_ACCT"]),
         // A session cookie's name as a plain key with no Cookie header (CHE-245): JSON
         // (`"session": "<v>"`), env and query pairs (`sid=<v>`), `PHPSESSID=<v>`. It sits after
         // both Cookie rules: a value it replaced first would read as "already replaced" to the
