@@ -1,6 +1,6 @@
 # Clipboard input and output behaviour (advisory)
 
-Read-only analysis for CHE-659. No source or test file was changed. Written against origin/main a63fa96d; line numbers rechecked at e5a2ec19, where every cited file is unchanged. Every claim cites file:line; where a claim covers a range, the range is the whole construct it describes.
+Read-only analysis for CHE-659. No source or test file was changed. Written against origin/main a63fa96d; line numbers rechecked at e5a2ec19, where every cited file is unchanged. Every claim cites file:line; where a claim covers a range, the range is the whole construct it describes. Bare source names mean `Sources/CheapshotCore/Clipboard/Clipboard.swift`, `Sources/CheapshotCLI/Runner.swift`, `Sources/CheapshotCLI/Options.swift`, `Sources/CheapshotCLI/CLIIO.swift` and `Sources/CheapshotCore/Pipeline/Pipeline.swift`; bare test names are under `Tests/CheapshotCLITests/` except `ClipboardDefaultsTests.swift` (`Tests/CheapshotCoreTests/`).
 
 ## Purpose
 
@@ -66,7 +66,7 @@ Four files pin this seam today. Counts are test functions in the file, not asser
 | Tests/CheapshotCLITests/ClipboardOutTests.swift | 22 | Write-back: a masked PNG for image bytes and copied image files (ClipboardOutTests.swift:98-121), redacted text for a copied PDF (ClipboardOutTests.swift:125-138), the rules mark on the write path (ClipboardOutTests.swift:144-156), no write on a change race, blank read, text-only clipboard, multi-file or gone-file refusal, failed write, failed JSON build, and masker failures (ClipboardOutTests.swift:160-335). The masked PNG is checked chunk by chunk against an allowlist and re-read with redaction off to prove the secret is gone from the pixels (ClipboardOutTests.swift:83-94). |
 | Tests/CheapshotCoreTests/ClipboardDefaultsTests.swift | 4 | The protocol extension defaults derive from `readFileURLs()`, and `readFileURL()` refuses the survivor of a two-file copy (ClipboardDefaultsTests.swift:20-67). |
 
-Every claim in the tables above points at a test, with three gaps. First, `PasteboardClipboard.replace` returning false has no test on a real pasteboard; only `FakeClipboard.failWrites` exercises that branch (ClipboardTests.swift:74-84, ClipboardOutTests.swift:271-278). Second, HEIC and JPEG are tested for the bytes being handed back (ClipboardTests.swift:166-173), not for those bytes being decodable by `Pipeline`. Third, TIFF winning over JPEG is not pinned; only PNG winning over TIFF is (ClipboardTests.swift:157-164).
+Every claim in the tables above points at a test, with four gaps. First, `PasteboardClipboard.replace` returning false has no test on a real pasteboard; only `FakeClipboard.failWrites` exercises that branch (ClipboardTests.swift:74-84, ClipboardOutTests.swift:271-278). Second, HEIC and JPEG are tested for the bytes being handed back (ClipboardTests.swift:166-173), not for those bytes being decodable by `Pipeline`. Third, TIFF winning over JPEG is not pinned; only PNG winning over TIFF is (ClipboardTests.swift:157-164). Fourth, the clipboard history and Universal Clipboard warning (Runner.swift:967-968) has no test; no clipboard test checks that stderr line.
 
 ## Follow-ups
 

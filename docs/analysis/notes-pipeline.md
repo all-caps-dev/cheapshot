@@ -55,7 +55,7 @@ TLDR: one dispatcher and one redactor feed every reader; per-line output is rebu
 - `textFiles: false` removes the text reader, so a text name goes to the image decoder as a name
   with no type would (`Pipeline.swift:737-738`, documented at `Pipeline.swift:731-733`). The MCP
   server passes `--no-text-files` and fails closed if an older binary returns a text-shaped result
-  (`mcp/src/run.ts:37-45`, `mcp/src/run.ts:69-71`).
+  (`mcp/src/args.ts:125`, `mcp/src/run.ts:40-46`, `mcp/src/run.ts:53-63`).
 - The CLI computes the kind for its messages and then calls `Pipeline.read`
   (`Runner.swift:662`, `Runner.swift:665-666`), maps the errors (`Runner.swift:667-680`), and shapes
   the image, PDF and text results (`Runner.swift:681-712`). The clipboard path calls `readPDF`,

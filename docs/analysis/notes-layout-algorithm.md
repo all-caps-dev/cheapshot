@@ -1,7 +1,7 @@
 # Notes: Layout.swift algorithms and their invariants (CHE-637)
 
-Read-only reading guide for `Sources/CheapshotPortable/OCR/Layout.swift`. No source file changed;
-the only commit on the branch adds this doc. The card named `Sources/CheapshotCore/OCR/Layout.swift`,
+Read-only reading guide for `Sources/CheapshotPortable/OCR/Layout.swift`. This note adds no
+source or test change. The card named `Sources/CheapshotCore/OCR/Layout.swift`,
 but the file lives in the portable target at `Sources/CheapshotPortable/OCR/Layout.swift`, which is
 where every citation below points. Built against origin/main `a63fa96d`; checked in review against
 the current tree, origin/main `e5a2ec19`. `Layout.swift`, `Masker.swift` and `Pipeline.swift` did not
@@ -137,14 +137,18 @@ Each entry gives what the function computes, its algorithm, and where the code s
 
 These are the properties the code is written to keep. Each names the code that enforces it.
 
-1. Reading order within a column is a total order on `(row, left edge, top)`, so it cannot depend
-   on input order except between lines whose three keys are all equal. Rows are quantized per column
+1. Reading order within a column is a total order on `(row, left edge, top)` for lines with a
+   finite top, so it cannot depend on input order except between lines whose three keys are all
+   equal. Rows are quantized per column
    before comparison, which removes the intransitivity of comparing raw `minY` against a tolerance
    (`Sources/CheapshotPortable/OCR/Layout.swift:212-220`); ties fall through row, left edge, then
    top (`Sources/CheapshotPortable/OCR/Layout.swift:241-244`). Non-finite y and x are given explicit
    last positions rather than left to sort stability (`Sources/CheapshotPortable/OCR/Layout.swift:230`,
    `Sources/CheapshotPortable/OCR/Layout.swift:235`). Pinned by
    `Tests/CheapshotPortableTests/LayoutTests.swift:138` (`testSortedIsATotalOrderOnDenseInput`).
+   The last tiebreak compares raw top (`Sources/CheapshotPortable/OCR/Layout.swift:244`), so lines
+   whose top is non-finite all share row `Int.max` and are not totally ordered among themselves;
+   see Open questions.
 
 2. No conversion to `Int` can trap. The row conversion clamps finite values to ±`rowLimit` and
    parks non-finite ones at `Int.max` (`Sources/CheapshotPortable/OCR/Layout.swift:84`,
@@ -216,6 +220,15 @@ These are the properties the code is written to keep. Each names the code that e
     fence decisions from making the mask paint less; this file alone does not guarantee it.
 
 ## Open questions
+
+- Several lines with a non-finite top in one column. `row(_:)` maps every non-finite top to
+  `Int.max` (`Sources/CheapshotPortable/OCR/Layout.swift:230`), so they tie on row; with equal left
+  edges the comparator falls to `p.top < q.top` on the raw values
+  (`Sources/CheapshotPortable/OCR/Layout.swift:244`). `-infinity < +infinity` is true while a NaN
+  top compares false against both, so the comparator is not a strict weak ordering there and the
+  relative order of those lines is up to the sort. The non-finite tests use one such line each
+  (`Tests/CheapshotPortableTests/LayoutTests.swift:247`, `Tests/CheapshotPortableTests/LayoutTests.swift:259`),
+  so nothing pins a mix. Every such line still sorts after all finite rows.
 
 - The tuning provenance for `monospaceTolerance`, `maxWordVariation` and `columnGap`
   (`Sources/CheapshotPortable/OCR/Layout.swift:58-72`) points at "the layout tuning card"

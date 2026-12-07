@@ -1,6 +1,6 @@
 # Notes: Bands and ReadCoverage rules (advisory)
 
-Advisory note for CHE-660. Read-only: no source or test file changed. It explains how a tall image is split into OCR bands and how read coverage is judged, citing the code and tests that hold each rule.
+Advisory note for CHE-660. Read-only: no source or test file changed. Citations are to origin/main `e5a2ec19`. It explains how a tall image is split into OCR bands and how read coverage is judged, citing the code and tests that hold each rule.
 
 ## Purpose
 

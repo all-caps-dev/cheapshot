@@ -1,6 +1,6 @@
 # CLI output and CLIIO: what the binary prints and in which shape (CHE-662)
 
-Advisory only. Nothing changed outside this file. Sources read in full:
+Advisory only. This note adds no source or test change. Sources read in full:
 `Sources/CheapshotCLI/Output.swift` (172 lines), `Sources/CheapshotCLI/CLIIO.swift` (119 lines),
 `Sources/CheapshotCLI/Runner.swift` (1055 lines), `Sources/CheapshotCLI/RedactCommand.swift`
 (682 lines), `Sources/CheapshotCLI/Warm.swift` (23 lines), `Sources/cheapshot/Cheapshot.swift`,
@@ -120,7 +120,8 @@ tell "knows warm and failed" from "older binary" (`Warm.swift:6-9`).
 ### clipboard
 
 `--clipboard` text mode prints the redacted text plus a newline (`Runner.swift:976`), or after
-`--clipboard-out` prints the text and writes it back (`Runner.swift:968-970`). JSON uses the image
+`--clipboard-out` writes it back first (`Runner.swift:963-966`), then prints the stderr warning
+(`Runner.swift:968`) and the text or the pre-built JSON (`Runner.swift:969-970`). JSON uses the image
 or PDF entry shapes with `source` set to `file_url` or `image` (`Runner.swift:857-874`,
 `Runner.swift:893-895`), and adds `clipboard_out` with `image` or `text` once a write happened
 (`Runner.swift:946`, `Runner.swift:950`). A copied PDF also carries `document` with sha256 and page
@@ -183,8 +184,8 @@ from the clipboard's `fail`, `Runner.swift:807`), so a `--json` caller gets stde
 exit but no error object.
 
 Only `redact` survives a closed stdout or a gone pipe reader. It ignores SIGPIPE, writes through
-`tryOut` and `tryErr`, records the failure, finishes every input and exits 1
-(`RedactCommand.swift:101-111`, `RedactCommand.swift:216-222`; tests
+`tryOut` and `tryErr`, records the failure, finishes every input and exits 1, or 3 when any input was refused
+(`RedactCommand.swift:101-111`, `RedactCommand.swift:216-222`, `RedactCommand.swift:226-230`; tests
 `RedactCommandTests.swift:765-784`, `RedactCommandTests.swift:940-968`). Every other mode writes
 through `out` and `err` (`Runner.swift:17`, `Runner.swift:631`, `Runner.swift:976`), and on the
 standard handles those are `FileHandle.standardOutput.write` and `standardError.write`

@@ -2,7 +2,7 @@
 
 Read-only note for CHE-665, checked against the current tree origin/main `e5a2ec19`. It reads
 `scripts/ci-changes.sh`, `scripts/ci-test-gate.sh`, their callers in `.github/workflows/ci.yml` and
-`scripts/check-workflows.sh`, and their tests. No source, test or doc file changed. Every claim
+`scripts/check-workflows.sh`, and their tests. This note adds no source or test change. Every claim
 below cites the line it rests on. Nothing here is a defect report; the follow-ups at the end are
 observations for a later card.
 
@@ -54,7 +54,10 @@ observations for a later card.
    `test-mask-e2e` need `changes` and carry the same `if:`:
    `!cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false')`
    (`ci.yml:41-45`, `ci.yml:104-106`, `ci.yml:116-118`, `ci.yml:130-132`, `ci.yml:148-150`). The
-   expression runs them when the classifier failed, was cancelled, or found code.
+   expression runs them when the classifier did not succeed or found code, as long as the run
+   itself was not cancelled. A run-wide cancel (by hand, or by `cancel-in-progress` at
+   `ci.yml:10-12`) makes `!cancelled()` false, so they skip, and the `test` job, which runs on
+   `always()` (`ci.yml:171`), fails the gate.
 8. The `test` job needs those jobs and runs the gate with `NEEDS: ${{ toJSON(needs) }}`
    (`ci.yml:169-179`). The gate treats a job as passing when its result is `success`, or when its
    result is `skipped` and `changes.result` is `success` with `changes.outputs.code` equal to
@@ -111,8 +114,9 @@ observations for a later card.
   `docs/x.md\r` still matches `docs/*`, so both stay documentation, while ` Sources/a.md` misses
   the `Sources/*` exception and counts as documentation too (`scripts/ci-changes.sh:22-24`).
   `git diff --name-only` on the runner emits neither padding, so this is latent.
-- **Classifier failure runs the tests.** If `changes` fails or is cancelled, `needs.changes.result`
-  is not `success` and every macOS job runs (`ci.yml:44-45`). The gate does not count a skip in
+- **Classifier failure runs the tests.** If `changes` does not succeed, `needs.changes.result`
+  is not `success` and every macOS job runs (`ci.yml:44-45`), unless the whole run was cancelled:
+  then `!cancelled()` is false and they skip (`ci.yml:45`, `ci.yml:10-12`). The gate does not count a skip in
   that case (`scripts/ci-test-gate.sh:10`; test `scripts/test-ci-test-gate.sh:22-23`).
 - **A skipped job on a code pull request fails the gate** (`scripts/test-ci-test-gate.sh:25-26`).
 - **A missing `changes` entry is not required.** The gate excludes `changes` from the job list and

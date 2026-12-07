@@ -256,8 +256,9 @@ case and each raise an exact count would conflict, so the count is a floor inste
 
 `testGoldenCaseNumbersAreUnique` pins the fixture naming convention: every case must start with
 two or more ASCII digits, followed by `-`, followed by a name, and no two cases may share a
-number. This is the only check that catches two PRs adding the same `NN`, which git merges without
-a conflict.
+number. It is the only Swift test that catches two PRs adding the same `NN`, which git merges
+without a conflict; in CI, `scripts/check-golden-numbers.sh` also checks against a newer main
+(`.github/workflows/ci.yml:291-293`, see cases/ above).
 
 `testEveryBuiltInRuleHasAGoldenCase` pins rule coverage. It requires the case and expected
 filename lists to match exactly, runs the redactor over every assembled case, unions the rule
