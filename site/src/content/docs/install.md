@@ -63,7 +63,7 @@ otherwise, saying so in one line. `make sign NOTARY_PROFILE=<name>` also
 notarizes it with a profile you made once with
 `xcrun notarytool store-credentials <name>`. Install the signed binary with
 `sudo install -m 755 ./cheapshot /usr/local/bin/cheapshot`, since
-`make install` rebuilds. Set `CHEAPSHOT_SIGN_IDENTITY` to sign with another
-team's identity.
+`make install` rebuilds. Set `CHEAPSHOT_SIGN_IDENTITY` to the full certificate name
+or its SHA-1 to sign with another team's identity.
 
 `make test` runs the suite. `--video` needs `ffmpeg` on the PATH (`brew install ffmpeg`); everything else is Apple frameworks only.

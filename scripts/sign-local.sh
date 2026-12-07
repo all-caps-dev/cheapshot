@@ -12,8 +12,10 @@
 #   so no key, password or Apple ID passes through this script's argv or the repo.
 #   A bare binary cannot be stapled; Gatekeeper finds the ticket online.
 #
-# CHEAPSHOT_SIGN_IDENTITY overrides the identity name (for a fork or another team); when it is
-# set and not found, the script fails instead of falling back to ad-hoc.
+# CHEAPSHOT_SIGN_IDENTITY overrides the identity (for a fork or another team): the full
+# certificate name, or its 40-character SHA-1 from `security find-identity -v -p codesigning`.
+# A name prefix is not accepted. When it is set and not found, the script fails instead of
+# falling back to ad-hoc; so does a matching identity that is present but not valid.
 # Exit codes: 0 ok, 1 signing, verify or notarization failed, 2 usage error.
 set -eu
 
@@ -44,9 +46,21 @@ test ! -L "$bin" || { echo "sign-local.sh: $bin is a symlink; pass the binary it
 # Sign by the first match's SHA-1, not its name: a renewed certificate or a second copy
 # from Xcode gives two valid identities with one name, and codesign rejects a name
 # that matches both as ambiguous.
-# Its own command, so a broken keychain search list fails here under set -e.
+# Each lookup is its own command, so a broken keychain search list fails here under set -e.
+# A line matches on the full quoted name or on its SHA-1 (column 2, upper-case hex).
+find_hash() {
+  awk -v id="\"$identity\"" -v h="$(printf '%s' "$identity" | tr '[:lower:]' '[:upper:]')" \
+    '$2 == h || index($0, id) { print $2; exit }'
+}
 ids="$(security find-identity -v -p codesigning)"
-hash="$(printf '%s\n' "$ids" | awk -v id="\"$identity\"" 'index($0, id) { print $2; exit }')"
+hash="$(printf '%s\n' "$ids" | find_hash)"
+# Without -v the list also holds expired, revoked or untrusted identities. One of those
+# is a hard stop, so make sign never hands back an ad-hoc build as if nothing were wrong.
+all="$(security find-identity -p codesigning)"
+if [ -z "$hash" ] && [ -n "$(printf '%s\n' "$all" | find_hash)" ]; then
+  echo "sign-local.sh: $identity is in a keychain but not valid (expired, revoked or missing its intermediate)" >&2
+  exit 1
+fi
 if [ -n "$hash" ]; then
   codesign --force --timestamp --options runtime --sign "$hash" "$bin"
   codesign --verify --strict --verbose=2 "$bin"
