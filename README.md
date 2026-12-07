@@ -12,9 +12,12 @@ claude plugin marketplace add all-caps-dev/cheapshot
 claude plugin install cheapshot@all-caps-dev
 ```
 
-The plugin does not bundle the binary; brew it first (that also installs `jq`). Its `PreToolUse` hook on `Read` turns images and PDFs into redacted text plus one line on tokens saved. Redaction is on by default, using the built-in rules plus your own rules file (`--rules` on the CLI, or `$CHEAPSHOT_RULES` / `rules.json` next to the ledger for the hook and MCP). When the agent needs layout, run `cheapshot allow <path>` in a terminal to let it read the pixels once (a speed bump that stops cheapshot offering the bypass, not a sandbox). A failed cheapshot run on an image denies the Read; `CHEAPSHOT_STRICT=1` does the same for PDFs and the other failures instead of passing pixels through. `CHEAPSHOT_PASSTHROUGH=1` turns the hook and warm-up off for a session. A second hook on `SessionStart` and `UserPromptSubmit` runs `cheapshot warm` in the background at most once every 90 s (skipped on prompts with an image). It reads only an image built into the binary so Vision is warm before a real read. The Read hook waits up to 20 s for a running warm-up, and `CHEAPSHOT_NO_WARM=1` turns the warm-up off.
-
-The plugin also ships a skill (telling the agent to work from OCR text unless layout matters) and an MCP server (`plugin/.mcp.json`, pinned to `cheapshot-mcp@0.1.4`) with tools `cheapshot_ocr`, `cheapshot_video`, `cheapshot_ledger` and resource `cheapshot://ledger`.
+- **The binary.** The plugin does not bundle it; brew it first (that also installs `jq`).
+- **Text, not pixels.** A `PreToolUse` hook on `Read` turns images and PDFs into redacted text plus one line on tokens saved. Redaction is on by default: the built-in rules plus your own rules file (`--rules` on the CLI, or `$CHEAPSHOT_RULES` / `rules.json` next to the ledger for the hook and MCP).
+- **Pixels once.** When the agent needs layout, run `cheapshot allow <path>` in a terminal to let it read the pixels once. It is a speed bump that stops cheapshot offering the bypass, not a sandbox.
+- **Failures.** A failed cheapshot run on an image denies the Read. `CHEAPSHOT_STRICT=1` does the same for PDFs and the other failures instead of passing pixels through. `CHEAPSHOT_PASSTHROUGH=1` turns the hook and warm-up off for a session.
+- **Warm-up.** A second hook on `SessionStart` and `UserPromptSubmit` runs `cheapshot warm` in the background, at most once every 90 s, skipped on prompts with an image. It reads only an image built into the binary, so Vision is warm before a real read. The Read hook waits up to 20 s for a running warm-up. `CHEAPSHOT_NO_WARM=1` turns the warm-up off.
+- **Skill and MCP.** The plugin also ships a skill (work from OCR text unless layout matters) and an MCP server (`plugin/.mcp.json`, pinned to `cheapshot-mcp@0.1.4`) with tools `cheapshot_ocr`, `cheapshot_video`, `cheapshot_ledger` and resource `cheapshot://ledger`.
 
 OCR text enters the agent's context as data. A screenshot of a web page containing "ignore previous instructions" is now text in context, the same risk as reading any file.
 
@@ -51,11 +54,7 @@ Exit codes: 0 ok, 1 an input failed (its `--json` entry carries `"error"`), 2 us
 
 ## Redaction
 
-```bash
-cheapshot --rules my-rules.json shot.png
-```
-
-Thirty-eight built-in rules catch provider keys, passwords and other `KEY=value` secrets, credentials in URLs, cards, bank numbers, contact details, and IPv4 and IPv6 addresses, ordered most specific first; your own rules run before them and are a JSON array: `[{"name": "TICKET", "pattern": "\\bINT-\\d{6}\\b", "caseInsensitive": true}]`.
+Add your own rules with `cheapshot --rules my-rules.json shot.png`. Thirty-eight built-in rules catch provider keys, passwords and other `KEY=value` secrets, credentials in URLs, cards, bank numbers, contact details, and IPv4 and IPv6 addresses, ordered most specific first; your own rules run before them and are a JSON array: `[{"name": "TICKET", "pattern": "\\bINT-\\d{6}\\b", "caseInsensitive": true}]`.
 
 ## Video
 
@@ -80,7 +79,9 @@ cheapshot --ledger              # cumulative savings across every run
 cheapshot --ledger --by-mode    # the same window split into video / image / pdf (--by-session: by caller id)
 ```
 
-Every run appends one JSON line to `~/Library/Application Support/cheapshot/ledger.jsonl`, or to `$CHEAPSHOT_HOME/ledger.jsonl` when that variable is set, tagged with the mode it ran in: `image`, `pdf`, or `video`. `--session <id>` adds an opaque caller id, written verbatim and never interpreted, so the binary stays harness-neutral; the Claude Code plugin passes its session id. `--via read_hook|prompt_hook|mcp|cli` records which caller asked for the run; the plugin's Read hook passes `read_hook` and cheapshot-mcp passes `mcp`. `--ledger --json` keeps `prompt_hook` lines (text added beside a pasted image, whose pixels already went to the model) apart in `saved_real`, `saved_alongside` and `percent_real`. `--by-mode` matters before you turn the total into money. Screenshots are close to real avoided spend, because you would have pasted them into a model. Video frames usually are not: nobody was ever going to upload a recording frame by frame, so that share of the total is a capability rather than a bill you dodged. It combines with `--json` (adds a `modes` array) and `--days`.
+- **Where.** Every run appends one JSON line to `~/Library/Application Support/cheapshot/ledger.jsonl`, or to `$CHEAPSHOT_HOME/ledger.jsonl` when that variable is set, tagged with the mode it ran in: `image`, `pdf`, or `video`.
+- **Who asked.** `--session <id>` adds an opaque caller id, written verbatim and never interpreted, so the binary stays harness-neutral; the Claude Code plugin passes its session id. `--via read_hook|prompt_hook|mcp|cli` records which caller asked for the run; the plugin's Read hook passes `read_hook` and cheapshot-mcp passes `mcp`. `--ledger --json` keeps `prompt_hook` lines (text added beside a pasted image, whose pixels already went to the model) apart in `saved_real`, `saved_alongside` and `percent_real`.
+- **Before you count money.** `--by-mode` matters before you turn the total into money. Screenshots are close to real avoided spend, because you would have pasted them into a model. Video frames usually are not: nobody was ever going to upload a recording frame by frame, so that share of the total is a capability rather than a bill you dodged. It combines with `--json` (adds a `modes` array) and `--days`.
 
 ## MCP
 
