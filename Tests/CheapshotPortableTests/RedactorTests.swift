@@ -281,6 +281,16 @@ final class RedactorTests: XCTestCase {
         let r = Redactor().redact("Bearer " + pat + "==abc")
         XCTAssertEqual(r.text, "Bearer [GITHUB_PAT][BEARER]")
         XCTAssertEqual(r.report.counts, ["GITHUB_PAT": 1, "BEARER": 1])
+        // Bot review of #229: a typed bracketed word inside the tail ends it, so it stays text.
+        for (tail, want) in [("==[TODO]abc", "Bearer [GITHUB_PAT]==[TODO]abc"),
+                             ("==xy[TODO]abc", "Bearer [GITHUB_PAT][BEARER][TODO]abc")] {
+            let t = Redactor().redact("Bearer " + pat + tail)
+            XCTAssertEqual(t.text, want, tail)
+            XCTAssertEqual(t.report.counts, tail.hasPrefix("==xy") ? ["GITHUB_PAT": 1, "BEARER": 1] : ["GITHUB_PAT": 1], tail)
+        }
+        let w = Redactor().redact("Bearer xy-" + pat + "==ab[TODO]cd")
+        XCTAssertEqual(w.text, "[BEARER][TODO]cd")
+        XCTAssertEqual(w.report.counts, ["BEARER": 1])
     }
 
     /// CHE-245: a session cookie's name as a plain key, with no Cookie header, is a SECRET key.

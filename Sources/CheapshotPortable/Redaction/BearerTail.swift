@@ -106,6 +106,10 @@ public enum BearerTail {
                 } else if let e = placeholderEnd(u, at: j) {
                     sawPlaceholder = true
                     j = e
+                    // Bot review of #229: `[BEARER]` is this rule's own placeholder, so the token
+                    // ends with it. In a markup view that joins blocks, the next block's first word
+                    // is glued on (`Bearer [GITHUB_PAT][BEARER]after`) and was cut as part of it.
+                    if e - bearerLabel.count >= 0, u[(e - bearerLabel.count)..<e].elementsEqual(bearerLabel) { break }
                 } else {
                     break
                 }
@@ -152,18 +156,22 @@ public enum BearerTail {
     /// and `=` after them, and ends there only once a letter or digit outside a placeholder has
     /// followed one, so a key placeholder that only ends the token (`==[GITHUB_PAT].`) keeps its
     /// label. Each unit is read once, so still linear.
-    private static func tailEnd(_ u: [UInt16], at start: Int) -> Int? {
+    ///
+    /// `limit` (bot review of #229) ends the read there: ``Redactor`` cuts a tail at a bracketed
+    /// word the input already held, and reads what is left before it.
+    static func tailEnd(_ u: [UInt16], at start: Int, limit: Int? = nil) -> Int? {
+        let n = min(limit ?? u.count, u.count)
         var k = start
-        while k < u.count, u[k] == dot || u[k] == equals { k += 1 }
+        while k < n, u[k] == dot || u[k] == equals { k += 1 }
         var end: Int? = nil
-        if k < u.count, isB64(u[k]), u[k] != dot {
+        if k < n, isB64(u[k]), u[k] != dot {
             k += 1
-            while k < u.count, isB64(u[k]) || u[k] == equals { k += 1 }
+            while k < n, isB64(u[k]) || u[k] == equals { k += 1 }
             end = k
         }
         var crossed = false, alnum = false
-        while k < u.count {
-            if let e = placeholderEnd(u, at: k) {
+        while k < n {
+            if let e = placeholderEnd(u, at: k), e <= n {
                 k = e; crossed = true
             } else if crossed, isB64(u[k]) || u[k] == equals {
                 if isAlnum(u[k]) { alnum = true }
@@ -277,4 +285,5 @@ public enum BearerTail {
 
     private static let space: UInt16 = 0x20, tab: UInt16 = 0x09, equals: UInt16 = 0x3D, dot: UInt16 = 0x2E
     private static let lbracket: UInt16 = 0x5B, rbracket: UInt16 = 0x5D, underscore: UInt16 = 0x5F
+    private static let bearerLabel: [UInt16] = Array("[BEARER]".utf16)
 }

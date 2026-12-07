@@ -627,6 +627,24 @@ final class MarkupDecodeTests: XCTestCase {
         }
     }
 
+    /// Bot review of #229: in the joined rendered view the block after a placed-key tail is glued
+    /// on (`Bearer [GITHUB_PAT][BEARER]after`), and BEARER read that as one token, so the next
+    /// block's first word (or an attribute value's start) was cut with no placeholder for it.
+    /// A `[BEARER]` placeholder now ends BEARER's run.
+    func testPlacedKeyTailKeepsTheNextBlock() {
+        let r = Redactor()
+        let m = GoldenTests.joinMarker
+        let pat = GoldenTests.assemble("gh" + m + "p_aB3dE6gH9jK2mN5pQ8sT" + m + "1vW4yZ7bC0eF3hI6k")
+        for (after, phone) in [("<p>after text</p>", false), ("<a href=\"https://ex.com/a\">k</a>", false),
+                               ("<img alt=\"hello world\">", false), ("<p>call 555-123-4567</p>", true)] {
+            let out = r.redactMarkup("<p>Bearer \(pat)==abc</p>" + after, format: .markup)
+            let kept = phone ? "<p>call [PHONE]</p>" : after
+            XCTAssertEqual(out.text, "<p>Bearer [GITHUB_PAT][BEARER]</p>" + kept, after)
+            XCTAssertEqual(out.report.counts, phone ? ["GITHUB_PAT": 1, "BEARER": 1, "PHONE": 1]
+                                                    : ["GITHUB_PAT": 1, "BEARER": 1], after)
+        }
+    }
+
     /// Fable review of the CHE-624 branch, F-2: the mixed twin's masks were laid on with every
     /// place of a stretch checked at every spot it shows, so one paragraph repeating a split key
     /// and a longer word holding it grew with the square of the repeats (4.8 s at 2,500, 13.6 s

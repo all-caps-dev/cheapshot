@@ -481,28 +481,43 @@ public struct Redactor {
     /// one placed `[NAME]` from a typed one, so the hit stays whenever one may have been placed.
     /// It can mask more than needed, never less. Linear: each hit reads back no further than the
     /// end of the hit before it, and the counts of `text` are made at most once.
+    ///
+    /// Bot review of #229: a tail also ends before the first bracketed word after its padding
+    /// that was not placed (`Bearer <key>==[TODO]abc`), read again up to there with
+    /// ``BearerTail/tailEnd(_:at:limit:)``; a hit with no tail left is dropped.
     func droppingTypedKeyTails(_ hits: [NSRange], in text: String, input: String,
                                report: RedactionReport) -> [NSRange] {
         if hits.isEmpty { return hits }
         let units = Array(text.utf16)
         var inText: [String: Int]?
         var inInput: [String: Int]?
+        func placed(_ p: NSRange) -> Bool {
+            let name = String(decoding: units[(p.location + 1)..<(NSMaxRange(p) - 1)], as: UTF16.self)
+            if report.counts[name, default: 0] > 0 || ledger?.placed.contains(name) == true { return true }
+            if inText == nil { inText = BearerTail.placeholderCounts(in: text[...]) }
+            if inInput == nil { inInput = ledger?.typed ?? BearerTail.placeholderCounts(in: input[...]) }
+            return inText![name, default: 0] > inInput![name, default: 0]
+        }
         var floor = 0
-        return hits.sorted { $0.location < $1.location }.filter { r in
-            defer { floor = max(floor, NSMaxRange(r)) }
+        return hits.sorted { $0.location < $1.location }.compactMap { r0 in
+            defer { floor = max(floor, NSMaxRange(r0)) }
+            guard r0.location < units.count else { return r0 }
+            var r = r0
+            // The padding is the hit's first `=`: the run before it holds none.
+            let end = min(NSMaxRange(r), units.count)
+            if let pad = (r.location..<end).first(where: { units[$0] == 0x3D }),
+               let typed = BearerTail.placeholderRanges(in: units, within: NSRange(location: pad, length: end - pad))
+                   .first(where: { !placed($0) }) {
+                guard let e = BearerTail.tailEnd(units, at: pad + 1, limit: typed.location) else { return nil }
+                if units[r.location] == 0x3D, !units[pad..<e].contains(where: { ($0 | 0x20) >= 0x61 && ($0 | 0x20) <= 0x7A || ($0 >= 0x30 && $0 <= 0x39) }) { return nil }
+                r = NSRange(location: r.location, length: e - r.location)
+            }
             // The key-alone tail opens with its `=` padding; a whole-token hit opens with `Bearer`,
             // which may follow a typed `[NOTE]` and stays.
-            guard r.location < units.count, units[r.location] == 0x3D else { return true }
+            guard units[r.location] == 0x3D else { return r }
             let run = BearerTail.placeholderRun(endingAt: r.location, in: units, floor: floor)
-            if run.isEmpty { return true }
-            for p in run {
-                let name = String(decoding: units[(p.location + 1)..<(NSMaxRange(p) - 1)], as: UTF16.self)
-                if report.counts[name, default: 0] > 0 || ledger?.placed.contains(name) == true { return true }
-                if inText == nil { inText = BearerTail.placeholderCounts(in: text[...]) }
-                if inInput == nil { inInput = ledger?.typed ?? BearerTail.placeholderCounts(in: input[...]) }
-                if inText![name, default: 0] > inInput![name, default: 0] { return true }
-            }
-            return false
+            if run.isEmpty || run.contains(where: placed) { return r }
+            return nil
         }
     }
 
