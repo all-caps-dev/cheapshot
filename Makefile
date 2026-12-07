@@ -45,7 +45,9 @@ check:
 # Fresh build signed with the LLC Developer ID when it is in a keychain, ad-hoc otherwise.
 # NOTARY_PROFILE=<name> also notarizes it. See scripts/sign-local.sh.
 sign: build check
-	@scripts/sign-local.sh $(if $(NOTARY_PROFILE),--notarize "$(NOTARY_PROFILE)") ./cheapshot
+	@NOTARY_PROFILE='$(subst ','\'',$(NOTARY_PROFILE))'; \
+	  scripts/sign-local.sh $${NOTARY_PROFILE:+--notarize "$$NOTARY_PROFILE"} ./cheapshot
+	@./cheapshot --version >/dev/null || { echo "signed ./cheapshot does not run"; exit 1; }
 
 test:
 	swift test

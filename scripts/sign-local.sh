@@ -12,7 +12,8 @@
 #   so no key, password or Apple ID passes through this script's argv or the repo.
 #   A bare binary cannot be stapled; Gatekeeper finds the ticket online.
 #
-# CHEAPSHOT_SIGN_IDENTITY overrides the identity name (for a fork or another team).
+# CHEAPSHOT_SIGN_IDENTITY overrides the identity name (for a fork or another team); when it is
+# set and not found, the script fails instead of falling back to ad-hoc.
 # Exit codes: 0 ok, 1 signing, verify or notarization failed, 2 usage error.
 set -eu
 
@@ -22,7 +23,9 @@ profile=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --notarize)
-      [ $# -ge 2 ] && [ -n "$2" ] || { echo "usage: sign-local.sh [--notarize <keychain-profile>] [binary]" >&2; exit 2; }
+      case "${2:-}" in
+        ""|-*) echo "usage: sign-local.sh [--notarize <keychain-profile>] [binary]" >&2; exit 2 ;;
+      esac
       profile="$2"; shift 2 ;;
     -h|--help)
       echo "usage: sign-local.sh [--notarize <keychain-profile>] [binary]"; exit 0 ;;
@@ -35,17 +38,22 @@ done
 [ $# -le 1 ] || { echo "usage: sign-local.sh [--notarize <keychain-profile>] [binary]" >&2; exit 2; }
 bin="${1:-./cheapshot}"
 test -f "$bin" || { echo "sign-local.sh: no binary at $bin (run make build first)" >&2; exit 1; }
+test ! -L "$bin" || { echo "sign-local.sh: $bin is a symlink; pass the binary itself" >&2; exit 1; }
 
 # Read-only lookup: -v lists only valid identities, -p codesigning only signing ones.
 # Sign by the first match's SHA-1, not its name: a renewed certificate or a second copy
 # from Xcode gives two valid identities with one name, and codesign rejects a name
 # that matches both as ambiguous.
-hash="$(security find-identity -v -p codesigning 2>/dev/null \
-  | awk -v id="\"$identity\"" 'index($0, id) { print $2; exit }')"
+# Its own command, so a broken keychain search list fails here under set -e.
+ids="$(security find-identity -v -p codesigning)"
+hash="$(printf '%s\n' "$ids" | awk -v id="\"$identity\"" 'index($0, id) { print $2; exit }')"
 if [ -n "$hash" ]; then
   codesign --force --timestamp --options runtime --sign "$hash" "$bin"
   codesign --verify --strict --verbose=2 "$bin"
   echo "signed $bin with $identity"
+elif [ -n "${CHEAPSHOT_SIGN_IDENTITY:-}" ]; then
+  echo "sign-local.sh: CHEAPSHOT_SIGN_IDENTITY \"$identity\" is not a valid signing identity in a keychain" >&2
+  exit 1
 else
   [ -z "$profile" ] || { echo "sign-local.sh: $identity is not in a keychain; an ad-hoc build cannot be notarized" >&2; exit 1; }
   codesign --force --sign - "$bin"
