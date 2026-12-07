@@ -86,7 +86,7 @@ cheapshot --ledger --by-mode    # the same window split into video / image / pdf
 ## MCP
 
 ```bash
-npx -y cheapshot-mcp@0.1.4
+npx -y cheapshot-mcp@0.1.5
 ```
 
 Standalone stdio server for any other MCP host (Cursor, Cline, Codex CLI, OpenCode, pi, oh-my-pi, Claude Desktop, or non-Claude providers in T3 Code; the Claude Code plugin already bundles it). Tools `cheapshot_ocr`, `cheapshot_video`, `cheapshot_ledger`; resource `cheapshot://ledger`. It shells out to the same binary. Pin an exact version, as above.
