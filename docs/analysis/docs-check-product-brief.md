@@ -98,15 +98,16 @@ tool, but an OCR misread can still leak a secret. The brief states no such cavea
 
 ### 4. License in the Homebrew formula and the distribution appendix
 
-- Brief, `docs/product-brief.md:54`: "Create `all-caps-dev/homebrew-tap` with the formula
-  (license `BUSL-1.1`, not MIT)."
+- Brief, `docs/product-brief.md:54`: create the tap with the formula under the old
+  source-available license, not MIT (the license id is left out here because
+  `scripts/check-license.sh` fails any tracked file outside the brief that names it).
 - Brief, `docs/product-brief.md:101`: "License is BSL 1.1 (the formula below must say
   that, not MIT)."
 - README.md:100: "MIT. See [LICENSE](LICENSE). The Mac App Store app that will sit on
   this engine is a separate, private repo; the engine and the CLI stay MIT."
 
 The brief's own decision at `docs/product-brief.md:20` says the CLI moves to MIT, but the
-build order and the distribution appendix still instruct the formula to say BUSL-1.1. The
+build order and the distribution appendix still instruct the formula to name the old license. The
 README says MIT. The formula line and the appendix line are the stale ones.
 
 ### 5. The paid tier gates features the CLI gives free

@@ -121,10 +121,10 @@ code-audit appendix, which was written before the Swift package split.
 Not broken, but worth knowing:
 
 - `README.md:21` at `docs/product-brief.md:80` resolves: `README.md` exists and
-  has 100 lines, so line 21 exists. The citation is historical, though: at
-  e5a2ec19 line 21 is the opening fence of the "From source" block, and line 22
-  (`make`, universal binary, macOS 13 or newer) is the fix the audit asked for,
-  not the build problem it describes. At a63fa96d the same line was a Warm-up
+  has 100 lines, so line 21 exists. The citation is historical, though: at e5a2ec19 line 21 is a blank line after the plugin bullets and line 22 is
+  the "OCR text enters the agent's context as data" paragraph. The build steps
+  the audit was about are now the Install block at `README.md:34-39`, with
+  `make` (universal binary, macOS 13 or newer) at `README.md:37`. At a63fa96d the same line was a Warm-up
   bullet; the README line numbers move with every lead edit.
 - `Formula/cheapshot.rb` at `docs/product-brief.md:104` is in the separate
   `all-caps-dev/homebrew-tap` repo, so it is not expected in this tree.
