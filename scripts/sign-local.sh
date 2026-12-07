@@ -1,0 +1,63 @@
+#!/bin/sh
+# Sign a locally built cheapshot with the LLC's Developer ID, the way release.yml signs in CI.
+#
+# Usage: scripts/sign-local.sh [--notarize <keychain-profile>] [binary]
+#   binary defaults to ./cheapshot (what `make build` leaves behind).
+#
+# - Developer ID identity in a keychain: codesign --options runtime --timestamp, then --verify.
+# - Identity missing: ad-hoc signs instead and says so in one line, so a fresh clone still works.
+# - --notarize <profile>: zips the signed binary and submits it with
+#   `xcrun notarytool submit --keychain-profile <profile> --wait`. Create the profile once
+#   yourself with `xcrun notarytool store-credentials <profile>`; it lives in your keychain,
+#   so no key, password or Apple ID passes through this script's argv or the repo.
+#   A bare binary cannot be stapled; Gatekeeper finds the ticket online.
+#
+# CHEAPSHOT_SIGN_IDENTITY overrides the identity name (for a fork or another team).
+# Exit codes: 0 ok, 1 signing, verify or notarization failed, 2 usage error.
+set -eu
+
+identity="${CHEAPSHOT_SIGN_IDENTITY:-Developer ID Application: ALL CAPS RESEARCH & DESIGN LLC (Z5SN8ZFB73)}"
+profile=""
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --notarize)
+      [ $# -ge 2 ] && [ -n "$2" ] || { echo "usage: sign-local.sh [--notarize <keychain-profile>] [binary]" >&2; exit 2; }
+      profile="$2"; shift 2 ;;
+    -h|--help)
+      echo "usage: sign-local.sh [--notarize <keychain-profile>] [binary]"; exit 0 ;;
+    -*)
+      echo "sign-local.sh: unknown option $1" >&2; exit 2 ;;
+    *)
+      break ;;
+  esac
+done
+[ $# -le 1 ] || { echo "usage: sign-local.sh [--notarize <keychain-profile>] [binary]" >&2; exit 2; }
+bin="${1:-./cheapshot}"
+test -f "$bin" || { echo "sign-local.sh: no binary at $bin (run make build first)" >&2; exit 1; }
+
+# Read-only lookup: -v lists only valid identities, -p codesigning only signing ones.
+if security find-identity -v -p codesigning 2>/dev/null | grep -qF "\"$identity\""; then
+  codesign --force --timestamp --options runtime --sign "$identity" "$bin"
+  codesign --verify --strict --verbose=2 "$bin"
+  echo "signed $bin with $identity"
+else
+  [ -z "$profile" ] || { echo "sign-local.sh: $identity is not in a keychain; an ad-hoc build cannot be notarized" >&2; exit 1; }
+  codesign --force --sign - "$bin"
+  codesign --verify --strict --verbose=2 "$bin"
+  echo "no Developer ID identity in a keychain: ad-hoc signed $bin instead"
+  exit 0
+fi
+
+[ -n "$profile" ] || exit 0
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "${tmp:?}"' EXIT
+zip="$tmp/cheapshot-local.zip"
+ditto -c -k --norsrc "$bin" "$zip"
+# notarytool exits 0 even for Invalid, so the status line decides, as in release.yml.
+xcrun notarytool submit "$zip" --keychain-profile "$profile" --wait --timeout 30m \
+  --output-format json > "$tmp/notary.json" || true
+cat "$tmp/notary.json"
+grep -qE '"status"[[:space:]]*:[[:space:]]*"Accepted"' "$tmp/notary.json" || { echo "notarization not Accepted" >&2; exit 1; }
+echo "notarized $bin"

@@ -56,4 +56,14 @@ sudo make install   # copies to /usr/local/bin
 Needs Xcode; the universal build uses the Xcode build system, which the command
 line tools alone do not provide.
 
+`make sign` builds, then signs `./cheapshot` the way the release workflow does
+(Developer ID, hardened runtime, secure timestamp) when the
+`Developer ID Application` identity is in your keychain, and ad-hoc signs it
+otherwise, saying so in one line. `make sign NOTARY_PROFILE=<name>` also
+notarizes it with a profile you made once with
+`xcrun notarytool store-credentials <name>`. Install the signed binary with
+`sudo install -m 755 ./cheapshot /usr/local/bin/cheapshot`, since
+`make install` rebuilds. Set `CHEAPSHOT_SIGN_IDENTITY` to sign with another
+team's identity.
+
 `make test` runs the suite. `--video` needs `ffmpeg` on the PATH (`brew install ffmpeg`); everything else is Apple frameworks only.

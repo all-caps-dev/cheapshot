@@ -3,11 +3,14 @@ PREFIX ?= /usr/local
 SWIFT_BUILD = swift build -c release --arch arm64 --arch x86_64
 STAMP_FILE = Sources/CheapshotCore/BuildInfo.swift
 
-.PHONY: all build check test install clean
+.PHONY: all build check sign test install clean
 
 # Serialize the whole invocation so `check` can never inspect a stale
 # ./cheapshot while `build` is still running, even under `make -jN`.
 .NOTPARALLEL:
+
+# Optional notarytool keychain profile for `make sign` (xcrun notarytool store-credentials <name>).
+NOTARY_PROFILE ?=
 
 all: build check
 
@@ -38,6 +41,11 @@ check:
 	test "$$(printf '%s\n' "$$m" | grep -c .)" = "2" || { echo "expected LC_BUILD_VERSION on 2 slices"; exit 1; }
 	@./cheapshot --version | grep -q "+" || { echo "binary is not stamped with its build (use make build)"; exit 1; }
 	@echo "ok: universal, minos 13.0, stamped $$(./cheapshot --version)"
+
+# Fresh build signed with the LLC Developer ID when it is in a keychain, ad-hoc otherwise.
+# NOTARY_PROFILE=<name> also notarizes it. See scripts/sign-local.sh.
+sign: build check
+	@scripts/sign-local.sh $(if $(NOTARY_PROFILE),--notarize "$(NOTARY_PROFILE)") ./cheapshot
 
 test:
 	swift test
