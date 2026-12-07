@@ -106,10 +106,6 @@ public enum BearerTail {
                 } else if let e = placeholderEnd(u, at: j) {
                     sawPlaceholder = true
                     j = e
-                    // Bot review of #229: `[BEARER]` is this rule's own placeholder, so the token
-                    // ends with it. In a markup view that joins blocks, the next block's first word
-                    // is glued on (`Bearer [GITHUB_PAT][BEARER]after`) and was cut as part of it.
-                    if e - bearerLabel.count >= 0, u[(e - bearerLabel.count)..<e].elementsEqual(bearerLabel) { break }
                 } else {
                     break
                 }
@@ -285,5 +281,4 @@ public enum BearerTail {
 
     private static let space: UInt16 = 0x20, tab: UInt16 = 0x09, equals: UInt16 = 0x3D, dot: UInt16 = 0x2E
     private static let lbracket: UInt16 = 0x5B, rbracket: UInt16 = 0x5D, underscore: UInt16 = 0x5F
-    private static let bearerLabel: [UInt16] = Array("[BEARER]".utf16)
 }

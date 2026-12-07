@@ -627,22 +627,31 @@ final class MarkupDecodeTests: XCTestCase {
         }
     }
 
-    /// Bot review of #229: in the joined rendered view the block after a placed-key tail is glued
-    /// on (`Bearer [GITHUB_PAT][BEARER]after`), and BEARER read that as one token, so the next
-    /// block's first word (or an attribute value's start) was cut with no placeholder for it.
-    /// A `[BEARER]` placeholder now ends BEARER's run.
-    func testPlacedKeyTailKeepsTheNextBlock() {
+    /// Second bot review of #229: the source pass ends a placed key's Bearer tail at the first `&`
+    /// or `<`, and a later view reads `Bearer [GITHUB_PAT][BEARER]<rest>`, where `<rest>` is the
+    /// same token (`Bearer <key>==abc-def` is one tail in plain text). Stopping BEARER at its own
+    /// `[BEARER]` printed `<rest>`, so the walk reads on across it. Known limit: when the next
+    /// block is glued on in the joined view (`<p>Bearer <key>==abc</p><p>after text</p>`), its
+    /// first word is masked with the token (over-mask only).
+    func testPlacedKeyTailSplitByMarkupIsMasked() {
         let r = Redactor()
         let m = GoldenTests.joinMarker
         let pat = GoldenTests.assemble("gh" + m + "p_aB3dE6gH9jK2mN5pQ8sT" + m + "1vW4yZ7bC0eF3hI6k")
-        for (after, phone) in [("<p>after text</p>", false), ("<a href=\"https://ex.com/a\">k</a>", false),
-                               ("<img alt=\"hello world\">", false), ("<p>call 555-123-4567</p>", true)] {
-            let out = r.redactMarkup("<p>Bearer \(pat)==abc</p>" + after, format: .markup)
-            let kept = phone ? "<p>call [PHONE]</p>" : after
-            XCTAssertEqual(out.text, "<p>Bearer [GITHUB_PAT][BEARER]</p>" + kept, after)
-            XCTAssertEqual(out.report.counts, phone ? ["GITHUB_PAT": 1, "BEARER": 1, "PHONE": 1]
-                                                    : ["GITHUB_PAT": 1, "BEARER": 1], after)
+        let rest = GoldenTests.assemble("s3cr" + m + "3tQ9")
+        for split in ["/", "-", "&#47;", "&#45;", "&#43;", "&sol;", "<b>", "<span>", "<i>-", "<wbr>"] {
+            let out = r.redactMarkup("<p>Bearer \(pat)==abc\(split)\(rest)</p>", format: .markup)
+            XCTAssertFalse(out.text.contains(rest), "\(split): \(out.text)")
+            XCTAssertFalse(out.text.contains(pat), "\(split): \(out.text)")
         }
+        let pre = r.redactMarkup("<pre>Authorization: Bearer \(pat)==abc&#x2B;\(rest)</pre>", format: .markup)
+        XCTAssertFalse(pre.text.contains(rest), pre.text)
+        // Plain text: a typed `[BEARER]` with a token glued on is still one token.
+        let typed = r.redact("Bearer [BEARER]" + rest + "value")
+        XCTAssertEqual(typed.text, "[BEARER]")
+        // The next block's text: no secret, and the placeholders stay.
+        let next = r.redactMarkup("<p>Bearer \(pat)==abc</p><p>after text</p>", format: .markup)
+        XCTAssertFalse(next.text.contains(pat), next.text)
+        XCTAssertTrue(next.text.contains("[BEARER]") && next.text.contains("text</p>"), next.text)
     }
 
     /// Fable review of the CHE-624 branch, F-2: the mixed twin's masks were laid on with every
