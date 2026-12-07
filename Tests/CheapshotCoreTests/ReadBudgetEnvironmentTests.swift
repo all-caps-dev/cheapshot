@@ -1,7 +1,6 @@
 // Swift. CHEAPSHOT_READ_BUDGET (Option B, CHE-287 follow-up): a CLI user can raise the read budget
 // for a cold Vision start, never lower it, never past OCR.maxReadBudget, and never inside the hook.
 import XCTest
-import Darwin
 @testable import CheapshotCore
 
 final class ReadBudgetEnvironmentTests: XCTestCase {
@@ -26,38 +25,35 @@ final class ReadBudgetEnvironmentTests: XCTestCase {
     }
 
     func testTheDefaultReadBudgetFollowsTheEnvironment() {
-        setenv(key, "60", 1)
-        defer { unsetenv(key) }
-        let b = ReadBudget()
+        let b = ReadBudget(environment: [key: "60"])
         XCTAssertEqual(b.total, 60)
         XCTAssertEqual(b.requestDeadline, 60, "a cold first request gets the raised budget too")
     }
 
+    func testANamedRequestDeadlineIsKept() {
+        let b = ReadBudget(requestDeadline: 5, environment: [key: "60"])
+        XCTAssertEqual(b.total, 60)
+        XCTAssertEqual(b.requestDeadline, 5)
+    }
+
     func testExplicitBudgetsIgnoreTheEnvironment() {
-        setenv(key, "60", 1)
-        defer { unsetenv(key) }
-        let warm = ReadBudget(total: OCR.warmBudget, requestDeadline: OCR.warmBudget)
+        let env = [key: "60"]
+        let warm = ReadBudget(total: OCR.warmBudget, requestDeadline: OCR.warmBudget, environment: env)
         XCTAssertEqual(warm.total, OCR.warmBudget)
-        let explicit = ReadBudget(total: 10)
+        let explicit = ReadBudget(total: 10, environment: env)
         XCTAssertEqual(explicit.total, 10)
         XCTAssertEqual(explicit.requestDeadline, OCR.requestDeadline)
     }
 
     func testWithoutTheVariableTheDefaultIsUnchanged() {
-        unsetenv(key)
-        let b = ReadBudget()
+        let b = ReadBudget(environment: [:])
         XCTAssertEqual(b.total, OCR.readBudget)
         XCTAssertEqual(b.requestDeadline, OCR.requestDeadline)
     }
 
-    func testTheMaximumStillFitsTheOldCeiling() {
-        // The raised budget is for the CLI and MCP only; the hook unsets it (next test). It still
-        // stays under the hooks.json timeout of 120 s, so even a leak could not let a Read through.
-        XCTAssertLessThan(OCR.maxReadBudget + VisionGate.cancelGrace, 120)
-    }
-
     func testTheHookUnsetsTheVariableBeforeItRunsTheBinary() throws {
-        // A raised budget inside the hook would outlast its 30 s watchdog and fail open.
+        // A raised budget inside the hook would outlast its 30 s watchdog and fail open. Nothing
+        // else stops that: a PDF gets a fresh budget per page, so no hooks.json timeout bounds it.
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let text = try String(contentsOf: root.appendingPathComponent("plugin/hooks/cheapshot-read.sh"), encoding: .utf8)
@@ -65,7 +61,10 @@ final class ReadBudgetEnvironmentTests: XCTestCase {
         let unset = try XCTUnwrap(lines.firstIndex(of: "unset \(key)"), "cheapshot-read.sh must unset \(key)")
         let budget = try XCTUnwrap(lines.firstIndex { $0.hasPrefix("budget=") })
         XCTAssertLessThan(abs(unset - budget), 6, "keep the unset beside budget= so it runs before any read")
-        let firstExec = lines.firstIndex { !$0.hasPrefix("#") && $0.contains("cheapshot ") } ?? lines.count
+        let firstExec = try XCTUnwrap(lines.firstIndex { !$0.hasPrefix("#") && $0.contains("cheapshot ") },
+                                      "no call of the binary found in cheapshot-read.sh")
         XCTAssertLessThan(unset, firstExec, "unset must come before the binary runs")
+        // plugin/tests/test-hook.sh also runs the hook with CHEAPSHOT_READ_BUDGET=100 against the
+        // fake binary and checks the binary saw it unset.
     }
 }

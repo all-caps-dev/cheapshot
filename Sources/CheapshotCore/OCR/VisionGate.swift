@@ -96,14 +96,16 @@ final class ReadBudget: @unchecked Sendable {
 
     /// `now` is a monotonic clock in seconds (uptime, so a wall-clock change cannot stretch the
     /// budget). Tests pass a fake one.
-    /// `total` and `requestDeadline` nil mean a user read: `OCR.userReadBudget()` for both, which
-    /// is `OCR.readBudget` unless `CHEAPSHOT_READ_BUDGET` raises it (both move together, as
-    /// `OCR.requestDeadline` equals `OCR.readBudget`).
+    /// A nil `total` means a user read: `OCR.userReadBudget(environment:)`, which is
+    /// `OCR.readBudget` unless `CHEAPSHOT_READ_BUDGET` raises it. A raised total also raises a nil
+    /// `requestDeadline` to match (`OCR.requestDeadline` equals `OCR.readBudget`); a named one is
+    /// kept. `environment` is the process's own unless a test passes one, so tests never `setenv`.
     init(total: TimeInterval? = nil, requestDeadline: TimeInterval? = nil,
+         environment: [String: String] = ProcessInfo.processInfo.environment,
          now: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime }) {
         // Only a call that names no total is a user read; explicit totals (warm-up, tests) keep
         // the old defaults whatever the environment says.
-        let user = total == nil ? OCR.userReadBudget() : OCR.readBudget
+        let user = total == nil ? OCR.userReadBudget(environment: environment) : OCR.readBudget
         self.total = total ?? user
         self.requestDeadline = requestDeadline ?? (user > OCR.readBudget ? user : OCR.requestDeadline)
         self.now = now

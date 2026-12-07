@@ -2118,5 +2118,14 @@ cap=$((wbudget + 3))
 slow_image "warm wait then slow png" /tmp/slow.png
 kill "$wp" 2>/dev/null; wait "$wp" 2>/dev/null
 
+# CHEAPSHOT_READ_BUDGET (CHE-287 follow-up) raises the binary's read budget past the hook's 30 s
+# watchdog, which would fail open, so the hook must never pass it on: the binary sees it unset.
+fresh
+export FAKE_ENV_LOG="$T/env.log"; : > "$FAKE_ENV_LOG"
+o=$(input /tmp/shot.png | CHEAPSHOT_READ_BUDGET=100 run_hook 2>/dev/null)
+if [ -s "$FAKE_ENV_LOG" ] && ! grep -qv '^unset$' "$FAKE_ENV_LOG"; then pass "the hook unsets CHEAPSHOT_READ_BUDGET for the binary"
+else fail "the hook unsets CHEAPSHOT_READ_BUDGET for the binary: $(cat "$FAKE_ENV_LOG")"; fi
+unset FAKE_ENV_LOG
+
 echo "$fails failure(s)"
 [ "$fails" = 0 ]
