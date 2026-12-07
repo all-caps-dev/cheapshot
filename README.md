@@ -23,7 +23,7 @@ OCR text enters the agent's context as data. A screenshot of a web page containi
 
 ## T3 Code
 
-The plugin's hooks also run under T3 Code's Claude provider: the Read hook's message shows there, and the warm-up hook skips a prompt that carries T3 Code's `[Attached image ...]` line. For a T3 Code provider that is not Claude, use the standalone MCP server (`npx -y cheapshot-mcp@0.1.4`, below).
+T3 Code's Claude provider runs the Claude Code harness, so a plugin installed with the commands above loads there too: the hooks, the skill, and the plugin's MCP tools. The warm-up hook skips a prompt that carries T3 Code's `[Attached image ...]` line. For a T3 Code provider that is not Claude, use the standalone MCP server (`npx -y cheapshot-mcp@0.1.4`, below).
 
 ## Why
 
