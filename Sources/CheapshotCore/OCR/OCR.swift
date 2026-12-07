@@ -43,7 +43,7 @@ public enum OCR {
     /// go ahead with the pixels. Cut from 100 s (CHE-201): a hook that held a Read for up to two
     /// minutes cost more than a retry does. The hook gets no environment override, on purpose: a
     /// larger value could outlast it and fail open, so `CHEAPSHOT_READ_BUDGET` (below) is for CLI
-    /// and MCP reads only and the hook unsets it. `VisionGateTests` pins all three numbers. Each image
+    /// and MCP reads only and both plugin hooks unset it. `VisionGateTests` pins all three numbers. Each image
     /// is its own read: a PDF page, a video frame and each of the mask's passes get a fresh budget.
     static let readBudget: TimeInterval = 25
 
@@ -53,8 +53,9 @@ public enum OCR {
     /// `CHEAPSHOT_READ_BUDGET=<seconds>` raises the read budget and the per-request deadline
     /// together, from `readBudget` up to `maxReadBudget` (the pre-CHE-201 100 s). It can only
     /// raise: a value under `readBudget`, over `maxReadBudget`, or not a finite number is ignored.
-    /// It cannot reach the hook, which fails open if a read outlasts it: `cheapshot-read.sh`
-    /// unsets the variable before it runs the binary, and `ReadBudgetEnvironmentTests` pins that line.
+    /// It cannot reach the hooks: `cheapshot-read.sh`, which fails open if a read outlasts it,
+    /// unsets the variable before it runs the binary (`ReadBudgetEnvironmentTests` pins that line),
+    /// and so does `cheapshot-warm.sh`, whose fallback read must stay inside `warm_stale`.
     /// cheapshot-mcp returns text or an error, never pixels, so a longer read there fails closed.
     static let readBudgetEnvironmentKey = "CHEAPSHOT_READ_BUDGET"
     static let maxReadBudget: TimeInterval = 100
