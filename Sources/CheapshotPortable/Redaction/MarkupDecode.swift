@@ -1124,6 +1124,14 @@ extension Redactor {
     /// `\n\n\n[AWS_KEY]\n` with one `EMAIL` and one `AWS_KEY`). A caller must not read the counts
     /// as the number of placeholders in the text.
     public func redactMarkup(_ input: String, format: MarkupDecode.Format) -> (text: String, report: RedactionReport) {
+        // Every pass below runs on a copy that shares one ledger of placed and typed `[NAME]`s,
+        // so a view's `redact` keeps a key-alone Bearer tail after a placeholder an earlier pass
+        // placed (pre-push review of cada361c, ``Redactor/droppingTypedKeyTails(_:in:input:report:)``).
+        guard ledger != nil else {
+            var run = self
+            run.ledger = PlaceholderLedger(input: input, format: format)
+            return run.redactMarkup(input, format: format)
+        }
         let pass = redactMarkupViews(input, format: format)
         // When the whole result fails the backstop, the split views run once more and make only
         // the edits whose own stretch passes it, so one bad pair costs only its own mask, not every

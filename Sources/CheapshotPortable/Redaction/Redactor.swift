@@ -12,6 +12,44 @@ public struct Redactor {
     /// redactor from untrusted rules must check this (or use ``init(validating:)``).
     public let compileFailures: [Rule]
     private let compiled: [Compiled]
+    /// Set only for the run of one ``redactMarkup(_:format:)`` call, on a copy of this redactor:
+    /// what tells a placed `[NAME]` from a typed one across that call's `redact` passes
+    /// (pre-push review of cada361c). Nil for a plain ``redact(_:)``.
+    var ledger: PlaceholderLedger?
+
+    /// Swift: the placeholders of one ``redactMarkup(_:format:)`` call. Each markup view runs a
+    /// `redact` of its own over text an earlier pass already masked (`Bearer [GITHUB_PAT]==<tail>`
+    /// in the decoded source, after the source pass placed the key and stopped at `&#61;`), so
+    /// that pass's report counts none of the names the earlier passes placed. A class, so every
+    /// pass of the call writes to the same one.
+    final class PlaceholderLedger {
+        /// Every name a pass of this call counted.
+        var placed: Set<String> = []
+        private let input: String
+        private let format: MarkupDecode.Format
+        private var typedCache: [String: Int]?
+        init(input: String, format: MarkupDecode.Format) { self.input = input; self.format = format }
+        /// How many of each `[NAME]` the raw input held, read in the raw text and in each way a
+        /// view reads it (an entity-written `&#91;TOKEN&#93;` is typed too), the most of any;
+        /// made on first use.
+        var typed: [String: Int] {
+            if let typedCache { return typedCache }
+            let views: [String]
+            switch format {
+            case .markup:
+                views = [input, MarkupDecode.decodedSource(input), MarkupDecode.decodeReferencesToFixedPoint(input),
+                         MarkupDecode.renderedText(input)]
+            case .rtf:
+                views = [input, MarkupDecode.rtfText(input), MarkupDecode.rtfText(input, separated: true)]
+            }
+            var out: [String: Int] = [:]
+            for v in views {
+                for (n, k) in BearerTail.placeholderCounts(in: v[...]) { out[n] = max(out[n, default: 0], k) }
+            }
+            typedCache = out
+            return out
+        }
+    }
 
     /// A rule with its regex built once.
     private struct Compiled {
@@ -152,7 +190,7 @@ public struct Redactor {
             if let late = c.rule.lateMatcher {
                 let plainNow = Set(plainHits.map { NSRange($0, in: text) })
                 lateNow = late(text)
-                if c.rule.absorbsPlaceholder { lateNow = Self.droppingTypedKeyTails(lateNow, in: text, report: report) }
+                if c.rule.absorbsPlaceholder { lateNow = droppingTypedKeyTails(lateNow, in: text, input: input, report: report) }
                 let extra = lateNow.filter { $0.length > 0 }
                     .compactMap { Self.characterAligned($0, in: text).map { NSRange($0, in: text) } }
                     .filter { !plainNow.contains($0) }
@@ -198,7 +236,7 @@ public struct Redactor {
                     if let late = c.rule.lateMatcher {
                         let own = Set(lateNow)
                         var more = late(view)
-                        if c.rule.absorbsPlaceholder { more = Self.droppingTypedKeyTails(more, in: view, report: report) }
+                        if c.rule.absorbsPlaceholder { more = droppingTypedKeyTails(more, in: view, input: input, report: report) }
                         found += more.filter { $0.length > 0 && !own.contains($0) }
                     }
                     for h in found {
@@ -278,6 +316,7 @@ public struct Redactor {
             }
         }
         track?.apply(to: &text, report: &report)
+        ledger?.placed.formUnion(report.counts.keys)
         return (text, report)
     }
 
@@ -431,23 +470,39 @@ public struct Redactor {
         FenceFreeView.isFence(ArraySlice(Array(line.utf16)))
     }
 
-    /// Swift (Fable review of the CHE-624 branch, F-3): `hits` without the late hits that start
-    /// right after a `[NAME]` no rule has placed in this run (`report` counts none of NAME) and open with `=`.
-    /// Such a hit is the padded tail after a key placeholder alone (`Bearer [GITHUB_PAT]==<tail>`,
+    /// Swift (Fable review of the CHE-624 branch, F-3; pre-push review of cada361c): `hits`
+    /// without the late hits that open with `=` right after a run of placeholders and glue
+    /// (``BearerTail/placeholderRun(endingAt:in:floor:)``) none of which was placed. Such a hit
+    /// is the padded tail after a key placeholder alone (`Bearer [GITHUB_PAT]==<tail>`,
     /// ``BearerTail``); after a bracketed word the input already held (`Bearer [TOKEN]=abc`,
-    /// `Bearer [FOO]=1`) it masked plain text. A label cannot tell a placed `[NAME]` from a
-    /// typed one, so when the run placed one of that name anywhere, the hit stays: it can mask
-    /// more than needed, never less. Linear: each hit reads at most 66 units back.
-    static func droppingTypedKeyTails(_ hits: [NSRange], in text: String, report: RedactionReport) -> [NSRange] {
+    /// `Bearer [TODO]-=abc`) it masked plain text. A `[NAME]` counts as placed when this pass
+    /// counted NAME, when an earlier pass of the same ``redactMarkup(_:format:)`` call did
+    /// (``ledger``), or when `text` holds more of it than the raw input held: a label cannot tell
+    /// one placed `[NAME]` from a typed one, so the hit stays whenever one may have been placed.
+    /// It can mask more than needed, never less. Linear: each hit reads back no further than the
+    /// end of the hit before it, and the counts of `text` are made at most once.
+    func droppingTypedKeyTails(_ hits: [NSRange], in text: String, input: String,
+                               report: RedactionReport) -> [NSRange] {
         if hits.isEmpty { return hits }
         let units = Array(text.utf16)
-        return hits.filter { r in
+        var inText: [String: Int]?
+        var inInput: [String: Int]?
+        var floor = 0
+        return hits.sorted { $0.location < $1.location }.filter { r in
+            defer { floor = max(floor, NSMaxRange(r)) }
             // The key-alone tail opens with its `=` padding; a whole-token hit opens with `Bearer`,
             // which may follow a typed `[NOTE]` and stays.
-            guard r.location < units.count, units[r.location] == 0x3D,
-                  let p = BearerTail.placeholderEnding(at: r.location, in: units) else { return true }
-            let name = String(decoding: units[(p.location + 1)..<(NSMaxRange(p) - 1)], as: UTF16.self)
-            return report.counts[name, default: 0] > 0
+            guard r.location < units.count, units[r.location] == 0x3D else { return true }
+            let run = BearerTail.placeholderRun(endingAt: r.location, in: units, floor: floor)
+            if run.isEmpty { return true }
+            for p in run {
+                let name = String(decoding: units[(p.location + 1)..<(NSMaxRange(p) - 1)], as: UTF16.self)
+                if report.counts[name, default: 0] > 0 || ledger?.placed.contains(name) == true { return true }
+                if inText == nil { inText = BearerTail.placeholderCounts(in: text[...]) }
+                if inInput == nil { inInput = ledger?.typed ?? BearerTail.placeholderCounts(in: input[...]) }
+                if inText![name, default: 0] > inInput![name, default: 0] { return true }
+            }
+            return false
         }
     }
 

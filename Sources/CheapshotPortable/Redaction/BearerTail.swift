@@ -123,9 +123,10 @@ public enum BearerTail {
                 // The key alone before the padding (`Bearer [GITHUB_PAT]==<tail>`, CHE-624): the
                 // padding and a tail with a letter or digit in it are a hit of their own. The
                 // placeholder keeps its label and its count, so nothing is taken back. Such a hit
-                // starts right after a placeholder; ``Redactor`` keeps it only when a rule in that
-                // run placed one with that name, so typed text (`Bearer [TOKEN]=abc`) stays
-                // (Fable review of the CHE-624 branch, F-3).
+                // starts right after a run of placeholders and glue; ``Redactor`` keeps it only
+                // when one of them was placed, not typed in the input, so typed text
+                // (`Bearer [TOKEN]=abc`, `Bearer [TODO]-=abc`) stays (Fable review of the CHE-624
+                // branch, F-3; pre-push review of cada361c).
                 if tails && sawPlaceholder {
                     let p0 = j
                     var pad = 0
@@ -186,6 +187,27 @@ public enum BearerTail {
             i -= 1
         }
         return nil
+    }
+
+    /// Swift (pre-push review of cada361c, item 2): the placeholders of the run of placeholders
+    /// and glue (`-` `.` `_` `~` `+` `/`, a token unit that is not a letter or digit) that ends
+    /// right before `end`, nearest first; the run the key-alone branch of ``scan(_:tails:)``
+    /// reads before the padding (`Bearer [TODO]-=abc`). Reads no further back than `floor`, so
+    /// callers that pass the end of the previous hit read each unit once.
+    static func placeholderRun(endingAt end: Int, in u: [UInt16], floor: Int) -> [NSRange] {
+        var out: [NSRange] = []
+        var e = min(end, u.count)
+        while e > floor {
+            if let p = placeholderEnding(at: e, in: u), p.location >= floor {
+                out.append(p)
+                e = p.location
+            } else if isB64(u[e - 1]), !isAlnum(u[e - 1]) {
+                e -= 1
+            } else {
+                break
+            }
+        }
+        return out
     }
 
     /// Swift: the ranges of the placeholders (rule 2's shape) inside `range` of the UTF-16

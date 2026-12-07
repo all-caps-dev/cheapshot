@@ -264,7 +264,9 @@ final class RedactorTests: XCTestCase {
     /// fired on any bracketed word, so typed text (`Bearer [TOKEN]=abc`) became
     /// `Bearer [TOKEN][BEARER]`. It fires only when a rule in this run placed that placeholder.
     func testTypedPlaceholderBeforeBearerPaddingStaysText() {
-        for text in ["Bearer [TOKEN]=abc", "Authorization: Bearer [REDACTED]=abc", "Bearer [FOO]=1"] {
+        // Pre-push review of cada361c, item 2: glue between the bracketed word and the padding.
+        for text in ["Bearer [TOKEN]=abc", "Authorization: Bearer [REDACTED]=abc", "Bearer [FOO]=1",
+                     "Bearer [TODO]-=abc", "Bearer [TODO].=abc", "Bearer [GITHUB_PAT]==abc"] {
             let r = Redactor().redact(text)
             XCTAssertEqual(r.text, text)
             XCTAssertEqual(r.report.counts, [:], text)

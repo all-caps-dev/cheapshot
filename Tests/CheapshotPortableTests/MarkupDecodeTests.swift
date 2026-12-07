@@ -602,6 +602,31 @@ final class MarkupDecodeTests: XCTestCase {
         check("<p>\(a)&shy;\(b)&shy;X</p><p>z\(k)Q</p>", "\n[AWS_KEY]X\n\nz\(k)Q\n", ["AWS_KEY": 1])
     }
 
+    /// Pre-push review of cada361c, item 1: the key-alone Bearer tail is kept only after a
+    /// placeholder a rule placed, and each markup view runs its own `redact`, which counted no
+    /// GITHUB_PAT of its own. With the padding written as entities (`&#61;&#61;`, as Go's
+    /// html/template writes it) the source pass placed the key and stopped at `&`, the decoded
+    /// source read `Bearer [GITHUB_PAT]==<tail>`, dropped the tail hit, and printed the tail.
+    /// A placeholder is typed only when the markup input itself held it.
+    func testPlacedKeyTailWithEntityPaddingIsMasked() {
+        let r = Redactor()
+        let m = GoldenTests.joinMarker
+        let pat = GoldenTests.assemble("gh" + m + "p_aB3dE6gH9jK2mN5pQ8sT" + m + "1vW4yZ7bC0eF3hI6k")
+        let hex = GoldenTests.assemble("9f8e7d6c5b" + m + "4a3f2e1d0c")
+        let out = r.redactMarkup("<p>Bearer \(pat)&#61;&#61;\(hex)</p>", format: .markup)
+        XCTAssertFalse(out.text.contains(hex), out.text)
+        XCTAssertEqual(out.text, "<p>Bearer [GITHUB_PAT][BEARER]</p>")
+        XCTAssertEqual(out.report.counts, ["GITHUB_PAT": 1, "BEARER": 1], out.text)
+        // Over-mask pins: a placeholder typed in the markup itself stays text, raw or written
+        // as entities.
+        for text in ["<p>Bearer [GITHUB_PAT]&#61;&#61;abc</p>", "<p>Bearer &#91;GITHUB_PAT&#93;&#61;&#61;abc</p>",
+                     "<p>Bearer [TODO]-&#61;abc</p>"] {
+            let typed = r.redactMarkup(text, format: .markup)
+            XCTAssertEqual(typed.text, text)
+            XCTAssertEqual(typed.report.counts, [:], text)
+        }
+    }
+
     /// Fable review of the CHE-624 branch, F-2: the mixed twin's masks were laid on with every
     /// place of a stretch checked at every spot it shows, so one paragraph repeating a split key
     /// and a longer word holding it grew with the square of the repeats (4.8 s at 2,500, 13.6 s
