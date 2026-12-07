@@ -205,7 +205,7 @@ These symbols have no reference in test code under `Tests/` (grep for the name, 
 | Symbol | Location | Note |
 |---|---|---|
 | `MaskReason` | `Sources/CheapshotCore/Mask/Masker.swift:13` | No test names the type; tests pass `.redacted` as a `MaskBox` reason. |
-| `Masker.strippedPNG` | `Sources/CheapshotCore/Mask/Masker.swift:61` | No test calls it. |
+| `Masker.strippedPNG` | `Sources/CheapshotCore/Mask/Masker.swift:61` | No test calls it directly; `StripMetadataTests` reaches it through `cheapshot allow` (`Tests/CheapshotCLITests/StripMetadataTests.swift:182`, caller `Sources/CheapshotCLI/Runner.swift:374`). |
 | `Masker.pad` | `Sources/CheapshotCore/Mask/Masker.swift:700` | Mentioned in a comment in `OCRBandingTests.swift:177` but never called. |
 | `Pipeline.ruleSelection` | `Sources/CheapshotCore/Pipeline/Pipeline.swift:58` | No direct test call; exercised through `Pipeline.redactor`. |
 | `Pipeline.decodeText` | `Sources/CheapshotCore/Pipeline/Pipeline.swift:804` | No test calls it. |
@@ -228,6 +228,6 @@ These symbols have no reference in test code under `Tests/` (grep for the name, 
 
 1. Inventory `CheapshotPortable` separately. `Exports.swift:3` re-exports it, so `import CheapshotCore` exposes that module's public API too; this document covers only `Sources/CheapshotCore`.
 2. Decide whether the threshold constants `PDFSource.renderScale`, `PDFSource.minimumLinePairs` and `PDFSource.missingLineShare` need to be public. Their values are already pinned through behaviour (`Tests/CheapshotCoreTests/PDFLayerMissTests.swift`, `Tests/CheapshotCoreTests/PDFPixelSizePinTests.swift:54`), and inside this package only `CheapshotCore` reads them, so making them internal would shrink the surface without changing a caller here (an outside client of the `CheapshotCore` product was not checked).
-3. Add a test or lower the visibility of `Masker.strippedPNG` and `Masker.pad`. `strippedPNG` is used by `cheapshot allow` (`Sources/CheapshotCLI/Runner.swift:374`) but not by any test; `pad` is used by `painted` (`Sources/CheapshotCore/Mask/Masker.swift:704`) but tests only mention it in a comment.
+3. Add a direct test or lower the visibility of `Masker.strippedPNG` and `Masker.pad`. `strippedPNG` is called from another module, `CheapshotCLI` (`Sources/CheapshotCLI/Runner.swift:374`), so `internal` would break that build; the lowest level that still compiles is `package`. It has no direct test, but `cheapshot allow` drives it in `Tests/CheapshotCLITests/StripMetadataTests.swift:182`. `pad` is used only inside `CheapshotCore`, by `painted` (`Sources/CheapshotCore/Mask/Masker.swift:704`), so `internal` would do; tests only mention it in a comment.
 4. Document platform availability in the API docs: `PasteboardClipboard` and `FFmpegFrameSource` are macOS-only, and the rest of the module builds on iOS.
 5. Group the `Redact` namespace in any generated API reference. Its members live in `Publish.swift`, `Redact.swift` and `RedactPDF.swift`, so a file-ordered inventory splits one namespace across three sections.

@@ -12,8 +12,8 @@ No source file was changed for this inventory.
 
 ## Summary
 
-Fifty-four distinct variables are read. Twenty-six affect shipped behaviour, the build,
-CI or the test suite; the other twenty-eight are test-fixture knobs that never run in
+Fifty-nine distinct variables are read. Twenty-six affect shipped behaviour, the build,
+CI or the test suite; the other thirty-three are test-fixture knobs that never run in
 production.
 
 - **Redaction safety switches are opt-in and cannot loosen redaction by default.**
@@ -27,7 +27,7 @@ production.
   `LOCALAPPDATA` and `HOME` decide where the ledger, rules, temp files, masked
   copies and binary live. `CHEAPSHOT_BIN` is the only one that can point the MCP
   server at a binary other than `cheapshot` on PATH.
-- **The README documents only seven of the fifty-four:** `CHEAPSHOT_HOME`,
+- **The README documents only seven of the fifty-nine:** `CHEAPSHOT_HOME`,
   `CHEAPSHOT_RULES`, `CHEAPSHOT_STRICT`, `CHEAPSHOT_PASSTHROUGH`,
   `CHEAPSHOT_NO_WARM`, `PATH` and `PREFIX`. The rest are undocumented there,
   including the safety-relevant `CHEAPSHOT_ALLOW_RAW` and the new
@@ -131,6 +131,13 @@ These are read only by test harnesses. They never affect a shipped run.
 | `FAKE_SPLIT` | `plugin/tests/fake-bin/cheapshot:113` | `1` or `2` adds the split ledger fields (`saved_real`, `saved_alongside`, `percent_real`) like a CHE-94 binary. | Unset. |
 | `CHEAPSHOT_MEASURE_OUT` | `Tests/CheapshotCoreTests/PDFRedactMeasurementTests.swift:166`; `Tests/CheapshotCoreTests/MaskFenceCostMeasurementTests.swift:81`; `Tests/CheapshotCoreTests/LoaderDiffMeasurementTests.swift:232`; `Tests/CheapshotPortableTests/TokenRuleScalingMeasurementTests.swift:66` | Path of the markdown report a measurement test writes; set, the gated measurement test runs. | Unset: the measurement tests skip. |
 | `CHEAPSHOT_MEASURE_COMMIT` | `Tests/CheapshotPortableTests/TokenRuleScalingMeasurementTests.swift:144` | Commit recorded in the token-rule scaling report. | Unset: the report says "not recorded". |
+| `CHEAPSHOT_MEASURE` | `Tests/CheapshotCoreTests/OCRBandingMeasurementTests.swift:46` | `1` runs the OCR banding measurement. | Unset: the test skips. |
+| `CHEAPSHOT_TIMING` | `Tests/CheapshotCoreTests/MaskTimingTests.swift:10` | `1` runs the mask timing test (meant for a release build, `MaskTimingTests.swift:2`). | Unset: the test skips. |
+| `CHEAPSHOT_WRITE_FIXTURES` | `Tests/CheapshotPortableTests/FlatPDFWriterTests.swift:262` | `1` writes the golden two-page PDF into the source tree and fails, so the new bytes get reviewed. | Unset: the test compares bytes. |
+| `HOOK_SH` | `plugin/tests/test-hook.sh:28-30`, `:425`; `plugin/tests/test-warm.sh:3`, `:30`, `:167` | Shell that runs the hook under test, for example `HOOK_SH=dash`. | Unset: `sh`. |
+| `WARM_EXIT` | `plugin/tests/test-warm.sh:192` (the "new" stub binary the suite writes), set at `:233` | Exit code of the stub's `warm` run. | `0`. |
+
+`BIN` (`plugin/tests/test-warm.sh:26-30`) and `OCR_VER` (`plugin/tests/test-hook.sh:771-775`) are shell variables that each suite sets inline for one call, not knobs read from the caller's environment, so they are not counted.
 
 ## Variables the README does not mention
 
@@ -167,8 +174,9 @@ mention the following.
   and CI comments.
 
 **Test fixtures:** `ARGS`, `FAKE_DIR`, `FAKE_GREP_RC`, `STUB_UNAME`, `STUB_LOG`,
-`STUB_EXIT`, `CHEAPSHOT_MEASURE_OUT`, `CHEAPSHOT_MEASURE_COMMIT` and every `FAKE_*` knob, including `FAKE_ENV_LOG`, in the fake binary. These are documented in
-`plugin/tests/fake-bin/cheapshot:6-28` and in the test scripts, not in the README.
+`STUB_EXIT`, `CHEAPSHOT_MEASURE_OUT`, `CHEAPSHOT_MEASURE_COMMIT`, `CHEAPSHOT_MEASURE`,
+`CHEAPSHOT_TIMING`, `CHEAPSHOT_WRITE_FIXTURES`, `HOOK_SH`, `WARM_EXIT` and every `FAKE_*` knob, including `FAKE_ENV_LOG`, in the fake binary. These are documented in
+`plugin/tests/fake-bin/cheapshot:6-28` and in the test scripts and test comments, not in the README.
 
 ## Follow-ups
 
@@ -193,8 +201,8 @@ mention the following.
    meaningful to a contributor and are currently spread across script comments.
 6. **Keep the test-fixture knobs in one place.** The fake binary's comment
    (`plugin/tests/fake-bin/cheapshot:6-28`) already lists most of them; the
-   `FAKE_DIR`, `FAKE_GREP_RC`, `ARGS`, `STUB_*` knobs live only in the test
-   scripts. A `docs/analysis` or `CONTRIBUTING` pointer would make them findable.
+   `FAKE_DIR`, `FAKE_GREP_RC`, `ARGS`, `STUB_*`, `HOOK_SH` and `WARM_EXIT` knobs live only in the test
+   scripts, and the Swift test switches only in their test files. A `docs/analysis` or `CONTRIBUTING` pointer would make them findable.
 7. **`PREFIX` is a Makefile variable, not an app environment variable.** The
    README's `PREFIX=...` line works because make reads it from the environment or
    the command line (`Makefile:2`); no Swift or shell code reads it.

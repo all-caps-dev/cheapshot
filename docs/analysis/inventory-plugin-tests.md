@@ -1,6 +1,6 @@
 # Plugin test inventory: cases and pinned behaviours
 
-Read-only inventory of the two plugin shell test suites written at origin/main `a63fa96d` and checked against `e5a2ec19` (2026-12-07), with every line cite as of `e5a2ec19`: `plugin/tests/test-hook.sh` (2131 lines) and `plugin/tests/test-statusline.sh` (44 lines). Nothing here changes a test or a source file. Every claim cites the line it came from.
+Read-only inventory of two of the three plugin shell test suites written at origin/main `a63fa96d` and checked against `e5a2ec19` (2026-12-07), with every line cite as of `e5a2ec19`: `plugin/tests/test-hook.sh` (2131 lines) and `plugin/tests/test-statusline.sh` (44 lines). The third suite, `plugin/tests/test-warm.sh` (the warm-up hook, also run against the fake binary), is out of scope here and its cases are not listed (see follow-up 9). Nothing here changes a test or a source file. Every claim cites the line it came from.
 
 The suites drive the real hook and status line scripts against a fake binary (`plugin/tests/fake-bin/cheapshot`, 159 lines) and canned JSON, so no Vision run and no real file is read (`plugin/tests/test-hook.sh:2-3`). The fixtures are synthetic: the fake AWS key is two adjacent literals, `"AKIA""ABCDEFGHIJKLMNOP"` (`plugin/tests/test-hook.sh:1801`), so no whole token sits in one literal, and the status line's numbers come from the fake (`plugin/tests/test-statusline.sh:6`).
 

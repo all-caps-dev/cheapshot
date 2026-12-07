@@ -1,6 +1,6 @@
 # Inventory: where each version number lives (CHE-640)
 
-Read-only inventory written at origin/main `a63fa96d`; every file:line below is as it reads in the current tree, origin/main `e5a2ec19` (the review moved the CHANGELOG, hook and fake-binary citations that #229 and #231 shifted). Sources read: `Sources/CheapshotCore/Version.swift`, `Sources/CheapshotCore/BuildInfo.swift`, `Makefile`, `mcp/package.json`, `mcp/package-lock.json`, `mcp/src/server.ts`, `plugin/.claude-plugin/plugin.json`, `plugin/.mcp.json`, `.claude-plugin/marketplace.json`, `packaging/homebrew/cheapshot.rb`, `CHANGELOG.md`, `docs/release.md`, `docs/release-phase3.md`, the plugin hooks and skill, the MCP and plugin tests, the site docs, and the CI and release workflows. No source, test or doc file was changed; this file is the only output.
+Read-only inventory written at origin/main `a63fa96d`; every file:line below is as it reads in the current tree, origin/main `e5a2ec19` (the review moved the CHANGELOG, hook and fake-binary citations that #229 and #231 shifted). Sources read: `Sources/CheapshotCore/Version.swift`, `Sources/CheapshotCore/BuildInfo.swift`, `Makefile`, `mcp/package.json`, `mcp/package-lock.json`, `mcp/src/server.ts`, `plugin/.claude-plugin/plugin.json`, `plugin/.mcp.json`, `.claude-plugin/marketplace.json`, `packaging/homebrew/cheapshot.rb`, `CHANGELOG.md`, `docs/release.md`, `docs/release-phase3.md`, the plugin hooks and skill, the MCP and plugin tests, the site docs, and the CI and release workflows. This note adds no source or test change.
 
 ## Summary
 

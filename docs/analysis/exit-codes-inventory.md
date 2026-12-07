@@ -24,7 +24,7 @@ Return-site details that are easy to miss:
 | Site | Behavior | Source |
 |---|---|---|
 | Redact exit precedence | 3 when anything was refused, else 1 when anything failed, else 0; skips count as success, and a failed stdout, stderr or JSON write adds one failure | `Sources/CheapshotCLI/RedactCommand.swift:221`, `:226` |
-| Clipboard write ordering | Once the clipboard is replaced the run exits 0; every failure before the write exits 1 or 3 and leaves the clipboard untouched | `Sources/CheapshotCLI/Runner.swift:960`, `:964` |
+| Clipboard write ordering | Once the clipboard is replaced the run exits 0: the `--json` result is built before the write (`:956-959`), so nothing that can fail runs after it (`:969-971`). Every failure before the write exits 1 or 3 and leaves the clipboard untouched. The write itself is the one exception: `replace` clears first, so a failed write exits 1 with the clipboard empty (`:963-965`). The JSON emit failure at `:974` is the plain lane without `--clipboard-out` and never touches the clipboard | `Sources/CheapshotCLI/Runner.swift:960`, `:964` |
 | Warm compatibility | 3 means "warm is known and failed"; 1 and 2 are read by the hook as an older binary without `warm` | `Sources/CheapshotCLI/Warm.swift:6` |
 | Ledger `--migrate` | Always 0, including the already-migrated, empty and unparsed-line reports | `Sources/CheapshotCLI/Runner.swift:264`, `:286` |
 | Note passthrough | Always 0 after recording | `Sources/CheapshotCLI/Runner.swift:22` |
@@ -87,7 +87,7 @@ All user-facing messages below go to stderr, prefixed `cheapshot:`, and end with
 | Redact unsafe path | `the path holds a control or line-separator character; nothing was read or written` | `Sources/CheapshotCLI/RedactCommand.swift:531` | 1 |
 | Redact folder | `cannot create <path>: <ancestor> is not a folder`, `cannot write into <path>: permission denied`, `cannot create <path>: <ancestor> is not writable` | `Sources/CheapshotCLI/RedactCommand.swift:580`, `:585`, `:586` | 1 |
 | Redact summary | `cheapshot: <n> written[, <n> skipped], <n> refused, <n> failed (<n> boxes, <n> redactions, metadata removed from <n>)`; a dry run says `dry run, nothing written: <n> would be written` | `Sources/CheapshotCLI/Output.swift:146`, called at `Sources/CheapshotCLI/RedactCommand.swift:198` | per run |
-| Redact stdout failure | `cheapshot: could not write to stdout; every copy counted as written in the summary is complete on disk` | `Sources/CheapshotCLI/RedactCommand.swift:217` | 1 |
+| Redact stdout failure | `cheapshot: could not write to stdout; every copy counted as written in the summary is complete on disk` | `Sources/CheapshotCLI/RedactCommand.swift:217` | 1, or 3 when any copy was refused (`Sources/CheapshotCLI/RedactCommand.swift:221`) |
 | Warm arguments | `cheapshot: warm takes no arguments: it reads only its built-in image` plus the try line | `Sources/CheapshotCLI/Warm.swift:17` | 2 |
 | Warm failure | `cheapshot: warm-up failed: <error>` | `Sources/CheapshotCLI/Warm.swift:21` | 3 |
 
