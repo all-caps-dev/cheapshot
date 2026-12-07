@@ -516,9 +516,9 @@ public enum MarkupDecode {
     /// hyphens kept (``renderedText(_:separated:breakMark:unjoined:keepSoftHyphens:)``). Each
     /// run of it with no whitespace or `mark` that holds 2 to `maxBreaks` soft hyphens is written
     /// once per choice of one or two of them as a space, the others dropped, each reading on a
-    /// line of its own; nothing else is written. So `AKIAIOSF<shy>ODNN7EXAMPLE<shy>X` has a
-    /// line `AKIAIOSFODNN7EXAMPLE X`, which neither the joined view (`...EXAMPLEX`) nor the
-    /// unjoined one (`AKIAIOSF ODNN7EXAMPLE X`) has. Nil when there is no such run.
+    /// line of its own; nothing else is written. So `<key start><shy><key end><shy>X` has a
+    /// line `<key start><key end> X`, which neither the joined view (`<key end>X` glued) nor
+    /// the unjoined one (`<key start> <key end> X`) has. Nil when there is no such run.
     ///
     /// At most 10 readings per run, and only runs of up to `maxRun` scalars, far longer than any
     /// key with its neighbours: so the view is at most 10 times `kept`, linear. A cap per run,
