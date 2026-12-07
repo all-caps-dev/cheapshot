@@ -27,15 +27,18 @@ link in the README, and it works.
 
 A markdown-only scan is thin, so the check was widened to repo-relative paths
 written in code spans and prose, which is what a reader clicks or runs next.
-Twenty-five distinct repo paths resolve to real files or folders, cited below.
-Three target groups do not exist, all in the dated code-audit appendix of
-`docs/product-brief.md` (`product-brief.md:75-93`): the pre-split
-`cheapshot.swift` file, and the `tests/cases` and `tests/expected` folders. They
+Twenty-six distinct repo paths resolve to real files or folders, cited below.
+Three target groups do not exist, all in the dated 2026-09-12 sections of
+`docs/product-brief.md`: the pre-split `cheapshot.swift` file, cited throughout
+the code-audit appendix (`product-brief.md:75-93`) and also named at
+`product-brief.md:64` (the plan to split it) and `product-brief.md:144-145` (the
+build step in the distribution appendix), and the `tests/cases` and
+`tests/expected` folders (`product-brief.md:87`). They
 are stale references, not missing content: the code moved to
 `Sources/CheapshotCore` and `Sources/CheapshotCLI`, and the golden suite moved
 to `Tests/CheapshotPortableTests/Golden/`.
 
-TLDR: no live doc points at a missing file; the only misses are old appendix
+TLDR: no live doc points at a missing file; the only misses are old 2026-09-12
 paths that the Swift package split left behind.
 
 Two further references are real but sit outside this repo, so they are noted
@@ -64,6 +67,7 @@ Citations are the lines that name the path.
 | Path as written | Cited at | Resolves to | Exists |
 |---|---|---|---|
 | `LICENSE` | README.md:100 | `LICENSE` | yes |
+| `README.md` | docs/release-phase3.md:22 | `README.md` | yes |
 | `scripts/docling-save` | README.md:73, docs/credits.md:13 | `scripts/docling-save` | yes |
 | `docs/research/` | docs/credits.md:66 | `docs/research/` | yes |
 | `Makefile` | docs/product-brief.md:45 | `Makefile` | yes |
@@ -74,7 +78,7 @@ Citations are the lines that name the path.
 | `scripts/render-formula.sh` | docs/release.md:31 | `scripts/render-formula.sh` | yes |
 | `packaging/homebrew/cheapshot.rb` | docs/release.md:31, docs/release.md:86, docs/release.md:124 | `packaging/homebrew/cheapshot.rb` | yes |
 | `scripts/check-plugin.sh` | docs/release.md:35 | `scripts/check-plugin.sh` | yes |
-| `plugin/.mcp.json` | docs/release.md:35, docs/release.md:37, docs/release-phase3.md:22 | `plugin/.mcp.json` | yes |
+| `plugin/.mcp.json` | README.md:20, docs/release.md:35, docs/release.md:37, docs/release-phase3.md:22 | `plugin/.mcp.json` | yes |
 | `mcp/package.json` | docs/release.md:35, docs/release.md:37, docs/release.md:38, docs/release-phase3.md:7, docs/release-phase3.md:22, docs/release-phase3.md:57 | `mcp/package.json` | yes |
 | `mcp/package-lock.json` | docs/release.md:37 | `mcp/package-lock.json` | yes |
 | `plugin/.claude-plugin/plugin.json` | docs/release.md:37, docs/release-phase3.md:7, docs/release-phase3.md:57 | `plugin/.claude-plugin/plugin.json` | yes |
@@ -91,8 +95,10 @@ Citations are the lines that name the path.
 
 ## Broken links
 
-Three target groups do not exist. All three are in the dated 2026-09-12
-code-audit appendix, which was written before the Swift package split.
+Three target groups do not exist. All three are in dated 2026-09-12 sections
+written before the Swift package split: the code-audit appendix
+(`docs/product-brief.md:75-93`) holds all three, and `cheapshot.swift` is also
+named at `docs/product-brief.md:64` and `docs/product-brief.md:144-145`.
 
 1. **`cheapshot.swift` (missing file).** Cited at `docs/product-brief.md:81`
    (`cheapshot.swift:35`), and named as the implied target of every bare
@@ -101,10 +107,12 @@ code-audit appendix, which was written before the Swift package split.
    `docs/product-brief.md:84` (`:355`, `:385`, `:376`),
    `docs/product-brief.md:85` (`:257`, `:248`, `:263`, `:402`),
    `docs/product-brief.md:86` (`:31`, `:126`),
-   `docs/product-brief.md:87` (`:315`), `docs/product-brief.md:90` (`:124`),
-   `docs/product-brief.md:144` and `docs/product-brief.md:145` (both name the
-   file outright). The file is also named at `docs/product-brief.md:64` (the
-   plan to split it) and `docs/product-brief.md:75` (the appendix title). The source now lives in `Sources/CheapshotCore/` and
+   `docs/product-brief.md:87` (`:315`) and `docs/product-brief.md:90` (`:124`).
+   Outside that appendix the file is named outright, not as a bare `:NNN`, at
+   `docs/product-brief.md:144` and `docs/product-brief.md:145` (the `swiftc`
+   build lines in the distribution appendix's release workflow) and at
+   `docs/product-brief.md:64` (the plan to split it); inside it, also at
+   `docs/product-brief.md:75` (the appendix title). The source now lives in `Sources/CheapshotCore/` and
    `Sources/CheapshotCLI/`, so no single file carries those line numbers any
    more.
 
@@ -134,8 +142,11 @@ Not broken, but worth knowing:
 1. **Add a note to the code-audit appendix that it predates the package split.**
    `docs/product-brief.md:75` opens the appendix. One line saying
    `cheapshot.swift` became `Sources/CheapshotCore/` plus `Sources/CheapshotCLI/`
-   would make every bare `:NNN` citation at `docs/product-brief.md:81-90` and
-   `docs/product-brief.md:144-145` read as historical rather than broken.
+   would make every bare `:NNN` citation at `docs/product-brief.md:81-90` read
+   as historical rather than broken. That note does not reach the two
+   `swiftc -O cheapshot.swift` lines at `docs/product-brief.md:144-145`, which
+   sit in the distribution appendix; they need their own one-line note (the
+   live build is `make`, `Makefile:12`) or a repoint to `make build`.
 
 2. **Repoint the golden-suite paths at `docs/product-brief.md:87`.** Change
    `tests/cases/*.txt -> tests/expected/*.txt` to

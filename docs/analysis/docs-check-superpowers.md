@@ -11,7 +11,7 @@ Scope: the four files in `docs/superpowers/`:
 
 Each path named in those files was compared with `git ls-files`. Citations give the doc file and line where the path is named.
 
-Citation codes used in the prose: `spec` = docs/superpowers/specs/2026-09-12-two-products-one-engine-design.md; `plan1` = docs/superpowers/plans/2026-09-12-phase-0-1-core-split-and-audit-fixes.md; `plan2` = docs/superpowers/plans/2026-09-13-phase-2-release-and-docs.md; `plan3` = docs/superpowers/plans/2026-09-13-phase-3-plugin-and-mcp.md. The tables spell out the full path in every citation.
+Citation codes used in the prose: `spec` = docs/superpowers/specs/2026-09-12-two-products-one-engine-design.md; `plan1` = docs/superpowers/plans/2026-09-12-phase-0-1-core-split-and-audit-fixes.md; `plan2` = docs/superpowers/plans/2026-09-13-phase-2-release-and-docs.md; `plan3` = docs/superpowers/plans/2026-09-13-phase-3-plugin-and-mcp.md. The tables use the same short codes.
 
 The "Now at" column names the current location; those destination paths are not doc-named, so they carry no doc citation. The same goes for current paths mentioned in Follow-ups, which are labeled as current paths.
 
@@ -193,6 +193,6 @@ Also gone as planned: the single-file `cheapshot.swift` (plan1:224), `Sources/Ch
 
 8. The spec's architecture block (spec:15-23) still matches the top-level layout, but its one-line description of `Sources/CheapshotCore/` (spec:17) is now split: OCR, video and PDF stay in Core; redaction rules, layout, tokens and the ledger are in Portable.
 
-9. The release runbooks are present and consistent with the tree: `docs/release.md` (plan2:45) and `docs/release-phase3.md` (plan3:83). No action.
+9. The release runbooks are present at the named paths: `docs/release.md` (plan2:45) and `docs/release-phase3.md` (plan3:83). This note checks only that the paths exist; their content has drifted from the workflows and the tree, which `docs/analysis/docs-check-release-docs.md` and `docs/analysis/docs-check-changelog-tags.md` cover. No path action.
 
 10. The plugin, MCP and site paths all still exist at the named locations, including `plugin/.mcp.json` (spec:67), `mcp/src/server.ts` (plan3:74) and `site/src/content/docs/claude-code.md` (plan3:78). No action.

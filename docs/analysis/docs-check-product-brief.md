@@ -101,8 +101,8 @@ tool, but an OCR misread can still leak a secret. The brief states no such cavea
 - Brief, `docs/product-brief.md:54`: create the tap with the formula under the old
   source-available license, not MIT (the license id is left out here because
   `scripts/check-license.sh` fails any tracked file outside the brief that names it).
-- Brief, `docs/product-brief.md:101`: "License is BSL 1.1 (the formula below must say
-  that, not MIT)."
+- Brief, `docs/product-brief.md:101`: "License is [the old source-available license, id
+  left out as above] (the formula below must say that, not MIT)."
 - README.md:100: "MIT. See [LICENSE](LICENSE). The Mac App Store app that will sit on
   this engine is a separate, private repo; the engine and the CLI stay MIT."
 

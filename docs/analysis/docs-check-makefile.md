@@ -14,9 +14,10 @@ invocations, `make` (README.md:37) and `sudo make install` (README.md:38). The
 workflows call `make build check` (ci.yml:70, release.yml:41) and `make build`
 (ci.yml:156); no workflow calls `all`, `test`, `install` or `clean` by name.
 
-Three targets are never named in README.md or a workflow: `check`, `test` and
-`clean` (`check` is reached only through `all`, `install` and the explicit
-`make build check` calls). Outside the spec's scope, the docs site's install page
+Three targets are never named in README.md or a workflow: `all`, `test` and
+`clean`. `all` is still reached implicitly, as the default goal of a bare
+`make` (README.md:37); `check` is named by the explicit `make build check`
+calls (ci.yml:70, release.yml:41) and also reached through `all` and `install`. Outside the spec's scope, the docs site's install page
 does name `make test` ("runs the suite", site/src/content/docs/install.md:59).
 `test` is the one with a behavioral gap: it runs the full `swift test` (Makefile:43), while CI
 deliberately splits the slow suites out of its main test job (ci.yml:63 skips

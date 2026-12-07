@@ -14,12 +14,12 @@ Read-only check, CHE-618. Read in full: `docs/release.md`, `docs/release-phase3.
 ## Overlaps
 
 1. Both open with the same hand-step framing. `docs/release.md:3`: "Everything below is a hand step for Ryan unless marked AGENT." `docs/release-phase3.md:3` repeats that sentence and adds the Phase 2 dependency.
-2. Both re-sign unsigned commits and then push main: `docs/release.md:44-45` and `docs/release.md:51`, against `docs/release-phase3.md:9-17`. Both use `git commit --amend --no-edit -S` through `git rebase --exec`, but from different bases (`f352db5` and `0dcbd03`).
+2. Both re-sign unsigned commits and then push main: `docs/release.md:45` and `docs/release.md:51`, against `docs/release-phase3.md:9-17`. Both use `git commit --amend --no-edit -S` through `git rebase --exec`, but from different bases (`f352db5` and `0dcbd03`).
 3. GitHub Pages. `docs/release.md:47-48` sets the Pages source before the first push "because the first push touches `site/**`, which fires pages.yml"; `docs/release.md:92-93` runs pages.yml by hand; `docs/release-phase3.md:54` says "the pages deployed with step 1". `pages.yml:4-7` fires on `site/**` pushes to main and on `workflow_dispatch`.
 4. Tap and brew verification. `docs/release.md:31` checks `brew upgrade cheapshot && cheapshot --version`, `docs/release.md:113` checks the same on "the test Mac", `docs/release-phase3.md:3` depends on "`brew install all-caps-dev/tap/cheapshot` works", and `docs/release-phase3.md:57` says "the binary is upgraded by brew".
 5. Plugin and MCP version bumps. `docs/release.md:37` puts `mcp/package.json`, the `plugin/.mcp.json` pin and both plugin version files in one PR; `docs/release-phase3.md:57` says to bump `plugin/.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` together and to bump `mcp/package.json`.
 6. MCP publishing. `docs/release.md:33-40` describes the tag order through `npm-publish.yml`; `docs/release-phase3.md:24-29` and `docs/release-phase3.md:57` describe a hand `npm publish` from `mcp/`.
-7. Precondition scripts. `docs/release.md:44` names `scripts/check-phase2.sh`; `docs/release-phase3.md:6` names `scripts/check-phase3.sh`. Both scripts exist and both grep their own runbook, so each doc is load-bearing for a script.
+7. Precondition scripts. `docs/release.md:43` names `scripts/check-phase2.sh`; `docs/release-phase3.md:6` names `scripts/check-phase3.sh`. Both scripts exist and both grep their own runbook, so each doc is load-bearing for a script.
 8. Plugin install and marketplace verification appears only in `docs/release-phase3.md:31-40`. `docs/release.md:25` records only the delivery of plugin versions, not the install steps.
 
 ## Contradictions or stale steps
@@ -54,7 +54,7 @@ Read-only check, CHE-618. Read in full: `docs/release.md`, `docs/release-phase3.
 
 ## Follow-ups
 
-1. Correct `docs/release.md:3` so it names the two remote writes a tag starts: the tap job (`release.yml:119-173`) and the npm publish (`npm-publish.yml:46-47`).
+1. Correct `docs/release.md:3` so it names the three remote writes a tag starts: the GitHub Release (`release.yml:101-110`, made for prerelease `v*` tags too), the tap job (`release.yml:119-173`, stable `v*` tags only, `release.yml:121`) and the npm publish (`npm-publish.yml:46-47`, `mcp-v*` tags).
 2. Rewrite "Releasing later versions" in `docs/release-phase3.md:57` to the tag order in `docs/release.md:33-40` and `npm-publish.yml`, and mark the hand `npm publish` in phase3 step 3 (`docs/release-phase3.md:24-29`) as the one-time 0.1.0 publish.
 3. Refresh the version pins at `docs/release-phase3.md:7`, `docs/release-phase3.md:29` and `docs/release-phase3.md:48` (plugin 0.1.5, mcp 0.1.4), or replace them with commands that read the versions (`jq -r .version plugin/.claude-plugin/plugin.json`, `npm view cheapshot-mcp version`).
 4. Step 8's rc tap expectation, its `Skipping:` check and the 0.0.0 seed rationale (`docs/release.md:86`, `docs/release.md:99`, `docs/release.md:103`) are the v0.5.0 record, which `docs/release.md:7` keeps as written. Rather than rewrite them, add a one-line note at each that the tap job now skips prerelease tags and fails on a downgrade (`release.yml:121`, `release.yml:142-165`).
