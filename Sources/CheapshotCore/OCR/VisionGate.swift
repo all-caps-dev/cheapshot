@@ -95,10 +95,16 @@ final class ReadBudget: @unchecked Sendable {
 
     /// `now` is a monotonic clock in seconds (uptime, so a wall-clock change cannot stretch the
     /// budget). Tests pass a fake one.
-    init(total: TimeInterval = OCR.readBudget, requestDeadline: TimeInterval = OCR.requestDeadline,
+    /// `total` and `requestDeadline` nil mean a user read: `OCR.userReadBudget()` for both, which
+    /// is `OCR.readBudget` unless `CHEAPSHOT_READ_BUDGET` raises it (both move together, as
+    /// `OCR.requestDeadline` equals `OCR.readBudget`).
+    init(total: TimeInterval? = nil, requestDeadline: TimeInterval? = nil,
          now: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime }) {
-        self.total = total
-        self.requestDeadline = requestDeadline
+        // Only a call that names no total is a user read; explicit totals (warm-up, tests) keep
+        // the old defaults whatever the environment says.
+        let user = total == nil ? OCR.userReadBudget() : OCR.readBudget
+        self.total = total ?? user
+        self.requestDeadline = requestDeadline ?? (user > OCR.readBudget ? user : OCR.requestDeadline)
         self.now = now
         self.start = now()
     }

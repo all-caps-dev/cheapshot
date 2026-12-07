@@ -41,10 +41,31 @@ public enum OCR {
     /// this read's "took too long" refusal and not a bare kill; the watchdog in turn fires before
     /// Claude Code's 120 s hook timeout (`plugin/hooks/hooks.json`), after which the Read would
     /// go ahead with the pixels. Cut from 100 s (CHE-201): a hook that held a Read for up to two
-    /// minutes cost more than a retry does. No environment override, on purpose: a larger value
-    /// could outlast the hook and fail open. `VisionGateTests` pins all three numbers. Each image
+    /// minutes cost more than a retry does. The hook gets no environment override, on purpose: a
+    /// larger value could outlast it and fail open, so `CHEAPSHOT_READ_BUDGET` (below) is for CLI
+    /// and MCP reads only and the hook unsets it. `VisionGateTests` pins all three numbers. Each image
     /// is its own read: a PDF page, a video frame and each of the mask's passes get a fresh budget.
     static let readBudget: TimeInterval = 25
+
+    /// Swift. Opt-in longer budget for a read outside the Claude Code hook (Option B, CHE-287
+    /// follow-up): a cold Vision start takes 25 to 41 s (`coldSeconds`), so a CLI user's first read
+    /// after a pause, or after another Vision client ran, can spend all of `readBudget`.
+    /// `CHEAPSHOT_READ_BUDGET=<seconds>` raises the read budget and the per-request deadline
+    /// together, from `readBudget` up to `maxReadBudget` (the pre-CHE-201 100 s). It can only
+    /// raise: a value under `readBudget`, over `maxReadBudget`, or not a finite number is ignored.
+    /// It cannot reach the hook, which fails open if a read outlasts it: `cheapshot-read.sh`
+    /// unsets the variable before it runs the binary, and `ReadBudgetEnvironmentTests` pins that line.
+    /// cheapshot-mcp returns text or an error, never pixels, so a longer read there fails closed.
+    static let readBudgetEnvironmentKey = "CHEAPSHOT_READ_BUDGET"
+    static let maxReadBudget: TimeInterval = 100
+
+    /// The budget a user read gets: `readBudget`, or a valid `CHEAPSHOT_READ_BUDGET`.
+    static func userReadBudget(environment: [String: String] = ProcessInfo.processInfo.environment) -> TimeInterval {
+        guard let raw = environment[readBudgetEnvironmentKey]?.trimmingCharacters(in: .whitespaces),
+              let value = TimeInterval(raw), value.isFinite,
+              value >= readBudget, value <= maxReadBudget else { return readBudget }
+        return value
+    }
 
     /// The budget, and the per-request deadline, of `cheapshot warm` only (#109 follow-up): long
     /// enough for a cold start (25 to 41 s) to finish loading Vision's models, which is the whole
@@ -54,7 +75,7 @@ public enum OCR {
     /// plugin's warm-up hook runs it detached and the Read hook waits on it at most
     /// `warm_wait` seconds (`plugin/hooks/cheapshot-read.sh`) before going ahead on its own clock.
     /// It ends (plus one cancel grace) before the Read hook stops trusting the run's pid file
-    /// (`warm_stale`, 90 s); `WarmUpTests` pins that. No environment override, like `readBudget`.
+    /// (`warm_stale`, 90 s); `WarmUpTests` pins that. No environment override.
     static let warmBudget: TimeInterval = 60
 
     /// Vision text recognition on one image. Boxes come back in pixels with a top-left origin.
