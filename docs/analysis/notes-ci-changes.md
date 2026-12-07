@@ -57,7 +57,8 @@ observations for a later card.
    expression runs them when the classifier did not succeed or found code, as long as the run
    itself was not cancelled. A run-wide cancel (by hand, or by `cancel-in-progress` at
    `ci.yml:10-12`) makes `!cancelled()` false, so they skip, and the `test` job, which runs on
-   `always()` (`ci.yml:171`), fails the gate.
+   `always()` (`ci.yml:171`), fails the gate, unless `changes` had already succeeded with
+   `code=false`: then those skips count as passing (`scripts/ci-test-gate.sh:10`, `:14`).
 8. The `test` job needs those jobs and runs the gate with `NEEDS: ${{ toJSON(needs) }}`
    (`ci.yml:169-179`). The gate treats a job as passing when its result is `success`, or when its
    result is `skipped` and `changes.result` is `success` with `changes.outputs.code` equal to

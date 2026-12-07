@@ -58,7 +58,7 @@ Every row is one file. Sizes are bytes as committed. Test names are abbreviated 
 Every case body is read by G1, G3 and R1, and by GR1 as part of its baseline sweep. G2 reads
 every case filename only. Case 36 is also read by G4. Outside the test suite,
 `scripts/check-golden-numbers.sh` reads the case filenames in CI
-(`.github/workflows/ci.yml:291-293`) to catch a number clash against a newer main.
+(`.github/workflows/ci.yml:293-298`) to catch a number clash against a newer main.
 
 | File | Bytes | Read by |
 |---|---|---|
@@ -258,7 +258,7 @@ case and each raise an exact count would conflict, so the count is a floor inste
 two or more ASCII digits, followed by `-`, followed by a name, and no two cases may share a
 number. It is the only Swift test that catches two PRs adding the same `NN`, which git merges
 without a conflict; in CI, `scripts/check-golden-numbers.sh` also checks against a newer main
-(`.github/workflows/ci.yml:291-293`, see cases/ above).
+(`.github/workflows/ci.yml:293-298`, see cases/ above).
 
 `testEveryBuiltInRuleHasAGoldenCase` pins rule coverage. It requires the case and expected
 filename lists to match exactly, runs the redactor over every assembled case, unions the rule
