@@ -58,8 +58,9 @@ line tools alone do not provide.
 
 `make sign` builds, then signs `./cheapshot` the way the release workflow does
 (Developer ID, hardened runtime, secure timestamp) when the
-`Developer ID Application` identity is in your keychain, and ad-hoc signs it
-otherwise, saying so in one line. `make sign NOTARY_PROFILE=<name>` also
+`Developer ID Application` identity is in your keychain, and ad-hoc signs it,
+saying so in one line, when the identity is not there at all (an expired,
+revoked or untrusted one stops the build). `make sign NOTARY_PROFILE=<name>` also
 notarizes it with a profile you made once with
 `xcrun notarytool store-credentials <name>`. Install the signed binary with
 `sudo install -m 755 ./cheapshot /usr/local/bin/cheapshot`, since
