@@ -1,7 +1,8 @@
 // Swift. One Vision warm-up per CheapshotCoreTests process, before the first real read (CHE-737).
 //
 // The core target's copy of CheapshotCLITests/VisionWarmUp.swift (CHE-361); SwiftPM test targets
-// cannot share a source file, so keep the two the same. A cold macOS 27 Vision has to compile its
+// cannot share a source file, so keep the two in step (this copy also keeps the error text out of
+// the failure line's format string; the CLI copy still has it in, a follow-up). A cold macOS 27 Vision has to compile its
 // models before it answers: on the mini on 2026-12-08 that took 25 s (three model bundles written
 // to ~/Library/Caches/com.apple.dt.xctest.tool/com.apple.e5rt.e5bundlecache, 16:32:24 to
 // 16:32:49 EST), the whole of a user read's 25 s budget (`OCR.readBudget`). macOS empties that
@@ -25,7 +26,9 @@ enum VisionWarmUp {
             try WarmUp.run()
             print(String(format: "VisionWarmUp: Vision warmed in %.1f s", Date().timeIntervalSince(t0)))
         } catch {
-            print(String(format: "VisionWarmUp: warm-up failed after %.1f s: \(error)", Date().timeIntervalSince(t0)))
+            // The error text stays out of the format string: a % in it would read a missing argument.
+            let secs = String(format: "%.1f", Date().timeIntervalSince(t0))
+            print("VisionWarmUp: warm-up failed after \(secs) s: \(error)")
         }
     }()
 
