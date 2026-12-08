@@ -80,8 +80,9 @@ final class VideoNoFramesCLITests: XCTestCase {
         XCTAssertTrue(j.err.contains("cheapshot: no frames extracted"), j.err)
         let results = try XCTUnwrap(try json(j.out)["results"] as? [[String: Any]])
         XCTAssertEqual(results.count, 1)
-        XCTAssertEqual(results[0]["error"] as? String, "no frames extracted")
-        XCTAssertNil(results[0]["text"])
+        let r0 = try XCTUnwrap(results.first)
+        XCTAssertEqual(r0["error"] as? String, "no frames extracted")
+        XCTAssertNil(r0["text"])
         XCTAssertFalse(FileManager.default.fileExists(atPath: ledger), "a run with no frames must not record a saving")
     }
 

@@ -48,7 +48,8 @@ final class ClipboardBlankFileTests: XCTestCase {
     // MARK: - row 13: a blank image file copied in Finder
 
     func testSmallBlankCopiedImageFileExits1() async throws {
-        // Under 200 px is never screenshot-like, so there is no retry: a plain blank, exit 1.
+        // Under 200 px is never screenshot-like, so a warm empty read is not retried (a read slower
+        // than OCR.coldSeconds still would be): a plain blank, exit 1.
         let file = tmp.appendingPathComponent("small-blank.png")
         try blankPNG(width: 120, height: 120).write(to: file)
         let clip = FakeClipboard(fileURLs: [file])
