@@ -13,6 +13,23 @@ import UniformTypeIdentifiers
 final class PipelineFIFOTests: XCTestCase {
     var tmp: URL!
 
+    /// Two tests read a real image through the product's 25 s budget, and a cold macOS 27 Vision
+    /// takes 27 to 52 s to answer its first request (CHE-361): run alone, the first read was
+    /// stopped at 25 s and left the gate stuck for the next. So warm Vision once for the class,
+    /// on the warm-up's own budget, as the CLI tests' `VisionWarmUp.ensure()` does, waiting for a
+    /// free gate before and after. A warm-up that fails is not a test failure: the tests then run
+    /// and fail with their own errors.
+    override class func setUp() {
+        super.setUp()
+        func waitForFreeGate() {
+            let t0 = Date()
+            while VisionGate.shared.stuck > 0 && Date().timeIntervalSince(t0) < 120 { Thread.sleep(forTimeInterval: 0.5) }
+        }
+        waitForFreeGate()
+        do { try WarmUp.run() } catch { print("PipelineFIFOTests: warm-up failed: \(error)") }
+        waitForFreeGate()
+    }
+
     override func setUpWithError() throws {
         tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("cheapshot-fifo-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
