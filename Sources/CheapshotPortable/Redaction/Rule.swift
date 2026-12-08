@@ -219,6 +219,9 @@ public struct Rule: Sendable {
     /// prints `[IPV6] ms`), and a spaced quad right beside an address with no colon of its
     /// own joins its token (`fe80::1 10 0 0 2`). That shape cannot be told apart from the
     /// real leak (`fe80::1:10 0 0 1`), and hiding more is the safe side.
+    /// Known gap (CHE-727): a quad that ends a sentence or follows a dot
+    /// (`fe80::1 : 10 0 0 1.`) is no spaced quad to either regex, so its octets stay as
+    /// they did before this fix.
     static func spacedQuadsCutByIPv6(in text: String) -> [NSRange] {
         let ns = text as NSString, all = NSRange(location: 0, length: ns.length)
         let quads = (quadBeforeColon.matches(in: text, range: all) + quadAfterColon.matches(in: text, range: all))
