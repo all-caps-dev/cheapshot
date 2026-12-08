@@ -57,7 +57,7 @@ Most paths widen what is hidden; one does not. Both validator edits accept a str
 4. Add the two undocumented spaced gaps to the "Still open" list in `CHANGELOG.md:13`: two spaces or a tab beside a colon, and a label whose hex run before the colon has no letter outside a-f directly before it (`eth0.100:`, where the `.` cuts the run off from `eth0`, or a timestamp).
 5. Decide whether the whole-match replacement (risk 4) should shrink to the address plus the one neighbour group it must keep, rather than up to sixteen tokens; if not, keep the cost documented.
 6. Add the frozen-baseline differential test from gap 9, so "hide less" stays a checked property rather than a measurement in the changelog.
-7. Fix risk 10, for example by refusing a spaced IPV6 start on a token that ends a spaced-dot quad, or by running the spaced-dot IPV4 rule before the spaced IPV6 rule, and pin `10 0 0 1 : fe80::1` and `fe80::1 : 10 0 0 1`.
+7. Fix risk 10, for example by refusing a spaced IPV6 start on a token that ends a spaced-dot quad, or by running the spaced-dot IPV4 rule before the spaced IPV6 rule, and pin `10 0 0 1 : fe80::1` and `fe80::1 : 10 0 0 1`. Tracked as card CHE-724 (2026-12-08).
 
 ## Verdict
 
