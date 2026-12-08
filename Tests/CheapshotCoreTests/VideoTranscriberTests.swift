@@ -41,7 +41,7 @@ final class VideoTranscriberTests: XCTestCase {
             return [Self.line("call \(calls.n)")]
         }
         let t = try await VideoTranscriber(source: Blank(), redactor: nil, ocr: ocr).transcribe(URL(fileURLWithPath: "/x.mp4"), maxFrames: 10)
-        // The failed frame is not read: it is out of frameCount and its 60 image tokens are not "saved".
+        // The failed frame is not read: it is out of frameCount and its 66 image tokens are not "saved".
         XCTAssertEqual(t.frameCount, 2)
         XCTAssertEqual(t.failedFrames, 1)
         XCTAssertEqual(t.imageTokens, 2 * 66)

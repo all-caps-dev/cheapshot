@@ -19,7 +19,7 @@ final class TokensTests: XCTestCase {
     }
 
     func testRetinaScreenshot() {
-        // A 2880x1800 Retina capture shrinks to 1389x868: 50 x 31 = 1550. Old rule: 2732.
+        // A 2880x1800 Retina capture shrinks to 1389x868: 50 x 31 = 1550. Old rule: 2049.
         let size = Tokens.resizedSize(width: 2880, height: 1800, maxEdge: 1568, maxTokens: 1568)
         XCTAssertEqual(size.width, 1389); XCTAssertEqual(size.height, 868)
         XCTAssertEqual(Tokens.image(width: 2880, height: 1800, tier: .standard), 1550)
@@ -58,7 +58,7 @@ final class TokensTests: XCTestCase {
     func testHighTierSquareRetinaAndTall() {
         // 1568x1568 is 3136 patches, inside the 4784 budget: not resized. Old rule: 3278.
         XCTAssertEqual(Tokens.image(width: 1568, height: 1568, tier: .high), 3136)
-        // 2880x1800 shrinks to 2420x1512: 87 x 54 = 4698. Old rule: 2732.
+        // 2880x1800 shrinks to 2420x1512: 87 x 54 = 4698. Old rule: 2049.
         XCTAssertEqual(Tokens.image(width: 2880, height: 1800, tier: .high), 4698)
         // A large square is capped by tokens: 1932x1932 is 69 x 69 = 4761.
         XCTAssertEqual(Tokens.image(width: 5000, height: 5000, tier: .high), 4761)
@@ -74,6 +74,21 @@ final class TokensTests: XCTestCase {
         XCTAssertEqual(Tokens.Tier.from(environment: ["CHEAPSHOT_IMAGE_TIER": "STANDARD"]), .standard)
         XCTAssertEqual(Tokens.Tier.from(environment: ["CHEAPSHOT_IMAGE_TIER": "high"]), .high)
         XCTAssertEqual(Tokens.Tier.from(environment: ["CHEAPSHOT_IMAGE_TIER": "bogus"]), .high)
+    }
+
+    func testTwoArgumentImageUsesProcessTier() {
+        // The two-argument form (used by the CLI) reads the tier from this process's environment,
+        // so a hardcoded tier would fail here: 1224x1584 is 2508 high, 1496 standard.
+        let expected = Tokens.Tier.from(environment: ProcessInfo.processInfo.environment)
+        XCTAssertEqual(Tokens.tier, expected)
+        XCTAssertEqual(Tokens.image(width: 1224, height: 1584), expected == .high ? 2508 : 1496)
+        XCTAssertEqual(Tokens.image(width: 1224, height: 1584, tier: .standard), 1496)
+    }
+
+    func testHugeSizesDoNotTrap() {
+        XCTAssertEqual(Tokens.image(width: Int.max, height: 100, tier: .high), 92)
+        XCTAssertEqual(Tokens.image(width: 100, height: Int.max, tier: .standard), 56)
+        XCTAssertLessThanOrEqual(Tokens.image(width: Int.max, height: Int.max, tier: .high), 4784)
     }
 
     func testTextTokens() {

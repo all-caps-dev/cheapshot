@@ -56,8 +56,9 @@ public enum Tokens {
     {
         // Both padded edges within the edge limit, and the patch count within the token limit.
         func fits(_ w: Int, _ h: Int) -> Bool {
-            let pw = (w + patch - 1) / patch, ph = (h + patch - 1) / patch
-            return pw * patch <= maxEdge && ph * patch <= maxEdge && pw * ph <= maxTokens
+            // Ceil division written so it cannot overflow, even for sizes near Int.max.
+            let pw = (w - 1) / patch + 1, ph = (h - 1) / patch + 1
+            return pw <= maxEdge / patch && ph <= maxEdge / patch && pw * ph <= maxTokens
         }
         if fits(width, height) { return (width, height) }
         if height > width {
@@ -68,7 +69,7 @@ public enum Tokens {
         // Exact halves round to even, as Python's round() and the live API do.
         let aspect = Double(width) / Double(height)
         func short(_ long: Int) -> Int { max(Int((Double(long) / aspect).rounded(.toNearestOrEven)), 1) }
-        var lo = 1, hi = width  // lo always fits; hi never fits
+        var lo = 1, hi = min(width, maxEdge + 1)  // lo always fits; hi never fits
         while lo + 1 < hi {
             let mid = (lo + hi) / 2
             if fits(mid, short(mid)) { lo = mid } else { hi = mid }
