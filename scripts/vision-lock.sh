@@ -13,7 +13,8 @@
 # not, so a cancelled job cannot leave it held. -k keeps the file, which lockf recommends when several
 # processes share a lock, and lockf opens it read-only, so a file another user created still locks.
 # The command does not inherit the lock's descriptor. The waiting time counts toward the job's
-# timeout-minutes; with three runners a job waits at most for the two other runners' test steps.
+# timeout-minutes. flock(2) itself promises no queue order; lockf says -k keeps lock ordering, so
+# with three runners a job waits for about the test steps on the other two.
 #
 # Usage: scripts/vision-lock.sh <command> [args...]
 [ $# -gt 0 ] || { echo "usage: $0 <command> [args...]" >&2; exit 2; }

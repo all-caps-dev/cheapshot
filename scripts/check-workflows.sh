@@ -168,13 +168,17 @@ ruby -ryaml -e '
   end
   fs = (y.dig("jobs", "test-core", "steps") || []).select { |st| st["run"].to_s.include?("scripts/check-formula.sh") }
   bad << "test-core: the scripts/check-formula.sh step must set CHEAPSHOT_BREW_STYLE_OPTIONAL: #{opt}" unless fs.size == 1 && fs[0].dig("env", "CHEAPSHOT_BREW_STYLE_OPTIONAL") == opt
-  # CHE-730: test-core and each test-slow job name the Vision lock for scripts/vision-lock.sh, set
-  # only on a self-hosted runner, so their Vision-heavy steps run one at a time on the mini.
-  # run-slow-suite.sh takes it for the test-slow jobs; test-core\x27s swift test step takes it itself
-  # (the skip check below wants the scripts/vision-lock.sh prefix).
+  # CHE-730: test-core\x27s swift test step and each test-slow run-slow-suite.sh step name the Vision
+  # lock for scripts/vision-lock.sh in step env (the runner context is not allowed in job env), set
+  # only on a self-hosted runner, so those steps run one at a time on the mini. run-slow-suite.sh
+  # takes it for the test-slow jobs; the skip check below wants test-core\x27s vision-lock.sh prefix.
   vl = "${{ runner.environment == \x27self-hosted\x27 && \x27/Users/Shared/cheapshot-vision.lock\x27 || \x27\x27 }}"
   (["test-core"] + jobs.keys).each do |name|
-    bad << "#{name}: needs job-level env CHEAPSHOT_VISION_LOCK: #{vl} (CHE-730)" unless y.dig("jobs", name, "env", "CHEAPSHOT_VISION_LOCK") == vl
+    j = y.dig("jobs", name) || {}
+    bad << "#{name}: CHEAPSHOT_VISION_LOCK: set it on steps only, not job-wide (runner context)" if (j["env"] || {}).key?("CHEAPSHOT_VISION_LOCK")
+    want = name == "test-core" ? "swift test" : "run-slow-suite.sh"
+    st = (j["steps"] || []).select { |s| s["run"].to_s.include?(want) }
+    bad << "#{name}: the #{want} step needs env CHEAPSHOT_VISION_LOCK: #{vl} (CHE-730)" unless st.size == 1 && st[0].dig("env", "CHEAPSHOT_VISION_LOCK") == vl
   end
   bad << "run-slow-suite.sh must run swift test through scripts/vision-lock.sh (CHE-730)" unless File.read("scripts/run-slow-suite.sh").include?("scripts/vision-lock.sh swift test")
   files = Dir.glob("scripts/test-floors/slow/*").map { |f| File.basename(f) }
