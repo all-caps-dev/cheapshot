@@ -49,7 +49,18 @@ jobs:
     # A hung test or build must not hold the runner for the 6-hour default (CHE-135). The two
     # slowest suites run in the test-slow jobs below (CHE-226): with them, this job took 51 of its 60
     # minutes on main (c890474).
-    timeout-minutes: 60
+    timeout-minutes: 90
+    # One Vision-heavy test step at a time on a self-hosted Mac (CHE-730): the mini's three runners
+    # ran this job and the test-slow jobs at once, and Vision under that load failed OCR reads in
+    # tests the diff never touched. The swift test step here and run-slow-suite.sh in the test-slow
+    # jobs run under scripts/vision-lock.sh, which takes the lock file named here. Empty on GitHub's
+    # hosted runners (one job per machine), so the lock does nothing there. The wait counts toward
+    # timeout-minutes: with three runners a job waits at most for the test steps on the other two,
+    # each at most this job's 16 minutes on the mini (test-slow-mask 11, redact 3, banding 2 at
+    # 8146e12), so the limit here went from 60 to 90 and the test-slow jobs' from 45 to 60.
+    # scripts/check-workflows.sh keeps the four jobs the same.
+    env:
+      CHEAPSHOT_VISION_LOCK: ${{ runner.environment == 'self-hosted' && '/Users/Shared/cheapshot-vision.lock' || '' }}
     steps:
       - uses: actions/checkout@v4
       - name: Swift version
@@ -60,7 +71,7 @@ jobs:
       # the step through tee.
       - name: Tests
         shell: bash
-        run: swift test --skip 'CheapshotCoreTests\.(OCRBandingTests|MaskDifferentialTests|RedactLargePageTests)/' 2>&1 | tee "$RUNNER_TEMP/swift-test.log"
+        run: scripts/vision-lock.sh swift test --skip 'CheapshotCoreTests\.(OCRBandingTests|MaskDifferentialTests|RedactLargePageTests)/' 2>&1 | tee "$RUNNER_TEMP/swift-test.log"
       # Per-suite floors for the redact engine's portable tests (CHE-136): plain `swift test` stays
       # green when a redact suite is deleted or renamed; this step does not. It reads the Tests
       # step's log instead of running the 11 suites a second time (about 16 minutes on macos-latest).
@@ -105,7 +116,10 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
     runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.MACOS_RUNNER || '"macos-latest"') }}
-    timeout-minutes: 45
+    timeout-minutes: 60
+    # The Vision lock, as in test-core (CHE-730).
+    env:
+      CHEAPSHOT_VISION_LOCK: ${{ runner.environment == 'self-hosted' && '/Users/Shared/cheapshot-vision.lock' || '' }}
     steps:
       - uses: actions/checkout@v4
       - name: Swift version
@@ -117,7 +131,10 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
     runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.MACOS_RUNNER || '"macos-latest"') }}
-    timeout-minutes: 45
+    timeout-minutes: 60
+    # The Vision lock, as in test-core (CHE-730).
+    env:
+      CHEAPSHOT_VISION_LOCK: ${{ runner.environment == 'self-hosted' && '/Users/Shared/cheapshot-vision.lock' || '' }}
     steps:
       - uses: actions/checkout@v4
       - name: Swift version
@@ -131,7 +148,10 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
     runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.MACOS_RUNNER || '"macos-latest"') }}
-    timeout-minutes: 45
+    timeout-minutes: 60
+    # The Vision lock, as in test-core (CHE-730).
+    env:
+      CHEAPSHOT_VISION_LOCK: ${{ runner.environment == 'self-hosted' && '/Users/Shared/cheapshot-vision.lock' || '' }}
     steps:
       - uses: actions/checkout@v4
       - name: Swift version
