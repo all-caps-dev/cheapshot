@@ -71,6 +71,80 @@ final class OCRBandingTests: XCTestCase {
         }
     }
 
+    // MARK: - class warm-up (CHE-365)
+
+    /// CHE-365 (Neon N1-3): when this suite starts cold while other Vision runs are going, the
+    /// first request can fail at once with CRImageReaderError. That is not running out of time, so
+    /// the 100 s budget does not help; the class-level setUp below warms Vision with a few retries
+    /// before the first banded read. A class setUp cannot throw, so a warm-up that never succeeds
+    /// is printed and the tests run as before: each read warms its own image and every banded and
+    /// mask assertion still stands.
+    static let warmUpTries = 3
+    static let warmUpRetryDelay: TimeInterval = 3
+
+    /// How many attempts the class-level setUp's warm-up made; 0 until it runs. A test reads this
+    /// because XCTest gives no way to observe a class setUp.
+    static var warmUpAttempts = 0
+
+    /// Runs `read` up to `warmUpTries` times, pausing `delay` seconds between attempts, and
+    /// reports how many attempts it made and whether one succeeded. Never throws, so the setUp
+    /// can call it and carry on either way.
+    static func warmUpRetrying(_ read: () throws -> Void, delay: TimeInterval) -> (attempts: Int, warmed: Bool) {
+        for attempt in 1...warmUpTries {
+            do {
+                try read()
+                return (attempt, true)
+            } catch {
+                print("OCRBandingTests: warm-up attempt \(attempt) of \(warmUpTries) failed: \(error)")
+                if attempt < warmUpTries { Thread.sleep(forTimeInterval: delay) }
+            }
+        }
+        return (warmUpTries, false)
+    }
+
+    /// XCTest runs this once, before any test in the class, so Vision is warm before the first
+    /// banded read (CHE-365, Neon N1-3). Retries a transient cold failure. A class setUp cannot
+    /// throw, so a warm-up that never succeeds is printed and the tests run as before: each read
+    /// warms its own image and every banded and mask assertion still stands.
+    override class func setUp() {
+        super.setUp()
+        let outcome = Self.warmUpRetrying({ try WarmUp.run() }, delay: Self.warmUpRetryDelay)
+        Self.warmUpAttempts = outcome.attempts
+        print("OCRBandingTests: class warm-up \(outcome.warmed ? "warmed Vision" : "did not warm Vision") after \(outcome.attempts) attempt(s)")
+    }
+
+    /// CHE-365: the class-level setUp ran the warm-up (at least one attempt) before any test. It
+    /// does not assert that the warm-up succeeded: a cold Vision under load may still fail all
+    /// three tries, and then the tests run unwarmed, as before.
+    func testTheClassSetUpRunsTheWarmUp() {
+        XCTAssertGreaterThan(Self.warmUpAttempts, 0, "the class-level setUp never called WarmUp.run()")
+    }
+
+    /// CHE-365: a read that throws is retried, and the attempt that succeeds is the one reported.
+    func testTheWarmUpRetriesAFailingRead() {
+        var tries = 0
+        let outcome = Self.warmUpRetrying({
+            tries += 1
+            if tries < Self.warmUpTries { throw OCR.Failure(message: "cold: CRImageReaderError") }
+        }, delay: 0)
+        XCTAssertEqual(tries, Self.warmUpTries, "every attempt before the one that works is retried")
+        XCTAssertEqual(outcome.attempts, Self.warmUpTries)
+        XCTAssertTrue(outcome.warmed)
+    }
+
+    /// CHE-365: a read that never succeeds stops after the few attempts, so the setUp neither
+    /// hangs nor loops, and the tests run unwarmed.
+    func testTheWarmUpStopsAfterTheFewAttempts() {
+        var tries = 0
+        let outcome = Self.warmUpRetrying({
+            tries += 1
+            throw OCR.Failure(message: "cold: CRImageReaderError")
+        }, delay: 0)
+        XCTAssertEqual(tries, Self.warmUpTries)
+        XCTAssertEqual(outcome.attempts, Self.warmUpTries)
+        XCTAssertFalse(outcome.warmed)
+    }
+
     struct Read {
         var whole: [OCRLine], probe: [CGRect]?, banded: OCRResult, checked: OCR.CheckedLayout
         var seconds: Double
