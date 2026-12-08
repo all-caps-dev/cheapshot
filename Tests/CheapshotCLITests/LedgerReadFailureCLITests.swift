@@ -38,6 +38,14 @@ final class LedgerReadFailureCLITests: XCTestCase {
         tmp.appendingPathComponent("ledger.jsonl")
     }
 
+    /// One `cheapshot: <detail>` line with a non-empty detail, not just the prefix.
+    func assertOneErrorLine(_ err: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(err.hasPrefix("cheapshot: "), err, file: file, line: line)
+        XCTAssertTrue(err.hasSuffix("\n"), err, file: file, line: line)
+        XCTAssertEqual(err.split(separator: "\n").count, 1, err, file: file, line: line)
+        XCTAssertFalse(err.dropFirst("cheapshot: ".count).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, err, file: file, line: line)
+    }
+
     /// The environment above resolves to this exact temp file, so nothing outside `tmp` is read.
     func testLedgerResolvesToTheTempFile() {
         let resolved = Ledger.resolveURL(environment: ["CHEAPSHOT_HOME": tmp.path], home: tmp.path)
@@ -55,7 +63,7 @@ final class LedgerReadFailureCLITests: XCTestCase {
         let r = await run(["--ledger"])
         XCTAssertEqual(r.code, 1, r.err)
         XCTAssertEqual(r.out, "", "no --json, so no summary envelope")
-        XCTAssertTrue(r.err.hasPrefix("cheapshot: "), r.err)
+        assertOneErrorLine(r.err)
         XCTAssertFalse(r.err.contains("runs"), "a failed read must not print a summary: \(r.err)")
         // The read fails, it does not rewrite or truncate the ledger.
         XCTAssertEqual(try Data(contentsOf: ledgerURL()), data)
@@ -67,7 +75,7 @@ final class LedgerReadFailureCLITests: XCTestCase {
         let r = await run(["--ledger", "--json"])
         XCTAssertEqual(r.code, 1, r.err)
         XCTAssertEqual(r.out, "")
-        XCTAssertTrue(r.err.hasPrefix("cheapshot: "), r.err)
+        assertOneErrorLine(r.err)
     }
 
     /// A directory at the ledger path exists but cannot be read as text, the other way to make the
@@ -77,7 +85,7 @@ final class LedgerReadFailureCLITests: XCTestCase {
         let r = await run(["--ledger"])
         XCTAssertEqual(r.code, 1, r.err)
         XCTAssertEqual(r.out, "")
-        XCTAssertTrue(r.err.hasPrefix("cheapshot: "), r.err)
+        assertOneErrorLine(r.err)
     }
 
     /// Bytes no decoder accepts print the full decode line, suffix included (the stdin branch of Runner.runText).

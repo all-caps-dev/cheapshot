@@ -56,12 +56,15 @@ final class ClipboardBlankFileTests: XCTestCase {
         XCTAssertEqual(r.code, 1, r.err)
         XCTAssertTrue(r.err.contains("no text found in the file copied to the clipboard"), r.err)
         XCTAssertFalse(r.err.contains("after a retry"), r.err)
-        let c = try XCTUnwrap(try json(r.out)["results"] as? [[String: Any]])[0]
+        let results = try XCTUnwrap(try json(r.out)["results"] as? [[String: Any]])
+        XCTAssertEqual(results.count, 1)
+        let c = try XCTUnwrap(results.first)
         XCTAssertEqual(c["source"] as? String, "file_url")
         XCTAssertEqual(c["ocr_status"] as? String, "empty")
         XCTAssertEqual(c["retried"] as? Bool, false)
-        XCTAssertNotNil(c["error"])
+        XCTAssertFalse(try XCTUnwrap(c["error"] as? String).isEmpty)
         XCTAssertFalse(r.out.contains("small-blank"), "the copied file's path is never printed")
+        XCTAssertFalse(r.err.contains("small-blank") || r.err.contains(tmp.path), "nor on stderr: \(r.err)")
         XCTAssertTrue(clip.writes.isEmpty, "a blank read never writes the clipboard")
     }
 
@@ -73,12 +76,15 @@ final class ClipboardBlankFileTests: XCTestCase {
         let r = await run(["--clipboard", "--json"], clipboard: clip)
         XCTAssertEqual(r.code, 3, r.err)
         XCTAssertTrue(r.err.contains("no text found in the file copied to the clipboard after a retry"), r.err)
-        let c = try XCTUnwrap(try json(r.out)["results"] as? [[String: Any]])[0]
+        let results = try XCTUnwrap(try json(r.out)["results"] as? [[String: Any]])
+        XCTAssertEqual(results.count, 1)
+        let c = try XCTUnwrap(results.first)
         XCTAssertEqual(c["source"] as? String, "file_url")
         XCTAssertEqual(c["ocr_status"] as? String, "empty")
         XCTAssertEqual(c["retried"] as? Bool, true)
-        XCTAssertNotNil(c["error"])
+        XCTAssertFalse(try XCTUnwrap(c["error"] as? String).isEmpty)
         XCTAssertFalse(r.out.contains("large-blank"), "the copied file's path is never printed")
+        XCTAssertFalse(r.err.contains("large-blank") || r.err.contains(tmp.path), "nor on stderr: \(r.err)")
         XCTAssertTrue(clip.writes.isEmpty, "a blank read never writes the clipboard")
     }
 
@@ -103,5 +109,6 @@ final class ClipboardBlankFileTests: XCTestCase {
         XCTAssertFalse(r.err.contains("image(s)"), r.err)
         XCTAssertTrue(r.out.contains("page text for the stats noun"), r.out)
         XCTAssertFalse(r.out.contains("stats-noun"), "the copied file's path is never printed")
+        XCTAssertFalse(r.err.contains("stats-noun") || r.err.contains(tmp.path), "nor on stderr: \(r.err)")
     }
 }

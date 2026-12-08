@@ -6,7 +6,7 @@
 //   - `CLI.resolvedPath`: realpath(3) when the file exists, else the path as given;
 //   - `CLI.missingFolders`: the folders a copy would have to create, outermost first.
 //
-// Every case runs in a fresh temporary directory under /var (macOS's symlink into /private), which
+// Cases run in a fresh temporary directory (under /var on macOS, a symlink into /private), which
 // is what makes the collapse reachable. No source file changes here.
 import Foundation
 import XCTest
@@ -31,8 +31,8 @@ final class OutPathSpellingTests: XCTestCase {
     /// The collapse makes both runs print one spelling. /etc is included: macOS symlinks it into
     /// /private too, so the helper covers every such top folder, not only the temp ones.
     func testPrivatePrefixCollapsesForTopFoldersThatSymlinkIntoPrivate() {
-        XCTAssertTrue(tmp.path.hasPrefix("/var/") || tmp.path.hasPrefix("/tmp/"), "fixture assumes the temp folder is under /var or /tmp: \(tmp.path)")
-        XCTAssertEqual(CLI.stableSpelling("/private" + tmp.path + "/out"), tmp.path + "/out")
+        // Literal paths, so the case does not depend on where TMPDIR points on this runner.
+        XCTAssertEqual(CLI.stableSpelling("/private/var/folders/cheapshot-test/out"), "/var/folders/cheapshot-test/out")
         XCTAssertEqual(CLI.stableSpelling("/private/tmp/x.png"), "/tmp/x.png")
         XCTAssertEqual(CLI.stableSpelling("/private/etc/hosts"), "/etc/hosts")
     }
@@ -54,7 +54,11 @@ final class OutPathSpellingTests: XCTestCase {
     /// the long or the short form. This is the row-level agreement `testOutDirSpellingIsTheSameForEveryRow`
     /// checks end to end; here it is pinned without the engine.
     func testStableSpellingIsTheSameForTheShortAndLongSpellingOfOneFolder() throws {
-        let out = tmp.appendingPathComponent("out")
+        // Under /tmp, not NSTemporaryDirectory(): TMPDIR may point outside the folders that
+        // symlink into /private (a CI runner temp under /Users), and the short spelling is the point.
+        let root = URL(fileURLWithPath: "/tmp").appendingPathComponent("cheapshot-outpath-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: root) }
+        let out = root.appendingPathComponent("out")
         try fm.createDirectory(at: out, withIntermediateDirectories: true)
         let long = "/private" + out.path
         XCTAssertEqual(CLI.stableSpelling(long), out.path)
