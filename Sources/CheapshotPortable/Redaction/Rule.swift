@@ -224,6 +224,10 @@ public struct Rule: Sendable {
         let quads = (quadBeforeColon.matches(in: text, range: all) + quadAfterColon.matches(in: text, range: all))
             .map(\.range).filter { isSpacedQuad(ns.substring(with: $0)) }
         guard !quads.isEmpty else { return [] }
+        // Mirrors the two IPV6 rules' own hits (plain matches plus validator; neither rule
+        // uses retryShorter or a capture group). Keep it in step if either rule changes. The
+        // plain list reads the text before the spaced rule's hits are replaced, so any drift
+        // can only take in more, never less.
         let v6 = spacedV6.matches(in: text, range: all).map(\.range).filter { Validators.spacedIPv6(ns.substring(with: $0)) }
             + plainV6.matches(in: text, range: all).map(\.range).filter { Validators.ipv6(ns.substring(with: $0)) }
         // One merge walk over both lists sorted by start (no hit list overlaps itself much;
