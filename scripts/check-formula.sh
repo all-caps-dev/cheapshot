@@ -23,7 +23,7 @@ url_versions_match() {
 }
 # Self-test: a url whose two versions differ must be rejected. Without this, a broken comparison
 # could pass every run that sees only the matching formula in the tree.
-if url_versions_match 'https://github.com/all-caps-dev/cheapshot/releases/download/v1.2.3/cheapshot-v4.5.6-macos.zip'; then
+if url_versions_match '  url "https://github.com/all-caps-dev/cheapshot/releases/download/v1.2.3/cheapshot-v4.5.6-macos.zip"'; then
   echo "formula url version check accepted v1.2.3 and v4.5.6 as matching"; exit 1
 fi
 if url_versions_match '  url "https://github.com/all-caps-dev/cheapshot/releases/download/v1.2.3/cheapshot-v4.5.6-macos.zip" # /download/v1.2.3/cheapshot-v1.2.3-macos.zip"'; then
