@@ -233,7 +233,9 @@ public struct Rule: Sendable {
         for q in qs {
             while k < hs.count, hs[k].location < NSMaxRange(q) { reach = max(reach, NSMaxRange(hs[k])); k += 1 }
             // hs[..<k] all start before q ends; one of them overlaps q when it ends after q starts.
-            if reach > q.location { out.append(q) }
+            // A quad with a colon on both sides comes from both regexes; equal ranges sit
+            // next to each other after the sort, so one check drops the copy.
+            if reach > q.location, out.last != q { out.append(q) }
         }
         return out
     }
