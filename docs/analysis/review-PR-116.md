@@ -1,7 +1,9 @@
 # Advisory review: PR #116, text files in the CLI file lane (CHE-44)
 
 Reviewed commit: `2f6689c1d745106977915ea03ae26353ea06e9c2`, "Read text files as text in the CLI file lane; keep cheapshot_ocr to images and PDFs (CHE-44) (#116)", 2026-12-02 22:33:43 -0500.
-Scope: advisory only. This is not a pre-push-review and it ships nothing. It reads the commit and the tree at origin/main `2f0e9d3` (the base of this review's branch). Line numbers are from `2f6689c` unless marked HEAD (`2f0e9d3`): since the commit, #128 (`616cd65`), #146 (`5df3435`, UTF-16 text with a byte order mark) and #138 (`b6960e0`) changed `Pipeline.swift`, `Runner.swift` and `Options.swift`, and risks and gaps that #146 changed say so. `CHANGELOG.md` is cited at HEAD. Mostly a static read; the file-type and byte-order-mark behaviour quoted in risks 4 and 9 was measured with `cheapshot` built from `2f0e9d3` on macOS.
+Scope: advisory only. This is not a pre-push-review and it ships nothing. It reads the commit and the tree at origin/main `2f0e9d3`, which was main when this review was written; the branch was later rebased onto `81e0e64`, and every "HEAD" below still means `2f0e9d3`, not the branch base. Line numbers are from `2f6689c` unless marked HEAD (`2f0e9d3`): since the commit, #128 (`616cd65`), #146 (`5df3435`, UTF-16 text with a byte order mark) and #138 (`b6960e0`) changed `Pipeline.swift`, `Runner.swift` and `Options.swift`, and risks and gaps that #146 changed say so. `CHANGELOG.md` is cited at HEAD. Mostly a static read; the file-type and byte-order-mark behaviour quoted in risks 4 and 9 was measured with `cheapshot` built from `2f0e9d3` on macOS.
+
+Fixed after `2f0e9d3` (checked at `81e0e64`): #145 (`c015b3b`, CHE-252) refuses a text file over 50 MB before reading it (`Pipeline.textFileLimit`, `Sources/CheapshotCore/Pipeline/Pipeline.swift:767` at `81e0e64`; `CHANGELOG.md:92` at `81e0e64`), which closes risk 1, test gap 6 and follow-up 1 and the huge-file table row. #233 (`ae0dfab`) moved `plugin/.mcp.json:5` and `mcp/package.json:3` to `cheapshot-mcp` 0.1.5, released from a tree that passes `--no-text-files` (`mcp/src/args.ts:57` at `81e0e64`), so the pin gap in risk 8 and follow-up 10 is closed for the plugin; the binary-default point there still stands.
 
 ## Summary
 
@@ -20,14 +22,14 @@ On the second question, how binary, huge and mislabelled files are handled:
 | Text under a `.pdf` name | stays `.pdf` (`Pipeline.swift:524`) | A PDF error, not text (`PipelineTests.swift:491`) |
 | Image under a text name | UTF-8 fails, image decoder succeeds (`Pipeline.swift:563-567`) | An image read, redacted (`PipelineTests.swift:443`) |
 | Text under a text name | `readTextFile` (`Pipeline.swift:580-583`) | Redacted text, or raw with `--raw` |
-| Huge file under a text name | `String(contentsOfFile:)` (`Pipeline.swift:581`) | Fully read into memory, then redacted and tokenized; there is no size cap |
+| Huge file under a text name | `String(contentsOfFile:)` (`Pipeline.swift:581`) | Fully read into memory, then redacted and tokenized; there is no size cap (capped at 50 MB since #145) |
 | Huge file under any other name | the image decoder | Unchanged from main |
 
 So binary and mislabelled files fail closed; the one case that is not refused is a huge text file, which is read whole.
 
 ## Correctness risks
 
-1. **The text reader has no size cap.** `readTextFile` uses `String(contentsOfFile:encoding:.utf8)` (`Sources/CheapshotCore/Pipeline/Pipeline.swift:581`), which loads the whole file, then `readText` runs the full rule set over it (`Pipeline.swift:172-176`) and `Tokens.text` counts it. Before this PR a text file named in the file lane went to the image decoder and failed fast; now a `.txt`, `.md`, `.json` or source file of any size is materialized in full. A multi-GB log costs full memory plus a full regex pass, and the Cookie reading is noted as quadratic in `CHANGELOG.md:23`. This is a resource risk, not a redaction leak. Fail-closed would be a byte cap with a clear error.
+1. **The text reader has no size cap (fixed since by #145, see top).** `readTextFile` uses `String(contentsOfFile:encoding:.utf8)` (`Sources/CheapshotCore/Pipeline/Pipeline.swift:581`), which loads the whole file, then `readText` runs the full rule set over it (`Pipeline.swift:172-176`) and `Tokens.text` counts it. Before this PR a text file named in the file lane went to the image decoder and failed fast; now a `.txt`, `.md`, `.json` or source file of any size is materialized in full. A multi-GB log costs full memory plus a full regex pass, and the Cookie reading is noted as quadratic in `CHANGELOG.md:23`. This is a resource risk, not a redaction leak. Fail-closed would be a byte cap with a clear error.
 
 2. **The MCP's text-shape check only runs when the flag was dropped.** `runCheapshot` guards the check with `args.includes(NO_TEXT_FILES) && !current.includes(NO_TEXT_FILES)` (`mcp/src/run.ts:36`). A binary that accepts `--no-text-files` but ignores it, a future bug, would return a text result to the model unchecked, because the check is gated on the drop rather than on the result. `textShapedFiles` (`mcp/src/run.ts:49-59`) is cheap and an image, PDF or error entry is never text-shaped, so running it on every ocr result would close that hole at no cost. Current binaries are correct; this is a latent gap.
 
@@ -57,7 +59,7 @@ So binary and mislabelled files fail closed; the one case that is not refused is
 
 5. **No test for `--stats` on a text-only run's token figures.** `testStatsNounForTextAndMixedRuns` (`Tests/CheapshotCLITests/RunnerTests.swift:169`) checks the noun only, and `testStatsSavingsLeaveTextFilesOut` (`RunnerTests.swift:186`) checks that a mixed run equals an image-alone run. Neither asserts what a text-only `--stats` line says about text tokens, which is where risk 6 shows.
 
-6. **No test for a huge text file.** Nothing pins the absence of a cap (`Sources/CheapshotCore/Pipeline/Pipeline.swift:581`), so a later cap, or a regression that loads a multi-GB file, is invisible.
+6. **No test for a huge text file (moot since #145, see top).** Nothing pins the absence of a cap (`Sources/CheapshotCore/Pipeline/Pipeline.swift:581`), so a later cap, or a regression that loads a multi-GB file, is invisible.
 
 7. **No test for a valid UTF-16 text file at merge.** `testTextThatIsNotUTF8IsAnError` (`Tests/CheapshotCoreTests/PipelineTests.swift:481`) uses invalid bytes, not a UTF-16 file. #146 added the UTF-16 cases (HEAD `PipelineTests.swift:493-554`); a UTF-8 byte order mark is still not pinned.
 
@@ -69,7 +71,7 @@ So binary and mislabelled files fail closed; the one case that is not refused is
 
 ## Follow-ups
 
-1. **Add a size cap to the text reader**, or document that a huge text file is read whole. Refuse over the cap with a clear error rather than truncating, so a person can use `--text` or a smaller input.
+1. **Add a size cap to the text reader** (done since by #145, see top), or document that a huge text file is read whole. Refuse over the cap with a clear error rather than truncating, so a person can use `--text` or a smaller input.
 2. **Run `textShapedFiles` on every ocr result, not only after a drop** (`mcp/src/run.ts:36`), so a binary that accepts the flag but ignores it cannot return text.
 3. **Consider a per-entry refusal in the MCP** (`mcp/src/run.ts:40`) so a mixed run keeps its image text instead of losing all stdout.
 4. **Add the missing UTI tests** (`.json`, `.yaml`, `.log`, `.csv`, `.swift`, `.ts`) and correct `CHANGELOG.md:28` and `site/src/content/docs/use.md:51-55` if any claimed extension is not text on the supported macOS.
@@ -84,4 +86,4 @@ So binary and mislabelled files fail closed; the one case that is not refused is
 
 sound with follow-ups.
 
-No text file is read unredacted unless a person passes `--raw`, and the new MCP never reads text at all. Binary and mislabelled files fail closed, and no existing redaction path is narrowed: the change can only add redacted text where main returned an error, plus the deliberate `--raw` exception. The follow-ups are the missing size cap, the MCP shape-check gating, the unverified UTI claims, the `--stats` reporting gap, and the release coordination that makes the MCP guard real. None of them leaks text or under-redacts today; the version skew in risk 8 is a scope widening for an old MCP with a new binary, not a redaction defect.
+No text file is read unredacted unless a person passes `--raw`, and the new MCP never reads text at all. Binary and mislabelled files fail closed, and no existing redaction path is narrowed: the change can only add redacted text where main returned an error, plus the deliberate `--raw` exception. The follow-ups are the missing size cap (since added by #145), the MCP shape-check gating, the unverified UTI claims, the `--stats` reporting gap, and the release coordination that makes the MCP guard real. None of them leaks text or under-redacts today; the version skew in risk 8 is a scope widening for an old MCP with a new binary, not a redaction defect.
