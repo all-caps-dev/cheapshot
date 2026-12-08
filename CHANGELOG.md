@@ -19,6 +19,7 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 ### Fixed
 
 - A read whose first OCR pass throws a Vision error after a cold start (3 s or more, such as `CRImageReaderError` error 1 at about 25 s) retries that pass once inside the same read budget instead of failing (CHE-653). A warm error, a timeout and a spent budget still fail the read at once, and a second throw fails it; a read runs at most three passes.
+- A FIFO or socket can no longer hang a read (CHE-355). The text lane opened a path after checking it with stat, so a path swapped to a FIFO in between blocked in open; it now opens without blocking, checks that descriptor with fstat and reads from it. The image lane (what `--no-text-files` and cheapshot-mcp use for a text-named file) now refuses a FIFO or socket the same way, and decodes a regular file through the checked descriptor.
 
 ## 0.7.0 (2026-12-08)
 
