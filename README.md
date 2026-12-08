@@ -50,7 +50,7 @@ cat notes.txt | cheapshot --text - # redact text, no OCR
 cheapshot --clipboard              # the copied image or file, always redacted; never clipboard text
 ```
 
-Exit codes: 0 ok, 1 an input failed (its `--json` entry carries `"error"`), 2 usage error, 3 (`--clipboard` blank after a retry, likely a cold start, so try again; `redact` when a copy is refused). An empty or unreadable `--newest` or `--cleanshot` folder is an input failure: exit 1, and the message names the folder. Beside `--json`: `--raw` turns redaction off, `--stats` prints token savings, `--min-conf` sets the confidence floor (default 0.3), `--no-ledger` skips the ledger line, and `--no-text-files` sends text names to the image decoder (the MCP server passes it). `cheapshot mask <image> [--out <file.png>]` writes a masked PNG copy and allows only that copy for five minutes.
+Exit codes: 0 ok, 1 an input failed (its `--json` entry carries `"error"`), 2 usage error, 3 (`--clipboard` blank after a retry, likely a cold start, so try again; `redact` when a copy is refused; `warm` when the Vision warm-up fails). An empty or unreadable `--newest` or `--cleanshot` folder is an input failure: exit 1, and the message names the folder. Beside `--json`: `--raw` turns redaction off, `--stats` prints token savings, `--min-conf` sets the confidence floor (default 0.3), `--no-ledger` skips the ledger line, and `--no-text-files` sends text names to the image decoder (the MCP server passes it). `cheapshot mask <image> [--out <file.png>]` writes a masked PNG copy and allows only that copy for five minutes.
 
 ## Redaction
 

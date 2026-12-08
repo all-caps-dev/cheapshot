@@ -24,7 +24,8 @@ url_versions_match() {
 if url_versions_match 'https://github.com/all-caps-dev/cheapshot/releases/download/v1.2.3/cheapshot-v4.5.6-macos.zip'; then
   echo "formula url version check accepted v1.2.3 and v4.5.6 as matching"; exit 1
 fi
-url="$(grep -E '^  url "' "$f" | head -n 1)"
+url="$(grep -E '^[[:space:]]*url "' "$f" | head -n 1)"
+[ -n "$url" ] || { echo "formula has no url line"; exit 1; }
 if ! url_versions_match "$url"; then
   echo "formula url has two different versions"; exit 1
 fi
