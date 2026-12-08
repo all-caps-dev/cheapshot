@@ -57,18 +57,21 @@ final class PDFPageRangeEdgeTests: XCTestCase {
     /// G1: a zero-page PDF still fails closed, naming the file. The `guard count > 0` message
     /// ("has no pages") is not reachable through `pages` on this platform: CoreGraphics refuses
     /// a zero-page document at open (`PDFDocument(url:)` returns nil), so the read stops at the
-    /// open guard instead. The test asserts that current message, and the nil open it comes from,
-    /// so a platform that starts opening zero-page documents shows up as a change here.
+    /// open guard instead. The test accepts either message, so a platform that starts opening
+    /// zero-page documents still passes while it fails closed. `guard count > 0` stays uncovered.
     func testPDFWithNoPagesThrows() throws {
-        // Control: the same hand-built bytes with one page open, so the nil below is the page
+        // Control: the same hand-built bytes with one page open, so the refusal below is the page
         // count, not a malformed file.
         let control = try makeHandBuiltPDF(name: "one-page.pdf", onePage: true)
         XCTAssertEqual(PDFDocument(url: control)?.pageCount, 1, "the hand-built fixture must be a valid PDF")
         let url = try makeHandBuiltPDF()
-        XCTAssertNil(PDFDocument(url: url), "a zero-page file is refused at open, before the zero-page guard")
+        // The safety property is "throws and names the file". Either guard meets it: the open guard
+        // on this platform, or `guard count > 0` on one that opens zero-page documents.
         XCTAssertThrowsError(try PDFSource.pages(of: url, range: nil, minConfidence: 0.3)) { error in
-            XCTAssertTrue("\(error)".contains("cannot open PDF"), "\(error)")
-            XCTAssertTrue("\(error)".contains("no-pages.pdf"), "\(error)")
+            let message = "\(error)"
+            XCTAssertTrue(message.contains("cannot open PDF") || message.contains("has no pages"), message)
+            XCTAssertTrue(message.contains("no-pages.pdf"), message)
+            print("zero-page PDF refused by: \(message.contains("has no pages") ? "count > 0 guard" : "open guard")")
         }
     }
 

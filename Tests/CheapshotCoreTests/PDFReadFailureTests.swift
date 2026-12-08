@@ -47,11 +47,17 @@ final class PDFReadFailureTests: XCTestCase {
             guard !box.width.isFinite || box.width > 16_384 else { continue }
             // Any kept box over the 16,384 pt cap must be refused by pixelSize itself, so a raised
             // or broken cap fails here instead of skipping the fixture.
-            withExtendedLifetime(doc) {
-                XCTAssertNil(PDFSource.pixelSize(page), "kept media box \(box) is over the cap")
-            }
+            let size = withExtendedLifetime(doc) { PDFSource.pixelSize(page) }
+            XCTAssertNil(size, "kept media box \(box) is over the cap")
+            // A broken cap stops here: the read below would allocate a huge bitmap.
+            guard size == nil else { continue }
             kept = box.width
-            XCTAssertThrowsError(try PDFSource.pages(of: url, range: nil, minConfidence: 0.3),
+            // The internal overload with a reader that fails the test, so this can never reach Vision.
+            XCTAssertThrowsError(try PDFSource.pages(of: url, range: nil, minConfidence: 0.3,
+                                                     ocr: { (_: CGImage, _: Float) throws -> OCR.CheckedLayout in
+                                                         XCTFail("the absurd page reached OCR")
+                                                         throw Boom()
+                                                     }),
                                  "kept media box \(box) must fail the document read") { error in
                 XCTAssertTrue("\(error)".contains("media box too large or invalid"), "\(error)")
             }

@@ -29,7 +29,7 @@ final class PDFHashRotationTests: XCTestCase {
     /// 270, so the negative arithmetic is defensive on this path; the kept value is recorded in
     /// every failure message, because the pin is the behaviour on main, not the number the fixture
     /// asked for. The test below drives a page that really reports -90.
-    func testNegativeRotationIsNormalised() throws {
+    func testRotationSetToMinus90IsStoredAndSizedAs270() throws {
         let url = try makePDF(media: CGRect(x: 0, y: 0, width: 612, height: 792), name: "negative-rotation.pdf")
         let doc = try XCTUnwrap(PDFDocument(url: url))
         let page = try XCTUnwrap(doc.page(at: 0))
