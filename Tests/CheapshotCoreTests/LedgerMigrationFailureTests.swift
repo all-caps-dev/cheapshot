@@ -9,6 +9,7 @@ import Musl
 /// CHE-672: closes items 3, 4 and 5 under "Not covered" in docs/analysis/test-gaps-ledger.md.
 /// Each test makes one step of `migrate` fail and asserts the import throws before the migration
 /// marker is written, so a failed run never locks the TSV directory out of a later rerun.
+/// In the macOS-only CheapshotCoreTests target: it needs POSIX permissions, so it skips on Windows and could not meet a windows-core floor.
 final class LedgerMigrationFailureTests: XCTestCase {
     var tmp: URL!
     var tsv: URL!

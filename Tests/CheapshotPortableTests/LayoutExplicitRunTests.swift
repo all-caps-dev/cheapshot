@@ -32,14 +32,25 @@ final class LayoutExplicitRunTests: XCTestCase {
                        "the valid run lost its 4-cell indent (32 px at 8 px per cell)")
     }
 
-    // Item 2: Layout.render skips a run with no evidence at all (Layout.swift:358-359). A run
-    // holding only a line too short to measure, with no measured cell and no positive box
-    // width, has no voter even after the cellWidth fallback, so it is not rendered as code.
+    // Item 2: Layout.render skips a run with no evidence at all (Layout.swift:358-359). Each case
+    // is a run whose only line has no voter even after the cellWidth fallback, so it is not
+    // rendered as code. One case per nil arm of Layout.cellWidth (Layout.swift:91 and :93).
     func testRunWithNoEvidenceIsSkipped() {
+        // Too short to measure: 3 characters, under Layout.minimumVotingChars (4).
         let short = OCRLine(text: "abc", bbox: CGRect(x: 0, y: 0, width: 0, height: 16), confidence: 0.9)
         let r = Layout.render([short], runs: [0..<1])
         XCTAssertEqual(r.map(\.text), ["abc"], "a run with no evidence indented its only line")
         XCTAssertEqual(r.map(\.fenced), [false], "a run with no evidence fenced its only line")
+    }
+
+    // Long enough to vote, but no measured cell and a zero-width box: the bbox.width > 0 guard
+    // (Layout.swift:93) is the only thing that keeps it from voting.
+    func testRunWithZeroWidthBoxIsSkipped() {
+        let flat = OCRLine(text: "abcd", bbox: CGRect(x: 0, y: 0, width: 0, height: 16), confidence: 0.9)
+        XCTAssertNil(Layout.cellWidth(flat), "a zero-width box must give no cell width")
+        let r = Layout.render([flat], runs: [0..<1])
+        XCTAssertEqual(r.map(\.text), ["abcd"], "a zero-width run indented its only line")
+        XCTAssertEqual(r.map(\.fenced), [false], "a zero-width run fenced its only line")
     }
 
     // Item 3: Layout.cellWidth falls back to the box width over the character count when the
