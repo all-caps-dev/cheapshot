@@ -45,9 +45,9 @@ The second focus question, is the under-half threshold tested at its edges: yes,
 
 7. **No test that a spent re-run refuses a later under-half read at once.** `testABlankFirstReadSpendsTheOncePerCallReRun` (`MaskRereadTests.swift:323-326`) covers the all-empty path. The CHE-209 path, where the first read spends `rerunLeft` and a later round's under-half re-read is refused with no second re-run (`Masker.swift:858`), is not pinned.
 
-9. **No test that a refused re-read's fresh box survives the re-run (risk 8).** Nothing stubs a `.reread` round whose first read brings back under half the lines but holds a flagged line, then a re-run that brings back half or more and drops that line, and checks the box is painted.
-
 8. **The property test does not probe the exact-half boundary.** `testTheReReadRuleIsStrictlyStricterThanMains` (`MaskRereadTests.swift:506-531`) asserts only that the re-read rule is a superset of main's, over random rects. It never builds a read that brings back exactly half, and its random boxes are not realistic line and word shapes.
+
+9. **No test that a refused re-read's fresh box survives the re-run (risk 8).** Nothing stubs a `.reread` round whose first read brings back under half the lines but holds a flagged line, then a re-run that brings back half or more and drops that line, and checks the box is painted.
 
 ## Follow-ups
 
@@ -59,10 +59,10 @@ The second focus question, is the under-half threshold tested at its edges: yes,
 
 4. **Fix the refusal wording for a partial read (`Masker.swift:719`).** Say "blank or missing most of the unpainted lines", or add a second message for the partial case.
 
-5. **Keep a refused read's fresh boxes (risk 8, `Masker.swift:859-861`).** Merge the fresh boxes from the refused read into the re-run's result, or add them to `seen`, rather than dropping them, with the gap 9 test first. This is a source change; whether later PRs on main changed this path is not covered here. Apart from it, the follow-ups are tests, wording and a policy decision; the one input-handling gap in the threshold, non-finite seen rects leaving the denominator (risk 7), was inherited from CHE-64 and is fixed on main.
+5. **Keep a refused read's fresh boxes (risk 8, `Masker.swift:859-861`).** Merge the fresh boxes from the refused read into the re-run's result, or add them to `seen`, rather than dropping them, with the gap 9 test first. This is a source change, and it is against current main: on origin/main `82cee51` (checked 2026-12-08) `confirmedPasses` still returns only the re-run (`let again = ...` / `guard provesNothing(again) else { return again }`, `Masker.swift:967-968` at `82cee51`), `settle` still adds only `bboxes(sets)` to `seen` (`Masker.swift:1082` at `82cee51`) and returns when nothing is fresh (`Masker.swift:1104` at `82cee51`). CHE-353's `+ missed` term (`Masker.swift:936` at `82cee51`) makes the share check stricter, not looser, so the path is live on main. It likely needs its own card. Apart from it, the follow-ups are tests, wording and a policy decision; the one input-handling gap in the threshold, non-finite seen rects leaving the denominator (risk 7), was inherited from CHE-64 and is fixed on main.
 
 ## Verdict
 
 needs a fix (correctness risk 8); the other risks are follow-ups.
 
-For any one read, the rule never trusts what main's rule refused: the all-empty check runs first at every site (`Masker.swift:827`) and the property test pins it (`MaskRereadTests.swift:506-531`). Across a whole run it does not hold: a refused partial re-read's fresh boxes are dropped when the re-run replaces it, so a flagged line main would paint can be written unpainted (risk 8, `Masker.swift:859-861, 988`). The threshold is tested at one, two, three, four and five distinct lines, including the exact-half cases at two and four. A re-read can still be accepted with unpainted lines missing, by design at exactly half and above, and that residual is documented. The other follow-ups are edge tests, the banded-set hole and the refusal wording.
+For any one read, the rule never trusts what main's rule refused: the all-empty check runs first at every site (`Masker.swift:827`) and the property test pins it (`MaskRereadTests.swift:506-531`). Across a whole run it does not hold: a refused partial re-read's fresh boxes are dropped when the re-run replaces it, so a flagged line main would paint can be written unpainted (risk 8, `Masker.swift:859-861, 988`). The path is still live on origin/main `82cee51` (`Masker.swift:967-968, 1082, 1104` at `82cee51`), so follow-up 5 is a fix against current main, not cleanup. The threshold is tested at one, two, three, four and five distinct lines, including the exact-half cases at two and four. A re-read can still be accepted with unpainted lines missing, by design at exactly half and above, and that residual is documented. The other follow-ups are edge tests, the banded-set hole and the refusal wording.
