@@ -1,7 +1,7 @@
 # Advisory review: PR #132, Tokens edge pins (CHE-156)
 
 Reviewed commit: `e3b0681206780c39aac618c9b1bb0368cc196282`, "tests: pin Tokens edge cases: non-positive sizes, downscale, half rounding, graphemes (CHE-156) (#132)", 2026-12-03.
-Scope: advisory only. This is not a pre-push-review and it ships nothing. It reads the commit and the tree at origin/main `2f0e9d3` (the base of this review's branch). `git diff e3b0681 2f0e9d3` is empty for `Sources/CheapshotPortable/Tokens.swift`, `Tests/CheapshotPortableTests/TokensEdgeTests.swift` and `Tests/CheapshotPortableTests/TokensTests.swift`, so the line numbers below hold at both commits. It is a static read: no build or test was run for it, and every expected value below was recomputed by hand from `Tokens.swift`.
+Scope: advisory only. This is not a pre-push-review and it ships nothing. It reads the commit and the tree at the pinned commit `2f0e9d37` (CHE-272, #150), and every `file:line` citation below is to that commit. `git diff e3b0681 2f0e9d3` is empty for `Sources/CheapshotPortable/Tokens.swift`, `Tests/CheapshotPortableTests/TokensEdgeTests.swift` and `Tests/CheapshotPortableTests/TokensTests.swift`, and those three files are also unchanged at `81e0e645`, so citations into them hold on current main too. `.github/workflows/ci.yml` and `scripts/check-redact-portable-tests.sh` have changed since `2f0e9d37`: at `81e0e645` the macOS full-suite run is `ci.yml:63`, the Windows non-gating step with `TokensEdgeTests` in its filter is `ci.yml:229-230`, and the script no longer has a fixed class list but reads its suites and floors from the files in `scripts/test-floors/redact-portable/` (`scripts/check-redact-portable-tests.sh:5-7`, `:30`). It is a static read: no build or test was run for it, and every expected value below was recomputed by hand from `Tokens.swift`.
 
 ## Summary
 
@@ -37,15 +37,15 @@ The weakness is coverage, not accuracy. The file header claims guard rails so "a
 
 5. **Very large dimensions.** `TokensEdgeTests.swift:11-36` never exceeds 3000. `Tokens.image(width: Int.max, height: Int.max)` (3278) and `Tokens.image(width: Int.max, height: 1)` (0) are unpinned, so the overflow-safety of the `Double` route at `Tokens.swift:7-10` has no test.
 
-6. **Text fractions of .75 and halves above 2.5.** `TokensEdgeTests.swift:45`, `:47`, `:48` and `:51` pin 1.25, 1.5, 3.0 and 2.5; no .75 fraction and no half above 2.5 is pinned. Seven characters (1.75, so 2), eleven (2.75, so 3) and fourteen (3.5, so 4) are unpinned, and the exact 1.0 case at four characters is unpinned too (`TokensEdgeTests.swift:43` covers three characters, `Tokens.swift:14`).
+6. **A discriminating .75 fraction and halves above 2.5.** `TokensEdgeTests.swift:45`, `:47`, `:48` and `:51` pin 1.25, 1.5, 3.0 and 2.5. The only .75 pin is `Tokens.text("abc")` at `TokensEdgeTests.swift:43`, and the floor of one at `Tokens.swift:14` hides it: truncation would give 0, raised to 1. The exact 1.0 case is already pinned by the four-grapheme `"cafe\u{301}"` at `TokensEdgeTests.swift:56` (risk 5). No half above 2.5 is pinned. Seven characters (1.75, so 2, against 1 if truncated), eleven (2.75, so 3) and fourteen (3.5, so 4) are unpinned.
 
 7. **Text at 0.5 is unpinned by construction.** Two characters give 0.5, and `Tokens.swift:14` floors at 1, so `Tokens.text("12")` returns 1 whether 0.5 rounds up or down. The pins at `TokensEdgeTests.swift:41-45` do not include a two-character string, and the lowest discriminating text pin is 1.5 at `TokensEdgeTests.swift:47`. This is a real limit of the floor, not a missing fixture that could distinguish the modes.
 
 8. **Grapheme shapes.** Beyond the combining acute and the ZWJ family at `TokensEdgeTests.swift:56-69`, no pin covers a flag (two regional indicators), a skin-tone modifier, a keycap sequence, a combining-mark-only string, or the 4-grapheme/8-scalar case that would fail under scalar counting (`Tokens.swift:14`).
 
-9. **On Windows the file runs but does not gate.** At the merge, the Windows filter left `TokensEdgeTests` out, so it compiled there but never ran. `2f0e9d3` (CHE-272, #150) added it to the filter at `.github/workflows/ci.yml:172`, but that step is `continue-on-error: true` (`.github/workflows/ci.yml:170-171`), so a red pin on Windows does not fail the job. The macOS job runs it in the full suite at `.github/workflows/ci.yml:58` and does gate.
+9. **On Windows the file runs but does not gate.** At the merge, the Windows filter left `TokensEdgeTests` out, so it compiled there but never ran. `2f0e9d3` (CHE-272, #150) added it to the filter at `.github/workflows/ci.yml:172`, but that step is `continue-on-error: true` (`.github/workflows/ci.yml:171`; on current main `ci.yml:229-230`), so a red pin on Windows does not fail the job. The macOS job runs it in the full suite at `.github/workflows/ci.yml:58` (on current main `ci.yml:63`) and does gate.
 
-10. **No suite floor protects the file.** `scripts/check-redact-portable-tests.sh:12` filters a fixed class list that does not include `TokensEdgeTests`, and `.github/workflows/ci.yml:58` runs the whole suite without a count. If the file is deleted or renamed, CI stays green and the guard rails are gone with no red step.
+10. **No suite floor protects the file.** At `2f0e9d37`, `scripts/check-redact-portable-tests.sh:12` filters a fixed class list that does not include `TokensEdgeTests`, and `.github/workflows/ci.yml:58` runs the whole suite without a count. On current main the script reads its suites from `scripts/test-floors/redact-portable/` and macOS calls it with `--log` (`ci.yml:68`); there is no floor file for `TokensEdgeTests`, so the gap stands. If the file is deleted or renamed, CI stays green and the guard rails are gone with no red step.
 
 ## Follow-ups
 
@@ -57,7 +57,7 @@ The weakness is coverage, not accuracy. The file header claims guard rails so "a
 
 4. **Pin the fractional short edge before any integer rewrite.** If `Tokens.image` is ever rewritten to integer math, `Tokens.image(width: 5000, height: 999)` (655 today, 654 if the short edge is rounded to an integer) is the case that separates the two, and no current pin does (`Tokens.swift:8-10`).
 
-5. **Keep the file in a suite floor or an explicit filter.** A deleted `TokensEdgeTests.swift` leaves CI green today (`scripts/check-redact-portable-tests.sh:12`), which defeats the purpose of a guard rail.
+5. **Give the file a suite floor.** A deleted `TokensEdgeTests.swift` leaves CI green today (gap 10), which defeats the purpose of a guard rail. On current main there is no class list to add it to: the floors are one file per suite in `scripts/test-floors/redact-portable/`, which is scoped to the redact suites, so the fix is either a floor file there (stretching that scope) or a separate floor set for the token and layout suites.
 
 ## Verdict
 
