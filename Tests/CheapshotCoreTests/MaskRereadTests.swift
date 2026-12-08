@@ -835,6 +835,89 @@ final class MaskRereadTests: XCTestCase {
         XCTAssertTrue(Masker.blankRereadRefusal.contains("nothing was written"))
         XCTAssertTrue(Masker.blankRereadRefusal.contains("a person can approve the original from a terminal"))
     }
+
+    // MARK: - CHE-726: a refused re-read's boxes are kept
+
+    private func lateScript(_ late: OCRLine, extra: [OCRLine] = []) -> (script: MaskDifferentialTests.Script, image: CGImage) {
+        var script = MaskDifferentialTests.Script(lines: [prose(MaskDifferentialTests.mail, row: 0), prose("alpha words", row: 1),
+                                                          prose("bravo words", row: 2)] + extra)
+        script.phantom = late
+        script.phantomHome = script.lines[0].bbox
+        return (script, MaskDifferentialTests.canvas(for: script.lines + [late]))
+    }
+    private var cleanTail: [OCRLine] { [prose("charlie words", row: 3), prose("delta words", row: 4)] }
+
+    func testARefusedReReadsFlaggedLineIsStillPainted() throws {
+        let late = prose(MaskDifferentialTests.password, row: 5, x: 300)
+        let (script, image) = lateScript(late, extra: cleanTail)
+        let calls = MaskDifferentialTests.Calls(), mainCalls = MaskDifferentialTests.Calls()
+        calls.keep = [1: { $0.minY < 60 || $0.minY > 150 }, 2: { $0.minY < 90 }]
+        mainCalls.keep = calls.keep
+        let result = try Masker.mask(image, redactor: Redactor(), minConfidence: Self.floor, ocr: MaskDifferentialTests.counted(script.ocr, calls))
+        let main = try MaskerMainCE8487D.mask(image, redactor: Redactor(), minConfidence: Self.floor,
+                                              ocr: MaskDifferentialTests.counted(script.ocr, mainCalls))
+        XCTAssertTrue(main.boxes.contains(MaskBox(rect: late.bbox, reason: .redacted)), "main paints it: \(main.boxes)")
+        XCTAssertTrue(result.boxes.contains(MaskBox(rect: late.bbox, reason: .redacted)), "\(result.boxes)")
+        XCTAssertTrue(script.pixels.isBlack(result.image, at: late.bbox))
+        XCTAssertEqual(MaskDifferentialTests.losses(main: main.boxes, branch: result.boxes), 0)
+        XCTAssertEqual(result.rounds, 2)
+        XCTAssertEqual([calls.checked, calls.layout, calls.plain, calls.floor], [1, 4, 8, 0])
+    }
+
+    func testARefusedReReadWithAFlaggedLineStillThrowsWhenTheReRunIsRefused() throws {
+        let late = prose(MaskDifferentialTests.password, row: 5, x: 300)
+        let (script, image) = lateScript(late, extra: cleanTail)
+        let calls = MaskDifferentialTests.Calls()
+        calls.keep = [1: { $0.minY < 60 || $0.minY > 150 }, 2: { $0.minY < 60 || $0.minY > 150 }]
+        assertUnconfirmed(Masker.blankRereadRefusal) {
+            try Masker.mask(image, redactor: Redactor(), minConfidence: Self.floor, ocr: MaskDifferentialTests.counted(script.ocr, calls))
+        }
+        XCTAssertEqual(calls.layout, 3)
+    }
+
+    func testARefusedReReadsLinesJoinSeen() throws {
+        let late = prose("late words", row: 5, x: 300)
+        let (script, image) = lateScript(late, extra: [prose("faint words", row: 3, confidence: 0.1)])
+        let calls = MaskDifferentialTests.Calls()
+        calls.keep = [0: { $0.minY < 90 }, 1: { $0.minY > 150 },
+                      2: { (30..<60).contains($0.minY) || (90..<120).contains($0.minY) }, 3: { (30..<60).contains($0.minY) }]
+        assertUnconfirmed(Masker.blankRereadRefusal) {
+            try Masker.mask(image, redactor: Redactor(), minConfidence: Self.floor, ocr: MaskDifferentialTests.counted(script.ocr, calls))
+        }
+        XCTAssertEqual(calls.layout, 4)
+    }
+
+    /// CHE-726: a clean line only the refused read saw must not help a later partial read reach
+    /// half. Round 1's read (set 1) holds only `late`, so it is refused; its re-run (set 2) brings
+    /// back two of three and paints the faint line. Round 2's read (set 3) brings back `alpha` and
+    /// `late`: one of three against the lines the trusted reads saw (refused, the re-run is
+    /// spent), two of four once `late` counts. The stricter answer wins, as on 0.7.0.
+    func testARefusedReReadsCleanLineDoesNotLoosenALaterShare() throws {
+        let late = prose("late words", row: 5, x: 300)
+        let (script, image) = lateScript(late, extra: [prose("charlie words", row: 3), prose("faint words", row: 4, confidence: 0.1)])
+        let calls = MaskDifferentialTests.Calls()
+        calls.keep = [0: { $0.minY < 120 }, 1: { $0.minY > 150 },
+                      2: { (30..<90).contains($0.minY) || (120..<150).contains($0.minY) },
+                      3: { (30..<60).contains($0.minY) || $0.minY > 150 }]
+        assertUnconfirmed(Masker.blankRereadRefusal) {
+            try Masker.mask(image, redactor: Redactor(), minConfidence: Self.floor, ocr: MaskDifferentialTests.counted(script.ocr, calls))
+        }
+        XCTAssertEqual([calls.checked, calls.layout, calls.plain, calls.floor], [1, 4, 8, 0],
+                       "the first read, the refused read, its re-run, round 2's read; no floor read")
+    }
+
+    func testARefusedReReadsUnderFloorLineBuysTheFloorRead() throws {
+        let mailBox = prose(MaskDifferentialTests.mail, row: 0).bbox
+        let faint = OCRLine(text: "zz zzz zz", bbox: mailBox.insetBy(dx: 2, dy: 2), confidence: 0.1, cellWidth: 9, cellVariation: 0.5)
+        let (script, image) = lateScript(faint, extra: cleanTail)
+        let calls = MaskDifferentialTests.Calls()
+        calls.keep = [1: { $0.minY < 60 }, 2: { (30..<90).contains($0.minY) }]
+        let result = try Masker.mask(image, redactor: Redactor(), minConfidence: Self.floor, ocr: MaskDifferentialTests.counted(script.ocr, calls))
+        XCTAssertEqual(result.rounds, 1)
+        XCTAssertEqual(result.boxes.count, 1)
+        XCTAssertEqual([calls.layout, calls.floor], [3, 1])
+    }
+
     // MARK: - Unread boxes (CHE-71, CS-48)
 
     /// A box Vision found and could not read (empty text, confidence 0, `OCR.observationLine`)
