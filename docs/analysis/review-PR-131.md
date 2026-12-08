@@ -1,6 +1,6 @@
 # Review: PR #131 tests pin Ledger and TSV migration behavior
 
-Advisory review of merged PR #131, squash commit `9736bba`. The commit adds 280 lines of tests in three files and changes no production code. **Pinned commit: every line number in this doc is from `2f0e9d3` (#150), the main this review was written against**; check them with `git show 2f0e9d3:<path>`. At that commit the three test files are unchanged from `9736bba`, `LedgerMigration.swift` is unchanged too, and `Ledger.swift` already has the `via` field from #128. Two later PRs rewrote `LedgerMigration.swift` and close several items below: see "Status since 2f0e9d3". The classes hold 17 tests (6, 8 and 3). It is a static read: no build or test was run for it.
+Advisory review of merged PR #131, squash commit `9736bba`. The commit adds 280 lines of tests in three files and changes no production code. **Pinned commit: every line number in this doc is from `2f0e9d3` (#150), the main this review was written against**; check them with `git show 2f0e9d3:<path>`. Short names used below: `LedgerMigration.swift` and `Ledger.swift` are under `Sources/CheapshotPortable/Ledger/`, `Runner.swift` is `Sources/CheapshotCLI/Runner.swift`, and every test file is under `Tests/CheapshotPortableTests/`. At that commit the three test files are unchanged from `9736bba`, `LedgerMigration.swift` is unchanged too, and `Ledger.swift` already has the `via` field from #128 (it and `Runner.swift` changed between the two commits; `git show --stat 9736bba` lists only the three test files). Two later PRs rewrote `LedgerMigration.swift` and close several items below: see "Status since 2f0e9d3". The classes hold 17 tests (6, 8 and 3). It is a static read: no build or test was run for it.
 
 ## Summary
 
@@ -13,8 +13,8 @@ The commit adds three test classes:
 Focus question 1, temporary files only: yes.
 
 - Each class builds its root as `NSTemporaryDirectory()` plus a UUID suffix and removes it in `tearDownWithError`: `LedgerEdgeCaseTests.swift:10-14` and `LedgerMigrationOrderTests.swift:15-18`, `:30`. `LedgerEntryCodingTests` uses no filesystem at all; its encoder and decoder work in memory (`LedgerEntryCodingTests.swift:13`, `:36`, `:74`).
-- Every ledger is constructed with `Ledger(at:)` pointed under that temp root: `LedgerEdgeCaseTests.swift:22`, `:46`, `:58`, `:68`; `LedgerMigrationOrderTests.swift:32`. No test builds the default location, so nothing touches `~/Library/Application Support/cheapshot`.
-- The only home-shaped assertion is a pure return value from `resolveURL` with home `"/h"` (`LedgerEdgeCaseTests.swift:34-37`), which creates nothing.
+- Every ledger is constructed with `Ledger(at:)` pointed under that temp root: `LedgerEdgeCaseTests.swift:22`, `:46`, `:58`, `:68`; `LedgerMigrationOrderTests.swift:32`. Every `migrate` call passes a directory under the same root (`LedgerMigrationOrderTests.swift:36`, `:68`, `:79`, `:97`). No test builds the default location, so nothing touches `~/Library/Application Support/cheapshot`.
+- The only home-shaped assertion is a pure return value from `resolveURL` with home `"/h"` (`LedgerEdgeCaseTests.swift:34-37`); `resolveURL` only builds a URL and touches no file (`Ledger.swift:155-162`).
 - The marker is asserted beside the ledger under the temp root and absent from the TSV directory (`LedgerMigrationOrderTests.swift:82-85`). The atomic writes used for fixtures land in the same temp directory.
 
 Focus question 2, unpinned migration orders:
@@ -40,7 +40,7 @@ Focus question 2, unpinned migration orders:
 3. Marker from a different directory. `LedgerMigrationOrderTests.swift:94-98` re-runs the same directory. The cross-directory no-op implied by `LedgerMigration.swift:17` and `:32` is untested.
 4. Corrupt marker. No test writes an empty or truncated `migrated-tsv.json`; `LedgerMigration.swift:17` treats mere existence as "already migrated".
 5. Negative stored `saved` on decode. `LedgerEntryCodingTests.swift:40-46` pins 99 only. A negative or oversized stored value is accepted by `Ledger.swift:42-48` and summed by `:219`, untested.
-6. Timestamp parse leniency. `LedgerEntryCodingTests.swift:89-92` pins `"garbage"` and a date-only string as nil. Trailing text such as `2026-01-01T00:00:00Zjunk` and an explicit offset such as `2026-01-01T00:00:00+05:00` are unpinned, and `DateFormatter` may accept them.
+6. Timestamp parse leniency. `LedgerEntryCodingTests.swift:89-92` pins `"garbage"` and a date-only string as nil. Trailing text such as `2026-01-01T00:00:00Zjunk` and an explicit offset such as `2026-01-01T00:00:00+05:00` are unpinned. The parser is a `DateFormatter` with format `yyyy-MM-dd'T'HH:mm:ss'Z'` in UTC and `en_US_POSIX` (`Ledger.swift:68-74`); a one-off local run of that formatter on macOS returned nil for both, but no test holds it there.
 7. Unknown passthrough reason. Only the reason list is pinned (`LedgerEntryCodingTests.swift:53-55`). A line carrying a reason outside the list decodes without validation and is still treated as a passthrough by `Ledger.swift:66`.
 8. Unreadable `.tsv` entries during migrate. `LedgerMigrationTests.swift:110-114` checks `readUTF8KeepingBOM` directly, not the `migrate` loop. Invalid UTF-8 or a directory named `x.tsv` aborting the whole import (`LedgerMigration.swift:18`, `:44-46`) is unpinned.
 
@@ -48,24 +48,24 @@ Focus question 2, unpinned migration orders:
 
 1. Add case and numeric order cases to `LedgerMigrationOrderTests`: `B.tsv` against `a.tsv`, and `10.tsv` against `2.tsv`. If case-insensitive import is wanted, that is a source change on its own card, not a test change.
 2. Pin within-file order with a fixture whose second valid line carries an earlier timestamp, and pin the cross-directory marker no-op.
-3. Pin a corrupt marker, a negative stored `saved`, a timestamp with trailing text, and an unknown passthrough reason on decode.
+3. Pin a corrupt marker, a negative stored `saved`, a timestamp with trailing text, a timestamp with an explicit offset, and an unknown passthrough reason on decode.
 4. Source card: make `migrate` atomic or dedupe on rerun after a partial failure (risk 3). The test commit cannot fix this.
 5. Source card: skip unreadable `.tsv` entries instead of aborting the whole import (risk 5), or add a test that pins the abort deliberately.
 6. Source card: compare the marker's `from` with the requested directory, or document that one marker locks every directory (risk 4).
-7. No action for risks 1 and 2: both are intended pins and are already documented in the test comments.
+7. No production-code action for risks 1 and 2: both are intended pins and are already documented in the test comments. The negative stored `saved` test is tracked in follow-up 3.
 
 ## Status since 2f0e9d3
 
-Two source PRs after the pinned commit change the migration this review describes. Checked against the tree at the head of this branch:
+Two source PRs after the pinned commit change the migration this review describes. Checked against main at `81e0e64` (#235); this branch changes only this doc. Paths below are relative to `Sources/CheapshotPortable/Ledger/` and `Tests/CheapshotPortableTests/` at that commit:
 
-- CHE-246 (#158, `abbf7e0`): `migrateReport` decodes and parses every file before the first write and appends in one `append(contentsOf:)`. With CHE-332 (#171, `7b9b980`) a rerun skips rows the ledger already holds. This closes risk 3 and follow-up 4; `LedgerMigrationResumeTests` pins it (`testMarkerWriteThatFailsLeavesNoDuplicateOnTheRerun`, `testPartialImportIsFinishedNotRepeated`, `testShortWriteIsResumedWithoutRepeats`) and `LedgerMigrationAtomicTests` pins the decode failure.
-- CHE-332 (#171): the marker lists every imported directory and `isMigrated(from:)` compares the requested directory with it; the CLI uses the same check. This closes risk 4, test gap 3 and follow-up 6 (`testMarkerFromAnotherDirectoryDoesNotBlockAnImport`). An unreadable marker still blocks every directory on purpose, now pinned by `testUnreadableMarkerStillBlocks`, which closes test gap 4 and the corrupt-marker part of follow-up 3.
-- CHE-332 (#171): directories named `*.tsv` are skipped (`testADirectoryNamedTSVIsSkipped`). Invalid UTF-8 and a dangling `.tsv` symlink still throw, deliberately, with nothing written and no marker (`testDanglingTSVSymlinkThrowsAndWritesNoMarker`). This closes risk 5, test gap 8 and follow-up 5: making those entries skip would bring back the lock-out CHE-332 avoided.
+- CHE-246 (#158, `abbf7e0`): `migrate` now returns `migrateReport(...).imported` (`LedgerMigration.swift:35-36`), and `migrateReport` decodes and parses every file before the first write and appends in one `append(contentsOf:)`. With CHE-332 (#171, `7b9b980`) a rerun skips rows the ledger already holds. This closes risk 3 and follow-up 4; `LedgerMigrationResumeTests` pins it (`testMarkerWriteThatFailsLeavesNoDuplicateOnTheRerun`, `testPartialImportIsFinishedNotRepeated`, `testShortWriteIsResumedWithoutRepeats`) (`LedgerMigrationResumeTests.swift:29`, `:53`, `:76`), and `LedgerMigrationAtomicTests.swift:23` pins the decode failure.
+- CHE-332 (#171): the marker lists every imported directory and `isMigrated(from:)` (`LedgerMigration.swift:16`) compares the requested directory with it; `migrateReport` gates on it (`:53`) and the CLI uses the same check (`Sources/CheapshotCLI/Runner.swift:262`). This closes risk 4, test gap 3 and follow-up 6, and supersedes the cross-directory half of follow-up 2 (`testMarkerFromAnotherDirectoryDoesNotBlockAnImport`, `LedgerMigrationResumeTests.swift:156`). An unreadable marker still blocks every directory on purpose, now pinned by `testUnreadableMarkerStillBlocks` (`LedgerMigrationResumeTests.swift:182`), which closes test gap 4 and the corrupt-marker part of follow-up 3.
+- CHE-332 (#171): directories named `*.tsv` are skipped (`testADirectoryNamedTSVIsSkipped`, `LedgerMigrationResumeTests.swift:126`). Invalid UTF-8 and a dangling `.tsv` symlink still throw, deliberately, with nothing written and no marker (`testUTF16FileLeavesNothingImportedAndARerunAfterTheFixDoesNotDuplicate`, `LedgerMigrationAtomicTests.swift:23`; `testDanglingTSVSymlinkThrowsAndWritesNoMarker`, `LedgerMigrationResumeTests.swift:134`). This closes risk 5, test gap 8 and follow-up 5: making those entries skip would bring back the lock-out CHE-332 avoided.
 
-Still open on the current tree: test gaps 1, 2, 5, 6 and 7, follow-up 1, the within-file half of follow-up 2, and the non-marker parts of follow-up 3.
+Still open at `81e0e64`: test gaps 1, 2, 5, 6 and 7, follow-up 1, the within-file half of follow-up 2, and the non-marker parts of follow-up 3.
 
 ## Verdict
 
 sound with follow-ups
 
-No production code changed. Every pin matches the behaviour at `2f0e9d3`, no existing expected output was edited, and the tests write only under unique temporary directories that they remove. The redaction and masking paths are untouched. The gaps are edge cases in the migration order and failure handling, not false pins; the failure-handling ones have since been fixed (see "Status since 2f0e9d3").
+No production code changed (`git show --stat 9736bba`). On a static read, with no build or test run, every pin matches the source at `2f0e9d3`, no existing expected output was edited, and the tests write only under unique temporary directories that they remove. The redaction and masking paths are untouched. The gaps are edge cases in the migration order and failure handling, not false pins; the failure-handling ones have since been fixed (see "Status since 2f0e9d3").
