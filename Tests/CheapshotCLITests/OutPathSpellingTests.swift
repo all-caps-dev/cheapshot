@@ -31,7 +31,7 @@ final class OutPathSpellingTests: XCTestCase {
     /// The collapse makes both runs print one spelling. /etc is included: macOS symlinks it into
     /// /private too, so the helper covers every such top folder, not only the temp ones.
     func testPrivatePrefixCollapsesForTopFoldersThatSymlinkIntoPrivate() {
-        XCTAssertTrue(tmp.path.hasPrefix("/var/"), "fixture assumes the temp folder is under /var: \(tmp.path)")
+        XCTAssertTrue(tmp.path.hasPrefix("/var/") || tmp.path.hasPrefix("/tmp/"), "fixture assumes the temp folder is under /var or /tmp: \(tmp.path)")
         XCTAssertEqual(CLI.stableSpelling("/private" + tmp.path + "/out"), tmp.path + "/out")
         XCTAssertEqual(CLI.stableSpelling("/private/tmp/x.png"), "/tmp/x.png")
         XCTAssertEqual(CLI.stableSpelling("/private/etc/hosts"), "/etc/hosts")

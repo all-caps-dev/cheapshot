@@ -5,7 +5,7 @@ import XCTest
 /// Closes items 5 and 15 in docs/analysis/test-gaps-cli-options.md.
 ///
 /// Item 5: `--ledger` reads the ledger with a strict UTF-8 decode, so a ledger holding bytes that
-/// are not UTF-8 throws out of `Ledger.summary` and lands in the runner's catch (Runner.swift:324).
+/// are not UTF-8 throws out of `Ledger.summary` and lands in the catch that closes the ledger branch in Runner.swift.
 /// The existing test reaches that catch only through an injected JSON serialize failure; no test
 /// makes the ledger read itself fail. These tests write a temp ledger only, never the real one.
 ///
@@ -80,7 +80,7 @@ final class LedgerReadFailureCLITests: XCTestCase {
         XCTAssertTrue(r.err.hasPrefix("cheapshot: "), r.err)
     }
 
-    /// Bytes no decoder accepts print the full decode line, suffix included (Runner.swift:607).
+    /// Bytes no decoder accepts print the full decode line, suffix included (the stdin branch of Runner.runText).
     func testUndecodableStdinPrintsTheFullDecodeSuffix() async {
         let r = await run(["--text", "-"], bytes: Data([0x61, 0xC3, 0x28, 0x62]))   // lone UTF-8 lead byte
         XCTAssertEqual(r.code, 1)
@@ -89,7 +89,7 @@ final class LedgerReadFailureCLITests: XCTestCase {
     }
 
     /// A stdin read error keeps the plain message, with no decode suffix, so the two cases stay
-    /// distinguishable (Runner.swift:607).
+    /// distinguishable (the stdin branch of Runner.runText).
     func testStdinReadErrorKeepsThePlainMessage() async {
         struct ReadFailed: Error {}
         let r = await run(["--text", "-"], readError: ReadFailed())
