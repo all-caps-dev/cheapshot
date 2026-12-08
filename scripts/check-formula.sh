@@ -9,8 +9,10 @@ grep -Eq 'releases/download/v[0-9]+\.[0-9]+\.[0-9]+/cheapshot-v[0-9]+\.[0-9]+\.[
 # CHE-718: the two version numbers in the url must match (.../download/vA/cheapshot-vB-macos.zip
 # with A = B). The shape check above passes a hand-edited url whose two versions differ.
 # url_versions prints "A B" for a url of that shape and nothing for any other url.
+# It takes the first double-quoted string on the line and anchors on both ends, so a trailing
+# comment or a suffix such as .zip.bak cannot satisfy it.
 url_versions() {
-  printf '%s\n' "$1" | sed -n 's#.*/download/v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)/cheapshot-v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)-macos\.zip.*#\1 \2#p'
+  printf '%s\n' "$1" | sed -n 's#^[^"]*"https://github\.com/all-caps-dev/cheapshot/releases/download/v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)/cheapshot-v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)-macos\.zip".*#\1 \2#p'
 }
 url_versions_match() {
   v="$(url_versions "$1")"
@@ -24,10 +26,17 @@ url_versions_match() {
 if url_versions_match 'https://github.com/all-caps-dev/cheapshot/releases/download/v1.2.3/cheapshot-v4.5.6-macos.zip'; then
   echo "formula url version check accepted v1.2.3 and v4.5.6 as matching"; exit 1
 fi
-url="$(grep -E '^[[:space:]]*url "' "$f" | head -n 1)"
-[ -n "$url" ] || { echo "formula has no url line"; exit 1; }
+if url_versions_match '  url "https://github.com/all-caps-dev/cheapshot/releases/download/v1.2.3/cheapshot-v4.5.6-macos.zip" # /download/v1.2.3/cheapshot-v1.2.3-macos.zip"'; then
+  echo "formula url version check read a trailing comment"; exit 1
+fi
+if url_versions_match '  url "https://github.com/all-caps-dev/cheapshot/releases/download/v1.2.3/cheapshot-v1.2.3-macos.zip.bak"'; then
+  echo "formula url version check accepted a suffix after .zip"; exit 1
+fi
+url_versions_match '  url "https://github.com/all-caps-dev/cheapshot/releases/download/v1.2.3/cheapshot-v1.2.3-macos.zip"' || { echo "formula url version check rejected a good url"; exit 1; }
+test "$(grep -cE '^[[:space:]]*url "' "$f")" = 1 || { echo "formula must have exactly one url line"; exit 1; }
+url="$(grep -E '^[[:space:]]*url "' "$f")"
 if ! url_versions_match "$url"; then
-  echo "formula url has two different versions"; exit 1
+  echo "formula url is malformed or its two versions differ"; exit 1
 fi
 # The plugin's Read hook needs jq; the tap formula is rendered from this file (scripts/render-formula.sh).
 grep -q 'depends_on "jq"' "$f" || { echo "formula must depend on jq"; exit 1; }
