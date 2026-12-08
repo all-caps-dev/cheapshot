@@ -35,7 +35,7 @@ Most paths widen what is hidden; one does not. Both validator edits accept a str
 
 9. **Per-match cost is new and untimed.** The spaced candidate also matches unspaced runs, because every space is optional (`Rule.swift:143`), so `Validators.spacedIPv6` runs on more matches than the visible test inputs suggest, allocating an array and three prefix arrays per call and scanning up to about sixteen spans (`Validators.swift:139-172`). The commit's 200,000-line fuzz and 2,682,470-line differential (`CHANGELOG.md:13`) are the only evidence it stays linear; no timing test pins it.
 
-10. **Regression: a spaced-digit IPv4 beside a colon and an IPv6 loses an octet to the IPv6 match.** The spaced IPV6 rule runs first and its left edge allows a start after a space (`Rule.swift:142`), so in `10 0 0 1 : fe80::1` it takes `1 : fe80::1`; the inner span `fe80::1` parses, so the whole match goes (`Validators.swift:118-124`). The three octets left, `10 0 0`, no longer match the spaced-dot rule (`Rule.swift:384`). Measured: `10 0 0 1 : fe80::1` prints `10 0 0 [IPV6]`, where pre-PR printed `[IPV4] : [IPV6]`; `192 168 1 20 : 2001:db8::1` prints `192 168 1 [IPV6]`; `fe80::1 : 10 0 0 1` prints `[IPV6] 0 0 1`. A dotted quad is safe, because the spaced rule never starts after a dot: `10.0.0.1 : fe80::1` prints `[IPV4] : [IPV6]` at both. `CHANGELOG.md:13` reports 0 lines hiding less in its three checks, so its corpora did not hold this shape.
+10. **Regression: a spaced-digit IPv4 beside a colon and an IPv6 loses an octet to the IPv6 match.** The spaced IPV6 rule runs first and its left edge allows a start after a space (`Rule.swift:142`), so in `10 0 0 1 : fe80::1` it takes `1 : fe80::1`; the inner span `fe80::1` parses, so the whole match goes (`Validators.swift:118-124`). The three octets left, `10 0 0`, no longer match the spaced-dot rule (`Rule.swift:384`). Measured: `10 0 0 1 : fe80::1` prints `10 0 0 [IPV6]`, where pre-PR printed `[IPV4] : [IPV6]`; `192 168 1 20 : 2001:db8::1` prints `192 168 1 [IPV6]`; `fe80::1 : 10 0 0 1` prints `[IPV6] 0 0 1`. A dotted quad is safe, because the spaced rule never starts after a dot: `10.0.0.1 : fe80::1` prints `[IPV4] : [IPV6]` at both. `CHANGELOG.md:13` reports 0 lines hiding less in its three checks, so its corpora did not hold this shape. It still reproduces at this review branch's base `81e0e645` (2026-12-08: the same three inputs print the same three outputs through `cheapshot --text` built there), so the later `Redaction/` changes did not close it, and no test pins these inputs.
 
 ## Test gaps
 
@@ -61,6 +61,6 @@ Most paths widen what is hidden; one does not. Both validator edits accept a str
 
 ## Verdict
 
-sound with follow-ups, one of them a regression fix.
+sound except one regression (risk 10), which needs a fix; the other follow-ups are advisory.
 
 The change widens what is hidden in every path this read checked but one: a spaced-digit IPv4 beside a colon and an IPv6 now shows three octets (risk 10), which pre-PR hid. The one golden expectation that moved hides more. The other remaining leaks are narrow and leak pre-PR too: a spaced address after a label whose hex run before the colon has no letter outside a-f directly before it, two spaces or a tab, and a spaced run over sixteen groups. The last is documented; the first two are not, and none of them is tested.
