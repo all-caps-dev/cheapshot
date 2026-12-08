@@ -50,7 +50,8 @@ public enum Output {
         OPTIONS
           --raw             do not redact (redaction is ON by default)
           --json            emit JSON
-          --stats           print token savings to stderr
+          --stats           print token savings to stderr. Image tokens count at Claude 4.7+ limits;
+                            $CHEAPSHOT_IMAGE_TIER=standard counts at 4.6 and earlier
           --min-conf <f>    confidence floor, default 0.3
           --rules <file>    rules file: a JSON array of extra rules [{name, pattern, caseInsensitive}],
                             or (0.6.5 and later) a version 2 object that can also switch built-in

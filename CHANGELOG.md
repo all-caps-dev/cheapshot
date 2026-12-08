@@ -6,6 +6,7 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 
 ### Changed
 
+- Image token estimates follow Anthropic's documented rule: `ceil(w / 28) * ceil(h / 28)` after Claude's downscale to the largest aspect-preserving size within both the tier's long edge and its token limit ([vision docs](https://platform.claude.com/docs/en/build-with-claude/vision), "Resolution and token cost"; [How Claude resizes and pads images](https://platform.claude.com/docs/en/build-with-claude/vision-coordinates)). The default is the high-resolution tier of Claude 4.7 and later (2576 px, 4,784 tokens); `CHEAPSHOT_IMAGE_TIER=standard` counts at the older tier (1568 px, 1,568 tokens); any other non-empty value warns on stderr and counts at high. `--help` lists the variable. The old `(w * h) / 750` after a 1568 px long-edge cap matched neither: a 1568x1568 image reported 3,278 tokens (now 3,136; 1,521 standard), a 2880x1800 capture 2,049 (now 4,698; 1,550 standard), a 1224x1584 PDF page 2,533 (now 2,508). `--stats`, `--json` `image_tokens` and new ledger `saved` values change to match; ledger lines already written keep their old numbers. README "Why" updated to match.
 - `make sign` (`scripts/sign-local.sh`) signs a local build with the LLC Developer ID and hardened runtime when that identity is in a keychain, ad-hoc otherwise; `NOTARY_PROFILE=<name>` also notarizes it through a notarytool keychain profile.
 
 ## 0.7.0 (2026-12-08)

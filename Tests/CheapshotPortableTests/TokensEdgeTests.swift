@@ -1,39 +1,39 @@
 import XCTest
 @testable import CheapshotPortable
 
-/// Pins the edges of the token estimate as it behaves today: non-positive and
-/// tiny sizes, the long-edge downscale in portrait, the rounding of a half, and
-/// grapheme counting for text. No behaviour changes here; these are guard rails
-/// so a later refactor cannot quietly start charging more or less than main.
+/// Pins the edges of the token estimate: non-positive and tiny sizes, partial
+/// patches, the edge and token limits of the downscale, and grapheme counting for
+/// text. Guard rails so a later refactor cannot quietly charge more or less.
 final class TokensEdgeTests: XCTestCase {
     func testImageNonPositiveAndTinySizes() {
         // Any non-positive dimension means no image tokens at all.
-        XCTAssertEqual(Tokens.image(width: -5, height: 10), 0)
-        XCTAssertEqual(Tokens.image(width: 10, height: 0), 0)
-        // Either axis, and both at once: a product check would let -100x-100 through as 13.
-        XCTAssertEqual(Tokens.image(width: 0, height: 10), 0)
-        XCTAssertEqual(Tokens.image(width: 10, height: -5), 0)
-        XCTAssertEqual(Tokens.image(width: -100, height: -100), 0)
-        // 1x1 is 1/750, which rounds to zero rather than the text floor of one.
-        XCTAssertEqual(Tokens.image(width: 1, height: 1), 0)
-        // 27x28 is 756/750, just over one, so it rounds to one.
-        XCTAssertEqual(Tokens.image(width: 27, height: 28), 1)
-        // Exact halves round away from zero, as text does: 375/750 is 0.5 and 1875/750 is 2.5.
-        // Half to even would give 0 and 2.
-        XCTAssertEqual(Tokens.image(width: 15, height: 25), 1)
-        XCTAssertEqual(Tokens.image(width: 25, height: 75), 3)
+        XCTAssertEqual(Tokens.image(width: -5, height: 10, tier: .standard), 0)
+        XCTAssertEqual(Tokens.image(width: 10, height: 0, tier: .standard), 0)
+        // Either axis, and both at once.
+        XCTAssertEqual(Tokens.image(width: 0, height: 10, tier: .standard), 0)
+        XCTAssertEqual(Tokens.image(width: 10, height: -5, tier: .standard), 0)
+        XCTAssertEqual(Tokens.image(width: -100, height: -100, tier: .standard), 0)
+        // A partial patch costs a whole token: 1x1 is one patch, 28x28 is one, 29x28 is two.
+        XCTAssertEqual(Tokens.image(width: 1, height: 1, tier: .standard), 1)
+        XCTAssertEqual(Tokens.image(width: 28, height: 28, tier: .standard), 1)
+        XCTAssertEqual(Tokens.image(width: 29, height: 28, tier: .standard), 2)
+        XCTAssertEqual(Tokens.image(width: 750, height: 1, tier: .standard), 27)
     }
 
-    func testImageDownscaleAtAndBeyondTheLongEdge() {
-        // A square at the 1568 cap is 1568*1568/750. This does not pin `>` against `>=` in the
-        // cap check: at the cap the scale is exactly 1.0, so both give 3278 and no input can
-        // tell them apart. It does pin the cap itself (a cap of 1567 would give 3274).
-        XCTAssertEqual(Tokens.image(width: 1568, height: 1568), 3278)
-        // One pixel over the cap scales back to 1568: unscaled it would be 1569*1569/750 = 3282.
-        XCTAssertEqual(Tokens.image(width: 1569, height: 1569), 3278)
-        // Portrait and landscape of the same pixel count scale the same way.
-        XCTAssertEqual(Tokens.image(width: 3000, height: 1000), 1093)
-        XCTAssertEqual(Tokens.image(width: 1000, height: 3000), 1093)
+    func testImageDownscaleAtAndBeyondTheLimits() {
+        // 1092x1092 is 39 x 39 = 1521 patches, under 1568: not resized. 1093 needs 40 x 40 = 1600,
+        // over the token limit, so it shrinks back to 1092. This pins the token limit.
+        XCTAssertEqual(Tokens.image(width: 1092, height: 1092, tier: .standard), 1521)
+        XCTAssertEqual(Tokens.image(width: 1093, height: 1093, tier: .standard), 1521)
+        // 3136x1568 is exactly 2:1 and lands on 1568x784, 56 x 28 = 1568: both limits at once.
+        XCTAssertEqual(Tokens.image(width: 3136, height: 1568, tier: .standard), 1568)
+        // A 1x1568 strip fits (1 x 56 patches, 1568 px padded edge); 1x1569 pads to 1596 px and shrinks.
+        XCTAssertEqual(Tokens.image(width: 1, height: 1568, tier: .standard), 56)
+        XCTAssertEqual(Tokens.image(width: 1, height: 1569, tier: .standard), 56)
+        // No size ever costs more than the standard tier's 1568 tokens.
+        for (w, h) in [(5000, 5000), (8000, 100), (100, 8000), (4032, 3024), (6016, 3384)] {
+            XCTAssertLessThanOrEqual(Tokens.image(width: w, height: h, tier: .standard), Tokens.Tier.standard.maxTokens, "\(w)x\(h)")
+        }
     }
 
     func testTextCountsAndRounding() {

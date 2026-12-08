@@ -6,7 +6,7 @@ import CoreGraphics
 /// keeps, the stamp past an hour and the token-set similarity. Vision never sees these frames:
 /// the source yields a real bitmap and the OCR closure returns scripted text.
 final class VideoDedupeTests: XCTestCase {
-    /// Frames at fixed times from one 30x25 bitmap. 30*25/750 is one image token per frame.
+    /// Frames at fixed times from one 30x25 bitmap. ceil(30/28) * ceil(25/28) is two image tokens per frame.
     struct FakeFrames: FrameSource {
         let times: [TimeInterval]
 
@@ -51,7 +51,7 @@ final class VideoDedupeTests: XCTestCase {
         XCTAssertEqual(t.segments.map(\.time), [0, 2, 3])
         XCTAssertEqual(t.segments.map(\.text), ["alpha beta gamma delta", "zeta eta theta iota", "alpha beta gamma delta"])
         XCTAssertEqual(t.frameCount, 4)
-        XCTAssertEqual(t.imageTokens, 4)
+        XCTAssertEqual(t.imageTokens, 8)
         XCTAssertEqual(t.failedFrames, 0)
     }
 
@@ -64,7 +64,7 @@ final class VideoDedupeTests: XCTestCase {
         XCTAssertEqual(t.segments.map(\.time), [0, 9])
         XCTAssertEqual(t.segments.map(\.text), ["a b", "a b c"])
         XCTAssertEqual(t.frameCount, 3)
-        XCTAssertEqual(t.imageTokens, 3)
+        XCTAssertEqual(t.imageTokens, 6)
     }
 
     /// Kept text is trimmed; a whitespace-only frame is OCR'd and counted but makes no segment.
@@ -75,7 +75,7 @@ final class VideoDedupeTests: XCTestCase {
         XCTAssertEqual(t.segments.map(\.text), ["padded text", "next screen"])
         XCTAssertEqual(t.segments.map(\.time), [0, 2])
         XCTAssertEqual(t.frameCount, 3)
-        XCTAssertEqual(t.imageTokens, 3)
+        XCTAssertEqual(t.imageTokens, 6)
     }
 
     /// A stamp past an hour keeps the minute count over 60 rather than rolling into hours. Rounding
