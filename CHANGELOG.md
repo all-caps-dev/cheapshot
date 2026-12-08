@@ -2,6 +2,12 @@
 
 Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mcp. Versions follow semver. Dates are UTC.
 
+## 0.7.1 (unreleased)
+
+### Changed
+
+- `make sign` (`scripts/sign-local.sh`) signs a local build with the LLC Developer ID and hardened runtime when that identity is in a keychain, ad-hoc otherwise; `NOTARY_PROFILE=<name>` also notarizes it through a notarytool keychain profile.
+
 ## 0.7.0 (2026-12-08)
 
 **Beta.** Saving tokens is the main use. Redaction is best-effort: an OCR misread can leave a secret unmasked (CHE-207). Check CLI output before you share it; the plugin hook and MCP server hand text straight to the agent, so keep secrets off the screens you capture with them.

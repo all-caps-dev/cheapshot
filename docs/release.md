@@ -112,6 +112,14 @@ If anything fails, fix the workflow here, delete the rc release and tag (`gh rel
 1. AGENT: set `cheapshotVersion` to `0.5.0`, update `testVersionConstant`, `swift test`, commit `version: 0.5.0`. (The version string is `0.5.0-dev` until this step by spec.)
 2. RYAN: `git push origin main && git tag v0.5.0 && git push origin v0.5.0`. Verify: https://github.com/all-caps-dev/cheapshot/releases/tag/v0.5.0 has `cheapshot-v0.5.0-macos.zip`, and https://github.com/all-caps-dev/homebrew-tap/blob/main/Formula/cheapshot.rb has `url` pointing at v0.5.0 with a real `sha256`. Then `brew upgrade cheapshot` on the test Mac reports 0.5.0.
 
+## Signing a local build (RYAN once, then AGENT)
+
+CI signs and notarizes tagged releases (`release.yml`). A build made on a Mac is signed with `make sign` (`scripts/sign-local.sh`): the same `codesign --force --timestamp --options runtime` against `Developer ID Application: ALL CAPS RESEARCH & DESIGN LLC (Z5SN8ZFB73)`, then `codesign --verify --strict`. Without that identity in a keychain it ad-hoc signs and prints one line saying so.
+
+1. RYAN: put the identity in the login keychain by importing the step 3 `.p12`, or with Xcode > Settings > Accounts > the LLC team > Manage Certificates. Verify: `security find-identity -v -p codesigning` lists the identity.
+2. RYAN, only for notarizing: `xcrun notarytool store-credentials cheapshot-notary` with the step 4 key. The profile lives in the keychain; nothing is passed on argv or kept in this repo.
+3. `make sign`, or `make sign NOTARY_PROFILE=cheapshot-notary`. A bare binary cannot be stapled; Gatekeeper finds the ticket online.
+
 ## Open decision carried
 Bundle id hyphen (dev.all-caps.cheapshot vs dev.allcaps.cheapshot) is not needed for the CLI; decide it when the app's App ID is created in Phase 4.
 
