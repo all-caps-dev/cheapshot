@@ -1,5 +1,10 @@
 import XCTest
 @testable import CheapshotPortable
+#if canImport(Glibc)
+import Glibc
+#elseif canImport(Musl)
+import Musl
+#endif
 
 /// CHE-672: closes items 3, 4 and 5 under "Not covered" in docs/analysis/test-gaps-ledger.md.
 /// Each test makes one step of `migrate` fail and asserts the import throws before the migration
@@ -40,6 +45,8 @@ final class LedgerMigrationFailureTests: XCTestCase {
         #if os(Windows)
         throw XCTSkip("POSIX permissions are ignored on Windows")
         #else
+        // Root ignores POSIX permissions (a Linux CI container runs as root), so nothing would fail.
+        try XCTSkipIf(geteuid() == 0, "POSIX permissions are bypassed by root")
         try writeRows()
         let ledger = ledger()
         let fm = FileManager.default
@@ -64,6 +71,8 @@ final class LedgerMigrationFailureTests: XCTestCase {
         #if os(Windows)
         throw XCTSkip("POSIX permissions are ignored on Windows")
         #else
+        // Root ignores POSIX permissions (a Linux CI container runs as root), so nothing would fail.
+        try XCTSkipIf(geteuid() == 0, "POSIX permissions are bypassed by root")
         try writeRows()
         let url = tmp.appendingPathComponent("ledger.jsonl")
         try Data().write(to: url)
@@ -94,6 +103,8 @@ final class LedgerMigrationFailureTests: XCTestCase {
         #if os(Windows)
         throw XCTSkip("POSIX permissions are ignored on Windows")
         #else
+        // Root ignores POSIX permissions (a Linux CI container runs as root), so nothing would fail.
+        try XCTSkipIf(geteuid() == 0, "POSIX permissions are bypassed by root")
         try writeRows()
         let url = tmp.appendingPathComponent("ledger.jsonl")
         try Data().write(to: url)

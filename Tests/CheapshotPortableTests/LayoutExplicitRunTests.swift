@@ -14,10 +14,22 @@ final class LayoutExplicitRunTests: XCTestCase {
     // indent anything, and must not trap.
     func testOutOfRangeRunsAreSkippedSilently() {
         let lines = [mono("def main():", x: 100, y: 0), mono("x = compute()", x: 132, y: 16)]
-        let r = Layout.render(lines, runs: [-1..<2, 2..<99])
+        // 1..<99 starts inside the lines and ends past them, so a guard on the lower bound alone
+        // would still let it through and trap.
+        let r = Layout.render(lines, runs: [-1..<2, 1..<99, 2..<99])
         XCTAssertEqual(r.map(\.text), ["def main():", "x = compute()"],
                        "an out-of-range run changed the rendered text")
         XCTAssertFalse(r.contains(where: \.fenced), "an out-of-range run fenced lines")
+    }
+
+    // Item 1, continued: an out-of-range run is skipped, not a reason to stop. A valid run listed
+    // after it is still fenced and indented.
+    func testValidRunAfterOutOfRangeRunsStillRenders() {
+        let lines = [mono("def main():", x: 100, y: 0), mono("x = compute()", x: 132, y: 16)]
+        let r = Layout.render(lines, runs: [-1..<2, 1..<99, 0..<2])
+        XCTAssertEqual(r.map(\.fenced), [true, true], "the valid run after the bad ones was dropped")
+        XCTAssertEqual(r.map(\.text), ["def main():", "    x = compute()"],
+                       "the valid run lost its 4-cell indent (32 px at 8 px per cell)")
     }
 
     // Item 2: Layout.render skips a run with no evidence at all (Layout.swift:358-359). A run

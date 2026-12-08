@@ -68,7 +68,7 @@ final class LayoutRenderFallbackTests: XCTestCase {
                        "precondition: a box under the character count gives a zero cell")
         let r = Layout.render(lines, runs: [0..<3])
         XCTAssertEqual(r.map(\.text), ["abcd", "abcd", "abcd"],
-                       "a zero cell must not trap or indent; every line stays at 0")
+                       "an aligned zero-cell run (0 / 0 = NaN) must not trap or indent; every line stays at 0")
         XCTAssertTrue(r.allSatisfy(\.fenced))
     }
 }
