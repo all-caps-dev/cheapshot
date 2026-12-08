@@ -27,6 +27,13 @@ public enum Tokens {
         public static func from(environment env: [String: String]) -> Tier {
             Tier(rawValue: (env["CHEAPSHOT_IMAGE_TIER"] ?? "").lowercased()) ?? .high
         }
+
+        /// A non-empty `CHEAPSHOT_IMAGE_TIER` that names no tier, so the CLI can warn that it
+        /// fell back to `high`; nil when the variable is unset, empty or valid.
+        public static func unrecognised(in env: [String: String]) -> String? {
+            guard let v = env["CHEAPSHOT_IMAGE_TIER"], !v.isEmpty, Tier(rawValue: v.lowercased()) == nil else { return nil }
+            return v
+        }
     }
 
     /// The tier `image(width:height:)` uses, read once from the environment.

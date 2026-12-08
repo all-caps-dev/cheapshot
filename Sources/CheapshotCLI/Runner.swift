@@ -27,6 +27,11 @@ public enum CLI {
 
         if case .listRules(let json) = opts.command { return runListRules(opts, json: json, io: io) }
 
+        // A mistyped tier silently counts at high; say so once, on stderr (PR #241 review).
+        if let v = Tokens.Tier.unrecognised(in: io.environment) {
+            io.err("cheapshot: warning: CHEAPSHOT_IMAGE_TIER=\(v) is not high or standard; counting image tokens at high\n")
+        }
+
         let redactor: Redactor?
         do { (redactor, opts.rulesMark) = try makeRedactor(opts, io) }
         catch { io.err("cheapshot: \(error)\n"); return 2 }

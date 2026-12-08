@@ -402,6 +402,25 @@ final class RunnerTests: XCTestCase {
         XCTAssertTrue(later.out.contains("imported 1"), later.out)
     }
 
+    /// A mistyped CHEAPSHOT_IMAGE_TIER warns on stderr; a valid one does not.
+    func testUnrecognisedImageTierWarns() async throws {
+        let png = tmp.appendingPathComponent("tier.png")
+        let ctx = CGContext(data: nil, width: 40, height: 40, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: 40, height: 40))
+        let dest = CGImageDestinationCreateWithURL(png as CFURL, "public.png" as CFString, 1, nil)!
+        CGImageDestinationAddImage(dest, ctx.makeImage()!, nil); XCTAssertTrue(CGImageDestinationFinalize(dest))
+
+        let bad = await run(["--json", png.path], env: ["CHEAPSHOT_IMAGE_TIER": "std"])
+        XCTAssertEqual(bad.code, 0, bad.err)
+        XCTAssertTrue(bad.err.contains("CHEAPSHOT_IMAGE_TIER=std is not high or standard"), bad.err)
+        let ok = await run(["--json", png.path], env: ["CHEAPSHOT_IMAGE_TIER": "Standard"])
+        XCTAssertFalse(ok.err.contains("CHEAPSHOT_IMAGE_TIER"), ok.err)
+        XCTAssertNil(Tokens.Tier.unrecognised(in: [:]))
+        XCTAssertNil(Tokens.Tier.unrecognised(in: ["CHEAPSHOT_IMAGE_TIER": ""]))
+        XCTAssertEqual(Tokens.Tier.unrecognised(in: ["CHEAPSHOT_IMAGE_TIER": "4.6"]), "4.6")
+    }
+
     /// A blank white PNG has no text. This asserts the JSON shape, not OCR content.
     func testBlankImageJSONHasLinesArrayAndTokens() async throws {
         let png = tmp.appendingPathComponent("blank.png")
