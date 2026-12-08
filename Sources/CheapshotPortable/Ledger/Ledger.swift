@@ -502,24 +502,23 @@ public struct Ledger {
     /// table's own row names, `TOTAL` or `(untagged)`, is wrapped in quotes so it cannot pass for
     /// the summary row or the untagged bucket; those two real rows stay bare (one is the TOTAL
     /// line, the other a nil session, never a stored id). The match ignores whitespace at either
-    /// end, since the cell's padding would hide it, and the letters that print blank without being
-    /// whitespace (`blank`: the Braille blank and the Hangul fillers), which `displayLabel` keeps
-    /// because they are neither control nor format characters. An id that already starts with a quote is
-    /// wrapped once more, so no id can print like the quoted form of another. Every other id
-    /// stays bare, so ordinary rows read as before. The MCP list (`quoteSessionId` in
-    /// mcp/src/server.ts) instead JSON-quotes every tagged id; both keep the real rows unforgeable.
-    /// What `sessionLabel` trims before it compares: whitespace, plus scalars that render blank
-    /// but are not whitespace: U+2800 BRAILLE PATTERN BLANK, the Hangul fillers U+115F, U+1160,
-    /// U+3164 and U+FFA0.
+    /// end, since the cell's padding would hide it. Any id that, once trimmed, holds a scalar
+    /// outside printable ASCII (0x20...0x7E) is quoted too: a lookalike letter, an invisible mark
+    /// or a letter that prints blank could otherwise print exactly like a reserved name. An id
+    /// that already starts with a quote is wrapped once more, so no id can print like the quoted
+    /// form of another. Plain printable-ASCII ids, inner spaces included, stay bare, so ordinary
+    /// rows read as before. The MCP list (`quoteSessionId` in mcp/src/server.ts) instead
+    /// JSON-quotes every tagged id; both keep the real rows unforgeable.
     static func sessionLabel(_ session: String?) -> String {
         guard let session else { return "(untagged)" }
         let label = displayLabel(session)
         // Padding is hidden by the table, so the name is trimmed first. Past that, any scalar
         // outside printable ASCII is quoted: a blank-rendering letter (U+2800, a Hangul filler),
         // an invisible mark (U+034F) or a lookalike (Cyrillic "ТОТАL", fullwidth parentheses)
-        // could otherwise print exactly like the TOTAL row or the (untagged) bucket.
+        // could otherwise print exactly like the TOTAL row or the (untagged) bucket. An inner
+        // ASCII space is allowed: the ends are trimmed, so it cannot make either reserved name.
         let name = label.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lookalike = name.unicodeScalars.contains { !(0x21...0x7E).contains($0.value) }
+        let lookalike = name.unicodeScalars.contains { !(0x20...0x7E).contains($0.value) }
         let quote = name == "TOTAL" || name == "(untagged)" || label.hasPrefix("\"") || lookalike
         return quote ? "\"\(label)\"" : label
     }

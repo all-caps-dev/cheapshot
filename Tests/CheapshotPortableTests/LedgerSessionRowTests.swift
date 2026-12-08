@@ -85,6 +85,7 @@ final class LedgerSessionRowTests: XCTestCase {
         XCTAssertEqual(Ledger.sessionLabel("\u{0422}\u{041E}\u{0422}\u{0410}L"), "\"\u{0422}\u{041E}\u{0422}\u{0410}L\"")
         XCTAssertEqual(Ledger.sessionLabel("\u{FF08}untagged\u{FF09}"), "\"\u{FF08}untagged\u{FF09}\"")
         XCTAssertEqual(Ledger.sessionLabel("caf\u{E9}"), "\"caf\u{E9}\"", "any id past printable ASCII is quoted")
+        XCTAssertEqual(Ledger.sessionLabel("my session"), "my session", "an inner ASCII space stays bare")
         XCTAssertEqual(Ledger.sessionLabel("\"TOTAL\""), "\"\"TOTAL\"\"")
         XCTAssertEqual(Ledger.sessionLabel("\"x"), "\"\"x\"")
         XCTAssertEqual(Ledger.sessionLabel("x\"y"), "x\"y", "a quote inside an ordinary id is left alone")
