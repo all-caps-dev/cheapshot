@@ -205,6 +205,91 @@ final class IPAddressTests: XCTestCase {
         }
     }
 
+    func testSpacedIPv4BesideIPv6KeepsEveryOctetHidden() {
+        // CHE-724: the spaced IPV6 rule runs first and could start on the last octet of a
+        // spaced-digit IPv4 ("1 : fe80::1") or end on the first, leaving three octets in the
+        // clear. The quad now goes with the address as one IPV6 token.
+        for (input, want) in [
+            ("10 0 0 1 : fe80::1", "[IPV6]"),
+            ("192 168 1 20 : 2001:db8::1", "[IPV6]"),
+            ("fe80::1 : 10 0 0 1", "[IPV6]"),
+            ("10 0 0 1:fe80::1", "[IPV6]"),
+            ("10 0 0 1 : 2001:db8: 85a3::1", "[IPV6]"),
+            ("10 0 0 1 : fe80::1 : 10 0 0 2", "[IPV6]"),
+            ("gw 10 0 0 1 : fe80::1 dev eth0", "gw [IPV6] dev eth0"),
+            // Vision also reads the dots as middle dots.
+            ("10\u{B7}0\u{B7}0\u{B7}1 : fe80::1", "[IPV6]"),
+            ("fe80::1 : 10\u{B7}0\u{B7}0\u{B7}1", "[IPV6]"),
+            // Accepted cost: numbers that read as a quad beside the address's own colon go too.
+            ("x 2001:db8::1 100 200 50 ms", "x [IPV6] ms"),
+            ("fe80::1 10 0 0 2", "[IPV6]"),
+        ] {
+            XCTAssertEqual(r(input), want, input)
+        }
+        // Unchanged: a dotted quad never shares a token with the spaced rule, and a spaced quad
+        // beside a colon with no address next to it stays an IPV4.
+        for (input, want) in [
+            ("10.0.0.1 : fe80::1", "[IPV4] : [IPV6]"),
+            ("from ::ffff:192.168.1.10", "from [IPV6]"),
+            ("2001:db8: 85a3::1", "[IPV6]"),
+            ("eth0: 2001:db8: 85a3::1", "eth0: [IPV6]"),
+            ("10 0 0 1 : note", "[IPV4] : note"),
+            ("10 0 0 1 :: 5", "[IPV4] :: 5"),
+            ("1 : 2 : 3 : 4 : 5 : 6 : 7 : 8 : 9", "1 : 2 : 3 : 4 : 5 : 6 : 7 : 8 : 9"),
+            ("1:2:3: 4 : 5 : 6 : 7 : 8 : 9 : 10 : 11", "1:2:3: 4 : 5 : 6 : 7 : 8 : 9 : 10 : 11"),
+        ] {
+            XCTAssertEqual(r(input), want, input)
+        }
+    }
+
+    /// CHE-724: the spaced IPV6 rule's late hits only add. The same builtins with that one
+    /// `lateMatcher` stripped redact as before the fix; on seeded lines that mix spaced quads,
+    /// dotted quads, IPv6 forms and colons, the full output must be the stripped output with
+    /// some stretches turned into tokens, so nothing the stripped run hid shows. Inputs hold no
+    /// `[` or `]`, so a literal piece can never line up with a token of the stripped output.
+    func testSpacedQuadLateHitsNeverShowWhatTheyHid() throws {
+        let stripped = Rule.builtin.map {
+            $0.name != "IPV6" ? $0 :
+            Rule(name: $0.name, pattern: $0.pattern, options: $0.options, validator: $0.validator,
+                 retryShorter: $0.retryShorter, replacesCaptureGroup: $0.replacesCaptureGroup,
+                 matcher: $0.matcher, rescansValues: $0.rescansValues,
+                 absorbsPlaceholder: $0.absorbsPlaceholder, cueRules: $0.cueRules)
+        }
+        let full = Redactor(), plain = Redactor(rules: stripped)
+        let token = try NSRegularExpression(pattern: #"\[[A-Z0-9_]+\]"#)
+        let frags = ["10 0 0 1", "192 168 1 20", "172 16 0 5", "1 2 3 4", "0 0 24 24", "100 102 55 50",
+                     "fe80::1", "2001:db8::1", "2001:db8: 85a3::1", "fe80 :: 1", "::ffff:192.168.1.10",
+                     "10.0.0.1", "1", "20", "100", "255", "5", "443", "12:34:56", "dead", "note",
+                     " : ", " :: ", ":", "::", " ", " ", ", ", "."]
+        var state: UInt64 = 0x724
+        func next(_ n: Int) -> Int {
+            state ^= state << 13; state ^= state >> 7; state ^= state << 17
+            return Int(state % UInt64(n))
+        }
+        var widened = 0
+        for i in 0..<2000 {
+            var s = ""
+            for _ in 0..<(2 + next(8)) { s += frags[next(frags.count)] }
+            let a = plain.redact(s).text, b = full.redact(s).text
+            if a == b { continue }
+            widened += 1
+            let ns = b as NSString
+            var pattern = "^", last = 0
+            for t in token.matches(in: b, range: NSRange(location: 0, length: ns.length)) {
+                pattern += NSRegularExpression.escapedPattern(for: ns.substring(with: NSRange(location: last, length: t.range.location - last))) + "(.+?)"
+                last = NSMaxRange(t.range)
+            }
+            pattern += NSRegularExpression.escapedPattern(for: ns.substring(from: last)) + "$"
+            let re = try NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators])
+            if re.firstMatch(in: a, range: NSRange(location: 0, length: (a as NSString).length)) == nil {
+                XCTFail("case \(i): the full output shows text the stripped run hid\n in:    \(s.debugDescription)\n plain: \(a.debugDescription)\n full:  \(b.debugDescription)")
+                return
+            }
+        }
+        print("spaced quad late hits: \(widened) of 2000 lines widened")
+        XCTAssertGreaterThan(widened, 50, "too few lines where the late hits changed anything")
+    }
+
     func testIPv6StaysOnOneLine() {
         XCTAssertEqual(r("fe80::\n1"), "fe80::\n1".replacingOccurrences(of: "fe80::", with: "[IPV6]"))
         XCTAssertEqual(r("2001:db8:\n:1"), "2001:db8:\n:1")

@@ -195,6 +195,49 @@ public struct Rule: Sendable {
             + #"(?<![ ]|[^:]:)(?!\w|[ ]?:[ ]?[0-9A-Fa-f]{1,4}(?!\w)|[ ]?::|\.\d+\.\d+\.\d)"#
     }()
 
+    /// The spaced-digit quad the last IPV4 rule takes, and its validator, shared so the late
+    /// reading below cannot drift from that rule.
+    static let spacedQuad = #"(?<![\d.])(?!0+[ \u00B7])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)[ \u00B7]){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.])"#
+    static func isSpacedQuad(_ s: String) -> Bool {
+        s.filter(\.isNumber).count > 4 && Int(s.prefix(while: \.isNumber)) != 0
+    }
+    private static let quadBeforeColon = try! NSRegularExpression(pattern: spacedQuad + "(?=[ ]?:)")
+    private static let quadAfterColon = try! NSRegularExpression(pattern: "(?<=:[ ]?)" + spacedQuad)
+    private static let spacedV6 = try! NSRegularExpression(pattern: ipv6SpacedCandidate)
+    private static let plainV6 = try! NSRegularExpression(pattern: ipv6Candidate)
+
+    /// The spaced IPV6 rule's late hits (CHE-724): every spaced-digit quad beside a colon
+    /// that a validated IPV6 hit, spaced or plain, overlaps. The spaced IPV6 rule runs before
+    /// the spaced-quad IPV4 rule and may start on a quad's last octet (`10 0 0 1 : fe80::1`)
+    /// or end on its first (`fe80::1 : 10 0 0 1`); the three octets left are no quad, so they
+    /// stayed in the clear. Late hits leave every rule's own matching as it was and only add
+    /// (``Rule/lateMatcher``), so the quad and the address go as one IPV6 token and nothing
+    /// is hidden less than before. Reordering the two rules was measured and rejected: the
+    /// shared octet is sometimes a real IPv6 group (`10 0 0 100 :: 5`), and the address leaked.
+    /// Accepted cost: the colon may be the address's own, so three plain numbers right after
+    /// an address whose last group is a small number go with it (`2001:db8::1 100 200 50 ms`
+    /// prints `[IPV6] ms`), and a spaced quad right beside an address with no colon of its
+    /// own joins its token (`fe80::1 10 0 0 2`). That shape cannot be told apart from the
+    /// real leak (`fe80::1:10 0 0 1`), and hiding more is the safe side.
+    static func spacedQuadsCutByIPv6(in text: String) -> [NSRange] {
+        let ns = text as NSString, all = NSRange(location: 0, length: ns.length)
+        let quads = (quadBeforeColon.matches(in: text, range: all) + quadAfterColon.matches(in: text, range: all))
+            .map(\.range).filter { isSpacedQuad(ns.substring(with: $0)) }
+        guard !quads.isEmpty else { return [] }
+        let v6 = spacedV6.matches(in: text, range: all).map(\.range).filter { Validators.spacedIPv6(ns.substring(with: $0)) }
+            + plainV6.matches(in: text, range: all).map(\.range).filter { Validators.ipv6(ns.substring(with: $0)) }
+        // One merge walk over both lists sorted by start (no hit list overlaps itself much;
+        // a nested search was quadratic on a long document).
+        let qs = quads.sorted { $0.location < $1.location }, hs = v6.sorted { $0.location < $1.location }
+        var out: [NSRange] = [], k = 0, reach = 0   // reach: the furthest end of hs[..<k]
+        for q in qs {
+            while k < hs.count, hs[k].location < NSMaxRange(q) { reach = max(reach, NSMaxRange(hs[k])); k += 1 }
+            // hs[..<k] all start before q ends; one of them overlaps q when it ends after q starts.
+            if reach > q.location { out.append(q) }
+        }
+        return out
+    }
+
     /// Ordered most specific first, so a key is not eaten by a looser rule. The validators are
     /// passed as non-capturing closures: an unapplied reference to a static method is not a
     /// `@Sendable` function value, even when the method is pure.
@@ -478,7 +521,8 @@ public struct Rule: Sendable {
         // OCR-spaced IPv6 first, so the plain rule below cannot take the unspaced tail of
         // `2001:db8: 85a3::1` and leave its head in the clear (CHE-244).
         Rule(name: "IPV6",        pattern: ipv6SpacedCandidate, options: [],
-             validator: { Validators.spacedIPv6($0) }),
+             validator: { Validators.spacedIPv6($0) },
+             lateMatcher: { spacedQuadsCutByIPv6(in: $0) }),
         Rule(name: "IPV6",        pattern: ipv6Candidate, options: [], validator: { Validators.ipv6($0) }),
         // A dotted run of six or more parts (an OID, a long version) goes whole when it holds
         // a quad the rule below would take (CHE-244). Read four parts at a time from the start,
@@ -510,7 +554,7 @@ public struct Rule: Sendable {
         // A first octet of 0 is refused: no routable address starts with 0, and SVG
         // `viewBox="0 0 24 24"` and CSS `margin: 0 16 24 16` are on most code screenshots. The
         // refusal sits in the pattern too, so `0 192 168 1 20` and `00 192 168 1 20` still match from 192.
-        Rule(name: "IPV4",        pattern: #"(?<![\d.])(?!0+[ \u00B7])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)[ \u00B7]){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.])"#, options: [],
-             validator: { $0.filter(\.isNumber).count > 4 && Int($0.prefix(while: \.isNumber)) != 0 }),
+        Rule(name: "IPV4",        pattern: spacedQuad, options: [],
+             validator: { isSpacedQuad($0) }),
     ]
 }
