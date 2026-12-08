@@ -1,0 +1,43 @@
+import XCTest
+@testable import CheapshotPortable
+
+/// Closes items 1, 2 and 3 under "Not covered" in docs/analysis/test-gaps-tokens-layout.md.
+/// Each test pins what the current source renders for an input no existing test reaches.
+final class LayoutExplicitRunTests: XCTestCase {
+    /// A monospace line: 8 px per character, 16 px tall, top-left origin.
+    func mono(_ text: String, x: CGFloat, y: CGFloat, cell: CGFloat = 8) -> OCRLine {
+        OCRLine(text: text, bbox: CGRect(x: x, y: y, width: cell * CGFloat(text.count), height: 16), confidence: 0.95)
+    }
+
+    // Item 1: Layout.render skips an out-of-range run silently (Layout.swift:351). A run whose
+    // lower bound is negative or whose upper bound is past the line count must not fence or
+    // indent anything, and must not trap.
+    func testOutOfRangeRunsAreSkippedSilently() {
+        let lines = [mono("def main():", x: 100, y: 0), mono("x = compute()", x: 132, y: 16)]
+        let r = Layout.render(lines, runs: [-1..<2, 2..<99])
+        XCTAssertEqual(r.map(\.text), ["def main():", "x = compute()"],
+                       "an out-of-range run changed the rendered text")
+        XCTAssertFalse(r.contains(where: \.fenced), "an out-of-range run fenced lines")
+    }
+
+    // Item 2: Layout.render skips a run with no evidence at all (Layout.swift:358-359). A run
+    // holding only a line too short to measure, with no measured cell and no positive box
+    // width, has no voter even after the cellWidth fallback, so it is not rendered as code.
+    func testRunWithNoEvidenceIsSkipped() {
+        let short = OCRLine(text: "abc", bbox: CGRect(x: 0, y: 0, width: 0, height: 16), confidence: 0.9)
+        let r = Layout.render([short], runs: [0..<1])
+        XCTAssertEqual(r.map(\.text), ["abc"], "a run with no evidence indented its only line")
+        XCTAssertEqual(r.map(\.fenced), [false], "a run with no evidence fenced its only line")
+    }
+
+    // Item 3: Layout.cellWidth falls back to the box width over the character count when the
+    // measured cell is zero or negative (Layout.swift:92). Only a positive measurement wins.
+    func testNonPositiveMeasuredCellFallsBackToBoxWidth() {
+        let text = String(repeating: "a", count: 20)
+        let box = CGRect(x: 0, y: 0, width: 200, height: 16)
+        XCTAssertEqual(Layout.cellWidth(OCRLine(text: text, bbox: box, confidence: 1, cellWidth: 0)), 10,
+                       "a zero measured cell must fall back to 200 / 20")
+        XCTAssertEqual(Layout.cellWidth(OCRLine(text: text, bbox: box, confidence: 1, cellWidth: -4)), 10,
+                       "a negative measured cell must fall back to 200 / 20")
+    }
+}
