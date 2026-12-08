@@ -1,13 +1,79 @@
 import Foundation
 
 public enum Tokens {
-    /// Anthropic's rule of thumb, (w * h) / 750, after the long-edge downscale to 1568 px.
+    // Swift. Anthropic's documented image rule (platform.claude.com/docs/en/build-with-claude/vision,
+    // "Resolution and token cost", and vision-coordinates, "How Claude resizes and pads images"):
+    // an image costs ceil(w / 28) * ceil(h / 28) visual tokens, after Claude shrinks it to the
+    // largest aspect-preserving size that fits both a long-edge limit and a visual-token limit.
+    // Two tiers: high resolution (Claude 4.7 and later: 2576 px, 4784 tokens) and standard
+    // (older models: 1568 px, 1568 tokens). cheapshot cannot see which model reads the image,
+    // so it defaults to the tier of current Claude models; CHEAPSHOT_IMAGE_TIER=standard picks
+    // the other.
+
+    /// Pixel edge of one visual token (patch).
+    static let patch = 28
+
+    /// Anthropic's image resolution tiers.
+    public enum Tier: String, Sendable {
+        /// Claude 4.7 and later.
+        case high
+        /// Claude 4.6 and earlier.
+        case standard
+
+        public var maxEdge: Int { self == .high ? 2576 : 1568 }
+        public var maxTokens: Int { self == .high ? 4784 : 1568 }
+
+        /// `CHEAPSHOT_IMAGE_TIER` (`high` or `standard`, any case); anything else is `high`.
+        public static func from(environment env: [String: String]) -> Tier {
+            Tier(rawValue: (env["CHEAPSHOT_IMAGE_TIER"] ?? "").lowercased()) ?? .high
+        }
+    }
+
+    /// The tier `image(width:height:)` uses, read once from the environment.
+    public static let tier = Tier.from(environment: ProcessInfo.processInfo.environment)
+
+    /// Visual tokens an image costs after Claude's downscale, on the configured tier.
     public static func image(width: Int, height: Int) -> Int {
+        image(width: width, height: height, tier: tier)
+    }
+
+    /// Visual tokens an image costs after Claude's downscale, on the given tier.
+    public static func image(width: Int, height: Int, tier: Tier) -> Int {
         guard width > 0, height > 0 else { return 0 }
-        var fw = Double(width), fh = Double(height)
-        let maxEdge = 1568.0
-        if max(fw, fh) > maxEdge { let s = maxEdge / max(fw, fh); fw *= s; fh *= s }
-        return Int((fw * fh / 750.0).rounded())
+        let size = resizedSize(width: width, height: height, maxEdge: tier.maxEdge, maxTokens: tier.maxTokens)
+        return patches(size.width, size.height)
+    }
+
+    /// ceil(w / 28) * ceil(h / 28): one token per 28x28 patch, partial patches included.
+    static func patches(_ w: Int, _ h: Int) -> Int {
+        ((w + patch - 1) / patch) * ((h + patch - 1) / patch)
+    }
+
+    /// The size Claude resizes an image to before padding: a port of Anthropic's reference
+    /// `resized_size`. Sizes that already fit come back unchanged. Width and height must be > 0.
+    static func resizedSize(width: Int, height: Int, maxEdge: Int, maxTokens: Int)
+        -> (width: Int, height: Int)
+    {
+        // Both padded edges within the edge limit, and the patch count within the token limit.
+        func fits(_ w: Int, _ h: Int) -> Bool {
+            let pw = (w + patch - 1) / patch, ph = (h + patch - 1) / patch
+            return pw * patch <= maxEdge && ph * patch <= maxEdge && pw * ph <= maxTokens
+        }
+        if fits(width, height) { return (width, height) }
+        if height > width {
+            let flipped = resizedSize(width: height, height: width, maxEdge: maxEdge, maxTokens: maxTokens)
+            return (flipped.height, flipped.width)
+        }
+        // Binary search along the long edge for the largest aspect-preserving size that fits.
+        // Exact halves round to even, as Python's round() and the live API do.
+        let aspect = Double(width) / Double(height)
+        func short(_ long: Int) -> Int { max(Int((Double(long) / aspect).rounded(.toNearestOrEven)), 1) }
+        var lo = 1, hi = width  // lo always fits; hi never fits
+        while lo + 1 < hi {
+            let mid = (lo + hi) / 2
+            if fits(mid, short(mid)) { lo = mid } else { hi = mid }
+        }
+        return (lo, short(lo))
     }
 
     /// About four characters per token, never zero.

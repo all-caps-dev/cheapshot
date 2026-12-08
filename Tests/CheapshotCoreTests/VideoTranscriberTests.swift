@@ -28,7 +28,7 @@ final class VideoTranscriberTests: XCTestCase {
     func testBlankFramesCountTokensButYieldNoSegments() async throws {
         let t = try await VideoTranscriber(source: Blank()).transcribe(URL(fileURLWithPath: "/x.mp4"), maxFrames: 10)
         XCTAssertEqual(t.frameCount, 3)
-        XCTAssertEqual(t.imageTokens, 3 * 60)   // 300*150/750 each
+        XCTAssertEqual(t.imageTokens, 3 * 66)   // ceil(300/28) * ceil(150/28) = 11 * 6 each
         XCTAssertEqual(t.segments, [])
         XCTAssertEqual(t.failedFrames, 0)
     }
@@ -44,7 +44,7 @@ final class VideoTranscriberTests: XCTestCase {
         // The failed frame is not read: it is out of frameCount and its 60 image tokens are not "saved".
         XCTAssertEqual(t.frameCount, 2)
         XCTAssertEqual(t.failedFrames, 1)
-        XCTAssertEqual(t.imageTokens, 2 * 60)
+        XCTAssertEqual(t.imageTokens, 2 * 66)
         XCTAssertEqual(t.segments.map(\.text), ["call 1", "call 3"])
     }
 

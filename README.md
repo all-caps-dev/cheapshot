@@ -27,7 +27,7 @@ T3 Code's Claude provider runs the Claude Code harness, so a plugin installed wi
 
 ## Why
 
-An image costs roughly `(width x height) / 750` tokens and stays in the conversation, riding along on every later turn. The words are usually all the agent needed. Screenshots are also full of things you do not want in an agent's context, so cheapshot redacts by default. Apple Vision framework. No network. No API cost. macOS only.
+An image costs `ceil(width / 28) x ceil(height / 28)` tokens after Claude shrinks it to fit its limits: up to 4,784 tokens on Claude 4.7 and later, up to 1,568 on older models. cheapshot counts at the newer tier; `CHEAPSHOT_IMAGE_TIER=standard` counts at the older one. The image stays in the conversation and is sent again with every later turn (at the cache-read rate when prompt caching hits). The words are usually all the agent needed. Screenshots are also full of things you do not want in an agent's context, so cheapshot redacts by default. Apple Vision framework. No network. No API cost. macOS only.
 
 ## Install
 

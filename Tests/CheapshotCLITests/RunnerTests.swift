@@ -418,7 +418,7 @@ final class RunnerTests: XCTestCase {
         let first = try XCTUnwrap(results.first)
         XCTAssertEqual(first["file"] as? String, png.path)
         XCTAssertNotNil(first["lines"] as? [[String: Any]])
-        XCTAssertEqual(first["image_tokens"] as? Int, 27)   // 200*100/750
+        XCTAssertEqual(first["image_tokens"] as? Int, 32)   // ceil(200/28) * ceil(100/28) = 8 * 4
         XCTAssertNotNil(first["text"] as? String)
         XCTAssertTrue(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("ledger.jsonl").path), "successful run writes the ledger")
         XCTAssertEqual(try ledgerEntries().map { $0["mode"] as? String }, ["image"])
@@ -570,9 +570,9 @@ final class RunnerTests: XCTestCase {
         XCTAssertTrue(text.contains("acct [BANK_ACCT]"), text)
         let firstLine = try XCTUnwrap((pages[0]["lines"] as? [[String: Any]])?.first)
         XCTAssertEqual(firstLine["text"] as? String, "acct [BANK_ACCT] on page one", "lines are redacted too")
-        // A 612x792 point page renders at 2x, 1224x1584; the long edge scales to 1568, so the
-        // billed size is 1211.6x1568 / 750 = 2533 tokens per page, 5066 for the two.
-        XCTAssertEqual(Tokens.image(width: 1224, height: 1584), 2533)
+        // A 612x792 point page renders at 2x, 1224x1584: inside the high tier's limits, so
+        // 44 x 57 = 2508 tokens per page, 5016 for the two.
+        XCTAssertEqual(Tokens.image(width: 1224, height: 1584, tier: .high), 2508)
         XCTAssertEqual((results[0]["image_tokens"] as? Int), 2 * Tokens.image(width: 1224, height: 1584))
     }
 
@@ -674,7 +674,7 @@ final class RunnerTests: XCTestCase {
         guard entries.count == 3 else { return XCTFail("expected 3 ledger lines, got \(entries.count): \(m.err)") }
         XCTAssertEqual(entries[1]["inputs"] as? Int, 1)
         XCTAssertEqual(entries[2]["inputs"] as? Int, 1)
-        XCTAssertEqual(entries[2]["image_tokens"] as? Int, 27, "the image line carries only the PNG")
+        XCTAssertEqual(entries[2]["image_tokens"] as? Int, 32, "the image line carries only the PNG")
         XCTAssertEqual(entries[1]["image_tokens"] as? Int, Tokens.image(width: 1224, height: 1584))
     }
 
@@ -840,15 +840,15 @@ final class RunnerTests: XCTestCase {
     func testVideoStatsAndJSONReportFailedFrames() async throws {
         let r = try await runVideo(["--json", "--stats", "--no-ledger"], failingCalls: [2])
         XCTAssertEqual(r.code, 0, r.err)
-        XCTAssertTrue(r.err.contains("cheapshot: 2 scene frames, 1 failed, 2 distinct screens  120 image tokens -> "), r.err)
+        XCTAssertTrue(r.err.contains("cheapshot: 2 scene frames, 1 failed, 2 distinct screens  132 image tokens -> "), r.err)
         let results = try XCTUnwrap(try json(r.out)["results"] as? [[String: Any]])
         XCTAssertEqual(results[0]["frames"] as? Int, 2)
         XCTAssertEqual(results[0]["failed_frames"] as? Int, 1)
-        XCTAssertEqual(results[0]["image_tokens"] as? Int, 120)
+        XCTAssertEqual(results[0]["image_tokens"] as? Int, 132)
 
         let clean = try await runVideo(["--json", "--stats", "--no-ledger"], failingCalls: [])
         XCTAssertEqual(clean.code, 0, clean.err)
-        XCTAssertTrue(clean.err.contains("cheapshot: 3 scene frames, 3 distinct screens  180 image tokens -> "), clean.err)
+        XCTAssertTrue(clean.err.contains("cheapshot: 3 scene frames, 3 distinct screens  198 image tokens -> "), clean.err)
         XCTAssertFalse(clean.err.contains("failed"), clean.err)
         let cleanResults = try XCTUnwrap(try json(clean.out)["results"] as? [[String: Any]])
         XCTAssertEqual(cleanResults[0]["failed_frames"] as? Int, 0)
@@ -864,7 +864,7 @@ final class RunnerTests: XCTestCase {
         XCTAssertEqual(entries.count, 1, "one video row")
         XCTAssertEqual(entries[0]["mode"] as? String, "video")
         XCTAssertEqual(entries[0]["inputs"] as? Int, 2, "two frames were read; the failed one is not an input")
-        XCTAssertEqual(entries[0]["image_tokens"] as? Int, 120)
+        XCTAssertEqual(entries[0]["image_tokens"] as? Int, 132)
     }
 
     /// One place computes the saving for every stats line. Zero image tokens is the case a
