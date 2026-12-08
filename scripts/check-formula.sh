@@ -6,6 +6,28 @@ ruby -c "$f" >/dev/null || { echo "formula does not parse"; exit 1; }
 grep -q 'license "MIT"' "$f" || { echo "formula license is not MIT"; exit 1; }
 grep -q 'depends_on macos: :ventura' "$f" || { echo "formula must use depends_on macos: :ventura"; exit 1; }
 grep -Eq 'releases/download/v[0-9]+\.[0-9]+\.[0-9]+/cheapshot-v[0-9]+\.[0-9]+\.[0-9]+-macos\.zip' "$f" || { echo "formula url is wrong"; exit 1; }
+# CHE-718: the two version numbers in the url must match (.../download/vA/cheapshot-vB-macos.zip
+# with A = B). The shape check above passes a hand-edited url whose two versions differ.
+# url_versions prints "A B" for a url of that shape and nothing for any other url.
+url_versions() {
+  printf '%s\n' "$1" | sed -n 's#.*/download/v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)/cheapshot-v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)-macos\.zip.*#\1 \2#p'
+}
+url_versions_match() {
+  v="$(url_versions "$1")"
+  [ -n "$v" ] || return 1
+  a="${v%% *}"
+  b="${v##* }"
+  [ "$a" = "$b" ]
+}
+# Self-test: a url whose two versions differ must be rejected. Without this, a broken comparison
+# could pass every run that sees only the matching formula in the tree.
+if url_versions_match 'https://github.com/all-caps-dev/cheapshot/releases/download/v1.2.3/cheapshot-v4.5.6-macos.zip'; then
+  echo "formula url version check accepted v1.2.3 and v4.5.6 as matching"; exit 1
+fi
+url="$(grep -E '^  url "' "$f" | head -n 1)"
+if ! url_versions_match "$url"; then
+  echo "formula url has two different versions"; exit 1
+fi
 # The plugin's Read hook needs jq; the tap formula is rendered from this file (scripts/render-formula.sh).
 grep -q 'depends_on "jq"' "$f" || { echo "formula must depend on jq"; exit 1; }
 grep -q -- '--version' "$f" || { echo "formula test block must run --version"; exit 1; }
@@ -34,5 +56,8 @@ if command -v brew >/dev/null; then
     d="$t/homebrew-tap/Formula"; mkdir -p "$d"; printf '%s\n' "$r" > "$d/cheapshot.rb"
     brew style "$d/cheapshot.rb" || { echo "brew style failed"; exit 1; }
   fi
+else
+  # CHE-718: make the no-brew skip visible, the way the self-hosted skip above is.
+  echo "note: brew style skipped, brew not found"
 fi
 echo "ok: formula"
