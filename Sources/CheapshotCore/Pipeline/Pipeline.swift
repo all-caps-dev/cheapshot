@@ -891,7 +891,10 @@ public enum Pipeline {
             releaseInfo: { info in
                 if let info { Unmanaged<DescriptorBox>.fromOpaque(info).release() }
             })
-        guard let provider = CGDataProvider(directInfo: info, size: size, callbacks: &callbacks) else { return nil }
+        guard let provider = CGDataProvider(directInfo: info, size: size, callbacks: &callbacks) else {
+            Unmanaged<DescriptorBox>.fromOpaque(info).release()   // no provider owns it: close the copy here
+            return nil
+        }
         return CGImageSourceCreateWithDataProvider(provider, nil)
     }
 

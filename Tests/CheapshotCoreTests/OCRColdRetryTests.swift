@@ -39,7 +39,7 @@ final class OCRColdRetryTests: XCTestCase {
                 defer { runs += 1; clock += seconds }
                 switch step {
                 case .lines(let n): return lines(n)
-                case .visionError: throw OCR.Failure(message: "vision: the reader failed (CRImageReaderError 1)")
+                case .visionError: throw OCR.Failure(message: "vision: the reader failed (CRImageReaderError 1)", transient: true)
                 case .failure(let f): throw f
                 case .other(let e): throw e
                 }
@@ -78,6 +78,17 @@ final class OCRColdRetryTests: XCTestCase {
         let f = try XCTUnwrap(d.error as? OCR.Failure)
         XCTAssertFalse(f.timedOut)
         XCTAssertFalse(f.outOfBudget)
+    }
+
+    /// A failure `perform` did not throw (here, a band that could not be cut after a cold whole
+    /// pass) fails the same way again, so it is the read's answer even when it lands after the cold
+    /// threshold (Claude bot review of PR #263).
+    func testDeterministicFailureAfterTheColdThresholdIsNotRetried() throws {
+        let cut = OCR.Failure(message: "vision: could not cut the band at y = 1200, so the image was not read")
+        XCTAssertFalse(cut.transient)
+        let d = drive([(.failure(cut), 25), (.lines(40), 0.4)], probe: rows(40))
+        XCTAssertEqual(d.runs, 1, "a deterministic failure is not retried")
+        XCTAssertEqual((d.error as? OCR.Failure)?.message, cut.message, "the real cause is kept")
     }
 
     /// A first-pass timeout fails the read as before (CHE-201): the retry would cost a second

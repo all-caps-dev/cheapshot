@@ -80,6 +80,11 @@ final class LedgerSessionRowTests: XCTestCase {
         XCTAssertEqual(Ledger.sessionLabel("TOTAL\u{FE0F}"), "\"TOTAL\u{FE0F}\"")
         XCTAssertEqual(Ledger.sessionLabel("\u{17B4}(untagged)"), "\"\u{17B4}(untagged)\"")
         XCTAssertEqual(Ledger.sessionLabel("(untag\u{180B}ged)"), "\"(untag\u{180B}ged)\"")
+        // Lookalike letters (Claude bot review of PR #263): Cyrillic Т О Т А plus Latin L, and
+        // fullwidth parentheses, print like the reserved names, so any id past printable ASCII is quoted.
+        XCTAssertEqual(Ledger.sessionLabel("\u{0422}\u{041E}\u{0422}\u{0410}L"), "\"\u{0422}\u{041E}\u{0422}\u{0410}L\"")
+        XCTAssertEqual(Ledger.sessionLabel("\u{FF08}untagged\u{FF09}"), "\"\u{FF08}untagged\u{FF09}\"")
+        XCTAssertEqual(Ledger.sessionLabel("caf\u{E9}"), "\"caf\u{E9}\"", "any id past printable ASCII is quoted")
         XCTAssertEqual(Ledger.sessionLabel("\"TOTAL\""), "\"\"TOTAL\"\"")
         XCTAssertEqual(Ledger.sessionLabel("\"x"), "\"\"x\"")
         XCTAssertEqual(Ledger.sessionLabel("x\"y"), "x\"y", "a quote inside an ordinary id is left alone")

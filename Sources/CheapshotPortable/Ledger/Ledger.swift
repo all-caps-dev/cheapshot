@@ -511,21 +511,16 @@ public struct Ledger {
     /// What `sessionLabel` trims before it compares: whitespace, plus scalars that render blank
     /// but are not whitespace: U+2800 BRAILLE PATTERN BLANK, the Hangul fillers U+115F, U+1160,
     /// U+3164 and U+FFA0.
-    static let blank: CharacterSet = {
-        var set = CharacterSet.whitespacesAndNewlines
-        for v: UInt32 in [0x2800, 0x115F, 0x1160, 0x3164, 0xFFA0] { set.insert(Unicode.Scalar(v)!) }
-        return set
-    }()
-
     static func sessionLabel(_ session: String?) -> String {
         guard let session else { return "(untagged)" }
         let label = displayLabel(session)
-        // Default-ignorable scalars (U+034F, variation selectors, U+17B4) render as nothing, even
-        // mid-word, so they are dropped before the reserved-name check: "T\u{034F}OTAL" is quoted.
-        let visible = String(String.UnicodeScalarView(
-            label.unicodeScalars.filter { !$0.properties.isDefaultIgnorableCodePoint }))
-        let name = visible.trimmingCharacters(in: Ledger.blank)
-        let quote = name == "TOTAL" || name == "(untagged)" || label.hasPrefix("\"")
+        // Padding is hidden by the table, so the name is trimmed first. Past that, any scalar
+        // outside printable ASCII is quoted: a blank-rendering letter (U+2800, a Hangul filler),
+        // an invisible mark (U+034F) or a lookalike (Cyrillic "ТОТАL", fullwidth parentheses)
+        // could otherwise print exactly like the TOTAL row or the (untagged) bucket.
+        let name = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lookalike = name.unicodeScalars.contains { !(0x21...0x7E).contains($0.value) }
+        let quote = name == "TOTAL" || name == "(untagged)" || label.hasPrefix("\"") || lookalike
         return quote ? "\"\(label)\"" : label
     }
 

@@ -15,12 +15,17 @@ public enum OCR {
         /// True when the whole read spent `readBudget`. Always comes with `timedOut`. Nothing in
         /// the read swallows it, not even the retry or the probe: the read fails.
         public let outOfBudget: Bool
+        /// True only for a failure Vision's own `perform` threw (`performUnbounded`), the cold-start
+        /// error a retry can clear (CHE-653). Everything else, such as a band that could not be cut,
+        /// fails the same way again, so `checked` does not retry it.
+        public let transient: Bool
         public var description: String { message }
 
-        init(message: String, timedOut: Bool = false, outOfBudget: Bool = false) {
+        init(message: String, timedOut: Bool = false, outOfBudget: Bool = false, transient: Bool = false) {
             self.message = message
             self.timedOut = timedOut || outOfBudget
             self.outOfBudget = outOfBudget
+            self.transient = transient && !timedOut && !outOfBudget
         }
     }
 
@@ -310,8 +315,10 @@ public enum OCR {
             // CRImageReaderError 1 at about 25 s, an `aned` compile); a warm failure takes a
             // fraction of a second. By the time a cold pass throws the models are compiled, so
             // one retry in the same process is warm and cheap. It draws on the same budget, so
-            // the read still ends inside the hook's watchdog. A warm error is the read's answer.
-            guard now() - t0 >= coldSeconds else { throw f }
+            // the read still ends inside the hook's watchdog. A warm error is the read's answer,
+            // and so is any failure `perform` did not throw (a band that could not be cut): it
+            // would only fail again and spend the rest of the budget doing so.
+            guard f.transient, now() - t0 >= coldSeconds else { throw f }
             retried = true
             t0 = now()                        // the retry is timed on its own, not on the failed pass
             first = try run()                 // exactly one retry; a second throw fails the read
@@ -483,7 +490,9 @@ public enum OCR {
     /// results and the word boxes are all touched there, and only `[OCRLine]` values come back.
     static func performUnbounded(_ request: VNRecognizeTextRequest, on image: CGImage, minConfidence: Float, roi: CGRect?) throws -> [OCRLine] {
         let handler = VNImageRequestHandler(cgImage: image, options: [:])
-        do { try handler.perform([request]) } catch { throw Failure(message: "vision: \(error.localizedDescription)") }
+        do { try handler.perform([request]) } catch {
+            throw Failure(message: "vision: \(error.localizedDescription)", transient: true)
+        }
         var lines: [OCRLine] = []
         for o in request.results ?? [] {
             let top = o.topCandidates(1).first
