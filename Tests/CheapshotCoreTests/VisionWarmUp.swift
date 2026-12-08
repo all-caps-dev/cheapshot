@@ -1,8 +1,9 @@
 // Swift. One Vision warm-up per CheapshotCoreTests process, before the first real read (CHE-737).
 //
 // The core target's copy of CheapshotCLITests/VisionWarmUp.swift (CHE-361); SwiftPM test targets
-// cannot share a source file, so keep the two in step (this copy also keeps the error text out of
-// the failure line's format string; the CLI copy still has it in, a follow-up). A cold macOS 27 Vision has to compile its
+// cannot share a source file, so keep the two in step. This copy also keeps the error text out of
+// the failure line's format string and stops waiting on a gate after one 120 s timeout per
+// process; the CLI copy has neither yet (a follow-up). A cold macOS 27 Vision has to compile its
 // models before it answers: on the mini on 2026-12-08 that took 25 s (three model bundles written
 // to ~/Library/Caches/com.apple.dt.xctest.tool/com.apple.e5rt.e5bundlecache, 16:32:24 to
 // 16:32:49 EST), the whole of a user read's 25 s budget (`OCR.readBudget`). macOS empties that
@@ -39,9 +40,16 @@ enum VisionWarmUp {
         waitForFreeGate()  // a warm-up that outran its own budget leaves its request behind
     }
 
+    /// Set once a wait times out: a gate stuck that long stays stuck, so later setUps skip the
+    /// wait and their tests fail at once with the gate's own error, not after 240 s each.
+    /// Test setUp runs on one thread, so the plain flag is safe.
+    nonisolated(unsafe) private static var gaveUp = false
+
     private static func waitForFreeGate() {
+        guard !gaveUp else { return }
         let t0 = Date()
-        while VisionGate.shared.stuck > 0 && Date().timeIntervalSince(t0) < 120 {
+        while VisionGate.shared.stuck > 0 {
+            if Date().timeIntervalSince(t0) >= 120 { gaveUp = true; return }
             Thread.sleep(forTimeInterval: 0.5)
         }
     }
