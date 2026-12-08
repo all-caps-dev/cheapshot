@@ -357,8 +357,9 @@ public enum Pipeline {
     public static func readImage(path: String, redaction: Redaction, minConfidence: Float) throws -> ImageRead {
         // The decoder opens the path itself, so the FIFO check happens on our own non-blocking
         // open first: a text-named FIFO under --no-text-files reaches here and the decoder used to
-        // hang on it (CHE-355). ImageIO then reads the checked descriptor, so a path swapped to a
-        // FIFO after the check cannot be the one it opens.
+        // hang on it (CHE-355). ImageIO then reads the checked descriptor, so for a file ImageIO
+        // decodes, a path swapped to a FIFO after the check cannot be the one it opens. The path
+        // fallback below still opens by name, so a swap in that narrower window can still block.
         guard let fd = try openNonBlocking(path: path) else { throw ReadError.unreadableImage }
         defer { close(fd) }
         var info = stat()
@@ -821,6 +822,12 @@ public enum Pipeline {
     /// character device is allowed (the CLI reads /dev/zero through a .txt link) and the caller's
     /// bounded read stops it.
     private static func openNonBlocking(path: String) throws -> Int32? {
+        // A FIFO or socket the path already names is refused before any open, as before CHE-355:
+        // opening a FIFO, even non-blocking, completes a writer waiting in open, and closing it
+        // straight away leaves that writer with no reader (EPIPE or SIGPIPE on its first write).
+        // stat(2) follows links and never blocks; the fstat below still covers a later swap.
+        var pre = stat()
+        if stat(path, &pre) == 0, [S_IFIFO, S_IFSOCK].contains(pre.st_mode & S_IFMT) { throw ReadError.notAFile }
         let fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else {
             // A socket refuses the open (EOPNOTSUPP on macOS, ENXIO on Linux), so the errno is

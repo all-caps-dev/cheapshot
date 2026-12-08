@@ -502,14 +502,25 @@ public struct Ledger {
     /// table's own row names, `TOTAL` or `(untagged)`, is wrapped in quotes so it cannot pass for
     /// the summary row or the untagged bucket; those two real rows stay bare (one is the TOTAL
     /// line, the other a nil session, never a stored id). The match ignores whitespace at either
-    /// end, since the cell's padding would hide it. An id that already starts with a quote is
+    /// end, since the cell's padding would hide it, and the letters that print blank without being
+    /// whitespace (`blank`: the Braille blank and the Hangul fillers), which `displayLabel` keeps
+    /// because they are neither control nor format characters. An id that already starts with a quote is
     /// wrapped once more, so no id can print like the quoted form of another. Every other id
     /// stays bare, so ordinary rows read as before. The MCP list (`quoteSessionId` in
     /// mcp/src/server.ts) instead JSON-quotes every tagged id; both keep the real rows unforgeable.
+    /// What `sessionLabel` trims before it compares: whitespace, plus scalars that render blank
+    /// but are not whitespace: U+2800 BRAILLE PATTERN BLANK, the Hangul fillers U+115F, U+1160,
+    /// U+3164 and U+FFA0.
+    static let blank: CharacterSet = {
+        var set = CharacterSet.whitespacesAndNewlines
+        for v: UInt32 in [0x2800, 0x115F, 0x1160, 0x3164, 0xFFA0] { set.insert(Unicode.Scalar(v)!) }
+        return set
+    }()
+
     static func sessionLabel(_ session: String?) -> String {
         guard let session else { return "(untagged)" }
         let label = displayLabel(session)
-        let name = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = label.trimmingCharacters(in: Ledger.blank)
         let quote = name == "TOTAL" || name == "(untagged)" || label.hasPrefix("\"")
         return quote ? "\"\(label)\"" : label
     }

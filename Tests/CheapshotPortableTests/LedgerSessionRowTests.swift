@@ -71,6 +71,10 @@ final class LedgerSessionRowTests: XCTestCase {
         XCTAssertEqual(Ledger.sessionLabel(" TOTAL"), "\" TOTAL\"")
         XCTAssertEqual(Ledger.sessionLabel("TOTAL\u{00A0}"), "\"TOTAL\u{00A0}\"")
         XCTAssertEqual(Ledger.sessionLabel("(untagged)\u{3000}"), "\"(untagged)\u{3000}\"")
+        // Blank-rendering scalars that are not whitespace (pre-push review of the CHE-481 batch).
+        XCTAssertEqual(Ledger.sessionLabel("TOTAL\u{2800}"), "\"TOTAL\u{2800}\"")
+        XCTAssertEqual(Ledger.sessionLabel("\u{3164}TOTAL"), "\"\u{3164}TOTAL\"")
+        XCTAssertEqual(Ledger.sessionLabel("(untagged)\u{FFA0}"), "\"(untagged)\u{FFA0}\"")
         XCTAssertEqual(Ledger.sessionLabel("\"TOTAL\""), "\"\"TOTAL\"\"")
         XCTAssertEqual(Ledger.sessionLabel("\"x"), "\"\"x\"")
         XCTAssertEqual(Ledger.sessionLabel("x\"y"), "x\"y", "a quote inside an ordinary id is left alone")
