@@ -55,11 +55,14 @@ jobs:
     # tests the diff never touched. The swift test step here and run-slow-suite.sh in the test-slow
     # jobs run under scripts/vision-lock.sh, which takes the lock file that CHEAPSHOT_VISION_LOCK names
     # in those steps' env (step level: the runner context is not allowed in job env). Empty on
-    # GitHub's hosted runners (one job per machine), so the lock does nothing there. The wait counts
-    # toward timeout-minutes: with three runners and lockf -k keeping waiters in order (man lockf),
-    # a job waits for about the test steps on the other two, each at most this job's 16 minutes on
-    # the mini (test-slow-mask 11, redact 3, banding 2 at
-    # 8146e12), so the limit here went from 60 to 90 and the test-slow jobs' from 45 to 60.
+    # GitHub's hosted runners (one job per machine), so the lock does nothing there. Builds stay
+    # outside the lock: this assumes the failures come from parallel Vision clients, not from the
+    # machine's CPU (if flakes come back while builds overlap a locked step, lock the builds too).
+    # The wait counts toward timeout-minutes. flock(2) has no queue order, so the wait has no hard
+    # bound; typically a job waits for the test steps on the other two runners, each at most this
+    # job's 16 minutes on the mini (test-slow-mask 11, redact 3, banding 2 at 8146e12). A job can
+    # keep losing the lock while PRs are queued, so the limit here went from 60 to 90 and the
+    # test-slow jobs' from 45 to 60 (the most check-workflows.sh allows them).
     # scripts/check-workflows.sh keeps the four jobs the same.
     steps:
       - uses: actions/checkout@v4

@@ -15,8 +15,8 @@
 # umask 022 while lockf runs makes a new lock file 0644 (readable by all), and the command gets
 # the caller's umask back.
 # The command does not inherit the lock's descriptor. The waiting time counts toward the job's
-# timeout-minutes. flock(2) itself promises no queue order; lockf says -k keeps lock ordering, so
-# with three runners a job waits for about the test steps on the other two.
+# timeout-minutes. flock(2) wakes waiters in no set order (-k only keeps the file), so the wait has
+# no hard bound; with three runners it is typically the test steps on the other two.
 #
 # Usage: scripts/vision-lock.sh <command> [args...]
 [ $# -gt 0 ] || { echo "usage: $0 <command> [args...]" >&2; exit 2; }
