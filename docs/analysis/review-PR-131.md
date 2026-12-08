@@ -1,6 +1,6 @@
 # Review: PR #131 tests pin Ledger and TSV migration behavior
 
-Advisory review of merged PR #131, squash commit `9736bba`. The commit adds 280 lines of tests in three files and changes no production code. Line numbers for the new tests are from that commit; source line numbers are from the current tree, where `Ledger.swift` has since gained the `via` field in #128. The three test files are unchanged between `9736bba` and origin/main `2f0e9d3` (the base of this review's branch), and `LedgerMigration.swift` is unchanged too, so those line numbers hold at both commits. The classes hold 17 tests (6, 8 and 3). It is a static read: no build or test was run for it.
+Advisory review of merged PR #131, squash commit `9736bba`. The commit adds 280 lines of tests in three files and changes no production code. **Pinned commit: every line number in this doc is from `2f0e9d3` (#150), the main this review was written against**; check them with `git show 2f0e9d3:<path>`. At that commit the three test files are unchanged from `9736bba`, `LedgerMigration.swift` is unchanged too, and `Ledger.swift` already has the `via` field from #128. Two later PRs rewrote `LedgerMigration.swift` and close several items below: see "Status since 2f0e9d3". The classes hold 17 tests (6, 8 and 3). It is a static read: no build or test was run for it.
 
 ## Summary
 
@@ -54,8 +54,18 @@ Focus question 2, unpinned migration orders:
 6. Source card: compare the marker's `from` with the requested directory, or document that one marker locks every directory (risk 4).
 7. No action for risks 1 and 2: both are intended pins and are already documented in the test comments.
 
+## Status since 2f0e9d3
+
+Two source PRs after the pinned commit change the migration this review describes. Checked against the tree at the head of this branch:
+
+- CHE-246 (#158, `abbf7e0`): `migrateReport` decodes and parses every file before the first write and appends in one `append(contentsOf:)`. With CHE-332 (#171, `7b9b980`) a rerun skips rows the ledger already holds. This closes risk 3 and follow-up 4; `LedgerMigrationResumeTests` pins it (`testMarkerWriteThatFailsLeavesNoDuplicateOnTheRerun`, `testPartialImportIsFinishedNotRepeated`, `testShortWriteIsResumedWithoutRepeats`) and `LedgerMigrationAtomicTests` pins the decode failure.
+- CHE-332 (#171): the marker lists every imported directory and `isMigrated(from:)` compares the requested directory with it; the CLI uses the same check. This closes risk 4, test gap 3 and follow-up 6 (`testMarkerFromAnotherDirectoryDoesNotBlockAnImport`). An unreadable marker still blocks every directory on purpose, now pinned by `testUnreadableMarkerStillBlocks`, which closes test gap 4 and the corrupt-marker part of follow-up 3.
+- CHE-332 (#171): directories named `*.tsv` are skipped (`testADirectoryNamedTSVIsSkipped`). Invalid UTF-8 and a dangling `.tsv` symlink still throw, deliberately, with nothing written and no marker (`testDanglingTSVSymlinkThrowsAndWritesNoMarker`). This closes risk 5, test gap 8 and follow-up 5: making those entries skip would bring back the lock-out CHE-332 avoided.
+
+Still open on the current tree: test gaps 1, 2, 5, 6 and 7, follow-up 1, the within-file half of follow-up 2, and the non-marker parts of follow-up 3.
+
 ## Verdict
 
 sound with follow-ups
 
-No production code changed. Every pin matches the behaviour on main, no existing expected output was edited, and the tests write only under unique temporary directories that they remove. The redaction and masking paths are untouched. The gaps are edge cases in the migration order and failure handling, not false pins.
+No production code changed. Every pin matches the behaviour at `2f0e9d3`, no existing expected output was edited, and the tests write only under unique temporary directories that they remove. The redaction and masking paths are untouched. The gaps are edge cases in the migration order and failure handling, not false pins; the failure-handling ones have since been fixed (see "Status since 2f0e9d3").
