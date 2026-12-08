@@ -75,6 +75,11 @@ final class LedgerSessionRowTests: XCTestCase {
         XCTAssertEqual(Ledger.sessionLabel("TOTAL\u{2800}"), "\"TOTAL\u{2800}\"")
         XCTAssertEqual(Ledger.sessionLabel("\u{3164}TOTAL"), "\"\u{3164}TOTAL\"")
         XCTAssertEqual(Ledger.sessionLabel("(untagged)\u{FFA0}"), "\"(untagged)\u{FFA0}\"")
+        // Default-ignorable marks render as nothing, even mid-word (Neon N1-2 on the CHE-481 batch).
+        XCTAssertEqual(Ledger.sessionLabel("T\u{034F}OTAL"), "\"T\u{034F}OTAL\"")
+        XCTAssertEqual(Ledger.sessionLabel("TOTAL\u{FE0F}"), "\"TOTAL\u{FE0F}\"")
+        XCTAssertEqual(Ledger.sessionLabel("\u{17B4}(untagged)"), "\"\u{17B4}(untagged)\"")
+        XCTAssertEqual(Ledger.sessionLabel("(untag\u{180B}ged)"), "\"(untag\u{180B}ged)\"")
         XCTAssertEqual(Ledger.sessionLabel("\"TOTAL\""), "\"\"TOTAL\"\"")
         XCTAssertEqual(Ledger.sessionLabel("\"x"), "\"\"x\"")
         XCTAssertEqual(Ledger.sessionLabel("x\"y"), "x\"y", "a quote inside an ordinary id is left alone")

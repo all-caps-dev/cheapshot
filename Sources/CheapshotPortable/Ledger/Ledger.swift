@@ -520,7 +520,11 @@ public struct Ledger {
     static func sessionLabel(_ session: String?) -> String {
         guard let session else { return "(untagged)" }
         let label = displayLabel(session)
-        let name = label.trimmingCharacters(in: Ledger.blank)
+        // Default-ignorable scalars (U+034F, variation selectors, U+17B4) render as nothing, even
+        // mid-word, so they are dropped before the reserved-name check: "T\u{034F}OTAL" is quoted.
+        let visible = String(String.UnicodeScalarView(
+            label.unicodeScalars.filter { !$0.properties.isDefaultIgnorableCodePoint }))
+        let name = visible.trimmingCharacters(in: Ledger.blank)
         let quote = name == "TOTAL" || name == "(untagged)" || label.hasPrefix("\"")
         return quote ? "\"\(label)\"" : label
     }

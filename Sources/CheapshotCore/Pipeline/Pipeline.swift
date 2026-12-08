@@ -369,10 +369,19 @@ public enum Pipeline {
         // loader, as before. The path loader is also the fallback for what ImageIO cannot decode
         // (an SVG, through AppKit), so that rarer case still opens by path.
         let src = (info.st_mode & S_IFMT) == S_IFREG ? imageSource(fd: fd, size: info.st_size) : nil
-        guard let image = src.flatMap(ImageLoader.decode) ?? ImageLoader.load(path: path) else {
+        // Image and size come from the same source: a size read from the descriptor never pairs
+        // with an image the path loader decoded, and the path is reopened only on that fallback.
+        let image: CGImage
+        let size: (width: Int, height: Int)?
+        if let src, let decoded = ImageLoader.decode(src) {
+            image = decoded
+            size = ImageLoader.orientedSize(src) ?? (decoded.width, decoded.height)
+        } else if let loaded = ImageLoader.load(path: path) {
+            image = loaded
+            size = ImageLoader.pixelSize(path: path)
+        } else {
             throw ReadError.unreadableImage
         }
-        let size = src.flatMap(ImageLoader.orientedSize) ?? ImageLoader.pixelSize(path: path)
         return try readImage(image, pixelSize: size, redaction: redaction, minConfidence: minConfidence)
     }
 
@@ -862,7 +871,7 @@ public enum Pipeline {
     /// file, and a file that grows while it is read still ends. Internal so tests can compare its
     /// decode with ``ImageLoader/load(path:)``.
     static func imageSource(fd: Int32, size: off_t) -> CGImageSource? {
-        let copy = dup(fd)
+        let copy = fcntl(fd, F_DUPFD_CLOEXEC, 0)   // close-on-exec, like the descriptor it copies
         guard copy >= 0 else { return nil }
         let info = Unmanaged.passRetained(DescriptorBox(copy)).toOpaque()
         var callbacks = CGDataProviderDirectCallbacks(
