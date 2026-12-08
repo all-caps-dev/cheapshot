@@ -28,16 +28,35 @@ final class PDFHashRotationTests: XCTestCase {
     /// and the height is the 612 pt width at 2x (1224). On this PDFKit, setting -90 reads back as
     /// 270, so the negative arithmetic is defensive on this path; the kept value is recorded in
     /// every failure message, because the pin is the behaviour on main, not the number the fixture
-    /// asked for.
+    /// asked for. The test below drives a page that really reports -90.
     func testNegativeRotationIsNormalised() throws {
         let url = try makePDF(media: CGRect(x: 0, y: 0, width: 612, height: 792), name: "negative-rotation.pdf")
-        let page = try XCTUnwrap(PDFDocument(url: url)?.page(at: 0))
+        let doc = try XCTUnwrap(PDFDocument(url: url))
+        let page = try XCTUnwrap(doc.page(at: 0))
         page.rotation = -90
         let keptRotation = page.rotation
         let keptBox = page.bounds(for: .mediaBox)
         let size = PDFSource.pixelSize(page)
         XCTAssertEqual(size?.width, 1584, "kept /Rotate \(keptRotation), kept media box \(keptBox)")
         XCTAssertEqual(size?.height, 1224, "kept /Rotate \(keptRotation), kept media box \(keptBox)")
+        withExtendedLifetime(doc) {}
+    }
+
+    /// G19, the negative arithmetic itself: PDFKit's setter turns -90 into 270, so a page that
+    /// reports -90 is built by hand. `pixelSize` must still swap the axes (a bare `r % 360` would
+    /// leave -90, not 90, and keep them unswapped).
+    func testPixelSizeSwapsAxesForARotationReportedAsMinus90() {
+        let page = MinusNinetyPage()
+        XCTAssertEqual(page.rotation, -90, "fixture check: the page must report -90")
+        let size = PDFSource.pixelSize(page)
+        XCTAssertEqual(size?.width, 1584)
+        XCTAssertEqual(size?.height, 1224)
+    }
+
+    /// A 612 x 792 page that reports `rotation == -90` and ignores writes to it.
+    final class MinusNinetyPage: PDFPage {
+        override var rotation: Int { get { -90 } set {} }
+        override func bounds(for box: PDFDisplayBox) -> CGRect { CGRect(x: 0, y: 0, width: 612, height: 792) }
     }
 
     /// A one-page PDF with the given media box, drawn with CGContext. Same helper as

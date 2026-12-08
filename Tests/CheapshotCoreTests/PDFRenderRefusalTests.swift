@@ -71,6 +71,26 @@ final class PDFRenderRefusalTests: XCTestCase {
         }
     }
 
+    /// G11 and G12 on one side only: a crop box empty or under half a pixel on just one side has
+    /// no raster either, so a guard that needed both sides bad would show up here.
+    func testRenderCropBoxRefusesAOneSidedDegenerateCropBox() throws {
+        let cases: [(CGRect, String)] = [
+            (CGRect(x: 0, y: 0, width: 0, height: 100), "crop-0x100.pdf"),
+            (CGRect(x: 0, y: 0, width: 100, height: 0), "crop-100x0.pdf"),
+            (CGRect(x: 0, y: 0, width: 0.4, height: 100), "crop-0.4x100.pdf"),
+            (CGRect(x: 0, y: 0, width: 100, height: 0.4), "crop-100x0.4.pdf"),
+        ]
+        for (crop, name) in cases {
+            let (doc, page) = try makePage(crop: crop, name: name)
+            withExtendedLifetime(doc) {
+                let kept = page.bounds(for: .cropBox)
+                XCTAssertEqual(kept.width, crop.width, accuracy: 0.001, "the fixture must keep \(crop), kept \(kept)")
+                XCTAssertEqual(kept.height, crop.height, accuracy: 0.001, "the fixture must keep \(crop), kept \(kept)")
+                XCTAssertNil(PDFSource.renderCropBox(page: page, dpi: 72), "\(crop) at 72 DPI")
+            }
+        }
+    }
+
     /// G15: a zero-size bitmap cannot be allocated, so `render` throws rather than returning an
     /// empty image. Both a zero square and a zero on one side are refused.
     func testRenderThrowsWhenTheBitmapCannotBeAllocated() throws {

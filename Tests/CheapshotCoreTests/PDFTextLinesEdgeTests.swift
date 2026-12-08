@@ -6,8 +6,9 @@ import PDFKit
 
 /// Pins the three `PDFSource.textLines` edges left untested by `PDFSourceTests` (CHE-701):
 /// G7, the attributed string length disagreeing with the page string so nothing is fenced;
-/// G8, a whitespace-only line being skipped; G9, a line the page cannot select, which keeps a
-/// zero bbox. No source file changes: these are tests only.
+/// G8, a whitespace-only line being skipped; G9, a line the page cannot select: through real
+/// PDFKit it gets an empty selection and a null box, and when `selection(for:)` returns nil the
+/// box stays `.zero`. No source file changes: these are tests only.
 final class PDFTextLinesEdgeTests: XCTestCase {
     var tmp: URL!
     override func setUpWithError() throws {
@@ -42,7 +43,9 @@ final class PDFTextLinesEdgeTests: XCTestCase {
     /// proven to come from the disagreement and not from a missing font.
     func testTextLinesDoesNotFenceWhenTheAttributedStringLengthDisagrees() throws {
         let url = try makeMenloPDF(["def main():", "return 1", "print(main())"])
-        let page = try XCTUnwrap(PDFDocument(url: url)?.page(at: 0))
+        let doc = try XCTUnwrap(PDFDocument(url: url))
+        defer { withExtendedLifetime(doc) {} }
+        let page = try XCTUnwrap(doc.page(at: 0))
         let string = try XCTUnwrap(page.string)
         let bounds = page.bounds(for: .mediaBox)
         let fenced = PDFSource.textLines(page, string: string, bounds: bounds)
@@ -60,7 +63,9 @@ final class PDFTextLinesEdgeTests: XCTestCase {
     /// lines that remain stays consecutive.
     func testTextLinesSkipsWhitespaceOnlyLines() throws {
         let url = try makeMenloPDF(["def main():", "return 1"])
-        let page = try XCTUnwrap(PDFDocument(url: url)?.page(at: 0))
+        let doc = try XCTUnwrap(PDFDocument(url: url))
+        defer { withExtendedLifetime(doc) {} }
+        let page = try XCTUnwrap(doc.page(at: 0))
         let lines = PDFSource.textLines(page, string: "def main():\n   \nreturn 1",
                                         bounds: page.bounds(for: .mediaBox))
         XCTAssertEqual(lines.map(\.text), ["def main():", "return 1"])
@@ -75,7 +80,9 @@ final class PDFTextLinesEdgeTests: XCTestCase {
     /// behaviour change shows up as a failure, not a silent pass.
     func testTextLinesKeepsAnEmptyBBoxForALineOffThePage() throws {
         let url = try makeMenloPDF(["def main():", "return 1"])
-        let page = try XCTUnwrap(PDFDocument(url: url)?.page(at: 0))
+        let doc = try XCTUnwrap(PDFDocument(url: url))
+        defer { withExtendedLifetime(doc) {} }
+        let page = try XCTUnwrap(doc.page(at: 0))
         let string = try XCTUnwrap(page.string)
         let longer = string + "\nNot on the page"
         let lines = PDFSource.textLines(page, string: longer, bounds: page.bounds(for: .mediaBox))
@@ -88,5 +95,19 @@ final class PDFTextLinesEdgeTests: XCTestCase {
         XCTAssertTrue(last.bbox.isNull, "the null bounds pass through as a null box, not .zero: \(last.bbox)")
         XCTAssertEqual(last.bbox.width, 0, "an unselectable line gets no usable box: \(last.bbox)")
         XCTAssertEqual(last.bbox.height, 0, "an unselectable line gets no usable box: \(last.bbox)")
+    }
+
+    /// G9, the nil branch at `PDFSource.swift:220`: when the page gives no selection for a line,
+    /// the line is still reported and its box stays `.zero`.
+    func testTextLinesKeepsAZeroBBoxWhenThereIsNoSelection() {
+        let lines = PDFSource.textLines(NoSelectionPage(), string: "def main():\nreturn 1",
+                                        bounds: CGRect(x: 0, y: 0, width: 612, height: 792))
+        XCTAssertEqual(lines.map(\.text), ["def main():", "return 1"])
+        XCTAssertTrue(lines.allSatisfy { $0.bbox == .zero }, "\(lines.map(\.bbox))")
+    }
+
+    /// A blank page that returns no selection for any range.
+    final class NoSelectionPage: PDFPage {
+        override func selection(for range: NSRange) -> PDFSelection? { nil }
     }
 }
