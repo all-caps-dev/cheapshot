@@ -1040,6 +1040,49 @@ final class MaskRereadTests: XCTestCase {
         }
     }
 
+    // MARK: - CHE-726: bot review of #257
+
+    /// Bot review: a phantom line only the refused read saw (Vision noise outside the paint)
+    /// stays in `refusedSeen` with the re-run already spent. Round 1's read holds the phantom and
+    /// one of four clean lines (refused); its re-run holds two of four and a flagged line
+    /// (trusted, painted). Round 2 brings back two of four: trusted without the phantom, one
+    /// short of half once it counts, so the call exits 1. Intended: it fails closed, and the
+    /// control without the phantom returns.
+    func testAPhantomLineOnlyTheRefusedReadSawRefusesALaterHalfRead() throws {
+        let mail = prose(MaskDifferentialTests.mail, row: 0), flagged = prose(MaskDifferentialTests.password, row: 5, x: 300)
+        let phantom = prose("noise words", row: 6, x: 300)
+        let canvas = MaskDifferentialTests.canvas(for: [mail] + clean + [flagged, phantom])
+        func run(_ refused: [OCRLine]) throws -> (boxes: [MaskBox], masked: CGImage, rounds: Int) {
+            let reads = ScriptedReads()
+            reads.main = [refused, [clean[0], clean[1], flagged], [clean[0], clean[1]]]
+            return try settle(canvas, reads, start: [MaskBox(rect: mail.bbox, reason: .redacted)],
+                              seen: ([mail] + clean).map(\.bbox), kind: .main)
+        }
+        XCTAssertEqual(try run([clean[0]]).rounds, 2, "control: no phantom, the copy returns")
+        assertUnconfirmed(Masker.blankRereadRefusal) { try run([phantom, clean[0]]) }
+    }
+
+    /// Bot review: a refused/re-run pair in the last round (`maxRounds`). The refused read's
+    /// flagged line is fresh, so the round paints it and, with no round left to re-read that
+    /// paint, refuses ("still showed risky text"). Main dropped the refused read and returned
+    /// with the line showing. The control, whose refused read holds no flagged line, returns.
+    func testARefusedReadsFreshBoxInTheLastRoundRefuses() throws {
+        let mail = prose(MaskDifferentialTests.mail, row: 0)
+        let f1 = prose(MaskDifferentialTests.password, row: 5, x: 300), f2 = prose(MaskDifferentialTests.password, row: 6, x: 300)
+        let f3 = prose(MaskDifferentialTests.password, row: 7, x: 300)
+        let canvas = MaskDifferentialTests.canvas(for: [mail] + clean + [f1, f2, f3])
+        func run(_ refused: [OCRLine]) throws -> (boxes: [MaskBox], masked: CGImage, rounds: Int) {
+            let reads = ScriptedReads()
+            reads.main = [clean + [f1], clean + [f2], refused, [clean[0], clean[1]]]
+            return try settle(canvas, reads, start: [MaskBox(rect: mail.bbox, reason: .redacted)],
+                              seen: ([mail] + clean).map(\.bbox), kind: .main)
+        }
+        XCTAssertEqual(try run([clean[0]]).rounds, Masker.maxRounds, "control: nothing fresh in the last round")
+        assertUnconfirmed("the masked copy still showed risky text after \(Masker.maxRounds) rounds; nothing was written") {
+            try run([f3, clean[0]])
+        }
+    }
+
     // MARK: - Unread boxes (CHE-71, CS-48)
 
     /// A box Vision found and could not read (empty text, confidence 0, `OCR.observationLine`)
