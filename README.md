@@ -50,11 +50,11 @@ cat notes.txt | cheapshot --text - # redact text, no OCR
 cheapshot --clipboard              # the copied image or file, always redacted; never clipboard text
 ```
 
-Exit codes: 0 ok, 1 an input failed (its `--json` entry carries `"error"`), 2 usage error, 3 (`--clipboard` only) blank after a retry, likely a cold start, so try again. An empty or unreadable `--newest` or `--cleanshot` folder is an input failure: exit 1, and the message names the folder.
+Exit codes: 0 ok, 1 an input failed (its `--json` entry carries `"error"`), 2 usage error, 3 (`--clipboard` blank after a retry, likely a cold start, so try again; `redact` when a copy is refused). An empty or unreadable `--newest` or `--cleanshot` folder is an input failure: exit 1, and the message names the folder. Beside `--json`: `--raw` turns redaction off, `--stats` prints token savings, `--min-conf` sets the confidence floor (default 0.3), `--no-ledger` skips the ledger line, and `--no-text-files` sends text names to the image decoder (the MCP server passes it). `cheapshot mask <image> [--out <file.png>]` writes a masked PNG copy and allows only that copy for five minutes.
 
 ## Redaction
 
-Add your own rules with `cheapshot --rules my-rules.json shot.png`. Thirty-eight built-in rules catch provider keys, passwords and other `KEY=value` secrets, credentials in URLs, cards, bank numbers, contact details, and IPv4 and IPv6 addresses, ordered most specific first; your own rules run before them and are a JSON array: `[{"name": "TICKET", "pattern": "\\bINT-\\d{6}\\b", "caseInsensitive": true}]`.
+Add your own rules with `cheapshot --rules my-rules.json shot.png`. Thirty-eight built-in rules catch provider keys, passwords and other `KEY=value` secrets, credentials in URLs, cards, bank numbers, contact details, and IPv4 and IPv6 addresses, ordered most specific first; your own rules run before them and are a JSON array: `[{"name": "TICKET", "pattern": "\\bINT-\\d{6}\\b", "caseInsensitive": true}]`. The file can also be a version 2 object (`version`, `preset`, `disabled`, `presets`, `rules`) that switches built-in rules off; `--preset <name>` uses a preset for one run instead of the file's (`everything`, `secrets-only`, or one the file defines; an unknown name exits 2), `--all-rules` ignores every preset and switch so every built-in rule runs, and `--list-rules [--json]` lists the built-ins as on, off or partial under the current file and `--preset`.
 
 ## Video
 
@@ -62,7 +62,7 @@ Add your own rules with `cheapshot --rules my-rules.json shot.png`. Thirty-eight
 cheapshot --video screen.mp4
 ```
 
-ffmpeg hands over only the frames where the screen changed, cheapshot OCRs those locally, drops near-duplicate screens, and prints a timestamped transcript. A screen that is scrolled or talked over has no cut to detect: `--frames-at 2:00,13:20` reads exact times and `--chapters meta.json` reads one frame per yt-cc chapter ([docs](https://all-caps-dev.github.io/cheapshot/video/#cut-free-screens)).
+ffmpeg hands over only the frames where the screen changed, cheapshot OCRs those locally, drops near-duplicate screens, and prints a timestamped transcript. A screen that is scrolled or talked over has no cut to detect: `--frames-at 2:00,13:20` reads exact times and `--chapters meta.json` reads one frame per yt-cc chapter ([docs](https://all-caps-dev.github.io/cheapshot/video/#cut-free-screens)). `--scene <f>` (default 0.25), `--max-frames <n>` (default 200) and `--dedupe <f>` (default 0.90) tune detection.
 
 ## PDF
 
@@ -70,7 +70,7 @@ ffmpeg hands over only the frames where the screen changed, cheapshot OCRs those
 cheapshot --pages 3-5 report.pdf
 ```
 
-Every page is rendered and OCR'd; a page keeps its PDFKit text layer only when that layer accounts for every line the OCR reads, so a garbled or gappy layer is replaced by the OCR, and `--json` reports the lane per page. `--force-ocr` skips the layer entirely. `--pages` on a non-PDF input is a usage error (exit 2). To keep a PDF as Docling markdown and JSON plus cheapshot's page text, see `scripts/docling-save` and the [Docling page](https://all-caps-dev.github.io/cheapshot/docling/).
+Every page is rendered and OCR'd; a page keeps its PDFKit text layer only when that layer accounts for every line the OCR reads, so a garbled or gappy layer is replaced by the OCR, and `--json` reports the lane per page. `--force-ocr` skips the layer entirely. `--pages` on a non-PDF input is a usage error (exit 2). To keep a PDF as Docling markdown and JSON plus cheapshot's page text, see `scripts/docling-save` and the [Docling page](https://all-caps-dev.github.io/cheapshot/docling/). `cheapshot redact (--out-dir <dir> | --beside) [--on-clash suffix|skip|error] [--rules <file>] [--min-conf <f>] [--quality <f>] [--pages N|N-M] [--max-pages <n>] [--dpi <n>] [--dry-run] [--json] [--no-ledger]` writes a redacted copy of each image or PDF (`<name>-redacted.<ext>`), never changing the original; a PDF copy is a new PDF of page pictures, so its text is not searchable, and `--dry-run` names each copy and writes nothing.
 
 ## Ledger
 
