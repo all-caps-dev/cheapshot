@@ -498,8 +498,24 @@ public struct Ledger {
         }))
     }
 
+    /// The session cell of the by-session table (CHE-481). A tagged id that reads like one of the
+    /// table's own row names, `TOTAL` or `(untagged)`, is wrapped in quotes so it cannot pass for
+    /// the summary row or the untagged bucket; those two real rows stay bare (one is the TOTAL
+    /// line, the other a nil session, never a stored id). The match ignores whitespace at either
+    /// end, since the cell's padding would hide it. An id that already starts with a quote is
+    /// wrapped once more, so no id can print like the quoted form of another. Every other id
+    /// stays bare, so ordinary rows read as before. The MCP list (`quoteSessionId` in
+    /// mcp/src/server.ts) instead JSON-quotes every tagged id; both keep the real rows unforgeable.
+    static func sessionLabel(_ session: String?) -> String {
+        guard let session else { return "(untagged)" }
+        let label = displayLabel(session)
+        let name = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let quote = name == "TOTAL" || name == "(untagged)" || label.hasPrefix("\"")
+        return quote ? "\"\(label)\"" : label
+    }
+
     public func summaryTextBySession(_ s: LedgerSummary, _ sessions: [LedgerSessionSummary]) -> String {
-        let labels = sessions.map { Ledger.displayLabel($0.label) }
+        let labels = sessions.map { Ledger.sessionLabel($0.session) }
         let idWidth = max(9, labels.map { $0.count }.max() ?? 9)
         let widths = [idWidth, 7, 9, 14, 13, 14, 5, 11]
         func row(_ cells: [String]) -> String {
