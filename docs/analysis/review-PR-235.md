@@ -120,8 +120,9 @@ No source file, test, Package.swift, Exports.swift or project.pbxproj changed.
 
 ## Test coverage
 
-There is no automated coverage of the new code. The repository's tests are the Swift suites
-under `Tests/` (`CheapshotCLITests`, `CheapshotCoreTests`, `CheapshotPortableTests`), and
+There is no automated coverage of the new code. None of the repository's test suites (the Swift
+suites under `Tests/`, the plugin shell tests under `plugin/tests/`, the MCP tests under
+`mcp/test/`) touches it, and
 `scripts/sign-local.sh` is referenced nowhere outside the Makefile, the changelog and the two
 docs (only Makefile:49 invokes it). CI does not run it either: the macOS build job runs
 `make build check` (ci.yml:70) and the other macOS job runs `make build` (ci.yml:156), while
@@ -155,7 +156,8 @@ without the certificate.
 2. Say in docs/release.md:117 and site/src/content/docs/install.md:59-68 that the Developer
    ID path needs network access for the secure timestamp, and consider a
    `--timestamp=none` escape for offline work (scripts/sign-local.sh:65).
-3. Make `make install` install the signed binary, or make it depend on `sign`, so the natural
+3. Make `make install` install the existing signed `./cheapshot` without rebuilding it (a
+   `sign` dependency would rebuild and re-sign under `sudo`, without the login keychain), so the natural
    `make sign && sudo make install` order cannot silently lose the signature
    (Makefile:55-57).
 4. Add the invalid-identity stop to docs/release.md:117, matching
