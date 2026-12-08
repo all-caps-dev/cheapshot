@@ -27,14 +27,16 @@ public enum CLI {
 
         if case .listRules(let json) = opts.command { return runListRules(opts, json: json, io: io) }
 
-        // A mistyped tier silently counts at high; say so once, on stderr (PR #241 review).
-        if let v = Tokens.Tier.unrecognised(in: io.environment) {
-            io.err("cheapshot: warning: CHEAPSHOT_IMAGE_TIER=\(v) is not high or standard; counting image tokens at high\n")
-        }
-
         let redactor: Redactor?
         do { (redactor, opts.rulesMark) = try makeRedactor(opts, io) }
         catch { io.err("cheapshot: \(error)\n"); return 2 }
+
+        // A mistyped tier silently counts at high; say so once, on stderr (PR #241 review).
+        // After the rules load, so a rules error stays the first "cheapshot: " line on exit 2:
+        // the Read hook and the MCP server build their error message from that line.
+        if let v = Tokens.Tier.unrecognised(in: io.environment) {
+            io.err("cheapshot: warning: CHEAPSHOT_IMAGE_TIER=\(v) is not high or standard; counting image tokens at high\n")
+        }
 
         switch opts.command {
         case .help, .version, .ledger, .allow, .notePassthrough, .listRules: preconditionFailure("handled above")

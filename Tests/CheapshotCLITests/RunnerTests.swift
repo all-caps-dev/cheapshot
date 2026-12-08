@@ -419,6 +419,15 @@ final class RunnerTests: XCTestCase {
         XCTAssertNil(Tokens.Tier.unrecognised(in: [:]))
         XCTAssertNil(Tokens.Tier.unrecognised(in: ["CHEAPSHOT_IMAGE_TIER": ""]))
         XCTAssertEqual(Tokens.Tier.unrecognised(in: ["CHEAPSHOT_IMAGE_TIER": "4.6"]), "4.6")
+
+        // A broken rules file still exits 2 with the rules error as the first line; the tier
+        // warning must not come first, since the Read hook quotes that line.
+        let broken = tmp.appendingPathComponent("broken-rules.json")
+        try "{ not json".write(to: broken, atomically: true, encoding: .utf8)
+        let both = await run(["--rules", broken.path, png.path], env: ["CHEAPSHOT_IMAGE_TIER": "std"])
+        XCTAssertEqual(both.code, 2, both.err)
+        let first = both.err.split(separator: "\n").first { $0.hasPrefix("cheapshot: ") }.map(String.init) ?? ""
+        XCTAssertFalse(first.contains("CHEAPSHOT_IMAGE_TIER"), both.err)
     }
 
     /// A blank white PNG has no text. This asserts the JSON shape, not OCR content.
