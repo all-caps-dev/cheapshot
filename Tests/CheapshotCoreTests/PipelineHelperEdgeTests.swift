@@ -14,11 +14,15 @@ final class PipelineHelperEdgeTests: XCTestCase {
     // G8: with no closing bracket the rest of the line stays literal, in one piece, and no token
     // is claimed. A `.first?.token` check alone would also pass on an empty result, so the count
     // and the literal are asserted too.
-    func testPiecesKeepsAnUnclosedBracketLiteral() {
-        let p = Pipeline.pieces("a [bc", names: ["R"])
-        XCTAssertEqual(p.count, 1)
-        XCTAssertEqual(p[0].literal, "a [bc")
-        XCTAssertNil(p[0].token)
+    func testPiecesKeepsAnUnclosedBracketLiteral() throws {
+        // "a [R" names a known placeholder, so only the missing "]" keeps it literal.
+        for line in ["a [bc", "a [R"] {
+            let p = Pipeline.pieces(line, names: ["R"])
+            XCTAssertEqual(p.count, 1, line)
+            let first = try XCTUnwrap(p.first)
+            XCTAssertEqual(first.literal, line)
+            XCTAssertNil(first.token, line)
+        }
     }
 
     // G10: a zero-width box inside another has an empty intersection. Without the area guard the

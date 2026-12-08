@@ -39,7 +39,11 @@ final class OCRRegionFailureTests: XCTestCase {
         let image = try tall(8)
         // Wholly to the right and below an 8 x 8 image: the intersection with the image is empty.
         let region = CGRect(x: 100, y: 100, width: 40, height: 40)
-        XCTAssertThrowsError(try OCR.regionRead(image, region: region, minConfidence: 0, budget: ReadBudget())) { error in
+        // A budget already spent: if the budget were asked before the crop guard, the failure
+        // would come back out of budget instead of "could not cut".
+        let spent = ReadBudget(total: 0, now: { 0 })
+        XCTAssertLessThanOrEqual(spent.remaining, 0)
+        XCTAssertThrowsError(try OCR.regionRead(image, region: region, minConfidence: 0, budget: spent)) { error in
             guard let f = error as? OCR.Failure else { return XCTFail("expected OCR.Failure, got \(error)") }
             XCTAssertTrue(f.message.contains("could not cut a run region"), f.message)
             XCTAssertFalse(f.timedOut, "the region policy keeps first-pass lines on an ordinary failure")
@@ -56,5 +60,10 @@ final class OCRRegionFailureTests: XCTestCase {
         let words = Array(repeating: (width: CGFloat.leastNonzeroMagnitude, count: 3), count: 3)
         XCTAssertNil(OCR.cellStatistics(words: words, lineWidth: 200),
                      "three zero cells give a mean of 0, which the guard turns into nil, not 0 / 0")
+        // Control: the same shape with a cell of exactly leastNonzeroMagnitude passes every filter
+        // and the guard, so the nil above comes from the mean guard, not an earlier filter.
+        let control = Array(repeating: (width: 3 * CGFloat.leastNonzeroMagnitude, count: 3), count: 3)
+        XCTAssertNotNil(OCR.cellStatistics(words: control, lineWidth: 200),
+                        "a nonzero subnormal cell is still evidence")
     }
 }

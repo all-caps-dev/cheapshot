@@ -59,8 +59,11 @@ final class FFmpegErrorPathTests: XCTestCase {
 
     // MARK: item 1: seek launch failure
 
-    /// seek() starts one ffmpeg per timestamp. A path that cannot be launched must report the
-    /// same "could not launch" Failure that extract() gives, not fail silently or hang.
+    /// seek() starts one ffmpeg per timestamp. Users do not reach this catch through frames(of:),
+    /// which refuses a path that is not an executable file before any seek (FFmpegFrameSource's
+    /// isExecutableFile guard); it fires only when the internal seek() is handed a path that
+    /// cannot be exec'd. It must then report the same "could not launch" Failure that extract()
+    /// gives, not fail silently or hang.
     func testSeekLaunchFailureReportsCouldNotLaunch() throws {
         let missing = "/nonexistent/ffmpeg-\(UUID().uuidString)"
         let video = URL(fileURLWithPath: "/v.mp4")
@@ -75,8 +78,13 @@ final class FFmpegErrorPathTests: XCTestCase {
     /// frames() owns a temp directory and promises deinit removes it when the run throws. A stub
     /// that exits non-zero must leave no cheapshot- directory behind in the temp base.
     func testFramesThrowRemovesTempDir() throws {
+        // The stub logs the frame directory it was handed (the last argument's folder) outside
+        // that directory, so the test can prove one was made in the temp base and then removed.
+        let made = tmp.appendingPathComponent("made.txt")
         let stub = try makeStub("""
         #!/bin/sh
+        for last; do :; done
+        dirname "$last" > '\(made.path)'
         printf 'boom\\n' >&2
         exit 3
         """)
@@ -87,6 +95,9 @@ final class FFmpegErrorPathTests: XCTestCase {
             let message = (error as? FFmpegFrameSource.Failure)?.message ?? "\(error)"
             XCTAssertEqual(message, "ffmpeg exited 3\nboom")
         }
+        let used = try String(contentsOf: made, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertTrue(used.hasPrefix(tmp.appendingPathComponent("cheapshot-").path), "ffmpeg ran in the temp base: \(used)")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: used), "that temp dir must be removed when extract throws")
         XCTAssertEqual(try leftoverDirs(), [], "temp dir must be removed when extract throws")
     }
 

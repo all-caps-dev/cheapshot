@@ -50,7 +50,7 @@ final class FFmpegExtractEdgeTests: XCTestCase {
         let ran = tmp.appendingPathComponent("ran")
         let stub = try makeStub("#!/bin/sh\n: > '\(ran.path)'\nexit 0\n")
         let base = tmp.appendingPathComponent("not-a-directory")
-        try Data().write(to: base)
+        try Data("keep".utf8).write(to: base)
         let video = tmp.appendingPathComponent("v.mp4")
         try Data().write(to: video)
 
@@ -64,7 +64,7 @@ final class FFmpegExtractEdgeTests: XCTestCase {
         var isDir: ObjCBool = true
         XCTAssertTrue(FileManager.default.fileExists(atPath: base.path, isDirectory: &isDir))
         XCTAssertFalse(isDir.boolValue, "the base is still a plain file")
-        XCTAssertEqual(try Data(contentsOf: base), Data(), "the base file itself is untouched")
+        XCTAssertEqual(try Data(contentsOf: base), Data("keep".utf8), "the base file itself is untouched")
     }
 
     /// Item 6, first half: stdout with an invalid UTF-8 byte makes the whole buffer undecodable,

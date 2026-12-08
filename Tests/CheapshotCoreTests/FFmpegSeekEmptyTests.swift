@@ -28,11 +28,14 @@ final class FFmpegSeekEmptyTests: XCTestCase {
             #!/bin/sh
             ss=""
             prev=""
+            last=""
             for a in "$@"; do
               if [ "$prev" = "-ss" ]; then ss="$a"; fi
               prev="$a"
+              last="$a"
             done
             printf '%s\\n' "$ss" >> "$(dirname "$0")/ss.txt"
+            dirname "$last" >> "$(dirname "$0")/dirs.txt"
             exit 0
             """
         try script.write(to: path, atomically: true, encoding: .utf8)
@@ -88,6 +91,11 @@ final class FFmpegSeekEmptyTests: XCTestCase {
         XCTAssertEqual(try leftoverDirs(), [], "temp dir must be deleted when the empty stream finishes")
         let log = try String(contentsOf: ssLog(), encoding: .utf8)
         XCTAssertEqual(log, "99.000\n", "the seek must have reached ffmpeg and been dropped")
+        // dirs.txt proves the seek wrote into a cheapshot- dir under the temp base, now removed.
+        let used = try String(contentsOf: tmp.appendingPathComponent("dirs.txt"), encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertTrue(used.hasPrefix(tmp.appendingPathComponent("cheapshot-").path), "seek ran in the temp base: \(used)")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: used), "that temp dir must be removed")
     }
 }
 #endif
