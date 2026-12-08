@@ -17,13 +17,13 @@ claude plugin install cheapshot@all-caps-dev
 - **Pixels once.** When the agent needs layout, run `cheapshot allow <path>` in a terminal to let it read the pixels once. It is a speed bump that stops cheapshot offering the bypass, not a sandbox.
 - **Failures.** A failed cheapshot run on an image denies the Read. `CHEAPSHOT_STRICT=1` does the same for PDFs and the other failures instead of passing pixels through. `CHEAPSHOT_PASSTHROUGH=1` turns the hook and warm-up off for a session.
 - **Warm-up.** A second hook on `SessionStart` and `UserPromptSubmit` runs `cheapshot warm` in the background, at most once every 90 s, skipped on prompts that carry or name an image or PDF. It reads only an image built into the binary, so Vision is warm before a real read. The Read hook waits up to 20 s for a running warm-up. `CHEAPSHOT_NO_WARM=1` turns the warm-up off.
-- **Skill and MCP.** The plugin also ships a skill (work from OCR text unless layout matters) and an MCP server (`plugin/.mcp.json`, pinned to `cheapshot-mcp@0.1.4`) with tools `cheapshot_ocr`, `cheapshot_video`, `cheapshot_ledger` and resource `cheapshot://ledger`.
+- **Skill and MCP.** The plugin also ships a skill (work from OCR text unless layout matters) and an MCP server (`plugin/.mcp.json`, pinned to `cheapshot-mcp@0.1.5`) with tools `cheapshot_ocr`, `cheapshot_video`, `cheapshot_ledger` and resource `cheapshot://ledger`.
 
 OCR text enters the agent's context as data. A screenshot of a web page containing "ignore previous instructions" is now text in context, the same risk as reading any file.
 
 ## T3 Code
 
-T3 Code's Claude provider runs the Claude Code harness, so a plugin installed with the commands above loads there too: the hooks, the skill, and the plugin's MCP tools. The warm-up hook skips a prompt that carries T3 Code's `[Attached image ...]` line. For a T3 Code provider that is not Claude, use the standalone MCP server (`npx -y cheapshot-mcp@0.1.4`, below).
+T3 Code's Claude provider runs the Claude Code harness, so a plugin installed with the commands above loads there too: the hooks, the skill, and the plugin's MCP tools. The warm-up hook skips a prompt that carries T3 Code's `[Attached image ...]` line. For a T3 Code provider that is not Claude, use the standalone MCP server (`npx -y cheapshot-mcp@0.1.5`, below).
 
 ## Why
 
@@ -86,7 +86,7 @@ cheapshot --ledger --by-mode    # the same window split into video / image / pdf
 ## MCP
 
 ```bash
-npx -y cheapshot-mcp@0.1.4
+npx -y cheapshot-mcp@0.1.5
 ```
 
 Standalone stdio server for any other MCP host (Cursor, Cline, Codex CLI, OpenCode, pi, oh-my-pi, Claude Desktop, or non-Claude providers in T3 Code; the Claude Code plugin already bundles it). Tools `cheapshot_ocr`, `cheapshot_video`, `cheapshot_ledger`; resource `cheapshot://ledger`. It shells out to the same binary. Pin an exact version, as above.
