@@ -7,6 +7,7 @@ import PDFKit
 final class PDFSourceTests: XCTestCase {
     var tmp: URL!
     override func setUpWithError() throws {
+        VisionWarmUp.ensure()  // a cold Vision's model compile outlasts the 25 s read budget (CHE-737)
         tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("pdf-tests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
     }
