@@ -31,7 +31,7 @@ No source changed, so these are risks in the pins, not in shipped behaviour.
 3. No test of `rowPitch`'s `m > 0` arm (`Layout.swift:110`); it is unreachable and cannot be covered without a source change.
 4. Nothing states `median`'s non-empty precondition (an empty array traps at `Layout.swift:250`, so XCTest cannot assert it until follow-up 4 makes it defined), and no test covers one element or negative values; the odd/even pins at `LayoutPitchTests.swift:73-81` use only positive, small values.
 5. NaN ordering is out of scope by the file header (`LayoutPitchTests.swift:4-6`), deferred to CHE-140.
-6. The suite runs on Windows only in a non-gating step (`.github/workflows/ci.yml:171-172`, since #150) and is absent from the per-suite floors (`scripts/check-redact-portable-tests.sh:19-21`), so nothing fails if it is renamed or deleted.
+6. The suite runs on Windows only in a non-gating step (`.github/workflows/ci.yml:171-172`, since #150) and is absent from the per-suite floors (the inline `floors=` list at `scripts/check-redact-portable-tests.sh:19-21` at `2f0e9d3`; at `c8e74ea7` the floors are one file per suite under `scripts/test-floors/<group>/`, and none names it), so nothing fails if it is renamed or deleted.
 
 ## Follow-ups
 
@@ -39,7 +39,7 @@ No source changed, so these are risks in the pins, not in shipped behaviour.
 2. Add `rowPitch(lines([-5, 10])) == 7.5` to pin that a negative box votes at its absolute height (`CGRect.height` is standardized before the filter at `Layout.swift:107`), or filter on the unstandardized `bbox.size.height > 0` in source if negative boxes should not vote.
 3. Either delete the unreachable `m > 0` arm at `Layout.swift:110` or leave it with a comment saying it cannot be tested; the PR's claim to pin `rowPitch` should not imply otherwise.
 4. State `median`'s non-empty precondition at `Layout.swift:248`, or return a defined value for empty input, so a future caller does not trap.
-5. If the suite's presence should be guarded, give it a floor (8) in a floor script; `scripts/check-redact-portable-tests.sh:19-21` is scoped to the redact engine, so a layout floor may belong in its own list.
+5. If the suite's presence should be guarded, give it a floor (8). Note (2026-12-08): the inline `floors=` list at `scripts/check-redact-portable-tests.sh:19-21` exists only at `2f0e9d3`. At `c8e74ea7` (and current origin/main) each suite's floor is its own file under `scripts/test-floors/<group>/` (groups `redact-portable`, `redaction`, `slow`), read through `scripts/lib-test-floors.sh` (`check-redact-portable-tests.sh:29-30`). `redact-portable` is scoped to the redact engine, so add a `LayoutPitchTests` file (floor 8) under a new `scripts/test-floors/<group>/` directory plus a CI step that gates on it.
 6. Optionally pin `median` on a single element and on negative values to close gap 4.
 
 ## Verdict
