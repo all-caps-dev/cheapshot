@@ -11,7 +11,9 @@
 #
 # Uses macOS /usr/bin/lockf (flock(2) underneath): the lock goes when the holder exits, killed or
 # not, so a cancelled job cannot leave it held. -k keeps the file, which lockf recommends when several
-# processes share a lock, and lockf opens it read-only, so a file another user created still locks.
+# processes share a lock, and lockf opens it read-only, so a file another user created still locks;
+# umask 022 while lockf runs makes a new lock file 0644 (readable by all), and the command gets
+# the caller's umask back.
 # The command does not inherit the lock's descriptor. The waiting time counts toward the job's
 # timeout-minutes. flock(2) itself promises no queue order; lockf says -k keeps lock ordering, so
 # with three runners a job waits for about the test steps on the other two.
@@ -22,10 +24,14 @@ lock="${CHEAPSHOT_VISION_LOCK:-}"
 [ -n "$lock" ] || exec "$@"
 [ -x /usr/bin/lockf ] || { echo "vision-lock: CHEAPSHOT_VISION_LOCK is set but /usr/bin/lockf is missing" >&2; exit 1; }
 start=$(date +%s)
+mask=$(umask)
+umask 022
 echo "vision-lock: waiting for $lock" >&2
-# The inner sh prints the wait once the lock is held, then becomes the command (exec), so the
-# command's exit status is lockf's.
-exec /usr/bin/lockf -k "$lock" /bin/sh -c '
+# The inner sh prints the wait once the lock is held, restores the umask, then becomes the
+# command (exec), so the command's exit status is lockf's. -- keeps a lock path that starts with -
+# from reading as a flag.
+exec /usr/bin/lockf -k -- "$lock" /bin/sh -c '
   echo "vision-lock: held after $(( $(date +%s) - $1 ))s" >&2
-  shift
-  exec "$@"' vision-lock "$start" "$@"
+  umask "$2"
+  shift 2
+  exec "$@"' vision-lock "$start" "$mask" "$@"

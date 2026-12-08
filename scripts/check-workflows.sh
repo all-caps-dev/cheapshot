@@ -180,7 +180,10 @@ ruby -ryaml -e '
     st = (j["steps"] || []).select { |s| s["run"].to_s.include?(want) }
     bad << "#{name}: the #{want} step needs env CHEAPSHOT_VISION_LOCK: #{vl} (CHE-730)" unless st.size == 1 && st[0].dig("env", "CHEAPSHOT_VISION_LOCK") == vl
   end
-  bad << "run-slow-suite.sh must run swift test through scripts/vision-lock.sh (CHE-730)" unless File.read("scripts/run-slow-suite.sh").include?("scripts/vision-lock.sh swift test")
+  # Comment lines do not count, and the wrapper must stay executable: the steps run it by path.
+  rs = File.readlines("scripts/run-slow-suite.sh").reject { |l| l.lstrip.start_with?("#") }.join
+  bad << "run-slow-suite.sh must run swift test through scripts/vision-lock.sh (CHE-730)" unless rs.include?("scripts/vision-lock.sh swift test")
+  bad << "scripts/vision-lock.sh must be executable (CHE-730)" unless File.executable?("scripts/vision-lock.sh")
   files = Dir.glob("scripts/test-floors/slow/*").map { |f| File.basename(f) }
   bad << "test-slow-*: no job for floor files #{(files - suites).sort.join(", ")} in scripts/test-floors/slow" unless (files - suites).empty?
   unless suites.empty?

@@ -65,6 +65,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Swift version
         run: swift --version
+      # Compile the tests before taking the Vision lock (CHE-730), so runners build at the same time
+      # and hold the lock only while tests run; the swift test that follows reuses the build.
+      - name: Build tests
+        run: swift build --build-tests
       # Every test except the suites the test-slow jobs run; scripts/check-workflows.sh keeps this
       # skip list and those jobs the same, so no suite drops out of CI or runs twice. The log feeds
       # the floors step below. shell: bash runs with pipefail, so a failing swift test still fails
@@ -123,6 +127,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Swift version
         run: swift --version
+      # Outside the Vision lock, as in test-core (CHE-730).
+      - name: Build tests
+        run: swift build --build-tests
       - name: OCRBandingTests
         env:
           CHEAPSHOT_VISION_LOCK: ${{ runner.environment == 'self-hosted' && '/Users/Shared/cheapshot-vision.lock' || '' }}
@@ -137,6 +144,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Swift version
         run: swift --version
+      # Outside the Vision lock, as in test-core (CHE-730).
+      - name: Build tests
+        run: swift build --build-tests
       - name: MaskDifferentialTests
         env:
           CHEAPSHOT_VISION_LOCK: ${{ runner.environment == 'self-hosted' && '/Users/Shared/cheapshot-vision.lock' || '' }}
@@ -153,6 +163,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Swift version
         run: swift --version
+      # Outside the Vision lock, as in test-core (CHE-730).
+      - name: Build tests
+        run: swift build --build-tests
       - name: RedactLargePageTests
         env:
           CHEAPSHOT_VISION_LOCK: ${{ runner.environment == 'self-hosted' && '/Users/Shared/cheapshot-vision.lock' || '' }}
