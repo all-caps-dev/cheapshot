@@ -2,6 +2,12 @@
 
 Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mcp. Versions follow semver. Dates are UTC.
 
+## 0.7.1 (unreleased)
+
+### Changed
+
+- `make sign` (`scripts/sign-local.sh`) signs a local build with the LLC Developer ID and hardened runtime when that identity is in a keychain, ad-hoc otherwise; `NOTARY_PROFILE=<name>` also notarizes it through a notarytool keychain profile.
+
 ## 0.7.0 (2026-12-08)
 
 **Beta.** Saving tokens is the main use. Redaction is best-effort: an OCR misread can leave a secret unmasked (CHE-207). Check CLI output before you share it; the plugin hook and MCP server hand text straight to the agent, so keep secrets off the screens you capture with them.
@@ -58,7 +64,6 @@ Text files named on the command line are read as text (CS-13), with RTF, HTML an
 
 ### Changed
 
-- `make sign` (`scripts/sign-local.sh`) signs a local build with the LLC Developer ID and hardened runtime when that identity is in a keychain, ad-hoc otherwise; `NOTARY_PROFILE=<name>` also notarizes it through a notarytool keychain profile.
 - `CHEAPSHOT_READ_BUDGET=<seconds>` raises the 25 s read budget for a CLI or cheapshot-mcp read, from 25 up to 100 s, so the first read after Vision goes cold (25 to 41 s) can finish instead of being stopped (CHE-287 follow-up). It can only raise: a value under 25, over 100 or not a number is ignored, and the default stays 25 s. The Claude Code Read hook unsets it, since a read longer than the hook's 30 s watchdog would let the pixels through, and so does the warm-up hook, whose older-binary fallback read must keep the 25 s budget.
 - `FlatPDFWriter` writes an image-only PDF: one JPEG per page, drawn across the page box, and nothing else (CHE-54, CS-23a). The file holds a catalog, a page tree, and per page a page object, a one-line content stream and one DCTDecode image, then a classic xref and trailer: no `/Info`, `/Metadata`, `/ID`, annotations, forms, fonts, actions or object streams, so there is no text layer and no metadata. Every page JPEG goes through `MetadataScrubJPEG.strip` first, so Exif, XMP and thumbnails from the encoder never reach the PDF, and a JPEG the scrubber refuses, a CMYK JPEG, a JPEG that stores RGB instead of YCbCr (Adobe APP14 transform 0, or components named R, G, B: the scrubber drops APP14, so a viewer would print wrong colours), a JPEG with samples other than 8 bits, or a page side outside 3 to 14,400 points refuses the whole document before a byte is written. The same input gives the same bytes, checked against a two-page fixture (`Golden/pdf/flat-two-page.pdf`, marked binary in `.gitattributes`). Foundation only, so it builds and is tested on Windows. Latent: nothing calls it yet; the checker (CS-23b) and the flattened PDF export come next.
 - `cheapshot mask` and `cheapshot allow` decode images through the same loader as a plain read (CHE-65, CS-41), so a rotated lossy HEIC gives the same pixels in all three (they differed slightly). `Masker.loadPixels` is gone. An EXIF orientation outside 1 to 8 used to make mask and allow refuse the file; it is now treated as upright, as a plain read always did. The masked copy is still the upright pixel grid with no orientation tag, and its boxes land on the upright text on all eight orientations. An SVG is still refused by mask and allow.
