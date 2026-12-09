@@ -22,6 +22,14 @@
 # subshell, which kept waiting under launchd and later took the lock), and because a hung holder
 # would otherwise stall every other Mac job until its own timeout.
 #
+# A cancelled job's processes outlive it (CHE-738): on cancel the Actions runner sends SIGINT, then
+# SIGTERM, to the step's shell only, and skips its process-tree kill once that shell exits
+# (actions/runner src/Runner.Sdk/ProcessInvoker.cs, CancelAndKillProcessTree), so lockf, swift test
+# and xctest carried on under launchd, waiting for the lock or holding it. So this script notes its
+# callers (every ancestor process up to launchd) before it waits. Once the lock is held it starts the
+# command only if they are all still running, and while the command runs it checks every 5 s; when
+# one is gone, it stops the command and everything under it (TERM, then KILL 5 s later).
+#
 # Usage: scripts/vision-lock.sh <command> [args...]
 [ $# -gt 0 ] || { echo "usage: $0 <command> [args...]" >&2; exit 2; }
 lock="${CHEAPSHOT_VISION_LOCK:-}"
@@ -31,13 +39,53 @@ wait="${CHEAPSHOT_VISION_LOCK_WAIT:-2400}"
 case $wait in ''|*[!0-9]*) echo "vision-lock: CHEAPSHOT_VISION_LOCK_WAIT must be whole seconds, got '$wait'" >&2; exit 2;; esac
 start=$(date +%s)
 mask=$(umask)
+# The callers, nearest first, as a comma list for ps -p; launchd (pid 1) is left out.
+callers=""
+p=$PPID
+while [ "${p:-1}" -gt 1 ]; do
+  callers="${callers:+$callers,}$p"
+  p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')
+done
 umask 022
 echo "vision-lock: waiting up to ${wait}s for $lock" >&2
-# The inner sh prints the wait once the lock is held, restores the umask, then becomes the
-# command (exec), so the command's exit status is lockf's. -- keeps a lock path that starts with -
-# from reading as a flag.
+# The inner sh prints the wait once the lock is held, restores the umask, checks that the callers
+# are still there, runs the command in the background (stdin passed on through fd 3) and watches
+# both; its exit status is the command's, so the step's is lockf's. -- keeps a lock path that
+# starts with - from reading as a flag.
 exec /usr/bin/lockf -k -t "$wait" -- "$lock" /bin/sh -c '
   echo "vision-lock: held after $(( $(date +%s) - $1 ))s" >&2
   umask "$2"
-  shift 2
-  exec "$@"' vision-lock "$start" "$mask" "$@"
+  callers=$3
+  shift 3
+  gone() {
+    [ -n "$callers" ] || return 1
+    [ "$(ps -p "$callers" -o pid= 2>/dev/null | wc -l)" -lt "$(echo "$callers" | tr , "\n" | wc -l)" ]
+  }
+  stop() {
+    # The command and every process under it, from one ps listing.
+    tree=$(ps -axo pid=,ppid= | awk -v root="$cmd" "{ par[\$1] = \$2 }
+      END { want[root] = 1; more = 1
+            while (more) { more = 0; for (p in par) if (!(p in want) && (par[p] in want)) { want[p] = 1; more = 1 } }
+            for (p in want) print p }")
+    kill -TERM $tree 2>/dev/null
+    sleep 5
+    kill -KILL $tree 2>/dev/null
+  }
+  if gone; then
+    echo "vision-lock: the job that asked for the lock is gone, so the command was not started" >&2
+    exit 1
+  fi
+  exec 3<&0
+  "$@" 0<&3 3<&- &
+  cmd=$!
+  exec 3<&-
+  trap "stop; exit 143" INT TERM HUP
+  while kill -0 "$cmd" 2>/dev/null; do
+    if gone; then
+      echo "vision-lock: the job that asked for the lock is gone, so the command was stopped" >&2
+      stop
+      break
+    fi
+    sleep 5
+  done
+  wait "$cmd"' vision-lock "$start" "$mask" "$callers" "$@"
