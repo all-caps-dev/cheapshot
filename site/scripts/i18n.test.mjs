@@ -13,6 +13,7 @@ import {
   EN,
   ENABLED,
   LOCALES,
+  PREVIEW,
   docsPattern,
   en,
   label,
@@ -23,6 +24,10 @@ import {
 const SITE_DIR = fileURLToPath(new URL('..', import.meta.url));
 const DOCS_DIR = join(SITE_DIR, 'src', 'content', 'docs');
 const MOD_URL = new URL('../i18n.mjs', import.meta.url).href;
+
+// The ENABLED and docsPattern cases pin the no-language-enabled tree, which I18N_PREVIEW=1 in
+// the parent env turns off at import; skip them then instead of failing.
+const NO_PREVIEW = { skip: PREVIEW ? 'I18N_PREVIEW=1 enables every locale' : false };
 
 // The English pages, worked out here and not by i18n.mjs: .md/.mdx files, "_"
 // files skipped, locale folders skipped, as sorted "research/no-llm" paths with
@@ -84,12 +89,12 @@ test('localeStatus: es, ar, zh are not complete, docs.total matches the English 
   }
 });
 
-test('with no language enabled, ENABLED is empty and starlightLocaleConfig() is {}', () => {
+test('with no language enabled, ENABLED is empty and starlightLocaleConfig() is {}', NO_PREVIEW, () => {
   assert.deepEqual(ENABLED, []);
   assert.deepEqual(starlightLocaleConfig(), {});
 });
 
-test('docsPattern() has one "!<key>/**" exclusion per locale', () => {
+test('docsPattern() has one "!<key>/**" exclusion per locale', NO_PREVIEW, () => {
   const pats = docsPattern();
   const keys = Object.keys(LOCALES);
   assert.equal(pats.length, 1 + keys.length);
