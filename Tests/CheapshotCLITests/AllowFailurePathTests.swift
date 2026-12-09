@@ -1,0 +1,96 @@
+// Swift. CHE-773: the failure exits of `allow` (Sources/CheapshotCLI/Runner.swift, runAllow) that
+// docs/analysis/test-gaps-cli-runner rows 28-32 list as not covered. Each test pins one exit code
+// and its stated side effect, with isInteractive true (a non-interactive `allow` returns 2 and is
+// covered in RunnerTests). The success paths stay in StripMetadataTests. Fixtures are synthetic and
+// drawn in code; nothing touches the network.
+import XCTest
+import ImageIO
+import CoreGraphics
+import UniformTypeIdentifiers
+@testable import CheapshotCLI
+
+final class AllowFailurePathTests: XCTestCase {
+    var tmp: URL!
+
+    override func setUpWithError() throws {
+        VisionWarmUp.ensure()  // same warm-up the other CLI suites use before real reads (CHE-361)
+        tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("cheapshot-allowfail-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+    }
+    override func tearDownWithError() throws { try? FileManager.default.removeItem(at: tmp) }
+
+    /// One CLI run with captured stdout and stderr. The `environment` dict is what the runner
+    /// reads (TMPDIR included), so no test writes the real /tmp.
+    func run(_ args: [String], env: [String: String] = [:]) async -> (code: Int32, out: String, err: String) {
+        final class Box { var out = "", err = "" }
+        let box = Box()
+        var env = env
+        env["CHEAPSHOT_HOME"] = env["CHEAPSHOT_HOME"] ?? tmp.path   // never write the real ledger
+        let io = CLIIO(out: { box.out += $0 }, err: { box.err += $0 }, readStdin: { "" },
+                       environment: env, home: tmp.path, isInteractive: true)
+        let code = await CLI.run(arguments: args, io: io)
+        return (code, box.out, box.err)
+    }
+
+    /// A tiny valid PNG (4x4 white), drawn with CGContext and written through ImageIO.
+    func makePNG(named name: String) throws -> URL {
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0,
+                                          space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: 4, height: 4))
+        let img = try XCTUnwrap(ctx.makeImage())
+        let url = tmp.appendingPathComponent(name)
+        let dest = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, img, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+        return url
+    }
+
+    /// Row 28: a pdf path holding a tab is refused by writeAllowEntry before any line is
+    /// appended: exit 1, and no cheapshot-allow file in TMPDIR.
+    func testTabInPdfPathExitsOneAndWritesNoAllowFile() async throws {
+        let r = await run(["allow", "a\tb.pdf"], env: ["TMPDIR": tmp.path])
+        XCTAssertEqual(r.code, 1)
+        XCTAssertTrue(r.err.contains("refusing to allow"), "stderr was: \(r.err)")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("cheapshot-allow").path),
+                       "a refused path must not create the allow file")
+    }
+
+    /// The decode failure before any copy is made (no row of its own; StripMetadataTests'
+    /// testAllowOfAnUnreadableImageAllowsNothing takes the same exit with a .jpg): a text file named
+    /// .png passes the extension gate but fails the ImageIO decode, so the catch prints "nothing was
+    /// allowed" and exits 1.
+    func testTextFileNamedPngExitsOneWithNothingAllowed() async throws {
+        let url = tmp.appendingPathComponent("note.png")
+        try "hello".write(to: url, atomically: true, encoding: .utf8)
+        let r = await run(["allow", url.path], env: ["TMPDIR": tmp.path])
+        XCTAssertEqual(r.code, 1)
+        XCTAssertTrue(r.err.contains("nothing was allowed"), "stderr was: \(r.err)")
+    }
+
+    /// Row 31: TMPDIR set to a regular file, so the folder check of $TMPDIR/cheapshot-allowed is
+    /// an lstat below a non-directory: ENOENT no, so ensurePrivateDir reports "cannot check" and
+    /// nothing is allowed.
+    func testTmpdirBelowRegularFileExitsOneWithCannotCheck() async throws {
+        let png = try makePNG(named: "shot.png")
+        let r = await run(["allow", png.path], env: ["TMPDIR": png.path])
+        XCTAssertEqual(r.code, 1)
+        XCTAssertTrue(r.err.contains("cannot check"), "stderr was: \(r.err)")
+        XCTAssertTrue(r.err.contains("nothing was allowed"), "stderr was: \(r.err)")
+    }
+
+    /// Row 30: a valid PNG whose path holds a tab still gets its stripped copy written, then
+    /// the entry is refused by the control-character check, which removes the copy: exit 1 and an
+    /// empty cheapshot-allowed folder.
+    func testTabInPngPathExitsOneAndLeavesNoCopy() async throws {
+        let png = try makePNG(named: "shot\t1.png")
+        let r = await run(["allow", png.path], env: ["TMPDIR": tmp.path])
+        XCTAssertEqual(r.code, 1)
+        XCTAssertTrue(r.err.contains("refusing to allow"), "stderr was: \(r.err)")
+        // The folder itself is made before the refusal; only the copy must be gone.
+        let folder = tmp.appendingPathComponent("cheapshot-allowed")
+        let names = try XCTUnwrap(FileManager.default.contentsOfDirectory(atPath: folder.path))
+        XCTAssertTrue(names.isEmpty, "the refused allow must leave no copy behind: \(names)")
+    }
+}
