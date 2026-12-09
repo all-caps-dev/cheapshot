@@ -62,12 +62,12 @@ exec /usr/bin/lockf -k -t "$wait" -- "$lock" /bin/sh -c '
     [ "$(ps -p "$callers" -o pid= 2>/dev/null | wc -l)" -lt "$(echo "$callers" | tr , "\n" | wc -l)" ]
   }
   stop() {
-    # The command and every process under it, from one ps listing.
+    # The command and every process under it, from one ps listing: signal $1 first, KILL 5 s later.
     tree=$(ps -axo pid=,ppid= | awk -v root="$cmd" "{ par[\$1] = \$2 }
       END { want[root] = 1; more = 1
             while (more) { more = 0; for (p in par) if (!(p in want) && (par[p] in want)) { want[p] = 1; more = 1 } }
             for (p in want) print p }")
-    kill -TERM $tree 2>/dev/null
+    kill -"$1" $tree 2>/dev/null
     sleep 5
     kill -KILL $tree 2>/dev/null
   }
@@ -79,13 +79,20 @@ exec /usr/bin/lockf -k -t "$wait" -- "$lock" /bin/sh -c '
   "$@" 0<&3 3<&- &
   cmd=$!
   exec 3<&-
-  trap "stop; exit 143" INT TERM HUP
+  # The command started with SIGPIPE at its default; this sh ignores it from here, so a message to
+  # a pipe whose reader is gone (tee, once the job ends) cannot kill the watcher.
+  trap "" PIPE
+  # An async list starts with SIGINT ignored, so a Ctrl-C reaches the command only through this
+  # trap: INT first (exit 130 as before), TERM for anything else.
+  trap "stop INT; exit 130" INT
+  trap "stop TERM; exit 143" TERM HUP
   while kill -0 "$cmd" 2>/dev/null; do
     if gone; then
+      stop TERM
       echo "vision-lock: the job that asked for the lock is gone, so the command was stopped" >&2
-      stop
       break
     fi
-    sleep 5
+    # wait, not a bare sleep, so a trap runs at once rather than when the sleep ends.
+    sleep 5 & wait $!
   done
   wait "$cmd"' vision-lock "$start" "$mask" "$callers" "$@"
