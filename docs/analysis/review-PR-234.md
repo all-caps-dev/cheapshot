@@ -62,7 +62,7 @@ Judgment is against origin/main at df614ee7. "Moved" means the claim is still tr
 | notes-pdf-source.md | PDFDocument(url:) opens the file | `Sources/CheapshotCore/PDF/PDFSource.swift:88` | still true |
 | notes-pdf-source.md | Locked document refused | `Sources/CheapshotCore/PDF/PDFSource.swift:92` | still true |
 | notes-pdf-source.md | Non-finite, empty or over-cap side refused | `Sources/CheapshotCore/PDF/PDFSource.swift:136-137`, `:247` | still true (247 is maxCropRenderSide) |
-| notes-token-estimate.md | Image cost is `(w * h) / 750` after scaling the long edge to 1568 px | `Sources/CheapshotPortable/Tokens.swift:5-11` | wrong: 82cee516 replaced it with `ceil(w / 28) * ceil(h / 28)` under two tiers (2576 px / 4784 tokens default, 1568 / 1568 standard), `Tokens.swift:4-24`, `:43-48`; `text(_:)` is now at 88 |
+| notes-token-estimate.md | Image cost is `(w * h) / 750` after scaling the long edge to 1568 px | `Sources/CheapshotPortable/Tokens.swift:5-11` | wrong: 82cee516 replaced it with `ceil(w / 28) * ceil(h / 28)` under two tiers (2576 px / 4784 tokens default, 1568 / 1568 standard), `Tokens.swift:4-24`, `:42-57`; `text(_:)` is now at 88 |
 
 Tally: 16 still true, 7 moved, 1 wrong, across 6 docs.
 
@@ -70,7 +70,7 @@ Tally: 16 still true, 7 moved, 1 wrong, across 6 docs.
 
 - Line-number citations decay with the next commit to the cited file. Both post-merge code commits (82cee516, df614ee7) moved anchors inside the two notes that carry the densest citation lists. This is the pattern to expect: early lines (before an insertion point) stay, later lines shift by the inserted count.
 - A stale number is cheap to miss in a later read because the claim beside it still looks right, so a refresh that re-checks only prose can leave wrong anchors in place.
-- Test-file cites drift too: ddfbbda4 changed `Tests/CheapshotCLITests/VisionWarmUp.swift`, which notes-vision-warmup.md cites at 19-43 and 32-36, and added a new `Tests/CheapshotCoreTests/VisionWarmUp.swift` the note does not know. Its `VisionGateTests.swift` cites are unaffected (that file has not changed since the merge).
+- Test-file cites drift too: ddfbbda4 changed `Tests/CheapshotCLITests/VisionWarmUp.swift`, which notes-vision-warmup.md cites at 19-43 and 32-36, and c5c7429f (#265) added a new `Tests/CheapshotCoreTests/VisionWarmUp.swift` the note does not know. Its `VisionGateTests.swift` cites are unaffected (that file has not changed since the merge).
 - Staleness is not the only risk: a rewrite under a note can make its claim wrong, not just its line number. notes-token-estimate.md now describes an image formula the code no longer uses, and notes-vision-warmup.md misses the CHE-738 give-up path.
 
 ## Follow-ups
@@ -80,7 +80,7 @@ Docs with wrong or moved citations (refresh these four, in this order):
 1. notes-ci-changes.md: re-pin `ci.yml` (was 151, 164-171, 169-179, 170-171, 186, 248, 274, 300; now 189, 202-217, the windows-core group at 224, 286, 312, 338, and the slow-job gates at 129, 146, 165, 188) and `scripts/check-workflows.sh:229-242` (now 249-262). Cause: df614ee7.
 2. notes-cli-output.md: re-pin `Sources/CheapshotCLI/Runner.swift` cites at and after old line 34 (+7: 631 to 638, 689, 699, 706-707, 742-754, 758-764 and the rest of the list) and `Output.swift:93`, `:112` (+1: now 94, 113). Cause: 82cee516.
 3. notes-token-estimate.md: wrong, not only moved. Rewrite the image section for the 28 px patch rule and the two tiers (`CHEAPSHOT_IMAGE_TIER`), and re-pin every `Tokens.swift` and `TokensEdgeTests.swift` cite. Cause: 82cee516.
-4. notes-vision-warmup.md: re-pin `Tests/CheapshotCLITests/VisionWarmUp.swift` (19-43 is now 26-62, 32-36 is now 41-45) and describe the 120 s give-up (CHE-738) and the new Core-side `VisionWarmUp.swift`. Cause: ddfbbda4.
+4. notes-vision-warmup.md: re-pin `Tests/CheapshotCLITests/VisionWarmUp.swift` (19-43 is now 26-62, 32-36 is now 41-45) and describe the 120 s give-up (CHE-738) and the new Core-side `VisionWarmUp.swift`. Cause: ddfbbda4 (CLI copy), c5c7429f (Core copy).
 
 notes-bands-coverage.md and notes-pdf-source.md re-checked clean. A future refresh can add the 12 docs not sampled here (notes-clipboard, notes-golden-fixtures, notes-image-loader, notes-layout-algorithm, notes-ledger-format, notes-mcp-run, notes-ocr-checked, notes-pipeline, notes-release-history, notes-runner-flow, notes-statusline, notes-video-pipeline); notes-runner-flow.md is the likeliest to have moved, since it leans on `Runner.swift`.
 

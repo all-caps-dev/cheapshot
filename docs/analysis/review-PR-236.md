@@ -4,9 +4,9 @@ Advisory review of the merged docs PR #236 (merge commit `885e2f83`), run read-o
 current tree origin/main `df614ee7` on 2026-12-09. No file but this one was changed. The merged
 text was read with `git show 885e2f83:<path>`; the cited sources with `git show origin/main:<path>`.
 
-TLDR: 28 citations checked across all 11 docs. 18 still hold at the exact line, 10 moved, none is
-wrong in substance. The moved rows are line shifts after the docs landed: +7 in `Runner.swift`, +1
-in `Output.swift`, +23 to +38 in `ci.yml` (growing job by job), +20 in `check-workflows.sh`, one new
+TLDR: 28 citations checked across all 11 docs. 18 still hold at the exact line, 9 moved, 1 is
+a stale count. The moved rows are line shifts after the docs landed: +7 in `Runner.swift`, +1
+in `Output.swift`, +23 to +38 in `ci.yml` (growing job by job), +20 in `check-workflows.sh`; the stale count is one new
 test file in `Tests/CheapshotCoreTests`. Five docs need a line-number refresh; six do not.
 
 ## Summary
@@ -21,7 +21,7 @@ test file in `Tests/CheapshotCoreTests`. Five docs need a line-number refresh; s
   same-named CLI file already existed; ddfbbda4 changed it.
 - Spot-check method: take the doc's claim, open the cited file at the cited line in the current
   tree, record whether the same declaration or branch is still there, and if not, where it is now.
-- Verdict counts: 18 still true, 10 moved, 0 wrong. The moved rows sit in five docs:
+- Verdict counts: 18 still true, 9 moved, 1 wrong (a stale count). The moved and wrong rows sit in five docs:
   `cli-test-map.md`, `core-test-map.md`, `test-floors-inventory.md`, `test-gaps-cli-runner.md` and
   `test-gaps-portable-ocr.md`.
 - Substance held everywhere it was checked: the three stale floors (27, 79, 22) still sit under
@@ -35,7 +35,7 @@ The 11 docs, what each pins, and its spot-check verdict in one pass.
 | Doc | What it pins | Rows checked | Verdict |
 |---|---|---|---|
 | `docs/analysis/cli-test-map.md` | test file to `Sources/CheapshotCLI` line map | 3 | 1 true, 2 moved |
-| `docs/analysis/core-test-map.md` | test file to `Sources/CheapshotCore` line map, counts | 4 | 3 true, 1 moved |
+| `docs/analysis/core-test-map.md` | test file to `Sources/CheapshotCore` line map, counts | 4 | 3 true, 1 wrong (count) |
 | `docs/analysis/test-floors-inventory.md` | 37 floor files, gates, stale floors | 5 | 2 true, 3 moved |
 | `docs/analysis/test-gaps-cli-runner.md` | `Runner.swift` / `Output.swift` branch coverage | 3 | 3 moved |
 | `docs/analysis/test-gaps-clipboard-pipeline.md` | Clipboard and Pipeline gaps G1 to G13 | 2 | 2 true |
@@ -56,7 +56,7 @@ Each row: the doc, its claim, the citation as printed there, what the current tr
 | cli-test-map.md | `chapterMidpoints` spans the parse and midpoint math | `Sources/CheapshotCLI/Options.swift:99-118` | `public static func chapterMidpoints` at `:99`, ends `:118` | still true |
 | cli-test-map.md | `CLI.writePrivateFile` body | `Sources/CheapshotCLI/Runner.swift:429-438` | starts `:436` | moved (+7) |
 | cli-test-map.md | follow-up 1: `CLI.ffmpegTranscriber` | `Sources/CheapshotCLI/Runner.swift:985-989` | starts `:992` | moved (+7) |
-| core-test-map.md | Summary: 65 files under `Tests/CheapshotCoreTests`, 6 support | count at `e5a2ec19` | 66 files, 7 support (`VisionWarmUp.swift` added by #265) | moved |
+| core-test-map.md | Summary: 65 files under `Tests/CheapshotCoreTests`, 6 support | count at `e5a2ec19` | 66 files, 7 support (`VisionWarmUp.swift` added by #265) | wrong (stale count) |
 | core-test-map.md | `Masker.flag` | `Sources/CheapshotCore/Mask/Masker.swift:345` | `static func flag` at `:345` | still true |
 | core-test-map.md | `OCR.userReadBudget` and the `CHEAPSHOT_READ_BUDGET` clamp | `Sources/CheapshotCore/OCR/OCR.swift:64` | `:64` | still true |
 | core-test-map.md | `Redactor.redact`, the portable source behind `LeakRegressionTests` | `Sources/CheapshotPortable/Redaction/Redactor.swift:145` | `public func redact` at `:145` | still true |
@@ -84,8 +84,8 @@ Each row: the doc, its claim, the citation as printed there, what the current tr
 
 ## Risks
 
-- Line-number drift is the whole risk. Ten of the 28 checks moved within two days of the merge, and
-  every one of those shifts is a known insertion (+7 in `Runner.swift`, +1 in `Output.swift`,
+- Line-number drift is the whole risk. Nine of the 28 checks moved and one count went stale within two days
+  of the merge, and every one traces to a known insertion (+7 in `Runner.swift`, +1 in `Output.swift`,
   +23 to +38 in `ci.yml`, +20 in `check-workflows.sh`, one new test file). A reader who jumps straight
   to a cited line gets the right neighborhood but not the right statement.
 - The docs pin their own review base (`e5a2ec19`) but not a forward rule, so nothing tells a later
@@ -97,12 +97,12 @@ Each row: the doc, its claim, the citation as printed there, what the current tr
 - The floor claims are the durable part: 27, 79, 22 under 37, 80, 23 all reproduce exactly today,
   and the three-group, 37-file shape holds. The stale-floor follow-ups in that doc are still open
   and still correct.
-- No substantive error was found in any of the 28 checks: no row is wrong, and the still-true rows
-  cover every doc in the PR.
+- No substantive error was found beyond the stale count: the one wrong row is a snapshot count, and
+  the still-true rows cover every doc in the PR.
 
 ## Follow-ups
 
-Docs with a moved or stale citation, one refresh card each. None has a wrong citation.
+Docs with a moved or stale citation, one refresh card each. The only wrong row is the `core-test-map.md` count.
 
 1. `docs/analysis/cli-test-map.md`: `writePrivateFile` is now `Runner.swift:436-445`,
    `ffmpegTranscriber` now `:992-996`, `cleanshotDir` now `:1059`, and every other `Runner.swift`

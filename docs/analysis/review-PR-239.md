@@ -39,19 +39,19 @@ Sixteen claims, drawn from all eight docs, re-checked at `df614ee7`. "still true
 | review-PR-228.md | Rule gains cueRules | Sources/CheapshotPortable/Redaction/Rule.swift:51 | still true |
 | review-PR-5.md | localeStatus is existence-based completeness | site/i18n.mjs:103-113 | still true |
 | review-PR-7.md | tag trigger mcp-v* and tag/version gate | .github/workflows/npm-publish.yml:8-10, :36-39 | still true |
-| review-PR-8.md | make check fails a binary whose --version lacks the "+" stamp | Makefile:39-40 (at 50d8f26f) | moved (+3): now Makefile:42-43, the "+" gate at :42; :39-41 hold the minos / LC_BUILD_VERSION checks |
+| review-PR-8.md | make check fails a binary whose --version lacks the "+" stamp | Makefile:39-40 (at 50d8f26f) | still true of the reviewed commit; the same gate is at Makefile:42-43 today (+3), where :39-41 hold the minos / LC_BUILD_VERSION checks |
 | review-PR-8.md | build stamp recipe backs up, writes, builds, restores | Makefile:18-31 (at 50d8f26f and, per the doc, e5a2ec19) | moved (+3): recipe now Makefile:21-34 (`NOTARY_PROFILE` lines added at :12-14 by 81e0e645) |
 | review-PR-8.md | Version.swift sets base to "0.5.0" | Sources/CheapshotCore/Version.swift:8 (at 50d8f26f) | still true of the reviewed commit; the same line now holds the base constant at "0.7.0" |
 | review-PR-9.md | landing video card "17 screen transcript" | site/src/content/docs/index.mdx:45 | still true |
 | review-PRs-small-site-docs.md | custom.css splits doc width 40rem from landing 64rem | site/src/styles/custom.css:9-12, :25-29 | still true |
 
-That is 16 data rows across all 8 source docs: 14 still true, 2 moved, 0 wrong. Both moved rows are in `review-PR-8.md`.
+That is 16 data rows across all 8 source docs: 15 still true, 1 moved, 0 wrong. Rows anchored to the reviewed commit `50d8f26f` are graded against that commit; the one moved row is `review-PR-8.md`'s current-tree recipe note.
 
 ## Risks
 
 1. **`review-PR-8.md` Makefile cites are the freshest casualties.** Makefile lines `:11-41` are 3 lower at `df614ee7` (lines from `:42` on are 10 lower, past the new `sign` target; `:1-10` did not move): the "+" gate (39-40 to 42-43), the build recipe (18-31 to 21-34), and the unchecked `:19`, `:20`, `:22`, `:22-26`, `:23-26`, `:26`, `:31` and `:39` cites with them. The doc anchors those to `50d8f26f`, so they are right for that commit, but its line-4 note that the current tree "still carries the same Makefile recipe at `Makefile:18-31`" is now off by 3, and a reader jumping into today's Makefile lands a few lines early.
 
-2. **The set is a snapshot, not a living index.** Every doc pins its "current tree" to `e5a2ec19`. From `e5a2ec19` to `df614ee7` (#229 through #264) the redaction and CI files cited by `review-PR-228.md` and `review-PR-17.md` did not move, so those stay accurate, but no future doc will carry a self-updating line map. The drift rate seen here (2 of 16, both from one three-line insert) is low because the cited site, redaction and CI-review files were untouched; it is not a ceiling.
+2. **The set is a snapshot, not a living index.** Every doc pins its "current tree" to `e5a2ec19`. From `e5a2ec19` to `df614ee7` (#229 through #264) the redaction and CI files cited by `review-PR-228.md` and `review-PR-17.md` did not move, so those stay accurate, but no future doc will carry a self-updating line map. The drift rate seen here (1 of 16, from one three-line insert) is low because the cited site, redaction and CI-review files were untouched; it is not a ceiling.
 
 3. **No coverage gaps found by this check.** Each of the eight docs cites a file that still exists at the named (or near-named) line, and none of the spot-checked claims is contradicted by the current tree.
 

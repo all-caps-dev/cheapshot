@@ -28,7 +28,7 @@ After `a9acd544`, besides docs-only merges, the 0.7.0 release merges (`7baf5ea3`
 
 | Commit | Touches that move a citation | Effect on the 21 docs |
 | --- | --- | --- |
-| `82cee516` (#241) | `Sources/CheapshotCLI/Runner.swift` (+7 at line 34), `Sources/CheapshotCLI/Output.swift` (+1), `Tests/CheapshotCLITests/RunnerTests.swift` | `exit-codes-inventory.md` and `env-var-inventory.md` citations past `Runner.swift:32` sit 7 lines low; `Output.swift:112` sits 1 low |
+| `82cee516` (#241) | `Sources/CheapshotCLI/Runner.swift` (+7 at line 34), `Sources/CheapshotCLI/Output.swift` (+1), `Tests/CheapshotCLITests/RunnerTests.swift` | `exit-codes-inventory.md` and `env-var-inventory.md` citations from `Runner.swift:34` on sit 7 lines low; `Output.swift:112` sits 1 low |
 | `81e0e645` (#235) | `Makefile` (50 to 60 lines, new `sign` target calling `scripts/sign-local.sh`), new `scripts/sign-local.sh` | `scripts-inventory.md` file count, `Makefile:1-50` range and the "calls no script" claim are stale |
 | `c5c7429f` (#265) | `Tests/CheapshotCoreTests/PDFSourceTests.swift` (+1 in `setUpWithError`) | `core-api-inventory.md`'s `PDFSourceTests.swift:597` sits 1 low |
 | `ddfbbda4` (#266) | `Tests/CheapshotCLITests/VisionWarmUp.swift` (+7 above its `import`) | `package-graph.md`'s `VisionWarmUp.swift:17` (the `@testable import`) is now `:24` |
@@ -97,10 +97,11 @@ Docs with at least one moved or wrong citation, so one refresh card each:
 1. `docs/analysis/scripts-inventory.md`: two wrong rows (`426 lines` to `446`, `32 files` to `34`,
    the `Makefile:1-50` range and the "calls no script" claim, `:49` now runs `sign-local.sh`), plus
    `check-workflows.sh:421-425` to `:441-445`. Add `sign-local.sh` and `vision-lock.sh` rows.
-2. `docs/analysis/workflows-inventory.md`: 10 `ci.yml` line citations after `:48` moved by +23 to
-   +38 (`:107`, `:119`, `:126`, `:133`, `:140`, `:151`, `:172`, `:187`, `:249`, `:272`, `:281`,
-   `:301`). Renumber from the current file.
-3. `docs/analysis/exit-codes-inventory.md`: all `Runner.swift` citations past line 32 are 7 low
+2. `docs/analysis/workflows-inventory.md`: every `ci.yml` citation after `:48` moved by +23 to +38
+   (`:107`, `:119`, `:133`, `:151`, `:172`, `:187`, `:249`, `:275`, `:301`, the `:104-140` range,
+   `:200`, `:202`, `:232` and `:264`; the slow-suite calls in the table, `:114`, `:126`, `:140` and
+   `:272`, sit inside or beside those). Renumber from the current file.
+3. `docs/analysis/exit-codes-inventory.md`: all `Runner.swift` citations from line 34 on are 7 low
    (`:60`, `:66`, `:264`, `:286`, `:324`, `:336`, `:360`-`:394`, `:510`, `:525`, `:585`, `:593`,
    `:608`-`:643`, `:717`, `:737`, `:845`, `:883`-`:974`, `:1021`-`:1053`), and
    `Output.swift:112` is 1 low (`:113-117`).

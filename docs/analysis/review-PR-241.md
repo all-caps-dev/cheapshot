@@ -148,8 +148,11 @@ the warning path and the count path read different maps.
    `site/src/content/docs/introduction.mdx:31` still says "roughly `(width x height) / 750`".
    CHE-721 tracks the site intro; the analysis note is a second stale doc to add to it. Not fixed
    here, per the task.
-2. Add one process-level case that sets `ProcessInfo`'s tier and a different `io.environment` value
-   so the divergence in risk 1 is named in a test rather than only in a comment.
+2. Close the split in risk 1. In-process, `Tokens.tier` is a `static let` fixed on first access, and in
+   a CLI subprocess `io.environment` is `ProcessInfo`'s map (`CLIIO.swift:92`), so neither kind of test
+   can set the two apart. Either thread the tier from `io.environment` into the count, or add a
+   subprocess test that runs with `CHEAPSHOT_IMAGE_TIER=standard` and asserts the count and the
+   warning both follow it.
 3. Consider stating the 0.7.1 rule boundary in the `ledger` summary header (the summary fields at
    `Ledger.swift:81`) so a window that straddles the change is read as a mix of two
    estimators (risk 2).

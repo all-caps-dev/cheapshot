@@ -23,7 +23,7 @@ The change meets its goal and its three review rounds are visible in the shipped
 error text stays out of the format string (VisionWarmUp.swift:30-32), a stuck gate stops the
 waits after one timeout (VisionWarmUp.swift:47, :54), and the latch clears as soon as a setUp
 sees the gate free (VisionWarmUp.swift:50). The merged header's two claims about the CLI copy
-were both true at c5c7429f and are both closed now (Risks item 6). The risks below are the
+were both true at c5c7429f and are both closed now (What changed, below; see also Risks item 5). The risks below are the
 residual serial cost of a one-try warm-up, the per-wedge 120 s charge, three different
 cold-start figures across four places, and the comment-only drift between the two copies.
 
@@ -162,9 +162,10 @@ CI runs, so that outcome rests on the merge message, not on a checked run.
    use it in both copies (VisionWarmUp.swift:54 core, :58 CLI), so the ordering the
    headers describe (VisionWarmUp.swift:15-16) is one number rather than two literals.
 2. Commit the latch probe as a test. Wedge `VisionGate.shared` with a fake body, call
-   `ensure()` twice, assert the first waits and the second returns at once, then free the gate
-   and assert a later wedge gets its wait again (the three states at
-   VisionWarmUp.swift:50, :51, :54).
+   `ensure()` twice, assert the first waits and the second returns at once, then free the gate,
+   call `ensure()` while it is free so the reset at VisionWarmUp.swift:50 runs, and assert a
+   later wedge gets its wait again (the three states at VisionWarmUp.swift:50, :51, :54). Make the
+   120 s wait injectable first (follow-up 1), or the test spends 240 s per run.
 3. Put the cold-start figures in one place: 25 s (VisionWarmUp.swift:7-8), 27 to 52 s
    (VisionWarmUp.swift:3, CLI) and 25 to 41 s (WarmUpTests.swift:20, OCR.swift:30). One measured number with
    a dated note, the other two pointing at it.

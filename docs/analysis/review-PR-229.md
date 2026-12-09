@@ -220,8 +220,9 @@ No `Package.swift`, `Exports.swift` or `project.pbxproj` change; no other file m
    used at :232-248 with `characterAligned` on the original). Checked and not a risk: the
    per-scalar loop with the `> 0xFFFF` term is what makes the two lengths agree, which is exactly
    the F-1 correction to the earlier per-unit draft.
-8. One extra full pass per markup call with soft hyphens. The mixed twin builds a view up to 10
-   times the kept view's length and runs `redact` over it once
+8. One extra full pass per markup call with soft hyphens. The mixed twin builds up to 10 readings
+   per eligible run, each carrying up to 32 scalars of preceding context, so on repeated short
+   hyphenated runs the view is well over 10 times the kept view (still linear), and runs `redact` over it once
    (MarkupDecode.swift:1599-1603), on top of the source, decoded-source, separated and unjoined
    passes. `testMixedTwinOnARepeatedWordIsLinear` pins the ratio bound (5.5 for 4x repeats) after
    the F-2 fix (MarkupDecodeTests.swift:662-674), so the growth is linear; the constant is the

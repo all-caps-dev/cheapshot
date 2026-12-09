@@ -6,12 +6,13 @@ Advisory review of the 16 docs merged in PR #237 (merge commit `b56d784f`). Read
 
 - PR #237 landed 16 docs under `docs/analysis/`. They are checks against `Package.swift`, the Homebrew packaging files, the Makefile, the plugin manifest, `docs/credits.md`, color pairs, release notes and the link and check scripts.
 - The docs were authored at trees `a63fa96d`, `6f0ac742` and `e5a2ec19`. Since then `origin/main` gained the 0.7.0 release (plus a `0.7.1 (unreleased)` heading), the cheapshot-mcp 0.1.5 and plugin 0.1.6 bumps (ae0dfaba) and a `sign` Makefile target (81e0e645), so two classes of drift show up: `CHANGELOG.md` heading lines shifted by +11, and `ci.yml` and `Makefile` line anchors shifted because lines were inserted.
-- Substance is sound. Every spot-checked claim is still correct as a fact. The line-number anchors are the part that moved, which is expected for dated check docs.
+- Scope: 19 checks across 6 of the 16 docs: 10 true, 5 moved, 4 wrong. Most of the drift is line anchors, which is expected for dated check docs; the 4 wrong rows are stale values (the Makefile target count and three plugin-manifest version reads).
+- Not sampled here (10 docs): `docs-check-internal-links.md`, `docs-check-mcp-publish.md`, `docs-check-pages.md`, `docs-check-product-brief.md`, `docs-check-release-docs.md`, `docs-check-release.md`, `docs-check-research.md`, `docs-check-skill-flags.md`, `docs-check-superpowers.md` and `review-check-scripts.md`.
 - One value-level change to flag: the MCP package moved from `0.1.4` to `0.1.5` (in both `mcp/package.json:3` and `plugin/.mcp.json:5`) and the plugin from `0.1.5` to `0.1.6` (`plugin/.claude-plugin/plugin.json:4`, `.claude-plugin/marketplace.json:12`), so `docs-check-plugin-manifest.md` now reads one version behind on all four lines.
 
 ## What changed
 
-- `CHANGELOG.md`: 0.7.0 (2026-12-08) and 0.7.1 (unreleased) sections were added above the four the docs describe, pushing every prior heading down 11 lines.
+- `CHANGELOG.md`: the `## Unreleased` section that already sat above the four the docs describe became `## 0.7.0 (2026-12-08)` and took its last entries, and a new `## 0.7.1 (unreleased)` section went above it; together they push every prior heading down 11 lines.
 - `Makefile`: a `sign` target was added, so it now declares seven phony targets (`all build check sign test install clean`), not the six `docs-check-makefile.md` lists.
 - `mcp/package.json` and `plugin/.mcp.json`: the cheapshot-mcp version and pin are now `0.1.5`; `plugin/.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json`: the plugin version is now `0.1.6` (ae0dfaba).
 - No source file was edited by this review. The merged docs were left as written; this file only records the recheck.
@@ -44,7 +45,7 @@ Verdict legend: "true" = line and value both match the current tree; "moved" = t
 
 ## Risks
 
-- The four version reads in `docs-check-plugin-manifest.md` (`0.1.4` for the MCP package and pin, `0.1.5` for the plugin) are the only value mismatches a reader can hit today. Low impact: the doc's point still holds (the `.mcp.json` pin equals the current MCP release, and the plugin is versioned apart from it), and the line anchors are still correct; only the numbers are one release behind.
+- The four version reads in `docs-check-plugin-manifest.md` (`0.1.4` for the MCP package and pin, `0.1.5` for the plugin) and the `docs-check-makefile.md` target count (below) are the value mismatches found in the 6 sampled docs. Low impact: the doc's point still holds (the `.mcp.json` pin equals the current MCP release, and the plugin is versioned apart from it), and the line anchors are still correct; only the numbers are one release behind.
 - The `CHANGELOG.md` +11 shift is mechanical and affects every inline anchor in `docs-check-changelog-tags.md`. The facts (dates, tag types, the four released sections) are unchanged, so only the pointer moves.
 - `docs-check-makefile.md`'s "six targets" count is now stale; `sign` was added. The per-target descriptions still match, just at new line numbers.
 - `ci.yml` anchors in the homebrew and makefile docs moved (insertions above the test job). The skip list, `make build check` and the self-hosted flag all still exist, only at higher line numbers.
