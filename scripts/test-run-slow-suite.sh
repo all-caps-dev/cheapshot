@@ -91,6 +91,29 @@ EOF
 chmod +x "$d/swift"
 check 1 "swift exit 1 fails" "swift test exit 1" GoldenTests 3
 
+# I. The filter run-slow-suite.sh hands swift: the trailing "/" is what keeps a longer class name out of
+# a real run (the awk in case E is only the second line of defence), and Module defaults to
+# CheapshotCoreTests. The fake records its arguments so both are pinned, then once more with Module.
+cat >"$d/swift" <<EOF
+#!/bin/sh
+printf '%s\n' "\$*" >"$d/args"
+cat <<'LOG'
+Test Suite 'GoldenTests' passed at 2026-12-09 07:00:00.004.
+	 Executed 5 tests, with 0 tests skipped and 0 failures (0 unexpected) in 0.004 (0.004) seconds
+LOG
+exit 0
+EOF
+chmod +x "$d/swift"
+args() {
+  want=$1; label=$2
+  got=$(cat "$d/args" 2>/dev/null || true)
+  [ "$got" = "$want" ] || { echo "FAIL: $label: swift got '$got', want '$want'"; fail=1; }
+}
+check 0 "default Module" "ran 5," GoldenTests 3
+args 'test --filter CheapshotCoreTests\.GoldenTests/' "default Module filter"
+check 0 "explicit Module" "ran 5," GoldenTests 3 CheapshotPortableTests
+args 'test --filter CheapshotPortableTests\.GoldenTests/' "explicit Module filter"
+
 # G and H. Usage errors exit 2: a bad suite name, and a floor of 0. No fake output is read.
 check 2 "bad suite name exits 2" "usage:" 'Golden-Tests' 3
 check 2 "floor 0 exits 2" "floor a whole number from 1" GoldenTests 0

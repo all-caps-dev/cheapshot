@@ -1,11 +1,11 @@
-// JavaScript. Pins site/i18n.mjs behaviour on the current tree: locale status,
-// the English-only config shape, label lookups, and the I18N_PREVIEW CI guard.
+// JavaScript. Pins site/i18n.mjs behaviour against the files on the tree: locale status,
+// the config shape that follows it, label lookups, and the I18N_PREVIEW CI guard.
 // Only node: built-ins; run with `node --test site/scripts/i18n.test.mjs`.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join, relative, sep } from 'node:path';
 
@@ -23,9 +23,10 @@ import {
 
 const SITE_DIR = fileURLToPath(new URL('..', import.meta.url));
 const DOCS_DIR = join(SITE_DIR, 'src', 'content', 'docs');
+const UI_DIR = join(SITE_DIR, 'src', 'i18n', 'ui');
 const MOD_URL = new URL('../i18n.mjs', import.meta.url).href;
 
-// The ENABLED and docsPattern cases pin the no-language-enabled tree, which I18N_PREVIEW=1 in
+// The ENABLED and docsPattern cases pin the non-preview rule (only complete locales), which I18N_PREVIEW=1 in
 // the parent env turns off at import; skip them then instead of failing.
 const NO_PREVIEW = { skip: PREVIEW ? 'I18N_PREVIEW=1 enables every locale' : false };
 
@@ -49,12 +50,6 @@ function englishDocs() {
   return found.sort();
 }
 
-// The first English page with no .md or .mdx at the same path under docs/<key>/.
-function firstMissing(key, pages) {
-  const has = (p) => ['.md', '.mdx'].some((ext) => existsSync(join(DOCS_DIR, key, p + ext)));
-  return pages.find((p) => !has(p));
-}
-
 // Fresh node process importing i18n.mjs, so the module-level PREVIEW/ENABLED
 // computation runs under the case's exact env. CI and GITHUB_ACTIONS are
 // dropped from a copy of the parent env unless the case sets them.
@@ -72,33 +67,56 @@ function importInChild(vars = {}) {
   );
 }
 
-test('localeStatus: es, ar, zh are not complete, docs.total matches the English tree, reason names the first missing page', () => {
+// What this test expects for one locale, worked out from the files here and not
+// by i18n.mjs: the English pages with no translation, and the English UI keys
+// that src/i18n/ui/<key>.json leaves out or blank. Complete means both are empty,
+// so the test follows the tree when a translation lands instead of pinning "incomplete".
+function expectedStatus(key, pages) {
+  const has = (p) => ['.md', '.mdx'].some((ext) => existsSync(join(DOCS_DIR, key, p + ext)));
+  const missingDocs = pages.filter((p) => !has(p));
+  const uiFile = join(UI_DIR, `${key}.json`);
+  const ui = existsSync(uiFile) ? JSON.parse(readFileSync(uiFile, 'utf8')) : {};
+  const missingUi = Object.keys(EN).filter((k) => typeof ui[k] !== 'string' || ui[k].trim() === '');
+  return { missingDocs, missingUi, complete: pages.length > 0 && missingDocs.length === 0 && missingUi.length === 0 };
+}
+
+test('localeStatus: complete matches the counted pages and UI strings, docs.total matches the English tree, reason names the first missing page', () => {
   const pages = englishDocs();
   assert.ok(pages.length > 0, 'expected English docs to be present');
-  for (const key of ['es', 'ar', 'zh']) {
+  for (const key of Object.keys(LOCALES)) {
     const st = localeStatus(key);
-    assert.equal(st.complete, false, `${key} should be incomplete on the current tree`);
+    const want = expectedStatus(key, pages);
+    assert.equal(st.complete, want.complete, `${key}: complete should be ${want.complete}`);
     assert.equal(st.docs.total, pages.length, `${key}: docs.total must equal the counted English pages`);
-    // The first missing page is found here from the files, not read back from st.docs.missing.
-    const first = firstMissing(key, pages);
-    assert.ok(first, `${key}: expected a missing page on the current tree`);
-    assert.ok(
-      st.reason.includes(`first: src/content/docs/${key}/${first}.md`),
-      `${key}: reason should name ${first}, got "${st.reason}"`
-    );
+    assert.deepEqual(st.docs.missing, want.missingDocs, `${key}: docs.missing`);
+    assert.deepEqual(st.ui.missing, want.missingUi, `${key}: ui.missing`);
+    if (want.missingDocs.length) {
+      assert.ok(
+        st.reason.includes(`first: src/content/docs/${key}/${want.missingDocs[0]}.md`),
+        `${key}: reason should name ${want.missingDocs[0]}, got "${st.reason}"`
+      );
+    }
   }
 });
 
-test('with no language enabled, ENABLED is empty and starlightLocaleConfig() is {}', NO_PREVIEW, () => {
-  assert.deepEqual(ENABLED, []);
-  assert.deepEqual(starlightLocaleConfig(), {});
+test('without preview, ENABLED is exactly the complete locales and starlightLocaleConfig() follows it', NO_PREVIEW, () => {
+  const pages = englishDocs();
+  const want = Object.keys(LOCALES).filter((key) => expectedStatus(key, pages).complete);
+  assert.deepEqual(ENABLED, want);
+  const cfg = starlightLocaleConfig();
+  if (want.length === 0) {
+    assert.deepEqual(cfg, {});
+  } else {
+    assert.equal(cfg.defaultLocale, 'root');
+    assert.deepEqual(Object.keys(cfg.locales), ['root', ...want]);
+  }
 });
 
-test('docsPattern() has one "!<key>/**" exclusion per locale', NO_PREVIEW, () => {
+test('docsPattern() has one "!<key>/**" exclusion per locale that is off', NO_PREVIEW, () => {
   const pats = docsPattern();
-  const keys = Object.keys(LOCALES);
-  assert.equal(pats.length, 1 + keys.length);
-  for (const key of keys) assert.ok(pats.includes(`!${key}/**`), `expected !${key}/**`);
+  const off = Object.keys(LOCALES).filter((key) => !ENABLED.includes(key));
+  assert.equal(pats.length, 1 + off.length);
+  for (const key of off) assert.ok(pats.includes(`!${key}/**`), `expected !${key}/**`);
   // The base glob matches Starlight's docsLoader set of markdown extensions.
   assert.match(pats[0], /\{markdown,mdown,mkdn,mkd,mdwn,md,mdx\}/);
 });

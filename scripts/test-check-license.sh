@@ -1,7 +1,7 @@
 #!/bin/sh
-# Tests for scripts/check-license.sh (CHE-769): every arm of the MIT license gate,
-# each in a throwaway git repo. The gate reads git ls-files from the cwd, so every
-# case runs with its temp repo as cwd and the script by absolute path.
+# Tests for scripts/check-license.sh (CHE-769): every arm of the MIT license gate, its
+# self-exclusion and case-insensitive match included, each in a throwaway git repo.
+# The gate reads git ls-files from the cwd, so every case runs with its temp repo as cwd and the script by absolute path.
 # See scripts/check-license.sh for the gate itself.
 set -e
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -56,6 +56,21 @@ mit > "$work/b2/LICENSE"
 printf 'License: %s.\n' "$old_short" > "$work/b2/readme.txt"
 git -C "$work/b2" add -A
 expect fail "old license short name in a tracked file" "$work/b2" "old license text in: readme.txt"
+
+# The match is case-insensitive (grep -i): a lowercase short name fails too.
+git init -q "$work/b3"
+mit > "$work/b3/LICENSE"
+printf 'license: %s.\n' "$(printf '%s' "$old_short" | tr '[:upper:]' '[:lower:]')" > "$work/b3/notes.md"
+git -C "$work/b3" add -A
+expect fail "lowercase short name in a tracked file" "$work/b3" "old license text in: notes.md"
+
+# The gate names the old license itself, so scripts/check-license.sh is excluded from the scan.
+git init -q "$work/b4"
+mit > "$work/b4/LICENSE"
+mkdir -p "$work/b4/scripts"
+printf 'grep -e %s\n' "$old_short" > "$work/b4/scripts/check-license.sh"
+git -C "$work/b4" add -A
+expect pass "the gate script itself is excluded" "$work/b4" "ok: MIT everywhere"
 
 # Acceptance 2b: the same text in the frozen docs passes.
 git init -q "$work/c1"
