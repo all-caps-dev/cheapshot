@@ -134,6 +134,13 @@ result, text files read in the file lane included. The token figures on the
 `--stats` line count only images and PDFs, the inputs where OCR saved image
 tokens, as the ledger does (the `--stats` input count still includes text files): a text file costs its text either way, so it saves nothing.
 
+Every token figure here counts at the high tier by default: an image costs
+`ceil(width / 28) x ceil(height / 28)` tokens after Claude's downscale, up to
+4,784 tokens on Claude 4.7 and later models. `CHEAPSHOT_IMAGE_TIER=standard`
+counts at the older tier instead, up to 1,568 tokens on Claude 4.6 and earlier.
+Any other value prints one warning line on stderr and falls back to counting at
+high.
+
 ### JSON output
 
 The payload is one object: `version`, `results[]`, and the run totals
