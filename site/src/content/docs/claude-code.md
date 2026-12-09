@@ -27,9 +27,18 @@ name, `all-caps-dev`, not the repository name.
 
 ## What the hook does
 
-The plugin registers a `PreToolUse` hook on `Read`. When the path ends in png,
-jpg, jpeg, webp, gif, or pdf, the hook runs `cheapshot --json --stats` on it and
-denies the Read. The deny reason is the redacted text plus one line:
+The plugin registers a `PreToolUse` hook on `Read`. It runs on a PDF and on
+every image type the hook knows: png, jpg, jpeg, jpe, webp, gif, heic, heif,
+heics, hif, avif, jxl, jp2, j2k, jpf, jpx, j2c, heifs, avci, mpo, tif, tiff,
+bmp, ico, icns, psd, tga, exr, pbm, pgm, ppm, hdr, sgi, pict, qtif, dib, dds,
+ktx, ktx2, astc, atx, pvr, dcm, dicom, pfm, pct, pic, dng, cr2, cr3, crw, nef,
+nrw, arw, orf, ori, rw2, raf, pef, srw, sr2, srf, 3fr, erf, mrw, dcr, mos, iiq,
+rwl, fff, dxo, nefx, axr and raw. It also runs on a name with no extension when
+the file starts with image magic bytes (PNG, JPEG, GIF, WebP, TIFF or
+HEIC/HEIF), which Claude Code would otherwise send as pixels. SVG is left out
+on purpose: Read shows it as XML text. On a match the hook runs
+`cheapshot --json --stats` on the file and denies the Read. The deny reason is
+the redacted text plus one line:
 
 ```text wrap
 cheapshot: 1018 image tokens -> 37 text tokens. If you need the pixels for layout, ask the user to approve it.
@@ -62,15 +71,22 @@ the ledger, and `cheapshot --ledger` counts them:
   the exception: you are asked first (below).
 - OCR finds no text in a photo or a small image (`ocr_status` `"empty"` with no
   retry), or in a PDF. There is nothing to redact, so the pixels are the content.
+  For an image this pass needs one of the ten older names, png, jpg, jpeg, webp,
+  gif, heic, heif, tif, tiff or bmp; a blank image under a newer name is denied
+  (below).
 
 An image with no text that does not look like a photo is denied in every mode,
 never passed as pixels: a screenshot that still read blank after the cold-start
 retry (`"empty"` with `"retried": true`), a result with no usable `ocr_status`,
 and any image read by a binary that does not report `ocr_status` (added in
-v0.6.0), which cannot tell a photo from a failed read. Look at the image yourself, then run
-`cheapshot allow <path>` in a terminal, or `cheapshot mask <path>` for a copy with
-any text it finds blacked out. When text was found but OCR was retried, the
-redacted text is still returned, with a note that some lines may be missing.
+v0.6.0), which cannot tell a photo from a failed read. A blank image under a
+newer gated name is denied too, avif, jxl, jp2, dcm and the camera raws
+included: Read shows types such as jxl, jp2, heics and the camera raws as raw
+bytes with their metadata, not as pixels. An older name that links to a newer one takes the newer rule. Look at
+the image yourself, then run `cheapshot allow <path>` in a terminal, or
+`cheapshot mask <path>` for a copy with any text it finds blacked out. When text
+was found but OCR was retried, the redacted text is still returned, with a note
+that some lines may be missing.
 
 Since 0.6.5 (plugin 0.1.3) the hook names `cheapshot mask` only when the binary is
 0.6.1 or later, read from the `version` in its `--json` output. Below that, or
@@ -97,8 +113,9 @@ only when its empty first pass took 3 s or more, as a cold start does, or when
 Vision's fast recognizer found text the pass missed. A photo or a JPEG scan of a
 document whose text Vision drops on a faster pass, and that the fast recognizer
 misses too, reads as `"empty"` with no retry and `"screenshot_like": false`, so
-it passes as pixels in every mode, strict mode included, like a photo with no
-text.
+under one of the ten older names it passes as pixels in every mode, strict mode
+included, like a photo with no text; under a newer name it is denied like any
+other blank image.
 
 A failed OCR run on an image is denied in every mode too: `jq` or `cheapshot`
 missing from `PATH`, the binary exiting with an error, and output that is empty,
@@ -114,23 +131,27 @@ A read that does not finish in time is never passed as pixels. Claude Code stops
 a hook after the 120 s timeout in `hooks.json` and then lets the Read go ahead as
 if the hook had said nothing, so the hook keeps its own budget for every
 run of the binary it makes (30 s for an image, 100 s for a PDF, whose pages are
-each read in turn), and stops the binary when that is spent. Then, for a
-PDF, and when the binary itself reports that Vision ran out of time on a PDF,
-Claude Code asks you instead:
+each read in turn), and stops the binary when that is spent. Then a `.pdf` name
+that is not a link to an image, including when the binary itself reports that
+Vision ran out of time on it, brings a question instead:
 
 ```text wrap
 cheapshot can't read this PDF in time. Send it anyway?
 ```
 
-Yes sends the file to the agent as it is, with no redaction; no keeps it out.
-The system message says why, and how to get the redacted text yourself: run
-`cheapshot <file>` in a terminal, or `cheapshot --pages 1-5 <file>` for a big
-PDF. The question is not recorded as a pass-through. An image that runs out of
-time is never asked about: whether the binary reports it (one image gets 25 s)
-or the hook's 30 s budget stops it, the Read is denied as for any failed image
-read: the system message says the image took
-too long to read and to retry, or crop it to the part you need, and
-`cheapshot allow <path>` in a terminal is still the way to send the pixels.
+Yes sends the file to the agent as it is, with no redaction; no keeps it out. The system message says
+why, and how to get the redacted text yourself: run `cheapshot <file>` in a
+terminal, or `cheapshot --pages 1-5 <file>` for a big PDF. The question is not
+recorded as a pass-through. An image that runs out of time is never asked about,
+and neither is a link that keeps the image rules: whether the binary reports it
+(one image gets 25 s) or the hook's 30 s budget stops it, the Read is denied as
+for any failed image read. The system message says the image took too long to
+read and to retry, or crop it to the part you need, and `cheapshot allow <path>`
+in a terminal is still the way to send the pixels. A `.pdf` name that links to
+an image is denied the same way, with the image itself named in the `allow`
+command. An image name that links to a PDF is denied with a page range instead,
+since there is no image to crop: run `cheapshot --all-rules --pages 1-5 <link>`
+in a terminal.
 
 A path that starts with `-` is read like any other: the hook passes it to the
 binary after `--`, which ends option parsing, so it cannot act as a flag. Only
@@ -183,10 +204,11 @@ failure is denied in both modes (above). A read that runs out of time is denied
 too, in place of the question, and the system message says to run cheapshot
 directly.
 `CHEAPSHOT_PASSTHROUGH=1` and `cheapshot allow` still work, because those are
-your decisions. Strict mode still lets a photo or a PDF with no recognised text
-through: that is not a failure, and there is no text to redact. It is recorded in
-the ledger as a `no_text` pass-through. A blank screenshot is denied in both modes
-(above).
+your decisions. Strict mode still lets a photo under one of the ten older names,
+or a PDF, with no recognised text through: that is not a failure, and there is
+no text to redact. It is recorded in the ledger as a `no_text` pass-through. A
+blank screenshot is denied in both modes, and so is a blank image under a newer
+name (above).
 
 The plugin's MCP tools refuse `raw: true` unless `CHEAPSHOT_ALLOW_RAW=1` is set
 in the environment that starts Claude Code; see the [MCP page](/cheapshot/mcp/#environment).
@@ -216,9 +238,14 @@ a temp file for the binary's error output (an unwritable `TMPDIR`).
 
 ## PDFs
 
-The hook passes the Read tool's `pages` argument through as `--pages`. A PDF over
-20 pages with no `pages` argument is read as-is, with a stderr hint to pass a
-range, so a whole manual is never dumped into context by accident.
+The hook passes the Read tool's `pages` argument through as `--pages`. A `.pdf`
+name over 20 pages with no `pages` argument is read as-is outside strict mode,
+with a hint to pass a range, so a whole manual is never dumped into context by
+accident. In strict mode the same read is denied, and the reason asks the agent
+for a `pages` range (see Strict mode). An image name that links to a PDF over 20
+pages is denied in every mode: the hook does not offer the page-range ask there,
+and passing the Read would send the whole target to the agent, so the message
+points at `cheapshot --all-rules --pages 1-5 <link>` in a terminal.
 
 ## The escape hatch
 
@@ -229,8 +256,20 @@ and you run this in a terminal:
 cheapshot allow /absolute/path/shot.png
 ```
 
-That appends the path to `$TMPDIR/cheapshot-allow` with a five minute expiry.
-The next Read of that exact path passes through and the entry is consumed.
+That writes a one-shot entry to `$TMPDIR/cheapshot-allow` with a five minute
+expiry. For a PDF, the entry is the path, and the next Read of that exact path
+passes through and the entry is consumed. For an image, `allow` writes a
+stripped copy (pixels only, no location, camera or date metadata) and the entry
+carries that copy's hash. A hashed entry, from `allow` on an image or from
+`mask`, is never read in place: the hook copies the file the entry names (the
+stripped copy for `allow`, the masked copy for `mask`) to a fresh private
+folder, hashes that copy, and when the hash matches it answers `allow` with
+`updatedInput` pointing the Read at the copy, so the bytes checked are the
+bytes the agent gets. The entry is consumed, and when an `allow` entry is used
+or expires, its stripped copy is deleted. A hashless entry is honoured only for a PDF; a hashless
+entry for an image is refused as stale and the Read falls through to the normal
+redacted deny. An entry also matches a Read of the copy itself, and a path with
+a leading `/private` is matched without that prefix.
 `allow` (0.6.0 or later) refuses to run unless stdin and stdout are a terminal
 and it is in that terminal's foreground process group, so cheapshot stops
 offering the agent the bypass. It is not a sandbox: a model with a free Bash

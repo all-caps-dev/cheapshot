@@ -20,9 +20,10 @@ case "$module" in ''|*[!A-Za-z0-9_]*) echo "usage: $0 <Suite> [floor [Module]], 
 log="${TMPDIR:-/tmp}/cheapshot-slow-suite.$$.log"
 
 # The trailing / keeps a longer class name that starts with this one (OCRBandingMeasurementTests)
-# out. tee keeps the log live in CI; the exit status comes back through a file because a pipe
+# out. vision-lock.sh takes the Vision lock when CHEAPSHOT_VISION_LOCK names one (CHE-730) and
+# otherwise just runs swift test. tee keeps the log live in CI; the exit status comes back through a file because a pipe
 # would report tee's.
-{ swift test --filter "$module\\.$suite/" 2>&1; echo $? >"$log.status"; } | tee "$log"
+{ scripts/vision-lock.sh swift test --filter "$module\\.$suite/" 2>&1; echo $? >"$log.status"; } | tee "$log"
 status=$(cat "$log.status" 2>/dev/null || echo 1)
 
 # The "Executed N tests" line right after "Test Suite '<Suite>' passed|failed", less its
@@ -38,6 +39,8 @@ ran=$(awk -v name="$suite" '
 rm -f "$log" "$log.status"
 
 echo "== $suite: swift test exit $status, ran $ran, floor $floor"
+# 75 is lockf giving up on the Vision lock (vision-lock.sh): swift test never ran.
+[ "$status" -ne 75 ] || { echo "FAIL: gave up waiting for the Vision lock (CHEAPSHOT_VISION_LOCK_WAIT); swift test did not run"; exit 1; }
 [ "$status" -eq 0 ] || { echo "FAIL: swift test exited $status"; exit 1; }
 [ "$ran" -ge "$floor" ] || { echo "FAIL: $suite ran $ran tests, under its floor of $floor"; exit 1; }
 echo "ok: $suite ran $ran tests and passed"
