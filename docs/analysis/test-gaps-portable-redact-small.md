@@ -2,7 +2,8 @@
 
 Advisory, read-only. Sources: `Sources/CheapshotPortable/Redact/BlankCheck.swift`,
 `ImageFormat.swift`, `RedactDefaults.swift` and `RedactOutcome.swift`, against origin/main
-`df614ee7`. Tests: `Tests/CheapshotPortableTests/BlankCheckTests.swift`,
+`df614ee7`; line cites are anchored at this branch's base
+`2fa5326`, where no cited file differs. Tests: `Tests/CheapshotPortableTests/BlankCheckTests.swift`,
 `ImageFormatTests.swift`, `RedactDefaultsTests.swift` and `RedactOutcomeTests.swift`, read in
 full. No test was written and no source was changed.
 

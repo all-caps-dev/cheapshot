@@ -3,7 +3,8 @@
 Read-only analysis of `Sources/CheapshotPortable/Redaction/RuleFile.swift`,
 `Sources/CheapshotPortable/Redaction/RuleSelection.swift` and
 `Sources/CheapshotPortable/Redaction/RuleCatalog.swift`, written for CHE-756 at origin/main
-`df614ee7`. No source file changed. Every claim below cites a file and line in the tree, and names
+`df614ee7`; line cites are anchored at this branch's base
+`2fa5326`, where no cited file differs. No source file changed. Every claim below cites a file and line in the tree, and names
 the test that pins it or says "no test". The branch-level gap list for these files lives in
 [docs/analysis/test-gaps-redaction-core.md](test-gaps-redaction-core.md); this note explains the
 flow end to end.
@@ -23,11 +24,18 @@ and is read by `parse` (`Sources/CheapshotPortable/Redaction/RuleFile.swift:49-5
 read by `parseContents` (`:75-161`), which accepts either form. The highest understood version is 2
 (`Sources/CheapshotPortable/Redaction/RuleFile.swift:21`, `currentVersion`).
 
-The failure direction is always toward more redaction: for a named file (`--rules`,
-`$CHEAPSHOT_RULES`) every problem throws, and for the default `rules.json` most problems only warn
-and the run keeps more rules (`Sources/CheapshotPortable/Redaction/RuleFile.swift:61-74`, table;
-`Sources/CheapshotCore/Pipeline/Pipeline.swift:58-74`). Custom rules always run, first, so they
-win overlaps (`Sources/CheapshotPortable/Redaction/RuleSelection.swift:50-53`).
+The failure direction is toward more built-in rules, not always more redaction: for a named file
+(`--rules`, `$CHEAPSHOT_RULES`) every problem throws, and for the default `rules.json` most
+problems only warn and the run keeps more built-in rules (`Sources/CheapshotPortable/Redaction/RuleFile.swift:61-74`, table;
+`Sources/CheapshotCore/Pipeline/Pipeline.swift:58-74`). But a default file that throws (not
+JSON, wrong shape, a bad custom rule, a version out of range) is replaced by no file at all
+(`Sources/CheapshotCore/Pipeline/Pipeline.swift:66-70`, so `RuleSelection.swift:75` sees no custom
+rules), and a misspelt `rules` key is warned about and ignored
+(`Sources/CheapshotPortable/Redaction/RuleFile.swift:70`, `:123-129`): either way every custom
+rule in the file, valid ones included, is dropped. The source's own comments claim "always
+toward more redaction" (`RuleFile.swift:61`, `Pipeline.swift:53`); open question 7 raises it.
+When the file loads, custom rules run first, so they win overlaps
+(`Sources/CheapshotPortable/Redaction/RuleSelection.swift:50-53`).
 
 Callers pick one of three toggle policies (`Sources/CheapshotPortable/Redaction/RuleSelection.swift:14-21`):
 a person's own runs use `.honour` (`Sources/CheapshotCLI/Runner.swift:104`), the Read hook and the
@@ -37,7 +45,8 @@ MCP server send `--all-rules`, which is `.allRules`
 
 TLDR: a rules file is parsed into data by `RuleFile`, names and presets come from the fixed
 `RuleCatalog`, and `RuleSelection.resolve` merges the two with `--preset` and the policy into the
-rule list; the file's toggles apply to built-ins only, and custom rules always run.
+rule list; the file's toggles apply to built-ins only, and custom rules run whenever the file loads (a broken
+default file drops them).
 
 ## Loading a rules file
 
@@ -277,3 +286,11 @@ the `[NAME]` placeholder, and a name with several patterns switches as one (`:5-
    `Tests/CheapshotCoreTests/PipelineTests.swift:329`; `load` succeeds only through the CLI parity
    path (`Tests/CheapshotCLITests/LegacyCLI.swift:81`). A one-line temp-file test would close it;
    kept here so the next gap report can check off both notes.
+7. **A broken default file drops custom rules on the agent path.** The Read hook and the MCP
+   server always pass `--all-rules` (`Sources/CheapshotCLI/Runner.swift:109-113`,
+   `plugin/hooks/cheapshot-read.sh:916-938`), so every built-in runs whatever the file says, and
+   the lenient fallback for the default file (`Sources/CheapshotCore/Pipeline/Pipeline.swift:66-70`)
+   can only take rules away there: the user's custom rules (internal hostnames, ticket tokens)
+   stop running, with only a stderr warning. A named file already fails closed. Should the hook
+   path also deny on a broken default file that has a `rules` key, and should the source comments
+   at `RuleFile.swift:61` and `Pipeline.swift:53` stop saying "always toward more redaction"?

@@ -1,7 +1,7 @@
 # ImageMetadata: what the redact exit keeps and drops
 
 Read-only analysis of `Sources/CheapshotCore/Redact/ImageMetadata.swift` (822 lines), written for
-CHE-755 at origin/main `df614ee7`. No source file changed. Every claim cites a file and line in
+CHE-755 at origin/main `df614ee7`; line cites are anchored at this branch's base `2fa5326`, where no cited file differs. No source file changed. Every claim cites a file and line in
 this tree. The shape follows [notes-ledger-format.md](notes-ledger-format.md).
 
 The file holds four things, all `static`, on one `enum ImageMetadata`

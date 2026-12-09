@@ -1,6 +1,6 @@
 # Windows CI: windows-core, windows-cookie-fuzz and the OCR probe
 
-Read-only analysis of the Windows jobs, written for CHE-757 at origin/main `df614ee7`. Files
+Read-only analysis of the Windows jobs, written for CHE-757 at origin/main `df614ee7`; line cites are anchored at this branch's base `2fa5326`, where no cited file differs. Files
 examined: `.github/workflows/ci.yml:219-310`, `ci/windows/make-ocr-fixture.swift`,
 `ci/windows/ocr-probe/Program.cs`, `ci/windows/ocr-probe/OcrProbe.csproj`,
 `scripts/check-windows-pins.sh`, plus the floor files and check scripts they call. No source file
@@ -44,11 +44,11 @@ Windows job feeds the `test` aggregate.
 | Step | Lines | Gates | What it proves | Pinned by |
 |---|---|---|---|---|
 | Keep LF line endings | `ci.yml:236-237` | yes (plain `run:`) | `git config --global core.autocrlf false`, so golden inputs keep their LF shape and the parity diff fails for the right reason (`ci.yml:234-235`) | no test names the step for this job (only for the fuzz job, `scripts/check-workflows.sh:319`); the golden suite `testGoldenCases` (`Tests/CheapshotPortableTests/GoldenTests.swift:17`) reacts to a wrong shape |
-| Checkout | `ci.yml:238` | yes | code arrives at the PR head | SHA-pin checked by `scripts/check-windows-pins.sh:14-23` |
+| Checkout | `ci.yml:238` | yes | on a `pull_request` event, with no `ref:`, the test merge commit of the PR into its base, not the PR head; on a push, the pushed commit | SHA-pin checked by `scripts/check-windows-pins.sh:14-23` |
 | Install Swift for Windows | `ci.yml:239-243` | yes | toolchain swift-6.4.3-release | `scripts/check-workflows.sh:441` (pin form); no assert on the version value |
 | Build the portable target | `ci.yml:247-248` | yes | `Package.swift` declares only `CheapshotPortable` and `CheapshotPortableTests` on Windows (`Package.swift:10-13`, `Package.swift:18` `#if !os(Windows)`) | the suites below cannot run if this fails; no test |
-| Redaction and ledger tests | `ci.yml:252-254` | yes | all 23 suites in `scripts/test-floors/redaction/` at their floors, and `testGoldenCases` passed by name (`scripts/check-redaction-tests.sh:29,36-39`) | `scripts/test-check-test-floors.sh` (both check scripts against a stub swift, `:2-5`); `scripts/check-workflows.sh:59,75-92` (step must be bare, `shell: bash`, unconditional); `:426-430` (six ledger floor files exist); `:431-437` (ledger classes run only through this script) |
-| Redact engine portable tests | `ci.yml:260-262` | yes | the 11 suites in `scripts/test-floors/redact-portable/` at their floors, minus `CookieChainDifferentialTests`, which Windows excludes (`scripts/check-redact-portable-tests.sh:37-39`), plus the three-gate test by name (`:64`) | `scripts/test-check-test-floors.sh`; the Git Bash exclusion by the stub-uname block `scripts/check-workflows.sh:344-360` |
+| Redaction and ledger tests | `ci.yml:252-254` | yes | all 23 suites in `scripts/test-floors/redaction/` at their floors, and `testGoldenCases` passed by name (`scripts/check-redaction-tests.sh:29,36-39`) | `scripts/test-check-test-floors.sh` (both check scripts against a stub swift, `:2-5`); no test for `continue-on-error` or `shell:` on this step, so adding `continue-on-error: true` here would still pass (open question 8); `scripts/check-workflows.sh:287` (a step with any `if:` does not count) and `:293` (the run line must be exactly the script for the floor classes to count); `:426-430` (six ledger floor files exist); `:431-437` (ledger classes run only through this script) |
+| Redact engine portable tests | `ci.yml:260-262` | yes | the 11 suites in `scripts/test-floors/redact-portable/` at their floors, minus `CookieChainDifferentialTests`, which Windows excludes (`scripts/check-redact-portable-tests.sh:37-39`), plus the three-gate test by name (`:64`) | `scripts/check-workflows.sh:58,75-92` (the step running this script must run exactly it, gate with no `continue-on-error`, have no `if:` and use `shell: bash`); `scripts/test-check-test-floors.sh`; the Git Bash exclusion by the stub-uname block `scripts/check-workflows.sh:344-360` |
 | Other portable tests (layout, tokens) | `ci.yml:266-268` | no (`continue-on-error: true`) | `LayoutTests`, `LayoutPitchTests`, `TokensTests`, `TokensEdgeTests` report their results | no test. `scripts/check-workflows.sh:269-298` parses this step's filter, but only to find `Ledger*Tests` classes (which gate through the redaction step above), so dropping `LayoutTests` here or adding an unlisted `Tokens*Tests` class passes it |
 | Install .NET | `ci.yml:270-273` | no (`continue-on-error: true`) | dotnet 8.0.x present for the probe | no test |
 | Windows.Media.Ocr probe | `ci.yml:277-279` | no (`continue-on-error: true`) | one verdict line, also written to `$GITHUB_STEP_SUMMARY` (`ci/windows/ocr-probe/Program.cs:84-91`) | no test; the probe always exits 0 (`Program.cs:12,92`) |
@@ -164,3 +164,9 @@ The fixture is drawn by `ci/windows/make-ocr-fixture.swift`, a macOS-only script
    (`ci.yml:313`), and the script imports CoreGraphics, CoreText and ImageIO
    (`make-ocr-fixture.swift:6-9`). A check would need a macOS job, and font rendering differences
    would make a byte compare brittle; worth it?
+8. **The redaction and ledger step is not pinned as gating.** The `scripts/check-workflows.sh:75-92`
+   loop covers only steps that run `scripts/check-redact-portable-tests.sh` (`:58`, `:85`). For
+   `scripts/check-redaction-tests.sh` (`ci.yml:252-254`) the only checks are no `if:` (`:287`) and
+   the exact run line (`:293`), so `continue-on-error: true` on it would pass the Workflow check and
+   the Windows golden redaction cases and validators would stop gating. Should the loop cover both
+   scripts?

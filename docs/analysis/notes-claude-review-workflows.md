@@ -1,12 +1,12 @@
 # The two Claude PR review workflows
 
-Read-only analysis of `.github/workflows/claude-review.yml` and `.github/workflows/claude-second-review.yml`, written for CHE-758 at origin/main `df614ee7`. No source file changed. The trigger and permission rows live in `docs/analysis/workflows-inventory.md:37-38` and `docs/analysis/ci-inventory.md:31-32`; this note covers what each workflow asks for, its turn limit, when it runs, and when it does not. Every claim cites a file and line in the tree. "Pinned by" names the local check that fixes the behaviour, or `no test`.
+Read-only analysis of `.github/workflows/claude-review.yml` and `.github/workflows/claude-second-review.yml`, written for CHE-758 at origin/main `df614ee7`; line cites are anchored at this branch's base `2fa5326`, where no cited file differs. No source file changed. The trigger and permission rows live in `docs/analysis/workflows-inventory.md:37-38` and `docs/analysis/ci-inventory.md:31-32`; this note covers what each workflow asks for, its turn limit, when it runs, and when it does not. Every claim cites a file and line in the tree. "Pinned by" names the local check that fixes the behaviour, or `no test`.
 
 The only local check on these two files is the YAML parse in `scripts/check-workflows.sh:5-9`, which loads every `.github/workflows/*.yml` and fails on a parse error. No assert in that script names either file, so nothing in CI fixes a trigger list, a model, a turn cap or a permission (`scripts/check-workflows.sh:10-445`, which covers `ci.yml`, `release.yml`, `pages.yml`, `npm-publish.yml` and `ios-core.yml` only). `scripts/check-windows-pins.sh` takes `ci.yml` as its default target (`:8`) and reads only the `windows-core` job of whatever file it is given (`:14`), so the floating action tags in the review files are unchecked too. That is why almost every row below reads `no test`.
 
 ## Summary
 
-Both jobs are advisory: neither is in `ci.yml`'s gating list, and the merging check is `ci.yml`'s own `test` job (`scripts/check-workflows.sh:238-268`). Each posts comments through `anthropics/claude-code-action@v1` on `claude-opus-5-5`, with the same 40-turn ceiling and the same four allowed tools.
+Both jobs live outside `ci.yml`, so neither is in the `test` aggregate's `needs:` (`scripts/check-workflows.sh:238-268` checks only that job's shape). Whether either is a required check is branch-protection state, not repo state (as `docs/analysis/notes-windows-ci.md` says for the Windows jobs). Each posts comments through `anthropics/claude-code-action@v1` on `claude-opus-5-5`, with the same 40-turn ceiling and the same four allowed tools.
 
 | Behaviour | Where | Pinned by |
 |---|---|---|

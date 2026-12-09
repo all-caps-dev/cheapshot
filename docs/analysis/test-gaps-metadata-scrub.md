@@ -1,7 +1,7 @@
 # Test gaps in MetadataScrubJPEG and MetadataScrubPNG
 
 Advisory, read-only. Sources: `Sources/CheapshotPortable/Redact/MetadataScrubJPEG.swift` (493 lines)
-and `Sources/CheapshotPortable/Redact/MetadataScrubPNG.swift` (384 lines), at origin/main `df614ee7`.
+and `Sources/CheapshotPortable/Redact/MetadataScrubPNG.swift` (384 lines), at origin/main `df614ee7`; line cites are anchored at this branch's base `2fa5326`, where no cited file differs.
 Tests were found by grepping `Tests/` for `MetadataScrub`, then read to the cited lines: the two
 portable suites `Tests/CheapshotPortableTests/MetadataScrubJPEGTests.swift` and
 `Tests/CheapshotPortableTests/MetadataScrubPNGTests.swift` aside, the secondary suites
@@ -21,7 +21,7 @@ The two portable suites reach almost every decision branch of the JPEG segment w
 chunk dropper: both strip paths and both check paths, every throw of `walk` and `walkPNG`, every
 table, header, ICC and position rule, and both rule-16 self-checks, in each direction.
 
-The gaps are ten, and none of them changes what a strip keeps:
+The gaps are eleven, and none of them changes what a strip keeps:
 
 1. Six of the eight `ScrubError.description` arms in the JPEG file (only `.unsupportedMarker` and,
    through `FlatPDFWriterTests`, `.notJPEG` are stringified by a test) and five of the six in the PNG
@@ -35,6 +35,7 @@ The gaps are ten, and none of them changes what a strip keeps:
    only a direct call could exercise them.
 5. The per-chunk loop of `isOneICCProfile`, dead while `maxICCChunks` is 1.
 6. The empty-name arm of the PNG `Violation.description` ternary.
+7. The second-byte arm of the JPEG SOI guard: no case feeds `FF` followed by a byte other than `D8`.
 
 As the code stands the risk is a regression no test would catch in a string or a redundant guard;
 no gap is a decision the redactor makes about which bytes survive.
@@ -46,7 +47,7 @@ JPEG, `Sources/CheapshotPortable/Redact/MetadataScrubJPEG.swift`. Tests are
 
 | Source branch | What it does | Test that reaches it |
 |---|---|---|
-| `:166` false (count, first byte, second byte) | SOI guard: `notJPEG` | `:200`, `:201`, `:202` |
+| `:166` false (count, first byte; second byte untested) | SOI guard: `notJPEG` | `:200`, `:201` (count), `:202` (first byte); no case has `FF` then a non-`D8` byte |
 | `:182` false | data ends between segments: `missingEOI` | `:203`, `:210` to `:213` |
 | `:183` false | non-FF byte where a marker belongs: `malformed` | `:334` to `:340` |
 | `:188`, `:189` false, `:195` both | fill bytes advance one at a time; a fill run is a dropped `.structure` piece; cut after the FF is `truncated` | `:315` to `:331`, `:519` to `:533`, `:208` |
@@ -110,6 +111,7 @@ PNG, `Sources/CheapshotPortable/Redact/MetadataScrubPNG.swift`. Tests are
 | Source branch | Why no test reaches it |
 |---|---|
 | `Sources/CheapshotPortable/Redact/MetadataScrubJPEG.swift:38-43` | Six `ScrubError.description` arms: `.missingEOI`, `.missingFrame`, `.truncated`, `.malformed`, `.secondImage`, `.trailingBytes`. The suite asserts these cases by equality (`Tests/CheapshotPortableTests/MetadataScrubJPEGTests.swift:196` to `:231`, `:253` to `:268`), which never builds the string; `.unsupportedMarker` at `:44` is described at `:998`, and `.notJPEG` at `:37` through `Tests/CheapshotPortableTests/FlatPDFWriterTests.swift:209-210`. |
+| `Sources/CheapshotPortable/Redact/MetadataScrubJPEG.swift:166` | The SOI guard's `b[1] == 0xD8` conjunct. `Tests/CheapshotPortableTests/MetadataScrubJPEGTests.swift:200` and `:201` fail on the count, `:202` on the first byte. Still refused as `notJPEG` either way. |
 | `Sources/CheapshotPortable/Redact/MetadataScrubJPEG.swift:117-118` | check's non-ScrubError catch. `walk` only throws `ScrubError`, so no input can take it; it is a totality fallback, not a decision. |
 | `Sources/CheapshotPortable/Redact/MetadataScrubJPEG.swift:262` | The nil side of `payload.first ?? 0`: no fixture gives SOS an empty payload (length 2). Every SOS test carries at least the Ns byte (`:482`, `:485`, `:221`). |
 | `Sources/CheapshotPortable/Redact/MetadataScrubJPEG.swift:282` | The false side of `payload.count >= 6`: the shortest SOF fixture has a 6-byte payload (`:488`), so `nf` is always read from `payload[5]` and the `: 0` branch never runs. |
@@ -117,12 +119,12 @@ PNG, `Sources/CheapshotPortable/Redact/MetadataScrubPNG.swift`. Tests are
 | `Sources/CheapshotPortable/Redact/MetadataScrubJPEG.swift:422` | `frameComponentIDs`' `p.count >= 6` false conjunct. `walk` checked `length == 8 + 3 * nf` with `nf >= 1` at `:283`, so a payload reaching here is 9 bytes or more; only a direct call takes the false side, and no test calls the helper. |
 | `Sources/CheapshotPortable/Redact/MetadataScrubJPEG.swift:424` | `frameComponentIDs`' `p.count == 6 + 3 * nf` false conjunct. Same reason: `walk` guarantees the equality before calling. |
 | `Sources/CheapshotPortable/Redact/MetadataScrubPNG.swift:38-41`, `:43-44` | Five `ScrubError.description` arms: `.notPNG`, `.truncated`, `.badCRC`, `.trailingBytes`, `.unknownCriticalChunk`. `assertStripThrows` compares them as values (`Tests/CheapshotPortableTests/MetadataScrubPNGTests.swift:76` to `:80`); only `.structure` at `:42` is stringified, at `:376` and `:395`. |
-| `Sources/CheapshotPortable/Redact/MetadataScrubPNG.swift:58` | `Violation.description`'s empty-name arm. Every violation the tests describe carries a chunk name (`:399` is `structure:IHDR`; the rule-16 join at `Sources/CheapshotPortable/Redact/MetadataScrubPNG.swift:144-145` only sees `notAllowed` names). The `chunk: ""` cases, `notPNG` and `truncated`, are compared as tuples at `:84-86`, `:130`, `:147`, never printed. |
+| `Sources/CheapshotPortable/Redact/MetadataScrubPNG.swift:58` | `Violation.description`'s empty-name arm. Every violation the tests describe carries a chunk name (`:399` is `structure:IHDR`; the rule-16 join at `Sources/CheapshotPortable/Redact/MetadataScrubPNG.swift:144-145` only sees `notAllowed` names). The `chunk: ""` cases, `truncated` and `notPNG`, are compared through the `kinds()` helper (`:84-86`) as `"truncated:"` at `:169` and `"notPNG:"` at `:252`, never printed. |
 | `Sources/CheapshotPortable/Redact/MetadataScrubPNG.swift:160-162` | check's non-WalkFailure catch. `walk` only throws `WalkFailure`, so no input can take it. |
 
 ## Follow-ups
 
-All six named tests are additive to the two existing portable suites; none needs a source change.
+All six named tests, and the one extra case in item 7, are additive to the two existing portable suites; none needs a source change.
 
 1. `testScrubErrorDescriptionsJPEG`, in `MetadataScrubJPEGTests`: call `.description` on the six
    unprinted cases and pin each string, beside the existing `:998` pin. Covers
@@ -142,7 +144,9 @@ All six named tests are additive to the two existing portable suites; none needs
    `"truncated at byte 8"` (the memberwise init is internal, reachable under `@testable`, as at
    `MetadataScrubJPEGTests.swift:391`). Covers `Sources/CheapshotPortable/Redact/MetadataScrubPNG.swift:38-44`
    and `:58`.
-6. Leave the three by-construction fallbacks (JPEG `:117-118` and `:406-407`, PNG `:160-162`)
+7. Add `("FF then not D8", [0xFF, 0x00] + J.body, .notJPEG)` to the cases list at
+   `MetadataScrubJPEGTests.swift:199-203`. Covers the second-byte arm of `:166`.
+8. Leave the three by-construction fallbacks (JPEG `:117-118` and `:406-407`, PNG `:160-162`)
    without tests, as the masker doc's item 6 does: the first and last are unreachable while `walk`
    throws only its own type, and the middle is unreachable while `maxICCChunks` is 1. A test seam
    would cost more than the pin it adds; the existing count pins at `:667` and `:576` do bound the

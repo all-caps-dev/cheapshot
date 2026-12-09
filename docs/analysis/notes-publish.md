@@ -2,7 +2,8 @@
 
 Read-only analysis of `Sources/CheapshotCore/Redact/Publish.swift` (475 lines) and
 `Sources/CheapshotCore/Redact/Verify.swift` (166 lines), written for CHE-759 at origin/main
-`df614ee7`. No source file changed. Every claim cites a file and line in that tree, plus the test
+`df614ee7`; line cites are anchored at this branch's base
+`2fa5326`, where no cited file differs. No source file changed. Every claim cites a file and line in that tree, plus the test
 that pins it, from `Tests/CheapshotCoreTests/PublishTests.swift` (1129 lines) or
 `Tests/CheapshotCoreTests/VerifyTests.swift` (373 lines), or "no test".
 
@@ -19,7 +20,7 @@ name without ever replacing a file: one folder descriptor, a fresh 0600 temp fil
 folder, the caller's verify on it, then the first naming call that cannot clobber (linkat, else
 renameatx_np with RENAME_EXCL, else an exclusive create), an identity check on the final name, the
 umask's shared mode, and close results checked (Publish.swift:126-249). Every `PublishError` means
-nothing was published (Publish.swift:51-73); the CLI relies on that when it walks name candidates
+publish's own bytes were not published (Publish.swift:51-73); the CLI relies on that when it walks name candidates
 (Sources/CheapshotCLI/RedactCommand.swift:374-396).
 
 The two halves meet at the engine seam: `Redact.verifier` is the one production call of
@@ -27,7 +28,7 @@ The two halves meet at the engine seam: `Redact.verifier` is the one production 
 `Redact.publish` call in `RedactCommand.swift:374`.
 
 TLDR: Verify proves the bytes (whole, right size, paint black, nothing new showing); Publish then
-names them with calls that refuse to replace; an error from either leaves the folder as it was.
+names them with calls that refuse to replace; an error from either means publish's own bytes are not at the final name. Three narrow races can still leave the folder changed after a throw (Publish.swift:21-31; open questions 5 and 6).
 
 ## Publish
 
@@ -97,8 +98,8 @@ A bitmap that cannot be drawn into RGBA counts every rectangle as unpainted (Ver
    so nothing reads a later frame. Consistent; settled by the one-frame rule (Verify.swift:9),
    kept for the record.
 3. **The early clash check's non-ENOENT branch.** `fstatat` failing with something other than
-   ENOENT becomes a `.write` error (Publish.swift:149). No test injects one, but none is needed: `checkName` (Publish.swift:256-264) has no length
-   limit, so a name over 255 bytes should reach it as ENAMETOOLONG on the same volume, no seam
+   ENOENT becomes a `.write` error (Publish.swift:149). No test injects one, but none is needed: `checkName` (Publish.swift:256-264) has no
+   length limit, so a name over 255 bytes should reach it as ENAMETOOLONG on the same volume, no seam
    required. Low stakes.
 4. **The black ceilings are measured constants.** 48 comes from the quality-0.5 run printed by
    `testPaintSurvivesEveryFormatAtLowestQuality` (Verify.swift:36-40, VerifyTests.swift:116-125);
@@ -111,3 +112,12 @@ A bitmap that cannot be drawn into RGBA counts every rectangle as unpainted (Ver
    the header names the two-swap limit (Publish.swift:26-29) and
    `testSwapAfterVerifyNeverPublishesTheSwappedFile` pins the reachable single-swap cases
    (PublishTests.swift:463-539). Documented, not open in practice.
+6. **The rename route needs only one swap.** A swap between the last `isSameRegularFile`
+   (Publish.swift:210) and the rename (`ops.renameExcl`, the `renameatx_np` call, Publish.swift:213) moves a file publish did not check onto
+   the final name. The step after throws, but `removeIfPublishedByUs` (Publish.swift:359-373)
+   removes it only when it is a symlink or a hard link to an input, so any other regular file stays
+   at the final name with its old name gone (header, Publish.swift:23-26). The rename route is the
+   fallback on volumes that refuse hard links (exFAT, some network shares: Publish.swift:433-435),
+   which can include a synced folder such as the one row 3 names. The cleanup race (Publish.swift:30-31)
+   is the third named limit. All three need write access to the folder while publish runs
+   (Publish.swift:32). Documented; worth a note in the CLI's error text?
