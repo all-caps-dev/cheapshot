@@ -184,6 +184,9 @@ ruby -ryaml -e '
   rs = File.readlines("scripts/run-slow-suite.sh").reject { |l| l.lstrip.start_with?("#") }.join
   bad << "run-slow-suite.sh must run swift test through scripts/vision-lock.sh (CHE-730)" unless rs.include?("scripts/vision-lock.sh swift test")
   bad << "scripts/vision-lock.sh must be executable (CHE-730)" unless File.executable?("scripts/vision-lock.sh")
+  # A waiter must give up (lockf -t): the waiter of a cancelled job can outlive it (CHE-730).
+  vw = File.readlines("scripts/vision-lock.sh").reject { |l| l.lstrip.start_with?("#") }.join
+  bad << "scripts/vision-lock.sh must bound the wait with lockf -t (CHE-730)" unless vw.include?("/usr/bin/lockf -k -t ")
   files = Dir.glob("scripts/test-floors/slow/*").map { |f| File.basename(f) }
   bad << "test-slow-*: no job for floor files #{(files - suites).sort.join(", ")} in scripts/test-floors/slow" unless (files - suites).empty?
   unless suites.empty?
