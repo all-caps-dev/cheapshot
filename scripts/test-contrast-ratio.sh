@@ -124,5 +124,16 @@ exact 1 "oklch(50% 0 0) on oklch(50% 0 0): 1.00:1 AA:fail AAA:fail" "oklch(50% 0
 # 16. A bad oklch string is a parse error, not a zero: exit 2.
 check 2 "cannot parse colour" "oklch(" "#fff"
 
+# 17. Chromatic hex: one channel each, so a swapped or averaged 0.2126/0.7152/0.0722 weight shows.
+# The three ratios are the published WCAG values for pure red, green #008000 and blue on white.
+exact 1 "#ff0000 on #ffffff: 4.00:1 AA:fail AAA:fail" "#ff0000" "#ffffff"
+exact 0 "#008000 on #ffffff: 5.14:1 AA:pass AAA:fail" "#008000" "#ffffff"
+exact 0 "#0000ff on #ffffff: 8.59:1 AA:pass AAA:pass" "#0000ff" "#ffffff"
+
+# 18. Chromatic oklch, inside the sRGB gamut so no clamping hides the hue: 6.08:1 (checked against
+# Ottosson's Oklab matrices). The same L and C at hue 240 gives 5.95:1, so hue in degrees is pinned.
+exact 0 "oklch(50% 0.05 60) on #ffffff: 6.08:1 AA:pass AAA:fail" "oklch(50% 0.05 60)" "#ffffff"
+exact 0 "oklch(50% 0.05 240) on #ffffff: 5.95:1 AA:pass AAA:fail" "oklch(50% 0.05 240)" "#ffffff"
+
 if [ "$fail" = 0 ]; then echo "test-contrast-ratio.sh: ok ($n cases)"; fi
 exit "$fail"

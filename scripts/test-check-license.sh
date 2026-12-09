@@ -12,6 +12,9 @@ work=$(mktemp -d)
 trap 'rm -rf "${work:?}"' EXIT
 # dash (/bin/sh on Ubuntu) skips the EXIT trap when a signal kills it; turn signals into an exit.
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+# A git hook exports GIT_DIR and friends, which beat -C and the cwd; clear them so every git call
+# below, and check-license.sh's git ls-files, sees only the temp repo.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
 fail=0
 
 # mit: a LICENSE the gate accepts, first line exactly "MIT License".

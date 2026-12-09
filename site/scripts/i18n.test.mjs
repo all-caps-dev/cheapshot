@@ -107,7 +107,8 @@ test('en() throws for an unknown key; label() returns the English label', () => 
   assert.throws(() => en('__no_such_key__'), /no key "__no_such_key__"/);
   const key = Object.keys(EN)[0];
   assert.equal(label(key).label, EN[key]);
-  assert.deepEqual(label(key).translations, {});
+  // translations come from ENABLED locales, which I18N_PREVIEW=1 turns on, so only pin {} without it.
+  if (!PREVIEW) assert.deepEqual(label(key).translations, {});
 });
 
 test('child: I18N_PREVIEW=1 with CI=1 exits non-zero and stderr names the guard', () => {
@@ -119,4 +120,19 @@ test('child: I18N_PREVIEW=1 with CI=1 exits non-zero and stderr names the guard'
 test('child: I18N_PREVIEW unset exits 0', () => {
   const res = importInChild();
   assert.equal(res.status, 0, `stderr was: ${res.stderr}`);
+});
+
+test('child: I18N_PREVIEW=1 with GITHUB_ACTIONS set (no CI) also trips the guard', () => {
+  const res = importInChild({ I18N_PREVIEW: '1', GITHUB_ACTIONS: 'true' });
+  assert.notEqual(res.status, 0);
+  assert.ok(res.stderr.includes('I18N_PREVIEW=1 is set in CI'), `stderr was: ${res.stderr}`);
+});
+
+test('child: CI alone, or I18N_PREVIEW=1 alone, exits 0', () => {
+  const ci = importInChild({ CI: '1' });
+  assert.equal(ci.status, 0, `CI=1 stderr was: ${ci.stderr}`);
+  const preview = importInChild({ I18N_PREVIEW: '1' });
+  assert.equal(preview.status, 0, `I18N_PREVIEW=1 stderr was: ${preview.stderr}`);
+  // Outside CI a preview import only warns that the build is not deployable.
+  assert.ok(preview.stderr.includes('NOT DEPLOYABLE'), `I18N_PREVIEW=1 stderr was: ${preview.stderr}`);
 });
