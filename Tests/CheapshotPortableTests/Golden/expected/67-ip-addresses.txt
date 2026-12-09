@@ -17,3 +17,4 @@ IPv6:[IPV6] src:[IPV6], eui [IPV6], time:12:34:56
 Server version: [IPV4], ipAdEntAddr [IPV4] up
 addr [IPV6], gw [IPV6]%en0, x ? 1 : 2, std :: vector
 [IPV6] [IPV6], short 1::2 a::b Face::Add
+link [IPV6], peer [IPV6] up

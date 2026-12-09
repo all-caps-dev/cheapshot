@@ -1,10 +1,10 @@
 # Phase 3 runbook: plugin, MCP package, status line
 
-Everything below is a hand step for Ryan unless marked AGENT. Do them in order, after the Phase 2 runbook has reached step 9 (v0.5.0 is tagged and `brew install all-caps-dev/tap/cheapshot` works), because the plugin and the MCP server both depend on the brew binary.
+Everything below is a hand step for Ryan unless marked AGENT. Do them in order, after a binary release has gone out by the "Binary release order" section of `docs/release.md` (a tagged vX.Y.Z with `brew install all-caps-dev/tap/cheapshot` working), because the plugin and the MCP server both depend on the brew binary. The v0.5.0 steps in `docs/release.md` are the record of that first release, not the live order.
 
 ## 0. Preconditions (AGENT, done in Phase 3)
 - `scripts/check-phase3.sh` prints `ok: phase 3` on a clean main.
-- `plugin/.claude-plugin/plugin.json` and `mcp/package.json` are both at `0.1.0`.
+- The plugin and MCP versions are read from the tree, not assumed. `jq -r .version plugin/.claude-plugin/plugin.json` and `jq -r .version mcp/package.json` print them, and `.claude-plugin/marketplace.json` `plugins[0].version` matches the plugin one: `jq -r '.plugins[0].version' .claude-plugin/marketplace.json`. Both read `0.1.0` when Phase 3 first ran.
 
 ## 1. Re-sign the unsigned commits, then push main (RYAN, 5 minutes)
 1Password was locked for most of Phase 3, so every commit after `0dcbd03` on main is unsigned (`git log --format='%h %G? %s' 0dcbd03..HEAD` shows `N` on each). Re-sign them before anything leaves this machine:
@@ -21,12 +21,14 @@ Then `git push origin main`. Verify: https://github.com/all-caps-dev/cheapshot/a
 2. In a terminal: `npm login` (opens the browser), then `npm whoami` prints the account.
 3. Check the name is free: `npm view cheapshot-mcp` should print a 404. If it is taken, the fallback name is `@all-caps-dev/cheapshot-mcp`; that needs the org at https://www.npmjs.com/org/create, and `mcp/package.json` `name`, `plugin/.mcp.json`, `mcp/README.md`, `README.md`, and `site/src/content/docs/mcp.md` all change with it (AGENT, one commit).
 
-## 3. Publish the MCP package (RYAN, 5 minutes)
+## 3. Publish the MCP package, 0.1.0 only (RYAN, 5 minutes, once)
+This hand publish was the one-time first publish of 0.1.0. Every later version publishes from a `mcp-v*` tag through `.github/workflows/npm-publish.yml`, as "Releasing later versions" below says.
+
 ```sh
 cd mcp && npm ci && npm test && npm pack --dry-run
 npm publish --access public
 ```
-Verify: https://www.npmjs.com/package/cheapshot-mcp shows 0.1.0, and from a temp directory `printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"0"}}}\n' | npx -y cheapshot-mcp | head -c 300` prints a JSON-RPC result with `"name":"cheapshot"`.
+Verify: `npm view cheapshot-mcp version` prints the version in `mcp/package.json` (`jq -r .version mcp/package.json`; `0.1.0` on this first publish), and from a temp directory `printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"0"}}}\n' | npx -y cheapshot-mcp | head -c 300` prints a JSON-RPC result with `"name":"cheapshot"`.
 
 ## 4. Install the plugin on this Mac (RYAN, 5 minutes)
 ```sh
@@ -44,9 +46,10 @@ Follow the "Status line" section on https://all-caps-dev.github.io/cheapshot/cla
 
 ```sh
 cp "$(claude plugin list --json | jq -r '.[] | select(.id=="cheapshot@all-caps-dev") | .installPath')/scripts/cheapshot-statusline.sh" ~/.claude/cheapshot-statusline.sh
-# or, without jq (the version segment changes with each plugin release):
-cp ~/.claude/plugins/cache/all-caps-dev/cheapshot/0.1.0/scripts/cheapshot-statusline.sh ~/.claude/cheapshot-statusline.sh
+# or, without jq (the version segment changes with each plugin release, so do not pin it):
+cp ~/.claude/plugins/cache/all-caps-dev/cheapshot/*/scripts/cheapshot-statusline.sh ~/.claude/cheapshot-statusline.sh
 ```
+With more than one cached plugin version, the glob expands to several files and `cp` refuses. Then run `ls ~/.claude/plugins/cache/all-caps-dev/cheapshot/` and copy from the folder `claude plugin list --json` names, or use the first form.
 
 Then add `{ "statusLine": { "type": "command", "command": "~/.claude/cheapshot-statusline.sh" } }` to `~/.claude/settings.json`. Verify: the bottom of the Claude Code window shows `cheapshot: <n> saved`.
 
@@ -54,4 +57,7 @@ Then add `{ "statusLine": { "type": "command", "command": "~/.claude/cheapshot-s
 AGENT: nothing; the pages deployed with step 1. RYAN: open https://all-caps-dev.github.io/cheapshot/claude-code/ and https://all-caps-dev.github.io/cheapshot/mcp/ and confirm both render and appear in the sidebar.
 
 ## Releasing later versions
-Bump `plugin/.claude-plugin/plugin.json` `version` and `.claude-plugin/marketplace.json` `plugins[0].version` together (the marketplace version drives update checks). Bump `mcp/package.json` and `npm publish` from `mcp/`. Neither is tied to the binary's version; the binary is upgraded by brew.
+Neither the plugin nor the MCP package is tied to the binary's version; the binary is upgraded by brew.
+
+- MCP: follow "cheapshot-mcp release order" in `docs/release.md`. One PR moves `mcp/package.json`, `mcp/package-lock.json`, the pin in `plugin/.mcp.json`, the plugin version files (when the hook or skill changed since the last plugin version), and the `cheapshot-mcp@X.Y.Z` snippets together. Tag the PR head `mcp-vX.Y.Z` and push the tag. `.github/workflows/npm-publish.yml` checks the tag against `mcp/package.json`, runs `scripts/check-mcp.sh`, and publishes with provenance. No hand `npm publish` after the 0.1.0 one in step 3.
+- Plugin: bump `plugin/.claude-plugin/plugin.json` `version` and `.claude-plugin/marketplace.json` `plugins[0].version` together (the marketplace version drives update checks), and confirm they match: `jq -r .version plugin/.claude-plugin/plugin.json` and `jq -r '.plugins[0].version' .claude-plugin/marketplace.json`. The pin in `plugin/.mcp.json` moves only in the MCP PR above, since `scripts/check-plugin.sh` requires it to equal `mcp/package.json`, and that PR merges only after `npm view cheapshot-mcp version` prints the new version.
