@@ -20,7 +20,7 @@ Review pass (Claude, 2026-12-09): page length corrected to 85 lines; Match 5's c
 
 4. **The layer is judged after a 2x render and a Vision read** (pdf.md:20). `renderScale` is 2, and `process` renders and runs the checked OCR before the lane test. Cite: site/src/content/docs/pdf.md:20; Sources/CheapshotCore/PDF/PDFSource.swift:57, PDFSource.swift:149-156.
 
-5. **More than half of a line's word pairs missing** (pdf.md:21-22). `missingLineShare` is 0.5 with a strict `>` test, and a line is judged only at 3 pairs or more, which is four words. Cite: site/src/content/docs/pdf.md:21-22; Sources/CheapshotCore/PDF/PDFSource.swift:58-66, PDFSource.swift:175-179.
+5. **More than half of a line's word pairs missing** (pdf.md:21-22). `missingLineShare` is 0.5 with a strict `>` test, and a line is judged only at 3 pairs or more, which is four word-like tokens (not four words; see Mismatch 4). Cite: site/src/content/docs/pdf.md:21-22; Sources/CheapshotCore/PDF/PDFSource.swift:58-66, PDFSource.swift:175-179.
 
 6. **One missing line rejects the layer** (pdf.md:22-23). The text lane needs `layerMisses(...) == 0`. Cite: site/src/content/docs/pdf.md:22-23; Sources/CheapshotCore/PDF/PDFSource.swift:156-157.
 
@@ -60,7 +60,7 @@ Checked, does not hold as a mismatch: the per-page key list (pdf.md:55-59) is ex
 
 ## Mismatches
 
-1. **"It costs one OCR pass per page" (pdf.md:25-26).** The checked read adds a fast probe request after the first pass on every page, and a probe that returns nil is run once more; a cold, empty or thin first pass adds a second layout pass. So one page costs at least two Vision requests (the layout pass and the probe), and more when the probe is re-run or the read is retried; `retried` records the retry, but the PDF JSON does not print it. Cite: site/src/content/docs/pdf.md:25-26; Sources/CheapshotCore/OCR/OCR.swift:286-302, OCR.swift:308-315; Sources/CheapshotCore/PDF/PDFSource.swift:26-27, PDFSource.swift:48-49.
+1. **"It costs one OCR pass per page" (pdf.md:25-26).** The checked read adds a fast probe request after the first pass on every page, and a probe that returns nil is run once more; a second layout pass follows when the first pass is empty and cold (or empty on a screenshot-like image), cold and well short of the probe on a screenshot-like image, or thin against the probe (Sources/CheapshotCore/OCR/OCR.swift:356, OCR.swift:364-366). So one page costs at least two Vision requests (the layout pass and the probe), and more when the probe is re-run or the read is retried; `retried` records the retry, but the PDF JSON does not print it. Cite: site/src/content/docs/pdf.md:25-26; Sources/CheapshotCore/OCR/OCR.swift:286-302, OCR.swift:308-315; Sources/CheapshotCore/PDF/PDFSource.swift:26-27, PDFSource.swift:48-49.
 
 2. **"about a quarter of a second on Apple silicon" (pdf.md:25-26).** The code's own figures are 0.2 to 0.6 s for a warm layout pass on a 1500x2000 image and 0.1 to 0.7 s for the probe, so a warm page is 0.3 to 1.3 s, and a cold start is 25 to 41 s. The page's number is the layout pass's low end only, and no code line gives a quarter second. Cite: site/src/content/docs/pdf.md:25-26; Sources/CheapshotCore/OCR/OCR.swift:250, OCR.swift:286, OCR.swift:29-30.
 
@@ -82,7 +82,7 @@ Checked, does not hold as a mismatch: the per-page key list (pdf.md:55-59) is ex
 
 ## Follow-ups
 
-1. Text-lane section: say the layer check runs a layout pass, then a fast probe on every page, and a second layout pass when the first is cold, empty or thin, so a page costs at least two Vision requests rather than one.
+1. Text-lane section: say the layer check runs a layout pass, then a fast probe on every page, and a second layout pass when the first is empty and cold, short and cold on a screenshot-like image, or thin (OCR.swift:356, 364-366), so a page costs at least two Vision requests rather than one.
 2. Text-lane section: restate the timings from the code, 0.2 to 0.6 s for the layout pass plus 0.1 to 0.7 s for the probe warm, and 25 to 41 s on a cold start.
 3. Scan-lane section: keep "the Vision OCR the check already ran", and add that the PDF read is unbanded while a screenshot read is banded and can add one unbanded pass of its own.
 4. Layer-check paragraph: say the line is judged on 3 or more pairs of word-like tokens, with a token needing 2 or more letters and letters at least half of it, so a numeric or symbol line is skipped.

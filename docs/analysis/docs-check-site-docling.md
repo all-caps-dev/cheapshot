@@ -1,6 +1,6 @@
 # Docling site page against the script (CHE-754)
 
-Read-only docs check at origin/main df614ee7. Compared `site/src/content/docs/docling.md` (103 lines) with `scripts/docling-save` (122 lines) and `scripts/check-docling-save.sh` (56 lines), the two files the task names. One support read outside them: `Sources/CheapshotCore/PDF/PDFSource.swift:111` for the page marker format. No file except this one was changed. Check ran 2026-12-09T06:19Z.
+Read-only docs check at origin/main df614ee7. Compared `site/src/content/docs/docling.md` (103 lines) with `scripts/docling-save` (122 lines) and `scripts/check-docling-save.sh` (56 lines), the two files the task names. Two support reads outside them: `Sources/CheapshotCore/PDF/PDFSource.swift:111` for the page marker format and `Sources/CheapshotCore/Pipeline/Pipeline.swift:623` for redaction before output. No file except this one was changed. Check ran 2026-12-09T06:19Z.
 
 ## Summary
 
@@ -20,7 +20,7 @@ Review pass (Claude, 2026-12-09): fixed the citations in Matches 2, 6 and 15; na
 
 5. **`images/` holds every picture Docling cut out.** Copied from Docling's `<name>_artifacts` folder. Cite: site/src/content/docs/docling.md:54; scripts/docling-save:79.
 
-6. **The ocr file is cheapshot's page-by-page redacted text, `--- page N ---` markers.** The script runs plain `cheapshot` on the PDF (scripts/docling-save:83); the header says "page by page text from cheapshot (Apple Vision, redacted)". Support reads outside the two named files: the marker format is Sources/CheapshotCore/PDF/PDFSource.swift:111, and the PDF text is redacted before output at Sources/CheapshotCore/Pipeline/Pipeline.swift:623. Cite: site/src/content/docs/docling.md:55, :63-65; scripts/docling-save:11-12, :83.
+6. **The ocr file is cheapshot's page-by-page redacted text, `--- page N ---` markers.** The script runs plain `cheapshot` on the PDF (scripts/docling-save:83); the header says "page by page text from cheapshot (Apple Vision, redacted)". Support reads outside the two named files: the marker format is Sources/CheapshotCore/PDF/PDFSource.swift:111, and the PDF text is redacted before output at Sources/CheapshotCore/Pipeline/Pipeline.swift:623. Cite: site/src/content/docs/docling.md:55, :63-65 (not the redaction categories on :65, which stay unchecked); scripts/docling-save:11-12, :83.
 
 7. **Picture links in the markdown are relative (`images/...`).** The Python step rewrites `..._artifacts/` links to `images/`, and the check asserts the rewritten form and that no temp path survives. Cite: site/src/content/docs/docling.md:58-59; scripts/docling-save:99-101; scripts/check-docling-save.sh:39-40.
 
@@ -61,6 +61,6 @@ Review pass (Claude, 2026-12-09): fixed the citations in Matches 2, 6 and 15; na
 1. Exit codes: say exit 1 also covers the stop on an existing folder without `--force`.
 2. Manifest row: replace "tool versions" with "the Docling version, the OCR engine (or null)".
 3. Slug bullet: say the default is the file name without its `.pdf` suffix (exact case), lowercased, each run of other characters to one hyphen, edge hyphens dropped.
-4. Temp-folder sentence: soften "never holds a half-written copy" to say the conversion happens outside the synced folder and only the final copy writes into it (or change the script to copy into a sibling temp folder in `<dest>` and rename it into place, which would make the claim true).
+4. Temp-folder sentence: soften "never holds a half-written copy" to say the conversion happens outside the synced folder and only the final copy writes into it. A sibling temp folder in `<dest>` plus a rename would not make the claim fully true: a sync client still sees the sibling being written, and under `--force` a non-empty old folder must be removed or moved aside before the rename.
 
 Optional, for the gaps: list `-h`/`--help` (exit 2) under Options; mention the `> Converted from ...` header line in the markdown row; add the `$DOCLING_PYTHON` order to the install section.
