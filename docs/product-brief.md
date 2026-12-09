@@ -25,11 +25,12 @@ Positioning line for the README: **Give your coding agent the words on your scre
 
 ## What the product actually is
 
-1. A PreToolUse hook for Claude Code that intercepts `Read` on image files, denies it, and returns the redacted OCR text plus the token savings. The agent never has to decide to use cheapshot. This is the flagship.
-2. A Claude Code plugin bundling that hook, a generic SKILL.md, and an MCP server. One `claude plugin add`.
+1. A PreToolUse hook for Claude Code on `Read` that turns images and PDFs into redacted text plus one line on tokens saved. A failed cheapshot run on an image denies the Read; on a PDF most failures let the Read through (a timeout asks first) unless `CHEAPSHOT_STRICT=1`, which denies every failure. Running `cheapshot allow <path>` in a terminal lets the agent read the pixels once, and a warm-up hook on `SessionStart` and `UserPromptSubmit` primes Vision before a real read. The agent never has to decide to use cheapshot. This is the flagship.
+2. A Claude Code plugin bundling that hook, a generic SKILL.md, and an MCP server. Install: `claude plugin marketplace add all-caps-dev/cheapshot`, then `claude plugin install cheapshot@all-caps-dev`.
 3. A thin TypeScript MCP server (`npx cheapshot-mcp`) shelling out to the Swift binary, for Cursor, Codex CLI, Raycast.
-4. `brew install all-caps-dev/tap/cheapshot`: universal, signed, notarized binary built by GitHub Actions on tag push.
-5. The ledger, surfaced where the win is felt: status line segment, one-line stderr per hook fire, local SVG badge.
+4. PDF support: `cheapshot --pages 3-5 report.pdf` renders and OCRs every chosen page, keeps a PDFKit text layer only when it accounts for every line the OCR reads, and `--force-ocr` skips the layer entirely; `--json` reports the lane per page. The hook covers PDFs too.
+5. `brew install all-caps-dev/tap/cheapshot`: universal, signed, notarized binary built by GitHub Actions on tag push.
+6. The ledger, surfaced where the win is felt: status line segment, one-line stderr per hook fire, local SVG badge.
 
 ## Edges over the field
 
@@ -74,6 +75,8 @@ Later, ongoing: redaction rules (PASSWORD, BASIC_AUTH, GOOGLE_KEY, IBAN), `usesL
 
 # Code audit of cheapshot.swift (Fable, 2026-09-12)
 
+Note added 2026-12-08: this appendix predates the Swift package split. `cheapshot.swift` became the targets under `Sources/`: `CheapshotPortable` (redaction, ledger, token counts), `CheapshotCore` (Vision OCR, PDF, mask, video), `CheapshotCLI` and the `cheapshot` entry point. Every bare `:NNN` citation below refers to that single pre-split file, and no current file carries those line numbers.
+
 Built with plain swiftc, probed redact() and the CLI. Nothing edited.
 
 ## Ranked findings
@@ -84,7 +87,7 @@ Built with plain swiftc, probed redact() and the CLI. Nothing edited.
 5. Video temp dir leaks: defer at :355 never fires because exit(0) at :385 does not unwind. Up to 200 PNGs per run in $TMPDIR/cheapshot-<uuid>. Also ledger records redactions: 0 at :376. Fix: explicit removeItem before exit, or refactor to a function returning status.
 6. Ledger append not atomic, errors swallowed. FileHandle + seekToEndOfFile at :257 is not O_APPEND; concurrent fan-out runs clobber lines. Personal paths: ~/.claude/ at :248,263; ~/Dropbox/_Screenshots at :402. Fix: open(O_WRONLY|O_APPEND|O_CREAT) + one write(2); move ledger to ~/Library/Application Support/cheapshot/ (or $CHEAPSHOT_HOME); CleanShot fallback ~/Desktop.
 7. Redaction FP/FN: `CleanShot ... @2x.png` -> `at [EMAIL]` (:31; require letter before @, exclude @2x/@3x). FN: `password: hunter2`, Basic auth, AIza Google keys, IBAN, IPv6, non-US phones. usesLanguageCorrection = true at :126 garbles secrets. Fix: add PASSWORD, BASIC_AUTH, GOOGLE_KEY (`AIza[0-9A-Za-z_\-]{35}`), IBAN; set usesLanguageCorrection = false or --no-correct.
-8. No tests, no stdin. Add `--text` / `-` stdin mode at :315 that skips Vision and redacts text; then shell golden-file suite tests/cases/*.txt -> tests/expected/*.txt, CI on macos-latest. Do not golden-test OCR output (Vision drifts). swift test would need a library split; not worth it now.
+8. No tests, no stdin. Add `--text` / `-` stdin mode at :315 that skips Vision and redacts text; then shell golden-file suite tests/cases/*.txt -> tests/expected/*.txt (built since as `Tests/CheapshotPortableTests/Golden/cases/` -> `Tests/CheapshotPortableTests/Golden/expected/`, run by `swift test`), CI on macos-latest. Do not golden-test OCR output (Vision drifts). swift test would need a library split; not worth it now.
 
 ## Product basics
 --version and --help exist and are fine. Exit codes undocumented (0/1/2). No config file, no --lang (en-US at :124), no clipboard input (NSPasteboard would be the killer feature). Homebrew formula can call swiftc directly; Package.swift makes swift build and formula one-liners.
@@ -131,6 +134,7 @@ xcrun notarytool submit cheapshot-v0.5.0-macos.zip --key AuthKey.p8 --key-id KEY
 Bare executables cannot be stapled; Gatekeeper fetches the ticket online.
 
 ## 3. Release workflow (.github/workflows/release.yml)
+Note added 2026-12-08: this workflow is the plan's sketch, and the `swiftc ... cheapshot.swift` lines below predate the package split. The live workflow builds with `make build check` (`Makefile`, `.github/workflows/release.yml`).
 Secrets: BUILD_CERTIFICATE_BASE64, P12_PASSWORD, KEYCHAIN_PASSWORD, ASC_KEY_BASE64, ASC_KEY_ID, ASC_ISSUER, COMMITTER_TOKEN (PAT repo+workflow, for the tap).
 ```yaml
 on: { push: { tags: ['v*'] } }
@@ -201,8 +205,8 @@ Bottom line: ship the PreToolUse hook as the flagship, wrap it in a plugin with 
 - Deliberately absent: list_rules tool, clipboard OCR tool.
 
 ## Claude Code, ranked
-1. PreToolUse hook on Read for *.png|jpg|jpeg|webp|gif: run `cheapshot --json --stats`, return permissionDecision "deny" with reason = redacted text + "(1018 -> 37 tokens; re-Read with allow_image=true for layout)". Deny is the only way to keep image bytes out of context. Escape hatch CHEAPSHOT_PASSTHROUGH=1. Document injection risk (OCR text enters context).
-2. Plugin bundling hook + generic SKILL.md (rewrite of ~/.claude/skills/screenshot-ocr, drop Ryan-specific paths, add --video) + MCP. One `claude plugin add`.
+1. PreToolUse hook on Read for images and PDFs: run `cheapshot --json --stats`, return permissionDecision "deny" with reason = redacted text + a savings line ("1018 image tokens -> 37 text tokens"). For layout the line points the model at `cheapshot mask` on an image (a copy with redacted lines blacked out) and otherwise tells it to ask the user; raw pixels need the user, whose message names `cheapshot allow <path>`, run in a terminal. Deny is the only way to keep image bytes out of context; a failed run on an image denies, while on a PDF most failures pass pixels through (a timeout asks first) unless CHEAPSHOT_STRICT=1. Escape hatch CHEAPSHOT_PASSTHROUGH=1, and a warm-up hook on SessionStart and UserPromptSubmit primes Vision. Document injection risk (OCR text enters context).
+2. Plugin bundling hook + generic SKILL.md (rewrite of ~/.claude/skills/screenshot-ocr, drop Ryan-specific paths, add --video) + MCP. Install: `claude plugin marketplace add all-caps-dev/cheapshot`, then `claude plugin install cheapshot@all-caps-dev`.
 3. MCP alone: optional by construction, cross-host story only.
 
 ## Other hosts
