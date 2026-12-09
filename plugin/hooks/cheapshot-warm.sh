@@ -26,10 +26,16 @@
 #   hook returns at once (Claude Code waits on a hook's open stdout, hooks.md). It reads only the
 #   binary's built-in copy of warm-up.png, under its own 60 s budget (OCR.warmBudget: a cold start
 #   can finish, where the 25 s read budget would stop it half way), prints nothing and writes no
-#   ledger line. Exit 3 means it failed. Any other failure means a binary older than `warm`
-#   ("no such file warm", exit 1, decided by exit status, not by its text), and the run falls back
-#   to `cheapshot --json --no-ledger <png>` under that binary's 25 s budget. It runs from inside
-#   the 0700 folder, so an older binary's "warm" can never be a user's file of that name.
+#   ledger line. Exit 3 means it failed (CHE-364: a cold Vision start sometimes fails straight
+#   away with "TextRecognition.CRImageReaderError error 1", and the next try passes). So on exit 3
+#   the run sleeps 2 s and tries `cheapshot warm` once more, but only when the first try took
+#   under 20 s: 20 + 2 + 60 s (one slow try, the pause, one warmBudget try) stays under the 90 s
+#   warm_stale the Read hook waits on, so a try that exits 3 after 20 s or more is not retried.
+#   A second exit 3 removes the stamp; a pass keeps it. No fallback read follows an exit 3. Any
+#   other failure means a binary older than `warm` ("no such file warm", exit 1, decided by exit
+#   status, not by its text), and the run falls back to `cheapshot --json --no-ledger <png>` under
+#   that binary's 25 s budget. It runs from inside the 0700 folder, so an older binary's "warm"
+#   can never be a user's file of that name.
 # - A prompt counts as having an image when its text holds "[Image #" (a pasted image's
 #   placeholder) or "[Attached image" (T3 Code's attachment line), or when it names an image or
 #   PDF file by extension (png, jpg, jpeg, heic, heif, gif, tif, tiff, webp, bmp, pdf, any case),
@@ -78,19 +84,27 @@ esac
 
 # The subshell's background job is reparented when the subshell exits, so nothing here waits on
 # it; with stdin, stdout and stderr all on /dev/null, Claude Code is not held open by it either.
-# A warm-up that fails (exit 3, or an older binary's fallback read failing) removes the stamp, so
-# the next prompt tries again instead of waiting out the 90 s. The background sh writes warm.pid
-# itself, first thing (its own $$ and the stamp's epoch), so a run that ends at once cannot race
-# the write and leave a file behind, and it removes the file at the end only if it still holds
-# its own line, never a later run's. A Read that starts in the few milliseconds before the write
-# simply does not wait.
+# A warm-up that fails (exit 3 on both tries, or an older binary's fallback read failing) removes
+# the stamp, so the next prompt tries again instead of waiting out the 90 s. The background sh
+# writes warm.pid itself, first thing (its own $$ and the stamp's epoch), so a run that ends at
+# once cannot race the write and leave a file behind, and it removes the file at the end only if
+# it still holds its own line, never a later run's. A Read that starts in the few milliseconds
+# before the write simply does not wait.
 ( sh -c '
     cd "$1" || exit 0
     { printf "%s %s\n" "$$" "$3" > "$1/warm.pid"; } 2>/dev/null
+    t0=$(date +%s)
     cheapshot warm; rc=$?
     case $rc in
       0) ;;
-      3) rm -f "$1/warm.stamp" ;;
+      3)
+        # CHE-364: a cold start often fails once then passes, so retry once after 2 s, but only
+        # when the first try took under 20 s (20 + 2 + 60 stays inside warm_stale, 90 s).
+        if [ $(( $(date +%s) - t0 )) -lt 20 ]; then
+          sleep 2
+          cheapshot warm; rc=$?
+        fi
+        [ "$rc" = 0 ] || rm -f "$1/warm.stamp" ;;
       *) cheapshot --json --no-ledger "$2" || rm -f "$1/warm.stamp" ;;
     esac
     [ "$(cat "$1/warm.pid" 2>/dev/null)" = "$$ $3" ] && rm -f "$1/warm.pid"

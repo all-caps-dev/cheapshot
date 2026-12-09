@@ -180,8 +180,9 @@ settle
 # binary's "warm-up failed"). "old" predates it: like the real older binary it reads `warm` as a
 # file name, says "no such file" and exits 1, and runs any other read with exit FAKE_EXIT. Both log
 # argv to FAKE_LOG and their working folder to FAKE_LOG.pwd, and sleep FAKE_SLEEP on `warm` (new)
-# or on every call (old).
-mkdir "$ROOT/new" "$ROOT/old"
+# or on every call (old). "retry" (see below) fails the first `warm` and passes the later ones,
+# for the CHE-364 retry cases 19b and 19c.
+mkdir "$ROOT/new" "$ROOT/old" "$ROOT/retry"
 cat > "$ROOT/new/cheapshot" <<'STUB'
 #!/bin/sh
 printf '%s\n' "$*" >> "$FAKE_LOG"; pwd -P >> "$FAKE_LOG.pwd"
@@ -202,7 +203,36 @@ for a; do
 done
 exit "${FAKE_EXIT:-0}"
 STUB
-chmod +x "$ROOT/new/cheapshot" "$ROOT/old/cheapshot"
+# "retry" is the fail-then-pass stub for the CHE-364 retry: `warm` exits WARM_EXIT (default 3) on
+# the first call and 0 on every later one. The call number lives in a counter file under $T
+# (FAKE_LOG plus .n), which fresh() recreates per case, so no state leaks between cases. With
+# FAKE_SKEW set, the first `warm` moves the fake clock forward that many seconds (FAKE_LOG plus
+# .skew) instead of sleeping, so case 19c can model a slow try without a real 20 s wait.
+cat > "$ROOT/retry/cheapshot" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" >> "$FAKE_LOG"; pwd -P >> "$FAKE_LOG.pwd"
+n=0; [ -f "$FAKE_LOG.n" ] && n=$(cat "$FAKE_LOG.n")
+n=$((n + 1)); printf '%s\n' "$n" > "$FAKE_LOG.n"
+case "${1:-}" in
+  warm)
+    [ "$#" = 1 ] || exit 2
+    [ -n "${FAKE_SLEEP:-}" ] && sleep "$FAKE_SLEEP"
+    [ "$n" = 1 ] && [ -n "${FAKE_SKEW:-}" ] && printf '%s\n' "$FAKE_SKEW" > "$FAKE_LOG.skew"
+    [ "$n" = 1 ] && exit "${WARM_EXIT:-3}"
+    exit 0 ;;
+esac
+exit 0
+STUB
+# The retry folder's date: `date +%s` is the real clock plus the seconds in FAKE_LOG.skew (none
+# until the stub writes it); anything else goes to the real date. The hook finds it first on PATH.
+realdate=$(command -v date)
+cat > "$ROOT/retry/date" <<STUB
+#!/bin/sh
+[ "\$*" = +%s ] || exec "$realdate" "\$@"
+s=0; [ -f "\$FAKE_LOG.skew" ] && s=\$(cat "\$FAKE_LOG.skew")
+echo \$(( \$("$realdate" +%s) + s ))
+STUB
+chmod +x "$ROOT/new/cheapshot" "$ROOT/old/cheapshot" "$ROOT/retry/cheapshot" "$ROOT/retry/date"
 
 # 16. a binary that knows `warm`: one call, no arguments, run from the private stamp folder
 fresh
@@ -228,14 +258,38 @@ await_calls 2
 i=0; while [ -e "$stamp" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
 [ ! -e "$stamp" ] && pass "old binary, failed fallback: stamp removed" || fail "old binary, failed fallback: stamp removed"
 
-# 19. `warm` itself fails (exit 3): stamp removed, and no fallback read
+# 19. `warm` itself fails (exit 3) on both tries: retried once after 2 s, stamp removed, and no
+# fallback read after exit 3. Two calls, both `warm`.
 fresh
 BIN="$ROOT/new" run prompt "$(prompt "x")" WARM_EXIT=3
-await_calls 1
+await_calls 2
 i=0; while [ -e "$stamp" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
 settle
-[ ! -e "$stamp" ] && pass "warm exit 3: stamp removed" || fail "warm exit 3: stamp removed"
-[ "$(calls)" = 1 ] && pass "warm exit 3: no fallback read" || fail "warm exit 3: no fallback read ($(calls) calls: $(cat "$FAKE_LOG"))"
+[ ! -e "$stamp" ] && pass "warm exit 3 both tries: stamp removed" || fail "warm exit 3 both tries: stamp removed"
+[ "$(calls)" = 2 ] && [ "$(sort "$FAKE_LOG" | uniq | tr '\n' ' ')" = "warm " ] \
+  && pass "warm exit 3: retried once, no fallback read" || fail "warm exit 3: retried once, no fallback read ($(calls) calls: $(cat "$FAKE_LOG"))"
+
+# 19b. warm exit 3 then 0: retried. The first `warm` exits 3 fast, the hook sleeps 2 s and tries
+# once more, the second try passes, so the stamp is kept. Two calls, both `warm`, no fallback read.
+fresh
+BIN="$ROOT/retry" run prompt "$(prompt "x")"
+await_calls 2; settle
+[ "$(calls)" = 2 ] && [ "$(sed -n 1p "$FAKE_LOG")" = warm ] && [ "$(sed -n 2p "$FAKE_LOG")" = warm ] \
+  && pass "warm exit 3 then 0: retried" || fail "warm exit 3 then 0: retried ($(calls) calls: $(cat "$FAKE_LOG"))"
+[ -s "$stamp" ] && pass "warm exit 3 then 0: stamp kept" || fail "warm exit 3 then 0: stamp kept"
+
+# 19c. a try that exits 3 after 20 s or more is not retried: one call, stamp removed. The 2 s pause
+# and a second 60 s try would push the run toward the 90 s warm_stale the Read hook waits on. The
+# first try takes 25 s on the fake clock (FAKE_SKEW), not in real time.
+fresh
+pidf="$(dirname "$stamp")/warm.pid"
+BIN="$ROOT/retry" run prompt "$(prompt "x")" WARM_EXIT=3 FAKE_SKEW=25
+await_calls 1
+# warm.pid is written before the first call and removed when the run ends, so waiting on it also
+# covers a wrong retry (the 2 s pause, then a second call).
+i=0; while [ -e "$pidf" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+[ "$(calls)" = 1 ] && pass "warm exit 3 after 20 s: not retried" || fail "warm exit 3 after 20 s: not retried ($(calls) calls: $(cat "$FAKE_LOG"))"
+[ ! -e "$stamp" ] && pass "warm exit 3 after 20 s: stamp removed" || fail "warm exit 3 after 20 s: stamp removed"
 
 # 20. the pid file: "<pid> <start epoch>" of a live process while the warm-up runs, gone after
 fresh
