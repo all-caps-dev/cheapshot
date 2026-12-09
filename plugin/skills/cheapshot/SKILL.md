@@ -7,7 +7,9 @@ description: Read the text out of a screenshot, image, PDF, or screen recording 
 
 An image costs image tokens on every turn it stays in context. The words are what the task
 usually needs. cheapshot pulls them out on this Mac with Apple's Vision framework, redacts
-secrets, and counts the tokens it saved. No network, no API cost.
+secrets, and counts the tokens it saved. The OCR and the redaction run on this Mac: no network,
+no API cost. The MCP server starts through `npx -y cheapshot-mcp`, which can fetch the package
+from npm on a cold cache.
 
 ## Setup
 
@@ -29,26 +31,36 @@ The user can turn that off for a session with `CHEAPSHOT_PASSTHROUGH=1`.
 cheapshot --all-rules shot.png                  # redacted text of one image
 cheapshot --all-rules --json --stats shot.png   # text, lines with boxes, redaction counts; savings on stderr
 cheapshot --all-rules --newest ~/Desktop 2      # newest two images or PDFs in a folder
-cheapshot --all-rules --pages 3-5 report.pdf    # a page range; the Claude Code hook asks for one on PDFs over 20 pages
+cheapshot --all-rules --pages 3-5 report.pdf    # a page range; the hook hints one on a PDF over 20 pages, or denies it in strict mode
 cheapshot --all-rules --video screen.mp4        # timestamped transcript of a screen recording
 cheapshot --all-rules --text notes.txt          # redact text with no OCR ("-" reads stdin)
 cheapshot --raw shot.png            # skip redaction
+cheapshot --all-rules --no-ledger shot.png      # redacted text, no ledger line recorded
 cheapshot --ledger                  # cumulative savings across every run
 cheapshot --ledger --by-mode        # split that total into video / image / pdf before quoting it
-cheapshot --ledger --by-session     # split by caller; the plugin tags each run with the session id
+cheapshot --ledger --by-session     # split by the --session id on each line
 cheapshot mask shot.png             # a copy with redacted and low-confidence lines painted black, allowed for one Read (0.6.1 or later)
 cheapshot allow /abs/path/shot.png  # the user, in a terminal: let the next Read see the pixels (an image arrives as a metadata-free copy)
 ```
 
-The Claude Code hook asks for a range on PDFs over 20 pages; from Bash, `cheapshot --all-rules report.pdf`
-reads every page.
+`--via` and `--session` tag the ledger line a run writes: `--via` says how it was asked for
+(`read_hook`, `prompt_hook`, `mcp` or `cli`) and `--session` takes an opaque caller id. The Read
+hook and the MCP server pass both; the warm-up run writes no ledger line. Neither flag combines
+with `--ledger`, which only reads lines. `--no-ledger` skips the line a run would write.
+
+On a PDF over 20 pages the Claude Code hook treats the two modes differently: without
+`CHEAPSHOT_STRICT=1` it reads the file as-is, records the pass and hints a page range; with it, it
+denies the Read and you read it again with `pages` (for example `pages: "1-5"`). A PDF over 20
+pages behind an image-named link is denied in either mode. From Bash, `cheapshot --all-rules report.pdf` reads
+every page.
 
 Always pass `--all-rules` when you run cheapshot from Bash for yourself: it ignores any preset
 or switch in the user's rules.json, so you get every built-in redaction rule, the same as the
 Read hook and the MCP server. If the binary answers `cheapshot: unknown option --all-rules`, it
 is 0.6.0 or older, or a main build from before rules v2, and cannot switch rules off at all: run
 the same command without the flag.
-`cheapshot mask` always runs every rule and needs no flag.
+`cheapshot mask` always runs every rule, so it needs no `--all-rules`; `--out <file.png>` chooses
+the copy's path, and `--min-conf` can only raise the floor.
 
 Settings the user controls (never set or unset them yourself):
 
