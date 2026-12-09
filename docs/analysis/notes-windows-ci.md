@@ -13,8 +13,9 @@ older tree, this note's are current).
 Two jobs run the portable target on `windows-latest`. `windows-core`
 (`.github/workflows/ci.yml:224-279`) builds `CheapshotPortable`, then gates on two floors steps:
 the 23 redaction and ledger suites with per-suite floors
-(`ci.yml:252-254`, `scripts/check-redaction-tests.sh:16-17`), and the redact engine's 11 portable
-suites with their own floors (`ci.yml:260-262`, `scripts/check-redact-portable-tests.sh:30,37-39`).
+(`ci.yml:252-254`, `scripts/check-redaction-tests.sh:16-17`), and 10 of the redact engine's 11
+portable suites with their own floors (all but `CookieChainDifferentialTests`, which
+`windows-cookie-fuzz` runs) (`ci.yml:260-262`, `scripts/check-redact-portable-tests.sh:30,37-39`).
 That is the proof that the same rules redact the same way on both platforms and that the ledger
 reads and writes under Windows ICU (`ci.yml:219-223`). `windows-cookie-fuzz`
 (`ci.yml:286-310`) runs the Cookie rule's differential fuzz alone, floor 5, split out because the
@@ -48,7 +49,7 @@ Windows job feeds the `test` aggregate.
 | Build the portable target | `ci.yml:247-248` | yes | `Package.swift` declares only `CheapshotPortable` and `CheapshotPortableTests` on Windows (`Package.swift:10-13`, `Package.swift:18` `#if !os(Windows)`) | the suites below cannot run if this fails; no test |
 | Redaction and ledger tests | `ci.yml:252-254` | yes | all 23 suites in `scripts/test-floors/redaction/` at their floors, and `testGoldenCases` passed by name (`scripts/check-redaction-tests.sh:29,36-39`) | `scripts/test-check-test-floors.sh` (both check scripts against a stub swift, `:2-5`); `scripts/check-workflows.sh:59,75-92` (step must be bare, `shell: bash`, unconditional); `:426-430` (six ledger floor files exist); `:431-437` (ledger classes run only through this script) |
 | Redact engine portable tests | `ci.yml:260-262` | yes | the 11 suites in `scripts/test-floors/redact-portable/` at their floors, minus `CookieChainDifferentialTests`, which Windows excludes (`scripts/check-redact-portable-tests.sh:37-39`), plus the three-gate test by name (`:64`) | `scripts/test-check-test-floors.sh`; the Git Bash exclusion by the stub-uname block `scripts/check-workflows.sh:344-360` |
-| Other portable tests (layout, tokens) | `ci.yml:266-268` | no (`continue-on-error: true`) | `LayoutTests`, `LayoutPitchTests`, `TokensTests`, `TokensEdgeTests` report their results | the class list's completeness only: every `Ledger*Tests` class must be in a floor file or in a filter step with no `if:` (`scripts/check-workflows.sh:269-298`); no test on the results |
+| Other portable tests (layout, tokens) | `ci.yml:266-268` | no (`continue-on-error: true`) | `LayoutTests`, `LayoutPitchTests`, `TokensTests`, `TokensEdgeTests` report their results | no test. `scripts/check-workflows.sh:269-298` parses this step's filter, but only to find `Ledger*Tests` classes (which gate through the redaction step above), so dropping `LayoutTests` here or adding an unlisted `Tokens*Tests` class passes it |
 | Install .NET | `ci.yml:270-273` | no (`continue-on-error: true`) | dotnet 8.0.x present for the probe | no test |
 | Windows.Media.Ocr probe | `ci.yml:277-279` | no (`continue-on-error: true`) | one verdict line, also written to `$GITHUB_STEP_SUMMARY` (`ci/windows/ocr-probe/Program.cs:84-91`) | no test; the probe always exits 0 (`Program.cs:12,92`) |
 
@@ -151,10 +152,11 @@ The fixture is drawn by `ci/windows/make-ocr-fixture.swift`, a macOS-only script
    (`Program.cs:84-91`) but no step greps it and no test compares it; the expected `worked`
    outcome lives in the header comment (`Program.cs:6-8`). Should a later change assert the
    verdict, or is the spike done?
-6. **The not-gating layout and tokens step is proven by enumeration, not result.**
-   `scripts/check-workflows.sh:287-298` keeps every `Ledger*Tests` class in the filter or a floor
-   file, but `LayoutTests` and the token suites' pass counts are checked by nothing, in this or
-   the macOS job (`ci.yml:266-268`). Intended, since the suites are macOS-dominated?
+6. **The not-gating layout and tokens step is pinned by nothing.**
+   `scripts/check-workflows.sh:287-298` enumerates only `Ledger*Tests` classes, so neither the
+   step's class list nor its pass counts are checked (`ci.yml:266-268`). On macOS the suites run
+   inside the plain `swift test` step (`ci.yml:86`), which fails on a failing test but has no
+   floor for them. Intended, since the suites are macOS-dominated?
 7. **The committed fixture has no regeneration check.** `make-ocr-fixture.swift` is macOS-only
    (`:1`) and `windows-core` runs on `windows-latest`, so no job reruns it against
    `ci/windows/ocr-probe/fixture.png`; a text edit without a redraw is invisible until the probe

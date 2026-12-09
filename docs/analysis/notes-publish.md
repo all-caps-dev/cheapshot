@@ -48,7 +48,7 @@ names them with calls that refuse to replace; an error from either leaves the fo
 | 11 | The temp name must still hold the same regular file (device + inode, no symlink following) after verify, and once more right before the rename, since a rename moves whatever has the name | Publish.swift:182-184, 210-212, 334-339 | testSwapAfterVerifyNeverPublishesTheSwappedFile, PublishTests.swift:463-539; testRenameRouteRefusesATempSwappedForAHardLinkToTheInput, PublishTests.swift:546-576; testRenameRouteRefusesATempSwappedForADirectory, PublishTests.swift:583-612 |
 | 12 | Naming cascade (rule 25): linkat with flags 0; on EEXIST a `.clash`; only "unsupported" errnos move on to renameatx_np(RENAME_EXCL), then to an `O_EXCL \| O_NOFOLLOW` create whose EEXIST or ELOOP is a clash | Publish.swift:198-222, 433-440, 447-471 | testLinkFailureFallsBackToRenameExclThenExclCreate, PublishTests.swift:301-349; testSymlinkAtFinalIsNotFollowed, PublishTests.swift:145-169 |
 | 13 | After the name exists it must hold our file; otherwise publish throws and removes, as its own: the object it linked, any symlink, a hard link to an input while that inode has another name; another process's regular file is left alone | Publish.swift:227-230, 359-373 | testHardLinkToAnInputAtTheFinalNameIsRemoved, PublishTests.swift:618-642; testSymlinkedInputAliasingTheFinalNameLeavesTheOtherFileAlone, PublishTests.swift:648-672; testInputMovedOverTheFinalNameIsLeftAlone, PublishTests.swift:677-694; testSymlinkedInputIsFollowedWhenMatchingTheInode, PublishTests.swift:699-726; testRenameOverOfFinalByAnotherProcessIsLeftAlone, PublishTests.swift:731-770 |
-| 14 | The published file gets the shared mode (0666 minus the process umask, read once under a lock); the temp file stays 0600 while verify looks at it | Publish.swift:235, 401-423 | testTempIsCreated0600AndFinalFollowsTheUmask (0640 under umask 027), PublishTests.swift:353-369; testConcurrentPublishesKeepTheUmaskAndTheMode, PublishTests.swift:810-825 |
+| 14 | The published file gets the shared mode (`0666 & ~umask`, the umask read once under a lock); the temp file stays 0600 while verify looks at it | Publish.swift:235, 401-423 | testTempIsCreated0600AndFinalFollowsTheUmask (0640 under umask 027), PublishTests.swift:353-369; testConcurrentPublishesKeepTheUmaskAndTheMode, PublishTests.swift:810-825 |
 | 15 | Both close results are checked; a failed close removes the final name while it is still ours, so a `PublishError` always means nothing published | Publish.swift:236-246, 342-344 | testCloseFailureAfterTheNameAppearsRemovesIt, PublishTests.swift:776-805 |
 | 16 | The temp name is removed on every path except a successful rename, which uses it up | Publish.swift:160-163, 214 | folder-listing asserts in testEveryFailurePathLeavesNoTemp, PublishTests.swift:213-297 |
 | 17 | Eight threads racing one name: exactly one winner with whole bytes, seven `.clash`es | Publish.swift:198-222 (EEXIST paths) | testConcurrentPublishesToOneNameGiveOneWinner, PublishTests.swift:399-421 |
@@ -64,7 +64,7 @@ candidate under `suffix` and the naming refusal otherwise, and every other case 
 (Sources/CheapshotCLI/RedactCommand.swift:381-394). `PublishOps` (Publish.swift:84-114) is the test
 seam for `linkat`, `renameatx_np`, `write`, the temp name and `close`; it is swapped and restored
 per test (PublishTests.swift:17, 20-24). The non-Darwin `renameExcl` stub returns ENOTSUP so those
-volumes take the create route (Publish.swift:101-109): no test (CI runs Darwin only).
+volumes take the create route (Publish.swift:101-109): no test (CI builds and tests `CheapshotCore` on macOS only).
 
 ## Verify
 
@@ -72,7 +72,7 @@ volumes take the create route (Publish.swift:101-109): no test (CI runs Darwin o
 
 | # | Behaviour | Source | Test |
 |---|---|---|---|
-| 1 | Whole-bytes first: a cut PNG (no IEND), JPEG (no EOI FFD9) or BMP (header size not the byte count) is `.undecodable` before any decode; GIF, TIFF and HEIC have no fixed ending and pass | Verify.swift:97-112 | testCutBytesInAFormatWithAFixedEndingAreUndecodable, VerifyTests.swift:225-243 |
+| 1 | Whole-bytes first: a cut PNG (no IEND), JPEG (no EOI FFD9) or BMP (header size not the byte count) is `.undecodable` before any decode; `Verify.swift` checks no fixed ending for GIF, TIFF or HEIC, so those pass | Verify.swift:97-112 | testCutBytesInAFormatWithAFixedEndingAreUndecodable, VerifyTests.swift:225-243 |
 | 2 | Decode: exactly one frame, status complete, at the canvas size, else `.undecodable`, `.extraFrames` or `.wrongSize`; none of these reach OCR | Verify.swift:60-73 | testWrongSizeExtraFrameAndGarbageBytes, VerifyTests.swift:194-220 |
 | 3 | Pixel proof before any OCR (rule 19): a painted rectangle whose proof area is not opaque black gives `.unpainted(count:)` at once | Verify.swift:82-83, 134-143 | testUnpaintedBoxIsVerifyFailedWithoutAnyOCR (ocr.calls stays 0), VerifyTests.swift:81-91; a dropped box in the stub encoder, VerifyTests.swift:96-111 |
 | 4 | The black ceilings: 48 for JPEG/HEIC, 8 for GIF, 0 for PNG/TIFF/BMP; a non-opaque pixel counts as 255, so transparent paint fails | Verify.swift:40-51, 155-165 | testPaintSurvivesEveryFormatAtLowestQuality (prints the measured brightest channel), VerifyTests.swift:116-125; testGreyBoxIsNotBlack, VerifyTests.swift:128-144; testTransparentRectangleIsNotPaint, VerifyTests.swift:148-161 |
@@ -97,8 +97,9 @@ A bitmap that cannot be drawn into RGBA counts every rectangle as unpainted (Ver
    so nothing reads a later frame. Consistent; settled by the one-frame rule (Verify.swift:9),
    kept for the record.
 3. **The early clash check's non-ENOENT branch.** `fstatat` failing with something other than
-   ENOENT becomes a `.write` error (Publish.swift:149). No test injects one; the 0/-1/ENOENT
-   pattern is fixed by the same-volume layout every case uses. Low stakes.
+   ENOENT becomes a `.write` error (Publish.swift:149). No test injects one, but none is needed: `checkName` (Publish.swift:256-264) has no length
+   limit, so a name over 255 bytes should reach it as ENAMETOOLONG on the same volume, no seam
+   required. Low stakes.
 4. **The black ceilings are measured constants.** 48 comes from the quality-0.5 run printed by
    `testPaintSurvivesEveryFormatAtLowestQuality` (Verify.swift:36-40, VerifyTests.swift:116-125);
    8 is the GIF palette allowance, with no measurement named in the source (Verify.swift:42-43)

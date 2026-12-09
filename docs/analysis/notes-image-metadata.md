@@ -46,7 +46,7 @@ holds only the bitmap's own description
 TLDR: the exit keeps nine scalar keys, five small dictionaries, four container keys, TIFF-mirroring
 XMP tags, and for PNG only the canvas plus the decoded pixels; it drops every other key, every
 auxiliary image, every non-mirroring XMP tag, every value-bearing chunk of the original PNG, and
-every JPEG APP2.
+every JPEG APP2 (refused before the frame header, stripped after it).
 
 ## What is kept
 
@@ -188,7 +188,8 @@ plain readers with no direct test; every use above goes through them.
    text does not even carry the coordinate (`Tests/CheapshotCoreTests/ImageEncoderTests.swift:569-573`,
    and the byte search in `Tests/CheapshotCoreTests/MetadataCanaryTests.swift:257-278`).
 3. **Structural keys, on the source side only.** `structuralExif` (3 keys) and `structuralTIFF`
-   (8 keys) are read but never reported, so a plain screenshot's `metadata_found` is empty
+   (8 keys) are read but never reported, and a `{GIF}` dictionary inside `structuralGIF` (`:178`,
+   `:195`) is not reported either, so a plain screenshot's `metadata_found` is empty
    (`Sources/CheapshotCore/Redact/ImageMetadata.swift:60-64`, `186`, `190`;
    `Tests/CheapshotCoreTests/ImageEncoderTests.swift:446`).
 4. **Second frames and auxiliary images.** A frame count other than 1 is `frames`
@@ -208,9 +209,12 @@ plain readers with no direct test; every use above goes through them.
    stream, the old per-row filter choices, the free colour bytes under partial alpha, and every
    other chunk (`Sources/CheapshotCore/Redact/ImageMetadata.swift:334-344`;
    `Tests/CheapshotCoreTests/PNGStreamTests.swift:366`, `:527`, `:661`, `:687`).
-9. **Every JPEG APP2**, and any segment the walk stops on before a `SOF0`/`SOF2`
-   (`Sources/CheapshotCore/Redact/ImageMetadata.swift:803-815`;
-   `Sources/CheapshotCore/Redact/ImageEncoder.swift:196`, `204`).
+9. **Every JPEG APP2.** One before the frame header is refused, as is any segment the walk stops
+   on before a `SOF0`/`SOF2` (`Sources/CheapshotCore/Redact/ImageMetadata.swift:803-815`;
+   `Sources/CheapshotCore/Redact/ImageEncoder.swift:196`, `204`). One after the frame header is
+   never seen by `jpegHeader`: the Portable strip drops it
+   (`Sources/CheapshotPortable/Redact/MetadataScrubJPEG.swift:231-239`;
+   `Sources/CheapshotCore/Redact/ImageEncoder.swift:202-203`).
 10. **Extended attributes of the source**, because `Redact.publish` writes a new file; the canary
     test is the tripwire for a future copy or clone
     (`Tests/CheapshotCoreTests/MetadataCanaryTests.swift:11-14`, `:300-334`).
@@ -218,24 +222,28 @@ plain readers with no direct test; every use above goes through them.
 Two known limits are stated in the source and are not detected here: the PNG pixel values are not
 compared with the canvas (`Sources/CheapshotCore/Redact/ImageMetadata.swift:346-347`), and bytes
 appended after a HEIC or GIF, plus unknown GIF application extensions, are invisible to ImageIO's
-parsed view (`Sources/CheapshotCore/Redact/ImageEncoder.swift:207-213`). `JPEGExit` and the lossless
-seal close the first one (`Tests/CheapshotCoreTests/ImageEncoderTests.swift:1061-1085`).
+parsed view (`Sources/CheapshotCore/Redact/ImageEncoder.swift:207-213`). The lossless pixel
+seal closes the first one (`Tests/CheapshotCoreTests/ImageEncoderTests.swift:1073-1085`), and
+`JPEGExit` is its JPEG twin (`:1061-1071`).
 
 ## Open questions
 
-1. **Three small parts of the output allowlist have no direct test.** `{JFIF}`,
-   `ContentLightLevelInfo` and the `tiff:`-mirror rule for XMP
-   (`Sources/CheapshotCore/Redact/ImageMetadata.swift:38`, `41`, `56-58`) are covered only by the
-   clean-output walk (`Tests/CheapshotCoreTests/ImageEncoderTests.swift:437-442`): no stub
-   dictionary reaches `propertyViolations` for the first two, and no stubbed tag list reaches the
+1. **Three small parts of the output allowlist have no direct test.** `{JFIF}` and the
+   `tiff:`-mirror rule for XMP (`Sources/CheapshotCore/Redact/ImageMetadata.swift:38`, `56-58`)
+   are covered only by the clean-output walk
+   (`Tests/CheapshotCoreTests/ImageEncoderTests.swift:437-442`), and `ContentLightLevelInfo`
+   (`:41`) not even by that, since no canvas here writes it (see the table above); `{TIFF}`,
+   `{PNG}` and `{GIF}` lean on the same walk on the output side. No stub
+   dictionary reaches `propertyViolations` for `{JFIF}` or `ContentLightLevelInfo`, and no stubbed tag list reaches the
    XMP loop. `propertyViolations` was split out so tests can feed it stubbed dictionaries
    (`Sources/CheapshotCore/Redact/ImageMetadata.swift:115`), and `containerViolations` takes a
    plain dictionary too (`:268`). Worth three stub cases?
 2. **The structural lists duplicate the allowlist.** `structuralTIFF` is
    `allowedDictionaries["{TIFF}"]` plus two resolution keys
    (`Sources/CheapshotCore/Redact/ImageMetadata.swift:64`), so a new `{TIFF}` key lands in both by
-   construction, but `structuralExif` is a hand-written trio (`:63`) with no shared source. Should
-   the two lists be one table with a flag column?
+   construction, but `structuralExif` is a hand-written trio (`:63`) with no shared source, and
+   `structuralGIF` (`:178`) is hand-written beside `allowedDictionaries["{GIF}"]`. Should the
+   three lists be one table with a flag column?
 3. **`Orientation`'s value rule has no test.** All three `orientation` checks
    (`Sources/CheapshotCore/Redact/ImageMetadata.swift:121`, `133`, `303`) ride on the encoder
    always writing 1, and no stub test feeds a different number, unlike `Headroom`

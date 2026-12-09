@@ -266,8 +266,10 @@ the `[NAME]` placeholder, and a name with several patterns switches as one (`:5-
    (`Sources/CheapshotPortable/Redaction/RuleFile.swift:102-108`), and
    `Tests/CheapshotPortableTests/RuleFileErrorTextTests.swift:21-47` checks every pinned message
    against the copied pattern. The pattern itself is duplicated in the test (by design, `:39-41`).
-   If a future message starts differently, only the copy check catches it; is one shared constant
-   (a `RuleFile` static) cleaner than the current copy-and-compare?
+   `testHookPatternIsTheReadHooks` (same file) also reads the live `grep -E` line of
+   `plugin/hooks/cheapshot-read.sh`, so drift on either side fails a test. A shared `RuleFile`
+   static would not help: the consumer is a POSIX sh script that cannot read a Swift constant.
+   Is the copy-and-compare, with the hook-file read, the intended long-term pin?
 6. **`load` has no success-path test in the rules-file suites.**
    The gap note lists it (`docs/analysis/test-gaps-redaction-core.md`, RuleFile section, `:44-45`
    entry): `parse` and `parseContents` carry the direct tests. `loadContents` succeeds through

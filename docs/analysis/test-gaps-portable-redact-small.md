@@ -88,6 +88,7 @@ All three fit in the existing test files; none needs a source change.
 3. Add `testOutputDefaultPolicyIsTheQ4Pick` to
    `Tests/CheapshotPortableTests/ImageFormatTests.swift`: call
    `ImageFormat.output(forSourceExtension:)` with the argument omitted, assert "webp" gives the
-   converted PNG Output and "txt" gives nil, and assert the result equals the same call with
-   `policy: RedactDefaults.webP`. Pins `ImageFormat.swift:61-62`'s default wiring. If the Q4 pick
-   ever flips, `RedactDefaultsTests.swift:11` moves with it and this test follows automatically.
+   same result as the call with `policy: RedactDefaults.webP` and "txt" gives nil. Pins
+   `ImageFormat.swift:61-62`'s default wiring. No hard-coded converted-PNG assertion, so if the Q4
+   pick ever flips, `RedactDefaultsTests.swift:11` moves with it and this test follows
+   automatically.
