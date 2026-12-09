@@ -40,9 +40,10 @@ final class MaskerPNGChunkTests: XCTestCase {
 
     // MARK: - Failure messages
 
-    /// Under 8 bytes: the signature guard fails, "not a PNG".
+    /// Under 8 bytes: the signature guard fails, "not a PNG". The 7-byte case is the first seven
+    /// bytes of the real signature, one short of the guard's edge.
     func testUnderEightBytesThrowsNotAPNG() throws {
-        for short in [Data(), Data([0x89, 0x50, 0x4E])] {
+        for short in [Data(), Data([0x89, 0x50, 0x4E]), Data(pngSignature.prefix(7))] {
             XCTAssertThrowsError(try Masker.dropMetadataChunks(short)) { error in
                 let failure = try? XCTUnwrap(error as? Masker.Failure)
                 XCTAssertEqual(failure?.message, "the PNG encoder wrote something that is not a PNG")

@@ -19,6 +19,9 @@ final class ImageEncoderSealRefusalTests: XCTestCase {
     /// The short-file half of the guard at ImageEncoder.swift:227: fewer than 6 bytes, so neither
     /// the magic nor the declared size can be read. Never passed before this test.
     func testBMPShorterThanAHeaderIsRefused() {
+        // 5 bytes, one short of the guard's edge, starting "BM" with a size field that would
+        // read as 5 if the guard let the sixth byte be read.
+        XCTAssertEqual(ImageEncoder.bmpViolations(Data([0x42, 0x4D, 0x05, 0x00, 0x00])), ["bmp:filesize"])
         XCTAssertEqual(ImageEncoder.bmpViolations(Data([0x42, 0x4D])), ["bmp:filesize"])     // "BM" alone
         XCTAssertEqual(ImageEncoder.bmpViolations(Data([0x42])), ["bmp:filesize"])            // one byte
         XCTAssertEqual(ImageEncoder.bmpViolations(Data()), ["bmp:filesize"])                  // no bytes at all

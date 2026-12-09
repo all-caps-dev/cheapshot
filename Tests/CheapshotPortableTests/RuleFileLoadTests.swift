@@ -15,12 +15,12 @@ final class RuleFileLoadTests: XCTestCase {
     /// `load` rejection and the `loadContents` acceptance read the identical bytes.
     private let v2JSON = #"{"version": 2, "preset": "everything", "disabled": ["IPV4"], "presets": {"mine": {"disabled": ["EMAIL"]}}, "rules": [{"name": "ticket", "pattern": "\\bINT-\\d{6}\\b"}]}"#
 
-    override func setUp() {
-        super.setUp()
+    override func setUpWithError() throws {
+        try super.setUpWithError()
         // A per-run folder so parallel test workers never share an index, removed in tearDown.
         dir = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("che776-\(UUID().uuidString)")
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     }
 
     override func tearDown() {
@@ -29,9 +29,9 @@ final class RuleFileLoadTests: XCTestCase {
     }
 
     /// Writes one fixture and returns its URL.
-    private func write(_ name: String, _ contents: String) -> URL {
+    private func write(_ name: String, _ contents: String) throws -> URL {
         let url = dir.appendingPathComponent(name)
-        try! contents.write(to: url, atomically: true, encoding: .utf8)
+        try contents.write(to: url, atomically: true, encoding: .utf8)
         return url
     }
 
@@ -46,8 +46,8 @@ final class RuleFileLoadTests: XCTestCase {
 
     /// `load` keeps the version 1 contract on disk too: the v2 object throws, and the message is
     /// the array one ("rules file must be a JSON array of ...", RuleFile.swift).
-    func testLoadRejectsV2ObjectFile() {
-        let url = write("v2.json", v2JSON)
+    func testLoadRejectsV2ObjectFile() throws {
+        let url = try write("v2.json", v2JSON)
         XCTAssertThrowsError(try RuleFile.load(url)) { error in
             XCTAssertTrue("\(error)".contains("must be a JSON array"), "error text: \(error)")
         }
@@ -56,7 +56,7 @@ final class RuleFileLoadTests: XCTestCase {
     /// `loadContents` reads that same file without throwing, at both strictness levels, with the
     /// values the string parser gives (the shape of RuleFileV2Tests.testFullObjectForm).
     func testLoadContentsReadsV2ObjectFile() throws {
-        let url = write("v2.json", v2JSON)
+        let url = try write("v2.json", v2JSON)
         for strict in [true, false] {
             var warnings: [String] = []
             let c = try RuleFile.loadContents(url, strict: strict) { warnings.append($0) }

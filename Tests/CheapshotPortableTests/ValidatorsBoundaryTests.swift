@@ -10,11 +10,14 @@ import XCTest
 final class ValidatorsBoundaryTests: XCTestCase {
     private static let m = GoldenTests.joinMarker
 
-    /// The 13 to 19 digit window is the whole of the length gate: 13 is the first length that can
-    /// pass, 20 is past the last. All zeros sums to 0, and 0 % 10 == 0, so the checksum is happy.
+    /// The 13 to 19 digit window is the whole of the length gate: both edges and one past each. All zeros sums to 0, and 0 % 10 == 0, so the checksum is happy.
     func testLuhnLengthWindow() {
+        // 12 digits, one under the low edge.
+        XCTAssertFalse(Validators.luhn("000000000000"))
         // 13 digits, the low edge of the window.
         XCTAssertTrue(Validators.luhn("0000000000000"))
+        // 19 digits, the high edge of the window.
+        XCTAssertTrue(Validators.luhn("0000000000000000000"))
         // 20 digits, one past the high edge: the window vetoes before any summing.
         XCTAssertFalse(Validators.luhn("00000000000000000000"))
     }

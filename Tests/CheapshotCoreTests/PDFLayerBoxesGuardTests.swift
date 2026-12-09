@@ -117,11 +117,25 @@ final class PDFLayerBoxesGuardTests: XCTestCase {
             holdsKey: false, "dpi infinity, no key on the page")
     }
 
-    /// An empty crop box at a normal dpi: `crop.width > 0` fails, so the layer is not read (G21).
-    /// Measured here, as the gap doc asks: PDFKit keeps the zero crop box, and on such a page
-    /// `page.string` is nil, so the backstop has no page text to count and `unplaced` stays 0 on
-    /// both fixtures. The last block shows a normal crop box reads the same page, so it is the
-    /// empty crop box that turns the reading off, not the fixture.
+    /// A negative finite dpi: `dpi > 0` fails while `dpi.isFinite` holds, so this is the case that
+    /// tells the sign check apart from the finiteness check (G20).
+    func testNegativeDpiReadsNoLayerAndCountsThePageHit() throws {
+        let withKey = try page(of: try makePDF([Self.keyLine], name: "guard-dpineg-key.pdf"))
+        let without = try page(of: try makePDF([Self.plainLine], name: "guard-dpineg-plain.pdf"))
+        XCTAssertTrue((withKey.string ?? "").contains(PDFLayerBoxesTests.key), "the key fixture must hold the key")
+        XCTAssertFalse((without.string ?? "").contains(PDFLayerBoxesTests.key), "the plain fixture must have no hit")
+        pin(PDFLayerBoxes.boxes(page: withKey, dpi: -144, redactor: PDFLayerBoxesTests.keyRedactor),
+            holdsKey: true, "dpi -144, key on the page")
+        pin(PDFLayerBoxes.boxes(page: without, dpi: -144, redactor: PDFLayerBoxesTests.keyRedactor),
+            holdsKey: false, "dpi -144, no key on the page")
+    }
+
+    /// An empty crop box at a normal dpi (G21). Measured here, as the gap doc asks: PDFKit keeps
+    /// the zero crop box, and on such a page `page.string` is nil, so the backstop has no page
+    /// text to count and `unplaced` stays 0 on both fixtures. Because PDFKit reports no text
+    /// there, this pins the outcome (nothing read, nothing boxed) but cannot isolate the
+    /// `crop.width > 0, crop.height > 0` guard from PDFKit's own empty answer. The last block
+    /// shows a normal crop box reads the same page.
     func testEmptyCropBoxReadsNoLayerAndHasNoPageText() throws {
         let withKey = try page(of: try makePDF([Self.keyLine], crop: .zero, name: "guard-crop0-key.pdf"))
         let without = try page(of: try makePDF([Self.plainLine], crop: .zero, name: "guard-crop0-plain.pdf"))

@@ -109,13 +109,28 @@ final class MaskerPassKindTests: XCTestCase {
     }
 
     /// In the banded set each alternate reading is its own one-line plain page: two readings with
-    /// one alternate each give four pages in the second set, and main's set keeps its two.
+    /// two alternates each give six pages in the second set, in reading order (the reading's
+    /// lines, then each alternate alone), and main's set keeps its two.
     func testTheBandedSetHoldsEachAlternateAsItsOwnPlainPage() throws {
         let image = try tallPage()
         let calls = Calls()
-        let sets = try Masker.passes(image, ocr: source(calls, alternates: 1), kind: .all)
+        let sets = try Masker.passes(image, ocr: source(calls, alternates: 2), kind: .all)
         XCTAssertEqual(sets.count, 2)
-        XCTAssertEqual(sets[0].plain.map(\.count), [1, 1], "main's set is the two plain pages, no alternates")
-        XCTAssertEqual(sets[1].plain.map(\.count), [1, 1, 1, 1], "the banded set: a page per reading plus one per alternate")
+        XCTAssertEqual(sets[0].plain.map { $0.map(\.text) }, [["L1"], ["L1"]],
+                       "main's set is the two plain pages, no alternates")
+        XCTAssertEqual(sets[1].plain.map { $0.map(\.text) },
+                       [["L1"], ["A0"], ["A1"], ["L1"], ["A0"], ["A1"]],
+                       "the banded set: a page per reading, then one page per alternate")
+    }
+
+    /// `.all` on a short image whose plan is empty: main's set only, and no banded closure runs,
+    /// so the empty-plan guard holds for `.all` as well as `.banded`.
+    func testAllOnAShortImageSkipsTheBandedClosures() throws {
+        let image = try shortPage()
+        XCTAssertEqual(Bands.plan(height: image.height), [], "the fixture is a one-band image")
+        let calls = Calls()
+        let sets = try Masker.passes(image, ocr: source(calls), kind: .all)
+        XCTAssertEqual(sets.count, 1)
+        XCTAssertEqual([calls.layout, calls.plain, calls.bandedLayout, calls.bandedPlain], [1, 2, 0, 0])
     }
 }

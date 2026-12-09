@@ -38,10 +38,19 @@ final class ValidatorsMisreadBodyTests: XCTestCase {
                        "hits the ratio guard upper * 4 >= upper + lower: 1 upper of 7 letters is under a quarter")
     }
 
-    // "ConfigurationManagerFactory": letters only, so the first guard `digit` fails.
+    // "ConfigurationManagerFactory": letters only, so `digit` fails. It also fails the ratio
+    // guard (3 upper of 27 letters), so it is the prose case the rule exists for, not an
+    // isolated pin of the digit guard; the next test is that pin.
     func testRejectsNoDigit() {
         XCTAssertFalse(Validators.misreadGitHubBody(Self.assemble("chr ConfigurationManager" + Self.joinMarker + "Factory")),
-                       "hits the digit guard: a letters-only prose body has no ASCII digit")
+                       "a letters-only prose body has no ASCII digit")
+    }
+
+    // "ABcdefg": both cases and the ratio clear (2 upper of 7 letters, 8 >= 7), so only the
+    // missing digit can be what rejects it.
+    func testRejectsNoDigitWhenEveryOtherGuardPasses() {
+        XCTAssertFalse(Validators.misreadGitHubBody(Self.assemble("ghp_AB" + Self.joinMarker + "cdefg")),
+                       "hits the digit guard alone: case and ratio guards pass")
     }
 
     // "ABCD1234": digit and upper present, so `lower > 0` is the guard that fails.

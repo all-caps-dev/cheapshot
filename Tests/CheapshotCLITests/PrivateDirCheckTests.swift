@@ -96,10 +96,8 @@ final class PrivateDirCheckTests: XCTestCase {
     /// and carries the strerror text, and nothing is left on disk (row 32).
     func testMissingParentGivesCannotCreateLine() throws {
         let dir = tmp.appendingPathComponent("no-such-dir").appendingPathComponent("private")
-        let why = CLI.ensurePrivateDir(dir)
-        XCTAssertNotNil(why)
-        XCTAssertEqual(why, "cannot create \(dir.path): No such file or directory")
-        XCTAssertTrue(why!.hasPrefix("cannot create \(dir.path): "))
+        let why = try XCTUnwrap(CLI.ensurePrivateDir(dir))
+        XCTAssertEqual(why, "cannot create \(dir.path): \(String(cString: strerror(ENOENT)))")
         XCTAssertFalse(FileManager.default.fileExists(atPath: dir.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("no-such-dir").path))
     }
@@ -110,10 +108,8 @@ final class PrivateDirCheckTests: XCTestCase {
         let file = tmp.appendingPathComponent("plain.txt")
         try Data([0x61]).write(to: file)
         let dir = file.appendingPathComponent("private")
-        let why = CLI.ensurePrivateDir(dir)
-        XCTAssertNotNil(why)
-        XCTAssertEqual(why, "cannot check \(dir.path): Not a directory")
-        XCTAssertTrue(why!.hasPrefix("cannot check \(dir.path): "))
+        let why = try XCTUnwrap(CLI.ensurePrivateDir(dir))
+        XCTAssertEqual(why, "cannot check \(dir.path): \(String(cString: strerror(ENOTDIR)))")
         XCTAssertFalse(FileManager.default.fileExists(atPath: dir.path))
     }
 }
