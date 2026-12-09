@@ -1,6 +1,6 @@
 # Release runbook
 
-Everything below is a hand step for Ryan unless marked AGENT. Do them in order. Nothing in this repo pushes, tags, or creates remote things on its own.
+Everything below is a hand step for Ryan unless marked AGENT. Do them in order. Nothing in this repo pushes or tags on its own. Once Ryan pushes a tag, a workflow finishes the release with no further hand step: a `v*` tag runs `release.yml` (the GitHub Release and the tap commit), and an `mcp-v*` tag runs `npm-publish.yml` (the npm publish). A push to main that touches `site/**` also redeploys the docs site through `pages.yml`.
 
 ## Status: v0.5.0 shipped 2026-11-04
 
@@ -24,18 +24,30 @@ Ryan, 2026-11-28: "i want to use smaller bumps. 0.6.5". It was prepared as 0.6.1
 - Tap: https://github.com/all-caps-dev/homebrew-tap/blob/main/Formula/cheapshot.rb points at v0.6.5 with the real `sha256`, written by the tap job (tap commit `f53ef75`).
 - cheapshot-mcp 0.1.4 and plugin 0.1.4 went out after the binary, in one PR, in the order below. Plugin 0.1.4 delivers the hook and skill changes made after 0.1.3 (#42, #56, #61, #68) to users with a cached 0.1.3: Claude Code caches plugins by version.
 
+## v0.6.6 shipped 2026-11-30
+
+- Release: https://github.com/all-caps-dev/cheapshot/releases/tag/v0.6.6 , annotated tag at `16a59977` (#94 dated the CHANGELOG and marked the release a beta).
+- Tap: the tap job renders the whole formula from `packaging/homebrew/cheapshot.rb` on every final `v*` tag (not a prerelease), so v0.6.6 was the first release to carry `depends_on "jq"`; the job fails instead of moving the tap down or past a version it cannot read.
+- Ships with plugin 0.1.5 (the hook gained `--session` and the Vision timeout message); cheapshot-mcp stays at 0.1.4.
+
+## v0.7.0 shipped 2026-12-08
+
+- Release: https://github.com/all-caps-dev/cheapshot/releases/tag/v0.7.0 , annotated tag at `14aabec8` (#240 dated the CHANGELOG).
+- Order (CHE-328): cheapshot-mcp 0.1.5 was tagged and published first (`mcp-v0.1.5`), then the binary was tagged, and only then plugin 0.1.6 merged on main. Plugin 0.1.6 brings the 30 s hook, which refuses cold reads from 0.6.6 because that binary has no `cheapshot warm`, so keep the gap from the plugin merge to the Homebrew formula short.
+- Tap: the tap job renders the formula from `packaging/homebrew/cheapshot.rb` on the `v*` tag, as for v0.6.6.
+
 ## Binary release order (every v* tag)
 
-1. On main, change `## X.Y.Z (unreleased)` in `CHANGELOG.md` to the UTC date the tag will carry, in a one-line PR, and merge it. Nothing checks this date against the tag, so tag the same UTC day.
+1. On main, set `cheapshotBaseVersion` in `Sources/CheapshotCore/Version.swift` to X.Y.Z and the expected value in `testVersionConstant` (`Tests/CheapshotCoreTests/VersionTests.swift`) to the same number, and merge that (#93 for 0.6.6, #232 for 0.7.0). Then change `## X.Y.Z (unreleased)` in `CHANGELOG.md` to the UTC date the tag will carry, in a one-line PR, and merge it (#94, #240). The release workflow builds whatever `cheapshotBaseVersion` holds and nothing compares it to the tag, and nothing checks the CHANGELOG date against the tag, so both must be on main before the tag, and the tag must carry the same UTC day.
 2. Tag the merge commit: `git tag -a vX.Y.Z -m "cheapshot X.Y.Z" && git push origin vX.Y.Z`.
-3. Verify: https://github.com/all-caps-dev/cheapshot/actions/workflows/release.yml goes green; the release has `cheapshot-vX.Y.Z-macos.zip` and its `.sha256`; https://github.com/all-caps-dev/homebrew-tap/blob/main/Formula/cheapshot.rb points at vX.Y.Z with a real `sha256` and matches `scripts/render-formula.sh vX.Y.Z <sha256>` (the tap job writes the whole formula from `packaging/homebrew/cheapshot.rb` since v0.6.6, and fails rather than move the tap to a lower version or past a tap version it cannot read); a prerelease tag such as vX.Y.Z-rc1 gets a GitHub release but never touches the tap, so brew users only ever get final versions; `brew upgrade cheapshot && cheapshot --version` reports X.Y.Z.
+3. The workflow builds with `make build check`; signing and notarization run only when the six Apple secrets are set, and the tap job only when `COMMITTER_TOKEN` is set. Verify: https://github.com/all-caps-dev/cheapshot/actions/workflows/release.yml goes green; the release has `cheapshot-vX.Y.Z-macos.zip` and its `.sha256`; https://github.com/all-caps-dev/homebrew-tap/blob/main/Formula/cheapshot.rb points at vX.Y.Z with a real `sha256` and matches `scripts/render-formula.sh vX.Y.Z <sha256>` (the tap job writes the whole formula from `packaging/homebrew/cheapshot.rb` since v0.6.6, and fails rather than move the tap to a lower version or past a tap version it cannot read); a prerelease tag such as vX.Y.Z-rc1 gets a GitHub release but never touches the tap, so brew users only ever get final versions; `brew upgrade cheapshot && cheapshot --version` reports X.Y.Z.
 
 ## cheapshot-mcp release order (every mcp-v* tag)
 
 `scripts/check-plugin.sh` (CI) requires `plugin/.mcp.json` to pin exactly the version in `mcp/package.json`, and a pin to a version npm does not have yet breaks the plugin's MCP server. So the bump and the pin cannot land on main separately, and neither can land before npm has the version. Used for 0.1.4 (Ryan's pick, 2026-11-29: "Tag the PR head, merge after npm"):
 
 1. One PR moves together: `mcp/package.json` and `mcp/package-lock.json`, the pin in `plugin/.mcp.json`, the plugin version in `plugin/.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` (when the hook or skill changed since the last plugin version), and the `cheapshot-mcp@X.Y.Z` snippets in `README.md`, `mcp/README.md` and `site/src/content/docs/mcp.md`.
-2. When CI is green on the PR head, check the branch still sits on the current main (`git fetch && git merge-base --is-ancestor origin/main <head sha>`; if not, rebase and wait for CI again), then tag that head commit, not main: `git tag -a mcp-vX.Y.Z -m "cheapshot-mcp X.Y.Z" <head sha> && git push origin mcp-vX.Y.Z`. `npm-publish.yml` checks only that the tag matches `mcp/package.json`, builds that commit and publishes with provenance.
+2. When CI is green on the PR head, check the branch still sits on the current main (`git fetch && git merge-base --is-ancestor origin/main <head sha>`; if not, rebase and wait for CI again), then tag that head commit, not main: `git tag -a mcp-vX.Y.Z -m "cheapshot-mcp X.Y.Z" <head sha> && git push origin mcp-vX.Y.Z`. `npm-publish.yml` checks that the tag matches `mcp/package.json`, runs `scripts/check-mcp.sh` (npm ci, npm test and a pack-content check), and publishes that commit with provenance and public access through OIDC trusted publishing, with no stored npm token. It needs npm 11.5.1 or later on a GitHub-hosted runner.
 3. Verify: https://github.com/all-caps-dev/cheapshot/actions/workflows/npm-publish.yml goes green and `npm view cheapshot-mcp version` prints X.Y.Z.
 4. Only then squash-merge the PR with `--match-head-commit <head sha>`. That flag guards the PR head, not the base, so first check again that `origin/main` has not moved past the branch's base (the same `merge-base --is-ancestor` check). If it has and `git diff <tag> origin/main -- mcp/` is not empty, npm's X.Y.Z would differ from main's source: stop, rebase and release a new version instead. When the base has not moved, the tag points at the branch commit and main gets a squash commit with the same tree. Do not push to the PR between the tag and the merge.
 

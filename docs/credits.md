@@ -7,6 +7,12 @@ Everything cheapshot stands on, with links. Add a line whenever a dependency, to
 - [Apple Vision](https://developer.apple.com/documentation/vision) for on-device text recognition (`VNRecognizeTextRequest`).
 - [PDFKit](https://developer.apple.com/documentation/pdfkit) for the PDF text lane.
 - [CryptoKit](https://developer.apple.com/documentation/cryptokit) for `source.sha256`.
+- [AppKit](https://developer.apple.com/documentation/appkit) on macOS for the clipboard, the image loader's fallback and the PDF text layer's fonts.
+- [CoreGraphics](https://developer.apple.com/documentation/coregraphics) for the image and PDF drawing paths.
+- [ImageIO](https://developer.apple.com/documentation/imageio) for reading and writing image files.
+- [UniformTypeIdentifiers](https://developer.apple.com/documentation/uniformtypeidentifiers) for the image type checks.
+- [UIKit](https://developer.apple.com/documentation/uikit) in the iOS build of the core library (the iOS core CI job), where it stands in for AppKit's fonts in the PDF text lane.
+- [zlib](https://zlib.net/) by Jean-loup Gailly and Mark Adler for the PNG pixel stream in redaction: strict inflate, re-deflate and CRC-32. The system copy, not linked in `Package.swift`.
 - [FFmpeg](https://ffmpeg.org/) for scene detection in `--video` (`select`, `mpdecimate`, `metadata`, `-fps_mode vfr`).
 - [Swift](https://www.swift.org/) and [Swift Package Manager](https://www.swift.org/documentation/package-manager/).
 - [XCTest](https://developer.apple.com/documentation/xctest).
@@ -32,6 +38,8 @@ Everything cheapshot stands on, with links. Add a line whenever a dependency, to
 
 - [@modelcontextprotocol/sdk](https://www.npmjs.com/package/@modelcontextprotocol/sdk), the server and stdio transport behind `cheapshot-mcp`.
 - [zod](https://zod.dev/) for the tool argument schemas.
+- [Node.js](https://nodejs.org/) 22 or later, the server's runtime floor (`engines.node`).
+- [typescript](https://www.typescriptlang.org/) and [@types/node](https://www.npmjs.com/package/@types/node) for the build.
 
 ## Distribution
 

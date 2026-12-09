@@ -49,18 +49,41 @@ jobs:
     # A hung test or build must not hold the runner for the 6-hour default (CHE-135). The two
     # slowest suites run in the test-slow jobs below (CHE-226): with them, this job took 51 of its 60
     # minutes on main (c890474).
-    timeout-minutes: 60
+    timeout-minutes: 90
+    # One Vision-heavy test step at a time on a self-hosted Mac (CHE-730): the mini's three runners
+    # ran this job and the test-slow jobs at once, and Vision under that load failed OCR reads in
+    # tests the diff never touched. The swift test step here and run-slow-suite.sh in the test-slow
+    # jobs run under scripts/vision-lock.sh, which takes the lock file that CHEAPSHOT_VISION_LOCK names
+    # in those steps' env (step level: the runner context is not allowed in job env). Empty on
+    # GitHub's hosted runners (one job per machine), so the lock does nothing there. Builds stay
+    # outside the lock: this assumes the failures come from parallel Vision clients, not from the
+    # machine's CPU (if flakes come back while builds overlap a locked step, lock the builds too).
+    # The wait counts toward timeout-minutes. flock(2) has no queue order, so vision-lock.sh caps the
+    # wait (lockf -t): CHEAPSHOT_VISION_LOCK_WAIT seconds, default 2400 (40 min), after which the step
+    # fails with exit 75. Typically a job waits for the test steps on the other two runners, each at
+    # most this job's 16 minutes on the mini (test-slow-mask 11, redact 3, banding 2 at 8146e12). A job
+    # can keep losing the lock while PRs are queued, so the limit here went from 60 to 90 and this
+    # job's wait to 4200 s (90 min less the run and the build); the test-slow jobs' limit went from
+    # 45 to 60 (the most check-workflows.sh allows them) and they keep the 40-minute default.
+    # scripts/check-workflows.sh keeps the four jobs the same.
     steps:
       - uses: actions/checkout@v4
       - name: Swift version
         run: swift --version
+      # Compile the tests before taking the Vision lock (CHE-730), so runners build at the same time
+      # and hold the lock only while tests run; the swift test that follows reuses the build.
+      - name: Build tests
+        run: swift build --build-tests
       # Every test except the suites the test-slow jobs run; scripts/check-workflows.sh keeps this
       # skip list and those jobs the same, so no suite drops out of CI or runs twice. The log feeds
       # the floors step below. shell: bash runs with pipefail, so a failing swift test still fails
       # the step through tee.
       - name: Tests
         shell: bash
-        run: swift test --skip 'CheapshotCoreTests\.(OCRBandingTests|MaskDifferentialTests|RedactLargePageTests)/' 2>&1 | tee "$RUNNER_TEMP/swift-test.log"
+        env:
+          CHEAPSHOT_VISION_LOCK: ${{ runner.environment == 'self-hosted' && '/Users/Shared/cheapshot-vision.lock' || '' }}
+          CHEAPSHOT_VISION_LOCK_WAIT: '4200'
+        run: scripts/vision-lock.sh swift test --skip 'CheapshotCoreTests\.(OCRBandingTests|MaskDifferentialTests|RedactLargePageTests)/' 2>&1 | tee "$RUNNER_TEMP/swift-test.log"
       # Per-suite floors for the redact engine's portable tests (CHE-136): plain `swift test` stays
       # green when a redact suite is deleted or renamed; this step does not. It reads the Tests
       # step's log instead of running the 11 suites a second time (about 16 minutes on macos-latest).
@@ -105,24 +128,34 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
     runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.MACOS_RUNNER || '"macos-latest"') }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Swift version
         run: swift --version
+      # Outside the Vision lock, as in test-core (CHE-730).
+      - name: Build tests
+        run: swift build --build-tests
       - name: OCRBandingTests
+        env:
+          CHEAPSHOT_VISION_LOCK: ${{ runner.environment == 'self-hosted' && '/Users/Shared/cheapshot-vision.lock' || '' }}
         run: scripts/run-slow-suite.sh OCRBandingTests
 
   test-slow-mask:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
     runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.MACOS_RUNNER || '"macos-latest"') }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Swift version
         run: swift --version
+      # Outside the Vision lock, as in test-core (CHE-730).
+      - name: Build tests
+        run: swift build --build-tests
       - name: MaskDifferentialTests
+        env:
+          CHEAPSHOT_VISION_LOCK: ${{ runner.environment == 'self-hosted' && '/Users/Shared/cheapshot-vision.lock' || '' }}
         run: scripts/run-slow-suite.sh MaskDifferentialTests
 
   # The large-page Redact.image test (PR #185): about 18 minutes on GitHub's runner Vision, which
@@ -131,12 +164,17 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
     runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.MACOS_RUNNER || '"macos-latest"') }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Swift version
         run: swift --version
+      # Outside the Vision lock, as in test-core (CHE-730).
+      - name: Build tests
+        run: swift build --build-tests
       - name: RedactLargePageTests
+        env:
+          CHEAPSHOT_VISION_LOCK: ${{ runner.environment == 'self-hosted' && '/Users/Shared/cheapshot-vision.lock' || '' }}
         run: scripts/run-slow-suite.sh RedactLargePageTests
 
   # The only end-to-end proof of mask plus the plugin's Read hook plus the metadata strip, run on

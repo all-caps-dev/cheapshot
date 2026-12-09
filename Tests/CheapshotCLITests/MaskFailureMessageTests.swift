@@ -1,0 +1,56 @@
+// Swift. Tests for the first failures of `cheapshot mask`: a missing file, a PDF handed to it,
+// and an image it cannot decode. Items 1, 2 and 3 under "Not covered" in
+// docs/analysis/test-gaps-cli-options.md: each asserts the exit code and the message, which no
+// other test pinned. Fixtures are written here, synthetic, and never need Vision.
+import XCTest
+@testable import CheapshotCLI
+
+final class MaskFailureMessageTests: XCTestCase {
+    var tmp: URL!
+
+    override func setUpWithError() throws {
+        tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("cheapshot-mask-fail-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+    }
+    override func tearDownWithError() throws { try? FileManager.default.removeItem(at: tmp) }
+
+    /// Runs the CLI with every side effect (ledger, allow file, scratch copies) kept in tmp.
+    func run(_ args: [String]) async -> (code: Int32, out: String, err: String) {
+        final class Box { var out = "", err = "" }
+        let box = Box()
+        let env = ["CHEAPSHOT_HOME": tmp.path, "TMPDIR": tmp.path]
+        let io = CLIIO(out: { box.out += $0 }, err: { box.err += $0 }, readStdin: { "" },
+                       environment: env, home: tmp.path, isInteractive: false)
+        let code = await CLI.run(arguments: args, io: io)
+        return (code, box.out, box.err)
+    }
+
+    func testMaskMissingFileExits1WithNoSuchFile() async {
+        let missing = tmp.appendingPathComponent("does-not-exist.png").path
+        let r = await run(["mask", missing])
+        XCTAssertEqual(r.code, 1, r.err)
+        XCTAssertEqual(r.err, "cheapshot: no such file \(missing)\n")
+        XCTAssertEqual(r.out, "", "a failure must not claim a masked copy")
+    }
+
+    func testMaskPDFExits1WithNotAnImageMessage() async throws {
+        // The PDF guard is by extension and runs before any decode, so a minimal synthetic
+        // PDF-shaped file is enough to reach the branch.
+        let pdf = tmp.appendingPathComponent("document.pdf")
+        try Data("%PDF-1.4\n%%EOF\n".utf8).write(to: pdf)
+        let r = await run(["mask", pdf.path])
+        XCTAssertEqual(r.code, 1, r.err)
+        XCTAssertEqual(r.err, "cheapshot: mask works on images, not PDFs: \(pdf.path)\n")
+        XCTAssertEqual(r.out, "", "a failure must not claim a masked copy")
+    }
+
+    func testMaskUndecodableImageExits1WithCannotReadImage() async throws {
+        // A text file with an image extension: the file exists, is not a PDF, and does not decode.
+        let bogus = tmp.appendingPathComponent("not-really.png")
+        try Data("this is text, not a PNG\n".utf8).write(to: bogus)
+        let r = await run(["mask", bogus.path])
+        XCTAssertEqual(r.code, 1, r.err)
+        XCTAssertEqual(r.err, "cheapshot: cannot read image \(bogus.path)\n")
+        XCTAssertEqual(r.out, "", "a failure must not claim a masked copy")
+    }
+}

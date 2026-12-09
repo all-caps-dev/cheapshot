@@ -13,6 +13,13 @@
 // (`OCR.warmBudget`, built-in image only), then waits up to 120 s for any request an earlier test
 // abandoned, as OCRBandingTests' setUp does, so each test starts on a free gate. A warm-up that
 // fails is not a test failure: the tests then run and fail with their own errors.
+//
+// After a 120 s wait times out, later setUps stop waiting while the gate stays stuck (CHE-738),
+// as CheapshotCoreTests/VisionWarmUp.swift does. Without that, one wedged request cost every later
+// test class's tests 240 s each in setUp: on PR #264's test-core run 48186555023 a request
+// abandoned at 23:47Z (2026-12-08) made 8 PipelineParityTests take 240 s each, one that passed
+// among them, and the 106 tests after RedactCommandTests would have waited about 7 hours, so the
+// job hit its 90-minute limit with xctest asleep at 0% CPU.
 import Foundation
 @testable import CheapshotCore
 
@@ -24,7 +31,9 @@ enum VisionWarmUp {
             try WarmUp.run()
             print(String(format: "VisionWarmUp: Vision warmed in %.1f s", Date().timeIntervalSince(t0)))
         } catch {
-            print(String(format: "VisionWarmUp: warm-up failed after %.1f s: \(error)", Date().timeIntervalSince(t0)))
+            // The error text stays out of the format string: a % in it would read a missing argument.
+            let secs = String(format: "%.1f", Date().timeIntervalSince(t0))
+            print("VisionWarmUp: warm-up failed after \(secs) s: \(error)")
         }
     }()
 
@@ -35,9 +44,18 @@ enum VisionWarmUp {
         waitForFreeGate()  // a warm-up that outran its own budget leaves its request behind
     }
 
+    /// Set once a wait times out: while the gate stays stuck, later setUps skip the wait and their
+    /// tests fail at once with the gate's own error, not after 240 s each. Cleared as soon as the
+    /// gate is seen free, so a request abandoned later still gets its wait.
+    /// Test setUp runs on one thread, so the plain flag is safe.
+    nonisolated(unsafe) private static var gaveUp = false
+
     private static func waitForFreeGate() {
+        if VisionGate.shared.stuck == 0 { gaveUp = false; return }
+        guard !gaveUp else { return }
         let t0 = Date()
-        while VisionGate.shared.stuck > 0 && Date().timeIntervalSince(t0) < 120 {
+        while VisionGate.shared.stuck > 0 {
+            if Date().timeIntervalSince(t0) >= 120 { gaveUp = true; return }
             Thread.sleep(forTimeInterval: 0.5)
         }
     }
