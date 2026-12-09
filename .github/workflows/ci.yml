@@ -58,11 +58,13 @@ jobs:
     # GitHub's hosted runners (one job per machine), so the lock does nothing there. Builds stay
     # outside the lock: this assumes the failures come from parallel Vision clients, not from the
     # machine's CPU (if flakes come back while builds overlap a locked step, lock the builds too).
-    # The wait counts toward timeout-minutes. flock(2) has no queue order, so the wait has no hard
-    # bound; typically a job waits for the test steps on the other two runners, each at most this
-    # job's 16 minutes on the mini (test-slow-mask 11, redact 3, banding 2 at 8146e12). A job can
-    # keep losing the lock while PRs are queued, so the limit here went from 60 to 90 and the
-    # test-slow jobs' from 45 to 60 (the most check-workflows.sh allows them).
+    # The wait counts toward timeout-minutes. flock(2) has no queue order, so vision-lock.sh caps the
+    # wait (lockf -t): CHEAPSHOT_VISION_LOCK_WAIT seconds, default 2400 (40 min), after which the step
+    # fails with exit 75. Typically a job waits for the test steps on the other two runners, each at
+    # most this job's 16 minutes on the mini (test-slow-mask 11, redact 3, banding 2 at 8146e12). A job
+    # can keep losing the lock while PRs are queued, so the limit here went from 60 to 90 and this
+    # job's wait to 4200 s (90 min less the run and the build); the test-slow jobs' limit went from
+    # 45 to 60 (the most check-workflows.sh allows them) and they keep the 40-minute default.
     # scripts/check-workflows.sh keeps the four jobs the same.
     steps:
       - uses: actions/checkout@v4
@@ -80,6 +82,7 @@ jobs:
         shell: bash
         env:
           CHEAPSHOT_VISION_LOCK: ${{ runner.environment == 'self-hosted' && '/Users/Shared/cheapshot-vision.lock' || '' }}
+          CHEAPSHOT_VISION_LOCK_WAIT: '4200'
         run: scripts/vision-lock.sh swift test --skip 'CheapshotCoreTests\.(OCRBandingTests|MaskDifferentialTests|RedactLargePageTests)/' 2>&1 | tee "$RUNNER_TEMP/swift-test.log"
       # Per-suite floors for the redact engine's portable tests (CHE-136): plain `swift test` stays
       # green when a redact suite is deleted or renamed; this step does not. It reads the Tests
