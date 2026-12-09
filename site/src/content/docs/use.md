@@ -138,8 +138,9 @@ Every token figure here counts at the high tier by default: an image costs
 `ceil(width / 28) x ceil(height / 28)` tokens after Claude's downscale, up to
 4,784 tokens on Claude 4.7 and later models. `CHEAPSHOT_IMAGE_TIER=standard`
 counts at the older tier instead, up to 1,568 tokens on Claude 4.6 and earlier.
-Any other value prints one warning line on stderr and falls back to counting at
-high.
+The accepted values are `high` (the default) and `standard`, in any case; unset
+or empty counts at high. Any other value prints one warning line on stderr and
+falls back to counting at high.
 
 ### JSON output
 

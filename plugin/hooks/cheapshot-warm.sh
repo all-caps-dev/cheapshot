@@ -31,7 +31,8 @@
 #   the run sleeps 2 s and tries `cheapshot warm` once more, but only when the first try took
 #   under 20 s: 20 + 2 + 60 s (one slow try, the pause, one warmBudget try) stays under the 90 s
 #   warm_stale the Read hook waits on, so a try that exits 3 after 20 s or more is not retried.
-#   A second exit 3 removes the stamp; a pass keeps it. No fallback read follows an exit 3. Any
+#   A second exit 3 removes the stamp (only while it still holds this run's epoch, so a later
+#   run's stamp is never dropped); a pass keeps it. No fallback read follows an exit 3. Any
 #   other failure means a binary older than `warm` ("no such file warm", exit 1, decided by exit
 #   status, not by its text), and the run falls back to `cheapshot --json --no-ledger <png>` under
 #   that binary's 25 s budget. It runs from inside the 0700 folder, so an older binary's "warm"
@@ -100,11 +101,15 @@ esac
       3)
         # CHE-364: a cold start often fails once then passes, so retry once after 2 s, but only
         # when the first try took under 20 s (20 + 2 + 60 stays inside warm_stale, 90 s).
-        if [ $(( $(date +%s) - t0 )) -lt 20 ]; then
+        # A negative time (the clock stepped back) is not retried either.
+        d=$(( $(date +%s) - t0 ))
+        if [ "$d" -ge 0 ] && [ "$d" -lt 20 ]; then
           sleep 2
           cheapshot warm; rc=$?
         fi
-        [ "$rc" = 0 ] || rm -f "$1/warm.stamp" ;;
+        # Remove the stamp only while it still holds the epoch this run wrote: a run that went long
+        # may see a later prompt start its own warm-up and rewrite it, and that one is not ours.
+        [ "$rc" = 0 ] || { [ "$(cat "$1/warm.stamp" 2>/dev/null)" = "$3" ] && rm -f "$1/warm.stamp"; } ;;
       *) cheapshot --json --no-ledger "$2" || rm -f "$1/warm.stamp" ;;
     esac
     [ "$(cat "$1/warm.pid" 2>/dev/null)" = "$$ $3" ] && rm -f "$1/warm.pid"

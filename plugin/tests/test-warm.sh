@@ -271,12 +271,19 @@ settle
 
 # 19b. warm exit 3 then 0: retried. The first `warm` exits 3 fast, the hook sleeps 2 s and tries
 # once more, the second try passes, so the stamp is kept. Two calls, both `warm`, no fallback read.
+# The stamp is checked only once the run has ended (warm.pid gone), and the run must take the
+# 2 s pause, so a retry with no pause fails here.
 fresh
+pidf="$(dirname "$stamp")/warm.pid"
+t0=$(date +%s)
 BIN="$ROOT/retry" run prompt "$(prompt "x")"
-await_calls 2; settle
+await_calls 2
+i=0; while [ -e "$pidf" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+el=$(( $(date +%s) - t0 ))
 [ "$(calls)" = 2 ] && [ "$(sed -n 1p "$FAKE_LOG")" = warm ] && [ "$(sed -n 2p "$FAKE_LOG")" = warm ] \
   && pass "warm exit 3 then 0: retried" || fail "warm exit 3 then 0: retried ($(calls) calls: $(cat "$FAKE_LOG"))"
-[ -s "$stamp" ] && pass "warm exit 3 then 0: stamp kept" || fail "warm exit 3 then 0: stamp kept"
+[ "$el" -ge 2 ] && pass "warm exit 3 then 0: paused 2 s before the retry" || fail "warm exit 3 then 0: paused 2 s before the retry (run took ${el} s)"
+[ ! -e "$pidf" ] && [ -s "$stamp" ] && pass "warm exit 3 then 0: stamp kept" || fail "warm exit 3 then 0: stamp kept"
 
 # 19c. a try that exits 3 after 20 s or more is not retried: one call, stamp removed. The 2 s pause
 # and a second 60 s try would push the run toward the 90 s warm_stale the Read hook waits on. The
@@ -290,6 +297,18 @@ await_calls 1
 i=0; while [ -e "$pidf" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
 [ "$(calls)" = 1 ] && pass "warm exit 3 after 20 s: not retried" || fail "warm exit 3 after 20 s: not retried ($(calls) calls: $(cat "$FAKE_LOG"))"
 [ ! -e "$stamp" ] && pass "warm exit 3 after 20 s: stamp removed" || fail "warm exit 3 after 20 s: stamp removed"
+
+# 19d. a later run's stamp is not removed: both tries exit 3, but during the 2 s pause a later
+# prompt's warm-up (simulated) rewrites the stamp, so the failed run leaves that stamp alone.
+fresh
+pidf="$(dirname "$stamp")/warm.pid"
+BIN="$ROOT/new" run prompt "$(prompt "x")" WARM_EXIT=3
+await_calls 1
+later=$(( $(cat "$stamp") + 1 ))
+echo "$later" > "$stamp"
+i=0; while [ -e "$pidf" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+[ "$(calls)" = 2 ] && [ ! -e "$pidf" ] && [ "$(cat "$stamp" 2>/dev/null)" = "$later" ] \
+  && pass "warm exit 3 both tries: a later run's stamp is kept" || fail "warm exit 3 both tries: a later run's stamp is kept ($(calls) calls, stamp $(cat "$stamp" 2>/dev/null))"
 
 # 20. the pid file: "<pid> <start epoch>" of a live process while the warm-up runs, gone after
 fresh
