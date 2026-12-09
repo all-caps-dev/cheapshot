@@ -88,6 +88,8 @@ final class LedgerSessionRowTests: XCTestCase {
         XCTAssertEqual(Ledger.sessionLabel("my session"), "my session", "an inner ASCII space stays bare")
         XCTAssertEqual(Ledger.sessionLabel("\"TOTAL\""), "\"\"TOTAL\"\"")
         XCTAssertEqual(Ledger.sessionLabel("\"x"), "\"\"x\"")
+        // A quote after leading padding counts too (pre-push review of the #263 rebase).
+        XCTAssertEqual(Ledger.sessionLabel(" \"TOTAL\""), "\" \"TOTAL\"\"")
         XCTAssertEqual(Ledger.sessionLabel("x\"y"), "x\"y", "a quote inside an ordinary id is left alone")
     }
 

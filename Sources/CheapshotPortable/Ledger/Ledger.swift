@@ -519,7 +519,7 @@ public struct Ledger {
         // ASCII space is allowed: the ends are trimmed, so it cannot make either reserved name.
         let name = label.trimmingCharacters(in: .whitespacesAndNewlines)
         let lookalike = name.unicodeScalars.contains { !(0x20...0x7E).contains($0.value) }
-        let quote = name == "TOTAL" || name == "(untagged)" || label.hasPrefix("\"") || lookalike
+        let quote = name == "TOTAL" || name == "(untagged)" || name.hasPrefix("\"") || lookalike
         return quote ? "\"\(label)\"" : label
     }
 
