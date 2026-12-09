@@ -1,6 +1,6 @@
 # Site MCP page against the server source (CHE-753)
 
-Read-only docs check at origin/main df614ee7. Compared `site/src/content/docs/mcp.md` (186 lines) with `mcp/src/server.ts` (319 lines), `mcp/src/args.ts` (153 lines), `mcp/src/run.ts` (217 lines), `mcp/package.json` and `plugin/.mcp.json`. The page was not edited; this file is the only output. Shape follows `docs/analysis/docs-check-mcp-readme.md`, which covers `mcp/README.md` only.
+Read-only docs check built at df614ee7; every file:line is anchored at 2fa5326, the branch base. Compared `site/src/content/docs/mcp.md` (186 lines) with `mcp/src/server.ts` (319 lines), `mcp/src/args.ts` (153 lines), `mcp/src/run.ts` (217 lines), `mcp/package.json` and `plugin/.mcp.json`. The page was not edited; this file is the only output. Shape follows `docs/analysis/docs-check-mcp-readme.md`, which covers `mcp/README.md` only.
 
 ## Summary
 
@@ -8,7 +8,7 @@ The page's user contract holds against the code. The three tools and one resourc
 
 Seven mismatches are listed below, all low severity. Three are wording points the README check already found there (the `paths`/`newest` pair, the absolute-path claim, the unqualified `--via mcp` tag). One is a real code gap: the page cap for explicit paths is best effort when the probe prints no JSON (server.ts:202-203). One is an older-binary case the page does not qualify (`by_session` errors on a binary without the flag), one is a limit the Limits list leaves out (the 64 MB output cap, run.ts:10, run.ts:208), and one is the intro's "identical to the CLI's", which `--all-rules` and the `--via`/`--session` tags make inexact (args.ts:108).
 
-Review pass (Claude, 2026-12-09): every citation checked at df614ee7. Moved the build's `--no-text-files` mismatch to Matches item 22 (the argv gap is real, but the binary refuses `--pages` on any non-PDF input, Sources/CheapshotCLI/Runner.swift:648-651, so no text file can be read); softened the absolute-paths item (a stated contract, not an enforcement claim); dropped the probe from the `--via` item (it writes no line to tag); added the "identical to the CLI's" mismatch; fixed the run.ts line count; qualified Matches item 7.
+Review pass (Claude, 2026-12-09): every citation checked at df614ee7, then re-anchored to 2fa5326. Moved the build's `--no-text-files` mismatch to Matches item 22 (the argv gap is real, but the binary refuses `--pages` on any non-PDF input, Sources/CheapshotCLI/Runner.swift:648-651, so no text file can be read); softened the absolute-paths item (a stated contract, not an enforcement claim); dropped the probe from the `--via` item (it writes no line to tag); added the "identical to the CLI's" mismatch; fixed the run.ts line count; qualified Matches item 7.
 
 Three groups of statements are outside the five listed sources and were not judged: the per-host config shapes (Cline's extra keys, Codex's toml, OpenCode's jsonc, pi's `toolExposure`, omp paths, site/src/content/docs/mcp.md:49-109), the version-history claims for cheapshot-mcp 0.1.3 and 0.1.4 (site/src/content/docs/mcp.md:152-153; package.json:3 shows only the current 0.1.5), and the binary-side `CHEAPSHOT_RULES` behaviour (missing or broken named file, default file, 0.6.0 floor; site/src/content/docs/mcp.md:153).
 

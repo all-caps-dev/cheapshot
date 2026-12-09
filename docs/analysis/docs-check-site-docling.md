@@ -1,6 +1,6 @@
 # Docling site page against the script (CHE-754)
 
-Read-only docs check at origin/main df614ee7. Compared `site/src/content/docs/docling.md` (103 lines) with `scripts/docling-save` (122 lines) and `scripts/check-docling-save.sh` (56 lines), the two files the task names. Two support reads outside them: `Sources/CheapshotCore/PDF/PDFSource.swift:111` for the page marker format and `Sources/CheapshotCore/Pipeline/Pipeline.swift:623` for redaction before output. No file except this one was changed. Check ran 2026-12-09T06:19Z.
+Read-only docs check built at df614ee7; every file:line is anchored at 2fa5326, the branch base. Compared `site/src/content/docs/docling.md` (103 lines) with `scripts/docling-save` (122 lines) and `scripts/check-docling-save.sh` (56 lines), the two files the task names. Two support reads outside them: `Sources/CheapshotCore/PDF/PDFSource.swift:111` for the page marker format and `Sources/CheapshotCore/Pipeline/Pipeline.swift:623` for redaction before output. No file except this one was changed. Check ran 2026-12-09T06:19Z.
 
 ## Summary
 
