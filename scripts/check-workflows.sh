@@ -104,8 +104,9 @@ ruby -ryaml -e '
     bad << "test-core: the swift test step needs shell: bash (pipefail through tee)" unless tcs[ti]["shell"] == "bash"
     bad << "test-core: the swift test step must end 2>&1 | tee \"$RUNNER_TEMP/swift-test.log\"" unless tcs[ti]["run"].to_s.strip.end_with?(" 2>&1 | tee \"$RUNNER_TEMP/swift-test.log\"")
   end
+  # Up to 90 since CHE-730: the job may wait for the Vision lock behind the test steps on two other runners.
   t = y.dig("jobs", "test-core", "timeout-minutes")
-  bad << "test-core: needs timeout-minutes, a whole number from 1 to 60" unless t.is_a?(Integer) && t >= 1 && t <= 60
+  bad << "test-core: needs timeout-minutes, a whole number from 1 to 90" unless t.is_a?(Integer) && t >= 1 && t <= 90
   others = Dir.glob("Tests/**/*.swift").reject { |f| f.start_with?("Tests/CheapshotPortableTests/") }
   Dir.children("scripts/test-floors/redact-portable").reject { |f| f.start_with?(".") }.each do |suite|
     dup = others.select { |f| File.read(f, encoding: "UTF-8").scrub.match?(/\bclass\s+#{Regexp.escape(suite)}\b/) }
@@ -167,15 +168,34 @@ ruby -ryaml -e '
   end
   fs = (y.dig("jobs", "test-core", "steps") || []).select { |st| st["run"].to_s.include?("scripts/check-formula.sh") }
   bad << "test-core: the scripts/check-formula.sh step must set CHEAPSHOT_BREW_STYLE_OPTIONAL: #{opt}" unless fs.size == 1 && fs[0].dig("env", "CHEAPSHOT_BREW_STYLE_OPTIONAL") == opt
+  # CHE-730: test-core\x27s swift test step and each test-slow run-slow-suite.sh step name the Vision
+  # lock for scripts/vision-lock.sh in step env (the runner context is not allowed in job env), set
+  # only on a self-hosted runner, so those steps run one at a time on the mini. run-slow-suite.sh
+  # takes it for the test-slow jobs; the skip check below wants test-core\x27s vision-lock.sh prefix.
+  vl = "${{ runner.environment == \x27self-hosted\x27 && \x27/Users/Shared/cheapshot-vision.lock\x27 || \x27\x27 }}"
+  (["test-core"] + jobs.keys).each do |name|
+    j = y.dig("jobs", name) || {}
+    bad << "#{name}: CHEAPSHOT_VISION_LOCK: set it on steps only, not job-wide (runner context)" if (j["env"] || {}).key?("CHEAPSHOT_VISION_LOCK")
+    want = name == "test-core" ? "swift test" : "run-slow-suite.sh"
+    st = (j["steps"] || []).select { |s| s["run"].to_s.include?(want) }
+    bad << "#{name}: the #{want} step needs env CHEAPSHOT_VISION_LOCK: #{vl} (CHE-730)" unless st.size == 1 && st[0].dig("env", "CHEAPSHOT_VISION_LOCK") == vl
+  end
+  # Comment lines do not count, and the wrapper must stay executable: the steps run it by path.
+  rs = File.readlines("scripts/run-slow-suite.sh").reject { |l| l.lstrip.start_with?("#") }.join
+  bad << "run-slow-suite.sh must run swift test through scripts/vision-lock.sh (CHE-730)" unless rs.include?("scripts/vision-lock.sh swift test")
+  bad << "scripts/vision-lock.sh must be executable (CHE-730)" unless File.executable?("scripts/vision-lock.sh")
+  # A waiter must give up (lockf -t): the waiter of a cancelled job can outlive it (CHE-730).
+  vw = File.readlines("scripts/vision-lock.sh").reject { |l| l.lstrip.start_with?("#") }.join
+  bad << "scripts/vision-lock.sh must bound the wait with lockf -t (CHE-730)" unless vw.include?("/usr/bin/lockf -k -t ")
   files = Dir.glob("scripts/test-floors/slow/*").map { |f| File.basename(f) }
   bad << "test-slow-*: no job for floor files #{(files - suites).sort.join(", ")} in scripts/test-floors/slow" unless (files - suites).empty?
   unless suites.empty?
     # The same set in any order: the skip alternation need not follow the job order.
     # The tee saves the log check-redact-portable-tests.sh --log reads; shell: bash adds pipefail,
     # without which the exit status of tee would hide a failing swift test.
-    skip = "swift test --skip \x27CheapshotCoreTests\\.(#{suites.join("|")})/\x27 2>&1 | tee \"$RUNNER_TEMP/swift-test.log\""
+    skip = "scripts/vision-lock.sh swift test --skip \x27CheapshotCoreTests\\.(#{suites.join("|")})/\x27 2>&1 | tee \"$RUNNER_TEMP/swift-test.log\""
     tr = (y.dig("jobs", "test-core", "steps") || []).select { |s| s["run"].to_s.include?("swift test") }
-    sm = tr.size == 1 && tr[0]["run"].to_s.strip.match(/\Aswift test --skip \x27CheapshotCoreTests\\\.\(([A-Za-z0-9_|]+)\)\/\x27 2>&1 \| tee "\$RUNNER_TEMP\/swift-test\.log"\z/)
+    sm = tr.size == 1 && tr[0]["run"].to_s.strip.match(/\Ascripts\/vision-lock\.sh swift test --skip \x27CheapshotCoreTests\\\.\(([A-Za-z0-9_|]+)\)\/\x27 2>&1 \| tee "\$RUNNER_TEMP\/swift-test\.log"\z/)
     bad << "test-core: needs exactly one swift test step, and it must skip the test-slow suites: #{skip}" unless sm && sm[1].split("|").sort == suites.sort
     bad << "test-core: the swift test step needs shell: bash (pipefail through tee)" unless tr.size == 1 && tr[0]["shell"] == "bash"
   end
