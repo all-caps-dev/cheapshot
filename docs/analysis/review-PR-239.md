@@ -1,13 +1,13 @@
 # Advisory review: PR #239, eight early site, release, CI and leak-fix advisory reviews
 
 Reviewed commit: `8561f58bafbe3973c9894f837686eca47b8e413e`, "docs: advisory reviews of early site, release, CI and leak-fix PRs (8 reviews) (#239)", merged 2026-12-07.
-Current tree: origin/main `df614ee7`. This doc re-checked the eight files PR #239 added against that tree. Scope: advisory only, read-only, it changes no source under review. No build was run. Line numbers in the last column are the current-tree lines the original cites resolve to at `df614ee7`.
+Current tree: this branch's base, origin/main `2fa5326` (#256, #258, #259, #260 and #261 on top of `df614ee7`; none of them moved a line cited here). This doc re-checked the eight files PR #239 added against that tree. Scope: advisory only, read-only, it changes no source under review. No build was run. Line numbers in the last column are the current-tree lines the original cites resolve to at `2fa5326`.
 
 ## Summary
 
 PR #239 lands eight standalone advisory reviews in `docs/analysis/`: one each for PRs #5, #7, #8, #9, #13, #17, #228, plus a combined review of the small site and docs set (#10, #11, #12, #14, #24, #70). They are prose only; no Swift, shell, workflow or fixture is touched by the PR, so the "never hide less than main" rule is satisfied by construction.
 
-The eight were written against origin/main `e5a2ec19`. This spot check re-runs their `file:line` claims against `df614ee7`. Most hold exactly. The drift is in `review-PR-8.md`: 81e0e645 (#235) added three lines near the top of the `Makefile` (the `NOTARY_PROFILE` comment, its assignment and a blank line, now `:12-14`, after the `.NOTPARALLEL` block at `:8-10`), so Makefile lines `:11-41` sit 3 lower; the same commit's `sign` target (now `:45-51`) pushes lines from `:42` on 10 lower. That doc cites the reviewed commit `50d8f26f` unless it says current tree, so its `Version.swift:8` "0.5.0" is still a true statement about that commit (the same line now reads "0.7.0"); its one current-tree claim that went stale is "the same Makefile recipe at `Makefile:18-31`" (now `:21-34`). One citation in `review-PR-13.md` (the "What redaction does not promise" heading at `redaction.md:219`) still matches. No citation that this check could resolve turned out wrong on the line it names.
+The eight were written against origin/main `e5a2ec19`. This spot check re-runs their `file:line` claims against `2fa5326`. Most hold exactly. The drift is in `review-PR-8.md`: 81e0e645 (#235) added three lines near the top of the `Makefile` (the `NOTARY_PROFILE` comment, its assignment and a blank line, now `:12-14`, after the `.NOTPARALLEL` block at `:8-10`), so Makefile lines `:11-41` sit 3 lower; the same commit's `sign` target (now `:45-51`) pushes lines from `:42` on 10 lower. That doc cites the reviewed commit `50d8f26f` unless it says current tree, so its `Version.swift:8` "0.5.0" is still a true statement about that commit (the same line now reads "0.7.0"); its one current-tree claim that went stale is "the same Makefile recipe at `Makefile:18-31`" (now `:21-34`). One citation in `review-PR-13.md` (the "What redaction does not promise" heading at `redaction.md:219`) still matches. No citation that this check could resolve turned out wrong on the line it names.
 
 ## What changed
 
@@ -24,9 +24,9 @@ PR #239 added eight files and changed nothing else (`git show --stat 8561f58b`: 
 
 ## Citation spot checks
 
-Sixteen claims, drawn from all eight docs, re-checked at `df614ee7`. "still true" means the named line carries the same content; "moved" means the claim is correct but the line number shifted. `review-PR-8.md` cites its reviewed commit `50d8f26f`, not `e5a2ec19`, unless it says current tree.
+Sixteen claims, drawn from all eight docs, re-checked at `2fa5326`. "still true" means the named line carries the same content; "moved" means the claim is correct but the line number shifted. `review-PR-8.md` cites its reviewed commit `50d8f26f`, not `e5a2ec19`, unless it says current tree.
 
-| Doc | Claim checked | Cited file:line (at e5a2ec19) | Status at origin/main df614ee7 |
+| Doc | Claim checked | Cited file:line (at e5a2ec19) | Status at origin/main 2fa5326 |
 | --- | --- | --- | --- |
 | review-PR-13.md | hero note "any Mac made after 2019 running macOS 13 or later" | site/src/content/docs/index.mdx:24 | still true |
 | review-PR-13.md | hero title "Keep your secrets safe!" | site/src/content/docs/index.mdx:6 | still true |
@@ -49,17 +49,17 @@ That is 16 data rows across all 8 source docs: 15 still true, 1 moved, 0 wrong. 
 
 ## Risks
 
-1. **`review-PR-8.md` Makefile cites are the freshest casualties.** Makefile lines `:11-41` are 3 lower at `df614ee7` (lines from `:42` on are 10 lower, past the new `sign` target; `:1-10` did not move): the "+" gate (39-40 to 42-43), the build recipe (18-31 to 21-34), and the unchecked `:19`, `:20`, `:22`, `:22-26`, `:23-26`, `:26`, `:31` and `:39` cites with them. The doc anchors those to `50d8f26f`, so they are right for that commit, but its line-4 note that the current tree "still carries the same Makefile recipe at `Makefile:18-31`" is now off by 3, and a reader jumping into today's Makefile lands a few lines early.
+1. **`review-PR-8.md` Makefile cites are the freshest casualties.** Makefile lines `:11-41` are 3 lower at `2fa5326` (lines from `:42` on are 10 lower, past the new `sign` target; `:1-10` did not move): the "+" gate (39-40 to 42-43), the build recipe (18-31 to 21-34), and the unchecked `:19`, `:20`, `:22`, `:22-26`, `:23-26`, `:26`, `:31` and `:39` cites with them. The doc anchors those to `50d8f26f`, so they are right for that commit, but its line-4 note that the current tree "still carries the same Makefile recipe at `Makefile:18-31`" is now off by 3, and a reader jumping into today's Makefile lands a few lines early.
 
-2. **The set is a snapshot, not a living index.** Every doc pins its "current tree" to `e5a2ec19`. From `e5a2ec19` to `df614ee7` (#229 through #264) the redaction and CI files cited by `review-PR-228.md` and `review-PR-17.md` did not move, so those stay accurate, but no future doc will carry a self-updating line map. The drift rate seen here (1 of 16, from one three-line insert) is low because the cited site, redaction and CI-review files were untouched; it is not a ceiling.
+2. **The set is a snapshot, not a living index.** Every doc pins its "current tree" to `e5a2ec19`. From `e5a2ec19` to `2fa5326` (#229 through #264, then #256 to #261) the redaction and CI files cited by `review-PR-228.md` and `review-PR-17.md` did not move, so those stay accurate, but no future doc will carry a self-updating line map. The drift rate seen here (1 of 16, from one three-line insert) is low because the cited site, redaction and CI-review files were untouched; it is not a ceiling.
 
 3. **No coverage gaps found by this check.** Each of the eight docs cites a file that still exists at the named (or near-named) line, and none of the spot-checked claims is contradicted by the current tree.
 
 ## Follow-ups
 
-Refresh the moved citations in `docs/analysis/review-PR-8.md` against `df614ee7`:
+Refresh the moved citations in `docs/analysis/review-PR-8.md` against `2fa5326`:
 1. Line-4 current-tree note: the recipe is now `Makefile:21-34` (+3 from 81e0e645); either re-pin it or say commit-anchored Makefile lines are 3 lower today.
 2. If the doc moves to current-tree anchors: Makefile "+" stamp gate `Makefile:39-40` to `:42-43`, every other Makefile cite in `:11-41` plus 3, and any cite from `:42` on (the `test` and `install` targets) plus 10; cites in `:1-10` (such as `:10`) stay.
 3. No change needed for `Sources/CheapshotCore/Version.swift:8` "0.5.0": it describes the reviewed commit `50d8f26f`.
 
-The other seven docs (`review-PR-5.md`, `review-PR-7.md`, `review-PR-9.md`, `review-PR-13.md`, `review-PR-17.md`, `review-PR-228.md`, `review-PRs-small-site-docs.md`) need no citation refresh: every spot-checked line still carries the named content at `df614ee7`.
+The other seven docs (`review-PR-5.md`, `review-PR-7.md`, `review-PR-9.md`, `review-PR-13.md`, `review-PR-17.md`, `review-PR-228.md`, `review-PRs-small-site-docs.md`) need no citation refresh: every spot-checked line still carries the named content at `2fa5326`.

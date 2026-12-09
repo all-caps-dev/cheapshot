@@ -2,18 +2,20 @@
 
 Advisory review of the merged docs PR #238 (`a9acd544`, 2026-12-07, 21 files, 2875 insertions).
 Read-only pass: 24 `file:line` citations in 9 of the 21 docs were re-checked against
-`origin/main` `df614ee7`. Nothing but this file changed.
+this branch's base, `origin/main` `2fa5326` (#256, #258, #259, #260 and #261 on top of `df614ee7`). Nothing but this file changed.
 
 ## Summary
 
-- 11 of 24 citations are still true at the exact line. 10 moved by a small, uniform shift.
-  3 are wrong: two in `scripts-inventory.md` (a stale count and a stale fact) and one in
-  `inventory-version-strings.md` (all three version numbers are a release behind).
+- 9 of 24 citations are still true at the exact line. 11 moved by a small, uniform shift.
+  4 are wrong: two in `scripts-inventory.md` (a stale count and a stale fact), one in
+  `inventory-version-strings.md` (all three version numbers are a release behind), and the
+  README drift note in `exit-codes-inventory.md` (#256 fixed the README line it flags).
 - Every shift traces to a commit that landed after the PR: `82cee516` (#241) pushed
   `Sources/CheapshotCLI/Runner.swift` +7 from its line 34 and `Output.swift` +1; `df614ee7`
   (#264) pushed `.github/workflows/ci.yml` +23 to +38 and `scripts/check-workflows.sh` +20;
   `c5c7429f` (#265) pushed `Tests/CheapshotCoreTests/PDFSourceTests.swift` +1; `ddfbbda4` (#266)
-  pushed `Tests/CheapshotCLITests/VisionWarmUp.swift` +7 near its top.
+  pushed `Tests/CheapshotCLITests/VisionWarmUp.swift` +7 near its top; `01c11e1` (#258) pushed
+  `Sources/CheapshotPortable/Redaction/Rule.swift` +52 after its line 197; `69b22d4` (#256) rewrote `README.md:53`.
 - The two `scripts-inventory.md` wrong rows come from `81e0e645` (#235), which added
   `scripts/sign-local.sh` and a `make sign` target, and `df614ee7` (#264), which added
   `scripts/vision-lock.sh` and grew `check-workflows.sh`. The version-strings row comes from the
@@ -34,10 +36,12 @@ After `a9acd544`, besides docs-only merges, the 0.7.0 release merges (`7baf5ea3`
 | `ddfbbda4` (#266) | `Tests/CheapshotCLITests/VisionWarmUp.swift` (+7 above its `import`) | `package-graph.md`'s `VisionWarmUp.swift:17` (the `@testable import`) is now `:24` |
 | `7baf5ea3`, `ae0dfaba` (0.7.0 release) | `Sources/CheapshotCore/Version.swift:8` to `0.7.0`, `mcp/package.json:3` to `0.1.5`, `plugin/.claude-plugin/plugin.json:4` to `0.1.6` | `inventory-version-strings.md` values are a release behind (lines unchanged) |
 | `df614ee7` (#264) | `.github/workflows/ci.yml` (43 added, 5 removed), `scripts/check-workflows.sh` (+20, 426 to 446), `scripts/run-slow-suite.sh`, new `scripts/vision-lock.sh` | every `ci.yml` citation after line 50 moved; `check-workflows.sh:421-425` is now `441-445`; the 426 line count and the 32-file count are stale |
+| `01c11e1` (#258) | `Sources/CheapshotPortable/Redaction/Rule.swift` (+52 after line 197) | `measurements-digest.md` `Rule.swift` cites from `:198` on moved |
+| `69b22d4` (#256) | `README.md` (line 53 rewritten) | the `exit-codes-inventory.md` README drift note is stale |
 
 ## Citation spot checks
 
-Verdicts are against `origin/main` `df614ee7`. "moved" means the claim holds and only the line
+Verdicts are against the branch base, `origin/main` `2fa5326`. "moved" means the claim holds and only the line
 number shifted.
 
 | Doc | Claim | Cited at a9acd544 | Now on origin/main |
@@ -46,13 +50,13 @@ number shifted.
 | `cli-flags-inventory.md` | `warm` is dispatched before `Options.parse` runs | `Sources/CheapshotCLI/Runner.swift:9` | still true, same line; the parse call is `:11` |
 | `cli-flags-inventory.md` | `--no-text-files` is parsed, and its only parsing test goes through `CLI.run` | `Options.swift:268`, `Tests/CheapshotCLITests/RunnerTests.swift:177` | still true, both lines |
 | `cli-flags-inventory.md` | 45 distinct tokens, 71 table rows (25 repeated, 1 default files row with no token) | own counts | still true: 70 token rows plus the default files row |
-| `measurements-digest.md` | two built-in rules carry `rescansValues: true` | `Sources/CheapshotPortable/Redaction/Rule.swift:327`, `:387` | still true, both lines |
+| `measurements-digest.md` | two built-in rules carry `rescansValues: true` | `Sources/CheapshotPortable/Redaction/Rule.swift:327`, `:387` | moved (+52, #258): now `:379`, `:439` |
 | `env-var-inventory.md` | the README names `$CHEAPSHOT_RULES` but not the deny-on-broken-file rule | `README.md:16` | still true, same line |
 | `env-var-inventory.md` | `CHEAPSHOT_HOME` is read as the ledger base | `Sources/CheapshotPortable/Ledger/Ledger.swift:181`, `:212` | still true, both lines |
 | `env-var-inventory.md` | `CHEAPSHOT_ALLOW_RAW` needs exactly `1`, else `raw: true` is refused | `mcp/src/args.ts:28`, `:32`, `:39` | still true, all three lines |
 | `env-var-inventory.md` | a person's own runs honour a rules file's switches | `Sources/CheapshotCLI/Runner.swift:97` | moved, now `:104` (`defaultTogglePolicy`), 7 low |
 | `exit-codes-inventory.md` | `warm`: 0 success, 2 any argument, 3 failed warm-up | `Sources/CheapshotCLI/Warm.swift:20`, `:18`, `:21` | still true, all three lines |
-| `exit-codes-inventory.md` | the four code meanings and the `--pages` usage error are pinned in the README | `README.md:53`, `README.md:73` | still true; `:53` still says code 3 is `--clipboard` only, so the drift note holds |
+| `exit-codes-inventory.md` | the four code meanings and the `--pages` usage error are pinned in the README | `README.md:53`, `README.md:73` | wrong: the lines hold, but #256 rewrote `:53`, which now lists `--clipboard`, `redact` and `warm` under code 3, so the doc's drift note is stale |
 | `exit-codes-inventory.md` | an unreadable and an empty `--newest` folder both exit 1 | `Runner.swift:60`, `:66` | moved, now `:67`, `:73` (7 low) |
 | `exit-codes-inventory.md` | the `--json` result is built before the clipboard write, and the plain-lane emit failure never touches the clipboard | `Runner.swift:956-959`, `:960`, `:964`, `:969-971`, `:974` | moved, now `:963-966`, `:967`, `:971`, `:976-978`, `:981` (7 low) |
 | `exit-codes-inventory.md` | the built-in usage text's EXIT CODES block lists redact and clipboard under 3 but not warm | `Sources/CheapshotCLI/Output.swift:112` | moved, `:112` is blank; the block is `:113-117`, warm's 3 is on `:48` |
@@ -69,7 +73,7 @@ number shifted.
 
 ## Risks
 
-- Line-number-only anchors. 10 of the 24 checked citations moved without any claim changing, so a
+- Line-number-only anchors. 11 of the 24 checked citations moved without any claim changing, so a
   reader following a citation lands on a blank or unrelated line and may call the doc wrong when
   it is not. The cheapest fix is to re-run the numbers, not to rewrite the prose.
 - Embedded counts decay faster than the rows they summarize. `scripts-inventory.md` carries three
@@ -113,10 +117,14 @@ Docs with at least one moved or wrong citation, so one refresh card each:
 7. `docs/analysis/inventory-version-strings.md`: wrong values, not moved lines. Re-run the
    inventory at the current tree: CLI `0.7.0`, MCP `0.1.5`, plugin `0.1.6`, and the CHANGELOG
    and formula rows that hang off them.
+8. `docs/analysis/measurements-digest.md`: `Rule.swift:327` and `:387` to `:379` and `:439`, and
+   any other `Rule.swift` cite from `:198` on is +52 after #258.
+9. `docs/analysis/exit-codes-inventory.md` again: its README drift note (line 11) and any
+   follow-up built on it are stale, since `README.md:53` now names `redact` and `warm` under code 3.
 
-No refresh needed from this sample: `docs/analysis/cli-flags-inventory.md` and
-`docs/analysis/measurements-digest.md` (all checked citations still true at the exact line).
+No refresh needed from this sample: `docs/analysis/cli-flags-inventory.md` (all checked
+citations still true at the exact line).
 
-A cheap guard for all seven: a POSIX sh script that pulls every `file:line` token out of
+A cheap guard for all of these: a POSIX sh script that pulls every `file:line` token out of
 `docs/analysis/*.md`, prints the line at that number, and flags a mismatch against a named anchor
 string. That turns a renumber into one command.

@@ -1,6 +1,6 @@
 # Review: PR #234, code notes on the read path (18 docs)
 
-Advisory review of the merged docs PR #234 (e21ffb8e), 2026-12-09. Read-only pass: 24 file:line citations from 6 of the 18 notes docs were re-checked against origin/main at df614ee7.
+Advisory review of the merged docs PR #234 (e21ffb8e), 2026-12-09. Read-only pass: 24 file:line citations from 6 of the 18 notes docs were re-checked against this branch's base, origin/main 2fa5326 (no cited file changed between df614ee7 and 2fa5326).
 
 ## Summary
 
@@ -35,7 +35,7 @@ No source file changed in the PR; the review below only grades its citations.
 
 ## Citation spot checks
 
-Judgment is against origin/main at df614ee7. "Moved" means the claim is still true but the line number shifted.
+Judgment is against the branch base, origin/main 2fa5326. "Moved" means the claim is still true but the line number shifted.
 
 | Doc | Claim | Cited file:line | Judgment |
 | --- | --- | --- | --- |

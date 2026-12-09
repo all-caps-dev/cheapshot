@@ -1,7 +1,8 @@
 # Review: PR #265 (c5c7429f): warm Vision before PDFSourceTests' real reads (CHE-737)
 
 Advisory review of merged PR #265, squash commit c5c7429f on main. Read only; no source file
-was changed. Line numbers are as they read in the current tree, origin/main df614ee7. One
+was changed. Line numbers are anchored at this branch's base, origin/main 2fa5326 (no cited file changed
+between df614ee7 and 2fa5326). One
 later commit changed both helper files: ddfbbda4 (PR #266, CHE-738) added the stuck-gate latch
 and the format-string fix to the CLI copy and reworded the core header, so the core copy's
 merged header lines 4 to 6 are no longer verbatim. The code below the headers is unchanged

@@ -1,11 +1,13 @@
 # Review: PR #241 (82cee516): image token estimate follows the 28 px patch rule and resolution tiers
 
 Advisory review of merged PR #241, squash commit 82cee516 on main. Read only; no source file was
-changed. Every line number below is as it reads in the current tree, origin/main df614ee7. No
+changed. Every line number below is anchored at this branch's base, origin/main 2fa5326. No
 commit between the merge and that tip touched `Sources/CheapshotPortable/Tokens.swift`,
-`Sources/CheapshotCLI/Runner.swift`, `Sources/CheapshotCLI/Output.swift`, `README.md` or the two
-portable token test files (confirmed with `git log 82cee516..HEAD --` over those paths), so those
-numbers match 82cee516 directly. The review weighs the rewritten estimator, the tier wiring, the
+`Sources/CheapshotCLI/Runner.swift`, `Sources/CheapshotCLI/Output.swift` or the two
+portable token test files (confirmed with `git log 82cee516..2fa5326 --` over those paths), so those
+numbers match 82cee516 directly. `README.md` and `CHANGELOG.md` did change after the merge
+(69b22d4, #256; 01c11e1, #258), but the two lines cited here, `README.md:30` and `CHANGELOG.md:9`,
+still read as they did. The review weighs the rewritten estimator, the tier wiring, the
 help and changelog text and the five updated test files as shipped.
 
 ## Summary

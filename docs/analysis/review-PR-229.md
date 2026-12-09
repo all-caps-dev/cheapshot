@@ -1,12 +1,12 @@
 # Review: PR #229 (e5a2ec19): redaction leak follow-ups from #228 (CHE-624, CHE-625, CHE-626)
 
 Advisory review of merged PR #229, squash commit e5a2ec19 on main. Read only; no source file
-was changed. Every line number below is as it reads in the current tree, origin/main df614ee7.
-The five files under `Sources/CheapshotPortable/Redaction`, the three test files and the three
-floor files are unchanged since the merge (`git diff e5a2ec19 df614ee7` over those paths is
-empty; the later commits touched other sources, tests, docs and CHANGELOG.md), so those numbers
-match e5a2ec19 too. `CHANGELOG.md` moved: the three entries this PR
-added now sit under `## 0.7.0 (2026-12-08)` (CHANGELOG.md:12) at CHANGELOG.md:20, :21 and :22,
+was changed. Every line number below is anchored at this branch's base,
+origin/main 2fa5326 (#256, #258, #259, #260 and #261 on top of df614ee7). Four of the five files under `Sources/CheapshotPortable/Redaction`, the three test files and
+the three floor files are unchanged since the merge, so those numbers match e5a2ec19 too.
+`Rule.swift` is not: 01c11e1 (#258, CHE-724) added 52 lines after its line 197, so its cites from :198 on are 52
+higher than at e5a2ec19. `CHANGELOG.md` moved: the three entries this PR
+added now sit under `## 0.7.0 (2026-12-08)` (CHANGELOG.md:16) at CHANGELOG.md:24, :25 and :26,
 after #240 dated that release. The review weighs the five source files, the 610 lines of new
 tests and the three raised floors as shipped.
 
@@ -18,11 +18,11 @@ branch.
 
 | Leak | Fix, in one line | Anchor |
 |---|---|---|
-| A key inside a Bearer token, tail glued after the padding | a second, placeholder-aware scan of the same walk, wired as the placeholder rule's late hit | BearerTail.swift:87, :91-144; Rule.swift:287-288 |
-| A Basic credential with token characters after its `=` padding | a late hit that reuses the Bearer tail reader and the Basic validator | BearerTail.swift:59-70; Rule.swift:317-319 |
+| A key inside a Bearer token, tail glued after the padding | a second, placeholder-aware scan of the same walk, wired as the placeholder rule's late hit | BearerTail.swift:87, :91-144; Rule.swift:339-340 |
+| A Basic credential with token characters after its `=` padding | a late hit that reuses the Bearer tail reader and the Basic validator | BearerTail.swift:59-70; Rule.swift:369-371 |
 | A value glued to a format character ICU's `\b` looks through | every rule whose pattern holds `\b` also reads a copy with those characters as spaces, as soft late hits | Redactor.swift:61-64, :114-143, :222-250 |
 | A key with a soft hyphen inside it and another beside it, in markup | a third rendered view that keeps soft hyphens, plus per-word mixed readings, anchored, no unanchored fallback | MarkupDecode.swift:514-573, :1591-1606 |
-| An account cue inside a secret value, and a Cookie pair with an empty name right after a value | `cueRules: ["BANK_ACCT"]` on seven SECRET rules; rule 13 takes an empty name at `.afterValue` | Rule.swift:326-372; CookieChain.swift:1288-1295, :1308-1310 |
+| An account cue inside a secret value, and a Cookie pair with an empty name right after a value | `cueRules: ["BANK_ACCT"]` on seven SECRET rules; rule 13 takes an empty name at `.afterValue` | Rule.swift:378-424; CookieChain.swift:1288-1295, :1308-1310 |
 
 Two supporting pieces hold the plain-text and markup paths together: a per-call
 `PlaceholderLedger` that tells a placed `[NAME]` from a typed one across the markup views'
@@ -32,8 +32,8 @@ which keeps a key-alone tail only when a rule actually placed the placeholder be
 on main is masked, the added masks are only ever added (the spaced hits are soft, and the mixed
 twin lays onto a view the earlier twins already wrote), and the counts stay one-per-token
 (Redactor.swift:197-214, :226-227; CookieChainTests.swift:1029-1037). The residual limits are
-named, not hidden: entity-written padding for the plain Bearer and Basic tails (CHANGELOG.md:20),
-the joined view's first-word over-mask (CHANGELOG.md:20), the mixed twin's per-run caps
+named, not hidden: entity-written padding for the plain Bearer and Basic tails (CHANGELOG.md:24),
+the joined view's first-word over-mask (CHANGELOG.md:24), the mixed twin's per-run caps
 (MarkupDecode.swift:535-536, :550), and a floor that trails its suite by one test
 (scripts/test-floors/redaction/MarkupDecodeTests:1).
 
@@ -136,13 +136,13 @@ this pass, in the ledger, or more numerous in the current text than in the raw i
 
 Two late matchers and seven cue rules. The placeholder Bearer rule gains
 `lateMatcher: { BearerTail.placeholderTailRanges(in: $0) }` while keeping
-`absorbsPlaceholder: true` (Rule.swift:283-288), and `BASIC_AUTH` gains
+`absorbsPlaceholder: true` (Rule.swift:335-340), and `BASIC_AUTH` gains
 `lateMatcher: { BearerTail.basicPaddedTailRanges(in: $0) }` next to its existing validator
-(Rule.swift:314-319). `cueRules: ["BANK_ACCT"]` is added to the assignment `SECRET` rule
-(Rule.swift:326-328), the `--password`/`--token` flag rule (Rule.swift:332-333), the sshpass,
-registry-login and mysql `-p` rules (Rule.swift:339-347), and the `Authorization` and
-`Set-Cookie` rules (Rule.swift:355-356, :371-372); the session-key rule already had it from
-CHE-607 (Rule.swift:387). No pattern, validator or option changed, so the plain hits are exactly
+(Rule.swift:366-371). `cueRules: ["BANK_ACCT"]` is added to the assignment `SECRET` rule
+(Rule.swift:378-380), the `--password`/`--token` flag rule (Rule.swift:384-385), the sshpass,
+registry-login and mysql `-p` rules (Rule.swift:391-399), and the `Authorization` and
+`Set-Cookie` rules (Rule.swift:407-408, :423-424); the session-key rule already had it from
+CHE-607 (Rule.swift:439). No pattern, validator or option changed, so the plain hits are exactly
 main's.
 
 ### 6. Tests, floors and changelog (support files)
@@ -152,7 +152,7 @@ main's.
 `RedactorTests.swift` (:61, :85, :120, :146, :192, :214, :244, :266, :491, :547). The floors rose
 from 56 to 58, 64 to 79 and 40 to 50 (scripts/test-floors/redaction/CookieChainTests:1,
 MarkupDecodeTests:1, RedactorTests:1). `CHANGELOG.md` gained the three Security entries at
-CHANGELOG.md:20-22.
+CHANGELOG.md:24-26.
 
 No `Package.swift`, `Exports.swift` or `project.pbxproj` change; no other file moved.
 
@@ -162,10 +162,10 @@ No `Package.swift`, `Exports.swift` or `project.pbxproj` change; no other file m
    the `GITHUB_PAT` mask leaves the word `Bearer` in the text, so a later view can re-read
    `Bearer [GITHUB_PAT]==<tail>` (MarkupDecode.swift:1552-1561, pinned at
    MarkupDecodeTests.swift:611-619), while the plain rule's own mask consumes the cue word
-   (Rule.swift:310-311 replaces the whole match), so after the source pass the decoded views hold
+   (Rule.swift:362-363 replaces the whole match), so after the source pass the decoded views hold
    `[BEARER]==<tail>` with nothing to anchor on and the tail shows, as on main. `BASIC_AUTH`
-   behaves the same way (Rule.swift:317-319). The changelog names both the plain Bearer and the
-   Basic entity-padding shapes as a follow-up (CHANGELOG.md:20), so this is a known, documented
+   behaves the same way (Rule.swift:369-371). The changelog names both the plain Bearer and the
+   Basic entity-padding shapes as a follow-up (CHANGELOG.md:24), so this is a known, documented
    limit rather than a defect; what a reader can miss is only that the placeholder Bearer shape
    is the one entity-padded case that is covered.
 2. The mixed twin is markup-only and twin-gated. `mixedSource` is set inside the `.markup` case
@@ -182,7 +182,7 @@ No `Package.swift`, `Exports.swift` or `project.pbxproj` change; no other file m
    mixed-read, the joined view glues the neighbour on and the unjoined view splits the key, so
    by reading it shows, and no test sits at that boundary. The context bound that matters is
    BANK_ACCT's lookbehind, a cue word of at most 9 units (`[ROUTING]`) plus up to 20 other
-   characters (Rule.swift:462), which fits inside 32; but the context is cut back to a gap
+   characters (Rule.swift:514), which fits inside 32; but the context is cut back to a gap
    (MarkupDecode.swift:553-558), so a cue glued after a non-space prefix that starts more than
    32 scalars back (`ref/<long path>/account: `) is dropped. The per-run (not per-view) budget is
    what keeps 5,000 hyphenated words from starving a later key, and the linear test pins both
@@ -264,7 +264,7 @@ What stays untested, all small: an RTF word with an inner soft hyphen and anothe
 (risk 2); a key at 5 hyphens or a word just past the 256-scalar run, and a cue at exactly 32
 or 33 scalars (risk 3: the 4-hyphen and long-filler sides are pinned,
 MarkupDecodeTests.swift:553-555, and a far cue at :593, but no exact boundary);
-the `&#61;`-written Basic padding, named as a follow-up in the changelog (CHANGELOG.md:20) and
+the `&#61;`-written Basic padding, named as a follow-up in the changelog (CHANGELOG.md:24) and
 pinned only for the Bearer placeholder case (MarkupDecodeTests.swift:616); and a `Side`
 fingerprint standing for two places that `fitsBefore`/`fitsAfter` would judge differently:
 every twin test runs through `patched` and so through `reps`, but none targets that case
@@ -279,8 +279,8 @@ exactly (58, 50).
 1. Raise `scripts/test-floors/redaction/MarkupDecodeTests` from 79 to 80 so the suite stops
    printing the over-floor warning at every redaction gate run (scripts/lib-test-floors.sh:62-66).
 2. Track the named padding follow-up as its own card: the plain `Bearer <token>&#61;&#61;<tail>`
-   and `Basic <b64>&#61;&#61;&#61;<tail>` tails still show in markup (CHANGELOG.md:20;
-   Rule.swift:310-319), and a pin of the current output would make the eventual fix visible.
+   and `Basic <b64>&#61;&#61;&#61;<tail>` tails still show in markup (CHANGELOG.md:24;
+   Rule.swift:362-371), and a pin of the current output would make the eventual fix visible.
 3. Pin the RTF shape of risk 2 as current behaviour: `mixedSource` is markup-only today
    (MarkupDecode.swift:1539-1541), so an RTF word with an inner soft hyphen and another beside
    it relies on the two older views (MarkupDecode.swift:1562-1569); one test makes that choice
@@ -292,8 +292,8 @@ exactly (58, 50).
    rule's late walk (BearerTail.swift:118, :134) and `droppingTypedKeyTails`
    (Redactor.swift:511). The other two Bearer and Basic late hits are separate regexes
    (BearerTail.swift:45-47, :68-70) that only mirror its tail grammar, so a change to one tail
-   reader does not move the others (four rules have a `lateMatcher`: Rule.swift:288, :311,
-   :319, :368). The pins to re-run with a `tailEnd` change are RedactorTests.swift:244-294 and
+   reader does not move the others (four rules have a `lateMatcher`: Rule.swift:340, :363,
+   :371, :420). The pins to re-run with a `tailEnd` change are RedactorTests.swift:244-294 and
    :491-542.
 6. Note in the next release block that the joined-view first-word over-mask is a standing limit
    of the Bearer tail across glued blocks, with its pin (MarkupDecodeTests.swift:652-654), so a
