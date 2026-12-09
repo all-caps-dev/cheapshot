@@ -14,7 +14,7 @@
 // abandoned, as OCRBandingTests' setUp does, so each test starts on a free gate. A warm-up that
 // fails is not a test failure: the tests then run and fail with their own errors.
 //
-// After one 120 s wait times out, later setUps stop waiting while the gate stays stuck (CHE-738),
+// After a 120 s wait times out, later setUps stop waiting while the gate stays stuck (CHE-738),
 // as CheapshotCoreTests/VisionWarmUp.swift does. Without that, one wedged request cost every later
 // test class's tests 240 s each in setUp: on PR #264's test-core run 48186555023 a request
 // abandoned at 23:47Z (2026-12-08) made 8 PipelineParityTests take 240 s each, one that passed

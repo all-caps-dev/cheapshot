@@ -2,8 +2,8 @@
 //
 // The core target's copy of CheapshotCLITests/VisionWarmUp.swift (CHE-361); SwiftPM test targets
 // cannot share a source file, so keep the two in step. Both keep the error text out of the
-// failure line's format string and stop waiting on a gate after one 120 s timeout per process
-// (the CLI copy since CHE-738). A cold macOS 27 Vision has to compile its
+// failure line's format string and, after a 120 s wait times out, stop waiting while the gate
+// stays stuck (the CLI copy since CHE-738). A cold macOS 27 Vision has to compile its
 // models before it answers: on the mini on 2026-12-08 that took 25 s (three model bundles written
 // to ~/Library/Caches/com.apple.dt.xctest.tool/com.apple.e5rt.e5bundlecache, 16:32:24 to
 // 16:32:49 EST), the whole of a user read's 25 s budget (`OCR.readBudget`). macOS empties that
