@@ -28,9 +28,14 @@
 #   can finish, where the 25 s read budget would stop it half way), prints nothing and writes no
 #   ledger line. Exit 3 means it failed (CHE-364: a cold Vision start sometimes fails straight
 #   away with "TextRecognition.CRImageReaderError error 1", and the next try passes). So on exit 3
-#   the run sleeps 2 s and tries `cheapshot warm` once more, but only when the first try took
-#   under 20 s: 20 + 2 + 60 s (one slow try, the pause, one warmBudget try) stays under the 90 s
-#   warm_stale the Read hook waits on, so a try that exits 3 after 20 s or more is not retried.
+#   the run sleeps `retry_pause` (2 s) and tries `cheapshot warm` once more, but only when the
+#   first try took under `retry_under` (20 s). `date +%s` counts whole seconds, so a retried first
+#   try can take up to 21 s, and each try can run its 60 s warmBudget plus the 2 s cancel grace:
+#   21 + 2 + 62 = 85 s stays under the 90 s warm_stale the Read hook waits on, so a try that exits
+#   3 after 20 s or more is not retried. WarmUpTests pins that sum against warm_stale.
+#   warm.pid stays through the pause and the retry, so a Read in that window waits for it (up to
+#   `warm_wait`, 20 s) as it does behind any slow cold warm-up; before CHE-364 a fast exit 3
+#   removed warm.pid at once and the Read ran its own cold read on its full budget instead.
 #   A second exit 3 removes the stamp (only while it still holds this run's epoch, so a later
 #   run's stamp is never dropped); a pass keeps it. No fallback read follows an exit 3. Any
 #   other failure means a binary older than `warm` ("no such file warm", exit 1, decided by exit
@@ -65,6 +70,10 @@ png="$(cd "$(dirname "$0")" && pwd)/warm-up.png"
 [ -f "$png" ] || exit 0
 
 every=90
+# CHE-364 retry: on a fast exit 3 (under retry_under seconds), pause retry_pause seconds and try
+# once more. WarmUpTests reads both names.
+retry_under=20
+retry_pause=2
 base=${TMPDIR:-/tmp}
 dir="${base%/}/cheapshot-$(id -u)"
 mkdir -m 700 "$dir" 2>/dev/null
@@ -99,12 +108,12 @@ esac
     case $rc in
       0) ;;
       3)
-        # CHE-364: a cold start often fails once then passes, so retry once after 2 s, but only
-        # when the first try took under 20 s (20 + 2 + 60 stays inside warm_stale, 90 s).
+        # CHE-364: a cold start often fails once then passes, so retry once after $5 s
+        # (retry_pause), but only when the first try took under $4 s (retry_under); see the header.
         # A negative time (the clock stepped back) is not retried either.
         d=$(( $(date +%s) - t0 ))
-        if [ "$d" -ge 0 ] && [ "$d" -lt 20 ]; then
-          sleep 2
+        if [ "$d" -ge 0 ] && [ "$d" -lt "$4" ]; then
+          sleep "$5"
           cheapshot warm; rc=$?
         fi
         # Remove the stamp only while it still holds the epoch this run wrote: a run that went long
@@ -113,5 +122,5 @@ esac
       *) cheapshot --json --no-ledger "$2" || rm -f "$1/warm.stamp" ;;
     esac
     [ "$(cat "$1/warm.pid" 2>/dev/null)" = "$$ $3" ] && rm -f "$1/warm.pid"
-  ' sh "$dir" "$png" "$now" </dev/null >/dev/null 2>&1 & ) </dev/null >/dev/null 2>&1
+  ' sh "$dir" "$png" "$now" "$retry_under" "$retry_pause" </dev/null >/dev/null 2>&1 & ) </dev/null >/dev/null 2>&1
 exit 0

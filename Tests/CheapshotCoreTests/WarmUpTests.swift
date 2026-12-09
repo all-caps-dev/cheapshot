@@ -78,4 +78,15 @@ final class WarmUpTests: XCTestCase {
         XCTAssertEqual(stale, every, "the pid file's age limit is the throttle interval")
         XCTAssertLessThan(OCR.warmBudget + VisionGate.cancelGrace, stale)
     }
+
+    func testTheWarmUpRetryEndsBeforeItsPidFileCountsAsStale() throws {
+        // CHE-364: after a fast exit 3 the warm-up hook pauses and tries once more, so a run can be
+        // a first try just under `retry_under` (whole seconds from `date +%s`, so up to one more),
+        // the pause, and a second try of a full budget plus cancel grace. That sum has to end
+        // inside `warm_stale` too, or a Read could stop waiting on a retry still loading Vision.
+        let stale = try scriptNumber("cheapshot-read.sh", "warm_stale")
+        let under = try scriptNumber("cheapshot-warm.sh", "retry_under")
+        let pause = try scriptNumber("cheapshot-warm.sh", "retry_pause")
+        XCTAssertLessThan(under + 1 + pause + OCR.warmBudget + VisionGate.cancelGrace, stale)
+    }
 }
