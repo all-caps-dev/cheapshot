@@ -835,6 +835,254 @@ final class MaskRereadTests: XCTestCase {
         XCTAssertTrue(Masker.blankRereadRefusal.contains("nothing was written"))
         XCTAssertTrue(Masker.blankRereadRefusal.contains("a person can approve the original from a terminal"))
     }
+
+    // MARK: - CHE-726: a refused re-read's boxes are kept
+
+    private func lateScript(_ late: OCRLine, extra: [OCRLine] = []) -> (script: MaskDifferentialTests.Script, image: CGImage) {
+        var script = MaskDifferentialTests.Script(lines: [prose(MaskDifferentialTests.mail, row: 0), prose("alpha words", row: 1),
+                                                          prose("bravo words", row: 2)] + extra)
+        script.phantom = late
+        script.phantomHome = script.lines[0].bbox
+        return (script, MaskDifferentialTests.canvas(for: script.lines + [late]))
+    }
+    private var cleanTail: [OCRLine] { [prose("charlie words", row: 3), prose("delta words", row: 4)] }
+
+    func testARefusedReReadsFlaggedLineIsStillPainted() throws {
+        let late = prose(MaskDifferentialTests.password, row: 5, x: 300)
+        let (script, image) = lateScript(late, extra: cleanTail)
+        let calls = MaskDifferentialTests.Calls(), mainCalls = MaskDifferentialTests.Calls()
+        calls.keep = [1: { $0.minY < 60 || $0.minY > 150 }, 2: { $0.minY < 90 }]
+        mainCalls.keep = calls.keep
+        let result = try Masker.mask(image, redactor: Redactor(), minConfidence: Self.floor, ocr: MaskDifferentialTests.counted(script.ocr, calls))
+        let main = try MaskerMainCE8487D.mask(image, redactor: Redactor(), minConfidence: Self.floor,
+                                              ocr: MaskDifferentialTests.counted(script.ocr, mainCalls))
+        XCTAssertTrue(main.boxes.contains(MaskBox(rect: late.bbox, reason: .redacted)), "main paints it: \(main.boxes)")
+        XCTAssertTrue(result.boxes.contains(MaskBox(rect: late.bbox, reason: .redacted)), "\(result.boxes)")
+        XCTAssertTrue(script.pixels.isBlack(result.image, at: late.bbox))
+        XCTAssertEqual(MaskDifferentialTests.losses(main: main.boxes, branch: result.boxes), 0)
+        XCTAssertEqual(result.rounds, 2)
+        XCTAssertEqual([calls.checked, calls.layout, calls.plain, calls.floor], [1, 4, 8, 0])
+    }
+
+    func testARefusedReReadWithAFlaggedLineStillThrowsWhenTheReRunIsRefused() throws {
+        let late = prose(MaskDifferentialTests.password, row: 5, x: 300)
+        let (script, image) = lateScript(late, extra: cleanTail)
+        let calls = MaskDifferentialTests.Calls()
+        calls.keep = [1: { $0.minY < 60 || $0.minY > 150 }, 2: { $0.minY < 60 || $0.minY > 150 }]
+        assertUnconfirmed(Masker.blankRereadRefusal) {
+            try Masker.mask(image, redactor: Redactor(), minConfidence: Self.floor, ocr: MaskDifferentialTests.counted(script.ocr, calls))
+        }
+        XCTAssertEqual(calls.layout, 3)
+    }
+
+    func testARefusedReReadsLinesJoinSeen() throws {
+        let late = prose("late words", row: 5, x: 300)
+        let (script, image) = lateScript(late, extra: [prose("faint words", row: 3, confidence: 0.1)])
+        let calls = MaskDifferentialTests.Calls()
+        calls.keep = [0: { $0.minY < 90 }, 1: { $0.minY > 150 },
+                      2: { (30..<60).contains($0.minY) || (90..<120).contains($0.minY) }, 3: { (30..<60).contains($0.minY) }]
+        assertUnconfirmed(Masker.blankRereadRefusal) {
+            try Masker.mask(image, redactor: Redactor(), minConfidence: Self.floor, ocr: MaskDifferentialTests.counted(script.ocr, calls))
+        }
+        XCTAssertEqual(calls.layout, 4)
+    }
+
+    /// CHE-726: a clean line only the refused read saw must not help a later partial read reach
+    /// half. Round 1's read (set 1) holds only `late`, so it is refused; its re-run (set 2) brings
+    /// back two of three and paints the faint line. Round 2's read (set 3) brings back `alpha` and
+    /// `late`: one of three against the lines the trusted reads saw (refused, the re-run is
+    /// spent), two of four once `late` counts. The stricter answer wins, as on 0.7.0.
+    func testARefusedReReadsCleanLineDoesNotLoosenALaterShare() throws {
+        let late = prose("late words", row: 5, x: 300)
+        let (script, image) = lateScript(late, extra: [prose("charlie words", row: 3), prose("faint words", row: 4, confidence: 0.1)])
+        let calls = MaskDifferentialTests.Calls()
+        calls.keep = [0: { $0.minY < 120 }, 1: { $0.minY > 150 },
+                      2: { (30..<90).contains($0.minY) || (120..<150).contains($0.minY) },
+                      3: { (30..<60).contains($0.minY) || $0.minY > 150 }]
+        assertUnconfirmed(Masker.blankRereadRefusal) {
+            try Masker.mask(image, redactor: Redactor(), minConfidence: Self.floor, ocr: MaskDifferentialTests.counted(script.ocr, calls))
+        }
+        XCTAssertEqual([calls.checked, calls.layout, calls.plain, calls.floor], [1, 4, 8, 0],
+                       "the first read, the refused read, its re-run, round 2's read; no floor read")
+    }
+
+    func testARefusedReReadsUnderFloorLineBuysTheFloorRead() throws {
+        let mailBox = prose(MaskDifferentialTests.mail, row: 0).bbox
+        let faint = OCRLine(text: "zz zzz zz", bbox: mailBox.insetBy(dx: 2, dy: 2), confidence: 0.1, cellWidth: 9, cellVariation: 0.5)
+        let (script, image) = lateScript(faint, extra: cleanTail)
+        let calls = MaskDifferentialTests.Calls()
+        calls.keep = [1: { $0.minY < 60 }, 2: { (30..<90).contains($0.minY) }]
+        let result = try Masker.mask(image, redactor: Redactor(), minConfidence: Self.floor, ocr: MaskDifferentialTests.counted(script.ocr, calls))
+        XCTAssertEqual(result.rounds, 1)
+        XCTAssertEqual(result.boxes.count, 1)
+        XCTAssertEqual([calls.layout, calls.floor], [3, 1])
+    }
+
+    // MARK: - CHE-726: settle with scripted reads (Neon review N1-1, N1-2)
+
+    /// Swift: an OCR source that answers each read from a script, one entry per pass set (the
+    /// layout call opens it, the plain calls repeat it), main's and the banded set apart. Past
+    /// the end of a script the last entry repeats. Checked and floor reads see nothing.
+    private final class ScriptedReads {
+        var main: [[OCRLine]] = [], banded: [[OCRLine]] = []
+        var mainSet = -1, bandedSet = -1
+        private func at(_ s: [[OCRLine]], _ i: Int) -> [OCRLine] { s.isEmpty ? [] : s[min(i, s.count - 1)] }
+        var source: Masker.OCRSource {
+            Masker.OCRSource(checked: { _, _ in OCR.CheckedLayout(lines: [], retried: false, screenshotLike: true, thin: false) },
+                             layout: { _ in self.mainSet += 1; return Layout.render(self.at(self.main, self.mainSet)) },
+                             plain: { _, _ in self.at(self.main, self.mainSet) },
+                             bandedLayout: { _ in self.bandedSet += 1; return Layout.render(self.at(self.banded, self.bandedSet)) },
+                             bandedPlain: { img, _ in OCRResult(lines: self.at(self.banded, self.bandedSet), width: img.width, height: img.height) },
+                             floor: { _, _ in [] }, mainFloor: { _, _ in [] })
+        }
+    }
+
+    /// A white canvas taller than one band, so `.all` reads the banded set too (CHE-133).
+    private func tallCanvas() -> CGImage {
+        let h = Bands.height + 200
+        let ctx = CGContext(data: nil, width: 720, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: 720, height: h))
+        let image = ctx.makeImage()!
+        XCTAssertFalse(Bands.plan(height: image.height).isEmpty)
+        return image
+    }
+
+    private func settle(_ image: CGImage, _ reads: ScriptedReads, start: [MaskBox], seen: [CGRect], refusedSeen: [CGRect] = [],
+                        kind: Masker.PassKind, rerunLeft: Bool = true) throws -> (boxes: [MaskBox], masked: CGImage, rounds: Int) {
+        var seen = seen, refusedSeen = refusedSeen, rerunLeft = rerunLeft
+        return try Masker.settle(image, boxes: start, seen: &seen, refusedSeen: &refusedSeen, kind: kind, rerunLeft: &rerunLeft,
+                                 ocr: reads.source, redactor: Redactor(), minConfidence: Self.floor,
+                                 floor: { _ in [] }, extra: { _ in [] })
+    }
+
+    private var clean: [OCRLine] { [prose("alpha words", row: 1), prose("bravo words", row: 2), prose("charlie words", row: 3),
+                                    prose("delta words", row: 4)] }
+
+    /// N1-1: both reads hold a fresh box for the same line, the refused read's wider. The re-run's
+    /// narrow box must survive beside it: a refused box never makes `dedupe` drop a box of the
+    /// read the round trusted.
+    func testARefusedWideBoxKeepsTheReRunsNarrowBox() throws {
+        let mail = prose(MaskDifferentialTests.mail, row: 0), wide = prose(MaskDifferentialTests.password, row: 5, x: 300)
+        let narrow = OCRLine(text: MaskDifferentialTests.password, bbox: wide.bbox.insetBy(dx: 6, dy: 2), confidence: 0.95,
+                             cellWidth: 7, cellVariation: 0.2)
+        let reads = ScriptedReads()
+        // Round 1: one of four clean lines back (refused), then two of four (trusted); round 2: all four.
+        reads.main = [[wide, clean[0]], [clean[0], clean[1], narrow], clean]
+        let result = try settle(MaskDifferentialTests.canvas(for: [mail] + clean + [wide]), reads,
+                                start: [MaskBox(rect: mail.bbox, reason: .redacted)], seen: ([mail] + clean).map(\.bbox), kind: .main)
+        XCTAssertTrue(result.boxes.contains(MaskBox(rect: narrow.bbox, reason: .redacted)), "\(result.boxes)")
+        XCTAssertTrue(result.boxes.contains(MaskBox(rect: wide.bbox, reason: .redacted)), "\(result.boxes)")
+        XCTAssertEqual(result.rounds, 2)
+    }
+
+    /// N1-1: the re-run's box is low confidence and lies inside the refused read's redacted box.
+    /// `dedupe` would put the redacted box first and drop it; the round keeps every box of the
+    /// read it trusted.
+    func testARefusedRedactedBoxKeepsTheReRunsLowConfidenceBox() throws {
+        let mail = prose(MaskDifferentialTests.mail, row: 0), wide = prose(MaskDifferentialTests.password, row: 5, x: 300)
+        let faint = OCRLine(text: "faint words", bbox: wide.bbox.insetBy(dx: 6, dy: 2), confidence: 0.1, cellWidth: 7, cellVariation: 0.2)
+        let reads = ScriptedReads()
+        reads.main = [[wide, clean[0]], [clean[0], clean[1], faint], clean]
+        let result = try settle(MaskDifferentialTests.canvas(for: [mail] + clean + [wide]), reads,
+                                start: [MaskBox(rect: mail.bbox, reason: .redacted)], seen: ([mail] + clean).map(\.bbox), kind: .main)
+        XCTAssertTrue(result.boxes.contains(MaskBox(rect: faint.bbox, reason: .lowConfidence)), "\(result.boxes)")
+        XCTAssertTrue(result.boxes.contains(MaskBox(rect: wide.bbox, reason: .redacted)), "\(result.boxes)")
+        XCTAssertEqual(result.rounds, 2)
+    }
+
+    /// N1-1, the other way round: a refused box inside one of the trusted read's boxes adds
+    /// nothing, so the line is painted once.
+    func testARefusedNarrowBoxInsideTheReRunsBoxIsNotAdded() throws {
+        let mail = prose(MaskDifferentialTests.mail, row: 0), wide = prose(MaskDifferentialTests.password, row: 5, x: 300)
+        let narrow = OCRLine(text: MaskDifferentialTests.password, bbox: wide.bbox.insetBy(dx: 6, dy: 2), confidence: 0.95,
+                             cellWidth: 7, cellVariation: 0.2)
+        let reads = ScriptedReads()
+        reads.main = [[narrow, clean[0]], [clean[0], clean[1], wide], clean]
+        let result = try settle(MaskDifferentialTests.canvas(for: [mail] + clean + [wide]), reads,
+                                start: [MaskBox(rect: mail.bbox, reason: .redacted)], seen: ([mail] + clean).map(\.bbox), kind: .main)
+        XCTAssertTrue(result.boxes.contains(MaskBox(rect: wide.bbox, reason: .redacted)), "\(result.boxes)")
+        XCTAssertFalse(result.boxes.contains { $0.rect == narrow.bbox }, "\(result.boxes)")
+        XCTAssertEqual(result.rounds, 2)
+    }
+
+    /// N1-2: a phase 2 (`.all`) round on a banded image whose read is refused because its banded
+    /// set is blank while main's set holds a fresh flagged line. The re-run brings back half the
+    /// lines in both sets and misses the line; the refused read's two sets still paint it.
+    func testARefusedTwoSetReadOnABandedImageStillPaintsItsLine() throws {
+        let image = tallCanvas()
+        let alpha = prose("alpha words", row: 1), bravo = prose("bravo words", row: 2)
+        let flagged = prose(MaskDifferentialTests.password, row: 5, x: 300)
+        let reads = ScriptedReads()
+        reads.main = [[flagged, alpha], [alpha], [alpha, bravo]]
+        reads.banded = [[], [alpha], [alpha, bravo]]
+        let result = try settle(image, reads, start: [], seen: [alpha.bbox, bravo.bbox], kind: .all)
+        XCTAssertTrue(result.boxes.contains(MaskBox(rect: flagged.bbox, reason: .redacted)), "\(result.boxes)")
+        XCTAssertEqual(result.rounds, 2)
+        XCTAssertEqual([reads.mainSet, reads.bandedSet], [2, 2], "refused read, its re-run, round 2's read")
+    }
+
+    /// N1-2: lines a refused read saw in phase 1 reach phase 2's `settle` as `refusedSeen`. A
+    /// two-set read that brings back one of the lines it knows, but only one of three once those
+    /// lines count, is refused (the re-run already spent); with nothing carried over it returns.
+    func testRefusedSeenCarriedIntoABandedRoundStillRefuses() throws {
+        let image = tallCanvas()
+        let alpha = prose("alpha words", row: 1)
+        let lost = [prose("lost words", row: 3), prose("gone words", row: 4)].map(\.bbox)
+        let control = ScriptedReads()
+        control.main = [[alpha]]; control.banded = [[alpha]]
+        XCTAssertEqual(try settle(image, control, start: [], seen: [alpha.bbox], kind: .all, rerunLeft: false).rounds, 1)
+        let reads = ScriptedReads()
+        reads.main = [[alpha]]; reads.banded = [[alpha]]
+        assertUnconfirmed(Masker.blankRereadRefusal) {
+            try self.settle(image, reads, start: [], seen: [alpha.bbox], refusedSeen: lost, kind: .all, rerunLeft: false)
+        }
+    }
+
+    // MARK: - CHE-726: bot review of #257
+
+    /// Bot review: a phantom line only the refused read saw (Vision noise outside the paint)
+    /// stays in `refusedSeen` with the re-run already spent. Round 1's read holds the phantom and
+    /// one of four clean lines (refused); its re-run holds two of four and a flagged line
+    /// (trusted, painted). Round 2 brings back two of four: trusted without the phantom, one
+    /// short of half once it counts, so the call exits 1. Intended: it fails closed, and the
+    /// control without the phantom returns.
+    func testAPhantomLineOnlyTheRefusedReadSawRefusesALaterHalfRead() throws {
+        let mail = prose(MaskDifferentialTests.mail, row: 0), flagged = prose(MaskDifferentialTests.password, row: 5, x: 300)
+        let phantom = prose("noise words", row: 6, x: 300)
+        let canvas = MaskDifferentialTests.canvas(for: [mail] + clean + [flagged, phantom])
+        func run(_ refused: [OCRLine]) throws -> (boxes: [MaskBox], masked: CGImage, rounds: Int) {
+            let reads = ScriptedReads()
+            reads.main = [refused, [clean[0], clean[1], flagged], [clean[0], clean[1]]]
+            return try settle(canvas, reads, start: [MaskBox(rect: mail.bbox, reason: .redacted)],
+                              seen: ([mail] + clean).map(\.bbox), kind: .main)
+        }
+        XCTAssertEqual(try run([clean[0]]).rounds, 2, "control: no phantom, the copy returns")
+        assertUnconfirmed(Masker.blankRereadRefusal) { try run([phantom, clean[0]]) }
+    }
+
+    /// Bot review: a refused/re-run pair in the last round (`maxRounds`). The refused read's
+    /// flagged line is fresh, so the round paints it and, with no round left to re-read that
+    /// paint, refuses ("still showed risky text"). Main dropped the refused read and returned
+    /// with the line showing. The control, whose refused read holds no flagged line, returns.
+    func testARefusedReadsFreshBoxInTheLastRoundRefuses() throws {
+        let mail = prose(MaskDifferentialTests.mail, row: 0)
+        let f1 = prose(MaskDifferentialTests.password, row: 5, x: 300), f2 = prose(MaskDifferentialTests.password, row: 6, x: 300)
+        let f3 = prose(MaskDifferentialTests.password, row: 7, x: 300)
+        let canvas = MaskDifferentialTests.canvas(for: [mail] + clean + [f1, f2, f3])
+        func run(_ refused: [OCRLine]) throws -> (boxes: [MaskBox], masked: CGImage, rounds: Int) {
+            let reads = ScriptedReads()
+            reads.main = [clean + [f1], clean + [f2], refused, [clean[0], clean[1]]]
+            return try settle(canvas, reads, start: [MaskBox(rect: mail.bbox, reason: .redacted)],
+                              seen: ([mail] + clean).map(\.bbox), kind: .main)
+        }
+        XCTAssertEqual(try run([clean[0]]).rounds, Masker.maxRounds, "control: nothing fresh in the last round")
+        assertUnconfirmed("the masked copy still showed risky text after \(Masker.maxRounds) rounds; nothing was written") {
+            try run([f3, clean[0]])
+        }
+    }
+
     // MARK: - Unread boxes (CHE-71, CS-48)
 
     /// A box Vision found and could not read (empty text, confidence 0, `OCR.observationLine`)
