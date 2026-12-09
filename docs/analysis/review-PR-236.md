@@ -121,8 +121,8 @@ Docs with a moved or stale citation, one refresh card each. The only wrong row i
    every `Runner.swift` row from `:34` on is +7, every
    `Output.swift` row from `:53` on is +1; the Covered table and Gaps rows 40 to 51 need the shift.
 5. `docs/analysis/test-gaps-portable-ocr.md`: the non-gating Windows step is `ci.yml:266-268` (both cites, lines 34 and 193 of the doc).
-6. `docs/analysis/test-gaps-redaction-core.md`: every `Rule.swift` cite from `:198` on is +52 after
-   #258 (the eight `cueRules` lines are now `:380` to `:439`).
+6. `docs/analysis/test-gaps-redaction-core.md`: every `Rule.swift` cite from `:198` to `:481` is +52 after
+   #258, and +53 from old `:482` on, where #258 split old `:481` into two lines. The eight `cueRules` lines are now `:380` to `:439`.
 7. No refresh needed: `test-gaps-clipboard-pipeline.md`, `test-gaps-image-io.md`,
    `test-gaps-masker.md`, `test-gaps-ocr.md`, `test-gaps-pdf.md`. All checked rows still match.
 8. Cheap hardening for the next inventory: state the shift rule once ("lines are at the named

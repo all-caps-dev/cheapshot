@@ -118,7 +118,8 @@ Docs with at least one moved or wrong citation, so one refresh card each:
    inventory at the current tree: CLI `0.7.0`, MCP `0.1.5`, plugin `0.1.6`, and the CHANGELOG
    and formula rows that hang off them.
 8. `docs/analysis/measurements-digest.md`: `Rule.swift:327` and `:387` to `:379` and `:439`, and
-   any other `Rule.swift` cite from `:198` on is +52 after #258.
+   any other `Rule.swift` cite from `:198` to `:481` is +52 after #258 (+53 from old `:482` on,
+   where #258 split old `:481` into two lines).
 9. `docs/analysis/exit-codes-inventory.md` again: its README drift note (line 11) and any
    follow-up built on it are stale, since `README.md:53` now names `redact` and `warm` under code 3.
 

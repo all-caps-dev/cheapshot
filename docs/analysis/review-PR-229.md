@@ -4,8 +4,8 @@ Advisory review of merged PR #229, squash commit e5a2ec19 on main. Read only; no
 was changed. Every line number below is anchored at this branch's base,
 origin/main 2fa5326 (#256, #258, #259, #260 and #261 on top of df614ee7). Four of the five files under `Sources/CheapshotPortable/Redaction`, the three test files and
 the three floor files are unchanged since the merge, so those numbers match e5a2ec19 too.
-`Rule.swift` is not: 01c11e1 (#258, CHE-724) added 52 lines after its line 197, so its cites from :198 on are 52
-higher than at e5a2ec19. `CHANGELOG.md` moved: the three entries this PR
+`Rule.swift` is not: 01c11e1 (#258, CHE-724) added 52 lines after its line 197, so its cites from :198 to :481 are 52
+higher than at e5a2ec19 (the same commit split old :481 into two lines, so old lines from :482 on are 53 higher). `CHANGELOG.md` moved: the three entries this PR
 added now sit under `## 0.7.0 (2026-12-08)` (CHANGELOG.md:16) at CHANGELOG.md:24, :25 and :26,
 after #240 dated that release. The review weighs the five source files, the 610 lines of new
 tests and the three raised floors as shipped.
