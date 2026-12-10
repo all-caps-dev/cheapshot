@@ -61,8 +61,10 @@ whole recording.
 ## The ffmpeg filter chain
 
 ```
--an -sn -vf "fps=4,mpdecimate=hi=64*12:lo=64*5:frac=0.1,select=eq(n\,0)+gt(scene\,T),metadata=print:file=-" -fps_mode vfr -q:v 2 f_%05d.jpg
+-an -sn -vf "fps=4,mpdecimate=hi=64*12:lo=64*5:frac=0.1,select=eq(n\,0)+gt(scene\,T),metadata=print:file=-" -fps_mode vfr -frames:v N -q:v 2 f_%05d.jpg
 ```
+
+`N` is `--max-frames`.
 
 `fps=4` cuts filter work by about 15 times on a 60 fps capture. `mpdecimate`
 drops static stretches before the scene metric runs, so a screen that sat still
@@ -118,7 +120,8 @@ rather than failing the run.
 
 ## Requirements
 
-Requires ffmpeg on your PATH. Cheapshot uses whichever one you have.
+Requires ffmpeg. Cheapshot looks on your PATH first, then in `/opt/homebrew/bin`,
+`/usr/local/bin`, `~/.local/bin` and `/usr/bin`, and uses the first one it finds.
 
 ```bash
 brew install ffmpeg

@@ -149,8 +149,8 @@ block. The model cannot change them mid-session.
 
 | Variable | Effect |
 |---|---|
-| `CHEAPSHOT_ALLOW_RAW=1` | Lets `raw: true` through on `cheapshot_ocr` and `cheapshot_video`. Without it, `raw` is refused before the binary runs. Only the exact value `1` counts. Enforced by cheapshot-mcp 0.1.3 or later, with any binary. |
-| `CHEAPSHOT_RULES=/abs/rules.json` | Extra redaction rules for every call. Without it, `rules.json` next to the ledger is used if present. A named file that is missing or broken fails the call; a broken default file is skipped with a warning. Needs the cheapshot binary 0.6.0 or later. cheapshot-mcp 0.1.4 or later passes `--all-rules` on every read, so a preset or switch in a [version 2 rules file](/cheapshot/redaction/#rules-file-version-2) never thins out what the agent sees; 0.1.3 does not. |
+| `CHEAPSHOT_ALLOW_RAW=1` | Lets `raw: true` through on `cheapshot_ocr` and `cheapshot_video`. Without it, `raw` is refused before the binary runs. Only the exact value `1` counts. The server enforces it, so it works with any binary. |
+| `CHEAPSHOT_RULES=/abs/rules.json` | Extra redaction rules for every call. Without it, `rules.json` next to the ledger is used if present. A named file that is missing or broken fails the call; a broken default file is skipped with a warning. The server passes `--all-rules` on every read, so a preset or switch in a [version 2 rules file](/cheapshot/redaction/#rules-file-version-2) never thins out what the agent sees. |
 | `CHEAPSHOT_BIN` | Path to the binary, if it is not on `PATH`. |
 
 `CHEAPSHOT_STRICT` belongs to the [Claude Code hook](/cheapshot/claude-code/#strict-mode).
@@ -165,14 +165,15 @@ block. The model cannot change them mid-session.
 - An image that reads no text is an error result unless the binary confirms
   it is a photo (`ocr_status` `"empty"`, `retried` false, `screenshot_like`
   false or absent). An image that still read empty after the retry, a
-  binary older than 0.6.0 (no `ocr_status`), or any other status gets a
+  binary too old to report `ocr_status`, or any other status gets a
   `file: why` line in place of the empty text, so "no text" is never claimed
   for a likely OCR failure. The payload is still in `structuredContent`. A
   `min_confidence` above the 0.3 default can drop every line, so with one set
   a retried `"empty"` read is not an error: it gets a `file: no text above
   min_confidence N; OCR was retried, so a failed read is not ruled out` line
   instead.
-- Video needs ffmpeg on the host machine's PATH.
+- Video needs ffmpeg. The binary looks on the server's PATH, then in
+  `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin` and `/usr/bin`.
 - The binary must be on PATH, or `CHEAPSHOT_BIN` must point at it. When it is
   missing, every tool returns an error result that names the brew command.
 - There is no clipboard tool and no rules tool, on purpose. Paths are the
