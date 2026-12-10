@@ -647,6 +647,15 @@ public enum CLI {
             do { cost = try Pipeline.imageCost(ofPath: c, pages: opts.pages) }
             catch { costError = "\(error)" }
         }
+        // No text (empty or whitespace only: a pdftotext that failed, a scanned PDF's form
+        // feeds) is no saving, since the model got nothing to read, so no line is written and
+        // the run warns and exits 1 like any cost it cannot give. The cost itself is still
+        // worked out, so --stats and --json still show it; with --no-ledger no line was
+        // coming anyway, so an empty run there is a plain size query and exits 0.
+        if cost != nil, costError == nil, !opts.noLedger,
+           text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            costError = "no text to set against it"
+        }
         let it = cost?.imageTokens ?? 0
         if opts.json {
             var entry: [String: Any] = ["file": path, "text": text, "redactions": report.counts,
@@ -659,7 +668,7 @@ public enum CLI {
         if let c = opts.costOf, let costError {
             io.err("cheapshot: warning: --cost-of \(c): \(costError); no ledger line written\n")
         }
-        if let cost {
+        if let cost, costError == nil {
             // The same numbers the --stats line below prints. text_tokens is Tokens.text of the
             // exact redacted text printed above (about four characters per token, an estimate).
             record(LedgerEntry(mode: cost.mode, inputs: 1, imageTokens: cost.imageTokens, textTokens: tt,

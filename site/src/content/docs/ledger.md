@@ -72,12 +72,17 @@ pdftotext report.pdf - | cheapshot --text - --cost-of report.pdf --via auto_ocr
   this machine; nothing leaves it.
 
 The cost file's type comes from its name, as for a file read: a `.pdf` is a PDF, an image type
-is an image, a name with no type is offered to the image decoder, and anything else (a `.md`, a
-`.docx`) is refused. `--stats` adds the savings line a file read prints
+is an image, a text name (a `.md`) is refused, and any other name (no type, a `.docx`) is
+offered to the image decoder, as a file read offers it, and refused when the decoder finds no
+image size. `--stats` adds the savings line a file read prints
 (`cheapshot: 1 pdf(s)  245701 image tokens -> 111327 text tokens  (saved 134374, 54%)`) after the
 usual `--text` line, from the same numbers; `--json` puts the cost in `image_tokens`.
 `--no-ledger`, `--via`, `--session`, `--raw` and a rules file that switches rules off mark the
 line as they do any other.
+
+Empty text (a `pdftotext` that failed, a scanned PDF that gave only form feeds) is not a saving:
+the text is printed, no ledger line is written, and the run warns and exits 1 as below; with
+`--no-ledger` an empty run only reports the cost (`--stats`, `--json`) and exits 0.
 
 A cost file that is missing, not a regular file, not an image or PDF, or that a PDF read would
 refuse (locked, a `--pages` range outside it, a page with an invalid media box) never holds back

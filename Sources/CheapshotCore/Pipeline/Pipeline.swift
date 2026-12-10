@@ -667,8 +667,8 @@ public enum Pipeline {
 
     /// Why ``imageCost(ofPath:pages:)`` gave no cost.
     public enum ImageCostError: Error, Equatable, CustomStringConvertible {
-        /// The name types as neither a PDF nor an image (a .md, a .docx), or, with no type, the
-        /// image decoder cannot open it.
+        /// A text name (a .md), or a name typed as neither text, PDF nor image (no type, a
+        /// .docx) whose size the image decoder cannot read.
         case notImageOrPDF
         /// An image-typed name whose size the decoder cannot read.
         case unreadableImage
@@ -696,9 +696,10 @@ public enum Pipeline {
     ///   means every page.
     /// - An image is "image": ``Tokens/image(width:height:)`` of its upright pixel size, read from
     ///   the file's metadata (``ImageLoader/pixelSize(path:)``), the size
-    ///   ``readImage(path:redaction:minConfidence:)`` bills. A name with no type is offered to the
-    ///   same size read, as the file lane offers it to the image decoder.
-    /// - A text name, or anything else, is ``ImageCostError/notImageOrPDF``. `pages` on a non-PDF
+    ///   ``readImage(path:redaction:minConfidence:)`` bills. Any other name (no type, a .docx) is
+    ///   offered to the same size read, as the file lane offers it to the image decoder, and is
+    ///   ``ImageCostError/notImageOrPDF`` when that read finds no size.
+    /// - A text name is ``ImageCostError/notImageOrPDF``. `pages` on a non-PDF
     ///   is the caller's to refuse (the CLI makes it a usage error, as for a file read).
     ///
     /// The path must be a regular file (after links): a FIFO is refused before anything opens it,

@@ -273,8 +273,8 @@ public struct Options: Equatable {
             case "--session":   let v = try value(a); o.session = v.isEmpty ? nil : v  // empty is unset
             case "--via":
                 let v = try value(a)
-                // Only the four ways a run can be asked for; anything else (including empty) is
-                // a typo, not a fifth source, so it is a usage error rather than an unknown value
+                // Only the ways a run can be asked for (LedgerEntry.viaValues); anything else
+                // (including empty) is a typo, not a new source, so it is a usage error rather than an unknown value
                 // on the ledger line.
                 guard LedgerEntry.viaValues.contains(v) else {
                     throw UsageError(message: "--via takes " + LedgerEntry.viaValues.joined(separator: ", ") + ": \(v)")

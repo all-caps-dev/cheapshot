@@ -192,7 +192,8 @@ final class TextCostOfTests: XCTestCase {
         let cost = await run(["--text", "-", "--cost-of", pdf.path])
         XCTAssertEqual(cost.code, 0, cost.err)
         let entries = try ledgerEntries()
-        XCTAssertEqual(entries.count, 2)
+        // A short ledger (a read Vision refused) fails here; indexing it would crash the run.
+        guard entries.count == 2 else { return XCTFail("expected 2 ledger lines, got \(entries.count)") }
         XCTAssertEqual(entries[0]["mode"] as? String, "pdf")
         XCTAssertEqual(entries[1]["mode"] as? String, "pdf")
         XCTAssertEqual(entries[1]["image_tokens"] as? Int, entries[0]["image_tokens"] as? Int)
@@ -218,7 +219,8 @@ final class TextCostOfTests: XCTestCase {
         _ = await run(["--text", "-", "--cost-of", pdf.path, "--via", "prompt_hook", "--session", "s1"])
         _ = await run(["--text", "-", "--cost-of", pdf.path, "--via", "auto_ocr"])
         let entries = try ledgerEntries()
-        XCTAssertEqual(entries.count, 2)
+        // A short ledger (a read Vision refused) fails here; indexing it would crash the run.
+        guard entries.count == 2 else { return XCTFail("expected 2 ledger lines, got \(entries.count)") }
         XCTAssertEqual(entries[0]["via"] as? String, "prompt_hook")
         XCTAssertEqual(entries[0]["session"] as? String, "s1")
         XCTAssertEqual(entries[1]["via"] as? String, "auto_ocr")
@@ -340,6 +342,61 @@ final class TextCostOfTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: ledgerURL.path))
     }
 
+    /// Empty text is no saving: no line, one warning, exit 1. With --no-ledger it is a plain size
+    /// query (the prompt hook's #pixels count): the --stats savings line, exit 0.
+    func testEmptyTextWritesNoLine() async throws {
+        let pdf = try makePDF(name: "doc.pdf", boxes: threeBoxes)
+        let r = await run(["--text", "-", "--cost-of", pdf.path, "--via", "auto_ocr"], stdin: " \n\u{0C}\n\u{0C}")
+        XCTAssertEqual(r.code, 1, r.err)
+        XCTAssertEqual(r.err, "cheapshot: warning: --cost-of \(pdf.path): no text to set against it; no ledger line written\n")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: ledgerURL.path))
+        let j = try json(await run(["--text", "-", "--cost-of", pdf.path, "--json"], stdin: "").out)
+        let entry = try XCTUnwrap((j["results"] as? [[String: Any]])?.first)
+        XCTAssertEqual(entry["cost_error"] as? String, "no text to set against it")
+        XCTAssertEqual(entry["image_tokens"] as? Int, try expectedPDFTokens(pdf))
+        let q = await run(["--text", "-", "--cost-of", pdf.path, "--no-ledger", "--stats"], stdin: "")
+        XCTAssertEqual(q.code, 0, q.err)
+        XCTAssertTrue(q.err.contains("cheapshot: 1 pdf(s)  \(try expectedPDFTokens(pdf)) image tokens -> \(Tokens.text("")) text tokens"), q.err)
+        XCTAssertFalse(q.err.contains("warning"), q.err)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: ledgerURL.path))
+    }
+
+    /// A name with no type holding an image is priced as that image, as a file read decodes it.
+    func testImageWithNoExtensionIsPriced() async throws {
+        let png = try makePNG(name: "shot.png", width: 640, height: 480)
+        let bare = tmp.appendingPathComponent("shot")
+        try FileManager.default.copyItem(at: png, to: bare)
+        let r = await run(["--text", "-", "--cost-of", bare.path])
+        XCTAssertEqual(r.code, 0, r.err)
+        let e = try XCTUnwrap(try ledgerEntries().first)
+        XCTAssertEqual(e["mode"] as? String, "image")
+        XCTAssertEqual(e["image_tokens"] as? Int, Tokens.image(width: 640, height: 480))
+    }
+
+    /// A FIFO is refused before anything opens it, so the run cannot hang on it.
+    func testFIFOIsRefusedWithoutOpeningIt() async throws {
+        let fifo = tmp.appendingPathComponent("pipe.pdf")
+        XCTAssertEqual(mkfifo(fifo.path, 0o600), 0)
+        let r = await run(["--text", "-", "--cost-of", fifo.path])
+        XCTAssertEqual(r.code, 1, r.err)
+        XCTAssertTrue(r.err.contains("not a regular file"), r.err)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: ledgerURL.path))
+    }
+
+    /// --text <file> records the same way as --text - (stdin).
+    func testTextFromAFileRecords() async throws {
+        let pdf = try makePDF(name: "doc.pdf", boxes: threeBoxes)
+        let txt = tmp.appendingPathComponent("doc.txt")
+        try stdinText.write(to: txt, atomically: true, encoding: .utf8)
+        let r = await run(["--text", txt.path, "--cost-of", pdf.path, "--via", "auto_ocr"])
+        XCTAssertEqual(r.code, 0, r.err)
+        XCTAssertTrue(r.out.contains("[EMAIL]"), r.out)
+        let e = try XCTUnwrap(try ledgerEntries().first)
+        XCTAssertEqual(e["image_tokens"] as? Int, try expectedPDFTokens(pdf))
+        XCTAssertEqual(e["text_tokens"] as? Int, Tokens.text(printed(r.out)))
+        XCTAssertEqual(e["via"] as? String, "auto_ocr")
+    }
+
     // MARK: - The ledger report
 
     /// --ledger counts these lines; auto_ocr is a real saving, prompt_hook the alongside share.
@@ -349,7 +406,7 @@ final class TextCostOfTests: XCTestCase {
         _ = await run(["--text", "-", "--cost-of", pdf.path, "--via", "auto_ocr"])
         _ = await run(["--text", "-", "--cost-of", png.path, "--via", "prompt_hook"])
         let lines = try ledgerEntries()
-        XCTAssertEqual(lines.count, 2)
+        guard lines.count == 2 else { return XCTFail("expected 2 ledger lines, got \(lines.count)") }
         let autoSaved = try XCTUnwrap(lines[0]["saved"] as? Int), hookSaved = try XCTUnwrap(lines[1]["saved"] as? Int)
         let r = await run(["--ledger", "--json"])
         XCTAssertEqual(r.code, 0, r.err)
