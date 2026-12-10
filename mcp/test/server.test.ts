@@ -46,6 +46,7 @@ test("lists the three tools and the ledger resource", async () => {
 
 // Codex and other hosts read these to skip the approval prompt for a read-only tool. Every tool
 // must carry all four hints with these exact values; a new tool without annotations fails here.
+// Only cheapshot_ledger is idempotent: the reading tools write one ledger line per call.
 test("every tool carries the four read-only annotations", async () => {
   const c = await connected();
   const tools = (await c.listTools()).tools;
@@ -54,7 +55,7 @@ test("every tool carries the four read-only annotations", async () => {
     assert.deepEqual(t.annotations, {
       readOnlyHint: true,
       destructiveHint: false,
-      idempotentHint: true,
+      idempotentHint: t.name === "cheapshot_ledger",
       openWorldHint: false,
     }, `${t.name} annotations`);
   }

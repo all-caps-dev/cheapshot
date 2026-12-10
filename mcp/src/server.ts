@@ -153,16 +153,19 @@ export function quoteSessionId(id: string): string {
     (c) => c.split("").map((u) => "\\u" + u.charCodeAt(0).toString(16).padStart(4, "0")).join(""));
 }
 
-// TypeScript. MCP tool annotations, shared by all three tools. cheapshot_ocr and cheapshot_video
-// append one line to the local ledger (internal telemetry); none of the tools changes a user file
-// or reaches the network, so all three are read-only for a host's approval prompt (Codex skips
-// the prompt for a readOnlyHint tool in its default mode).
+// TypeScript. MCP tool annotations. cheapshot_ocr and cheapshot_video append one line to the local
+// ledger (internal telemetry); none of the tools changes a user file or reaches the network, so all
+// three are read-only for a host's approval prompt (Codex skips the prompt for a readOnlyHint tool
+// in its default mode). The two reading tools are not idempotent: the same call twice writes two
+// ledger lines, so a client that retries on idempotentHint would double-count the savings.
 export const READ_ONLY_ANNOTATIONS = {
   readOnlyHint: true,
   destructiveHint: false,
-  idempotentHint: true,
+  idempotentHint: false,
   openWorldHint: false,
 } as const;
+// cheapshot_ledger only reads the ledger, so a repeat call changes nothing.
+export const LEDGER_ANNOTATIONS = { ...READ_ONLY_ANNOTATIONS, idempotentHint: true } as const;
 
 // Server instructions, sent once in the initialize result. ASCII and at most 512 bytes: OpenAI's
 // guidance for MCP instructions is 512 characters, and Codex cuts plugin server instructions at
@@ -267,7 +270,7 @@ export function createServer(): McpServer {
         "upload individually, and in a typical ledger the video share is most of the total. " +
         "Pass by_session to split the same window by session, so work tagged with a session id is " +
         "separated from untagged runs.",
-      annotations: READ_ONLY_ANNOTATIONS,
+      annotations: LEDGER_ANNOTATIONS,
       inputSchema: {
         days: z.number().int().min(1).optional().describe("Only the last n days; default all time"),
         by_mode: z.boolean().optional().describe("Also split the totals by mode (video, image, pdf), biggest saving first"),
