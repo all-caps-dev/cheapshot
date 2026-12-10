@@ -184,8 +184,10 @@ public struct Options: Equatable {
     /// The reason comes first and is one of a fixed set, and `--via` takes only the values a run's
     /// `--via` takes (no new one for #pixels), so neither can carry a file name. `--session` is the
     /// same opaque id as on a run: free text the caller is trusted to supply. `record` puts both on
-    /// the line, as for any run. Any other token is refused: an unknown flag with the usual
-    /// "unknown option" wording (the Read hook's fallback matches it), anything else as a stray token.
+    /// the line, as for any run. Any other token is refused: an unknown flag with the CLI's
+    /// usual "unknown option" wording, anything else as a stray token. Older binaries refuse
+    /// `--via` and `--session` here, so a hook that passes them must check the version or retry
+    /// without them on exit 2.
     static func parseNotePassthrough(_ args: [String]) throws -> Options {
         guard let reason = args.first, LedgerEntry.passthroughReasons.contains(reason) else {
             throw UsageError(message: "--note-passthrough takes one of: " + LedgerEntry.passthroughReasons.joined(separator: ", "))

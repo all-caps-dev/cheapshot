@@ -161,9 +161,8 @@ final class LedgerMaskedTests: XCTestCase {
         XCTAssertEqual(try ledgerEntries().count, 0)
     }
 
-    /// PR #283 review: an unknown flag gets the CLI's usual "unknown option" wording, the exact
-    /// stderr the Read hook's fallback already matches to retry without a flag. A stray non-flag
-    /// token (a path) keeps the reason-then-flags message.
+    /// PR #283 review: an unknown flag gets the CLI's usual "unknown option" wording, matching the
+    /// rest of the parser. A stray non-flag token (a path) keeps the reason-then-flags message.
     func testUnknownFlagUsesTheUsualUnknownOptionMessage() async throws {
         for flag in ["--raw", "--model", "-x"] {
             let r = await run(["--note-passthrough", "masked", flag])
