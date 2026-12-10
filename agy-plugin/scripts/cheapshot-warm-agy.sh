@@ -22,6 +22,8 @@ reply() {
 
 # The binary, found the way the read hook finds it.
 bin=
+# A relative CHEAPSHOT_BIN is ignored: the warm-up runs it from the stamp folder.
+case "${CHEAPSHOT_BIN:-}" in /*) ;; *) CHEAPSHOT_BIN= ;; esac
 if [ -n "${CHEAPSHOT_BIN:-}" ] && [ -f "$CHEAPSHOT_BIN" ] && [ -x "$CHEAPSHOT_BIN" ]; then
   bin=$CHEAPSHOT_BIN
 else

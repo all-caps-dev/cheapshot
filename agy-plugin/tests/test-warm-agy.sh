@@ -94,6 +94,22 @@ i=0; while [ -e "$stamp" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
 [ -e "$stamp" ] && fail "a failed warm-up keeps its stamp" || pass "a failed warm-up removes its stamp"
 
 fresh
+run FAKE_EXIT=3
+want_line "a cold-start exit 3 still replies" "cheapshot on"
+await_calls 2
+[ "$(calls)" = 2 ] && pass "a fast exit 3 is retried once" || fail "exit 3 retry: $(calls) calls"
+
+fresh
+mkdir -m 700 "$T/cheapshot-$(id -u)"
+printf '%s\n' "$(( $(date +%s) - 100 ))" > "$stamp"
+old_stamp=$(cat "$stamp")
+run
+want_line "a stale stamp still replies" "cheapshot on"
+await_calls 1
+[ "$(calls)" = 1 ] && pass "a stamp older than 90 s lets the warm-up run" || fail "stale stamp: $(calls) calls"
+[ "$(cat "$stamp" 2>/dev/null)" != "$old_stamp" ] && pass "a stale stamp is rewritten" || fail "stale stamp kept"
+
+fresh
 run CHEAPSHOT_NO_WARM=1
 want_line "CHEAPSHOT_NO_WARM=1 still shows the line" "cheapshot on"
 sleep 0.5
@@ -106,6 +122,13 @@ want_line "no binary: the line says so" "binary was not found"
 fresh
 run_with "$jqdir:/usr/bin:/bin" CHEAPSHOT_BIN="$fake/cheapshot"
 want_line "CHEAPSHOT_BIN is used" "cheapshot on"
+
+fresh
+cp "$fake/cheapshot" "$T/cheapshot"
+here_was=$PWD; cd "$T" || exit 1
+run_with "$jqdir:/usr/bin:/bin" CHEAPSHOT_BIN=cheapshot
+cd "$here_was" || exit 1
+want_line "a relative CHEAPSHOT_BIN is ignored" "binary was not found"
 
 fresh
 run_with "$nojq:$fake"

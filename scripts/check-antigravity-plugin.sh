@@ -92,13 +92,15 @@ shells="sh"
 command -v dash >/dev/null 2>&1 && shells="sh dash"
 for s in $shells; do
   for t in test-hook-agy test-warm-agy; do
-    if HOOK_SH=$s "$s" "$d/tests/$t.sh" > "${TMPDIR:-/tmp}/agy-$t-$s.log" 2>&1; then
-      echo "ok: $t under $s ($(tail -1 "${TMPDIR:-/tmp}/agy-$t-$s.log"))"
+    log=$(mktemp "${TMPDIR:-/tmp}/agy-$t-$s.XXXXXX") || { bad "$t under $s: no temp log"; continue; }
+    if HOOK_SH=$s "$s" "$d/tests/$t.sh" > "$log" 2>&1; then
+      echo "ok: $t under $s ($(tail -1 "$log"))"
     else
-      grep '^FAIL' "${TMPDIR:-/tmp}/agy-$t-$s.log"
+      # An early abort leaves no FAIL line, so print the whole log then.
+      grep '^FAIL' "$log" || cat "$log"
       bad "$t under $s"
     fi
-    rm -f "${TMPDIR:-/tmp}/agy-$t-$s.log"
+    rm -f "$log"
   done
 done
 

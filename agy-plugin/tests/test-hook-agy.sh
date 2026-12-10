@@ -100,7 +100,7 @@ run "$(read_in "$T/shot.png")"
 want_deny "png via read_file returns the text" "hello world"
 want_deny "png reply has the savings line" "cheapshot: 1018 image tokens -> 37 text tokens"
 want_deny "png reply has the read_file marker" "[cheapshot agy hook, tool: read_file]"
-log_has "--via read_hook --all-rules --no-text-files --session 0b6f3c1e-fixture-conversation --json --stats -- $T/shot.png" &&
+log_has "--via read_hook --all-rules --no-text-files --session 0b6f3c1e-fixture-conversation --json --stats $T/shot.png" &&
   pass "binary gets the full flag set and the path after --" || fail "binary argv: $(cat "$FAKE_LOG")"
 
 fresh; png "$T/shot.png"
@@ -138,7 +138,7 @@ want_deny ".bak holding PDF bytes is denied" "does not end in .pdf"
 fresh; pdf "$T/one.pdf"
 run "$(read_in "$T/one.pdf")" FAKE_PAGES=1
 want_deny "1-page PDF returns the text" "Quarterly notes"
-log_has "--json --no-ledger --pages 1-1 -- $T/one.pdf" && pass "PDF page probe writes no ledger line" || fail "PDF probe argv: $(cat "$FAKE_LOG")"
+log_has "--json --no-ledger --pages 1-1 $T/one.pdf" && pass "PDF page probe writes no ledger line" || fail "PDF probe argv: $(cat "$FAKE_LOG")"
 [ "$(calls)" = 2 ] && pass "1-page PDF: probe then read" || fail "1-page PDF: $(calls) calls"
 
 fresh; pdf "$T/big.pdf"
@@ -146,6 +146,13 @@ run "$(read_in "$T/big.pdf")" FAKE_PAGES=25
 want_deny "25-page PDF is denied naming cheapshot_ocr" "cheapshot_ocr"
 want_deny "25-page PDF names pages 1-5" "\"1-5\""
 [ "$(calls)" = 1 ] && pass "25-page PDF: probe only" || fail "25-page PDF: $(calls) calls"
+
+for pc in 25.0 1e5; do
+  fresh; pdf "$T/big.pdf"
+  run "$(read_in "$T/big.pdf")" FAKE_PAGES=$pc
+  want_deny "a page count written $pc is still over 20 and denied" "cheapshot_ocr"
+  [ "$(calls)" = 1 ] && pass "page count $pc: probe only" || fail "page count $pc: $(calls) calls"
+done
 
 fresh; pdf "$T/report.pdf"; ln -s "$T/report.pdf" "$T/shot.png"
 run "$(read_in "$T/shot.png")" FAKE_PAGES=25
@@ -180,12 +187,12 @@ run "$(read_in "$T/a.txt" | jq -c '.toolCall.name = "run_command"')"; want_pass 
 fresh; mkdir "$T/ws"; png "$T/ws/rel.png"
 run "$(read_in "rel.png" "$T/ws")"
 want_deny "relative Path resolves against cwd" "hello world"
-log_has "-- $T/ws/rel.png" && pass "relative path reaches the binary as absolute" || fail "relative argv: $(cat "$FAKE_LOG")"
+log_has "--stats $T/ws/rel.png" && pass "relative path reaches the binary as absolute" || fail "relative argv: $(cat "$FAKE_LOG")"
 
 fresh; png "$T/my shot.png"
 run "$(read_in "$T/my shot.png")"
 want_deny "path with a space" "hello world"
-log_has "-- $T/my shot.png" && pass "space survives to argv" || fail "space argv: $(cat "$FAKE_LOG")"
+log_has "--stats $T/my shot.png" && pass "space survives to argv" || fail "space argv: $(cat "$FAKE_LOG")"
 
 fresh; nnbsp=$(printf '\342\200\257')
 png "$T/Screenshot 9.41${nnbsp}PM.png"
@@ -195,7 +202,12 @@ want_deny "path with U+202F (macOS screenshot name)" "hello world"
 fresh; mkdir "$T/ws"; png "$T/ws/-dash.png"
 run "$(read_in "-dash.png" "$T/ws")"
 want_deny "relative path with a leading dash" "hello world"
-log_has "-- $T/ws/-dash.png" && pass "leading dash stays a path" || fail "dash argv: $(cat "$FAKE_LOG")"
+log_has "--stats $T/ws/-dash.png" && pass "leading dash stays a path" || fail "dash argv: $(cat "$FAKE_LOG")"
+grep -qF -- " -- " "$FAKE_LOG" && fail "a -- reached the binary: $(cat "$FAKE_LOG")" || pass "no -- before the absolute path (older binaries refuse it)"
+
+fresh; mkdir "$T/ws"; png "$T/ws/rel.png"
+run "$(read_in "rel.png" "ws")"
+want_deny "relative Path with a non-absolute cwd is denied, not passed" "no absolute cwd"
 
 fresh; png "$T/x.png"
 run "$(read_in "$T/x.png" | jq -c '.toolCall.args = {AbsolutePath: .toolCall.args.Path}')"
@@ -229,6 +241,11 @@ run_nobin "$(read_in "$T/x.png")" CHEAPSHOT_BIN="$fake/cheapshot"
 want_deny "CHEAPSHOT_BIN is used when PATH has no binary" "hello world"
 run_nobin "$(read_in "$T/x.png")" CHEAPSHOT_BIN="$T/x.png"
 want_deny "a non-executable CHEAPSHOT_BIN is ignored" "binary not found"
+cp "$fake/cheapshot" "$T/cheapshot"
+here_was=$PWD; cd "$T" || exit 1
+run_nobin "$(read_in "$T/x.png")" CHEAPSHOT_BIN=cheapshot
+cd "$here_was" || exit 1
+want_deny "a relative CHEAPSHOT_BIN is ignored" "binary not found"
 run "$(read_in "$T/x.png")" FAKE_EXIT=1
 want_deny "binary exit 1 denies" "exit 1"
 run "$(read_in "$T/x.png")" FAKE_RAW='garbage, not json'

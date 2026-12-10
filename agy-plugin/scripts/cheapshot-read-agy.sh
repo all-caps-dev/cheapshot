@@ -78,21 +78,25 @@ case "$path" in
 esac
 
 cwd=$(printf '%s' "$input" | jq -j '.cwd | if type == "string" and startswith("/") then "P" + . + "x" else "" end' 2>/dev/null)
-case "$cwd" in P*x) cwd=${cwd#P}; cwd=${cwd%x} ;; *) cwd=$PWD ;; esac
+case "$cwd" in P*x) cwd=${cwd#P}; cwd=${cwd%x} ;; *) cwd= ;; esac
 
 # conversationId tags the ledger line (--session). An id that starts with "-" could read as a flag.
 sid=$(printf '%s' "$input" | jq -r '.conversationId | if type == "string" then gsub("[\n\r]"; "") else "" end' 2>/dev/null)
 case "$sid" in -*) sid= ;; esac
 
 # Absolute path: ~ is the home folder; a relative path is the agent's cwd (hooks.md: cwd is the
-# agent's working directory, not this process's).
+# agent's working directory, not this process's, which is the plugin folder). With no absolute
+# cwd a relative path cannot be placed, so it is denied, never passed (pre-push review).
+# Every path handed to the binary is absolute, so no "--" goes before it: an older binary
+# rejects "--" as an unknown option (the Claude hook adds it only for a dash path).
 case "$path" in
   \~) path=$HOME ;;
   \~/*) path=$HOME/${path#\~/} ;;
 esac
 case "$path" in
   /*) rpath=$path ;;
-  *) rpath=${cwd%/}/$path ;;
+  *) [ -n "$cwd" ] || deny_static "the read_file path is relative and the hook input has no absolute cwd to resolve it against, so this read was blocked.";
+     rpath=${cwd%/}/$path ;;
 esac
 
 # ---- What kind of file is it -------------------------------------------------------------------
@@ -186,6 +190,8 @@ fi
 # CHEAPSHOT_TEST_NO_BREW=1 (tests only) skips the Homebrew prefixes; it can only make the hook
 # deny more, never less.
 bin=
+# A relative CHEAPSHOT_BIN is ignored: it would resolve against whatever folder agy runs the hook in.
+case "${CHEAPSHOT_BIN:-}" in /*) ;; *) CHEAPSHOT_BIN= ;; esac
 if [ -n "${CHEAPSHOT_BIN:-}" ] && [ -f "$CHEAPSHOT_BIN" ] && [ -x "$CHEAPSHOT_BIN" ]; then
   bin=$CHEAPSHOT_BIN
 else
@@ -318,8 +324,10 @@ read_once() {
     rc=$?
     [ -s "$tmpd/notext" ] && notext_dropped=1
   else
+    # No temp folder, so whether --no-text-files was dropped is unknown: assume it was.
     out=$(cs_read "$@" 4>/dev/null)
     rc=$?
+    notext_dropped=1
   fi
 }
 
@@ -332,12 +340,14 @@ fail_reason() {
 
 if [ "$kind" = pdf ]; then
   # Page count from a one-page read that writes no ledger line.
-  read_once --json --no-ledger --pages 1-1 -- "$tpath"
+  read_once --json --no-ledger --pages 1-1 "$tpath"
   if [ "$rc" != 0 ]; then
     deny "cheapshot: could not open $rpath to count its pages, so it was not read. Tell the user: cheapshot could not read it ($(fail_reason "$rc")).
 $marker"
   fi
-  pages=$(printf '%s' "$out" | jq -r '.results[0].source.pages | if type == "number" and . >= 1 and . == floor then . else "" end' 2>/dev/null)
+  pages=$(printf '%s' "$out" | jq -r '.results[0].source.pages | if type == "number" and . >= 1 and . == floor then floor | tostring else "" end' 2>/dev/null)
+  # jq prints 25.0 as "25.0" and 1e5 as "1E+5"; floor | tostring gives digits, and this catches the rest.
+  case "$pages" in *[!0-9]*) pages= ;; esac
   [ -n "$pages" ] || deny "cheapshot: could not count the pages of $rpath, so it was not read. Tell the user: cheapshot could not read it (no page count).
 $marker"
   if [ "$pages" -gt 20 ]; then
@@ -346,7 +356,7 @@ $marker"
   fi
 fi
 
-read_once --json --stats -- "$tpath"
+read_once --json --stats "$tpath"
 if [ "$rc" != 0 ]; then
   deny "cheapshot: could not read $rpath, so the pixels were kept out. Tell the user: cheapshot could not read it ($(fail_reason "$rc")).
 $marker"
