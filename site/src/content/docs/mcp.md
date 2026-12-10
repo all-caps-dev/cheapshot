@@ -77,6 +77,10 @@ command = "npx"
 args = ["-y", "cheapshot-mcp@0.1.6"]
 ```
 
+The [Codex & ChatGPT page](/cheapshot/codex/) has the full setup: the image
+setting that keeps pixels out, the absolute paths a GUI app needs, and the
+limits it does not cover.
+
 ### OpenCode
 
 `~/.config/opencode/opencode.jsonc`, with the command as one array:

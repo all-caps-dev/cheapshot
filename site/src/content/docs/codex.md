@@ -1,0 +1,121 @@
+---
+title: Codex & ChatGPT
+description: The config for Codex CLI and the ChatGPT desktop app, the image setting that keeps pixels out, and the limits it does not cover.
+---
+
+`cheapshot-mcp` is a stdio MCP server. Codex CLI and the ChatGPT desktop app can
+run it, and a model in either one can hand an image path to `cheapshot_ocr`
+instead of reading the pixels itself. The config below adds the server and turns
+Codex's own image reading off.
+
+## Limits
+
+These are the paths cheapshot does not catch. A tool only ever sees a path, so
+anything that arrives as an attachment is pixels by the time it reaches the
+model.
+
+- A screenshot pasted into the chat. Codex sends it as an image before any tool
+  runs, so give it a path instead, or run `cheapshot --clipboard | pbcopy` and
+  paste the text.
+- `codex -i` (the `--image` flag), which attaches an image to a prompt the same
+  way.
+- Drag and drop into the ChatGPT desktop app, which attaches the image as
+  pixels.
+- Cloud chat mode. It runs on OpenAI's machines, which have no cheapshot binary
+  and no local files, so an image is read there, not here.
+- macOS privacy prompts. The first read of a folder such as Desktop or Documents
+  can bring a system prompt for the app that started the server. Approve it for
+  Codex or ChatGPT, or point `newest` at a folder the app can already read. A
+  denied prompt comes back as a tool error that names the path.
+
+## Config
+
+Codex CLI, the IDE extension (`openai.chatgpt`) and the ChatGPT desktop app's
+local mode all read the same `~/.codex/config.toml`, `~/.codex/AGENTS.md` and
+`~/.agents/skills`. In the ChatGPT desktop app, Settings > MCP servers > Add
+server (STDIO) writes the same entry. `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.cheapshot]
+command = "npx"
+args = ["-y", "cheapshot-mcp@0.1.6"]
+startup_timeout_sec = 20
+tool_timeout_sec = 300
+
+[features]
+view_image = false
+```
+
+- `startup_timeout_sec = 20` leaves time for `npx` to fetch the package on the
+  first run.
+- `tool_timeout_sec = 300` covers a video or a PDF read. The server stops one
+  binary run of its own at 10 minutes, longer than this, so the host cuts the
+  call first.
+- `view_image = false` is the setting that keeps pixels out. With it Codex
+  cannot read an image file as an image, so a model handed a path calls
+  `cheapshot_ocr` and gets redacted text. This is the real guarantee.
+- A hook that rewrites image reads is only a convenience on top of it: Codex
+  skips a hook it does not trust without saying so, and a plugin update
+  untrusts it again. The setting above still holds when that happens.
+
+The binary has to be installed for the server to work:
+
+```bash
+brew install all-caps-dev/tap/cheapshot
+```
+
+The server returns a tool error that names the brew command when it cannot find
+it.
+
+## GUI apps with a thin PATH
+
+The ChatGPT desktop app and IDE extensions start the server with a PATH that
+does not include Homebrew's bin folder, so a bare `npx` or `cheapshot` is not
+found. Name both by absolute path, on Apple silicon:
+
+```toml
+[mcp_servers.cheapshot]
+command = "/opt/homebrew/bin/npx"
+args = ["-y", "cheapshot-mcp@0.1.6"]
+env = { CHEAPSHOT_BIN = "/opt/homebrew/bin/cheapshot" }
+startup_timeout_sec = 20
+tool_timeout_sec = 300
+
+[features]
+view_image = false
+```
+
+On an Intel Mac both paths are under `/usr/local/bin`. `CHEAPSHOT_BIN` is the
+server's own variable for the binary's location; the [MCP
+page](/cheapshot/mcp/#environment) has the rest.
+
+## Tell Codex to use it
+
+Codex reads `AGENTS.md` from the project and from `~/.codex/AGENTS.md`. Add:
+
+```markdown
+## Images
+
+When you need the words in a screenshot, an image or a PDF, call `cheapshot_ocr`
+with absolute paths instead of reading the file as an image. For a screen
+recording, call `cheapshot_video`. Both return redacted text. Never run the
+`cheapshot` binary in your sandboxed shell: the MCP tools are the route. A person
+pasting an image into the chat still sends pixels; ask for the path instead.
+```
+
+The other route is a skill folder. Skills live at
+`~/.agents/skills/<name>/SKILL.md` for the user, or `.agents/skills` in the
+repository, and Codex picks one by its description or when you name it, as
+`$cheapshot`. The text to put there is the skill in the repository at
+`plugin/skills/cheapshot/SKILL.md`, which already carries the tool rules, the
+redaction limits and the `mask` step.
+
+## Approval
+
+`cheapshot_ocr` and `cheapshot_video` are marked read-only (`readOnlyHint`) in
+cheapshot-mcp 0.1.6, and each one appends a line to the
+[ledger](/cheapshot/ledger/) when it runs. In Codex's default auto mode a tool
+with `readOnlyHint` needs no approval, so there is no approval setting to add:
+do not add an `"approve"` entry for them.
+
+Checked against Codex rust-v0.175.0 source on 2026-12-09, not yet run on Codex.
