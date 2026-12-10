@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "ocr": {
+      "command": "npx",
+      "args": ["-y", "cheapshot-mcp@0.1.5"],
+      "timeoutSeconds": 600,
+      "tools": {
+        "cheapshot_ocr": { "eager": true },
+        "cheapshot_video": { "eager": true }
+      }
+    }
+  }
+}

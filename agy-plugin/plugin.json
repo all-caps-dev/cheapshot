@@ -1,0 +1,13 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "cheapshot",
+  "displayName": "cheapshot",
+  "version": "0.1.0",
+  "description": "On-device OCR for Antigravity. A PreToolUse hook turns read_file on images and PDFs into redacted text, video is sent to the cheapshot_video tool, and an MCP server offers cheapshot_ocr, cheapshot_video and cheapshot_ledger. Needs the cheapshot binary: brew install all-caps-dev/tap/cheapshot.",
+  "author": { "name": "Ryan Ilano" },
+  "homepage": "https://github.com/all-caps-dev/cheapshot/tree/main/agy-plugin",
+  "repository": "https://github.com/all-caps-dev/cheapshot",
+  "license": "MIT",
+  "keywords": ["ocr", "screenshot", "redaction", "tokens", "pdf"],
+  "logo": "assets/logo.svg"
+}

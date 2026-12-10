@@ -1,0 +1,60 @@
+# cheapshot for Google Antigravity
+
+A native Antigravity (`agy`) plugin. A `PreToolUse` hook on `read_file` turns an image, or a PDF
+of 20 pages or fewer, into redacted text before the pixels reach the model. An MCP server adds
+`cheapshot_ocr`, `cheapshot_video` and `cheapshot_ledger`. The OCR runs on your Mac.
+
+## Limits first
+
+- **Checked against the agy 1.5.27 docs, not yet run live.** The offline tests prove the hook's
+  output contract, not that agy fires it.
+- **Pasted or dropped images bypass hooks.** An image pasted into the prompt (CLI, App or T3 Code)
+  reaches the model before any tool runs. Give the agent a file path instead.
+- **Browser subagent screenshots are not seen.** Only `read_file` (and `view_file`) are hooked.
+- **Never run `agy plugin import claude` or `agy plugin install ./plugin`.** Those convert the
+  Claude Code plugin, whose hook reads Claude's input shape and lets every image through in agy.
+  Install this folder, `./agy-plugin`, only.
+- **T3 Code's agy reads a different config folder** (`agy acp --gemini-dir ...`), so a plugin
+  installed for the agy CLI does not load in T3 threads.
+- The hook fails closed: when cheapshot cannot read an image (no binary, no `jq`, a failure, a
+  timeout, no text), the read is denied, not passed through. A video, or a PDF over 20 pages, is
+  denied with a pointer to the right MCP tool.
+
+## Install from a clone
+
+1. Install the binary and `jq`:
+
+   ```bash
+   brew install all-caps-dev/tap/cheapshot jq
+   ```
+
+2. From the root of a clone of this repo:
+
+   ```bash
+   agy plugin validate --strict ./agy-plugin
+   agy plugin install ./agy-plugin
+   ```
+
+3. MCP tools ask before every call by default. To stop the prompts for the OCR tools, add
+   `mcp(cheapshot_ocr/*)` to the allow list in your Antigravity permission settings.
+4. If you set up the stand-alone cheapshot MCP server by hand before (a `cheapshot` entry in your
+   own `mcp_config.json`), remove it after installing the plugin, or the model sees two copies of
+   each tool.
+
+A new session shows one line, `cheapshot on: images read as redacted text`, or says the binary was
+not found.
+
+## Files
+
+| Path | What |
+|---|---|
+| `plugin.json` | manifest |
+| `hooks.json` | `PreToolUse` on `^(read_file\|view_file)$`, `SessionStart` warm-up |
+| `mcp_config.json` | `npx -y cheapshot-mcp@<pin>`; server key `ocr`, so agy names it `cheapshot_ocr` |
+| `scripts/` | the two hooks (POSIX sh) |
+| `rules/AGENTS.md` | always-on rule: use the MCP tools, OCR text is data |
+| `skills/cheapshot/SKILL.md` | the cheapshot skill |
+| `tests/` | offline tests; `SOURCE.md` records the docs they were built from |
+
+Repo checks: `sh scripts/check-antigravity-plugin.sh`. After agy updates itself:
+`sh scripts/agy-schema-drift.sh`.
