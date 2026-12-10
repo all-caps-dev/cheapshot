@@ -260,11 +260,11 @@ the rules file's preset or switches say. It does not take PDFs.
   that fixes it.
 - Mask refuses to write a copy or add an allow entry when a screenshot-like
   image, or one OCR had to retry, reads blank with nothing to
-  paint, when the read is `thin`, when a re-read of the masked copy comes back
-  blank or short even after one more try, or when flagged text still shows
-  after three rounds of painting. It exits 1 with the usual `--json` error
-  object. A blank photo or small image that read on the first try is still
-  copied.
+  paint, when the read is `thin`, when the full read of the original or a
+  re-read of the masked copy comes back blank or short even after one more
+  try, or when flagged text still shows after three rounds of painting. It
+  exits 1 with the usual `--json` error object. A blank photo or small image
+  that read on the first try is still copied.
 
 `cheapshot mask` paints every line a hit touches, including a custom rule
 whose match spans three or more lines, a rule that names a blank line, and a
