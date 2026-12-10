@@ -67,8 +67,11 @@ while read -r filter; do
   [ "$status" -ne 0 ] || status=$s
   cat "$log.batch"
   # The largest "Executed N tests" line is the selected-tests total for the portable bundle in
-  # this batch (the Apple-only bundles, present on macOS, report 0). No suite is in two batches,
-  # so the batch totals add up.
+  # this batch (the Apple-only bundles, present on macOS, report 0). Each floor suite is named in
+  # one batch only, so the totals add up. The filter is unanchored, though: a floor that is a
+  # prefix of another floor suite's name (RuleFileTests, RuleFileTestsV2Tests) would run that suite
+  # in both batches and count it twice here. None is today. The floors stay right either way,
+  # because suite_count takes a suite's largest count, and this total only has to be above 0.
   e=$(sed -n 's/.*Executed \([0-9][0-9]*\) tests\{0,1\},.*/\1/p' "$log.batch" | sort -n | tail -n 1)
   executed=$((executed + ${e:-0}))
   cat "$log.batch" >>"$log"
