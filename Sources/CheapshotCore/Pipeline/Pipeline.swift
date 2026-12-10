@@ -8,6 +8,7 @@
 // results into its text or --json output, the app into a window.
 import Foundation
 import CoreGraphics
+import ImageIO
 import UniformTypeIdentifiers
 
 public enum Pipeline {
@@ -298,7 +299,8 @@ public enum Pipeline {
         /// over the cap, so the size is unknown (CHE-354).
         case textTooLarge(bytes: Int?)
         /// A text-typed name that is a FIFO or a socket (or a link to one), refused before it is
-        /// opened, since opening it waits for a writer.
+        /// opened, since opening it waits for a writer. Also thrown by the image lane for a FIFO
+        /// or socket path (CHE-355).
         case notAFile
         public var description: String {
             switch self {
@@ -350,11 +352,37 @@ public enum Pipeline {
 
     /// Reads an image file: decode upright, OCR with layout (one in-process retry on a cold start),
     /// redact, count.
-    /// Throws ``ReadError/unreadableImage`` when the file cannot be decoded, and passes OCR
-    /// errors through unchanged.
+    /// Throws ``ReadError/unreadableImage`` when the file cannot be decoded, ``ReadError/notAFile``
+    /// when it is a FIFO or socket, and passes OCR errors through unchanged.
     public static func readImage(path: String, redaction: Redaction, minConfidence: Float) throws -> ImageRead {
-        guard let image = ImageLoader.load(path: path) else { throw ReadError.unreadableImage }
-        return try readImage(image, pixelSize: ImageLoader.pixelSize(path: path), redaction: redaction, minConfidence: minConfidence)
+        // The decoder opens the path itself, so the FIFO check happens on our own non-blocking
+        // open first: a text-named FIFO under --no-text-files reaches here and the decoder used to
+        // hang on it (CHE-355). ImageIO then reads the checked descriptor, so for a file ImageIO
+        // decodes, a path swapped to a FIFO after the check cannot be the one it opens. The path
+        // fallback below still opens by name, so a swap in that narrower window can still block.
+        guard let fd = try openNonBlocking(path: path) else { throw ReadError.unreadableImage }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0 else { throw ReadError.unreadableImage }
+        // A regular file is decoded through the checked descriptor with ImageLoader's own decode,
+        // so orientation and size are the path loader's. A device or directory is left to the
+        // loader, as before. The path loader is also the fallback for what ImageIO cannot decode
+        // (an SVG, through AppKit), so that rarer case still opens by path.
+        let src = (info.st_mode & S_IFMT) == S_IFREG ? imageSource(fd: fd, size: info.st_size) : nil
+        // Image and size come from the same source: a size read from the descriptor never pairs
+        // with an image the path loader decoded, and the path is reopened only on that fallback.
+        let image: CGImage
+        let size: (width: Int, height: Int)?
+        if let src, let decoded = ImageLoader.decode(src) {
+            image = decoded
+            size = ImageLoader.orientedSize(src) ?? (decoded.width, decoded.height)
+        } else if let loaded = ImageLoader.load(path: path) {
+            image = loaded
+            size = ImageLoader.pixelSize(path: path)
+        } else {
+            throw ReadError.unreadableImage
+        }
+        return try readImage(image, pixelSize: size, redaction: redaction, minConfidence: minConfidence)
     }
 
     /// Reads an image held in memory (a paste or a drop), so its pixels never touch disk.
@@ -773,30 +801,101 @@ public enum Pipeline {
     /// not guessed at. The CLI's --text lane decodes a file the same way, through
     /// ``decodeText(_:)``, and has no size cap.
     public static func readTextFile(path: String, redaction: Redaction) throws -> TextRead {
-        // A file the size check already sees as too big is refused without a read (CHE-252).
-        // attributesOfItem does not follow a final link, and the read does, so the size is the
-        // link target's.
-        let target = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
-        let attributes = try? FileManager.default.attributesOfItem(atPath: target)
-        // A FIFO or socket is refused before the open, which would wait for a writer. It is not
-        // unreadableText, because read(path:) would then hand it to the image decoder, which opens
-        // it again and hangs there.
-        // FileAttributeType has no FIFO case, so this asks stat(2), which follows links.
+        // Open first and judge that descriptor: a stat-then-open by path let a path swapped to a
+        // FIFO between the two block forever in open (CHE-355). O_NONBLOCK returns at once, fstat
+        // refuses the FIFO or socket, and the bytes read come from the descriptor that was checked.
+        guard let fd = try openNonBlocking(path: path) else { throw ReadError.unreadableText }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+        defer { try? handle.close() }
+        // A file the size check already sees as too big is refused without a read (CHE-252). The
+        // size comes from the same descriptor, so it is the link target's and no second stat can
+        // disagree with what is read.
         var info = stat()
-        if stat(path, &info) == 0, [S_IFIFO, S_IFSOCK].contains(info.st_mode & S_IFMT) {
-            throw ReadError.notAFile
-        }
-        if let size = attributes?[.size] as? Int, size > textFileLimit {
-            throw ReadError.textTooLarge(bytes: size)
+        if fstat(fd, &info) == 0, info.st_size > off_t(textFileLimit) {
+            throw ReadError.textTooLarge(bytes: Int(info.st_size))
         }
         // The read itself is bounded too, so a file that grows after the check or a link to a
         // device (sizes the check sees as small or 0) still stops one byte past the cap.
-        guard let handle = FileHandle(forReadingAtPath: path) else { throw ReadError.unreadableText }
-        defer { try? handle.close() }
         guard let data = try? handle.read(upToCount: textFileLimit + 1) ?? Data() else { throw ReadError.unreadableText }
         if data.count > textFileLimit { throw ReadError.textTooLarge(bytes: nil) }
         guard let raw = decodeText(data) else { throw ReadError.unreadableText }
         return readText(raw, redaction: redaction, markup: markupFormat(ofPath: path))
+    }
+
+    // MARK: - file descriptors
+
+    /// Opens `path` read-only without waiting for a writer, then judges the descriptor it opened.
+    /// O_NONBLOCK returns at once for a FIFO, and fstat refuses a FIFO or socket before a byte is
+    /// read, so a path swapped between a stat and an open can no longer block in open (CHE-355).
+    /// Nil when the path cannot be opened at all; the caller turns that into its own error. A
+    /// character device is allowed (the CLI reads /dev/zero through a .txt link) and the caller's
+    /// bounded read stops it.
+    private static func openNonBlocking(path: String) throws -> Int32? {
+        // A FIFO or socket the path already names is refused before any open, as before CHE-355:
+        // opening a FIFO, even non-blocking, completes a writer waiting in open, and closing it
+        // straight away leaves that writer with no reader (EPIPE or SIGPIPE on its first write).
+        // stat(2) follows links and never blocks; the fstat below still covers a later swap.
+        var pre = stat()
+        if stat(path, &pre) == 0, [S_IFIFO, S_IFSOCK].contains(pre.st_mode & S_IFMT) { throw ReadError.notAFile }
+        let fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else {
+            // A socket refuses the open (EOPNOTSUPP on macOS, ENXIO on Linux), so the errno is
+            // not trusted and the path is looked at. The open already returned, so this second
+            // look cannot hang.
+            var info = stat()
+            if stat(path, &info) == 0, info.st_mode & S_IFMT == S_IFSOCK { throw ReadError.notAFile }
+            return nil
+        }
+        var info = stat()
+        guard fstat(fd, &info) == 0 else { close(fd); return nil }
+        let kind = info.st_mode & S_IFMT
+        guard kind != S_IFIFO && kind != S_IFSOCK else { close(fd); throw ReadError.notAFile }
+        // O_NONBLOCK changes nothing for a regular file; clearing it lets a device read at its own
+        // pace under the bounded read that follows.
+        let flags = fcntl(fd, F_GETFL, 0)
+        if flags >= 0 { _ = fcntl(fd, F_SETFL, flags & ~O_NONBLOCK) }
+        return fd
+    }
+
+    /// Owns a duplicate of a checked descriptor for as long as ImageIO holds the data provider
+    /// that reads it, since a decoded image may read its bytes lazily after the caller is done.
+    private final class DescriptorBox {
+        let fd: Int32
+        init(_ fd: Int32) { self.fd = fd }
+        deinit { close(fd) }
+    }
+
+    /// An ImageIO source over a descriptor already checked as a regular file. It reads only the
+    /// bytes the decoder asks for, at their offsets, the way a source made from the path does, and
+    /// never past `size` (fstat's), so a huge non-image costs a header read, not a copy of the
+    /// file, and a file that grows while it is read still ends. Internal so tests can compare its
+    /// decode with ``ImageLoader/load(path:)``.
+    static func imageSource(fd: Int32, size: off_t) -> CGImageSource? {
+        let copy = fcntl(fd, F_DUPFD_CLOEXEC, 0)   // close-on-exec, like the descriptor it copies
+        guard copy >= 0 else { return nil }
+        let info = Unmanaged.passRetained(DescriptorBox(copy)).toOpaque()
+        var callbacks = CGDataProviderDirectCallbacks(
+            version: 0, getBytePointer: nil, releaseBytePointer: nil,
+            getBytesAtPosition: { info, buffer, position, count in
+                guard let info else { return 0 }
+                let fd = Unmanaged<DescriptorBox>.fromOpaque(info).takeUnretainedValue().fd
+                var done = 0
+                while done < count {
+                    let n = pread(fd, buffer + done, count - done, position + off_t(done))
+                    if n < 0, errno == EINTR { continue }
+                    if n <= 0 { break }
+                    done += n
+                }
+                return done
+            },
+            releaseInfo: { info in
+                if let info { Unmanaged<DescriptorBox>.fromOpaque(info).release() }
+            })
+        guard let provider = CGDataProvider(directInfo: info, size: size, callbacks: &callbacks) else {
+            Unmanaged<DescriptorBox>.fromOpaque(info).release()   // no provider owns it: close the copy here
+            return nil
+        }
+        return CGImageSourceCreateWithDataProvider(provider, nil)
     }
 
     /// UTF-16 when the bytes open with a mark and the rest is well-formed 16-bit units, otherwise

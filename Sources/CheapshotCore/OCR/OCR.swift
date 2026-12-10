@@ -15,12 +15,17 @@ public enum OCR {
         /// True when the whole read spent `readBudget`. Always comes with `timedOut`. Nothing in
         /// the read swallows it, not even the retry or the probe: the read fails.
         public let outOfBudget: Bool
+        /// True only for a failure Vision's own `perform` threw (`performUnbounded`), the cold-start
+        /// error a retry can clear (CHE-653). Everything else, such as a band that could not be cut,
+        /// fails the same way again, so `checked` does not retry it.
+        public let transient: Bool
         public var description: String { message }
 
-        init(message: String, timedOut: Bool = false, outOfBudget: Bool = false) {
+        init(message: String, timedOut: Bool = false, outOfBudget: Bool = false, transient: Bool = false) {
             self.message = message
             self.timedOut = timedOut || outOfBudget
             self.outOfBudget = outOfBudget
+            self.transient = transient && !timedOut && !outOfBudget
         }
     }
 
@@ -283,6 +288,8 @@ public enum OCR {
     }
 
     /// The decision and the retry with Vision taken out, so tests can drive it with stubs.
+    /// A first pass that throws a cold Vision error is retried once, inside the same budget
+    /// (CHE-653); a warm error, a timeout and a spent budget are not.
     /// `probe` (the fast recognizer, untiled, about 0.1 to 0.7 s, no Neural Engine compile) runs
     /// once on every read, after the first pass: the thin check needs its boxes whatever the
     /// classifier or the clock say (plan 2R).
@@ -294,15 +301,35 @@ public enum OCR {
     /// read `retried` with an empty status as a likely OCR failure, not as a photo.
     static func checked(screenshotLike: Bool, run: () throws -> [RenderedLine], whole: () -> WholeRead? = { nil },
                         probe: () throws -> [CGRect]?, now: () -> Double) throws -> CheckedLayout {
-        let t0 = now()
-        let first = try run()
+        var t0 = now()
+        var first: [RenderedLine]
+        var retried = false
+        do {
+            first = try run()
+        } catch let f as Failure where f.timedOut {
+            // A timeout or a spent budget is the read's answer (CHE-201): a retry would cost
+            // another deadline, and nothing starts once the budget is gone.
+            throw f
+        } catch let f as Failure {
+            // CHE-653: a cold Vision start can throw before it reads anything (Vision's
+            // CRImageReaderError 1 at about 25 s, an `aned` compile); a warm failure takes a
+            // fraction of a second. By the time a cold pass throws the models are compiled, so
+            // one retry in the same process is warm and cheap. It draws on the same budget, so
+            // the read still ends inside the hook's watchdog. A warm error is the read's answer,
+            // and so is any failure `perform` did not throw (a band that could not be cut): it
+            // would only fail again and spend the rest of the budget doing so.
+            guard f.transient, now() - t0 >= coldSeconds else { throw f }
+            retried = true
+            t0 = now()                        // the retry is timed on its own, not on the failed pass
+            first = try run()                 // exactly one retry; a second throw fails the read
+        }
         let elapsed = now() - t0
         let firstWhole = whole()
         var boxes = try probe()
         if boxes == nil { boxes = try probe() }
         guard try needsRetry(first: first, elapsed: elapsed, whole: firstWhole, screenshotLike: screenshotLike,
                              probe: boxes) else {
-            return CheckedLayout(lines: first, retried: false, screenshotLike: screenshotLike, thin: false,
+            return CheckedLayout(lines: first, retried: retried, screenshotLike: screenshotLike, thin: false,
                                  probe: boxes, probed: true)
         }
         // A retry that throws keeps the first answer: the first pass did not fail, it was thin.
@@ -359,7 +386,9 @@ public enum OCR {
     /// Retry when a pass read as empty on a screenshot-like image or cold on any image (CHE-34),
     /// or when a cold pass on a screenshot-like image came back well short of the fast probe's
     /// line count. An empty pass needs no probe count. Only a spent read budget escapes the probe
-    /// (see `fastBoxes`). `checked` runs at most one retry, whatever this says.
+    /// (see `fastBoxes`). `checked` runs this check once, so at most one retry comes from it,
+    /// whatever it says. A first pass that threw a cold error (CHE-653) is the one other retry:
+    /// then this judges that warm re-run, and a read runs at most three passes in all.
     static func shouldRetry(firstCount: Int, elapsed: Double, screenshotLike: Bool, probe: () throws -> Int?) throws -> Bool {
         if firstCount == 0 { return screenshotLike || elapsed >= coldSeconds }
         guard screenshotLike else { return false }
@@ -461,7 +490,9 @@ public enum OCR {
     /// results and the word boxes are all touched there, and only `[OCRLine]` values come back.
     static func performUnbounded(_ request: VNRecognizeTextRequest, on image: CGImage, minConfidence: Float, roi: CGRect?) throws -> [OCRLine] {
         let handler = VNImageRequestHandler(cgImage: image, options: [:])
-        do { try handler.perform([request]) } catch { throw Failure(message: "vision: \(error.localizedDescription)") }
+        do { try handler.perform([request]) } catch {
+            throw Failure(message: "vision: \(error.localizedDescription)", transient: true)
+        }
         var lines: [OCRLine] = []
         for o in request.results ?? [] {
             let top = o.topCandidates(1).first
