@@ -3,17 +3,19 @@
 # POSIX sh (runs under bash-as-sh on macOS and dash on Linux CI).
 #
 # Contract (agy 1.5.27 docs, hooks.md "Input/Output Contract" and "Error Handling"):
-#   - A user, workspace or plugin PreToolUse hook FAILS OPEN on a non-zero exit, a timeout,
-#     invalid JSON or an unknown decision, so this script always exits 0, and every failure is
-#     an explicit deny printed as exactly one JSON object.
+#   - A user or workspace PreToolUse hook FAILS OPEN on a non-zero exit, a timeout, invalid
+#     JSON or an unknown decision (hooks.md:149-158, :471-479). Plugin hooks are not named
+#     there; this script assumes they behave the same (unconfirmed: tests/SOURCE.md), so it
+#     always exits 0, and every failure is an explicit deny printed as exactly one JSON object.
 #   - The only outputs are nothing at all (not a media file: no opinion) and
 #     {"decision":"deny","reason":"..."}. Never allow, ask, force_ask, overwrite or
 #     permissionOverrides: the hook may only keep pixels out, never let anything else in.
 #   - Never print {} for "no opinion". `decision` is required in a PreToolUse reply
 #     (hooks.md:221), and the 2026-12-10 live test on agy 1.5.28 showed {} read as an empty
 #     decision: every text read was denied with an empty reason. Empty stdout is malformed
-#     output, which fails open (hooks.md:152-156, :473-475), so agy runs the read as if this hook
-#     were not there.
+#     output, which fails open for user and workspace hooks (hooks.md:152-156, :473-475), so agy
+#     should run the read as if this hook were not there. For a plugin hook that is still to be
+#     confirmed live (tests/SOURCE.md, "not yet confirmed").
 #
 # What it does: an image or a PDF of 20 pages or fewer is read by the local cheapshot binary and
 # the read is denied with the redacted text as the reason, so the agent gets the words and never

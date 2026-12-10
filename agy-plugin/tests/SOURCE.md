@@ -49,6 +49,12 @@ has still to confirm them.
   the manifest table, so possibly discarded by the loader.
 - Whether a plugin `PreToolUse` hook that prints nothing fails open, as the doc says user and
   workspace hooks do (the pass-through since the live test below).
+- Whether a `SessionStart` reply of `{}` injects nothing without an error (`injectSteps` is
+  documented as optional, `hooks.md:312-314`).
+- Whether the problem reply, the exact `hooks.md:300-310` example shape with a plain
+  `systemMessage.systemMessage` string, avoids the panic below. The old reply had two string
+  fields (`systemMessage: ""` and `metadata.user_markdown`), and the panic does not say which
+  one failed to convert.
 
 ## Live test, 2026-12-10 (agy 1.5.28, macOS)
 

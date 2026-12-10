@@ -8,7 +8,8 @@
 #     exact shape of the hooks.md:300-310 example, so the agent can tell the user what to install.
 # No metadata.user_markdown: the 2026-12-10 live test on agy 1.5.28 showed that shape
 # (systemMessage "" plus metadata) panic in the hook caller ("type mismatch: cannot convert
-# string to message"), so the step was dropped. Always exit 0 with valid JSON: the reply strings
+# string to message"), so the metadata was dropped. The panic does not name the field, so both
+# replies here are still unconfirmed live (tests/SOURCE.md). Always exit 0 with valid JSON: the reply strings
 # are fixed, so jq is not needed.
 #
 # Throttle, as in the Claude Code plugin's warm-up hook: at most one warm-up every 90 s per user,
