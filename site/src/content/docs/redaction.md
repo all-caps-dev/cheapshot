@@ -63,7 +63,7 @@ survives untouched.
 
 `SECRET` only fires after a credential keyword (`password`, `passwd`, `pwd`,
 `secret`, `token`, `credential`, `api_key`, `access_key`, `client_key`,
-`session_id` and similar) followed by `=`, `:`, `=>` or `:=`. Since CHE-245 a
+`session_id` and similar) followed by `=`, `:`, `=>` or `:=`. A
 key that is or ends in `session` or `sid` counts too, alone or with a short
 `_`, `-` or `.` suffix (`session_cookie`), with no Cookie header around it:
 `{"session": ...}`, `sid=...`, `PHPSESSID=...`, `connect.sid: ...`. The Wi-Fi
@@ -87,13 +87,12 @@ still caught. Keys that name a count or a kind are not cues: `input_tokens`,
 after a password key, so `password=483920` goes and `token_limit: 100000` stays. This is also how hex-only secrets are caught: a hex string after
 `client_secret =` goes, a bare commit SHA or sha256 stays.
 
-Since 0.6.5, an empty pair no longer stops the Cookie check. In
-`Cookie: foo=; sid=<value>` the first pair has no value, and every later value
-used to be left in the clear. An empty or `""` value is now read and kept, and
-the check goes on to the next pair.
+An empty pair does not stop the Cookie check. In `Cookie: foo=; sid=<value>`
+the first pair has no value; an empty or `""` value is read and kept, and the
+check goes on to the next pair.
 
 `OPENAI_KEY` skips an `sk-` run made of short lowercase words, because that is
-usually a CSS class (`.sk-cube-grid-container-wrapper`). Since 0.6.5, such a run
+usually a CSS class (`.sk-cube-grid-container-wrapper`). Such a run
 is redacted when a key word comes right before it, which is how a LiteLLM-style
 proxy key reads: `Your key sk-my-super-secret-litellm-key`, `token sk-...`,
 `` api_key: `sk-...` ``, `OPENAI_KEY_DEV=sk-...`. It is labelled `OPENAI_KEY`, or
@@ -113,10 +112,10 @@ than `\s+` for exactly this reason. A rule that could cross a newline redacted a
 joined document differently from the lines it was joined from, which changed the
 line count in the `--json` line array and left the token in the clear there.
 
-A custom rule can span lines. Since 0.6.5 it also matches across a code fence
-line: the text output puts a ```` ``` ```` line after a monospaced run, so a
-pattern such as `creds-begin\n[0-9a-f]{20}` used to miss when the fence fell
-between its lines. Each line such a hit covers becomes `[NAME]` and the fence
+A custom rule can span lines. It also matches across a code fence line: the
+text output puts a ```` ``` ```` line after a monospaced run, and a pattern
+such as `creds-begin\n[0-9a-f]{20}` still matches when the fence falls between
+its lines. Each line such a hit covers becomes `[NAME]` and the fence
 lines stay, so the line count does not change, and `cheapshot mask` paints the
 hit too.
 
@@ -138,13 +137,13 @@ a code fence cheapshot adds or a PDF page break, or keys on a fence line, every
 line of that image or PDF keeps its number, box and confidence and shows
 `[REDACTED]` as the text; `text` and the counts are not affected.
 
-The Claude Code hook and the MCP server never pass `--rules`. From 0.6.0 they
-read `$CHEAPSHOT_RULES`, else `rules.json` next to the ledger; see
+The Claude Code hook and the MCP server never pass `--rules`, so the binary
+reads `$CHEAPSHOT_RULES`, else `rules.json` next to the ledger; see
 [Custom rules in Claude Code](/cheapshot/claude-code/#custom-rules).
 
 ## Rules file version 2
 
-Since 0.6.5 the rules file (`--rules`, `$CHEAPSHOT_RULES`, or `rules.json` next
+The rules file (`--rules`, `$CHEAPSHOT_RULES`, or `rules.json` next
 to the ledger) can also be a version 2 object. It switches built-in rules off
 as well as adding your own:
 
@@ -191,19 +190,11 @@ miss. If your custom rules matter, name the file with `$CHEAPSHOT_RULES` so a
 mistake stops the run. An unknown `--preset` exits 2 either way. Rule names match in plain ASCII only, so a
 lookalike such as `ſecret` names nothing.
 
-The Claude Code Read hook (plugin 0.1.4) and cheapshot-mcp 0.1.4 or later pass
-`--all-rules` on every read, and `cheapshot mask` always runs every built-in
-rule, so through those a preset or switch never thins out what an agent sees.
-cheapshot-mcp 0.1.3 does not pass it, so its tools apply a preset or switch.
-That includes the MCP tools bundled with plugin 0.1.3 and older, which pin
-cheapshot-mcp 0.1.3; plugin 0.1.4 pins 0.1.4. Switches also apply to your
-own CLI runs and `--clipboard`.
-
-:::caution
-Binaries older than 0.6.5 do not read the object form. A 0.6.0 binary warns
-and drops the whole default file, custom rules included. Upgrade before you
-switch `rules.json` to version 2.
-:::
+The Claude Code Read hook and cheapshot-mcp pass `--all-rules` on every read,
+and `cheapshot mask` always runs every built-in rule, so through those a preset
+or switch never thins out what an agent sees. Switches also apply to your own
+CLI runs, `--clipboard` and `cheapshot redact`. `redact` does not take
+`--preset` or `--all-rules` yet; both exit 2.
 
 ## Text with no OCR
 

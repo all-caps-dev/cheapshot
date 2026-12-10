@@ -14,12 +14,12 @@ cheapshot --raw shot.png           # skip redaction
 cheapshot --json shot.png          # structured output: text, lines with boxes, redaction counts
 cheapshot --stats shot.png         # token savings to stderr
 cheapshot --rules my-rules.json shot.png   # extra redaction rules
-cheapshot --preset secrets-only shot.png   # only keys, tokens and passwords (since 0.6.5)
-cheapshot --list-rules            # the built-in rules, on or off (since 0.6.5)
+cheapshot --preset secrets-only shot.png   # only keys, tokens and passwords
+cheapshot --list-rules            # the built-in rules, on or off
 cheapshot mask shot.png           # a copy with redacted lines painted black
 cat notes.txt | cheapshot --text - # redact text with no OCR at all
-cheapshot --clipboard             # the copied file or image (since 0.6.5)
-cheapshot --clipboard --clipboard-out   # and put the redacted result back (since 0.6.5)
+cheapshot --clipboard             # the copied file or image
+cheapshot --clipboard --clipboard-out   # and put the redacted result back
 
 cheapshot --video screen.mp4       # screen recording to a timestamped transcript
 cheapshot --ledger                 # cumulative savings across every run
@@ -29,23 +29,25 @@ cheapshot --ledger --days 7        # savings for the last week
 `cheapshot allow <path>` lets the next Read of that image or PDF through the
 [Claude Code](/cheapshot/claude-code/) plugin's hook for five minutes.
 
-Exit codes: 0 ok, 1 an input failed (its `--json` entry carries `"error"`), 2 usage error.
-Since 0.6.5, 3 is `--clipboard` only: see [Clipboard](#clipboard).
+Exit codes: 0 ok, 1 an input failed (its `--json` entry carries `"error"`), 2 usage error,
+3 a `--clipboard` read that stayed blank (see [Clipboard](#clipboard)), a copy `cheapshot redact`
+refused, or a failed `cheapshot warm`.
 
 Screenshots of code keep their shape: lines in a fixed-width font are wrapped in a code fence
 and their indentation is rebuilt from the bounding boxes, and those regions are recognized with
 language correction off so hashes and tokens are not "corrected" into words.
 
 Custom rules are a JSON array: `[{"name": "TICKET", "pattern": "\\bINT-\\d{6}\\b", "caseInsensitive": true}]`.
-They run before the built-in rules. Since 0.6.5 the file can also be a version 2
+They run before the built-in rules. The file can also be a version 2
 object that switches built-in rules off; see [Redaction](/cheapshot/redaction/#rules-file-version-2).
 
 ## Input modes
 
 Every run starts by naming what to read. Pass one or more files directly
 (`cheapshot <file.png|file.pdf> [more ...]`), or let cheapshot find them:
-`cheapshot --newest [dir] [n]` takes the newest `n` files in a folder and
-`cheapshot --cleanshot [n]` takes the newest `n` CleanShot captures. Two modes
+`cheapshot --newest [dir] [n]` takes the newest `n` PNG, JPEG, WebP, GIF or PDF
+files in a folder and `cheapshot --cleanshot [n]` takes the newest `n` CleanShot
+captures of those types. Two modes
 skip image OCR entirely: `cheapshot --video <file.mp4>` walks a screen
 recording, and `cheapshot --text <file|->` redacts text that is already text
 (`-` reads stdin). A text file named like any other input (`cheapshot notes.txt`,
@@ -67,12 +69,12 @@ decoded); otherwise it is the source, redacted as before. Stdin (`--text -`)
 has no name and reads as plain text. `--no-text-files`
 sends text names to the image decoder as well (cheapshot-mcp passes it, so its
 tool reads images and PDFs only). `--clipboard` keeps its own reader. `cheapshot --ledger [--json] [--migrate] [--days <n>]` reports instead of
-reading anything. Since 0.6.5, `cheapshot --clipboard` reads what you copied
+reading anything. `cheapshot --clipboard` reads what you copied
 (below), and `cheapshot --list-rules` lists the built-in rules.
 
 ### Clipboard
 
-Since 0.6.5. `cheapshot --clipboard` reads the one file copied in Finder (an
+`cheapshot --clipboard` reads the one file copied in Finder (an
 image or a PDF), else the image on the clipboard (PNG, TIFF, JPEG or HEIC), and
 prints the redacted text with the same counts, JSON and ledger line as a file
 read. In `--json` the entry has `"file": "clipboard"` and `"source": "image"`
@@ -108,8 +110,6 @@ Clipboard history tools and Universal Clipboard may still hold the original.
 Redaction is on by default. `--raw` turns it off and prints the OCR text as
 recognized. `--rules <file>` adds your own patterns on top of the built-ins,
 as JSON `[{name, pattern, caseInsensitive}]`.
-
-Since 0.6.5:
 
 - `--preset <name>` uses that preset for one run instead of the rules file's:
   `everything` (the default), `secrets-only` (keys, tokens and passwords only),
@@ -173,8 +173,7 @@ Image results can also carry four more fields:
   printed the unbanded page instead. Newer than the other three: a result
   without it comes from an older binary.
 
-Check for the fields, not the version number. Some dev builds report
-`0.6.0` without them, and `make build` reports `0.6.0+<sha>.<date>`. An image
+Check for the fields, not the version number. An image
 result with empty `text` and no `ocr_status` comes from a binary that cannot
 say whether OCR failed: treat it like `empty` with `retried` true. The Claude
 Code hook does the same.
@@ -189,7 +188,7 @@ be missing.
 
 ```json
 {
-  "version": "0.6.0",
+  "version": "0.7.0",
   "results": [{
     "file": "shot.png",
     "text": "build ok\nkey [AWS_KEY]",
@@ -225,7 +224,7 @@ are not text, so this is inference from word positions, not sight. Say so when
 you answer.
 :::
 
-Since 0.6.5, a run with any built-in rule switched off adds a top-level
+A run with any built-in rule switched off adds a top-level
 `rules` key, `{"preset", "disabled"}`, beside `results[]`, plus `"partial"`
 when a rule still on catches less, such as `{"BANK_ACCT": "no MICR cue"}` with
 `ROUTING` off.
@@ -252,11 +251,7 @@ next Claude Code Read (five minutes), and prints its path. The default folder
 is `$TMPDIR/cheapshot-masked/`. Mask always runs every built-in rule, whatever
 the rules file's preset or switches say. It does not take PDFs.
 
-Since 0.6.5:
-
-- The copy is mode 0600, in the default folder and at `--out` alike. An `--out`
-  file used to get the umask default, usually 0644, so a script or another
-  account that read it from there now gets a permission error.
+- The copy is mode 0600, in the default folder and at `--out` alike.
 - Each run without `--out` deletes copies in the default folder older than 1
   hour. An `--out` folder is never swept.
 - Mask refuses to run when `$TMPDIR/cheapshot-masked/` is a symlink, not a
@@ -265,13 +260,7 @@ Since 0.6.5:
 - Mask refuses to write a copy or add an allow entry when a screenshot-like
   image reads blank, even after the cold start retry. It exits non-zero (with
   the usual `--json` error object) unless OCR status is `ok`. A blank photo or
-  small image behaves as before.
-
-:::caution
-On a 0.6.0 binary, a blank screenshot gets no such check: `mask` copies the
-original, unmasked, and allows it. Run `brew upgrade all-caps-dev/tap/cheapshot` before using
-`mask` on a screenshot that read blank.
-:::
+  small image is still copied.
 
 `cheapshot mask` paints every line a hit touches, including a custom rule
 whose match spans three or more lines, a rule that names a blank line, and a
@@ -285,9 +274,7 @@ matches the text output when both use the same `--min-conf`. When the lines
 left showing do not all come through the
 redaction unchanged, it paints every line with text on it; when the stretch
 between the first and last changed line is too long to line up (more than
-about 2,000 lines), it paints every line in it, blank ones included. Version
-0.6.0 and earlier painted none of those multi-line cases: the text output
-redacted them, and the masked copy left them showing.
+about 2,000 lines), it paints every line in it, blank ones included.
 
 On a page whose redaction removed lines, a line that contains a placeholder a
 rule writes (such as `[EMAIL]`) and sits next to a painted line is painted too,

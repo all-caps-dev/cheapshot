@@ -3,8 +3,9 @@ title: Ledger
 description: Where the ledger lives, the shape of one line, and how to total, export, or migrate it.
 ---
 
-Every run appends one JSON line to a ledger file, so the savings add up across
-every screenshot, PDF and recording you ever read.
+Every image, PDF, video and `cheapshot redact` run appends one JSON line to a
+ledger file, so the savings add up across every screenshot, PDF and recording
+you ever read. `--text` runs and `cheapshot mask` add none.
 
 ## Where it lives
 
@@ -18,24 +19,26 @@ If `$CHEAPSHOT_HOME` is set and not empty, the file is
 {"image_tokens":1550,"inputs":1,"mode":"image","redactions":10,"saved":1496,"text_tokens":54,"ts":"2026-09-08T01:05:35Z"}
 ```
 
-`mode` is `image`, `pdf`, or `video` for a run (and `passthrough`, below). A run that mixes PDFs
+`mode` is `image`, `pdf`, or `video` for a run, `redact` for a `cheapshot redact`
+run (zero tokens, `inputs` is the number of copies written), and `passthrough`
+(below). A run that mixes PDFs
 and screenshots writes one line per kind. They are kept apart because the PDF
 number is an estimate of what reading the pages as images would have cost, not a
 measured saving, and mixing the two would quietly inflate the total.
 
-`redactions` is the number of hits for the run, across every rule. 0.6.0 adds
-24 built-in rule entries (see [Redaction](/cheapshot/redaction/)), so the same
-screenshot can count more redactions than it did under 0.5.x.
+`redactions` is the number of hits for the run, across every rule. A new
+built-in rule (see [Redaction](/cheapshot/redaction/)) can raise it for the
+same screenshot.
 
 A run with redaction off (`--raw`) adds `"raw":true`. A redacted run has no
 `raw` key, so old and new redacted lines look the same.
 
-Since 0.6.5, a run with any built-in rule switched off by the
+A run with any built-in rule switched off by the
 [rules file or `--preset`](/cheapshot/redaction/#rules-file-version-2) adds
 `rules_off`, the number of built-in rules that were off. A run with every
 built-in rule on has no `rules_off` key.
 
-Since 0.6.0 the Claude Code hook also writes a zero-token line each time it lets
+The Claude Code hook also writes a zero-token line each time it lets
 the pixels through, with `mode` set to `passthrough` and a reason, never a path:
 
 ```json
@@ -45,7 +48,7 @@ the pixels through, with `mode` set to `passthrough` and a reason, never a path:
 `passthrough_reason` is one of `allow`, `passthrough_env`, `error`, `over_cap`
 or `no_text`. These lines stay out of the savings and the `--by-mode` split.
 `--ledger` counts them as `passthroughs`, counts raw runs as `raw runs`, and
-prints both only when they are not zero; `--json` always carries `raw_runs` and
+prints both when either is not zero; `--json` always carries `raw_runs` and
 `passthroughs`.
 
 ## Reading it
