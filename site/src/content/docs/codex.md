@@ -127,12 +127,21 @@ All three tools are marked read-only (`readOnlyHint`) in cheapshot-mcp 0.1.6;
 `cheapshot_ocr` and `cheapshot_video` still append a line to the
 [ledger](/cheapshot/ledger/) when they run. In Codex's default `auto` approval
 mode a tool with `readOnlyHint` needs no approval, so there is no approval
-setting to add. Leave `default_tools_approval_mode` unset: `"approve"` would
-skip the prompt for every tool on the server, not only these.
+setting to add. Do not set `default_tools_approval_mode = "approve"`: it would
+skip the prompt for every tool on the server, raw reads included.
 
-One exception: with `CHEAPSHOT_ALLOW_RAW=1` set (in the `env` table, say),
-`cheapshot_ocr` and `cheapshot_video` carry no annotations, so Codex asks before
-each call. Raw output skips redaction, and that prompt is where you can refuse
-it. Leave the variable unset unless you need raw text.
+The server runs outside Codex's sandbox. An auto-approved call can read any
+image or PDF your user account can read, `newest.dir` scans included, even where
+the sandbox's read policy would stop a shell command. Redaction still applies to
+what comes back. To see and approve each call, add
+`default_tools_approval_mode = "prompt"` to the `[mcp_servers.cheapshot]`
+table.
+
+With `CHEAPSHOT_ALLOW_RAW=1` set (in the `env` table, say), `cheapshot_ocr` and
+`cheapshot_video` carry no annotations, so under the default `auto` mode Codex
+asks before each call. Raw output skips redaction, and that prompt is where you
+can refuse it. An approval mode that skips prompts, or a session that runs with
+approvals turned off, skips this one too. Leave the variable unset unless you
+need raw text.
 
 Checked against Codex rust-v0.175.0 source on 2026-12-09, not yet run on Codex.
