@@ -4,7 +4,7 @@
 # the hook wire format is noticed. Reads the checkout only; never builds or runs anything in it.
 # Usage: sh scripts/codex-schema-drift.sh /path/to/openai/codex
 set -u
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 src=${1:-}
 [ -n "$src" ] || { echo "usage: sh scripts/codex-schema-drift.sh <codex checkout>"; exit 2; }
 gen="$src/codex-rs/hooks/schema/generated"

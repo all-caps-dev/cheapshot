@@ -288,7 +288,7 @@ input /tmp/shot.png > "$TMPDIR/in"; run FAKE_SLEEP=6 FAKE_PIDS="$TMPDIR/pids" CH
 s1=$(date +%s)
 fail_closed "hang" "the hook's 1 s limit"
 [ $((s1 - s0)) -lt 6 ] && pass "hang: stopped before the binary finished ($((s1 - s0)) s)" || fail "hang: took $((s1 - s0)) s"
-grep -q done "$TMPDIR/pids" 2>/dev/null && fail "hang: the binary's child ran to the end" || pass "hang: the binary and its child were stopped"
+grep -q 'done' "$TMPDIR/pids" 2>/dev/null && fail "hang: the binary's child ran to the end" || pass "hang: the binary and its child were stopped"
 fresh
 input /tmp/shot.png > "$TMPDIR/in"; run FAKE_SLEEP=6 FAKE_TERM_EXIT0=1 CHEAPSHOT_TEST_HOOK_BUDGET=1 
 fail_closed "hang, binary exits 0 on SIGTERM" "limit"
