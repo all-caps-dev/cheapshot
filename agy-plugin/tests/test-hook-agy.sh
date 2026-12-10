@@ -135,6 +135,10 @@ run "$(read_in "file://$T/shot.png")"; want_deny "a file:// URL is denied" "was 
 mkdir "$T/ws"
 run "$(read_in "nope.txt" "$T/ws")"; want_deny "a missing relative path is denied" "plain absolute"
 run "$(read_in "~nobody/x")"; want_deny "a ~user path that is not there is denied" "was not found"
+png "$T/shot.png"
+for odd in "$T/shot.png/" "$T/shot.png/." "$T/shot.png/x/.." "$T/shot.png "; do
+  run "$(read_in "$odd")"; want_deny "an absolute path not in normal form is denied: [$odd]" "was not found"
+done
 [ "$(calls)" = 0 ] && pass "missing paths never run the binary" || fail "missing ran the binary"
 
 fresh; png "$T/real.png"; ln -s "$T/real.png" "$T/link"

@@ -125,6 +125,9 @@ esac
 # falls through to the checks below.
 if [ ! -e "$rpath" ] && [ ! -L "$rpath" ]; then
   case "$path" in
+    # Not in normal form (a trailing slash, . or .., a doubled slash, trailing space): agy may clean
+    # it to a real image, so it is never passed (PR #274 second review).
+    */|*/.|*/..|*/./*|*/../*|*//*|*[[:space:]]) ;;
     /*) [ "$(kind_of_ext "$(ext_of "$path")")" = none ] && pass ;;
   esac
   deny "cheapshot: $path was not found where the hook looked ($rpath), so the read was blocked. Check the path and pass a plain absolute one.
