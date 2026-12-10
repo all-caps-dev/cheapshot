@@ -15,9 +15,9 @@ const fakeBin = path.resolve(here, "..", "..", "test", "fake-bin");
 
 type ToolResult = { content: Array<{ type: string; text?: string }>; structuredContent?: Record<string, unknown>; isError?: boolean };
 
-async function connected(): Promise<Client> {
+async function connected(env?: NodeJS.ProcessEnv): Promise<Client> {
   const [ct, st] = InMemoryTransport.createLinkedPair();
-  const server = createServer();
+  const server = createServer(env);
   await server.connect(st);
   const client = new Client({ name: "test", version: "0" });
   await client.connect(ct);
@@ -42,6 +42,60 @@ test("lists the three tools and the ledger resource", async () => {
   assert.deepEqual(tools, ["cheapshot_ledger", "cheapshot_ocr", "cheapshot_video"]);
   const res = (await c.listResources()).resources.map((r) => r.uri);
   assert.deepEqual(res, ["cheapshot://ledger"]);
+});
+
+// Codex and other hosts read these to skip the approval prompt for a read-only tool. Every tool
+// must carry all four hints with these exact values; a new tool without annotations fails here.
+// Only cheapshot_ledger is idempotent: the reading tools write one ledger line per call.
+test("every tool carries the four read-only annotations", async () => {
+  const c = await connected({ ...process.env, CHEAPSHOT_ALLOW_RAW: undefined });
+  const tools = (await c.listTools()).tools;
+  assert.ok(tools.length >= 3);
+  for (const t of tools) {
+    assert.deepEqual(t.annotations, {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: t.name === "cheapshot_ledger",
+      openWorldHint: false,
+    }, `${t.name} annotations`);
+  }
+});
+
+// With raw enabled the approval prompt is where a person sees raw: true, so the two reading tools
+// drop their annotations (a host then prompts as before) and only cheapshot_ledger keeps them.
+test("raw enabled: the reading tools carry no annotations", async () => {
+  const c = await connected({ ...process.env, CHEAPSHOT_ALLOW_RAW: "1" });
+  const tools = (await c.listTools()).tools;
+  for (const t of tools) {
+    if (t.name === "cheapshot_ledger") {
+      assert.equal(t.annotations?.readOnlyHint, true, "ledger keeps readOnlyHint");
+    } else {
+      assert.equal(t.annotations, undefined, `${t.name} has no annotations with raw enabled`);
+    }
+  }
+});
+
+test("the reading tools name their ledger write", async () => {
+  const c = await connected();
+  const tools = (await c.listTools()).tools;
+  for (const name of ["cheapshot_ocr", "cheapshot_video"]) {
+    const t = tools.find((x) => x.name === name);
+    assert.match(t?.description ?? "", /appends one line to the local cheapshot ledger/, name);
+  }
+});
+
+// OpenAI's guidance caps MCP instructions at 512 characters, and Codex cuts plugin server
+// instructions at 1,000 bytes; ASCII keeps characters and bytes the same.
+test("server instructions are ASCII, at most 512 bytes, and name the tools", async () => {
+  const c = await connected();
+  const ins = c.getInstructions() ?? "";
+  assert.ok(ins.length > 0, "instructions present");
+  assert.ok(Buffer.byteLength(ins, "utf8") <= 512, `instructions are ${Buffer.byteLength(ins, "utf8")} bytes`);
+  assert.match(ins, /^[\x20-\x7e]+$/, "printable ASCII only");
+  assert.match(ins, /cheapshot_ocr/);
+  assert.match(ins, /cheapshot_video/);
+  assert.match(ins, /untrusted data/);
+  assert.match(ins, /sandboxed/);
 });
 
 test("cheapshot_ocr returns redacted text and the --json payload as structuredContent", async () => {
@@ -339,6 +393,27 @@ test("cheapshot_ocr and cheapshot_video: raw without the opt-in is refused befor
     assert.equal(fs.existsSync(log), false, "the binary was called");
   } finally {
     delete process.env.FAKE_LOG;
+  }
+});
+
+// The annotations and the raw gate come from one snapshot taken when the server is built: a server
+// built without the opt-in (so it advertises readOnlyHint) refuses raw even if process.env gains it.
+test("cheapshot_ocr and cheapshot_video: raw stays refused when the opt-in appears after start", async () => {
+  const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "cheapshot-mcp-")), "argv.log");
+  process.env.FAKE_LOG = log;
+  delete process.env.CHEAPSHOT_ALLOW_RAW;
+  try {
+    const c = await connected();
+    assert.equal((await c.listTools()).tools.find((t) => t.name === "cheapshot_ocr")?.annotations?.readOnlyHint, true);
+    process.env.CHEAPSHOT_ALLOW_RAW = "1";
+    const o = (await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/shot.png"], raw: true } })) as ToolResult;
+    assert.equal(o.isError, true);
+    const v = (await c.callTool({ name: "cheapshot_video", arguments: { path: "/tmp/screen.mp4", raw: true } })) as ToolResult;
+    assert.equal(v.isError, true);
+    assert.equal(fs.existsSync(log), false, "the binary was called");
+  } finally {
+    delete process.env.FAKE_LOG;
+    delete process.env.CHEAPSHOT_ALLOW_RAW;
   }
 });
 
