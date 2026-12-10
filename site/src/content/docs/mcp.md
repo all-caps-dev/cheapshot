@@ -122,7 +122,7 @@ declare them to the model like built-in tools.
 
 | Tool | Arguments | Returns |
 |---|---|---|
-| `cheapshot_ocr` | One of `paths` (string[], absolute) or `newest` ({`dir` required; `count` integer >= 1, default 1}); optional `raw` (boolean, refused unless `CHEAPSHOT_ALLOW_RAW=1` is set for the server), `min_confidence` (0 to 1, default 0.3), `pages` ("N" or "N-M", PDFs only, at most 20 pages). Images and PDFs only: the server passes `--no-text-files`, so a text file is not read | Redacted text; `structuredContent` is the binary's `--json` payload (`results[]` with `text`, `lines[]` with `bbox` and `confidence`, `redactions` as rule name to hit count, PDF `source` and `pages`; the [use page](/cheapshot/use/#json-output) documents every field). A non-empty `redactions` means the image held a secret; use the text, not the pixels. An empty `redactions` does not make the pixels safe: lines under `min_confidence` and text OCR missed are never checked. `cheapshot mask` also paints lines under the floor, but not text OCR missed, so have a person check the masked copy before sharing it |
+| `cheapshot_ocr` | One of `paths` (string[], absolute; the server refuses any that start with `-`) or `newest` ({`dir` required, absolute; `count` integer >= 1, default 1}), and a non-empty `paths` wins; optional `raw` (boolean, refused unless `CHEAPSHOT_ALLOW_RAW=1` is set for the server), `min_confidence` (0 to 1, default 0.3), `pages` ("N" or "N-M", PDFs only, at most 20 pages). Images and PDFs only: the server passes `--no-text-files`, so a text file is not read | Redacted text; `structuredContent` is the binary's `--json` payload (`results[]` with `text`, `lines[]` with `bbox` and `confidence`, `redactions` as rule name to hit count, PDF `source` and `pages`; the [use page](/cheapshot/use/#json-output) documents every field). A non-empty `redactions` means the image held a secret; use the text, not the pixels. An empty `redactions` does not make the pixels safe: lines under `min_confidence` and text OCR missed are never checked. `cheapshot mask` also paints lines under the floor, but not text OCR missed, so have a person check the masked copy before sharing it |
 | `cheapshot_video` | `path` (required); optional `scene` (0 to 1, default 0.25), `max_frames` (integer >= 1, default 200), `dedupe` (0 to 1, default 0.90), `raw` (boolean, same opt-in) | Timestamped transcript; `structuredContent` is the `--json` payload with `segments[]` |
 | `cheapshot_ledger` | `days` (integer >= 1, optional; default all time), `by_mode` (boolean, optional), `by_session` (boolean, optional) | The ledger summary as text and as `structuredContent`. The text quotes real savings (`saved_real`, `percent_real`: text a prompt hook adds beside a pasted image is left out), or `saved` and `percent` on a binary from before the split; the payload carries every key. With `by_mode`, one extra text line per mode and a `modes` array in the payload. With `by_session`, a `by session:` line, one row per session (id JSON-quoted, `(untagged)` for runs with none, savings real where the binary reports them) and a `sessions` array in the payload, where an untagged run has `session: null`. Every `cheapshot_ocr` and `cheapshot_video` read is tagged `--via mcp` on its ledger line |
 
@@ -159,8 +159,8 @@ block. The model cannot change them mid-session.
 
 | Variable | Effect |
 |---|---|
-| `CHEAPSHOT_ALLOW_RAW=1` | Lets `raw: true` through on `cheapshot_ocr` and `cheapshot_video`. Without it, `raw` is refused before the binary runs. Only the exact value `1` counts. Enforced by cheapshot-mcp 0.1.3 or later, with any binary. |
-| `CHEAPSHOT_RULES=/abs/rules.json` | Extra redaction rules for every call. Without it, `rules.json` next to the ledger is used if present. A named file that is missing or broken fails the call; a broken default file is skipped with a warning. Needs the cheapshot binary 0.6.0 or later. cheapshot-mcp 0.1.4 or later passes `--all-rules` on every read, so a preset or switch in a [version 2 rules file](/cheapshot/redaction/#rules-file-version-2) never thins out what the agent sees; 0.1.3 does not. |
+| `CHEAPSHOT_ALLOW_RAW=1` | Lets `raw: true` through on `cheapshot_ocr` and `cheapshot_video`. Without it, `raw` is refused before the binary runs. Only the exact value `1` counts. The server enforces it, so it works with any binary. |
+| `CHEAPSHOT_RULES=/abs/rules.json` | Extra redaction rules for every call. Without it, `rules.json` next to the ledger is used if present. A named file that is missing or broken fails the call; a broken default file is skipped with a warning. The server passes `--all-rules` on every read, so a preset or switch in a [version 2 rules file](/cheapshot/redaction/#rules-file-version-2) never thins out what the agent sees. |
 | `CHEAPSHOT_BIN` | Path to the binary, if it is not on `PATH`. |
 
 `CHEAPSHOT_STRICT` belongs to the [Claude Code hook](/cheapshot/claude-code/#strict-mode).
@@ -175,14 +175,15 @@ block. The model cannot change them mid-session.
 - An image that reads no text is an error result unless the binary confirms
   it is a photo (`ocr_status` `"empty"`, `retried` false, `screenshot_like`
   false or absent). An image that still read empty after the retry, a
-  binary older than 0.6.0 (no `ocr_status`), or any other status gets a
+  binary too old to report `ocr_status`, or any other status gets a
   `file: why` line in place of the empty text, so "no text" is never claimed
   for a likely OCR failure. The payload is still in `structuredContent`. A
   `min_confidence` above the 0.3 default can drop every line, so with one set
   a retried `"empty"` read is not an error: it gets a `file: no text above
   min_confidence N; OCR was retried, so a failed read is not ruled out` line
   instead.
-- Video needs ffmpeg on the host machine's PATH.
+- Video needs ffmpeg. The binary looks on the server's PATH, then in
+  `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin` and `/usr/bin`.
 - The binary must be on PATH, or `CHEAPSHOT_BIN` must point at it. When it is
   missing, every tool returns an error result that names the brew command.
 - There is no clipboard tool and no rules tool, on purpose. Paths are the

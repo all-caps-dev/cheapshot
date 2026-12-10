@@ -36,8 +36,8 @@ claude plugin marketplace add all-caps-dev/cheapshot
 claude plugin install cheapshot@all-caps-dev
 ```
 Verify, in a new `claude` session in any folder that holds a png:
-1. Ask it to read the png. Expected: the reply quotes the text, the terminal shows `cheapshot: N image tokens -> M text tokens ...` on stderr, and `cheapshot --ledger` grew by one run.
-2. Ask it to describe the layout. Expected: it runs `cheapshot allow <path>` in Bash, then Reads the image and sees pixels.
+1. Ask it to read the png. Expected: the reply quotes the text, the terminal shows `cheapshot: Done: read as text. N image tokens -> M text tokens ...` on stderr, and `cheapshot --ledger` grew by one run.
+2. Ask it to describe the layout. Expected: it runs `cheapshot mask <path>` in Bash and Reads the masked copy, or asks you to run `cheapshot allow <path>` in your own terminal (allow refuses to run without a terminal, so the agent cannot run it). After you run allow, it Reads the image and sees pixels.
 3. `/mcp` lists `cheapshot` with three tools.
 If the hook does not fire, `claude --debug` shows the hook registration; the common cause is a plugin cache from before an edit, fixed by `/plugin marketplace update` then `/reload-plugins`.
 
