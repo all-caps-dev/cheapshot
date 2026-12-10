@@ -84,25 +84,6 @@ case "$cwd" in P*x) cwd=${cwd#P}; cwd=${cwd%x} ;; *) cwd= ;; esac
 sid=$(printf '%s' "$input" | jq -r '.conversationId | if type == "string" then gsub("[\n\r]"; "") else "" end' 2>/dev/null)
 case "$sid" in -*) sid= ;; esac
 
-# Absolute path: ~ is the home folder; a relative path is the agent's cwd (hooks.md: cwd is the
-# agent's working directory, not this process's, which is the plugin folder). With no absolute
-# cwd a relative path cannot be placed, so it is denied, never passed (pre-push review).
-# Every path handed to the binary is absolute, so no "--" goes before it: an older binary
-# rejects "--" as an unknown option (the Claude hook adds it only for a dash path).
-case "$path" in
-  \~) path=$HOME ;;
-  \~/*) path=$HOME/${path#\~/} ;;
-esac
-case "$path" in
-  /*) rpath=$path ;;
-  *) [ -n "$cwd" ] || deny_static "the read_file path is relative and the hook input has no absolute cwd to resolve it against, so this read was blocked.";
-     rpath=${cwd%/}/$path ;;
-esac
-
-# ---- What kind of file is it -------------------------------------------------------------------
-[ -d "$rpath" ] && pass        # a folder listing is not media
-[ -e "$rpath" ] || pass        # nothing there (or a dangling link): agy reports the error itself
-
 lower() { printf '%s' "$1" | /usr/bin/tr '[:upper:]' '[:lower:]'; }
 ext_of() {
   e_b=${1##*/}
@@ -120,6 +101,35 @@ kind_of_ext() {
     *) echo none ;;
   esac
 }
+
+# Absolute path: ~ is the home folder; a relative path is the agent's cwd (hooks.md: cwd is the
+# agent's working directory, not this process's, which is the plugin folder). With no absolute
+# cwd a relative path cannot be placed, so it is denied, never passed (pre-push review).
+# Every path handed to the binary is absolute, so no "--" goes before it: an older binary
+# rejects "--" as an unknown option (the Claude hook adds it only for a dash path).
+case "$path" in
+  \~) path=$HOME ;;
+  \~/*) path=$HOME/${path#\~/} ;;
+esac
+case "$path" in
+  /*) rpath=$path ;;
+  *) [ -n "$cwd" ] || deny_static "the read_file path is relative and the hook input has no absolute cwd to resolve it against, so this read was blocked.";
+     rpath=${cwd%/}/$path ;;
+esac
+
+# ---- What kind of file is it -------------------------------------------------------------------
+[ -d "$rpath" ] && pass        # a folder listing is not media
+# Nothing there. agy may resolve the path another way (a file:// URL, ~user, a different base for a
+# relative path), so a missing path is passed only when it was absolute and its name is not media;
+# otherwise it is denied, which costs a missing file nothing (PR #274 review). A dangling link
+# falls through to the checks below.
+if [ ! -e "$rpath" ] && [ ! -L "$rpath" ]; then
+  case "$path" in
+    /*) [ "$(kind_of_ext "$(ext_of "$path")")" = none ] && pass ;;
+  esac
+  deny "cheapshot: $path was not found where the hook looked ($rpath), so the read was blocked. Check the path and pass a plain absolute one.
+[cheapshot agy hook, tool: $tool]"
+fi
 
 # The link target (the binary types a symlink by its target's name). "x" keeps a trailing newline.
 tpath=$rpath
@@ -148,11 +158,15 @@ if [ -f "$rpath" ]; then
     49492a00*|4d4d002a*) sniff_kind=image ;;                                # TIFF
     424d????????00000000*) sniff_kind=image ;;                              # BMP (reserved bytes zero)
     0000000c6a5020200d0a870a*|0000000c4a584c200d0a870a*) sniff_kind=image ;;  # JPEG 2000, JPEG XL box
+    ff0a*) sniff_kind=image ;;                                              # JPEG XL bare codestream
+    00000100*|00000200*) sniff_kind=image ;;                                # ICO, CUR
+    38425053*) sniff_kind=image ;;                                          # PSD (8BPS)
     # ISO base media (ftyp at byte 4): HEIC/HEIF/AVIF and Canon CR3 are images; MP4, MOV, M4V,
     # 3GP and the like are video. Other brands fall back to the name.
     ????????6674797068656963*|????????6674797068656978*|????????667479706865696d*|????????6674797068656973*) sniff_kind=image ;;  # heic heix heim heis
     ????????6674797068657663*|????????6674797068657678*|????????667479706865766d*|????????6674797068657673*) sniff_kind=image ;;  # hevc hevx hevm hevs
-    ????????667479706d696631*|????????667479706d736631*) sniff_kind=image ;;   # mif1 msf1
+    ????????667479706d696631*|????????667479706d736631*|????????667479706d696632*) sniff_kind=image ;;   # mif1 msf1 mif2
+    ????????667479704d694845*|????????667479706176696f*) sniff_kind=image ;;   # MiHE avio
     ????????6674797061766966*|????????6674797061766973*) sniff_kind=image ;;   # avif avis
     ????????6674797063727820*) sniff_kind=image ;;                             # crx (CR3)
     ????????6674797069736f*|????????667479706d7034*|????????6674797071742020*) sniff_kind=video ;;  # iso* mp4* qt

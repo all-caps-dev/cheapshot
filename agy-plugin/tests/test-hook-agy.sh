@@ -120,6 +120,23 @@ fresh; jpeg "$T/photo"
 run "$(read_in "$T/photo")"
 want_deny "extensionless JPEG is read as an image" "hello world"
 
+for sig in 'ICO:\000\000\001\000\001\000' 'PSD:8BPS\000\001' 'JXL:\377\012\000' 'avio:\000\000\000\030ftypavio' 'MiHE:\000\000\000\030ftypMiHE'; do
+  fresh
+  # shellcheck disable=SC2059  # the octal escapes are the point
+  printf "${sig#*:}" > "$T/blob"
+  run "$(read_in "$T/blob")"
+  want_deny "extensionless ${sig%%:*} is read as an image" "hello world"
+done
+
+# ---- Missing paths: passed only when absolute and not media ------------------------------------
+fresh
+run "$(read_in "$T/missing.png")"; want_deny "a missing .png is denied" "was not found"
+run "$(read_in "file://$T/shot.png")"; want_deny "a file:// URL is denied" "was not found"
+mkdir "$T/ws"
+run "$(read_in "nope.txt" "$T/ws")"; want_deny "a missing relative path is denied" "plain absolute"
+run "$(read_in "~nobody/x")"; want_deny "a ~user path that is not there is denied" "was not found"
+[ "$(calls)" = 0 ] && pass "missing paths never run the binary" || fail "missing ran the binary"
+
 fresh; png "$T/real.png"; ln -s "$T/real.png" "$T/link"
 run "$(read_in "$T/link")"
 want_deny "symlink to an image is read" "hello world"
@@ -179,7 +196,7 @@ printf 'import Foundation\n' > "$T/a.swift"
 run "$(read_in "$T/a.swift")"; want_pass ".swift passes"
 mkdir "$T/dir.png"
 run "$(read_in "$T/dir.png")"; want_pass "a folder passes, even with an image name"
-run "$(read_in "$T/missing.png")"; want_pass "a missing file passes"
+run "$(read_in "$T/missing.txt")"; want_pass "a missing absolute non-media path passes"
 [ "$(calls)" = 0 ] && pass "pass-through cases never run the binary" || fail "pass-through ran the binary"
 run "$(read_in "$T/a.txt" | jq -c '.toolCall.name = "run_command"')"; want_pass "a tool other than the two reads passes"
 
