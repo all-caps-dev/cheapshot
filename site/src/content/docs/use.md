@@ -50,7 +50,9 @@ files in a folder and `cheapshot --cleanshot [n]` takes the newest `n` CleanShot
 captures of those types. Two modes
 skip image OCR entirely: `cheapshot --video <file.mp4>` walks a screen
 recording, and `cheapshot --text <file|->` redacts text that is already text
-(`-` reads stdin). A text file named like any other input (`cheapshot notes.txt`,
+(`-` reads stdin); `--cost-of <file>` with it names the image or PDF the text came
+from and writes one ledger line pricing that file from its sizes alone (see
+[Ledger](/cheapshot/ledger/#text-with-a-known-source---cost-of)). A text file named like any other input (`cheapshot notes.txt`,
 or any extension macOS types as text) is read the same way, with no OCR; a
 name that is not a PDF or text still goes to the image decoder. macOS types
 `.ts` as an MPEG-2 transport stream, so a TypeScript file named `.ts` goes to

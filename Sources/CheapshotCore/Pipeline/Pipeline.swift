@@ -655,6 +655,74 @@ public enum Pipeline {
                        redacted: redaction.isRedacting)
     }
 
+    // MARK: - image cost from sizes alone
+
+    /// What a file would have cost to read as images, from its sizes alone: the ledger mode it
+    /// counts under ("pdf" or "image") and the image tokens a real read of it would bill.
+    public struct ImageCost: Equatable {
+        public var mode: String
+        public var imageTokens: Int
+        public init(mode: String, imageTokens: Int) { self.mode = mode; self.imageTokens = imageTokens }
+    }
+
+    /// Why ``imageCost(ofPath:pages:)`` gave no cost.
+    public enum ImageCostError: Error, Equatable, CustomStringConvertible {
+        /// The name types as neither a PDF nor an image (a .md, a .docx), or, with no type, the
+        /// image decoder cannot open it.
+        case notImageOrPDF
+        /// An image-typed name whose size the decoder cannot read.
+        case unreadableImage
+        /// Missing, or not a regular file (a folder, a FIFO, a socket).
+        case notAFile
+        /// The PDF read's own refusal (locked, no pages, range outside it, a page with no usable size).
+        case pdf(String)
+        public var description: String {
+            switch self {
+            case .notImageOrPDF: return "not an image or PDF"
+            case .unreadableImage: return "cannot read image size"
+            case .notAFile: return "no such file, or not a regular file"
+            case .pdf(let message): return message
+            }
+        }
+    }
+
+    /// The image tokens a read of `path` would bill, with nothing decoded, rendered or OCR'd, for
+    /// `cheapshot --text --cost-of`: text already pulled out of a file some faster way (pdftotext)
+    /// is redacted by `--text`, and this says what the file would have cost as pixels.
+    ///
+    /// - A PDF (by name, as ``kind(ofPath:)`` types it) is "pdf": ``Tokens/image(width:height:)``
+    ///   summed over each chosen page's rendered size (``PDFSource/renderedPageSizes(of:range:)``,
+    ///   the size ``readPDF(url:pages:minConfidence:forceOCR:redaction:)`` bills). `pages` nil
+    ///   means every page.
+    /// - An image is "image": ``Tokens/image(width:height:)`` of its upright pixel size, read from
+    ///   the file's metadata (``ImageLoader/pixelSize(path:)``), the size
+    ///   ``readImage(path:redaction:minConfidence:)`` bills. A name with no type is offered to the
+    ///   same size read, as the file lane offers it to the image decoder.
+    /// - A text name, or anything else, is ``ImageCostError/notImageOrPDF``. `pages` on a non-PDF
+    ///   is the caller's to refuse (the CLI makes it a usage error, as for a file read).
+    ///
+    /// The path must be a regular file (after links): a FIFO is refused before anything opens it,
+    /// so a cost can never hang a run. The formula lives in ``Tokens`` only.
+    public static func imageCost(ofPath path: String, pages: ClosedRange<Int>?) throws -> ImageCost {
+        var info = stat()
+        guard stat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { throw ImageCostError.notAFile }
+        switch kind(ofPath: path) {
+        case .pdf:
+            let sizes: [(width: Int, height: Int)]
+            do { sizes = try PDFSource.renderedPageSizes(of: URL(fileURLWithPath: path), range: pages) }
+            catch { throw ImageCostError.pdf("\(error)") }
+            return ImageCost(mode: "pdf", imageTokens: sizes.reduce(0) { $0 + Tokens.image(width: $1.width, height: $1.height) })
+        case .image:
+            guard let size = ImageLoader.pixelSize(path: path) else { throw ImageCostError.unreadableImage }
+            return ImageCost(mode: "image", imageTokens: Tokens.image(width: size.width, height: size.height))
+        case nil:
+            guard let size = ImageLoader.pixelSize(path: path) else { throw ImageCostError.notImageOrPDF }
+            return ImageCost(mode: "image", imageTokens: Tokens.image(width: size.width, height: size.height))
+        case .text:
+            throw ImageCostError.notImageOrPDF
+        }
+    }
+
     // MARK: - one entry point: which reader
 
     /// What a path holds, from its content type. This is the CLI's rule in one place: a `.pdf`

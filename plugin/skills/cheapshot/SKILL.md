@@ -44,7 +44,7 @@ cheapshot allow /abs/path/shot.png  # the user, in a terminal: let the next Read
 ```
 
 `--via` and `--session` tag the ledger line a run writes: `--via` says how it was asked for
-(`read_hook`, `prompt_hook`, `mcp` or `cli`) and `--session` takes an opaque caller id. The Read
+(`read_hook`, `prompt_hook`, `mcp`, `cli` or `auto_ocr`) and `--session` takes an opaque caller id. The Read
 hook and the MCP server pass both; the warm-up run writes no ledger line. Neither flag combines
 with `--ledger`, which only reads lines. `--no-ledger` skips the line a run would write.
 

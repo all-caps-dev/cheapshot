@@ -94,6 +94,6 @@ final class OptionsMessageTests: XCTestCase {
 
     func testViaRejectedValueListsEveryAllowedValue() {
         assertMessage(["--via", "bogus", "a.png"],
-                      "--via takes read_hook, prompt_hook, mcp, cli: bogus")
+                      "--via takes read_hook, prompt_hook, mcp, cli, auto_ocr: bogus")
     }
 }

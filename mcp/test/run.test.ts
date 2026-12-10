@@ -292,7 +292,7 @@ test("run: --via refused any other way is not retried", async () => {
   const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "cs-mcp-")), "argv.log");
   process.env.FAKE_LOG = log;
   process.env.FAKE_EXIT = "2";
-  process.env.FAKE_STDERR = "cheapshot: --via takes read_hook, prompt_hook, mcp, cli: mcp";
+  process.env.FAKE_STDERR = "cheapshot: --via takes read_hook, prompt_hook, mcp, cli, auto_ocr: mcp";
   try {
     const r = await runCheapshot(["--json", "--via", "mcp", "--all-rules", "/tmp/shot.png"]);
     assert.equal(r.code, 2);

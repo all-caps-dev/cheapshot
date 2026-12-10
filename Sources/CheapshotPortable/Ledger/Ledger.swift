@@ -36,8 +36,11 @@ public struct LedgerEntry: Codable, Equatable {
     /// page cap, "no_text" an image with nothing recognised.
     public static let passthroughReasons = ["allow", "passthrough_env", "error", "over_cap", "no_text"]
 
-    /// The ways a run can be asked for, recorded as `via` on a ledger line (CS-89).
-    public static let viaValues = ["read_hook", "prompt_hook", "mcp", "cli"]
+    /// The ways a run can be asked for, recorded as `via` on a ledger line (CS-89). `auto_ocr` is
+    /// a prompt hook that read a file the prompt names by path, so the file's pixels never went to
+    /// the model: a real saving, unlike `prompt_hook` (text beside a pasted image). New values go
+    /// at the end, so the "--via takes ..." message keeps its old prefix.
+    public static let viaValues = ["read_hook", "prompt_hook", "mcp", "cli", "auto_ocr"]
 
     enum CodingKeys: String, CodingKey {
         case ts, mode, inputs, saved, redactions, raw, session, via
@@ -391,7 +394,7 @@ public struct Ledger {
         let txt = all.reduce(0) { $0 + $1.textTokens }
         let saved = all.reduce(0) { $0 + $1.saved }
         // CS-89: prompt_hook is text added beside a pasted image, not pixels never sent, so it
-        // is reported apart. Everything else, a nil via or an unknown one included, is real.
+        // is reported apart. Everything else, a nil via, auto_ocr or an unknown one included, is real.
         let alongsideRows = all.filter { $0.via == "prompt_hook" }
         let alongside = alongsideRows.reduce(0) { $0 + $1.saved }
         let realImg = img - alongsideRows.reduce(0) { $0 + $1.imageTokens }

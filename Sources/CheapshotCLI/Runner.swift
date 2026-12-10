@@ -603,6 +603,13 @@ public enum CLI {
     // MARK: - --text
 
     static func runText(_ opts: Options, path: String, redactor: Redactor?, io: CLIIO) -> Int32 {
+        // --pages prices a PDF's pages only: on any other cost file it is a usage error before
+        // anything is read, as for a file read (runImages). Without --cost-of, --text ignores
+        // --pages, as it always has.
+        if opts.pages != nil, let c = opts.costOf, Pipeline.kind(ofPath: c) != .pdf {
+            io.err("cheapshot: --pages applies to PDF input only, not \(c)\ntry: cheapshot --help\n")
+            return 2
+        }
         let raw: String
         if path == "-", let readData = io.readStdinData {
             // Stdin decodes like a file (CHE-357): UTF-16 with a mark no longer reads as "".
@@ -631,14 +638,42 @@ public enum CLI {
         let markup = path == "-" ? nil : Pipeline.markupFormat(ofPath: path)
         let read = Pipeline.readText(raw, redaction: redaction(redactor), markup: markup)
         let (text, report, tt) = (read.text, read.report, read.textTokens)
+        // --cost-of: what the file the text came from would have cost as images, from its sizes
+        // alone (no render, no OCR). A cost that cannot be given never holds back the redacted
+        // text: the text is still printed, no ledger line is written, stderr says why, exit 1.
+        var cost: Pipeline.ImageCost? = nil
+        var costError: String? = nil
+        if let c = opts.costOf {
+            do { cost = try Pipeline.imageCost(ofPath: c, pages: opts.pages) }
+            catch { costError = "\(error)" }
+        }
+        let it = cost?.imageTokens ?? 0
         if opts.json {
-            guard emit(payload([["file": path, "text": text, "redactions": report.counts,
-                                 "image_tokens": 0, "text_tokens": tt]], imageTokens: 0, textTokens: tt, rules: opts.rulesMark), io) else { return 1 }
+            var entry: [String: Any] = ["file": path, "text": text, "redactions": report.counts,
+                                        "image_tokens": it, "text_tokens": tt]
+            if let costError { entry["cost_error"] = costError }
+            guard emit(payload([entry], imageTokens: it, textTokens: tt, rules: opts.rulesMark), io) else { return 1 }
         } else {
             io.out(text + "\n")
         }
-        if opts.stats { io.err("cheapshot: \(report.total) redaction(s), \(tt) text tokens\n") }
-        return 0
+        if let c = opts.costOf, let costError {
+            io.err("cheapshot: warning: --cost-of \(c): \(costError); no ledger line written\n")
+        }
+        if let cost {
+            // The same numbers the --stats line below prints. text_tokens is Tokens.text of the
+            // exact redacted text printed above (about four characters per token, an estimate).
+            record(LedgerEntry(mode: cost.mode, inputs: 1, imageTokens: cost.imageTokens, textTokens: tt,
+                               redactions: report.total), opts, io)
+        }
+        if opts.stats {
+            io.err("cheapshot: \(report.total) redaction(s), \(tt) text tokens\n")
+            // The savings line a file read prints, so a caller parses one format for every run.
+            if let cost {
+                io.err(statsLine(inputs: 1, noun: cost.mode == "pdf" ? "pdf(s)" : "image(s)",
+                                 imageTokens: cost.imageTokens, textTokens: tt))
+            }
+        }
+        return costError == nil ? 0 : 1
     }
 
     // MARK: - images

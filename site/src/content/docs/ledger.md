@@ -51,6 +51,41 @@ or `no_text`. These lines stay out of the savings and the `--by-mode` split.
 prints both when either is not zero; `--json` always carries `raw_runs` and
 `passthroughs`.
 
+## Text with a known source (`--cost-of`)
+
+`cheapshot --text` redacts text that is already text, so it writes no ledger line. When that
+text came out of an image or a PDF some faster way (`pdftotext`, say), `--cost-of <file>` names
+the file, and the run writes one line for it:
+
+```bash
+pdftotext report.pdf - | cheapshot --text - --cost-of report.pdf --via auto_ocr
+```
+
+- **PDF** (`mode` `pdf`, `inputs` 1): `image_tokens` is the sum over every page of what that page
+  costs as an image at the size a PDF read renders it (2x the media box, quarter-turned pages
+  swapped). `--pages N|N-M` prices only those pages. No page is rendered or OCR'd, so a
+  97-page file adds milliseconds, not minutes.
+- **Image** (`mode` `image`, `inputs` 1): `image_tokens` is what the image costs at its upright
+  pixel size, read from the file's metadata.
+- `text_tokens` is the estimate every run uses, about four characters per token, of the exact
+  redacted text the run printed; `redactions` is that text's hit count. Both are counted on
+  this machine; nothing leaves it.
+
+The cost file's type comes from its name, as for a file read: a `.pdf` is a PDF, an image type
+is an image, a name with no type is offered to the image decoder, and anything else (a `.md`, a
+`.docx`) is refused. `--stats` adds the savings line a file read prints
+(`cheapshot: 1 pdf(s)  245701 image tokens -> 111327 text tokens  (saved 134374, 54%)`) after the
+usual `--text` line, from the same numbers; `--json` puts the cost in `image_tokens`.
+`--no-ledger`, `--via`, `--session`, `--raw` and a rules file that switches rules off mark the
+line as they do any other.
+
+A cost file that is missing, not a regular file, not an image or PDF, or that a PDF read would
+refuse (locked, a `--pages` range outside it, a page with an invalid media box) never holds back
+the text: the redacted text is still printed, no ledger line is written, stderr carries one
+`cheapshot: warning: --cost-of <file>: ...` line, `--json` adds `cost_error`, and the run exits 1.
+`--cost-of` without `--text`, or with `--ledger`, is a usage error (exit 2), as is `--pages`
+with a cost file that is not a PDF.
+
 ## Reading it
 
 ```bash
@@ -156,13 +191,15 @@ cheapshot --via cli shot.png
 | `prompt_hook` | a hook that adds text beside an image pasted into a prompt |
 | `mcp` | cheapshot-mcp, on every `cheapshot_ocr` and `cheapshot_video` read |
 | `cli` | a person, or a script that wants its runs told apart |
+| `auto_ocr` | a prompt hook that read a file the prompt names by path, so the file's pixels never went to the model |
 
 Any other value, or none after the flag, is a usage error (exit 2). `--via` is refused with
 `--ledger` and `--list-rules`, which write no line. A run without it writes no `via` key, so
 every older line still decodes and reads as unknown.
 
 `prompt_hook` is kept apart because the pixels of a pasted image have already gone to the
-model; the text beside them saves nothing. `--ledger --json` therefore carries the split:
+model; the text beside them saves nothing. `auto_ocr` is not: the hook read a file named in the
+prompt instead of sending it, so its line counts as a real saving, like `read_hook`. `--ledger --json` therefore carries the split:
 
 - `saved_real`: `saved` over every line not marked `prompt_hook`, unknown included.
 - `saved_alongside`: `saved` over the `prompt_hook` lines. The two add up to `saved`.

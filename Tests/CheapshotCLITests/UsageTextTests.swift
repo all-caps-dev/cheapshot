@@ -14,7 +14,7 @@ final class UsageTextTests: XCTestCase {
         "--raw", "--json", "--stats", "--no-ledger", "--force-ocr", "--ledger",
         "--migrate", "--by-mode", "--by-session", "--session", "--days", "--min-conf", "--scene", "--max-frames",
         "--dedupe", "--rules", "--preset", "--all-rules", "--list-rules", "--pages",
-        "--text", "--video", "--clipboard", "--clipboard-out", "--frames-at",
+        "--text", "--cost-of", "--video", "--clipboard", "--clipboard-out", "--frames-at",
         "--chapters", "--newest", "--cleanshot", "--version", "--out",
         "allow", "mask",
     ]
