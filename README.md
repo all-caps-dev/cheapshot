@@ -14,7 +14,7 @@ claude plugin install cheapshot@all-caps-dev
 
 - **The binary.** The plugin does not bundle it; brew it first (that also installs `jq`).
 - **Text, not pixels.** A `PreToolUse` hook on `Read` turns images and PDFs into redacted text plus one line on tokens saved. Redaction is on by default: the built-in rules plus your own rules file (`--rules`, else `$CHEAPSHOT_RULES`, else `rules.json` next to the ledger; agent reads ignore its presets and switches).
-- **Pixels once.** When the agent needs layout, run `cheapshot allow <path>` in a terminal to let it read the pixels once. It is a speed bump that stops cheapshot offering the bypass, not a sandbox.
+- **Pixels once.** When the agent needs layout, run `cheapshot allow <path>` in a terminal to let it read the pixels once. It is a speed bump that stops cheapshot offering the bypass, not a sandbox. The agent can run `cheapshot mask <path>` itself for a redacted copy, with flagged lines painted black.
 - **Failures.** A failed cheapshot run on an image denies the Read. `CHEAPSHOT_STRICT=1` does the same for PDFs and the other failures instead of passing pixels through. `CHEAPSHOT_PASSTHROUGH=1` turns the hook and warm-up off for a session.
 - **Warm-up.** A second hook on `SessionStart` and `UserPromptSubmit` runs `cheapshot warm` in the background, at most once every 90 s, skipped on prompts that carry or name an image or PDF. It reads only an image built into the binary, so Vision is warm before a real read. The Read hook waits up to 20 s for a running warm-up. `CHEAPSHOT_NO_WARM=1` turns the warm-up off.
 - **Skill and MCP.** The plugin also ships a skill (work from OCR text unless layout matters) and an MCP server (`plugin/.mcp.json`, pinned to `cheapshot-mcp@0.1.6`) with tools `cheapshot_ocr`, `cheapshot_video`, `cheapshot_ledger` and resource `cheapshot://ledger`.
@@ -38,7 +38,7 @@ make                 # universal binary at ./cheapshot, macOS 13 or newer
 sudo make install    # copies it to /usr/local/bin (PREFIX=... to change)
 ```
 
-Needs Xcode to build from source; the universal build uses the Xcode build system, which the command line tools alone do not provide. Apple silicon is the tested target and Intel is best-effort. `--video` needs ffmpeg on your PATH.
+Needs Xcode to build from source; the universal build uses the Xcode build system, which the command line tools alone do not provide. Apple silicon is the tested target and Intel is best-effort. `--video` needs ffmpeg, found on your PATH or in the usual install folders.
 
 ## Use
 
