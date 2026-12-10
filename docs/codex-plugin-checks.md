@@ -22,7 +22,9 @@ Proof that the hook ran, after each request: the last line of the cheapshot ledg
 tail -1 "$HOME/Library/Application Support/cheapshot/ledger.jsonl" | jq .via
 ```
 
-`"mcp"` means the model took the MCP route and the check has to be run again.
+`"mcp"` means the model took the MCP route and the check has to be run again. Two cases write a different line: a view let through by an allow or mask entry writes `"mode": "passthrough"` with no `via`, and a missing binary (check 2) writes no line at all.
+
+The checks also run without the TUI, one request per run: `codex exec --enable view_image --sandbox read-only --skip-git-repo-check "<request>" < /dev/null` (without `< /dev/null` it waits for more input). The hook must already be trusted in that `CODEX_HOME`.
 
 ## 1. Install, trust, and read a PNG
 
