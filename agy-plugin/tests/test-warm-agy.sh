@@ -1,0 +1,122 @@
+#!/bin/sh
+# Offline tests for the agy SessionStart hook (scripts/cheapshot-warm-agy.sh) against the Claude
+# plugin's fake binary. No agy, no Vision.
+# HOOK_SH picks the shell that runs the hook: HOOK_SH=dash dash agy-plugin/tests/test-warm-agy.sh
+# pass and fail always return 0, so "A && pass || fail" is safe here.
+# shellcheck disable=SC2015,SC2016
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+hook="$here/../scripts/cheapshot-warm-agy.sh"
+fake="$here/../../plugin/tests/fake-bin"
+fx="$here/fixtures"
+HOOK_SH=${HOOK_SH:-sh}
+fails=0
+count=0
+ROOT=$(mktemp -d)
+trap 'rm -rf "$ROOT"' EXIT
+pass() { count=$((count + 1)); echo "ok  $1"; }
+fail() { count=$((count + 1)); echo "FAIL $1"; fails=$((fails + 1)); }
+command -v jq >/dev/null 2>&1 || { echo "FAIL jq is needed to run these tests"; exit 1; }
+
+jqdir="$ROOT/jq-only"; mkdir "$jqdir"; ln -s "$(command -v jq)" "$jqdir/jq"
+# A PATH with the fake binary and the system folders but no jq.
+nojq="$ROOT/no-jq"; mkdir "$nojq"
+for d in /bin /usr/bin; do
+  for c in "$d"/*; do
+    n=${c##*/}
+    [ "$n" = jq ] && continue
+    [ -e "$nojq/$n" ] || ln -s "$c" "$nojq/$n" 2>/dev/null
+  done
+done
+
+fresh() {
+  T=$(mktemp -d "$ROOT/case.XXXXXX")
+  export TMPDIR="$T"
+  export FAKE_LOG="$T/argv.log"
+  : > "$FAKE_LOG"
+  stamp="$T/cheapshot-$(id -u)/warm.stamp"
+}
+# $1 the PATH, the rest VAR=value. Sets $out, $code and $secs.
+run_with() {
+  p=$1; shift
+  t0=$(date +%s)
+  out=$(env -u CHEAPSHOT_BIN PATH="$p" CHEAPSHOT_TEST_NO_BREW=1 "$@" "$HOOK_SH" "$hook" < "$fx/sessionstart.json" 2>"$T/stderr"); code=$?
+  secs=$(( $(date +%s) - t0 ))
+}
+run() { run_with "$fake:$PATH" "$@"; }
+
+# Exit 0, one JSON object, exactly one systemMessage step with an empty model-facing text and a
+# user-only markdown line, and back within 2 s.
+contract() {
+  [ "$code" = 0 ] || { fail "$1: exit $code"; return 1; }
+  printf '%s' "$out" | jq -s -e '
+    length == 1 and (.[0] | keys) == ["injectSteps"]
+    and (.[0].injectSteps | length) == 1
+    and (.[0].injectSteps[0] | keys) == ["systemMessage"]
+    and .[0].injectSteps[0].systemMessage.systemMessage == ""
+    and (.[0].injectSteps[0].systemMessage.metadata | keys) == ["user_markdown"]
+    and (.[0].injectSteps[0].systemMessage.metadata.user_markdown | type) == "string"' >/dev/null 2>&1 ||
+    { fail "$1: output breaks the contract: $out"; return 1; }
+  [ "$secs" -le 2 ] || { fail "$1: took ${secs}s"; return 1; }
+  return 0
+}
+line() { printf '%s' "$out" | jq -r '.injectSteps[0].systemMessage.metadata.user_markdown'; }
+want_line() {
+  contract "$1" || return
+  case "$(line)" in *"$2"*) pass "$1" ;; *) fail "$1: line lacks \"$2\": $(line)" ;; esac
+}
+calls() { wc -l < "$FAKE_LOG" | tr -d ' '; }
+await_calls() {
+  i=0
+  while [ "$(calls)" -lt "$1" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+}
+
+fresh
+run
+want_line "session start shows the on line" "cheapshot on: images read as redacted text"
+await_calls 1
+grep -qx warm "$FAKE_LOG" && pass "warm-up ran cheapshot warm in the background" || fail "warm-up argv: $(cat "$FAKE_LOG")"
+[ -s "$stamp" ] && pass "stamp written" || fail "no stamp"
+
+run
+want_line "second start within 90 s still replies" "cheapshot on"
+sleep 0.5
+[ "$(calls)" = 1 ] && pass "second start within 90 s is throttled" || fail "throttle: $(calls) calls"
+
+fresh
+run FAKE_SLEEP=5
+want_line "a slow warm-up does not hold the hook" "cheapshot on"
+
+fresh
+run FAKE_EXIT=1
+want_line "a failing warm-up still replies" "cheapshot on"
+i=0; while [ -e "$stamp" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+[ -e "$stamp" ] && fail "a failed warm-up keeps its stamp" || pass "a failed warm-up removes its stamp"
+
+fresh
+run CHEAPSHOT_NO_WARM=1
+want_line "CHEAPSHOT_NO_WARM=1 still shows the line" "cheapshot on"
+sleep 0.5
+[ "$(calls)" = 0 ] && pass "CHEAPSHOT_NO_WARM=1 skips the warm-up" || fail "NO_WARM ran the binary"
+
+fresh
+run_with "$jqdir:/usr/bin:/bin"
+want_line "no binary: the line says so" "binary was not found"
+
+fresh
+run_with "$jqdir:/usr/bin:/bin" CHEAPSHOT_BIN="$fake/cheapshot"
+want_line "CHEAPSHOT_BIN is used" "cheapshot on"
+
+fresh
+run_with "$nojq:$fake"
+want_line "no jq: the line says reads are blocked" "jq was not found"
+
+fresh
+ln -s "$ROOT" "$T/cheapshot-$(id -u)"
+run
+want_line "a linked stamp folder still replies" "cheapshot on"
+sleep 0.5
+[ "$(calls)" = 0 ] && pass "a linked stamp folder skips the warm-up" || fail "linked folder: binary ran"
+
+echo "$count checks, $fails failure(s) (hook shell: $HOOK_SH)"
+[ "$fails" = 0 ]
