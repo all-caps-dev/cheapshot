@@ -44,7 +44,8 @@ the redacted text plus one line:
 cheapshot: 1018 image tokens -> 37 text tokens. If you need the layout, run in Bash: cheapshot mask '/path/shot.png', then Read the path it prints after "masked: " (a copy with redacted and low-confidence lines blacked out). The raw pixels still need the user's approval.
 ```
 
-A PDF gets `If you need the pixels for layout, ask the user to approve it.` in
+A PDF, an image name that links to a PDF, or an image read by a binary older
+than 0.6.1 (or of unknown version) gets `If you need the pixels for layout, ask the user to approve it.` in
 place of the mask step.
 
 You get the same saving on stderr and in the hook's `systemMessage`, with the
