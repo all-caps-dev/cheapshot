@@ -212,11 +212,30 @@ final class LedgerMaskedTests: XCTestCase {
     func testMaskedLinesStayOutOfModeAndSessionRows() async throws {
         let ledger = Ledger(at: ledgerURL)
         try ledger.append(LedgerEntry(mode: "image", inputs: 1, imageTokens: 2000, textTokens: 100, redactions: 0, session: "s"))
-        _ = await run(["--note-passthrough", "masked", "--session", "s"])
-        _ = await run(["--note-passthrough", "masked", "--session", "t"])
+        for sess in ["s", "t"] {
+            let r = await run(["--note-passthrough", "masked", "--session", sess])
+            XCTAssertEqual(r.code, 0, r.err)
+        }
+        XCTAssertEqual(try ledger.summary().maskedImages, 2)
         XCTAssertEqual(try ledger.summaryByMode().map(\.mode), ["image"])
         let sessions = try ledger.summaryBySession()
         XCTAssertEqual(sessions.map(\.session), ["s"])
         XCTAssertEqual(sessions.first?.runs, 1)
+    }
+
+    /// Neon N1-4: a masked-only ledger prints the count in both forms with zero runs.
+    func testMaskedOnlyLedgerInTextAndJSON() async throws {
+        let w = await run(["--note-passthrough", "masked", "--via", "prompt_hook"])
+        XCTAssertEqual(w.code, 0, w.err)
+        let j = await run(["--ledger", "--json"])
+        XCTAssertEqual(j.code, 0, j.err)
+        let o = try json(j.out)
+        XCTAssertEqual(o["runs"] as? Int, 0)
+        XCTAssertEqual(o["masked_images"] as? Int, 1)
+        XCTAssertEqual(o["saved_alongside"] as? Int, 0, "a masked prompt_hook line is not alongside text")
+        let t = await run(["--ledger"])
+        XCTAssertEqual(t.code, 0, t.err)
+        XCTAssertTrue(t.out.contains("\n  masked images  1  (pixels sent, not in saved)\n"), t.out)
+        XCTAssertFalse(t.out.contains("prompt_hook"), t.out)
     }
 }

@@ -83,4 +83,44 @@ final class LedgerMaskedSummaryTests: XCTestCase {
         let s = LedgerSummary(days: 1, runs: 1, inputs: 1, imageTokens: 100, textTokens: 10, saved: 90, redactions: 0, percent: 90)
         XCTAssertEqual(s.maskedImages, 0)
     }
+
+    /// Neon N1-2: a masked line tagged prompt_hook is a pass-through, so it never counts as a
+    /// prompt_hook run and adds nothing to the alongside share or its text row.
+    func testMaskedPromptHookLineIsNotAPromptHookRun() throws {
+        try ledger.append(LedgerEntry(mode: "image", inputs: 1, imageTokens: 1000, textTokens: 100, redactions: 0, via: "prompt_hook"))
+        let before = try ledger.summary()
+        var e = LedgerEntry.passthrough(reason: "masked"); e.via = "prompt_hook"
+        try ledger.append(e)
+        let after = try ledger.summary()
+        XCTAssertEqual(after.maskedImages, 1)
+        XCTAssertEqual(after.promptHookRuns, before.promptHookRuns)
+        XCTAssertEqual(after.savedAlongside, before.savedAlongside)
+        XCTAssertEqual(after.percentReal, before.percentReal)
+    }
+
+    /// Neon N1-4: an empty ledger counts zero masked images and prints no masked row.
+    func testEmptyLedgerCountsZeroMasked() throws {
+        let s = try ledger.summary()
+        XCTAssertEqual(s.maskedImages, 0)
+        XCTAssertFalse(ledger.summaryText(s).contains("masked"))
+    }
+
+    /// Neon N1-4: a ledger holding only masked lines has no runs, yet still shows the count.
+    func testMaskedOnlyLedger() throws {
+        try ledger.append(.passthrough(reason: "masked"))
+        let s = try ledger.summary()
+        XCTAssertEqual(s.runs, 0)
+        XCTAssertEqual(s.saved, 0)
+        XCTAssertEqual(s.passthroughs, 1)
+        XCTAssertEqual(s.maskedImages, 1)
+        XCTAssertTrue(ledger.summaryText(s).contains("\n  masked images  1  (pixels sent, not in saved)\n"), ledger.summaryText(s))
+    }
+
+    /// Neon N1-4: a days window drops masked lines older than the cutoff, like every other line.
+    func testDaysWindowDropsOldMaskedLines() throws {
+        try ledger.append(.passthrough(reason: "masked", ts: "2020-01-01T00:00:00Z"))
+        try ledger.append(.passthrough(reason: "masked"))
+        XCTAssertEqual(try ledger.summary().maskedImages, 2)
+        XCTAssertEqual(try ledger.summary(days: 7).maskedImages, 1)
+    }
 }
