@@ -1,0 +1,322 @@
+// Swift. Tests for PixelsTicketStore: the one-time tickets that let a view hook show the masked
+// copy of an image named in a `#pixels` prompt. Every test works in its own fresh temp folder,
+// with tiny synthetic PNG files it writes itself, and removes the folder in tearDown. The store's
+// folder and clock are injected, so nothing here touches $CHEAPSHOT_HOME or the real
+// ~/Library/Application Support/cheapshot.
+// No AppKit and no Process: these tests also run on the iOS Simulator (scripts/check-ios-core.sh).
+import XCTest
+@testable import CheapshotCore
+
+final class PixelsTicketStoreTests: XCTestCase {
+    private var tmp: URL!
+    private var folder: URL!
+    private var store: PixelsTicketStore!
+    private var original: String!
+    private var copy: String!
+    private let fm = FileManager.default
+    private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+
+    override func setUpWithError() throws {
+        tmp = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("cheapshot-tickets-\(UUID().uuidString)")
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: false)
+        folder = tmp.appendingPathComponent("home/tickets")
+        store = PixelsTicketStore(folder: folder)
+        original = try png("shot.png", fill: 1)
+        copy = try png("shot-masked.png", fill: 2)
+    }
+
+    override func tearDownWithError() throws { try? fm.removeItem(at: tmp) }
+
+    // MARK: helpers
+
+    /// A tiny synthetic file that starts with the PNG signature. Only its bytes matter here.
+    @discardableResult
+    private func png(_ name: String, fill: UInt8) throws -> String {
+        let url = tmp.appendingPathComponent(name)
+        var bytes: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+        bytes += [UInt8](repeating: fill, count: 32)
+        try Data(bytes).write(to: url)
+        return url.path
+    }
+
+    private func mode(_ path: String) throws -> Int {
+        let attrs = try fm.attributesOfItem(atPath: path)
+        return try XCTUnwrap((attrs[.posixPermissions] as? NSNumber)?.intValue)
+    }
+
+    /// The entries in the tickets folder, hidden ones included.
+    private func entries() throws -> [String] { try fm.contentsOfDirectory(atPath: folder.path).sorted() }
+
+    private func assertThrows(_ expected: PixelsTicketError, file: StaticString = #filePath, line: UInt = #line,
+                              _ body: () throws -> Void) {
+        XCTAssertThrowsError(try body(), file: file, line: line) { error in
+            XCTAssertEqual(error as? PixelsTicketError, expected, file: file, line: line)
+        }
+    }
+
+    // MARK: write and redeem
+
+    func testWriteThenRedeemReturnsTheCopy() throws {
+        try store.write(original: original, copy: copy, now: t0)
+        XCTAssertEqual(try store.redeem(path: original, now: t0.addingTimeInterval(10)), copy)
+        // The claimed ticket is gone: nothing is left in the folder.
+        XCTAssertEqual(try entries(), [])
+    }
+
+    func testSecondRedeemIsRefused() throws {
+        try store.write(original: original, copy: copy, now: t0)
+        _ = try store.redeem(path: original, now: t0)
+        assertThrows(.noTicket) { _ = try self.store.redeem(path: self.original, now: self.t0) }
+    }
+
+    func testRedeemByCopyPathThenByOriginalWorksOnceInTotal() throws {
+        try store.write(original: original, copy: copy, now: t0)
+        XCTAssertEqual(try store.redeem(path: copy, now: t0), copy)
+        assertThrows(.noTicket) { _ = try self.store.redeem(path: self.original, now: self.t0) }
+        assertThrows(.noTicket) { _ = try self.store.redeem(path: self.copy, now: self.t0) }
+    }
+
+    func testRedeemByOriginalPathThenByCopyWorksOnceInTotal() throws {
+        try store.write(original: original, copy: copy, now: t0)
+        XCTAssertEqual(try store.redeem(path: original, now: t0), copy)
+        assertThrows(.noTicket) { _ = try self.store.redeem(path: self.copy, now: self.t0) }
+    }
+
+    /// The redeem path is resolved the same way as the written ones, so a spelling with `..` matches.
+    func testRedeemPathIsStandardized() throws {
+        try store.write(original: original, copy: copy, now: t0)
+        let odd = tmp.path + "/x/../shot.png"
+        XCTAssertEqual(try store.redeem(path: odd, now: t0), copy)
+    }
+
+    func testTicketForImageADoesNotOpenImageB() throws {
+        let other = try png("other.png", fill: 3)
+        try store.write(original: original, copy: copy, now: t0)
+        assertThrows(.noTicket) { _ = try self.store.redeem(path: other, now: self.t0) }
+        // A's ticket was not used up by the failed attempt on B.
+        XCTAssertEqual(try store.redeem(path: original, now: t0), copy)
+    }
+
+    func testExpiredTicketIsRefusedAndRemoved() throws {
+        try store.write(original: original, copy: copy, now: t0)
+        assertThrows(.expired) {
+            _ = try self.store.redeem(path: self.original, now: self.t0.addingTimeInterval(PixelsTicketStore.lifetime))
+        }
+        XCTAssertEqual(try entries(), [])
+    }
+
+    func testTicketJustBeforeExpiryWorks() throws {
+        try store.write(original: original, copy: copy, now: t0)
+        XCTAssertEqual(try store.redeem(path: original, now: t0.addingTimeInterval(PixelsTicketStore.lifetime - 1)), copy)
+    }
+
+    func testOriginalChangedIsRefused() throws {
+        try store.write(original: original, copy: copy, now: t0)
+        try png("shot.png", fill: 9)
+        assertThrows(.originalChanged) { _ = try self.store.redeem(path: self.copy, now: self.t0) }
+        XCTAssertEqual(try entries(), [])
+    }
+
+    func testOriginalRemovedIsRefused() throws {
+        try store.write(original: original, copy: copy, now: t0)
+        try fm.removeItem(atPath: original)
+        assertThrows(.originalChanged) { _ = try self.store.redeem(path: self.copy, now: self.t0) }
+    }
+
+    func testCopyChangedIsRefused() throws {
+        try store.write(original: original, copy: copy, now: t0)
+        try png("shot-masked.png", fill: 9)
+        assertThrows(.copyChanged) { _ = try self.store.redeem(path: self.original, now: self.t0) }
+        XCTAssertEqual(try entries(), [])
+    }
+
+    /// The copy swapped for a symlink to the original is refused, even though the link's target
+    /// is a real file: the copy is opened with O_NOFOLLOW.
+    func testCopySwappedForASymlinkIsRefused() throws {
+        try store.write(original: original, copy: copy, now: t0)
+        try fm.removeItem(atPath: copy)
+        try fm.createSymbolicLink(atPath: copy, withDestinationPath: original)
+        assertThrows(.copyChanged) { _ = try self.store.redeem(path: self.original, now: self.t0) }
+    }
+
+    // MARK: sessions
+
+    func testSessionMismatchIsRefused() throws {
+        try store.write(original: original, copy: copy, session: "s1", now: t0)
+        assertThrows(.sessionMismatch) { _ = try self.store.redeem(path: self.original, session: "s2", now: self.t0) }
+        XCTAssertEqual(try entries(), [])
+    }
+
+    func testMatchingSessionPasses() throws {
+        try store.write(original: original, copy: copy, session: "s1", now: t0)
+        XCTAssertEqual(try store.redeem(path: original, session: "s1", now: t0), copy)
+    }
+
+    func testNilSessionOnTheTicketPasses() throws {
+        try store.write(original: original, copy: copy, session: nil, now: t0)
+        XCTAssertEqual(try store.redeem(path: original, session: "s1", now: t0), copy)
+    }
+
+    func testNilSessionFromTheCallerPasses() throws {
+        try store.write(original: original, copy: copy, session: "s1", now: t0)
+        XCTAssertEqual(try store.redeem(path: original, session: nil, now: t0), copy)
+    }
+
+    // MARK: the ticket file
+
+    func testWrittenTicketIsMode0600WithTheExpectedFields() throws {
+        let url = try store.write(original: original, copy: copy, session: "abc", now: t0)
+        XCTAssertEqual(url.deletingLastPathComponent().standardizedFileURL.path, folder.standardizedFileURL.path)
+        XCTAssertEqual(try mode(url.path), 0o600)
+        // Named by a random UUID, never by the image's name.
+        let name = url.lastPathComponent
+        XCTAssertTrue(name.hasSuffix(".ticket"), name)
+        XCTAssertNotNil(UUID(uuidString: String(name.dropLast(".ticket".count))), name)
+        XCTAssertFalse(name.contains("shot"))
+
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        XCTAssertEqual(Set(json.keys), ["originalPath", "originalSHA256", "copyPath", "copySHA256", "expires", "session"])
+        XCTAssertEqual(json["originalPath"] as? String, original)
+        XCTAssertEqual(json["copyPath"] as? String, copy)
+        XCTAssertEqual(json["session"] as? String, "abc")
+        XCTAssertEqual(json["expires"] as? Double, t0.timeIntervalSince1970 + 300)
+        let hash = try XCTUnwrap(json["originalSHA256"] as? String)
+        XCTAssertEqual(hash.count, 64)
+        XCTAssertNotEqual(hash, json["copySHA256"] as? String)
+        // Only the ticket is left: the temp file was renamed, not copied.
+        XCTAssertEqual(try entries(), [name])
+    }
+
+    func testTicketWithoutSessionLeavesTheKeyOut() throws {
+        let url = try store.write(original: original, copy: copy, now: t0)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        XCTAssertNil(json["session"])
+    }
+
+    /// A ticket file that is a symlink (here to a real ticket moved out of the folder) is claimed,
+    /// refused on lstat, and the link removed. The target outside the folder is left alone.
+    func testTicketFileThatIsASymlinkIsRefused() throws {
+        let url = try store.write(original: original, copy: copy, now: t0)
+        let moved = tmp.appendingPathComponent("moved.ticket")
+        try fm.moveItem(at: url, to: moved)
+        try fm.createSymbolicLink(at: url, withDestinationURL: moved)
+        assertThrows(.badTicketFile) { _ = try self.store.redeem(path: self.original, now: self.t0) }
+        XCTAssertEqual(try entries(), [])
+        XCTAssertTrue(fm.fileExists(atPath: moved.path))
+    }
+
+    func testMalformedTicketIsRefusedAndRemoved() throws {
+        try store.write(original: original, copy: copy, now: t0)
+        let bad = folder.appendingPathComponent(UUID().uuidString + ".ticket")
+        // Names the original, but is not valid ticket JSON.
+        try Data("{\"originalPath\": \"\(original!)\", \"copyPath\": ".utf8).write(to: bad)
+        chmod(bad.path, 0o600)
+        // Remove the good ticket so only the malformed one could answer.
+        for name in try entries() where name != bad.lastPathComponent {
+            try fm.removeItem(at: folder.appendingPathComponent(name))
+        }
+        assertThrows(.noTicket) { _ = try self.store.redeem(path: self.original, now: self.t0) }
+        XCTAssertEqual(try entries(), [])
+    }
+
+    /// A malformed ticket beside a good one does not block the good one, and is swept too.
+    func testMalformedTicketBesideAGoodOneIsSwept() throws {
+        try store.write(original: original, copy: copy, now: t0)
+        try Data("not json".utf8).write(to: folder.appendingPathComponent(UUID().uuidString + ".ticket"))
+        XCTAssertEqual(try store.redeem(path: original, now: t0), copy)
+        XCTAssertEqual(try entries(), [])
+    }
+
+    // MARK: the folder
+
+    func testMissingFolderIsCreatedWithMode0700() throws {
+        XCTAssertFalse(fm.fileExists(atPath: folder.path))
+        try store.write(original: original, copy: copy, now: t0)
+        XCTAssertEqual(try mode(folder.path), 0o700)
+    }
+
+    func testFolderThatIsASymlinkIsRefused() throws {
+        let real = tmp.appendingPathComponent("real")
+        try fm.createDirectory(at: real, withIntermediateDirectories: false)
+        chmod(real.path, 0o700)
+        try fm.createDirectory(at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: folder, withDestinationURL: real)
+        assertThrows(.badFolder(.notADirectory)) { try self.store.write(original: self.original, copy: self.copy, now: self.t0) }
+        assertThrows(.badFolder(.notADirectory)) { _ = try self.store.redeem(path: self.original, now: self.t0) }
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: real.path), [])
+    }
+
+    func testFolderWithMode0755IsRefused() throws {
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        chmod(folder.path, 0o755)
+        assertThrows(.badFolder(.wrongMode(0o755))) { try self.store.write(original: self.original, copy: self.copy, now: self.t0) }
+        assertThrows(.badFolder(.wrongMode(0o755))) { _ = try self.store.redeem(path: self.original, now: self.t0) }
+        // Refused, not repaired.
+        XCTAssertEqual(try mode(folder.path), 0o755)
+    }
+
+    /// The owner check, through an injected uid: as a normal user a test cannot make a folder that
+    /// another user owns, so the store is told it runs as a different uid instead.
+    func testFolderOwnedBySomeoneElseIsRefused() throws {
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        chmod(folder.path, 0o700)
+        let stranger = PixelsTicketStore(folder: folder, uid: getuid() &+ 1)
+        assertThrows(.badFolder(.notOwned)) { try stranger.write(original: self.original, copy: self.copy, now: self.t0) }
+        assertThrows(.badFolder(.notOwned)) { _ = try stranger.redeem(path: self.original, now: self.t0) }
+    }
+
+    func testFolderThatIsAFileIsRefused() throws {
+        try fm.createDirectory(at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data([1]).write(to: folder)
+        assertThrows(.badFolder(.notADirectory)) { try self.store.write(original: self.original, copy: self.copy, now: self.t0) }
+    }
+
+    func testDefaultFolderUsesCheapshotHomeElseLibrary() {
+        XCTAssertEqual(PixelsTicketStore.defaultFolder(environment: ["CHEAPSHOT_HOME": "/x/home"], home: "/Users/me").path,
+                       "/x/home/tickets")
+        XCTAssertEqual(PixelsTicketStore.defaultFolder(environment: ["CHEAPSHOT_HOME": ""], home: "/Users/me").path,
+                       "/Users/me/Library/Application Support/cheapshot/tickets")
+        XCTAssertEqual(PixelsTicketStore.defaultFolder(environment: [:], home: "/Users/me").path,
+                       "/Users/me/Library/Application Support/cheapshot/tickets")
+    }
+
+    // MARK: write refusals
+
+    func testWriteRefusesTheSamePathForOriginalAndCopy() {
+        assertThrows(.samePath) { try self.store.write(original: self.original, copy: self.original, now: self.t0) }
+    }
+
+    func testWriteRefusesAPathWithABidiControl() throws {
+        let odd = try png("odd\u{202E}.png", fill: 4)
+        assertThrows(.refusedPath) { try self.store.write(original: odd, copy: self.copy, now: self.t0) }
+    }
+
+    func testWriteRefusesAMissingOriginal() {
+        XCTAssertThrowsError(try store.write(original: tmp.path + "/gone.png", copy: copy, now: t0)) { error in
+            guard case .unreadable? = error as? PixelsTicketError else { return XCTFail("\(error)") }
+        }
+        // Nothing was written.
+        XCTAssertEqual((try? entries()) ?? [], [])
+    }
+
+    // MARK: races
+
+    /// Many redeems of one ticket at once: exactly one gets the copy, every other one fails.
+    func testConcurrentRedeemsGiveExactlyOneWinner() throws {
+        for round in 0..<40 {
+            try store.write(original: original, copy: copy, now: t0)
+            let lock = NSLock()
+            var wins = 0
+            var losses = 0
+            DispatchQueue.concurrentPerform(iterations: 8) { _ in
+                let result = try? self.store.redeem(path: self.original, now: self.t0)
+                lock.lock(); defer { lock.unlock() }
+                if result == self.copy { wins += 1 } else { losses += 1 }
+            }
+            XCTAssertEqual(wins, 1, "round \(round)")
+            XCTAssertEqual(losses, 7, "round \(round)")
+            XCTAssertEqual(try entries(), [], "round \(round)")
+        }
+    }
+}
