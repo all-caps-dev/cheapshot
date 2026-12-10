@@ -17,7 +17,7 @@ Why $4.99 and not the $13 to $39 the comps charge: impulse price on the App Stor
 
 StoreKit mapping: auto-renewing subscriptions cannot have a 2-year period (max 1 year). Use a **non-renewing subscription** product with a 2-year duration; the app stores the expiry from the transaction and re-prompts at 2 years. Restore across devices via the App Store receipt. Fallback if review pushes back: 1-year auto-renew at $2.49.
 
-License note: BSL 1.1 is not OSI open source. "FOSS" means the CLI moves to MIT or Apache-2.0. The App Store app can stay closed; it is a separate target that links the same engine. Decide this before the first public release, not after.
+License note: BSL 1.1 is not OSI open source. "FOSS" means the CLI moves to MIT or Apache-2.0. The App Store app can stay closed; it is a separate target that links the same engine. Decided: the CLI and engine are MIT (`LICENSE`).
 
 App Store constraints to design around: sandbox needs a security-scoped bookmark for the screenshots folder (one folder picker on first launch); no shelling out to the CLI, the engine has to be a Swift module both targets import; Vision works fine in the sandbox.
 
@@ -27,7 +27,7 @@ Positioning line for the README: **Give your coding agent the words on your scre
 
 1. A PreToolUse hook for Claude Code on `Read` that turns images and PDFs into redacted text plus one line on tokens saved. A failed cheapshot run on an image denies the Read; on a PDF most failures let the Read through (a timeout asks first) unless `CHEAPSHOT_STRICT=1`, which denies every failure. Running `cheapshot allow <path>` in a terminal lets the agent read the pixels once, and a warm-up hook on `SessionStart` and `UserPromptSubmit` primes Vision before a real read. The agent never has to decide to use cheapshot. This is the flagship.
 2. A Claude Code plugin bundling that hook, a generic SKILL.md, and an MCP server. Install: `claude plugin marketplace add all-caps-dev/cheapshot`, then `claude plugin install cheapshot@all-caps-dev`.
-3. A thin TypeScript MCP server (`npx cheapshot-mcp`) shelling out to the Swift binary, for Cursor, Codex CLI, Raycast.
+3. A thin TypeScript MCP server (`npx -y cheapshot-mcp@0.1.6`, pinned to an exact version) shelling out to the Swift binary, for Cursor, Codex CLI, Raycast.
 4. PDF support: `cheapshot --pages 3-5 report.pdf` renders and OCRs every chosen page, keeps a PDFKit text layer only when it accounts for every line the OCR reads, and `--force-ocr` skips the layer entirely; `--json` reports the lane per page. The hook covers PDFs too.
 5. `brew install all-caps-dev/tap/cheapshot`: universal, signed, notarized binary built by GitHub Actions on tag push.
 6. The ledger, surfaced where the win is felt: status line segment, one-line stderr per hook fire, local SVG badge.
@@ -52,7 +52,7 @@ Phase 1, make it installable by a stranger:
 Phase 2, ship:
 1. Developer ID cert ($99/yr), App Store Connect API key.
 2. `.github/workflows/release.yml` from the distribution report; secrets listed there.
-3. Create `all-caps-dev/homebrew-tap` with the formula (license `BUSL-1.1`, not MIT).
+3. Create `all-caps-dev/homebrew-tap` with the formula (license MIT).
 4. Tag v0.5.0.
 
 Phase 3, the plugin:
