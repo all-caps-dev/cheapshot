@@ -350,3 +350,5 @@ jobs:
         run: scripts/check-plugin.sh
       - name: MCP package
         run: scripts/check-mcp.sh
+      - name: Codex plugin manifests and hook
+        run: scripts/check-codex-plugin.sh
