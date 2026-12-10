@@ -19,8 +19,10 @@ model.
   and paste the redacted text.
 - `codex -i` (the `--image` flag), which attaches an image to a prompt the same
   way.
-- Drag and drop into the ChatGPT desktop app, which attaches the image as
-  pixels.
+- Drag and drop into the ChatGPT desktop app, or an image attached in the IDE
+  extension, which arrives as pixels the same way.
+- Image blocks returned by another MCP server. `view_image = false` turns off
+  Codex's own image tool, not what other tools send back.
 - Codex cloud tasks and the ChatGPT app's regular (cloud) chat. They run on
   OpenAI's machines, which have no cheapshot binary and no local files, so an
   image is read there, not here.
@@ -34,7 +36,9 @@ model.
 Codex CLI, the IDE extension (`openai.chatgpt`) and the ChatGPT desktop app's
 local mode all read the same `~/.codex/config.toml`, `~/.codex/AGENTS.md` and
 `~/.agents/skills`. In the ChatGPT desktop app, Settings > MCP servers > Add
-server (STDIO) writes the same entry. `~/.codex/config.toml`:
+server (STDIO) adds the `[mcp_servers.cheapshot]` table only: add the two
+timeouts and the `[features]` lines below to the file by hand.
+`~/.codex/config.toml`:
 
 ```toml
 [mcp_servers.cheapshot]
@@ -52,9 +56,13 @@ view_image = false
 - `tool_timeout_sec = 300` covers a video or a PDF read. The server stops one
   binary run of its own at 10 minutes, longer than this, so the host cuts the
   call first.
-- `view_image = false` is the setting that keeps pixels out. With it Codex
-  cannot read an image file as an image, so a model handed a path calls
-  `cheapshot_ocr` and gets redacted text. This is the real guarantee.
+- `view_image = false` turns off Codex's built-in image tool, the route by which
+  a model reads an image file as pixels. With it a model handed a path calls
+  `cheapshot_ocr` and gets redacted text. It does not cover the paths under
+  Limits above.
+- If your `config.toml` already has a `[features]` table, put
+  `view_image = false` under that header instead: TOML refuses a second
+  `[features]` table and Codex will not start.
 - A hook on image reads is only a convenience on top of it: Codex
   skips a hook it does not trust without saying so, and a plugin update
   untrusts it again. The setting above still holds when that happens.
@@ -72,13 +80,15 @@ it.
 
 The ChatGPT desktop app and IDE extensions start the server with a PATH that
 does not include Homebrew's bin folder, so a bare `npx` or `cheapshot` is not
-found. Name both by absolute path, on Apple silicon:
+found. Name `npx` by absolute path and give the server a PATH that holds
+Homebrew's bin folder: `npx` starts with `#!/usr/bin/env node`, so it needs
+`node` on that PATH too. On Apple silicon:
 
 ```toml
 [mcp_servers.cheapshot]
 command = "/opt/homebrew/bin/npx"
 args = ["-y", "cheapshot-mcp@0.1.6"]
-env = { CHEAPSHOT_BIN = "/opt/homebrew/bin/cheapshot" }
+env = { PATH = "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin", CHEAPSHOT_BIN = "/opt/homebrew/bin/cheapshot" }
 startup_timeout_sec = 20
 tool_timeout_sec = 300
 
@@ -86,7 +96,7 @@ tool_timeout_sec = 300
 view_image = false
 ```
 
-On an Intel Mac both paths are under `/usr/local/bin`. `CHEAPSHOT_BIN` is the
+On an Intel Mac use `/usr/local/bin` in all three places. `CHEAPSHOT_BIN` is the
 server's own variable for the binary's location; the [MCP
 page](/cheapshot/mcp/#environment) has the rest.
 

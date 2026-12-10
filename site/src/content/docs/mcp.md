@@ -75,11 +75,17 @@ Or the Configure tab in the extension. The file is the Cursor shape plus two key
 [mcp_servers.cheapshot]
 command = "npx"
 args = ["-y", "cheapshot-mcp@0.1.6"]
+startup_timeout_sec = 20
+tool_timeout_sec = 300
+
+[features]
+view_image = false
 ```
 
-The [Codex & ChatGPT page](/cheapshot/codex/) has the full setup: the image
-setting that keeps pixels out, the absolute paths a GUI app needs, and the
-limits it does not cover.
+`view_image = false` turns off Codex's built-in image tool, so a model handed an
+image path calls `cheapshot_ocr` instead. The [Codex & ChatGPT
+page](/cheapshot/codex/) has the full setup: the absolute paths a GUI app
+needs, and the limits it does not cover.
 
 ### OpenCode
 
