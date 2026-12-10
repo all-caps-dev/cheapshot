@@ -532,7 +532,11 @@ public enum CLI {
             return 1
         }
         guard FileManager.default.fileExists(atPath: path) else { return fail("no such file \(path)") }
-        guard (path as NSString).pathExtension.lowercased() != "pdf" else { return fail("mask works on images, not PDFs: \(path)") }
+        // A link is typed by what it points at (CHE-253's rule, shared with the read path), so
+        // `shot.png -> doc.pdf` is a PDF; the path's own `.pdf` name is refused too.
+        guard (path as NSString).pathExtension.lowercased() != "pdf", Pipeline.kind(ofPath: path) != .pdf else {
+            return fail("mask works on images, not PDFs: \(path)")
+        }
 
         let result: MaskResult
         do {
