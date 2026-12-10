@@ -33,6 +33,7 @@ export default defineConfig({
         { ...label('sidebar.install'), slug: 'install' },
         { ...label('sidebar.claude-code'), slug: 'claude-code' },
         { ...label('sidebar.mcp'), slug: 'mcp' },
+        { ...label('sidebar.codex'), slug: 'codex' },
         { ...label('sidebar.use'), slug: 'use' },
         { ...label('sidebar.redaction'), slug: 'redaction' },
         { ...label('sidebar.ledger'), slug: 'ledger' },
