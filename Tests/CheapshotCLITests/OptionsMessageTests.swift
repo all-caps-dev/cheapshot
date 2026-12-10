@@ -51,7 +51,7 @@ final class OptionsMessageTests: XCTestCase {
         assertMessage(["allow", "a.png", "b.png"], "allow takes exactly one path")
         assertMessage(["allow", "--json"], "unknown option --json")
         assertMessage(["--note-passthrough", "bogus"],
-                      "--note-passthrough takes one of: allow, passthrough_env, error, over_cap, no_text")
+                      "--note-passthrough takes one of: allow, passthrough_env, error, over_cap, no_text, masked")
     }
 
     // MARK: - Numeric and page parse text (gap item 13)
