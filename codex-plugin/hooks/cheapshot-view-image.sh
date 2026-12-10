@@ -138,7 +138,8 @@ path=$(printf '%s' "$input" | jq -r '.tool_input.path')
 # .cwd. Checks and printed commands use that base, so they look at the file the tool will open.
 cwd=$(printf '%s' "$input" | jq -r '.cwd // empty')
 # A recorded review (review_only true) runs no tool, so the hook must leave no receipt: it still
-# reads and decides, but spends no allow entry and writes no ledger line.
+# reads the image, but skips the allow file and writes no ledger line. So a review can answer deny
+# where the live call would answer allow; that fails closed and leaves the entry unspent.
 review_only=$(printf '%s' "$input" | jq -r 'if .review_only == true then "1" else empty end')
 case "$path" in /*) rpath="$path" ;; *) rpath="${cwd:-$PWD}/$path" ;; esac
 # The extension comes from the last path component only, so a dotted folder is not one; ?*.*
@@ -411,13 +412,16 @@ mask_binary_ok() {
 mask_note=""
 stale=0
 allow="$tmp/cheapshot-allow"
-# One hook at a time reads and rewrites the allow file: two parallel view_image calls must not both
-# spend one entry, or put back an entry the other just spent. The lock is a directory (mkdir is
-# atomic). One left by a hook that was killed is cleared after a minute. A hook that cannot take
-# the lock in 5 s skips the allow file, so the image is read as text: busy fails closed.
+# One Codex hook at a time reads and rewrites the allow file: two parallel view_image calls must not
+# both spend one entry, or put back an entry the other just spent. The lock is a directory (mkdir is
+# atomic). Only this hook takes it: `cheapshot allow` and `cheapshot mask` append without it, and the
+# Claude Code Read hook rewrites the file without it, so the one-shot promise holds between Codex
+# hooks only. One left by a hook that was killed is cleared after 3 minutes, longer than the 90 s
+# version check a holder may run. A hook that cannot take the lock in 5 s skips the allow file, so
+# the image is read as text: busy fails closed.
 if [ -f "$allow" ] && [ -z "$review_only" ]; then
   allow_lock="$allow.lock"
-  find "$tmp" -maxdepth 1 -type d -name 'cheapshot-allow.lock' -mmin +1 -exec rmdir {} + 2>/dev/null
+  find "$tmp" -maxdepth 1 -type d -name 'cheapshot-allow.lock' -mmin +3 -exec rmdir {} + 2>/dev/null
   w=0
   while ! mkdir "$allow_lock" 2>/dev/null; do
     w=$((w + 1)); [ "$w" -ge 5 ] && break

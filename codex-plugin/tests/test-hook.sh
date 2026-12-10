@@ -89,8 +89,9 @@ check_contract() {
   if [ -z "$o" ]; then fail "$1: empty stdout (Codex would run view_image unread)"; return; fi
   n=$(printf '%s' "$o" | jq -s 'length' 2>/dev/null) || n=bad
   if [ "$n" != 1 ]; then fail "$1: stdout is not exactly one JSON value: $o"; return; fi
-  v=$(jq -rn --argjson o "$o" --arg tmp "$TMPDIR" --argjson top "$top_keys" --argjson hso "$hso_keys" \
-        '{o: $o, tmp: $tmp, top: $top, hso: $hso}' | jq -r "$contract" 2>&1)
+  # The reply goes by stdin: a long one passed with --argjson would hit Linux's 128 KiB cap.
+  v=$(printf '%s' "$o" | jq -c --arg tmp "$TMPDIR" --argjson top "$top_keys" --argjson hso "$hso_keys" \
+        '{o: ., tmp: $tmp, top: $top, hso: $hso}' | jq -r "$contract" 2>&1)
   [ "$v" = ok ] && pass "$1: reply meets the Codex contract" || fail "$1: contract: $v :: $o"
 }
 dec() { printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty'; }
@@ -344,7 +345,9 @@ check_contract "PDF-shaped result on an image name"; has_reason "PDF-shaped resu
 # 14. A long text arrives whole in the reason (no argument limit on the way).
 fresh
 big=$(awk 'BEGIN { for (i = 0; i < 6000; i++) printf "line %05d of a long screenshot text\\n", i }')
-input /tmp/s.png > "$TMPDIR/in"; run FAKE_RAW="{\"version\":\"0.7.0\",\"results\":[{\"file\":\"/tmp/s.png\",\"text\":\"${big}end\",\"ocr_status\":\"ok\",\"retried\":false,\"image_tokens\":9,\"text_tokens\":1}],\"image_tokens\":9,\"text_tokens\":1}" 
+# The payload goes by file: one environment string over 128 KiB fails execve on Linux (E2BIG).
+printf '{"version":"0.7.0","results":[{"file":"/tmp/s.png","text":"%send","ocr_status":"ok","retried":false,"image_tokens":9,"text_tokens":1}],"image_tokens":9,"text_tokens":1}\n' "$big" > "$TMPDIR/raw"
+input /tmp/s.png > "$TMPDIR/in"; run FAKE_RAW_FILE="$TMPDIR/raw" 
 check_contract "long text"
 case "$(reason)" in "line 00000"*"line 05999 of a long screenshot text${nl:-
 }end${nl:-
@@ -471,6 +474,28 @@ check_contract "lock held"; denied "lock held"
 grep -q "$TMPDIR/m.png" "$TMPDIR/cheapshot-allow" && pass "lock held: entry not spent" || fail "lock held: entry spent"
 [ -d "$TMPDIR/cheapshot-allow.lock" ] && pass "lock held: other hook's lock left alone" || fail "lock held: lock removed"
 
+# 15k2. A lock older than 3 minutes (a killed hook) is cleared; a 2-minute-old one (a holder still
+# in its 90 s version check plus the read) is not. touch -t takes local time, so TZ=UTC on both.
+lock_aged() {
+  then_s=$(( $(date +%s) - $1 ))
+  ts=$(date -u -r "$then_s" +%Y%m%d%H%M.%S 2>/dev/null || date -u -d "@$then_s" +%Y%m%d%H%M.%S)
+  mkdir "$TMPDIR/cheapshot-allow.lock" && TZ=UTC touch -t "$ts" "$TMPDIR/cheapshot-allow.lock"
+}
+fresh
+printf 'masked pixels' > "$TMPDIR/m.png"
+printf '%s\t%s\t%s\n' "$((now + 200))" "$TMPDIR/m.png" "$(sha "$TMPDIR/m.png")" > "$TMPDIR/cheapshot-allow"
+lock_aged 120
+input "$TMPDIR/m.png" > "$TMPDIR/in"; run
+check_contract "2-minute lock"; denied "2-minute lock"
+grep -q "$TMPDIR/m.png" "$TMPDIR/cheapshot-allow" && pass "2-minute lock: entry not spent" || fail "2-minute lock: entry spent"
+fresh
+printf 'masked pixels' > "$TMPDIR/m.png"
+printf '%s\t%s\t%s\n' "$((now + 200))" "$TMPDIR/m.png" "$(sha "$TMPDIR/m.png")" > "$TMPDIR/cheapshot-allow"
+lock_aged 240
+input "$TMPDIR/m.png" > "$TMPDIR/in"; run
+check_contract "4-minute lock"
+[ "$(dec)" = allow ] && pass "4-minute lock: cleared, entry used" || fail "4-minute lock: $o"
+
 # 15l. A recorded review (review_only) spends no allow entry and writes no ledger line.
 fresh
 printf 'masked pixels' > "$TMPDIR/m.png"
@@ -489,7 +514,8 @@ check_contract "environment_id false"; denied "environment_id false"; not_called
 # 15n. A reply that cannot be written exits 2, so Codex blocks the call.
 fresh
 input /tmp/shot.png > "$TMPDIR/in"
-env PATH="$fake:$PATH" "$HS" "$hook" <"$TMPDIR/in" >&- 2>/dev/null; code=$?
+# No env(1) in between: a Rust env (uutils, Ubuntu 26.04) reopens a closed stdout on /dev/null.
+(PATH="$fake:$PATH" "$HS" "$hook" <"$TMPDIR/in" >&- 2>/dev/null); code=$?
 [ "$code" = 2 ] && pass "closed stdout: exit 2" || fail "closed stdout: exit $code"
 
 # 16. The hook never answers ask, and never a bare allow, anywhere in its source.
