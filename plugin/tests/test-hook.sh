@@ -135,7 +135,7 @@ denied "binary without --via, --all-rules or --session"
 tail -n 1 "$FAKE_LOG" | grep -qx -- '--json --stats /tmp/shot.png' && pass "all three unknown flags dropped" || fail "all three unknown flags dropped: $(cat "$FAKE_LOG")"
 # Any other refusal of --via (a usage error, not "unknown option") is a failed run: denied, no retry.
 fresh
-o=$(input /tmp/shot.png | FAKE_EXIT=2 FAKE_STDERR='cheapshot: --via takes read_hook, prompt_hook, mcp, cli: read_hook' run_hook 2>/dev/null)
+o=$(input /tmp/shot.png | FAKE_EXIT=2 FAKE_STDERR='cheapshot: --via takes read_hook, prompt_hook, mcp, cli, auto_ocr: read_hook' run_hook 2>/dev/null)
 denied "--via refused another way"
 [ "$(grep -c -- '--json --stats' "$FAKE_LOG")" = 1 ] && pass "--via refused another way: not retried without it" || fail "--via refused another way: not retried without it: $(cat "$FAKE_LOG")"
 case "$(printf '%s' "$o" | jq -r '.systemMessage')" in "cheapshot: Done"*) fail "--via refused another way: a failure must not read as success: $o";; *) pass "--via refused another way: failure does not read as success";; esac

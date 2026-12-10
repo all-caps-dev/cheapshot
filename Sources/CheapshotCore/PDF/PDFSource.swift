@@ -85,6 +85,22 @@ public enum PDFSource {
     /// `ocr` reads each rendered page; tests pass a scripted reader in place of Vision.
     static func pages(of url: URL, range: ClosedRange<Int>?, minConfidence: Float, forceOCR: Bool = false,
                       ocr: (CGImage, Float) throws -> OCR.CheckedLayout) throws -> PDFDocumentResult {
+        let (doc, r) = try openChecked(url, range: range)
+        let count = doc.pageCount
+        var pages: [PDFPageResult] = []
+        for n in r {
+            guard let page = doc.page(at: n - 1) else {
+                throw Failure(message: "cannot read page \(n) of \(url.lastPathComponent)")
+            }
+            pages.append(try process(page, n: n, minConfidence: minConfidence, forceOCR: forceOCR, ocr: ocr))
+        }
+        return PDFDocumentResult(path: url.path, sha256: try sha256(of: url), pageCount: count, pages: pages)
+    }
+
+    /// Opens a PDF for reading and checks the page range: the one set of refusals that both the
+    /// read (`pages(of:...)`) and the size-only cost (`renderedPageSizes(of:range:)`) give, with
+    /// the same messages. `range` nil means every page.
+    static func openChecked(_ url: URL, range: ClosedRange<Int>?) throws -> (PDFDocument, ClosedRange<Int>) {
         guard let doc = PDFDocument(url: url) else { throw Failure(message: "cannot open PDF \(url.path)") }
         // A locked document still opens, still reports its page count, and still hands back pages
         // whose `string` is nil and whose render is blank. Left alone it sails through the scan
@@ -96,14 +112,27 @@ public enum PDFSource {
         guard r.lowerBound >= 1, r.upperBound <= count else {
             throw Failure(message: "--pages \(r.lowerBound)-\(r.upperBound) is outside 1-\(count) for \(url.lastPathComponent)")
         }
-        var pages: [PDFPageResult] = []
-        for n in r {
+        return (doc, r)
+    }
+
+    /// Each chosen page's size in rendered pixels: the size a read renders the page at and bills
+    /// it for (``pixelSize(_:)`` at ``renderScale``), from the media box alone. Nothing is rendered
+    /// or OCR'd, so a 97-page document costs milliseconds, not minutes. `cheapshot --text
+    /// --cost-of` sums ``Tokens/image(width:height:)`` over these. The refusals match the read's:
+    /// a locked or empty document, a range outside the document, and a page with no usable size
+    /// (an invalid or absurd media box) all throw, so a cost is never given for a page a read
+    /// would refuse.
+    public static func renderedPageSizes(of url: URL, range: ClosedRange<Int>?) throws -> [(width: Int, height: Int)] {
+        let (doc, r) = try openChecked(url, range: range)
+        return try r.map { n in
             guard let page = doc.page(at: n - 1) else {
                 throw Failure(message: "cannot read page \(n) of \(url.lastPathComponent)")
             }
-            pages.append(try process(page, n: n, minConfidence: minConfidence, forceOCR: forceOCR, ocr: ocr))
+            guard let size = pixelSize(page) else {
+                throw Failure(message: "page \(n) has a media box too large or invalid to render")
+            }
+            return size
         }
-        return PDFDocumentResult(path: url.path, sha256: try sha256(of: url), pageCount: count, pages: pages)
     }
 
     /// Plain payload with page separators.

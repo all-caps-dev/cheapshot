@@ -51,6 +51,9 @@ public struct Options: Equatable {
     /// ``LedgerEntry/viaValues``, or nil when the caller did not say.
     public var via: String? = nil
     public var pages: ClosedRange<Int>? = nil
+    /// With --text: the image or PDF the text came from. The run then writes one ledger line with
+    /// what that file would have cost as images, from its sizes alone (``Pipeline/imageCost(ofPath:pages:)``).
+    public var costOf: String? = nil
 
     public init(command: Command) { self.command = command }
 
@@ -270,8 +273,8 @@ public struct Options: Equatable {
             case "--session":   let v = try value(a); o.session = v.isEmpty ? nil : v  // empty is unset
             case "--via":
                 let v = try value(a)
-                // Only the four ways a run can be asked for; anything else (including empty) is
-                // a typo, not a fifth source, so it is a usage error rather than an unknown value
+                // Only the ways a run can be asked for (LedgerEntry.viaValues); anything else
+                // (including empty) is a typo, not a new source, so it is a usage error rather than an unknown value
                 // on the ledger line.
                 guard LedgerEntry.viaValues.contains(v) else {
                     throw UsageError(message: "--via takes " + LedgerEntry.viaValues.joined(separator: ", ") + ": \(v)")
@@ -279,6 +282,7 @@ public struct Options: Equatable {
                 o.via = v
             case "--pages":     o.pages = try parsePages(try value(a))
             case "--text":      text = try value(a)
+            case "--cost-of":   o.costOf = try value(a)
             case "--video":     video = try value(a)
             case "--clipboard": clipboard = true
             case "--clipboard-out": o.clipboardOut = true
@@ -322,6 +326,13 @@ public struct Options: Equatable {
             throw UsageError(message: "files cannot be combined with \(m): \(positional.joined(separator: " "))")
         }
 
+        // --cost-of prices the file a --text run's text came from; every other mode reads (or
+        // reports) its own input, so the flag would be silently dropped there. Checked before the
+        // --list-rules and --clipboard returns below, which would otherwise drop it too.
+        if o.costOf != nil {
+            if ledger { throw UsageError(message: "--cost-of cannot be combined with --ledger") }
+            if text == nil { throw UsageError(message: "--cost-of needs --text") }
+        }
         if listRules {
             // Report a clash instead of dropping the other flag (the rule for modes above).
             let other: [(Bool, String)] = [(ledger, "--ledger"), (text != nil, "--text"), (video != nil, "--video"),

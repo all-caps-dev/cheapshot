@@ -71,7 +71,7 @@ final class LedgerViaTests: XCTestCase {
     // MARK: - Options
 
     func testViaParsesEachAllowedValue() throws {
-        for v in ["read_hook", "prompt_hook", "mcp", "cli"] {
+        for v in ["read_hook", "prompt_hook", "mcp", "cli", "auto_ocr"] {
             XCTAssertEqual(try Options.parse(["--via", v, "a.png"]).via, v, v)
         }
     }
