@@ -14,6 +14,8 @@ for p in $(cd src/content/docs && find . -name '*.md' -o -name '*.mdx' | sed 's|
   case "$p" in index) t=dist/index.html;; *) t="dist/$p/index.html";; esac
   test -f "$t" || { echo "page $p did not build"; exit 1; }
 done
+# the Codex page is new; name it as well as listing it, so a lost page fails loudly
+test -f dist/codex/index.html || { echo "the Codex page did not build"; exit 1; }
 # every image in every page has alt text
 if grep -rn '!\[[[:space:]]*\]' src/content/docs; then echo "image without alt text"; exit 1; fi
 if grep -rn '<img' src/content/docs | grep -v 'alt="[^"]\+"'; then echo "img tag without alt"; exit 1; fi
