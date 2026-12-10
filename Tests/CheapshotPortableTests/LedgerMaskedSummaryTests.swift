@@ -66,7 +66,8 @@ final class LedgerMaskedSummaryTests: XCTestCase {
         try ledger.append(.passthrough(reason: "masked"))
         let text = ledger.summaryText(try ledger.summary())
         XCTAssertTrue(text.contains("  passthroughs   2\n"), text)
-        XCTAssertTrue(text.contains("  masked images sent  1"), text)
+        // The label pads to the same 15 columns as every other row, so the value lines up.
+        XCTAssertTrue(text.contains("\n  masked images  1  (pixels sent, not in saved)\n"), text)
     }
 
     /// The JSON form of the summary type carries the count under `masked_images`.

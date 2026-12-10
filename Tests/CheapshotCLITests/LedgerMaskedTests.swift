@@ -1,5 +1,5 @@
 // Swift. #pixels PR 1: the `masked` pass-through reason, the optional --via and --session flags on
-// `--note-passthrough`, and the "masked images sent" count in `--ledger`. A masked line records that
+// `--note-passthrough`, and the "masked images" count in `--ledger`. A masked line records that
 // a masked copy's pixels reached the model, so it is zero-token and adds nothing to either savings
 // figure. No image is read here, so these tests never touch Vision.
 import XCTest
@@ -193,7 +193,7 @@ final class LedgerMaskedTests: XCTestCase {
 
         let text = await run(["--ledger"])
         XCTAssertEqual(text.code, 0, text.err)
-        XCTAssertTrue(text.out.contains("  masked images sent  3"), text.out)
+        XCTAssertTrue(text.out.contains("\n  masked images  3  (pixels sent, not in saved)\n"), text.out)
         XCTAssertTrue(text.out.contains("saved          2800"), text.out)
     }
 

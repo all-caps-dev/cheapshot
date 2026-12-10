@@ -569,7 +569,7 @@ public struct Ledger {
             ? "  raw runs       \(s.rawRuns)\n  passthroughs   \(s.passthroughs)\n" : ""
         // #pixels: masked copies whose pixels were sent. Printed only when there is one, so every
         // ledger without a masked line reads exactly as before.
-        if s.maskedImages > 0 { extra += "  masked images sent  \(s.maskedImages)  (pixels sent, not in saved)\n" }
+        if s.maskedImages > 0 { extra += "  masked images  \(s.maskedImages)  (pixels sent, not in saved)\n" }
         extra += Ledger.promptHookLine(s)
         return """
         cheapshot ledger  (\(s.days) day\(s.days == 1 ? "" : "s"))

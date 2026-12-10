@@ -55,7 +55,7 @@ prints both when either is not zero; `--json` always carries `raw_runs` and
 `passthroughs`.
 
 The masked lines are also counted on their own. `--ledger` adds a
-`masked images sent` row when there is at least one, and `--json` always
+`masked images` row when there is at least one, and `--json` always
 carries `masked_images` (0 when there is none). They are counted inside
 `passthroughs` too, and add nothing to `saved`, `saved_real`,
 `saved_alongside`, either percent, `runs` or the token totals: a masked view
@@ -64,7 +64,7 @@ sends pixels, so it saves nothing.
 ```
   raw runs       0
   passthroughs   3
-  masked images sent  2  (pixels sent, not in saved)
+  masked images  2  (pixels sent, not in saved)
 ```
 
 The hook writes a pass-through line with `--note-passthrough`, which is
