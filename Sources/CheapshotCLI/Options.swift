@@ -181,10 +181,11 @@ public struct Options: Equatable {
     }
 
     /// `--note-passthrough <reason> [--via <how>] [--session <id>]`, everything after the flag.
-    /// The reason comes first and is one of a fixed set, never a path, so the ledger cannot collect
-    /// file names. `--via` takes only the values a run's `--via` takes (no new one for #pixels) and
-    /// `--session` is the same opaque id; `record` puts both on the line, as for any run. Any
-    /// other token is refused, so a path or a mistyped flag never reaches the ledger.
+    /// The reason comes first and is one of a fixed set, and `--via` takes only the values a run's
+    /// `--via` takes (no new one for #pixels), so neither can carry a file name. `--session` is the
+    /// same opaque id as on a run: free text the caller is trusted to supply. `record` puts both on
+    /// the line, as for any run. Any other token is refused: an unknown flag with the usual
+    /// "unknown option" wording (the Read hook's fallback matches it), anything else as a stray token.
     static func parseNotePassthrough(_ args: [String]) throws -> Options {
         guard let reason = args.first, LedgerEntry.passthroughReasons.contains(reason) else {
             throw UsageError(message: "--note-passthrough takes one of: " + LedgerEntry.passthroughReasons.joined(separator: ", "))
@@ -208,6 +209,7 @@ public struct Options: Equatable {
                 }
                 o.via = v
             default:
+                if a.hasPrefix("-") { throw UsageError(message: "unknown option \(a)") }
                 throw UsageError(message: "--note-passthrough takes a reason, then only --via and --session: \(a)")
             }
             i += 1

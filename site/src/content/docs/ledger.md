@@ -75,11 +75,13 @@ cheapshot --note-passthrough <reason> [--via <how>] [--session <id>]
 ```
 
 The reason comes first; any other reason is a usage error (exit 2), and so is
-anything after it except `--via` and `--session`, so a path never reaches the
-ledger. `--via` takes the same values as on a run (see
-[below](#how-the-run-was-asked-for---via)) and `--session` the same opaque id
-(see [by session](#splitting-the-total-by-session-and-by-model)); each adds its
-key to the line, as on a run. Both are optional, so a hook that calls
+anything after it except `--via` and `--session` (an unknown flag says
+`unknown option`). The reason and `--via` come from fixed lists, so neither can
+carry a path. `--via` takes the same values as on a run (see
+[below](#how-the-run-was-asked-for---via)). `--session` is the same opaque id
+as on a run (see [by session](#splitting-the-total-by-session-and-by-model)):
+free text the caller is trusted to supply, so never pass a path there. Each
+adds its key to the line, as on a run. Both are optional, so a hook that calls
 `cheapshot --note-passthrough allow` as before writes the same line as before.
 A binary from before `masked` refuses it with the five-reason message, and one
 from before the flags refuses `--via` and `--session` after the reason; both

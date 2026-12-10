@@ -161,6 +161,21 @@ final class LedgerMaskedTests: XCTestCase {
         XCTAssertEqual(try ledgerEntries().count, 0)
     }
 
+    /// PR #283 review: an unknown flag gets the CLI's usual "unknown option" wording, the exact
+    /// stderr the Read hook's fallback already matches to retry without a flag. A stray non-flag
+    /// token (a path) keeps the reason-then-flags message.
+    func testUnknownFlagUsesTheUsualUnknownOptionMessage() async throws {
+        for flag in ["--raw", "--model", "-x"] {
+            let r = await run(["--note-passthrough", "masked", flag])
+            XCTAssertEqual(r.code, 2, flag)
+            XCTAssertTrue(r.err.contains("cheapshot: unknown option \(flag)"), r.err)
+        }
+        let p = await run(["--note-passthrough", "masked", "/tmp/shot.png"])
+        XCTAssertEqual(p.code, 2)
+        XCTAssertTrue(p.err.contains("--note-passthrough takes a reason, then only --via and --session: /tmp/shot.png"), p.err)
+        XCTAssertEqual(try ledgerEntries().count, 0)
+    }
+
     // MARK: - The summary
 
     /// Masked lines are counted on their own and change neither savings figure.
