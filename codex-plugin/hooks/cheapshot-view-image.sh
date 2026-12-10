@@ -31,9 +31,12 @@ set -u
 # a fixed deny when the script ends without one (set -u on an unset name, a missing tool, a bug).
 replied=0
 errf=/dev/null
+locked=0
+allow_lock=/dev/null
 fixed_deny='{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot stopped before it could read this image, so view_image was denied. Tell the user."},"systemMessage":"cheapshot: the hook stopped early, so view_image was denied. See the hook stderr."}'
 on_exit() {
   [ "$errf" = /dev/null ] || rm -f "$errf"
+  [ "$locked" = 1 ] && rmdir "$allow_lock" 2>/dev/null
   if [ "$replied" != 1 ]; then
     replied=1
     if ! printf '%s\n' "$fixed_deny"; then
@@ -64,7 +67,10 @@ input=$(cat)
 # Prints the reply and marks it sent. $1 is a complete JSON object.
 reply() {
   replied=1
-  printf '%s\n' "$1"
+  if ! printf '%s\n' "$1"; then
+    echo "cheapshot: could not write the reply, so view_image was blocked." >&2
+    exit 2
+  fi
   exit 0
 }
 
@@ -100,7 +106,7 @@ if ! verdict=$(printf '%s' "$input" | jq -r '
   elif (.tool_input.path | type) != "string" or .tool_input.path == "" then "no_path"
   elif (.tool_input.path | explode | any(. < 32 or . == 127)) then "odd_path"
   elif .tool_target_is_remote == true then "remote"
-  elif (.tool_input.environment_id // null) != null then "environment"
+  elif (.tool_input | has("environment_id")) and .tool_input.environment_id != null then "environment"
   else "ok" end' 2>/dev/null) || [ -z "$verdict" ]; then
   echo "cheapshot: jq could not parse the hook input, so view_image was denied." >&2
   reply '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot could not parse this view_image call, so it was denied. Tell the user; do not retry another way."},"systemMessage":"cheapshot: jq could not parse the hook input, so view_image was denied. See the hook stderr."}'
@@ -131,6 +137,9 @@ path=$(printf '%s' "$input" | jq -r '.tool_input.path')
 # view_image resolves a relative path against the working directory; the hook input carries it as
 # .cwd. Checks and printed commands use that base, so they look at the file the tool will open.
 cwd=$(printf '%s' "$input" | jq -r '.cwd // empty')
+# A recorded review (review_only true) runs no tool, so the hook must leave no receipt: it still
+# reads and decides, but spends no allow entry and writes no ledger line.
+review_only=$(printf '%s' "$input" | jq -r 'if .review_only == true then "1" else empty end')
 case "$path" in /*) rpath="$path" ;; *) rpath="${cwd:-$PWD}/$path" ;; esac
 # The extension comes from the last path component only, so a dotted folder is not one; ?*.*
 # so a dotfile (.avatar) has no extension, as the binary sees it.
@@ -163,11 +172,12 @@ nl='
 '
 
 # The binary is called with $rpath, which is absolute and cannot parse as a flag; "--" stays
-# before a dash path as a backstop. The commands printed for a person spell a dash path absolute.
+# before a dash path as a backstop. The commands printed for a person use $rpath too.
 sep=""
 case "$path" in -*) sep="--" ;; esac
-cpath="$path"
-case "$path" in -*) cpath="$rpath" ;; esac
+# A relative path is resolved against .cwd, which a terminal the user opens elsewhere does not
+# share, so the printed commands spell every non-absolute path as $rpath.
+cpath="$rpath"
 # Shell-quoted path for the commands the user is shown: macOS screenshot names carry spaces.
 qp() { jq -rn --arg p "$cpath" '$p | @sh'; }
 noext_allow=" (This file has no extension, so cheapshot allow cannot strip its location and camera metadata and an allow for it is not honoured: copy it to a name ending .png or .jpg, allow that copy, and view that path.)"
@@ -278,6 +288,7 @@ band_limit_line() {
 
 # Record a use of an allow entry in the ledger. Best effort, bounded like every binary run.
 note() {
+  [ -n "$review_only" ] && return 0
   bounded cheapshot --note-passthrough "$1" >/dev/null 2>&1
   return 0
 }
@@ -400,11 +411,26 @@ mask_binary_ok() {
 mask_note=""
 stale=0
 allow="$tmp/cheapshot-allow"
-if [ -f "$allow" ] && keep=$(mktemp "$tmp/cheapshot-allow.XXXXXX"); then
-  alt="$rpath"
-  case "$alt" in /private/*) alt="${alt#/private}" ;; esac
+# One hook at a time reads and rewrites the allow file: two parallel view_image calls must not both
+# spend one entry, or put back an entry the other just spent. The lock is a directory (mkdir is
+# atomic). One left by a hook that was killed is cleared after a minute. A hook that cannot take
+# the lock in 5 s skips the allow file, so the image is read as text: busy fails closed.
+if [ -f "$allow" ] && [ -z "$review_only" ]; then
+  allow_lock="$allow.lock"
+  find "$tmp" -maxdepth 1 -type d -name 'cheapshot-allow.lock' -mmin +1 -exec rmdir {} + 2>/dev/null
+  w=0
+  while ! mkdir "$allow_lock" 2>/dev/null; do
+    w=$((w + 1)); [ "$w" -ge 5 ] && break
+    sleep 1
+  done
+  [ "$w" -lt 5 ] && locked=1
+fi
+if [ "$locked" = 1 ] && keep=$(mktemp "$tmp/cheapshot-allow.XXXXXX"); then
+  # macOS /tmp and /var are /private/tmp and /private/var: match an entry in either spelling.
+  case "$rpath" in /private/*) alt="${rpath#/private}" ;; /*) alt="/private$rpath" ;; *) alt="$rpath" ;; esac
   now=$(date +%s)
   hit=0
+  changed=0
   fresh=""
   tab=$(printf '\t')
   # Delete an allow copy whose entry is used up or expired. Only a file inside our own
@@ -416,11 +442,13 @@ if [ -f "$allow" ] && keep=$(mktemp "$tmp/cheapshot-allow.XXXXXX"); then
   }
   while IFS="$tab" read -r exp p sum copy || [ -n "$exp" ]; do
     if ! [ "$exp" -ge "$now" ] 2>/dev/null; then
+      changed=1
       [ -n "$copy" ] && drop_copy "$copy"
       continue
     fi
     if [ "$hit" = 0 ] && { [ "$p" = "$path" ] || [ "$p" = "$rpath" ] || [ "$p" = "$alt" ] || { [ -n "$copy" ] && { [ "$copy" = "$path" ] || [ "$copy" = "$rpath" ] || [ "$copy" = "$alt" ]; }; }; }; then
       # Either way the entry is used up: a tampered entry falls through to the normal read.
+      changed=1
       if [ -n "$sum" ] && [ -z "$copy" ] && ! mask_binary_ok; then
         mask_note="(A cheapshot mask entry for this file was not honoured: this cheapshot binary is older than 0.6.1, whose masked copy can be the unmasked image. Update cheapshot (brew upgrade all-caps-dev/tap/cheapshot), then run mask again.)"
         continue
@@ -448,7 +476,19 @@ if [ -f "$allow" ] && keep=$(mktemp "$tmp/cheapshot-allow.XXXXXX"); then
     [ -n "$copy" ] && line="$line$tab$copy"
     printf '%s\n' "$line" >> "$keep"
   done < "$allow"
-  mv "$keep" "$allow"
+  # The file is rewritten only when an entry was spent or expired. An allow is answered only once
+  # the spent entry is gone from it; if the rewrite fails, the copy is removed and the call is read
+  # as text.
+  if [ "$changed" = 1 ]; then
+    if ! mv "$keep" "$allow" 2>/dev/null; then
+      rm -f "$keep"
+      [ -n "$fresh" ] && rm -rf "${fresh%/*}"
+      hit=0
+    fi
+  else
+    rm -f "$keep"
+  fi
+  rmdir "$allow_lock" 2>/dev/null; locked=0
   if [ "$hit" = 1 ]; then
     m="cheapshot: showing the agent a checked copy of $path (pixels only, no location or camera metadata)."
     # updatedInput keeps every other field of tool_input (detail) and points path at the copy.
@@ -473,6 +513,8 @@ fi
 # time. Both are decided here, inside the caller's $(...), because cs_err never reaches it.
 cs_read() {
   cs_via=read_hook cs_all=--all-rules cs_sess=$raw_sid
+  # A recorded review writes no ledger line; every binary knows --no-ledger.
+  [ -n "$review_only" ] && set -- --no-ledger "$@"
   while :; do
     if [ "$errf" = /dev/null ]; then
       { cs_err=$(bounded cheapshot ${cs_via:+--via} ${cs_via:+"$cs_via"} ${cs_all:+"$cs_all"} ${cs_sess:+--session} ${cs_sess:+"$cs_sess"} "$@" 2>&1 >&3 3>&-); } 3>&1

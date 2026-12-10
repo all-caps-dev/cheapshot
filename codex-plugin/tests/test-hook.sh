@@ -224,6 +224,7 @@ fail_closed "missing binary" "brew install all-caps-dev/tap/cheapshot"
 fresh
 printf '{"session_id":"s1","cwd":"/work/dir","tool_name":"view_image","tool_input":{"path":"shots/a.png"}}' > "$TMPDIR/in"; run
 check_contract "relative path"; grep -q -- '--json --stats /work/dir/shots/a.png$' "$FAKE_LOG" && pass "relative path: read against .cwd" || fail "relative path argv: $(cat "$FAKE_LOG")"
+has_msg "relative path" "cheapshot allow '/work/dir/shots/a.png'"
 
 # 9. A dash path: "--" before the absolute path, and the user's commands spell it absolute.
 fresh
@@ -434,13 +435,62 @@ check_contract "expired entry"; denied "expired entry"
 grep -q '/tmp/other.png' "$TMPDIR/cheapshot-allow" && ! grep -q '/tmp/shot.png' "$TMPDIR/cheapshot-allow" \
   && pass "expired entry: dropped, live entry kept" || fail "expired entry: allow file $(cat "$TMPDIR/cheapshot-allow")"
 
-# 15h. A relative path matches its absolute entry (resolved against .cwd), and /private too.
+# 15h. A relative path matches its absolute entry (resolved against .cwd).
 fresh
 printf 'masked pixels' > "$TMPDIR/m.png"
 printf '%s\t%s\t%s\n' "$((now + 200))" "$TMPDIR/m.png" "$(sha "$TMPDIR/m.png")" > "$TMPDIR/cheapshot-allow"
 printf '{"session_id":"s1","cwd":"%s","tool_name":"view_image","tool_input":{"path":"m.png"}}' "$TMPDIR" > "$TMPDIR/in"; run
 check_contract "relative path, absolute entry"
 [ "$(dec)" = allow ] && pass "relative path, absolute entry: allowed" || fail "relative path, absolute entry: $o"
+
+# 15i. An entry spelled with /private matches the path without it (macOS /tmp is /private/tmp).
+fresh
+printf 'masked pixels' > "$TMPDIR/m.png"
+printf '%s\t%s\t%s\n' "$((now + 200))" "/private$TMPDIR/m.png" "$(sha "$TMPDIR/m.png")" > "$TMPDIR/cheapshot-allow"
+input "$TMPDIR/m.png" > "$TMPDIR/in"; run
+check_contract "/private entry"
+[ "$(dec)" = allow ] && pass "/private entry: allowed" || fail "/private entry: $o"
+
+# 15j. A call for another file leaves the allow file as it was (no rewrite to race with).
+fresh
+printf 'masked pixels' > "$TMPDIR/m.png"
+printf '%s\t%s\t%s\n' "$((now + 200))" "$TMPDIR/m.png" "$(sha "$TMPDIR/m.png")" > "$TMPDIR/cheapshot-allow"
+before=$(ls -i "$TMPDIR/cheapshot-allow")
+input /tmp/other.png > "$TMPDIR/in"; run
+check_contract "unrelated call"; denied "unrelated call"
+[ "$(ls -i "$TMPDIR/cheapshot-allow")" = "$before" ] && pass "unrelated call: allow file not rewritten" || fail "unrelated call: allow file rewritten"
+[ ! -e "$TMPDIR/cheapshot-allow.lock" ] && pass "unrelated call: lock released" || fail "unrelated call: lock left"
+
+# 15k. While another hook holds the lock, the entry is not spent and the image is read as text.
+fresh
+printf 'masked pixels' > "$TMPDIR/m.png"
+printf '%s\t%s\t%s\n' "$((now + 200))" "$TMPDIR/m.png" "$(sha "$TMPDIR/m.png")" > "$TMPDIR/cheapshot-allow"
+mkdir "$TMPDIR/cheapshot-allow.lock"
+input "$TMPDIR/m.png" > "$TMPDIR/in"; run
+check_contract "lock held"; denied "lock held"
+grep -q "$TMPDIR/m.png" "$TMPDIR/cheapshot-allow" && pass "lock held: entry not spent" || fail "lock held: entry spent"
+[ -d "$TMPDIR/cheapshot-allow.lock" ] && pass "lock held: other hook's lock left alone" || fail "lock held: lock removed"
+
+# 15l. A recorded review (review_only) spends no allow entry and writes no ledger line.
+fresh
+printf 'masked pixels' > "$TMPDIR/m.png"
+printf '%s\t%s\t%s\n' "$((now + 200))" "$TMPDIR/m.png" "$(sha "$TMPDIR/m.png")" > "$TMPDIR/cheapshot-allow"
+printf '{"session_id":"s1","cwd":"/work","review_only":true,"tool_name":"view_image","tool_input":{"path":"%s"}}' "$TMPDIR/m.png" > "$TMPDIR/in"; run
+check_contract "review_only"; denied "review_only"
+grep -q "$TMPDIR/m.png" "$TMPDIR/cheapshot-allow" && pass "review_only: entry not spent" || fail "review_only: entry spent"
+grep -q -- '--no-ledger' "$FAKE_LOG" && pass "review_only: read with --no-ledger" || fail "review_only argv: $(cat "$FAKE_LOG")"
+grep -q -- '--note-passthrough' "$FAKE_LOG" && fail "review_only: passthrough noted" || pass "review_only: no passthrough note"
+
+# 15m. environment_id false is still an environment_id.
+fresh
+printf '{"session_id":"s1","cwd":"/work","tool_name":"view_image","tool_input":{"path":"/tmp/shot.png","environment_id":false}}' > "$TMPDIR/in"; run
+check_contract "environment_id false"; denied "environment_id false"; not_called "environment_id false"
+
+# 15n. A reply that cannot be written exits 2, so Codex blocks the call.
+fresh
+input /tmp/shot.png > "$TMPDIR/in"
+env PATH="$fake:$PATH" "$HS" "$hook" <"$TMPDIR/in" >&- 2>/dev/null; code=$?
+[ "$code" = 2 ] && pass "closed stdout: exit 2" || fail "closed stdout: exit $code"
 
 # 16. The hook never answers ask, and never a bare allow, anywhere in its source.
 grep -n '"ask"' "$hook" && fail "the hook source contains \"ask\"" || pass "no \"ask\" in the hook source"

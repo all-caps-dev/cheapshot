@@ -75,4 +75,8 @@ if command -v dash >/dev/null 2>&1; then
 else
   echo "dash not installed: hook tests ran under sh only"
 fi
+# macOS /bin/sh is bash; on Linux CI sh is dash, so run bash too for the bash-only code (set -m).
+if command -v bash >/dev/null 2>&1; then
+  HOOK_SH=bash sh codex-plugin/tests/test-hook.sh
+fi
 echo "ok: codex plugin"

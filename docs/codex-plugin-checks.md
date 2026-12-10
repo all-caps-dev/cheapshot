@@ -38,7 +38,7 @@ Pass when:
 - the whole reason arrives, ending with the `cheapshot: N image tokens -> M text tokens` line (try a screenshot with a lot of text to check that a long reason is not cut);
 - the user-facing message names `cheapshot allow` and `cheapshot mask`, and the model's text does not.
 
-Then run `cheapshot allow ~/Desktop/fake-key.png` in a terminal and ask again. Pass when the ledger says `"read_hook"` and the model sees the image once (Codex views the checked copy under `$TMPDIR/cheapshot-read.*` that `updatedInput` points at; confirm the sandboxed `view_image` can read that folder), and a third request is read as text again.
+Then run `cheapshot allow ~/Desktop/fake-key.png` in a terminal and ask again. Pass when the ledger's last line says `"mode": "passthrough"` and the model sees the image once (Codex views the checked copy under `$TMPDIR/cheapshot-read.*` that `updatedInput` points at; confirm the sandboxed `view_image` can read that folder), and a third request is read as text again.
 
 ## 2. A broken install blocks the call
 
