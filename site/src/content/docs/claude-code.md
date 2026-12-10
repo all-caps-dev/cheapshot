@@ -41,15 +41,18 @@ on purpose: Read shows it as XML text. On a match the hook runs
 the redacted text plus one line:
 
 ```text wrap
-cheapshot: 1018 image tokens -> 37 text tokens. If you need the pixels for layout, ask the user to approve it.
+cheapshot: 1018 image tokens -> 37 text tokens. If you need the layout, run in Bash: cheapshot mask '/path/shot.png', then Read the path it prints after "masked: " (a copy with redacted and low-confidence lines blacked out). The raw pixels still need the user's approval.
 ```
+
+A PDF gets `If you need the pixels for layout, ask the user to approve it.` in
+place of the mask step.
 
 You get the same saving on stderr and in the hook's `systemMessage`, with the
 command to approve the pixels yourself, and every run adds a line to the
 [ledger](/cheapshot/ledger/):
 
 ```text wrap
-cheapshot: 1018 image tokens -> 37 text tokens. To show the agent the pixels, run in a terminal: cheapshot allow '/path/shot.png'
+cheapshot: Done: read as text. 1018 image tokens -> 37 text tokens. To show the agent the pixels, run in a terminal: cheapshot allow '/path/shot.png'
 ```
 
 The path is shell-quoted, so a macOS screenshot name with spaces pastes as one
@@ -63,9 +66,13 @@ the ledger, and `cheapshot --ledger` counts them:
 - `cheapshot` is not on `PATH` and the file is a PDF. The hook prints the brew
   command once per session, to stderr and as a system message, and steps aside.
 - `jq` is not on `PATH` and the file is a PDF. The hook steps aside with no
-  message, so install it with `brew install jq`. Without `jq` the hook tells a
-  PDF from an image by the extension in the raw request; an image is denied.
+  message, so install it with `brew install jq`. Without `jq` the hook types the
+  file from the raw request: by extension, by magic bytes when the name has no
+  extension, and a `.pdf` name that links to an image counts as an image. An
+  image is denied.
 - The path is on the one-shot allowlist (below).
+- A `.pdf` name over 20 pages with no `pages` argument, outside strict mode
+  (see [PDFs](#pdfs)).
 - The binary fails on a PDF. The hook says so in a system message and lets the
   pixels through rather than blocking the agent. A read that runs out of time is
   the exception: you are asked first (below).
@@ -78,8 +85,8 @@ the ledger, and `cheapshot --ledger` counts them:
 An image with no text that does not look like a photo is denied in every mode,
 never passed as pixels: a screenshot that still read blank after the cold-start
 retry (`"empty"` with `"retried": true`), a result with no usable `ocr_status`,
-and any image read by a binary that does not report `ocr_status` (added in
-v0.6.0), which cannot tell a photo from a failed read. A blank image under a
+and any image read by a binary too old to report `ocr_status`, which cannot
+tell a photo from a failed read. A blank image under a
 newer gated name is denied too, avif, jxl, jp2, dcm and the camera raws
 included: Read shows types such as jxl, jp2, heics and the camera raws as raw
 bytes with their metadata, not as pixels. An older name that links to a newer one takes the newer rule. Look at
@@ -88,8 +95,8 @@ the image yourself, then run `cheapshot allow <path>` in a terminal, or
 was found but OCR was retried, the redacted text is still returned, with a note
 that some lines may be missing.
 
-Since 0.6.5 (plugin 0.1.3) the hook names `cheapshot mask` only when the binary is
-0.6.1 or later, read from the `version` in its `--json` output. Below that, or
+The hook names `cheapshot mask` only when the binary is 0.6.1 or later (every
+release since 0.6.5), read from the `version` in its `--json` output. Below that, or
 when the version is missing or not a plain `X.Y.Z`, it tells you to run
 `brew upgrade all-caps-dev/tap/cheapshot` before asking for a masked copy, and
 still offers `cheapshot allow`. It also refuses the allow entry a mask run
@@ -97,12 +104,7 @@ writes when `cheapshot --version` on the hook's `PATH` is below 0.6.1, so a
 masked copy from an old binary never reaches the agent. The agent runs mask
 only when the hook named it.
 
-:::caution
-A 0.6.0 `cheapshot mask` copies a blank screenshot unmasked and allows it.
-Upgrade the binary to 0.6.5 before you follow a mask hint.
-:::
-
-Since 0.6.5 the hook decides a file is a PDF from the binary's result
+The hook decides a file is a PDF from the binary's result
 and the name together, not the extension alone. A PDF-shaped result for a
 `.png`, or anything mixed or malformed, is handled as an image with an unknown
 OCR status: denied when empty, flagged as possibly missing lines when it has
@@ -173,11 +175,14 @@ when the agent reads a real image. The warm-up:
   starts and prompts share, across sessions:
   `$TMPDIR/cheapshot-<uid>/warm.stamp`;
 - skips a prompt that already carries an image (`[Image #N]`, or T3 Code's
-  `[Attached image ...]` line), or names an image or PDF file by extension
-  (such as `read ~/Desktop/shot.png`), so it never competes with that read;
+  `[Attached image ...]` line), or names a png, jpg, jpeg, heic, heif, gif,
+  tif, tiff, webp, bmp or pdf file (such as `read ~/Desktop/shot.png`), so it
+  never competes with that read;
 - prints nothing, adds no ledger line, and returns at once;
+- tries `cheapshot warm` once more, 2 s later, when a cold start fails fast
+  (under 20 s);
 - does nothing when `cheapshot` is not on `PATH`;
-- on a binary older than `cheapshot warm`, reads `hooks/warm-up.png` the old
+- on a binary older than 0.7.0, which has no `cheapshot warm`, reads `hooks/warm-up.png` the old
   way (`cheapshot --json --no-ledger`, under the 25 s read budget).
 
 While a warm-up runs, it keeps its process id in `warm.pid` beside the stamp.
@@ -221,15 +226,12 @@ itself: `$CHEAPSHOT_RULES` if set, else `rules.json` next to the ledger
 A file you name with `--rules` or `$CHEAPSHOT_RULES` that is missing or broken
 stops the run, and the hook denies the Read in every mode, since passing the
 pixels would skip the built-in redaction too. A broken default `rules.json` is
-skipped with a warning and the built-in rules still run. Both lookups need
-cheapshot 0.6.0 or later; older binaries read `--rules` only.
+skipped with a warning and the built-in rules still run.
 
-Since 0.6.5 (plugin 0.1.4) the Read hook passes `--all-rules` on every read, so a
+The Read hook passes `--all-rules` on every read, so a
 preset or switch in a [version 2 rules file](/cheapshot/redaction/#rules-file-version-2)
 never thins out what the agent gets through Read; custom rules still apply. The
-plugin's bundled MCP tools (`cheapshot_ocr`, `cheapshot_video`) pass it too: plugin
-0.1.4 pins cheapshot-mcp 0.1.4, which passes `--all-rules`. An older plugin pins
-cheapshot-mcp 0.1.3, whose tools still apply a preset or switch. A binary older
+plugin's bundled MCP tools (`cheapshot_ocr`, `cheapshot_video`) pass it too. A binary older
 than 0.6.5 rejects the flag, and the hook runs the read once more without it;
 such a binary cannot switch a built-in rule off, so nothing is lost. A strict
 rules file error (`cheapshot: rules file: ...`) denies the Read, PDFs included.
@@ -270,7 +272,7 @@ or expires, its stripped copy is deleted. A hashless entry is honoured only for 
 entry for an image is refused as stale and the Read falls through to the normal
 redacted deny. An entry also matches a Read of the copy itself, and a path with
 a leading `/private` is matched without that prefix.
-`allow` (0.6.0 or later) refuses to run unless stdin and stdout are a terminal
+`allow` refuses to run unless stdin and stdout are a terminal
 and it is in that terminal's foreground process group, so cheapshot stops
 offering the agent the bypass. It is not a sandbox: a model with a free Bash
 tool runs as you and can still fake a terminal (`script`) or write the file.
@@ -307,7 +309,7 @@ cp "$(claude plugin list --json | jq -r '.[] | select(.id=="cheapshot@all-caps-d
 ```
 
 Without `jq`, the plain path is
-`~/.claude/plugins/cache/all-caps-dev/cheapshot/0.1.0/scripts/cheapshot-statusline.sh`;
+`~/.claude/plugins/cache/all-caps-dev/cheapshot/0.1.7/scripts/cheapshot-statusline.sh`;
 the version segment changes with each plugin release.
 
 Then in `~/.claude/settings.json`:
