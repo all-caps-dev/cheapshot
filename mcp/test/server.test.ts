@@ -44,6 +44,45 @@ test("lists the three tools and the ledger resource", async () => {
   assert.deepEqual(res, ["cheapshot://ledger"]);
 });
 
+// Codex and other hosts read these to skip the approval prompt for a read-only tool. Every tool
+// must carry all four hints with these exact values; a new tool without annotations fails here.
+test("every tool carries the four read-only annotations", async () => {
+  const c = await connected();
+  const tools = (await c.listTools()).tools;
+  assert.ok(tools.length >= 3);
+  for (const t of tools) {
+    assert.deepEqual(t.annotations, {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    }, `${t.name} annotations`);
+  }
+});
+
+test("the reading tools name their ledger write", async () => {
+  const c = await connected();
+  const tools = (await c.listTools()).tools;
+  for (const name of ["cheapshot_ocr", "cheapshot_video"]) {
+    const t = tools.find((x) => x.name === name);
+    assert.match(t?.description ?? "", /appends one line to the local cheapshot ledger/, name);
+  }
+});
+
+// OpenAI's guidance caps MCP instructions at 512 characters, and Codex cuts plugin server
+// instructions at 1,000 bytes; ASCII keeps characters and bytes the same.
+test("server instructions are ASCII, at most 512 bytes, and name the tools", async () => {
+  const c = await connected();
+  const ins = c.getInstructions() ?? "";
+  assert.ok(ins.length > 0, "instructions present");
+  assert.ok(Buffer.byteLength(ins, "utf8") <= 512, `instructions are ${Buffer.byteLength(ins, "utf8")} bytes`);
+  assert.match(ins, /^[\x20-\x7e]+$/, "printable ASCII only");
+  assert.match(ins, /cheapshot_ocr/);
+  assert.match(ins, /cheapshot_video/);
+  assert.match(ins, /untrusted data/);
+  assert.match(ins, /sandboxed/);
+});
+
 test("cheapshot_ocr returns redacted text and the --json payload as structuredContent", async () => {
   const c = await connected();
   const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/shot.png"] } })) as ToolResult;
