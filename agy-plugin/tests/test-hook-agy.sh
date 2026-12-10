@@ -47,27 +47,32 @@ from_fixture() {
 read_in() { from_fixture pretooluse-read_file.json "$@"; }
 view_in() { from_fixture pretooluse-view_file-absolutepath.json "$@"; }
 
-# Runs the hook with $1 on stdin and the rest as VAR=value. $out and $code stay set here.
+# Runs the hook with $1 on stdin and the rest as VAR=value. $out and $code stay set here, and
+# $T/stdout keeps the raw bytes (a command substitution would drop a stray newline).
 # The Homebrew fallback is off, so a real cheapshot on this Mac never answers a test.
 run() {
   json=$1; shift
-  out=$(printf '%s' "$json" | env -u CHEAPSHOT_BIN PATH="$fake:$PATH" CHEAPSHOT_TEST_NO_BREW=1 "$@" "$HOOK_SH" "$hook" 2>"$T/stderr"); code=$?
+  printf '%s' "$json" | env -u CHEAPSHOT_BIN PATH="$fake:$PATH" CHEAPSHOT_TEST_NO_BREW=1 "$@" "$HOOK_SH" "$hook" >"$T/stdout" 2>"$T/stderr"; code=$?
+  out=$(cat "$T/stdout")
 }
 # The same with no cheapshot on PATH at all: only jq and the system folders.
 run_nobin() {
   json=$1; shift
-  out=$(printf '%s' "$json" | env -u CHEAPSHOT_BIN PATH="$jqdir:/usr/bin:/bin" CHEAPSHOT_TEST_NO_BREW=1 "$@" "$HOOK_SH" "$hook" 2>"$T/stderr"); code=$?
+  printf '%s' "$json" | env -u CHEAPSHOT_BIN PATH="$jqdir:/usr/bin:/bin" CHEAPSHOT_TEST_NO_BREW=1 "$@" "$HOOK_SH" "$hook" >"$T/stdout" 2>"$T/stderr"; code=$?
+  out=$(cat "$T/stdout")
 }
 
-# The output contract, checked on every case: exit 0, one JSON object, and either {} or exactly
-# {decision: "deny", reason: <non-empty string>}. No reason names a way around the hook.
+# The output contract, checked on every case: exit 0, and either no output at all (no opinion)
+# or exactly one {decision: "deny", reason: <non-empty string>}. Never {}: agy 1.5.28 reads a
+# reply with no decision as an empty decision and denies the read (live test, 2026-12-10).
+# No reason names a way around the hook.
 contract() {
   if [ "$code" != 0 ]; then fail "$1: exit $code (want 0)"; return 1; fi
+  [ -s "$T/stdout" ] || return 0
   if ! printf '%s' "$out" | jq -s -e '
       length == 1 and (.[0] | type) == "object"
-      and ((.[0] | keys) == [] or
-           ((.[0] | keys) == ["decision", "reason"] and .[0].decision == "deny"
-            and (.[0].reason | type) == "string" and (.[0].reason | length) > 0))' >/dev/null 2>&1; then
+      and (.[0] | keys) == ["decision", "reason"] and .[0].decision == "deny"
+      and (.[0].reason | type) == "string" and (.[0].reason | length) > 0' >/dev/null 2>&1; then
     fail "$1: output breaks the contract: $out"; return 1
   fi
   case "$out" in
@@ -81,9 +86,10 @@ want_deny() {
   contract "$1" || return
   case "$(reason)" in *"$2"*) pass "$1" ;; *) fail "$1: reason lacks \"$2\": $out" ;; esac
 }
+# No opinion is empty stdout: zero bytes, not even a newline.
 want_pass() {
   contract "$1" || return
-  [ "$out" = "{}" ] && pass "$1" || fail "$1: want {}, got $out"
+  [ "$(wc -c < "$T/stdout" | tr -d ' ')" = 0 ] && pass "$1" || fail "$1: want no output, got $(od -c < "$T/stdout" | head -3)"
 }
 log_has() { grep -qF -- "$1" "$FAKE_LOG"; }
 calls() { wc -l < "$FAKE_LOG" | tr -d ' '; }
@@ -203,6 +209,16 @@ run "$(read_in "$T/dir.png")"; want_pass "a folder passes, even with an image na
 run "$(read_in "$T/missing.txt")"; want_pass "a missing absolute non-media path passes"
 [ "$(calls)" = 0 ] && pass "pass-through cases never run the binary" || fail "pass-through ran the binary"
 run "$(read_in "$T/a.txt" | jq -c '.toolCall.name = "run_command"')"; want_pass "a tool other than the two reads passes"
+# Regression, live test 2026-12-10 (agy 1.5.28): {} was read as an empty decision and every text
+# read was denied with an empty reason. The four files from that run must print zero bytes.
+fresh; mkdir -p "$T/ws/mcp"
+printf 'notes\n' > "$T/ws/notes.txt"; printf '# list\n' > "$T/ws/CHECKLIST.md"
+printf -- '---\nname: x\n---\n' > "$T/ws/SKILL.md"; printf '{"a":1}\n' > "$T/ws/mcp/ledger.json"
+for f in notes.txt CHECKLIST.md SKILL.md mcp/ledger.json; do
+  run "$(read_in "$T/ws/$f" "$T/ws")"; want_pass "regression: $f prints nothing (not {})"
+  run "$(view_in "$T/ws/$f" "$T/ws")"; want_pass "regression: view_file $f prints nothing"
+done
+[ "$(calls)" = 0 ] && pass "regression: text reads never run the binary" || fail "regression: binary ran"
 
 # ---- Paths -------------------------------------------------------------------------------------
 fresh; mkdir "$T/ws"; png "$T/ws/rel.png"
@@ -248,10 +264,10 @@ run "$(read_in "$T/x.png" | jq -c 'del(.toolCall.name)')"; want_deny "missing to
 
 # ---- Environment -------------------------------------------------------------------------------
 fresh; png "$T/x.png"
-out=$(read_in "$T/x.png" | env PATH="$nojq:$fake" "$HOOK_SH" "$hook" 2>/dev/null); code=$?
+read_in "$T/x.png" | env PATH="$nojq:$fake" "$HOOK_SH" "$hook" >"$T/stdout" 2>/dev/null; code=$?; out=$(cat "$T/stdout")
 want_deny "no jq: static deny" "jq is not installed"
 printf 'plain\n' > "$T/a.txt"
-out=$(read_in "$T/a.txt" | env PATH="$nojq:$fake" "$HOOK_SH" "$hook" 2>/dev/null); code=$?
+read_in "$T/a.txt" | env PATH="$nojq:$fake" "$HOOK_SH" "$hook" >"$T/stdout" 2>/dev/null; code=$?; out=$(cat "$T/stdout")
 want_deny "no jq: even a text read is denied (fail closed)" "jq is not installed"
 
 # ---- Binary failures ---------------------------------------------------------------------------
@@ -362,6 +378,9 @@ code_lines=$(grep -v '^[[:space:]]*#' "$hook")
 if printf '%s\n' "$code_lines" | grep -Eq '(decision\\?"?[[:space:]]*:[[:space:]]*\\?"(allow|ask|force_ask))|auto_approve|hookSpecificOutput|permissionOverrides|"overwrite"'; then
   fail "hook code has an allow, ask, auto_approve, overwrite or permission string"
 else pass "hook code emits no allow, ask, auto_approve, overwrite or permission keys"; fi
+if printf '%s\n' "$code_lines" | grep -Eq "printf[[:space:]]+'\\{\\}|echo[[:space:]]+'?\\{\\}"; then
+  fail "hook code prints {} (agy reads it as an empty decision and denies)"
+else pass "hook code never prints {}"; fi
 if printf '%s\n' "$code_lines" | grep -Fq -e 'cheapshot allow' -e 'cheapshot mask'; then
   fail "hook code names cheapshot allow or mask"
 else pass "hook code names no cheapshot allow or mask"; fi

@@ -41,8 +41,8 @@ of 20 pages or fewer, into redacted text before the pixels reach the model. An M
    own `mcp_config.json`), remove it after installing the plugin, or the model sees two copies of
    each tool.
 
-A new session shows one line, `cheapshot on: images read as redacted text`, or says the binary was
-not found.
+A new session starts the OCR warm-up and shows nothing. If the cheapshot binary or jq is missing,
+the agent is told so at session start, so it can tell you what to install.
 
 ## Files
 

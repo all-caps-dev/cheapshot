@@ -45,25 +45,33 @@ run_with() {
 }
 run() { run_with "$fake:$PATH" "$@"; }
 
-# Exit 0, one JSON object, exactly one systemMessage step with an empty model-facing text and a
-# user-only markdown line, and back within 2 s.
+# Exit 0, back within 2 s, and one JSON object: {} when all is well, or exactly one systemMessage
+# step in the hooks.md example shape (a non-empty systemMessage string, no metadata) on a problem.
+# No metadata.user_markdown: agy 1.5.28 panicked on it (live test, 2026-12-10).
 contract() {
   [ "$code" = 0 ] || { fail "$1: exit $code"; return 1; }
   printf '%s' "$out" | jq -s -e '
-    length == 1 and (.[0] | keys) == ["injectSteps"]
-    and (.[0].injectSteps | length) == 1
-    and (.[0].injectSteps[0] | keys) == ["systemMessage"]
-    and .[0].injectSteps[0].systemMessage.systemMessage == ""
-    and (.[0].injectSteps[0].systemMessage.metadata | keys) == ["user_markdown"]
-    and (.[0].injectSteps[0].systemMessage.metadata.user_markdown | type) == "string"' >/dev/null 2>&1 ||
+    length == 1 and (.[0] | type) == "object"
+    and ((.[0] | keys) == [] or
+         ((.[0] | keys) == ["injectSteps"]
+          and (.[0].injectSteps | length) == 1
+          and (.[0].injectSteps[0] | keys) == ["systemMessage"]
+          and (.[0].injectSteps[0].systemMessage | keys) == ["systemMessage"]
+          and (.[0].injectSteps[0].systemMessage.systemMessage | type) == "string"
+          and (.[0].injectSteps[0].systemMessage.systemMessage | length) > 0))' >/dev/null 2>&1 ||
     { fail "$1: output breaks the contract: $out"; return 1; }
   [ "$secs" -le 2 ] || { fail "$1: took ${secs}s"; return 1; }
   return 0
 }
-line() { printf '%s' "$out" | jq -r '.injectSteps[0].systemMessage.metadata.user_markdown'; }
-want_line() {
+# All is well: {} and nothing else.
+want_ok() {
   contract "$1" || return
-  case "$(line)" in *"$2"*) pass "$1" ;; *) fail "$1: line lacks \"$2\": $(line)" ;; esac
+  [ "$out" = "{}" ] && pass "$1" || fail "$1: want {}, got $out"
+}
+line() { printf '%s' "$out" | jq -r '.injectSteps[0].systemMessage.systemMessage // empty'; }
+want_problem() {
+  contract "$1" || return
+  case "$(line)" in *"$2"*) pass "$1" ;; *) fail "$1: message lacks \"$2\": $out" ;; esac
 }
 calls() { wc -l < "$FAKE_LOG" | tr -d ' '; }
 await_calls() {
@@ -73,29 +81,29 @@ await_calls() {
 
 fresh
 run
-want_line "session start shows the on line" "cheapshot on: images read as redacted text"
+want_ok "session start replies {}"
 await_calls 1
 grep -qx warm "$FAKE_LOG" && pass "warm-up ran cheapshot warm in the background" || fail "warm-up argv: $(cat "$FAKE_LOG")"
 [ -s "$stamp" ] && pass "stamp written" || fail "no stamp"
 
 run
-want_line "second start within 90 s still replies" "cheapshot on"
+want_ok "second start within 90 s still replies"
 sleep 0.5
 [ "$(calls)" = 1 ] && pass "second start within 90 s is throttled" || fail "throttle: $(calls) calls"
 
 fresh
 run FAKE_SLEEP=5
-want_line "a slow warm-up does not hold the hook" "cheapshot on"
+want_ok "a slow warm-up does not hold the hook"
 
 fresh
 run FAKE_EXIT=1
-want_line "a failing warm-up still replies" "cheapshot on"
+want_ok "a failing warm-up still replies"
 i=0; while [ -e "$stamp" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
 [ -e "$stamp" ] && fail "a failed warm-up keeps its stamp" || pass "a failed warm-up removes its stamp"
 
 fresh
 run FAKE_EXIT=3
-want_line "a cold-start exit 3 still replies" "cheapshot on"
+want_ok "a cold-start exit 3 still replies"
 await_calls 2
 [ "$(calls)" = 2 ] && pass "a fast exit 3 is retried once" || fail "exit 3 retry: $(calls) calls"
 
@@ -104,40 +112,40 @@ mkdir -m 700 "$T/cheapshot-$(id -u)"
 printf '%s\n' "$(( $(date +%s) - 100 ))" > "$stamp"
 old_stamp=$(cat "$stamp")
 run
-want_line "a stale stamp still replies" "cheapshot on"
+want_ok "a stale stamp still replies"
 await_calls 1
 [ "$(calls)" = 1 ] && pass "a stamp older than 90 s lets the warm-up run" || fail "stale stamp: $(calls) calls"
 [ "$(cat "$stamp" 2>/dev/null)" != "$old_stamp" ] && pass "a stale stamp is rewritten" || fail "stale stamp kept"
 
 fresh
 run CHEAPSHOT_NO_WARM=1
-want_line "CHEAPSHOT_NO_WARM=1 still shows the line" "cheapshot on"
+want_ok "CHEAPSHOT_NO_WARM=1 still replies {}"
 sleep 0.5
 [ "$(calls)" = 0 ] && pass "CHEAPSHOT_NO_WARM=1 skips the warm-up" || fail "NO_WARM ran the binary"
 
 fresh
 run_with "$jqdir:/usr/bin:/bin"
-want_line "no binary: the line says so" "binary was not found"
+want_problem "no binary: the agent is told so" "binary was not found"
 
 fresh
 run_with "$jqdir:/usr/bin:/bin" CHEAPSHOT_BIN="$fake/cheapshot"
-want_line "CHEAPSHOT_BIN is used" "cheapshot on"
+want_ok "CHEAPSHOT_BIN is used"
 
 fresh
 cp "$fake/cheapshot" "$T/cheapshot"
 here_was=$PWD; cd "$T" || exit 1
 run_with "$jqdir:/usr/bin:/bin" CHEAPSHOT_BIN=cheapshot
 cd "$here_was" || exit 1
-want_line "a relative CHEAPSHOT_BIN is ignored" "binary was not found"
+want_problem "a relative CHEAPSHOT_BIN is ignored" "binary was not found"
 
 fresh
 run_with "$nojq:$fake"
-want_line "no jq: the line says reads are blocked" "jq was not found"
+want_problem "no jq: the agent is told reads are blocked" "jq was not found"
 
 fresh
 ln -s "$ROOT" "$T/cheapshot-$(id -u)"
 run
-want_line "a linked stamp folder still replies" "cheapshot on"
+want_ok "a linked stamp folder still replies"
 sleep 0.5
 [ "$(calls)" = 0 ] && pass "a linked stamp folder skips the warm-up" || fail "linked folder: binary ran"
 

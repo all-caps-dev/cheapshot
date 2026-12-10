@@ -4,11 +4,16 @@
 #
 # Contract (agy 1.5.27 docs, hooks.md "Input/Output Contract" and "Error Handling"):
 #   - A user, workspace or plugin PreToolUse hook FAILS OPEN on a non-zero exit, a timeout,
-#     invalid JSON or an unknown decision, so this script always exits 0 and prints exactly one
-#     JSON object, and every failure is an explicit deny.
-#   - The only outputs are {} (not a media file: no opinion) and
+#     invalid JSON or an unknown decision, so this script always exits 0, and every failure is
+#     an explicit deny printed as exactly one JSON object.
+#   - The only outputs are nothing at all (not a media file: no opinion) and
 #     {"decision":"deny","reason":"..."}. Never allow, ask, force_ask, overwrite or
 #     permissionOverrides: the hook may only keep pixels out, never let anything else in.
+#   - Never print {} for "no opinion". `decision` is required in a PreToolUse reply
+#     (hooks.md:221), and the 2026-12-10 live test on agy 1.5.28 showed {} read as an empty
+#     decision: every text read was denied with an empty reason. Empty stdout is malformed
+#     output, which fails open (hooks.md:152-156, :473-475), so agy runs the read as if this hook
+#     were not there.
 #
 # What it does: an image or a PDF of 20 pages or fewer is read by the local cheapshot binary and
 # the read is denied with the redacted text as the reason, so the agent gets the words and never
@@ -16,8 +21,9 @@
 # (cheapshot_video, or cheapshot_ocr with pages). A file that cannot be read for any reason is
 # denied: there is no pass-through switch in this hook.
 
-# Set to 1 once a reply is on stdout. The EXIT trap prints a deny if the script ever ends without
-# one (a bug or an unexpected error), so a fall-through can never leave agy with no JSON.
+# Set to 1 once the hook has replied (a deny on stdout, or a pass that prints nothing). The EXIT
+# trap prints a deny if the script ever ends without one (a bug or an unexpected error), so a
+# fall-through is a deny, never a silent pass.
 replied=0
 # shellcheck disable=SC2329  # called from the EXIT trap
 last_word() {
@@ -26,8 +32,9 @@ last_word() {
 }
 trap last_word EXIT
 
-# No opinion: agy carries on with the read as if the hook were not there.
-pass() { replied=1; printf '{}\n'; exit 0; }
+# No opinion: print nothing and exit 0, so agy carries on with the read as if the hook were not
+# there. Not {}: agy reads that as an empty decision and denies (see the contract above).
+pass() { replied=1; exit 0; }
 
 # A deny with a fixed reason. $1 must hold no double quote or backslash (callers pass literals),
 # so this works with no jq at all.

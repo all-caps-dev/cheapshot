@@ -2,21 +2,26 @@
 # cheapshot warm-up hook for Google Antigravity (agy): SessionStart. POSIX sh.
 #
 # Starts `cheapshot warm` in the background (every stream on /dev/null, so this returns at once)
-# so macOS Vision has its models loaded before the first image read, then prints one JSON object
-# that shows the user a one-line status. The line goes in systemMessage.metadata.user_markdown
-# with an empty systemMessage, so the model is sent nothing (agy 1.5.27 hooks.md, SessionStart
-# and PreInvocation contracts). Always exit 0 with valid JSON: the reply strings are fixed, so jq
-# is not needed.
+# so macOS Vision has its models loaded before the first image read, then prints one JSON object:
+#   - {} when the binary and jq are there: nothing is injected, the user and the model see nothing.
+#   - When the binary or jq is missing (so reads will be blocked), one systemMessage step in the
+#     exact shape of the hooks.md:300-310 example, so the agent can tell the user what to install.
+# No metadata.user_markdown: the 2026-12-10 live test on agy 1.5.28 showed that shape
+# (systemMessage "" plus metadata) panic in the hook caller ("type mismatch: cannot convert
+# string to message"), so the step was dropped. Always exit 0 with valid JSON: the reply strings
+# are fixed, so jq is not needed.
 #
 # Throttle, as in the Claude Code plugin's warm-up hook: at most one warm-up every 90 s per user,
 # shared through "$TMPDIR/cheapshot-<uid>/warm.stamp" (the same stamp, so the two plugins do not
 # double up). The folder is made 0700; a folder that is a link or not ours skips the warm-up.
 # On a fast exit 3 (a cold Vision start that failed once) the run waits 2 s and tries once more.
-# CHEAPSHOT_NO_WARM=1 skips the warm-up but still prints the status line. stdin (the SessionStart
-# input) is not needed and not read.
+# CHEAPSHOT_NO_WARM=1 skips the warm-up but still replies. stdin (the SessionStart input) is not
+# needed and not read.
 
-reply() {
-  printf '{"injectSteps":[{"systemMessage":{"systemMessage":"","metadata":{"user_markdown":"%s"}}}]}\n' "$1"
+# A problem the agent should pass on: $1 must hold no double quote or backslash (callers pass
+# literals).
+problem() {
+  printf '{"injectSteps":[{"systemMessage":{"systemMessage":"%s"}}]}\n' "$1"
   exit 0
 }
 
@@ -36,8 +41,8 @@ else
   fi
 fi
 
-[ -n "$bin" ] || reply "cheapshot: the cheapshot binary was not found, so image and PDF reads are blocked, not read. Install it: brew install all-caps-dev/tap/cheapshot"
-command -v jq >/dev/null 2>&1 || reply "cheapshot: jq was not found, so every read_file is blocked while this plugin is on. Install it: brew install jq"
+[ -n "$bin" ] || problem "cheapshot plugin: the cheapshot binary was not found, so image and PDF reads are blocked, not read. Tell the user to install it: brew install all-caps-dev/tap/cheapshot"
+command -v jq >/dev/null 2>&1 || problem "cheapshot plugin: jq was not found, so every read_file is blocked while this plugin is on. Tell the user to install it: brew install jq"
 
 warm() {
   [ "${CHEAPSHOT_NO_WARM:-0}" = 1 ] && return 0
@@ -73,4 +78,4 @@ warm() {
 }
 warm
 
-reply "cheapshot on: images read as redacted text"
+printf '{}\n'
