@@ -34,6 +34,14 @@ final class TokensTests: XCTestCase {
         XCTAssertEqual(a4.width, 924); XCTAssertEqual(a4.height, 1307)
     }
 
+    func testDocsTableMismatchFollowsReferenceCode() {
+        // The docs' "Resolution and token cost" table lists 2000x1500 as 1269x952, but the
+        // reference resized_size code gives 1270x952 (both are 1,564 tokens). cheapshot follows
+        // the reference code.
+        let size = Tokens.resizedSize(width: 2000, height: 1500, maxEdge: 1568, maxTokens: 1568)
+        XCTAssertEqual(size.width, 1270); XCTAssertEqual(size.height, 952)
+    }
+
     func testTallImagesHitTheEdgeLimit() {
         // A phone screenshot: the 1568 px edge decides, 725x1568 is 26 x 56 = 1456.
         XCTAssertEqual(Tokens.image(width: 1170, height: 2532, tier: .standard), 1456)

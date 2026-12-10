@@ -87,8 +87,9 @@ deadline=$((start + budget))
 warm_wait=$((budget * 2 / 3))
 warm_until=$((start + warm_wait))
 # A pid file older than this is stale, whatever pid it names (a crashed run, or the pid reused
-# by another process): the throttle in cheapshot-warm.sh (`every`), which a warm-up (60 s
-# budget plus 2 s grace, OCR.warmBudget) ends well inside. WarmUpTests pins the three numbers.
+# by another process): the throttle in cheapshot-warm.sh (`every`), which a warm-up ends inside:
+# one try is its 60 s budget plus 2 s grace (OCR.warmBudget), and with the CHE-364 retry a run
+# is at most retry_under + 1 + retry_pause + 62 = 85 s. WarmUpTests pins these numbers.
 warm_stale=90
 input=$(cat)
 strict=0

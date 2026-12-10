@@ -58,6 +58,11 @@ public enum Tokens {
 
     /// The size Claude resizes an image to before padding: a port of Anthropic's reference
     /// `resized_size`. Sizes that already fit come back unchanged. Width and height must be > 0.
+    ///
+    /// Docs-table mismatch: Anthropic's "Resolution and token cost" table lists 2000x1500 as
+    /// resizing to 1269x952, but its own reference `resized_size` code gives 1270x952 (both are
+    /// the same 1,564 tokens). cheapshot follows the reference code, so this returns 1270x952;
+    /// see testDocsTableMismatchFollowsReferenceCode in TokensTests.
     static func resizedSize(width: Int, height: Int, maxEdge: Int, maxTokens: Int)
         -> (width: Int, height: Int)
     {

@@ -28,10 +28,13 @@ Cline, Codex, OpenCode, pi and oh-my-pi through the [MCP server](/cheapshot/mcp/
 
 ## Savings grow with every turn
 
-A screenshot costs roughly `(width x height) / 750` tokens, and rides along on
-every later turn. A 4 megapixel capture, one Retina laptop screen, is about
-4,800 tokens. The words are usually all the agent needed. On a real screenshot,
-**1,018 image tokens became 37 text tokens, 96% saved.**
+An image costs `ceil(width / 28) x ceil(height / 28)` tokens after Claude's
+downscale, and rides along on every later turn. That is up to 4,784 tokens on
+Claude 4.7 and later models, and up to 1,568 tokens on older models. cheapshot
+counts at the 4,784 tier by default; set `CHEAPSHOT_IMAGE_TIER=standard` to
+count at the older one. The words are usually all the agent needed. On a real
+screenshot, measured under the earlier rule that divided the pixel count by
+750, **1,018 image tokens became 37 text tokens, 96% saved.**
 
 A model has no memory between turns, so every time you hit enter, the whole
 conversation is read again from beginning to end, every turn, including every
@@ -40,7 +43,8 @@ turn until the session ends. So do you want to send 1,018 image tokens or 37
 text tokens?
 
 The table shows that one screenshot over a long conversation, if the conversation
-is never compacted.
+is never compacted. Its figures scale the 1,018 to 37 example above, so they are
+likewise measured under the earlier rule.
 
 | Turns in the conversation | Sent as pixels | Sent as words | Tokens saved |
 |---|---|---|---|
@@ -49,9 +53,10 @@ is never compacted.
 | 50 | 50,900 | 1,850 | 49,050 |
 | 100 | 101,800 | 3,700 | 98,100 |
 
-Larger screenshots save more. On Claude 4.7 and later models, one 4 megapixel
-screenshot is about 4,800 tokens. Over a 50 turn session it is sent 50 times,
-roughly 240,000 input tokens for one picture. Paste five screenshots in an
+Larger screenshots save more. On Claude 4.7 and later models, one full Retina
+laptop screenshot is about 4,700 tokens, close to the 4,784-token cap (a
+2880x1800 capture shrinks to 2420x1512: 87 x 54 = 4,698). Over a 50 turn session
+it is sent 50 times, roughly 235,000 input tokens for one picture. Paste five screenshots in an
 afternoon of debugging and the pixels alone are more than a million input tokens
 of resend.
 
