@@ -640,7 +640,8 @@ public enum CLI {
         let (text, report, tt) = (read.text, read.report, read.textTokens)
         // --cost-of: what the file the text came from would have cost as images, from its sizes
         // alone (no render, no OCR). A cost that cannot be given never holds back the redacted
-        // text: the text is still printed, no ledger line is written, stderr says why, exit 1.
+        // text: the text is still printed, no ledger line is written, stderr says why, exit 3. Exit 1
+        // keeps meaning "no redacted text was printed", so a caller can branch on the code alone.
         var cost: Pipeline.ImageCost? = nil
         var costError: String? = nil
         if let c = opts.costOf {
@@ -649,14 +650,15 @@ public enum CLI {
         }
         // No text (empty or whitespace only: a pdftotext that failed, a scanned PDF's form
         // feeds) is no saving, since the model got nothing to read, so no line is written and
-        // the run warns and exits 1 like any cost it cannot give. The cost itself is still
-        // worked out, so --stats and --json still show it; with --no-ledger no line was
-        // coming anyway, so an empty run there is a plain size query and exits 0.
+        // the run warns and exits 3 like any cost it cannot give, and neither --stats nor
+        // --json shows a saving for it. With --no-ledger no line was coming anyway, so an
+        // empty run there is a plain size query: it shows the cost and exits 0.
         if cost != nil, costError == nil, !opts.noLedger,
            text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             costError = "no text to set against it"
         }
-        let it = cost?.imageTokens ?? 0
+        // Only a cost that stands is shown: image tokens beside a cost_error would read as a saving.
+        let it = costError == nil ? (cost?.imageTokens ?? 0) : 0
         if opts.json {
             var entry: [String: Any] = ["file": path, "text": text, "redactions": report.counts,
                                         "image_tokens": it, "text_tokens": tt]
@@ -677,12 +679,12 @@ public enum CLI {
         if opts.stats {
             io.err("cheapshot: \(report.total) redaction(s), \(tt) text tokens\n")
             // The savings line a file read prints, so a caller parses one format for every run.
-            if let cost {
+            if let cost, costError == nil {
                 io.err(statsLine(inputs: 1, noun: cost.mode == "pdf" ? "pdf(s)" : "image(s)",
                                  imageTokens: cost.imageTokens, textTokens: tt))
             }
         }
-        return costError == nil ? 0 : 1
+        return costError == nil ? 0 : 3
     }
 
     // MARK: - images

@@ -702,8 +702,10 @@ public enum Pipeline {
     /// - A text name is ``ImageCostError/notImageOrPDF``. `pages` on a non-PDF
     ///   is the caller's to refuse (the CLI makes it a usage error, as for a file read).
     ///
-    /// The path must be a regular file (after links): a FIFO is refused before anything opens it,
-    /// so a cost can never hang a run. The formula lives in ``Tokens`` only.
+    /// The path must be a regular file (after links): a FIFO named here is refused before anything
+    /// opens it. The decoders then open the path again by name, so a file swapped for a FIFO
+    /// between the check and the open is not covered (it needs a local writer racing the run).
+    /// The formula lives in ``Tokens`` only.
     public static func imageCost(ofPath path: String, pages: ClosedRange<Int>?) throws -> ImageCost {
         var info = stat()
         guard stat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { throw ImageCostError.notAFile }

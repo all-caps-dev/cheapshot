@@ -70,7 +70,7 @@ public enum Output {
           --cost-of <file>  with --text: the image or PDF the text came from. Writes one ledger
                             line priced from its pixel sizes (no render, no OCR; --pages applies);
                             text tokens are the 4-chars-per-token estimate. If the file cannot be
-                            priced, the text still prints, stderr warns, no line, exit 1
+                            priced, the text still prints, stderr warns, no line, exit 3
           --force-ocr       OCR every PDF page, even one whose text layer checks out
           --scene <f>       video scene-change threshold, default 0.25
           --frames-at <list>  with --video: read these times instead of scene detection
@@ -121,6 +121,8 @@ public enum Output {
         EXIT CODES
           0 ok   1 an input failed   2 usage error
           3 redact: a copy was refused (nothing written for it)
+          3 --text --cost-of: the text printed, but no ledger line (the file or the text
+            could not be priced); 1 means no text was printed
           3 with --clipboard: the read was retried and still came back blank (a cold-start OCR
             failure is likely; try again), or --clipboard-out could not prove a safe masked copy
             (a blank screenshot, where a retry may work, or the mask kept finding new text)

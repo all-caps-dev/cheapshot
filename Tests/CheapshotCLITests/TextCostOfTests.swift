@@ -287,7 +287,7 @@ final class TextCostOfTests: XCTestCase {
 
     // MARK: - A cost file that cannot be priced
 
-    /// Each bad cost file: the redacted text is still printed, no line, one warning, exit 1.
+    /// Each bad cost file: the redacted text is still printed, no line, one warning, exit 3.
     func testBadCostFileStillPrintsTheTextAndWritesNoLine() async throws {
         let md = tmp.appendingPathComponent("notes.md")
         try "# notes\n".write(to: md, atomically: true, encoding: .utf8)
@@ -315,7 +315,7 @@ final class TextCostOfTests: XCTestCase {
         ]
         for c in cases {
             let r = await run(["--text", "-", "--cost-of", c.path] + c.extra)
-            XCTAssertEqual(r.code, 1, "\(c.path): \(r.err)")
+            XCTAssertEqual(r.code, 3, "\(c.path): \(r.err)")
             XCTAssertTrue(r.out.contains("contact [EMAIL] for the report"), "\(c.path): \(r.out)")
             XCTAssertFalse(r.out.contains("someone@example.com"), c.path)
             let lines = r.err.split(separator: "\n")
@@ -331,7 +331,7 @@ final class TextCostOfTests: XCTestCase {
         let md = tmp.appendingPathComponent("notes.md")
         try "# notes\n".write(to: md, atomically: true, encoding: .utf8)
         let r = await run(["--text", "-", "--cost-of", md.path, "--json", "--stats"])
-        XCTAssertEqual(r.code, 1, r.err)
+        XCTAssertEqual(r.code, 3, r.err)
         let j = try json(r.out)
         XCTAssertEqual(j["image_tokens"] as? Int, 0)
         let entry = try XCTUnwrap((j["results"] as? [[String: Any]])?.first)
@@ -342,18 +342,22 @@ final class TextCostOfTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: ledgerURL.path))
     }
 
-    /// Empty text is no saving: no line, one warning, exit 1. With --no-ledger it is a plain size
-    /// query (the prompt hook's #pixels count): the --stats savings line, exit 0.
+    /// Empty text is no saving: no line, one warning, exit 3, and no saving shown in --stats or
+    /// --json. With --no-ledger it is a plain size query (the prompt hook's #pixels count): the
+    /// --stats savings line, exit 0.
     func testEmptyTextWritesNoLine() async throws {
         let pdf = try makePDF(name: "doc.pdf", boxes: threeBoxes)
         let r = await run(["--text", "-", "--cost-of", pdf.path, "--via", "auto_ocr"], stdin: " \n\u{0C}\n\u{0C}")
-        XCTAssertEqual(r.code, 1, r.err)
+        XCTAssertEqual(r.code, 3, r.err)
         XCTAssertEqual(r.err, "cheapshot: warning: --cost-of \(pdf.path): no text to set against it; no ledger line written\n")
         XCTAssertFalse(FileManager.default.fileExists(atPath: ledgerURL.path))
         let j = try json(await run(["--text", "-", "--cost-of", pdf.path, "--json"], stdin: "").out)
         let entry = try XCTUnwrap((j["results"] as? [[String: Any]])?.first)
         XCTAssertEqual(entry["cost_error"] as? String, "no text to set against it")
-        XCTAssertEqual(entry["image_tokens"] as? Int, try expectedPDFTokens(pdf))
+        XCTAssertEqual(entry["image_tokens"] as? Int, 0, "no saving shown beside cost_error")
+        let s = await run(["--text", "-", "--cost-of", pdf.path, "--stats"], stdin: "")
+        XCTAssertEqual(s.code, 3, s.err)
+        XCTAssertFalse(s.err.contains("image tokens ->"), "no savings line for empty text: \(s.err)")
         let q = await run(["--text", "-", "--cost-of", pdf.path, "--no-ledger", "--stats"], stdin: "")
         XCTAssertEqual(q.code, 0, q.err)
         XCTAssertTrue(q.err.contains("cheapshot: 1 pdf(s)  \(try expectedPDFTokens(pdf)) image tokens -> \(Tokens.text("")) text tokens"), q.err)
@@ -378,7 +382,7 @@ final class TextCostOfTests: XCTestCase {
         let fifo = tmp.appendingPathComponent("pipe.pdf")
         XCTAssertEqual(mkfifo(fifo.path, 0o600), 0)
         let r = await run(["--text", "-", "--cost-of", fifo.path])
-        XCTAssertEqual(r.code, 1, r.err)
+        XCTAssertEqual(r.code, 3, r.err)
         XCTAssertTrue(r.err.contains("not a regular file"), r.err)
         XCTAssertFalse(FileManager.default.fileExists(atPath: ledgerURL.path))
     }

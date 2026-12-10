@@ -64,7 +64,8 @@ pdftotext report.pdf - | cheapshot --text - --cost-of report.pdf --via auto_ocr
 - **PDF** (`mode` `pdf`, `inputs` 1): `image_tokens` is the sum over every page of what that page
   costs as an image at the size a PDF read renders it (2x the media box, quarter-turned pages
   swapped). `--pages N|N-M` prices only those pages. No page is rendered or OCR'd, so a
-  97-page file adds milliseconds, not minutes.
+  97-page file is priced in a fraction of a second, not minutes (the whole
+  `pdftotext | cheapshot --text - --cost-of` pipe took about 0.6 s on one).
 - **Image** (`mode` `image`, `inputs` 1): `image_tokens` is what the image costs at its upright
   pixel size, read from the file's metadata.
 - `text_tokens` is the estimate every run uses, about four characters per token, of the exact
@@ -81,13 +82,16 @@ usual `--text` line, from the same numbers; `--json` puts the cost in `image_tok
 line as they do any other.
 
 Empty text (a `pdftotext` that failed, a scanned PDF that gave only form feeds) is not a saving:
-the text is printed, no ledger line is written, and the run warns and exits 1 as below; with
+the text is printed, no ledger line is written, no saving is shown (`--stats` prints no
+savings line, `--json` gives `image_tokens` 0), and the run warns and exits 3 as below; with
 `--no-ledger` an empty run only reports the cost (`--stats`, `--json`) and exits 0.
 
 A cost file that is missing, not a regular file, not an image or PDF, or that a PDF read would
 refuse (locked, a `--pages` range outside it, a page with an invalid media box) never holds back
 the text: the redacted text is still printed, no ledger line is written, stderr carries one
-`cheapshot: warning: --cost-of <file>: ...` line, `--json` adds `cost_error`, and the run exits 1.
+`cheapshot: warning: --cost-of <file>: ...` line, `--json` adds `cost_error`, and the run exits 3.
+Exit 1 still means no redacted text was printed (stdin or the text file could not be read), so a
+hook can branch on the code alone.
 `--cost-of` without `--text`, or with `--ledger`, is a usage error (exit 2), as is `--pages`
 with a cost file that is not a PDF.
 
