@@ -120,4 +120,9 @@ mode a tool with `readOnlyHint` needs no approval, so there is no approval
 setting to add. Leave `default_tools_approval_mode` unset: `"approve"` would
 skip the prompt for every tool on the server, not only these.
 
+One exception: with `CHEAPSHOT_ALLOW_RAW=1` set (in the `env` table, say),
+`cheapshot_ocr` and `cheapshot_video` carry no annotations, so Codex asks before
+each call. Raw output skips redaction, and that prompt is where you can refuse
+it. Leave the variable unset unless you need raw text.
+
 Checked against Codex rust-v0.175.0 source on 2026-12-09, not yet run on Codex.
