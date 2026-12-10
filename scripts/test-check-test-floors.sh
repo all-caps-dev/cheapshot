@@ -14,7 +14,40 @@ trap 'rm -rf "${stub:?}"; rm -f "${bad:?}" "${misnamed:?}"' EXIT
 # dash (/bin/sh on Ubuntu) skips the EXIT trap when a signal kills it; turn signals into an exit.
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 # The stub swift prints $STUB_LOG and exits $STUB_EXIT; the stub uname reports Darwin.
-printf '#!/bin/sh\ncat "$STUB_LOG"\nexit "${STUB_EXIT:-0}"\n' >"$stub/swift"
+# With $STUB_LIST set (the redaction gate's cases), it acts like Windows SwiftPM for the batched
+# runs: "swift test list" prints $STUB_LIST and exits $STUB_LIST_EXIT, and "swift test --filter F"
+# fails with error 206 when the names F matches in $STUB_LIST, one separator each, pass 32,767
+# characters, else prints only the $STUB_LOG blocks of the suites named in F, with their own total.
+# Each --filter is appended to $STUB_CALLS when that is set. A --filter naming $STUB_FAIL_SUITE
+# exits 1, so one batch can fail while the others pass.
+cat >"$stub/swift" <<'STUB'
+#!/bin/sh
+if [ "$1 $2" = "test list" ]; then
+  [ -z "${STUB_LIST:-}" ] || cat "$STUB_LIST"
+  exit "${STUB_LIST_EXIT:-0}"
+fi
+filter=; prev=
+for a in "$@"; do [ "$prev" != --filter ] || filter=$a; prev=$a; done
+[ -z "${STUB_CALLS:-}" ] || printf '%s\n' "$filter" >>"$STUB_CALLS"
+[ -n "${STUB_LIST:-}" ] || { cat "$STUB_LOG"; exit "${STUB_EXIT:-0}"; }
+chars=$(/usr/bin/grep -E -e "$filter" "$STUB_LIST" | awk '{ n += length($0) + 1 } END { print n + 0 }')
+if [ "$chars" -gt 32767 ]; then
+  echo "error: Error Domain=NSCocoaErrorDomain Code=258 \"The file name is invalid.\" (WindowsError Code=206, $chars characters)"
+  exit 1
+fi
+suites=$(printf '%s' "$filter" | sed -n 's/^[^(]*(\(.*\))$/\1/p')
+awk -v want="|$suites|" '
+  function keep(s) { return index(want, "|" s "|") > 0 }
+  /^Test Suite / { s = $0; sub(/^Test Suite .?/, "", s); sub(/\047.*/, "", s); on = keep(s); after = 1; if (on) print; next }
+  /Executed [0-9]+ tests?,/ { if (after && on) { print; match($0, /Executed [0-9]+/); total += substr($0, RSTART + 9, RLENGTH - 9) }
+                              after = 0; next }
+  /^Test Case / { c = $0; sub(/^Test Case .(-\[)?/, "", c); sub(/^CheapshotPortableTests\./, "", c); sub(/[ .].*/, "", c)
+                  if (keep(c)) print; next }
+  { print }
+  END { printf "\t Executed %d tests, with 0 failures (0 unexpected) in 9.0 (9.0) seconds\n", total }' "$STUB_LOG"
+case "|$suites|" in *"|${STUB_FAIL_SUITE:-}|"*) [ -z "${STUB_FAIL_SUITE:-}" ] || exit 1 ;; esac
+exit "${STUB_EXIT:-0}"
+STUB
 printf '#!/bin/sh\necho Darwin\n' >"$stub/uname"
 chmod +x "$stub/swift" "$stub/uname"
 
@@ -45,15 +78,34 @@ make_log() {
   printf '\t Executed %s tests, with 0 failures (0 unexpected) in 9.0 (9.0) seconds\n' "$total" >>"$stub/log"
 }
 
+# make_list: what "swift test list" prints for the redaction floor files, each suite its floor of
+# test names, padded so that one filter over them all passes the Windows limit (the real list did
+# at 32,969 characters, CHE-807) and the stub fails it with error 206.
+make_list() {
+  : >"$stub/list"
+  for f in scripts/test-floors/redaction/*Tests; do
+    s=$(basename "$f"); n=$(floor_of "$f"); i=0
+    while [ "$i" -lt "$n" ]; do
+      i=$((i + 1))
+      printf 'CheapshotPortableTests.%s/testAWindowsCommandLineHoldsEveryMatchedTestName%04d\n' "$s" "$i" >>"$stub/list"
+    done
+  done
+  printf 'CheapshotPortableTests.NotAFloorSuiteTests/testNotInAnyBatch\nCheapshotCoreTests.OtherTests/testOther\n' >>"$stub/list"
+}
+
 fail=0
 # expect <pass|fail> <label> <script and its arguments, split on spaces> [exit status of swift]
+# $list, when set, is the stub's swift test list output (the redaction gate's cases).
 expect() {
-  if STUB_LOG="$stub/log" STUB_EXIT="${4:-0}" PATH="$stub:$PATH" sh $3 >"$stub/out" 2>&1; then got=pass; else got=fail; fi
+  if STUB_LOG="$stub/log" STUB_EXIT="${4:-0}" STUB_LIST="${list:-}" STUB_CALLS="$stub/calls" PATH="$stub:$PATH" sh $3 >"$stub/out" 2>&1; then got=pass; else got=fail; fi
   [ "$got" = "$1" ] || { echo "FAIL: $2 ($3): want $1, got $got"; sed 's/^/    /' "$stub/out" | tail -n 5; fail=1; }
 }
 
 r=scripts/check-redaction-tests.sh
 golden="-[CheapshotPortableTests.GoldenTests testGoldenCases]"
+make_list; list="$stub/list"
+chars=$(awk '/^CheapshotPortableTests\./ { n += length($0) + 1 } END { print n }' "$list")
+[ "$chars" -gt 32767 ] || { echo "FAIL: the stub list is $chars characters, not past the Windows limit"; fail=1; }
 make_log redaction "$golden" none;                     expect pass "every suite at its floor" $r
 make_log redaction "$golden" RedactorTests:+3;          expect pass "a suite over its floor (floors are minimums)" $r
 rf=$(floor_of scripts/test-floors/redaction/RedactorTests)   # read, not written in, so raising that floor never breaks this test
@@ -65,6 +117,46 @@ make_log redaction "$golden" IPAddressTests:drop;       expect fail "a whole sui
 make_log redaction "$golden" none;                      expect fail "swift test exited 1" $r 1
 make_log redaction "GoldenTests.testOther" none;        expect fail "testGoldenCases did not pass" $r
 make_log redaction "GoldenTests.testGoldenCases" none;  expect pass "Windows/Linux case naming" $r
+
+# Batches (CHE-807): Windows SwiftPM puts every matched test name on one command line, capped at
+# 32,767 characters. One filter over every suite fails there, as the stub shows; the batches pass,
+# each under the budget, and between them run every floor suite exactly once.
+make_log redaction "$golden" none
+all=$(. scripts/lib-test-floors.sh; floors_filter CheapshotPortableTests "$(floors_list scripts/test-floors/redaction)")
+expect fail "one filter over every suite (error 206)" "$r $all"
+/usr/bin/grep -q 'WindowsError Code=206' "$stub/out" || { echo "FAIL: one filter over every suite failed for another reason"; fail=1; }
+# check_batches <budget> <label>: the last run's batches each stay under <budget> (unless one suite
+# is bigger alone), number more than one, and name each floor suite exactly once.
+check_batches() {
+  awk -v budget="$1" -v label="$2" '/^== batch: / { b++; if ($3 + 0 > budget + 0 && index($NF, "|")) { print "FAIL: " label ": batch over budget: " $0; bad = 1 } }
+    END { if (b < 2) { print "FAIL: " label ": " b + 0 " batch(es), want 2 or more"; bad = 1 }; exit bad }' "$stub/out" || fail=1
+  want=$(ls scripts/test-floors/redaction | sort | paste -sd ' ' -)
+  got=$(sed -n 's/^CheapshotPortableTests\.(\(.*\))$/\1/p' "$stub/calls" | tr '|' '\n' | sort | paste -sd ' ' -)
+  [ "$got" = "$want" ] || { echo "FAIL: $2: the batches ran [$got], want each floor suite once [$want]"; fail=1; }
+}
+: >"$stub/calls"; expect pass "every suite at its floor, in batches" $r
+check_batches 16000 "default budget"
+# The batch totals add up to every suite's floor (the stub runs each suite at exactly its floor).
+total=$(cat scripts/test-floors/redaction/* | sed 's/#.*//' | awk '{ n += $1 } END { print n }')
+/usr/bin/grep -q "executed $total," "$stub/out" || { echo "FAIL: the batches did not add up to executed $total"; fail=1; }
+# swift test failing in one batch fails the run, whichever batch it is.
+for s in CookieChainTests ValidatorsTests; do
+  export STUB_FAIL_SUITE=$s; expect fail "swift test failed in the batch with $s only" $r; unset STUB_FAIL_SUITE
+done
+: >"$stub/calls"
+# Exported, not prefixed: sh may keep or drop an assignment written before a function call.
+export CHEAPSHOT_REDACTION_BATCH_CHARS=2500
+expect pass "a small budget: more batches, still every suite" $r
+check_batches 2500 "budget 2500"
+CHEAPSHOT_REDACTION_BATCH_CHARS=0; expect fail "a budget of 0" $r
+unset CHEAPSHOT_REDACTION_BATCH_CHARS
+make_log redaction "$golden" RuleFileTests:-1;          expect fail "a suite one under its floor, in a later batch" $r
+make_log redaction "$golden" none
+export STUB_LIST_EXIT=1; expect fail "swift test list failed" $r; unset STUB_LIST_EXIT
+: >"$stub/empty-list"; list="$stub/empty-list"
+expect fail "swift test list named no tests" $r
+/usr/bin/grep -q 'named no CheapshotPortableTests tests' "$stub/out" || { echo "FAIL: an empty test list failed for another reason"; fail=1; }
+list=
 
 p=scripts/check-redact-portable-tests.sh
 gate="-[CheapshotPortableTests.RedactOutcomeTests testNoWritableOutcomeWithoutAllThreeGates]"
