@@ -3,7 +3,7 @@
 Advisory, read-only. Source: `Sources/CheapshotCore/Mask/Masker.swift`, built against origin/main
 `f9e4fb7c`; reviewed against the current tree origin/main `e5a2ec19`. Masker.swift and every test
 file cited here are unchanged between the two (the #228 and #229 redaction fixes touched other
-files). `Masker.swift` is cited by function name; the test citations are line numbers, which held on both trees. Tests were found by grepping `Tests/` for `Masker` and
+files). `Masker.swift` is cited by function name; the test citations are line numbers, which held on both trees (`MaskRereadTests.swift:1091` is cited at origin/main `7640123`, since #257 moved it). Tests were found by grepping `Tests/` for `Masker` and
 `mask`, then read to the cited lines. No test was written and no source was changed.
 
 ## Summary
@@ -61,7 +61,7 @@ change counts.
 | `Masker.flagged` | `flagged` single, whole page, pair and fence-window checks | `Tests/CheapshotCoreTests/MaskFenceTests.swift:9`, `Tests/CheapshotCoreTests/MaskSpanTests.swift:44` |
 | `Masker.flagged` | `flagged` blank and faint readings, gap pairs | `Tests/CheapshotCoreTests/MaskSpanTests.swift:73`, `:242` |
 | `Masker.flagged` | `flagged` span attribution, placeholder rule and backstop | `Tests/CheapshotCoreTests/MaskSpanTests.swift:321`, `:355` |
-| `Masker.flagged` | `flagged` low-confidence and unread boxes | `Tests/CheapshotCoreTests/MaskRereadTests.swift:843` |
+| `Masker.flagged` | `flagged` low-confidence and unread boxes | `Tests/CheapshotCoreTests/MaskRereadTests.swift:1091` |
 | `Masker.isBlank` | `isBlank` | `Tests/CheapshotCoreTests/MaskSpanTests.swift:95` |
 | `Masker.spanLines` | `spanLines` same line count | `Tests/CheapshotCoreTests/MaskSpanTests.swift:286` |
 | `Masker.spanLines` | `spanLines` longest common subsequence, both directions | `Tests/CheapshotCoreTests/MaskSpanTests.swift:287`, `:296` |
