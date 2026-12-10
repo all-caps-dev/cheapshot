@@ -58,7 +58,9 @@ fi
 status=0; executed=0
 : >"$log"
 while read -r filter; do
-  swift test --filter "$filter" >"$log.batch" 2>&1
+  # stdin from /dev/null: the loop reads the plan from stdin, and a child that read it would
+  # swallow the later batches.
+  swift test --filter "$filter" </dev/null >"$log.batch" 2>&1
   s=$?
   [ "$status" -ne 0 ] || status=$s
   cat "$log.batch"
