@@ -1,0 +1,23 @@
+{
+  "cheapshot": {
+    "PreToolUse": [
+      {
+        "matcher": "^(read_file|view_file)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh ./scripts/cheapshot-read-agy.sh",
+            "timeout": 120
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "sh ./scripts/cheapshot-warm-agy.sh",
+        "timeout": 10
+      }
+    ]
+  }
+}
