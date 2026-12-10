@@ -205,5 +205,21 @@ final class ImageLoaderTests: XCTestCase {
         // mask and allow decode through ImageIO only, so they still refuse an SVG, as before.
         XCTAssertNil(ImageLoader.decodeFile(path: svg.path))
     }
+
+    func testDecodeFileRefusesARealPDFUnderAnImageName() throws {
+        // `mask`'s PDF guard reads names only, so a PDF with no `.pdf` name anywhere (renamed,
+        // hardlinked, or behind a link to an extensionless file) reaches decodeFile. ImageIO types
+        // it as com.adobe.pdf and returns no image, so mask fails closed. This pins that backstop
+        // with a real one-page PDF; if a later macOS starts rendering page 1, this fails first.
+        let pdf = try PDFFixtures.cardPage(in: tmp).data
+        // A real, renderable PDF, so a nil below is ImageIO refusing it, not a broken fixture.
+        let doc = try XCTUnwrap(CGDataProvider(data: pdf as CFData).flatMap(CGPDFDocument.init))
+        XCTAssertEqual(doc.numberOfPages, 1)
+        for name in ["shot.png", "shot.jpg", "shot"] {
+            let url = tmp.appendingPathComponent(name)
+            try pdf.write(to: url)
+            XCTAssertNil(ImageLoader.decodeFile(path: url.path), "\(name): a real PDF decoded as an image")
+        }
+    }
     #endif
 }
