@@ -15,9 +15,9 @@ const fakeBin = path.resolve(here, "..", "..", "test", "fake-bin");
 
 type ToolResult = { content: Array<{ type: string; text?: string }>; structuredContent?: Record<string, unknown>; isError?: boolean };
 
-async function connected(): Promise<Client> {
+async function connected(env?: NodeJS.ProcessEnv): Promise<Client> {
   const [ct, st] = InMemoryTransport.createLinkedPair();
-  const server = createServer();
+  const server = createServer(env);
   await server.connect(st);
   const client = new Client({ name: "test", version: "0" });
   await client.connect(ct);
@@ -58,6 +58,20 @@ test("every tool carries the four read-only annotations", async () => {
       idempotentHint: t.name === "cheapshot_ledger",
       openWorldHint: false,
     }, `${t.name} annotations`);
+  }
+});
+
+// With raw enabled the approval prompt is where a person sees raw: true, so the two reading tools
+// drop their annotations (a host then prompts as before) and only cheapshot_ledger keeps them.
+test("raw enabled: the reading tools carry no annotations", async () => {
+  const c = await connected({ ...process.env, CHEAPSHOT_ALLOW_RAW: "1" });
+  const tools = (await c.listTools()).tools;
+  for (const t of tools) {
+    if (t.name === "cheapshot_ledger") {
+      assert.equal(t.annotations?.readOnlyHint, true, "ledger keeps readOnlyHint");
+    } else {
+      assert.equal(t.annotations, undefined, `${t.name} has no annotations with raw enabled`);
+    }
   }
 });
 
