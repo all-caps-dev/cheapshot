@@ -96,8 +96,8 @@ was found but OCR was retried, the redacted text is still returned, with a note
 that some lines may be missing.
 
 The hook names `cheapshot mask` only when the binary is 0.6.1 or later (every
-release since 0.6.5), read from the `version` in its `--json` output. Below that, or
-when the version is missing or not a plain `X.Y.Z`, it tells you to run
+tagged release from 0.6.5 on), read from the `version` in its `--json` output. Below that, or
+when the version is missing or not `X.Y.Z` (a `+<sha>.<date>` build suffix is fine), it tells you to run
 `brew upgrade all-caps-dev/tap/cheapshot` before asking for a masked copy, and
 still offers `cheapshot allow`. It also refuses the allow entry a mask run
 writes when `cheapshot --version` on the hook's `PATH` is below 0.6.1, so a

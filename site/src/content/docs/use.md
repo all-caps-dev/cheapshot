@@ -30,8 +30,8 @@ cheapshot --ledger --days 7        # savings for the last week
 [Claude Code](/cheapshot/claude-code/) plugin's hook for five minutes.
 
 Exit codes: 0 ok, 1 an input failed (its `--json` entry carries `"error"`), 2 usage error,
-3 a `--clipboard` read that stayed blank (see [Clipboard](#clipboard)), a copy `cheapshot redact`
-refused, or a failed `cheapshot warm`.
+3 a `--clipboard` read that stayed blank (see [Clipboard](#clipboard)), a `--clipboard-out` masked
+copy OCR could not prove safe, a copy `cheapshot redact` refused, or a failed `cheapshot warm`.
 
 Screenshots of code keep their shape: lines in a fixed-width font are wrapped in a code fence
 and their indentation is rebuilt from the bounding boxes, and those regions are recognized with
@@ -68,7 +68,7 @@ text (for HTML and XML with an escape only, the source with its references
 decoded); otherwise it is the source, redacted as before. Stdin (`--text -`)
 has no name and reads as plain text. `--no-text-files`
 sends text names to the image decoder as well (cheapshot-mcp passes it, so its
-tool reads images and PDFs only). `--clipboard` keeps its own reader. `cheapshot --ledger [--json] [--migrate] [--days <n>]` reports instead of
+tool reads images and PDFs only). `--clipboard` keeps its own reader. `cheapshot --ledger [--json] [--migrate] [--days <n>] [--by-mode] [--by-session]` reports instead of
 reading anything. `cheapshot --clipboard` reads what you copied
 (below), and `cheapshot --list-rules` lists the built-in rules.
 
@@ -173,7 +173,8 @@ Image results can also carry four more fields:
   printed the unbanded page instead. Newer than the other three: a result
   without it comes from an older binary.
 
-Check for the fields, not the version number. An image
+Check for the fields, not the version number. A binary built with `make build`
+reports `0.7.0+<sha>.<date>`. An image
 result with empty `text` and no `ocr_status` comes from a binary that cannot
 say whether OCR failed: treat it like `empty` with `retried` true. The Claude
 Code hook does the same.
@@ -258,9 +259,10 @@ the rules file's preset or switches say. It does not take PDFs.
   folder, owned by another user, or not mode 0700. The error gives the `chmod`
   that fixes it.
 - Mask refuses to write a copy or add an allow entry when a screenshot-like
-  image reads blank, even after the cold start retry. It exits non-zero (with
-  the usual `--json` error object) unless OCR status is `ok`. A blank photo or
-  small image is still copied.
+  image, or one OCR had to retry, reads blank with nothing to
+  paint, or when the read is `thin`. It exits 1 with the usual `--json` error
+  object. A blank photo or small image that read on the first try is still
+  copied.
 
 `cheapshot mask` paints every line a hit touches, including a custom rule
 whose match spans three or more lines, a rule that names a blank line, and a
