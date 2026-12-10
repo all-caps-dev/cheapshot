@@ -13,7 +13,8 @@ final class AllowFailurePathTests: XCTestCase {
     var tmp: URL!
 
     override func setUpWithError() throws {
-        VisionWarmUp.ensure()  // same warm-up the other CLI suites use before real reads (CHE-361)
+        // No VisionWarmUp: allow goes through Masker.strippedPNG (ImageIO only) or fails first,
+        // so no test here reads with Vision.
         tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("cheapshot-allowfail-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
     }
@@ -81,8 +82,8 @@ final class AllowFailurePathTests: XCTestCase {
     }
 
     /// Row 30: a valid PNG whose path holds a tab still gets its stripped copy written, then
-    /// the entry is refused by the control-character check, which removes the copy: exit 1 and an
-    /// empty cheapshot-allowed folder.
+    /// the entry is refused by the control-character check, which removes the copy: exit 1, an
+    /// empty cheapshot-allowed folder and no cheapshot-allow file.
     func testTabInPngPathExitsOneAndLeavesNoCopy() async throws {
         let png = try makePNG(named: "shot\t1.png")
         let r = await run(["allow", png.path], env: ["TMPDIR": tmp.path])
@@ -92,5 +93,7 @@ final class AllowFailurePathTests: XCTestCase {
         let folder = tmp.appendingPathComponent("cheapshot-allowed")
         let names = try XCTUnwrap(FileManager.default.contentsOfDirectory(atPath: folder.path))
         XCTAssertTrue(names.isEmpty, "the refused allow must leave no copy behind: \(names)")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("cheapshot-allow").path),
+                       "a refused image entry must not create the allow file")
     }
 }
