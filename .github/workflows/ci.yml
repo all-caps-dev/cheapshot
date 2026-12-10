@@ -321,6 +321,8 @@ jobs:
         run: scripts/check-no-canimport-appkit.sh
       - name: README check
         run: scripts/check-readme.sh
+      - name: Codex page check
+        run: scripts/check-codex-doc.sh
       - name: docling-save check
         run: scripts/check-docling-save.sh
       # CHE-390: two PRs can each add the same golden case number and both stay green, since

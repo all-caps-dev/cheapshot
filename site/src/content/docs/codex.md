@@ -15,14 +15,15 @@ anything that arrives as an attachment is pixels by the time it reaches the
 model.
 
 - A screenshot pasted into the chat. Codex sends it as an image before any tool
-  runs, so give it a path instead, or run `cheapshot --clipboard | pbcopy` and
-  paste the text.
+  runs, so give it a path instead, or run `cheapshot --clipboard --clipboard-out`
+  and paste the redacted text.
 - `codex -i` (the `--image` flag), which attaches an image to a prompt the same
   way.
 - Drag and drop into the ChatGPT desktop app, which attaches the image as
   pixels.
-- Cloud chat mode. It runs on OpenAI's machines, which have no cheapshot binary
-  and no local files, so an image is read there, not here.
+- Codex cloud tasks and the ChatGPT app's regular (cloud) chat. They run on
+  OpenAI's machines, which have no cheapshot binary and no local files, so an
+  image is read there, not here.
 - macOS privacy prompts. The first read of a folder such as Desktop or Documents
   can bring a system prompt for the app that started the server. Approve it for
   Codex or ChatGPT, or point `newest` at a folder the app can already read. A
@@ -54,7 +55,7 @@ view_image = false
 - `view_image = false` is the setting that keeps pixels out. With it Codex
   cannot read an image file as an image, so a model handed a path calls
   `cheapshot_ocr` and gets redacted text. This is the real guarantee.
-- A hook that rewrites image reads is only a convenience on top of it: Codex
+- A hook on image reads is only a convenience on top of it: Codex
   skips a hook it does not trust without saying so, and a plugin update
   untrusts it again. The setting above still holds when that happens.
 
@@ -112,10 +113,11 @@ redaction limits and the `mask` step.
 
 ## Approval
 
-`cheapshot_ocr` and `cheapshot_video` are marked read-only (`readOnlyHint`) in
-cheapshot-mcp 0.1.6, and each one appends a line to the
-[ledger](/cheapshot/ledger/) when it runs. In Codex's default auto mode a tool
-with `readOnlyHint` needs no approval, so there is no approval setting to add:
-do not add an `"approve"` entry for them.
+All three tools are marked read-only (`readOnlyHint`) in cheapshot-mcp 0.1.6;
+`cheapshot_ocr` and `cheapshot_video` still append a line to the
+[ledger](/cheapshot/ledger/) when they run. In Codex's default `auto` approval
+mode a tool with `readOnlyHint` needs no approval, so there is no approval
+setting to add. Leave `default_tools_approval_mode` unset: `"approve"` would
+skip the prompt for every tool on the server, not only these.
 
 Checked against Codex rust-v0.175.0 source on 2026-12-09, not yet run on Codex.
