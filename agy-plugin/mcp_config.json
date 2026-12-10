@@ -2,7 +2,7 @@
   "mcpServers": {
     "ocr": {
       "command": "npx",
-      "args": ["-y", "cheapshot-mcp@0.1.5"],
+      "args": ["-y", "cheapshot-mcp@0.1.6"],
       "timeoutSeconds": 600,
       "tools": {
         "cheapshot_ocr": { "eager": true },
