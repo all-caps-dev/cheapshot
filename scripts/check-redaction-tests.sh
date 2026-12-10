@@ -38,8 +38,10 @@ else
   [ "$s" -eq 0 ] || { cat "$log.list"; echo "FAIL: swift test list exited $s"; exit 1; }
   # Each plan line is "<characters> <Suite|Suite|...>". A floor suite missing from the list still
   # gets a batch (cost 0), runs 0 tests and fails its floor below, as when one filter ran them all.
-  plan=$(printf '%s\n' "$floors" | awk -v budget="$budget" -v list="$log.list" '
-    BEGIN { while ((getline l < list) > 0) { sub(/\r$/, "", l); if (l ~ /^CheapshotPortableTests\.[A-Za-z0-9_]+\//) names[++n] = l } }
+  # The list path goes through the environment: awk -v would turn the backslashes of a Windows
+  # TMPDIR (D:\a\_temp) into escape sequences.
+  plan=$(printf '%s\n' "$floors" | LIST="$log.list" awk -v budget="$budget" '
+    BEGIN { list = ENVIRON["LIST"]; while ((getline l < list) > 0) { sub(/\r$/, "", l); if (l ~ /^CheapshotPortableTests\.[A-Za-z0-9_]+\//) names[++n] = l } }
     # The same unanchored regex the batch filter uses, so a name it over-matches is counted too.
     function cost(s,   i, c) { c = 0; for (i = 1; i <= n; i++) if (names[i] ~ ("CheapshotPortableTests.(" s ")")) c += length(names[i]) + 1; return c }
     NF { c = cost($1)

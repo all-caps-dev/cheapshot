@@ -94,6 +94,8 @@ make_list() {
 }
 
 fail=0
+# Settings the cases below set for themselves: one left in the caller's environment would skew them.
+unset CHEAPSHOT_REDACTION_BATCH_CHARS STUB_LIST_EXIT STUB_FAIL_SUITE STUB_CALLS
 # expect <pass|fail> <label> <script and its arguments, split on spaces> [exit status of swift]
 # $list, when set, is the stub's swift test list output (the redaction gate's cases).
 expect() {
