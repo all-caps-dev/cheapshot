@@ -237,10 +237,11 @@ fail_closed "dash path, binary without --" "brew upgrade all-caps-dev/tap/cheaps
 
 # 10. A failing binary: error, garbage, empty, wrong shape. All denied, user told how to fix it.
 fresh
-input /tmp/shot.png > "$TMPDIR/in"; run FAKE_EXIT=1 FAKE_STDERR='cheapshot: boom AKIAABCDEFGHIJKLMNOP' 
+fakekey="AKIA""ABCDEFGHIJKLMNOP" # split so secret scanners skip the fixture, as in plugin/tests/test-hook.sh
+input /tmp/shot.png > "$TMPDIR/in"; run FAKE_EXIT=1 FAKE_STDERR="cheapshot: boom $fakekey" 
 fail_closed "binary error" "brew reinstall all-caps-dev/tap/cheapshot"
 has_msg "binary error" "Its error: cheapshot: boom [AWS_KEY]."
-case "$(msg)" in *AKIAABCDEFGHIJKLMNOP*) fail "binary error: the error line was shown unredacted" ;; *) pass "binary error: the error line is redacted" ;; esac
+case "$(msg)" in *"$fakekey"*) fail "binary error: the error line was shown unredacted" ;; *) pass "binary error: the error line is redacted" ;; esac
 fresh
 input /tmp/shot.png > "$TMPDIR/in"; run FAKE_EXIT=1 FAKE_STDERR='cheapshot: boom' FAKE_TEXT_EXIT=1 
 fail_closed "binary error, redaction run fails" "could not be redacted"

@@ -2,7 +2,7 @@
 
 `scripts/check-codex-plugin.sh` proves the manifests parse and that every reply the hook prints meets Codex's output contract (the schema vendored from openai/codex rust-v0.175.0 plus the parser rules in `codex-plugin/tests/schema/SOURCE.md`). It cannot prove what Codex itself does with the plugin. These five checks need a Mac with cheapshot and Codex installed. Record the Codex version, the date (UTC) and the result of each one in the PR that next touches `codex-plugin/`.
 
-Use a test image that holds a fake secret, for example a screenshot of the text `key AKIAABCDEFGHIJKLMNOP` saved as `~/Desktop/fake-key.png`.
+Use a test image that holds a fake secret, for example a screenshot of the text `key AKIA` followed by 16 capital letters, such as `ABCDEFGHIJKLMNOP`, on one line, saved as `~/Desktop/fake-key.png`.
 
 Checks 1 and 2 test the hook, so the model must have no other way to read the image. With the MCP server on, the model calls `cheapshot_ocr` and never calls `view_image`, so the hook never runs and a pass proves nothing about it (seen in the first live run, 2026-12-10). Before checks 1 and 2:
 
