@@ -48,7 +48,7 @@ test("lists the three tools and the ledger resource", async () => {
 // must carry all four hints with these exact values; a new tool without annotations fails here.
 // Only cheapshot_ledger is idempotent: the reading tools write one ledger line per call.
 test("every tool carries the four read-only annotations", async () => {
-  const c = await connected();
+  const c = await connected({ ...process.env, CHEAPSHOT_ALLOW_RAW: undefined });
   const tools = (await c.listTools()).tools;
   assert.ok(tools.length >= 3);
   for (const t of tools) {
@@ -393,6 +393,27 @@ test("cheapshot_ocr and cheapshot_video: raw without the opt-in is refused befor
     assert.equal(fs.existsSync(log), false, "the binary was called");
   } finally {
     delete process.env.FAKE_LOG;
+  }
+});
+
+// The annotations and the raw gate come from one snapshot taken when the server is built: a server
+// built without the opt-in (so it advertises readOnlyHint) refuses raw even if process.env gains it.
+test("cheapshot_ocr and cheapshot_video: raw stays refused when the opt-in appears after start", async () => {
+  const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "cheapshot-mcp-")), "argv.log");
+  process.env.FAKE_LOG = log;
+  delete process.env.CHEAPSHOT_ALLOW_RAW;
+  try {
+    const c = await connected();
+    assert.equal((await c.listTools()).tools.find((t) => t.name === "cheapshot_ocr")?.annotations?.readOnlyHint, true);
+    process.env.CHEAPSHOT_ALLOW_RAW = "1";
+    const o = (await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/shot.png"], raw: true } })) as ToolResult;
+    assert.equal(o.isError, true);
+    const v = (await c.callTool({ name: "cheapshot_video", arguments: { path: "/tmp/screen.mp4", raw: true } })) as ToolResult;
+    assert.equal(v.isError, true);
+    assert.equal(fs.existsSync(log), false, "the binary was called");
+  } finally {
+    delete process.env.FAKE_LOG;
+    delete process.env.CHEAPSHOT_ALLOW_RAW;
   }
 });
 
