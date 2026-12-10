@@ -45,11 +45,45 @@ the pixels through, with `mode` set to `passthrough` and a reason, never a path:
 {"image_tokens":0,"inputs":1,"mode":"passthrough","passthrough_reason":"allow","redactions":0,"saved":0,"text_tokens":0,"ts":"2026-11-20T00:00:00Z"}
 ```
 
-`passthrough_reason` is one of `allow`, `passthrough_env`, `error`, `over_cap`
-or `no_text`. These lines stay out of the savings and the `--by-mode` split.
+`passthrough_reason` is one of `allow`, `passthrough_env`, `error`, `over_cap`,
+`no_text` or `masked`. `masked` means the model was shown a masked copy of an
+image (`#pixels`): the pixels it saw are that copy's, with risky text painted
+over, not the original's. These lines stay out of the savings and the
+`--by-mode` and `--by-session` splits.
 `--ledger` counts them as `passthroughs`, counts raw runs as `raw runs`, and
 prints both when either is not zero; `--json` always carries `raw_runs` and
 `passthroughs`.
+
+The masked lines are also counted on their own. `--ledger` adds a
+`masked images sent` row when there is at least one, and `--json` always
+carries `masked_images` (0 when there is none). They are counted inside
+`passthroughs` too, and add nothing to `saved`, `saved_real`,
+`saved_alongside`, either percent, `runs` or the token totals: a masked view
+sends pixels, so it saves nothing.
+
+```
+  raw runs       0
+  passthroughs   3
+  masked images sent  2  (pixels sent, not in saved)
+```
+
+The hook writes a pass-through line with `--note-passthrough`, which is
+plumbing for hooks and not in `--help`:
+
+```bash
+cheapshot --note-passthrough <reason> [--via <how>] [--session <id>]
+```
+
+The reason comes first; any other reason is a usage error (exit 2), and so is
+anything after it except `--via` and `--session`, so a path never reaches the
+ledger. `--via` takes the same values as on a run (see
+[below](#how-the-run-was-asked-for---via)) and `--session` the same opaque id
+(see [by session](#splitting-the-total-by-session-and-by-model)); each adds its
+key to the line, as on a run. Both are optional, so a hook that calls
+`cheapshot --note-passthrough allow` as before writes the same line as before.
+A binary from before `masked` refuses it with the five-reason message, and one
+from before the flags refuses `--via` and `--session` after the reason; both
+exit 2 and write nothing.
 
 ## Text with a known source (`--cost-of`)
 
