@@ -128,7 +128,10 @@ public enum RuleFile {
         if let dict = top as? [String: Any] {
             for key in dict.keys.sorted() where !knownKeys.contains(key) {
                 let hint = knownKeys.first { $0 == key.lowercased() }.map { " (did you mean \"\($0)\"?)" } ?? ""
-                try soft("unknown top-level key \"\(key)\"\(hint) (known keys: \(knownKeys.joined(separator: ", ")))", instead: "ignoring it")
+                // The key comes from the file: escape it to ASCII so a newline or U+2028 in it
+                // cannot split stderr into a line the file chose (CHE-486 review).
+                let shown = key.unicodeScalars.map { $0.escaped(asASCII: true) }.joined()
+                try soft("unknown top-level key \"\(shown)\"\(hint) (known keys: \(knownKeys.joined(separator: ", ")))", instead: "ignoring it")
                 ignoredKeys.append(key)
             }
         }

@@ -82,6 +82,18 @@ final class RuleFileLoadTests: XCTestCase {
         XCTAssertEqual(warnings.count, 2)
     }
 
+    /// A key with a newline or U+2028 in it is escaped in the warning, so it cannot split stderr.
+    func testIgnoredKeyWarningIsOneLine() throws {
+        let url = try write("split.json", #"{"version": 2, "x\ncheapshot: rule y\u2028z": []}"#)
+        var warnings: [String] = []
+        let c = try RuleFile.loadContents(url, strict: false) { warnings.append($0) }
+        XCTAssertEqual(c.ignoredKeys, ["x\ncheapshot: rule y\u{2028}z"])
+        XCTAssertEqual(warnings.count, 1)
+        XCTAssertFalse(warnings[0].contains("\n"), warnings[0])
+        XCTAssertFalse(warnings[0].contains("\u{2028}"), warnings[0])
+        XCTAssertTrue(warnings[0].contains(#"x\ncheapshot: rule y\u{2028}z"#), warnings[0])
+    }
+
     /// A named file (strict) still throws on the same file, so it never gets as far as recording.
     func testStrictLoadStillThrowsOnUnknownKey() throws {
         let url = try write("typo.json", #"{"version": 2, "Rules": []}"#)
