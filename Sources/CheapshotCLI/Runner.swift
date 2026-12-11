@@ -22,6 +22,12 @@ public enum CLI {
         case .notePassthrough(let reason):
             record(.passthrough(reason: reason), opts, io)
             return 0
+        // #pixels (PR 2). Neither loads the rules here: a redeem masks nothing, and
+        // prompt-pixels loads them itself only when it has an image to mask, so a broken rules
+        // file still gets its JSON answer (PromptPixels.swift).
+        case .redeem(let path): return PromptPixels.redeem(path: path, opts, io: io)
+        case .promptPixels(let cwd, let tool):
+            return PromptPixels.run(cwd: cwd, tool: tool, session: opts.session, io: io)
         default: break
         }
 
@@ -39,7 +45,8 @@ public enum CLI {
         }
 
         switch opts.command {
-        case .help, .version, .ledger, .allow, .notePassthrough, .listRules: preconditionFailure("handled above")
+        case .help, .version, .ledger, .allow, .notePassthrough, .listRules, .redeem, .promptPixels:
+            preconditionFailure("handled above")
         case .mask(let path, let out): return runMask(opts, path: path, out: out, redactor: redactor ?? Redactor(), io: io)
         case .text(let path): return runText(opts, path: path, redactor: redactor, io: io)
         case .video(let path): return await runVideo(opts, path: path, redactor: redactor, io: io)
@@ -109,6 +116,8 @@ public enum CLI {
     static func togglePolicy(_ opts: Options) -> RuleTogglePolicy {
         if opts.allRules { return .allRules }
         if case .mask = opts.command { return .allRules }
+        // prompt-pixels makes the same masked copies for an agent, so the same rule applies.
+        if case .promptPixels = opts.command { return .allRules }
         return defaultTogglePolicy
     }
 
@@ -527,56 +536,80 @@ public enum CLI {
         return dir.appendingPathComponent("\(safe)-\(tag)-\(f.string(from: Date()))-\(rand).png")
     }
 
+    /// Why a masked copy could not be made: the message `mask` prints after "cheapshot: ".
+    struct MaskFailure: Error, Equatable { let message: String }
+
+    /// The first half of `mask`, shared with `prompt-pixels`: the file checks, the decode and the
+    /// mask itself. Writes nothing, so a caller decides where the copy goes and what it unlocks.
+    static func computeMask(path: String, redactor: Redactor, minConfidence: Float) -> Result<MaskResult, MaskFailure> {
+        guard FileManager.default.fileExists(atPath: path) else { return .failure(MaskFailure(message: "no such file \(path)")) }
+        // A link is typed by what it points at (CHE-253's rule, shared with the read path), so
+        // `shot.png -> doc.pdf` is a PDF; the path's own `.pdf` name is refused too.
+        guard (path as NSString).pathExtension.lowercased() != "pdf", Pipeline.kind(ofPath: path) != .pdf else {
+            return .failure(MaskFailure(message: "mask works on images, not PDFs: \(path)"))
+        }
+        do {
+            // The read path's decode (CHE-65), so mask reads the pixels a plain read would.
+            guard let image = ImageLoader.decodeFile(path: path)?.image else {
+                return .failure(MaskFailure(message: "cannot read image \(path)"))
+            }
+            return .success(try maskForFile(image, redactor, minConfidence))
+        } catch { return .failure(MaskFailure(message: "\(error)")) }
+    }
+
+    /// The second half of `mask`, shared with `prompt-pixels`: writes the PNG `encode` returns to
+    /// `dest` (mode 0600, never over an existing file or through a symlink) and returns its
+    /// SHA-256. With `explicitOut` false, `dest` is in the default folder, which is checked and
+    /// swept first. It writes no allow entry and no ticket: each caller adds its own.
+    static func writeMaskedCopy(_ encode: () throws -> Data, to dest: URL, explicitOut: Bool) -> Result<String, MaskFailure> {
+        // CS-18: the default folder's stale copies go before a new one lands. Only that folder
+        // is ever swept; an explicit --out directory is the caller's, and is left alone.
+        // ensurePrivateDir first: a symlink planted at $TMPDIR/cheapshot-masked (or a folder
+        // another user owns) is refused, so the sweep can never list and delete files elsewhere.
+        let dir = dest.deletingLastPathComponent()
+        if !explicitOut {
+            // ensurePrivateDir makes only the last folder; a missing $TMPDIR is created first, as
+            // the old createDirectory(withIntermediateDirectories:) call did.
+            try? FileManager.default.createDirectory(at: dir.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if let why = ensurePrivateDir(dir) { return .failure(MaskFailure(message: why)) }
+            sweepStale(in: dir, olderThan: maskSweepAge)
+        }
+        do {
+            if explicitOut {
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
+                                                        attributes: [.posixPermissions: 0o700])
+            }
+            let png = try encode()
+            // writePrivateFile: mode 0600, O_EXCL refuses an existing file (the source, or
+            // anything already at --out) and O_NOFOLLOW a symlink, so nothing is overwritten.
+            if let why = writePrivateFile(png, to: dest) {
+                return .failure(MaskFailure(message: "cannot write \(dest.path): \(why)"))
+            }
+            return .success(SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined())
+        } catch { return .failure(MaskFailure(message: "cannot write \(dest.path): \(error.localizedDescription)")) }
+    }
+
     static func runMask(_ opts: Options, path: String, out: String?, redactor: Redactor, io: CLIIO) -> Int32 {
         func fail(_ message: String) -> Int32 {
             if opts.json { _ = emit(["version": cheapshotVersion, "file": path, "error": message], io) }
             io.err("cheapshot: \(message)\n")
             return 1
         }
-        guard FileManager.default.fileExists(atPath: path) else { return fail("no such file \(path)") }
-        // A link is typed by what it points at (CHE-253's rule, shared with the read path), so
-        // `shot.png -> doc.pdf` is a PDF; the path's own `.pdf` name is refused too.
-        guard (path as NSString).pathExtension.lowercased() != "pdf", Pipeline.kind(ofPath: path) != .pdf else {
-            return fail("mask works on images, not PDFs: \(path)")
-        }
-
         let result: MaskResult
-        do {
-            // The read path's decode (CHE-65), so mask reads the pixels a plain read would.
-            guard let image = ImageLoader.decodeFile(path: path)?.image else { return fail("cannot read image \(path)") }
-            result = try maskForFile(image, redactor, opts.minConfidence)
-        } catch { return fail("\(error)") }
+        switch computeMask(path: path, redactor: redactor, minConfidence: opts.minConfidence) {
+        case .success(let r): result = r
+        case .failure(let f): return fail(f.message)
+        }
 
         let dest = out.map { URL(fileURLWithPath: absolutePath($0)) } ?? defaultMaskURL(for: path, io)
         guard dest.standardizedFileURL.path != URL(fileURLWithPath: absolutePath(path)).standardizedFileURL.path else {
             return fail("--out is the source image; mask never overwrites it")
         }
-        // CS-18: the default folder's stale copies go before a new one lands. Only that folder
-        // is ever swept; an explicit --out directory is the caller's, and is left alone.
-        // ensurePrivateDir first: a symlink planted at $TMPDIR/cheapshot-masked (or a folder
-        // another user owns) is refused, so the sweep can never list and delete files elsewhere.
-        let dir = dest.deletingLastPathComponent()
-        if out == nil {
-            // ensurePrivateDir makes only the last folder; a missing $TMPDIR is created first, as
-            // the old createDirectory(withIntermediateDirectories:) call did.
-            try? FileManager.default.createDirectory(at: dir.deletingLastPathComponent(), withIntermediateDirectories: true)
-            if let why = ensurePrivateDir(dir) { return fail(why) }
-            sweepStale(in: dir, olderThan: maskSweepAge)
-        }
         let digest: String
-        do {
-            if out != nil {
-                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
-                                                        attributes: [.posixPermissions: 0o700])
-            }
-            let png = try Masker.pngData(result.image)
-            // writePrivateFile: mode 0600, O_EXCL refuses an existing file (the source, or
-            // anything already at --out) and O_NOFOLLOW a symlink, so nothing is overwritten.
-            if let why = writePrivateFile(png, to: dest) {
-                return fail("cannot write \(dest.path): \(why)")
-            }
-            digest = SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined()
-        } catch { return fail("cannot write \(dest.path): \(error.localizedDescription)") }
+        switch writeMaskedCopy({ try Masker.pngData(result.image) }, to: dest, explicitOut: out != nil) {
+        case .success(let d): digest = d
+        case .failure(let f): return fail(f.message)
+        }
 
         // The same one-shot, five-minute entry `cheapshot allow` writes, for the masked copy only.
         // If the allow line cannot be written, remove the copy so no orphan is left behind, and
@@ -585,6 +618,7 @@ public enum CLI {
             try? FileManager.default.removeItem(at: dest)
             return fail("could not allow the masked copy; removed \(dest.path)")
         }
+        writeTerminalTicket(original: path, copy: dest.path, io: io)
 
         let redacted = result.boxes.filter { $0.reason == .redacted }.count
         let low = result.boxes.count - redacted
@@ -604,6 +638,24 @@ public enum CLI {
             io.out("cheapshot: allowed the masked copy for 5 minutes; Read the path above. Text Vision did not see is not masked.\n")
         }
         return 0
+    }
+
+    /// `#pixels` (PR 2): a person who runs `cheapshot mask` in a foreground terminal (the test
+    /// `allow` uses) gets a one-time ticket for the copy too, with no session, so a view hook can
+    /// show it once. An agent's shell is not a foreground terminal and gets none. Off with
+    /// CHEAPSHOT_NO_PIXELS=1. A ticket that cannot be written never fails the mask: stderr only.
+    static func writeTerminalTicket(original: String, copy: String, io: CLIIO) {
+        guard io.isInteractive, io.environment[PixelsPrompt.offSwitch] != "1" else { return }
+        do {
+            // The original as given: the store resolves it against the cwd with PixelsPaths, the
+            // same lexical way the #pixels prompt finder and the redeem do. absolutePath would
+            // run NSString.standardizingPath, which drops a leading /private, so a ticket for
+            // /private/tmp/x.png would never match a redeem of that same path.
+            try PixelsTicketStore(environment: io.environment, home: io.home)
+                .write(original: original, copy: copy)
+        } catch {
+            io.err("cheapshot: mask: no #pixels ticket was written (\(PromptPixels.describe(error))); the masked copy is still allowed\n")
+        }
     }
 
     // MARK: - --text
