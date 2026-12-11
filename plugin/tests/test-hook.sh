@@ -381,6 +381,58 @@ fresh
 dec=$(input /tmp/report.pdf 3-5 | run_hook 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision')
 [ "$dec" = deny ] && pass "pdf with pages is denied" || fail "pdf with pages is denied"
 grep -q -- '--pages 3-5 /tmp/report.pdf' "$FAKE_LOG" && pass "pages forwarded as --pages" || fail "pages forwarded: $(cat "$FAKE_LOG")"
+# 7a. CHE-484: pages is checked as cheapshot-mcp's parsePages does (N or N-M, N >= 1, M >= N)
+# before it reaches the command line. The binary reads -h, --help or --version anywhere before
+# "--", so pages "-h" ran help, the hook saw non-JSON, and failed() passed the PDF as pixels
+# outside strict mode. A bad value is denied in every mode and the binary never runs.
+# '1-5\n' and '\n' are JSON escapes (a trailing or lone newline), checked on the raw value
+# because $(...) would strip them (Neon review N1-2).
+for p in -h --help --version -1 --raw 0 0-3 5-3 1- -5 1--2 1,3 'a' '1 ' ' 1' '1-5-7' '99999999999999999999' '1-5\n' '\n' '\u0000' '1\u0000'; do
+  for s in '' 1; do
+    fresh
+    o=$(input /tmp/report.pdf "$p" | CHEAPSHOT_STRICT=$s run_hook 2>/dev/null)
+    denied "pages '$p' (strict='$s')"
+    [ ! -s "$FAKE_LOG" ] && pass "pages '$p' (strict='$s'): binary never runs" || fail "pages '$p' (strict='$s'): binary never runs: $(cat "$FAKE_LOG")"
+    case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in
+      *'pages: "1-5"'*) pass "pages '$p' (strict='$s'): reason asks for a page range" ;;
+      *) fail "pages '$p' (strict='$s'): reason asks for a page range: $o" ;;
+    esac
+  done
+done
+# The same check holds on an image name: pages "-h" there was a help run too.
+fresh
+o=$(input /tmp/shot.png -h | run_hook 2>/dev/null)
+denied "pages '-h' on a png"
+[ ! -s "$FAKE_LOG" ] && pass "pages '-h' on a png: binary never runs" || fail "pages '-h' on a png: binary never runs: $(cat "$FAKE_LOG")"
+# Valid ranges still reach the binary as --pages.
+for p in 3 1-1 2-20 07-09; do
+  fresh
+  o=$(input /tmp/report.pdf "$p" | run_hook 2>/dev/null)
+  case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in
+    *"Quarterly notes"*) pass "pages '$p' reads the PDF" ;;
+    *) fail "pages '$p' reads the PDF: $o" ;;
+  esac
+  grep -q -- "--pages $p /tmp/report.pdf" "$FAKE_LOG" && pass "pages '$p' forwarded" || fail "pages '$p' forwarded: $(cat "$FAKE_LOG")"
+done
+# A JSON number is a page too (jq -r prints it bare); an empty string means no pages.
+fresh
+o=$(printf '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"/tmp/report.pdf","pages":4}}' | run_hook 2>/dev/null)
+grep -q -- '--pages 4 /tmp/report.pdf' "$FAKE_LOG" && pass "numeric pages forwarded" || fail "numeric pages forwarded: $(cat "$FAKE_LOG")"
+fresh
+o=$(printf '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"/tmp/report.pdf","pages":["-h"]}}' | run_hook 2>/dev/null)
+denied "array pages"
+[ ! -s "$FAKE_LOG" ] && pass "array pages: binary never runs" || fail "array pages: binary never runs: $(cat "$FAKE_LOG")"
+# false is not "no pages" (jq's // would read it so: Neon review N1-1), and 4.5 is not a page.
+for v in false true 4.5 -2 '{}'; do
+  fresh
+  o=$(printf '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"/tmp/report.pdf","pages":%s}}' "$v" | FAKE_PAGES=42 run_hook 2>/dev/null)
+  denied "pages $v"
+  [ ! -s "$FAKE_LOG" ] && pass "pages $v: binary never runs" || fail "pages $v: binary never runs: $(cat "$FAKE_LOG")"
+done
+# An empty string still means no pages: the page-count probe runs as before.
+fresh
+o=$(printf '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"/tmp/report.pdf","pages":""}}' | run_hook 2>/dev/null)
+grep -q -- '--no-ledger --pages 1-1 /tmp/report.pdf' "$FAKE_LOG" && pass "empty pages probes the page count" || fail "empty pages probes the page count: $(cat "$FAKE_LOG")"
 
 # 8. pdf without pages: small one is denied, big one passes through with a hint
 fresh

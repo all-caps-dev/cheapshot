@@ -981,12 +981,40 @@ warm_running() {
   { [ "$w_at" -le "$w_now" ] && [ $((w_now - w_at)) -lt "$warm_stale" ]; } 2>/dev/null || return 1
   kill -0 "$w_pid" 2>/dev/null
 }
+# CHE-484: the model's pages value goes on the command line after --pages, and the binary reads
+# -h, --help or --version anywhere before "--", so pages "-h" ran help: the hook saw non-JSON and
+# failed() passed a PDF as pixels outside strict mode. pages must be N or N-M with N >= 1 and
+# M >= N, as cheapshot-mcp's parsePages (mcp/src/args.ts) requires, or the Read is denied in every
+# mode before any binary run or warm-up wait. Leading zeros are allowed there too ("07" is 7):
+# test(1) reads them as decimal. A number too big for test(1) errors, and that denies as well.
+# The shape is checked inside jq, on the raw value (Neon review): $(...) drops trailing newlines
+# and the shell drops NUL bytes, so "1-5\n" or "\n" would be cleaned up before a shell check saw
+# them, and `// empty` would read pages: false as no pages. Only null and "" mean no pages; a
+# string or JSON number (pages: 4 is "4") of the right shape comes out as itself; anything else
+# (false, an array, a stray newline) comes out as "!", which the shell check below denies.
+pages=$(printf '%s' "$input" | jq -r '.tool_input.pages
+  | if . == null or . == "" then ""
+    elif (type == "string" or type == "number") and (tostring | test("\\A[0-9]+(-[0-9]+)?\\z")) then tostring
+    else "!" end')
+if [ -n "$pages" ]; then
+  pg_lo=${pages%%-*} pg_hi=${pages#*-}
+  pg_ok=0
+  case "$pages" in
+    *[!0-9-]*|-*|*-|*-*-*) ;;
+    *) { [ "$pg_lo" -ge 1 ] && [ "$pg_hi" -ge "$pg_lo" ]; } 2>/dev/null && pg_ok=1 ;;
+  esac
+  if [ "$pg_ok" != 1 ]; then
+    deny "pages must be N or N-M with N >= 1 and M >= N, got $(printf '%s' "$input" | jq -c '.tool_input.pages' 2>/dev/null). Read it again with a page range such as pages: \"1-5\"." \
+         "cheapshot: denied a Read of $path whose pages value is not a page range (N or N-M)."
+    exit 0
+  fi
+fi
+
 # `sleep 0.25` is not POSIX; a sleep that refuses it sleeps 1 s instead.
 while [ "$(date +%s)" -lt "$warm_until" ] && warm_running; do
   sleep 0.25 2>/dev/null || sleep 1
 done
 
-pages=$(printf '%s' "$input" | jq -r '.tool_input.pages // empty')
 if { [ -n "$pdf_name" ] || [ -n "$tgt_pdf" ]; } && [ -z "$pages" ]; then
   # Cheap probe: one page, no ledger line, just to learn the page count.
   probe=$(cs_read --json --no-ledger --pages 1-1 ${sep:+"$sep"} "$rpath")
