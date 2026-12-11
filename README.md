@@ -59,7 +59,7 @@ Custom rules and presets: see the [redaction docs](https://all-caps-dev.github.i
 
 ## Install with an agent
 
-Paste this into Claude Code, T3 Code or another coding agent:
+Paste this into Claude Code, T3 Code or another coding agent. Read the steps it follows first: [install/AGENT-INSTALL.md](install/AGENT-INSTALL.md).
 
 ```text
 Read https://github.com/all-caps-dev/cheapshot/blob/main/install/AGENT-INSTALL.md and follow it to install cheapshot on this Mac. Show me the full plan of changes and get my approval before writing anything.
