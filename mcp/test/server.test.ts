@@ -552,6 +552,43 @@ test("cheapshot_ocr: a missing explicit pdf is refused with the binary's error",
   }
 });
 
+// CHE-782: when the probe prints no JSON, its stderr is kept on the refusal, so a binary failure
+// is not hidden behind "no page count" (before, the full read ran and showed it).
+test("cheapshot_ocr: a pdf probe with no JSON keeps the probe's stderr on the refusal", async () => {
+  process.env.FAKE_RAW = "";
+  process.env.FAKE_RAW_STDERR = "cheapshot: probe broke";
+  try {
+    const c = await connected();
+    const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/report.pdf"] } })) as ToolResult;
+    assert.equal(r.isError, true);
+    assert.equal(r.content[0].text, "cheapshot printed no page count for /tmp/report.pdf\ncheapshot: probe broke");
+  } finally {
+    delete process.env.FAKE_RAW;
+    delete process.env.FAKE_RAW_STDERR;
+  }
+});
+
+// CHE-782: overCap is shared, so a newest PDF whose probe entry has no pages value is refused too.
+test("cheapshot_ocr newest: a probed pdf entry with no pages value is refused", async () => {
+  const dir = inbox({ "report.pdf": 1 });
+  const log = argvLog();
+  process.env.FAKE_LOG = log;
+  process.env.FAKE_RAW = JSON.stringify({ version: "0.7.0", results: [{ file: `${dir}/report.pdf`, text: "one page",
+    redactions: {}, image_tokens: 2200, text_tokens: 2, source: { path: `${dir}/report.pdf`, sha256: "ab12" }, pages: [] }],
+    image_tokens: 2200, text_tokens: 2 });
+  try {
+    const c = await connected();
+    const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { newest: { dir } } })) as ToolResult;
+    assert.equal(r.isError, true);
+    assert.match(r.content[0].text ?? "", /no page count for .*report\.pdf/);
+    assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"),
+      [`--json --all-rules --no-text-files --no-ledger --pages 1-1 ${dir}/report.pdf`]);
+  } finally {
+    delete process.env.FAKE_LOG;
+    delete process.env.FAKE_RAW;
+  }
+});
+
 // CHE-782: a non-PDF explicit path is never probed, so it reads as it did before.
 test("cheapshot_ocr: an explicit image path is read without a page probe", async () => {
   const log = argvLog();
