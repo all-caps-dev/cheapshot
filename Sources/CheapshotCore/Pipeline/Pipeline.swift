@@ -411,7 +411,9 @@ public enum Pipeline {
         // output may show what main's hid (`bandsShow`).
         if redaction.isRedacting, !Bands.plan(height: image.height).isEmpty {
             let main = try OCR.recognizeLayout(image: image, minConfidence: minConfidence, banded: false, budget: budget)
-            let mainRedacted = redactRows(main, with: redaction)
+            // The alternates share main's pixel space, so main's page gets the same extra hiding:
+            // a guard flip then never drops what the alternates pass hid (bot review, PR #294).
+            let mainRedacted = redactRows(main, alternates: checked.alternates, with: redaction)
             if bandsShow(main: main, mainRedacted: mainRedacted.text, banded: rendered, bandedRedacted: text,
                          redaction: redaction) {
                 rendered = main

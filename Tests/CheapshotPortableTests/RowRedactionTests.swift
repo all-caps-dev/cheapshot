@@ -358,4 +358,12 @@ final class RowRedactionTests: XCTestCase {
         XCTAssertGreaterThan(mainShown, 20, "fixture: main leaks many of these when split (\(mainShown) of \(n))")
         XCTAssertEqual(shown.count, 0, "lines that still show what the whole line hides:\n" + shown.joined(separator: "\n"))
     }
+
+    /// PR #294 bot review: a custom rule named like a builtin never joins boxes.
+    func testCustomRuleWithBuiltinNameDoesNotJoin() {
+        let custom = Rule(name: "SECRET", pattern: #"\d{4} \d{4}"#)
+        var keyed = RowRedaction.Keyed(Redactor(rules: [custom] + Rule.builtin))
+        XCTAssertEqual(keyed.redact("398 3004 1182"), "398 3004 1182")
+        XCTAssertNotEqual(keyed.redact("export API_KEY= Zq7mW2xK9pLt"), "export API_KEY= Zq7mW2xK9pLt")
+    }
 }

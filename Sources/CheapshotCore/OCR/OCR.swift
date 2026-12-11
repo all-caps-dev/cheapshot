@@ -246,6 +246,9 @@ public enum OCR {
         var probed = false
         /// CHE-816: the readings `Bands.merge` set aside on this read (every pass that ran), which
         /// the text path's redaction also reads. Empty on an unbanded read.
+        /// Kept from every attempt, a discarded cold-start pass included, and taken from the
+        /// language-corrected pass only (monospace crop re-reads set none aside). Both only add
+        /// hiding: an alternate the emitted boxes do not hold blanks its box (fails closed).
         var alternates: [OCRLine] = []
         public var status: Status { lines.isEmpty ? .empty : .ok }
 

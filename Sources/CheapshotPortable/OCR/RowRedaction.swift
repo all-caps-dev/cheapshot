@@ -151,6 +151,13 @@ public enum RowRedaction {
     /// in the page pass, as on main. Custom rules too: a user's pattern may be any shape.
     static let keyedRules: Set<String> = ["SECRET", "BEARER", "BASIC_AUTH", "OPENAI_KEY"]
 
+    /// Name and pattern of each builtin a join may read with. A custom rule can take a builtin's
+    /// name (`RuleFile` checks names only among custom entries), so a rule joins boxes only when
+    /// both its name and its pattern are the builtin's: custom rules never join boxes.
+    static let keyedBuiltins: Set<String> = Set(Rule.builtin.filter { keyedRules.contains($0.name) }.map(builtinKey))
+    static let bankBuiltins: Set<String> = Set(Rule.builtin.filter { $0.name == "BANK_ACCT" }.map(builtinKey))
+    static func builtinKey(_ r: Rule) -> String { r.name + "\u{0}" + r.pattern }
+
     /// BANK_ACCT's word cues. Its other cue, a `[ROUTING]` token, is the page pass's token in the
     /// next cell on a row of numbers far more often than a cheque line, so BANK_ACCT joins boxes
     /// only on a row that holds one of these words.
@@ -168,10 +175,10 @@ public enum RowRedaction {
         mutating func redact(_ text: String) -> String {
             let range = NSRange(text.startIndex ..< text.endIndex, in: text)
             if RowRedaction.bankCue.firstMatch(in: text, options: [], range: range) != nil {
-                if bank == nil { bank = Redactor(rules: full.rules.filter { keyedRules.contains($0.name) || $0.name == "BANK_ACCT" }) }
+                if bank == nil { bank = Redactor(rules: full.rules.filter { keyedBuiltins.contains(builtinKey($0)) || bankBuiltins.contains(builtinKey($0)) }) }
                 return bank!.redact(text).text
             }
-            if plain == nil { plain = Redactor(rules: full.rules.filter { keyedRules.contains($0.name) }) }
+            if plain == nil { plain = Redactor(rules: full.rules.filter { keyedBuiltins.contains(builtinKey($0)) }) }
             return plain!.redact(text).text
         }
     }
