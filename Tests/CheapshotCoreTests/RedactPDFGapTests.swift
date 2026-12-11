@@ -260,11 +260,13 @@ final class RedactPDFGapTests: XCTestCase {
         let data = try Self.pdf([P.normalLines + [P.keyLine()]])
         let saved = Redact.verifier
         defer { Redact.verifier = saved }
-        Redact.verifier = { _, _, _ in .undecodable }
+        var verifies = 0
+        Redact.verifier = { _, _, _ in verifies += 1; return .undecodable }
         let r = try run(data) { _ in P.textPage() }
         guard case .refused(let refusal) = r else { return XCTFail("expected refused, got \(r)") }
         XCTAssertEqual(refusal.page, 1)
         XCTAssertEqual(refusal.reason, .verifyFailed)
+        XCTAssertEqual(verifies, 1, "the refusal came from the engine's Verify, not the PDF-side checks")
     }
 
     // MARK: - Failure reasons and sentences (RedactPDF.swift:74-104)

@@ -27,11 +27,11 @@ The engine's decisions are well covered. Every `RedactOutcome` row, every verify
 
 | Area | Branches reviewed | With a test (before) | Closed by this change | Without a test (after) |
 |---|---|---|---|---|
-| `Redact.swift` | 57 | 34 | 11 | 12 |
+| `Redact.swift` | 57 | 34 | 11 | 11 |
 | `RedactPDF.swift` | 42 | 20 | 12 | 10 |
 | `RedactOCR.swift` | 4 | 4 | 0 | 0 |
 
-Of the 22 open rows, 20 are `defensive` and 2 are `none` (the infinite floor, which is also a finding below, and file growth during the read).
+Of the 21 open rows, 20 are `defensive` and 1 is `none` (file growth during the read). Row 1, the infinite floor, was closed on main by #295 (CHE-818) after this analysis.
 
 ## Covered before this change
 
@@ -118,7 +118,7 @@ Ranked: the finding first, then branches a caller could reach with an unusual fi
 
 | # | Source | Branch | Nearest test | Kind | Test idea |
 |---|---|---|---|---|---|
-| 1 | Redact.swift:640-643 | `clampedFloor(.infinity)` returns 0.3, not `maxFloor` (see Findings) | RedactEngineTests.testFloorIsClampedUpToTheDefault | none | Decide the intended value first; then one assertion |
+| 1 | Redact.swift:640-643 | ~~`clampedFloor(.infinity)` returns 0.3, not `maxFloor` (see Findings)~~ **Closed on main by #295 (CHE-818)** | RedactEngineTests.testInfiniteFloorIsClampedLikeAnyOtherNumber | closed | Done: +infinity now clamps to `maxFloor` |
 | 2 | Redact.swift:630 | the file grew past the limit during the read | RedactEngineTests.testURLInput | none | Needs a read seam, or a writer racing the read |
 | 3 | Redact.swift:624-627 | `read` error, and the `EINTR` retry | RedactEngineTests.testURLInput | defensive | Needs a read seam |
 | 4 | Redact.swift:510-511 | header with no pixel size | RedactEngineTests.testFailuresThrowAndNeverReturnData | defensive | A crafted file ImageIO opens without size properties; none found |
@@ -147,6 +147,8 @@ Every defensive row fails closed: it throws or refuses, and none of them returns
 
 ### F1. An infinite confidence floor becomes the default floor, not the top floor (touches redaction, minor)
 
+**Fixed on main by #295 (CHE-818):** `clampedFloor(.infinity)` now returns `maxFloor`, pinned by `RedactEngineTests.testInfiniteFloorIsClampedLikeAnyOtherNumber`. The analysis below is kept as found at 53c6b83.
+
 `Redact.clampedFloor` (`Redact.swift:640-643`) returns `RedactDefaults.minConfidence` (0.3) for any non-finite value, `+infinity` included. Its own doc comment (`:637-639`) says "anything over `maxFloor` becomes `maxFloor`", and a finite value such as 7 does become 0.99.
 
 Repro, Swift, in any `@testable import CheapshotCore` test:
@@ -163,6 +165,6 @@ No other bug was found. Every new test passed on main as written.
 
 ## Follow-ups
 
-1. F1: decide whether `+infinity` should give `maxFloor` (as the comment says) or the default (as the code does), then fix whichever is wrong and pin it. Touches redaction.
+1. ~~F1~~: done on main by #295 (CHE-818).
 2. Rows 2, 3, 5, 6, 9 and 13-14: a read, decode, render or paint seam on the engine would turn seven defensive rows into cheap stub tests. Only worth it if one of those paths changes.
 3. Rows 7, 8 and 12 are unreachable as written; a comment at each guard saying so would stop the next gap pass from listing them.
