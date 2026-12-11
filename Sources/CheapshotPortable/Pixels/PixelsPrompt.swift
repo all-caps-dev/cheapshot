@@ -102,13 +102,18 @@ public enum PixelsPrompt {
                              environment: [String: String],
                              fileExists: (String) -> Bool) -> PixelsRequest {
         if environment[offSwitch] == "1" { return PixelsRequest(mode: .none, skipReason: .off) }
-        // Newlines are folded to spaces first, so `#pixels\nraw` reads as `#pixels raw`.
+        // For the keyword grammar, newlines are folded to spaces first, so `#pixels\nraw` reads
+        // as `#pixels raw`.
         let folded = Array(fold(prompt).unicodeScalars)
         if startsWithCommandWord(folded) { return PixelsRequest(mode: .none, skipReason: .commandPrompt) }
         let mode = keywordMode(folded)
         guard mode != .none else { return PixelsRequest(mode: .none) }
 
-        let images = resolve(candidates(in: folded), cwd: cwd, home: home, fileExists: fileExists)
+        // Paths are read from the prompt as typed, not folded: a line break inside a quoted or
+        // attachment path is a control character in that path, and must reach the refusal check
+        // rather than be turned into a space that names some other file.
+        let images = resolve(candidates(in: Array(prompt.unicodeScalars)), cwd: cwd, home: home,
+                             fileExists: fileExists)
         let pastedOnly = images.isEmpty && prompt.contains(pastedPlaceholder)
         return PixelsRequest(mode: mode, images: images, pastedOnly: pastedOnly)
     }
@@ -174,13 +179,21 @@ public enum PixelsPrompt {
     struct RawCandidate {
         let text: String
         let offset: Int
+        /// For a quoted span only: the path-like words inside it (those holding a `/`, with an
+        /// image or PDF extension). Used when the whole span names no file, so a quoted sentence
+        /// such as "please look at /a/b.png" still finds /a/b.png. Empty for every other source.
+        var fallback: [String] = []
     }
+
+    /// Characters after which a quote still opens a quoted path, as at the start of a word:
+    /// `("/a/my shot.png")`, `file="/a/b.png"`, `` `"/a/b.png"` ``.
+    static let quoteOpeners = Set("([{<:=`".unicodeScalars)
 
     /// Every path-like string in the prompt whose extension is an image or PDF, in prompt order.
     /// Sources: T3 attachment lines, quoted strings, and whitespace-separated words (with `\ `
-    /// joining a word across a space).
-    static func candidates(in folded: [Unicode.Scalar]) -> [RawCandidate] {
-        var text = folded
+    /// joining a word across a space). `prompt` is the text as typed (line breaks not folded).
+    static func candidates(in prompt: [Unicode.Scalar]) -> [RawCandidate] {
+        var text = prompt
         var found: [RawCandidate] = []
 
         // 1. T3 attachment lines: `[Attached image "<name>" is saved at: <path>]`. The name is
@@ -198,25 +211,36 @@ public enum PixelsPrompt {
         }
 
         // 2. Quoted strings and plain words, left to right.
+        // A quote opens a quoted path only at the start of a word or right after one of
+        // ``quoteOpeners``, and only when the quoted text has an extension we care about;
+        // otherwise the quote is an ordinary character (so "it's" or a quoted sentence that
+        // ends in no file name does not swallow the paths around it).
+        func quoted(at q: Int) -> RawCandidate? {
+            guard text[q] == "\"" || text[q] == "'",
+                  let close = text[(q + 1)...].firstIndex(of: text[q]) else { return nil }
+            let inner = string(text[(q + 1)..<close])
+            guard kind(of: inner) != nil else { return nil }
+            let words = inner.unicodeScalars.split(whereSeparator: isSpace)
+                .map { trimPunctuation(String(String.UnicodeScalarView($0))) }
+                .filter { $0 != inner && $0.contains("/") && kind(of: $0) != nil }
+            return RawCandidate(text: inner, offset: q, fallback: words)
+        }
+        func endOfQuote(_ q: Int) -> Int { text[(q + 1)...].firstIndex(of: text[q])! + 1 }
+
         i = 0
         while i < text.count {
-            let c = text[i]
-            if isSpace(c) { i += 1; continue }
-            // A quote opens a quoted path only at the start of a word, and only when the quoted
-            // text has an extension we care about; otherwise the quote is an ordinary character
-            // (so "it's" or a quoted sentence does not swallow the paths around it).
-            if c == "\"" || c == "'", i == 0 || isSpace(text[i - 1]) || "([{<:=`".unicodeScalars.contains(text[i - 1]),
-               let close = text[(i + 1)...].firstIndex(of: c) {
-                let inner = string(text[(i + 1)..<close])
-                if kind(of: inner) != nil {
-                    found.append(RawCandidate(text: inner, offset: i))
-                    i = close + 1
-                    continue
-                }
+            if isSpace(text[i]) { i += 1; continue }
+            if i == 0 || isSpace(text[i - 1]) || quoteOpeners.contains(text[i - 1]), let q = quoted(at: i) {
+                found.append(q)
+                i = endOfQuote(i)
+                continue
             }
             // A plain word: up to the next unescaped space. `\ ` stands for a space in the path.
+            // A quote after an opener inside the word (`("`, `="`) ends the word there and
+            // starts a quoted path.
             var word = String.UnicodeScalarView()
             let start = i
+            var quotedInWord: RawCandidate?
             while i < text.count {
                 if text[i] == "\\", i + 1 < text.count, text[i + 1] == " " {
                     word.append(" ")
@@ -224,11 +248,19 @@ public enum PixelsPrompt {
                     continue
                 }
                 if isSpace(text[i]) { break }
+                if i > start, quoteOpeners.contains(text[i - 1]), let q = quoted(at: i) {
+                    quotedInWord = q
+                    break
+                }
                 word.append(text[i])
                 i += 1
             }
             let trimmed = trimPunctuation(String(word))
             if kind(of: trimmed) != nil { found.append(RawCandidate(text: trimmed, offset: start)) }
+            if let q = quotedInWord {
+                found.append(q)
+                i = endOfQuote(i)
+            }
         }
         return found.sorted { $0.offset < $1.offset }
     }
@@ -276,18 +308,17 @@ public enum PixelsPrompt {
         var seen = Set<String>()
         var out: [PixelsCandidate] = []
         var selected = 0
-        for candidate in raw {
-            guard let kind = kind(of: candidate.text) else { continue }
-            let path = PixelsPaths.absolute(candidate.text, cwd: cwd, home: home)
-            guard seen.insert(path).inserted else { continue }
-            // Checked on the resolved path, so a control character in cwd or home is caught too.
-            if PixelsPaths.containsRefusedCharacter(path) {
+
+        /// Records one resolved path. `exists` is nil for a refused path, which is never statted.
+        func add(_ path: String, _ kind: PixelsFileKind, exists: Bool?) {
+            guard seen.insert(path).inserted else { return }
+            guard let exists else {
                 out.append(PixelsCandidate(path: path, kind: kind, status: .refused))
-                continue
+                return
             }
-            guard fileExists(path) else {
+            guard exists else {
                 out.append(PixelsCandidate(path: path, kind: kind, status: .missing))
-                continue
+                return
             }
             switch kind {
             case .pdf:
@@ -297,6 +328,36 @@ public enum PixelsPrompt {
                 if status == .selected { selected += 1 }
                 out.append(PixelsCandidate(path: path, kind: .image, status: status))
             }
+        }
+        /// Checks a resolved path: nil when refused (checked on the resolved path, so a control
+        /// character in cwd or home is caught too, and a refused path is never statted).
+        func exists(_ path: String) -> Bool? {
+            PixelsPaths.containsRefusedCharacter(path) ? nil : fileExists(path)
+        }
+
+        for candidate in raw {
+            guard let kind = kind(of: candidate.text) else { continue }
+            let path = PixelsPaths.absolute(candidate.text, cwd: cwd, home: home)
+            guard !seen.contains(path) else { continue }
+            let found = exists(path)
+            // A quoted span that names no file falls back to the path-like words inside it. The
+            // words that exist (or are refused) are used; when none do, the span is reported
+            // missing as written.
+            if found == false, !candidate.fallback.isEmpty {
+                var words: [(path: String, kind: PixelsFileKind, exists: Bool?)] = []
+                for word in candidate.fallback {
+                    guard let wordKind = self.kind(of: word) else { continue }
+                    let wordPath = PixelsPaths.absolute(word, cwd: cwd, home: home)
+                    guard !seen.contains(wordPath), !words.contains(where: { $0.path == wordPath }) else { continue }
+                    let wordFound = exists(wordPath)
+                    if wordFound != false { words.append((wordPath, wordKind, wordFound)) }
+                }
+                if !words.isEmpty {
+                    for w in words { add(w.path, w.kind, exists: w.exists) }
+                    continue
+                }
+            }
+            add(path, kind, exists: found)
         }
         return out
     }

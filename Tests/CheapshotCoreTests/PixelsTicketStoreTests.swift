@@ -118,6 +118,28 @@ final class PixelsTicketStoreTests: XCTestCase {
         XCTAssertEqual(try entries(), [])
     }
 
+    /// A claimed ticket that fails its checks does not end the search: here ticket A is stale
+    /// (the original changed after it was written) and ticket B, written after the change, is
+    /// live. A is tried first (it expires sooner), is burned, and B's copy comes back.
+    func testStaleTicketDoesNotShadowALiveOneForTheSamePath() throws {
+        try store.write(original: original, copy: copy, now: t0)
+        try png("shot.png", fill: 9)
+        let copyB = try png("shot-masked-b.png", fill: 5)
+        try store.write(original: original, copy: copyB, now: t0.addingTimeInterval(10))
+        XCTAssertEqual(try store.redeem(path: original, now: t0.addingTimeInterval(15)), copyB)
+        // Both are used up: B was redeemed, and A stayed burned when its check failed.
+        XCTAssertEqual(try entries(), [])
+    }
+
+    /// When every claimed ticket fails, the first failure is the one reported.
+    func testWhenNoTicketVerifiesTheFirstErrorIsThrown() throws {
+        try store.write(original: original, copy: copy, now: t0)
+        try store.write(original: original, copy: copy, now: t0.addingTimeInterval(10))
+        try png("shot-masked.png", fill: 9)
+        assertThrows(.copyChanged) { _ = try self.store.redeem(path: self.original, now: self.t0.addingTimeInterval(15)) }
+        XCTAssertEqual(try entries(), [])
+    }
+
     func testOriginalRemovedIsRefused() throws {
         try store.write(original: original, copy: copy, now: t0)
         try fm.removeItem(atPath: original)
@@ -268,6 +290,18 @@ final class PixelsTicketStoreTests: XCTestCase {
         XCTAssertEqual(try fm.contentsOfDirectory(atPath: real.path), [])
     }
 
+    /// Another process makes the folder, with mode 0755, between this store's lstat and its
+    /// mkdir. mkdir then finds it already there, and the folder is refused, not chmodded.
+    func testFolderMadeByARacerWithMode0755IsRefusedNotRepaired() throws {
+        let folderPath = folder.path
+        store.beforeCreate = {
+            XCTAssertEqual(mkdir(folderPath, 0o755), 0)
+            chmod(folderPath, 0o755)
+        }
+        assertThrows(.badFolder(.wrongMode(0o755))) { try self.store.write(original: self.original, copy: self.copy, now: self.t0) }
+        XCTAssertEqual(try mode(folder.path), 0o755)
+    }
+
     func testFolderWithMode0755IsRefused() throws {
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         chmod(folder.path, 0o755)
@@ -308,6 +342,38 @@ final class PixelsTicketStoreTests: XCTestCase {
         assertThrows(.samePath) { try self.store.write(original: self.original, copy: self.original, now: self.t0) }
     }
 
+    /// A copy that is a hard link to the original is the same file under another name.
+    func testWriteRefusesACopyThatIsAHardLinkToTheOriginal() throws {
+        let hard = tmp.path + "/hard.png"
+        XCTAssertEqual(link(original, hard), 0)
+        assertThrows(.samePath) { try self.store.write(original: self.original, copy: hard, now: self.t0) }
+        XCTAssertEqual((try? entries()) ?? [], [])
+    }
+
+    /// An original that is a symlink to the copy would hand the copy's bytes out as the original.
+    func testWriteRefusesAnOriginalThatIsASymlinkToTheCopy() throws {
+        let alias = tmp.path + "/alias.png"
+        try fm.createSymbolicLink(atPath: alias, withDestinationPath: copy)
+        assertThrows(.samePath) { try self.store.write(original: alias, copy: self.copy, now: self.t0) }
+        XCTAssertEqual((try? entries()) ?? [], [])
+    }
+
+    /// `~/` in write and redeem means the home the store was built with, not the process's.
+    func testTildeUsesTheStoresHome() throws {
+        let fakeHome = tmp.appendingPathComponent("fakehome")
+        try fm.createDirectory(at: fakeHome, withIntermediateDirectories: false)
+        let inHome = fakeHome.appendingPathComponent("x.png").path
+        try fm.copyItem(atPath: original, toPath: inHome)
+        let homed = PixelsTicketStore(folder: folder, home: fakeHome.path)
+        let url = try homed.write(original: "~/x.png", copy: copy, now: t0)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        XCTAssertEqual(json["originalPath"] as? String, inHome)
+        XCTAssertEqual(try homed.redeem(path: "~/x.png", now: t0), copy)
+        // The environment init keeps the home it was given too.
+        XCTAssertEqual(PixelsTicketStore(environment: ["CHEAPSHOT_HOME": tmp.path + "/home"], home: fakeHome.path).home,
+                       fakeHome.path)
+    }
+
     func testWriteRefusesAPathWithABidiControl() throws {
         let odd = try png("odd\u{202E}.png", fill: 4)
         assertThrows(.refusedPath) { try self.store.write(original: odd, copy: self.copy, now: self.t0) }
@@ -332,18 +398,34 @@ final class PixelsTicketStoreTests: XCTestCase {
 
     /// A write sweeps expired tickets and stale `.tmp-`/`.claimed-` leftovers, and keeps live
     /// tickets and fresh leftovers (a write or redeem that may still be running).
+    /// The clock here is the real one plus a margin, not t0: a leftover's age counts from the
+    /// later of mtime and ctime, and lutimes sets the ctime to the real now, so the sweep's
+    /// `now` must be later than that for an old mtime to count.
     func testWriteSweepsExpiredTicketsAndStaleLeftovers() throws {
-        let expired = try store.write(original: original, copy: copy, now: t0.addingTimeInterval(-PixelsTicketStore.lifetime - 1))
-        let live = try store.write(original: original, copy: copy, now: t0.addingTimeInterval(-10))
+        let base = Date().addingTimeInterval(PixelsTicketStore.lifetime * 4)
+        let expired = try store.write(original: original, copy: copy, now: base.addingTimeInterval(-PixelsTicketStore.lifetime - 1))
+        let live = try store.write(original: original, copy: copy, now: base.addingTimeInterval(-10))
         let staleTemp = folder.path + "/.tmp-stale", freshTemp = folder.path + "/.tmp-fresh"
         let staleClaim = folder.path + "/.claimed-stale", freshClaim = folder.path + "/.claimed-fresh"
         for p in [staleTemp, freshTemp, staleClaim, freshClaim] { try Data("x".utf8).write(to: URL(fileURLWithPath: p)) }
-        for p in [staleTemp, staleClaim] { setMTime(p, t0.addingTimeInterval(-PixelsTicketStore.lifetime - 5)) }
-        for p in [freshTemp, freshClaim] { setMTime(p, t0.addingTimeInterval(-5)) }
+        for p in [staleTemp, staleClaim] { setMTime(p, base.addingTimeInterval(-PixelsTicketStore.lifetime - 5)) }
+        for p in [freshTemp, freshClaim] { setMTime(p, base.addingTimeInterval(-5)) }
 
-        let newest = try store.write(original: original, copy: copy, now: t0)
+        let newest = try store.write(original: original, copy: copy, now: base)
         XCTAssertEqual(try entries(), [".claimed-fresh", ".tmp-fresh", live.lastPathComponent, newest.lastPathComponent].sorted())
         XCTAssertFalse(fm.fileExists(atPath: expired.path))
+    }
+
+    /// Claiming renames a ticket, which updates only its ctime. A ticket with an old mtime that
+    /// was claimed a moment ago is a redeem in progress, and the sweep must leave it alone.
+    func testSweepLeavesAFreshlyClaimedTicketWithAnOldMTime() throws {
+        let realNow = Date()
+        let url = try store.write(original: original, copy: copy, now: realNow)
+        setMTime(url.path, realNow.addingTimeInterval(-PixelsTicketStore.lifetime * 3))
+        let claimed = try XCTUnwrap(store.claim(url.lastPathComponent))
+        store.sweep(now: realNow.addingTimeInterval(10))
+        XCTAssertTrue(fm.fileExists(atPath: claimed))
+        unlink(claimed)
     }
 
     /// A redeem sweeps too, after it has looked for its own ticket, so an expired ticket for the

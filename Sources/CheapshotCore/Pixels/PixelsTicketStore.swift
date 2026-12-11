@@ -50,7 +50,8 @@ public enum PixelsTicketError: Error, Equatable {
     case badTicketFile
     /// Write only: a path holds a control character or bidi control.
     case refusedPath
-    /// Write only: the original and the copy are the same path.
+    /// Write only: the original and the copy are the same path, or the same file reached through
+    /// a symlink or a hard link (same device and inode).
     case samePath
     /// Write only: this file could not be opened and hashed as a regular file.
     case unreadable(String)
@@ -83,16 +84,23 @@ public struct PixelsTicketStore {
     /// The user the folder and ticket files must belong to. Injectable so tests can check the
     /// owner refusal without a second account.
     let uid: uid_t
+    /// The home folder `~/` stands for in the paths given to ``write`` and ``redeem``. Kept from
+    /// init, so a store built for one home never expands `~/` with another.
+    public let home: String
+    /// Test seam: runs just before ``ensureFolder`` calls mkdir, so a test can play the racer
+    /// that creates the folder first.
+    var beforeCreate: (() -> Void)?
 
-    public init(folder: URL, uid: uid_t = getuid()) {
+    public init(folder: URL, uid: uid_t = getuid(), home: String = NSHomeDirectory()) {
         self.folder = folder
         self.uid = uid
+        self.home = home
     }
 
     /// The store at its usual place (see ``defaultFolder(environment:home:)``).
     public init(environment: [String: String] = ProcessInfo.processInfo.environment,
                 home: String = NSHomeDirectory()) {
-        self.init(folder: Self.defaultFolder(environment: environment, home: home))
+        self.init(folder: Self.defaultFolder(environment: environment, home: home), home: home)
     }
 
     /// `<home>/tickets`, where home is the ledger's folder: $CHEAPSHOT_HOME when set and not
@@ -112,8 +120,8 @@ public struct PixelsTicketStore {
     @discardableResult
     public func write(original: String, copy: String, session: String? = nil, now: Date = Date(),
                       cwd: String = FileManager.default.currentDirectoryPath) throws -> URL {
-        let originalPath = PixelsPaths.absolute(original, cwd: cwd, home: NSHomeDirectory())
-        let copyPath = PixelsPaths.absolute(copy, cwd: cwd, home: NSHomeDirectory())
+        let originalPath = PixelsPaths.absolute(original, cwd: cwd, home: home)
+        let copyPath = PixelsPaths.absolute(copy, cwd: cwd, home: home)
         guard !PixelsPaths.containsRefusedCharacter(originalPath),
               !PixelsPaths.containsRefusedCharacter(copyPath) else { throw PixelsTicketError.refusedPath }
         // A ticket whose copy is the original would hand out the unmasked pixels.
@@ -123,14 +131,19 @@ public struct PixelsTicketStore {
 
         // The original may be reached through a symlink (a person's own alias); the copy is ours
         // and must be the file itself.
-        guard let originalHash = Self.sha256(originalPath, followSymlink: true) else {
+        guard let originalFile = Self.hashFile(originalPath, followSymlink: true) else {
             throw PixelsTicketError.unreadable(originalPath)
         }
-        guard let copyHash = Self.sha256(copyPath, followSymlink: false) else {
+        guard let copyFile = Self.hashFile(copyPath, followSymlink: false) else {
             throw PixelsTicketError.unreadable(copyPath)
         }
-        let ticket = PixelsTicket(originalPath: originalPath, originalSHA256: originalHash,
-                                  copyPath: copyPath, copySHA256: copyHash,
+        // Different paths can still be one file: a symlink original that points at the copy, or
+        // a hard link. Compared on the descriptors that were hashed, so nothing can swap between.
+        guard originalFile.device != copyFile.device || originalFile.inode != copyFile.inode else {
+            throw PixelsTicketError.samePath
+        }
+        let ticket = PixelsTicket(originalPath: originalPath, originalSHA256: originalFile.hash,
+                                  copyPath: copyPath, copySHA256: copyFile.hash,
                                   expires: now.timeIntervalSince1970 + Self.lifetime, session: session)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
@@ -173,7 +186,7 @@ public struct PixelsTicketStore {
         // Swept after the redeem, not before, so an expired ticket for this path is still found
         // and reported as expired rather than as missing.
         defer { sweep(now: now) }
-        let target = PixelsPaths.absolute(path, cwd: cwd, home: NSHomeDirectory())
+        let target = PixelsPaths.absolute(path, cwd: cwd, home: home)
 
         // Scan the folder for tickets that name the path. The read here follows a symlink on
         // purpose (bounded: non-blocking open, regular files only, size-capped), so a planted
@@ -203,17 +216,26 @@ public struct PixelsTicketStore {
 
         // Unexpired tickets first, soonest expiry first, so a stale duplicate never shadows a
         // live one. A lost claim (another redeem renamed it first) moves on to the next match.
+        // So does a claimed ticket that fails a check (expired, original or copy changed, bad
+        // file): it stays burned, the search goes on, and its error is thrown only when no
+        // other ticket for the path verifies. The first such error is the one reported.
         let nowSeconds = now.timeIntervalSince1970
         matches.sort { a, b in
             let aLive = a.ticket.expires > nowSeconds, bLive = b.ticket.expires > nowSeconds
             return aLive != bLive ? aLive : a.ticket.expires < b.ticket.expires
         }
+        var firstError: Error?
         for match in matches {
             guard let claimed = claim(match.name) else { continue }
             // Deleted on every way out of this iteration: success, refusal or throw.
             defer { unlink(claimed) }
-            return try verify(claimed: claimed, target: target, session: session, now: now)
+            do {
+                return try verify(claimed: claimed, target: target, session: session, now: now)
+            } catch {
+                if firstError == nil { firstError = error }
+            }
         }
+        if let firstError { throw firstError }
         throw skippedForSession ? PixelsTicketError.sessionMismatch : PixelsTicketError.noTicket
     }
 
@@ -253,7 +275,10 @@ public struct PixelsTicketStore {
 
     /// Deletes what a finished or killed process left behind: `*.ticket` files whose ticket has
     /// expired by `now` (or, when one does not parse, whose file is older than ``lifetime``), and
-    /// `.tmp-*`/`.claimed-*` files older than ``lifetime``. Checked with lstat: only regular
+    /// `.tmp-*`/`.claimed-*` files older than ``lifetime``. A file's age counts from the later of
+    /// its mtime and ctime: claiming renames a ticket, which updates only the ctime, so a ticket
+    /// written long ago and claimed a moment ago is not mistaken for a stale leftover and pulled
+    /// out from under the redeem that holds it. Checked with lstat: only regular
     /// files are deleted, a symlink or directory is never followed or removed. Best effort; a
     /// failure here never fails the write or redeem that called it.
     func sweep(now: Date) {
@@ -267,7 +292,8 @@ public struct PixelsTicketStore {
             var st = stat()
             guard lstat(entry, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { continue }
             let modified = Double(st.st_mtimespec.tv_sec) + Double(st.st_mtimespec.tv_nsec) / 1e9
-            let old = nowSeconds - modified > Self.lifetime
+            let changed = Double(st.st_ctimespec.tv_sec) + Double(st.st_ctimespec.tv_nsec) / 1e9
+            let old = nowSeconds - max(modified, changed) > Self.lifetime
             if isTicket, let ticket = Self.readTicket(entry, followSymlink: false) {
                 if ticket.expires <= nowSeconds { unlink(entry) }
             } else if old {
@@ -282,6 +308,10 @@ public struct PixelsTicketStore {
     /// checks an existing one: a plain directory (lstat, so a symlink is refused), owned by
     /// `uid`, mode exactly 0700. Same rules as the CLI's `ensurePrivateDir` (Runner.swift), which
     /// is internal to CheapshotCLI, so the logic is repeated here with typed errors.
+    ///
+    /// The mode is set only on a folder this call's own mkdir made. When mkdir finds the folder
+    /// already there (another process won the race), only the read-only checks run, so a folder
+    /// a racer made with the wrong mode is refused, never repaired.
     func ensureFolder() throws {
         let path = folder.path
         var st = stat()
@@ -289,13 +319,20 @@ public struct PixelsTicketStore {
             guard errno == ENOENT else { throw PixelsTicketError.badFolder(.cannotCheck(errno)) }
             try? FileManager.default.createDirectory(at: folder.deletingLastPathComponent(),
                                                      withIntermediateDirectories: true)
-            guard mkdir(path, 0o700) == 0 || errno == EEXIST else {
-                throw PixelsTicketError.badFolder(.cannotCreate(errno))
-            }
-            guard lstat(path, &st) == 0 else { throw PixelsTicketError.badFolder(.cannotCheck(errno)) }
-            // mkdir's mode is filtered by the umask, so set it again on a folder that is ours.
-            if (st.st_mode & S_IFMT) == S_IFDIR, st.st_uid == uid {
-                chmod(path, 0o700)
+            beforeCreate?()
+            if mkdir(path, 0o700) == 0 {
+                // mkdir's mode is filtered by the umask, so set it again. Through a descriptor
+                // opened with O_NOFOLLOW, so a symlink swapped in at the path is never chmodded.
+                let fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+                guard fd >= 0 else { throw PixelsTicketError.badFolder(.cannotCheck(errno)) }
+                defer { close(fd) }
+                guard fstat(fd, &st) == 0 else { throw PixelsTicketError.badFolder(.cannotCheck(errno)) }
+                if (st.st_mode & S_IFMT) == S_IFDIR, st.st_uid == uid {
+                    fchmod(fd, 0o700)
+                    guard fstat(fd, &st) == 0 else { throw PixelsTicketError.badFolder(.cannotCheck(errno)) }
+                }
+            } else {
+                guard errno == EEXIST else { throw PixelsTicketError.badFolder(.cannotCreate(errno)) }
                 guard lstat(path, &st) == 0 else { throw PixelsTicketError.badFolder(.cannotCheck(errno)) }
             }
         }
@@ -311,16 +348,27 @@ public struct PixelsTicketStore {
     /// cannot hang the caller; fstat then refuses anything that is not a regular file.
     /// `followSymlink: false` adds O_NOFOLLOW, which refuses a symlink at the last component.
     static func openRegular(_ path: String, followSymlink: Bool) -> (fd: Int32, size: Int)? {
+        guard let opened = openRegularStat(path, followSymlink: followSymlink) else { return nil }
+        return (opened.fd, Int(opened.stat.st_size))
+    }
+
+    /// ``openRegular`` with the whole fstat result, for callers that need the device and inode.
+    static func openRegularStat(_ path: String, followSymlink: Bool) -> (fd: Int32, stat: stat)? {
         let fd = open(path, O_RDONLY | O_NONBLOCK | (followSymlink ? 0 : O_NOFOLLOW))
         guard fd >= 0 else { return nil }
         var st = stat()
         guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { close(fd); return nil }
-        return (fd, Int(st.st_size))
+        return (fd, st)
     }
 
     /// The lowercase hex SHA-256 of a regular file, or nil when it cannot be opened or read.
     static func sha256(_ path: String, followSymlink: Bool) -> String? {
-        guard let (fd, _) = openRegular(path, followSymlink: followSymlink) else { return nil }
+        hashFile(path, followSymlink: followSymlink)?.hash
+    }
+
+    /// The SHA-256 of a regular file plus the device and inode of the descriptor that was read.
+    static func hashFile(_ path: String, followSymlink: Bool) -> (hash: String, device: dev_t, inode: ino_t)? {
+        guard let (fd, st) = openRegularStat(path, followSymlink: followSymlink) else { return nil }
         defer { close(fd) }
         var hasher = SHA256()
         var buffer = [UInt8](repeating: 0, count: 64 * 1024)
@@ -333,7 +381,8 @@ public struct PixelsTicketStore {
             if n == 0 { break }
             buffer.withUnsafeBytes { hasher.update(bufferPointer: UnsafeRawBufferPointer(rebasing: $0[0..<n])) }
         }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        let hash = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        return (hash, st.st_dev, st.st_ino)
     }
 
     /// Reads and decodes one ticket file, or nil when it is not a regular file, is larger than

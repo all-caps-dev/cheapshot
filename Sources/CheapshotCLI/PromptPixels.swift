@@ -55,7 +55,7 @@ enum PromptPixels {
                     deps: Dependencies = Dependencies()) -> Int32 {
         let start = Date()
         let deadline = start.addingTimeInterval(deps.budget)
-        let request = parse(readPrompt(io), cwd: cwd ?? FileManager.default.currentDirectoryPath, io: io)
+        let request = parse(readPrompt(io), cwd: resolveCwd(cwd), io: io)
 
         guard request.mode != .none else { return emit(mode: .none, skip: request.skipReason, outcomes: [], context: "", notice: "", io: io) }
 
@@ -101,6 +101,14 @@ enum PromptPixels {
         }
         let text = Text(mode: request.mode, tool: tool, pastedOnly: request.pastedOnly, outcomes: outcomes)
         return emit(mode: request.mode, skip: nil, outcomes: outcomes, context: text.context, notice: text.notice, io: io)
+    }
+
+    /// The folder relative prompt paths join: `--cwd` when given, resolved against the process's
+    /// own cwd when it is relative; the process's cwd when it is nil or empty.
+    static func resolveCwd(_ cwd: String?) -> String {
+        let here = FileManager.default.currentDirectoryPath
+        guard let cwd, !cwd.isEmpty else { return here }
+        return PixelsPaths.absolute(cwd, cwd: here)
     }
 
     /// Reads at most ``maxPromptBytes`` + 1 bytes of stdin. An over-long, unreadable or
@@ -165,6 +173,8 @@ enum PromptPixels {
     /// then; its result, whenever it comes, is then dropped. A thread, not a pool queue, so a
     /// wedged Vision call holds only its own thread (VisionGate does the same).
     static func runBefore<T>(_ deadline: Date, _ work: @escaping () -> T) -> T? {
+        // Checked before the worker exists: past the deadline, no work starts at all.
+        guard deadline.timeIntervalSinceNow > 0 else { return nil }
         let box = DeadlineBox<T>()
         let worker = Thread {
             let value = work()

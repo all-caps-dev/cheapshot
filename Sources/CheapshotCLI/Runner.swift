@@ -647,8 +647,12 @@ public enum CLI {
     static func writeTerminalTicket(original: String, copy: String, io: CLIIO) {
         guard io.isInteractive, io.environment[PixelsPrompt.offSwitch] != "1" else { return }
         do {
+            // The original as given: the store resolves it against the cwd with PixelsPaths, the
+            // same lexical way the #pixels prompt finder and the redeem do. absolutePath would
+            // run NSString.standardizingPath, which drops a leading /private, so a ticket for
+            // /private/tmp/x.png would never match a redeem of that same path.
             try PixelsTicketStore(environment: io.environment, home: io.home)
-                .write(original: absolutePath(original), copy: copy)
+                .write(original: original, copy: copy)
         } catch {
             io.err("cheapshot: mask: no #pixels ticket was written (\(PromptPixels.describe(error))); the masked copy is still allowed\n")
         }

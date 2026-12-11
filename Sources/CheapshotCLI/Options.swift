@@ -176,7 +176,13 @@ public struct Options: Equatable {
                     throw UsageError(message: "mask: --via takes " + LedgerEntry.viaValues.joined(separator: ", ") + ": \(v)")
                 }
                 o.via = v
-            case "--session": let v = try value(a); o.session = v.isEmpty ? nil : v  // empty is unset
+            case "--session":
+                // Not "empty is unset" here, unlike prompt-pixels: an empty id on a redeem would
+                // drop the session check silently, so it is a usage error. (A caller with no
+                // session at all leaves the flag out.)
+                let v = try value(a)
+                guard !v.isEmpty else { throw UsageError(message: "mask: --session needs a non-empty id") }
+                o.session = v
             case "--json":     o.json = true; maskFlags.append(a)
             case "--rules":    o.rulesPath = try value(a); maskFlags.append(a)
             case "--all-rules": o.allRules = true; maskFlags.append(a)
@@ -275,7 +281,7 @@ public struct Options: Equatable {
         while i < args.count {
             let a = args[i]
             switch a {
-            case "--cwd": cwd = try value(a)
+            case "--cwd": let v = try value(a); cwd = v.isEmpty ? nil : v  // empty is unset (process cwd)
             case "--session": let v = try value(a); session = v.isEmpty ? nil : v  // empty is unset
             case "--tool":
                 let v = try value(a)

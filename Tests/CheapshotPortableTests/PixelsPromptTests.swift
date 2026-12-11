@@ -149,6 +149,31 @@ final class PixelsPromptTests: XCTestCase {
         XCTAssertEqual(usable(r), ["/home/me/Screen Shot 1.png"])
     }
 
+    /// A quote right after an opening bracket still opens a quoted path.
+    func testQuotedPathInsideParentheses() {
+        let r = parse("#pixels (\"/a/my shot.png\")", files: ["/a/my shot.png"])
+        XCTAssertEqual(usable(r), ["/a/my shot.png"])
+    }
+
+    /// A quote right after `=` (inside a word such as `file=`) opens a quoted path.
+    func testQuotedPathAfterAnEqualsSign() {
+        let r = parse("#pixels file=\"/a/b.png\"", files: ["/a/b.png"])
+        XCTAssertEqual(usable(r), ["/a/b.png"])
+        let spaced = parse("#pixels file='/a/my shot.png'", files: ["/a/my shot.png"])
+        XCTAssertEqual(usable(spaced), ["/a/my shot.png"])
+    }
+
+    /// A quoted sentence that ends in a file name names no file as a whole; the path inside it
+    /// is used instead.
+    func testQuotedSentenceFallsBackToThePathInsideIt() {
+        let r = parse("#pixels \"please look at /a/b.png\"", files: ["/a/b.png"])
+        XCTAssertEqual(r.images, [PixelsCandidate(path: "/a/b.png", kind: .image, status: .selected)])
+        // When no word inside exists either, the span is reported missing as written.
+        let none = parse("#pixels \"please look at /a/b.png\"")
+        XCTAssertEqual(none.images.map(\.status), [.missing])
+        XCTAssertEqual(none.images.map(\.path), ["/work/please look at /a/b.png"])
+    }
+
     func testBackslashEscapedSpaces() {
         let r = parse("#pixels /a/my\\ big\\ shot.png", files: ["/a/my big shot.png"])
         XCTAssertEqual(usable(r), ["/a/my big shot.png"])
@@ -241,6 +266,19 @@ final class PixelsPromptTests: XCTestCase {
             let r = parse("#pixels \(path)", files: [path])
             XCTAssertEqual(r.images.map(\.status), [.refused], String(format: "U+%04X", value))
         }
+    }
+
+    /// A line break inside a quoted path is a control character in that path, not a space: the
+    /// path is refused, never folded into some other file's name.
+    func testLineBreakInsideAQuotedPathIsRefused() {
+        let r = parse("#pixels \"/tmp/a\u{000B}b.png\"", files: ["/tmp/a b.png", "/tmp/a\u{000B}b.png"])
+        XCTAssertEqual(r.images.map(\.status), [.refused])
+    }
+
+    func testLineBreakInsideAnAttachmentPathIsRefused() {
+        let prompt = "#pixels [Attached image \"x.png\" is saved at: /tmp/a\rb.png]"
+        let r = parse(prompt, files: ["/tmp/a b.png", "/tmp/a\rb.png"])
+        XCTAssertEqual(r.images.map(\.status), [.refused])
     }
 
     /// A refused path is never handed to the exists check.
