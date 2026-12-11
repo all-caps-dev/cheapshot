@@ -401,14 +401,14 @@ public enum Pipeline {
         let checked = try OCR.recognizeLayoutChecked(image: image, minConfidence: minConfidence, banded: true, budget: budget)
         var rendered = checked.lines
         var mainEmitted: [RenderedLine]? = nil
-        var (text, report) = redact(Layout.text(rendered), with: redaction)
+        var (text, report) = redactRows(rendered, alternates: checked.alternates, with: redaction)
         // CHE-133 text path guard: a line the bands added can sit between two lines a cross-line
         // rule matched on main's unbanded page and break the match. So on a banded image, main's
         // page is read and redacted too, and main's output is emitted instead when the banded
         // output may show what main's hid (`bandsShow`).
         if redaction.isRedacting, !Bands.plan(height: image.height).isEmpty {
             let main = try OCR.recognizeLayout(image: image, minConfidence: minConfidence, banded: false, budget: budget)
-            let mainRedacted = redact(Layout.text(main), with: redaction)
+            let mainRedacted = redactRows(main, with: redaction)
             if bandsShow(main: main, mainRedacted: mainRedacted.text, banded: rendered, bandedRedacted: text,
                          redaction: redaction) {
                 rendered = main
@@ -442,7 +442,8 @@ public enum Pipeline {
         let mainRaw = Layout.text(main)
         if bandsShow(mainRaw: mainRaw, mainRedacted: mainRedacted, bandedRedacted: bandedRedacted) { return true }
         guard mainRaw != mainRedacted else { return false }
-        let mainOut = redactLines(main, with: redaction), bandedOut = redactLines(banded, with: redaction)
+        let mainOut = redactLines(main, matching: mainRedacted, with: redaction)
+        let bandedOut = redactLines(banded, matching: bandedRedacted, with: redaction)
         guard Layout.text(mainOut) == mainRedacted, Layout.text(bandedOut) == bandedRedacted else { return true }
         let names = placeholderNames(redaction)
         let bandedTexts = bandedOut.map(\.text)
@@ -648,7 +649,7 @@ public enum Pipeline {
     public static func readPDF(url: URL, pages: ClosedRange<Int>?, minConfidence: Float, forceOCR: Bool,
                                redaction: Redaction) throws -> PDFRead {
         let read = try PDFSource.pages(of: url, range: pages, minConfidence: minConfidence, forceOCR: forceOCR)
-        let (text, report) = redact(PDFSource.text(of: read), with: redaction)
+        let (text, report) = redactRows(document: read, with: redaction)
         let it = read.pages.reduce(0) { $0 + Tokens.image(width: $1.width, height: $1.height) }
         let doc = redactPages(read, matching: text, with: redaction)
         return PDFRead(document: doc, text: text, report: report, imageTokens: it, textTokens: Tokens.text(text),

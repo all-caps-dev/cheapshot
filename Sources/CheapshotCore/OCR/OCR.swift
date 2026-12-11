@@ -166,9 +166,12 @@ public enum OCR {
 
     /// `recognizeLayout` inside a read that may already have spent part of `budget`.
     static func recognizeLayout(image: CGImage, minConfidence: Float, banded: Bool, budget: ReadBudget,
-                                wholeRead: ((WholeRead) -> Void)? = nil) throws -> [RenderedLine] {
+                                wholeRead: ((WholeRead) -> Void)? = nil,
+                                alternates: (([OCRLine]) -> Void)? = nil) throws -> [RenderedLine] {
         let first = try recognize(image: image, minConfidence: minConfidence, banded: banded, budget: budget,
                                   wholeRead: wholeRead)
+        // CHE-816: the readings the band merge set aside, for the text path's alternates pass.
+        alternates?(first.alternates)
         // A banded image re-reads its runs on a crop through the banded reader; any other image
         // keeps the region-of-interest request exactly as before.
         let cropRuns = banded && !Bands.plan(height: image.height).isEmpty
@@ -241,6 +244,9 @@ public enum OCR {
         /// of `lines`. `probed` false (a stub that ran no probe) keeps `thin` as it is.
         var probe: [CGRect]? = nil
         var probed = false
+        /// CHE-816: the readings `Bands.merge` set aside on this read (every pass that ran), which
+        /// the text path's redaction also reads. Empty on an unbanded read.
+        var alternates: [OCRLine] = []
         public var status: Status { lines.isEmpty ? .empty : .ok }
 
         /// `thin` for the page the caller emits: `lines` itself, or another read of the same
@@ -278,13 +284,16 @@ public enum OCR {
     static func recognizeLayoutChecked(image: CGImage, minConfidence: Float, banded: Bool, budget: ReadBudget) throws -> CheckedLayout {
         let shot = isScreenshotLike(image)
         var whole: WholeRead? = nil
-        return try checked(
+        var alts: [OCRLine] = []          // CHE-816: set-aside readings, kept across a retry
+        var result = try checked(
             screenshotLike: shot,
             run: { try recognizeLayout(image: image, minConfidence: minConfidence, banded: banded, budget: budget,
-                                       wholeRead: { whole = $0 }) },
+                                       wholeRead: { whole = $0 }, alternates: { alts += $0 }) },
             whole: { whole },
             probe: { try fastBoxes(image: image, minConfidence: minConfidence, budget: budget) },
             now: { Date().timeIntervalSinceReferenceDate })
+        result.alternates = alts
+        return result
     }
 
     /// The decision and the retry with Vision taken out, so tests can drive it with stubs.
