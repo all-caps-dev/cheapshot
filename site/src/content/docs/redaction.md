@@ -220,7 +220,11 @@ input:
 cat notes.txt | cheapshot --text -
 ```
 
-Same rules, same output, no image work at all.
+Same rules, same output, no image work at all. Inline
+`data:image/...;base64,...` URIs (such as embedded pictures in Markdown or HTML)
+are stripped to `[IMAGE]` before redaction so megabytes of base64 never crowd
+out real text or trigger false-positive `[TOKEN]` hits; `--raw` keeps the input
+verbatim.
 
 ## What redaction does not promise
 
