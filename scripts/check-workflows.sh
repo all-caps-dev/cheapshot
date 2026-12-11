@@ -26,6 +26,22 @@ grep -q 'ditto -c -k --norsrc' $r || { echo "zip must place the binary at the ar
 grep -q 'cheapshot-.*-macos\.zip' $r || { echo "release asset name changed"; exit 1; }
 grep -q 'notarization not Accepted' $r || { echo "release.yml must assert the notarization status"; exit 1; }
 grep -qF '[[:space:]]*:[[:space:]]*"Accepted"' $r || { echo "notarization guard must tolerate notarytool's pretty-printed JSON spacing"; exit 1; }
+# CHE-734: a pushed v* tag must match cheapshotBaseVersion before the build, so the binary cannot
+# report a release number the tag does not name. The step must gate and come before `make build check`.
+ruby -ryaml -e '
+  y = begin; YAML.load_file(ARGV[0], aliases: true); rescue ArgumentError; YAML.load_file(ARGV[0]); end
+  bad = []
+  st = y.dig("jobs", "release", "steps") || []
+  ci = st.index { |s| s["run"].to_s.include?("cheapshotBaseVersion") }
+  bi = st.index { |s| s["run"].to_s.strip == "make build check" }
+  bad << "no step reads cheapshotBaseVersion (CHE-734)" unless ci
+  bad << "the cheapshotBaseVersion check must come before the build (CHE-734)" if ci && bi && ci > bi
+  bad << "no make build check step" unless bi
+  if ci
+    bad << "the cheapshotBaseVersion check must gate (no continue-on-error, no if:) (CHE-734)" if st[ci].key?("if") || (st[ci].key?("continue-on-error") && st[ci]["continue-on-error"] != false)
+  end
+  abort("release.yml: " + bad.join("; ")) unless bad.empty?
+' $r
 p=.github/workflows/pages.yml
 test -f $p || { echo "$p missing"; exit 1; }
 grep -q 'withastro/action@v6' $p || { echo "pages.yml must use withastro/action@v6"; exit 1; }

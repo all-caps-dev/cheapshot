@@ -37,6 +37,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The binary reports cheapshotBaseVersion, so a tag that names another number would ship a
+      # release whose --version disagrees with its tag. Fail before anything is built or published.
+      # A prerelease tag (v0.7.1-rc1) compares the part before the dash, which must still equal the
+      # base version in the source.
+      - name: Check the tag against cheapshotBaseVersion
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          want="${TAG#v}"
+          want="${want%%-*}"
+          have="$(sed -n 's/^public let cheapshotBaseVersion = "\([^"]*\)".*/\1/p' Sources/CheapshotCore/Version.swift)"
+          [ -n "$have" ] || { echo "cannot read cheapshotBaseVersion from Sources/CheapshotCore/Version.swift"; exit 1; }
+          [ "$want" = "$have" ] || { echo "tag ${TAG} does not match cheapshotBaseVersion ${have}"; exit 1; }
+          echo "tag ${TAG} matches cheapshotBaseVersion ${have}"
+
       - name: Build universal binary and gate it
         run: make build check
 
