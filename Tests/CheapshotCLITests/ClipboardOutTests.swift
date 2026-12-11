@@ -292,6 +292,70 @@ final class ClipboardOutTests: XCTestCase {
         XCTAssertTrue(r.err.contains("clipboard left untouched"), r.err)
     }
 
+    /// The ledger lines a run wrote under `tmp`.
+    func ledgerLines() -> [String] {
+        let body = (try? String(contentsOf: tmp.appendingPathComponent("ledger.jsonl"), encoding: .utf8)) ?? ""
+        return body.split(separator: "\n").map(String.init)
+    }
+
+    func testFailuresAfterTheReadStillRecordTheReadButAnUnemittedEnvelopeDoesNot() async throws {
+        // CHE-733 moved the clipboard ledger write after the output. A failure after the read
+        // (here a failed write) still records the read, as before; only a --json error envelope
+        // that cannot be emitted leaves no line, since no caller saw the read. The injected
+        // serializer fails the result and its error envelope alike.
+        let clip = FakeClipboard(fileURLs: [try textPDF("plenty of readable text on this page")])
+        clip.failWrites = true
+        let failed = await run(["--clipboard", "--clipboard-out"], clipboard: clip)
+        XCTAssertEqual(failed.code, 1, failed.err)
+        XCTAssertEqual(ledgerLines().count, 1, "a failed write still records the read")
+
+        try? FileManager.default.removeItem(at: tmp.appendingPathComponent("ledger.jsonl"))
+        let saved = Output.serialize
+        defer { Output.serialize = saved }
+        Output.serialize = { _ in throw OutputError(message: "injected") }
+        let unbuilt = await run(["--clipboard", "--clipboard-out", "--json"],
+                                clipboard: FakeClipboard(fileURLs: [try textPDF("plenty of readable text on this page")]))
+        XCTAssertEqual(unbuilt.code, 1, unbuilt.err)
+        XCTAssertEqual(unbuilt.out, "")
+        XCTAssertTrue(ledgerLines().isEmpty, "a --json error envelope that cannot be emitted leaves no ledger line")
+    }
+
+    func testAJSONBuildFailureWhoseEnvelopeIsEmittedStillRecordsTheRead() async throws {
+        // Only the success payload fails to serialize; the error envelope after it goes out, so
+        // the caller saw the read and it is recorded (failAfterRead, not fail).
+        let saved = Output.serialize
+        defer { Output.serialize = saved }
+        var calls = 0
+        Output.serialize = { value in
+            calls += 1
+            if calls == 1 { throw OutputError(message: "injected") }
+            return try saved(value)
+        }
+        let r = await run(["--clipboard", "--clipboard-out", "--json"],
+                          clipboard: FakeClipboard(fileURLs: [try textPDF("plenty of readable text on this page")]))
+        XCTAssertEqual(r.code, 1, r.err)
+        XCTAssertTrue(r.out.contains("could not build the --json result"), r.out)
+        XCTAssertEqual(ledgerLines().count, 1, "an emitted error envelope records the read")
+    }
+
+    func testClipboardOutJSONSuccessAndFailedWriteEachRecordTheRead() async throws {
+        // --clipboard-out --json: a written copy records one line after the output, and a failed
+        // write (its error envelope emitted) still records the read.
+        let ok = await run(["--clipboard", "--clipboard-out", "--json"],
+                           clipboard: FakeClipboard(fileURLs: [try textPDF("plenty of readable text on this page")]))
+        XCTAssertEqual(ok.code, 0, ok.err)
+        XCTAssertFalse(ok.out.isEmpty)
+        XCTAssertEqual(ledgerLines().count, 1, "a written copy records the read")
+
+        try? FileManager.default.removeItem(at: tmp.appendingPathComponent("ledger.jsonl"))
+        let clip = FakeClipboard(fileURLs: [try textPDF("plenty of readable text on this page")])
+        clip.failWrites = true
+        let failed = await run(["--clipboard", "--clipboard-out", "--json"], clipboard: clip)
+        XCTAssertEqual(failed.code, 1, failed.err)
+        XCTAssertNotNil(try XCTUnwrap(try json(failed.out)["results"] as? [[String: Any]])[0]["error"])
+        XCTAssertEqual(ledgerLines().count, 1, "a failed write with its envelope out still records the read")
+    }
+
     /// Runs a copied image through --clipboard-out with the masker swapped for one that throws.
     func runWithFailingMasker(_ failure: Error) async throws -> (code: Int32, out: String, err: String, clip: FakeClipboard) {
         let saved = CLI.maskForClipboard

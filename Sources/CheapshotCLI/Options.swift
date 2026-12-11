@@ -12,6 +12,10 @@ public struct Options: Equatable {
         case ledger(json: Bool, migrate: Bool, days: Int?, byMode: Bool, bySession: Bool)
         case allow(path: String)         // one-shot hook escape hatch, see plugin/hooks/cheapshot-read.sh
         case mask(path: String, out: String?)  // masked copy for an agent to look at (NOV-95)
+        /// `mask --redeem <path>`: open one `#pixels` ticket and print the masked copy's path.
+        case redeem(path: String)
+        /// `prompt-pixels`: read a prompt on stdin and make the masked copies `#pixels` asks for.
+        case promptPixels(cwd: String?, tool: String)
         case notePassthrough(reason: String)  // the hook records a pass-through in the ledger (#290 item 4); --via, --session optional
         case text(path: String)          // "-" means stdin
         case video(path: String)
@@ -125,9 +129,15 @@ public struct Options: Equatable {
     /// `CLI.togglePolicy`); --all-rules is accepted and changes nothing.
     /// Its own small parser, so a flag that makes no sense here (--raw above all: a mask with
     /// redaction off would paint nothing) is a usage error instead of being silently accepted.
+    /// `cheapshot mask --redeem <path> [--via <how>] [--session <id>]` (#pixels, PR 2) is the
+    /// plugin hooks' plumbing: it takes no other flag and no other path.
     static func parseMask(_ args: [String]) throws -> Options {
         var o = Options(command: .help)
         var out: String? = nil
+        var redeem: String? = nil
+        // Flags that make a mask (anything but --redeem, --via and --session), to refuse them
+        // with --redeem, which makes nothing.
+        var maskFlags: [String] = []
         var positional: [String] = []
         var i = 0
         func value(_ flag: String) throws -> String {
@@ -151,10 +161,33 @@ public struct Options: Equatable {
                     throw UsageError(message: "mask: --out must not contain control characters, bidi overrides, tag characters or variation selectors")
                 }
                 out = v
-            case "--json":     o.json = true
-            case "--rules":    o.rulesPath = try value(a)
-            case "--all-rules": o.allRules = true
+                maskFlags.append(a)
+            case "--redeem":
+                // A path, refused with a control or bidi character as --out is: the ticket store
+                // would never match it, and the stderr reason must not carry one.
+                let v = try value(a)
+                guard !PixelsPaths.containsRefusedCharacter(v) else {
+                    throw UsageError(message: "mask: --redeem must not contain control characters or bidi controls")
+                }
+                redeem = v
+            case "--via":
+                let v = try value(a)
+                guard LedgerEntry.viaValues.contains(v) else {
+                    throw UsageError(message: "mask: --via takes " + LedgerEntry.viaValues.joined(separator: ", ") + ": \(v)")
+                }
+                o.via = v
+            case "--session":
+                // Not "empty is unset" here, unlike prompt-pixels: an empty id on a redeem would
+                // drop the session check silently, so it is a usage error. (A caller with no
+                // session at all leaves the flag out.)
+                let v = try value(a)
+                guard !v.isEmpty else { throw UsageError(message: "mask: --session needs a non-empty id") }
+                o.session = v
+            case "--json":     o.json = true; maskFlags.append(a)
+            case "--rules":    o.rulesPath = try value(a); maskFlags.append(a)
+            case "--all-rules": o.allRules = true; maskFlags.append(a)
             case "--min-conf":
+                maskFlags.append(a)
                 let v = try value(a)
                 guard let n = Float(v), n.isFinite, n >= 0, n <= 1 else {
                     throw UsageError(message: "mask: --min-conf must be between 0 and 1: \(v)")
@@ -171,6 +204,15 @@ public struct Options: Equatable {
             }
             i += 1
         }
+        if let path = redeem {
+            // #pixels (PR 2): the view hooks' call. It writes one `masked` ledger line, exactly as
+            // `--note-passthrough masked` does, so --via and --session go on that line.
+            guard positional.isEmpty else { throw UsageError(message: "mask: --redeem takes no image paths besides its own") }
+            if let flag = maskFlags.first { throw UsageError(message: "mask: --redeem takes only --via and --session, not \(flag)") }
+            o.command = .redeem(path: path)
+            return o
+        }
+        guard o.via == nil, o.session == nil else { throw UsageError(message: "mask: --via and --session go with --redeem") }
         guard positional.count == 1 else { throw UsageError(message: "mask takes exactly one image") }
         if let out = out, (out as NSString).pathExtension.lowercased() != "png" {
             throw UsageError(message: "mask: --out must end in .png (the copy is always a lossless PNG)")
@@ -219,6 +261,54 @@ public struct Options: Equatable {
         return o
     }
 
+    /// The longest `--tool` name `prompt-pixels` accepts.
+    static let maxToolName = 32
+
+    /// `prompt-pixels [--cwd <dir>] [--session <id>] [--tool <name>]`, everything after the word.
+    /// The prompt comes on stdin, so there are no positional arguments. `--tool` is the viewing
+    /// tool the model-facing sentence names (Read, view_image), so it is held to a short word of
+    /// letters and underscores: it goes into text a model reads.
+    static func parsePromptPixels(_ args: [String]) throws -> Options {
+        var cwd: String? = nil
+        var tool = "Read"
+        var session: String? = nil
+        var i = 0
+        func value(_ flag: String) throws -> String {
+            guard i + 1 < args.count, !args[i + 1].hasPrefix("--") else { throw UsageError(message: "prompt-pixels: \(flag) needs a value") }
+            i += 1
+            return args[i]
+        }
+        while i < args.count {
+            let a = args[i]
+            switch a {
+            case "--cwd": let v = try value(a); cwd = v.isEmpty ? nil : v  // empty is unset (process cwd)
+            case "--session":
+                // An empty id would silently write tickets bound to no session, so it is a usage
+                // error, the same as `mask --redeem --session ""`. A caller with no session leaves
+                // the flag out.
+                let v = try value(a)
+                guard !v.isEmpty else { throw UsageError(message: "prompt-pixels: --session needs a non-empty id") }
+                session = v
+            case "--tool":
+                let v = try value(a)
+                let word = !v.isEmpty && v.count <= maxToolName
+                    && v.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || ("A"..."Z").contains($0) || $0 == "_" }
+                guard word else {
+                    throw UsageError(message: "prompt-pixels: --tool takes a short tool name of letters and underscores (Read, view_image)")
+                }
+                tool = v
+            default:
+                if a.hasPrefix("-") { throw UsageError(message: "prompt-pixels: unknown option \(a)") }
+                throw UsageError(message: "prompt-pixels reads the prompt on stdin and takes no paths: \(a)")
+            }
+            i += 1
+        }
+        var o = Options(command: .promptPixels(cwd: cwd, tool: tool))
+        o.session = session
+        o.noLedger = true   // it writes tickets, not ledger lines; the redeem writes the line
+        return o
+    }
+
     public static func parse(_ args: [String]) throws -> Options {
         // Only tokens before "--" can be options, so a file named "--help" after it stays a file (#290).
         let flags = args.firstIndex(of: "--").map { Array(args[..<$0]) } ?? args
@@ -231,6 +321,7 @@ public struct Options: Equatable {
             return Options(command: .allow(path: args[1]))
         }
         if args.first == "mask" { return try parseMask(Array(args.dropFirst())) }
+        if args.first == "prompt-pixels" { return try parsePromptPixels(Array(args.dropFirst())) }
         if args.first == "redact" { return try parseRedact(Array(args.dropFirst())) }
         if args.first == "--note-passthrough" { return try parseNotePassthrough(Array(args.dropFirst())) }
 
