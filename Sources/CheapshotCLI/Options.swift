@@ -12,7 +12,7 @@ public struct Options: Equatable {
         case ledger(json: Bool, migrate: Bool, days: Int?, byMode: Bool, bySession: Bool)
         case allow(path: String)         // one-shot hook escape hatch, see plugin/hooks/cheapshot-read.sh
         case mask(path: String, out: String?)  // masked copy for an agent to look at (NOV-95)
-        case notePassthrough(reason: String)  // the hook records a pass-through in the ledger (#290 item 4)
+        case notePassthrough(reason: String)  // the hook records a pass-through in the ledger (#290 item 4); --via, --session optional
         case text(path: String)          // "-" means stdin
         case video(path: String)
         case files([String])
@@ -180,6 +180,45 @@ public struct Options: Equatable {
         return o
     }
 
+    /// `--note-passthrough <reason> [--via <how>] [--session <id>]`, everything after the flag.
+    /// The reason comes first and is one of a fixed set, and `--via` takes only the values a run's
+    /// `--via` takes (no new one for #pixels), so neither can carry a file name. `--session` is the
+    /// same opaque id as on a run: free text the caller is trusted to supply. `record` puts both on
+    /// the line, as for any run. Any other token is refused: an unknown flag with the CLI's
+    /// usual "unknown option" wording, anything else as a stray token. Older binaries refuse
+    /// `--via` and `--session` here, so a hook that passes them must check the version or retry
+    /// without them on exit 2.
+    static func parseNotePassthrough(_ args: [String]) throws -> Options {
+        guard let reason = args.first, LedgerEntry.passthroughReasons.contains(reason) else {
+            throw UsageError(message: "--note-passthrough takes one of: " + LedgerEntry.passthroughReasons.joined(separator: ", "))
+        }
+        var o = Options(command: .notePassthrough(reason: reason))
+        var i = 1
+        // The flag's value, refusing a missing one or another flag in its place (as in `parse`).
+        func value(_ flag: String) throws -> String {
+            guard i + 1 < args.count, !args[i + 1].hasPrefix("--") else { throw UsageError(message: "\(flag) needs a value") }
+            i += 1
+            return args[i]
+        }
+        while i < args.count {
+            let a = args[i]
+            switch a {
+            case "--session": let v = try value(a); o.session = v.isEmpty ? nil : v  // empty is unset
+            case "--via":
+                let v = try value(a)
+                guard LedgerEntry.viaValues.contains(v) else {
+                    throw UsageError(message: "--via takes " + LedgerEntry.viaValues.joined(separator: ", ") + ": \(v)")
+                }
+                o.via = v
+            default:
+                if a.hasPrefix("-") { throw UsageError(message: "unknown option \(a)") }
+                throw UsageError(message: "--note-passthrough takes a reason, then only --via and --session: \(a)")
+            }
+            i += 1
+        }
+        return o
+    }
+
     public static func parse(_ args: [String]) throws -> Options {
         // Only tokens before "--" can be options, so a file named "--help" after it stays a file (#290).
         let flags = args.firstIndex(of: "--").map { Array(args[..<$0]) } ?? args
@@ -193,13 +232,7 @@ public struct Options: Equatable {
         }
         if args.first == "mask" { return try parseMask(Array(args.dropFirst())) }
         if args.first == "redact" { return try parseRedact(Array(args.dropFirst())) }
-        if args.first == "--note-passthrough" {
-            // Only a fixed set of reasons, never a path, so the ledger cannot collect file names.
-            guard args.count == 2, LedgerEntry.passthroughReasons.contains(args[1]) else {
-                throw UsageError(message: "--note-passthrough takes one of: " + LedgerEntry.passthroughReasons.joined(separator: ", "))
-            }
-            return Options(command: .notePassthrough(reason: args[1]))
-        }
+        if args.first == "--note-passthrough" { return try parseNotePassthrough(Array(args.dropFirst())) }
 
         var o = Options(command: .files([]))
         var positional: [String] = []

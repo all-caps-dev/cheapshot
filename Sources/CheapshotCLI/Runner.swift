@@ -298,6 +298,8 @@ public enum CLI {
                                         "text_tokens": s.textTokens, "saved": s.saved, "redactions": s.redactions,
                                         "percent": s.percent, "path": l.url.path,
                                         "raw_runs": s.rawRuns, "passthroughs": s.passthroughs,
+                                        // #pixels: masked copies whose pixels were sent, kept out of savings.
+                                        "masked_images": s.maskedImages,
                                         // CS-89: the prompt_hook share apart from real savings.
                                         "saved_real": s.savedReal, "saved_alongside": s.savedAlongside,
                                         // CHE-271: the rate over real lines only, for the status line and MCP.

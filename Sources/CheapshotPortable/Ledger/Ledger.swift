@@ -33,8 +33,10 @@ public struct LedgerEntry: Codable, Equatable {
 
     /// The reasons the hook may record. "allow" is a one-shot `cheapshot allow`, "passthrough_env"
     /// is CHEAPSHOT_PASSTHROUGH=1, "error" is any hook or binary failure, "over_cap" a PDF over the
-    /// page cap, "no_text" an image with nothing recognised.
-    public static let passthroughReasons = ["allow", "passthrough_env", "error", "over_cap", "no_text"]
+    /// page cap, "no_text" an image with nothing recognised, "masked" a masked copy (`#pixels`)
+    /// whose pixels reached the model. New reasons go at the end, so the "--note-passthrough takes
+    /// one of: ..." message keeps its old prefix.
+    public static let passthroughReasons = ["allow", "passthrough_env", "error", "over_cap", "no_text", "masked"]
 
     /// The ways a run can be asked for, recorded as `via` on a ledger line (CS-89). `auto_ocr` is
     /// a prompt hook that read a file the prompt names by path, so the file's pixels never went to
@@ -92,8 +94,12 @@ public struct LedgerSummary: Codable, Equatable {
     /// rate a consumer shows is not moved by text added beside a pasted image. `percent` keeps
     /// its meaning (every line).
     public var percentReal: Int
+    /// #pixels: pass-through lines with reason "masked", one per masked copy whose pixels reached
+    /// the model. A subset of `passthroughs`, so it is kept out of every savings figure too.
+    public var maskedImages: Int
     enum CodingKeys: String, CodingKey {
         case days, runs, inputs, saved, redactions, percent, passthroughs
+        case maskedImages = "masked_images"
         case imageTokens = "image_tokens"
         case textTokens = "text_tokens"
         case rawRuns = "raw_runs"
@@ -104,13 +110,15 @@ public struct LedgerSummary: Codable, Equatable {
     }
     public init(days: Int, runs: Int, inputs: Int, imageTokens: Int, textTokens: Int, saved: Int, redactions: Int, percent: Int,
                 rawRuns: Int = 0, passthroughs: Int = 0,
-                savedReal: Int = 0, savedAlongside: Int = 0, promptHookRuns: Int = 0, percentReal: Int? = nil) {
+                savedReal: Int = 0, savedAlongside: Int = 0, promptHookRuns: Int = 0, percentReal: Int? = nil,
+                maskedImages: Int = 0) {
         self.days = days; self.runs = runs; self.inputs = inputs; self.imageTokens = imageTokens
         self.textTokens = textTokens; self.saved = saved; self.redactions = redactions; self.percent = percent
         self.rawRuns = rawRuns; self.passthroughs = passthroughs
         self.savedReal = savedReal; self.savedAlongside = savedAlongside; self.promptHookRuns = promptHookRuns
         // No split given (callers from before CHE-271): every line counts as real, so it is percent.
         self.percentReal = percentReal ?? percent
+        self.maskedImages = maskedImages
     }
 }
 
@@ -407,7 +415,10 @@ public struct Ledger {
                              passthroughs: window.count - all.count,
                              savedReal: saved - alongside, savedAlongside: alongside,
                              promptHookRuns: alongsideRows.count,
-                             percentReal: realImg > 0 ? Int(Double(saved - alongside) / Double(realImg) * 100) : 0)
+                             percentReal: realImg > 0 ? Int(Double(saved - alongside) / Double(realImg) * 100) : 0,
+                             // #pixels: counted from the pass-through lines, never from `all`, so
+                             // a masked view adds nothing to runs, tokens or either savings figure.
+                             maskedImages: window.filter { $0.passthroughReason == "masked" }.count)
     }
 
     /// CHE-271: real savings and their rate over a set of lines, prompt_hook lines (text added
@@ -556,6 +567,9 @@ public struct Ledger {
         // The two #290 counters print only when non-zero, so a ledger with neither reads as before.
         var extra = s.rawRuns + s.passthroughs > 0
             ? "  raw runs       \(s.rawRuns)\n  passthroughs   \(s.passthroughs)\n" : ""
+        // #pixels: masked copies whose pixels were sent. Printed only when there is one, so every
+        // ledger without a masked line reads exactly as before.
+        if s.maskedImages > 0 { extra += "  masked images  \(s.maskedImages)  (pixels sent, not in saved)\n" }
         extra += Ledger.promptHookLine(s)
         return """
         cheapshot ledger  (\(s.days) day\(s.days == 1 ? "" : "s"))
