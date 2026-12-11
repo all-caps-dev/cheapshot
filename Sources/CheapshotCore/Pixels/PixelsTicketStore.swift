@@ -207,6 +207,11 @@ public struct PixelsTicketStore {
             // A ticket from another session is left alone, not claimed: claiming it would burn
             // it, and the session it belongs to could then never redeem it. (verify() checks the
             // session again on the claimed file, since this read may have been swapped.)
+            // A caller with no session (nil) matches any ticket, bound or not, on purpose: the
+            // #pixels plan (section 10, "Session check") enforces the session only where the
+            // caller has one (the hooks). cheapshot-mcp has none, so for it a ticket rests on
+            // path, hashes, expiry and single use. The session field is a check between two
+            // callers that both carry an id, not a binding a session-less caller has to meet.
             if let theirs = ticket.session, let ours = session, theirs != ours {
                 skippedForSession = true
                 continue
@@ -259,6 +264,8 @@ public struct PixelsTicketStore {
             throw PixelsTicketError.badTicketFile
         }
         guard now.timeIntervalSince1970 < ticket.expires else { throw PixelsTicketError.expired }
+        // Same rule as the scan in redeem(): a nil caller session passes on purpose (plan
+        // section 10); only two different ids are a mismatch.
         if let theirs = ticket.session, let ours = session, theirs != ours {
             throw PixelsTicketError.sessionMismatch
         }
