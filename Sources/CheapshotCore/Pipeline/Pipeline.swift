@@ -266,7 +266,9 @@ public enum Pipeline {
     }
 
     /// Redacts plain text. One trailing newline is dropped first, so text read from a file or a
-    /// pipe ends where its last line ends.
+    /// pipe ends where its last line ends. Inline `data:image/...;base64,...` URIs are stripped to
+    /// `[IMAGE]` before redaction (CHE-809) so embedded image blobs never flood output or trigger
+    /// false-positive token hits.
     ///
     /// `markup` names the source format of a file whose name says it is RTF, HTML or XML
     /// (``markupFormat(ofPath:)``). Its decoded views are redacted too, and a view that holds a
@@ -274,7 +276,8 @@ public enum Pipeline {
     /// (`Redactor.redactMarkup(_:format:)`, CHE-254). With nothing hidden the output is the
     /// source, redacted, as for any text. `.raw` reads stay verbatim either way.
     public static func readText(_ raw: String, redaction: Redaction, markup: MarkupDecode.Format? = nil) -> TextRead {
-        let input = raw.hasSuffix("\n") ? String(raw.dropLast()) : raw
+        let trimmed = raw.hasSuffix("\n") ? String(raw.dropLast()) : raw
+        let input = redaction.isRedacting ? DataURIStrip.stripBase64Images(trimmed) : trimmed
         let (text, report): (String, RedactionReport)
         if let markup, case .redact(let redactor) = redaction {
             (text, report) = redactor.redactMarkup(input, format: markup)

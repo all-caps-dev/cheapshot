@@ -48,6 +48,17 @@ public enum Output {
           cheapshot warm                   load Vision's models by reading a built-in image, for the
                                            Claude Code plugin's warm-up hook. Takes no arguments,
                                            prints nothing, writes no ledger line; exit 3 if it fails
+          cheapshot prompt-pixels [--cwd <dir>] [--session <id>] [--tool <name>]  plumbing for the
+                                           plugin's #pixels prompt hook: reads the prompt on stdin,
+                                           masks each image it names after #pixels (at most 4, 40
+                                           seconds in all) and prints one JSON line. Each masked copy
+                                           gets a one-time ticket; nothing is allowed raw.
+                                           CHEAPSHOT_NO_PIXELS=1 turns #pixels off
+          cheapshot mask --redeem <path> [--via <how>] [--session <id>]  plumbing for the plugin's
+                                           view hooks: use the ticket for <path> once, print its
+                                           masked copy's path and write one passthrough ledger line;
+                                           exit 1 with no ticket. A terminal `cheapshot mask` writes
+                                           a ticket too
 
         OPTIONS
           --raw             do not redact (redaction is ON by default)
