@@ -684,6 +684,8 @@ final class RedactEngineTests: XCTestCase {
         XCTAssertEqual(Redact.clampedFloor(-.infinity), RedactDefaults.minConfidence)
         // Every NaN gives the default, signaling ones included.
         XCTAssertEqual(Redact.clampedFloor(.signalingNaN), RedactDefaults.minConfidence)
+        XCTAssertEqual(Redact.clampedFloor(.nan), RedactDefaults.minConfidence)
+        XCTAssertEqual(Redact.clampedFloor(-Float.nan), RedactDefaults.minConfidence)
         XCTAssertEqual(Redact.clampedFloor(Redact.maxFloor.nextUp), Redact.maxFloor)
         XCTAssertEqual(Redact.clampedFloor(.greatestFiniteMagnitude), Redact.maxFloor)
     }
