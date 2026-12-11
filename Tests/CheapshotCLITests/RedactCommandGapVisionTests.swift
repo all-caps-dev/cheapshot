@@ -13,8 +13,9 @@ extension RedactCommandTests {
     // MARK: - Names claimed by an earlier input
 
     /// Two inputs with one output name under skip and error: the first writes it, the second is
-    /// claimed_by_earlier_input (skipped, or failed under error) and names the first input. The
-    /// second never reaches the engine. A dry run plans the same rows.
+    /// claimed_by_earlier_input (skipped, or failed under error) and names the first input. By the
+    /// source (RedactCommand.swift, the .claimed return), the second never reaches the engine;
+    /// this test does not check that. A dry run plans the same rows.
     func testGapClaimedByAnEarlierInputUnderSkipAndError() async throws {
         let a = try photo("a.png", in: tmp.appendingPathComponent("x"))
         let a2 = try photo("a.png", in: tmp.appendingPathComponent("y"))

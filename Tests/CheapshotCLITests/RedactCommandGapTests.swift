@@ -297,8 +297,7 @@ final class RedactCommandGapTests: XCTestCase {
     }
 
     /// folderProblem's sentences: nil for a writable folder or one that can be made; "is not a
-    /// folder" for a file on the way; "permission denied" for the folder itself; "is not writable"
-    /// for the ancestor a new folder would be made in.
+    /// folder" for a file on the way. The read-only sentences have their own test below.
     func testFolderProblemSentences() throws {
         XCTAssertNil(CLI.folderProblem(tmp))
         XCTAssertNil(CLI.folderProblem(tmp.appendingPathComponent("new/deeper")))
@@ -307,7 +306,12 @@ final class RedactCommandGapTests: XCTestCase {
         XCTAssertEqual(CLI.folderProblem(file), "cannot create \(file.path): \(file.path) is not a folder")
         let under = file.appendingPathComponent("sub")
         XCTAssertEqual(CLI.folderProblem(under), "cannot create \(under.path): \(file.path) is not a folder")
+    }
 
+    /// folderProblem on a read-only folder: "permission denied" for the folder itself, "is not
+    /// writable" for the ancestor a new folder would be made in. Root ignores permission bits.
+    func testFolderProblemReadOnlySentences() throws {
+        try XCTSkipIf(geteuid() == 0, "POSIX permissions are bypassed by root")
         let ro = tmp.appendingPathComponent("ro")
         try fm.createDirectory(at: ro, withIntermediateDirectories: true)
         XCTAssertEqual(chmod(ro.path, 0o555), 0)
