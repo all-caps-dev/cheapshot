@@ -60,6 +60,9 @@ jq -e '.mcpServers.cheapshot.args | length == 2 and .[0] == "-y" and (.[1] | tes
 want="cheapshot-mcp@$(jq -r .version mcp/package.json)"
 got=$(jq -r '.mcpServers.cheapshot.args[1]' plugin/.mcp.json)
 test "$got" = "$want" || { echo ".mcp.json pins $got but mcp/package.json is $want"; exit 1; }
+# The agent install guide names the same pin; agents follow it from main, so it must move with the bump too.
+grep -qF "$want" install/AGENT-INSTALL.md || { echo "install/AGENT-INSTALL.md does not pin $want"; exit 1; }
+if grep -o 'cheapshot-mcp@[0-9][0-9.]*' install/AGENT-INSTALL.md | grep -vxF "$want"; then echo "install/AGENT-INSTALL.md pins another cheapshot-mcp version"; exit 1; fi
 test "$(jq -r .mcpServers plugin/.claude-plugin/plugin.json)" = "./.mcp.json" || { echo "plugin.json mcpServers pointer wrong"; exit 1; }
 test -x plugin/scripts/cheapshot-statusline.sh || { echo "status line script is not executable"; exit 1; }
 plugin/tests/test-statusline.sh
