@@ -1,5 +1,4 @@
 import { readFileSync, realpathSync, readdirSync, lstatSync } from "node:fs";
-import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { runCheapshot } from "./run.js";
@@ -26,7 +25,9 @@ export function newestFiles(dir: string, count: number): string[] {
     const dot = name.lastIndexOf(".");
     // NSString.pathExtension: no extension for a name without a dot or a bare dotfile (".png").
     if (dot <= 0 || !NEWEST_EXTS.has(name.slice(dot + 1).toLowerCase())) continue;
-    const path = join(dir, name);
+    // Concatenate, never path.join: join folds ".." by string while readdirSync lets the kernel
+    // resolve it through symlinks, and Swift's appendingPathComponent does not fold it either.
+    const path = dir.endsWith("/") ? dir + name : `${dir}/${name}`;
     try { dated.push({ path, mtime: lstatSync(path).mtimeMs }); } catch { /* gone or unreadable: the binary skips it too */ }
   }
   return dated.sort((a, b) => b.mtime - a.mtime).slice(0, count).map((d) => d.path);
@@ -259,7 +260,8 @@ export function createServer(env: NodeJS.ProcessEnv = process.env): McpServer {
           if (pdfs.length > 0) {
             // For a newest selection the probe is mandatory: no JSON means no page count to cap.
             const found = await probe(pdfs);
-            if (found === undefined || found.length === 0) return errorResult(`cheapshot printed no page count for ${pdfs.join(", ")}`);
+            // Every picked PDF must come back from the probe, or one could be read without the cap.
+            if (found === undefined || found.length !== pdfs.length) return errorResult(`cheapshot printed no page count for ${pdfs.join(", ")}`);
             for (const p of found) { const msg = overCap(p); if (msg !== undefined) return errorResult(msg); }
           }
           args = ocrArgs({ ...input, newest: undefined, paths: picked }, gate);

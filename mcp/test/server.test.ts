@@ -337,19 +337,21 @@ test("cheapshot_ocr newest: a mixed folder probes only the pdf (CHE-812)", async
   }
 });
 
-test("cheapshot_ocr newest: several picked pdfs share one probe run", async () => {
+test("cheapshot_ocr newest: several picked pdfs share one probe run, and a short probe answer is refused", async () => {
   const dir = inbox({ "a.pdf": 3, "shot.png": 2, "b.pdf": 1 });
   const log = argvLog();
   process.env.FAKE_PAGES = "3";
   process.env.FAKE_LOG = log;
   try {
     const c = await connected();
+    // The fake answers any probe with one result, so for two PDFs one is unaccounted for: refused,
+    // and the real read never runs (the real binary returns one result per input).
     const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { newest: { dir, count: 3 } } })) as ToolResult;
-    assert.equal(r.isError ?? false, false);
+    assert.equal(r.isError, true);
+    assert.match(r.content[0].text ?? "", /no page count for .*a\.pdf, .*b\.pdf/);
     const calls = fs.readFileSync(log, "utf8").trim().split("\n");
     assert.deepEqual(calls, [
       `--json --all-rules --no-text-files --no-ledger --pages 1-1 ${dir}/a.pdf ${dir}/b.pdf`,
-      `--json --via mcp --session ${SESSION_ID} --all-rules --no-text-files ${dir}/a.pdf ${dir}/shot.png ${dir}/b.pdf`,
     ]);
   } finally {
     delete process.env.FAKE_PAGES;
@@ -382,6 +384,11 @@ test("newestFiles picks like cheapshot --newest", () => {
   assert.deepEqual(newestFiles(dir, 3), [`${dir}/B.PDF`, `${dir}/c.JPEG`, `${dir}/d.webp`]);
   assert.deepEqual(newestFiles(dir, 10).length, 4);
   assert.deepEqual(newestFiles(dir, 1), [`${dir}/B.PDF`]);
+
+  // Paths are concatenated like Swift's appendingPathComponent: no ".." folding, one slash.
+  assert.deepEqual(newestFiles(`${dir}/`, 1), [`${dir}/B.PDF`]);
+  fs.mkdirSync(`${dir}/sub`);
+  assert.deepEqual(newestFiles(`${dir}/sub/..`, 1), [`${dir}/sub/../B.PDF`]);
 });
 
 test("cheapshot_ocr partial failure: isError, the error entry, and the file: error line", async () => {
