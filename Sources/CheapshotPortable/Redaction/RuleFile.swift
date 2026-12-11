@@ -67,7 +67,7 @@ public enum RuleFile {
     /// | unknown `preset`             | throws                | warns, preset is `everything` |
     /// | unknown name in `disabled` (or in a user preset) | throws | warns, that name is ignored |
     /// | a user preset named like a built-in one | throws     | warns, the user preset is ignored |
-    /// | unknown top-level key (a misspelt `rules` would drop every custom rule) | throws | warns, the key is ignored |
+    /// | unknown top-level key (a misspelt `rules` would drop every custom rule) | throws | warns, the key is ignored and kept in ``RuleFileContents/ignoredKeys``, so the run is marked (CHE-486) |
     /// | an object with `version` below 2 | throws            | throws, same                  |
     ///
     /// A version 1 array gives contents with no preset and nothing disabled, so it behaves
@@ -122,10 +122,14 @@ public enum RuleFile {
 
         // An unknown top-level key is never silent: custom rules live under `rules`, so a typo
         // such as "Rules" or "rule" would otherwise load a file with none of them.
+        // The default file also keeps the keys it ignored, so the run is marked beyond the warning
+        // (CHE-486): stderr, --json and the ledger, as for a run with a built-in rule off.
+        var ignoredKeys: [String] = []
         if let dict = top as? [String: Any] {
             for key in dict.keys.sorted() where !knownKeys.contains(key) {
                 let hint = knownKeys.first { $0 == key.lowercased() }.map { " (did you mean \"\($0)\"?)" } ?? ""
                 try soft("unknown top-level key \"\(key)\"\(hint) (known keys: \(knownKeys.joined(separator: ", ")))", instead: "ignoring it")
+                ignoredKeys.append(key)
             }
         }
 
@@ -157,7 +161,7 @@ public enum RuleFile {
         let disabled = try resolveList(obj.disabled ?? [], where: "disabled")
         let custom = try rules(from: obj.rules ?? [], honourEnabled: true)
         return RuleFileContents(version: version, customRules: custom, preset: preset,
-                                disabled: disabled, userPresets: userPresets)
+                                disabled: disabled, userPresets: userPresets, ignoredKeys: ignoredKeys)
     }
 
     // MARK: - helpers
@@ -224,10 +228,15 @@ public struct RuleFileContents {
     public let disabled: Set<String>
     /// The file's own presets, name (lowercased) to the built-in names each switches off.
     public let userPresets: [String: Set<String>]
+    /// Unknown top-level keys the default file ignored with a warning, sorted. A misspelt `rules`
+    /// lands here, and every custom rule under it is lost, so a non-empty list marks the run
+    /// (CHE-486). Always empty for a named file, which throws instead, and for a version 1 array.
+    public let ignoredKeys: [String]
 
     public init(version: Int, customRules: [Rule], preset: String? = nil,
-                disabled: Set<String> = [], userPresets: [String: Set<String>] = [:]) {
+                disabled: Set<String> = [], userPresets: [String: Set<String>] = [:],
+                ignoredKeys: [String] = []) {
         self.version = version; self.customRules = customRules; self.preset = preset
-        self.disabled = disabled; self.userPresets = userPresets
+        self.disabled = disabled; self.userPresets = userPresets; self.ignoredKeys = ignoredKeys
     }
 }

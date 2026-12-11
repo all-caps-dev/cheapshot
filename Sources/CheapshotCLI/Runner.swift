@@ -85,14 +85,15 @@ public enum CLI {
     ///
     /// Rules file v2 (NOV-156): when the file or --preset switches any built-in rule off, this
     /// prints one stderr line and returns a ``RulesMark`` that the run puts in --json and the
-    /// ledger. A run with every built-in on prints and returns nothing extra, so its output is
-    /// byte-identical to before.
+    /// ledger. A default rules file with an unknown top-level key (a misspelt `rules`) is marked
+    /// the same way (CHE-486). A run with every built-in on and no ignored key prints and returns
+    /// nothing extra, so its output is byte-identical to before.
     static func makeRedactor(_ opts: Options, _ io: CLIIO) throws -> (Redactor?, RulesMark?) {
         guard opts.redact else { return (nil, nil) }
         let selection = try ruleSelection(opts, io)
-        guard selection.isWeakened else { return (Redactor(selection: selection), nil) }
+        guard selection.needsMark else { return (Redactor(selection: selection), nil) }
         let mark = RulesMark(preset: selection.preset, disabled: selection.disabled,
-                             partial: selection.partialByName)
+                             partial: selection.partialByName, ignoredKeys: selection.ignoredKeys)
         io.err(mark.notice)
         return (Redactor(selection: selection), mark)
     }
@@ -224,7 +225,7 @@ public enum CLI {
         catch { io.err("cheapshot: \(error)\n"); return false }
     }
 
-    /// `rules` is the run's ``RulesMark``: present only when a built-in rule was off.
+    /// `rules` is the run's ``RulesMark``: present only when a built-in rule was off or a rules file key was ignored.
     static func payload(_ results: [[String: Any]], imageTokens: Int, textTokens: Int, rules: RulesMark? = nil) -> [String: Any] {
         var p: [String: Any] = ["version": cheapshotVersion, "results": results, "image_tokens": imageTokens, "text_tokens": textTokens]
         if let rules = rules { p["rules"] = rules.json }
@@ -251,7 +252,7 @@ public enum CLI {
         guard !opts.noLedger else { return }
         // #290 item 4: a raw run is visible in the ledger.
         var entry = Pipeline.ledgerEntry(entry, redacted: opts.redact)
-        if let mark = opts.rulesMark { entry.rulesOff = mark.disabled.count }
+        if let mark = opts.rulesMark { mark.stamp(&entry) }
         // --session: the caller's opaque id, on every line this run writes. Empty counts as unset.
         if let id = opts.session, !id.isEmpty { entry.session = id }
         // --via: how the run was asked for, on every line this run writes (CS-89). Absent when unset.

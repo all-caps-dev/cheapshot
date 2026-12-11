@@ -112,6 +112,26 @@ final class MaskTests: XCTestCase {
         return n
     }
 
+    /// CHE-486: `mask` runs every built-in rule, but a misspelt `rules` key in the default
+    /// rules.json still loses the custom rules, so the run is marked: the stderr notice and an
+    /// `ignored_keys` count in the --json `rules` key. `mask` writes no ledger line at all.
+    func testMaskWithMisspeltRulesKeyIsMarked() async throws {
+        try #"{"version": 2, "Rules": [{"name": "acme", "pattern": "acme-[0-9]{6}"}]}"#
+            .write(to: tmp.appendingPathComponent("rules.json"), atomically: true, encoding: .utf8)
+        let fx = try makeFixture(lines: ["Settings General Appearance", "call " + Self.fakePhone])
+        let out = tmp.appendingPathComponent("masked.png")
+
+        let r = await run(["mask", "--json", "--out", out.path, fx.url.path])
+        XCTAssertEqual(r.code, 0, r.err)
+        XCTAssertTrue(r.err.contains("cheapshot: custom rules may be missing: rules file key \"Rules\" was ignored, so nothing under it is loaded\n"), r.err)
+        let j = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(r.out.utf8)) as? [String: Any])
+        let mark = try XCTUnwrap(j["rules"] as? [String: Any], "\(j)")
+        XCTAssertEqual(mark["ignored_keys"] as? Int, 1)
+        XCTAssertEqual(mark["disabled"] as? [String], [], "mask turns every built-in on")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("ledger.jsonl").path),
+                       "mask writes no ledger line")
+    }
+
     func testMaskPaintsSecretsAndLeavesNormalTextAlone() async throws {
         let normal = "Settings General Appearance"
         let token = "token " + Self.fakeToken
