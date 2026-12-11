@@ -34,7 +34,7 @@ grep -q "path: ./site" $p || { echo "pages.yml must point withastro/action at ./
 grep -q "'site/\*\*'" $p || { echo "pages.yml must include site/** in its paths"; exit 1; }
 grep -q 'check-site.sh' $p || { echo "pages.yml must gate the deploy on scripts/check-site.sh"; exit 1; }
 grep -q 'scripts/check-formula.sh' .github/workflows/ci.yml || { echo "ci.yml lacks scripts/check-formula.sh"; exit 1; }
-for s in check-license check-workflows check-readme check-codex-doc check-plugin check-mcp check-mask; do
+for s in check-license check-workflows check-readme check-codex-doc check-plugin check-codex-plugin check-mcp check-mask; do
   grep -q "scripts/$s.sh" .github/workflows/ci.yml || { echo "ci.yml lacks scripts/$s.sh"; exit 1; }
 done
 grep -q "^  plugin-and-mcp:" .github/workflows/ci.yml || { echo "ci.yml lacks the plugin-and-mcp job"; exit 1; }

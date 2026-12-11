@@ -1,0 +1,10 @@
+{
+  "name": "all-caps-dev",
+  "plugins": [
+    {
+      "name": "cheapshot",
+      "source": "./codex-plugin",
+      "description": "Read the words in a screenshot instead of the pixels. A PreToolUse hook on view_image, a skill, and the cheapshot MCP server for images, PDFs and screen recordings."
+    }
+  ]
+}
