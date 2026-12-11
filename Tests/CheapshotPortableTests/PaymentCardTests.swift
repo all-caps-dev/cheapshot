@@ -139,6 +139,14 @@ final class PaymentCardTests: XCTestCase {
             ("my card: https://example.com/item/\(visa)", "my card: https://example.com/item/[CARD]"),
             ("see \(visa).php", "see [CARD].php"),
             ("4000123456789017.html", "[CARD].html"),
+            // Second review of #288: the extension branch also needs a shop product segment.
+            ("https://chat.example.com/messages/\(visa).html", "https://chat.example.com/messages/[CARD].html"),
+            ("https://example.com/attachments/\(visa).php", "https://example.com/attachments/[CARD].php"),
+            ("/posts/\(visa).html", "/posts/[CARD].html"),
+            ("/receipts/\(visa).html", "/receipts/[CARD].html"),
+            ("https://shop.example.com/orders/\(visa).html", "https://shop.example.com/orders/[CARD].html"),
+            ("https://example.com/order-\(visa).html", "https://example.com/order-[CARD].html"),
+            ("example.com/\(visa).php", "example.com/[CARD].php"),
         ]
         for (input, want) in lines {
             XCTAssertEqual(Redactor().redact(input).text, want, input)

@@ -13,11 +13,12 @@ import Foundation
 ///    Grouped numbers (`4111 1111 1111 1111`) keep the plain Luhn check.
 /// 2. An **unspaced** digit run (`\d{13,19}`) is skipped as a resource ID only inside an
 ///    `http(s)` URL, a scheme-less web URL or a request path, before any `?` or `#`, when the
-///    segment right before it names a shop product (`/item/<digits>`, `/products/<digits>`) or a
-///    web document extension follows it in the path (`/item/<digits>.html`), and nothing in the
-///    host, the path or the 32 characters before the URL names a card or a payment (`card`,
-///    `pay`, `checkout`, `charge`, `billing`, `wallet`, ...). Anywhere else the number is masked. Grouped card numbers, query and fragment values, and bare numbers are
-///    never skipped.
+///    segment right before it names a shop product (`/item/<digits>`, `/products/<digits>`,
+///    with or without a web document extension: `/item/<digits>.html`,
+///    `/product/wireless-mouse-<digits>.html`), and nothing in the host, the path or the 32
+///    characters before the URL names a card or a payment (`card`, `pay`, `checkout`, `charge`,
+///    `billing`, `wallet`, ...). Anywhere else the number is masked. Grouped card numbers,
+///    query and fragment values, and bare numbers are never skipped.
 ///
 /// The URL check looks at most ``maxLookBehind`` UTF-16 units back from each digit run, so a
 /// line holding thousands of numbers costs linear time; a URL prefix longer than that is not
@@ -120,22 +121,25 @@ public enum PaymentCard {
         let isURLOrRequestPath = prefix.hasPrefix("http://") || prefix.hasPrefix("https://")
             || prefix.hasPrefix("/") || startsWithDomainPath(prefix)
 
+        guard isURLOrRequestPath, lastSlash >= tokStart else { return false }
         if let extEnd {
             // `<digits>.html`: right after `/` or a slugged segment
             // (`/product/wireless-mouse-<digits>.html`) inside a URL path. A bare
             // `<digits>.html` with no URL in front masks.
             guard endsSegment(u, at: extEnd) else { return false }
-            guard isURLOrRequestPath, lastSlash >= tokStart else { return false }
-            return precededBySlash || u[start - 1] == 0x2D || u[start - 1] == 0x5F // - _
+            guard precededBySlash || u[start - 1] == 0x2D || u[start - 1] == 0x5F else { return false } // - _
+        } else {
+            // `/<resource>/<digits>`: the segment must end cleanly (end of token, `/`, `?`, `#`,
+            // or a sentence period).
+            guard precededBySlash, endsSegment(u, at: end) else { return false }
         }
-
-        // `/<resource>/<digits>`: the segment must end cleanly (end of token, `/`, `?`, `#`, or
-        // a sentence period) and the segment before it must name a non-card resource.
-        guard precededBySlash, isURLOrRequestPath else { return false }
-        guard endsSegment(u, at: end) else { return false }
-        var segStart = start - 1
+        // Either way the path segment right before the one holding the digits must name a shop
+        // product (`/item/<digits>.html`, `/product/wireless-mouse-<digits>.html`):
+        // `/messages/<digits>.html` and `example.com/<digits>.php` mask.
+        var segStart = lastSlash
         while segStart > tokStart, u[segStart - 1] != 0x2F { segStart -= 1 }
-        let segment = String(decoding: u[segStart..<(start - 1)], as: UTF16.self).lowercased()
+        guard segStart > tokStart else { return false } // a host, not a path segment
+        let segment = String(decoding: u[segStart..<lastSlash], as: UTF16.self).lowercased()
         return resourcePathSegments.contains(segment)
     }
 
