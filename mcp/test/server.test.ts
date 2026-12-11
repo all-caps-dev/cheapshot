@@ -543,7 +543,7 @@ test("cheapshot_ocr: a missing explicit pdf is refused with the binary's error",
     const c = await connected();
     const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/gone.pdf"] } })) as ToolResult;
     assert.equal(r.isError, true);
-    assert.equal(r.content[0].text, "/tmp/gone.pdf: no such file");
+    assert.equal(r.content[0].text, '/tmp/gone.pdf: no such file. Pass pages (for example "1-5") to read a range without the page-count probe.');
     assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"),
       ["--json --all-rules --no-text-files --no-ledger --pages 1-1 /tmp/gone.pdf"]);
   } finally {
@@ -561,7 +561,7 @@ test("cheapshot_ocr: a pdf probe with no JSON keeps the probe's stderr on the re
     const c = await connected();
     const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/report.pdf"] } })) as ToolResult;
     assert.equal(r.isError, true);
-    assert.equal(r.content[0].text, "cheapshot printed no page count for /tmp/report.pdf\ncheapshot: probe broke");
+    assert.equal(r.content[0].text, 'cheapshot printed no page count for /tmp/report.pdf. Pass pages (for example "1-5") to read a range without the page-count probe.\ncheapshot: probe broke');
   } finally {
     delete process.env.FAKE_RAW;
     delete process.env.FAKE_RAW_STDERR;
