@@ -96,8 +96,12 @@ final class JPEGExitGapTests: XCTestCase {
         let honest = try JPEGExit.encode(try rawCanvas(8, 6, info: info), quality: RedactDefaults.quality)
         assertRefused(honest, canvas: inverted, kind: "jpeg:premultiplied", "inverted decode array")
 
+        // The identity half pins CoreGraphics, not the exit: if a macOS release keeps the array,
+        // the exit refusing it is still fail-closed, so skip rather than fail.
         let identity = try rawCanvas(8, 6, info: info, decode: [0, 1, 0, 1, 0, 1, 0, 1])
-        XCTAssertNil(identity.decode, "CoreGraphics dropped the identity array")
+        if identity.decode != nil {
+            throw XCTSkip("CoreGraphics kept an identity decode array; the exit now refuses it too (fails closed)")
+        }
         XCTAssertTrue(JPEGExit.holdsLegalPremultipliedColour(identity))
     }
 
