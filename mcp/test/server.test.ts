@@ -543,11 +543,26 @@ test("cheapshot_ocr: a missing explicit pdf is refused with the binary's error",
     const c = await connected();
     const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/gone.pdf"] } })) as ToolResult;
     assert.equal(r.isError, true);
-    assert.equal(r.content[0].text, '/tmp/gone.pdf: no such file. Pass pages (for example "1-5") to read a range without the page-count probe.');
+    // A range cannot get past a missing file, so this refusal carries no pages hint.
+    assert.equal(r.content[0].text, "/tmp/gone.pdf: no such file");
     assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"),
       ["--json --all-rules --no-text-files --no-ledger --pages 1-1 /tmp/gone.pdf"]);
   } finally {
     delete process.env.FAKE_LOG;
+    delete process.env.FAKE_RAW;
+  }
+});
+
+// CHE-782: a probe error that names a page can be got past with a range, so it carries the hint.
+test("cheapshot_ocr: a pdf whose page 1 fails in the probe is refused with the pages hint", async () => {
+  process.env.FAKE_RAW = JSON.stringify({ version: "0.7.0", results: [{ file: "/tmp/big.pdf", error: "cannot read page 1" }],
+    image_tokens: 0, text_tokens: 0 });
+  try {
+    const c = await connected();
+    const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/big.pdf"] } })) as ToolResult;
+    assert.equal(r.isError, true);
+    assert.equal(r.content[0].text, '/tmp/big.pdf: cannot read page 1. Pass that PDF alone with pages (for example "1-5") to read a range without the page-count probe.');
+  } finally {
     delete process.env.FAKE_RAW;
   }
 });
@@ -561,7 +576,7 @@ test("cheapshot_ocr: a pdf probe with no JSON keeps the probe's stderr on the re
     const c = await connected();
     const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/report.pdf"] } })) as ToolResult;
     assert.equal(r.isError, true);
-    assert.equal(r.content[0].text, 'cheapshot printed no page count for /tmp/report.pdf. Pass pages (for example "1-5") to read a range without the page-count probe.\ncheapshot: probe broke');
+    assert.equal(r.content[0].text, 'cheapshot printed no page count for /tmp/report.pdf. Pass that PDF alone with pages (for example "1-5") to read a range without the page-count probe.\ncheapshot: probe broke');
   } finally {
     delete process.env.FAKE_RAW;
     delete process.env.FAKE_RAW_STDERR;

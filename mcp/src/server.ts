@@ -161,9 +161,16 @@ async function probe(selector: string[]): Promise<{ found: Probed[] | undefined;
   return { found, stderr: run.stderr };
 }
 
-/** Added to every refusal that had no page count: an explicit `pages` range skips the probe, so the
- *  caller can still read part of the PDF (for example pages 2-21 when page 1 fails to render). */
-const PAGES_HINT = ` Pass pages (for example "1-5") to read a range without the page-count probe.`;
+/** Added to a refusal with no page count when a range could help: an explicit `pages` range skips
+ *  the probe, so the caller can still read part of the PDF (for example pages 2-21 when page 1
+ *  fails to render). "Alone": the binary refuses --pages when any input is an image. */
+const PAGES_HINT = ` Pass that PDF alone with pages (for example "1-5") to read a range without the page-count probe.`;
+
+/** A probe error a page range can get past names a page (a page that cannot be read or rendered,
+ *  a bad media box). A missing, locked, empty or unopenable PDF fails the same way with pages. */
+function rangeCanHelp(error: string): boolean {
+  return /\bpage \d|media box/i.test(error);
+}
 
 /** The refusal when the probe gave no page count for `names`. CHE-782: the probe's stderr, when it
  *  printed any, is kept on the message, so a binary failure is not hidden behind the cap. */
@@ -176,7 +183,10 @@ function overCap(p: Probed): string | undefined {
   // CHE-782: an entry with no page count cannot prove the PDF is under the cap, so it is refused
   // rather than read uncapped, the way the newest branch refuses a PDF the probe did not answer.
   // A result the binary failed (a missing file says "no such file") keeps its own error line.
-  if (p.pages === undefined) return (p.error !== undefined ? `${p.file}: ${p.error}.` : `cheapshot printed no page count for ${p.file}.`) + PAGES_HINT;
+  if (p.pages === undefined) {
+    if (p.error === undefined) return `cheapshot printed no page count for ${p.file}.${PAGES_HINT}`;
+    return rangeCanHelp(p.error) ? `${p.file}: ${p.error}.${PAGES_HINT}` : `${p.file}: ${p.error}`;
+  }
   if (p.pages <= PAGE_CAP) return undefined;
   return `${p.file} has ${p.pages} pages. Pass pages (for example "1-5") to read a range; cheapshot_ocr does not dump more than ${PAGE_CAP} pages at once.`;
 }
