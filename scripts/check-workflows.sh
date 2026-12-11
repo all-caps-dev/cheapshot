@@ -46,7 +46,8 @@ ruby -ryaml -e '
     bad << "cannot read cheapshotBaseVersion from Sources/CheapshotCore/Version.swift (CHE-734)" unless real
     cases = [["0.7.0", "v0.7.0", true], ["0.7.0", "v0.7.0-rc1", true], ["0.7.0-dev", "v0.7.0-rc1", true],
              ["0.7.0-rc1", "v0.7.0-rc1", true], ["0.7.0", "v0.7.1", false], ["0.7.0", "v0.7.1-rc1", false],
-             ["0.7.0-rc1", "v0.7.0", false], ["0.7.0-rc1", "v0.7.0-rc2", false], ["0.7.0", "v0.7.0-", false]]
+             ["0.7.0-rc1", "v0.7.0", false], ["0.7.0-rc1", "v0.7.0-rc2", false], ["0.7.0", "v0.7.0-", false],
+             ["0.7.0-dev", "v0.7.0", false]]
     cases << [real, "v" + real, true] if real
     cases.each do |base, tag, pass|
       Dir.mktmpdir do |d|

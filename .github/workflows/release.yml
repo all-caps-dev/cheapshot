@@ -37,11 +37,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # The binary reports cheapshotBaseVersion, so a tag that names another number would ship a
-      # release whose --version disagrees with its tag. Fail before anything is built or published.
+      # The binary reports cheapshotBaseVersion, so a final tag that names another number would ship
+      # a release whose --version disagrees with its tag. Fail before anything is built or published.
       # A tag equal to the base version passes (v0.7.1 with 0.7.1, v0.7.1-rc1 with 0.7.1-rc1). A
       # prerelease tag (v0.7.1-rc1) also passes when the base is its part before the dash (0.7.1) or
-      # that part plus -dev (0.7.1-dev). v0.7.1 fails with 0.7.1-rc1; v0.7.1-rc2 fails with 0.7.1-rc1.
+      # that part plus -dev (0.7.1-dev). v0.7.1 fails with 0.7.1-rc1 or 0.7.1-dev; v0.7.1-rc2 fails
+      # with 0.7.1-rc1. By policy an rc may ship without a version bump, so its --version prints the
+      # base (0.7.1+... or 0.7.1-dev+...), not the rc name; prereleases never reach the tap (the tap
+      # job skips any tag with a dash), so only final tags must match the binary exactly.
       - name: Check the tag against cheapshotBaseVersion
         env:
           TAG: ${{ github.ref_name }}
