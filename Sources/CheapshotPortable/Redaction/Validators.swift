@@ -1,7 +1,8 @@
 import Foundation
 
 public enum Validators {
-    /// Luhn check so CARD only fires on a real card number.
+    /// Luhn check on 13 to 19 digits. Pure checksum helper; ``paymentCard(_:)`` layers card
+    /// network IIN/length validation on top of it so non-card numeric IDs and timestamps stay clear.
     public static func luhn(_ s: String) -> Bool {
         let digits = s.compactMap { $0.wholeNumberValue }
         guard digits.count >= 13, digits.count <= 19 else { return false }
@@ -10,6 +11,61 @@ public enum Validators {
             if i % 2 == 1 { let x = d * 2; sum += x > 9 ? x - 9 : x } else { sum += d }
         }
         return sum % 10 == 0
+    }
+
+    /// Payment card validator (CHE-809): Luhn checksum plus a known payment-card IIN/BIN prefix
+    /// and valid length per ISO/IEC 7812 and card network allocations. Keeps non-card 13-to-19-digit
+    /// numbers (all-zeros, AliExpress `100500...`/`325680...` item IDs, snowflakes, millisecond and
+    /// microsecond timestamps) from tripping `CARD` by the 1-in-10 Luhn chance alone.
+    public static func paymentCard(_ s: String) -> Bool {
+        guard luhn(s) else { return false }
+        let d = s.compactMap { $0.isASCII ? $0.wholeNumberValue : nil }
+        let n = d.count
+        guard n >= 13, n <= 19 else { return false }
+        let p2 = d[0] * 10 + d[1]
+        let p3 = p2 * 10 + d[2]
+        let p4 = p3 * 10 + d[3]
+        switch d[0] {
+        case 4:
+            // Visa: 13, 16, or 19 digits.
+            return n == 13 || n == 16 || n == 19
+        case 5:
+            // Mastercard (51-55, 16 digits) and Maestro/RuPay/Verve/Dankort/Bankcard (50, 56-58, 13-19).
+            if (51...55).contains(p2) { return n == 16 }
+            return p2 == 50 || (56...58).contains(p2)
+        case 2:
+            // Mastercard 2-series (2221-2720, 16 digits) and Mir (2200-2204, 16-19 digits).
+            if (2221...2720).contains(p4) { return n == 16 }
+            if (2200...2204).contains(p4) { return (16...19).contains(n) }
+            return false
+        case 3:
+            // American Express (34, 37, 15 digits), Diners Club (300-305, 3095, 36, 38-39, 14-19),
+            // and JCB (3528-3589, 16-19 digits).
+            if p2 == 34 || p2 == 37 { return n == 15 }
+            if (300...305).contains(p3) || p4 == 3095 || p2 == 36 || p2 == 38 || p2 == 39 {
+                return (14...19).contains(n)
+            }
+            if (3528...3589).contains(p4) { return (16...19).contains(n) }
+            return false
+        case 6:
+            // Discover (6011, 622126-622925, 644-649, 65), UnionPay (62), Maestro/RuPay/InterPayment/
+            // InstaPayment/Hipercard (60, 63, 67).
+            if p2 == 62 { return (16...19).contains(n) }
+            if p2 == 60 || p2 == 63 || p2 == 65 || p2 == 67 || (644...649).contains(p3) {
+                return (13...19).contains(n)
+            }
+            return false
+        case 8:
+            // UnionPay / RuPay (81-82, 16-19 digits) and Uzcard (8600, 16 digits).
+            if p2 == 81 || p2 == 82 { return (16...19).contains(n) }
+            if p4 == 8600 { return n == 16 }
+            return false
+        case 9:
+            // Troy (9792, 16 digits) and Humocard (9860, 16 digits).
+            return (p4 == 9792 || p4 == 9860) && n == 16
+        default:
+            return false
+        }
     }
 
     /// ABA routing numbers carry a checksum; validating it keeps ROUTING from eating every 9-digit number.
