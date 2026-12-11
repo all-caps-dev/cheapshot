@@ -973,7 +973,7 @@ public enum CLI {
         let ledgerLines = Pipeline.ledgerEntries(pdfs: pdfs, images: images, redacted: true)
         func writeLedger() { for e in ledgerLines { record(e, opts, io) } }
         /// A failure after the read: the read is still recorded, as before CHE-733. Only a
-        /// --json result (or error envelope) that cannot be built or emitted leaves no line.
+        /// --json error envelope that cannot be emitted leaves no line.
         func failAfterRead(_ message: String, code: Int32 = 1) -> Int32 {
             let exit = fail(message, code: code, entry: entry)
             if failureEmitted { writeLedger() }

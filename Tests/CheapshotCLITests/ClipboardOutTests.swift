@@ -298,10 +298,11 @@ final class ClipboardOutTests: XCTestCase {
         return body.split(separator: "\n").map(String.init)
     }
 
-    func testFailuresAfterTheReadStillRecordTheReadButAJSONBuildFailureDoesNot() async throws {
+    func testFailuresAfterTheReadStillRecordTheReadButAnUnemittedEnvelopeDoesNot() async throws {
         // CHE-733 moved the clipboard ledger write after the output. A failure after the read
-        // (here a failed write) still records the read, as before; only a --json result that
-        // cannot be built leaves no line, since no caller saw the read.
+        // (here a failed write) still records the read, as before; only a --json error envelope
+        // that cannot be emitted leaves no line, since no caller saw the read. The injected
+        // serializer fails the result and its error envelope alike.
         let clip = FakeClipboard(fileURLs: [try textPDF("plenty of readable text on this page")])
         clip.failWrites = true
         let failed = await run(["--clipboard", "--clipboard-out"], clipboard: clip)
@@ -316,7 +317,25 @@ final class ClipboardOutTests: XCTestCase {
                                 clipboard: FakeClipboard(fileURLs: [try textPDF("plenty of readable text on this page")]))
         XCTAssertEqual(unbuilt.code, 1, unbuilt.err)
         XCTAssertEqual(unbuilt.out, "")
-        XCTAssertTrue(ledgerLines().isEmpty, "a --json result that cannot be built leaves no ledger line")
+        XCTAssertTrue(ledgerLines().isEmpty, "a --json error envelope that cannot be emitted leaves no ledger line")
+    }
+
+    func testAJSONBuildFailureWhoseEnvelopeIsEmittedStillRecordsTheRead() async throws {
+        // Only the success payload fails to serialize; the error envelope after it goes out, so
+        // the caller saw the read and it is recorded (failAfterRead, not fail).
+        let saved = Output.serialize
+        defer { Output.serialize = saved }
+        var calls = 0
+        Output.serialize = { value in
+            calls += 1
+            if calls == 1 { throw OutputError(message: "injected") }
+            return try saved(value)
+        }
+        let r = await run(["--clipboard", "--clipboard-out", "--json"],
+                          clipboard: FakeClipboard(fileURLs: [try textPDF("plenty of readable text on this page")]))
+        XCTAssertEqual(r.code, 1, r.err)
+        XCTAssertTrue(r.out.contains("could not build the --json result"), r.out)
+        XCTAssertEqual(ledgerLines().count, 1, "an emitted error envelope records the read")
     }
 
     func testClipboardOutJSONSuccessAndFailedWriteEachRecordTheRead() async throws {
