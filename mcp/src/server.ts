@@ -141,7 +141,7 @@ async function runTool(args: string[], checkEmpty = false, raisedFloor?: number)
   };
 }
 
-type Probed = { file: string; pages?: number };
+type Probed = { file: string; pages?: number; error?: string };
 
 /** A one page, no ledger probe of the given inputs (explicit paths or a --newest selection). Returns
  *  each result's file and, for a PDF, its page count. Undefined when the probe printed no JSON. */
@@ -154,14 +154,16 @@ async function probe(selector: string[]): Promise<Probed[] | undefined> {
     .filter((r) => typeof r.file === "string")
     .map((r) => {
       const source = r.source as { pages?: number } | undefined;
-      return { file: r.file as string, pages: typeof source?.pages === "number" ? source.pages : undefined };
+      return { file: r.file as string, pages: typeof source?.pages === "number" ? source.pages : undefined,
+        error: typeof r.error === "string" ? r.error : undefined };
     });
 }
 
 function overCap(p: Probed): string | undefined {
   // CHE-782: an entry with no page count cannot prove the PDF is under the cap, so it is refused
   // rather than read uncapped, the way the newest branch refuses a PDF the probe did not answer.
-  if (p.pages === undefined) return `cheapshot printed no page count for ${p.file}`;
+  // A result the binary failed (a missing file says "no such file") keeps its own error line.
+  if (p.pages === undefined) return p.error !== undefined ? `${p.file}: ${p.error}` : `cheapshot printed no page count for ${p.file}`;
   if (p.pages <= PAGE_CAP) return undefined;
   return `${p.file} has ${p.pages} pages. Pass pages (for example "1-5") to read a range; cheapshot_ocr does not dump more than ${PAGE_CAP} pages at once.`;
 }

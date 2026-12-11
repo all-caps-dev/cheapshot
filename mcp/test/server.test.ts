@@ -532,6 +532,26 @@ test("cheapshot_ocr: a probed pdf entry with no pages value is refused", async (
   }
 });
 
+// CHE-782: a probe entry the binary failed (a missing PDF) is still refused, but with the
+// binary's own error line rather than a page-count message that hides the real cause.
+test("cheapshot_ocr: a missing explicit pdf is refused with the binary's error", async () => {
+  const log = argvLog();
+  process.env.FAKE_LOG = log;
+  process.env.FAKE_RAW = JSON.stringify({ version: "0.7.0", results: [{ file: "/tmp/gone.pdf", error: "no such file" }],
+    image_tokens: 0, text_tokens: 0 });
+  try {
+    const c = await connected();
+    const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/gone.pdf"] } })) as ToolResult;
+    assert.equal(r.isError, true);
+    assert.equal(r.content[0].text, "/tmp/gone.pdf: no such file");
+    assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"),
+      ["--json --all-rules --no-text-files --no-ledger --pages 1-1 /tmp/gone.pdf"]);
+  } finally {
+    delete process.env.FAKE_LOG;
+    delete process.env.FAKE_RAW;
+  }
+});
+
 // CHE-782: a non-PDF explicit path is never probed, so it reads as it did before.
 test("cheapshot_ocr: an explicit image path is read without a page probe", async () => {
   const log = argvLog();
