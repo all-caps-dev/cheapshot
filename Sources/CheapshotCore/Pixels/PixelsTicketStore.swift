@@ -14,6 +14,9 @@
 //   <uuid>.ticket                   one JSON ticket, mode 0600, named by a random UUID
 //   .tmp-<uuid>                     a ticket being written (renamed to <uuid>.ticket when done)
 //   .claimed-<uuid>                 a ticket being redeemed (deleted in every outcome)
+//
+// Every write and every redeem also sweeps the folder: expired tickets, and `.tmp-`/`.claimed-`
+// leftovers older than the lifetime (from a process killed mid-write or mid-redeem), are deleted.
 import Foundation
 import CryptoKit
 
@@ -116,6 +119,7 @@ public struct PixelsTicketStore {
         // A ticket whose copy is the original would hand out the unmasked pixels.
         guard originalPath != copyPath else { throw PixelsTicketError.samePath }
         try ensureFolder()
+        sweep(now: now)
 
         // The original may be reached through a symlink (a person's own alias); the copy is ours
         // and must be the file itself.
@@ -166,6 +170,9 @@ public struct PixelsTicketStore {
     public func redeem(path: String, session: String? = nil, now: Date = Date(),
                        cwd: String = FileManager.default.currentDirectoryPath) throws -> String {
         try ensureFolder()
+        // Swept after the redeem, not before, so an expired ticket for this path is still found
+        // and reported as expired rather than as missing.
+        defer { sweep(now: now) }
         let target = PixelsPaths.absolute(path, cwd: cwd, home: NSHomeDirectory())
 
         // Scan the folder for tickets that name the path. The read here follows a symlink on
@@ -174,6 +181,7 @@ public struct PixelsTicketStore {
         // Anything with the ticket suffix that does not parse is claimed and deleted.
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         var matches: [(name: String, ticket: PixelsTicket)] = []
+        var skippedForSession = false
         for name in names where name.hasSuffix(Self.ticketSuffix) && !name.hasPrefix(".") {
             let entry = folder.path + "/" + name
             var st = stat()
@@ -182,9 +190,15 @@ public struct PixelsTicketStore {
                 if let claimed = claim(name) { unlink(claimed) }
                 continue
             }
-            if ticket.originalPath == target || ticket.copyPath == target {
-                matches.append((name, ticket))
+            guard ticket.originalPath == target || ticket.copyPath == target else { continue }
+            // A ticket from another session is left alone, not claimed: claiming it would burn
+            // it, and the session it belongs to could then never redeem it. (verify() checks the
+            // session again on the claimed file, since this read may have been swapped.)
+            if let theirs = ticket.session, let ours = session, theirs != ours {
+                skippedForSession = true
+                continue
             }
+            matches.append((name, ticket))
         }
 
         // Unexpired tickets first, soonest expiry first, so a stale duplicate never shadows a
@@ -200,7 +214,7 @@ public struct PixelsTicketStore {
             defer { unlink(claimed) }
             return try verify(claimed: claimed, target: target, session: session, now: now)
         }
-        throw PixelsTicketError.noTicket
+        throw skippedForSession ? PixelsTicketError.sessionMismatch : PixelsTicketError.noTicket
     }
 
     /// Renames `<folder>/<name>` to a unique `.claimed-<uuid>` name and returns the new path, or
@@ -233,6 +247,33 @@ public struct PixelsTicketStore {
             throw PixelsTicketError.copyChanged
         }
         return ticket.copyPath
+    }
+
+    // MARK: sweep
+
+    /// Deletes what a finished or killed process left behind: `*.ticket` files whose ticket has
+    /// expired by `now` (or, when one does not parse, whose file is older than ``lifetime``), and
+    /// `.tmp-*`/`.claimed-*` files older than ``lifetime``. Checked with lstat: only regular
+    /// files are deleted, a symlink or directory is never followed or removed. Best effort; a
+    /// failure here never fails the write or redeem that called it.
+    func sweep(now: Date) {
+        let nowSeconds = now.timeIntervalSince1970
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        for name in names {
+            let isTicket = name.hasSuffix(Self.ticketSuffix) && !name.hasPrefix(".")
+            let isLeftover = name.hasPrefix(Self.tempPrefix) || name.hasPrefix(Self.claimedPrefix)
+            guard isTicket || isLeftover else { continue }
+            let entry = folder.path + "/" + name
+            var st = stat()
+            guard lstat(entry, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { continue }
+            let modified = Double(st.st_mtimespec.tv_sec) + Double(st.st_mtimespec.tv_nsec) / 1e9
+            let old = nowSeconds - modified > Self.lifetime
+            if isTicket, let ticket = Self.readTicket(entry, followSymlink: false) {
+                if ticket.expires <= nowSeconds { unlink(entry) }
+            } else if old {
+                unlink(entry)
+            }
+        }
     }
 
     // MARK: folder

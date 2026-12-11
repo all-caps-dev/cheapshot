@@ -145,6 +145,27 @@ final class PixelsTicketStoreTests: XCTestCase {
     func testSessionMismatchIsRefused() throws {
         try store.write(original: original, copy: copy, session: "s1", now: t0)
         assertThrows(.sessionMismatch) { _ = try self.store.redeem(path: self.original, session: "s2", now: self.t0) }
+    }
+
+    /// A redeem from the wrong session must not burn the ticket: it is skipped during the scan,
+    /// not claimed, so the session it belongs to can still redeem it once.
+    func testWrongSessionLeavesTheTicketForTheRightSession() throws {
+        try store.write(original: original, copy: copy, session: "s1", now: t0)
+        assertThrows(.sessionMismatch) { _ = try self.store.redeem(path: self.original, session: "s2", now: self.t0) }
+        assertThrows(.sessionMismatch) { _ = try self.store.redeem(path: self.copy, session: "s2", now: self.t0) }
+        XCTAssertEqual(try entries().filter { $0.hasSuffix(".ticket") }.count, 1)
+        XCTAssertEqual(try store.redeem(path: original, session: "s1", now: t0), copy)
+        assertThrows(.noTicket) { _ = try self.store.redeem(path: self.original, session: "s1", now: self.t0) }
+        XCTAssertEqual(try entries(), [])
+    }
+
+    /// With one ticket for the wrong session and one for the right one, the right one is used and
+    /// the other is left in place.
+    func testWrongSessionTicketDoesNotShadowTheCallersTicket() throws {
+        try store.write(original: original, copy: copy, session: "other", now: t0)
+        try store.write(original: original, copy: copy, session: "mine", now: t0)
+        XCTAssertEqual(try store.redeem(path: original, session: "mine", now: t0), copy)
+        XCTAssertEqual(try store.redeem(path: original, session: "other", now: t0), copy)
         XCTAssertEqual(try entries(), [])
     }
 
@@ -298,6 +319,58 @@ final class PixelsTicketStoreTests: XCTestCase {
         }
         // Nothing was written.
         XCTAssertEqual((try? entries()) ?? [], [])
+    }
+
+    // MARK: sweep
+
+    /// Sets a file's modification time (lutimes, so a symlink itself is touched, not its target).
+    private func setMTime(_ path: String, _ date: Date) {
+        var times = [timeval(tv_sec: Int(date.timeIntervalSince1970), tv_usec: 0),
+                     timeval(tv_sec: Int(date.timeIntervalSince1970), tv_usec: 0)]
+        XCTAssertEqual(lutimes(path, &times), 0)
+    }
+
+    /// A write sweeps expired tickets and stale `.tmp-`/`.claimed-` leftovers, and keeps live
+    /// tickets and fresh leftovers (a write or redeem that may still be running).
+    func testWriteSweepsExpiredTicketsAndStaleLeftovers() throws {
+        let expired = try store.write(original: original, copy: copy, now: t0.addingTimeInterval(-PixelsTicketStore.lifetime - 1))
+        let live = try store.write(original: original, copy: copy, now: t0.addingTimeInterval(-10))
+        let staleTemp = folder.path + "/.tmp-stale", freshTemp = folder.path + "/.tmp-fresh"
+        let staleClaim = folder.path + "/.claimed-stale", freshClaim = folder.path + "/.claimed-fresh"
+        for p in [staleTemp, freshTemp, staleClaim, freshClaim] { try Data("x".utf8).write(to: URL(fileURLWithPath: p)) }
+        for p in [staleTemp, staleClaim] { setMTime(p, t0.addingTimeInterval(-PixelsTicketStore.lifetime - 5)) }
+        for p in [freshTemp, freshClaim] { setMTime(p, t0.addingTimeInterval(-5)) }
+
+        let newest = try store.write(original: original, copy: copy, now: t0)
+        XCTAssertEqual(try entries(), [".claimed-fresh", ".tmp-fresh", live.lastPathComponent, newest.lastPathComponent].sorted())
+        XCTAssertFalse(fm.fileExists(atPath: expired.path))
+    }
+
+    /// A redeem sweeps too, after it has looked for its own ticket, so an expired ticket for the
+    /// path being redeemed is still reported as expired (not missing).
+    func testRedeemSweepsOtherExpiredTicketsAfterward() throws {
+        let other = try png("other.png", fill: 3)
+        try store.write(original: other, copy: copy, now: t0.addingTimeInterval(-PixelsTicketStore.lifetime - 1))
+        try store.write(original: original, copy: copy, now: t0.addingTimeInterval(-PixelsTicketStore.lifetime - 1))
+        assertThrows(.expired) { _ = try self.store.redeem(path: self.original, now: self.t0) }
+        XCTAssertEqual(try entries(), [])
+    }
+
+    /// The sweep checks with lstat: a symlink or a directory with a swept name is left alone, and
+    /// a symlinked target is never deleted through the link.
+    func testSweepNeverFollowsOrRemovesLinksOrDirectories() throws {
+        try store.write(original: original, copy: copy, now: t0)
+        let victim = try png("victim.png", fill: 9)
+        let link = folder.path + "/.tmp-link", ticketLink = folder.path + "/linked.ticket"
+        let dir = folder.path + "/.claimed-dir"
+        try fm.createSymbolicLink(atPath: link, withDestinationPath: victim)
+        try fm.createSymbolicLink(atPath: ticketLink, withDestinationPath: victim)
+        try fm.createDirectory(atPath: dir, withIntermediateDirectories: false)
+        for p in [link, ticketLink, dir] { setMTime(p, t0.addingTimeInterval(-PixelsTicketStore.lifetime * 10)) }
+
+        store.sweep(now: t0.addingTimeInterval(PixelsTicketStore.lifetime * 10))
+        XCTAssertTrue(fm.fileExists(atPath: victim))
+        XCTAssertEqual(try entries(), [".claimed-dir", ".tmp-link", "linked.ticket"])
     }
 
     // MARK: races
