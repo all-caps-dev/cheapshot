@@ -93,6 +93,28 @@ final class BandsTextPathTests: XCTestCase {
         }
     }
 
+    /// PR #294 bot review: when the CHE-133 guard flips to main's page, that page gets the
+    /// alternates pass too. Main reads `export` and the value apart (the key only in an
+    /// alternate), and a main-only hit elsewhere forces the flip; the value must stay hidden.
+    func testGuardFlipKeepsAlternatesHiding() throws {
+        let keyed = box("export API_KEY=", x: 40, y: 408, w: 220), value = box(Self.value, x: 270, y: 408, w: 120)
+        let export = box("export", x: 40, y: 409, w: 120), joined = box("API_KEY=" + Self.value, x: 170, y: 407, w: 220)
+        let tops = Bands.plan(height: 3 * Bands.height)
+        let merged = Bands.merge(whole: [], bands: zip(tops, [[keyed, value], [export, joined]]).map { ($0, $1) },
+                                 imageHeight: 3 * Bands.height)
+        let redaction = Pipeline.Redaction.redact(try Pipeline.redactor(rules: nil, warn: { _ in }))
+        let banded = Layout.render(merged.lines)
+        let bandedOut = Pipeline.redactRows(banded, alternates: merged.alternates, with: redaction)
+        let main = Layout.render([box("export", x: 40, y: 408, w: 120), value,
+                                  box("password: hunter2hunter2", x: 40, y: 700, w: 300)])
+        let flip = try XCTUnwrap(Pipeline.guardFlip(main: main, alternates: merged.alternates, banded: banded,
+                                                    bandedRedacted: bandedOut.text, redaction: redaction),
+                                 "fixture: the main-only hit forces the guard to emit main's page")
+        XCTAssertFalse(flip.text.contains(Self.value), flip.text)
+        // Without the alternates, main's page alone prints the value: the case this pins.
+        XCTAssertTrue(Pipeline.redactRows(main, with: redaction).text.contains(Self.value))
+    }
+
     /// Band 0's own reading alone: the row pass joins the two boxes.
     func testBandZeroOwnReading() throws {
         let out = try bandedText([[box("export API_KEY=", x: 40, y: 408, w: 220), box(Self.value, x: 270, y: 408, w: 120)], []])

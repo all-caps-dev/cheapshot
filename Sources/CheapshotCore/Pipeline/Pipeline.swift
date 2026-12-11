@@ -411,14 +411,11 @@ public enum Pipeline {
         // output may show what main's hid (`bandsShow`).
         if redaction.isRedacting, !Bands.plan(height: image.height).isEmpty {
             let main = try OCR.recognizeLayout(image: image, minConfidence: minConfidence, banded: false, budget: budget)
-            // The alternates share main's pixel space, so main's page gets the same extra hiding:
-            // a guard flip then never drops what the alternates pass hid (bot review, PR #294).
-            let mainRedacted = redactRows(main, alternates: checked.alternates, with: redaction)
-            if bandsShow(main: main, mainRedacted: mainRedacted.text, banded: rendered, bandedRedacted: text,
-                         redaction: redaction) {
+            if let flip = guardFlip(main: main, alternates: checked.alternates, banded: rendered, bandedRedacted: text,
+                                    redaction: redaction) {
                 rendered = main
                 mainEmitted = main
-                (text, report) = mainRedacted
+                (text, report) = flip
             }
         }
         let size = pixelSize ?? (image.width, image.height)
@@ -442,6 +439,16 @@ public enum Pipeline {
     /// banded lines were altered but did not hide the same spans (`spansShow`, CHE-227): fewer
     /// tokens of a name than main wrote there, or a span main hid still standing as read. Main's redaction
     /// altering nothing never does: main's page then hides nothing.
+    /// The CHE-133 guard's decision: main's redacted page when it must be emitted in place of the
+    /// banded one, else nil. The alternates share main's pixel space, so main's page gets the same
+    /// extra hiding: a flip never drops what the alternates pass hid (PR #294 bot review).
+    static func guardFlip(main: [RenderedLine], alternates: [OCRLine], banded: [RenderedLine], bandedRedacted: String,
+                          redaction: Redaction) -> (text: String, report: RedactionReport)? {
+        let mainRedacted = redactRows(main, alternates: alternates, with: redaction)
+        return bandsShow(main: main, mainRedacted: mainRedacted.text, banded: banded, bandedRedacted: bandedRedacted,
+                         redaction: redaction) ? mainRedacted : nil
+    }
+
     static func bandsShow(main: [RenderedLine], mainRedacted: String, banded: [RenderedLine], bandedRedacted: String,
                           redaction: Redaction) -> Bool {
         let mainRaw = Layout.text(main)
