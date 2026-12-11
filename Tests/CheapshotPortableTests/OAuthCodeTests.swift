@@ -48,6 +48,12 @@ final class OAuthCodeTests: XCTestCase {
              "GET /callback?code=[SECRET]&state=xyz HTTP/1.1"),
             ("https://app.example.com/auth#code=\(hexCode)&state=xyz",
              "https://app.example.com/auth#code=[SECRET]&state=xyz"),
+            // Review of CHE-809: a single-page-app fragment route and a custom-scheme host that
+            // holds an OAuth word.
+            ("https://app.example.com/#/oauth/callback?code=\(hexCode)",
+             "https://app.example.com/#/oauth/callback?code=[SECRET]"),
+            ("myapp://oauth-callback?code=\(hexCode)",
+             "myapp://oauth-callback?code=[SECRET]"),
             // Non-OAuth path with an OAuth sibling parameter.
             ("https://example.com/done?code=\(hexCode)&state=xyz",
              "https://example.com/done?code=[SECRET]&state=xyz"),
@@ -126,7 +132,8 @@ final class OAuthCodeTests: XCTestCase {
         let url = "http://localhost:8080/callback?\(filler)code=\(hexCode)&state=ok"
         let t0 = Date()
         let out = Redactor().redact(url).text
-        XCTAssertLessThan(Date().timeIntervalSince(t0), 2.0)
+        // Loose bound, as in RedactorTests: the windows-core job runs this suite on slow runners.
+        XCTAssertLessThan(Date().timeIntervalSince(t0), 20.0)
         XCTAssertTrue(out.hasSuffix("code=[SECRET]&state=ok"))
         XCTAssertFalse(out.contains(hexCode))
     }

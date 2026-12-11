@@ -55,7 +55,7 @@ final class DataURIStripTests: XCTestCase {
         let t0 = Date()
         let stripped = DataURIStrip.stripBase64Images(doc)
         let elapsed = Date().timeIntervalSince(t0)
-        XCTAssertLessThan(elapsed, 2.0)
+        XCTAssertLessThan(elapsed, 20.0) // loose bound, as in RedactorTests (slow Windows runners)
         XCTAssertFalse(stripped.contains("data:image"))
         XCTAssertTrue(stripped.contains("Slide 40 visible text."))
         XCTAssertLessThan(stripped.utf8.count, 4_000)

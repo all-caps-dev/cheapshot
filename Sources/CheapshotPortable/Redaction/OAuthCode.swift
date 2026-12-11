@@ -107,6 +107,11 @@ public enum OAuthCode {
                 } else if oauthSiblingParams.contains(key) {
                     hasSiblingCue = true
                 }
+            } else if eq == -1, nextSep > keyStart {
+                // A fragment route with no `=` (`#/oauth/callback?code=...` in a single-page app)
+                // carries the OAuth path after the `#`.
+                let route = String(decoding: u[keyStart..<nextSep], as: UTF16.self).lowercased()
+                if pathHasOAuthCue(route[...]) { hasSiblingCue = true }
             }
             pos = nextSep
         }
@@ -165,19 +170,27 @@ public enum OAuthCode {
                 return true
             }
             // Custom scheme like `myapp://callback?code=...`: the authority itself is the route name.
-            if lower.contains("://"), oauthPathSegments.contains(String(host)) {
+            if lower.contains("://"), oauthPathSegments.contains(String(host)) || hasOAuthWord(host) {
                 return true
             }
         } else {
             pathPart = rest
         }
-        // Check every `/`-separated path segment (also split on `.` for `callback.html` / `oauth.php`).
-        for seg in pathPart.split(separator: "/") {
+        return pathHasOAuthCue(pathPart)
+    }
+
+    /// True when any `/`-separated segment of a lowercased path is an OAuth cue word or holds
+    /// `oauth`, `callback` or `oidc` (also split on `.` for `callback.html` / `oauth.php`).
+    private static func pathHasOAuthCue(_ path: Substring) -> Bool {
+        for seg in path.split(separator: "/") {
             let stem = seg.split(separator: ".").first ?? seg
-            if oauthPathSegments.contains(String(stem)) { return true }
-            if stem.contains("oauth") || stem.contains("callback") || stem.contains("oidc") { return true }
+            if oauthPathSegments.contains(String(stem)) || hasOAuthWord(stem) { return true }
         }
         return false
+    }
+
+    private static func hasOAuthWord(_ s: Substring) -> Bool {
+        s.contains("oauth") || s.contains("callback") || s.contains("oidc")
     }
 
     /// Fast-path scan: case-insensitive `code=` preceded by `?`, `&`, `#`, or `&amp;`.
