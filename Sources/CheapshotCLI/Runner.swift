@@ -855,12 +855,14 @@ public enum CLI {
     /// clipboard is untouched when it is not.
     static func runClipboard(_ opts: Options, redactor: Redactor, io: CLIIO) -> Int32 {
         let redaction = Pipeline.Redaction.redact(redactor)
+        /// False once a `--json` error envelope could not be emitted (CHE-733: no ledger line then).
+        var failureEmitted = true
         func fail(_ message: String, code: Int32 = 1, entry: [String: Any]? = nil) -> Int32 {
             if opts.json {
                 var r = entry ?? ["file": "clipboard"]
                 r["error"] = message
                 let it = r["image_tokens"] as? Int ?? 0, tt = r["text_tokens"] as? Int ?? 0
-                _ = emit(payload([r], imageTokens: it, textTokens: tt, rules: opts.rulesMark), io)
+                failureEmitted = emit(payload([r], imageTokens: it, textTokens: tt, rules: opts.rulesMark), io)
             }
             io.err("cheapshot: \(message)\n")
             return code
@@ -971,10 +973,11 @@ public enum CLI {
         let ledgerLines = Pipeline.ledgerEntries(pdfs: pdfs, images: images, redacted: true)
         func writeLedger() { for e in ledgerLines { record(e, opts, io) } }
         /// A failure after the read: the read is still recorded, as before CHE-733. Only a
-        /// --json result that cannot be built or emitted leaves no line.
+        /// --json result (or error envelope) that cannot be built or emitted leaves no line.
         func failAfterRead(_ message: String, code: Int32 = 1) -> Int32 {
-            writeLedger()
-            return fail(message, code: code, entry: entry)
+            let exit = fail(message, code: code, entry: entry)
+            if failureEmitted { writeLedger() }
+            return exit
         }
         let it = pdfs.imageTokens + images.imageTokens, tt = pdfs.textTokens + images.textTokens
         if opts.stats {
@@ -982,7 +985,7 @@ public enum CLI {
         }
         // Stricter than a file read (plan 4.3): blank text is a failed run, not an empty success,
         // and the clipboard is left exactly as it was (mutation C4). The read is still recorded,
-        // blank or not, before the failure is reported.
+        // blank or not, once the failure is reported.
         if let b = blank { return failAfterRead(b.message, code: b.code) }
 
         var entryOut = entry
