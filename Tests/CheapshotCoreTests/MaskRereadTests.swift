@@ -1245,6 +1245,7 @@ final class MaskRereadTests: XCTestCase {
         let result = try Masker.mask(tallCanvas(), redactor: Redactor(), minConfidence: Self.floor, ocr: reads.source)
         XCTAssertTrue(result.boxes.contains(MaskBox(rect: unread.bbox, reason: .lowConfidence)), "\(result.boxes)")
         XCTAssertEqual(reads.bandedSet, 2, "the first banded read, its re-run, phase 2's round 1")
+        XCTAssertEqual(result.rounds, 2, "phase 1's round 1 and phase 2's round 1")
     }
 
     /// The blank gate (CHE-24) is held to the read the run trusted: a refused first read's
@@ -1275,5 +1276,58 @@ final class MaskRereadTests: XCTestCase {
         let result = try Masker.mask(shortCanvas(), redactor: Redactor(), minConfidence: Self.floor, ocr: reads.source)
         XCTAssertTrue(result.boxes.contains(MaskBox(rect: faint.bbox, reason: .lowConfidence)), "\(result.boxes)")
         XCTAssertFalse(result.boxes.contains { $0.rect == unread.bbox }, "\(result.boxes)")
+    }
+
+    /// The lines a refused first read saw start `refusedSeen` (Fable review). Its only box lies
+    /// wholly past the image's right edge, so no paint can cover it (CHE-220); the re-run reads
+    /// the faint line, which is painted. The re-run is spent, and round 1 comes back blank: blank
+    /// against the trusted lines alone it would return a copy, but the refused read's box still
+    /// shows, so it refuses. Fails closed; 0.7.0 returned a copy.
+    func testARefusedFirstReadsBoxesAreHeldAgainstLaterReads() throws {
+        let faint = prose("alpha words", row: 1, confidence: 0.1)
+        let outside = OCRLine(text: "", bbox: CGRect(x: 800, y: 130, width: 60, height: 16), confidence: 0)
+        let reads = FirstReads()
+        reads.checked = [faint]
+        reads.main = [[outside], [faint], []]
+        assertUnconfirmed(Masker.blankRereadRefusal) {
+            try Masker.mask(self.shortCanvas(), redactor: Redactor(), minConfidence: Self.floor, ocr: reads.source)
+        }
+        let control = FirstReads()
+        control.checked = [faint]
+        control.main = [[faint], []]
+        XCTAssertEqual(try Masker.mask(shortCanvas(), redactor: Redactor(), minConfidence: Self.floor, ocr: control.source).rounds, 1)
+    }
+
+    /// The same for phase 2's first banded read: its refused read's box past the edge reaches
+    /// phase 2's `settle` through `refusedSeen`, so the blank round there refuses.
+    func testARefusedFirstBandedReadsBoxesAreHeldAgainstLaterReads() throws {
+        let faint = prose("alpha words", row: 1, confidence: 0.1)
+        let outside = OCRLine(text: "", bbox: CGRect(x: 800, y: 130, width: 60, height: 16), confidence: 0)
+        let reads = FirstReads()
+        reads.checked = [faint]
+        reads.main = [[faint], []]
+        reads.banded = [[outside], [faint], []]
+        assertUnconfirmed(Masker.blankRereadRefusal) {
+            try Masker.mask(self.tallCanvas(), redactor: Redactor(), minConfidence: Self.floor, ocr: reads.source)
+        }
+        let control = FirstReads()
+        control.checked = [faint]
+        control.main = [[faint], []]
+        control.banded = [[faint], []]
+        XCTAssertEqual(try Masker.mask(tallCanvas(), redactor: Redactor(), minConfidence: Self.floor, ocr: control.source).rounds, 2)
+    }
+
+    /// Fable review: a refused first read that boxes a line without reading it gets that box
+    /// painted even when the re-run reads the same line clean. The safe direction, and how a
+    /// trusted read treats an unread box; 0.7.0 left the line showing.
+    func testARefusedFirstReadsUnreadBoxOverACleanLineIsPainted() throws {
+        let alpha = prose("alpha words", row: 1)
+        let unread = OCRLine(text: "", bbox: alpha.bbox, confidence: 0)
+        let reads = FirstReads()
+        reads.checked = [alpha]
+        reads.main = [[unread], [alpha]]
+        let result = try Masker.mask(shortCanvas(), redactor: Redactor(), minConfidence: Self.floor, ocr: reads.source)
+        XCTAssertEqual(result.boxes, [MaskBox(rect: alpha.bbox, reason: .lowConfidence)])
+        XCTAssertEqual(result.rounds, 1)
     }
 }
