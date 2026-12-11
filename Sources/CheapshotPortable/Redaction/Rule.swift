@@ -95,6 +95,7 @@ public struct Rule: Sendable {
     private static let secretKeywords =
         #"(?:pass(?:word|wd|phrase)?|pwd|secrets?|tokens?|credentials?|"#
         + #"(?:api|access|secret|private|account|client|master|signing|encryption|auth|app)[_\-.]?key|apikey|"#
+        + #"(?:auth(?:orization)?|oauth)[_\-.]?code|"#
         + #"session[_\-]?(?:id|token|key)|sessionid)"#
 
     /// Session cookie names used as plain keys (CHE-245): `"session": "<v>"`, `sid=<v>`,
@@ -437,6 +438,11 @@ public struct Rule: Sendable {
         Rule(name: "SECRET",      pattern: assignment(#"(?:=>?|:=?)"#, keywords: sessionKeywords),
              validator: { !startsWithGap($0) && Validators.secretValue($0) },
              replacesCaptureGroup: true, rescansValues: true, cueRules: ["BANK_ACCT"]),
+        // OAuth authorization codes in URLs (`?code=...`, `&code=...`, `#code=...`, CHE-809).
+        // Linear scanner in OAuthCode.swift: masks `code=` values on loopback hosts, OAuth paths
+        // (`/callback`, `/oauth`, ...), or URLs with an OAuth sibling parameter (`state=`, `scope=`,
+        // ...), vetted by Validators.secretValue so HTTP status codes and placeholders stay clear.
+        Rule(name: "SECRET", pattern: OAuthCode.referencePattern, matcher: { OAuthCode.ranges(in: $0) }),
         // A value named in prose with no separator: `the token is <v>`, `my password was <v>`
         // (CHE-131). Only `is` or `was` after the key word, then one bare or quoted word. This is
         // the safe subset of the gap: the value needs 8 or more characters with a letter and a
@@ -505,7 +511,10 @@ public struct Rule: Sendable {
         Rule(name: "IBAN",        pattern: #"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\b"#, options: [],
              validator: { Validators.iban($0) }, retryShorter: true),
         Rule(name: "ROUTING",     pattern: #"\b\d{4}[ \-]?\d{4}[ \-]?\d\b"#, options: [], validator: { Validators.aba($0) }),
-        Rule(name: "CARD",        pattern: #"\b\d(?:[ \-]?\d){12,18}\b"#, options: [], validator: { Validators.luhn($0) }),
+        // Payment card numbers: Luhn checksum, valid network IIN/length (Validators.paymentCard),
+        // and URL-path resource ID exclusion (PaymentCard.swift, CHE-809).
+        Rule(name: "CARD",        pattern: PaymentCard.referencePattern, options: [],
+             matcher: { PaymentCard.ranges(in: $0) }),
         // Bare digit runs are build numbers, epochs, and elapsed nanoseconds far more often than
         // account numbers. Require a context cue within 20 characters: an "acct"/"account"/"a/c"/
         // "micr" word, or a ROUTING hit already redacted on the same line (MICR strip).
