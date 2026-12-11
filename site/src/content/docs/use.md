@@ -291,7 +291,11 @@ read under the confidence floor between them (the text output drops that line
 before redacting, so it matches across it); a blank or faint line inside a hit
 is painted too. A faint line can also change the reading order (a faint glyph
 between two panes can merge them into one column), so mask also reads each
-pass sorted without its faint lines, and the text output's own lines. Mask
+pass sorted without its faint lines, and the text output's own lines. A key
+and its value that OCR read as two boxes on one row are both painted, read
+with the same keyed rules as the text output (see
+[Redaction](/cheapshot/redaction/#no-rule-spans-a-line)), and a reading a
+banded read set aside is read with the boxes beside it on its row. Mask
 matches the text output when both use the same `--min-conf`. When the lines
 left showing do not all come through the
 redaction unchanged, it paints every line with text on it; when the stretch

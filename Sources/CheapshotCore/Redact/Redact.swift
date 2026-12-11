@@ -354,7 +354,8 @@ extension Redact {
             // The one call site of Image.init (rule 3).
             return .written(Image(data: bytes, reason: reason, format: input.format, sourceFormat: input.sourceFormat,
                                   converted: input.converted, width: width, height: height, frames: input.frames,
-                                  boxes: boxes, report: redactor.redact(Layout.text(checked.lines)).report,
+                                  boxes: boxes, report: Pipeline.redactRows(checked.lines, alternates: checked.alternates,
+                                                                        with: .redact(redactor)).report,
                                   ocrStatus: checked.status, retried: checked.retried, screenshotLike: checked.screenshotLike,
                                   rounds: rounds, metadataFound: input.metadataFound))
         case .refused(let reason):

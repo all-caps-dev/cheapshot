@@ -196,7 +196,8 @@ public enum Masker {
         for correction in [true, false] {
             let read = try ocr.bandedPlain(image, correction)
             banded.plain.append(read.lines)
-            banded.plain += read.alternates.map { [$0] }
+            // CHE-817: each alternate read with the page lines beside it on its row (and on its own line).
+            banded.plain += read.alternates.flatMap { RowRedaction.rowPages(of: $0, in: read.lines) }
         }
         return sets + [banded]
     }
@@ -302,7 +303,9 @@ public enum Masker {
             return nil
         }
         var out: [MaskBox] = []
-        for (k, reason) in flagged(probe, redactor: redactor, minConfidence: minConfidence, options: options) {
+        let rowBoxes = parts.map { p in p.line.map { lines[$0].bbox } }   // a fence line has no box: it ends a row
+        for (k, reason) in flagged(probe, rowBoxes: rowBoxes, redactor: redactor, minConfidence: minConfidence,
+                                   options: options) {
             if let i = parts[k].line {
                 out.append(MaskBox(rect: lines[i].bbox, reason: reason))
                 continue
@@ -357,7 +360,8 @@ public enum Masker {
     /// `flag` with its test switches (`FlagOptions`): `flagged`, each entry given its own line's box.
     static func flag(_ lines: [(text: String, bbox: CGRect, confidence: Float)], redactor: Redactor,
                      minConfidence: Float, options: FlagOptions) -> [MaskBox] {
-        flagged(lines.map { ($0.text, $0.confidence) }, redactor: redactor, minConfidence: minConfidence, options: options)
+        flagged(lines.map { ($0.text, $0.confidence) }, rowBoxes: lines.map { Optional($0.bbox) }, redactor: redactor,
+                minConfidence: minConfidence, options: options)
             .map { MaskBox(rect: lines[$0.index].bbox, reason: $0.reason) }
     }
 
@@ -365,7 +369,13 @@ public enum Masker {
     /// one entry per line, indexes rising. No box goes in and none comes out, so a caller that
     /// reads lines `flag` cannot box (the ``` fence lines in `renderedBoxes`, a PDF text layer)
     /// gets each hit's line back as a number, never decoded from a rect (CHE-150).
-    static func flagged(_ lines: [(text: String, confidence: Float)], redactor: Redactor,
+    ///
+    /// `rowBoxes` (CHE-817), one per line or empty: each line's box, nil for a line with none.
+    /// With them, the boxes OCR read side by side on one row are also read together, keyed rules
+    /// only (`RowRedaction.rowHits`), in every reading below, so a key and its value split into
+    /// two boxes are both painted, as the text output hides them (CHE-816). Without them (a PDF
+    /// text layer) nothing changes.
+    static func flagged(_ lines: [(text: String, confidence: Float)], rowBoxes: [CGRect?] = [], redactor: Redactor,
                         minConfidence: Float, options: FlagOptions = .standard) -> [(index: Int, reason: MaskReason)] {
         let attribute = options.attribute
         let texts = lines.map(\.text)
@@ -434,6 +444,22 @@ public enum Masker {
             for (a, b) in zip(r, r.dropFirst()) where b - a > 1 && gapPairs.insert([a, b]).inserted {
                 let pair = redactor.redact(texts[a] + "\n" + texts[b]).text
                 if pair != single[a] + "\n" + single[b] { for j in a...b { hit[j] = true } }
+            }
+        }
+        // CHE-817: the boxes on one row read together, in each reading (a faint or blank box
+        // between a key and its value is taken out in `shown` and `nonBlank`). Only adds hits.
+        if rowBoxes.count == texts.count {
+            for r in readings {
+                let row = RowRedaction.rowHits(r.map { single[$0] }, boxes: r.map { rowBoxes[$0] }, with: redactor)
+                for k in row { hit[r[k]] = true }
+                // A line this reading took out (faint or blank) between two of its row hits, on
+                // their row, is inside the hit: painted too, as `use.md` promises (Neon N1-2).
+                for k in row where row.contains(k + 1) && r[k + 1] - r[k] > 1 {
+                    for j in (r[k] + 1) ..< r[k + 1]
+                    where RowRedaction.onRow(rowBoxes[j], rowBoxes[r[k]]) || RowRedaction.onRow(rowBoxes[j], rowBoxes[r[k + 1]]) {
+                        hit[j] = true
+                    }
+                }
             }
         }
         // CHE-139: a match over three or more lines (a custom rule) collapses into one token, so
@@ -1056,10 +1082,11 @@ public enum Masker {
         // prints: the checked page, or on a banded image main's page when the text path guard
         // picks it (`Pipeline.bandsShow`, bot review of #95). `mainShown` is the page that guard
         // reads: main's unbanded layout at the floor.
-        let checkedReport = redactor.redact(Layout.text(checked.lines))
+        // CHE-817: counted the way the text output counts, row hits included (CHE-816).
+        let checkedReport = Pipeline.redactRows(checked.lines, alternates: checked.alternates, with: .redact(redactor))
         var report = checkedReport.report
         if banded {
-            let mainRedacted = redactor.redact(Layout.text(mainShown))
+            let mainRedacted = Pipeline.redactRows(mainShown, with: .redact(redactor))
             if Pipeline.bandsShow(main: mainShown, mainRedacted: mainRedacted.text, banded: checked.lines,
                                   bandedRedacted: checkedReport.text, redaction: .redact(redactor)) {
                 report = mainRedacted.report

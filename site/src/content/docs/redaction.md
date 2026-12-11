@@ -140,6 +140,8 @@ rules that need a key word in front of the value: `SECRET`, `BEARER`,
 `account`. Shape rules (phone, card, routing, email, IP) and custom rules still
 match one box at a time, so a row of table cells prints as it did. When a hit
 takes the space between two boxes, its token prints in both and counts once.
+`cheapshot mask` reads rows the same way and paints every box from the key to
+the value.
 
 Known limits: a key column beside a value column three or more rows tall is read
 as two columns, not as rows; a fence line ends a row, so a monospaced key beside
