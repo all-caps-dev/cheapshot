@@ -2025,6 +2025,12 @@ fresh
 o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR="$(printf 'cheapshot: warning: ignoring /h/rules.json: bad JSON; using built-in rules only\ncheapshot: cannot read /tmp/shot.png')" run_hook 2>/dev/null)
 m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
 case "$m" in *"warning"*) fail "rules warning quoted as the error: $m";; *'Its error: cheapshot: cannot read /tmp/shot.png.'*) pass "rules warning skipped, the real error quoted";; *) fail "rules warning case: $m";; esac
+# CHE-486: a default rules file with an ignored key adds a notice after its warning. The notice is
+# skipped like the warning, so the real error is quoted, and it is not read as a broken rules file.
+fresh
+o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR="$(printf 'cheapshot: warning: /h/rules.json: unknown top-level key "Rules" (did you mean "rules"?) (known keys: version, preset, disabled, presets, rules); ignoring it\ncheapshot: custom rules may be missing: rules file key "Rules" was ignored, so nothing under it is loaded\ncheapshot: cannot read /tmp/shot.png')" run_hook 2>/dev/null)
+m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
+case "$m" in *"is broken"*) fail "ignored-key notice read as a broken rules file: $m";; *"custom rules may be missing"*) fail "ignored-key notice quoted as the error: $m";; *'Its error: cheapshot: cannot read /tmp/shot.png.'*) pass "ignored-key notice skipped, the real error quoted";; *) fail "ignored-key notice case: $m";; esac
 # The --stats line is never quoted as the error.
 fresh
 o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR='cheapshot: 0 image(s)  0 image tokens -> 0 text tokens  (saved 0, 0%)' run_hook 2>/dev/null)

@@ -511,30 +511,58 @@ public struct Options: Equatable {
 }
 
 /// Which built-in rules a run switched off, for the weakened-run marks: one stderr line, a
-/// `rules` key in --json and `rules_off` on the ledger line (plan 4.4).
+/// `rules` key in --json and `rules_off` on the ledger line (plan 4.4). Also any top-level key
+/// the default rules file ignored (CHE-486): `ignored_keys` in --json and `rules_ignored_keys` on
+/// the ledger line, both counts, so no text from the file reaches either.
 public struct RulesMark: Equatable {
     public let preset: String
     /// Built-in names, in catalog order.
     public let disabled: [String]
     /// Built-in names still on but catching less, each with the reason ("no MICR cue").
     public let partial: [String: String]
-    public init(preset: String, disabled: [String], partial: [String: String] = [:]) {
-        self.preset = preset; self.disabled = disabled; self.partial = partial
+    /// Unknown top-level keys the default rules file ignored, sorted (RuleSelection.ignoredKeys).
+    public let ignoredKeys: [String]
+    public init(preset: String, disabled: [String], partial: [String: String] = [:], ignoredKeys: [String] = []) {
+        self.preset = preset; self.disabled = disabled; self.partial = partial; self.ignoredKeys = ignoredKeys
     }
 
-    /// The --json `rules` value. `partial` appears only when a rule is partial.
+    /// The --json `rules` value. `partial` appears only when a rule is partial, `ignored_keys`
+    /// (how many keys, never their text: under --all-rules this JSON goes to an agent) only when
+    /// a key was ignored.
     var json: [String: Any] {
         var j: [String: Any] = ["preset": preset, "disabled": disabled]
         if !partial.isEmpty { j["partial"] = partial }
+        if !ignoredKeys.isEmpty { j["ignored_keys"] = ignoredKeys.count }
         return j
     }
 
-    /// The stderr line.
+    /// The stderr line. The built-in part appears only when a rule is off, so a run with only an
+    /// ignored key does not claim "0 built-in rules are off". The key part starts "custom rules may
+    /// be missing", never "rules file" or "rule ": the Read hook reads a line starting with those
+    /// as a broken rules file (cheapshot-read.sh, failed()). Keys print with every non-ASCII or
+    /// control scalar escaped, so no line or paragraph separator can split the notice.
     var notice: String {
+        var parts: [String] = []
         let n = disabled.count
-        var line = "cheapshot: \(n) built-in rule\(n == 1 ? " is" : "s are") off (preset \(preset))"
-        for name in partial.keys.sorted() { line += "; \(name) is partial (\(partial[name]!))" }
-        return line + "\n"
+        if n > 0 {
+            var line = "\(n) built-in rule\(n == 1 ? " is" : "s are") off (preset \(preset))"
+            for name in partial.keys.sorted() { line += "; \(name) is partial (\(partial[name]!))" }
+            parts.append(line)
+        }
+        if !ignoredKeys.isEmpty {
+            let one = ignoredKeys.count == 1
+            let keys = ignoredKeys.map { "\"" + $0.unicodeScalars.map { $0.escaped(asASCII: true) }.joined() + "\"" }
+                .joined(separator: ", ")
+            parts.append("custom rules may be missing: rules file key\(one ? "" : "s") \(keys) \(one ? "was" : "were") ignored, so nothing under \(one ? "it" : "them") is loaded")
+        }
+        return "cheapshot: " + parts.joined(separator: "; ") + "\n"
+    }
+
+    /// Puts the mark on a ledger line: `rules_off` when a built-in rule was off, and
+    /// `rules_ignored_keys` when a key was ignored. Counts only, so no file text reaches the ledger.
+    func stamp(_ entry: inout LedgerEntry) {
+        if !disabled.isEmpty { entry.rulesOff = disabled.count }
+        if !ignoredKeys.isEmpty { entry.rulesIgnoredKeys = ignoredKeys.count }
     }
 }
 
