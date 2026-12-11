@@ -111,22 +111,22 @@ public enum PaymentCard {
         // No card or payment cue anywhere in the scheme, host or path before the digits.
         let prefix = String(decoding: u[tokStart..<start], as: UTF16.self).lowercased()
         for cue in cardCueSubstrings where prefix.contains(cue) { return false }
+        // A path in front of the digits must belong to a URL (scheme or scheme-less host) or a
+        // request path (leading `/`): `photos/<digits>` in prose is not one, so it masks.
+        let isURLOrRequestPath = prefix.contains("://") || prefix.hasPrefix("/") || startsWithDomainPath(prefix)
 
         if let extEnd {
             // `<digits>.html`: standalone (DevTools Name column), right after `/`, or a slugged
             // segment (`/product/wireless-mouse-<digits>.html`) inside a URL path.
             guard endsSegment(u, at: extEnd) else { return false }
-            if start == tokStart || precededBySlash { return true }
-            if lastSlash >= tokStart, u[start - 1] == 0x2D || u[start - 1] == 0x5F, // - _
-               prefix.contains("://") || prefix.hasPrefix("/") || startsWithDomainPath(prefix) {
-                return true
-            }
-            return false
+            if start == tokStart { return true }
+            guard isURLOrRequestPath, lastSlash >= tokStart else { return false }
+            return precededBySlash || u[start - 1] == 0x2D || u[start - 1] == 0x5F // - _
         }
 
         // `/<resource>/<digits>`: the segment must end cleanly (end of token, `/`, `?`, `#`, or
         // a sentence period) and the segment before it must name a non-card resource.
-        guard precededBySlash else { return false }
+        guard precededBySlash, isURLOrRequestPath else { return false }
         guard endsSegment(u, at: end) else { return false }
         var segStart = start - 1
         while segStart > tokStart, u[segStart - 1] != 0x2F { segStart -= 1 }

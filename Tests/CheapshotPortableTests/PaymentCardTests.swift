@@ -123,6 +123,10 @@ final class PaymentCardTests: XCTestCase {
             ("https://x.example.com/login?next=/confirm/\(visa)", "https://x.example.com/login?next=/confirm/[CARD]"),
             ("https://x.example.com/a#/item/\(visa)", "https://x.example.com/a#/item/[CARD]"),
             ("docs/\(visa)", "docs/[CARD]"),
+            // pre-push review: a relative path with no scheme, host or leading `/` is not a URL.
+            ("notes: photos/\(visa)", "notes: photos/[CARD]"),
+            ("item/\(visa)", "item/[CARD]"),
+            ("receipts/\(visa).html", "receipts/[CARD].html"),
             ("https://shop.example.com/checkout/item/\(visa).html", "https://shop.example.com/checkout/item/[CARD].html"),
         ]
         for (input, want) in lines {
