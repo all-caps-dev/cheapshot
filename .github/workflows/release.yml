@@ -39,9 +39,9 @@ jobs:
 
       # The binary reports cheapshotBaseVersion, so a tag that names another number would ship a
       # release whose --version disagrees with its tag. Fail before anything is built or published.
-      # A final tag (v0.7.1) must equal the base version exactly. A prerelease tag (v0.7.1-rc1)
-      # compares the part before the dash with the base's part before its dash, so v0.7.1-rc1
-      # passes with a base of 0.7.1, 0.7.1-rc1 or 0.7.1-dev, and v0.7.1 fails with 0.7.1-rc1.
+      # A tag equal to the base version passes (v0.7.1 with 0.7.1, v0.7.1-rc1 with 0.7.1-rc1). A
+      # prerelease tag (v0.7.1-rc1) also passes when the base is its part before the dash (0.7.1) or
+      # that part plus -dev (0.7.1-dev). v0.7.1 fails with 0.7.1-rc1; v0.7.1-rc2 fails with 0.7.1-rc1.
       - name: Check the tag against cheapshotBaseVersion
         env:
           TAG: ${{ github.ref_name }}
@@ -51,7 +51,7 @@ jobs:
           [ -n "$have" ] || { echo "cannot read cheapshotBaseVersion from Sources/CheapshotCore/Version.swift"; exit 1; }
           ok=""
           if [ "$tag" = "$have" ]; then ok=1
-          elif [ "$tag" != "${tag%%-*}" ] && [ "${tag%%-*}" = "${have%%-*}" ]; then ok=1; fi
+          elif [ "$tag" != "${tag%%-*}" ] && [ -n "${tag#*-}" ] && { [ "$have" = "${tag%%-*}" ] || [ "$have" = "${tag%%-*}-dev" ]; }; then ok=1; fi
           [ -n "$ok" ] || { echo "tag ${TAG} does not match cheapshotBaseVersion ${have}"; exit 1; }
           echo "tag ${TAG} matches cheapshotBaseVersion ${have}"
 
