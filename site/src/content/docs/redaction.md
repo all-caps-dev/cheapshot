@@ -97,12 +97,15 @@ promo codes on unrelated URLs stay untouched.
 `CARD` checks the Luhn checksum. An unspaced run that starts with `0`, or with
 `1` unless it is 15 digits long, is left alone: epoch timestamps, snowflakes and
 many item IDs start that way, and no card network issues such numbers. An
-unspaced run in a URL path is also left alone when the segment right before it
-names a product-like resource (`/item/4000123456789017`) or a web extension
-follows it (`4000123456789017.html`), before any `?` or `#`, and nothing in the
-host or path names a card or a payment (`card`, `pay`, `checkout`, `charge`,
-`billing` and similar). Grouped card numbers, query and fragment values, and bare
-card numbers are still masked.
+unspaced run in the path of an `http(s)` URL, a scheme-less web URL or a request
+path is also left alone when the segment right before it names a shop product
+(`/item/4000123456789017`, `/products/`, `/dp/`) or a web extension follows it in
+the path (`/item/4000123456789017.html`), before any `?` or `#`, and nothing in
+the host, the path or the 32 characters before the URL names a card or a payment
+(`card`, `pay`, `checkout`, `charge`, `billing` and similar). Grouped card
+numbers, query and fragment values, chat and media paths (`/messages/`,
+`/photos/`), `file://` paths and bare card numbers, `4111111111111111.html`
+included, are still masked.
 
 An empty pair does not stop the Cookie check. In `Cookie: foo=; sid=<value>`
 the first pair has no value; an empty or `""` value is read and kept, and the

@@ -11,12 +11,12 @@ import Foundation
 ///    length but 15 (UATP). Epoch timestamps, snowflakes and AliExpress `100500...` item IDs all
 ///    start with `1`; no 13, 14, 16, 17, 18 or 19 digit card network uses a leading `0` or `1`.
 ///    Grouped numbers (`4111 1111 1111 1111`) keep the plain Luhn check.
-/// 2. An **unspaced** digit run (`\d{13,19}`) is skipped as a resource ID only inside a URL or
-///    request path, before any `?` or `#`, when the segment right before it names a product-like
-///    resource (`/item/<digits>`, `/products/<digits>`) or a web document extension follows it
-///    (`/item/<digits>.html`, `<digits>.html`), and nothing in the host or path names a card or a
-///    payment (`card`, `pay`, `checkout`, `charge`, `billing`, `wallet`, ...). Anywhere else the
-///    number is masked. Grouped card numbers, query and fragment values, and bare numbers are
+/// 2. An **unspaced** digit run (`\d{13,19}`) is skipped as a resource ID only inside an
+///    `http(s)` URL, a scheme-less web URL or a request path, before any `?` or `#`, when the
+///    segment right before it names a shop product (`/item/<digits>`, `/products/<digits>`) or a
+///    web document extension follows it in the path (`/item/<digits>.html`), and nothing in the
+///    host, the path or the 32 characters before the URL names a card or a payment (`card`,
+///    `pay`, `checkout`, `charge`, `billing`, `wallet`, ...). Anywhere else the number is masked. Grouped card numbers, query and fragment values, and bare numbers are
 ///    never skipped.
 ///
 /// The URL check looks at most ``maxLookBehind`` UTF-16 units back from each digit run, so a
@@ -47,15 +47,16 @@ public enum PaymentCard {
         "token", "vault", "pan", "cvv", "cvc",
     ]
 
-    /// Non-card resource path segments that commonly hold 13-to-19-digit numeric IDs (for example
-    /// `/item/4000123456789012` in a log or DevTools). Only the segment right before the digits
-    /// counts.
+    /// Product path segments that hold 13-to-19-digit numeric item IDs (AliExpress
+    /// `/item/4000123456789017.html`, `/products/<id>`, Amazon-style `/dp/`, `/gp/`). Only the
+    /// segment right before the digits counts. Kept to shop product paths on purpose: chat,
+    /// media and post IDs (`/messages/`, `/photos/`, `/status/`) are masked like any number.
     private static let resourcePathSegments: Set<String> = [
-        "item", "items", "product", "products", "dp", "gp", "sku", "listing", "listings",
-        "goods", "offer", "offers", "article", "articles", "post", "posts", "status",
-        "statuses", "video", "videos", "watch", "channel", "channels", "guild", "guilds",
-        "message", "messages", "attachment", "attachments", "photo", "photos", "image", "images",
+        "item", "items", "product", "products", "dp", "gp", "sku",
     ]
+
+    /// How far before the URL token the card-cue check reads (`card number /item/<digits>`).
+    static let cueWindow = 32
 
     /// UTF-16 ranges of payment card numbers in `text`, left to right, non-overlapping.
     public static func ranges(in text: String) -> [NSRange] {
@@ -80,7 +81,7 @@ public enum PaymentCard {
 
     /// True when the unspaced digit run `[r.location, NSMaxRange(r))` sits as a numeric resource
     /// ID in the path of a URL or request path (`https://aliexpress.us/item/<digits>.html`,
-    /// `/item/<digits>`, `<digits>.html`) with no card or payment cue in front of it. Reads at
+    /// `/item/<digits>`) with no card or payment cue in front of it. Reads at
     /// most ``maxLookBehind`` units back and a few units forward, so each call is O(1) in the
     /// line length.
     static func isURLPathResourceID(_ u: [UInt16], range r: NSRange) -> Bool {
@@ -108,18 +109,22 @@ public enum PaymentCard {
             if c == 0x2F { lastSlash = i }
         }
 
-        // No card or payment cue anywhere in the scheme, host or path before the digits.
+        // No card or payment cue anywhere in the scheme, host or path before the digits, or in
+        // the few characters before the URL (`card number /item/<digits>`, `my card: https://...`).
         let prefix = String(decoding: u[tokStart..<start], as: UTF16.self).lowercased()
-        for cue in cardCueSubstrings where prefix.contains(cue) { return false }
-        // A path in front of the digits must belong to a URL (scheme or scheme-less host) or a
-        // request path (leading `/`): `photos/<digits>` in prose is not one, so it masks.
-        let isURLOrRequestPath = prefix.contains("://") || prefix.hasPrefix("/") || startsWithDomainPath(prefix)
+        let before = String(decoding: u[max(0, tokStart - cueWindow)..<tokStart], as: UTF16.self).lowercased()
+        for cue in cardCueSubstrings where prefix.contains(cue) || before.contains(cue) { return false }
+        // A path in front of the digits must belong to a web URL (`http(s)://` or a scheme-less
+        // host) or a request path (leading `/`): `photos/<digits>` in prose, `file://` and
+        // `s3://` paths are not one, so they mask.
+        let isURLOrRequestPath = prefix.hasPrefix("http://") || prefix.hasPrefix("https://")
+            || prefix.hasPrefix("/") || startsWithDomainPath(prefix)
 
         if let extEnd {
-            // `<digits>.html`: standalone (DevTools Name column), right after `/`, or a slugged
-            // segment (`/product/wireless-mouse-<digits>.html`) inside a URL path.
+            // `<digits>.html`: right after `/` or a slugged segment
+            // (`/product/wireless-mouse-<digits>.html`) inside a URL path. A bare
+            // `<digits>.html` with no URL in front masks.
             guard endsSegment(u, at: extEnd) else { return false }
-            if start == tokStart { return true }
             guard isURLOrRequestPath, lastSlash >= tokStart else { return false }
             return precededBySlash || u[start - 1] == 0x2D || u[start - 1] == 0x5F // - _
         }

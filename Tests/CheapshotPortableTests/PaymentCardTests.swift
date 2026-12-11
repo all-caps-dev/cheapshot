@@ -56,7 +56,6 @@ final class PaymentCardTests: XCTestCase {
             "https://www.aliexpress.com/item/\(aliVisa).html",
             "aliexpress.us/item/\(aliVisa).html?gatewayAdapt=glo2usa",
             "/item/\(aliVisa).html",
-            "\(aliVisa).html",
             // Slugged web page and non-HTML resource paths.
             "https://shop.example.com/product/wireless-mouse-\(aliVisa).html",
             "https://shop.example.com/products/\(mcLike)",
@@ -128,6 +127,18 @@ final class PaymentCardTests: XCTestCase {
             ("item/\(visa)", "item/[CARD]"),
             ("receipts/\(visa).html", "receipts/[CARD].html"),
             ("https://shop.example.com/checkout/item/\(visa).html", "https://shop.example.com/checkout/item/[CARD].html"),
+            // Claude bot review of #288: chat, media and post paths, non-web schemes, a card cue
+            // before the URL, and a bare `<digits>.php` with no URL all mask.
+            ("https://chat.example.com/messages/\(visa)", "https://chat.example.com/messages/[CARD]"),
+            ("https://example.com/attachments/\(visa)", "https://example.com/attachments/[CARD]"),
+            ("/posts/\(visa)", "/posts/[CARD]"),
+            ("https://x.example.com/status/\(visa)", "https://x.example.com/status/[CARD]"),
+            ("file:///tmp/item/\(visa)", "file:///tmp/item/[CARD]"),
+            ("s3://bucket/item/\(visa)", "s3://bucket/item/[CARD]"),
+            ("card number /item/\(visa)", "card number /item/[CARD]"),
+            ("my card: https://example.com/item/\(visa)", "my card: https://example.com/item/[CARD]"),
+            ("see \(visa).php", "see [CARD].php"),
+            ("4000123456789017.html", "[CARD].html"),
         ]
         for (input, want) in lines {
             XCTAssertEqual(Redactor().redact(input).text, want, input)
