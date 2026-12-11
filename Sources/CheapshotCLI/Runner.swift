@@ -970,6 +970,12 @@ public enum CLI {
         // must not leave a ledger line for a read no caller saw.
         let ledgerLines = Pipeline.ledgerEntries(pdfs: pdfs, images: images, redacted: true)
         func writeLedger() { for e in ledgerLines { record(e, opts, io) } }
+        /// A failure after the read: the read is still recorded, as before CHE-733. Only a
+        /// --json result that cannot be built or emitted leaves no line.
+        func failAfterRead(_ message: String, code: Int32 = 1) -> Int32 {
+            writeLedger()
+            return fail(message, code: code, entry: entry)
+        }
         let it = pdfs.imageTokens + images.imageTokens, tt = pdfs.textTokens + images.textTokens
         if opts.stats {
             io.err(statsLine(inputs: 1, noun: pdfs.inputs > 0 ? "pdf(s)" : "image(s)", imageTokens: it, textTokens: tt))
@@ -977,10 +983,7 @@ public enum CLI {
         // Stricter than a file read (plan 4.3): blank text is a failed run, not an empty success,
         // and the clipboard is left exactly as it was (mutation C4). The read is still recorded,
         // blank or not, before the failure is reported.
-        if let b = blank {
-            writeLedger()
-            return fail(b.message, code: b.code, entry: entry)
-        }
+        if let b = blank { return failAfterRead(b.message, code: b.code) }
 
         var entryOut = entry
         if opts.clipboardOut {
@@ -993,7 +996,7 @@ public enum CLI {
                 // and its error is never printed: for a copied file it could name the path.
                 let pixels: CGImage
                 do { pixels = try source() }
-                catch { return fail("could not load the clipboard image again to mask it; clipboard left untouched", entry: entry) }
+                catch { return failAfterRead("could not load the clipboard image again to mask it; clipboard left untouched") }
                 // Masker errors describe the pixels, never a path (it is handed a CGImage).
                 let masked: MaskResult
                 do { masked = try maskForClipboard(pixels, redactor, opts.minConfidence) }
@@ -1001,14 +1004,14 @@ public enum CLI {
                     // The blank-screenshot gate or the max-rounds refusal: OCR could not prove the
                     // copy safe, often a cold start, so exit 3 (try again). Masker's own refusal
                     // text points at `allow`, which has no clipboard twin, so it is not repeated.
-                    return fail("could not confirm a safe masked copy (OCR read blank, perhaps a cold start, or risky text kept showing after masking); clipboard left untouched", code: 3, entry: entry)
+                    return failAfterRead("could not confirm a safe masked copy (OCR read blank, perhaps a cold start, or risky text kept showing after masking); clipboard left untouched", code: 3)
                 } catch {
                     // A canvas, render or OCR error: not a cold start, so a retry is not promised
                     // (exit 1). The error is safe to print: it describes pixels or Vision, never a path.
-                    return fail("could not make the masked copy (\(error)); clipboard left untouched", entry: entry)
+                    return failAfterRead("could not make the masked copy (\(error)); clipboard left untouched")
                 }
                 do { payload = .png(try Masker.pngData(masked.image)) }
-                catch { return fail("could not encode the masked copy; clipboard left untouched", entry: entry) }
+                catch { return failAfterRead("could not encode the masked copy; clipboard left untouched") }
                 entryOut["clipboard_out"] = "image"
             } else {
                 // Only redacted text: `text` came out of the redactor (C1: never the raw read).
@@ -1024,11 +1027,11 @@ public enum CLI {
                 catch { return fail("could not build the --json result (\(error)); clipboard left untouched", entry: entry) }
             }
             guard clip.changeCount == startCount else {
-                return fail("clipboard changed during the read; left untouched", entry: entry)
+                return failAfterRead("clipboard changed during the read; left untouched")
             }
             // replace clears first, so a failed write has already removed the original: say so.
             guard clip.replace(with: payload) else {
-                return fail("could not write the clipboard; it is now empty and the original is gone (copy it again)", entry: entry)
+                return failAfterRead("could not write the clipboard; it is now empty and the original is gone (copy it again)")
             }
             let what = entryOut["clipboard_out"] as? String == "image" ? "the masked image" : "the redacted text"
             io.err("cheapshot: the clipboard now holds \(what) only (clipboard history and Universal Clipboard may still hold the original)\n")

@@ -292,6 +292,32 @@ final class ClipboardOutTests: XCTestCase {
         XCTAssertTrue(r.err.contains("clipboard left untouched"), r.err)
     }
 
+    /// The ledger lines a run wrote under `tmp`.
+    func ledgerLines() -> [String] {
+        let body = (try? String(contentsOf: tmp.appendingPathComponent("ledger.jsonl"), encoding: .utf8)) ?? ""
+        return body.split(separator: "\n").map(String.init)
+    }
+
+    func testFailuresAfterTheReadStillRecordTheReadButAJSONBuildFailureDoesNot() async throws {
+        // CHE-733 moved the clipboard ledger write after the output. A failure after the read
+        // (here a failed write) still records the read, as before; only a --json result that
+        // cannot be built leaves no line, since no caller saw the read.
+        let clip = FakeClipboard(fileURLs: [try textPDF("plenty of readable text on this page")])
+        clip.failWrites = true
+        let failed = await run(["--clipboard", "--clipboard-out"], clipboard: clip)
+        XCTAssertEqual(failed.code, 1, failed.err)
+        XCTAssertEqual(ledgerLines().count, 1, "a failed write still records the read")
+
+        try? FileManager.default.removeItem(at: tmp.appendingPathComponent("ledger.jsonl"))
+        let saved = Output.serialize
+        defer { Output.serialize = saved }
+        Output.serialize = { _ in throw OutputError(message: "injected") }
+        let unbuilt = await run(["--clipboard", "--clipboard-out", "--json"],
+                                clipboard: FakeClipboard(fileURLs: [try textPDF("plenty of readable text on this page")]))
+        XCTAssertEqual(unbuilt.code, 1, unbuilt.err)
+        XCTAssertTrue(ledgerLines().isEmpty, "a --json result that cannot be built leaves no ledger line")
+    }
+
     /// Runs a copied image through --clipboard-out with the masker swapped for one that throws.
     func runWithFailingMasker(_ failure: Error) async throws -> (code: Int32, out: String, err: String, clip: FakeClipboard) {
         let saved = CLI.maskForClipboard
