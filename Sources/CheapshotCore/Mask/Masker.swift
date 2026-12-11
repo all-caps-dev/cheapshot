@@ -986,9 +986,10 @@ public enum Masker {
 
     /// `base` plus each of a refused read's boxes that no box of `base` covers (CHE-726, CHE-728),
     /// so a refused box never makes `dedupe` drop a box of the read the round trusted (Fable final
-    /// review of #257).
+    /// review of #257). A non-finite box is never covered (CHE-353; Neon N1-1 on CHE-728):
+    /// `covered`'s size guard passes NaN, so without the check it was dropped beside any box.
     static func withRefused(_ base: [MaskBox], _ refused: [MaskBox]) -> [MaskBox] {
-        base + refused.filter { r in !base.contains { covered(r.rect, by: $0.rect) } }
+        base + refused.filter { r in nonFinite(r.rect) || !base.contains { covered(r.rect, by: $0.rect) } }
     }
 
     /// Every box a pass set holds, for CHE-64's `seen`.

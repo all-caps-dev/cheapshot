@@ -1330,4 +1330,19 @@ final class MaskRereadTests: XCTestCase {
         XCTAssertEqual(result.boxes, [MaskBox(rect: alpha.bbox, reason: .lowConfidence)])
         XCTAssertEqual(result.rounds, 1)
     }
+
+    /// Neon N1-1 on CHE-728: a refused read's box with a NaN or infinite coordinate or size is
+    /// never taken as covered by a trusted box (CHE-353): `covered`'s size guard passes NaN, so it
+    /// was dropped whenever the trusted read had any box. A finite box inside a trusted one is
+    /// still dropped.
+    func testWithRefusedKeepsANonFiniteRefusedBox() {
+        let trusted = MaskBox(rect: CGRect(x: 0, y: 0, width: 400, height: 200), reason: .lowConfidence)
+        for bad in [CGRect(x: 20, y: 40, width: 40, height: CGFloat.nan), CGRect(x: CGFloat.nan, y: 40, width: 40, height: 12),
+                    CGRect.infinite] {
+            let refused = MaskBox(rect: bad, reason: .lowConfidence)
+            XCTAssertEqual(Masker.withRefused([trusted], [refused]).count, 2, "\(bad)")
+        }
+        let inside = MaskBox(rect: CGRect(x: 20, y: 40, width: 40, height: 12), reason: .lowConfidence)
+        XCTAssertEqual(Masker.withRefused([trusted], [inside]), [trusted])
+    }
 }
