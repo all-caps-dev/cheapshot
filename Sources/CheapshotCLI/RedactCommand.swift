@@ -188,7 +188,7 @@ extension CLI {
                                         $0 + ($1.image?.report.total ?? 0) + ($1.pdf.map(Self.boxCount) ?? 0)
                                     })
             var line = Pipeline.ledgerEntry(entry, redacted: opts.redact)
-            if let mark = opts.rulesMark { line.rulesOff = mark.disabled.count }
+            if let mark = opts.rulesMark { mark.stamp(&line) }
             if let id = opts.session, !id.isEmpty { line.session = id }
             if let via = opts.via { line.via = via }
             do { try ledger(io).append(line) }
