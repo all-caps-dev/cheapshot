@@ -6,7 +6,7 @@ import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { createServer } from "../src/server.js";
+import { createServer, newestFiles } from "../src/server.js";
 import { SESSION_ID } from "../src/args.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -246,11 +246,28 @@ test("cheapshot_ocr newest without dir is an error result, never bare --newest",
   assert.match(r.content[0].text ?? "", /dir/);
 });
 
+// CHE-812: the server picks the newest files itself (real folders here), so each file gets an
+// explicit modification time: `at` seconds after a fixed base, bigger is newer.
+function inbox(files: Record<string, number>): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cheapshot-inbox-"));
+  for (const [name, at] of Object.entries(files)) {
+    const p = path.join(dir, name);
+    fs.writeFileSync(p, "x");
+    fs.utimesSync(p, 1_700_000_000 + at, 1_700_000_000 + at);
+  }
+  return dir;
+}
+
+function argvLog(): string {
+  return path.join(fs.mkdtempSync(path.join(os.tmpdir(), "cheapshot-mcp-")), "argv.log");
+}
+
 test("cheapshot_ocr newest: a newest pdf over the cap is refused", async () => {
+  const dir = inbox({ "report.pdf": 2, "old.png": 1 });
   process.env.FAKE_PAGES = "42";
   try {
     const c = await connected();
-    const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { newest: { dir: "/tmp/inbox" } } })) as ToolResult;
+    const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { newest: { dir } } })) as ToolResult;
     assert.equal(r.isError, true);
     assert.match(r.content[0].text ?? "", /\/tmp\/report\.pdf has 42 pages/);
   } finally {
@@ -258,24 +275,120 @@ test("cheapshot_ocr newest: a newest pdf over the cap is refused", async () => {
   }
 });
 
-test("cheapshot_ocr newest: the real run gets the probed paths, not --newest", async () => {
-  const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "cheapshot-mcp-")), "argv.log");
+test("cheapshot_ocr newest: the real run gets the picked paths, not --newest", async () => {
+  const dir = inbox({ "report.pdf": 3, "old.png": 1 });
+  const log = argvLog();
   process.env.FAKE_PAGES = "3";
   process.env.FAKE_LOG = log;
   try {
     const c = await connected();
-    const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { newest: { dir: "/tmp/inbox", count: 2 } } })) as ToolResult;
+    const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { newest: { dir, count: 1 } } })) as ToolResult;
     assert.equal(r.isError ?? false, false);
     const sc = r.structuredContent as { results: Array<{ file: string; source: { pages: number } }> };
     assert.equal(sc.results[0].source.pages, 3);
     const calls = fs.readFileSync(log, "utf8").trim().split("\n");
     assert.equal(calls.length, 2);
-    assert.match(calls[0], /--no-ledger --pages 1-1 --newest \/tmp\/inbox 2$/);
-    assert.equal(calls[1], `--json --via mcp --session ${SESSION_ID} --all-rules --no-text-files /tmp/report.pdf`);
+    assert.equal(calls[0], `--json --all-rules --no-text-files --no-ledger --pages 1-1 ${dir}/report.pdf`);
+    assert.equal(calls[1], `--json --via mcp --session ${SESSION_ID} --all-rules --no-text-files ${dir}/report.pdf`);
+    assert.ok(calls.every((l) => !l.includes("--newest")));
   } finally {
     delete process.env.FAKE_PAGES;
     delete process.env.FAKE_LOG;
   }
+});
+
+// CHE-812: binary 0.7.0 refuses --pages when any input is an image, so a folder whose newest
+// file is a screenshot must be read with no probe and no --pages at all.
+test("cheapshot_ocr newest: a png-newest folder is read without --pages (CHE-812)", async () => {
+  const dir = inbox({ "shot.png": 2, "report.pdf": 1 });
+  const log = argvLog();
+  process.env.FAKE_LOG = log;
+  try {
+    const c = await connected();
+    const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { newest: { dir } } })) as ToolResult;
+    assert.equal(r.isError ?? false, false);
+    assert.match(r.content[0].text ?? "", /hello world/);
+    const calls = fs.readFileSync(log, "utf8").trim().split("\n");
+    assert.deepEqual(calls, [`--json --via mcp --session ${SESSION_ID} --all-rules --no-text-files ${dir}/shot.png`]);
+  } finally {
+    delete process.env.FAKE_LOG;
+  }
+});
+
+// A mixed selection: only the PDF gets the one-page probe, and no call pairs --pages with an image.
+test("cheapshot_ocr newest: a mixed folder probes only the pdf (CHE-812)", async () => {
+  const dir = inbox({ "shot.png": 3, "report.pdf": 2, "older.jpg": 1 });
+  const log = argvLog();
+  process.env.FAKE_PAGES = "3";
+  process.env.FAKE_LOG = log;
+  try {
+    const c = await connected();
+    const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { newest: { dir, count: 2 } } })) as ToolResult;
+    assert.equal(r.isError ?? false, false);
+    const calls = fs.readFileSync(log, "utf8").trim().split("\n");
+    assert.deepEqual(calls, [
+      `--json --all-rules --no-text-files --no-ledger --pages 1-1 ${dir}/report.pdf`,
+      `--json --via mcp --session ${SESSION_ID} --all-rules --no-text-files ${dir}/shot.png ${dir}/report.pdf`,
+    ]);
+    assert.ok(calls.every((l) => !(l.includes("--pages") && /\.(png|jpe?g|webp|gif)\b/i.test(l))));
+  } finally {
+    delete process.env.FAKE_PAGES;
+    delete process.env.FAKE_LOG;
+  }
+});
+
+test("cheapshot_ocr newest: several picked pdfs share one probe run, and a short probe answer is refused", async () => {
+  const dir = inbox({ "a.pdf": 3, "shot.png": 2, "b.pdf": 1 });
+  const log = argvLog();
+  process.env.FAKE_PAGES = "3";
+  process.env.FAKE_LOG = log;
+  try {
+    const c = await connected();
+    // The fake answers any probe with one result, so for two PDFs one is unaccounted for: refused,
+    // and the real read never runs (the real binary returns one result per input).
+    const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { newest: { dir, count: 3 } } })) as ToolResult;
+    assert.equal(r.isError, true);
+    assert.match(r.content[0].text ?? "", /no page count for .*a\.pdf, .*b\.pdf/);
+    const calls = fs.readFileSync(log, "utf8").trim().split("\n");
+    assert.deepEqual(calls, [
+      `--json --all-rules --no-text-files --no-ledger --pages 1-1 ${dir}/a.pdf ${dir}/b.pdf`,
+    ]);
+  } finally {
+    delete process.env.FAKE_PAGES;
+    delete process.env.FAKE_LOG;
+  }
+});
+
+test("cheapshot_ocr newest: an unreadable or empty folder is an error result and the binary never runs", async () => {
+  const log = argvLog();
+  process.env.FAKE_LOG = log;
+  try {
+    const c = await connected();
+    const missing = (await c.callTool({ name: "cheapshot_ocr", arguments: { newest: { dir: "/nonexistent/cheapshot-inbox" } } })) as ToolResult;
+    assert.equal(missing.isError, true);
+    assert.match(missing.content[0].text ?? "", /cannot read directory \/nonexistent\/cheapshot-inbox/);
+    const empty = inbox({ "notes.txt": 1 });
+    const none = (await c.callTool({ name: "cheapshot_ocr", arguments: { newest: { dir: empty } } })) as ToolResult;
+    assert.equal(none.isError, true);
+    assert.match(none.content[0].text ?? "", /no image or PDF files found/);
+    assert.equal(fs.existsSync(log), false);
+  } finally {
+    delete process.env.FAKE_LOG;
+  }
+});
+
+// newestFiles mirrors the binary's Runner.newest: image and PDF extensions in any case, newest
+// first, capped at count; text files, extensionless names and bare dotfiles are skipped.
+test("newestFiles picks like cheapshot --newest", () => {
+  const dir = inbox({ "a.png": 1, "B.PDF": 4, "c.JPEG": 3, "notes.txt": 9, "README": 8, ".png": 7, "d.webp": 2 });
+  assert.deepEqual(newestFiles(dir, 3), [`${dir}/B.PDF`, `${dir}/c.JPEG`, `${dir}/d.webp`]);
+  assert.deepEqual(newestFiles(dir, 10).length, 4);
+  assert.deepEqual(newestFiles(dir, 1), [`${dir}/B.PDF`]);
+
+  // Paths are concatenated like Swift's appendingPathComponent: no ".." folding, one slash.
+  assert.deepEqual(newestFiles(`${dir}/`, 1), [`${dir}/B.PDF`]);
+  fs.mkdirSync(`${dir}/sub`);
+  assert.deepEqual(newestFiles(`${dir}/sub/..`, 1), [`${dir}/sub/../B.PDF`]);
 });
 
 test("cheapshot_ocr partial failure: isError, the error entry, and the file: error line", async () => {
