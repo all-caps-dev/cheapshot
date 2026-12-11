@@ -38,6 +38,7 @@ ruby -ryaml -e '
   bad << "the cheapshotBaseVersion check must come before the build (CHE-734)" if ci && bi && ci > bi
   bad << "no make build check step" unless bi
   if ci
+    bad << "the cheapshotBaseVersion check must exit 1 when the tag does not match (CHE-734)" unless st[ci]["run"].to_s =~ /does not match cheapshotBaseVersion.*exit 1/
     bad << "the cheapshotBaseVersion check must gate (no continue-on-error, no if:) (CHE-734)" if st[ci].key?("if") || (st[ci].key?("continue-on-error") && st[ci]["continue-on-error"] != false)
   end
   abort("release.yml: " + bad.join("; ")) unless bad.empty?
