@@ -520,7 +520,7 @@ public enum OCR {
     /// `readLines` keeps it out of the text output even at `--min-confidence 0`.
     static func observationLine(box normalizedBox: CGRect, candidate: (text: String, confidence: Float)?,
                                 minConfidence: Float, roi: CGRect?, width: Int, height: Int) -> OCRLine? {
-        let text = candidate?.text ?? ""
+        let text = candidate.map { OCRConfusables.foldMixedASCII($0.text) } ?? ""
         let confidence = candidate?.confidence ?? 0
         guard confidence >= minConfidence else { return nil }
         // With a regionOfInterest, Vision reports boxes relative to that region.

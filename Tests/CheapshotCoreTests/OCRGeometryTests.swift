@@ -152,4 +152,16 @@ final class OCRGeometryTests: XCTestCase {
         XCTAssertFalse(OCR.isUnread(OCRLine(text: "", bbox: box, confidence: 0.1)))
         XCTAssertFalse(OCR.isUnread(OCRLine(text: "x", bbox: box, confidence: 0)))
     }
+
+    /// CHE-809: observationLine folds confusable Cyrillic look-alikes inside otherwise-ASCII
+    /// tokens while leaving pure Cyrillic words untouched.
+    func testObservationLineFoldsMixedCyrillicConfusables() throws {
+        let box = CGRect(x: 0, y: 0.5, width: 0.5, height: 0.1)
+        let mixed = try XCTUnwrap(OCR.observationLine(box: box, candidate: ("client_id=440\u{0435}9a \u{0422}3", 0.9),
+                                                      minConfidence: 0.3, roi: nil, width: 800, height: 400))
+        XCTAssertEqual(mixed.text, "client_id=440e9a T3")
+        let cyrillic = try XCTUnwrap(OCR.observationLine(box: box, candidate: ("\u{041F}\u{0440}\u{0438}\u{0432}\u{0435}\u{0442}", 0.9),
+                                                         minConfidence: 0.3, roi: nil, width: 800, height: 400))
+        XCTAssertEqual(cyrillic.text, "\u{041F}\u{0440}\u{0438}\u{0432}\u{0435}\u{0442}")
+    }
 }
