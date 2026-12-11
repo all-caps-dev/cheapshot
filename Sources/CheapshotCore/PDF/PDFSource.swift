@@ -248,7 +248,11 @@ public enum PDFSource {
             var mono = false
             if let sel = page.selection(for: range) {
                 let b = sel.bounds(for: page)
-                bbox = CGRect(x: b.minX - bounds.minX, y: bounds.maxY - b.maxY, width: b.width, height: b.height)
+                // An empty selection reports CGRect.null (infinite origin), so the box stays .zero
+                // rather than carrying a non-finite origin into the output.
+                if !b.isNull {
+                    bbox = CGRect(x: b.minX - bounds.minX, y: bounds.maxY - b.maxY, width: b.width, height: b.height)
+                }
             }
             if fontsAreAddressable, let attr = attributed, range.length > 0, range.location < attr.length,
                let font = attr.attribute(.font, at: range.location, effectiveRange: nil) {
