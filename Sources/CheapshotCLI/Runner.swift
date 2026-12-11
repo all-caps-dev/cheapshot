@@ -1040,8 +1040,8 @@ public enum CLI {
             io.err("cheapshot: the clipboard now holds \(what) only (clipboard history and Universal Clipboard may still hold the original)\n")
             // Printing a built string cannot fail, so the exit is 0 from here on, and the ledger
             // line goes down only once the output is out (CHE-733).
-            writeLedger()
             io.out(json ?? (text + "\n"))
+            writeLedger()
             return 0
         }
         if opts.json {

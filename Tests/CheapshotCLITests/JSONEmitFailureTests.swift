@@ -98,7 +98,8 @@ final class JSONEmitFailureTests: XCTestCase {
 
         let r = await run(["--clipboard", "--json"], clipboard: FakeClipboard(fileURLs: [pdf]))
         XCTAssertEqual(r.code, 1, r.err)
-        XCTAssertTrue(ledgerLines().isEmpty, "a failed emit must not leave a ledger line")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("ledger.jsonl").path),
+                       "a failed emit must not leave a ledger line")
     }
 
     /// The same read without the injected failure still writes its line, so the fix did not

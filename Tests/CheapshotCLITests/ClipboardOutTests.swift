@@ -315,7 +315,26 @@ final class ClipboardOutTests: XCTestCase {
         let unbuilt = await run(["--clipboard", "--clipboard-out", "--json"],
                                 clipboard: FakeClipboard(fileURLs: [try textPDF("plenty of readable text on this page")]))
         XCTAssertEqual(unbuilt.code, 1, unbuilt.err)
+        XCTAssertEqual(unbuilt.out, "")
         XCTAssertTrue(ledgerLines().isEmpty, "a --json result that cannot be built leaves no ledger line")
+    }
+
+    func testClipboardOutJSONSuccessAndFailedWriteEachRecordTheRead() async throws {
+        // --clipboard-out --json: a written copy records one line after the output, and a failed
+        // write (its error envelope emitted) still records the read.
+        let ok = await run(["--clipboard", "--clipboard-out", "--json"],
+                           clipboard: FakeClipboard(fileURLs: [try textPDF("plenty of readable text on this page")]))
+        XCTAssertEqual(ok.code, 0, ok.err)
+        XCTAssertFalse(ok.out.isEmpty)
+        XCTAssertEqual(ledgerLines().count, 1, "a written copy records the read")
+
+        try? FileManager.default.removeItem(at: tmp.appendingPathComponent("ledger.jsonl"))
+        let clip = FakeClipboard(fileURLs: [try textPDF("plenty of readable text on this page")])
+        clip.failWrites = true
+        let failed = await run(["--clipboard", "--clipboard-out", "--json"], clipboard: clip)
+        XCTAssertEqual(failed.code, 1, failed.err)
+        XCTAssertNotNil(try XCTUnwrap(try json(failed.out)["results"] as? [[String: Any]])[0]["error"])
+        XCTAssertEqual(ledgerLines().count, 1, "a failed write with its envelope out still records the read")
     }
 
     /// Runs a copied image through --clipboard-out with the masker swapped for one that throws.
