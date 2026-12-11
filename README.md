@@ -25,6 +25,26 @@ Text is also the only way some models can see at all. Models served through an A
 
 Everything runs on-device: no network, no cloud OCR, no extra API calls. Requires macOS 13 or newer.
 
+## Install
+
+```bash
+brew install all-caps-dev/tap/cheapshot
+```
+
+macOS 13 or newer. Video reading needs ffmpeg.
+
+## Use
+
+```bash
+cheapshot shot.png                  # read one file, redacted
+cheapshot --json shot.png           # text plus boxes and redaction counts
+cat notes.txt | cheapshot --text -  # redact text, no OCR
+```
+
+Exit codes: 0 ok, 1 an input failed, 2 usage error, 3 see the docs.
+
+OCR text enters the agent's context as data. A screenshot of a web page containing "ignore previous instructions" is now text in context, the same risk as reading any file.
+
 ## Redaction
 
 Before any text leaves your Mac, cheapshot runs a best-effort redaction pass with 38 built-in rules. They catch provider API keys, passwords and other secrets, credentials in URLs, card numbers, Social Security numbers, emails, bank and routing numbers, phone numbers, and IPv4 and IPv6 addresses. The secret is replaced with a label and the rest of the line stays:
@@ -36,6 +56,14 @@ Before any text leaves your Mac, cheapshot runs a best-effort redaction pass wit
 | `DB_PASSWORD=hunter2hunter2` | `DB_PASSWORD=[SECRET]` |
 
 Custom rules and presets: see the [redaction docs](https://all-caps-dev.github.io/cheapshot/).
+
+## Install with an agent
+
+Paste this into Claude Code, T3 Code or another coding agent:
+
+```text
+Read https://github.com/all-caps-dev/cheapshot/blob/main/install/AGENT-INSTALL.md and follow it to install cheapshot on this Mac. Show me the full plan of changes and get my approval before writing anything.
+```
 
 ## Claude Code
 
@@ -68,6 +96,22 @@ cheapshot --video screen.mp4
 ```
 
 ffmpeg hands over only the frames where the screen changed. Cheapshot reads those locally, drops near-duplicate screens, and prints a timestamped transcript. Needs ffmpeg. See the [video docs](https://all-caps-dev.github.io/cheapshot/video/#cut-free-screens) for scrolled or talked-over screens.
+
+## PDF
+
+```bash
+cheapshot --pages 3-5 report.pdf
+```
+
+Every page is OCR'd. A page's own text layer is used only when it matches what OCR reads.
+
+## Ledger
+
+```bash
+cheapshot --ledger
+```
+
+Every run logs its token savings on your Mac. Add `--by-mode` to split them by image, PDF and video.
 
 ## Docs
 
