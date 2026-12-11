@@ -74,7 +74,7 @@ final class PDFTextLinesEdgeTests: XCTestCase {
 
     /// G9: a line past the end of the page text cannot be selected. PDFKit does not return nil
     /// for such a range: it returns an empty `PDFSelection` whose bounds are non-finite, so the
-    /// nil branch at `PDFSource.swift:220` is not reached this way. Those bounds are `CGRect.null`
+    /// nil-selection branch of `PDFSource.textLines` is not reached this way. Those bounds are `CGRect.null`
     /// (infinite origin, zero width and height); `textLines` guards them (CHE-732), so the line is
     /// still reported with a `.zero` box. Records what PDFKit returned so a behaviour change shows
     /// up as a failure, not a silent pass.
@@ -96,7 +96,7 @@ final class PDFTextLinesEdgeTests: XCTestCase {
         XCTAssertEqual(last.bbox, .zero, "a null selection box is reported as .zero: \(last.bbox)")
     }
 
-    /// G9, the nil branch at `PDFSource.swift:220`: when the page gives no selection for a line,
+    /// G9, the nil-selection branch of `PDFSource.textLines`: when the page gives no selection for a line,
     /// the line is still reported and its box stays `.zero`.
     func testTextLinesKeepsAZeroBBoxWhenThereIsNoSelection() {
         let lines = PDFSource.textLines(NoSelectionPage(), string: "def main():\nreturn 1",
