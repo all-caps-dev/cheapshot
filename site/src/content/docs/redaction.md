@@ -132,6 +132,23 @@ than `\s+` for exactly this reason. A rule that could cross a newline redacted a
 joined document differently from the lines it was joined from, which changed the
 line count in the `--json` line array and left the token in the clear there.
 
+OCR often reads one row as two boxes, such as `password:` and its value, so the
+text output also reads each row's boxes joined with a space and writes any hit
+back into them, keeping the line count. The joined row is read only with the
+rules that need a key word in front of the value: `SECRET`, `BEARER`,
+`BASIC_AUTH`, `OPENAI_KEY`, and `BANK_ACCT` when the row holds a word such as
+`account`. Shape rules (phone, card, routing, email, IP) and custom rules still
+match one box at a time, so a row of table cells prints as it did. When a hit
+takes the space between two boxes, its token prints in both and counts once.
+
+Known limits: a key column beside a value column three or more rows tall is read
+as two columns, not as rows; a fence line ends a row, so a monospaced key beside
+an unfenced value is still read as two lines; a box split inside one word is not
+rejoined; a shape cut across two boxes (a phone number, an IPv6 address split at
+`::`) is not joined; and a custom rule hit that takes a line break turns the row
+reading off for the stretch it sits in (that PDF page, or the lines between two
+fences).
+
 A custom rule can span lines. It also matches across a code fence line: the
 text output puts a ```` ``` ```` line after a monospaced run, and a pattern
 such as `creds-begin\n[0-9a-f]{20}` still matches when the fence falls between
