@@ -64,7 +64,6 @@ final class PaymentCardTests: XCTestCase {
             "GET /item/\(mcLike) HTTP/1.1",
             // Non-card IINs even outside URLs (item IDs, timestamps, snowflakes, all-zeros).
             "item \(ali100500)",
-            "item \(ali325680)",
             "ts=\(epochMs) us=\(epochUs) id=\(snowflake)",
             "zeros 0000000000000000",
         ]
@@ -100,9 +99,75 @@ final class PaymentCardTests: XCTestCase {
         XCTAssertFalse(Validators.paymentCard("0000000000000000"))
         XCTAssertTrue(Validators.luhn("1005006824910350"))
         XCTAssertFalse(Validators.paymentCard("1005006824910350"))
-        XCTAssertTrue(Validators.luhn("3256806123456787"))
-        XCTAssertFalse(Validators.paymentCard("3256806123456787"))
+        // A `3...` ID outside a product URL path reads as a card (accepted cost: no IIN table).
+        XCTAssertTrue(Validators.paymentCard("3256806123456787"))
+        XCTAssertTrue(Validators.paymentCard("1000 0000 0000 0008"))  // grouped: Luhn only
+        XCTAssertTrue(Validators.paymentCard("100000000000009"))      // UATP 15 digits
         XCTAssertTrue(Validators.paymentCard("4111 1111 1111 1111"))
         XCTAssertFalse(Validators.paymentCard("4111 1111 1111 1112"))
+    }
+
+    /// Review of CHE-809: a real card in a URL path is masked unless the segment right before it
+    /// names a product-like resource or a web extension follows, before any `?` or `#`, with no
+    /// card or payment cue in the host or path.
+    func testRealCardsInNonProductURLPathsStillMask() {
+        let visa = Self.assemble("411111" + Self.m + "1111111111")
+        let mc = Self.assemble("555555" + Self.m + "5555554444")
+        let lines: [(String, String)] = [
+            ("https://pay.example.com/cards/lookup/\(visa)", "https://pay.example.com/cards/lookup/[CARD]"),
+            ("https://api.example.com/v1/charge/\(visa)", "https://api.example.com/v1/charge/[CARD]"),
+            ("https://checkout.stripe.com/pay/\(visa)", "https://checkout.stripe.com/pay/[CARD]"),
+            ("https://x.example.com/card/number/\(visa)", "https://x.example.com/card/number/[CARD]"),
+            ("https://x.example.com/u/\(visa)", "https://x.example.com/u/[CARD]"),
+            ("Name: j.smith/\(mc)", "Name: j.smith/[CARD]"),
+            ("https://x.example.com/login?next=/confirm/\(visa)", "https://x.example.com/login?next=/confirm/[CARD]"),
+            ("https://x.example.com/a#/item/\(visa)", "https://x.example.com/a#/item/[CARD]"),
+            ("docs/\(visa)", "docs/[CARD]"),
+            ("https://shop.example.com/checkout/item/\(visa).html", "https://shop.example.com/checkout/item/[CARD].html"),
+        ]
+        for (input, want) in lines {
+            XCTAssertEqual(Redactor().redact(input).text, want, input)
+        }
+    }
+
+    /// Review of CHE-809: every Luhn-valid card main masked still masks, whatever its network
+    /// prefix, and fullwidth or Arabic-Indic digits read as digits.
+    func testUncommonPrefixesAndNonASCIIDigitsStillMask() {
+        let numbers = [
+            Self.assemble("970400" + Self.m + "0000000000"),            // Napas 16
+            Self.assemble("220500" + Self.m + "0000000009"),            // 2205
+            Self.assemble("100000" + Self.m + "000000009"),             // UATP 15
+            Self.assemble("590000" + Self.m + "0000000000"),            // 59
+            Self.assemble("700000" + Self.m + "0000000005"),            // 7 (fleet)
+            Self.assemble("411111111" + Self.m + "111111118"),          // 18 digits starting 4
+            "\u{FF14}\u{FF11}\u{FF11}\u{FF11}\u{FF11}\u{FF11}\u{FF11}\u{FF11}\u{FF11}\u{FF11}\u{FF11}\u{FF11}\u{FF11}\u{FF11}\u{FF11}\u{FF11}",
+        ]
+        for card in numbers {
+            XCTAssertTrue(Validators.luhn(card), "fixture must be Luhn-valid: \(card)")
+            XCTAssertEqual(Redactor().redact("pay \(card) now").text, "pay [CARD] now", card)
+        }
+    }
+
+    /// Review of CHE-809: the URL check reads a bounded window, so a line of many cards joined
+    /// by `/` costs linear time (four times the input takes about four times as long).
+    func testManyCardsOnOneLineIsLinear() {
+        let visa = "4111111111111111"
+        func fastest(_ s: String) -> Double {
+            var best = Double.infinity
+            for _ in 0..<3 {
+                let t0 = Date()
+                _ = PaymentCard.ranges(in: s)
+                best = min(best, Date().timeIntervalSince(t0))
+            }
+            return best
+        }
+        for sep in ["/", "|"] {
+            let small = fastest("https://x.example.com/item/" + Array(repeating: visa, count: 500).joined(separator: sep))
+            let large = fastest("https://x.example.com/item/" + Array(repeating: visa, count: 2_000).joined(separator: sep))
+            XCTAssertLessThan(large / max(small, 1e-6), 8, "sep \(sep): 4x input time ratio")
+        }
+        // A token longer than the window is not read, so its digits mask (fails closed).
+        let long = "https://x.example.com/" + String(repeating: "a", count: PaymentCard.maxLookBehind) + "/item/" + visa
+        XCTAssertEqual(PaymentCard.ranges(in: long).count, 1)
     }
 }

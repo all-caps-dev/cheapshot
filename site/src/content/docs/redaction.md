@@ -48,7 +48,7 @@ fails, and one only fires when an account cue sits nearby.
 | `PRODUCT_KEY` | Windows and Office keys: five groups of five from the product-key alphabet | none | `VK7JG-NPHTM-C97JM-9MPGT-3V66T` |
 | `IBAN` | international bank account numbers, spaced or not; a number or currency code after one is left out | ISO 13616 mod-97 | `DE89 3704 0044 0532 0130 00` |
 | `ROUTING` | a 9 digit ABA number | ABA checksum | `routing 021000021` |
-| `CARD` | 13 to 19 digits, outside URL resource paths | Luhn + card network IIN | `card 4111 1111 1111 1111` |
+| `CARD` | 13 to 19 digits, outside product IDs in URL paths | Luhn; unspaced runs starting 0, or 1 unless 15 digits, are skipped | `card 4111 1111 1111 1111` |
 | `BANK_ACCT` | 8 to 17 digits after an account cue or a redacted routing number | none | `acct 12345678` |
 | `PHONE` | US phone formats, and `+` international numbers with 8 to 15 digits | international: 8 to 15 digits, a separator, not a date | `(415) 555-0132`, `+44 7911 123456` |
 | `TOKEN` | opaque mixed case runs of 20 characters or more | looks like a secret | `dGhpcyBpcyBhIHNlY3JldCB0b2tlbiBub2JvZHkgc2hvdWxkIHNlZQ==` |
@@ -94,13 +94,15 @@ similar), or has an OAuth sibling parameter (`state=`, `scope=`, `iss=`,
 and `oauth_code` are cues everywhere, while HTTP status codes (`?code=404`) and
 promo codes on unrelated URLs stay untouched.
 
-`CARD` checks both the Luhn checksum and known payment-card network prefixes and
-lengths (Visa, Mastercard, Amex, Discover, Diners Club, JCB, UnionPay, Maestro,
-Mir, RuPay and regional networks), and skips bare unspaced digit runs sitting as
-resource IDs inside URL paths or web filenames (`/item/4000123456789017.html`,
-`https://shop.example.com/products/...`) unless the preceding path segment names
-a card (`/cards/...`). Grouped card numbers, query parameters and bare card
-numbers outside URL paths are still masked.
+`CARD` checks the Luhn checksum. An unspaced run that starts with `0`, or with
+`1` unless it is 15 digits long, is left alone: epoch timestamps, snowflakes and
+many item IDs start that way, and no card network issues such numbers. An
+unspaced run in a URL path is also left alone when the segment right before it
+names a product-like resource (`/item/4000123456789017`) or a web extension
+follows it (`4000123456789017.html`), before any `?` or `#`, and nothing in the
+host or path names a card or a payment (`card`, `pay`, `checkout`, `charge`,
+`billing` and similar). Grouped card numbers, query and fragment values, and bare
+card numbers are still masked.
 
 An empty pair does not stop the Cookie check. In `Cookie: foo=; sid=<value>`
 the first pair has no value; an empty or `""` value is read and kept, and the

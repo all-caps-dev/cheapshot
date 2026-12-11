@@ -81,7 +81,7 @@ public enum RuleCatalog {
         e("PRODUCT_KEY", .credentials, "Product key", "Windows and Office product keys (five groups of five)."),
         e("IBAN", .financial, "IBAN", "International bank account numbers that pass the IBAN checksum."),
         e("ROUTING", .financial, "US routing number", "US ABA routing numbers that pass the checksum. Off also stops BANK_ACCT catching an account number that follows one with no account word."),
-        e("CARD", .financial, "Card number", "Payment card numbers that pass the Luhn check."),
+        e("CARD", .financial, "Card number", "Payment card numbers that pass the Luhn check. Unspaced runs starting 0, or 1 at any length but 15, and product IDs in a URL path (/item/<digits>.html) are left alone."),
         e("BANK_ACCT", .financial, "Bank account number", "Account numbers next to an account word or a routing number."),
         e("PHONE", .personal, "Phone number", "North American and international (+country) phone numbers."),
         e("TOKEN", .credentials, "Random-looking token", "Long mixed-case strings that look random, the catch-all for keys with no known prefix."),
