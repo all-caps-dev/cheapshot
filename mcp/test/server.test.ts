@@ -315,6 +315,26 @@ test("cheapshot_ocr newest: a png-newest folder is read without --pages (CHE-812
   }
 });
 
+// CHE-735: an all-image selection of more than one file skips the probe run entirely, so the
+// binary sees one read call and no --pages (it exits 2 on --pages with any non-PDF input).
+test("cheapshot_ocr newest: an all-image selection makes one call with no probe (CHE-735)", async () => {
+  const dir = inbox({ "shot.png": 3, "older.jpg": 2, "report.pdf": 1 });
+  const log = argvLog();
+  process.env.FAKE_LOG = log;
+  try {
+    const c = await connected();
+    const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { newest: { dir, count: 2 } } })) as ToolResult;
+    assert.equal(r.isError ?? false, false);
+    assert.match(r.content[0].text ?? "", /hello world/);
+    const calls = fs.readFileSync(log, "utf8").trim().split("\n");
+    assert.deepEqual(calls, [
+      `--json --via mcp --session ${SESSION_ID} --all-rules --no-text-files ${dir}/shot.png ${dir}/older.jpg`,
+    ]);
+  } finally {
+    delete process.env.FAKE_LOG;
+  }
+});
+
 // A mixed selection: only the PDF gets the one-page probe, and no call pairs --pages with an image.
 test("cheapshot_ocr newest: a mixed folder probes only the pdf (CHE-812)", async () => {
   const dir = inbox({ "shot.png": 3, "report.pdf": 2, "older.jpg": 1 });
