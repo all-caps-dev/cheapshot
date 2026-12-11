@@ -159,7 +159,10 @@ async function probe(selector: string[]): Promise<Probed[] | undefined> {
 }
 
 function overCap(p: Probed): string | undefined {
-  if (p.pages === undefined || p.pages <= PAGE_CAP) return undefined;
+  // CHE-782: an entry with no page count cannot prove the PDF is under the cap, so it is refused
+  // rather than read uncapped, the way the newest branch refuses a PDF the probe did not answer.
+  if (p.pages === undefined) return `cheapshot printed no page count for ${p.file}`;
+  if (p.pages <= PAGE_CAP) return undefined;
   return `${p.file} has ${p.pages} pages. Pass pages (for example "1-5") to read a range; cheapshot_ocr does not dump more than ${PAGE_CAP} pages at once.`;
 }
 
@@ -272,7 +275,11 @@ export function createServer(env: NodeJS.ProcessEnv = process.env): McpServer {
             if (!pdfTarget(path)) continue;
             // path already passed assertNotOption inside ocrArgs above, so it cannot read as a flag.
             const found = await probe([path]);
-            for (const p of found ?? []) { const msg = overCap(p); if (msg !== undefined) return errorResult(msg); }
+            // CHE-782: for an explicit PDF the probe is mandatory too, as it is for a newest
+            // selection: no JSON, or no single page-count entry for this path, means there is no
+            // page count to cap, so the call is refused instead of reading every page.
+            if (found === undefined || found.length !== 1) return errorResult(`cheapshot printed no page count for ${path}`);
+            for (const p of found) { const msg = overCap(p); if (msg !== undefined) return errorResult(msg); }
           }
         }
       } catch (e) { return errorResult(e instanceof Error ? e.message : String(e)); }

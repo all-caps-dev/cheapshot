@@ -491,6 +491,63 @@ test("cheapshot_ocr: a pdf probe sends no -- marker, so older binaries still wor
   }
 });
 
+// CHE-782: an explicit-path PDF whose page probe printed no JSON is refused, like the newest
+// branch, instead of being read uncapped.
+test("cheapshot_ocr: an explicit pdf whose page probe prints no JSON is refused", async () => {
+  const log = argvLog();
+  process.env.FAKE_LOG = log;
+  process.env.FAKE_RAW = "";   // set but empty: the probe prints nothing and exits 0
+  try {
+    const c = await connected();
+    const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/report.pdf"] } })) as ToolResult;
+    assert.equal(r.isError, true);
+    assert.match(r.content[0].text ?? "", /no page count for \/tmp\/report\.pdf/);
+    // The full read never ran: only the probe call is logged.
+    assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"),
+      ["--json --all-rules --no-text-files --no-ledger --pages 1-1 /tmp/report.pdf"]);
+  } finally {
+    delete process.env.FAKE_LOG;
+    delete process.env.FAKE_RAW;
+  }
+});
+
+// CHE-782: a probed PDF entry that carries no pages value is refused too. Without the fix the
+// cap loop passed it and the whole PDF was read.
+test("cheapshot_ocr: a probed pdf entry with no pages value is refused", async () => {
+  const log = argvLog();
+  process.env.FAKE_LOG = log;
+  process.env.FAKE_RAW = JSON.stringify({ version: "0.7.0", results: [{ file: "/tmp/report.pdf", text: "one page",
+    redactions: {}, image_tokens: 2200, text_tokens: 2, source: { path: "/tmp/report.pdf", sha256: "ab12" }, pages: [] }],
+    image_tokens: 2200, text_tokens: 2 });
+  try {
+    const c = await connected();
+    const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/report.pdf"] } })) as ToolResult;
+    assert.equal(r.isError, true);
+    assert.match(r.content[0].text ?? "", /no page count for \/tmp\/report\.pdf/);
+    assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"),
+      ["--json --all-rules --no-text-files --no-ledger --pages 1-1 /tmp/report.pdf"]);
+  } finally {
+    delete process.env.FAKE_LOG;
+    delete process.env.FAKE_RAW;
+  }
+});
+
+// CHE-782: a non-PDF explicit path is never probed, so it reads as it did before.
+test("cheapshot_ocr: an explicit image path is read without a page probe", async () => {
+  const log = argvLog();
+  process.env.FAKE_LOG = log;
+  try {
+    const c = await connected();
+    const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/shot.png"] } })) as ToolResult;
+    assert.equal(r.isError ?? false, false);
+    assert.match(r.content[0].text ?? "", /hello world/);
+    assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"),
+      [`--json --via mcp --session ${SESSION_ID} --all-rules --no-text-files /tmp/shot.png`]);
+  } finally {
+    delete process.env.FAKE_LOG;
+  }
+});
+
 // Fleet #290 item 3: raw from the model is an error result, and the binary never runs.
 test("cheapshot_ocr and cheapshot_video: raw without the opt-in is refused before the binary runs", async () => {
   const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "cheapshot-mcp-")), "argv.log");
