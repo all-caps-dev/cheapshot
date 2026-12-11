@@ -676,13 +676,26 @@ final class RedactEngineTests: XCTestCase {
                        [MaskBox(rect: rect, reason: .lowConfidence)])
     }
 
+    /// Infinity is "over `maxFloor`" too (CHE-818): `+infinity` gives `maxFloor`, the strictest
+    /// floor, never the default, which would paint less than the caller asked for. NaN has no
+    /// order, so it still gives the default, and `-infinity` is under the default like any negative.
+    func testInfiniteFloorIsClampedLikeAnyOtherNumber() {
+        XCTAssertEqual(Redact.clampedFloor(.infinity), Redact.maxFloor)
+        XCTAssertEqual(Redact.clampedFloor(-.infinity), RedactDefaults.minConfidence)
+        // A signaling NaN is why the guard is needed: `min`/`max` alone would give 0.99 for it.
+        XCTAssertEqual(Redact.clampedFloor(.signalingNaN), RedactDefaults.minConfidence)
+        XCTAssertEqual(Redact.clampedFloor(Redact.maxFloor.nextUp), Redact.maxFloor)
+        XCTAssertEqual(Redact.clampedFloor(.greatestFiniteMagnitude), Redact.maxFloor)
+    }
+
     /// The confidence floor can only be raised: 0, NaN and negatives reach the checked read as the
     /// default, 0.6 as 0.6, and anything over `maxFloor` as `maxFloor`. Every painting call (the
     /// scans, the fast lines, Verify's re-read) gets the next Float up.
     func testFloorIsClampedUpToTheDefault() throws {
         let data = try Self.png(try Self.canvas())
         for (asked, expected) in [(Float(0), RedactDefaults.minConfidence), (.nan, RedactDefaults.minConfidence),
-                                  (-1, RedactDefaults.minConfidence), (0.6, 0.6), (1, Redact.maxFloor), (7, Redact.maxFloor)] {
+                                  (-1, RedactDefaults.minConfidence), (0.6, 0.6), (1, Redact.maxFloor), (7, Redact.maxFloor),
+                                  (.infinity, Redact.maxFloor), (-.infinity, RedactDefaults.minConfidence)] {
             let calls = Calls()
             var options = Redact.Options()
             options.minConfidence = asked

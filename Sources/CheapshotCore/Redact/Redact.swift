@@ -53,7 +53,8 @@ extension Redact {
     }
 
     public struct Options: Equatable {
-        /// The OCR confidence floor. The engine uses max(default, this): it can only be raised.
+        /// The OCR confidence floor. It can only be raised: the engine clamps it to
+        /// default...`Redact.maxFloor` (0.3 to 0.99), and NaN gives the default (`clampedFloor`).
         public var minConfidence: Float = RedactDefaults.minConfidence
         /// Lossy encode quality, clamped to `RedactDefaults.qualityRange` by the encoder.
         public var quality: Double = RedactDefaults.quality
@@ -636,9 +637,11 @@ extension Redact {
 
     /// The confidence floor the engine uses: the caller's value only when it is a number above the
     /// default (rule 6). NaN, negatives and anything under 0.3 become 0.3; anything over
-    /// `maxFloor` becomes `maxFloor`.
+    /// `maxFloor`, `+infinity` included, becomes `maxFloor` (CHE-818: infinity used to give the
+    /// default, a looser floor than asked). Only NaN is special-cased: it has no order, so
+    /// `min`/`max` cannot place it; `-infinity` is under 0.3 like any negative.
     static func clampedFloor(_ asked: Float) -> Float {
-        guard asked.isFinite else { return RedactDefaults.minConfidence }
+        guard !asked.isNaN else { return RedactDefaults.minConfidence }
         return min(maxFloor, max(RedactDefaults.minConfidence, asked))
     }
 
