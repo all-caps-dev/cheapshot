@@ -16,7 +16,7 @@ final class UsageTextTests: XCTestCase {
         "--dedupe", "--rules", "--preset", "--all-rules", "--list-rules", "--pages",
         "--text", "--cost-of", "--video", "--clipboard", "--clipboard-out", "--frames-at",
         "--chapters", "--newest", "--cleanshot", "--version", "--out",
-        "allow", "mask",
+        "allow", "mask", "prompt-pixels",
     ]
 
     func testUsageNamesEveryFlagAndSubcommand() {
