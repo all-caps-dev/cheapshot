@@ -7,8 +7,8 @@ import PDFKit
 /// Pins the three `PDFSource.textLines` edges left untested by `PDFSourceTests` (CHE-701):
 /// G7, the attributed string length disagreeing with the page string so nothing is fenced;
 /// G8, a whitespace-only line being skipped; G9, a line the page cannot select: through real
-/// PDFKit it gets an empty selection and a null box, and when `selection(for:)` returns nil the
-/// box stays `.zero`. No source file changes: these are tests only.
+/// PDFKit it gets an empty selection whose null bounds are reported as a `.zero` box (CHE-732),
+/// and when `selection(for:)` returns nil the box stays `.zero`.
 final class PDFTextLinesEdgeTests: XCTestCase {
     var tmp: URL!
     override func setUpWithError() throws {
