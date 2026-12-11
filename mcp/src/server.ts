@@ -1,4 +1,5 @@
-import { readFileSync, realpathSync } from "node:fs";
+import { readFileSync, realpathSync, readdirSync, lstatSync } from "node:fs";
+import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { runCheapshot } from "./run.js";
@@ -9,6 +10,26 @@ function pdfTarget(path: string): boolean {
   let name = path;
   try { name = realpathSync(path); } catch { /* missing or dangling: the binary goes by the name too */ }
   return name.toLowerCase().endsWith(".pdf");
+}
+
+/** CHE-812: the files `cheapshot --newest <dir> <count>` would read, picked the way the binary
+ *  picks them (Runner.newest): names with an image or PDF extension, any case, newest
+ *  modification time first (of the entry itself, as FileManager reports it, so a symlink counts
+ *  by its own time), at most `count`. The server picks them itself so the page probe runs on PDFs
+ *  only: binary 0.7.0 refuses `--pages` when any input is an image (7d8028b), so a probe of the
+ *  whole selection with `--pages 1-1` failed for every folder whose newest file was a screenshot.
+ *  An unreadable folder throws, and the caller turns that into an error result. */
+const NEWEST_EXTS = new Set(["png", "jpg", "jpeg", "webp", "gif", "pdf"]);
+export function newestFiles(dir: string, count: number): string[] {
+  const dated: Array<{ path: string; mtime: number }> = [];
+  for (const name of readdirSync(dir)) {
+    const dot = name.lastIndexOf(".");
+    // NSString.pathExtension: no extension for a name without a dot or a bare dotfile (".png").
+    if (dot <= 0 || !NEWEST_EXTS.has(name.slice(dot + 1).toLowerCase())) continue;
+    const path = join(dir, name);
+    try { dated.push({ path, mtime: lstatSync(path).mtimeMs }); } catch { /* gone or unreadable: the binary skips it too */ }
+  }
+  return dated.sort((a, b) => b.mtime - a.mtime).slice(0, count).map((d) => d.path);
 }
 
 // TypeScript: read the version from package.json so the MCP handshake always reports the build
@@ -227,13 +248,20 @@ export function createServer(env: NodeJS.ProcessEnv = process.env): McpServer {
       try {
         if (input.newest !== undefined && !(input.paths && input.paths.length > 0)) {
           // A --newest selection is resolved to explicit paths first, so a newest PDF over the cap is
-          // refused instead of dumped, and the real run reads exactly the files the probe saw.
-          const selector = ["--newest", input.newest.dir, ...(input.newest.count !== undefined ? [String(input.newest.count)] : [])];
-          const found = await probe(selector);
-          if (found === undefined) return errorResult(`cheapshot printed no JSON while listing the newest files in ${input.newest.dir}`);
-          if (found.length === 0) return errorResult(`no image or PDF files found in ${input.newest.dir}`);
-          for (const p of found) { const msg = overCap(p); if (msg !== undefined) return errorResult(msg); }
-          args = ocrArgs({ ...input, newest: undefined, paths: found.map((p) => p.file) }, gate);
+          // refused instead of dumped, and the real run reads exactly the files picked here.
+          // CHE-812: only the PDFs among them get the one-page probe; an image never sees --pages.
+          let picked: string[];
+          try { picked = newestFiles(input.newest.dir, input.newest.count ?? 1); }
+          catch (e) { return errorResult(`cannot read directory ${input.newest.dir}: ${e instanceof Error ? e.message : String(e)}`); }
+          if (picked.length === 0) return errorResult(`no image or PDF files found in ${input.newest.dir}`);
+          for (const path of picked) {
+            if (!pdfTarget(path)) continue;
+            // For a newest selection the probe is mandatory: no JSON means no page count to cap.
+            const found = await probe([path]);
+            if (found === undefined) return errorResult(`cheapshot printed no JSON while counting the pages of ${path}`);
+            for (const p of found) { const msg = overCap(p); if (msg !== undefined) return errorResult(msg); }
+          }
+          args = ocrArgs({ ...input, newest: undefined, paths: picked }, gate);
         } else {
           for (const path of input.paths ?? []) {
             // The binary types a symlink by its target (CHE-253), so the cap follows the target
