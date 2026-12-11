@@ -20,6 +20,10 @@ public struct LedgerEntry: Codable, Equatable {
     /// How many built-in rules were switched off for this run by a rules file or --preset (rules
     /// file v2, NOV-156). Absent (nil) when every built-in ran, so default lines are unchanged.
     public var rulesOff: Int?
+    /// How many unknown top-level keys the default rules file had, each ignored with a warning
+    /// (CHE-486): a misspelt `rules` drops every custom rule. A count, never the key names, so
+    /// the ledger holds no text from the file. Absent (nil) when there was none.
+    public var rulesIgnoredKeys: Int? = nil
     /// Whoever asked for this run, passed by the caller with --session. Opaque on purpose:
     /// cheapshot never interprets it. The Claude Code hook sends the harness session id, so a
     /// later tool can resolve the run to the conversation (and so the model) it belonged to,
@@ -50,6 +54,7 @@ public struct LedgerEntry: Codable, Equatable {
         case textTokens = "text_tokens"
         case passthroughReason = "passthrough_reason"
         case rulesOff = "rules_off"
+        case rulesIgnoredKeys = "rules_ignored_keys"
     }
 
     public init(ts: String = LedgerEntry.now(), mode: String, inputs: Int, imageTokens: Int, textTokens: Int, redactions: Int,

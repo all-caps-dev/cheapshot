@@ -627,7 +627,8 @@ trap '[ "$errf" = /dev/null ] || rm -f "$errf"' EXIT
 # CHE-240: " Its error: <line>." for the user message of a failed image read, so a fast failure (an
 # exit 1 in 0.3 s) is not silent through the hook: the binary's stderr was caught in $errf but never
 # quoted. The line is the first non-blank one that is not a `cheapshot: warning:` line (a broken
-# rules file warns before the read's own error) or the --stats line, with control characters
+# rules file warns before the read's own error), the ignored-key notice that follows such a warning
+# (`cheapshot: custom rules may be missing: `, CHE-486) or the --stats line, with control characters
 # dropped, and it is shown only after the binary's own --text redaction (every built-in rule, no
 # ledger line; only a binary that says exactly "unknown option --all-rules", one older than 0.6.5,
 # runs it again without the flag, as cs_read does). The whole line goes to the redaction run and the
@@ -641,7 +642,7 @@ trap '[ "$errf" = /dev/null ] || rm -f "$errf"' EXIT
 err_detail() {
   [ "$errf" = /dev/null ] && return 0
   [ "${ed_none:-0}" = 1 ] && return 0
-  ed_l=$(tr -d '\000-\010\013-\037\177' < "$errf" 2>/dev/null | /usr/bin/grep -v -e '^[[:space:]]*$' -e '^try: cheapshot --help$' -e '^cheapshot: warning: ' -e '^cheapshot: [0-9][0-9]* [a-z()]*  [0-9][0-9]* image tokens -> ' | head -n 1 | cut -c 1-4097)
+  ed_l=$(tr -d '\000-\010\013-\037\177' < "$errf" 2>/dev/null | /usr/bin/grep -v -e '^[[:space:]]*$' -e '^try: cheapshot --help$' -e '^cheapshot: warning: ' -e '^cheapshot: custom rules may be missing: ' -e '^cheapshot: [0-9][0-9]* [a-z()]*  [0-9][0-9]* image tokens -> ' | head -n 1 | cut -c 1-4097)
   [ -n "$ed_l" ] || return 0
   # Over 4096 characters: cut's own count, so the test means the same thing in every locale.
   if [ "$(printf '%s\n' "$ed_l" | cut -c 1-4096)" != "$ed_l" ]; then
