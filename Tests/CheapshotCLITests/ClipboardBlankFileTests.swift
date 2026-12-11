@@ -45,6 +45,30 @@ final class ClipboardBlankFileTests: XCTestCase {
         return data as Data
     }
 
+    /// CHE-733: a blank read is still recorded, but not when its --json error envelope cannot
+    /// be emitted, since no caller saw the read.
+    func testBlankJSONReadIsRecordedUnlessTheErrorEnvelopeFailsToEmit() async throws {
+        let file = tmp.appendingPathComponent("small-blank.png")
+        try blankPNG(width: 120, height: 120).write(to: file)
+        let ledger = tmp.appendingPathComponent("ledger.jsonl")
+        func lineCount() -> Int {
+            ((try? String(contentsOf: ledger, encoding: .utf8)) ?? "").split(separator: "\n").count
+        }
+
+        let shown = await run(["--clipboard", "--json"], clipboard: FakeClipboard(fileURLs: [file]))
+        XCTAssertEqual(shown.code, 1, shown.err)
+        XCTAssertEqual(lineCount(), 1, "a blank read is recorded")
+
+        try? FileManager.default.removeItem(at: ledger)
+        let saved = Output.serialize
+        defer { Output.serialize = saved }
+        Output.serialize = { _ in throw OutputError(message: "injected") }
+        let unseen = await run(["--clipboard", "--json"], clipboard: FakeClipboard(fileURLs: [file]))
+        XCTAssertEqual(unseen.code, 1, unseen.err)
+        XCTAssertEqual(unseen.out, "")
+        XCTAssertEqual(lineCount(), 0, "an error envelope that cannot be emitted leaves no ledger line")
+    }
+
     // MARK: - row 13: a blank image file copied in Finder
 
     func testSmallBlankCopiedImageFileExits1() async throws {

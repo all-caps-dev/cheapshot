@@ -138,4 +138,40 @@ final class OCRConfusableTests: XCTestCase {
             XCTAssertLessThan(large / max(small, 1e-6), 8, "unit \(unit.debugDescription): 4x input time ratio")
         }
     }
+
+    // MARK: - CHE-809: fold confusable Cyrillic inside otherwise-ASCII OCR tokens
+
+    func testFoldMixedASCIICyrillicConfusables() {
+        // Cyrillic `е` (U+0435) inside hex client_id, Cyrillic `Т` (U+0422) in `Т3`,
+        // Cyrillic `С` (U+0421) in a token body, Cyrillic `о` (U+043E) in a hostname.
+        XCTAssertEqual(OCRConfusables.foldMixedASCII("440\u{0435}"), "440e")
+        XCTAssertEqual(OCRConfusables.foldMixedASCII("client_id=440\u{0435}9a1b"), "client_id=440e9a1b")
+        XCTAssertEqual(OCRConfusables.foldMixedASCII("\u{0422}3"), "T3")
+        XCTAssertEqual(OCRConfusables.foldMixedASCII("\u{201C}440\u{0435}\u{201D}"), "\u{201C}440e\u{201D}")
+        XCTAssertEqual(OCRConfusables.foldMixedASCII("pve-l\u{043E}m"), "pve-lom")
+        XCTAssertEqual(OCRConfusables.foldMixedASCII("ghp_Fake3ETqFEp\u{0421}TgN7"), "ghp_Fake3ETqFEpCTgN7")
+    }
+
+    func testFoldMixedASCIILeavesGenuineCyrillicAndAccentedLatinAlone() {
+        let untouched = [
+            "",
+            "plain ASCII 12345",
+            "\u{041F}\u{0440}\u{0438}\u{0432}\u{0435}\u{0442} \u{043C}\u{0438}\u{0440}", // Привет мир
+            "\u{041E}\u{0411}\u{041E}\u{041B}\u{041E}",                                     // ОБОЛО
+            "\u{0421}\u{0430}\u{0440}\u{0430}\u{0442}\u{043E}\u{0432}-2026",               // Саратов-2026
+            "3\u{0434}",                                                                    // 3д (non-homoglyph Cyrillic)
+            "caf\u{00E9} na\u{00EF}ve \u{00FC}ber123",
+            "foo\u{0435}\u{0308}",                                                          // NFD Cyrillic ё
+        ]
+        for s in untouched {
+            XCTAssertEqual(OCRConfusables.foldMixedASCII(s), s, s.debugDescription)
+        }
+    }
+
+    func testFoldMixedASCIIPreservesScalarCount() {
+        let mixed = "client_id=440\u{0435}9a1b \u{0422}3 host=pve-\u{0441}1"
+        let folded = OCRConfusables.foldMixedASCII(mixed)
+        XCTAssertEqual(folded, "client_id=440e9a1b T3 host=pve-c1")
+        XCTAssertEqual(folded.unicodeScalars.count, mixed.unicodeScalars.count)
+    }
 }

@@ -42,13 +42,13 @@ fails, and one only fires when an account cue sits nearby.
 | `URL_CREDS` | the `user:password` part of a URL; scheme and host stay | none | `postgres://[URL_CREDS]@db:5432/app` |
 | `BEARER` | `Bearer` followed by 16 or more token characters | none | `Authorization: Bearer abcdef0123456789abcdef` |
 | `BASIC_AUTH` | `Basic` plus base64 that decodes to `user:password` | decodes, needs a colon | `Authorization: Basic YWxhZGRpbjpvcGVuc2VzYW1l` |
-| `SECRET` | the value after `password=`, `api_key:`, `client_secret =`, `X-API-Key:` and similar | drops placeholders and code | `DB_PASSWORD=[SECRET]` |
+| `SECRET` | the value after `password=`, `api_key:`, `client_secret =`, `X-API-Key:`, OAuth callback `code=` in URLs, and similar | drops placeholders and code | `DB_PASSWORD=[SECRET]` |
 | `EMAIL` | addresses; a scale suffix like `@2x.png` is not one | none | `user ryan@example.com` |
 | `SSN` | US social security numbers, with the invalid prefixes excluded | none | `SSN 123-45-6789` |
 | `PRODUCT_KEY` | Windows and Office keys: five groups of five from the product-key alphabet | none | `VK7JG-NPHTM-C97JM-9MPGT-3V66T` |
 | `IBAN` | international bank account numbers, spaced or not; a number or currency code after one is left out | ISO 13616 mod-97 | `DE89 3704 0044 0532 0130 00` |
 | `ROUTING` | a 9 digit ABA number | ABA checksum | `routing 021000021` |
-| `CARD` | 13 to 19 digits | Luhn | `card 4111 1111 1111 1111` |
+| `CARD` | 13 to 19 digits, outside product IDs in URL paths | Luhn; unspaced runs starting 0, or 1 unless 15 digits, are skipped | `card 4111 1111 1111 1111` |
 | `BANK_ACCT` | 8 to 17 digits after an account cue or a redacted routing number | none | `acct 12345678` |
 | `PHONE` | US phone formats, and `+` international numbers with 8 to 15 digits | international: 8 to 15 digits, a separator, not a date | `(415) 555-0132`, `+44 7911 123456` |
 | `TOKEN` | opaque mixed case runs of 20 characters or more | looks like a secret | `dGhpcyBpcyBhIHNlY3JldCB0b2tlbiBub2JvZHkgc2hvdWxkIHNlZQ==` |
@@ -85,7 +85,27 @@ survives. A password that merely starts with `$` or `#`, or holds a bracket, is
 still caught. Keys that name a count or a kind are not cues: `input_tokens`,
 `max_tokens`, `token_count`, `token_type`, `pass_rate`. A number is a secret only
 after a password key, so `password=483920` goes and `token_limit: 100000` stays. This is also how hex-only secrets are caught: a hex string after
-`client_secret =` goes, a bare commit SHA or sha256 stays.
+`client_secret =` goes, a bare commit SHA or sha256 stays. OAuth authorization
+codes (`?code=...`, `&code=...`, `#code=...`) in URLs are also masked as `SECRET`
+when the URL is on a loopback host (`localhost`, `127.0.0.1`, `[::1]`), carries
+an OAuth path segment (`/callback`, `/oauth`, `/auth`, `/login`, `/redirect` and
+similar), or has an OAuth sibling parameter (`state=`, `scope=`, `iss=`,
+`session_state=`, `client_id=` and similar); `auth_code`, `authorization_code`
+and `oauth_code` are cues everywhere, while HTTP status codes (`?code=404`) and
+promo codes on unrelated URLs stay untouched.
+
+`CARD` checks the Luhn checksum. An unspaced run that starts with `0`, or with
+`1` unless it is 15 digits long, is left alone: epoch timestamps, snowflakes and
+many item IDs start that way, and no card network issues such numbers. An
+unspaced run in the path of an `http(s)` URL, a scheme-less web URL or a request
+path is also left alone when the path segment right before it names a shop
+product (`/item/4000123456789017`, `/item/4000123456789017.html`, `/products/`,
+`/dp/`), before any `?` or `#`, and nothing in
+the host, the path or the 32 characters before the URL names a card or a payment
+(`card`, `pay`, `checkout`, `charge`, `billing` and similar). Grouped card
+numbers, query and fragment values, chat and media paths (`/messages/`,
+`/photos/`, with or without `.html`), `file://` paths and bare card numbers, `4111111111111111.html`
+included, are still masked.
 
 An empty pair does not stop the Cookie check. In `Cookie: foo=; sid=<value>`
 the first pair has no value; an empty or `""` value is read and kept, and the
@@ -205,7 +225,11 @@ input:
 cat notes.txt | cheapshot --text -
 ```
 
-Same rules, same output, no image work at all.
+Same rules, same output, no image work at all. Inline
+`data:image/...;base64,...` URIs (such as embedded pictures in Markdown or HTML)
+are stripped to `[IMAGE]` before redaction so megabytes of base64 never crowd
+out real text or trigger false-positive `[TOKEN]` hits; `--raw` keeps the input
+verbatim.
 
 ## What redaction does not promise
 
