@@ -330,7 +330,27 @@ test("cheapshot_ocr newest: a mixed folder probes only the pdf (CHE-812)", async
       `--json --all-rules --no-text-files --no-ledger --pages 1-1 ${dir}/report.pdf`,
       `--json --via mcp --session ${SESSION_ID} --all-rules --no-text-files ${dir}/shot.png ${dir}/report.pdf`,
     ]);
-    assert.ok(calls.every((l) => !(l.includes("--pages") && /\.(png|jpg)\b/.test(l))));
+    assert.ok(calls.every((l) => !(l.includes("--pages") && /\.(png|jpe?g|webp|gif)\b/i.test(l))));
+  } finally {
+    delete process.env.FAKE_PAGES;
+    delete process.env.FAKE_LOG;
+  }
+});
+
+test("cheapshot_ocr newest: several picked pdfs share one probe run", async () => {
+  const dir = inbox({ "a.pdf": 3, "shot.png": 2, "b.pdf": 1 });
+  const log = argvLog();
+  process.env.FAKE_PAGES = "3";
+  process.env.FAKE_LOG = log;
+  try {
+    const c = await connected();
+    const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { newest: { dir, count: 3 } } })) as ToolResult;
+    assert.equal(r.isError ?? false, false);
+    const calls = fs.readFileSync(log, "utf8").trim().split("\n");
+    assert.deepEqual(calls, [
+      `--json --all-rules --no-text-files --no-ledger --pages 1-1 ${dir}/a.pdf ${dir}/b.pdf`,
+      `--json --via mcp --session ${SESSION_ID} --all-rules --no-text-files ${dir}/a.pdf ${dir}/shot.png ${dir}/b.pdf`,
+    ]);
   } finally {
     delete process.env.FAKE_PAGES;
     delete process.env.FAKE_LOG;

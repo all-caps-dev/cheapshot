@@ -254,11 +254,12 @@ export function createServer(env: NodeJS.ProcessEnv = process.env): McpServer {
           try { picked = newestFiles(input.newest.dir, input.newest.count ?? 1); }
           catch (e) { return errorResult(`cannot read directory ${input.newest.dir}: ${e instanceof Error ? e.message : String(e)}`); }
           if (picked.length === 0) return errorResult(`no image or PDF files found in ${input.newest.dir}`);
-          for (const path of picked) {
-            if (!pdfTarget(path)) continue;
+          // One probe run for all the picked PDFs, as the old --newest probe was one run.
+          const pdfs = picked.filter((path) => pdfTarget(path));
+          if (pdfs.length > 0) {
             // For a newest selection the probe is mandatory: no JSON means no page count to cap.
-            const found = await probe([path]);
-            if (found === undefined) return errorResult(`cheapshot printed no JSON while counting the pages of ${path}`);
+            const found = await probe(pdfs);
+            if (found === undefined || found.length === 0) return errorResult(`cheapshot printed no page count for ${pdfs.join(", ")}`);
             for (const p of found) { const msg = overCap(p); if (msg !== undefined) return errorResult(msg); }
           }
           args = ocrArgs({ ...input, newest: undefined, paths: picked }, gate);
