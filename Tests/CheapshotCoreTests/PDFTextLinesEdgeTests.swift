@@ -74,13 +74,10 @@ final class PDFTextLinesEdgeTests: XCTestCase {
 
     /// G9: a line past the end of the page text cannot be selected. PDFKit does not return nil
     /// for such a range: it returns an empty `PDFSelection` whose bounds are non-finite, so the
-    /// nil branch at `PDFSource.swift:220` is not reached this way. What comes out is a null box
-    /// (infinite origin, zero width and height; `Runner.jsonBBox` folds a non-finite box to
-    /// `[0, 0, 0, 0]`), and the line is still reported. Records what PDFKit returned so a
-    /// behaviour change shows up as a failure, not a silent pass.
-    ///
-    /// Fixed in CHE-732: `PDFSource.swift` guards `CGRect.null` from `sel.bounds(for:)` and reports
-    /// `.zero` instead, so the null box never reaches the output.
+    /// nil branch at `PDFSource.swift:220` is not reached this way. Those bounds are `CGRect.null`
+    /// (infinite origin, zero width and height); `textLines` guards them (CHE-732), so the line is
+    /// still reported with a `.zero` box. Records what PDFKit returned so a behaviour change shows
+    /// up as a failure, not a silent pass.
     func testTextLinesKeepsAnEmptyBBoxForALineOffThePage() throws {
         let url = try makeMenloPDF(["def main():", "return 1"])
         let doc = try XCTUnwrap(PDFDocument(url: url))
