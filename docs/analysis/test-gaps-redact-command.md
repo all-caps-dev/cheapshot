@@ -92,8 +92,8 @@ One row per branch with no test at 53c6b83, ranked by what a caller can hit. "Ne
 | 13 | :240 | `pdfReason` no_matches | PDF:192-209 | assert | PDF:192 writes pages of ordinary words but never asserts `reason`; dry-run `--pages 2` and assert `no_matches` | GapVision `testGapDryRunPDFRowHasBytesAndNoMatches` |
 | 14 | :630-631 | a dry-run PDF row's `bytes` and `sha256` come from the planned copy | PDF:212-223 | none | Assert both keys in the dry-run PDF row | GapVision `testGapDryRunPDFRowHasBytesAndNoMatches` |
 | 15 | :488 | `uniqueInputs` for a missing path: one input per exact spelling, repeats named once | RCT:457-472 | none | Missing `gone.png` given three times plus `Gone.png` | Gap `testUniqueInputsForMissingPaths` |
-| 16 | :584-586 | `folderProblem` for a new folder under a read-only one: "is not writable" | RCT:972-989 | none | `ro/new/deeper` with `ro` at 0555 | Gap `testFolderProblemSentences` |
-| 17 | :579-585 | `folderProblem` sentences "is not a folder" and "permission denied" | RCT:807-827, RCT:972-989 | assert | Those tests compare dry run to real run but never pin the words | Gap `testFolderProblemSentences` |
+| 16 | :584-586 | `folderProblem` for a new folder under a read-only one: "is not writable" | RCT:972-989 | none | `ro/new/deeper` with `ro` at 0555 | Gap `testFolderProblemReadOnlySentences` |
+| 17 | :579-585 | `folderProblem` sentences "is not a folder" and "permission denied" | RCT:807-827, RCT:972-989 | assert | Those tests compare dry run to real run but never pin the words | Gap `testFolderProblemSentences` ("is not a folder"), `testFolderProblemReadOnlySentences` ("permission denied") |
 | 18 | :428-433 | `clashRow` message | RCT:370-396 | assert | RCT:370 asserts status and reason only | Gap `testNoFreeNameByPolicy` |
 | 19 | :400-407 | `noFreeName` under suffix: `failed`, no output | none | none | Direct call | Gap `testNoFreeNameByPolicy` |
 | 20 | :466-475 | the six `namingMessage` sentences | RCT:436-453 | assert | Pin each case | Gap `testNamingMessageWords` |
