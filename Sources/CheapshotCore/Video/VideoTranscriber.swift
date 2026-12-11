@@ -56,7 +56,8 @@ public struct VideoTranscriber {
             imageTokens += Tokens.image(width: frame.image.width, height: frame.image.height)
             var text = Layout.text(rendered)
             var frameReport = RedactionReport()
-            if let r = redactor { (text, frameReport) = r.redact(text) }
+            // CHE-816: boxes OCR split on one row are redacted together too.
+            if let r = redactor { (text, frameReport) = RowRedaction.redact(rendered, with: r) }
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty { continue }
             if Self.similarity(trimmed, lastText) >= dedupe { continue }

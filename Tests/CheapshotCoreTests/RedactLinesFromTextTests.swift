@@ -272,4 +272,62 @@ final class RedactLinesFromTextTests: XCTestCase {
         let out = Pipeline.redactPages(d, matching: text, with: .redact(r))
         XCTAssertEqual(out.pages.flatMap(\.lines).map(\.text), Array(repeating: Pipeline.withheldLineText, count: 7))
     }
+
+    // MARK: - CHE-816: the row pass keeps the line array whole
+
+    /// A key and its value as two boxes on one row, in a fenced block between plain lines: the
+    /// row pass hides the value, and every line keeps its number, box, confidence and fence, with
+    /// its text the line of `text` at its slot.
+    func testJSONLinesKeepCount() throws {
+        let pw = "hunter" + "2xyz"
+        func l(_ n: Int, _ t: String, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, fenced: Bool = false) -> RenderedLine {
+            RenderedLine(n: n, text: t, bbox: CGRect(x: x, y: y, width: w, height: 16), confidence: 0.9, fenced: fenced)
+        }
+        let input = [l(1, "intro", 40, 60, 60), l(2, "password:", 40, 100, 100), l(3, pw, 150, 100, 120),
+                     l(4, "  let a = b", 40, 140, 110, fenced: true), l(5, "outro", 40, 180, 60)]
+        let (text, report) = Pipeline.redactRows(input, with: .redact(Redactor()))
+        XCTAssertFalse(text.contains(pw), text)
+        XCTAssertEqual(report.counts, ["SECRET": 1])
+        let out = Pipeline.redactLines(input, matching: text, with: .redact(Redactor()))
+        XCTAssertEqual(out.count, input.count)
+        XCTAssertEqual(out.map(\.text), ["intro", "password:", "[SECRET]", "  let a = b", "outro"])
+        XCTAssertEqual(Layout.text(out), text)
+        assertWholeLinesOf(text, out)
+        assertGeometryKept(out, input)
+    }
+
+    /// A PDF text-lane table row: the label cell and the value cell are two lines on one row. The
+    /// document form joins them; the page marker and the blank between pages break every row.
+    func testPDFTwoCellRow() throws {
+        let pw = "hunter" + "2xyz"
+        func l(_ n: Int, _ t: String, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat) -> RenderedLine {
+            RenderedLine(n: n, text: t, bbox: CGRect(x: x, y: y, width: w, height: 16), confidence: 1, fenced: false)
+        }
+        let d = doc([PDFPageResult(n: 1, lane: .text, lines: [l(1, "Login", 40, 60, 60)], width: 10, height: 10),
+                     PDFPageResult(n: 2, lane: .text, lines: [l(1, "password:", 40, 100, 100), l(2, pw, 300, 100, 120)],
+                                   width: 10, height: 10)])
+        let (text, report) = Pipeline.redactRows(document: d, with: .redact(Redactor()))
+        XCTAssertEqual(text, "--- page 1 ---\nLogin\n\n--- page 2 ---\npassword:\n[SECRET]")
+        XCTAssertEqual(report.counts, ["SECRET": 1])
+        let out = Pipeline.redactPages(d, matching: text, with: .redact(Redactor()))
+        XCTAssertEqual(out.pages.map { $0.lines.map(\.text) }, [["Login"], ["password:", "[SECRET]"]])
+        // `.raw` is the document text as read.
+        XCTAssertEqual(Pipeline.redactRows(document: d, with: .raw).text, PDFSource.text(of: d))
+    }
+
+    /// A custom rule's hit that takes a line break on page 1 leaves the row pass on for page 2
+    /// (Fable F4): page 1 is the page pass's, page 2's two-cell row is joined.
+    func testPDFCrossLineHitOnOnePage() throws {
+        let pw = "hunter" + "2xyz"
+        func l(_ n: Int, _ t: String, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat) -> RenderedLine {
+            RenderedLine(n: n, text: t, bbox: CGRect(x: x, y: y, width: w, height: 16), confidence: 1, fenced: false)
+        }
+        let rule = try RuleFile.parse(try JSONSerialization.data(withJSONObject: [["name": "CROSS", "pattern": #"BEGIN-X\n\S+"#]]))
+        let r = Redactor(customRules: rule)
+        let d = doc([PDFPageResult(n: 1, lane: .text, lines: [l(1, "BEGIN-X", 40, 60, 60), l(2, "payload1234", 40, 80, 60)], width: 10, height: 10),
+                     PDFPageResult(n: 2, lane: .text, lines: [l(1, "password:", 40, 100, 100), l(2, pw, 300, 100, 120)], width: 10, height: 10)])
+        let (text, report) = Pipeline.redactRows(document: d, with: .redact(r))
+        XCTAssertEqual(text, "--- page 1 ---\n[CROSS]\n\n--- page 2 ---\npassword:\n[SECRET]")
+        XCTAssertEqual(report.counts, ["CROSS": 1, "SECRET": 1])
+    }
 }
