@@ -50,6 +50,16 @@ final class JSONEmitFailureTests: XCTestCase {
         return url
     }
 
+    /// The ledger lines a run wrote, parsed from the home under `tmp`.
+    func ledgerLines() -> [[String: Any]] {
+        let url = tmp.appendingPathComponent("ledger.jsonl")
+        guard let body = try? String(contentsOf: url, encoding: .utf8) else { return [] }
+        return body.split(separator: "\n").compactMap { line in
+            guard let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) else { return nil }
+            return object as? [String: Any]
+        }
+    }
+
     func testListRulesJSONEmitFailureExits1WithEmptyStdout() async throws {
         let saved = Output.serialize
         defer { Output.serialize = saved }
@@ -75,5 +85,30 @@ final class JSONEmitFailureTests: XCTestCase {
         XCTAssertEqual(r.out, "", "a payload that cannot be emitted must not print a partial envelope")
         XCTAssertEqual(r.err, "cheapshot: injected\n")
         XCTAssertTrue(clip.writes.isEmpty, "read mode never writes the clipboard")
+    }
+
+    /// CHE-733: the clipboard ledger lines are written only after the `--json` envelope is
+    /// emitted. A payload that cannot be serialized fails the run before anything is recorded,
+    /// so a read the caller never saw leaves no ledger line behind.
+    func testClipboardJSONEmitFailureWritesNoLedgerLine() async throws {
+        let pdf = try makeTextPDF(name: "copied.pdf")
+        let saved = Output.serialize
+        defer { Output.serialize = saved }
+        Output.serialize = { _ in throw OutputError(message: "injected") }
+
+        let r = await run(["--clipboard", "--json"], clipboard: FakeClipboard(fileURLs: [pdf]))
+        XCTAssertEqual(r.code, 1, r.err)
+        XCTAssertTrue(ledgerLines().isEmpty, "a failed emit must not leave a ledger line")
+    }
+
+    /// The same read without the injected failure still writes its line, so the fix did not
+    /// silence the clipboard ledger.
+    func testClipboardJSONSuccessWritesOneLedgerLine() async throws {
+        let pdf = try makeTextPDF(name: "copied.pdf")
+        let r = await run(["--clipboard", "--json"], clipboard: FakeClipboard(fileURLs: [pdf]))
+        XCTAssertEqual(r.code, 0, r.err)
+        let lines = ledgerLines()
+        XCTAssertEqual(lines.count, 1)
+        XCTAssertEqual(lines.first?["mode"] as? String, "pdf")
     }
 }

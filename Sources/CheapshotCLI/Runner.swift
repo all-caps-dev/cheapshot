@@ -965,15 +965,22 @@ public enum CLI {
             return fail("no image on the clipboard (clipboard text is never read; use: pbpaste | cheapshot --text -)")
         }
 
-        // A read happened, so it is recorded the way a file read records it, blank or not.
-        for e in Pipeline.ledgerEntries(pdfs: pdfs, images: images, redacted: true) { record(e, opts, io) }
+        // A read happened, so it is recorded the way a file read records it, blank or not. The
+        // lines are written only once the run's output is out: a --json emit that fails (CHE-733)
+        // must not leave a ledger line for a read no caller saw.
+        let ledgerLines = Pipeline.ledgerEntries(pdfs: pdfs, images: images, redacted: true)
+        func writeLedger() { for e in ledgerLines { record(e, opts, io) } }
         let it = pdfs.imageTokens + images.imageTokens, tt = pdfs.textTokens + images.textTokens
         if opts.stats {
             io.err(statsLine(inputs: 1, noun: pdfs.inputs > 0 ? "pdf(s)" : "image(s)", imageTokens: it, textTokens: tt))
         }
         // Stricter than a file read (plan 4.3): blank text is a failed run, not an empty success,
-        // and the clipboard is left exactly as it was (mutation C4).
-        if let b = blank { return fail(b.message, code: b.code, entry: entry) }
+        // and the clipboard is left exactly as it was (mutation C4). The read is still recorded,
+        // blank or not, before the failure is reported.
+        if let b = blank {
+            writeLedger()
+            return fail(b.message, code: b.code, entry: entry)
+        }
 
         var entryOut = entry
         if opts.clipboardOut {
@@ -1025,14 +1032,18 @@ public enum CLI {
             }
             let what = entryOut["clipboard_out"] as? String == "image" ? "the masked image" : "the redacted text"
             io.err("cheapshot: the clipboard now holds \(what) only (clipboard history and Universal Clipboard may still hold the original)\n")
-            // Printing a built string cannot fail, so the exit is 0 from here on.
+            // Printing a built string cannot fail, so the exit is 0 from here on, and the ledger
+            // line goes down only once the output is out (CHE-733).
+            writeLedger()
             io.out(json ?? (text + "\n"))
             return 0
         }
         if opts.json {
             guard emit(payload([entryOut], imageTokens: it, textTokens: tt, rules: opts.rulesMark), io) else { return 1 }
+            writeLedger()
         } else {
             io.out(text + "\n")
+            writeLedger()
         }
         return 0
     }
