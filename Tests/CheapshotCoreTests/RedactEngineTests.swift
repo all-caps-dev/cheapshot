@@ -682,7 +682,7 @@ final class RedactEngineTests: XCTestCase {
     func testInfiniteFloorIsClampedLikeAnyOtherNumber() {
         XCTAssertEqual(Redact.clampedFloor(.infinity), Redact.maxFloor)
         XCTAssertEqual(Redact.clampedFloor(-.infinity), RedactDefaults.minConfidence)
-        // A signaling NaN is why the guard is needed: `min`/`max` alone would give 0.99 for it.
+        // Every NaN gives the default, signaling ones included.
         XCTAssertEqual(Redact.clampedFloor(.signalingNaN), RedactDefaults.minConfidence)
         XCTAssertEqual(Redact.clampedFloor(Redact.maxFloor.nextUp), Redact.maxFloor)
         XCTAssertEqual(Redact.clampedFloor(.greatestFiniteMagnitude), Redact.maxFloor)

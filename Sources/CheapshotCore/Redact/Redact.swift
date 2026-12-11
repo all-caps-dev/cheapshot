@@ -638,8 +638,9 @@ extension Redact {
     /// The confidence floor the engine uses: the caller's value only when it is a number above the
     /// default (rule 6). NaN, negatives and anything under 0.3 become 0.3; anything over
     /// `maxFloor`, `+infinity` included, becomes `maxFloor` (CHE-818: infinity used to give the
-    /// default, a looser floor than asked). Only NaN is special-cased: it has no order, so
-    /// `min`/`max` cannot place it; `-infinity` is under 0.3 like any negative.
+    /// default, a looser floor than asked). NaN is checked first and explicitly: as written,
+    /// `max(default, NaN)` happens to give the default, but only because of the argument order
+    /// (`max(NaN, default)` would pass the NaN on). `-infinity` is under 0.3 like any negative.
     static func clampedFloor(_ asked: Float) -> Float {
         guard !asked.isNaN else { return RedactDefaults.minConfidence }
         return min(maxFloor, max(RedactDefaults.minConfidence, asked))
