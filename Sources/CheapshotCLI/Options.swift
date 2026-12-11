@@ -282,7 +282,13 @@ public struct Options: Equatable {
             let a = args[i]
             switch a {
             case "--cwd": let v = try value(a); cwd = v.isEmpty ? nil : v  // empty is unset (process cwd)
-            case "--session": let v = try value(a); session = v.isEmpty ? nil : v  // empty is unset
+            case "--session":
+                // An empty id would silently write tickets bound to no session, so it is a usage
+                // error, the same as `mask --redeem --session ""`. A caller with no session leaves
+                // the flag out.
+                let v = try value(a)
+                guard !v.isEmpty else { throw UsageError(message: "prompt-pixels: --session needs a non-empty id") }
+                session = v
             case "--tool":
                 let v = try value(a)
                 let word = !v.isEmpty && v.count <= maxToolName

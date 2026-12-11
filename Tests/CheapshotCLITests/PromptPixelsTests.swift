@@ -540,15 +540,17 @@ final class PromptPixelsTests: XCTestCase {
     func testUsageErrors() async throws {
         for args in [["prompt-pixels", "--tool", "bad tool"], ["prompt-pixels", "--tool", "Read;rm"],
                      ["prompt-pixels", "--tool", String(repeating: "a", count: 33)], ["prompt-pixels", "--tool"],
-                     ["prompt-pixels", "--cwd"], ["prompt-pixels", "--bogus"], ["prompt-pixels", "shot.png"]] {
+                     ["prompt-pixels", "--cwd"], ["prompt-pixels", "--bogus"], ["prompt-pixels", "shot.png"],
+                     ["prompt-pixels", "--session", ""]] {
             let r = await cli(args, stdin: "#pixels x.png")
             XCTAssertEqual(r.code, 2, "\(args): \(r.out)")
             XCTAssertEqual(r.out, "", "\(args)")
         }
-        let ok = await cli(["prompt-pixels", "--tool", "view_image", "--session", "", "--cwd", tmp.path], stdin: "hi")
+        let ok = await cli(["prompt-pixels", "--tool", "view_image", "--session", "S1", "--cwd", tmp.path], stdin: "hi")
         XCTAssertEqual(ok.code, 0, ok.err)
         XCTAssertEqual(try Options.parse(["prompt-pixels"]).command, .promptPixels(cwd: nil, tool: "Read"))
-        XCTAssertNil(try Options.parse(["prompt-pixels", "--session", ""]).session)
+        XCTAssertNil(try Options.parse(["prompt-pixels"]).session)
+        XCTAssertEqual(try Options.parse(["prompt-pixels", "--session", "S1"]).session, "S1")
     }
 
     // MARK: - mask --redeem
