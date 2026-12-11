@@ -29,6 +29,13 @@ cheapshot --ledger --days 7        # savings for the last week
 `cheapshot allow <path>` lets the next Read of that image or PDF through the
 [Claude Code](/cheapshot/claude-code/) plugin's hook for five minutes.
 
+Two forms are plumbing for the plugin's `#pixels` hooks, not for typing:
+`cheapshot prompt-pixels [--cwd <dir>] [--session <id>] [--tool <name>]` reads a
+prompt on stdin, writes a masked copy and a one-time ticket for each image it
+names after `#pixels`, and prints one JSON line; `cheapshot mask --redeem <path>
+[--via <how>] [--session <id>]` uses that ticket once and prints the copy's
+path. Neither ever allows the original. `CHEAPSHOT_NO_PIXELS=1` turns both off.
+
 Exit codes: 0 ok, 1 an input failed (its `--json` entry carries `"error"`), 2 usage error,
 3 a `--clipboard` read that stayed blank (see [Clipboard](#clipboard)), a `--clipboard-out` masked
 copy OCR could not prove safe, a copy `cheapshot redact` refused, or a failed `cheapshot warm`.
@@ -257,6 +264,9 @@ the rules file's preset or switches say. It does not take PDFs.
 - The copy is mode 0600, in the default folder and at `--out` alike.
 - Each run without `--out` deletes copies in the default folder older than 1
   hour. An `--out` folder is never swept.
+- Run in a foreground terminal, mask also writes a one-time `#pixels` ticket
+  for the copy, so the plugin can show that copy once. Its output is
+  unchanged, and a ticket it cannot write is a note on stderr, not a failure.
 - Mask refuses to run when `$TMPDIR/cheapshot-masked/` is a symlink, not a
   folder, owned by another user, or not mode 0700. The error gives the `chmod`
   that fixes it.

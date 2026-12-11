@@ -1,7 +1,9 @@
 import XCTest
 import CoreGraphics
 import CoreText
+import ImageIO
 import PDFKit
+import UniformTypeIdentifiers
 @testable import CheapshotCore
 
 final class PDFSourceTests: XCTestCase {
@@ -629,5 +631,56 @@ final class PDFSourceTests: XCTestCase {
         let string = try XCTUnwrap(page.string)
         XCTAssertEqual(page.attributedString?.length, (string as NSString).length)
         XCTAssertEqual(page.attributedString?.string, string)
+    }
+
+    /// CHE-809: synthetic PDF whose only text is burned into a PNG placed on the page (zero text
+    /// layer). Vision OCR reads those words on the scan lane, and no `data:image` URI appears.
+    func testImageOnlyPDFBurnedInTextIsReadWithNoDataURI() throws {
+        // Render synthetic words into an actual PNG first, then decode and embed it on a PDF page.
+        let w = 1224, h = 400
+        let bmp = try XCTUnwrap(CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                          space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        bmp.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        bmp.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        let font = CTFontCreateWithName("Helvetica" as CFString, 42, nil)
+        let lines = ["SYNTHETIC BEACON ALPHA", "BURNED INTO RASTER PNG"]
+        var y: CGFloat = 260
+        for line in lines {
+            let attr = try XCTUnwrap(CFAttributedStringCreate(nil, line as CFString,
+                                                              [kCTFontAttributeName: font] as CFDictionary))
+            bmp.textPosition = CGPoint(x: 80, y: y)
+            CTLineDraw(CTLineCreateWithAttributedString(attr), bmp)
+            y -= 90
+        }
+        let rendered = try XCTUnwrap(bmp.makeImage())
+        let pngData = NSMutableData()
+        let dest = try XCTUnwrap(CGImageDestinationCreateWithData(pngData, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, rendered, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+        let src = try XCTUnwrap(CGImageSourceCreateWithData(pngData as CFData, nil))
+        let pngImage = try XCTUnwrap(CGImageSourceCreateImageAtIndex(src, 0, nil))
+
+        let url = tmp.appendingPathComponent("burned-in-png.pdf")
+        var box = CGRect(x: 0, y: 0, width: 612, height: 792)
+        let ctx = try XCTUnwrap(CGContext(url as CFURL, mediaBox: &box, nil))
+        ctx.beginPDFPage(nil)
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(box)
+        ctx.draw(pngImage, in: CGRect(x: 0, y: 392, width: 612, height: 200))
+        ctx.endPDFPage()
+        ctx.closePDF()
+
+        let rawLayer = try XCTUnwrap(PDFDocument(url: url)?.page(at: 0)).string ?? ""
+        XCTAssertTrue(rawLayer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      "fixture must have no PDF text layer: \(rawLayer)")
+
+        let read = try Pipeline.readPDF(url: url, pages: nil, minConfidence: 0.3, forceOCR: false,
+                                        redaction: .redact(Redactor()))
+        XCTAssertEqual(read.document.pages.count, 1)
+        XCTAssertEqual(read.document.pages[0].lane, .scan)
+        XCTAssertTrue(read.text.contains("SYNTHETIC BEACON ALPHA"), read.text)
+        XCTAssertTrue(read.text.contains("BURNED INTO RASTER PNG"), read.text)
+        XCTAssertFalse(read.text.contains("data:image"), read.text)
     }
 }
