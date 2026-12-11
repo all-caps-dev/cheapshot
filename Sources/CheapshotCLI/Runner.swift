@@ -1027,7 +1027,9 @@ public enum CLI {
             var json: String? = nil
             if opts.json {
                 do { json = try Output.json(CLI.payload([entryOut], imageTokens: it, textTokens: tt, rules: opts.rulesMark)) }
-                catch { return fail("could not build the --json result (\(error)); clipboard left untouched", entry: entry) }
+                // failAfterRead, like every other failure after the read: the read is recorded only
+                // when the error envelope reached the caller (today that envelope fails too).
+                catch { return failAfterRead("could not build the --json result (\(error)); clipboard left untouched") }
             }
             guard clip.changeCount == startCount else {
                 return failAfterRead("clipboard changed during the read; left untouched")
