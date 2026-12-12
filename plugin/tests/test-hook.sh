@@ -163,7 +163,24 @@ done
 fresh
 out=$(input /tmp/shot.png | CHEAPSHOT_PASSTHROUGH=1 run_hook 2>/dev/null); code=$?
 [ "$code" = 0 ] && [ -z "$out" ] && pass "CHEAPSHOT_PASSTHROUGH=1 passes through" || fail "CHEAPSHOT_PASSTHROUGH=1 passes through"
-grep -qx -- '--note-passthrough passthrough_env' "$FAKE_LOG" && pass "passthrough env recorded in the ledger" || fail "passthrough env recorded: $(cat "$FAKE_LOG")"
+grep -qx -- '--note-passthrough passthrough_env --session s1' "$FAKE_LOG" && pass "passthrough env recorded in the ledger" || fail "passthrough env recorded: $(cat "$FAKE_LOG")"
+# CHE-436: the pass-through line carries the session id verbatim, no session_id means no flag,
+# and a binary that refuses --session there (exit 2) gets the note once more with the reason alone.
+fresh
+input /tmp/shot.png "" '5b6f-UPPER.Case_id' | CHEAPSHOT_PASSTHROUGH=1 run_hook >/dev/null 2>&1
+grep -qx -- '--note-passthrough passthrough_env --session 5b6f-UPPER.Case_id' "$FAKE_LOG" && pass "pass-through note carries the session id verbatim" || fail "pass-through note session: $(cat "$FAKE_LOG")"
+fresh
+printf '{"hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"/tmp/shot.png"}}' | CHEAPSHOT_PASSTHROUGH=1 run_hook >/dev/null 2>&1
+[ "$(cat "$FAKE_LOG")" = '--note-passthrough passthrough_env' ] && pass "no session_id: pass-through note has no --session" || fail "no session_id pass-through note: $(cat "$FAKE_LOG")"
+fresh
+out=$(input /tmp/shot.png | CHEAPSHOT_PASSTHROUGH=1 FAKE_NOSESSION=1 run_hook 2>/dev/null); code=$?
+[ "$code" = 0 ] && [ -z "$out" ] && [ "$(sed -n 1p "$FAKE_LOG")" = '--note-passthrough passthrough_env --session s1' ] \
+  && [ "$(sed -n 2p "$FAKE_LOG")" = '--note-passthrough passthrough_env' ] && [ "$(wc -l < "$FAKE_LOG" | tr -d ' ')" = 2 ] \
+  && pass "binary without --session on the note: retried once with the reason alone" || fail "note --session fallback: code=$code out=$out $(cat "$FAKE_LOG")"
+# Any other failure is not retried: the note is best effort, and only a usage error writes nothing.
+fresh
+input /tmp/shot.png | CHEAPSHOT_PASSTHROUGH=1 FAKE_EXIT=1 run_hook >/dev/null 2>&1
+[ "$(wc -l < "$FAKE_LOG" | tr -d ' ')" = 1 ] && pass "a note that fails other than exit 2 is not retried" || fail "note failure retried: $(cat "$FAKE_LOG")"
 
 # 5. binary missing. An image is denied every time, in default mode too (NOV-160), and the user
 # message names the brew install and CHEAPSHOT_PASSTHROUGH (an allow entry needs the binary).
@@ -195,7 +212,7 @@ now=$(date +%s)
 printf '%s\t/tmp/shot.pdf\n%s\t/tmp/other.pdf\n' "$((now + 200))" "$((now + 200))" > "$TMPDIR/cheapshot-allow"
 out=$(input /tmp/shot.pdf | run_hook 2>/dev/null)
 [ -z "$out" ] && pass "allowed path passes through" || fail "allowed path passes through"
-grep -qx -- '--note-passthrough allow' "$FAKE_LOG" && pass "allow recorded in the ledger" || fail "allow recorded: $(cat "$FAKE_LOG")"
+grep -qx -- '--note-passthrough allow --session s1' "$FAKE_LOG" && pass "allow recorded in the ledger" || fail "allow recorded: $(cat "$FAKE_LOG")"
 grep -q '/tmp/shot.pdf' "$TMPDIR/cheapshot-allow" && fail "entry consumed" || pass "entry consumed"
 grep -q '/tmp/other.pdf' "$TMPDIR/cheapshot-allow" && pass "other entries kept" || fail "other entries kept"
 dec=$(input /tmp/shot.pdf | run_hook 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision')
@@ -302,7 +319,7 @@ f=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.updatedInput.file_path // em
 [ "$(cat "$f" 2>/dev/null)" = stripped-pixels ] && pass "image allow: the Read is pointed at the stripped bytes" || fail "image allow: rewritten path $f"
 case "$f" in "$orig"|"$c") fail "image allow: Read must not name the original or the reusable copy: $f";; *) pass "image allow: Read names a fresh copy, not the original";; esac
 [ "$(printf '%s' "$out" | jq -c '.hookSpecificOutput.updatedInput | {offset, limit}')" = '{"offset":3,"limit":9}' ] && pass "image allow: other Read fields are kept" || fail "image allow: fields $out"
-grep -qx -- '--note-passthrough allow' "$FAKE_LOG" && pass "image allow: recorded in the ledger" || fail "image allow: ledger $(cat "$FAKE_LOG")"
+grep -qx -- '--note-passthrough allow --session s1' "$FAKE_LOG" && pass "image allow: recorded in the ledger" || fail "image allow: ledger $(cat "$FAKE_LOG")"
 grep -q "$orig" "$TMPDIR/cheapshot-allow" && fail "image allow: entry consumed" || pass "image allow: entry consumed"
 grep -q '/tmp/other.png' "$TMPDIR/cheapshot-allow" && pass "image allow: other entries kept" || fail "image allow: other entries kept"
 [ ! -e "$c" ] && pass "image allow: the allow copy is deleted once its entry is used" || fail "image allow: allow copy left on disk"
@@ -937,7 +954,7 @@ fresh
 out=$(input /tmp/report.pdf 1-2 | FAKE_EXIT=1 run_hook 2>/dev/null); code=$?
 [ "$code" = 0 ] && [ -z "$(printf '%s' "$out" | jq -r '.hookSpecificOutput // empty')" ] && pass "binary failure on a PDF passes through" || fail "binary failure on a PDF: $out"
 case "$(printf '%s' "$out" | jq -r '.systemMessage // empty')" in *"could not read /tmp/report.pdf (exit 1)"*) pass "PDF failure is a visible systemMessage";; *) fail "PDF failure systemMessage: $out";; esac
-grep -qx -- '--note-passthrough error' "$FAKE_LOG" && pass "PDF failure recorded in the ledger" || fail "PDF failure recorded: $(cat "$FAKE_LOG")"
+grep -qx -- '--note-passthrough error --session s1' "$FAKE_LOG" && pass "PDF failure recorded in the ledger" || fail "PDF failure recorded: $(cat "$FAKE_LOG")"
 
 # 9b. binary exits 0 with output that is not the JSON shape: an image is denied in default mode
 # too (NOV-160), with a stderr line
@@ -974,7 +991,7 @@ err=$(mktemp "$ROOT/err.XXXXXX")
 out=$(input /tmp/shot.png | FAKE_RAW="$(ocr_result '"empty"' false '' false)" run_hook 2>"$err"); code=$?
 [ "$code" = 0 ] && [ -z "$out" ] && pass "empty text (photo, not retried) passes through" || fail "empty text passes through (code=$code out=$out)"
 grep -qF 'cheapshot: no text in /tmp/shot.png, reading it as pixels.' "$err" && pass "empty text reported on stderr" || fail "empty text reported on stderr: $(cat "$err")"
-grep -qx -- '--note-passthrough no_text' "$FAKE_LOG" && pass "empty text recorded in the ledger" || fail "empty text recorded: $(cat "$FAKE_LOG")"
+grep -qx -- '--note-passthrough no_text --session s1' "$FAKE_LOG" && pass "empty text recorded in the ledger" || fail "empty text recorded: $(cat "$FAKE_LOG")"
 # CHE-464 (Ryan's pick on Neon N1-1): a photo is still passed through with no decision at all, on
 # the ten older image names, in default and strict mode. An "allow" with updatedInput pointing at a copy
 # would make the permission rules check the copy, so a Read deny rule on the original, or the
@@ -1155,7 +1172,7 @@ o=$(input /tmp/shot.png | FAKE_RAW="$(ocr_result '"empty"' false '' null)" run_h
 fresh
 # No screenshot_like field at all (allowed absent): a photo still passes.
 o=$(input /tmp/shot.png | FAKE_RAW='{"version":"0.6.0","results":[{"file":"/tmp/shot.png","text":"","redactions":{},"image_tokens":1018,"text_tokens":0,"lines":[],"ocr_status":"empty","retried":false}],"image_tokens":1018,"text_tokens":0}' run_hook 2>/dev/null)
-[ -z "$o" ] && grep -qx -- '--note-passthrough no_text' "$FAKE_LOG" && pass "photo without screenshot_like still passes" || fail "photo without screenshot_like: $o"
+[ -z "$o" ] && grep -qx -- '--note-passthrough no_text --session s1' "$FAKE_LOG" && pass "photo without screenshot_like still passes" || fail "photo without screenshot_like: $o"
 # 9d-h. one field without the other: denied when empty
 fresh
 o=$(input /tmp/shot.png | FAKE_RAW='{"version":"0.6.0","results":[{"file":"/tmp/shot.png","text":"","image_tokens":1018,"text_tokens":0,"ocr_status":"empty"}],"image_tokens":1018,"text_tokens":0}' run_hook 2>/dev/null); denied "ocr_status without retried"
@@ -1187,7 +1204,7 @@ eval "set -- $m"
 # 9d-f. PDFs carry no ocr_status: an empty PDF result keeps the old pass-through.
 fresh
 o=$(input /tmp/report.pdf 1-2 | FAKE_RAW='{"version":"0.6.0","results":[{"file":"/tmp/report.pdf","text":"","redactions":{},"image_tokens":2200,"text_tokens":0,"source":{"path":"/tmp/report.pdf","sha256":"ab12","pages":2},"pages":[]}],"image_tokens":2200,"text_tokens":0}' run_hook 2>/dev/null)
-[ -z "$o" ] && grep -qx -- '--note-passthrough no_text' "$FAKE_LOG" && pass "empty PDF text still passes through" || fail "empty PDF: $o $(cat "$FAKE_LOG")"
+[ -z "$o" ] && grep -qx -- '--note-passthrough no_text --session s1' "$FAKE_LOG" && pass "empty PDF text still passes through" || fail "empty PDF: $o $(cat "$FAKE_LOG")"
 # A PDF with text is never flagged: it has no ocr_status by design.
 fresh
 o=$(input /tmp/report.pdf 3-5 | run_hook 2>/dev/null)
@@ -1225,7 +1242,7 @@ case "$(printf '%s' "$o" | jq -r '.systemMessage')" in *"cheapshot allow '$PWD/-
 fresh
 printf '%s\t%s\n' "$(($(date +%s) + 200))" "$PWD/-dash.pdf" > "$TMPDIR/cheapshot-allow"
 out=$(input "-dash.pdf" | run_hook 2>/dev/null)
-[ -z "$out" ] && grep -qx -- '--note-passthrough allow' "$FAKE_LOG" && pass "dash path: absolute allow entry matches" || fail "dash path allow entry: $out $(cat "$FAKE_LOG")"
+[ -z "$out" ] && grep -qx -- '--note-passthrough allow --session s1' "$FAKE_LOG" && pass "dash path: absolute allow entry matches" || fail "dash path allow entry: $out $(cat "$FAKE_LOG")"
 fresh
 o=$(input "-dash.png" | run_hook 2>/dev/null)
 case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in *"cheapshot mask '$PWD/-dash.png'"*) pass "dash path: model's mask command is absolute";; *) fail "dash path mask command: $o";; esac
@@ -1429,7 +1446,7 @@ grep -qx -- '--via read_hook --all-rules --session s1 --json --stats --pages 1-2
 # Controls: the new deny fires only when both conditions hold and the run failed.
 fresh
 o=$(input /tmp/report.pdf 1-2 | TMPDIR=$notmp CHEAPSHOT_RULES= FAKE_EXIT=1 run_hook 2>/dev/null)
-[ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] && grep -qx -- '--note-passthrough error' "$FAKE_LOG" \
+[ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] && grep -qx -- '--note-passthrough error --session s1' "$FAKE_LOG" \
   && pass "no temp file, no CHEAPSHOT_RULES: PDF still fails open" || fail "no temp file, no rules var: $o $(cat "$FAKE_LOG")"
 fresh
 o=$(input /tmp/report.pdf 1-2 | CHEAPSHOT_RULES=/x.json FAKE_EXIT=1 run_hook 2>/dev/null)
@@ -1478,10 +1495,10 @@ o=$(input /tmp/x.pdf | FAKE_RAW="$(ocr_result '"empty"' false '' true)" run_hook
 # default mode and in strict mode.
 fresh
 o=$(input /tmp/x.pdf | FAKE_RAW="$(pdfshape '' 3)" run_hook 2>/dev/null)
-[ -z "$o" ] && grep -qx -- '--note-passthrough no_text' "$FAKE_LOG" && pass "empty PDF result passes through" || fail "empty PDF result: $o $(cat "$FAKE_LOG")"
+[ -z "$o" ] && grep -qx -- '--note-passthrough no_text --session s1' "$FAKE_LOG" && pass "empty PDF result passes through" || fail "empty PDF result: $o $(cat "$FAKE_LOG")"
 fresh
 o=$(input /tmp/x.pdf | CHEAPSHOT_STRICT=1 FAKE_RAW="$(pdfshape '' 3)" run_hook 2>/dev/null)
-[ -z "$o" ] && grep -qx -- '--note-passthrough no_text' "$FAKE_LOG" && pass "strict: empty PDF result still passes through" || fail "strict empty PDF result: $o $(cat "$FAKE_LOG")"
+[ -z "$o" ] && grep -qx -- '--note-passthrough no_text --session s1' "$FAKE_LOG" && pass "strict: empty PDF result still passes through" || fail "strict empty PDF result: $o $(cat "$FAKE_LOG")"
 # 15c. a .PNG whose result carries .source.pages does not get the PDF leniency: the PDF handling
 # needs the .pdf name too (the real binary routes on extension, so an image result never has
 # .source.pages). It is ambiguous (ocr=unknown): empty is denied in default and strict mode with
@@ -1805,7 +1822,7 @@ for c in 124 125; do
   o=$(input /tmp/shot.png | FAKE_EXIT=$c run_hook 2>/dev/null); fail_closed "binary exit $c, image" "brew reinstall"
   fresh
   o=$(input /tmp/report.pdf 1-2 | FAKE_EXIT=$c run_hook 2>/dev/null)
-  [ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] && grep -qx -- '--note-passthrough error' "$FAKE_LOG" \
+  [ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] && grep -qx -- '--note-passthrough error --session s1' "$FAKE_LOG" \
     && pass "binary exit $c, PDF: the usual failure, not an ask" || fail "binary exit $c, PDF: $o"
 done
 # Fable review 3: the watchdog is waited for, so bash prints no "Terminated" job notice when a

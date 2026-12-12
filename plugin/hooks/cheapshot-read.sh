@@ -615,8 +615,16 @@ out_of_time() {
 
 # Record a pass-through in the ledger. Best effort: an older binary rejects the flag (exit 2),
 # and a missing binary cannot record anything. Bounded like every binary run (CHE-144).
+# CHE-436: the line carries the session id ($raw_sid, the same verbatim id and the same rules as
+# the read's --session in cs_read), so a pass-through can be tied to its conversation. A binary
+# from before `--note-passthrough ... --session` (#283) refuses the extra pair with exit 2 ("takes
+# one of: ..." on the oldest, "unknown option --session" on any without the tag); a usage error
+# writes nothing, so the note is sent once more with the reason alone. --via is left off: a
+# pass-through line is kept out of every savings figure, so a via tag would change nothing.
 note() {
-  command -v cheapshot >/dev/null 2>&1 && bounded cheapshot --note-passthrough "$1" >/dev/null 2>&1
+  command -v cheapshot >/dev/null 2>&1 || return 0
+  bounded cheapshot --note-passthrough "$1" ${raw_sid:+--session} ${raw_sid:+"$raw_sid"} >/dev/null 2>&1
+  [ "$?" = 2 ] && [ -n "$raw_sid" ] && bounded cheapshot --note-passthrough "$1" >/dev/null 2>&1
   return 0
 }
 
