@@ -89,9 +89,10 @@ final class RedactionGapTests: XCTestCase {
     // chain after a root in another case (`Self.`, `THIS.`).
     func testPasswordValueStartingWithCodePrefixIsRedacted() {
         let tails = [Self.assemble("is.my.pass" + Self.m + "w0rd"), Self.assemble("Tr0ub4" + Self.m + "dor!3"),
-                     Self.assemble("hunter" + Self.m + "2!"), Self.assemble("Pa$$" + Self.m + "word")]
+                     Self.assemble("hunter" + Self.m + "2!"), Self.assemble("Pa$$" + Self.m + "word"),
+                     Self.assemble("is.my.pass" + Self.m + "word!")]
         var values: [String] = []
-        for prefix in ["this", "self", "config", "env", "settings", "secrets", "vars", "inputs", "Config"] {
+        for prefix in ["this", "self", "config", "env", "settings", "secrets", "vars", "inputs", "Config", "Settings"] {
             values += tails.map { "\(prefix).\($0)" }
         }
         let wordsOnly = Self.assemble("Correct" + Self.m + "HorseBattery")
@@ -131,13 +132,21 @@ final class RedactionGapTests: XCTestCase {
         for line in ["password = config.get(\"db_password\")", "token = self.get_secret(\"api\")",
                      "secret: this.getToken('x')", "api_key = settings.get(\"API_KEY\")",
                      "password = env.get(\"DB_PASS\")", "db.connect(user=self.user, password=self.password)",
-                     "{token: this.token}", "secrets: [this.items]"] {
+                     "{token: this.token}"] {
             XCTAssertEqual(Redactor().redact(line).text, line, line)
         }
         // Control: a passphrase still redacts with a closer or an open paren after it.
         let value = "this.is.my.pass" + Self.m + "w0rd"
         XCTAssertEqual(Redactor().redact("f(password=\(Self.assemble(value)))").text, "f(password=[SECRET]")
         XCTAssertEqual(Redactor().redact("password = \(Self.assemble(value))(").text, "password = [SECRET]")
+        // Neon review: the same object-literal shape with a passphrase in it is redacted, and so
+        // is an array value (`secrets: [this.items]` is redacted too, as on main: the value
+        // starts with `[`, so no code root opens it).
+        for line in ["{token: \(Self.assemble(value))}", "secrets: [\(Self.assemble(value))]"] {
+            let out = Redactor().redact(line).text
+            XCTAssertFalse(out.contains(Self.assemble(value)), "\(line) -> \(out)")
+            XCTAssertTrue(out.contains("[SECRET]"), "\(line) -> \(out)")
+        }
     }
 
     // Gap 3, closed as intended behaviour (product decision, 2026-11-28): the
