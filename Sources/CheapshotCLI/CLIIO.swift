@@ -12,7 +12,8 @@ public struct CLIIO {
     public var readStdin: () -> String { didSet { readStdinData = nil } }
     /// Raw stdin bytes for `--text -` (CHE-357). When set, the runner decodes them the way it
     /// decodes a file (NUL-free UTF-8, or UTF-16 with a byte order mark) and fails on bytes neither
-    /// accepts, instead of `readStdin`'s UTF-8-only read, which turned UTF-16 into "". It throws
+    /// accepts, instead of `readStdin`'s UTF-8-only read, which turned marked UTF-16 into "". A `readStdin`
+    /// String holding a NUL is refused too (CHE-480). It throws
     /// on a read error (closed stdin, a directory on stdin), which the runner reports like
     /// undecodable bytes. Defaults to nil so existing tests and embedders keep handing in a String.
     public var readStdinData: (() throws -> Data)?

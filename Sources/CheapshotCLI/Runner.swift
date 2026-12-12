@@ -745,7 +745,14 @@ public enum CLI {
             }
             raw = s
         } else if path == "-" {
-            raw = io.readStdin()
+            // An embedder's String reader gets the same NUL refusal as the byte reader (CHE-480).
+            let s = io.readStdin()
+            guard !s.unicodeScalars.contains("\u{0}") else {
+                if opts.json { _ = emit(payload([["file": path, "error": "cannot read"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark), io) }
+                io.err("cheapshot: cannot read stdin: expected NUL-free UTF-8 or UTF-16 with a byte order mark\n")
+                return 1
+            }
+            raw = s
         } else {
             // A file decodes like the file lane's: NUL-free UTF-8, or UTF-16 with a mark (CHE-255,
             // CHE-480).
