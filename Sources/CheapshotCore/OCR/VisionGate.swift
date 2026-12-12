@@ -14,7 +14,8 @@
 //
 // So the gate now refuses a new request only when Vision looks wedged (`refusing`):
 //   - the last `wedgeRun` (2) requests in a row were abandoned, with no answer in time between
-//     them, and at least one of them is still out; or
+//     them, and at least one of them is still out (a request that stops when cancelled is late,
+//     not an answer in time, so it neither breaks nor extends a run); or
 //   - `stuckCap` (4) abandoned requests are still running, however they were spread out, which
 //     bounds the threads one process (a batch, a video, an app built on CheapshotCore) can leak.
 // An answer in time (a value or the body's own error) ends the run of abandons; so does the last

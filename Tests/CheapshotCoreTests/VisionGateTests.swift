@@ -185,6 +185,30 @@ final class VisionGateTests: XCTestCase {
         XCTAssertFalse(gate.refusing, "the error in time between the two abandons reset the run")
     }
 
+    // 5c3
+    /// CHE-815: a request that stops when cancelled (late, inside the grace) is not an answer in
+    /// time, so it neither breaks nor extends a run: abandon, late stop, abandon still refuses.
+    /// Fails closed on purpose (PR #313 bot review).
+    func testALateStopNeitherBreaksNorExtendsTheRunOfAbandons() throws {
+        let gate = VisionGate()
+        let first = makeStuck(gate)
+        defer { first.signal() }
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        XCTAssertThrowsError(try gate.run(deadline: 0.2, grace: 2, cancel: { release.signal() }) { () -> Int in
+            release.wait(); return 7
+        }) { error in
+            guard let f = failure(error) else { return }
+            XCTAssertTrue(f.timedOut)
+            XCTAssertTrue(f.message.contains("the request stopped when cancelled"), f.message)
+        }
+        XCTAssertEqual(gate.stuck, 1, "the late stop is not stuck")
+        XCTAssertFalse(gate.refusing, "one abandon, and the late stop did not extend the run")
+        let second = makeStuck(gate)
+        defer { second.signal() }
+        XCTAssertTrue(gate.refusing, "the late stop did not break the run, so two abandons refuse")
+    }
+
     // 5d
     /// CHE-815: however the abandons are spread out, at most `VisionGate.stuckCap` (4) abandoned
     /// threads may be alive at once, so one process (a batch, a video, an app built on
