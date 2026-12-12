@@ -651,8 +651,8 @@ final class MarkupDecodeTests: XCTestCase {
         XCTAssertEqual(r.redactMarkup(typed, format: .markup).text, typed)
     }
 
-    /// Reviews of the CHE-666 branch: more spellings of the same padding. RTF `\u61` with each
-    /// fallback the reader skips (or none under `\uc0`), references escaped twice or three
+    /// Reviews of the CHE-666 branch: more spellings of the same padding. RTF `\u61` with the
+    /// fallbacks the reader skips (or none under `\uc0`), references escaped twice or three
     /// times, the placeholder BEARER rule (`Bearer xy-<key>`), and a format character before the
     /// cue (read in the spaced view). Each must mask the tail as raw `==` does.
     func testEncodedPaddingReviewSpellings() {
@@ -668,6 +668,11 @@ final class MarkupDecodeTests: XCTestCase {
                 (#"{\rtf1 "#, #"\u61\'3d\u61\'3d"#, "}", .rtf),
                 (#"{\rtf1\uc0 "#, #"\u61 \u61 "#, "}", .rtf),
                 (#"{\rtf1 "#, #"\u061?\u61{\f0 ?}"#, "}", .rtf),
+                // Bot review of #310: more than one `\ucN` fallback, a control symbol as one, and
+                // a control word between the padding characters.
+                (#"{\rtf1\uc2 "#, #"\u61??\u61??"#, "}", .rtf),
+                (#"{\rtf1 "#, #"\u61\~\u61\~"#, "}", .rtf),
+                (#"{\rtf1 "#, #"\u61\b0 \u61\'3d"#, "}", .rtf),
                 ("<p>", "&amp;#61;&amp;#61;", "</p>", .markup),
                 ("<p>", "&amp;amp;#x3D;&amp;#X3D;", "</p>", .markup)
             ] {
