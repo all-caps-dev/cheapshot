@@ -1,6 +1,7 @@
 #!/bin/sh
 # Tests for scripts/run-mcp.sh (CHE-825): the thin-PATH launcher GUI apps use for the MCP server.
-# A fake npx in a temp folder stands in for the real one, so nothing here touches the network.
+# A fake npx in a temp folder stands in for the real one, and npm is fenced offline, so nothing
+# here touches the network.
 # Every case runs run-mcp.sh by absolute path under /bin/sh from PATH=/usr/bin:/bin (or a folder
 # with no npx for the 127 case), then checks the argv, PATH, stdin, stdout and stderr the fake
 # saw, and every refusal's exit code and single stderr line.
@@ -10,6 +11,11 @@
 # cases are guarded and run only where the fake still wins.
 # CHEAPSHOT_TEST_RUN_MCP points the tests at another launcher, which is how the red run was made.
 set -u
+# Network fence (Opus review fix): if a launcher under test (the red run) resolves the real npx
+# instead of the fake, npm stays offline and its registry points at a closed local port, so
+# nothing is downloaded or run from the network.
+npm_config_offline=true; export npm_config_offline
+npm_config_registry=http://127.0.0.1:9/; export npm_config_registry
 root=$(cd "$(dirname "$0")/.." && pwd)
 target=${CHEAPSHOT_TEST_RUN_MCP:-$root/scripts/run-mcp.sh}
 
@@ -185,8 +191,8 @@ check "stderr reaches the caller unchanged" "stderr-from-npx" "$(cat "$err")"
 check "exec replaced the launcher shell" "$(cat "$work/shellpid")" "$(cat "$work/pid")"
 
 # Acceptance 2a: a folder already on PATH, and not first, is not added again; PATH stays exactly
-# as it was. Only the empty $work/a sits ahead of the fake, so a real npx in /usr/bin (a distro
-# Node) can never win here and reach the network (pre-push review fix).
+# as it was. Only $work/a, which holds a copy of the fake, sits ahead of $fake, so a real npx in
+# /usr/bin (a distro Node) can never win here and reach the network (pre-push review fix).
 run "$work/a:$fake:/usr/bin:/bin" "$fake" "" cheapshot-mcp@0.1.7
 check "already-on-PATH folder exits 0" 0 "$?"
 check "already-on-PATH folder is not duplicated" "$work/a:$fake:/usr/bin:/bin" "$(cat "$work/path")"
