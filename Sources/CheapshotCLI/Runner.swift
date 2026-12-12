@@ -368,8 +368,9 @@ public enum CLI {
 
     /// CHE-799: the lock every reader-rewriter and writer of the allow file takes, the directory
     /// "<allow file>.lock" (mkdir is atomic): this writer, the Claude Code Read hook
-    /// (`plugin/hooks/cheapshot-read.sh`) and the Codex view_image hook. A writer waits this long,
-    /// then gives up and allows nothing. A hook holds it only for one read and rewrite of the file.
+    /// (`plugin/hooks/cheapshot-read.sh`), and the Codex view_image hook once PR #278 lands with
+    /// the CHE-798 move. A writer waits this long, then gives up and allows nothing. A hook holds
+    /// it only for one read and rewrite of the file.
     static let allowLockWait: TimeInterval = 5
     /// A lock older than this was left by a holder that was killed, and is cleared. Same three
     /// minutes as the hooks' `find -mmin +3`, longer than any holder runs.

@@ -426,7 +426,7 @@ dec=$(input /private/tmp/x.pdf | run_hook 2>/dev/null | jq -r '.hookSpecificOutp
 [ "$dec" = deny ] && pass "/private prefix: second Read denied again" || fail "/private prefix: second Read denied again"
 
 # 6d. CHE-799: the hook reads and rewrites the allow file only while holding the shared lock, the
-# directory "<grants>/allow.lock" that `cheapshot allow`/`mask` and the Codex hook take too.
+# directory "<grants>/allow.lock" that `cheapshot allow`/`mask` take too (and the Codex hook, once PR #278 lands).
 # Busy fails closed: no entry is used, the entry stays for a retry, and only the user is told.
 fresh
 now=$(date +%s)
@@ -580,6 +580,7 @@ o=$(input /tmp/shot.pdf | run_hook 2>/dev/null); denied "grants folder is a syml
 grep -q '/tmp/shot.pdf' "$TMPDIR/elsewhere/allow" && pass "grants folder is a symlink: the entry behind it is left alone" || fail "grants folder is a symlink: entry used"
 [ ! -e "$TMPDIR/elsewhere/allow.lock" ] && pass "grants folder is a symlink: no lock taken through it" || fail "grants folder is a symlink: lock taken"
 case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"grants folder"*"not private"*) pass "grants folder is a symlink: the user is told";; *) fail "grants folder is a symlink: user message: $o";; esac
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"chmod"*) fail "grants folder is a symlink: told to chmod it";; *"remove it"*) pass "grants folder is a symlink: told to remove it";; *) fail "grants folder is a symlink: no fix named: $o";; esac
 case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in *"grants"*) fail "grants folder is a symlink: the model is told";; *) pass "grants folder is a symlink: the model is not told";; esac
 # A grants folder with a looser or stricter mode than 700 is refused; at 700 the same entry passes.
 for md in 755 750 711 500; do
@@ -588,6 +589,7 @@ for md in 755 750 711 500; do
   printf '%s\t/tmp/shot.pdf\n' "$((now + 200))" > "$G/allow"
   chmod "$md" "$G"
   o=$(input /tmp/shot.pdf | run_hook 2>/dev/null); denied "grants folder mode $md"
+  case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"chmod 700"*) pass "grants folder mode $md: told to chmod 700";; *) fail "grants folder mode $md: user message: $o";; esac
   chmod 700 "$G"
   grep -q '/tmp/shot.pdf' "$G/allow" && pass "grants folder mode $md: the entry is left alone" || fail "grants folder mode $md: entry used"
   out=$(input /tmp/shot.pdf | run_hook 2>/dev/null)
@@ -597,6 +599,7 @@ done
 fresh
 rmdir "$G"; printf '%s\t/tmp/shot.pdf\n' "$(($(date +%s) + 200))" > "$G"
 o=$(input /tmp/shot.pdf | run_hook 2>/dev/null); denied "grants path is a file"
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"chmod"*) fail "grants path is a file: told to chmod it";; *"remove it"*) pass "grants path is a file: told to remove it";; *) fail "grants path is a file: no fix named: $o";; esac
 # Another owner cannot be set up without root; PrivateFolderTests pins that refusal in the binary,
 # and the hook's check (find -user "$(id -u)") is the same expression as the mode check above.
 # No grants folder at all: the Read gets the normal handling, and the hook does not make one.

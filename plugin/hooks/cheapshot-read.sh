@@ -884,12 +884,20 @@ if [ -n "$grants" ] && { [ -e "$grants" ] || [ -L "$grants" ]; }; then
      && [ -n "$(find "$grants" -maxdepth 0 -type d -user "$(id -u)" -perm 700 2>/dev/null)" ]; then
     grants_ok=1
   else
+    # chmod 700 fixes only a plain folder this user owns with the wrong mode (as Runner's
+    # .wrongMode message); on a symlink it would change the target and the folder stays refused.
+    if [ ! -L "$grants" ] && [ -d "$grants" ] \
+       && [ -n "$(find "$grants" -maxdepth 0 -type d -user "$(id -u)" 2>/dev/null)" ]; then
+      grants_fix="fix it with chmod 700"
+    else
+      grants_fix="remove it"
+    fi
     echo "cheapshot: the grants folder $grants is not private (a symlink, not a folder, another user's, or not mode 700), so no allow or mask entry was used for $path." >&2
-    mask_note="(The cheapshot grants folder $grants is not private, so no allow or mask entry was used. It must be a plain folder you own with mode 700: fix it with chmod 700, or remove it, then run the cheapshot command again.)"
+    mask_note="(The cheapshot grants folder $grants is not private, so no allow or mask entry was used. It must be a plain folder you own with mode 700: $grants_fix, then run the cheapshot command again.)"
   fi
 fi
 # CHE-799: every reader-rewriter and writer of the allow file takes one lock, the directory
-# "$allow.lock" (mkdir is atomic): this hook, the Codex view_image hook, and `cheapshot allow` and
+# "$allow.lock" (mkdir is atomic): this hook, the Codex view_image hook (PR #278, not on main yet), and `cheapshot allow` and
 # `cheapshot mask` (Runner.writeAllowEntry). Without it, an entry appended during a rewrite was lost,
 # and a mask entry another hook had just spent came back when this hook's mv landed last (its copy
 # is still on disk, so it passed the hash check twice). A lock left by a killed holder is cleared

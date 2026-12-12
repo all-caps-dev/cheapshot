@@ -82,8 +82,8 @@ public enum PrivateFolder {
 }
 
 /// Where raw-pixel grants live (CHE-798): the one-shot entries `cheapshot allow` and
-/// `cheapshot mask` write and the plugin Read hook (`plugin/hooks/cheapshot-read.sh`) and the
-/// Codex view_image hook spend.
+/// `cheapshot mask` write and the plugin Read hook (`plugin/hooks/cheapshot-read.sh`) spends. The
+/// Codex view_image hook is not on main yet (PR #278); it moves to this folder in that change.
 ///
 /// On disk:
 ///   <home>/grants/              mode 0700, owned by this user, never a symlink; <home> is
