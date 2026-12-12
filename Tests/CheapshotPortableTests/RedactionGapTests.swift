@@ -216,5 +216,25 @@ final class RedactionGapTests: XCTestCase {
         XCTAssertEqual(Redactor().redactMarkup("<p>AKIA&#73;\(body)&shy;X</p>", format: .markup).text, "<p>[AWS_KEY]X</p>")
         XCTAssertEqual(Redactor().redactMarkup("<p>AKIA&#73;\(body)&fjlig;</p>", format: .markup).text, "<p>[AWS_KEY]fj</p>")
     }
+
+    // Gap 7, open (CHE-498 known miss): a key split by formatting inside one of Word's variant
+    // header, footer or separator groups (`\headerr` and the like) and glued to the body text
+    // after it is masked only when the rest of the file masks nothing. Where the old reading
+    // (those words as plain groups) masks anything else, its output stands as before CHE-498,
+    // and that key shows whole. CHE-498 stays open for the redesign (old reading plus the new
+    // reading's extra masks).
+    func testRTFVariantGroupKeyInAFileWithAnotherMask() {
+        let body = Self.assemble("IOSFODNN" + Self.m + "7EXAMPLE")
+        let header = "{\\headerr AK{\\b IA}\(body)}x\\par"
+        // Control: alone in the file, the key is masked.
+        let alone = Redactor().redactMarkup("{\\rtf1 \(header)}", format: .rtf).text
+        XCTAssertFalse(alone.contains(body), alone)
+        // With a Cookie line the old reading masks, the key shows.
+        let mixed = Redactor().redactMarkup("{\\rtf1 \(header) Cookie: a=b\\par}", format: .rtf).text
+        XCTAssertTrue(mixed.contains("a=[SECRET]"), mixed)
+        XCTExpectFailure("CHE-498 known miss: the old reading's output stands", strict: true) {
+            XCTAssertFalse(mixed.contains(body), mixed)
+        }
+    }
 }
 #endif

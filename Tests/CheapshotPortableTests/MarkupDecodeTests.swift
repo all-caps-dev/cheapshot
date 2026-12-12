@@ -1067,8 +1067,9 @@ final class MarkupDecodeTests: XCTestCase {
     }
 
     /// CHE-498: Word writes its headers and footers as `\headerr`, `\headerl`, `\headerf`,
-    /// `\footerr`, `\footerl` and `\footerf`, and its footnote separators as `\ftnsep`, `\ftnsepc`
-    /// and `\aftnsep`, not only the bare words. A key split by formatting in one of them, glued to
+    /// `\footerr`, `\footerl` and `\footerf`, and its footnote and endnote separators and
+    /// continuation notices as `\ftnsep`, `\ftnsepc`, `\ftncn`, `\aftnsep`, `\aftnsepc` and
+    /// `\aftncn`, not only the bare words. A key split by formatting in one of them, glued to
     /// the body text after it, is masked like one in `\header`.
     func testRTFWordHeaderFooterAndSeparatorVariantsJoin() {
         for word in MarkupDecode.wordVariantDestinations.sorted() {
@@ -1091,18 +1092,36 @@ final class MarkupDecodeTests: XCTestCase {
             // A group the file never closes.
             assertNoKey("{\\rtf1\\ansi AKIA}{\\*\\bkmkstart a}IOSFODNN{\\\(word) 7EXAMPLE{\\info x\\par}", .rtf, keys: 1, leak: "IOSFODNN")
         }
-        // Differential fuzz of this change: the old reading glued a short Cookie value to the
-        // text after it and masked the line; the new one sets the variant group apart, and the
-        // value alone is too short to mask. The word check skips words under four characters, so
-        // the old reading must win here too.
+        // Differential fuzz and reviews of 3990632: the old reading glued a short Cookie value to
+        // the text after it and masked the line; the new one sets the variant group apart, and
+        // the value alone is too short to mask. The old reading masked something in each, so its
+        // output stands, even where the same short word shows elsewhere in the file (`a b`).
         let key = "A{\\b KIAIOSF" + Self.body + "}"
         for (src, leak) in [
             ("{\\rtf1 the \\b0 Token {\\footer h}\\b0 Cookie: a=b\n{\\ftnsep }\\b0 \(key)key: }", "a=b"),
             ("{\\rtf1 {\\*\\comment h}\nCookie: x=1; y=2\nid={\\ftnsepc Cookie:d=Cookie: }\(key)\r\n}", "y=2"),
+            ("{\\rtf1 a b key\\par the \\b0 Token {\\footer h}\\b0 Cookie: a=b\n{\\ftnsep }\\b0 \(key)key: }", "a=b"),
         ] {
             let r = Redactor().redactMarkup(src, format: .rtf)
             XCTAssertFalse(r.text.contains(leak), "\(src) -> \(r.text)")
             XCTAssertFalse(r.text.contains(Self.body), "\(src) -> \(r.text)")
+        }
+    }
+
+    /// CHE-498, the narrow rule: where the old reading (variant words as plain groups) masks
+    /// anything, its output is the result, byte for byte; the new reading is used only when the
+    /// old one masked nothing. The known miss this leaves is pinned in RedactionGapTests.
+    func testRTFWordVariantsKeepTheOldReadingWhenItMasksAnything() {
+        let key = "A{\\b KIAIOSF" + Self.body + "}"
+        for src in [
+            "{\\rtf1 the \\b0 Token {\\footer h}\\b0 Cookie: a=b\n{\\ftnsep }\\b0 \(key)key: }",
+            "{\\rtf1 {\\headerr AK{\\b IA}IOSF\(Self.body)}x\\par {\\aftncn Cookie: a=b}\\par}",
+        ] {
+            var old = Redactor()
+            old.ledger = Redactor.PlaceholderLedger(input: src, format: .rtf)
+            let plain = old.redactRTF(src, variants: false)
+            XCTAssertNotEqual(plain.text, src, "the old reading should mask something here: \(src)")
+            XCTAssertEqual(Redactor().redactMarkup(src, format: .rtf).text, plain.text, src)
         }
     }
 

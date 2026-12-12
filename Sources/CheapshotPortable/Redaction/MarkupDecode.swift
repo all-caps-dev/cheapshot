@@ -606,7 +606,7 @@ public enum MarkupDecode {
     ///
     /// With `variants` false, Word's variant words (``wordVariantDestinations``) read as plain
     /// groups, as they did before CHE-498: ``Redactor/redactMarkup(_:format:)`` reads a file with
-    /// them both ways and keeps the new reading only when it shows nothing the old one masked.
+    /// them the old way first and uses the new reading only when the old one masked nothing.
     public static func rtfText(_ text: String, separated: Bool = false, breakMark: String = "\n",
                                variants: Bool = true) -> String {
         rtfView(text, separated: separated, breakMark: breakMark, variants: variants).text
@@ -802,15 +802,16 @@ public enum MarkupDecode {
     ]
 
     /// Word's own header and footer words (right, left and first page), which it writes far more
-    /// often than the bare `\header` and `\footer`, and its footnote separators (CHE-498). Their
-    /// text is prose, so they are ``flowDestinations`` too.
+    /// often than the bare `\header` and `\footer`, and its footnote and endnote separators and
+    /// continuation notices (CHE-498). Their text is prose, so they are ``flowDestinations`` too.
     static let wordVariantDestinations: Set<String> = [
-        "headerr", "headerl", "headerf", "footerr", "footerl", "footerf", "ftnsep", "ftnsepc", "aftnsep",
+        "headerr", "headerl", "headerf", "footerr", "footerl", "footerf",
+        "ftnsep", "ftnsepc", "ftncn", "aftnsep", "aftnsepc", "aftncn",
     ]
 
     /// Whether `text` names one of ``wordVariantDestinations`` as a control word.
     static func hasWordVariants(_ text: String) -> Bool {
-        text.range(of: #"\\(?:header|footer)[rlf](?![A-Za-z])|\\a?ftnsepc?(?![A-Za-z])"#,
+        text.range(of: #"\\(?:header|footer)[rlf](?![A-Za-z])|\\a?ftn(?:sepc?|cn)(?![A-Za-z])"#,
                    options: .regularExpression) != nil
     }
 
@@ -1161,30 +1162,22 @@ extension Redactor {
         }
         if format == .rtf {
             // CHE-498: a file with Word's variant header, footer or footnote separator words is
-            // read twice, with them as destinations and as the plain groups they were before, and
-            // the new reading wins only when it shows no word the old one masked: a mask that
-            // runs across a variant group's mark can stop the reader views (84005bf4 on #216), so
-            // this never masks less than the old reading. Each reading has its own ledger, so the
-            // old one runs exactly as it did.
+            // first read as before, with them as plain groups. The new reading, with them as
+            // destinations, is used only when that old reading masked nothing: then the old output
+            // is the input itself, so the new one cannot show anything the old one hid. Where the
+            // old reading masked anything, its output stands exactly as before. A mask that runs
+            // across a variant group's mark can stop the reader views (84005bf4 on #216), and
+            // picking the new reading per file on a word check let short values and glued words
+            // out (reviews of 3990632), so this narrow rule never masks less than the old reading.
+            // Known miss (pinned in MarkupDecodeTests): a file where the old reading masks
+            // something else still shows a key split inside a variant group, as before CHE-498.
+            // Each reading has its own ledger, so the old one runs exactly as it did.
             guard MarkupDecode.hasWordVariants(input) else { return redactRTF(input, variants: true) }
             var plainRun = self
             plainRun.ledger = PlaceholderLedger(input: input, format: format)
             let plain = plainRun.redactRTF(input, variants: false)
-            let read = redactRTF(input, variants: true)
-            guard read.text != plain.text else { return read }
-            let before = [plain.text, MarkupDecode.rtfText(plain.text, variants: false),
-                          MarkupDecode.rtfText(plain.text, separated: true, variants: false)]
-            let showsNothingNew = Self.maskCheck(before: before)
-            let texts = [read.text, MarkupDecode.rtfText(read.text), MarkupDecode.rtfText(read.text, separated: true)]
-            // The word check reads words of four or more characters; a shorter one the new reading
-            // shows must be a word the old one shows too, so a short value the old reading masked
-            // with the text it was glued to (`Cookie: a=[SECRET]`) never comes out (differential
-            // fuzz of this change).
-            let shortWords = Set(before.flatMap { Self.unmaskedRuns($0) })
-            let showsNoShortWord = texts.allSatisfy {
-                Self.unmaskedRuns($0).allSatisfy { $0.unicodeScalars.count >= 4 || shortWords.contains($0) }
-            }
-            return showsNoShortWord && showsNothingNew(texts).allSatisfy { $0 } ? read : plain
+            guard plain.text == input else { return plain }
+            return redactRTF(input, variants: true)
         }
         let pass = redactMarkupViews(input, format: format)
         // The result is read with its references decoded: the split views write a run back escaped
@@ -1211,7 +1204,8 @@ extension Redactor {
 
     /// ``redactMarkup(_:format:)`` for RTF: the views, then the split views. With `variants`
     /// false, Word's variant words read as plain groups (``MarkupDecode/wordVariantDestinations``).
-    private func redactRTF(_ input: String, variants: Bool) -> (text: String, report: RedactionReport) {
+    /// Internal, not private, so tests can run the old reading alone.
+    func redactRTF(_ input: String, variants: Bool) -> (text: String, report: RedactionReport) {
         let pass = redactMarkupViews(input, format: .rtf, variants: variants)
         // When the whole result fails the backstop, the split views run once more and make only
         // the edits whose own stretch passes it, so one bad pair costs only its own mask, not every
