@@ -170,6 +170,25 @@ final class PDFTextLinesEdgeTests: XCTestCase {
         XCTAssertEqual(crlf.map(\.n), lf.map(\.n))
     }
 
+    /// The font lookup runs on a page string with CR breaks: each line reads its font at its own
+    /// UTF-16 start, past the two units of an emoji and the two of a CRLF. Only the Menlo line
+    /// is fenced; an off-by-the-break start would read the Helvetica before it.
+    func testTextLinesReadsEachLinesFontAcrossCRBreaks() throws {
+        // NSFont, the type PDFKit hands back on macOS and the one isFixedPitch reads.
+        let menlo = try XCTUnwrap(NSFont(name: "Menlo", size: 12))
+        let helvetica = try XCTUnwrap(NSFont(name: "Helvetica", size: 12))
+        let parts: [(String, NSFont)] = [("\u{1F511} key\r\n", helvetica), (Self.hex + "\r", menlo), ("end", helvetica)]
+        let attributed = NSMutableAttributedString()
+        for (text, font) in parts {
+            attributed.append(NSAttributedString(string: text, attributes: [.font: font]))
+        }
+        let page = FontPage(attributed)
+        let lines = PDFSource.textLines(page, string: attributed.string,
+                                        bounds: CGRect(x: 0, y: 0, width: 612, height: 792))
+        XCTAssertEqual(lines.map(\.text), ["\u{1F511} key", Self.hex, "end"])
+        XCTAssertEqual(lines.map(\.fenced), [false, true, false])
+    }
+
     /// With no CR in the page string the lines are what the old split gave: same texts, boxes
     /// and fences, on a real PDF page so the boxes and fonts come from PDFKit.
     func testTextLinesWithoutCRMatchesTheOldSplit() throws {
@@ -229,6 +248,14 @@ final class PDFTextLinesEdgeTests: XCTestCase {
 
     /// A blank page that returns no selection for any range.
     final class NoSelectionPage: PDFPage {
+        override func selection(for range: NSRange) -> PDFSelection? { nil }
+    }
+
+    /// A blank page whose text layer reports the given attributed string, and selects nothing.
+    final class FontPage: PDFPage {
+        let attributed: NSAttributedString
+        init(_ attributed: NSAttributedString) { self.attributed = attributed; super.init() }
+        override var attributedString: NSAttributedString? { attributed }
         override func selection(for range: NSRange) -> PDFSelection? { nil }
     }
 

@@ -144,6 +144,10 @@ final class TextCRLFRedactionTests: XCTestCase {
         let r = Pipeline.Redaction.redact(Redactor())
         let lone = Pipeline.readText("account:\r12345678", redaction: r)
         let lf = Pipeline.readText("account:\n12345678", redaction: r)
+        // Pinned outright, not only against the LF read: the two inputs are the same string once
+        // the CR is an LF, so equality alone would pass even if the cue reached the number.
+        XCTAssertEqual(lone.text, "account:\n12345678")
+        XCTAssertEqual(lone.report.total, 0)
         XCTAssertEqual(lone.text, lf.text)
         XCTAssertEqual(lone.report, lf.report)
     }
