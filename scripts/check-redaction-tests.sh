@@ -81,11 +81,7 @@ done <"$log.plan"
 # XCTest names the case "-[Module.GoldenTests testGoldenCases]" on macOS and
 # "GoldenTests.testGoldenCases" on Windows and Linux; accept both.
 if grep -Eq "Test Case '.*GoldenTests[ .]testGoldenCases\]?' passed" "$log"; then golden=yes; else golden=no; fi
-# The over-floor warning only where the floors are the real count (Windows): Linux runs one
-# LedgerMigrationResumeTests test that Windows skips, so it always comes out over its floor.
-notes=scripts/test-floors/redaction
-case "$(uname -s)" in Linux) notes= ;; esac
-counts=$(floors_short "$floors" "$log" "$notes")
+counts=$(floors_short "$floors" "$log" scripts/test-floors/redaction)
 printf '%s\n' "$counts" | sed '$d'
 short=$(printf '%s\n' "$counts" | sed -n '$s/^short://p')
 
