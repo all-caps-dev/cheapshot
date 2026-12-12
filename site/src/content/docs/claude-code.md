@@ -310,7 +310,7 @@ cp "$(claude plugin list --json | jq -r '.[] | select(.id=="cheapshot@all-caps-d
 ```
 
 Without `jq`, the plain path is
-`~/.claude/plugins/cache/all-caps-dev/cheapshot/0.1.7/scripts/cheapshot-statusline.sh`;
+`~/.claude/plugins/cache/all-caps-dev/cheapshot/0.1.8/scripts/cheapshot-statusline.sh`;
 the version segment changes with each plugin release.
 
 Then in `~/.claude/settings.json`:
