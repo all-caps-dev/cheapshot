@@ -28,8 +28,17 @@ public struct RuleSelection {
     /// Built-in names switched off for this run, in catalog order. Empty on a default run.
     public let disabled: [String]
 
+    /// Unknown top-level keys the default rules file ignored (``RuleFileContents/ignoredKeys``),
+    /// carried under every policy: a misspelt `rules` loses the custom rules even with
+    /// ``RuleTogglePolicy/allRules`` (CHE-486). Empty when there is none.
+    public let ignoredKeys: [String]
+
     /// True when any built-in rule is off. A weakened run must say so (stderr, JSON, ledger).
     public var isWeakened: Bool { !disabled.isEmpty }
+
+    /// True when the run must be marked (stderr, JSON, ledger): a built-in rule is off, or the
+    /// rules file had a key that was ignored, so rules it meant to add may be missing (CHE-486).
+    public var needsMark: Bool { isWeakened || !ignoredKeys.isEmpty }
 
     /// Built-in rules that are on but catch less because a rule they lean on is off, with the
     /// reason, in catalog order (``RuleCatalog/dependencies``). Empty when nothing is off.
@@ -74,6 +83,7 @@ public struct RuleSelection {
                                policy: RuleTogglePolicy = .honour) throws -> RuleSelection {
         let custom = contents?.customRules ?? []
         let userPresets = contents?.userPresets ?? [:]
+        let ignored = contents?.ignoredKeys ?? []
 
         var presetName = contents?.preset ?? RuleCatalog.defaultPreset
         if let o = presetOverride {
@@ -86,7 +96,7 @@ public struct RuleSelection {
         }
 
         if policy == .allRules {
-            return RuleSelection(customRules: custom, preset: RuleCatalog.defaultPreset, disabled: [])
+            return RuleSelection(customRules: custom, preset: RuleCatalog.defaultPreset, disabled: [], ignoredKeys: ignored)
         }
 
         // A built-in preset name always means the built-in preset: the parser refuses a user
@@ -98,11 +108,12 @@ public struct RuleSelection {
         }
         // Only real built-in names, in catalog order, so output is stable.
         let disabled = RuleCatalog.names.filter { off.contains($0) }
-        return RuleSelection(customRules: custom, preset: presetName, disabled: disabled)
+        return RuleSelection(customRules: custom, preset: presetName, disabled: disabled, ignoredKeys: ignored)
     }
 
-    public init(customRules: [Rule], preset: String, disabled: [String]) {
+    public init(customRules: [Rule], preset: String, disabled: [String], ignoredKeys: [String] = []) {
         self.customRules = customRules; self.preset = preset; self.disabled = disabled
+        self.ignoredKeys = ignoredKeys
     }
 }
 

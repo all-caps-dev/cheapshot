@@ -141,25 +141,53 @@ async function runTool(args: string[], checkEmpty = false, raisedFloor?: number)
   };
 }
 
-type Probed = { file: string; pages?: number };
+type Probed = { file: string; pages?: number; error?: string };
 
 /** A one page, no ledger probe of the given inputs (explicit paths or a --newest selection). Returns
- *  each result's file and, for a PDF, its page count. Undefined when the probe printed no JSON. */
-async function probe(selector: string[]): Promise<Probed[] | undefined> {
+ *  each result's file and, for a PDF, its page count and any error line; `found` is undefined when
+ *  the probe printed no JSON, and `stderr` is the probe's stderr either way. */
+async function probe(selector: string[]): Promise<{ found: Probed[] | undefined; stderr: string }> {
   const run = await runCheapshot(["--json", ALL_RULES, NO_TEXT_FILES, "--no-ledger", "--pages", "1-1", ...selector]);
   const payload = parsePayload(run.stdout);
-  if (payload === undefined) return undefined;
+  if (payload === undefined) return { found: undefined, stderr: run.stderr };
   const results = (payload.results as Array<Record<string, unknown>> | undefined) ?? [];
-  return results
+  const found = results
     .filter((r) => typeof r.file === "string")
     .map((r) => {
       const source = r.source as { pages?: number } | undefined;
-      return { file: r.file as string, pages: typeof source?.pages === "number" ? source.pages : undefined };
+      return { file: r.file as string, pages: typeof source?.pages === "number" ? source.pages : undefined,
+        error: typeof r.error === "string" && r.error.trim() !== "" ? r.error : undefined };
     });
+  return { found, stderr: run.stderr };
+}
+
+/** Added to a refusal with no page count when a range could help: an explicit `pages` range skips
+ *  the probe, so the caller can still read part of the PDF (for example pages 2-21 when page 1
+ *  fails to render). "Alone": the binary refuses --pages when any input is an image. */
+const PAGES_HINT = ` Pass that PDF alone with pages (for example "1-5") to read a range without the page-count probe.`;
+
+/** A probe error a page range can get past names a page (a page that cannot be read or rendered,
+ *  a bad media box). A missing, locked, empty or unopenable PDF fails the same way with pages. */
+function rangeCanHelp(error: string): boolean {
+  return /\bpage \d|media box/i.test(error);
+}
+
+/** The refusal when the probe gave no page count for `names`. CHE-782: the probe's stderr, when it
+ *  printed any, is kept on the message, so a binary failure is not hidden behind the cap. */
+function noPageCount(names: string, stderr: string): string {
+  const why = stderr.trim();
+  return `cheapshot printed no page count for ${names}.${PAGES_HINT}` + (why === "" ? "" : `\n${why}`);
 }
 
 function overCap(p: Probed): string | undefined {
-  if (p.pages === undefined || p.pages <= PAGE_CAP) return undefined;
+  // CHE-782: an entry with no page count cannot prove the PDF is under the cap, so it is refused
+  // rather than read uncapped, the way the newest branch refuses a PDF the probe did not answer.
+  // A result the binary failed (a missing file says "no such file") keeps its own error line.
+  if (p.pages === undefined) {
+    if (p.error === undefined) return `cheapshot printed no page count for ${p.file}.${PAGES_HINT}`;
+    return rangeCanHelp(p.error) ? `${p.file}: ${p.error}.${PAGES_HINT}` : `${p.file}: ${p.error}`;
+  }
+  if (p.pages <= PAGE_CAP) return undefined;
   return `${p.file} has ${p.pages} pages. Pass pages (for example "1-5") to read a range; cheapshot_ocr does not dump more than ${PAGE_CAP} pages at once.`;
 }
 
@@ -259,9 +287,9 @@ export function createServer(env: NodeJS.ProcessEnv = process.env): McpServer {
           const pdfs = picked.filter((path) => pdfTarget(path));
           if (pdfs.length > 0) {
             // For a newest selection the probe is mandatory: no JSON means no page count to cap.
-            const found = await probe(pdfs);
+            const { found, stderr } = await probe(pdfs);
             // Every picked PDF must come back from the probe, or one could be read without the cap.
-            if (found === undefined || found.length !== pdfs.length) return errorResult(`cheapshot printed no page count for ${pdfs.join(", ")}`);
+            if (found === undefined || found.length !== pdfs.length) return errorResult(noPageCount(pdfs.join(", "), stderr));
             for (const p of found) { const msg = overCap(p); if (msg !== undefined) return errorResult(msg); }
           }
           args = ocrArgs({ ...input, newest: undefined, paths: picked }, gate);
@@ -271,8 +299,14 @@ export function createServer(env: NodeJS.ProcessEnv = process.env): McpServer {
             // too: x.png -> big.pdf is a PDF. A path that cannot be resolved keeps its own name.
             if (!pdfTarget(path)) continue;
             // path already passed assertNotOption inside ocrArgs above, so it cannot read as a flag.
-            const found = await probe([path]);
-            for (const p of found ?? []) { const msg = overCap(p); if (msg !== undefined) return errorResult(msg); }
+            const { found, stderr } = await probe([path]);
+            // CHE-782: for an explicit PDF the probe is mandatory too, as it is for a newest
+            // selection: no JSON, or no single page-count entry for this path, means there is no
+            // page count to cap, so the call is refused instead of reading every page. One PDF the
+            // probe could not count refuses the whole call: a probe error can be passing (a Vision
+            // error on page 1), so letting the read go ahead could still read every page.
+            if (found === undefined || found.length !== 1) return errorResult(noPageCount(path, stderr));
+            for (const p of found) { const msg = overCap(p); if (msg !== undefined) return errorResult(msg); }
           }
         }
       } catch (e) { return errorResult(e instanceof Error ? e.message : String(e)); }

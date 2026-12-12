@@ -511,6 +511,135 @@ test("cheapshot_ocr: a pdf probe sends no -- marker, so older binaries still wor
   }
 });
 
+// CHE-782: an explicit-path PDF whose page probe printed no JSON is refused, like the newest
+// branch, instead of being read uncapped.
+test("cheapshot_ocr: an explicit pdf whose page probe prints no JSON is refused", async () => {
+  const log = argvLog();
+  process.env.FAKE_LOG = log;
+  process.env.FAKE_RAW = "";   // set but empty: the probe prints nothing and exits 0
+  try {
+    const c = await connected();
+    const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/report.pdf"] } })) as ToolResult;
+    assert.equal(r.isError, true);
+    assert.match(r.content[0].text ?? "", /no page count for \/tmp\/report\.pdf/);
+    // The full read never ran: only the probe call is logged.
+    assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"),
+      ["--json --all-rules --no-text-files --no-ledger --pages 1-1 /tmp/report.pdf"]);
+  } finally {
+    delete process.env.FAKE_LOG;
+    delete process.env.FAKE_RAW;
+  }
+});
+
+// CHE-782: a probed PDF entry that carries no pages value is refused too. Without the fix the
+// cap loop passed it and the whole PDF was read.
+test("cheapshot_ocr: a probed pdf entry with no pages value is refused", async () => {
+  const log = argvLog();
+  process.env.FAKE_LOG = log;
+  process.env.FAKE_RAW = JSON.stringify({ version: "0.7.0", results: [{ file: "/tmp/report.pdf", text: "one page",
+    redactions: {}, image_tokens: 2200, text_tokens: 2, source: { path: "/tmp/report.pdf", sha256: "ab12" }, pages: [] }],
+    image_tokens: 2200, text_tokens: 2 });
+  try {
+    const c = await connected();
+    const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/report.pdf"] } })) as ToolResult;
+    assert.equal(r.isError, true);
+    assert.match(r.content[0].text ?? "", /no page count for \/tmp\/report\.pdf/);
+    assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"),
+      ["--json --all-rules --no-text-files --no-ledger --pages 1-1 /tmp/report.pdf"]);
+  } finally {
+    delete process.env.FAKE_LOG;
+    delete process.env.FAKE_RAW;
+  }
+});
+
+// CHE-782: a probe entry the binary failed (a missing PDF) is still refused, but with the
+// binary's own error line rather than a page-count message that hides the real cause.
+test("cheapshot_ocr: a missing explicit pdf is refused with the binary's error", async () => {
+  const log = argvLog();
+  process.env.FAKE_LOG = log;
+  process.env.FAKE_RAW = JSON.stringify({ version: "0.7.0", results: [{ file: "/tmp/gone.pdf", error: "no such file" }],
+    image_tokens: 0, text_tokens: 0 });
+  try {
+    const c = await connected();
+    const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/gone.pdf"] } })) as ToolResult;
+    assert.equal(r.isError, true);
+    // A range cannot get past a missing file, so this refusal carries no pages hint.
+    assert.equal(r.content[0].text, "/tmp/gone.pdf: no such file");
+    assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"),
+      ["--json --all-rules --no-text-files --no-ledger --pages 1-1 /tmp/gone.pdf"]);
+  } finally {
+    delete process.env.FAKE_LOG;
+    delete process.env.FAKE_RAW;
+  }
+});
+
+// CHE-782: a probe error that names a page can be got past with a range, so it carries the hint.
+test("cheapshot_ocr: a pdf whose page 1 fails in the probe is refused with the pages hint", async () => {
+  process.env.FAKE_RAW = JSON.stringify({ version: "0.7.0", results: [{ file: "/tmp/big.pdf", error: "cannot read page 1" }],
+    image_tokens: 0, text_tokens: 0 });
+  try {
+    const c = await connected();
+    const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/big.pdf"] } })) as ToolResult;
+    assert.equal(r.isError, true);
+    assert.equal(r.content[0].text, '/tmp/big.pdf: cannot read page 1. Pass that PDF alone with pages (for example "1-5") to read a range without the page-count probe.');
+  } finally {
+    delete process.env.FAKE_RAW;
+  }
+});
+
+// CHE-782: when the probe prints no JSON, its stderr is kept on the refusal, so a binary failure
+// is not hidden behind "no page count" (before, the full read ran and showed it).
+test("cheapshot_ocr: a pdf probe with no JSON keeps the probe's stderr on the refusal", async () => {
+  process.env.FAKE_RAW = "";
+  process.env.FAKE_RAW_STDERR = "cheapshot: probe broke";
+  try {
+    const c = await connected();
+    const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/report.pdf"] } })) as ToolResult;
+    assert.equal(r.isError, true);
+    assert.equal(r.content[0].text, 'cheapshot printed no page count for /tmp/report.pdf. Pass that PDF alone with pages (for example "1-5") to read a range without the page-count probe.\ncheapshot: probe broke');
+  } finally {
+    delete process.env.FAKE_RAW;
+    delete process.env.FAKE_RAW_STDERR;
+  }
+});
+
+// CHE-782: overCap is shared, so a newest PDF whose probe entry has no pages value is refused too.
+test("cheapshot_ocr newest: a probed pdf entry with no pages value is refused", async () => {
+  const dir = inbox({ "report.pdf": 1 });
+  const log = argvLog();
+  process.env.FAKE_LOG = log;
+  process.env.FAKE_RAW = JSON.stringify({ version: "0.7.0", results: [{ file: `${dir}/report.pdf`, text: "one page",
+    redactions: {}, image_tokens: 2200, text_tokens: 2, source: { path: `${dir}/report.pdf`, sha256: "ab12" }, pages: [] }],
+    image_tokens: 2200, text_tokens: 2 });
+  try {
+    const c = await connected();
+    const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { newest: { dir } } })) as ToolResult;
+    assert.equal(r.isError, true);
+    assert.match(r.content[0].text ?? "", /no page count for .*report\.pdf/);
+    assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"),
+      [`--json --all-rules --no-text-files --no-ledger --pages 1-1 ${dir}/report.pdf`]);
+  } finally {
+    delete process.env.FAKE_LOG;
+    delete process.env.FAKE_RAW;
+  }
+});
+
+// CHE-782: a non-PDF explicit path is never probed, so it reads as it did before.
+test("cheapshot_ocr: an explicit image path is read without a page probe", async () => {
+  const log = argvLog();
+  process.env.FAKE_LOG = log;
+  try {
+    const c = await connected();
+    const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/shot.png"] } })) as ToolResult;
+    assert.equal(r.isError ?? false, false);
+    assert.match(r.content[0].text ?? "", /hello world/);
+    assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"),
+      [`--json --via mcp --session ${SESSION_ID} --all-rules --no-text-files /tmp/shot.png`]);
+  } finally {
+    delete process.env.FAKE_LOG;
+  }
+});
+
 // Fleet #290 item 3: raw from the model is an error result, and the binary never runs.
 test("cheapshot_ocr and cheapshot_video: raw without the opt-in is refused before the binary runs", async () => {
   const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "cheapshot-mcp-")), "argv.log");
