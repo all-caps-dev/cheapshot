@@ -43,7 +43,7 @@ timeouts and the `[features]` lines below to the file by hand.
 ```toml
 [mcp_servers.cheapshot]
 command = "npx"
-args = ["-y", "cheapshot-mcp@0.1.6"]
+args = ["-y", "cheapshot-mcp@0.1.7"]
 startup_timeout_sec = 20
 tool_timeout_sec = 300
 
@@ -87,7 +87,7 @@ Homebrew's bin folder: `npx` starts with `#!/usr/bin/env node`, so it needs
 ```toml
 [mcp_servers.cheapshot]
 command = "/opt/homebrew/bin/npx"
-args = ["-y", "cheapshot-mcp@0.1.6"]
+args = ["-y", "cheapshot-mcp@0.1.7"]
 env = { PATH = "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin", CHEAPSHOT_BIN = "/opt/homebrew/bin/cheapshot" }
 startup_timeout_sec = 20
 tool_timeout_sec = 300
