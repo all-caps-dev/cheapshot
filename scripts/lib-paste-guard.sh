@@ -53,19 +53,25 @@ cheapshot_paste_decision() {
     esac
   fi
 
-  # Any marker from the list blocks. The list is split on newlines only, never on spaces, so a
-  # marker may carry spaces itself.
+  # Any marker from the list blocks. The list is walked one line at a time with parameter
+  # expansion, never by word splitting, so a marker may carry spaces or glob characters (* ? [ ])
+  # and is still matched literally, and the caller's IFS and -f setting are never touched.
+  # Empty lines are skipped, since an empty marker would match every prompt.
   if [ "$_cpg_token" = pass:no_marker ]; then
-    _cpg_ifs=$IFS
-    IFS='
+    _cpg_nl='
 '
-    # shellcheck disable=SC2086 # the marker list is split on newlines on purpose
-    for _cpg_m in $CHEAPSHOT_PASTE_MARKERS; do
+    _cpg_list=$CHEAPSHOT_PASTE_MARKERS
+    while [ -n "$_cpg_list" ]; do
+      _cpg_m=${_cpg_list%%"$_cpg_nl"*}
+      case $_cpg_list in
+        *"$_cpg_nl"*) _cpg_list=${_cpg_list#*"$_cpg_nl"} ;;
+        *) _cpg_list= ;;
+      esac
+      [ -n "$_cpg_m" ] || continue
       case $_cpg_prompt in
         *"$_cpg_m"*) _cpg_token=block; break ;;
       esac
     done
-    IFS=$_cpg_ifs
   fi
 
   printf '%s\n' "$_cpg_token"

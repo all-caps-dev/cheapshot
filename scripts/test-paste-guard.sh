@@ -141,6 +141,30 @@ else
   echo "ok $n: added marker"
 fi
 
+# 14a. An added marker with glob characters is matched literally (review fix, Claude): it must
+# not expand against the files in the current directory, which is the repo root here. A star
+# marker blocks a prompt that carries a star and nothing else; an empty line in the list is skipped.
+CHEAPSHOT_PASTE_MARKERS='[Image #
+
+*'
+export CHEAPSHOT_PASTE_MARKERS
+decide "glob marker matches literally" block "a * b"
+decide "glob marker does not expand to file names" pass:no_marker "see README.md"
+decide "empty marker line is skipped" pass:no_marker "plain words"
+
+# 14b. The decision leaves the caller's IFS alone, unset included (review fix, Claude).
+n=$((n + 1))
+_saved_ifs=$IFS
+unset IFS
+cheapshot_paste_decision "[Image #1]" >/dev/null
+if [ -n "${IFS+x}" ]; then
+  echo "FAIL (case $n, IFS untouched): IFS was unset and is now set"
+  fail=1
+else
+  echo "ok $n: IFS untouched"
+fi
+IFS=$_saved_ifs
+
 # 15. The shipped marker list is one newline separated variable with exactly the three markers.
 n=$((n + 1))
 unset CHEAPSHOT_PASTE_MARKERS
