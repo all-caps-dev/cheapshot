@@ -242,6 +242,59 @@ final class IPAddressTests: XCTestCase {
         }
     }
 
+    func testSpacedIPv4AtASentencePeriodOrAfterADotIsRedacted() {
+        // CHE-727: the spaced-digit quad refused a dot on either side, so a quad that ended a
+        // sentence or followed a dot stayed in the clear, on its own and beside an IPv6.
+        for (input, want) in [
+            ("10 0 0 1.", "[IPV4]."),
+            ("ip 10 0 0 1. next", "ip [IPV4]. next"),
+            ("peer 192 168 1 20.", "peer [IPV4]."),
+            ("10\u{B7}0\u{B7}0\u{B7}1.", "[IPV4]."),
+            (".10 0 0 1", ".[IPV4]"),
+            ("...10 0 0 1", "...[IPV4]"),
+            ("x.10 0 0 1 up", "x.[IPV4] up"),
+            ("fe80::1 : 10 0 0 1.", "[IPV6]."),
+            (".10 0 0 1 : fe80::1", ".[IPV6]"),
+        ] {
+            XCTAssertEqual(r(input), want, input.debugDescription)
+        }
+    }
+
+    func testSpacedIPv4WithNoBreakSpacesIsRedacted() {
+        // CHE-727: a no-break space (U+00A0) or a narrow one (U+202F) between the octets was no
+        // separator, so the quad stayed in the clear.
+        for sep in ["\u{A0}", "\u{202F}"] {
+            let quad = ["10", "0", "0", "1"].joined(separator: sep)
+            for (input, want) in [
+                ("host \(quad) up", "host [IPV4] up"),
+                ("\(quad).", "[IPV4]."),
+                ("\(quad) : fe80::1", "[IPV6]"),
+                ("fe80::1 : \(quad)", "[IPV6]"),
+            ] {
+                XCTAssertEqual(r(input), want, input.debugDescription)
+            }
+            // The first-octet-0 refusal holds for these separators too.
+            let view = ["0", "0", "24", "24"].joined(separator: sep)
+            XCTAssertEqual(r("viewBox=\"\(view)\""), "viewBox=\"\(view)\"", sep.debugDescription)
+        }
+    }
+
+    func testSpacedIPv4DotEdgesStillRefuseDottedNumbers() {
+        // CHE-727 keeps the dot edges for a digit on the far side: a dot with a digit before
+        // it, or after the quad, makes the run a dotted number, not a spaced quad.
+        for s in ["1.10 0 0 1", "2.10 20 30 40", "10 0 0 1.5", "10 0 0 1.2.3", "0.10 20 30 40",
+                  "1.5 2.5 3.5 4.5", "10 0 0 1000.", "300 102 55 50.", "1 2 3 4.", "v 1 2 3 4.",
+                  "version 1 2 3 4.", "page 3 of 4.", "viewBox=\"0 0 24 24\".", "margin: 0 16 24 16.",
+                  "in 2024 we had 10 rooms."] {
+            XCTAssertEqual(r(s), s, s)
+        }
+        // A dot before a run of five numbers: the quad is still read from the second number,
+        // as before, so the last four stay hidden (a reading from the first would show the fifth).
+        XCTAssertEqual(r(".10 20 30 40 50"), ".10 [IPV4]")
+        // A no-break space before a spaced run: the run is still read as before.
+        XCTAssertEqual(r("1\u{A0}10 20 30 40"), "1\u{A0}[IPV4]")
+    }
+
     /// CHE-724: the spaced IPV6 rule's late hits only add. The same builtins with that one
     /// `lateMatcher` stripped redact as before the fix; on seeded lines that mix spaced quads,
     /// dotted quads, IPv6 forms and colons, the full output must be the stripped output with

@@ -196,14 +196,33 @@ public struct Rule: Sendable {
             + #"(?<![ ]|[^:]:)(?!\w|[ ]?:[ ]?[0-9A-Fa-f]{1,4}(?!\w)|[ ]?::|\.\d+\.\d+\.\d)"#
     }()
 
-    /// The spaced-digit quad the last IPV4 rule takes, and its validator, shared so the late
-    /// reading below cannot drift from that rule.
+    /// The spaced-digit quad the next-to-last IPV4 rule takes, and the validator both spaced
+    /// rules share. Octets are separated by a space or a middle dot, and a digit or a dot on
+    /// either side refuses the quad. This is the reading from before CHE-727, kept as it was.
     static let spacedQuad = #"(?<![\d.])(?!0+[ \u00B7])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)[ \u00B7]){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.])"#
+    /// CHE-727: the same quad with open edges, for the last IPV4 rule and the late hits below. A
+    /// dot is refused only with a digit beyond it (`1.10 0 0 1`, `10 0 0 1.5` are dotted numbers),
+    /// so a quad that ends a sentence (`10 0 0 1.`) or follows a dot (`.10 0 0 1`) is read, and a
+    /// no-break space (U+00A0) or narrow no-break space (U+202F) separates octets too, in the
+    /// first-octet-0 refusal as well. It runs after the rule above, on what that rule left: read
+    /// first, an open edge can move a quad one number left in a run of five (`.10 20 30 40 50`,
+    /// `1<U+00A0>10 20 30 40`) and show the last number, which the rule above hides.
+    static let openSpacedQuad = #"(?<!\d)(?<!\d\.)(?!0+[ \u00A0\u202F\u00B7])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)[ \u00A0\u202F\u00B7]){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?!\d|\.\d)"#
+    /// Both spaced-quad patterns, for tests that swap the spaced IPV4 rules out.
+    static let spacedQuadPatterns: Set<String> = [spacedQuad, openSpacedQuad]
+    /// True for a spaced quad with more than four digits and a first octet that is not 0. It
+    /// counts digits only, so any separator either pattern takes passes through it unchanged.
     static func isSpacedQuad(_ s: String) -> Bool {
         s.filter(\.isNumber).count > 4 && Int(s.prefix(while: \.isNumber)) != 0
     }
-    private static let quadBeforeColon = try! NSRegularExpression(pattern: spacedQuad + "(?=[ ]?:)")
-    private static let quadAfterColon = try! NSRegularExpression(pattern: "(?<=:[ ]?)" + spacedQuad)
+    /// The late hits' two readings of a spaced-quad pattern: the quad right before a colon and
+    /// right after one (one optional space beside the colon).
+    static func quadsBesideColon(_ quad: String) -> (before: NSRegularExpression, after: NSRegularExpression) {
+        (try! NSRegularExpression(pattern: quad + "(?=[ ]?:)"), try! NSRegularExpression(pattern: "(?<=:[ ]?)" + quad))
+    }
+    /// The late hits read the open quad (CHE-727). Anchored on the colon, an open edge cannot
+    /// move a quad, and late hits only add, so this hides at least what main's quad did here.
+    static let besideColon = quadsBesideColon(openSpacedQuad)
     private static let spacedV6 = try! NSRegularExpression(pattern: ipv6SpacedCandidate)
     private static let plainV6 = try! NSRegularExpression(pattern: ipv6Candidate)
 
@@ -220,12 +239,13 @@ public struct Rule: Sendable {
     /// prints `[IPV6] ms`), and a spaced quad right beside an address with no colon of its
     /// own joins its token (`fe80::1 10 0 0 2`). That shape cannot be told apart from the
     /// real leak (`fe80::1:10 0 0 1`), and hiding more is the safe side.
-    /// Known gap (CHE-727): a quad that ends a sentence or follows a dot
-    /// (`fe80::1 : 10 0 0 1.`) is no spaced quad to either regex, so its octets stay as
-    /// they did before this fix.
-    static func spacedQuadsCutByIPv6(in text: String) -> [NSRange] {
+    /// A quad that ends a sentence or follows a dot (`fe80::1 : 10 0 0 1.`, `.10 0 0 1 : fe80::1`)
+    /// or has no-break spaces between its octets is read too, through the open quad (CHE-727).
+    /// `besideColon` is a parameter only so a test can run main's quad here.
+    static func spacedQuadsCutByIPv6(in text: String,
+                                     besideColon: (before: NSRegularExpression, after: NSRegularExpression) = besideColon) -> [NSRange] {
         let ns = text as NSString, all = NSRange(location: 0, length: ns.length)
-        let quads = (quadBeforeColon.matches(in: text, range: all) + quadAfterColon.matches(in: text, range: all))
+        let quads = (besideColon.before.matches(in: text, range: all) + besideColon.after.matches(in: text, range: all))
             .map(\.range).filter { isSpacedQuad(ns.substring(with: $0)) }
         guard !quads.isEmpty else { return [] }
         // Mirrors the two IPV6 rules' own hits (plain matches plus validator; neither rule
@@ -573,6 +593,12 @@ public struct Rule: Sendable {
         // `viewBox="0 0 24 24"` and CSS `margin: 0 16 24 16` are on most code screenshots. The
         // refusal sits in the pattern too, so `0 192 168 1 20` and `00 192 168 1 20` still match from 192.
         Rule(name: "IPV4",        pattern: spacedQuad, options: [],
+             validator: { isSpacedQuad($0) }),
+        // CHE-727: the same quad with open edges (``openSpacedQuad``) reads what the rule above
+        // left: a quad at a sentence period (`10 0 0 1.`), after a dot (`.10 0 0 1`), or with
+        // no-break spaces between its octets. A dot with a digit beyond it still refuses it.
+        // It runs second, so every quad the rule above hides stays hidden as it was.
+        Rule(name: "IPV4",        pattern: openSpacedQuad, options: [],
              validator: { isSpacedQuad($0) }),
     ]
 }

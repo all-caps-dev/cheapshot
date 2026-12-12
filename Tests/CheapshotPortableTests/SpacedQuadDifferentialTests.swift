@@ -1,0 +1,170 @@
+// Swift. Differential for CHE-727: the spaced-digit IPv4 reading against main's.
+//
+// CHE-727 lets a spaced-digit quad sit at a sentence period or after a dot, and reads a no-break
+// space (U+00A0, U+202F) between octets as a separator. It adds a last IPV4 rule with that open
+// quad and has the spaced IPV6 rule's late hits (CHE-724) read it. This file runs the builtins as
+// main had them (main's quad pattern, kept below as a constant, in both places) against the live
+// builtins over the golden cases, a grid of spaced quads between every edge character, and seeded
+// mixed lines, and asserts that the live output hides everything main's output hid. Zero losses
+// are allowed, and each run must widen some lines, so it cannot pass by testing nothing.
+//
+// The check is the one testSpacedQuadLateHitsNeverShowWhatTheyHid uses: the live output's
+// literal text, in order, must match main's output with each live token standing for one or more
+// characters. Sound only when the input holds no token shape (`[NAME]`); lines that do are
+// skipped and counted. Synthetic addresses only (RFC 1918, documentation and link-local ranges).
+import XCTest
+@testable import CheapshotPortable
+
+final class SpacedQuadDifferentialTests: XCTestCase {
+    /// Main's spaced-digit quad at 93b990f, before CHE-727: a digit or a dot on either side
+    /// refused it, and only a space or a middle dot separated octets.
+    static let mainSpacedQuad = #"(?<![\d.])(?!0+[ ·])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)[ ·]){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.])"#
+
+    /// Swift: a builtin that reads spaced-digit quads: an IPV4 rule whose pattern is one of the
+    /// live spaced-quad patterns.
+    private static func isSpacedIPv4(_ r: Rule) -> Bool {
+        r.name == "IPV4" && Rule.spacedQuadPatterns.contains(r.pattern)
+    }
+
+    /// Swift: the builtins as main had them. Every live spaced-quad IPV4 rule goes, main's one
+    /// rule takes the first one's place (the end of the list), and the spaced IPV6 rule's late
+    /// hits read main's quad.
+    static let mainRules: [Rule] = {
+        let mainColon = Rule.quadsBesideColon(mainSpacedQuad)
+        var out: [Rule] = []
+        var placed = false
+        for r in Rule.builtin {
+            if isSpacedIPv4(r) {
+                if !placed {
+                    out.append(Rule(name: "IPV4", pattern: mainSpacedQuad, options: [], validator: { Rule.isSpacedQuad($0) }))
+                    placed = true
+                }
+                continue
+            }
+            if r.lateMatcher != nil, r.name == "IPV6" {
+                out.append(Rule(name: r.name, pattern: r.pattern, options: r.options, validator: r.validator,
+                                retryShorter: r.retryShorter, replacesCaptureGroup: r.replacesCaptureGroup,
+                                matcher: r.matcher, rescansValues: r.rescansValues,
+                                lateMatcher: { Rule.spacedQuadsCutByIPv6(in: $0, besideColon: mainColon) },
+                                absorbsPlaceholder: r.absorbsPlaceholder, cueRules: r.cueRules))
+                continue
+            }
+            out.append(r)
+        }
+        return out
+    }()
+
+    /// Generated lines: each quad below, written with each separator, between every left and
+    /// right edge. The edges hold every character the old and new edges treat differently (a
+    /// dot with and without a digit beyond it, a digit, a no-break space with a digit before it)
+    /// and the IPv6 neighbours the late hits read.
+    static func generatedLines() -> [String] {
+        let quads = ["10 0 0 1", "192 168 1 20", "100 102 55 50", "172 16 0 5", "255 255 255 0",
+                     "1 2 3 4", "0 0 24 24", "0 192 168 1 20", "10 20 30 40 50", "10 0 0 100 5",
+                     "1 10 20 30 40", "203 0 113 7 443"]
+        let seps = [" ", "\u{A0}", "\u{202F}", "\u{B7}", "mixed"]
+        let before = ["", " ", "ip ", ".", "..", "x.", "1.", "1 ", "1", "0 ", "1\u{A0}", "1\u{202F}",
+                      "\u{A0}", "1\u{B7}", ":", ": ", "fe80::1 : ", "fe80::1:", "2001:db8::1 ", "(", "-", "/", ",", "v"]
+        let after = ["", " ", ".", ". next", "..", ".x", ".5", ".1.2", "1", " 5", "\u{A0}5", "\u{202F}5",
+                     "\u{B7}5", " 5.", " : fe80::1", ":fe80::1", " :: 5", ")", ",", "x", " ms", ":"]
+        var out: [String] = []
+        for q in quads {
+            for sep in seps {
+                var body = ""
+                for (i, part) in q.split(separator: " ").enumerated() {
+                    if i > 0 { body += sep == "mixed" ? (i % 2 == 1 ? " " : "\u{A0}") : sep }
+                    body += part
+                }
+                for b in before { for a in after { out.append(b + body + a) } }
+            }
+        }
+        return out
+    }
+
+    /// Seeded lines of mixed fragments (the CHE-724 differential's, plus dots, no-break spaces
+    /// and dotted numbers), so quads meet edges the grid above does not list. Same seed, same lines.
+    static func seededLines(_ count: Int) -> [String] {
+        let frags = ["10 0 0 1", "192 168 1 20", "172 16 0 5", "1 2 3 4", "0 0 24 24", "100 102 55 50",
+                     "10\u{A0}0\u{A0}0\u{A0}1", "10\u{202F}0\u{202F}0\u{202F}1", "10\u{B7}0\u{B7}0\u{B7}1",
+                     "fe80::1", "2001:db8::1", "2001:db8: 85a3::1", "fe80 :: 1", "::ffff:192.168.1.10",
+                     "10.0.0.1", "1.5", "0.10", "1", "20", "100", "255", "5", "443", "12:34:56", "note",
+                     " : ", " :: ", ":", "::", " ", " ", "\u{A0}", "\u{202F}", ", ", ".", ". ", "..", "x."]
+        var state: UInt64 = 0x727
+        func next(_ n: Int) -> Int {
+            state ^= state << 13; state ^= state >> 7; state ^= state << 17
+            return Int(state % UInt64(n))
+        }
+        return (0..<count).map { _ in
+            var s = ""
+            for _ in 0..<(2 + next(8)) { s += frags[next(frags.count)] }
+            return s
+        }
+    }
+
+    /// Every golden case input, assembled, whole and line by line.
+    static func goldenLines() throws -> [String] {
+        let root = try XCTUnwrap(Bundle.module.url(forResource: "Golden", withExtension: nil))
+        let dir = root.appendingPathComponent("cases")
+        var out: [String] = []
+        for name in try FileManager.default.contentsOfDirectory(atPath: dir.path).filter({ $0.hasSuffix(".txt") }).sorted() {
+            let text = GoldenTests.assemble(try String(contentsOf: dir.appendingPathComponent(name), encoding: .utf8))
+            out.append(text)
+            out += text.components(separatedBy: "\n")
+        }
+        return out
+    }
+
+    /// Swift: true when `live` shows no text `main` hid: `live`'s literal pieces, in order, match
+    /// `main` with each token in `live` standing for one or more characters.
+    static func hidesAtLeast(_ live: String, _ main: String, token: NSRegularExpression) throws -> Bool {
+        if live == main { return true }
+        let nb = live as NSString
+        var pattern = "^", last = 0
+        for t in token.matches(in: live, range: NSRange(location: 0, length: nb.length)) {
+            pattern += NSRegularExpression.escapedPattern(for: nb.substring(with: NSRange(location: last, length: t.range.location - last))) + "(.+?)"
+            last = NSMaxRange(t.range)
+        }
+        pattern += NSRegularExpression.escapedPattern(for: nb.substring(from: last)) + "$"
+        let re = try NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators])
+        return re.firstMatch(in: main, range: NSRange(location: 0, length: (main as NSString).length)) != nil
+    }
+
+    /// The swap above reached what it had to: main's list has one spaced IPV4 rule, at the end,
+    /// and the live list still reads spaced quads.
+    func testMainRulesAreMainsShape() {
+        XCTAssertEqual(Self.mainRules.filter { $0.pattern == Self.mainSpacedQuad }.count, 1)
+        XCTAssertEqual(Self.mainRules.last?.pattern, Self.mainSpacedQuad)
+        XCTAssertFalse(Rule.builtin.filter(Self.isSpacedIPv4).isEmpty)
+        XCTAssertEqual(Self.mainRules.filter { $0.lateMatcher != nil && $0.name == "IPV6" }.count, 1)
+        // Main's rules redact main's way: the CHE-727 card cases stay in the clear there.
+        let main = Redactor(rules: Self.mainRules)
+        XCTAssertEqual(main.redact("10 0 0 1.").text, "10 0 0 1.")
+        XCTAssertEqual(main.redact("fe80::1 : 10 0 0 1.").text, "[IPV6] 0 0 1.")
+        XCTAssertEqual(main.redact(".10 0 0 1 : fe80::1").text, ".10 0 0 [IPV6]")
+    }
+
+    func testNothingHidesLessThanMain() throws {
+        let live = Redactor(), main = Redactor(rules: Self.mainRules)
+        let token = try NSRegularExpression(pattern: #"\[[A-Z0-9_]+\]"#)
+        let generated = Self.generatedLines() + Self.seededLines(5000), golden = try Self.goldenLines()
+        var lines = 0, skipped = 0, widened = 0, losses = 0
+        for s in golden + generated {
+            if token.firstMatch(in: s, range: NSRange(location: 0, length: (s as NSString).length)) != nil {
+                skipped += 1; continue
+            }
+            lines += 1
+            let a = main.redact(s).text, b = live.redact(s).text
+            if a != b { widened += 1 }
+            if try !Self.hidesAtLeast(b, a, token: token) {
+                losses += 1
+                if losses <= 10 {
+                    XCTFail("the live output shows text main hid\n in:   \(s.debugDescription)\n main: \(a.debugDescription)\n live: \(b.debugDescription)")
+                }
+            }
+        }
+        print("spaced quad differential: \(lines) lines (\(golden.count) golden, \(generated.count) generated), \(skipped) skipped for a token shape, \(widened) widened, \(losses) losses")
+        XCTAssertEqual(losses, 0)
+        XCTAssertGreaterThan(lines, 10_000, "the corpus went missing")
+        XCTAssertGreaterThan(widened, 500, "too few lines where the live rules changed anything: the run proves nothing")
+    }
+}
