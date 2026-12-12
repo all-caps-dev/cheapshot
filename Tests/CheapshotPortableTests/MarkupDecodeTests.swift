@@ -1091,6 +1091,19 @@ final class MarkupDecodeTests: XCTestCase {
             // A group the file never closes.
             assertNoKey("{\\rtf1\\ansi AKIA}{\\*\\bkmkstart a}IOSFODNN{\\\(word) 7EXAMPLE{\\info x\\par}", .rtf, keys: 1, leak: "IOSFODNN")
         }
+        // Differential fuzz of this change: the old reading glued a short Cookie value to the
+        // text after it and masked the line; the new one sets the variant group apart, and the
+        // value alone is too short to mask. The word check skips words under four characters, so
+        // the old reading must win here too.
+        let key = "A{\\b KIAIOSF" + Self.body + "}"
+        for (src, leak) in [
+            ("{\\rtf1 the \\b0 Token {\\footer h}\\b0 Cookie: a=b\n{\\ftnsep }\\b0 \(key)key: }", "a=b"),
+            ("{\\rtf1 {\\*\\comment h}\nCookie: x=1; y=2\nid={\\ftnsepc Cookie:d=Cookie: }\(key)\r\n}", "y=2"),
+        ] {
+            let r = Redactor().redactMarkup(src, format: .rtf)
+            XCTAssertFalse(r.text.contains(leak), "\(src) -> \(r.text)")
+            XCTAssertFalse(r.text.contains(Self.body), "\(src) -> \(r.text)")
+        }
     }
 
     /// Nothing hidden reads exactly as before: footnote and comment text with formatting inside,

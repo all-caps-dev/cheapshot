@@ -1172,10 +1172,19 @@ extension Redactor {
             let plain = plainRun.redactRTF(input, variants: false)
             let read = redactRTF(input, variants: true)
             guard read.text != plain.text else { return read }
-            let showsNothingNew = Self.maskCheck(before: [plain.text, MarkupDecode.rtfText(plain.text, variants: false),
-                                                          MarkupDecode.rtfText(plain.text, separated: true, variants: false)])
+            let before = [plain.text, MarkupDecode.rtfText(plain.text, variants: false),
+                          MarkupDecode.rtfText(plain.text, separated: true, variants: false)]
+            let showsNothingNew = Self.maskCheck(before: before)
             let texts = [read.text, MarkupDecode.rtfText(read.text), MarkupDecode.rtfText(read.text, separated: true)]
-            return showsNothingNew(texts).allSatisfy { $0 } ? read : plain
+            // The word check reads words of four or more characters; a shorter one the new reading
+            // shows must be a word the old one shows too, so a short value the old reading masked
+            // with the text it was glued to (`Cookie: a=[SECRET]`) never comes out (differential
+            // fuzz of this change).
+            let shortWords = Set(before.flatMap { Self.unmaskedRuns($0) })
+            let showsNoShortWord = texts.allSatisfy {
+                Self.unmaskedRuns($0).allSatisfy { $0.unicodeScalars.count >= 4 || shortWords.contains($0) }
+            }
+            return showsNoShortWord && showsNothingNew(texts).allSatisfy { $0 } ? read : plain
         }
         let pass = redactMarkupViews(input, format: format)
         // The result is read with its references decoded: the split views write a run back escaped
