@@ -13,7 +13,9 @@ Scope: `Sources/CheapshotCore/OCR/VisionGate.swift` (the gate and `ReadBudget`),
 watchdog and a 120 s Claude Code hook timeout. `cheapshot warm` reads only bytes compiled into the
 binary, under a 60 s budget, so it can never touch a user's image. The Read hook waits at most 20 s
 for a running warm-up. The gate abandons a request that ignores cancel and then refuses every new
-one until it returns.
+one until it returns. (Changed by CHE-815, 2026-12-12: the gate now refuses only after two
+abandoned requests in a row, or with four abandoned requests still running; see the edge case
+below.)
 
 ## Purpose
 
@@ -96,6 +98,13 @@ one until it returns.
   (`VisionGate.swift:46-48`), which the tests check returns in under 2 s and starts nothing
   (`VisionGateTests.swift:111-127`). The refusal clears itself when the abandoned request returns
   (`VisionGate.swift:55-59`; `VisionGateTests.swift:105-107`).
+  Changed by CHE-815 (2026-12-12; line numbers above are from `e5a2ec19`): one abandoned request no
+  longer refuses the next. The gate refuses (`VisionGate.refusing`) only after `wedgeRun` (2)
+  abandons in a row with one still out, or with `stuckCap` (4) abandoned requests still running.
+  An answer in time resets the run, and so does the last abandoned request returning. The refusal
+  keeps the "an earlier request never returned, so no new one was started" wording the Read hook
+  matches, with the reason in brackets after it, and is still a timeout. The test helpers wait on
+  `refusing`, not `stuck`. Pinned in `VisionGateTests` (tests 5 to 5e and 7).
 - **A request that stops when cancelled.** It is cancelled once, the read fails with the "stopped
   when cancelled" message, and it does not count as stuck (`VisionGate.swift:70-74`;
   `VisionGateTests.swift:72-89`). A request that ignores cancel gets the "did not stop" message and
