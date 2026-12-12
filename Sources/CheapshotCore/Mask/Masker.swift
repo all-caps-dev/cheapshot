@@ -1085,12 +1085,10 @@ public enum Masker {
         // CHE-817: counted the way the text output counts, row hits included (CHE-816).
         let checkedReport = Pipeline.redactRows(checked.lines, alternates: checked.alternates, with: .redact(redactor))
         var report = checkedReport.report
-        if banded {
-            let mainRedacted = Pipeline.redactRows(mainShown, with: .redact(redactor))
-            if Pipeline.bandsShow(main: mainShown, mainRedacted: mainRedacted.text, banded: checked.lines,
-                                  bandedRedacted: checkedReport.text, redaction: .redact(redactor)) {
-                report = mainRedacted.report
-            }
+        // Main's page is redacted with the banded read's alternates too, as the text path does.
+        if banded, let flip = Pipeline.guardFlip(main: mainShown, alternates: checked.alternates, banded: checked.lines,
+                                                 bandedRedacted: checkedReport.text, redaction: .redact(redactor)) {
+            report = flip.report
         }
 
         // CHE-64: every line any read has seen (the first page, then each round's passes).

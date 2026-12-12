@@ -102,6 +102,49 @@ final class MaskRowSplitTests: XCTestCase {
         XCTAssertEqual(result.report.counts, ["SECRET": 1])
     }
 
+    /// On a banded image whose text path guard flips to main's page, mask counts main's page with
+    /// the banded read's alternates, as `Pipeline.guardFlip` does: main reads `export` and the
+    /// value apart (the key only in an alternate), and a main-only hit forces the flip
+    /// (the fixture of BandsTextPathTests.testGuardFlipKeepsAlternatesHiding).
+    func testABandedFlipCountsTheAlternatesAsTheTextOutputDoes() throws {
+        let height = 3 * Bands.height
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: 600, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                          space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: 600, height: height))
+        let image = try XCTUnwrap(ctx.makeImage())
+        let keyed = L("export API_KEY=", 40, 220), value = L(Self.apiValue, 270, 120)
+        let export = L("export", 40, 120, y: 409), joined = L("API_KEY=" + Self.apiValue, 170, 220, y: 407)
+        let tops = Bands.plan(height: height)
+        let merged = Bands.merge(whole: [], bands: zip(tops, [[keyed, value], [export, joined]]).map { ($0, $1) },
+                                 imageHeight: height)
+        XCTAssertFalse(merged.alternates.isEmpty, "fixture: the merge sets a reading aside")
+        let banded = Layout.render(merged.lines)
+        let mainLines = [L("export", 40, 120), value, L("password: " + Self.password + Self.password, 40, 300, y: 700)]
+        let main = Layout.render(mainLines)
+        var checked = OCR.CheckedLayout(lines: banded, retried: false, screenshotLike: true, thin: false)
+        checked.alternates = merged.alternates
+        let redaction = Pipeline.Redaction.redact(Redactor())
+        let bandedOut = Pipeline.redactRows(banded, alternates: merged.alternates, with: redaction)
+        let flip = try XCTUnwrap(Pipeline.guardFlip(main: main, alternates: merged.alternates, banded: banded,
+                                                    bandedRedacted: bandedOut.text, redaction: redaction),
+                                 "fixture: the main-only hit forces the guard to emit main's page")
+        let ocr = Masker.OCRSource(
+            checked: { _, _ in checked },
+            layout: { _ in main }, plain: { _, _ in mainLines },
+            bandedLayout: { _ in banded },
+            bandedPlain: { img, _ in OCRResult(lines: merged.lines, width: img.width, height: img.height,
+                                               alternates: merged.alternates) },
+            floor: { _, _ in [] }, mainFloor: { _, _ in main })
+        let result = try Masker.mask(image, redactor: Redactor(), minConfidence: 0.3, ocr: ocr)
+        XCTAssertEqual(result.report.counts, flip.report.counts)
+        // Without the alternates main's page counts the password line alone: the case this pins.
+        XCTAssertNotEqual(Pipeline.redactRows(main, with: redaction).report.counts, flip.report.counts)
+        let paint = result.boxes.map { Masker.painted($0.rect, width: image.width, height: image.height) }
+        XCTAssertTrue(Masker.coveredByPaint(value.bbox, painted: paint), "\(result.boxes)")
+    }
+
     /// Fable F1 and F3: the page lines in merge order (key first, rows below, a band-added box
     /// last), and a faint box next to the alternate. Both halves are painted.
     func testAnAlternateInMergeOrderOrBesideAFaintBoxIsStillPainted() {
