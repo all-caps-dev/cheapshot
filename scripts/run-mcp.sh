@@ -23,9 +23,10 @@ set -f
 
 prog=${0##*/}
 
-# One line on stderr, then exit.
+# One line on stderr, then exit. Every unprintable byte in the message, a newline in the pin
+# included, becomes '?', so the message stays one line.
 die() {
-  printf '%s: %s\n' "$prog" "$1" >&2
+  printf '%s: %s\n' "$prog" "$(printf '%s' "$1" | tr -c '[:print:]' '?')" >&2
   exit "$2"
 }
 

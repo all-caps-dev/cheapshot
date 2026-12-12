@@ -13,15 +13,23 @@
 set -u
 # Network fence (Opus review fix): if a launcher under test (the red run) resolves the real npx
 # instead of the fake, npm stays offline and its registry points at a closed local port, so
-# nothing is downloaded or run from the network.
+# nothing is downloaded or run from the network. npm reads npm_config_* case-insensitively, so the
+# uppercase forms are unset first or an inherited one could win (Neon review fix).
+unset NPM_CONFIG_OFFLINE NPM_CONFIG_REGISTRY NPM_CONFIG_CACHE NPM_CONFIG_UPDATE_NOTIFIER
 npm_config_offline=true; export npm_config_offline
 npm_config_registry=http://127.0.0.1:9/; export npm_config_registry
+npm_config_update_notifier=false; export npm_config_update_notifier
 root=$(cd "$(dirname "$0")/.." && pwd)
 target=${CHEAPSHOT_TEST_RUN_MCP:-$root/scripts/run-mcp.sh}
 
-work=$(mktemp -d)
+# Stop here if no temp folder could be made, so nothing below writes under / (Neon review fix).
+work=$(mktemp -d) || exit 1
+[ -n "$work" ] && [ -d "$work" ] || exit 1
 # Remove the temp tree on every exit; the guard stops an empty $work from reaching rm.
 trap 'rm -rf "${work:?}"' EXIT
+# An empty npm cache inside the temp tree, so an offline real npx cannot run a cached
+# cheapshot-mcp from ~/.npm either (Neon review fix).
+npm_config_cache=$work/npm-cache; export npm_config_cache
 # dash (/bin/sh on Ubuntu) skips the EXIT trap when a signal kills it; turn signals into an exit.
 trap 'exit 129' HUP
 trap 'exit 130' INT
@@ -176,6 +184,8 @@ refuse "empty version" cheapshot-mcp@
 refuse "other package" other-mcp@0.1.7
 refuse "unpinned package" cheapshot@0.1.7
 refuse "bare version" 0.1.7
+# A pin holding a newline must still give one stderr line (Neon review fix).
+refuse "newline in pin" "$(printf 'cheapshot-mcp@0.1.7\nextra')"
 
 # Acceptance 3: a valid pin runs the fake with argv "-y <pin>", the prepend folder first on PATH,
 # the rest of PATH after it in its original order, stdin passed through untouched, and stdout and
@@ -227,7 +237,7 @@ if [ ! -x /usr/local/bin/npx ]; then
   check "unset prepend exits 0 (usr-local absent)" 0 "$?"
   check "unset prepend adds the absent default folder" "/usr/local/bin:$fake:/opt/homebrew/bin:/usr/bin:/bin" "$(cat "$work/path")"
 else
-  printf 'ok: unset prepend adds the absent default folder (skipped: a real npx in /usr/local/bin would win)\n'
+  printf 'SKIP: unset prepend adds the absent default folder (a real npx in /usr/local/bin would win)\n'
 fi
 
 # An empty CHEAPSHOT_MCP_PATH_PREPEND takes the same default.
@@ -236,7 +246,7 @@ if [ ! -x /usr/local/bin/npx ]; then
   check "empty prepend exits 0" 0 "$?"
   check "empty prepend takes the default" "/usr/local/bin:$fake:/opt/homebrew/bin:/usr/bin:/bin" "$(cat "$work/path")"
 else
-  printf 'ok: empty prepend takes the default (skipped: a real npx in /usr/local/bin would win)\n'
+  printf 'SKIP: empty prepend takes the default (a real npx in /usr/local/bin would win)\n'
 fi
 
 # Unset with /opt/homebrew/bin absent: that default folder leads PATH too.
@@ -245,7 +255,17 @@ if [ ! -x /opt/homebrew/bin/npx ]; then
   check "unset prepend exits 0 (homebrew absent)" 0 "$?"
   check "unset prepend adds the other absent default folder" "/opt/homebrew/bin:$fake:/usr/local/bin:/usr/bin:/bin" "$(cat "$work/path")"
 else
-  printf 'ok: unset prepend adds the other absent default folder (skipped: a real npx in /opt/homebrew/bin would win)\n'
+  printf 'SKIP: unset prepend adds the other absent default folder (a real npx in /opt/homebrew/bin would win)\n'
+fi
+
+# Unset with both default folders absent: both lead PATH in the default order, /opt/homebrew/bin
+# first (Neon review fix). Runs only where neither default folder holds a real npx.
+if [ ! -x /opt/homebrew/bin/npx ] && [ ! -x /usr/local/bin/npx ]; then
+  run "$fake:/usr/bin:/bin" UNSET "" cheapshot-mcp@0.1.7
+  check "unset prepend exits 0 (both absent)" 0 "$?"
+  check "unset prepend adds both default folders in order" "/opt/homebrew/bin:/usr/local/bin:$fake:/usr/bin:/bin" "$(cat "$work/path")"
+else
+  printf 'SKIP: unset prepend adds both default folders in order (a real npx in a default folder would win)\n'
 fi
 
 # Acceptance 4: no npx on the final PATH prints one stderr line naming `brew install node` and
