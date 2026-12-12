@@ -42,7 +42,9 @@ A run whose default `rules.json` had an unknown top-level key, such as a
 misspelt `rules` that drops every custom rule, adds `rules_ignored_keys`, the
 number of keys that were ignored. It is a count, never the key names, and
 `--json` carries the same count as `ignored_keys` in its `rules` key. A run
-with no ignored key has no `rules_ignored_keys` key.
+with no ignored key has no `rules_ignored_keys` key. A `masked` line (below)
+carries it too when the copy it stands for was masked while the default
+`rules.json` had an ignored key.
 
 The Claude Code hook also writes a zero-token line each time it lets
 the pixels through, with `mode` set to `passthrough` and a reason, never a path:

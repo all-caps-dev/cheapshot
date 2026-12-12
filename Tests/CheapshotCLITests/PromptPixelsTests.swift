@@ -435,6 +435,47 @@ final class PromptPixelsTests: XCTestCase {
         XCTAssertEqual(weakened.ruleNames, [all], "the rules file switched nothing off for the masker")
     }
 
+    /// CHE-821: a default rules file with a misspelt `rules` key masks with the built-in rules
+    /// only. That is said in the person's notice (the key escaped to ASCII, so it stays one line),
+    /// carried in the ticket, and put on the `masked` ledger line the redeem writes as
+    /// `rules_ignored_keys`. The model's context says nothing about the rules file.
+    func testMisspeltRulesKeyIsMarkedInTheNoticeTicketAndMaskedLine() async throws {
+        let shot = try realPNG("real.png")
+        try Data(#"{"version": 2, "Rules": [{"name": "acme", "pattern": "acme-[0-9]{6}"}], "x\u2028y": 1}"#.utf8)
+            .write(to: tmp.appendingPathComponent("rules.json"))
+        let r = try realMaskerRun("#pixels \(shot)")
+        XCTAssertEqual(r.run.code, 0, r.run.err)
+        let object = try json(r.run.out)
+        XCTAssertEqual(try images(object).map { $0["status"] as? String }, ["masked"], r.run.err)
+        let notice = try XCTUnwrap(object["notice"] as? String)
+        XCTAssertTrue(notice.contains(#"cheapshot #pixels: custom rules may be missing: rules file keys "Rules", "x\u{2028}y" were ignored"#), notice)
+        XCTAssertFalse(notice.contains("\u{2028}"), "the key is escaped, so the notice keeps its lines")
+        let context = try XCTUnwrap(object["context"] as? String)
+        XCTAssertFalse(context.contains("rules"), "the model is not told about the rules file: \(context)")
+
+        let redeemed = await cli(["mask", "--redeem", shot, "--via", "read_hook"])
+        XCTAssertEqual(redeemed.code, 0, redeemed.err)
+        let lines = try ledgerLines()
+        XCTAssertEqual(lines.count, 1)
+        XCTAssertEqual(lines[0]["passthrough_reason"] as? String, "masked")
+        XCTAssertEqual(lines[0]["rules_ignored_keys"] as? Int, 2)
+    }
+
+    /// A clean rules file adds nothing: no notice line and no `rules_ignored_keys` on the line.
+    func testCleanRulesFileLeavesNoMark() async throws {
+        let shot = try realPNG("real.png")
+        try Data(#"{"version": 2, "rules": [{"name": "acme", "pattern": "acme-[0-9]{6}"}]}"#.utf8)
+            .write(to: tmp.appendingPathComponent("rules.json"))
+        let r = try realMaskerRun("#pixels \(shot)")
+        XCTAssertEqual(r.run.code, 0, r.run.err)
+        let notice = try XCTUnwrap(try json(r.run.out)["notice"] as? String)
+        XCTAssertFalse(notice.contains("custom rules may be missing"), notice)
+        _ = await cli(["mask", "--redeem", shot])
+        let lines = try ledgerLines()
+        XCTAssertEqual(lines.count, 1)
+        XCTAssertNil(lines[0]["rules_ignored_keys"])
+    }
+
     /// A rules file that cannot be loaded fails every image, and the run still prints its JSON
     /// and exits 0 (a hook must never be blocked by it).
     func testBrokenRulesFileFailsEveryImageWithExitZero() throws {
