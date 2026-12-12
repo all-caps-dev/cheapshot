@@ -11,7 +11,14 @@
 // The check is the one testSpacedQuadLateHitsNeverShowWhatTheyHid uses: the live output's
 // literal text, in order, must match main's output with each live token standing for one or more
 // characters. Sound only when the input holds no token shape (`[NAME]`); lines that do are
-// skipped and counted. Synthetic addresses only (RFC 1918, documentation and link-local ranges).
+// skipped and counted. Synthetic addresses only: RFC 1918, documentation (RFC 5737) and link-local
+// ranges, plus 100 102 55 50 from the shared CGNAT space (100.64.0.0/10, RFC 6598), and shapes
+// that are no one's address (1 2 3 4, a netmask, a viewBox).
+//
+// Runtime: about 10 s on the mini (9.7 s measured 2026-12-12 for testNothingHidesLessThanMain, which
+// redacts 37,130 lines twice). It stays in scripts/test-floors/redaction/ with the other portable
+// suites (RedactorTests takes about 28 s there); scripts/test-floors/slow/ is for the
+// multi-minute suites that each get a test-slow CI job.
 import XCTest
 @testable import CheapshotPortable
 
@@ -141,6 +148,19 @@ final class SpacedQuadDifferentialTests: XCTestCase {
         XCTAssertEqual(main.redact("10 0 0 1.").text, "10 0 0 1.")
         XCTAssertEqual(main.redact("fe80::1 : 10 0 0 1.").text, "[IPV6] 0 0 1.")
         XCTAssertEqual(main.redact(".10 0 0 1 : fe80::1").text, ".10 0 0 [IPV6]")
+        // And main hides what main hid: a plain spaced quad, a quad beside an IPv6 on either side,
+        // the second-number reading of a run of five after a dot or a no-break space, and middle
+        // dots. Without these the swap could drop main's quad and the differential would pass empty.
+        for (input, want) in [
+            ("host 10 0 0 1 up", "host [IPV4] up"),
+            ("10 0 0 1 : fe80::1", "[IPV6]"),
+            ("fe80::1 : 10 0 0 1", "[IPV6]"),
+            (".10 20 30 40 50", ".10 [IPV4]"),
+            ("1\u{A0}10 20 30 40", "1\u{A0}[IPV4]"),
+            ("10\u{B7}0\u{B7}0\u{B7}1", "[IPV4]"),
+        ] {
+            XCTAssertEqual(main.redact(input).text, want, input.debugDescription)
+        }
     }
 
     func testNothingHidesLessThanMain() throws {
