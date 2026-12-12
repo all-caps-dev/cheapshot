@@ -1125,6 +1125,22 @@ final class MarkupDecodeTests: XCTestCase {
         }
     }
 
+    /// Neon review of CHE-498, N1-1: a file with no variant word must read exactly as main, even
+    /// when a mask makes one. A custom rule that takes the letters after `\headerr` leaves
+    /// `\headerr[CUSTOM]`, which the new reading would take as a destination; its mark then let
+    /// the Cookie mask stop the bookmark view, and the key main masks showed.
+    func testRTFVariantWordAMaskMakesReadsAsMain() {
+        let src = "{\\rtf1\\ansi AKIAIOSF" + "ODNN7{\\*\\bkmkend _GoBack}EXAMPLE\\par {\\headerrSECRETVAL Cookie:d=Cookie: }x\\par}"
+        XCTAssertFalse(MarkupDecode.hasWordVariants(src))
+        let r = Redactor(customRules: [Rule(name: "MY.RULE", pattern: "SECRETVAL")])
+        var old = r
+        old.ledger = Redactor.PlaceholderLedger(input: src, format: .rtf, variants: false)
+        let main = old.redactRTF(src, variants: false)
+        let got = r.redactMarkup(src, format: .rtf)
+        XCTAssertFalse(got.text.contains("EXAMPLE"), got.text)
+        XCTAssertEqual(got.text, main.text)
+    }
+
     /// Nothing hidden reads exactly as before: footnote and comment text with formatting inside,
     /// and no key, leave the output unchanged.
     func testRTFFootnoteAndCommentWithoutAKeyStayUnchanged() {

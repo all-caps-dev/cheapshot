@@ -1166,13 +1166,17 @@ extension Redactor {
             // destinations, is used only when that old reading masked nothing: then the old output
             // is the input itself, so the new one cannot show anything the old one hid. Where the
             // old reading masked anything, its output stands exactly as before. A mask that runs
-            // across a variant group's mark can stop the reader views (a first fix on #216, reverted there), and
-            // picking the new reading per file on a word check let short values and glued words
-            // out (reviews of an earlier draft), so this narrow rule never masks less than the old reading.
+            // across a variant group's mark can stop the reader views (a first fix on #216,
+            // reverted there), and picking the new reading per file on a word check let short
+            // values and glued words out (reviews of an earlier draft), so this narrow rule never
+            // masks less than the old reading. A file with no variant word is read the old way
+            // too: a mask can make one (a custom rule that takes `SECRETVAL` from
+            // `\headerrSECRETVAL` leaves `\headerr[CUSTOM]`), and the new reading would then set
+            // a mark there (Neon review).
             // Known miss (pinned in RedactionGapTests): a file where the old reading masks
             // something else still shows a key split inside a variant group, as before CHE-498.
             // Each reading has its own ledger, so the old one runs exactly as it did.
-            guard MarkupDecode.hasWordVariants(input) else { return redactRTF(input, variants: true) }
+            guard MarkupDecode.hasWordVariants(input) else { return redactRTF(input, variants: false) }
             var plainRun = self
             plainRun.ledger = PlaceholderLedger(input: input, format: format, variants: false)
             let plain = plainRun.redactRTF(input, variants: false)
