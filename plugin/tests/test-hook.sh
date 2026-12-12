@@ -441,6 +441,23 @@ if command -v chflags >/dev/null 2>&1; then
   f=$(input "$orig" | run_hook 2>/dev/null | jq -r '.hookSpecificOutput.updatedInput.file_path // empty')
   [ "$(cat "$f" 2>/dev/null)" = stripped ] && pass "failed rewrite: the next Read still gets the copy" || fail "failed rewrite: next Read ($f)"
 fi
+# A hook killed by a signal while it holds the lock releases it (PR #303 review: dash runs no EXIT
+# trap on a signal by itself). A slow shasum keeps the hook inside the locked rewrite.
+fresh
+now=$(date +%s)
+mkdir -p "$T/slowbin"
+printf '#!/bin/sh\nsleep 3\nexec /usr/bin/shasum "$@"\n' > "$T/slowbin/shasum"; chmod +x "$T/slowbin/shasum"
+orig="$TMPDIR/IMG_0003.jpg"; printf 'original' > "$orig"
+mkdir -p "$TMPDIR/cheapshot-allowed"; c="$TMPDIR/cheapshot-allowed/IMG_0003-allowed.png"; printf 'stripped' > "$c"
+printf '%s\t%s\t%s\t%s\n' "$((now + 200))" "$orig" "$(/usr/bin/shasum -a 256 "$c" | cut -d' ' -f1)" "$c" > "$TMPDIR/cheapshot-allow"
+input "$orig" > "$T/sig-in.json"
+PATH="$T/slowbin:$fake:$PATH" ${HOOK_SH:-sh} "$hook" < "$T/sig-in.json" > /dev/null 2>&1 &
+hp=$!
+i=0; while [ ! -d "$TMPDIR/cheapshot-allow.lock" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+[ -d "$TMPDIR/cheapshot-allow.lock" ] && pass "signal: the hook holds the lock in the slow rewrite" || fail "signal: the hook never took the lock"
+kill -TERM "$hp" 2>/dev/null
+wait "$hp" 2>/dev/null
+[ ! -e "$TMPDIR/cheapshot-allow.lock" ] && pass "signal: a hook killed by SIGTERM releases the lock" || fail "signal: SIGTERM left the lock behind"
 # A holder that lets go inside the wait: the hook takes the lock then and uses the entry.
 fresh
 now=$(date +%s)

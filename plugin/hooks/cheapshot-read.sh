@@ -627,6 +627,9 @@ errf=$(mktemp "$tmp/cheapshot-err.XXXXXX") || errf=/dev/null
 locked=0
 allow_lock=/dev/null
 trap '[ "$errf" = /dev/null ] || rm -f "$errf"; [ "$locked" = 1 ] && rmdir "$allow_lock" 2>/dev/null; :' EXIT
+# dash runs no EXIT trap when a signal kills it, so a cancelled Read would leave the lock for 3
+# minutes (PR #303 review): a signal exits through the EXIT trap instead, with the usual 128+n.
+trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 
 # CHE-240: " Its error: <line>." for the user message of a failed image read, so a fast failure (an
 # exit 1 in 0.3 s) is not silent through the hook: the binary's stderr was caught in $errf but never
@@ -832,8 +835,13 @@ mask_ok_jq='
 # time, which need not be the binary that wrote the entry (an absolute-path or stale dev build,
 # or an upgrade inside the entry's 5-minute life). Closing that needs the binary to record its
 # version in the mask entry.
+# Asked once per hook and kept: the answer cannot change while the hook runs (PR #303 review).
+mask_ok=""
 mask_binary_ok() {
-  [ "$(bounded cheapshot --version 2>/dev/null | head -n 1 | jq -Rr '{version: .}' 2>/dev/null | jq -r "$mask_ok_jq" 2>/dev/null)" = 1 ]
+  if [ -z "$mask_ok" ]; then
+    if [ "$(bounded cheapshot --version 2>/dev/null | head -n 1 | jq -Rr '{version: .}' 2>/dev/null | jq -r "$mask_ok_jq" 2>/dev/null)" = 1 ]; then mask_ok=1; else mask_ok=0; fi
+  fi
+  [ "$mask_ok" = 1 ]
 }
 oldmask=0
 mask_note=""
@@ -848,8 +856,17 @@ allow="$tmp/cheapshot-allow"
 # removes a stale lock, after checking the age again, so two processes that both saw the same stale
 # lock cannot remove each other's fresh one and both hold it (Runner.acquireAllowLock does the same).
 # A break lock is held for one find; one left by a crash in that instant is cleared after 3 minutes.
+# Known limit (PR #303 review): clearing a stale break lock is itself a find then rmdir, so two
+# processes that both find one can both take it. That needs a crash inside that instant first, then
+# two clearers at once; renaming it away first would not help, as a rename is also by path.
 # A hook that cannot take the lock in 5 s skips the allow file, so the Read gets the normal redacted
 # handling: busy fails closed, and the entry stays for a retry.
+# `cheapshot --version` can take seconds on a cold binary, so it is asked before the lock whenever
+# the file holds a hashed entry with no copy (the only kind that needs it), not while other
+# cheapshots wait on the lock (PR #303 review). A line read here decides nothing else.
+if [ -f "$allow" ] && awk -F '\t' 'NF == 3 && $3 != "" { f = 1 } END { exit !f }' "$allow" 2>/dev/null; then
+  mask_binary_ok
+fi
 if [ -f "$allow" ]; then
   allow_lock="$allow.lock"
   find "$tmp" -maxdepth 1 -type d -name 'cheapshot-allow.lock.break' -mmin +3 -exec rmdir {} + 2>/dev/null

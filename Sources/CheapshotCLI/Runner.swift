@@ -382,7 +382,10 @@ public enum CLI {
             let code = errno
             guard code == EEXIST else { return .failed(String(cString: strerror(code))) }
             // A break lock is held for one check and rmdir; one left by a crash in that instant
-            // is cleared after the same three minutes.
+            // is cleared after the same three minutes. Known limit (PR #303 review): that clear is
+            // itself a check then rmdir, so two processes that both see a stale break lock can both
+            // take it. It needs a crash inside that instant first, then two clearers at once; a
+            // rename to a unique name first would not close it, as the rename is also by path.
             if isStaleDirectory(breaker) { rmdir(breaker) }
             if isStaleDirectory(lock), mkdir(breaker, 0o700) == 0 {
                 let removed = isStaleDirectory(lock) && rmdir(lock) == 0
