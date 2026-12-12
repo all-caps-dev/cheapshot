@@ -39,7 +39,7 @@ The Codex config was checked against Codex rust-v0.175.0 source on 2026-12-09 an
 
 | Surface | Install step | Status |
 |---|---|---|
-| CLI | Install the agy plugin from PR #274 once it lands (base main has no `agy-plugin` folder yet). The plugin ran live on agy 1.5.28: the hook fired, images came back as text and the MCP tools ran. Two fixes from that run are not yet confirmed live: an empty object read as deny, and a `SessionStart` reply that panicked. | confirmed |
+| CLI | Install the agy plugin from PR #274 once it lands (base main has no `agy-plugin` folder yet). The plugin ran live on agy 1.5.28: the hook fired, images came back as text and the MCP tools ran. Two fixes from that run are not yet confirmed live: an empty object read as deny, and a `SessionStart` reply that panicked. Unconfirmed until #274 lands and CHE-800 reruns it with both fixes. | unconfirmed |
 | Desktop app | The same plugin in the Antigravity desktop app. Whether a thin PATH breaks a bare `npx` there is unproven. | unconfirmed |
 | T3 Code | T3 gives Antigravity its own home at `~/.t3/userdata/providers/antigravity/<id>/config/`. Bridge `~/.gemini/config/plugins` in through `plugins.json` there, or install into the provider's own `config/plugins/` directory. Whether plugin hooks load in ACP mode is unknown. | unconfirmed |
 
