@@ -10,9 +10,15 @@
 #
 #   agy:   each providers/antigravity/<id>/config/plugins.json this would write or
 #          extend with entries: [{"path": "~/.gemini/config/plugins"}]
-#   codex: the default instance's home (~/.codex), then each
-#          providers/codex/<id>/shadow found; whether config is read from a shadow
-#          home is checked live first (CHE-797), so nothing is installed into it yet.
+#   codex: the default instance's home (~/.codex), then the shadow home of each
+#          other instance folder under providers/codex/ (a folder named codex is the
+#          default instance and is skipped). T3 makes shadow/ when the instance first
+#          runs, so a missing one is said to be not created yet. Whether config is read
+#          from a shadow home is checked live first (CHE-797), so nothing is installed
+#          into it yet.
+#
+# Exit codes: 0 plan printed; 1 agy found no provider folders, or a provider folder
+# could not be read; 2 usage; 3 --apply refused.
 #
 # --apply is refused until the live T3 check confirms the paths (CHE-800 agy,
 # CHE-797 Codex).
@@ -64,6 +70,21 @@ case "$host" in
   *) usage ;;
 esac
 [ -d "$t3home" ] || usage
+# Drop trailing slashes so paths print without "//"; "/" itself stays, and joins as
+# "" so it gives /providers, not //providers.
+while [ "$t3home" != "/" ] && [ "${t3home%/}" != "$t3home" ]; do
+  t3home=${t3home%/}
+done
+t3root=${t3home%/}
+
+# check_readable <dir>: an existing provider folder that cannot be listed would look
+# empty to the glob below, so fail on it instead of printing a short plan.
+check_readable() {
+  if [ -d "$1" ] && { [ ! -r "$1" ] || [ ! -x "$1" ]; }; then
+    printf '%s\n' "cannot read $1: check its permissions" >&2
+    exit 1
+  fi
+}
 
 if [ "$apply" -eq 1 ]; then
   echo "--apply is not built yet: it waits on the live T3 check (CHE-800 agy, CHE-797 Codex); nothing written."
@@ -72,7 +93,8 @@ fi
 
 case "$host" in
   agy)
-    base="$t3home/providers/antigravity"
+    base="$t3root/providers/antigravity"
+    check_readable "$base"
     found=0
     if [ -d "$base" ]; then
       for d in "$base"/*/; do
@@ -92,15 +114,22 @@ case "$host" in
     fi
     ;;
   codex)
+    base="$t3root/providers/codex"
+    check_readable "$base"
     # The default instance needs no folder here, so codex always has a plan and exits 0.
     printf '%s\n' "codex: the default instance (id codex) reads ~/.codex, or the home path T3 is given for it; install there as for the CLI"
-    base="$t3home/providers/codex"
     if [ -d "$base" ]; then
       for d in "$base"/*/; do
         [ -d "$d" ] || continue
         id=${d%/}
         id=${id##*/}
-        printf '%s\n' "codex: instance $id runs with CODEX_HOME=${d}shadow, an auth overlay over the shared home; whether config is read there waits on CHE-797"
+        # A folder named codex is the default instance, already covered above.
+        [ "$id" = "codex" ] && continue
+        if [ -d "${d}shadow" ]; then
+          printf '%s\n' "codex: instance $id runs with CODEX_HOME=${d}shadow, an auth overlay over the shared home; whether config is read there waits on CHE-797"
+        else
+          printf '%s\n' "codex: instance $id will run with CODEX_HOME=${d}shadow, not created yet (T3 makes it when the instance first runs), an auth overlay over the shared home; whether config is read there waits on CHE-797"
+        fi
       done
     fi
     ;;
