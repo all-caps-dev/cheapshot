@@ -684,7 +684,63 @@ final class MarkupDecodeTests: XCTestCase {
                 (#"{\rtf1 "#, #"\'3d\'3d\plain\f0\fs24 "#, "}", .rtf),
                 (#"{\rtf1 "#, #"\'3d{\b0 }\-"#, "}", .rtf),
                 ("<p>", "&#38;#61;&#x26;#x3D;", "</p>", .markup),
-                ("<p>", "&#038;amp;#61;&amp;#X26;#61;", "</p>", .markup)
+                ("<p>", "&#038;amp;#61;&amp;#X26;#61;", "</p>", .markup),
+                // Fable review of #310 (6f6306e masked none of these): under `\uc1` the fallback is
+                // any one item: a byte that shows as a space, tab, line break or no-break space, or
+                // a control symbol.
+                (#"{\rtf1 "#, #"\u61\'20"#, "}", .rtf),
+                (#"{\rtf1 "#, #"\u61\'09"#, "}", .rtf),
+                (#"{\rtf1 "#, #"\u61\'0a"#, "}", .rtf),
+                (#"{\rtf1 "#, #"\u61\'a0"#, "}", .rtf),
+                (#"{\rtf1 "#, #"\u61\\"#, "}", .rtf),
+                (#"{\rtf1 "#, #"\u61\{"#, "}", .rtf),
+                (#"{\rtf1 "#, #"\u61\}"#, "}", .rtf),
+                // ... or a short group the reader skips whole as one fallback.
+                (#"{\rtf1 "#, #"\u61{\'3f}"#, "}", .rtf),
+                (#"{\rtf1 "#, #"\u61{\'3d}"#, "}", .rtf),
+                (#"{\rtf1 "#, #"\u61{\f0\'3f}"#, "}", .rtf),
+                (#"{\rtf1 "#, #"\u61{x}"#, "}", .rtf),
+                (#"{\rtf1 "#, #"\u61{ }"#, "}", .rtf),
+                (#"{\rtf1 "#, #"\u61{\~}"#, "}", .rtf),
+                (#"{\rtf1 "#, #"\u61{\u61?}"#, "}", .rtf),
+                // Under `\uc2`, a second fallback that is a symbol or a space spelled `\'20`.
+                (#"{\rtf1\uc2 "#, #"\u61?\~"#, "}", .rtf),
+                (#"{\rtf1\uc2 "#, #"\u61\~\~"#, "}", .rtf),
+                (#"{\rtf1\uc2 "#, #"\u61?\'20"#, "}", .rtf),
+                (#"{\rtf1\uc2 "#, #"\u61?\\"#, "}", .rtf),
+                // Fable re-review of 7fa27b9 (which showed every tail below; 67c434f masked the
+                // `\u61` rows, and nothing before masked the `\'3d` rows). In the run, a token
+                // character spelled `\'hh` or `\_`, a hidden destination, and a group that shows
+                // only token characters are taken, and a shown token character starts the tail.
+                (#"{\rtf1 "#, #"\u61?\'41"#, "}", .rtf),
+                (#"{\rtf1 "#, #"\u61?\'2d"#, "}", .rtf),
+                (#"{\rtf1 "#, #"\u61?\'5f"#, "}", .rtf),
+                (#"{\rtf1 "#, #"\u61?\'2f"#, "}", .rtf),
+                (#"{\rtf1\uc0 "#, #"\u61\'41"#, "}", .rtf),
+                (#"{\rtf1 "#, #"\u61?\_"#, "}", .rtf),
+                (#"{\rtf1 "#, #"\u61?{\*\bkmkstart _GoBack}"#, "}", .rtf),
+                (#"{\rtf1 "#, #"\u61?{\'3d}"#, "}", .rtf),
+                (#"{\rtf1 "#, #"\u61?{\b x}"#, "}", .rtf),
+                (#"{\rtf1 "#, #"\u61{x}{x}"#, "}", .rtf),
+                (#"{\rtf1 "#, #"\u61?{\b "# + tail + "}", "}", .rtf),
+                (#"{\rtf1 "#, #"\'3d\'41"#, "}", .rtf),
+                (#"{\rtf1 "#, #"\'3d\_"#, "}", .rtf),
+                (#"{\rtf1 "#, #"\'3d{\*\bkmkstart _GoBack}"#, "}", .rtf),
+                (#"{\rtf1 "#, #"\'3d{\b "# + tail + "}", "}", .rtf),
+                // ... and when the `\ucN` fallbacks run to the end of the text, the letters they
+                // took still read as the tail.
+                (#"{\rtf1\uc8 "#, #"\u61"#, "}", .rtf),
+                // Fable review of 3886a92, item 2: the fallback of a token `\uN` in a group (a `?`,
+                // `\'3f` or `\'20` the reader skips) is neither a `?` nor a stop, so the group goes.
+                (#"{\rtf1 "#, #"\'3d{\u65?}"#, "}", .rtf),
+                (#"{\rtf1 "#, #"\u61?\'3d{\u61?}"#, "}", .rtf),
+                (#"{\rtf1 "#, #"\u61?\'41{\u65?}"#, "}", .rtf),
+                (#"{\rtf1 "#, #"\u61?\_{\u65?}"#, "}", .rtf),
+                (#"{\rtf1 "#, #"\'3d{\u65\'3f}"#, "}", .rtf),
+                (#"{\rtf1 "#, #"\'3d{\u65\'20}"#, "}", .rtf),
+                // Item 3: `\'ad`, a soft hyphen, shows nothing in the run.
+                (#"{\rtf1 "#, #"\u61?\'ad"#, "}", .rtf),
+                (#"{\rtf1 "#, #"\'3d\'ad"#, "}", .rtf)
             ] {
                 let result = r.redactMarkup(open + cue + " " + value + padding + tail + close, format: format)
                 XCTAssertEqual(result.text, open + "[" + label + "]" + close, padding)
@@ -710,27 +766,63 @@ final class MarkupDecodeTests: XCTestCase {
         // `\~`, `\\`, and a bare `-` after a control word (no parameter).
         for after in [#"{\pard\par Next steps }more"#, #"\'20Next steps"#, #"\'09Next steps"#,
                       #"\'0aNext steps"#, #"\'A0Next steps"#, #"\~Next steps"#, #"\\Next steps"#,
-                      #"\plain- Next steps"#] {
+                      #"\plain- Next steps"#, #"{\b x y}Next steps"#] {
             let kept = r.redactMarkup(#"{\rtf1 Basic "# + basic + #"\u61?"# + after + "}", format: .rtf).text
             XCTAssertTrue(kept.contains("Next steps"), after + " -> " + kept)
         }
-        // An escaped brace is text: the group around it is not padding, so the output stays balanced.
+        // An escaped brace is text, so it stops the tail; the group around it shows the tail's `a`
+        // first, so it goes whole (Fable review of 3886a92, item 1): the output stays balanced and
+        // the `c` after it stays.
         let braced = r.redactMarkup(#"{\rtf1 Basic "# + basic + #"\u61?{\b a\}b}c}"#, format: .rtf).text
-        XCTAssertTrue(braced.hasSuffix(#"\}b}c}"#), braced)
-        // Raw and encoded padding in one tail: the two late hits overlap and still mask it once.
-        let mixed = r.redactMarkup("<p>Basic " + basic + "=" + tail + "&#61;" + tail + "</p>", format: .markup)
-        XCTAssertEqual(mixed.text, "<p>[BASIC_AUTH]</p>")
-        // The run has no cap and stays linear.
-        let run = String(repeating: #"\f0\fs24?"#, count: 20_000)
+        XCTAssertEqual(braced, #"{\rtf1 [BASIC_AUTH]c}"#)
+        // Fable review of #310: `\'3d` has no fallback, so a `?` after it is real text.
+        let noFallback = r.redactMarkup(#"{\rtf1 Basic "# + basic + #"\'3d{\b ?}Next steps}"#, format: .rtf).text
+        XCTAssertTrue(noFallback.contains("Next steps"), noFallback)
+        // Under `\uc0` nothing is a fallback: `\~` is a real no-break space.
+        let uc0 = r.redactMarkup(#"{\rtf1\uc0 Basic "# + basic + #"\u61\~Next steps}"#, format: .rtf).text
+        XCTAssertTrue(uc0.contains("Next steps"), uc0)
+        // Fable review of 3886a92, item 1: a group whose first shown character is a token
+        // character goes whole even when it shows a stop later (the tail ends there), and the
+        // text after its `}` is not read as the tail (`Next steps` stays).
+        for (cue, value) in [("Basic", basic), ("Bearer", bearer)] {
+            for padding in [#"\u61?"#, #"\'3d"#, #"\u61?\'41"#] {
+                for group in [#"{\b "# + tail + " more}", #"{\b "# + tail + #"}{\i "# + tail + " more}",
+                              #"{\b "# + tail + #"\par more}"#] {
+                    let input = #"{\rtf1 "# + cue + " " + value + padding + group + "Next steps}"
+                    let out = r.redactMarkup(input, format: .rtf).text
+                    XCTAssertFalse(out.contains(tail), padding + group + " -> " + out)
+                    XCTAssertTrue(out.contains("Next steps"), padding + group + " -> " + out)
+                }
+            }
+        }
+        // Item 4b: under `\uc0` a token `\uN` has no fallback, so after `\'3d` a `?` is real text.
+        let uc0Token = r.redactMarkup(#"{\rtf1\uc0 Basic "# + basic + #"\'3d\u65 ?Next steps}"#, format: .rtf).text
+        XCTAssertTrue(uc0Token.contains("?Next steps"), uc0Token)
+        // The run has no cap and stays linear (Fable review of #310: a scanner, so 100,000 items).
+        let run = String(repeating: #"\f0\fs24?"#, count: 100_000)
         var long = ""
         let t = seconds { long = r.redactMarkup(#"{\rtf1 Basic "# + basic + #"\u61"# + run + tail + "}", format: .rtf).text }
         XCTAssertFalse(long.contains(tail), String(long.suffix(40)))
-        XCTAssertLessThan(t, Self.splitBound, "20,000 control words took \(t) s")
-        // The run after `\'3d` too.
-        let reset = String(repeating: #"\f0\fs24{\b0 }"#, count: 20_000)
+        XCTAssertLessThan(t, Self.splitBound, "100,000 formatting items after \\u61 took \(t) s")
+        // The run after `\'3d` too: 40,000 groups (1.4 MB at 100,000 spends its time in the rest of
+        // the pipeline, not the scanner); still past the 23,000 to 30,000 items the regexes failed at.
+        let reset = String(repeating: #"\f0\fs24{\b0 }"#, count: 40_000)
         let t3d = seconds { long = r.redactMarkup(#"{\rtf1 Basic "# + basic + #"\'3d"# + reset + tail + "}", format: .rtf).text }
         XCTAssertFalse(long.contains(tail), String(long.suffix(40)))
-        XCTAssertLessThan(t3d, Self.splitBound, "20,000 formatting items after \\'3d took \(t3d) s")
+        XCTAssertLessThan(t3d, Self.splitBound, "40,000 formatting items after \\'3d took \(t3d) s")
+        // A long run early in the file does not turn off a later hit (the regexes' failure).
+        for (early, later) in [(#"x\'3d"# + String(repeating: #"\f0\fs24{\b0 }"#, count: 30_000), #"\'3d"#),
+                               (#"x\u61"# + String(repeating: #"\f0\fs24?"#, count: 30_000), "&#61;")] {
+            let out = r.redactMarkup(#"{\rtf1 "# + early + " Basic " + basic + later + tail + "}", format: .rtf).text
+            XCTAssertFalse(out.contains(tail), later + " -> " + String(out.suffix(40)))
+            XCTAssertTrue(out.hasSuffix(" [BASIC_AUTH]}"), later + " -> " + String(out.suffix(40)))
+        }
+        // Fable re-review of 7fa27b9: the group check read each group with the full RTF reader,
+        // whose cost doubles per nesting level (20 nested `\u1{a` took 1.04 s in the view alone).
+        let nested = #"{\rtf1 Basic "# + basic + String(repeating: #"\u1{a"#, count: 20)
+            + String(repeating: "}", count: 20) + tail + "}"
+        let tNest = seconds { _ = BearerTail.encodedPaddingView(nested, format: .rtf) }
+        XCTAssertLessThan(tNest, 0.5, "20 nested \\u1{a groups took \(tNest) s in the padding view")
     }
 
     /// Second bot review of #229: the source pass ends a placed key's Bearer tail at the first `&`
