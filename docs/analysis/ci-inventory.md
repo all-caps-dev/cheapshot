@@ -2,7 +2,7 @@
 
 Read-only inventory of every workflow file in `.github/workflows`, checked against the current tree origin/main `6f0ac742` (2026-12-06). Seven files, 24 jobs. Nothing here changes a workflow.
 
-Since 2026-12-12, `windows-core` and `windows-cookie-fuzz` run from `windows-weekly.yml`, Fridays at 23:00 UTC and by hand (`workflow_dispatch`), not on pull requests or pushes to main; the rows below and their `ci.yml` line numbers describe the tree as inventoried.
+Since 2026-12-12, `windows-core` and `windows-cookie-fuzz` run from `windows-weekly.yml`, Fridays at 23:17 UTC and by hand (`workflow_dispatch`), not on pull requests or pushes to main; the rows below and their `ci.yml` line numbers describe the tree as inventoried.
 
 Which checks GitHub requires before a merge lives in branch protection, not in these files, so this inventory reports what each workflow runs and what it gates internally. The workflow files cannot show the repo's required-check list.
 

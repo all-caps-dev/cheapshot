@@ -12,8 +12,9 @@ name: Windows weekly
 # or after merge. scripts/check-workflows.sh keeps the triggers to schedule and workflow_dispatch.
 on:
   schedule:
-    # 23:00 UTC Friday (6pm EST). Scheduled runs use the default branch.
-    - cron: '0 23 * * 5'
+    # 23:17 UTC Friday (6:17pm EST): off the top of the hour, when GitHub queues scheduled runs and
+    # delays or drops the most, as in ios-core.yml. Scheduled runs use the default branch.
+    - cron: '17 23 * * 5'
   workflow_dispatch:
 
 permissions:
