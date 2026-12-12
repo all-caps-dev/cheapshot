@@ -13,8 +13,10 @@ A prompt that carries a pasted-image marker is blocked by default. A hook that r
 
 A prompt passes when any of these holds:
 
-1. It contains `#pixels` as a whole word, including `#pixels raw`. `#pixelsfoo` and `foo#pixels`
-   are not whole words, so they do not pass on their own.
+1. It contains `#pixels` with whitespace, or the start or end of the prompt, on both sides,
+   including `#pixels raw`. `#pixelsfoo`, `foo#pixels`, `##pixels`, a backticked `` `#pixels` ``
+   and a path such as `/tmp/#pixels/shot.png` do not pass on their own, and neither does the
+   guard's own message quoted back, which shows `#pixels` in backticks.
 2. Its first word is `cheapshot` or `lastshot`. A prompt that starts with the tool name is a
    command, so it is skipped, markers and all.
 3. `CHEAPSHOT_ALLOW_PASTE` is exactly `1`. Any other value, including `0`, `true`, an empty

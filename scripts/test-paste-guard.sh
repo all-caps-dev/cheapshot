@@ -103,6 +103,21 @@ decide "foo#pixels is glued" block "[Image #1] foo#pixels"
 # 10. A glued #pixels with no marker is a plain pass, not a pixels pass.
 decide "#pixelsfoo alone" pass:no_marker "#pixelsfoo"
 
+# 10b. #pixels needs whitespace on both sides (Opus review fix): punctuation, a path inside a
+# marker and the guard's own message quoted back with the image all still block.
+decide "##pixels is not it" block "[Image #1] ##pixels"
+decide "foo-#pixels is not it" block "[Image #1] foo-#pixels"
+decide "backticked #pixels is not it" block "[Image #1] \`#pixels\`"
+decide "#pixels inside a marker path" block "[Image: source: /tmp/#pixels/shot.png]"
+decide "message quoted back" block "why did I get: $(cheapshot_paste_message) [Image #1]"
+decide "#pixels after a tab" pass:pixels "[Image #1]	#pixels"
+
+# 10c. A long run of leading whitespace is stripped in one step, so a command prompt behind it
+# is still seen (the old one-character loop was quadratic).
+long=$(awk 'BEGIN { for (i = 0; i < 20000; i++) printf " " }')
+decide "command after 20000 spaces" pass:command_prompt "${long}lastshot [Image #1]"
+decide "marker after 20000 spaces" block "${long}x [Image #1]"
+
 # 11. The opt-out passes only for exactly 1.
 decide "opt-out 1" pass:opt_out "[Image #1] what is this" 1
 decide "opt-out 0" block "[Image #1] what is this" 0

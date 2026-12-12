@@ -28,20 +28,18 @@ fi
 # pass:command_prompt. Always returns 0 and writes nothing else.
 #
 # Precedence, widest pass first: a command prompt (cheapshot or lastshot as the first word), the
-# opt-out, a #pixels word, then the marker list. #pixels only counts as a whole word, so
-# #pixelsfoo and foo#pixels are not it.
+# opt-out, a #pixels word, then the marker list. #pixels only counts with whitespace (or the
+# prompt's start or end) on both sides, so #pixelsfoo, foo#pixels, ##pixels, `#pixels` and a
+# path such as /tmp/#pixels/shot.png are not it.
 cheapshot_paste_decision() {
   _cpg_prompt=${1-}
   _cpg_token=pass:no_marker
 
   # A prompt that starts with the tool name is a command, not prose: skip it, markers and all.
-  _cpg_rest=$_cpg_prompt
-  while :; do
-    case $_cpg_rest in
-      [[:space:]]*) _cpg_rest=${_cpg_rest#?} ;;
-      *) break ;;
-    esac
-  done
+  # Leading whitespace goes in one expansion, not one character per pass, so a long run of it
+  # costs linear time (Opus review fix: the old loop was quadratic and a hook could time out).
+  _cpg_lead=${_cpg_prompt%%[![:space:]]*}
+  _cpg_rest=${_cpg_prompt#"$_cpg_lead"}
   case $_cpg_rest in
     cheapshot|cheapshot[[:space:]]*|lastshot|lastshot[[:space:]]*)
       _cpg_token=pass:command_prompt ;;
@@ -52,11 +50,12 @@ cheapshot_paste_decision() {
     _cpg_token=pass:opt_out
   fi
 
-  # #pixels as a whole word: padded so a bare "#pixels" is bounded, and the brackets require a
-  # non-word character on each side, so a glued #pixels is not a pass.
+  # #pixels as a whitespace-bounded word: padded so a bare "#pixels" is bounded, and whitespace
+  # is required on each side (Opus review fix: any non-word character used to count, so a path
+  # inside a marker or the guard's own message quoted back could pass).
   if [ "$_cpg_token" = pass:no_marker ]; then
     case " $_cpg_prompt " in
-      *[!A-Za-z0-9_]#pixels[!A-Za-z0-9_]*) _cpg_token=pass:pixels ;;
+      *[[:space:]]#pixels[[:space:]]*) _cpg_token=pass:pixels ;;
     esac
   fi
 
@@ -89,6 +88,9 @@ cheapshot_paste_decision() {
 
 # cheapshot_paste_message
 # One fixed line naming the three ways forward. It takes no input and echoes no prompt or path.
+# #pixels sits in backticks, which are not whitespace, so quoting this line back with the image
+# still attached does not pass the guard (Opus review fix).
 cheapshot_paste_message() {
-  printf '%s\n' 'cheapshot paste guard: the pasted image was not sent to the model. Three ways forward: run cheapshot --clipboard --clipboard-out <path>, paste a file path in the prompt, or add #pixels to allow the pixels.'
+  # shellcheck disable=SC2016 # the backticks are literal text, not an expansion
+  printf '%s\n' 'cheapshot paste guard: the pasted image was not sent to the model. Three ways forward: run cheapshot --clipboard --clipboard-out <path>, paste a file path in the prompt, or add `#pixels` to allow the pixels.'
 }
