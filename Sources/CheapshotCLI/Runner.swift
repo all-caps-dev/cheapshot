@@ -69,13 +69,13 @@ public enum CLI {
         do { paths = try newest(in: dir, count: count) }
         catch {
             let message = "cannot read directory: \(error.localizedDescription)"
-            if opts.json { _ = emit(payload([["file": dir, "error": message]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark), io) }
+            if opts.json { _ = emit(payload([["file": dir, "error": message]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark, redacted: opts.redact), io) }
             io.err("cheapshot: cannot read directory \(dir): \(error.localizedDescription)\n")
             return 1
         }
         guard !paths.isEmpty else {
             let message = "no images or PDFs in \(dir)"
-            if opts.json { _ = emit(payload([["file": dir, "error": message]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark), io) }
+            if opts.json { _ = emit(payload([["file": dir, "error": message]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark, redacted: opts.redact), io) }
             io.err("cheapshot: \(message)\n")
             return 1
         }
@@ -235,8 +235,13 @@ public enum CLI {
     }
 
     /// `rules` is the run's ``RulesMark``: present only when a built-in rule was off or a rules file key was ignored.
-    static func payload(_ results: [[String: Any]], imageTokens: Int, textTokens: Int, rules: RulesMark? = nil) -> [String: Any] {
-        var p: [String: Any] = ["version": cheapshotVersion, "results": results, "image_tokens": imageTokens, "text_tokens": textTokens]
+    /// `redacted` is on every payload (CHE-487): false for a --raw run, true when redaction ran.
+    /// Every payload, not only raw ones, so a consumer can require `redacted: true` and read a
+    /// payload without the key (a binary older than 0.7.1) as unknown rather than as redacted.
+    /// Required, so no read path can leave it out by accident.
+    static func payload(_ results: [[String: Any]], imageTokens: Int, textTokens: Int, rules: RulesMark? = nil, redacted: Bool) -> [String: Any] {
+        var p: [String: Any] = ["version": cheapshotVersion, "results": results, "image_tokens": imageTokens, "text_tokens": textTokens,
+                                "redacted": redacted]
         if let rules = rules { p["rules"] = rules.json }
         return p
     }
@@ -738,7 +743,7 @@ public enum CLI {
             // A read error (closed stdin, a directory on stdin) fails the same way as bad bytes.
             let data = try? readData()
             guard let s = data.flatMap(Pipeline.decodeText) else {
-                if opts.json { _ = emit(payload([["file": path, "error": "cannot read"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark), io) }
+                if opts.json { _ = emit(payload([["file": path, "error": "cannot read"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark, redacted: opts.redact), io) }
                 io.err(data == nil ? "cheapshot: cannot read stdin\n"
                                    : "cheapshot: cannot read stdin: not UTF-8, or UTF-16 with a byte order mark\n")
                 return 1
@@ -749,7 +754,7 @@ public enum CLI {
         } else {
             // A file decodes like the file lane's: UTF-8, or UTF-16 with a mark (CHE-255).
             guard let data = FileManager.default.contents(atPath: path), let s = Pipeline.decodeText(data) else {
-                if opts.json { _ = emit(payload([["file": path, "error": "cannot read"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark), io) }
+                if opts.json { _ = emit(payload([["file": path, "error": "cannot read"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark, redacted: opts.redact), io) }
                 io.err("cheapshot: cannot read \(path)\n")
                 return 1
             }
@@ -785,7 +790,7 @@ public enum CLI {
             var entry: [String: Any] = ["file": path, "text": text, "redactions": report.counts,
                                         "image_tokens": it, "text_tokens": tt]
             if let costError { entry["cost_error"] = costError }
-            guard emit(payload([entry], imageTokens: it, textTokens: tt, rules: opts.rulesMark), io) else { return 1 }
+            guard emit(payload([entry], imageTokens: it, textTokens: tt, rules: opts.rulesMark, redacted: opts.redact), io) else { return 1 }
         } else {
             io.out(text + "\n")
         }
@@ -889,7 +894,7 @@ public enum CLI {
 
         let totalImage = pdfs.imageTokens + images.imageTokens
         let totalText = pdfs.textTokens + images.textTokens + textTokens
-        if opts.json, !emit(payload(results, imageTokens: totalImage, textTokens: totalText, rules: opts.rulesMark), io) { return 1 }
+        if opts.json, !emit(payload(results, imageTokens: totalImage, textTokens: totalText, rules: opts.rulesMark, redacted: opts.redact), io) { return 1 }
         let ok = paths.count - failed
         // One line per kind present, so a PDF run never reports itself as measured image savings.
         for entry in Pipeline.ledgerEntries(pdfs: pdfs, images: images, redacted: opts.redact) { record(entry, opts, io) }
@@ -978,7 +983,7 @@ public enum CLI {
                 var r = entry ?? ["file": "clipboard"]
                 r["error"] = message
                 let it = r["image_tokens"] as? Int ?? 0, tt = r["text_tokens"] as? Int ?? 0
-                failureEmitted = emit(payload([r], imageTokens: it, textTokens: tt, rules: opts.rulesMark), io)
+                failureEmitted = emit(payload([r], imageTokens: it, textTokens: tt, rules: opts.rulesMark, redacted: opts.redact), io)
             }
             io.err("cheapshot: \(message)\n")
             return code
@@ -1142,7 +1147,7 @@ public enum CLI {
             // can fail is left for after the write. A result that cannot be built stops here.
             var json: String? = nil
             if opts.json {
-                do { json = try Output.json(CLI.payload([entryOut], imageTokens: it, textTokens: tt, rules: opts.rulesMark)) }
+                do { json = try Output.json(CLI.payload([entryOut], imageTokens: it, textTokens: tt, rules: opts.rulesMark, redacted: opts.redact)) }
                 // failAfterRead, like every other failure after the read: the read is recorded only
                 // when the error envelope reached the caller (today that envelope fails too).
                 catch { return failAfterRead("could not build the --json result (\(error)); clipboard left untouched") }
@@ -1163,7 +1168,7 @@ public enum CLI {
             return 0
         }
         if opts.json {
-            guard emit(payload([entryOut], imageTokens: it, textTokens: tt, rules: opts.rulesMark), io) else { return 1 }
+            guard emit(payload([entryOut], imageTokens: it, textTokens: tt, rules: opts.rulesMark, redacted: opts.redact), io) else { return 1 }
             writeLedger()
         } else {
             io.out(text + "\n")
@@ -1185,7 +1190,7 @@ public enum CLI {
     static func runVideo(_ opts: Options, path: String, redactor: Redactor?, io: CLIIO,
                          transcriber: (Options, Redactor?) -> VideoTranscriber = ffmpegTranscriber) async -> Int32 {
         guard FileManager.default.fileExists(atPath: path) else {
-            if opts.json { _ = emit(payload([["file": path, "error": "no such video"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark), io) }
+            if opts.json { _ = emit(payload([["file": path, "error": "no such video"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark, redacted: opts.redact), io) }
             io.err("cheapshot: no such video \(path)\n")
             return 1
         }
@@ -1193,12 +1198,12 @@ public enum CLI {
         let t: VideoTranscript
         do { t = try await transcriber.transcribe(URL(fileURLWithPath: path), maxFrames: opts.maxFrames) }
         catch {
-            if opts.json { _ = emit(payload([["file": path, "error": "\(error)"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark), io) }
+            if opts.json { _ = emit(payload([["file": path, "error": "\(error)"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark, redacted: opts.redact), io) }
             io.err("cheapshot: \(error)\n")
             return 1
         }
         guard t.frameCount > 0 else {
-            if opts.json { _ = emit(payload([["file": path, "error": "no frames extracted"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark), io) }
+            if opts.json { _ = emit(payload([["file": path, "error": "no frames extracted"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark, redacted: opts.redact), io) }
             io.err("cheapshot: no frames extracted\n")
             return 1
         }
@@ -1212,7 +1217,7 @@ public enum CLI {
                                  "segments": segs, "frames": t.frameCount, "failed_frames": t.failedFrames,
                                  "redactions": t.redactions.counts,
                                  "image_tokens": t.imageTokens, "text_tokens": tt]],
-                               imageTokens: t.imageTokens, textTokens: tt, rules: opts.rulesMark), io) else { return 1 }
+                               imageTokens: t.imageTokens, textTokens: tt, rules: opts.rulesMark, redacted: opts.redact), io) else { return 1 }
         } else {
             io.out(body.trimmingCharacters(in: .whitespacesAndNewlines) + "\n")
         }

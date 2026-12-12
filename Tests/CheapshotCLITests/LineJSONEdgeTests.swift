@@ -29,7 +29,7 @@ final class LineJSONEdgeTests: XCTestCase {
         let o = try XCTUnwrap(out.first)
         XCTAssertEqual(o["bbox"] as? [Int], [0, 0, 0, 0])
         assertRestOfLineUnchanged(o, l)
-        XCTAssertNoThrow(try Output.json(CLI.payload([["lines": out]], imageTokens: 0, textTokens: 0)))
+        XCTAssertNoThrow(try Output.json(CLI.payload([["lines": out]], imageTokens: 0, textTokens: 0, redacted: true)))
     }
 
     /// A finite edge past the Int range zeroes the whole box instead of trapping or reporting
@@ -40,7 +40,7 @@ final class LineJSONEdgeTests: XCTestCase {
         let o = try XCTUnwrap(out.first)
         XCTAssertEqual(o["bbox"] as? [Int], [0, 0, 0, 0])
         assertRestOfLineUnchanged(o, l)
-        XCTAssertNoThrow(try Output.json(CLI.payload([["lines": out]], imageTokens: 0, textTokens: 0)))
+        XCTAssertNoThrow(try Output.json(CLI.payload([["lines": out]], imageTokens: 0, textTokens: 0, redacted: true)))
     }
 
     /// An infinite width (built from a finite origin, so the rect is not CGRectNull) zeroes the
@@ -51,7 +51,7 @@ final class LineJSONEdgeTests: XCTestCase {
         let o = try XCTUnwrap(out.first)
         XCTAssertEqual(o["bbox"] as? [Int], [0, 0, 0, 0])
         assertRestOfLineUnchanged(o, l)
-        XCTAssertNoThrow(try Output.json(CLI.payload([["lines": out]], imageTokens: 0, textTokens: 0)))
+        XCTAssertNoThrow(try Output.json(CLI.payload([["lines": out]], imageTokens: 0, textTokens: 0, redacted: true)))
     }
 
     /// A NaN height leaves maxY NaN; the box is zeroed rather than coming out inverted.

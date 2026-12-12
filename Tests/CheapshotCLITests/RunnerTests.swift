@@ -344,6 +344,30 @@ final class RunnerTests: XCTestCase {
         XCTAssertEqual(r.out, "ryan@example.com\n")
     }
 
+    /// CHE-487: every --json read payload says whether it was redacted, so a consumer can tell
+    /// --raw output from redacted output: false for --raw, true otherwise, the failed-input
+    /// payload included.
+    func testJSONPayloadSaysWhetherItWasRedacted() async throws {
+        func payload(_ args: [String]) async throws -> [String: Any] {
+            let r = await run(args, stdin: "ryan@example.com")
+            return try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(r.out.utf8)) as? [String: Any], "\(args): \(r.out) \(r.err)")
+        }
+        func text(_ p: [String: Any]) -> String? { (p["results"] as? [[String: Any]])?.first?["text"] as? String }
+
+        let raw = try await payload(["--raw", "--json", "--text", "-"])
+        XCTAssertEqual(raw["redacted"] as? Bool, false)
+        XCTAssertEqual(text(raw), "ryan@example.com")
+        let red = try await payload(["--json", "--text", "-"])
+        XCTAssertEqual(red["redacted"] as? Bool, true)
+        XCTAssertEqual(text(red), "[EMAIL]")
+
+        let missing = tmp.appendingPathComponent("missing.txt").path
+        let rawFailed = try await payload(["--raw", "--json", "--text", missing])
+        XCTAssertEqual(rawFailed["redacted"] as? Bool, false)
+        let failed = try await payload(["--json", "--text", missing])
+        XCTAssertEqual(failed["redacted"] as? Bool, true)
+    }
+
     func testRulesFileApplies() async throws {
         let rules = tmp.appendingPathComponent("rules.json")
         try #"[{"name":"ticket","pattern":"\\bINT-\\d{6}\\b"}]"#.write(to: rules, atomically: true, encoding: .utf8)
@@ -711,7 +735,7 @@ final class RunnerTests: XCTestCase {
     /// a runtime failure: a message on stderr and exit 1, at every --json call site.
     func testUnserializableJSONPayloadIsAMessageOnStderrAndExit1() async throws {
         let line = RenderedLine(n: 1, text: "x", bbox: CGRect(x: 1.2, y: 2.4, width: 3, height: 4), confidence: 0.5, fenced: false)
-        let payload = CLI.payload([["file": "a.png", "lines": CLI.lineJSON([line], redactor: nil)]], imageTokens: 1, textTokens: 1)
+        let payload = CLI.payload([["file": "a.png", "lines": CLI.lineJSON([line], redactor: nil)]], imageTokens: 1, textTokens: 1, redacted: true)
         XCTAssertTrue(try Output.json(payload).contains("\"a.png\""))
         XCTAssertThrowsError(try Output.json(["nan": Double.nan]), "a non-finite number must not become {}")
         XCTAssertThrowsError(try Output.json(["date": Date()]))
