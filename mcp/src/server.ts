@@ -147,8 +147,8 @@ type Probed = { file: string; pages?: number; error?: string };
  *  refuses `--pages` when any input is an image (see newestFiles). Returns each result's file, its
  *  page count and any error line; `found` is undefined when the probe printed no JSON, and
  *  `stderr` is the probe's stderr either way. */
-async function probe(selector: string[]): Promise<{ found: Probed[] | undefined; stderr: string }> {
-  const run = await runCheapshot(["--json", ALL_RULES, NO_TEXT_FILES, "--no-ledger", "--pages", "1-1", ...selector]);
+async function probe(pdfPaths: string[]): Promise<{ found: Probed[] | undefined; stderr: string }> {
+  const run = await runCheapshot(["--json", ALL_RULES, NO_TEXT_FILES, "--no-ledger", "--pages", "1-1", ...pdfPaths]);
   const payload = parsePayload(run.stdout);
   if (payload === undefined) return { found: undefined, stderr: run.stderr };
   const results = (payload.results as Array<Record<string, unknown>> | undefined) ?? [];
