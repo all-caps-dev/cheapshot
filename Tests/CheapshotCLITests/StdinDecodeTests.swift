@@ -51,10 +51,16 @@ final class StdinDecodeTests: XCTestCase {
         for encoding in [String.Encoding.utf16LittleEndian, .utf16BigEndian] {
             let bytes = try XCTUnwrap("sample text".data(using: encoding))
             try bytes.write(to: file)
-            for args in [["--text", "-"], ["--text", file.path], [file.path]] {
+            let expected = [
+                (["--text", "-"], "cannot read stdin: expected NUL-free UTF-8"),
+                (["--text", file.path], "cannot read \(file.path): expected NUL-free UTF-8"),
+                ([file.path], "cannot read text")
+            ]
+            for (args, message) in expected {
                 let r = await run(args, bytes: bytes)
                 XCTAssertEqual(r.code, 1, r.err)
                 XCTAssertEqual(r.out, "")
+                XCTAssertTrue(r.err.contains(message), r.err)
             }
         }
     }

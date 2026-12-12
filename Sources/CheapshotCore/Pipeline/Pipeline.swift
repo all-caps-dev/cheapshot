@@ -295,7 +295,7 @@ public enum Pipeline {
         /// ``kind(ofPath:)`` found no content type it reads and the image decoder could not open
         /// the file either (``read(path:redaction:minConfidence:pages:forceOCR:)``).
         case unknownType
-        /// A text-typed file that is neither UTF-8 nor UTF-16 with a byte order mark.
+        /// A text-typed file that is neither NUL-free UTF-8 nor UTF-16 with a byte order mark.
         case unreadableText
         /// A text-typed file bigger than ``Pipeline/textFileLimit``. `bytes` is the size from the
         /// file's attributes, refused before any read; nil when only the bounded read found it
@@ -856,7 +856,7 @@ public enum Pipeline {
                                     minConfidence: minConfidence, forceOCR: forceOCR, redaction: redaction))
         case .text:
             // An image saved under a text name (shot.txt) has always read by its bytes in the CLI,
-            // so bytes that are neither UTF-8 nor BOM-marked UTF-16 go to the image decoder before
+            // so bytes that are neither NUL-free UTF-8 nor BOM-marked UTF-16 go to the image decoder before
             // the read gives up. Both readers redact; the text error stands when the decoder
             // cannot open them either.
             do { return .text(try readTextFile(path: path, redaction: redaction)) }
@@ -882,7 +882,8 @@ public enum Pipeline {
     /// ``ReadError/textTooLarge(bytes:)`` when it is over ``textFileLimit``. UTF-8 is the
     /// default; a file that opens with a UTF-16 byte order mark (FF FE little-endian, FE FF
     /// big-endian, as Windows tools write) is decoded as UTF-16 (CHE-255). UTF-16 with no mark is
-    /// not guessed at. The CLI's --text lane decodes a file the same way, through
+    /// not guessed at: unmarked bytes holding any NUL are refused, since unmarked UTF-16 reads as
+    /// UTF-8 with NULs between its letters, which no rule matches (CHE-480). The CLI's --text lane decodes a file the same way, through
     /// ``decodeText(_:)``, and has no size cap.
     public static func readTextFile(path: String, redaction: Redaction) throws -> TextRead {
         // Open first and judge that descriptor: a stat-then-open by path let a path swapped to a

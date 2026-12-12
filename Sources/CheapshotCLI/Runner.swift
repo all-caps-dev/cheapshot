@@ -747,10 +747,13 @@ public enum CLI {
         } else if path == "-" {
             raw = io.readStdin()
         } else {
-            // A file decodes like the file lane's: UTF-8, or UTF-16 with a mark (CHE-255).
-            guard let data = FileManager.default.contents(atPath: path), let s = Pipeline.decodeText(data) else {
+            // A file decodes like the file lane's: NUL-free UTF-8, or UTF-16 with a mark (CHE-255,
+            // CHE-480).
+            let data = FileManager.default.contents(atPath: path)
+            guard let s = data.flatMap(Pipeline.decodeText) else {
                 if opts.json { _ = emit(payload([["file": path, "error": "cannot read"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark), io) }
-                io.err("cheapshot: cannot read \(path)\n")
+                io.err(data == nil ? "cheapshot: cannot read \(path)\n"
+                                   : "cheapshot: cannot read \(path): expected NUL-free UTF-8 or UTF-16 with a byte order mark\n")
                 return 1
             }
             raw = s

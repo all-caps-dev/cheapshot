@@ -65,9 +65,11 @@ name that is not a PDF or text still goes to the image decoder. macOS types
 `.ts` as an MPEG-2 transport stream, so a TypeScript file named `.ts` goes to
 the image decoder and fails; use `cheapshot --text` for it. Text is read as
 NUL-free UTF-8, or as UTF-16 when the file opens with a byte order mark, as Windows
-tools write it, and `--text <file>` and `--text -` read it the same way. Stdin
-with no UTF-16 mark that contains a NUL byte or invalid UTF-8 fails with `cannot read stdin` and
-exit 1. A symlink is typed by the file it points at, not by its own name.
+tools write it, and `--text <file>` and `--text -` read it the same way. Input
+with no UTF-16 mark that contains a NUL byte or invalid UTF-8 is refused with exit 1: stdin
+fails with `cannot read stdin`, `--text <file>` with `cannot read <file>`, and a file named as
+input with `cannot read text`. Convert unmarked UTF-16 first, for example with
+`iconv -f UTF-16LE -t UTF-8`; strip NULs from other text with `tr -d '\0'`. A symlink is typed by the file it points at, not by its own name.
 A text file over 50 MB is refused before it is read (`text file too
 large`, exit 1); pass it to `cheapshot --text` instead. An RTF, HTML or XML
 file read by name (either way) is also redacted as decoded text: when a secret

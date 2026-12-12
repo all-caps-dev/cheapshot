@@ -635,7 +635,7 @@ final class PipelineTests: XCTestCase {
             XCTAssertEqual(error as? Pipeline.ReadError, .unreadableText)
         }
         XCTAssertNil(Pipeline.decodeText(Data("a\u{0}b".utf8)))
-        XCTAssertEqual(Pipeline.decodeText(Data([0xFF, 0xFE, 0x61, 0x00, 0x00, 0x00])), "a\u{0}")
+        XCTAssertNil(Pipeline.decodeText(Data("ab\u{0}".utf8)))
     }
 
     #if !os(Windows)
