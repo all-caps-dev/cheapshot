@@ -651,6 +651,44 @@ final class MarkupDecodeTests: XCTestCase {
         XCTAssertEqual(r.redactMarkup(typed, format: .markup).text, typed)
     }
 
+    /// Reviews of the CHE-666 branch: more spellings of the same padding. RTF `\u61` with each
+    /// fallback the reader skips (or none under `\uc0`), references escaped twice or three
+    /// times, the placeholder BEARER rule (`Bearer xy-<key>`), and a format character before the
+    /// cue (read in the spaced view). Each must mask the tail as raw `==` does.
+    func testEncodedPaddingReviewSpellings() {
+        let marker = GoldenTests.joinMarker
+        let basic = Data(GoldenTests.assemble("demo:" + marker + "sample").utf8).base64EncodedString()
+        let bearer = GoldenTests.assemble("exampleA" + marker + "exampleB")
+        let tail = GoldenTests.assemble("sam" + marker + "ple")
+        let pat = GoldenTests.assemble("gh" + marker + "p_aB3dE6gH9jK2mN5pQ8sT" + marker + "1vW4yZ7bC0eF3hI6k")
+        let r = Redactor()
+        for (cue, value, label) in [("Basic", basic, "BASIC_AUTH"), ("Bearer", bearer, "BEARER")] {
+            for (open, padding, close, format): (String, String, String, MarkupDecode.Format) in [
+                (#"{\rtf1 "#, #"\u61 =\u61 ="#, "}", .rtf),
+                (#"{\rtf1 "#, #"\u61\'3d\u61\'3d"#, "}", .rtf),
+                (#"{\rtf1\uc0 "#, #"\u61 \u61 "#, "}", .rtf),
+                (#"{\rtf1 "#, #"\u061?\u61{\f0 ?}"#, "}", .rtf),
+                ("<p>", "&amp;#61;&amp;#61;", "</p>", .markup),
+                ("<p>", "&amp;amp;#x3D;&amp;#X3D;", "</p>", .markup)
+            ] {
+                let result = r.redactMarkup(open + cue + " " + value + padding + tail + close, format: format)
+                XCTAssertEqual(result.text, open + "[" + label + "]" + close, padding)
+            }
+        }
+        for padding in ["&#61;&#61;", "&amp;#61;&#x3D;"] {
+            let placed = r.redactMarkup("<p>Bearer xy-" + pat + padding + tail + "</p>", format: .markup)
+            XCTAssertFalse(placed.text.contains(tail), placed.text)
+            XCTAssertFalse(placed.text.contains(pat), placed.text)
+            XCTAssertEqual(placed.text, r.redactMarkup("<p>Bearer xy-" + pat + "==" + tail + "</p>", format: .markup).text)
+            let spaced = r.redactMarkup("<p>X\u{200B}Bearer " + bearer + padding + tail + "</p>", format: .markup)
+            XCTAssertFalse(spaced.text.contains(tail), spaced.text)
+            XCTAssertEqual(spaced.text, r.redactMarkup("<p>X\u{200B}Bearer " + bearer + "==" + tail + "</p>", format: .markup).text)
+        }
+        // Prose is still prose.
+        let prose = "<p>Basic training&#61;fun, bearer of&amp;#61;news</p>"
+        XCTAssertEqual(r.redactMarkup(prose, format: .markup).text, prose)
+    }
+
     /// Second bot review of #229: the source pass ends a placed key's Bearer tail at the first `&`
     /// or `<`, and a later view reads `Bearer [GITHUB_PAT][BEARER]<rest>`, where `<rest>` is the
     /// same token (`Bearer <key>==abc-def` is one tail in plain text). Stopping BEARER at its own

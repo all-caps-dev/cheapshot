@@ -72,9 +72,14 @@ public enum BearerTail {
     /// Read encoded padding before the source pass replaces the credential and loses its cue.
     /// Each spelling occupies the same UTF-16 range in both readings, so a late hit can
     /// absorb the entire original reference, even if a later header rule stops at its semicolon.
-    private static let entityPadding = #"&(?:equals;|#0*61(?![0-9]);?|#[xX]0*3[dD](?![a-fA-F0-9]);?)"#
+    /// A reference may be escaped up to twice more (`&amp;#61;`, `&amp;amp;#61;`), as
+    /// ``MarkupDecode/decodedSource(_:unjoined:keepSoftHyphens:)`` decodes up to three rounds.
+    private static let entityPadding = #"&(?:amp;){0,2}(?:equals;|#0*61(?![0-9]);?|#[xX]0*3[dD](?![a-fA-F0-9]);?)"#
     private static let markupPadding = try! NSRegularExpression(pattern: entityPadding)
-    private static let rtfPadding = try! NSRegularExpression(pattern: entityPadding + #"|\\'3[dD]|\\u61\?"#)
+    /// RTF: `\'3d`, and `\u61` with its delimiting space and any one fallback the RTF reader
+    /// skips (`?`, `=`, `\'hh` or a `{...}` group); under `\uc0` there is none, so none is taken.
+    private static let rtfPadding = try! NSRegularExpression(
+        pattern: entityPadding + #"|\\'3[dD]|\\u0*61(?![0-9]) ?(?:\?|=|\\'[0-9a-fA-F]{2}|\{[^{}]*\})?"#)
 
     static func encodedPaddingView(_ text: String, format: MarkupDecode.Format) -> String? {
         guard text.contains("&") || (format == .rtf && text.contains("\\")) else { return nil }
