@@ -1,0 +1,114 @@
+name: Windows weekly
+
+# CheapshotPortable on Windows: windows-core and windows-cookie-fuzz, moved out of ci.yml and off
+# pull requests and pushes, as ios-core.yml was (CHE-182, CHE-496). Neither is part of ci.yml's
+# required test check, so moving them gates nothing less on a merge.
+# Weekly, not per PR (Ryan, 2026-12-12): Friday night, a few hours before the maintainer's weekly
+# Claude usage resets (about 04:30 UTC Saturday), so a failure can be fixed with what is left of
+# that week's budget.
+# A failed scheduled run tests only the tip of main, so it does not name the commit that broke it.
+# To bisect, push a temporary branch at each candidate commit and dispatch on it (workflow_dispatch
+# takes a branch or tag, not a SHA). Run it by hand to check a change that touches Windows before
+# or after merge. scripts/check-workflows.sh keeps the triggers to schedule and workflow_dispatch.
+on:
+  schedule:
+    # 23:00 UTC Friday (6pm EST). Scheduled runs use the default branch.
+    - cron: '0 23 * * 5'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # CheapshotPortable on Windows (cheapshot Windows investigation, section 7, "first step").
+  # Gating: the portable target builds, the redaction and ledger tests and the redact engine's
+  # per-suite floors pass under Windows ICU, so the same rules redact the same way on both
+  # platforms and the ledger reads and writes on Windows (CHE-48). Not gating: the layout and
+  # token tests and a probe that tries Windows.Media.Ocr from a plain unpackaged exe.
+  windows-core:
+    runs-on: windows-latest
+    # A stuck toolchain install or build must not hold the runner for the 6-hour default. The
+    # Cookie differential fuzz runs in windows-cookie-fuzz instead (CHE-251): it grew to about 21
+    # minutes on Windows and pushed this job past 30. Without it the job takes about 9 minutes.
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      # Keep LF line endings: Windows git turns them into CRLF on checkout by default, which
+      # would change every golden redaction input and fail the parity check for the wrong reason.
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Install Swift for Windows
+        uses: compnerd/gha-setup-swift@9ff1ee4c44888c5817fc14d1b257ac8cabb4935f # v0.5.1
+        with:
+          swift-version: swift-6.4.3-release
+          swift-build: 6.4.3-RELEASE
+      - name: Swift version
+        run: swift --version
+      # On Windows, Package.swift declares only CheapshotPortable and its tests.
+      - name: Build the portable target
+        run: swift build --target CheapshotPortable
+      # The script fails unless every suite ran at least its floor from scripts/test-floors/redaction/
+      # and testGoldenCases passed: swift test exits 0 when its filter matches nothing. The floors
+      # live only in those files, so this comment cannot go stale again. Git Bash runs the POSIX sh script.
+      - name: Redaction and ledger tests (golden cases, redactor, validators, rule files, ledger)
+        shell: bash
+        run: scripts/check-redaction-tests.sh
+      # The redact engine's portable decisions, JPEG and PNG scrubbers, JPEG scan verifier and
+      # output naming (CHE-56, CHE-57), with per-suite floors. Gating since it passed on Windows
+      # (CHE-136). A floor counts only tests that build on Windows too, so moving a test behind an
+      # Apple-only guard means lowering its floor in scripts/test-floors/redact-portable/. On Windows the script leaves out
+      # the Cookie differential fuzz, which windows-cookie-fuzz runs (CHE-251).
+      - name: Redact engine portable tests (per-suite floors)
+        shell: bash
+        run: scripts/check-redact-portable-tests.sh
+      # Layout and token tests report without failing the job. The ledger suites gate the job
+      # through the redaction step above (CHE-48); all six, LedgerMigrationAtomicTests included,
+      # passed here in run 47434686631. Their floors are in scripts/test-floors/redaction/.
+      - name: Other portable tests (layout, tokens), not gating
+        continue-on-error: true
+        run: swift test --filter "CheapshotPortableTests.(LayoutTests|LayoutPitchTests|TokensTests|TokensEdgeTests)"
+      # Not gating either: a failed .NET install must not fail the job.
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        continue-on-error: true
+        with:
+          dotnet-version: 8.0.x
+      # Prints "OCR_PROBE: worked" or "OCR_PROBE: needs-packaging" (and a few other verdicts)
+      # and adds it to the run summary. The probe always exits 0; continue-on-error also covers
+      # a build or restore failure, so it can never fail the job.
+      - name: Windows.Media.Ocr probe from an unpackaged exe, not gating
+        continue-on-error: true
+        run: dotnet run --project ci/windows/ocr-probe -- ci/windows/ocr-probe/fixture.png
+
+  # The Cookie rule's differential fuzz under Windows ICU (CHE-204), split out of windows-core
+  # (CHE-251) the way CHE-226 split the slow macOS suites: about 21 minutes of fuzz on Windows since
+  # CHE-180, against windows-core's 30-minute limit. Gating like the floors step it came from; like
+  # windows-core it is not part of the required test check. run-slow-suite.sh fails unless at least
+  # 5 tests ran, skipped tests not counted.
+  windows-cookie-fuzz:
+    runs-on: windows-latest
+    # Once about 24 minutes in all (toolchain, build, fuzz); a slower live chain later ran it past
+    # 45 (run 47326627788). CHE-402 runs the live redaction once per string instead of once per
+    # oracle: same inputs and tallies, locally 1227s to 750s. The windows-latest time after that
+    # change is not yet measured: read it off the first green run before touching this limit.
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      # Keep LF line endings, as in windows-core.
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - name: Install Swift for Windows
+        uses: compnerd/gha-setup-swift@9ff1ee4c44888c5817fc14d1b257ac8cabb4935f # v0.5.1
+        with:
+          swift-version: swift-6.4.3-release
+          swift-build: 6.4.3-RELEASE
+      - name: Swift version
+        run: swift --version
+      - name: Cookie differential fuzz (CookieChainDifferentialTests, floor 5)
+        shell: bash
+        run: scripts/run-slow-suite.sh CookieChainDifferentialTests 5 CheapshotPortableTests
