@@ -64,9 +64,9 @@ or any extension macOS types as text) is read the same way, with no OCR; a
 name that is not a PDF or text still goes to the image decoder. macOS types
 `.ts` as an MPEG-2 transport stream, so a TypeScript file named `.ts` goes to
 the image decoder and fails; use `cheapshot --text` for it. Text is read as
-UTF-8, or as UTF-16 when the file opens with a byte order mark, as Windows
+NUL-free UTF-8, or as UTF-16 when the file opens with a byte order mark, as Windows
 tools write it, and `--text <file>` and `--text -` read it the same way. Stdin
-with no UTF-16 mark that is not valid UTF-8 fails with `cannot read stdin` and
+with no UTF-16 mark that contains a NUL byte or invalid UTF-8 fails with `cannot read stdin` and
 exit 1. A symlink is typed by the file it points at, not by its own name.
 A text file over 50 MB is refused before it is read (`text file too
 large`, exit 1); pass it to `cheapshot --text` instead. An RTF, HTML or XML

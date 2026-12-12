@@ -983,7 +983,7 @@ public enum Pipeline {
     }
 
     /// UTF-16 when the bytes open with a mark and the rest is well-formed 16-bit units, otherwise
-    /// UTF-8. Nil when neither fits.
+    /// NUL-free UTF-8. Unmarked UTF-16 can otherwise look like UTF-8 with embedded NULs.
     public static func decodeText(_ data: Data) -> String? {
         // A UTF-32LE mark (FF FE 00 00) opens with the UTF-16LE one; read as UTF-16 it would be
         // NUL-interleaved text that redaction patterns cannot match, so it is refused.
@@ -1010,6 +1010,7 @@ public enum Pipeline {
                 }
             }
         }
+        guard !data.contains(0) else { return nil }
         return String(data: data, encoding: .utf8)
     }
 

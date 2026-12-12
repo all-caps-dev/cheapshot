@@ -46,6 +46,19 @@ final class StdinDecodeTests: XCTestCase {
         XCTAssertFalse(r.out.contains("a@b.co"))
     }
 
+    func testUnmarkedUTF16RefusesFileAndStdinWithoutOutput() async throws {
+        let file = tmp.appendingPathComponent("sample.txt")
+        for encoding in [String.Encoding.utf16LittleEndian, .utf16BigEndian] {
+            let bytes = try XCTUnwrap("sample text".data(using: encoding))
+            try bytes.write(to: file)
+            for args in [["--text", "-"], ["--text", file.path], [file.path]] {
+                let r = await run(args, bytes: bytes)
+                XCTAssertEqual(r.code, 1, r.err)
+                XCTAssertEqual(r.out, "")
+            }
+        }
+    }
+
     func testUTF8StillWorks() async {
         let r = await run(["--text", "-"], bytes: Data(sample.utf8))
         XCTAssertEqual(r.code, 0, r.err)

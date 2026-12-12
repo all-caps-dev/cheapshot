@@ -740,7 +740,7 @@ public enum CLI {
             guard let s = data.flatMap(Pipeline.decodeText) else {
                 if opts.json { _ = emit(payload([["file": path, "error": "cannot read"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark), io) }
                 io.err(data == nil ? "cheapshot: cannot read stdin\n"
-                                   : "cheapshot: cannot read stdin: not UTF-8, or UTF-16 with a byte order mark\n")
+                                   : "cheapshot: cannot read stdin: expected NUL-free UTF-8 or UTF-16 with a byte order mark\n")
                 return 1
             }
             raw = s
