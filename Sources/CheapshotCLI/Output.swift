@@ -72,7 +72,8 @@ public enum Output {
                             $CHEAPSHOT_RULES, else rules.json next to the ledger if present
                             (a broken default file is skipped with a warning, all rules on)
           --preset <name>   use this preset instead of the file's: everything (default),
-                            secrets-only (keys, tokens and passwords only), or one the file defines
+                            secrets-only (keys, tokens and passwords only), or one the file defines.
+                            Not with --raw, which runs no rule
           --all-rules       ignore every preset and switch in the rules file; all built-in rules run
           --list-rules      list the built-in rules, on, off or partial under the file and --preset
                             (with --json: as JSON). When any built-in rule is off, a run says so on

@@ -122,7 +122,8 @@ as JSON `[{name, pattern, caseInsensitive}]`.
 
 - `--preset <name>` uses that preset for one run instead of the rules file's:
   `everything` (the default), `secrets-only` (keys, tokens and passwords only),
-  or one the file defines. An unknown name exits 2.
+  or one the file defines. An unknown name exits 2, and so does `--preset` with
+  `--raw`, which runs no rule.
 - `--all-rules` ignores every preset and switch in the rules file, so every
   built-in rule runs. Custom rules still apply.
 - `--list-rules [--json]` lists the built-in rules with their group and whether

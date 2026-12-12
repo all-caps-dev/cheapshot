@@ -66,7 +66,7 @@ public enum RuleFile {
     /// | `version` above 2            | throws                | throws, same                  |
     /// | unknown `preset`             | throws                | warns, preset is `everything` |
     /// | unknown name in `disabled` (or in a user preset) | throws | warns, that name is ignored |
-    /// | a user preset named like a built-in one | throws     | warns, the user preset is ignored |
+    /// | a user preset named like a built-in one | throws     | warns, the user preset is ignored; a `preset` naming it warns and is `everything` (CHE-492) |
     /// | unknown top-level key (a misspelt `rules` would drop every custom rule) | throws | warns, the key is ignored and kept in ``RuleFileContents/ignoredKeys``, so the run is marked (CHE-486) |
     /// | an object with `version` below 2 | throws            | throws, same                  |
     ///
@@ -159,6 +159,21 @@ public enum RuleFile {
                 try soft("unknown preset \"\(p)\"", instead: "using \(RuleCatalog.defaultPreset)")
                 preset = nil
             }
+        }
+
+        // CHE-492: the file's `preset` names a preset the file also defined under a built-in
+        // name. That definition was dropped above, so the name would resolve to the built-in,
+        // which can keep fewer rules on than the file asked for: `secrets-only` defined as
+        // "everything but IPV4" would run only the credentials group. Fall to `everything`
+        // instead, the way an unknown preset does, so the run is never weaker than the file meant.
+        // Refusing the file would be no better: the default file then runs without its custom
+        // rules. Only the default file gets here; a named file threw at the definition. The
+        // default preset is left alone: falling back from it changes nothing.
+        if let lower = preset, lower != RuleCatalog.defaultPreset, RuleCatalog.preset(named: lower) != nil,
+           (obj.presets ?? [:]).keys.contains(where: { $0.lowercased() == lower }) {
+            try soft("preset \"\(lower)\" names the file's own preset, which was ignored, not the built-in one",
+                     instead: "using \(RuleCatalog.defaultPreset)")
+            preset = nil
         }
 
         let disabled = try resolveList(obj.disabled ?? [], where: "disabled")

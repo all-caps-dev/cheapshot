@@ -231,6 +231,41 @@ final class RulesFlagsTests: XCTestCase {
         }
     }
 
+    /// CHE-492: a default file whose `preset` names its own preset under a built-in name. The
+    /// built-in secrets-only would leave the email in the clear; the file asked only for IPV4 off,
+    /// so the run falls to everything and the email is redacted. A named file still exits 2.
+    func testDefaultFileShadowedPresetNeverRunsTheBuiltIn() async throws {
+        let body = #"{"version": 2, "preset": "secrets-only", "presets": {"secrets-only": {"disabled": ["IPV4"]}}}"#
+        try defaultFile(body)
+        let r = await run(["--json", "--text", "-"], stdin: sample)
+        XCTAssertEqual(r.code, 0, r.err)
+        XCTAssertTrue(r.err.contains("using everything"), r.err)
+        XCTAssertFalse(r.err.contains("are off"), r.err)
+        let payload = try json(r.out)
+        XCTAssertNil(payload["rules"], "no built-in rule is off")
+        let text = try XCTUnwrap((payload["results"] as? [[String: Any]])?.first?["text"] as? String)
+        XCTAssertEqual(text, "mail [EMAIL] password=[SECRET]")
+
+        let named = try file("r.json", body)
+        let n = await run(["--rules", named, "--text", "-"], stdin: sample)
+        XCTAssertEqual(n.code, 2, n.err)
+        XCTAssertTrue(n.err.hasPrefix("cheapshot: rules file"), n.err)
+    }
+
+    /// CHE-492 (review of PR #41, follow-up 3): --raw runs no rule, so --preset with it would be
+    /// dropped silently. It is a usage error in either order, and --raw alone still runs.
+    func testRawWithPresetExits2() async throws {
+        for args in [["--raw", "--preset", "secrets-only", "--text", "-"], ["--preset", "everything", "--raw", "--text", "-"]] {
+            let r = await run(args, stdin: sample)
+            XCTAssertEqual(r.code, 2, "\(args)")
+            XCTAssertEqual(r.out, "", "\(args)")
+            XCTAssertTrue(r.err.hasPrefix("cheapshot: --preset cannot be combined with --raw"), "\(args): \(r.err)")
+        }
+        let raw = await run(["--raw", "--text", "-"], stdin: sample)
+        XCTAssertEqual(raw.code, 0, raw.err)
+        XCTAssertEqual(raw.out, sample + "\n")
+    }
+
     func testDefaultFileUnknownNameIgnoresOnlyThatName() async throws {
         try defaultFile(#"{"disabled": ["EMAIL", "NOPE"]}"#)
         let r = await run(["--text", "-"], stdin: sample)

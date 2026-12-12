@@ -134,6 +134,29 @@ final class RuleFileV2Tests: XCTestCase {
         XCTAssertEqual(w.count, 1)
     }
 
+    // CHE-492 (review of PR #40, risk 1): the file's `preset` names the preset it also defined
+    // under a built-in name. The definition is dropped, and the name must not then resolve to the
+    // built-in `secrets-only` (credentials only), which keeps fewer rules on than the file's own
+    // "everything but IPV4". The default file falls to everything; a named file still throws.
+    func testFilePresetNamingAShadowedPresetFallsToEverything() throws {
+        for name in ["secrets-only", "Secrets-Only"] {
+            let json = #"{"version": 2, "preset": "\#(name)", "presets": {"\#(name)": {"disabled": ["IPV4"]}}, "disabled": ["SSN"]}"#
+            XCTAssertThrowsError(try parse(json, strict: true), json)
+            let (c, w) = try parse(json, strict: false)
+            XCTAssertEqual(c.userPresets, [:], json)
+            XCTAssertNil(c.preset, "\(json): falls to everything, not the built-in secrets-only")
+            XCTAssertEqual(c.disabled, ["SSN"], "\(json): the rest of the file still applies")
+            XCTAssertEqual(w.count, 2, "\(json): \(w)")
+            XCTAssertTrue(w.last?.hasSuffix("using everything") == true, "\(json): \(w)")
+            let sel = try RuleSelection.resolve(c)
+            XCTAssertEqual(sel.disabled, ["SSN"], "\(json): no rule beyond the file's own list is off")
+        }
+        // A file that names the built-in and defines no preset of that name keeps it.
+        let (plain, none) = try parse(#"{"version": 2, "preset": "secrets-only", "presets": {"mine": {}}}"#, strict: false)
+        XCTAssertEqual(plain.preset, "secrets-only")
+        XCTAssertEqual(none, [])
+    }
+
     // Bot review on #39/#40: an unknown key throws for a named file and warns for the default
     // file, so a misspelt "rules" never drops custom rules silently.
     func testUnknownTopLevelKeysThrowWhenStrictAndWarnOtherwise() throws {

@@ -218,7 +218,10 @@ A file you name (`--rules` or `$CHEAPSHOT_RULES`) is strict: an unknown preset,
 an unknown rule name, an unknown top-level key, a version other than 2, or a
 malformed object exits 2. The default `rules.json` prints a stderr warning
 instead and keeps going. An unknown preset there means `everything` and an
-unknown rule name is ignored, so those mistakes redact more. Two do not: an
+unknown rule name is ignored, so those mistakes redact more. A preset under
+`presets` with a built-in preset's name is ignored, and a `preset` that names
+it means `everything` too, never the built-in one, which may keep fewer rules
+on than yours. Two do not: an
 unknown top-level key is ignored, so a misspelt `rules` drops every custom rule,
 and a default file that cannot be read or parsed, or that has one invalid custom
 rule (a bad regex, a duplicate or badly formed name) or an unsupported version,
