@@ -197,4 +197,104 @@ final class MaskRowSplitTests: XCTestCase {
         let paint = b.map { Masker.painted($0.rect, width: 4000, height: 4000) }
         XCTAssertTrue(Masker.coveredByPaint(lines[6].bbox, painted: paint), "\(b)")
     }
+
+    // MARK: - Fable final review of CHE-817: what the text output hid, mask paints
+
+    static let number = "1234567" + "8901", token = "abcdef" + "123456"
+
+    func T(_ t: String, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat = 16, c: Float = 1) -> OCRLine {
+        OCRLine(text: t, bbox: CGRect(x: x, y: y, width: w, height: h), confidence: c)
+    }
+
+    /// `Masker.mask` on a blank image three bands tall, OCR scripted: the checked read is `lines`
+    /// at the floor with `alts` set aside; mask's own banded passes set aside `maskAlts`; main's
+    /// unbanded page is `main` (default `lines`). Returns each line the text output changed, on
+    /// the page it prints (the checked page, or main's on a guard flip), that paint leaves showing.
+    func leftShowing(_ lines: [OCRLine], alts: [OCRLine], maskAlts: [OCRLine], main: [OCRLine]? = nil,
+                     flips: Bool = false) throws -> [String] {
+        let height = 3 * Bands.height
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: 800, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                          space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: 800, height: height))
+        let image = try XCTUnwrap(ctx.makeImage())
+        let mainLines = main ?? lines
+        let shown = Layout.render(lines.filter { $0.confidence >= 0.3 })
+        let mainShown = Layout.render(mainLines.filter { $0.confidence >= 0.3 })
+        var checked = OCR.CheckedLayout(lines: shown, retried: false, screenshotLike: true, thin: false)
+        checked.alternates = alts
+        let ocr = Masker.OCRSource(
+            checked: { _, _ in checked }, layout: { _ in Layout.render(mainLines) }, plain: { _, _ in mainLines },
+            bandedLayout: { _ in Layout.render(lines) },
+            bandedPlain: { img, _ in OCRResult(lines: lines, width: img.width, height: img.height, alternates: maskAlts) },
+            floor: { _, _ in shown }, mainFloor: { _, _ in mainShown })
+        let result = try Masker.mask(image, redactor: Redactor(), minConfidence: 0.3, ocr: ocr)
+        // The text output, as `Pipeline.readImage` makes it.
+        let redaction = Pipeline.Redaction.redact(Redactor())
+        var page = shown, out = Pipeline.redactRows(shown, alternates: alts, with: redaction)
+        let flip = Pipeline.guardFlip(main: mainShown, alternates: alts, banded: shown, bandedRedacted: out.text, redaction: redaction)
+        XCTAssertEqual(flip != nil, flips, "fixture: whether the text path guard emits main's page")
+        if let flip { page = mainShown; out = flip }
+        XCTAssertEqual(result.report.counts, out.report.counts, "mask counts what the text output counts")
+        let parts = Layout.textParts(page)
+        let after = out.text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        XCTAssertEqual(after.count, parts.count, "fixture: the text output keeps its line count")
+        let paint = result.boxes.map { Masker.painted($0.rect, width: image.width, height: image.height) }
+        return parts.indices.compactMap { k in
+            guard let i = parts[k].line, k < after.count, after[k] != parts[k].text,
+                  !Masker.coveredByPaint(page[i].bbox, painted: paint) else { return nil }
+            return page[i].text
+        }
+    }
+
+    /// Finding 1: the alternates pass joins an alternate with its `besideBoxes` left to right;
+    /// mask's own row pages sorted and grouped the row another way, so with a few px of y jitter
+    /// the value the text output hid was left unpainted.
+    func testAnAlternateTheTextOutputJoinedInAnotherOrderIsPainted() throws {
+        let pw = T("password: " + Self.password, 40, 700, 200)
+        let alt = T(Self.token, 288, 181, 45, c: 0.9)
+        XCTAssertEqual(try leftShowing([T("Authorization:", 40, 181, 126), T(Self.number, 180, 184, 99), T("acct", 374, 175, 36), pw],
+                                       alts: [alt], maskAlts: [alt]), [])
+        // A box two rows tall between the account word and the number.
+        let alt2 = T("bob:" + Self.password, 327, 101, 54, c: 0.9)
+        XCTAssertEqual(try leftShowing([T("acct", 385, 105, 36), T("pass", 541, 91, 36, 36), T(Self.number, 574, 95, 99), pw],
+                                       alts: [alt2], maskAlts: [alt2]), [])
+    }
+
+    /// Finding 2: the checked read set aside a reading that mask's own banded passes did not
+    /// return. The text output hides the value with it, so mask paints it too.
+    func testACheckedAlternateMasksOwnPassesMissedIsPainted() throws {
+        let lines = [T("export", 40, 100, 60), T(Self.apiValue, 270, 100, 120), T("password: " + Self.password, 40, 700, 200)]
+        let alt = T("API_KEY=" + Self.apiValue, 170, 100, 220, c: 0.9)
+        XCTAssertEqual(try leftShowing(lines, alts: [alt], maskAlts: []), [])
+    }
+
+    /// Finding 3: the text output writes an alternate's hit into the page box under it, which is
+    /// wider than the alternate; the whole page box is painted, not the alternate's box plus pad.
+    func testThePageBoxAnAlternatesHitWasWrittenIntoIsPaintedWhole() throws {
+        let alt = T(Self.number, 146, 99, 99, c: 0.5)
+        XCTAssertEqual(try leftShowing([T("acct", 40, 106, 36), T("bob:" + Self.password, 133, 101, 126),
+                                        T("password: " + Self.password, 40, 700, 200)], alts: [alt], maskAlts: [alt]), [])
+    }
+
+    /// On a guard flip the text output prints main's page, redacted with the banded read's
+    /// alternates; the page box an alternate's hit went into there is painted too. The banded
+    /// page holds only the account word, so nothing on it covers main's box.
+    func testAFlippedPagesAlternateHitIsPainted() throws {
+        let alt = T(Self.number, 146, 99, 99, c: 0.5)
+        let main = [T("acct", 40, 106, 36), T("bob:" + Self.password, 133, 101, 126), T("password: " + Self.password, 40, 700, 200)]
+        XCTAssertEqual(try leftShowing([T("acct", 40, 106, 36)], alts: [alt], maskAlts: [alt], main: main, flips: true), [])
+    }
+
+    /// A line OCR read as a lone "\r" keeps its slot (`components(separatedBy: "\n")` leaves it
+    /// inside its line), so it must not send `outputBoxes` to its paint-every-line backstop: only
+    /// the line the text output changed is painted (MaskDifferentialTests, seed 152).
+    func testALoneCarriageReturnLinePaintsOnlyTheChangedLine() {
+        func T(_ t: String, _ y: CGFloat) -> OCRLine { OCRLine(text: t, bbox: CGRect(x: 40, y: y, width: 200, height: 16), confidence: 1) }
+        let rendered = Layout.render([T("\r", 20), T("mail bob@example.com now", 40), T("clean", 60), T("tail\r", 80)])
+        let text = RowRedaction.redact(rendered, alternates: [], with: Redactor()).text
+        let boxes = Masker.outputBoxes(rendered, redacted: text, redactor: Redactor())
+        XCTAssertEqual(boxes.map(\.rect), rendered.filter { $0.text.contains("@") }.map(\.bbox))
+    }
 }
