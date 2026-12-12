@@ -1177,4 +1177,172 @@ final class MaskRereadTests: XCTestCase {
                                                  painted: [], site: .reread),
                       "one of three lines read back is under half; the unread box on the first does not count")
     }
+
+    // MARK: - CHE-728: a refused first read's unread boxes are kept
+
+    /// Swift: an OCR source for `Masker.mask` whose checked page and floor pages are fixed and
+    /// whose confidence-0 pass sets answer from a script, one entry per pass set (the layout call
+    /// opens it, the plain calls repeat it), main's and the banded set apart. Past the end of a
+    /// script the last entry repeats. The layout pass lays out only read lines, as
+    /// `OCR.recognizeLayout` does, so an unread box (CHE-71) shows only in the plain passes.
+    private final class FirstReads {
+        var checked: [OCRLine] = [], mainFloor: [OCRLine]? = nil
+        var main: [[OCRLine]] = [], banded: [[OCRLine]] = []
+        var mainSet = -1, bandedSet = -1
+        private func at(_ s: [[OCRLine]], _ i: Int) -> [OCRLine] { s.isEmpty ? [] : s[min(i, s.count - 1)] }
+        var source: Masker.OCRSource {
+            Masker.OCRSource(checked: { _, _ in OCR.CheckedLayout(lines: Layout.render(self.checked), retried: false, screenshotLike: true, thin: false) },
+                             layout: { _ in self.mainSet += 1; return Layout.render(OCR.readLines(self.at(self.main, self.mainSet))) },
+                             plain: { _, _ in self.at(self.main, self.mainSet) },
+                             bandedLayout: { _ in self.bandedSet += 1; return Layout.render(OCR.readLines(self.at(self.banded, self.bandedSet))) },
+                             bandedPlain: { img, _ in OCRResult(lines: self.at(self.banded, self.bandedSet), width: img.width, height: img.height) },
+                             floor: { _, _ in Layout.render(self.checked) },
+                             mainFloor: { _, _ in Layout.render(self.mainFloor ?? self.checked) })
+        }
+    }
+
+    /// A white canvas shorter than one band, so `mask` runs phase 1 alone.
+    private func shortCanvas() -> CGImage {
+        let ctx = CGContext(data: nil, width: 720, height: 300, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: 720, height: 300))
+        let image = ctx.makeImage()!
+        XCTAssertTrue(Bands.plan(height: image.height).isEmpty)
+        return image
+    }
+
+    /// A box Vision found and could not read (CHE-71): no text, confidence 0.
+    private func unreadBox(row: Int) -> OCRLine {
+        OCRLine(text: "", bbox: CGRect(x: 300, y: 10 + CGFloat(row) * 30, width: 120, height: 16), confidence: 0)
+    }
+
+    /// Phase 1: the first read of the original holds only an unread box, so it proves nothing
+    /// against the checked line (CHE-64) and is re-run. The re-run reads the clean line and misses
+    /// the box, and is trusted. Before CHE-728 the round kept the re-run's sets only, so the
+    /// unread box was never painted and the copy came back with it showing.
+    func testARefusedFirstReadsUnreadBoxIsPainted() throws {
+        let alpha = prose("alpha words", row: 1), unread = unreadBox(row: 4)
+        let reads = FirstReads()
+        reads.checked = [alpha]
+        reads.main = [[unread], [alpha]]
+        let result = try Masker.mask(shortCanvas(), redactor: Redactor(), minConfidence: Self.floor, ocr: reads.source)
+        XCTAssertTrue(result.boxes.contains(MaskBox(rect: unread.bbox, reason: .lowConfidence)), "\(result.boxes)")
+        XCTAssertEqual(result.rounds, 1)
+        XCTAssertEqual(reads.mainSet, 2, "the first read, its re-run, round 1")
+    }
+
+    /// Phase 2: main's loop settles with nothing to paint, then the first banded read of the
+    /// original holds only an unread box. It proves nothing against the checked (banded) line and
+    /// is re-run; the re-run is trusted and misses the box. Before CHE-728 phase 2 added the
+    /// re-run's boxes only.
+    func testARefusedFirstBandedReadsUnreadBoxIsPainted() throws {
+        let alpha = prose("alpha words", row: 1), unread = unreadBox(row: 5)
+        let reads = FirstReads()
+        reads.checked = [alpha]
+        reads.main = [[alpha]]
+        reads.banded = [[unread], [alpha]]
+        let result = try Masker.mask(tallCanvas(), redactor: Redactor(), minConfidence: Self.floor, ocr: reads.source)
+        XCTAssertTrue(result.boxes.contains(MaskBox(rect: unread.bbox, reason: .lowConfidence)), "\(result.boxes)")
+        XCTAssertEqual(reads.bandedSet, 2, "the first banded read, its re-run, phase 2's round 1")
+        XCTAssertEqual(result.rounds, 2, "phase 1's round 1 and phase 2's round 1")
+    }
+
+    /// The blank gate (CHE-24) is held to the read the run trusted: a refused first read's
+    /// unread box never lets through an image the gate refused before CHE-728. On a banded image
+    /// whose checked (banded) page is blank while main's page holds a line, the first read is
+    /// refused, its re-run finds nothing to paint, and the gate still refuses.
+    func testARefusedFirstReadsBoxDoesNotOpenTheBlankGate() throws {
+        let alpha = prose("alpha words", row: 1), unread = unreadBox(row: 5)
+        let reads = FirstReads()
+        reads.checked = []
+        reads.mainFloor = [alpha]
+        reads.main = [[unread], [alpha]]
+        assertUnconfirmed(Masker.blankRefusal) {
+            try Masker.mask(self.tallCanvas(), redactor: Redactor(), minConfidence: Self.floor, ocr: reads.source)
+        }
+        XCTAssertEqual(reads.mainSet, 1, "the first read and its re-run, then the gate")
+    }
+
+    /// A refused first read's box that a box of the trusted read already covers adds nothing
+    /// (the CHE-726 rule, shared with `settle`).
+    func testARefusedFirstReadsBoxInsideATrustedBoxIsNotAdded() throws {
+        let alpha = prose("alpha words", row: 1)
+        let faint = prose("faint words that run wide", row: 4, x: 290, confidence: 0.1, width: 160)
+        let unread = OCRLine(text: "", bbox: faint.bbox.insetBy(dx: 8, dy: 2), confidence: 0)
+        let reads = FirstReads()
+        reads.checked = [alpha]
+        reads.main = [[unread], [alpha, faint], [alpha]]
+        let result = try Masker.mask(shortCanvas(), redactor: Redactor(), minConfidence: Self.floor, ocr: reads.source)
+        XCTAssertTrue(result.boxes.contains(MaskBox(rect: faint.bbox, reason: .lowConfidence)), "\(result.boxes)")
+        XCTAssertFalse(result.boxes.contains { $0.rect == unread.bbox }, "\(result.boxes)")
+    }
+
+    /// The lines a refused first read saw start `refusedSeen` (Fable review). Its only box lies
+    /// wholly past the image's right edge, so no paint can cover it (CHE-220); the re-run reads
+    /// the faint line, which is painted. The re-run is spent, and round 1 comes back blank: blank
+    /// against the trusted lines alone it would return a copy, but the refused read's box still
+    /// shows, so it refuses. Fails closed; 0.7.0 returned a copy.
+    func testARefusedFirstReadsBoxesAreHeldAgainstLaterReads() throws {
+        let faint = prose("alpha words", row: 1, confidence: 0.1)
+        let outside = OCRLine(text: "", bbox: CGRect(x: 800, y: 130, width: 60, height: 16), confidence: 0)
+        let reads = FirstReads()
+        reads.checked = [faint]
+        reads.main = [[outside], [faint], []]
+        assertUnconfirmed(Masker.blankRereadRefusal) {
+            try Masker.mask(self.shortCanvas(), redactor: Redactor(), minConfidence: Self.floor, ocr: reads.source)
+        }
+        let control = FirstReads()
+        control.checked = [faint]
+        control.main = [[faint], []]
+        XCTAssertEqual(try Masker.mask(shortCanvas(), redactor: Redactor(), minConfidence: Self.floor, ocr: control.source).rounds, 1)
+    }
+
+    /// The same for phase 2's first banded read: its refused read's box past the edge reaches
+    /// phase 2's `settle` through `refusedSeen`, so the blank round there refuses.
+    func testARefusedFirstBandedReadsBoxesAreHeldAgainstLaterReads() throws {
+        let faint = prose("alpha words", row: 1, confidence: 0.1)
+        let outside = OCRLine(text: "", bbox: CGRect(x: 800, y: 130, width: 60, height: 16), confidence: 0)
+        let reads = FirstReads()
+        reads.checked = [faint]
+        reads.main = [[faint], []]
+        reads.banded = [[outside], [faint], []]
+        assertUnconfirmed(Masker.blankRereadRefusal) {
+            try Masker.mask(self.tallCanvas(), redactor: Redactor(), minConfidence: Self.floor, ocr: reads.source)
+        }
+        let control = FirstReads()
+        control.checked = [faint]
+        control.main = [[faint], []]
+        control.banded = [[faint], []]
+        XCTAssertEqual(try Masker.mask(tallCanvas(), redactor: Redactor(), minConfidence: Self.floor, ocr: control.source).rounds, 2)
+    }
+
+    /// Fable review: a refused first read that boxes a line without reading it gets that box
+    /// painted even when the re-run reads the same line clean. The safe direction, and how a
+    /// trusted read treats an unread box; 0.7.0 left the line showing.
+    func testARefusedFirstReadsUnreadBoxOverACleanLineIsPainted() throws {
+        let alpha = prose("alpha words", row: 1)
+        let unread = OCRLine(text: "", bbox: alpha.bbox, confidence: 0)
+        let reads = FirstReads()
+        reads.checked = [alpha]
+        reads.main = [[unread], [alpha]]
+        let result = try Masker.mask(shortCanvas(), redactor: Redactor(), minConfidence: Self.floor, ocr: reads.source)
+        XCTAssertEqual(result.boxes, [MaskBox(rect: alpha.bbox, reason: .lowConfidence)])
+        XCTAssertEqual(result.rounds, 1)
+    }
+
+    /// Neon N1-1 on CHE-728: a refused read's box with a NaN or infinite coordinate or size is
+    /// never taken as covered by a trusted box (CHE-353): `covered`'s size guard passes NaN, so it
+    /// was dropped whenever the trusted read had any box. A finite box inside a trusted one is
+    /// still dropped.
+    func testWithRefusedKeepsANonFiniteRefusedBox() {
+        let trusted = MaskBox(rect: CGRect(x: 0, y: 0, width: 400, height: 200), reason: .lowConfidence)
+        for bad in [CGRect(x: 20, y: 40, width: 40, height: CGFloat.nan), CGRect(x: CGFloat.nan, y: 40, width: 40, height: 12),
+                    CGRect.infinite] {
+            let refused = MaskBox(rect: bad, reason: .lowConfidence)
+            XCTAssertEqual(Masker.withRefused([trusted], [refused]).count, 2, "\(bad)")
+        }
+        let inside = MaskBox(rect: CGRect(x: 20, y: 40, width: 40, height: 12), reason: .lowConfidence)
+        XCTAssertEqual(Masker.withRefused([trusted], [inside]), [trusted])
+    }
 }
