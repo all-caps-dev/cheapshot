@@ -8,7 +8,9 @@ import PDFKit
 /// G7, the attributed string length disagreeing with the page string so nothing is fenced;
 /// G8, a whitespace-only line being skipped; G9, a line the page cannot select: through real
 /// PDFKit it gets an empty selection whose null bounds are reported as a `.zero` box (CHE-732),
-/// and when `selection(for:)` returns nil the box stays `.zero`.
+/// and when `selection(for:)` returns nil the box stays `.zero`. CHE-806 adds the line breaks: a
+/// CRLF or a lone CR ends a line, each line asks for its own UTF-16 range, and a page string with
+/// no CR splits exactly as before.
 final class PDFTextLinesEdgeTests: XCTestCase {
     var tmp: URL!
     override func setUpWithError() throws {
@@ -105,8 +107,111 @@ final class PDFTextLinesEdgeTests: XCTestCase {
         XCTAssertTrue(lines.allSatisfy { $0.bbox == .zero }, "\(lines.map(\.bbox))")
     }
 
+    // MARK: - CHE-806: CR and CRLF end a line
+
+    static let hex = "b1946ac924" + "92d2347f2a"
+    /// The F7 page string: a two-line custom-rule hit and one more line, all with CRLF breaks.
+    static let crlfPage = "creds-begin\r\n\(hex)\r\nnext"
+
+    /// A page string with CRLF breaks gives one RenderedLine per real line. Before CHE-806 the
+    /// split was on the Character "\n", which a "\r\n" is not, so the whole page was one line
+    /// with both breaks inside it.
+    func testTextLinesSplitsCRLFIntoRealLines() {
+        let lines = PDFSource.textLines(NoSelectionPage(), string: Self.crlfPage,
+                                        bounds: CGRect(x: 0, y: 0, width: 612, height: 792))
+        XCTAssertEqual(lines.map(\.text), ["creds-begin", Self.hex, "next"])
+        XCTAssertEqual(lines.map(\.n), [1, 2, 3])
+        XCTAssertFalse(lines.contains { $0.text.unicodeScalars.contains { $0 == "\r" || $0 == "\n" } },
+                       "no line text holds a CR or an LF: \(lines.map(\.text))")
+    }
+
+    /// A lone CR (classic Mac OS) ends a line too.
+    func testTextLinesSplitsLoneCR() {
+        let lines = PDFSource.textLines(NoSelectionPage(), string: "first\rsecond\r\rthird",
+                                        bounds: CGRect(x: 0, y: 0, width: 612, height: 792))
+        XCTAssertEqual(lines.map(\.text), ["first", "second", "third"], "the empty line between two CRs is skipped")
+        XCTAssertEqual(lines.map(\.n), [1, 2, 3])
+    }
+
+    /// Each line asks the page for its own range, in UTF-16 units, with the line break left out:
+    /// that range picks the box and the font. An emoji before a CRLF is two UTF-16 units, so the
+    /// next line starts two units later than its Character count says.
+    func testTextLinesAsksForEachRealLinesRange() {
+        let page = RecordingPage()
+        _ = PDFSource.textLines(page, string: Self.crlfPage, bounds: CGRect(x: 0, y: 0, width: 612, height: 792))
+        XCTAssertEqual(page.asked.map { [$0.location, $0.length] }, [[0, 11], [13, 20], [35, 4]])
+
+        let emoji = RecordingPage()
+        _ = PDFSource.textLines(emoji, string: "\u{1F511} key\r\n\(Self.hex)\rend",
+                                bounds: CGRect(x: 0, y: 0, width: 612, height: 792))
+        XCTAssertEqual(emoji.asked.map { [$0.location, $0.length] }, [[0, 6], [8, 20], [29, 3]])
+    }
+
+    /// With no CR in the page string the lines are what the old split gave: same texts, boxes
+    /// and fences, on a real PDF page so the boxes and fonts come from PDFKit.
+    func testTextLinesWithoutCRMatchesTheOldSplit() throws {
+        let url = try makeMenloPDF(["def main():", "    return 1", "print(main())"])
+        let doc = try XCTUnwrap(PDFDocument(url: url))
+        defer { withExtendedLifetime(doc) {} }
+        let page = try XCTUnwrap(doc.page(at: 0))
+        let string = try XCTUnwrap(page.string)
+        XCTAssertFalse(string.unicodeScalars.contains("\r"), "fixture check: the page string holds no CR")
+        let bounds = page.bounds(for: .mediaBox)
+        let samples = [
+            string,
+            string + "\n",
+            "def main():\n\n   \nreturn 1  ",
+            "\n\ndef main():  \t\nlast",
+            "one line only",
+        ]
+        for s in samples {
+            let now = PDFSource.textLines(page, string: s, bounds: bounds)
+            let old = Self.oldTextLines(page, string: s, bounds: bounds)
+            XCTAssertEqual(now.map(\.text), old.map(\.text), s.debugDescription)
+            XCTAssertEqual(now.map(\.n), old.map(\.n), s.debugDescription)
+            XCTAssertEqual(now.map(\.bbox), old.map(\.bbox), s.debugDescription)
+            XCTAssertEqual(now.map(\.fenced), old.map(\.fenced), s.debugDescription)
+        }
+    }
+
+    /// `PDFSource.textLines` as it was before CHE-806 (split on the Character "\n"), copied so
+    /// the new split can be compared with it.
+    static func oldTextLines(_ page: PDFPage, string: String, bounds: CGRect) -> [RenderedLine] {
+        var out: [RenderedLine] = []
+        var location = 0
+        let attributed = page.attributedString
+        let fontsAreAddressable = attributed?.length == (string as NSString).length
+        for raw in string.split(separator: "\n", omittingEmptySubsequences: false) {
+            let length = (String(raw) as NSString).length
+            let range = NSRange(location: location, length: length)
+            location += length + 1
+            let text = String(raw).replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
+            if text.trimmingCharacters(in: .whitespaces).isEmpty { continue }
+            var bbox = CGRect.zero
+            var mono = false
+            if let sel = page.selection(for: range) {
+                let b = sel.bounds(for: page)
+                if !b.isNull {
+                    bbox = CGRect(x: b.minX - bounds.minX, y: bounds.maxY - b.maxY, width: b.width, height: b.height)
+                }
+            }
+            if fontsAreAddressable, let attr = attributed, range.length > 0, range.location < attr.length,
+               let font = attr.attribute(.font, at: range.location, effectiveRange: nil) {
+                mono = PDFSource.isFixedPitch(font)
+            }
+            out.append(RenderedLine(n: out.count + 1, text: text, bbox: bbox, confidence: 1.0, fenced: mono))
+        }
+        return out
+    }
+
     /// A blank page that returns no selection for any range.
     final class NoSelectionPage: PDFPage {
         override func selection(for range: NSRange) -> PDFSelection? { nil }
+    }
+
+    /// A blank page that records every range it is asked to select, and selects nothing.
+    final class RecordingPage: PDFPage {
+        var asked: [NSRange] = []
+        override func selection(for range: NSRange) -> PDFSelection? { asked.append(range); return nil }
     }
 }
