@@ -1169,7 +1169,7 @@ extension Redactor {
             // across a variant group's mark can stop the reader views (84005bf4 on #216), and
             // picking the new reading per file on a word check let short values and glued words
             // out (reviews of 3990632), so this narrow rule never masks less than the old reading.
-            // Known miss (pinned in MarkupDecodeTests): a file where the old reading masks
+            // Known miss (pinned in RedactionGapTests): a file where the old reading masks
             // something else still shows a key split inside a variant group, as before CHE-498.
             // Each reading has its own ledger, so the old one runs exactly as it did.
             guard MarkupDecode.hasWordVariants(input) else { return redactRTF(input, variants: true) }
