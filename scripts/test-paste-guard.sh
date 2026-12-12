@@ -11,6 +11,8 @@ set -e
 # Repo root first, so every call below uses the same path relative to the root that CI uses.
 cd "$(dirname "$0")/.."
 
+# A marker list exported by the caller's shell would change the cases below, so start clean.
+unset CHEAPSHOT_PASTE_MARKERS
 # shellcheck source-path=SCRIPTDIR/..
 # shellcheck source=scripts/lib-paste-guard.sh
 . scripts/lib-paste-guard.sh
@@ -191,8 +193,14 @@ CHEAPSHOT_PASTE_MARKERS=
 decide "empty host list keeps shipped markers" block "[Attached image 1] what"
 unset CHEAPSHOT_PASTE_MARKERS
 n=$((n + 1))
-out=$( set -u; cheapshot_paste_decision "[Image: source: x]" 2>&1 ) || true
-if [ "$out" != block ]; then
+set +e
+out=$( set -u; cheapshot_paste_decision "[Image: source: x]" 2>&1 )
+got=$?
+set -e
+if [ "$got" != 0 ]; then
+  echo "FAIL (case $n, unset under set -u): exit $got, want 0"; printf '%s\n' "$out" | sed 's/^/  /'
+  fail=1
+elif [ "$out" != block ]; then
   echo "FAIL (case $n, unset under set -u): want 'block', got '$out'"
   fail=1
 else
@@ -234,21 +242,36 @@ if [ "$got" != 0 ]; then
 elif [ "$lines" != 1 ]; then
   echo "FAIL (case $n, message): want one line, got $lines"; printf '%s\n' "$out" | sed 's/^/  /'
   fail=1
-elif ! printf '%s\n' "$out" | /usr/bin/grep -qF -- 'cheapshot --clipboard --clipboard-out'; then
+elif case $out in *'cheapshot --clipboard --clipboard-out'*) false ;; *) true ;; esac; then
   echo "FAIL (case $n, message): lacks 'cheapshot --clipboard --clipboard-out'"; printf '%s\n' "$out" | sed 's/^/  /'
   fail=1
-elif ! printf '%s\n' "$out" | /usr/bin/grep -qF -- 'file path'; then
+elif case $out in *'file path'*) false ;; *) true ;; esac; then
   echo "FAIL (case $n, message): lacks 'file path'"; printf '%s\n' "$out" | sed 's/^/  /'
   fail=1
-elif ! printf '%s\n' "$out" | /usr/bin/grep -qF -- '#pixels'; then
+elif case $out in *'#pixels'*) false ;; *) true ;; esac; then
   echo "FAIL (case $n, message): lacks '#pixels'"; printf '%s\n' "$out" | sed 's/^/  /'
   fail=1
-elif printf '%s\n' "$out" | /usr/bin/grep -qF -- '/tmp/some path with spaces.png'; then
+elif case $out in *'/tmp/some path with spaces.png'*) true ;; *) false ;; esac; then
   echo "FAIL (case $n, message): echoed the path argument"; printf '%s\n' "$out" | sed 's/^/  /'
+  fail=1
+elif case $out in *'ignore this prompt'*) true ;; *) false ;; esac; then
+  echo "FAIL (case $n, message): echoed the prompt argument"; printf '%s\n' "$out" | sed 's/^/  /'
   fail=1
 else
   echo "ok $n: message"
 fi
+
+# 17. Pass conditions that overlap: the command check wins, then the opt-out, then #pixels
+# (docs/paste-guard.md). A marker and #pixels on separate lines of one prompt still pass.
+unset CHEAPSHOT_PASTE_MARKERS
+. scripts/lib-paste-guard.sh
+decide "command prompt beats the opt-out" pass:command_prompt "cheapshot [Image #1]" 1
+decide "command prompt beats #pixels" pass:command_prompt "cheapshot #pixels [Image #1]"
+decide "opt-out beats #pixels" pass:opt_out "#pixels [Image #1]" 1
+nl='
+'
+decide "multiline: marker and #pixels on separate lines" pass:pixels "[Image #1]${nl}#pixels"
+decide "multiline: marker on the second line blocks" block "look at this${nl}[Image #1]"
 
 if [ "$fail" = 0 ]; then echo "test-paste-guard.sh: ok ($n cases)"; fi
 exit "$fail"
