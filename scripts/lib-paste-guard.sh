@@ -8,12 +8,19 @@
 #
 # No dependency beyond sh and case patterns, and no Swift build.
 
-# The markers, one per line so a host can add its own: append a line before or after sourcing,
-# then the decision sees it. A host that hides its own paste marker from hooks adds it here.
-if [ -z "${CHEAPSHOT_PASTE_MARKERS+x}" ]; then
-  CHEAPSHOT_PASTE_MARKERS='[Image #
+# The shipped markers, one per line. The decision always checks these, whatever
+# CHEAPSHOT_PASTE_MARKERS holds, so a host that sets, empties or replaces that variable can add
+# markers but never drop these (pre-push review fix: a list set before sourcing used to skip them
+# and the guard failed open).
+_cpg_builtin_markers='[Image #
 [Attached image
 [Image: source:'
+
+# The host's markers, one per line: append a line before or after sourcing, then the decision
+# sees it. A host that hides its own paste marker from hooks adds it here. When the variable is
+# unset at source time it starts as the shipped list, so existing readers still see it.
+if [ -z "${CHEAPSHOT_PASTE_MARKERS+x}" ]; then
+  CHEAPSHOT_PASTE_MARKERS=$_cpg_builtin_markers
 fi
 
 # cheapshot_paste_decision <prompt>
@@ -60,7 +67,9 @@ cheapshot_paste_decision() {
   if [ "$_cpg_token" = pass:no_marker ]; then
     _cpg_nl='
 '
-    _cpg_list=$CHEAPSHOT_PASTE_MARKERS
+    # The shipped markers first, then the host's list; ${...-} so a caller under set -u that unset
+    # the variable still gets one token (pre-push review fix).
+    _cpg_list="$_cpg_builtin_markers$_cpg_nl${CHEAPSHOT_PASTE_MARKERS-}"
     while [ -n "$_cpg_list" ]; do
       _cpg_m=${_cpg_list%%"$_cpg_nl"*}
       case $_cpg_list in

@@ -40,7 +40,8 @@ own without editing the library. The shipped list is:
 | `[Image: source:` | Claude Code, after a rejected paste dialog (CS-87) |
 
 To add a marker, append a line to `CHEAPSHOT_PASTE_MARKERS` before or after sourcing the library.
-The decision reads the variable at call time.
+The decision reads the variable at call time. The three shipped markers are always checked as
+well, so setting, emptying or unsetting the variable adds markers but never removes these.
 
 ## The message
 

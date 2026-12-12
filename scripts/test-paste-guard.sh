@@ -165,6 +165,25 @@ else
 fi
 IFS=$_saved_ifs
 
+# 14c. The shipped markers still block when a host set the variable before sourcing, emptied it,
+# or unset it under set -u (pre-push review fix: these used to fail open or abort).
+CHEAPSHOT_PASTE_MARKERS='[Pasted snapshot'
+export CHEAPSHOT_PASTE_MARKERS
+. scripts/lib-paste-guard.sh
+decide "host list set before sourcing keeps shipped markers" block "what is [Image #2] showing"
+decide "host list set before sourcing keeps its own marker" block "[Pasted snapshot 1] what"
+CHEAPSHOT_PASTE_MARKERS=
+decide "empty host list keeps shipped markers" block "[Attached image 1] what"
+unset CHEAPSHOT_PASTE_MARKERS
+n=$((n + 1))
+out=$( set -u; cheapshot_paste_decision "[Image: source: x]" 2>&1 ) || true
+if [ "$out" != block ]; then
+  echo "FAIL (case $n, unset under set -u): want 'block', got '$out'"
+  fail=1
+else
+  echo "ok $n: unset under set -u"
+fi
+
 # 15. The shipped marker list is one newline separated variable with exactly the three markers.
 n=$((n + 1))
 unset CHEAPSHOT_PASTE_MARKERS
