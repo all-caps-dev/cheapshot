@@ -75,14 +75,14 @@ case "$host" in
         found=1
         file="${d%/}/config/plugins.json"
         if [ -f "$file" ]; then
-          echo "agy: would extend $file with entries [{\"path\": \"~/.gemini/config/plugins\"}]"
+          printf '%s\n' "agy: would extend $file with entries [{\"path\": \"~/.gemini/config/plugins\"}]"
         else
-          echo "agy: would write $file with entries [{\"path\": \"~/.gemini/config/plugins\"}]"
+          printf '%s\n' "agy: would write $file with entries [{\"path\": \"~/.gemini/config/plugins\"}]"
         fi
       done
     fi
     if [ "$found" -eq 0 ]; then
-      echo "no provider folders found under $base"
+      printf '%s\n' "no provider folders found under $base"
       exit 1
     fi
     ;;
@@ -93,11 +93,11 @@ case "$host" in
       for d in "$base"/*/; do
         [ -d "$d" ] || continue
         found=1
-        echo "codex: found home ${d%/}; CODEX_HOME must be checked before installing into it (CHE-797)"
+        printf '%s\n' "codex: found home ${d%/}; CODEX_HOME must be checked before installing into it (CHE-797)"
       done
     fi
     if [ "$found" -eq 0 ]; then
-      echo "no provider folders found under $base"
+      printf '%s\n' "no provider folders found under $base"
       exit 1
     fi
     ;;

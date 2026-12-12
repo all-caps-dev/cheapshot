@@ -40,6 +40,9 @@ printf '{}\n' > "$home/providers/antigravity/agy-1/config/plugins.json"
 # A T3 root with no provider folders, and a file that is not a folder.
 empty="$tmp/empty"
 mkdir -p "$empty"
+# A T3 root with no provider folders whose name carries a backslash escape.
+bs_empty="$tmp/a\\cb"
+mkdir -p "$bs_empty"
 notafolder="$tmp/notafolder"
 printf 'not a directory\n' > "$notafolder"
 
@@ -150,6 +153,11 @@ for sh_bin in sh dash; do
 
   check_run "$sh_bin" "$sh_bin: apply refused" "$home" 3 --host agy --t3-home "$home" --apply
   expect_out "$sh_bin: apply refused" "$apply_line"
+
+  # A backslash in a path is printed as is: dash's echo would read \c as "stop output" and cut the
+  # plan line (pre-push review fix).
+  check_run "$sh_bin" "$sh_bin: backslash path" "$bs_empty" 1 --host agy --t3-home "$bs_empty"
+  expect_out "$sh_bin: backslash path" "no provider folders found under $bs_empty/providers/antigravity"
 done
 
 if [ "$fail" -eq 0 ]; then
