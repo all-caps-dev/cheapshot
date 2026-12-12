@@ -38,7 +38,8 @@
 [ $# -gt 0 ] || { echo "usage: $0 <command> [args...]" >&2; exit 2; }
 lock="${CHEAPSHOT_VISION_LOCK:-}"
 [ -n "$lock" ] || exec "$@"
-disk="$(cd "$(dirname "$0")" && pwd)/check-vision-disk.sh"
+# CDPATH= so an exported CDPATH cannot make cd print a directory into $disk (Neon review).
+disk="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/check-vision-disk.sh"
 sh "$disk" || exit $?
 [ -x /usr/bin/lockf ] || { echo "vision-lock: CHEAPSHOT_VISION_LOCK is set but /usr/bin/lockf is missing" >&2; exit 1; }
 wait="${CHEAPSHOT_VISION_LOCK_WAIT:-2400}"

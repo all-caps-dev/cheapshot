@@ -24,7 +24,7 @@ case $floor in ''|*[!0-9]*|???????*) echo "check-vision-disk: CHEAPSHOT_VISION_M
 [ "$floor" -gt 0 ] || exit 0
 dir="${1:-.}"
 # -P: one POSIX line per volume, so column 4 is the free space in 1024-byte blocks on macOS and Linux.
-kb=$(df -Pk "$dir" 2>/dev/null | awk 'NR == 2 { print $4 }')
+kb=$(df -Pk -- "$dir" 2>/dev/null | awk 'NR == 2 { print $4 }')
 case $kb in ''|*[!0-9]*) echo "check-vision-disk: df gave no free-space reading for $dir" >&2; exit 1 ;; esac
 gib=$((kb / 1048576))
 if [ "$gib" -lt "$floor" ]; then

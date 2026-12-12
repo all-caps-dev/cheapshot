@@ -27,8 +27,11 @@ enum VisionHealth {
     static let spec = BandingFixtures.Spec(name: "vision-health-1200x600-24px", width: 1200, height: 600,
                                            font: "Helvetica", px: 24, pitch: 40, margin: 40, wholeThin: false)
 
-    struct Degraded: Error, CustomStringConvertible {
+    /// LocalizedError so XCTest prints the message: a plain Swift error thrown from setUpWithError
+    /// bridges to NSError, and its localizedDescription would not carry the text (Neon review).
+    struct Degraded: LocalizedError, CustomStringConvertible {
         let description: String
+        var errorDescription: String? { description }
     }
 
     /// nil when the health read read every row, else the message the calling tests fail with.

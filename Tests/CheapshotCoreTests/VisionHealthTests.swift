@@ -33,6 +33,11 @@ final class VisionHealthTests: XCTestCase {
     }
 
     /// The health page is the easy one the comment promises: rows drawn, none on a band edge, no token pairs.
+    func testDegradedCarriesItsMessageThroughNSError() {
+        let error: Error = VisionHealth.Degraded(description: "Vision read 3 of 15 rows")
+        XCTAssertEqual((error as NSError).localizedDescription, "Vision read 3 of 15 rows")
+    }
+
     func testTheHealthPageHasRowsAndNoPairs() {
         let fx = BandingFixtures.make(VisionHealth.spec, edgeHeights: [], pairEdges: [])
         XCTAssertGreaterThanOrEqual(fx.rows.count, 10)
