@@ -202,8 +202,12 @@ final class PipelineParityTests: XCTestCase {
             let data = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
             return String(decoding: data, as: UTF8.self)
         }
+        // Output.json ends stdout with "\n" and serialize does not: carry each side's text after
+        // its closing brace over verbatim, so a dropped or doubled newline still fails the byte
+        // comparison.
+        func tail(_ s: String) -> String { s.lastIndex(of: "}").map { String(s[s.index(after: $0)...]) } ?? "" }
         let old = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(before.utf8)), file: file, line: line)
-        return (try serialize(old), try serialize(root))
+        return (try serialize(old) + tail(before), try serialize(root) + tail(after))
     }
 
     /// Swift. CHE-227 added `thin` to each --json image result; the frozen CLI predates it. When
