@@ -208,8 +208,13 @@ public struct Rule: Sendable {
     /// first, an open edge can move a quad one number left in a run of five (`.10 20 30 40 50`,
     /// `1<U+00A0>10 20 30 40`) and show the last number, which the rule above hides.
     static let openSpacedQuad = #"(?<!\d)(?<!\d\.)(?!0+[ \u00A0\u202F\u00B7])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)[ \u00A0\u202F\u00B7]){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?!\d|\.\d)"#
-    /// Both spaced-quad patterns, for tests that swap the spaced IPV4 rules out.
-    static let spacedQuadPatterns: Set<String> = [spacedQuad, openSpacedQuad]
+    /// The open quad's dot edges with only the first rule's separators (space, middle dot). It
+    /// runs before ``openSpacedQuad``: a no-break space before a quad that ends a sentence is an
+    /// edge here, not a separator, so `1<U+00A0>192 168 1 20.` hides all four octets
+    /// (`1<U+00A0>[IPV4].`); read by the open quad first it took `1 192 168 1` and showed `20`.
+    static let dotEdgeSpacedQuad = #"(?<!\d)(?<!\d\.)(?!0+[ \u00B7])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)[ \u00B7]){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?!\d|\.\d)"#
+    /// Every spaced-quad pattern, for tests that swap the spaced IPV4 rules out.
+    static let spacedQuadPatterns: Set<String> = [spacedQuad, dotEdgeSpacedQuad, openSpacedQuad]
     /// True for a spaced quad with more than four digits and a first octet that is not 0. It
     /// counts digits only, so any separator either pattern takes passes through it unchanged.
     static func isSpacedQuad(_ s: String) -> Bool {
@@ -594,10 +599,14 @@ public struct Rule: Sendable {
         // refusal sits in the pattern too, so `0 192 168 1 20` and `00 192 168 1 20` still match from 192.
         Rule(name: "IPV4",        pattern: spacedQuad, options: [],
              validator: { isSpacedQuad($0) }),
-        // CHE-727: the same quad with open edges (``openSpacedQuad``) reads what the rule above
+        // CHE-727: the same quad with open edges (``dotEdgeSpacedQuad``, ``openSpacedQuad``) reads what the rule above
         // left: a quad at a sentence period (`10 0 0 1.`), after a dot (`.10 0 0 1`), or with
         // no-break spaces between its octets. A dot with a digit beyond it still refuses it.
-        // It runs second, so every quad the rule above hides stays hidden as it was.
+        // It runs after it, so every quad the rule above hides stays hidden as it was. The dot
+        // edges come first with plain separators (``dotEdgeSpacedQuad``), then no-break spaces
+        // too, so a no-break space before a quad at a sentence period stays an edge.
+        Rule(name: "IPV4",        pattern: dotEdgeSpacedQuad, options: [],
+             validator: { isSpacedQuad($0) }),
         Rule(name: "IPV4",        pattern: openSpacedQuad, options: [],
              validator: { isSpacedQuad($0) }),
     ]

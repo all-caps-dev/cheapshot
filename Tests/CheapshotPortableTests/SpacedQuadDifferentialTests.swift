@@ -133,7 +133,15 @@ final class SpacedQuadDifferentialTests: XCTestCase {
         }
         pattern += NSRegularExpression.escapedPattern(for: nb.substring(from: last)) + "$"
         let re = try NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators])
-        return re.firstMatch(in: main, range: NSRange(location: 0, length: (main as NSString).length)) != nil
+        // Each of main's tokens becomes one private-use sentinel first, so a text run of live
+        // cannot match the characters inside a token ("[IPV4]4[IPV4]" against "[IPV4]"). An
+        // input holding the sentinel already is not a case this helper can judge.
+        let sentinel = "\u{E000}"
+        precondition(!live.contains(sentinel) && !main.contains(sentinel), "input holds the sentinel")
+        let mainNS = main as NSString
+        let flat = token.stringByReplacingMatches(in: main, range: NSRange(location: 0, length: mainNS.length),
+                                                  withTemplate: sentinel)
+        return re.firstMatch(in: flat, range: NSRange(location: 0, length: (flat as NSString).length)) != nil
     }
 
     /// The swap above reached what it had to: main's list has one spaced IPV4 rule, at the end,
@@ -161,6 +169,18 @@ final class SpacedQuadDifferentialTests: XCTestCase {
         ] {
             XCTAssertEqual(main.redact(input).text, want, input.debugDescription)
         }
+    }
+
+    /// The judge itself: a literal the live output shows never matches inside one of main's
+    /// tokens (Neon review), and a live token may stand for main's text and tokens together.
+    func testHidesAtLeastJudgesTokensWhole() throws {
+        let token = try NSRegularExpression(pattern: #"\[[A-Z0-9_]+\]"#)
+        XCTAssertFalse(try Self.hidesAtLeast("[IPV4]4[IPV4]", "[IPV4]", token: token))
+        XCTAssertFalse(try Self.hidesAtLeast("[IPV4] 20.", "1 192 168 1 20.", token: token))
+        XCTAssertFalse(try Self.hidesAtLeast("[IPV4] 40", "1 [IPV4]", token: token))
+        XCTAssertTrue(try Self.hidesAtLeast("1 [IPV4]", "1 [IPV4]", token: token))
+        XCTAssertTrue(try Self.hidesAtLeast("[IPV6].", "[IPV6] 0 0 1.", token: token))
+        XCTAssertTrue(try Self.hidesAtLeast(".[IPV6]", ".10 0 0 [IPV6]", token: token))
     }
 
     func testNothingHidesLessThanMain() throws {

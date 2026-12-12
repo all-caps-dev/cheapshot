@@ -293,6 +293,12 @@ final class IPAddressTests: XCTestCase {
         XCTAssertEqual(r(".10 20 30 40 50"), ".10 [IPV4]")
         // A no-break space before a spaced run: the run is still read as before.
         XCTAssertEqual(r("1\u{A0}10 20 30 40"), "1\u{A0}[IPV4]")
+        // And when that run ends a sentence, all four octets after the no-break space go: the
+        // dot-edge rule reads it before the no-break space can join a fifth number (Neon, #CHE-727).
+        for sep in ["\u{A0}", "\u{202F}"] {
+            XCTAssertEqual(r("1\(sep)192 168 1 20."), "1\(sep)[IPV4].", sep.debugDescription)
+            XCTAssertEqual(r("1\(sep)10 20 30 40."), "1\(sep)[IPV4].", sep.debugDescription)
+        }
     }
 
     /// CHE-724: the spaced IPV6 rule's late hits only add. The same builtins with that one
