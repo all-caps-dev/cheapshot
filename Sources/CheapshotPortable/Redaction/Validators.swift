@@ -253,7 +253,11 @@ public enum Validators {
     /// is a passphrase (CHE-491). `$` may only open a name (`this.$store`), since `Pa$$word` is how
     /// people spell passwords. Case counts: roots are lowercase, plus the type names `Config` and
     /// `Settings`, so `Self.CorrectHorse` or `THIS.PASSWORD` is a passphrase.
-    static let codeReferenceChain = #"(?:this|self|config|env|settings|secrets|vars|inputs|Config|Settings)(?:\??\.\$?[A-Za-z_][A-Za-z_]*)+"#
+    /// The chain may end in one `(` or a run of `)`, `]` and `}`: the unquoted value stops at a
+    /// quote, so `password = config.get("db_password")` reaches here as `config.get(`, and a keyword
+    /// argument or object literal brings its closer along (`password=self.password)`,
+    /// `{token: this.token}`). `!` is not allowed: passwords end in it more often than code does.
+    static let codeReferenceChain = #"(?:this|self|config|env|settings|secrets|vars|inputs|Config|Settings)(?:\??\.\$?[A-Za-z_][A-Za-z_]*)+(?:\(|[)\]}]+)?"#
 
     /// Whole-value shapes that point at a secret instead of being one. Each is a full match,
     /// so a real password that merely starts with "$" or "#", or holds "(", is still caught.

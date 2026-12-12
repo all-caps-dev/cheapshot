@@ -125,6 +125,21 @@ final class RedactionGapTests: XCTestCase {
         }
     }
 
+    // CHE-491 review: a call with a quoted argument reaches the validator cut at the quote
+    // (`config.get(`), and a keyword argument or object literal brings its closer. Both are code.
+    func testCodeReferenceCallsAndClosersAreKept() {
+        for line in ["password = config.get(\"db_password\")", "token = self.get_secret(\"api\")",
+                     "secret: this.getToken('x')", "api_key = settings.get(\"API_KEY\")",
+                     "password = env.get(\"DB_PASS\")", "db.connect(user=self.user, password=self.password)",
+                     "{token: this.token}", "secrets: [this.items]"] {
+            XCTAssertEqual(Redactor().redact(line).text, line, line)
+        }
+        // Control: a passphrase still redacts with a closer or an open paren after it.
+        let value = "this.is.my.pass" + Self.m + "w0rd"
+        XCTAssertEqual(Redactor().redact("f(password=\(Self.assemble(value)))").text, "f(password=[SECRET]")
+        XCTAssertEqual(Redactor().redact("password = \(Self.assemble(value))(").text, "password = [SECRET]")
+    }
+
     // Gap 3, closed as intended behaviour (product decision, 2026-11-28): the
     // unquoted value class in the SECRET assignment contains ".", so `TOKEN=Kk...5.` redacts as
     // `TOKEN=[SECRET]` and the sentence loses its period. That stays: a password can end in ".",
