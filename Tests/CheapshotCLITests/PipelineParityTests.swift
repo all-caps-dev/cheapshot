@@ -204,7 +204,8 @@ final class PipelineParityTests: XCTestCase {
         }
         // Output.json ends stdout with "\n" and serialize does not: carry each side's text after
         // its closing brace over verbatim, so a dropped or doubled newline still fails the byte
-        // comparison.
+        // comparison for payloads without `thin`. Image payloads go on to withoutFalseThin, which
+        // re-serializes them without it, as on main.
         func tail(_ s: String) -> String { s.lastIndex(of: "}").map { String(s[s.index(after: $0)...]) } ?? "" }
         let old = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(before.utf8)), file: file, line: line)
         return (try serialize(old) + tail(before), try serialize(root) + tail(after))
