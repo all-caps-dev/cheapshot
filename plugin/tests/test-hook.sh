@@ -251,6 +251,21 @@ for v in 0.6.0 0.6.1-dev garbage; do
   case "$(printf '%s' "$out" | jq -r '.systemMessage // empty')" in *"mask entry for this file was not honoured"*"brew upgrade"*) pass "mask entry on $v binary: user told why";; *) fail "mask entry on $v binary: user message: $out";; esac
   case "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in *"brew "*|*"not honoured"*) fail "mask entry on $v binary: model told the bypass detail";; *) pass "mask entry on $v binary: model reason unchanged";; esac
 done
+# PR #303 review: the version is asked once, before the allow lock, and only when a hashed entry
+# with no copy names this path; a mask entry for another file costs a Read no version run.
+fresh
+now=$(date +%s)
+m="$TMPDIR/masked.png"; printf 'masked-bytes' > "$m"
+printf '%s\t%s\t%s\n' "$((now + 200))" "$m" "$(shasum -a 256 "$m" | cut -d' ' -f1)" > "$TMPDIR/cheapshot-allow"
+input "$m" | FAKE_VERSION=0.6.0 run_hook >/dev/null 2>&1
+[ "$(grep -cx -- '--version' "$FAKE_LOG")" = 1 ] && pass "mask entry for this path: version asked once" || fail "mask entry for this path: version runs: $(grep -cx -- '--version' "$FAKE_LOG")"
+fresh
+now=$(date +%s)
+m="$TMPDIR/masked.png"; printf 'masked-bytes' > "$m"
+printf '%s\t%s\t%s\n' "$((now + 200))" "$m" "$(shasum -a 256 "$m" | cut -d' ' -f1)" > "$TMPDIR/cheapshot-allow"
+input /tmp/shot.png | run_hook >/dev/null 2>&1
+grep -qx -- '--version' "$FAKE_LOG" && fail "mask entry for another path: version asked" || pass "mask entry for another path: no version run"
+grep -q "$m" "$TMPDIR/cheapshot-allow" && pass "mask entry for another path: kept" || fail "mask entry for another path: entry lost"
 # The case the fix exists for: the old copy is the unmasked original of a blank screenshot, so
 # OCR reads it blank again and the hook denies on the empty-text path. The note must reach it too.
 fresh

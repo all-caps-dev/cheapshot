@@ -862,9 +862,13 @@ allow="$tmp/cheapshot-allow"
 # A hook that cannot take the lock in 5 s skips the allow file, so the Read gets the normal redacted
 # handling: busy fails closed, and the entry stays for a retry.
 # `cheapshot --version` can take seconds on a cold binary, so it is asked before the lock whenever
-# the file holds a hashed entry with no copy (the only kind that needs it), not while other
-# cheapshots wait on the lock (PR #303 review). A line read here decides nothing else.
-if [ -f "$allow" ] && awk -F '\t' 'NF == 3 && $3 != "" { f = 1 } END { exit !f }' "$allow" 2>/dev/null; then
+# the file holds a hashed entry with no copy (the only kind that needs it) for this path, in either
+# /private spelling, not while other cheapshots wait on the lock (PR #303 review). A line read here
+# decides nothing else: a miss only means the version is asked under the lock, as before.
+if [ -f "$allow" ] && CS_P="$path" CS_R="$rpath" awk -F '\t' '
+     function same(a, b) { return a == b || "/private" a == b || a == "/private" b }
+     NF == 3 && $3 != "" && (same($2, ENVIRON["CS_P"]) || same($2, ENVIRON["CS_R"])) { f = 1 }
+     END { exit !f }' "$allow" 2>/dev/null; then
   mask_binary_ok
 fi
 if [ -f "$allow" ]; then
@@ -961,7 +965,9 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$tmp/cheapshot-allow.XXXXXX"); then
     [ -n "$fresh" ] && rm -rf "${fresh%/*}"
     hit=0; fresh=""
   fi
-  rmdir "$allow_lock" 2>/dev/null; locked=0
+  # The flag is cleared first: a signal between the two then leaves a lock that goes stale and fails
+  # closed, never a second rmdir that could free a peer's fresh lock (PR #303 second review).
+  locked=0; rmdir "$allow_lock" 2>/dev/null
   if [ "$hit" = 1 ]; then
     [ -z "$fresh" ] && note allow
     if [ -n "$fresh" ]; then
@@ -984,7 +990,7 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$tmp/cheapshot-allow.XXXXXX"); then
   fi
 fi
 # Locked but mktemp failed: the allow file was not read, and the lock is not kept through the OCR run.
-[ "$locked" = 1 ] && { rmdir "$allow_lock" 2>/dev/null; locked=0; }
+[ "$locked" = 1 ] && { locked=0; rmdir "$allow_lock" 2>/dev/null; }
 
 # Every read the hook makes passes --all-rules (Ryan, Q5: "A. Agents get all rules"): what an
 # agent sees always gets every built-in redaction rule, whatever presets or switches rules.json
