@@ -371,22 +371,34 @@ public enum CLI {
 
     /// Takes the allow-file lock at `lock`, retrying every 50 ms for up to `wait` seconds. On
     /// `.acquired` the caller owns the directory and must rmdir it. A stale lock (a real directory
-    /// older than `allowLockStale`) is removed and the mkdir retried.
+    /// older than `allowLockStale`) is removed and the mkdir retried, but only by the holder of
+    /// "<lock>.break", which checks the age again first: two processes that both saw the same stale
+    /// lock cannot then remove each other's fresh one and both hold it. The hooks break the same way.
     static func acquireAllowLock(_ lock: String, wait: TimeInterval) -> AllowLock {
         let deadline = Date().addingTimeInterval(wait)
+        let breaker = lock + ".break"
         while true {
             if mkdir(lock, 0o700) == 0 { return .acquired }
             let code = errno
             guard code == EEXIST else { return .failed(String(cString: strerror(code))) }
-            var st = stat()
-            if lstat(lock, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR,
-               Date().timeIntervalSince1970 - TimeInterval(st.st_mtimespec.tv_sec) > allowLockStale,
-               rmdir(lock) == 0 {
-                continue  // only after a removal, so a stale lock that cannot be removed still times out
+            // A break lock is held for one check and rmdir; one left by a crash in that instant
+            // is cleared after the same three minutes.
+            if isStaleDirectory(breaker) { rmdir(breaker) }
+            if isStaleDirectory(lock), mkdir(breaker, 0o700) == 0 {
+                let removed = isStaleDirectory(lock) && rmdir(lock) == 0
+                rmdir(breaker)
+                if removed { continue }  // only after a removal, so a stale lock that stays still times out
             }
             if Date() >= deadline { return .busy }
             usleep(50_000)
         }
+    }
+
+    /// A real directory (lstat, so not a link) whose mtime is older than `allowLockStale`.
+    static func isStaleDirectory(_ path: String) -> Bool {
+        var st = stat()
+        return lstat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR
+            && Date().timeIntervalSince1970 - TimeInterval(st.st_mtimespec.tv_sec) > allowLockStale
     }
 
     /// Image types `allow` re-encodes into a metadata-free copy (NOV-117). Anything else (a PDF)

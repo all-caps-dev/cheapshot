@@ -387,7 +387,7 @@ t0=$(date +%s); o=$(input /tmp/shot.png | run_hook 2>/dev/null); el=$(($(date +%
 denied "busy lock, image"
 grep -q '/tmp/shot.png' "$TMPDIR/cheapshot-allow" && pass "busy lock: the entry is kept for a retry" || fail "busy lock: entry was used or dropped"
 [ -d "$TMPDIR/cheapshot-allow.lock" ] && pass "busy lock: the holder's lock is left alone" || fail "busy lock: the hook removed a lock it did not take"
-[ "$el" -ge 4 ] && [ "$el" -le 12 ] && pass "busy lock: waited about 5 s, then gave up ($el s)" || fail "busy lock: waited $el s"
+[ "$el" -ge 5 ] && [ "$el" -le 12 ] && pass "busy lock: waited about 5 s, then gave up ($el s)" || fail "busy lock: waited $el s"
 case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"allow file was busy"*"Read the file again"*) pass "busy lock: the user is told";; *) fail "busy lock: user message: $o";; esac
 case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in *busy*|*"allow file"*) fail "busy lock: the model is told about the allow file";; *) pass "busy lock: model reason unchanged";; esac
 # A busy lock with no entry for this path says nothing to the user about it.
@@ -405,6 +405,42 @@ mkdir "$TMPDIR/cheapshot-allow.lock"; touch -t 202001010000 "$TMPDIR/cheapshot-a
 out=$(input /tmp/shot.pdf | run_hook 2>/dev/null)
 [ -z "$out" ] && pass "stale lock: cleared, the allowed PDF passes" || fail "stale lock: $out"
 [ ! -e "$TMPDIR/cheapshot-allow.lock" ] && pass "stale lock: no lock left behind" || fail "stale lock: lock left behind"
+# Clearing a stale lock is guarded by cheapshot-allow.lock.break: while another process holds it,
+# the hook leaves the stale lock alone (that process may already have replaced it with its own).
+fresh
+now=$(date +%s)
+printf '%s\t/tmp/shot.pdf\n' "$((now + 200))" > "$TMPDIR/cheapshot-allow"
+mkdir "$TMPDIR/cheapshot-allow.lock"; touch -t 202001010000 "$TMPDIR/cheapshot-allow.lock"
+mkdir "$TMPDIR/cheapshot-allow.lock.break"
+o=$(input /tmp/shot.pdf | run_hook 2>/dev/null)
+[ -d "$TMPDIR/cheapshot-allow.lock" ] && pass "break lock held: the stale lock is left to its breaker" || fail "break lock held: the hook removed the lock"
+grep -q '/tmp/shot.pdf' "$TMPDIR/cheapshot-allow" && pass "break lock held: the entry is kept" || fail "break lock held: entry used"
+# A break lock left by a crash (older than 3 minutes) is cleared, then the stale lock.
+fresh
+now=$(date +%s)
+printf '%s\t/tmp/shot.pdf\n' "$((now + 200))" > "$TMPDIR/cheapshot-allow"
+mkdir "$TMPDIR/cheapshot-allow.lock" "$TMPDIR/cheapshot-allow.lock.break"
+touch -t 202001010000 "$TMPDIR/cheapshot-allow.lock" "$TMPDIR/cheapshot-allow.lock.break"
+out=$(input /tmp/shot.pdf | run_hook 2>/dev/null)
+[ -z "$out" ] && [ ! -e "$TMPDIR/cheapshot-allow.lock" ] && [ ! -e "$TMPDIR/cheapshot-allow.lock.break" ] && pass "stale break lock: cleared, then the stale lock, and the PDF passes" || fail "stale break lock: $out $(ls -a "$TMPDIR")"
+# A rewrite that fails answers no allow and keeps the entry's allow copy, so the entry still works
+# on the next Read (CHE-799 review). Made to fail with an immutable allow file (macOS chflags).
+if command -v chflags >/dev/null 2>&1; then
+  fresh
+  now=$(date +%s)
+  orig="$TMPDIR/IMG_0002.jpg"; printf 'original' > "$orig"
+  mkdir -p "$TMPDIR/cheapshot-allowed"; c="$TMPDIR/cheapshot-allowed/IMG_0002-allowed.png"; printf 'stripped' > "$c"
+  printf '%s\t%s\t%s\t%s\n' "$((now + 200))" "$orig" "$(shasum -a 256 "$c" | cut -d' ' -f1)" "$c" > "$TMPDIR/cheapshot-allow"
+  chflags uchg "$TMPDIR/cheapshot-allow"
+  o=$(input "$orig" | run_hook 2>/dev/null)
+  chflags nouchg "$TMPDIR/cheapshot-allow"
+  [ "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty')" != allow ] && pass "failed rewrite: no allow" || fail "failed rewrite: answered allow: $o"
+  [ -f "$c" ] && pass "failed rewrite: the allow copy is kept" || fail "failed rewrite: the allow copy was deleted"
+  [ -z "$(find "$TMPDIR" -maxdepth 1 -name 'cheapshot-read.*')" ] && pass "failed rewrite: the fresh copy is removed" || fail "failed rewrite: fresh copy left"
+  [ ! -e "$TMPDIR/cheapshot-allow.lock" ] && pass "failed rewrite: lock released" || fail "failed rewrite: lock left"
+  f=$(input "$orig" | run_hook 2>/dev/null | jq -r '.hookSpecificOutput.updatedInput.file_path // empty')
+  [ "$(cat "$f" 2>/dev/null)" = stripped ] && pass "failed rewrite: the next Read still gets the copy" || fail "failed rewrite: next Read ($f)"
+fi
 # A holder that lets go inside the wait: the hook takes the lock then and uses the entry.
 fresh
 now=$(date +%s)

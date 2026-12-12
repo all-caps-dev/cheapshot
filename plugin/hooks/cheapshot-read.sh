@@ -844,17 +844,27 @@ allow="$tmp/cheapshot-allow"
 # and a mask entry another hook had just spent came back when this hook's mv landed last (its copy
 # is still on disk, so it passed the hash check twice). A lock left by a killed holder is cleared
 # after 3 minutes, longer than any holder runs (a hook's whole budget is 30 s; Codex's version
-# check is bounded at 90 s). A hook that cannot take the lock in 5 s skips the allow file, so the
-# Read gets the normal redacted handling: busy fails closed, and the entry stays for a retry.
+# check is bounded at 90 s). Clearing one is itself guarded by "$allow.lock.break": only its holder
+# removes a stale lock, after checking the age again, so two processes that both saw the same stale
+# lock cannot remove each other's fresh one and both hold it (Runner.acquireAllowLock does the same).
+# A break lock is held for one find; one left by a crash in that instant is cleared after 3 minutes.
+# A hook that cannot take the lock in 5 s skips the allow file, so the Read gets the normal redacted
+# handling: busy fails closed, and the entry stays for a retry.
 if [ -f "$allow" ]; then
   allow_lock="$allow.lock"
-  find "$tmp" -maxdepth 1 -type d -name 'cheapshot-allow.lock' -mmin +3 -exec rmdir {} + 2>/dev/null
+  find "$tmp" -maxdepth 1 -type d -name 'cheapshot-allow.lock.break' -mmin +3 -exec rmdir {} + 2>/dev/null
+  if [ -n "$(find "$tmp" -maxdepth 1 -type d -name 'cheapshot-allow.lock' -mmin +3 2>/dev/null)" ] \
+     && mkdir "$allow_lock.break" 2>/dev/null; then
+    find "$tmp" -maxdepth 1 -type d -name 'cheapshot-allow.lock' -mmin +3 -exec rmdir {} + 2>/dev/null
+    rmdir "$allow_lock.break" 2>/dev/null
+  fi
+  # Six tries, five 1 s sleeps between them: about 5 s.
   w=0
   while ! mkdir "$allow_lock" 2>/dev/null; do
-    w=$((w + 1)); [ "$w" -ge 5 ] && break
+    w=$((w + 1)); [ "$w" -gt 5 ] && break
     sleep 1
   done
-  [ "$w" -lt 5 ] && locked=1
+  [ "$w" -le 5 ] && locked=1
   if [ "$locked" = 0 ]; then
     echo "cheapshot: the allow file was busy, so it was not checked for $path." >&2
     # Told to the user only when an entry may be waiting for this path (a read without the lock,
@@ -871,6 +881,7 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$tmp/cheapshot-allow.XXXXXX"); then
   now=$(date +%s)
   hit=0
   fresh=""
+  spent_copy=""
   stale=0
   tab=$(printf '\t')
   # Delete an allow copy whose entry is used up or expired. Only a file inside our own
@@ -907,7 +918,9 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$tmp/cheapshot-allow.XXXXXX"); then
           fi
         fi
         # The allow copy has done its job (or was tampered with): the fresh copy is what is read.
-        [ -n "$copy" ] && drop_copy "$copy"
+        # Deleted once the rewrite has removed its entry, so a failed rewrite does not leave an
+        # entry whose copy is gone (CHE-799 review).
+        spent_copy="$copy"
         continue
       fi
       # A plain (hashless) entry is honoured for a PDF only. The current binary always writes a
@@ -924,7 +937,9 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$tmp/cheapshot-allow.XXXXXX"); then
   done < "$allow"
   # An allow is answered only once the spent entry is gone from the file. If the rewrite fails,
   # the fresh copy is removed and the Read gets the normal redacted handling.
-  if ! mv "$keep" "$allow" 2>/dev/null; then
+  if mv "$keep" "$allow" 2>/dev/null; then
+    [ -n "$spent_copy" ] && drop_copy "$spent_copy"
+  else
     rm -f "$keep"
     [ -n "$fresh" ] && rm -rf "${fresh%/*}"
     hit=0; fresh=""

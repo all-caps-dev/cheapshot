@@ -279,7 +279,8 @@ while the hook rewrites it is not lost and a used entry cannot come back. If the
 lock stays busy for 5 seconds, `allow` and `mask` allow nothing and say so (run
 them again), and the hook leaves the file alone, so the Read gets the normal
 redacted handling and the entry is kept. A lock older than 3 minutes is left
-from a crash and is cleared.
+from a crash and is cleared, by one process at a time (it holds
+`cheapshot-allow.lock.break` while it checks and removes the old lock).
 `allow` refuses to run unless stdin and stdout are a terminal
 and it is in that terminal's foreground process group, so cheapshot stops
 offering the agent the bypass. It is not a sandbox: a model with a free Bash

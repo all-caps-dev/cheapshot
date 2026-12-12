@@ -86,6 +86,30 @@ final class AllowLockTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: lockPath))
     }
 
+    /// Another process holds the break lock: it may already have replaced the stale lock with its
+    /// own, so this writer leaves the lock alone and times out busy.
+    func testAStaleLockIsLeftAloneWhileAnotherProcessBreaksIt() throws {
+        try FileManager.default.createDirectory(atPath: lockPath, withIntermediateDirectories: false)
+        try FileManager.default.createDirectory(atPath: lockPath + ".break", withIntermediateDirectories: false)
+        let old = Date().addingTimeInterval(-(CLI.allowLockStale + 60))
+        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: lockPath)
+        XCTAssertEqual(CLI.acquireAllowLock(lockPath, wait: 0.2), .busy)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: lockPath), "only the breaker removes it")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: lockPath + ".break"))
+    }
+
+    /// A break lock left by a crash is cleared too, and then the stale lock.
+    func testAStaleBreakLockIsClearedThenTheStaleLock() throws {
+        let old = Date().addingTimeInterval(-(CLI.allowLockStale + 60))
+        for p in [lockPath, lockPath + ".break"] {
+            try FileManager.default.createDirectory(atPath: p, withIntermediateDirectories: false)
+            try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: p)
+        }
+        XCTAssertEqual(CLI.acquireAllowLock(lockPath, wait: 0.2), .acquired)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: lockPath + ".break"))
+        rmdir(lockPath)
+    }
+
     /// A lock just under the stale age is a live holder, not cleared.
     func testAYoungLockIsNotCleared() throws {
         try FileManager.default.createDirectory(atPath: lockPath, withIntermediateDirectories: false)
