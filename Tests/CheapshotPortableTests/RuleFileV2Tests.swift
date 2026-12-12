@@ -157,6 +157,27 @@ final class RuleFileV2Tests: XCTestCase {
         XCTAssertEqual(none, [])
     }
 
+    // CHE-492 (review of PR #309): the dropped shadowed names are kept, so a --preset naming one
+    // resolves to everything, never the built-in. Without a shadowing definition it stays built-in.
+    func testPresetOverrideNamingAShadowedPresetResolvesToEverything() throws {
+        let json = #"{"version": 2, "presets": {"Secrets-Only": {"disabled": ["IPV4"]}, "mine": {}}, "disabled": ["SSN"]}"#
+        let (c, w) = try parse(json, strict: false)
+        XCTAssertEqual(c.shadowedPresets, ["secrets-only"])
+        XCTAssertEqual(w.count, 1, "\(w)")
+        XCTAssertTrue(RuleSelection.overrideIsShadowed("SECRETS-ONLY", in: c))
+        XCTAssertFalse(RuleSelection.overrideIsShadowed("mine", in: c))
+        let sel = try RuleSelection.resolve(c, presetOverride: "secrets-only")
+        XCTAssertEqual(sel.preset, "everything")
+        XCTAssertEqual(sel.disabled, ["SSN"], "only the file's own list is off")
+        let builtIn = try RuleSelection.resolve(nil, presetOverride: "secrets-only")
+        XCTAssertEqual(builtIn.preset, "secrets-only")
+        XCTAssertFalse(builtIn.disabled.isEmpty)
+        // `everything` defined in the file is dropped too, but falling back from it changes nothing.
+        let (e, _) = try parse(#"{"version": 2, "presets": {"everything": {"disabled": ["EMAIL"]}}}"#, strict: false)
+        XCTAssertFalse(RuleSelection.overrideIsShadowed("everything", in: e))
+        XCTAssertEqual(try RuleSelection.resolve(e, presetOverride: "everything").disabled, [])
+    }
+
     // Bot review on #39/#40: an unknown key throws for a named file and warns for the default
     // file, so a misspelt "rules" never drops custom rules silently.
     func testUnknownTopLevelKeysThrowWhenStrictAndWarnOtherwise() throws {

@@ -252,6 +252,37 @@ final class RulesFlagsTests: XCTestCase {
         XCTAssertTrue(n.err.hasPrefix("cheapshot: rules file"), n.err)
     }
 
+    /// CHE-492 (review of PR #309): --preset naming a built-in preset the default file also
+    /// defines. The file's version is dropped, and the flag must not then pick the built-in
+    /// secrets-only, which leaves the email in the clear: the run falls to everything with a
+    /// warning, with or without a `preset` key in the file, and --list-rules agrees.
+    func testPresetFlagNamingAShadowedPresetRunsEverything() async throws {
+        for body in [#"{"version": 2, "presets": {"secrets-only": {"disabled": ["IPV4"]}}}"#,
+                     #"{"version": 2, "preset": "secrets-only", "presets": {"Secrets-Only": {"disabled": ["IPV4"]}}}"#] {
+            try defaultFile(body)
+            for flag in ["secrets-only", "SECRETS-ONLY"] {
+                let r = await run(["--json", "--preset", flag, "--text", "-"], stdin: sample)
+                XCTAssertEqual(r.code, 0, "\(body) \(flag): \(r.err)")
+                XCTAssertTrue(r.err.contains(#"--preset "secrets-only" names the file's own preset"#), "\(body) \(flag): \(r.err)")
+                XCTAssertTrue(r.err.contains("using everything"), r.err)
+                XCTAssertFalse(r.err.contains("are off"), r.err)
+                let payload = try json(r.out)
+                XCTAssertNil(payload["rules"], "\(body) \(flag): no built-in rule is off")
+                let text = try XCTUnwrap((payload["results"] as? [[String: Any]])?.first?["text"] as? String)
+                XCTAssertEqual(text, "mail [EMAIL] password=[SECRET]", "\(body) \(flag)")
+            }
+            let list = await run(["--list-rules", "--preset", "secrets-only"])
+            XCTAssertEqual(list.code, 0, list.err)
+            XCTAssertTrue(list.out.hasPrefix("preset: everything"), list.out)
+        }
+        // A file with no shadowing definition: --preset secrets-only is still the built-in.
+        try defaultFile(#"{"version": 2, "presets": {"mine": {}}}"#)
+        let plain = await run(["--preset", "secrets-only", "--text", "-"], stdin: sample)
+        XCTAssertEqual(plain.code, 0, plain.err)
+        XCTAssertFalse(plain.err.contains("names the file's own preset"), plain.err)
+        XCTAssertTrue(plain.out.contains("ryan@example.com"), plain.out)
+    }
+
     /// CHE-492 (review of PR #41, follow-up 3): --raw runs no rule, so --preset with it would be
     /// dropped silently. It is a usage error in either order, and --raw alone still runs.
     func testRawWithPresetExits2() async throws {

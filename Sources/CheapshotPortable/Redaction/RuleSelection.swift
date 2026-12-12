@@ -75,7 +75,9 @@ public struct RuleSelection {
     ///   dropped with a warning).
     /// - `presetOverride`: `--preset`. It replaces the file's `preset`; the file's `disabled`
     ///   list still applies. A name that is neither built-in nor one of the file's presets
-    ///   throws, for a named file and the default file alike (plan 4.4, last row).
+    ///   throws, for a named file and the default file alike (plan 4.4, last row). A built-in
+    ///   name the default file also defined (``RuleFileContents/shadowedPresets``) runs
+    ///   `everything`, never the built-in (CHE-492).
     /// - `policy`: see ``RuleTogglePolicy``. ``RuleTogglePolicy/allRules`` wins over every toggle
     ///   and preset. It does not hide a typo: an unknown `--preset` still throws under it, on
     ///   purpose, and the hook and MCP server never pass `--preset`.
@@ -93,6 +95,11 @@ public struct RuleSelection {
                 throw PresetError(message: "--preset: unknown preset \"\(o)\" (known: \(known.joined(separator: ", ")))")
             }
             presetName = lower
+            // CHE-492 (review of PR #309): the default file defined its own preset under this
+            // built-in name, and that definition was dropped. Neither reading is safe to pick:
+            // the built-in can keep fewer rules on than the file's version. Run `everything`, as
+            // the file's own `preset` key does (RuleFile.parseContents); the caller warns.
+            if RuleSelection.overrideIsShadowed(lower, in: contents) { presetName = RuleCatalog.defaultPreset }
         }
 
         if policy == .allRules {
@@ -109,6 +116,15 @@ public struct RuleSelection {
         // Only real built-in names, in catalog order, so output is stable.
         let disabled = RuleCatalog.names.filter { off.contains($0) }
         return RuleSelection(customRules: custom, preset: presetName, disabled: disabled, ignoredKeys: ignored)
+    }
+
+    /// True when `presetOverride` (any case) names a built-in preset the default rules file also
+    /// defined (``RuleFileContents/shadowedPresets``), so ``resolve(_:presetOverride:policy:)``
+    /// runs `everything` instead. `everything` itself is never shadowed in effect: it is already
+    /// every rule. Callers use this to warn.
+    public static func overrideIsShadowed(_ presetOverride: String, in contents: RuleFileContents?) -> Bool {
+        let lower = presetOverride.lowercased()
+        return lower != RuleCatalog.defaultPreset && (contents?.shadowedPresets.contains(lower) ?? false)
     }
 
     public init(customRules: [Rule], preset: String, disabled: [String], ignoredKeys: [String] = []) {

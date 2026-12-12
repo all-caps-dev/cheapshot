@@ -137,10 +137,12 @@ public enum RuleFile {
         }
 
         var userPresets: [String: Set<String>] = [:]
+        var shadowed = Set<String>()
         for (rawName, p) in (obj.presets ?? [:]).sorted(by: { $0.key < $1.key }) {
             let name = rawName.lowercased()
             if RuleCatalog.preset(named: name) != nil {
                 try soft("preset \"\(rawName)\" has the name of a built-in preset", instead: "ignoring the file's version")
+                shadowed.insert(name)
                 continue
             }
             if userPresets[name] != nil {
@@ -169,8 +171,9 @@ public enum RuleFile {
         // Refusing the file would be no better: the default file then runs without its custom
         // rules. Only the default file gets here; a named file threw at the definition. The
         // default preset is left alone: falling back from it changes nothing.
-        if let lower = preset, lower != RuleCatalog.defaultPreset, RuleCatalog.preset(named: lower) != nil,
-           (obj.presets ?? [:]).keys.contains(where: { $0.lowercased() == lower }) {
+        // A --preset naming one of these names gets the same fallback in RuleSelection.resolve,
+        // through ``RuleFileContents/shadowedPresets`` (CHE-492, review of PR #309).
+        if let lower = preset, lower != RuleCatalog.defaultPreset, shadowed.contains(lower) {
             try soft("preset \"\(lower)\" names the file's own preset, which was ignored, not the built-in one",
                      instead: "using \(RuleCatalog.defaultPreset)")
             preset = nil
@@ -179,7 +182,8 @@ public enum RuleFile {
         let disabled = try resolveList(obj.disabled ?? [], where: "disabled")
         let custom = try rules(from: obj.rules ?? [], honourEnabled: true)
         return RuleFileContents(version: version, customRules: custom, preset: preset,
-                                disabled: disabled, userPresets: userPresets, ignoredKeys: ignoredKeys)
+                                disabled: disabled, userPresets: userPresets, ignoredKeys: ignoredKeys,
+                                shadowedPresets: shadowed)
     }
 
     // MARK: - helpers
@@ -250,11 +254,17 @@ public struct RuleFileContents {
     /// lands here, and every custom rule under it is lost, so a non-empty list marks the run
     /// (CHE-486). Always empty for a named file, which throws instead, and for a version 1 array.
     public let ignoredKeys: [String]
+    /// Built-in preset names (lowercased) the default file also defined under `presets`; each
+    /// definition was dropped with a warning. A `preset` or --preset naming one runs `everything`,
+    /// never the built-in, which can keep fewer rules on than the file meant (CHE-492). Always
+    /// empty for a named file, which throws instead, and for a version 1 array.
+    public let shadowedPresets: Set<String>
 
     public init(version: Int, customRules: [Rule], preset: String? = nil,
                 disabled: Set<String> = [], userPresets: [String: Set<String>] = [:],
-                ignoredKeys: [String] = []) {
+                ignoredKeys: [String] = [], shadowedPresets: Set<String> = []) {
         self.version = version; self.customRules = customRules; self.preset = preset
         self.disabled = disabled; self.userPresets = userPresets; self.ignoredKeys = ignoredKeys
+        self.shadowedPresets = shadowedPresets
     }
 }
