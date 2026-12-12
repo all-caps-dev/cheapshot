@@ -259,8 +259,16 @@ and you run this in a terminal:
 cheapshot allow /absolute/path/shot.png
 ```
 
-That writes a one-shot entry to `$TMPDIR/cheapshot-allow` with a five minute
-expiry. For a PDF, the entry is the path, and the next Read of that exact path
+That writes a one-shot entry to the grants file with a five minute expiry. The
+grants file is `grants/allow` in the cheapshot folder: `$CHEAPSHOT_HOME/grants/allow`
+when `CHEAPSHOT_HOME` is set, else
+`~/Library/Application Support/cheapshot/grants/allow`. The `grants` folder must
+be a plain folder you own with mode 700: `allow` and `mask` create it that way,
+refuse to write when it is a symlink, someone else's or looser than 700 (the
+error gives the `chmod` that fixes it), and the hook ignores every entry in such
+a folder. Until 0.7.1 the file was `$TMPDIR/cheapshot-allow`, which a sandboxed
+agent can write; nothing reads it any more, and when it holds an entry for the
+file being read, the hook tells you the binary is older than the plugin. For a PDF, the entry is the path, and the next Read of that exact path
 passes through and the entry is consumed. For an image, `allow` writes a
 stripped copy (pixels only, no location, camera or date metadata) and the entry
 carries that copy's hash. A hashed entry, from `allow` on an image or from
@@ -274,13 +282,13 @@ entry for an image is refused as stale and the Read falls through to the normal
 redacted deny. An entry also matches a Read of the copy itself, and a path with
 or without a leading `/private` matches an entry spelled the other way.
 `allow`, `mask` and the hook take one lock, the folder
-`$TMPDIR/cheapshot-allow.lock`, before they change the file, so an entry added
+`grants/allow.lock` next to it, before they change the file, so an entry added
 while the hook rewrites it is not lost and a used entry cannot come back. If the
 lock stays busy for 5 seconds, `allow` and `mask` allow nothing and say so (run
 them again), and the hook leaves the file alone, so the Read gets the normal
 redacted handling and the entry is kept. A lock older than 3 minutes is left
 from a crash and is cleared, by one process at a time (it holds
-`cheapshot-allow.lock.break` while it checks and removes the old lock).
+`grants/allow.lock.break` while it checks and removes the old lock).
 `allow` refuses to run unless stdin and stdout are a terminal
 and it is in that terminal's foreground process group, so cheapshot stops
 offering the agent the bypass. It is not a sandbox: a model with a free Bash

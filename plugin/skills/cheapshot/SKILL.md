@@ -147,8 +147,16 @@ not a hostile agent.
   so on an old plugin those Reads go to the raw file, metadata included.
 - Content OCR cannot read (QR codes, faces, other images) is never masked, and a secret OCR
   reads only partly can slip through. The copy is layout, not proof the screen is clean.
-- `mask` and the hook each find the allow file through their own `TMPDIR`. If the two differ,
-  the Read of the copy fails closed (it is denied, never passed raw).
+- Allow and mask entries live in the grants folder, `<home>/grants/allow`, where `<home>` is
+  `$CHEAPSHOT_HOME` when set, else `~/Library/Application Support/cheapshot` (CHE-798). The
+  folder must be a plain 0700 directory owned by the user: `allow` and `mask` refuse to write
+  anything otherwise, and the hook refuses to use any entry from it. Nothing reads
+  `$TMPDIR/cheapshot-allow` any more, so an entry there is ignored. The binary and the hook each
+  resolve `<home>` themselves; if they see different `CHEAPSHOT_HOME` values, the Read fails
+  closed (it is denied, never passed raw).
+- A binary older than this plugin still writes to `$TMPDIR/cheapshot-allow`. The hook ignores
+  that file and tells the user (not you) to update the binary. An older hook with a newer binary
+  finds no entry and denies the Read. Either way it fails closed: install the two together.
 
 ## Who approves the Read of a copy
 
