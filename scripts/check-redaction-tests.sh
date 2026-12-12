@@ -2,7 +2,7 @@
 # Runs the redaction tests (golden cases, redactor, validators, rule files and their error text, rule catalog, markup decoding)
 # and the ledger suites (CHE-48), and fails unless
 # they really ran: swift test exits 0 when a filter matches nothing, so the exit code alone
-# proves nothing. Used as the gating step of the windows-core job in ci.yml; runs on macOS too.
+# proves nothing. Used as the gating step of the windows-core job in windows-weekly.yml; runs on macOS too.
 #
 # The suites and their floors are the files in scripts/test-floors/redaction/, one per suite
 # (scripts/lib-test-floors.sh): add a file to add a suite, raise its number to guard new tests.
