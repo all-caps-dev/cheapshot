@@ -270,6 +270,15 @@ extension Redact {
             boxes = Masker.dedupe(boxes + fastBoxes(fastRead, checked: checked.lines, redactor: redactor, floor: paintFloor,
                                                     width: width, height: height))
         }
+        // CHE-817 (Fable review 2, finding 1): the text output's own redaction of the checked page
+        // (page pass, row pass, alternates pass) is what the report counts, so every line it
+        // changed is painted whole, on top of the scans and the fast read, as `mask` does
+        // (`Masker.outputBoxes`; it fails closed to every line with text). Redact has no banded
+        // guard flip: its report is always the checked page's. Added after the dedupes, through
+        // `withRefused`, so a non-finite box is kept and nothing already here is dropped. Empty
+        // when the checked read is, so #29's unread gate above is unchanged.
+        let output = Pipeline.redactRows(checked.lines, alternates: checked.alternates, with: .redact(redactor))
+        boxes = Masker.withRefused(boxes, Masker.outputBoxes(checked.lines, redacted: output.text, redactor: redactor))
         var facts = RedactFacts(checkedLineCount: checked.lines.count, anyPassLineCount: anyPass,
                                 retried: checked.retried, screenshotLike: checked.screenshotLike, blank: false,
                                 boxCount: boxes.count, roundsSettled: false, verifyClean: false, metadataClean: false)
@@ -354,8 +363,7 @@ extension Redact {
             // The one call site of Image.init (rule 3).
             return .written(Image(data: bytes, reason: reason, format: input.format, sourceFormat: input.sourceFormat,
                                   converted: input.converted, width: width, height: height, frames: input.frames,
-                                  boxes: boxes, report: Pipeline.redactRows(checked.lines, alternates: checked.alternates,
-                                                                        with: .redact(redactor)).report,
+                                  boxes: boxes, report: output.report,
                                   ocrStatus: checked.status, retried: checked.retried, screenshotLike: checked.screenshotLike,
                                   rounds: rounds, metadataFound: input.metadataFound))
         case .refused(let reason):

@@ -17,6 +17,7 @@ import ImageIO
 import CoreGraphics
 import UniformTypeIdentifiers
 @testable import CheapshotCore
+@testable import CheapshotPortable
 
 final class RedactEngineTests: XCTestCase {
 
@@ -1068,6 +1069,82 @@ final class RedactEngineTests: XCTestCase {
                                                painted: painted, width: w, height: h), "a painted line is not expected back")
         XCTAssertFalse(Redact.rereadLostLines(lineCount: 1, preflight: 2, seen: [b, b.offsetBy(dx: 2, dy: 0)], painted: [], width: w, height: h),
                        "the same line read twice counts once")
+    }
+
+    // MARK: - CHE-817: every line the text output redacted is painted (Fable review 2, finding 1)
+
+    static let rowNumber = "1234567" + "8901", rowToken = "abcdef" + "123456"
+    static let rowAPI = "Zq7mW2" + "xK9pLt", rowPassword = "hunter" + "2xyz"
+
+    static func ocrLine(_ t: String, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat = 16, c: Float = 1) -> OCRLine {
+        OCRLine(text: t, bbox: CGRect(x: x, y: y, width: w, height: h), confidence: c)
+    }
+
+    /// `Redact.image` on a blank canvas three bands tall, OCR scripted end to end: the checked read
+    /// is `lines` at the floor with `alts` set aside; the scans are `Masker.scan` over the same
+    /// lines (as `.live` wires it), its banded passes setting aside `scanAlts`; the fast read
+    /// returns the checked lines. Returns the lines the text output changed that the written
+    /// copy's paint leaves showing, after checking the report counts what the text output counts.
+    func leftShowing(_ lines: [OCRLine], alts: [OCRLine], scanAlts: [OCRLine],
+                     file: StaticString = #filePath, line: UInt = #line) throws -> [String] {
+        let w = 800, h = 3 * Bands.height
+        let shown = Layout.render(lines.filter { $0.confidence >= 0.3 })
+        var checked = OCR.CheckedLayout(lines: shown, retried: false, screenshotLike: true, thin: false)
+        checked.alternates = alts
+        let source = Masker.OCRSource(
+            checked: { _, _ in checked }, layout: { _ in Layout.render(lines) }, plain: { _, _ in lines },
+            bandedLayout: { _ in Layout.render(lines) },
+            bandedPlain: { img, _ in OCRResult(lines: lines, width: img.width, height: img.height, alternates: scanAlts) },
+            floor: { _, f in Layout.render(lines.filter { $0.confidence >= f }) },
+            mainFloor: { _, f in Layout.render(lines.filter { $0.confidence >= f }) })
+        let ocr = RedactOCR(checked: { img, f in try source.checked(img, f) },
+                            scan: { img, r, f in try Masker.scan(in: img, redactor: r, minConfidence: f, ocr: source, floorRead: true) },
+                            fast: { _, f in lines.filter { $0.confidence >= f } })
+        let out = try written(try Redact.image(data: try Self.png(try Self.uniform(width: w, height: h)), redactor: Redactor(),
+                                               options: Redact.Options(), ocr: ocr, limits: .standard), file: file, line: line)
+        let text = Pipeline.redactRows(shown, alternates: alts, with: .redact(Redactor()))
+        XCTAssertEqual(out.report.counts, text.report.counts, "redact counts what the text output counts", file: file, line: line)
+        let parts = Layout.textParts(shown)
+        let after = text.text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        XCTAssertEqual(after.count, parts.count, "fixture: the text output keeps its line count", file: file, line: line)
+        XCTAssertNotEqual(text.text, Layout.text(shown), "fixture: the text output redacts something", file: file, line: line)
+        let paint = out.boxes.map { Masker.painted($0.rect, width: w, height: h) }
+        // The written bytes too, not only the box list: the centre of each changed line is black.
+        let pixels = try Pixels(try Self.decode(out.data))
+        return parts.indices.compactMap { k in
+            guard let i = parts[k].line, k < after.count, after[k] != parts[k].text else { return nil }
+            let b = shown[i].bbox
+            let dark = pixels.worst(in: CGRect(x: b.midX - 1, y: b.midY - 1, width: 2, height: 2)).brightest < 48
+            return Masker.coveredByPaint(b, painted: paint) && dark ? nil : shown[i].text
+        }
+    }
+
+    /// "order": the alternates pass joins an alternate with its `besideBoxes` left to right; mask's
+    /// own row pages group that row another way (a few px of y jitter), so the scans miss the
+    /// number the text output hid.
+    func testAnAlternateJoinedInAnotherOrderIsPaintedByRedact() throws {
+        let alt = Self.ocrLine(Self.rowToken, 288, 181, 45, c: 0.9)
+        XCTAssertEqual(try leftShowing([Self.ocrLine("Authorization:", 40, 181, 126), Self.ocrLine(Self.rowNumber, 180, 184, 99),
+                                        Self.ocrLine("acct", 374, 175, 36), Self.ocrLine("password: " + Self.rowPassword, 40, 700, 200)],
+                                       alts: [alt], scanAlts: [alt]), [])
+    }
+
+    /// "under": the text output writes an alternate's hit into the page box under it, which is
+    /// wider than the alternate; that page box is painted whole.
+    func testThePageBoxUnderAnAlternatesHitIsPaintedByRedact() throws {
+        let alt = Self.ocrLine(Self.rowNumber, 146, 99, 99, c: 0.5)
+        XCTAssertEqual(try leftShowing([Self.ocrLine("acct", 40, 106, 36), Self.ocrLine("bob:" + Self.rowPassword, 133, 101, 126),
+                                        Self.ocrLine("password: " + Self.rowPassword, 40, 700, 200)],
+                                       alts: [alt], scanAlts: [alt]), [])
+    }
+
+    /// "checked-alt-only": the checked read set aside a reading the scans' own banded passes did
+    /// not return; the text output hides the value with it, so redact paints it too.
+    func testACheckedAlternateTheScansMissedIsPaintedByRedact() throws {
+        let alt = Self.ocrLine("API_KEY=" + Self.rowAPI, 170, 100, 220, c: 0.9)
+        XCTAssertEqual(try leftShowing([Self.ocrLine("export", 40, 100, 60), Self.ocrLine(Self.rowAPI, 270, 100, 120),
+                                        Self.ocrLine("password: " + Self.rowPassword, 40, 700, 200)],
+                                       alts: [alt], scanAlts: []), [])
     }
 
     // MARK: - URL input

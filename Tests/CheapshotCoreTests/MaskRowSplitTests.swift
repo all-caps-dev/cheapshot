@@ -206,13 +206,12 @@ final class MaskRowSplitTests: XCTestCase {
         OCRLine(text: t, bbox: CGRect(x: x, y: y, width: w, height: h), confidence: c)
     }
 
-    /// `Masker.mask` on a blank image three bands tall, OCR scripted: the checked read is `lines`
+    /// `Masker.mask` on a blank image `height` tall (three bands by default), OCR scripted: the checked read is `lines`
     /// at the floor with `alts` set aside; mask's own banded passes set aside `maskAlts`; main's
     /// unbanded page is `main` (default `lines`). Returns each line the text output changed, on
     /// the page it prints (the checked page, or main's on a guard flip), that paint leaves showing.
     func leftShowing(_ lines: [OCRLine], alts: [OCRLine], maskAlts: [OCRLine], main: [OCRLine]? = nil,
-                     flips: Bool = false) throws -> [String] {
-        let height = 3 * Bands.height
+                     flips: Bool = false, height: Int = 3 * Bands.height) throws -> [String] {
         let ctx = try XCTUnwrap(CGContext(data: nil, width: 800, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                           space: CGColorSpaceCreateDeviceRGB(),
                                           bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
@@ -287,6 +286,18 @@ final class MaskRowSplitTests: XCTestCase {
         XCTAssertEqual(try leftShowing([T("acct", 40, 106, 36)], alts: [alt], maskAlts: [alt], main: main, flips: true), [])
     }
 
+    /// Fable review 2, finding 2: on an image under one band, mask's phase 1 is the whole run,
+    /// and the text output's changed lines (`outputBoxes`) start it. Here the checked read set
+    /// aside a reading mask's own unbanded passes never return, so only that wiring paints the
+    /// value the text output hid.
+    func testAnUnbandedImagePaintsWhatTheTextOutputChanged() throws {
+        let height = Bands.height - 92
+        XCTAssertTrue(Bands.plan(height: height).isEmpty, "fixture: the image has no bands")
+        let lines = [T("export", 40, 100, 60), T(Self.apiValue, 270, 100, 120), T("password: " + Self.password, 40, 300, 200)]
+        let alt = T("API_KEY=" + Self.apiValue, 170, 100, 220, c: 0.9)
+        XCTAssertEqual(try leftShowing(lines, alts: [alt], maskAlts: [], height: height), [])
+    }
+
     /// A line OCR read as a lone "\r" keeps its slot (`components(separatedBy: "\n")` leaves it
     /// inside its line), so it must not send `outputBoxes` to its paint-every-line backstop: only
     /// the line the text output changed is painted (MaskDifferentialTests, seed 152).
@@ -296,5 +307,35 @@ final class MaskRowSplitTests: XCTestCase {
         let text = RowRedaction.redact(rendered, alternates: [], with: Redactor()).text
         let boxes = Masker.outputBoxes(rendered, redacted: text, redactor: Redactor())
         XCTAssertEqual(boxes.map(\.rect), rendered.filter { $0.text.contains("@") }.map(\.bbox))
+    }
+
+    /// Fable review 2, finding 3: a line whose text holds "\r\n" (one Character, two scalars)
+    /// would shift every slot after it once the redacted text is split on "\n", so no slot can be
+    /// trusted and `outputBoxes` paints every line with text on it.
+    func testALineHoldingCRLFPaintsEveryLine() {
+        func T(_ t: String, _ y: CGFloat) -> OCRLine { OCRLine(text: t, bbox: CGRect(x: 40, y: y, width: 200, height: 16), confidence: 1) }
+        let rendered = Layout.render([T("top\r\nhalf", 20), T("mail bob@example.com now", 40), T("clean", 60), T("tail", 80)])
+        XCTAssertTrue(rendered.contains { $0.text.unicodeScalars.contains("\n") }, "fixture: the line keeps its line break")
+        let text = RowRedaction.redact(rendered, alternates: [], with: Redactor()).text
+        XCTAssertNotEqual(text, Layout.text(rendered), "fixture: the text output redacts something")
+        let boxes = Masker.outputBoxes(rendered, redacted: text, redactor: Redactor())
+        XCTAssertEqual(Set(boxes.map(\.rect)), Set(rendered.map(\.bbox)))
+    }
+
+    /// Fable review 2, finding 3: when the line-up cannot account for the change (`unaccounted`),
+    /// every line with text is painted. Two shapes: a redacted text whose changed lines leave a
+    /// rule hit on a line it kept (the second address), and one with a line the page never had,
+    /// so no line can be marked at all.
+    func testARedactedTextTheLineUpCannotAccountForPaintsEveryLine() {
+        func T(_ t: String, _ y: CGFloat) -> OCRLine { OCRLine(text: t, bbox: CGRect(x: 40, y: y, width: 200, height: 16), confidence: 1) }
+        let rendered = Layout.render([T("mail bob@example.com now", 20), T("also alice@example.org", 40), T("clean", 60)])
+        let parts = Layout.textParts(rendered).map(\.text)
+        var after = RowRedaction.redact(rendered, alternates: [], with: Redactor()).text.components(separatedBy: "\n")
+        XCTAssertEqual(after.count, parts.count, "fixture: the text output keeps its line count")
+        after[1] = parts[1]   // the second address left as it was
+        let every = Set(rendered.map(\.bbox))
+        XCTAssertEqual(Set(Masker.outputBoxes(rendered, redacted: after.joined(separator: "\n"), redactor: Redactor()).map(\.rect)), every)
+        let extraLine = Layout.text(rendered) + "\n"
+        XCTAssertEqual(Set(Masker.outputBoxes(rendered, redacted: extraLine, redactor: Redactor()).map(\.rect)), every)
     }
 }
