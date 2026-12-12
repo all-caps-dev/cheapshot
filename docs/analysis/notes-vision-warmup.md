@@ -101,10 +101,11 @@ below.)
   Changed by CHE-815 (2026-12-12; line numbers above are from `e5a2ec19`): one abandoned request no
   longer refuses the next. The gate refuses (`VisionGate.refusing`) only after `wedgeRun` (2)
   abandons in a row with one still out, or with `stuckCap` (4) abandoned requests still running.
-  An answer in time resets the run, and so does the last abandoned request returning. The refusal
+  An answer in time ends the run, and so does the last request of that run returning (an older
+  abandoned request still out does not keep it open). The refusal
   keeps the "an earlier request never returned, so no new one was started" wording the Read hook
   matches, with the reason in brackets after it, and is still a timeout. The test helpers wait on
-  `refusing`, not `stuck`. Pinned in `VisionGateTests` (tests 5 to 5e and 7).
+  `refusing`, not `stuck`. Pinned in `VisionGateTests` (tests 5 to 5f and 7).
 - **A request that stops when cancelled.** It is cancelled once, the read fails with the "stopped
   when cancelled" message, and it does not count as stuck (`VisionGate.swift:70-74`;
   `VisionGateTests.swift:72-89`). A request that ignores cancel gets the "did not stop" message and

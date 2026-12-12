@@ -16,10 +16,12 @@
 //   - the last `wedgeRun` (2) requests in a row were abandoned, with no answer in time between
 //     them, and at least one of them is still out; or
 //   - `stuckCap` (4) abandoned requests are still running, however they were spread out, which
-//     bounds the threads a long-lived app (cheapshot-mcp) can leak.
-// An answer in time (a value or the body's own error) resets the run of abandons; so does the last
-// abandoned request returning. A request that stops when cancelled is late but not stuck, and
-// changes neither count. Every path that has no answer in time still fails the read with a timeout
+//     bounds the threads one process (a batch, a video, an app built on CheapshotCore) can leak.
+// An answer in time (a value or the body's own error) ends the run of abandons; so does the last
+// request of that run returning. Each run has its own number (epoch), kept in each request it
+// abandons, so a request abandoned before the run (still out, or returning later) neither holds the
+// run open nor ends it. A request that stops when cancelled is late but not stuck, and changes
+// neither count. Every path that has no answer in time still fails the read with a timeout
 // (`OCR.Failure.timedOut`), and a refusal keeps the words the Read hook matches ("an earlier request
 // never returned, so no new one was started"), so nothing partial is ever returned. The cost of
 // trying again after one abandon is at most one more deadline, after which the gate refuses.
@@ -35,6 +37,7 @@ private final class Box<T>: @unchecked Sendable {
     let done = DispatchSemaphore(value: 0)
     var result: Result<T, Error>?      // guarded by `lock`
     var abandoned = false              // guarded by `lock`
+    var epoch = 0                      // guarded by `lock`; the gate's run number when abandoned
 }
 
 final class VisionGate: @unchecked Sendable {
@@ -47,12 +50,15 @@ final class VisionGate: @unchecked Sendable {
     /// Vision as wedged and refuse (CHE-815). 1 would be the old latch.
     static let wedgeRun = 2
     /// Abandoned requests still running at which the gate refuses, however they were spread out
-    /// (CHE-815): the most threads one process leaks to a Vision that keeps going silent.
+    /// (CHE-815): the most threads one process (a batch, a video, an app built on CheapshotCore)
+    /// leaks to a Vision that keeps going silent.
     static let stuckCap = 4
 
     private let lock = NSLock()
     private var stuckCount = 0         // guarded by `lock`
-    private var abandonedInARow = 0    // guarded by `lock`; 0 whenever stuckCount is 0
+    private var abandonedInARow = 0    // guarded by `lock`; abandons in the current run
+    private var runOut = 0             // guarded by `lock`; the current run's abandons still out
+    private var runEpoch = 0           // guarded by `lock`; the current run's number
 
     /// Requests that outlived their deadline and the cancel and have still not returned.
     var stuck: Int { lock.lock(); defer { lock.unlock() }; return stuckCount }
@@ -63,6 +69,14 @@ final class VisionGate: @unchecked Sendable {
     var refusing: Bool { lock.lock(); defer { lock.unlock() }; return refusalLocked() != nil }
 
     init() {}
+
+    /// Ends the current run of abandons and starts a new, empty one. Call with `lock` held.
+    /// Requests the old run abandoned keep its number, so when they return they change no run.
+    private func endRunLocked() {
+        abandonedInARow = 0
+        runOut = 0
+        runEpoch += 1
+    }
 
     /// Why the gate refuses now, or nil. Call with `lock` held.
     private func refusalLocked() -> String? {
@@ -99,13 +113,18 @@ final class VisionGate: @unchecked Sendable {
             box.lock.lock()
             box.result = result
             let abandoned = box.abandoned
+            let epoch = box.epoch
             box.lock.unlock()
             if abandoned {
                 lock.lock()
                 stuckCount -= 1
-                // The last abandoned request came back, so Vision answers again: start the run of
-                // abandons over (CHE-815). With some still out, the run stands.
-                if stuckCount == 0 { abandonedInARow = 0 }
+                // The last request of the current run came back, so Vision answers again: end the
+                // run (CHE-815). A request from an earlier run changes no run: it was not counted in
+                // this one, and an older stuck request must not hold this run open for good.
+                if epoch == runEpoch {
+                    runOut -= 1
+                    if runOut == 0 { endRunLocked() }
+                }
                 lock.unlock()
             }
             box.done.signal()
@@ -117,8 +136,8 @@ final class VisionGate: @unchecked Sendable {
 
         if box.done.wait(timeout: .now() + deadline) == .success {
             // An answer in time, a value or the body's own error: Vision is not wedged, so the run
-            // of abandons is broken (CHE-815). The gate lock alone, not nested in the box lock.
-            lock.lock(); abandonedInARow = 0; lock.unlock()
+            // of abandons is over (CHE-815). The gate lock alone, not nested in the box lock.
+            lock.lock(); endRunLocked(); lock.unlock()
             box.lock.lock(); defer { box.lock.unlock() }
             return try box.result!.get()      // set before `done` was signalled
         }
@@ -131,7 +150,10 @@ final class VisionGate: @unchecked Sendable {
         box.lock.lock()
         if box.result != nil { box.lock.unlock(); throw stopped }   // finished between the wait and the lock
         box.abandoned = true
-        lock.lock(); stuckCount += 1; abandonedInARow += 1; lock.unlock()
+        lock.lock()
+        box.epoch = runEpoch           // under both locks; the worker reads it with `abandoned`
+        stuckCount += 1; abandonedInARow += 1; runOut += 1
+        lock.unlock()
         box.lock.unlock()
         throw OCR.Failure(message: "vision: no answer after \(seconds) s, so the read was stopped (the request did not stop when cancelled)", timedOut: true)
     }
