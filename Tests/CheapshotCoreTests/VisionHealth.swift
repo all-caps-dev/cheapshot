@@ -9,7 +9,8 @@
 // the machine. scripts/check-vision-disk.sh now stops a CI step on a nearly full disk; this
 // check covers whatever else degrades Vision.
 //
-// Once per process, before the first test of a calling class, it reads a small, easy page
+// Once per process, before the first test of a calling class, it warms Vision (with retries)
+// and reads a small, easy page
 // (`spec`: 24 px Helvetica, about a dozen rows, no band edges) with one whole-image accurate
 // pass, not the banded read under test, so a banding regression cannot trip it. A working
 // Vision reads every row of that page. When the read fails or leaves a row unread, every test in
@@ -35,9 +36,20 @@ enum VisionHealth {
     static let problem: String? = {
         let fx = BandingFixtures.make(spec, edgeHeights: [], pairEdges: [])
         let t0 = Date()
-        let read = Result {
+        // A cold Vision start can throw CRImageReaderError 1 on a healthy machine while `aned`
+        // compiles (CHE-653), and the calling class may not have warmed Vision yet
+        // (RedactLargePageTests has no class warm-up). So warm first, with OCRBandingTests'
+        // retries, and give the read itself the one retry `OCR.checked` gives a transient
+        // failure. A timeout is the read's answer, as in `checked`; a second failure is degraded.
+        _ = OCRBandingTests.warmUpRetrying({ try WarmUp.run() }, delay: OCRBandingTests.warmUpRetryDelay)
+        let recognize = {
             try OCR.recognize(image: fx.image, minConfidence: OCRBandingTests.floor, banded: false,
                               budget: OCRBandingTests.budget()).lines.map(\.bbox)
+        }
+        var read = Result { try recognize() }
+        if case .failure(let f as OCR.Failure) = read, f.transient, !f.timedOut {
+            print("VisionHealth: the health read failed (\(f)); retrying once")
+            read = Result { try recognize() }
         }
         let p = verdict(rows: fx.rows, read: read)
         let secs = String(format: "%.1f", Date().timeIntervalSince(t0))
