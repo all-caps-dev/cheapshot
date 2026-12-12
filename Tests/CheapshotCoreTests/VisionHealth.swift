@@ -1,0 +1,69 @@
+// Swift. A Vision health check for the slow suites that need full Vision reads (CHE-393).
+//
+// On 2026-12-12 the mini's disk filled to 98%, macOS's cache purge kept deleting the Neural
+// Engine's compiled text-recognition models, and Vision degraded for every user on the machine.
+// It failed two ways. Some reads came back short with no error: OCRBandingTests and the mask
+// tests failed 7 of 12 with "rows unread", and a mask left four token rows unpainted. Others
+// failed with CRImageReaderError, after which every request failed. Either way the suites
+// reported scattered coverage failures that looked like banding bugs and named nothing about
+// the machine. scripts/check-vision-disk.sh now stops a CI step on a nearly full disk; this
+// check covers whatever else degrades Vision.
+//
+// Once per process, before the first test of a calling class, it reads a small, easy page
+// (`spec`: 24 px Helvetica, about a dozen rows, no band edges) with one whole-image accurate
+// pass, not the banded read under test, so a banding regression cannot trip it. A working
+// Vision reads every row of that page. When the read fails or leaves a row unread, every test in
+// the calling classes fails at setUp with one message, "Vision degraded on this machine: ...",
+// in place of the coverage failures. No assertion is relaxed: a healthy Vision makes the check
+// pass and the tests run exactly as before.
+import Foundation
+import CoreGraphics
+@testable import CheapshotCore
+
+enum VisionHealth {
+    /// The health page: large text, wide line pitch, 1200x600, so even the iOS Simulator's
+    /// slower Vision reads it whole when it works.
+    static let spec = BandingFixtures.Spec(name: "vision-health-1200x600-24px", width: 1200, height: 600,
+                                           font: "Helvetica", px: 24, pitch: 40, margin: 40, wholeThin: false)
+
+    struct Degraded: Error, CustomStringConvertible {
+        let description: String
+    }
+
+    /// nil when the health read read every row, else the message the calling tests fail with.
+    /// Evaluated once, on first use (Swift statics are lazy and thread-safe).
+    static let problem: String? = {
+        let fx = BandingFixtures.make(spec, edgeHeights: [], pairEdges: [])
+        let t0 = Date()
+        let read = Result {
+            try OCR.recognize(image: fx.image, minConfidence: OCRBandingTests.floor, banded: false,
+                              budget: OCRBandingTests.budget()).lines.map(\.bbox)
+        }
+        let p = verdict(rows: fx.rows, read: read)
+        let secs = String(format: "%.1f", Date().timeIntervalSince(t0))
+        let healthy = "Vision read all \(fx.rows.count) rows of \(spec.name)"
+        print("VisionHealth: \(p ?? healthy) (\(secs) s)")
+        return p
+    }()
+
+    /// The decision with Vision taken out: `rows` are the drawn rows, `read` the read's line
+    /// boxes or its error. Tests pass stubs.
+    static func verdict(rows: [CGRect], read: Result<[CGRect], Error>) -> String? {
+        let fix = "Free disk space (macOS purges Vision's compiled models on a nearly full disk) or reboot, then rerun;"
+            + " until then this class's coverage results say nothing about the code (CHE-393)."
+        switch read {
+        case .failure(let error):
+            return "Vision degraded on this machine: the health read of \(spec.name) failed (\(error)). " + fix
+        case .success(let boxes):
+            let missed = ReadCoverage.unread(probe: rows, read: boxes)
+            guard !missed.isEmpty else { return nil }
+            return "Vision degraded on this machine: the health read of \(spec.name) left \(missed.count) of \(rows.count)"
+                + " rows unread (\(boxes.count) lines read). " + fix
+        }
+    }
+
+    /// Call from setUpWithError of a test class whose tests depend on full Vision reads.
+    static func require() throws {
+        if let problem { throw Degraded(description: problem) }
+    }
+}
