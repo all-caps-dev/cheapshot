@@ -130,7 +130,22 @@ final class TextCRLFRedactionTests: XCTestCase {
             XCTAssertGreaterThan(lf.report.total, 0, "sample has no hit: \(s.debugDescription)")
             XCTAssertEqual(cr.text, lf.text, s.debugDescription)
             XCTAssertEqual(cr.report, lf.report, s.debugDescription)
+            // Lone CR (classic Mac OS) line ends read the same as LF ones too.
+            let lone = Pipeline.readText(s.replacingOccurrences(of: "\n", with: "\r"), redaction: r)
+            XCTAssertEqual(lone.text, lf.text, "lone CR: " + s.debugDescription)
+            XCTAssertEqual(lone.report, lf.report, "lone CR: " + s.debugDescription)
         }
+    }
+
+    /// A built-in rule bounded by a line end (`[^\n...]`, such as BANK_ACCT's cue window) stops
+    /// at a lone CR as it does at an LF, since the CR is an LF before the rules run. Before
+    /// CHE-806 the lone CR was an ordinary character and the cue reached across it.
+    func testLoneCRBoundsALineRuleLikeAnLF() {
+        let r = Pipeline.Redaction.redact(Redactor())
+        let lone = Pipeline.readText("account:\r12345678", redaction: r)
+        let lf = Pipeline.readText("account:\n12345678", redaction: r)
+        XCTAssertEqual(lone.text, lf.text)
+        XCTAssertEqual(lone.report, lf.report)
     }
 
     /// The markup lane gets LF text now. A key split by RTF or HTML markup is still found in the
@@ -151,6 +166,7 @@ final class TextCRLFRedactionTests: XCTestCase {
             XCTAssertFalse(cr.text.contains(body), "\(name) leaks the key:\n\(cr.text)")
             XCTAssertGreaterThan(cr.report.total, 0, name)
             XCTAssertEqual(cr.report, lf.report, name)
+            XCTAssertEqual(cr.text, lf.text, name)
         }
     }
 

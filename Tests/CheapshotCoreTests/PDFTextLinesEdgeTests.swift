@@ -147,6 +147,29 @@ final class PDFTextLinesEdgeTests: XCTestCase {
         XCTAssertEqual(emoji.asked.map { [$0.location, $0.length] }, [[0, 6], [8, 20], [29, 3]])
     }
 
+    /// Trailing whitespace before a CRLF is stripped from the line's text, as it is before an LF,
+    /// and the line's range keeps that whitespace but leaves the CRLF out.
+    func testTextLinesStripsTrailingWhitespaceBeforeACRLF() {
+        let page = RecordingPage()
+        let lines = PDFSource.textLines(page, string: "key  \t\r\nnext", bounds: CGRect(x: 0, y: 0, width: 612, height: 792))
+        XCTAssertEqual(lines.map(\.text), ["key", "next"])
+        XCTAssertEqual(lines.map(\.n), [1, 2])
+        XCTAssertEqual(page.asked.map { [$0.location, $0.length] }, [[0, 6], [8, 4]])
+        let lf = PDFSource.textLines(NoSelectionPage(), string: "key  \t\nnext", bounds: CGRect(x: 0, y: 0, width: 612, height: 792))
+        XCTAssertEqual(lines.map(\.text), lf.map(\.text))
+    }
+
+    /// A page string that ends in a CRLF gives no extra non-blank line: the same lines as the
+    /// string ending in an LF.
+    func testTextLinesPageEndingInCRLFMatchesLF() {
+        let bounds = CGRect(x: 0, y: 0, width: 612, height: 792)
+        let crlf = PDFSource.textLines(NoSelectionPage(), string: "first\r\nlast\r\n", bounds: bounds)
+        let lf = PDFSource.textLines(NoSelectionPage(), string: "first\nlast\n", bounds: bounds)
+        XCTAssertEqual(crlf.map(\.text), ["first", "last"])
+        XCTAssertEqual(crlf.map(\.text), lf.map(\.text))
+        XCTAssertEqual(crlf.map(\.n), lf.map(\.n))
+    }
+
     /// With no CR in the page string the lines are what the old split gave: same texts, boxes
     /// and fences, on a real PDF page so the boxes and fonts come from PDFKit.
     func testTextLinesWithoutCRMatchesTheOldSplit() throws {
