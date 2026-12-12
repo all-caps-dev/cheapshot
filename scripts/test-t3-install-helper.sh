@@ -43,6 +43,7 @@ mkdir -p "$empty"
 # A T3 root with no provider folders whose name carries a backslash escape.
 bs_empty="$tmp/a\\cb"
 mkdir -p "$bs_empty"
+mkdir -p "$tmp/nope-parent"
 notafolder="$tmp/notafolder"
 printf 'not a directory\n' > "$notafolder"
 
@@ -111,7 +112,8 @@ expect_out() {
 
 agy_ext="agy: would extend $home/providers/antigravity/agy-1/config/plugins.json with entries [{\"path\": \"~/.gemini/config/plugins\"}]"
 agy_write="agy: would write $home/providers/antigravity/agy-2/config/plugins.json with entries [{\"path\": \"~/.gemini/config/plugins\"}]"
-codex_home="codex: found home $home/providers/codex/cdx-1; CODEX_HOME must be checked before installing into it (CHE-797)"
+codex_default="codex: the default instance (id codex) reads ~/.codex, or the home path T3 is given for it; install there as for the CLI"
+codex_home="codex: instance cdx-1 runs with CODEX_HOME=$home/providers/codex/cdx-1/shadow, an auth overlay over the shared home; whether config is read there waits on CHE-797"
 apply_line="--apply is not built yet: it waits on the live T3 check (CHE-800 agy, CHE-797 Codex); nothing written."
 
 for sh_bin in sh dash; do
@@ -127,16 +129,16 @@ for sh_bin in sh dash; do
   check_run "$sh_bin" "$sh_bin: no t3-home" "$empty" 2 --host agy
   expect_usage "$sh_bin: no t3-home"
 
-  check_run "$sh_bin" "$sh_bin: no host" "$empty" 2 --t3-home "$home"
+  check_run "$sh_bin" "$sh_bin: no host" "$home" 2 --t3-home "$home"
   expect_usage "$sh_bin: no host"
 
-  check_run "$sh_bin" "$sh_bin: unknown host" "$empty" 2 --host foo --t3-home "$home"
+  check_run "$sh_bin" "$sh_bin: unknown host" "$home" 2 --host foo --t3-home "$home"
   expect_usage "$sh_bin: unknown host"
 
   check_run "$sh_bin" "$sh_bin: t3-home is a file" "$empty" 2 --host agy --t3-home "$notafolder"
   expect_usage "$sh_bin: t3-home is a file"
 
-  check_run "$sh_bin" "$sh_bin: t3-home is missing" "$empty" 2 --host agy --t3-home "$tmp/nope"
+  check_run "$sh_bin" "$sh_bin: t3-home is missing" "$tmp/nope-parent" 2 --host agy --t3-home "$tmp/nope-parent/nope"
   expect_usage "$sh_bin: t3-home is missing"
 
   check_run "$sh_bin" "$sh_bin: agy plan" "$home" 0 --host agy --t3-home "$home"
@@ -146,10 +148,12 @@ for sh_bin in sh dash; do
   expect_out "$sh_bin: agy no providers" "no provider folders found under $empty/providers/antigravity"
 
   check_run "$sh_bin" "$sh_bin: codex plan" "$home" 0 --host codex --t3-home "$home"
-  expect_out "$sh_bin: codex plan" "$codex_home"
+  expect_out "$sh_bin: codex plan" "$codex_default" "$codex_home"
 
-  check_run "$sh_bin" "$sh_bin: codex no providers" "$empty" 1 --host codex --t3-home "$empty"
-  expect_out "$sh_bin: codex no providers" "no provider folders found under $empty/providers/codex"
+  # T3's default Codex instance has no providers folder, so an empty root still has a plan
+  # (Opus review fix: the old helper exited 1 here on a real T3 home).
+  check_run "$sh_bin" "$sh_bin: codex default only" "$empty" 0 --host codex --t3-home "$empty"
+  expect_out "$sh_bin: codex default only" "$codex_default"
 
   check_run "$sh_bin" "$sh_bin: apply refused" "$home" 3 --host agy --t3-home "$home" --apply
   expect_out "$sh_bin: apply refused" "$apply_line"

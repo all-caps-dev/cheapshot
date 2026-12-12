@@ -1,13 +1,18 @@
 #!/bin/sh
 # t3-install-helper.sh (CHE-826): print the plan for a cheapshot install into a T3
-# Code provider home, and write nothing. T3 gives each provider its own home under
-# providers/<provider>/<id>/, so a plugin installed for the desktop app does not
-# reach T3 Code by itself.
+# Code provider home, and write nothing. T3 gives Antigravity its own home under
+# providers/antigravity/<id>/, so a plugin installed for the desktop app does not
+# reach T3 Code by itself. Codex differs (read from T3 Code 0.1.15's bundle,
+# resolveManagedCodexHomeLayout and resolveCodexHomeLayout): the default instance,
+# id codex, sets no CODEX_HOME unless T3 is given a home path for it, so it reads
+# ~/.codex; any other instance runs with CODEX_HOME=providers/codex/<id>/shadow, an
+# auth overlay over the shared home.
 #
 #   agy:   each providers/antigravity/<id>/config/plugins.json this would write or
 #          extend with entries: [{"path": "~/.gemini/config/plugins"}]
-#   codex: each providers/codex/<id> home found; CODEX_HOME must be checked first
-#          (CHE-797), so nothing is installed into it yet.
+#   codex: the default instance's home (~/.codex), then each
+#          providers/codex/<id>/shadow found; whether config is read from a shadow
+#          home is checked live first (CHE-797), so nothing is installed into it yet.
 #
 # --apply is refused until the live T3 check confirms the paths (CHE-800 agy,
 # CHE-797 Codex).
@@ -87,18 +92,16 @@ case "$host" in
     fi
     ;;
   codex)
+    # The default instance needs no folder here, so codex always has a plan and exits 0.
+    printf '%s\n' "codex: the default instance (id codex) reads ~/.codex, or the home path T3 is given for it; install there as for the CLI"
     base="$t3home/providers/codex"
-    found=0
     if [ -d "$base" ]; then
       for d in "$base"/*/; do
         [ -d "$d" ] || continue
-        found=1
-        printf '%s\n' "codex: found home ${d%/}; CODEX_HOME must be checked before installing into it (CHE-797)"
+        id=${d%/}
+        id=${id##*/}
+        printf '%s\n' "codex: instance $id runs with CODEX_HOME=${d}shadow, an auth overlay over the shared home; whether config is read there waits on CHE-797"
       done
-    fi
-    if [ "$found" -eq 0 ]; then
-      printf '%s\n' "no provider folders found under $base"
-      exit 1
     fi
     ;;
 esac
