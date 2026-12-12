@@ -1186,13 +1186,15 @@ public enum CLI {
         // CHE-813: only a regular file, or a symlink that points at one, is a candidate. A directory
         // named exports.pdf/ or a dangling symlink named latest.png would otherwise take a count
         // slot by extension alone and then fail the read. The MCP server's newestFiles skips the
-        // same entries, so the two picks stay matched. fileExists follows a symlink, so a link to a
-        // regular file counts and a broken one does not.
+        // same entries, so the two picks stay matched. stat follows a symlink, so a link to a
+        // regular file counts and a broken one does not; S_IFREG also leaves out a FIFO, socket or
+        // device named like an image, as the server's isFile() does (review fix: a FIFO in a slot
+        // would block the read).
         let candidates = items.filter { name in
             guard exts.contains((name as NSString).pathExtension.lowercased()) else { return false }
             let p = (dir as NSString).appendingPathComponent(name)
-            var isDir: ObjCBool = false
-            return fm.fileExists(atPath: p, isDirectory: &isDir) && !isDir.boolValue
+            var st = stat()
+            return stat(p, &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG
         }
         let withDates: [(String, Date)] = candidates.compactMap {
             let p = (dir as NSString).appendingPathComponent($0)

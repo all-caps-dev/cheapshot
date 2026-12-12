@@ -54,6 +54,14 @@ final class NewestRegularFileTests: XCTestCase {
         XCTAssertEqual(try CLI.newest(in: tmp.path, count: 5), [png])
     }
 
+    // Review fix (Claude): a FIFO named like an image is not a regular file, so it takes no slot,
+    // matching the server's isFile(). Reading one would block.
+    func testSkipsFIFONamedPNG() throws {
+        let png = try makeFile("real.png", at: 1_700_000_001)
+        XCTAssertEqual(mkfifo(tmp.appendingPathComponent("pipe.png").path, 0o600), 0)
+        XCTAssertEqual(try CLI.newest(in: tmp.path, count: 5), [png])
+    }
+
     func testKeepsSymlinkToRegularFile() throws {
         let png = try makeFile("real.png", at: 1_700_000_001)
         let link = tmp.appendingPathComponent("link.png").path

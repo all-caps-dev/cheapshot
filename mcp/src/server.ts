@@ -308,8 +308,10 @@ export function createServer(env: NodeJS.ProcessEnv = process.env): McpServer {
             `${notPdf.join(", ")}, which ${notPdf.length === 1 ? "is not a PDF" : "are not PDFs"}. ` +
             `Drop pages, or pass PDF paths with pages.`);
         }
-        // A pages range skips the page-count probe, so no probe is needed here.
-        args = ocrArgs({ ...input, newest: undefined, paths: picked }, gate);
+        // A pages range skips the page-count probe, so no probe is needed here. ocrArgs can throw
+        // (a picked path that reads as an option), so it is caught like the call at the top.
+        try { args = ocrArgs({ ...input, newest: undefined, paths: picked }, gate); }
+        catch (e) { return errorResult(e instanceof Error ? e.message : String(e)); }
         return runTool(args, true, raisedFloor);
       }
       if (input.pages !== undefined) return runTool(args, true, raisedFloor);
