@@ -72,27 +72,49 @@ public enum BearerTail {
     /// Read encoded padding before the source pass replaces the credential and loses its cue.
     /// Each spelling occupies the same UTF-16 range in both readings, so a late hit can
     /// absorb the entire original reference, even if a later header rule stops at its semicolon.
-    /// A reference may be escaped up to twice more (`&amp;#61;`, `&amp;amp;#61;`), as
-    /// ``MarkupDecode/decodedSource(_:unjoined:keepSoftHyphens:)`` decodes up to three rounds.
-    private static let entityPadding = #"&(?:amp;){0,2}(?:equals;|#0*61(?![0-9]);?|#[xX]0*3[dD](?![a-fA-F0-9]);?)"#
+    /// A reference may be escaped up to twice more (`&amp;#61;`, `&#38;#61;`, `&amp;amp;#61;`), as
+    /// ``MarkupDecode/decodedSource(_:unjoined:keepSoftHyphens:)`` decodes up to three rounds of
+    /// any reference, `&` spelled by number included.
+    private static let entityPadding = #"&(?:amp;|#0*38(?![0-9]);?|#[xX]0*26(?![a-fA-F0-9]);?){0,2}(?:equals;|#0*61(?![0-9]);?|#[xX]0*3[dD](?![a-fA-F0-9]);?)"#
     private static let markupPadding = try! NSRegularExpression(pattern: entityPadding)
-    /// RTF: `\'3d`, and `\u61` with its delimiting space and the run after it that adds no text:
-    /// the fallbacks the reader skips under `\ucN` (any N) and the formatting after them (a Word
-    /// run reset such as `\plain\f0\fs24`). Each item is `?`, `=`, `\'hh`, a control symbol
-    /// (`\~`), a `{...}` group (one level of nesting), or a control word other than the ones
-    /// ``MarkupDecode`` turns into text or a break (`\par`, `\tab`, `\emdash` and the like), `\u`
-    /// (a real character) and `\bin`. An item the reader keeps only widens the mask; a letter,
-    /// digit or break is never taken, so the tail still starts where it did. The items start on
-    /// different characters, so the unbounded run cannot backtrack badly.
-    private static let rtfPadding = try! NSRegularExpression(
-        pattern: entityPadding + #"|\\'3[dD]|\\u0*61(?![0-9]) ?(?:\?|=|\\'[0-9a-fA-F]{2}|\\"#
-            + #"(?!(?:par|line|sect|page|row|tab|cell|emspace|enspace|qmspace|lquote|rquote|ldblquote|rdblquote|emdash|endash|bullet|u|bin)(?![a-zA-Z]))"#
-            + #"[a-zA-Z]+-?[0-9]* ?|\\[^a-zA-Z0-9'\s]|\{(?:[^{}]|\{[^{}]*\})*\})*"#)
+    /// RTF control word the reader keeps no text for: not one ``MarkupDecode`` turns into text or
+    /// a break (`\par`, `\tab`, `\emdash` and the like), not `\u` (a real character) and not `\bin`.
+    /// A parameter needs a digit: `\plain- ` is `\plain` and a real hyphen and space.
+    private static let rtfWord = #"\\(?!(?:par|line|sect|page|row|tab|cell|emspace|enspace|qmspace|lquote|rquote|ldblquote|rdblquote|emdash|endash|bullet|u|bin)(?![a-zA-Z]))[a-zA-Z]+(?:-?[0-9]+)? ?"#
+    /// RTF control symbol other than `\'`, `\\`, a brace and `\~` (a no-break space): real text.
+    private static let rtfSymbol = #"\\[^a-zA-Z0-9'\s\\{}~]"#
+    /// RTF `\'hh` other than a space, tab, line break or no-break space (`\'20`, `\'09`, `\'0a`,
+    /// `\'0d`, `\'a0`).
+    private static let rtfHex = #"\\'(?!(?:20|09|0[aAdD]|[aA]0))[0-9a-fA-F]{2}"#
+    /// RTF group of formatting only, one level nested: control words, control symbols, and `?`
+    /// or `=` (a fallback). Prose, a space, a break or an escaped brace ends it unmatched.
+    private static let rtfGroup: String = {
+        let item = rtfWord + "|" + rtfSymbol + #"|\?|="#
+        return #"\{(?:"# + item + #"|\{(?:"# + item + #")*+\})*+\}"#
+    }()
+    /// RTF: `\'3d`, then the formatting after it (a Word run reset such as `\plain\f0\fs24`), and
+    /// `\u61` with its delimiting space, then the fallbacks the reader skips under `\ucN` (any N:
+    /// `?`, `=`, `\'hh`, a first `\~`) mixed with that formatting (control words, control symbols,
+    /// formatting groups). An item the reader keeps only widens the mask; a letter, digit, space
+    /// or break is never taken, so the tail still starts where it did. The items start on
+    /// different characters, so no run needs to give anything back: the runs are possessive. The
+    /// two runs are two patterns: in one alternation, ICU found no match at all on a long run
+    /// (20,000 control words), while each alone stays linear.
+    private static let rtfPaddings: [NSRegularExpression] = {
+        let format = rtfWord + "|" + rtfSymbol + "|" + rtfGroup
+        return [
+            try! NSRegularExpression(
+                pattern: entityPadding + #"|\\u0*61(?![0-9]) ?(?:\\~)?(?:\?|=|"# + rtfHex + "|" + format + ")*+"),
+            try! NSRegularExpression(pattern: #"\\'3[dD](?:"# + format + #")*+"#)
+        ]
+    }()
 
     static func encodedPaddingView(_ text: String, format: MarkupDecode.Format) -> String? {
         guard text.contains("&") || (format == .rtf && text.contains("\\")) else { return nil }
-        let pattern = format == .rtf ? rtfPadding : markupPadding
-        let hits = pattern.matches(in: text, range: NSRange(text.startIndex..., in: text))
+        let patterns = format == .rtf ? rtfPaddings : [markupPadding]
+        let range = NSRange(text.startIndex..., in: text)
+        // The two RTF patterns can overlap (`\u61\'3d\b0 `); every hit is masked, so that is fine.
+        let hits = patterns.flatMap { $0.matches(in: text, range: range) }
         guard !hits.isEmpty else { return nil }
         var units = Array(text.utf16)
         for hit in hits {

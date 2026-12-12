@@ -679,7 +679,12 @@ final class MarkupDecodeTests: XCTestCase {
                 (#"{\rtf1 "#, #"\u61{\b {?}}"#, "}", .rtf),
                 (#"{\rtf1 "#, #"\u61?\u61?\plain\f0\fs24\cf1\lang1033\langfe1033\loch\af0\hich\af0 "#, "}", .rtf),
                 ("<p>", "&amp;#61;&amp;#61;", "</p>", .markup),
-                ("<p>", "&amp;amp;#x3D;&amp;#X3D;", "</p>", .markup)
+                ("<p>", "&amp;amp;#x3D;&amp;#X3D;", "</p>", .markup),
+                // Neon review of #310: a run reset after `\'3d` too, and `&` escaped by number.
+                (#"{\rtf1 "#, #"\'3d\'3d\plain\f0\fs24 "#, "}", .rtf),
+                (#"{\rtf1 "#, #"\'3d{\b0 }\-"#, "}", .rtf),
+                ("<p>", "&#38;#61;&#x26;#x3D;", "</p>", .markup),
+                ("<p>", "&#038;amp;#61;&amp;#X26;#61;", "</p>", .markup)
             ] {
                 let result = r.redactMarkup(open + cue + " " + value + padding + tail + close, format: format)
                 XCTAssertEqual(result.text, open + "[" + label + "]" + close, padding)
@@ -700,12 +705,32 @@ final class MarkupDecodeTests: XCTestCase {
         // A break ends the run after `\u61`: the next paragraph is not read as the tail.
         let broken = r.redactMarkup(#"{\rtf1 Basic "# + basic + #"\u61\par Next steps}"#, format: .rtf).text
         XCTAssertTrue(broken.contains("Next steps"), broken)
+        // Neon review of #310: real text after the fallback ends the run too: a group with prose
+        // or a break in it, a space, tab, line break or no-break space spelled `\'hh`, a second
+        // `\~`, `\\`, and a bare `-` after a control word (no parameter).
+        for after in [#"{\pard\par Next steps }more"#, #"\'20Next steps"#, #"\'09Next steps"#,
+                      #"\'0aNext steps"#, #"\'A0Next steps"#, #"\~Next steps"#, #"\\Next steps"#,
+                      #"\plain- Next steps"#] {
+            let kept = r.redactMarkup(#"{\rtf1 Basic "# + basic + #"\u61?"# + after + "}", format: .rtf).text
+            XCTAssertTrue(kept.contains("Next steps"), after + " -> " + kept)
+        }
+        // An escaped brace is text: the group around it is not padding, so the output stays balanced.
+        let braced = r.redactMarkup(#"{\rtf1 Basic "# + basic + #"\u61?{\b a\}b}c}"#, format: .rtf).text
+        XCTAssertTrue(braced.hasSuffix(#"\}b}c}"#), braced)
+        // Raw and encoded padding in one tail: the two late hits overlap and still mask it once.
+        let mixed = r.redactMarkup("<p>Basic " + basic + "=" + tail + "&#61;" + tail + "</p>", format: .markup)
+        XCTAssertEqual(mixed.text, "<p>[BASIC_AUTH]</p>")
         // The run has no cap and stays linear.
         let run = String(repeating: #"\f0\fs24?"#, count: 20_000)
         var long = ""
         let t = seconds { long = r.redactMarkup(#"{\rtf1 Basic "# + basic + #"\u61"# + run + tail + "}", format: .rtf).text }
         XCTAssertFalse(long.contains(tail), String(long.suffix(40)))
         XCTAssertLessThan(t, Self.splitBound, "20,000 control words took \(t) s")
+        // The run after `\'3d` too.
+        let reset = String(repeating: #"\f0\fs24{\b0 }"#, count: 20_000)
+        let t3d = seconds { long = r.redactMarkup(#"{\rtf1 Basic "# + basic + #"\'3d"# + reset + tail + "}", format: .rtf).text }
+        XCTAssertFalse(long.contains(tail), String(long.suffix(40)))
+        XCTAssertLessThan(t3d, Self.splitBound, "20,000 formatting items after \\'3d took \(t3d) s")
     }
 
     /// Second bot review of #229: the source pass ends a placed key's Bearer tail at the first `&`
