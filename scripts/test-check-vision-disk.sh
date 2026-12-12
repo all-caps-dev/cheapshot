@@ -60,6 +60,8 @@ rm -f "$d/df.calls"
 check 0 "floor 0 is off" - env CHEAPSHOT_VISION_MIN_FREE_GIB=0 sh scripts/check-vision-disk.sh
 [ ! -f "$d/df.calls" ] || { echo "FAIL: floor 0 still ran df"; fail=1; }
 check 2 "bad floor exits 2" "whole GiB" env CHEAPSHOT_VISION_MIN_FREE_GIB=2.5 sh scripts/check-vision-disk.sh
+# A floor too long for the shell's test exits 2, not 0 (Opus review: `[ -gt ]` errors, and `|| exit 0` turned the check off).
+check 2 "huge floor exits 2" "whole GiB" env CHEAPSHOT_VISION_MIN_FREE_GIB=99999999999999999999 sh scripts/check-vision-disk.sh
 # E. No reading from df fails (exit 1) rather than passing.
 fakedf "-"
 check 1 "no reading fails" "no free-space reading" sh scripts/check-vision-disk.sh

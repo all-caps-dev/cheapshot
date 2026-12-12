@@ -15,11 +15,12 @@
 # held. GitHub's hosted runners set no lock and are not checked: their disks are sized by GitHub.
 #
 # Usage: scripts/check-vision-disk.sh [dir]   (default: the current directory)
-# CHEAPSHOT_VISION_MIN_FREE_GIB: the floor in whole GiB, default 20; 0 turns the check off.
+# CHEAPSHOT_VISION_MIN_FREE_GIB: the floor in whole GiB (up to six digits), default 20; 0 turns the check off.
 # Exit 0 when the volume holding dir has at least the floor free, 74 when it has less (the
 # message names both numbers), 2 on a bad floor, 1 when df gives no reading.
 floor="${CHEAPSHOT_VISION_MIN_FREE_GIB:-20}"
-case $floor in ''|*[!0-9]*) echo "check-vision-disk: CHEAPSHOT_VISION_MIN_FREE_GIB must be whole GiB, got '$floor'" >&2; exit 2 ;; esac
+# Six digits at most: a longer number overflows the shell's test, which would turn the check off.
+case $floor in ''|*[!0-9]*|???????*) echo "check-vision-disk: CHEAPSHOT_VISION_MIN_FREE_GIB must be whole GiB, got '$floor'" >&2; exit 2 ;; esac
 [ "$floor" -gt 0 ] || exit 0
 dir="${1:-.}"
 # -P: one POSIX line per volume, so column 4 is the free space in 1024-byte blocks on macOS and Linux.
