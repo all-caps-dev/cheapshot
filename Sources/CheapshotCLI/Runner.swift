@@ -356,6 +356,54 @@ public enum CLI {
         return URL(fileURLWithPath: tmp).appendingPathComponent("cheapshot-allow")
     }
 
+    /// CHE-799: the lock every reader-rewriter and writer of the allow file takes, the directory
+    /// "<allow file>.lock" (mkdir is atomic): this writer, the Claude Code Read hook
+    /// (`plugin/hooks/cheapshot-read.sh`) and the Codex view_image hook. A writer waits this long,
+    /// then gives up and allows nothing. A hook holds it only for one read and rewrite of the file.
+    static let allowLockWait: TimeInterval = 5
+    /// A lock older than this was left by a holder that was killed, and is cleared. Same three
+    /// minutes as the hooks' `find -mmin +3`, longer than any holder runs.
+    static let allowLockStale: TimeInterval = 180
+
+    static func allowLockPath(_ io: CLIIO) -> String { allowFile(io).path + ".lock" }
+
+    enum AllowLock: Equatable { case acquired, busy, failed(String) }
+
+    /// Takes the allow-file lock at `lock`, retrying every 50 ms for up to `wait` seconds. On
+    /// `.acquired` the caller owns the directory and must rmdir it. A stale lock (a real directory
+    /// older than `allowLockStale`) is removed and the mkdir retried, but only by the holder of
+    /// "<lock>.break", which checks the age again first: two processes that both saw the same stale
+    /// lock cannot then remove each other's fresh one and both hold it. The hooks break the same way.
+    static func acquireAllowLock(_ lock: String, wait: TimeInterval) -> AllowLock {
+        let deadline = Date().addingTimeInterval(wait)
+        let breaker = lock + ".break"
+        while true {
+            if mkdir(lock, 0o700) == 0 { return .acquired }
+            let code = errno
+            guard code == EEXIST else { return .failed(String(cString: strerror(code))) }
+            // A break lock is held for one check and rmdir; one left by a crash in that instant
+            // is cleared after the same three minutes. Known limit (PR #303 review): that clear is
+            // itself a check then rmdir, so two processes that both see a stale break lock can both
+            // take it. It needs a crash inside that instant first, then two clearers at once; a
+            // rename to a unique name first would not close it, as the rename is also by path.
+            if isStaleDirectory(breaker) { rmdir(breaker) }
+            if isStaleDirectory(lock), mkdir(breaker, 0o700) == 0 {
+                let removed = isStaleDirectory(lock) && rmdir(lock) == 0
+                rmdir(breaker)
+                if removed { continue }  // only after a removal, so a stale lock that stays still times out
+            }
+            if Date() >= deadline { return .busy }
+            usleep(50_000)
+        }
+    }
+
+    /// A real directory (lstat, so not a link) whose mtime is older than `allowLockStale`.
+    static func isStaleDirectory(_ path: String) -> Bool {
+        var st = stat()
+        return lstat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR
+            && Date().timeIntervalSince1970 - TimeInterval(st.st_mtimespec.tv_sec) > allowLockStale
+    }
+
     /// Image types `allow` re-encodes into a metadata-free copy (NOV-117). Anything else (a PDF)
     /// is allowed as the file itself, as before. CHE-464: the same names the Read hook gates
     /// (`cheapshot-read.sh`), every one an image type ImageIO decodes, so an allowed AVIF, JPEG
@@ -486,7 +534,9 @@ public enum CLI {
     /// for another file after `mask` does not unlock raw pixels (PR #18 review).
     /// `copy`, when given (allow of an image, NOV-117), is a fourth field: the stripped copy the
     /// hook shows in place of `path`; `sha256` is then the copy's hash, not the original's.
-    static func writeAllowEntry(_ path: String, _ io: CLIIO, sha256: String? = nil, copy: String? = nil) -> String? {
+    /// `lockWait` is how long to wait for the allow-file lock (`allowLockWait`); tests pass less.
+    static func writeAllowEntry(_ path: String, _ io: CLIIO, sha256: String? = nil, copy: String? = nil,
+                                lockWait: TimeInterval = allowLockWait) -> String? {
         let absolute = absolutePath(path)
         // A newline, CR or tab in the path would let one call forge extra allow lines (for
         // example a far-future entry for another file with no hash). Refuse any control
@@ -501,6 +551,19 @@ public enum CLI {
         let fields = [String(expiry), absolute] + (sha256.map { [$0] } ?? []) + (copy.map { [$0] } ?? [])
         let line = Data((fields.joined(separator: "\t") + "\n").utf8)
         let url = allowFile(io)
+        // CHE-799: append only while holding the lock the hooks take for their read and rewrite,
+        // so a hook's rewrite cannot drop this line. Busy means nothing is allowed (fail closed).
+        let lock = allowLockPath(io)
+        switch acquireAllowLock(lock, wait: lockWait) {
+        case .acquired: break
+        case .busy:
+            io.err("cheapshot: the allow file \(url.path) is busy (another cheapshot is reading it); nothing was allowed. Run the command again.\n")
+            return nil
+        case .failed(let why):
+            io.err("cheapshot: cannot lock \(url.path): \(why); nothing was allowed\n")
+            return nil
+        }
+        defer { rmdir(lock) }
         let fd = open(url.path, O_WRONLY | O_APPEND | O_CREAT, 0o600)
         guard fd >= 0 else { io.err("cheapshot: cannot open \(url.path): \(String(cString: strerror(errno)))\n"); return nil }
         defer { close(fd) }
