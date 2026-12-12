@@ -184,10 +184,12 @@ check "stdout reaches the caller unchanged" "stdout-from-npx" "$(cat "$out")"
 check "stderr reaches the caller unchanged" "stderr-from-npx" "$(cat "$err")"
 check "exec replaced the launcher shell" "$(cat "$work/shellpid")" "$(cat "$work/pid")"
 
-# Acceptance 2a: a folder already on PATH is not added again; PATH stays exactly as it was.
-run "/usr/bin:/bin:$fake" "$fake" "" cheapshot-mcp@0.1.7
+# Acceptance 2a: a folder already on PATH, and not first, is not added again; PATH stays exactly
+# as it was. Only the empty $work/a sits ahead of the fake, so a real npx in /usr/bin (a distro
+# Node) can never win here and reach the network (pre-push review fix).
+run "$work/a:$fake:/usr/bin:/bin" "$fake" "" cheapshot-mcp@0.1.7
 check "already-on-PATH folder exits 0" 0 "$?"
-check "already-on-PATH folder is not duplicated" "/usr/bin:/bin:$fake" "$(cat "$work/path")"
+check "already-on-PATH folder is not duplicated" "$work/a:$fake:/usr/bin:/bin" "$(cat "$work/path")"
 check "already-on-PATH argv" "$(printf '%s\n%s' '-y' 'cheapshot-mcp@0.1.7')" "$(cat "$work/argv")"
 
 # Acceptance 2b: a folder listed twice, and one already on PATH, are added at most once each;
