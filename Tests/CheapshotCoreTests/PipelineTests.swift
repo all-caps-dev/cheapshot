@@ -618,10 +618,24 @@ final class PipelineTests: XCTestCase {
         }
     }
 
-    /// A file exactly at the cap is read.
+    /// A file exactly at the cap is read. Its bytes are text, not a sparse file's NULs, which
+    /// unmarked text input refuses (CHE-480).
     func testATextFileAtTheCapIsRead() throws {
-        let url = try sparseFile("edge.log", bytes: Pipeline.textFileLimit)
+        let url = tmp.appendingPathComponent("edge.log")
+        try Data(repeating: UInt8(ascii: "a"), count: Pipeline.textFileLimit).write(to: url)
         XCTAssertNoThrow(try Pipeline.readTextFile(path: url.path, redaction: .raw))
+    }
+
+    /// CHE-480: unmarked text with a NUL byte is refused, so NUL-interleaved UTF-16 with no byte
+    /// order mark is never redacted as UTF-8 that no rule can match.
+    func testUnmarkedTextWithANULIsRefused() throws {
+        let url = tmp.appendingPathComponent("wide.log")
+        try XCTUnwrap("sample text".data(using: .utf16LittleEndian)).write(to: url)
+        XCTAssertThrowsError(try Pipeline.readTextFile(path: url.path, redaction: .raw)) { error in
+            XCTAssertEqual(error as? Pipeline.ReadError, .unreadableText)
+        }
+        XCTAssertNil(Pipeline.decodeText(Data("a\u{0}b".utf8)))
+        XCTAssertEqual(Pipeline.decodeText(Data([0xFF, 0xFE, 0x61, 0x00, 0x00, 0x00])), "a\u{0}")
     }
 
     #if !os(Windows)
