@@ -1,4 +1,4 @@
-import { readFileSync, realpathSync, readdirSync, lstatSync } from "node:fs";
+import { readFileSync, realpathSync, readdirSync, lstatSync, statSync } from "node:fs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { runCheapshot } from "./run.js";
@@ -28,7 +28,15 @@ export function newestFiles(dir: string, count: number): string[] {
     // Concatenate, never path.join: join folds ".." by string while readdirSync lets the kernel
     // resolve it through symlinks, and Swift's appendingPathComponent does not fold it either.
     const path = dir.endsWith("/") ? dir + name : `${dir}/${name}`;
-    try { dated.push({ path, mtime: lstatSync(path).mtimeMs }); } catch { /* gone or unreadable: the binary skips it too */ }
+    // CHE-813: only a regular file, or a symlink that points at one, is a candidate. A directory
+    // named exports.pdf/ or a dangling symlink named latest.png is not readable input, so it does
+    // not take a count slot; Runner.newest skips the same entries.
+    try {
+      const entry = lstatSync(path);
+      const target = entry.isSymbolicLink() ? statSync(path) : entry;
+      if (!target.isFile()) continue;
+      dated.push({ path, mtime: entry.mtimeMs });
+    } catch { /* gone, dangling or unreadable: the binary skips it too */ }
   }
   return dated.sort((a, b) => b.mtime - a.mtime).slice(0, count).map((d) => d.path);
 }
@@ -285,6 +293,25 @@ export function createServer(env: NodeJS.ProcessEnv = process.env): McpServer {
       // CHE-210: a floor above the 0.3 default can empty a good read, so it is not called a failure.
       const raisedFloor = input.min_confidence !== undefined && input.min_confidence > 0.3
         ? input.min_confidence : undefined;
+      // CHE-813: --pages with --newest used to reach the binary as "--pages ... --newest <dir>",
+      // and binary 0.7.0 refuses --pages when any input is an image (7d8028b). So the server picks
+      // the files itself, and pages applies only when every picked file is a PDF; otherwise the
+      // call is refused clearly instead of failing inside the binary.
+      if (input.pages !== undefined && input.newest !== undefined && !(input.paths && input.paths.length > 0)) {
+        let picked: string[];
+        try { picked = newestFiles(input.newest.dir, input.newest.count ?? 1); }
+        catch (e) { return errorResult(`cannot read directory ${input.newest.dir}: ${e instanceof Error ? e.message : String(e)}`); }
+        if (picked.length === 0) return errorResult(`no image or PDF files found in ${input.newest.dir}`);
+        const notPdf = picked.filter((path) => !pdfTarget(path));
+        if (notPdf.length > 0) {
+          return errorResult(`pages applies to PDF input only: the newest files in ${input.newest.dir} include ` +
+            `${notPdf.join(", ")}, which ${notPdf.length === 1 ? "is not a PDF" : "are not PDFs"}. ` +
+            `Drop pages, or pass PDF paths with pages.`);
+        }
+        // A pages range skips the page-count probe, so no probe is needed here.
+        args = ocrArgs({ ...input, newest: undefined, paths: picked }, gate);
+        return runTool(args, true, raisedFloor);
+      }
       if (input.pages !== undefined) return runTool(args, true, raisedFloor);
       try {
         if (input.newest !== undefined && !(input.paths && input.paths.length > 0)) {

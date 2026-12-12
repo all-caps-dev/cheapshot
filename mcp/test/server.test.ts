@@ -379,6 +379,45 @@ test("cheapshot_ocr newest: several picked pdfs share one probe run, and a short
   }
 });
 
+// CHE-813: pages with newest never reaches the binary as "--pages ... --newest <dir>". The server
+// picks the files itself, and pages applies only when every picked file is a PDF (the binary
+// refuses --pages when any input is an image).
+test("cheapshot_ocr newest with pages: a picked image is refused and the binary never runs", async () => {
+  const dir = inbox({ "shot.png": 2, "report.pdf": 1 });
+  const log = argvLog();
+  process.env.FAKE_LOG = log;
+  try {
+    const c = await connected();
+    const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { newest: { dir }, pages: "1-1" } })) as ToolResult;
+    assert.equal(r.isError, true);
+    assert.match(r.content[0].text ?? "", /pages applies to PDF input only/);
+    assert.match(r.content[0].text ?? "", /shot\.png/);
+    assert.equal(fs.existsSync(log), false);
+  } finally {
+    delete process.env.FAKE_LOG;
+  }
+});
+
+test("cheapshot_ocr newest with pages: an all-pdf pick runs with pages on explicit paths, never --newest", async () => {
+  const dir = inbox({ "a.pdf": 3, "b.pdf": 2, "shot.png": 1 });
+  const log = argvLog();
+  process.env.FAKE_LOG = log;
+  process.env.FAKE_PAGES = "3";
+  try {
+    const c = await connected();
+    const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { newest: { dir, count: 2 }, pages: "1-2" } })) as ToolResult;
+    assert.equal(r.isError ?? false, false);
+    const calls = fs.readFileSync(log, "utf8").trim().split("\n");
+    assert.deepEqual(calls, [
+      `--json --via mcp --session ${SESSION_ID} --all-rules --pages 1-2 --no-text-files ${dir}/a.pdf ${dir}/b.pdf`,
+    ]);
+    assert.ok(calls.every((l) => !l.includes("--newest")));
+  } finally {
+    delete process.env.FAKE_PAGES;
+    delete process.env.FAKE_LOG;
+  }
+});
+
 test("cheapshot_ocr newest: an unreadable or empty folder is an error result and the binary never runs", async () => {
   const log = argvLog();
   process.env.FAKE_LOG = log;
@@ -409,6 +448,18 @@ test("newestFiles picks like cheapshot --newest", () => {
   assert.deepEqual(newestFiles(`${dir}/`, 1), [`${dir}/B.PDF`]);
   fs.mkdirSync(`${dir}/sub`);
   assert.deepEqual(newestFiles(`${dir}/sub/..`, 1), [`${dir}/sub/../B.PDF`]);
+});
+
+// CHE-813: a directory named exports.pdf/ or a dangling symlink named latest.png is not a file
+// the binary can read, so neither takes a count slot; a symlink to a regular file still counts.
+test("newestFiles skips directories and dangling symlinks named like images or PDFs", () => {
+  const dir = inbox({ "real.png": 1, "other.pdf": 2 });
+  fs.mkdirSync(`${dir}/exports.pdf`);
+  fs.mkdirSync(`${dir}/folder.png`);
+  fs.symlinkSync(`${dir}/missing.png`, `${dir}/dangle.png`);
+  fs.symlinkSync(`${dir}/real.png`, `${dir}/link.png`);
+  const picked = newestFiles(dir, 10);
+  assert.deepEqual(picked.slice().sort(), [`${dir}/link.png`, `${dir}/other.pdf`, `${dir}/real.png`].sort());
 });
 
 test("cheapshot_ocr partial failure: isError, the error entry, and the file: error line", async () => {
