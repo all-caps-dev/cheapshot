@@ -143,7 +143,7 @@ async function runTool(args: string[], checkEmpty = false, raisedFloor?: number)
 
 type Probed = { file: string; pages?: number; error?: string };
 
-/** A one page, no ledger probe of the given inputs (explicit paths or a --newest selection). Returns
+/** A one page, no ledger probe of the given PDF paths. Returns
  *  each result's file and, for a PDF, its page count and any error line; `found` is undefined when
  *  the probe printed no JSON, and `stderr` is the probe's stderr either way. */
 async function probe(selector: string[]): Promise<{ found: Probed[] | undefined; stderr: string }> {
