@@ -437,6 +437,27 @@ test("cheapshot_ocr newest: an unreadable or empty folder is an error result and
   }
 });
 
+// Neon review fix: the pages + newest branch has its own error guards; an unreadable folder, and a
+// folder whose only image/PDF names are skipped non-regular entries, are error results there too.
+test("cheapshot_ocr newest with pages: an unreadable or empty folder is an error result and the binary never runs", async () => {
+  const log = argvLog();
+  process.env.FAKE_LOG = log;
+  try {
+    const c = await connected();
+    const missing = (await c.callTool({ name: "cheapshot_ocr", arguments: { newest: { dir: "/nonexistent/cheapshot-inbox" }, pages: "1-1" } })) as ToolResult;
+    assert.equal(missing.isError, true);
+    assert.match(missing.content[0].text ?? "", /cannot read directory \/nonexistent\/cheapshot-inbox/);
+    const onlyDirs = inbox({ "notes.txt": 1 });
+    fs.mkdirSync(`${onlyDirs}/exports.pdf`);
+    const none = (await c.callTool({ name: "cheapshot_ocr", arguments: { newest: { dir: onlyDirs }, pages: "1-1" } })) as ToolResult;
+    assert.equal(none.isError, true);
+    assert.match(none.content[0].text ?? "", /no image or PDF files found/);
+    assert.equal(fs.existsSync(log), false);
+  } finally {
+    delete process.env.FAKE_LOG;
+  }
+});
+
 // newestFiles mirrors the binary's Runner.newest: image and PDF extensions in any case, newest
 // first, capped at count; text files, extensionless names and bare dotfiles are skipped.
 test("newestFiles picks like cheapshot --newest", () => {
@@ -464,8 +485,15 @@ test("newestFiles skips directories and dangling symlinks named like images or P
   fs.symlinkSync(`${dir}/exports.pdf`, `${dir}/dirlink.pdf`);
   fs.symlinkSync(`${dir}/loop-b.png`, `${dir}/loop-a.png`);
   fs.symlinkSync(`${dir}/loop-a.png`, `${dir}/loop-b.png`);
-  const picked = newestFiles(dir, 10);
-  assert.deepEqual(picked.slice().sort(), [`${dir}/link.png`, `${dir}/other.pdf`, `${dir}/real.png`].sort());
+  // Neon review fix: every skipped entry is newer than every real one, so with a small count an
+  // entry that took a slot before the filter ran would push a real file out. lutimes sets a link's
+  // own time; the link to real.png is set newest of the three regular entries.
+  const at = (s: number) => 1_700_000_000 + s;
+  for (const name of ["exports.pdf", "folder.png", "pipe.png"]) fs.utimesSync(`${dir}/${name}`, at(9), at(9));
+  for (const name of ["dangle.png", "dirlink.pdf", "loop-a.png", "loop-b.png"]) fs.lutimesSync(`${dir}/${name}`, at(9), at(9));
+  fs.lutimesSync(`${dir}/link.png`, at(3), at(3));
+  assert.deepEqual(newestFiles(dir, 3), [`${dir}/link.png`, `${dir}/other.pdf`, `${dir}/real.png`]);
+  assert.deepEqual(newestFiles(dir, 1), [`${dir}/link.png`]);
 });
 
 test("cheapshot_ocr partial failure: isError, the error entry, and the file: error line", async () => {

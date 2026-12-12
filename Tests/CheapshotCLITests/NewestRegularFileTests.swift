@@ -34,16 +34,26 @@ final class NewestRegularFileTests: XCTestCase {
         return path
     }
 
+    /// Sets an entry's own modification time without following a symlink (lutimes), so a link,
+    /// a dangling link, a loop or a FIFO sorts where the test puts it, not at its creation time.
+    func setOwnMtime(_ path: String, _ seconds: Int) {
+        var times = [timeval(tv_sec: seconds, tv_usec: 0), timeval(tv_sec: seconds, tv_usec: 0)]
+        XCTAssertEqual(lutimes(path, &times), 0, "lutimes \(path)")
+    }
+
+    // Neon review fix: every skip case below makes the skipped entry newer than the real file and
+    // asks for count 1, so an entry that took a count slot before the filter ran would fail it.
+
     func testSkipsDirectoryNamedPDF() throws {
         let pdf = try makeFile("real.pdf", at: 1_700_000_001)
         _ = try makeDir("exports.pdf", at: 1_700_000_009)
-        XCTAssertEqual(try CLI.newest(in: tmp.path, count: 5), [pdf])
+        XCTAssertEqual(try CLI.newest(in: tmp.path, count: 1), [pdf])
     }
 
     func testSkipsDirectoryNamedPNG() throws {
         let png = try makeFile("real.png", at: 1_700_000_001)
         _ = try makeDir("screenshots.png", at: 1_700_000_009)
-        XCTAssertEqual(try CLI.newest(in: tmp.path, count: 5), [png])
+        XCTAssertEqual(try CLI.newest(in: tmp.path, count: 1), [png])
     }
 
     func testSkipsDanglingSymlinkNamedPNG() throws {
@@ -51,7 +61,8 @@ final class NewestRegularFileTests: XCTestCase {
         try FileManager.default.createSymbolicLink(
             atPath: tmp.appendingPathComponent("latest.png").path,
             withDestinationPath: tmp.appendingPathComponent("missing.png").path)
-        XCTAssertEqual(try CLI.newest(in: tmp.path, count: 5), [png])
+        setOwnMtime(tmp.appendingPathComponent("latest.png").path, 1_700_000_009)
+        XCTAssertEqual(try CLI.newest(in: tmp.path, count: 1), [png])
     }
 
     // Review fix (Claude): a FIFO named like an image is not a regular file, so it takes no slot,
@@ -59,7 +70,8 @@ final class NewestRegularFileTests: XCTestCase {
     func testSkipsFIFONamedPNG() throws {
         let png = try makeFile("real.png", at: 1_700_000_001)
         XCTAssertEqual(mkfifo(tmp.appendingPathComponent("pipe.png").path, 0o600), 0)
-        XCTAssertEqual(try CLI.newest(in: tmp.path, count: 5), [png])
+        setOwnMtime(tmp.appendingPathComponent("pipe.png").path, 1_700_000_009)
+        XCTAssertEqual(try CLI.newest(in: tmp.path, count: 1), [png])
     }
 
     // Opus review fix: the same cases the server's newestFiles test pins, so the picks stay matched.
@@ -74,14 +86,19 @@ final class NewestRegularFileTests: XCTestCase {
         try FileManager.default.createSymbolicLink(
             atPath: tmp.appendingPathComponent("loop-b.png").path,
             withDestinationPath: tmp.appendingPathComponent("loop-a.png").path)
-        XCTAssertEqual(try CLI.newest(in: tmp.path, count: 5), [png])
+        for name in ["dirlink.pdf", "loop-a.png", "loop-b.png"] {
+            setOwnMtime(tmp.appendingPathComponent(name).path, 1_700_000_009)
+        }
+        XCTAssertEqual(try CLI.newest(in: tmp.path, count: 1), [png])
     }
 
     func testKeepsSymlinkToRegularFile() throws {
         let png = try makeFile("real.png", at: 1_700_000_001)
         let link = tmp.appendingPathComponent("link.png").path
         try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: png)
-        let picked = try CLI.newest(in: tmp.path, count: 5)
-        XCTAssertEqual(Set(picked), Set([png, link]))
+        // Neon review fix: the link counts by its own time (newer here), not its target's, so the
+        // order is fixed and matches the server's newestFiles.
+        setOwnMtime(link, 1_700_000_005)
+        XCTAssertEqual(try CLI.newest(in: tmp.path, count: 5), [link, png])
     }
 }
