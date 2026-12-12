@@ -350,3 +350,5 @@ jobs:
         run: scripts/check-plugin.sh
       - name: MCP package
         run: scripts/check-mcp.sh
+      - name: Antigravity plugin
+        run: scripts/check-antigravity-plugin.sh
