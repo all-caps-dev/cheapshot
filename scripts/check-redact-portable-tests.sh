@@ -7,7 +7,8 @@
 # suite (scripts/lib-test-floors.sh): the PR that adds a suite adds its file, and raising a floor
 # edits only that suite's file. A floor counts only the tests that build on every platform this
 # runs on (Windows included), so moving a test behind an Apple-only guard means lowering it.
-# Gates the macOS test job and the windows-core job in windows-weekly.yml (CHE-136).
+# Gates the macOS test job and the windows-core job in windows-weekly.yml (CHE-136), and the
+# linux-portable job in ci.yml, which counts like Windows (no PDFKit or ImageIO tests).
 # scripts/test-check-test-floors.sh tests this script against a stub swift.
 #
 # Usage: scripts/check-redact-portable-tests.sh [filter]

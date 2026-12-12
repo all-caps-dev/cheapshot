@@ -2,7 +2,8 @@
 # Runs the redaction tests (golden cases, redactor, validators, rule files and their error text, rule catalog, markup decoding)
 # and the ledger suites (CHE-48), and fails unless
 # they really ran: swift test exits 0 when a filter matches nothing, so the exit code alone
-# proves nothing. Used as the gating step of the windows-core job in windows-weekly.yml; runs on macOS too.
+# proves nothing. Used as the gating step of the windows-core job in windows-weekly.yml and in the
+# linux-portable job in ci.yml; runs on macOS too.
 #
 # The suites and their floors are the files in scripts/test-floors/redaction/, one per suite
 # (scripts/lib-test-floors.sh): add a file to add a suite, raise its number to guard new tests.
@@ -80,7 +81,11 @@ done <"$log.plan"
 # XCTest names the case "-[Module.GoldenTests testGoldenCases]" on macOS and
 # "GoldenTests.testGoldenCases" on Windows and Linux; accept both.
 if grep -Eq "Test Case '.*GoldenTests[ .]testGoldenCases\]?' passed" "$log"; then golden=yes; else golden=no; fi
-counts=$(floors_short "$floors" "$log" scripts/test-floors/redaction)
+# The over-floor warning only where the floors are the real count (Windows): Linux runs one
+# LedgerMigrationResumeTests test that Windows skips, so it always comes out over its floor.
+notes=scripts/test-floors/redaction
+case "$(uname -s)" in Linux) notes= ;; esac
+counts=$(floors_short "$floors" "$log" "$notes")
 printf '%s\n' "$counts" | sed '$d'
 short=$(printf '%s\n' "$counts" | sed -n '$s/^short://p')
 
