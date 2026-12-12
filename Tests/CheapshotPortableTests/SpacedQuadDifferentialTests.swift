@@ -176,7 +176,8 @@ final class SpacedQuadDifferentialTests: XCTestCase {
     func testHidesAtLeastJudgesTokensWhole() throws {
         let token = try NSRegularExpression(pattern: #"\[[A-Z0-9_]+\]"#)
         XCTAssertFalse(try Self.hidesAtLeast("[IPV4]4[IPV4]", "[IPV4]", token: token))
-        XCTAssertFalse(try Self.hidesAtLeast("[IPV4] 20.", "1 192 168 1 20.", token: token))
+        // Main showed this whole line, so a live token over part of it hides more, not less.
+        XCTAssertTrue(try Self.hidesAtLeast("[IPV4] 20.", "1 192 168 1 20.", token: token))
         XCTAssertFalse(try Self.hidesAtLeast("[IPV4] 40", "1 [IPV4]", token: token))
         XCTAssertTrue(try Self.hidesAtLeast("1 [IPV4]", "1 [IPV4]", token: token))
         XCTAssertTrue(try Self.hidesAtLeast("[IPV6].", "[IPV6] 0 0 1.", token: token))
