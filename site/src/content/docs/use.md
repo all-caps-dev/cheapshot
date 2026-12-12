@@ -204,7 +204,7 @@ be missing.
 
 ```json
 {
-  "version": "0.7.0",
+  "version": "0.7.1",
   "results": [{
     "file": "shot.png",
     "text": "build ok\nkey [AWS_KEY]",
