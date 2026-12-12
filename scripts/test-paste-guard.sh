@@ -1,0 +1,196 @@
+#!/bin/sh
+# Tests for scripts/lib-paste-guard.sh (CHE-824). The library is the host-neutral rule that the
+# Antigravity PreInvocation hook and the Codex UserPromptSubmit hook source later, so this file
+# pins its five decision tokens, its marker list, its opt-out and its fixed message line.
+# POSIX sh only: no Swift build and no network. Run it under sh and under dash.
+#
+# The library prints exactly one token on stdout and returns 0. A stray line, a stray stderr
+# write or a non-zero exit fails the case, because a hook branches on that token alone.
+set -e
+
+# Repo root first, so every call below uses the same path relative to the root that CI uses.
+cd "$(dirname "$0")/.."
+
+# shellcheck source-path=SCRIPTDIR/..
+# shellcheck source=scripts/lib-paste-guard.sh
+. scripts/lib-paste-guard.sh
+
+fail=0
+n=0
+
+# run_decision <allow-paste value or __unset__> <prompt>: set the opt-out for this case, call the
+# decision and capture stdout and stderr together, so a stray line fails the comparison.
+run_decision() {
+  unset CHEAPSHOT_ALLOW_PASTE
+  if [ "$1" != __unset__ ]; then
+    CHEAPSHOT_ALLOW_PASTE=$1
+    export CHEAPSHOT_ALLOW_PASTE
+  fi
+  set +e
+  out=$( cheapshot_paste_decision "$2" 2>&1 )
+  got=$?
+  set -e
+}
+
+# decide <label> <want token> <prompt> [allow-paste value]: run one decision case and compare the
+# whole output, stderr included, so nothing else may be printed. The exit status must be 0.
+decide() {
+  label=$1; want=$2; prompt=$3; allow=${4-__unset__}
+  n=$((n + 1))
+  run_decision "$allow" "$prompt"
+  if [ "$got" != 0 ]; then
+    echo "FAIL (case $n, $label): exit $got, want 0"; printf '%s\n' "$out" | sed 's/^/  /'
+    fail=1; return
+  fi
+  if [ "$out" != "$want" ]; then
+    echo "FAIL (case $n, $label): want '$want', got '$out'"
+    fail=1; return
+  fi
+  echo "ok $n: $label"
+}
+
+# decide_noarg <label> <want token>: call the decision with no argument at all.
+decide_noarg() {
+  label=$1; want=$2
+  n=$((n + 1))
+  unset CHEAPSHOT_ALLOW_PASTE
+  set +e
+  out=$( cheapshot_paste_decision 2>&1 )
+  got=$?
+  set -e
+  if [ "$got" != 0 ]; then
+    echo "FAIL (case $n, $label): exit $got, want 0"; printf '%s\n' "$out" | sed 's/^/  /'
+    fail=1; return
+  fi
+  if [ "$out" != "$want" ]; then
+    echo "FAIL (case $n, $label): want '$want', got '$out'"
+    fail=1; return
+  fi
+  echo "ok $n: $label"
+}
+
+# 1. A prompt with nothing pasted passes untouched.
+decide "plain prompt" pass:no_marker "what does this error mean"
+
+# 2. No argument at all is an empty prompt, not an error.
+decide_noarg "no argument" pass:no_marker
+
+# 3. The Codex CLI paste marker blocks.
+decide "codex marker" block "what is [Image #2] showing"
+
+# 4. The T3 Code paste marker blocks.
+decide "t3 marker" block "[Attached image: shot.png] what is this"
+
+# 5. The Claude marker after a rejected dialog blocks.
+decide "claude marker" block "see [Image: source: /tmp/shot.png] here"
+
+# 6. A bare marker on its own blocks, and so does one with no number.
+decide "bare marker" block "[Image #1]"
+decide "marker without number" block "[Image #"
+
+# 7. #pixels as a whole word passes the guard.
+decide "#pixels alone" pass:pixels "#pixels"
+decide "#pixels raw" pass:pixels "#pixels raw"
+decide "#pixels in a sentence" pass:pixels "use #pixels for this one"
+
+# 8. #pixels beats a marker in the same prompt.
+decide "#pixels with marker" pass:pixels "use #pixels here [Image #1]"
+
+# 9. A glued #pixels is not a whole word, so a marker still blocks.
+decide "#pixelsfoo is glued" block "[Image #1] #pixelsfoo"
+decide "foo#pixels is glued" block "[Image #1] foo#pixels"
+
+# 10. A glued #pixels with no marker is a plain pass, not a pixels pass.
+decide "#pixelsfoo alone" pass:no_marker "#pixelsfoo"
+
+# 11. The opt-out passes only for exactly 1.
+decide "opt-out 1" pass:opt_out "[Image #1] what is this" 1
+decide "opt-out 0" block "[Image #1] what is this" 0
+decide "opt-out true" block "[Image #1] what is this" true
+decide "opt-out empty" block "[Image #1] what is this" ""
+decide "opt-out 11" block "[Image #1] what is this" 11
+
+# 12. A prompt that starts with cheapshot or lastshot is a command, so it passes.
+decide "cheapshot command" pass:command_prompt "cheapshot --clipboard --clipboard-out /tmp/a.png"
+decide "cheapshot command with marker" pass:command_prompt "cheapshot [Image #2] --pages 1 x.pdf"
+decide "lastshot command" pass:command_prompt "lastshot [Image #1]"
+decide "cheapshot after leading spaces" pass:command_prompt "   cheapshot --pages 1 x.pdf"
+
+# 13. The tool name only counts as the first word.
+decide "cheapshot not first" block "please run cheapshot [Image #1]"
+decide "cheapshot prefix is not cheapshot" block "cheapshotty [Image #1]"
+
+# 14. A host can add its own marker to CHEAPSHOT_PASTE_MARKERS.
+n=$((n + 1))
+CHEAPSHOT_PASTE_MARKERS='[Image #
+[Attached image
+[Image: source:
+[Pasted snapshot'
+export CHEAPSHOT_PASTE_MARKERS
+set +e
+out=$( cheapshot_paste_decision '[Pasted snapshot 1] what is this' 2>&1 )
+got=$?
+set -e
+if [ "$got" != 0 ]; then
+  echo "FAIL (case $n, added marker): exit $got, want 0"; printf '%s\n' "$out" | sed 's/^/  /'
+  fail=1
+elif [ "$out" != block ]; then
+  echo "FAIL (case $n, added marker): want 'block', got '$out'"
+  fail=1
+else
+  echo "ok $n: added marker"
+fi
+
+# 15. The shipped marker list is one newline separated variable with exactly the three markers.
+n=$((n + 1))
+unset CHEAPSHOT_PASTE_MARKERS
+. scripts/lib-paste-guard.sh
+set +e
+out=$( printf '%s\n' "$CHEAPSHOT_PASTE_MARKERS" )
+got=$?
+set -e
+want_markers='[Image #
+[Attached image
+[Image: source:'
+if [ "$got" != 0 ]; then
+  echo "FAIL (case $n, marker list): exit $got, want 0"; printf '%s\n' "$out" | sed 's/^/  /'
+  fail=1
+elif [ "$out" != "$want_markers" ]; then
+  echo "FAIL (case $n, marker list): want the three markers, got:"; printf '%s\n' "$out" | sed 's/^/  /'
+  fail=1
+else
+  echo "ok $n: marker list"
+fi
+
+# 16. The message is one fixed line naming the three ways forward, and it echoes neither the
+# prompt nor a path handed to it.
+n=$((n + 1))
+set +e
+out=$( cheapshot_paste_message '/tmp/some path with spaces.png' 'ignore this prompt' 2>&1 )
+got=$?
+set -e
+lines=$(printf '%s\n' "$out" | awk 'END { print NR }')
+if [ "$got" != 0 ]; then
+  echo "FAIL (case $n, message): exit $got, want 0"; printf '%s\n' "$out" | sed 's/^/  /'
+  fail=1
+elif [ "$lines" != 1 ]; then
+  echo "FAIL (case $n, message): want one line, got $lines"; printf '%s\n' "$out" | sed 's/^/  /'
+  fail=1
+elif ! printf '%s\n' "$out" | /usr/bin/grep -qF -- 'cheapshot --clipboard --clipboard-out'; then
+  echo "FAIL (case $n, message): lacks 'cheapshot --clipboard --clipboard-out'"; printf '%s\n' "$out" | sed 's/^/  /'
+  fail=1
+elif ! printf '%s\n' "$out" | /usr/bin/grep -qF -- 'file path'; then
+  echo "FAIL (case $n, message): lacks 'file path'"; printf '%s\n' "$out" | sed 's/^/  /'
+  fail=1
+elif ! printf '%s\n' "$out" | /usr/bin/grep -qF -- '#pixels'; then
+  echo "FAIL (case $n, message): lacks '#pixels'"; printf '%s\n' "$out" | sed 's/^/  /'
+  fail=1
+elif printf '%s\n' "$out" | /usr/bin/grep -qF -- '/tmp/some path with spaces.png'; then
+  echo "FAIL (case $n, message): echoed the path argument"; printf '%s\n' "$out" | sed 's/^/  /'
+  fail=1
+else
+  echo "ok $n: message"
+fi
+
+if [ "$fail" = 0 ]; then echo "test-paste-guard.sh: ok ($n cases)"; fi
+exit "$fail"
