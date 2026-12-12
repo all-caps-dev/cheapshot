@@ -602,7 +602,31 @@ denied "pages past the end, no temp file"
 # in default mode, as before (only a range the PDF does not have is new).
 fresh
 o=$(input /tmp/report.pdf 1-2 | FAKE_EXIT=1 run_hook 2>/dev/null)
-[ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] && pass "pages with another error still fails open in default mode" || fail "pages with another error: $o"
+[ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] && grep -qx -- '--note-passthrough error' "$FAKE_LOG" \
+  && pass "pages with another error still fails open in default mode" || fail "pages with another error: $o $(cat "$FAKE_LOG")"
+# A warning line before the range line still denies with the page count: the whole stderr is read.
+fresh
+o=$(input /tmp/report.pdf 2-9999 | FAKE_EXIT=1 FAKE_STDERR="cheapshot: warning: something else
+$past" run_hook 2>/dev/null)
+denied "pages past the end after a warning line"
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in
+  *"1 page"*"1-1"*) pass "pages past the end after a warning line: reason names the page count" ;;
+  *) fail "pages past the end after a warning line: $o" ;;
+esac
+# A broken rules file still wins over the range error: its deny names CHEAPSHOT_RULES.
+fresh
+o=$(input /tmp/report.pdf 2-9999 | CHEAPSHOT_RULES=/x.json FAKE_EXIT=1 FAKE_STDERR='cheapshot: rules file: unknown preset "nope"
+'"$past" run_hook 2>/dev/null)
+fail_closed "broken rules and pages past the end" "CHEAPSHOT_RULES"
+# The exit-0 exception: no temp file, pages set, unreadable output from a run that exited 0 is not
+# a range past the end (that always fails), so it keeps the old default-mode pass.
+fresh
+o=$(unset CHEAPSHOT_RULES; input /tmp/report.pdf 1-2 | TMPDIR=/nonexistent/cheapshot-test FAKE_RAW='not json' run_hook 2>/dev/null)
+[ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] && pass "pages, no temp file, unreadable exit-0 output still fails open" || fail "pages, no temp file, unreadable exit-0 output: $o"
+# ed_none left in the environment does not turn the no-temp-file deny into a pass.
+fresh
+o=$(input /tmp/report.pdf 2-9999 | ed_none=1 TMPDIR=/nonexistent/cheapshot-test FAKE_EXIT=1 FAKE_STDERR="$past" run_hook 2>/dev/null)
+denied "pages past the end, no temp file, ed_none=1 in the environment"
 fresh
 o=$(input /tmp/report.pdf | TMPDIR=/nonexistent/cheapshot-test FAKE_EXIT=1 run_hook 2>/dev/null)
 [ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] && pass "no pages, no temp file: a failed PDF read still fails open" || fail "no pages, no temp file: $o"

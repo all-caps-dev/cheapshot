@@ -622,6 +622,9 @@ note() {
 
 # The binary's stderr, kept so a failure can be told apart: a broken rules file must never fail open.
 errf=$(mktemp "$tmp/cheapshot-err.XXXXXX") || errf=/dev/null
+# Set to 1 only after a run that exited 0 (below). Reset here so a value left in the environment
+# cannot turn a failed read with pages and no temp file into a pass (CHE-822).
+ed_none=0
 # The allow-file lock (CHE-799, below) is released on every exit too, but only by the hook that
 # took it: locked flips to 1 on a successful mkdir and back to 0 on the normal rmdir.
 locked=0
