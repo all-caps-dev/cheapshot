@@ -721,6 +721,22 @@ final class PromptPixelsTests: XCTestCase {
         XCTAssertEqual(redeemed.out, shown(copy) + "\n")
     }
 
+    /// CHE-821: a terminal `mask` with a misspelt key in the default rules.json carries the count
+    /// on its ticket, so the redeem's `masked` line says custom rules may be missing.
+    func testTerminalMaskCarriesTheRulesMarkToTheMaskedLine() async throws {
+        let shot = try realPNG("shot.png")
+        try Data(#"{"version": 2, "Rules": [{"name": "acme", "pattern": "acme-[0-9]{6}"}]}"#.utf8)
+            .write(to: tmp.appendingPathComponent("rules.json"))
+        let r = await maskRun(shot, interactive: true)
+        XCTAssertEqual(r.code, 0, r.err)
+        XCTAssertEqual(tickets().count, 1)
+        let redeemed = await cli(["mask", "--redeem", shot, "--via", "read_hook"])
+        XCTAssertEqual(redeemed.code, 0, redeemed.err)
+        let lines = try ledgerLines().filter { $0["passthrough_reason"] as? String == "masked" }
+        XCTAssertEqual(lines.count, 1)
+        XCTAssertEqual(lines[0]["rules_ignored_keys"] as? Int, 1)
+    }
+
     /// The terminal ticket keeps the original as typed: a /private/... path is not shortened to
     /// /var/... (NSString.standardizingPath does that), so a redeem of the same path matches.
     func testTerminalTicketKeepsAPrivatePrefixAsTyped() async throws {
