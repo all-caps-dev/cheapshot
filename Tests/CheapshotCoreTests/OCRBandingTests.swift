@@ -62,11 +62,12 @@ final class OCRBandingTests: XCTestCase {
     /// the iOS Simulator the 1440x9640 mask left one, and the next test failed with "an earlier
     /// request never returned" (PR #113, run 47021695193). Wait for it here, up to 120 s, so each
     /// test starts on a free gate; past that the test runs and fails with the gate's own error.
-    /// Where nothing is stuck (as on macOS) this returns at once.
+    /// Where nothing is stuck (as on macOS) this returns at once. Since CHE-815 one abandoned
+    /// request no longer stops the gate, so this waits only while the gate refuses.
     override func setUpWithError() throws {
         try super.setUpWithError()
         let t0 = Date()
-        while VisionGate.shared.stuck > 0 && Date().timeIntervalSince(t0) < 120 {
+        while VisionGate.shared.refusing && Date().timeIntervalSince(t0) < 120 {
             Thread.sleep(forTimeInterval: 0.5)
         }
     }
