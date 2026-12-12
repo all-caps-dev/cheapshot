@@ -12,7 +12,8 @@ function pdfTarget(path: string): boolean {
 }
 
 /** CHE-812: the files `cheapshot --newest <dir> <count>` would read, picked the way the binary
- *  picks them (Runner.newest): names with an image or PDF extension, any case, newest
+ *  picks them (Runner.newest): names with an image or PDF extension, any case, that are a regular
+ *  file or a symlink to one (CHE-813: directories, FIFOs and dangling links are skipped), newest
  *  modification time first (of the entry itself, as FileManager reports it, so a symlink counts
  *  by its own time), at most `count`. The server picks them itself so the page probe runs on PDFs
  *  only: binary 0.7.0 refuses `--pages` when any input is an image (7d8028b), so a probe of the

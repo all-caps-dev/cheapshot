@@ -62,6 +62,21 @@ final class NewestRegularFileTests: XCTestCase {
         XCTAssertEqual(try CLI.newest(in: tmp.path, count: 5), [png])
     }
 
+    // Opus review fix: the same cases the server's newestFiles test pins, so the picks stay matched.
+    func testSkipsSymlinkToDirectoryAndLoop() throws {
+        let png = try makeFile("real.png", at: 1_700_000_001)
+        let dir = try makeDir("exports.pdf", at: 1_700_000_009)
+        try FileManager.default.createSymbolicLink(
+            atPath: tmp.appendingPathComponent("dirlink.pdf").path, withDestinationPath: dir)
+        try FileManager.default.createSymbolicLink(
+            atPath: tmp.appendingPathComponent("loop-a.png").path,
+            withDestinationPath: tmp.appendingPathComponent("loop-b.png").path)
+        try FileManager.default.createSymbolicLink(
+            atPath: tmp.appendingPathComponent("loop-b.png").path,
+            withDestinationPath: tmp.appendingPathComponent("loop-a.png").path)
+        XCTAssertEqual(try CLI.newest(in: tmp.path, count: 5), [png])
+    }
+
     func testKeepsSymlinkToRegularFile() throws {
         let png = try makeFile("real.png", at: 1_700_000_001)
         let link = tmp.appendingPathComponent("link.png").path

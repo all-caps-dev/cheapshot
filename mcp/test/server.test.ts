@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import fs from "node:fs";
 import os from "node:os";
+import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -458,6 +459,11 @@ test("newestFiles skips directories and dangling symlinks named like images or P
   fs.mkdirSync(`${dir}/folder.png`);
   fs.symlinkSync(`${dir}/missing.png`, `${dir}/dangle.png`);
   fs.symlinkSync(`${dir}/real.png`, `${dir}/link.png`);
+  // Opus review fix: the same cases Runner.newest's tests pin, so the two picks stay matched.
+  execFileSync("/usr/bin/mkfifo", [`${dir}/pipe.png`]);
+  fs.symlinkSync(`${dir}/exports.pdf`, `${dir}/dirlink.pdf`);
+  fs.symlinkSync(`${dir}/loop-b.png`, `${dir}/loop-a.png`);
+  fs.symlinkSync(`${dir}/loop-a.png`, `${dir}/loop-b.png`);
   const picked = newestFiles(dir, 10);
   assert.deepEqual(picked.slice().sort(), [`${dir}/link.png`, `${dir}/other.pdf`, `${dir}/real.png`].sort());
 });
