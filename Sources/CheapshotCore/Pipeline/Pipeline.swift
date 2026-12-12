@@ -224,12 +224,12 @@ public enum Pipeline {
         return out
     }
 
-    /// `text` split on the Character "\n": a "\r\n" is one Character and stays inside its line.
-    /// `PDFSource.textLines` split a page the same way before CHE-806, so a PDF line could hold
-    /// "\r\n"; it no longer can, and this split and the CR guards stay as a backstop.
     /// True when a line's text ends in CR, which would join the LF written after it.
     static func endsInCR(_ lines: [RenderedLine]) -> Bool { lines.contains { $0.text.unicodeScalars.last == "\r" } }
 
+    /// `text` split on the Character "\n": a "\r\n" is one Character and stays inside its line.
+    /// `PDFSource.textLines` split a page the same way before CHE-806, so a PDF line could hold
+    /// "\r\n"; it no longer can, and this split and the CR guards stay as a backstop.
     static func textLines(_ text: String) -> [String] {
         text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
     }
