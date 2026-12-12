@@ -536,6 +536,14 @@ public enum CLI {
         return ((path.hasPrefix("/") ? path : cwd + "/" + path) as NSString).standardizingPath
     }
 
+    /// CHE-798 review: an agent's sandboxed shell cannot write the grants folder, which is the
+    /// point of it, so `allow` or `mask` run there fails with EPERM or EACCES. The error says so,
+    /// and why the folder must not be made writable for the sandbox. Empty for any other errno.
+    static func sandboxHint(_ code: Int32) -> String {
+        guard code == EPERM || code == EACCES else { return "" }
+        return ". If an agent ran this in a sandboxed shell, that is expected: the sandbox cannot write the grants folder. Run the command in your own terminal. Do not add the folder to the sandbox's writable paths: that would let the agent write its own grants again"
+    }
+
     /// Appends one allow line for `path` and returns the absolute path it wrote, or nil after
     /// printing why it could not. Shared by `allow` (a person, raw pixels) and `mask` (the masked
     /// copy only, which needs no person: the risky lines are already painted over).
@@ -560,6 +568,13 @@ public enum CLI {
         // "<expiry>\t<path>[\t<sha256>[\t<copy>]]"
         let fields = [String(expiry), absolute] + (sha256.map { [$0] } ?? []) + (copy.map { [$0] } ?? [])
         let line = Data((fields.joined(separator: "\t") + "\n").utf8)
+        // CHE-798 review: a relative CHEAPSHOT_HOME would put the grants folder under whatever
+        // folder this runs in, and the hooks resolve it against theirs and refuse it, so the two
+        // could never agree. Refused: no grant is written anywhere.
+        if let h = io.environment["CHEAPSHOT_HOME"], !h.isEmpty, !h.hasPrefix("/") {
+            io.err("cheapshot: CHEAPSHOT_HOME (\(h)) is not an absolute path, so there is no grants folder; nothing was allowed. Set it to an absolute path, or unset it.\n")
+            return nil
+        }
         let url = allowFile(io)
         // CHE-798: the grants folder must be a plain 0700 directory this user owns (created so
         // when missing), the check the tickets folder gets. Anything else allows nothing: there
@@ -571,7 +586,12 @@ public enum CLI {
                 let quoted = "'" + folder.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
                 fix = "; to fix it, run: chmod 700 \(quoted)"
             } else { fix = "" }
-            io.err("cheapshot: the grants folder \(folder.path) \(problem.message)\(fix); nothing was allowed\n")
+            var hint = ""
+            switch problem {
+            case .cannotCreate(let e), .cannotCheck(let e): hint = sandboxHint(e)
+            default: break
+            }
+            io.err("cheapshot: the grants folder \(folder.path) \(problem.message)\(fix); nothing was allowed\(hint)\n")
             return nil
         }
         // CHE-799: append only while holding the lock the hooks take for their read and rewrite,
@@ -583,13 +603,18 @@ public enum CLI {
             io.err("cheapshot: the allow file \(url.path) is busy (another cheapshot is reading it); nothing was allowed. Run the command again.\n")
             return nil
         case .failed(let why):
-            io.err("cheapshot: cannot lock \(url.path): \(why); nothing was allowed\n")
+            let denied = [EPERM, EACCES].first { String(cString: strerror($0)) == why }
+            io.err("cheapshot: cannot lock \(url.path): \(why); nothing was allowed\(denied.map(sandboxHint) ?? "")\n")
             return nil
         }
         defer { rmdir(lock) }
         // O_NOFOLLOW: a symlink at the file's own name is refused, never written through.
         let fd = open(url.path, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW, 0o600)
-        guard fd >= 0 else { io.err("cheapshot: cannot open \(url.path): \(String(cString: strerror(errno)))\n"); return nil }
+        guard fd >= 0 else {
+            let code = errno
+            io.err("cheapshot: cannot open \(url.path): \(String(cString: strerror(code)))\(sandboxHint(code))\n")
+            return nil
+        }
         defer { close(fd) }
         let written = line.withUnsafeBytes { write(fd, $0.baseAddress, line.count) }
         guard written == line.count else { io.err("cheapshot: short write to \(url.path)\n"); return nil }

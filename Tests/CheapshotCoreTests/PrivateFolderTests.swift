@@ -59,6 +59,22 @@ final class PrivateFolderTests: XCTestCase {
         }
     }
 
+    /// Every permission bit counts, as the hooks' exact `find -perm 700` reads it: a 0700 folder
+    /// with the sticky or setgid bit is refused (CHE-798 review), and left as it was.
+    func testSpecialBitsOn700AreRefused() throws {
+        let folder = tmp.appendingPathComponent("grants")
+        for m in [0o1700, 0o2700] {
+            try? fm.removeItem(at: folder)
+            try fm.createDirectory(at: folder, withIntermediateDirectories: false,
+                                   attributes: [.posixPermissions: 0o700])
+            XCTAssertEqual(chmod(folder.path, mode_t(m)), 0, "chmod \(String(m, radix: 8))")
+            XCTAssertEqual(try mode(folder), m, "this filesystem did not keep mode \(String(m, radix: 8))")
+            XCTAssertEqual(PrivateFolder.ensure(folder), .wrongMode(m), "mode \(String(m, radix: 8))")
+            XCTAssertEqual(try mode(folder), m, "mode \(String(m, radix: 8)) was changed")
+        }
+        XCTAssertEqual(PrivateFolderProblem.wrongMode(0o1700).message, "has mode 1700, not 700")
+    }
+
     func testFolderOwnedByAnotherUserIsRefused() throws {
         let folder = tmp.appendingPathComponent("grants")
         try fm.createDirectory(at: folder, withIntermediateDirectories: false,

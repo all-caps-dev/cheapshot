@@ -138,6 +138,43 @@ final class AllowGrantsFolderTests: XCTestCase {
         XCTAssertFalse(fm.fileExists(atPath: oldAllowPath))
     }
 
+    /// A relative CHEAPSHOT_HOME is refused (CHE-798 review): the hooks refuse it too, so a grant
+    /// written under the current folder could never be spent. Nothing is written anywhere.
+    func testRelativeCheapshotHomeIsRefused() throws {
+        let cwd = fm.currentDirectoryPath
+        defer { fm.changeCurrentDirectoryPath(cwd) }
+        XCTAssertTrue(fm.changeCurrentDirectoryPath(tmp.path))
+        for rel in ["rel-home", "./rel-home", "~/rel-home"] {
+            var errs: [String] = []
+            let io = CLIIO(out: { _ in }, err: { errs.append($0) }, readStdin: { "" },
+                           environment: ["TMPDIR": tmp.path, "CHEAPSHOT_HOME": rel], home: tmp.path)
+            XCTAssertNil(CLI.writeAllowEntry("/a/shot.pdf", io), rel)
+            XCTAssertEqual(errs.count, 1, errs.joined())
+            XCTAssertTrue(errs.first?.contains("CHEAPSHOT_HOME (\(rel)) is not an absolute path") ?? false, errs.joined())
+            XCTAssertTrue(errs.first?.contains("nothing was allowed") ?? false, errs.joined())
+        }
+        XCTAssertFalse(fm.fileExists(atPath: tmp.appendingPathComponent("rel-home").path), "nothing under the current folder")
+        XCTAssertFalse(fm.fileExists(atPath: tmp.appendingPathComponent("~").path))
+        XCTAssertFalse(fm.fileExists(atPath: oldAllowPath), "no fallback to $TMPDIR/cheapshot-allow")
+    }
+
+    /// A grants folder the writer may not create into (EACCES here, EPERM under a sandbox) says
+    /// why a sandboxed agent shell cannot add a grant, and not to open the folder to the sandbox.
+    func testPermissionDeniedSaysTheSandboxCannotWriteGrants() throws {
+        try fm.createDirectory(at: home, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o500])
+        defer { try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: home.path) }
+        var errs: [String] = []
+        XCTAssertNil(CLI.writeAllowEntry("/a/shot.pdf", io { errs.append($0) }))
+        XCTAssertEqual(errs.count, 1, errs.joined())
+        let e = errs.first ?? ""
+        XCTAssertTrue(e.contains("the grants folder \(grants.path) cannot be created"), e)
+        XCTAssertTrue(e.contains("nothing was allowed. If an agent ran this in a sandboxed shell"), e)
+        XCTAssertTrue(e.contains("Do not add the folder to the sandbox's writable paths"), e)
+        XCTAssertTrue(e.hasSuffix("grants again\n"), e)
+        XCTAssertEqual(CLI.sandboxHint(EEXIST), "", "only EPERM and EACCES get the hint")
+        XCTAssertFalse(CLI.sandboxHint(EPERM).isEmpty)
+    }
+
     /// A symlink at the allow file's own name is refused (O_NOFOLLOW), never written through.
     func testSymlinkAtTheAllowFileIsNotFollowed() throws {
         try fm.createDirectory(at: grants, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])

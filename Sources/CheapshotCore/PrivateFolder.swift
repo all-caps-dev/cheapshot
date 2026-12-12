@@ -37,7 +37,8 @@ public typealias PixelsTicketFolderProblem = PrivateFolderProblem
 public enum PrivateFolder {
     /// Creates `folder` with mode 0700 when missing (its parent with default permissions), or
     /// checks an existing one: a plain directory (lstat, so a symlink is refused), owned by
-    /// `uid`, mode exactly 0700. Returns nil when the folder is ready, else what is wrong.
+    /// `uid`, mode exactly 0700 (all 12 permission bits). Returns nil when the folder is ready,
+    /// else what is wrong.
     ///
     /// The mode is set only on a folder this call's own mkdir made. When mkdir finds the folder
     /// already there (another process won the race), only the read-only checks run, so a folder
@@ -72,7 +73,9 @@ public enum PrivateFolder {
         }
         guard (st.st_mode & S_IFMT) == S_IFDIR else { return .notADirectory }
         guard st.st_uid == uid else { return .notOwned }
-        let mode = Int(st.st_mode & 0o777)
+        // Every permission bit, setuid, setgid and sticky included, so 1700 or 2700 is refused as
+        // the hooks' `find -perm 700` (an exact match) refuses it (CHE-798 review).
+        let mode = Int(st.st_mode & 0o7777)
         guard mode == 0o700 else { return .wrongMode(mode) }
         return nil
     }
