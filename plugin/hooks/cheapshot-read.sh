@@ -632,9 +632,12 @@ note() {
 errf=$(mktemp "$tmp/cheapshot-err.XXXXXX") || errf=/dev/null
 # The allow-file lock (CHE-799, below) is released on every exit too, but only by the hook that
 # took it: locked flips to 1 on a successful mkdir and back to 0 on the normal rmdir.
+# keep is the hook's rewrite of the allow file (CHE-798, below), removed on every exit too; once the
+# mv has put it in place it is cleared, so the trap never removes the live allow file.
 locked=0
 allow_lock=/dev/null
-trap '[ "$errf" = /dev/null ] || rm -f "$errf"; [ "$locked" = 1 ] && rmdir "$allow_lock" 2>/dev/null; :' EXIT
+keep=""
+trap '[ "$errf" = /dev/null ] || rm -f "$errf"; [ -n "$keep" ] && rm -f "$keep"; [ "$locked" = 1 ] && rmdir "$allow_lock" 2>/dev/null; :' EXIT
 # dash runs no EXIT trap when a signal kills it, so a cancelled Read would leave the lock for 3
 # minutes (PR #303 review): a signal exits through the EXIT trap instead, with the usual 128+n.
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
@@ -853,17 +856,24 @@ mask_binary_ok() {
 }
 oldmask=0
 mask_note=""
-# CHE-798: the allow file lives in the cheapshot home's grants folder, resolved exactly as the binary
-# resolves it (Ledger.resolveURL, AllowGrants.defaultFolder): $CHEAPSHOT_HOME when set and not
-# empty, else "$HOME/Library/Application Support/cheapshot". Never $TMPDIR, which a sandboxed agent
-# shell can write: an entry in the old $TMPDIR/cheapshot-allow is never honoured, whether forged or
-# written by a binary older than CHE-798. The folder is trusted only when it is a plain directory
-# (not a symlink), owned by this user and mode exactly 700, the checks the binary makes before it
-# writes (PrivateFolder.ensure). Anything else and no entry is read: the Read gets the normal
-# redacted handling. The hook never creates or repairs the folder.
+# CHE-798: the allow file lives in the cheapshot home's grants folder, resolved by the binary's rule
+# (Ledger.resolveURL, AllowGrants.defaultFolder): $CHEAPSHOT_HOME when set and not empty, else
+# "$HOME/Library/Application Support/cheapshot". Not exactly as the binary resolves it: the binary
+# takes the home folder from NSHomeDirectory(), which follows CFFIXED_USER_HOME and the passwd
+# entry, not $HOME. When those differ the two look in different folders and the Read fails closed
+# (no entry is found; the Read gets the normal redacted handling). A CHEAPSHOT_HOME that is not an
+# absolute path means no grants at all: it would be resolved against this hook's working folder,
+# and the binary refuses to write one. Never $TMPDIR, which a sandboxed agent shell can write: an
+# entry in the old $TMPDIR/cheapshot-allow is never honoured, whether forged or written by a binary
+# older than CHE-798, and that file is never opened. The folder is trusted only when it is a plain
+# directory (not a symlink), owned by this user and mode exactly 700, the checks the binary makes
+# before it writes (PrivateFolder.ensure). Anything else and no entry is read: the Read gets the
+# normal redacted handling. The hook never creates or repairs the folder.
 grants=""
-if [ -n "${CHEAPSHOT_HOME:-}" ]; then grants="${CHEAPSHOT_HOME%/}/grants"
-elif [ -n "${HOME:-}" ]; then grants="${HOME%/}/Library/Application Support/cheapshot/grants"
+if [ -n "${CHEAPSHOT_HOME:-}" ]; then
+  case "$CHEAPSHOT_HOME" in /*) grants="${CHEAPSHOT_HOME%/}/grants" ;; esac
+elif [ -n "${HOME:-}" ]; then
+  case "$HOME" in /*) grants="${HOME%/}/Library/Application Support/cheapshot/grants" ;; esac
 fi
 allow="$grants/allow"
 grants_ok=0
@@ -996,9 +1006,10 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$grants/allow.XXXXXX"); then
   # An allow is answered only once the spent entry is gone from the file. If the rewrite fails,
   # the fresh copy is removed and the Read gets the normal redacted handling.
   if mv "$keep" "$allow" 2>/dev/null; then
+    keep=""
     printf '%s' "$spent_copies" | while IFS= read -r c; do [ -n "$c" ] && drop_copy "$c"; done
   else
-    rm -f "$keep"
+    rm -f "$keep"; keep=""
     [ -n "$fresh" ] && rm -rf "${fresh%/*}"
     hit=0; fresh=""
   fi
@@ -1028,13 +1039,15 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$grants/allow.XXXXXX"); then
 fi
 # Locked but mktemp failed: the allow file was not read, and the lock is not kept through the OCR run.
 [ "$locked" = 1 ] && { locked=0; rmdir "$allow_lock" 2>/dev/null; }
-# CHE-798: an entry for this path in the old $TMPDIR/cheapshot-allow is never used. It most likely
-# came from a cheapshot binary older than this hook, so the user (never the model) is told why the
-# allow did nothing. The old file is searched for this note only; nothing in it decides anything.
+# CHE-798: an entry in the old $TMPDIR/cheapshot-allow is never used, and that file is never opened:
+# an agent can put anything there (a FIFO, a huge file), and reading it could stall the hook past
+# Claude Code's 120 s timeout, which sends the file unredacted (CHE-798 review). Only its metadata
+# is looked at: a regular file changed in the last 5 minutes, the allow window, may be a grant from
+# a cheapshot binary older than this hook, so the user (never the model) is told where cheapshot
+# looks now. It does not say the file holds an entry for this path: nothing in it is read.
 oldallow="$tmp/cheapshot-allow"
-if [ -z "$mask_note" ] && [ -f "$oldallow" ] \
-   && { /usr/bin/grep -qF -e "$rpath" "$oldallow" 2>/dev/null || /usr/bin/grep -qF -e "${rpath#/private}" "$oldallow" 2>/dev/null; }; then
-  mask_note="(An allow or mask entry for this file is in $oldallow, where cheapshot no longer looks, so it was not used. The cheapshot binary that wrote it is older than this plugin: update it (brew upgrade all-caps-dev/tap/cheapshot), then run the command again.)"
+if [ -z "$mask_note" ] && [ -n "$(find "$tmp/" -maxdepth 1 -name cheapshot-allow -type f -mmin -5 2>/dev/null)" ]; then
+  mask_note="(There is a recent $oldallow, where cheapshot no longer looks for allow or mask entries, so nothing in it was used. If you just ran cheapshot allow or mask, that binary is older than this plugin: update it (brew upgrade all-caps-dev/tap/cheapshot), then run the command again.)"
 fi
 
 # Every read the hook makes passes --all-rules (Ryan, Q5: "A. Agents get all rules"): what an

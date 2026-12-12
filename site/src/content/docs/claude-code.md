@@ -105,6 +105,14 @@ writes when `cheapshot --version` on the hook's `PATH` is below 0.6.1, so a
 masked copy from an old binary never reaches the agent. The agent runs mask
 only when the hook named it.
 
+When the agent's Bash runs in Claude Code's sandbox, its `cheapshot mask` (or
+`allow`) cannot write the entry: the grants folder (below) is outside what the
+sandbox may write, which is what stops an agent forging its own grant. The run
+exits 1, allows nothing and says so. Run `cheapshot mask <path>` in your own
+terminal and give the agent the path it prints. Do not add the grants folder to
+the sandbox's writable paths: that would let the agent write its own grants
+again.
+
 The hook decides a file is a PDF from the binary's result
 and the name together, not the extension alone. A PDF-shaped result for a
 `.png`, or anything mixed or malformed, is handled as an image with an unknown
@@ -266,9 +274,16 @@ when `CHEAPSHOT_HOME` is set, else
 be a plain folder you own with mode 700: `allow` and `mask` create it that way,
 refuse to write when it is a symlink, someone else's or looser than 700 (the
 error gives the `chmod` that fixes it), and the hook ignores every entry in such
-a folder. Until 0.7.1 the file was `$TMPDIR/cheapshot-allow`, which a sandboxed
-agent can write; nothing reads it any more, and when it holds an entry for the
-file being read, the hook tells you the binary is older than the plugin. For a PDF, the entry is the path, and the next Read of that exact path
+a folder. A `CHEAPSHOT_HOME` that is not an absolute path means no grants:
+`allow` and `mask` refuse it and the hook uses no entry. Known limit: with
+`CHEAPSHOT_HOME` unset, the hook finds your home folder through `$HOME`, while
+the binary asks the system (your account's home folder, or `CFFIXED_USER_HOME`
+when set). If the two differ they look in different folders and the Read fails
+closed; set `CHEAPSHOT_HOME` to an absolute path to make them agree. Until 0.7.1
+the file was `$TMPDIR/cheapshot-allow`, which a sandboxed agent can write; the
+hook never opens it now, and when it was changed in the last five minutes the
+hook tells you cheapshot no longer looks there, as a binary older than the
+plugin still writes it. For a PDF, the entry is the path, and the next Read of that exact path
 passes through and the entry is consumed. For an image, `allow` writes a
 stripped copy (pixels only, no location, camera or date metadata) and the entry
 carries that copy's hash. A hashed entry, from `allow` on an image or from
@@ -292,7 +307,8 @@ from a crash and is cleared, by one process at a time (it holds
 `allow` refuses to run unless stdin and stdout are a terminal
 and it is in that terminal's foreground process group, so cheapshot stops
 offering the agent the bypass. It is not a sandbox: a model with a free Bash
-tool runs as you and can still fake a terminal (`script`) or write the file.
+tool outside a sandbox runs as you and can still fake a terminal (`script`) or
+write the grants file.
 
 ## Pasted images
 

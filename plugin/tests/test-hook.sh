@@ -628,6 +628,79 @@ out=$(input /tmp/shot.pdf | run_hook 2>/dev/null)
 [ -z "$out" ] && pass "rewrite: the allowed PDF passes" || fail "rewrite: $out"
 [ "$(find "$TMPDIR" -maxdepth 1 -name 'cheapshot-allow*' | wc -l | tr -d ' ')" = 0 ] && pass "rewrite: nothing written to \$TMPDIR" || fail "rewrite: $(ls -a "$TMPDIR")"
 [ "$(ls -A "$G")" = allow ] && pass "rewrite: only the allow file is left in the grants folder" || fail "rewrite: grants holds $(ls -A "$G")"
+# CHE-798 review: the old $TMPDIR/cheapshot-allow is never opened, only its metadata looked at. An
+# agent can put anything there, and a read that stalls past Claude Code's 120 s hook timeout sends
+# the file unredacted. Watched by hand (no timeout(1) needed): the hook must finish in 15 s.
+# hook_bg runs the hook for $1 in the background with its reply in $TMPDIR/bg.out; hook_done waits
+# up to 15 s and says whether it finished.
+hook_bg() { ( input "$1" | run_hook > "$TMPDIR/bg.out" 2>/dev/null ) & bg=$!; }
+hook_done() {
+  i=0
+  while kill -0 "$bg" 2>/dev/null && [ "$i" -lt 15 ]; do sleep 1; i=$((i + 1)); done
+  ! kill -0 "$bg" 2>/dev/null
+}
+# A FIFO blocks any open for reading until a writer comes. If the hook hangs on it, opening the FIFO
+# read-write (which never blocks) lets it go.
+fresh
+mkfifo "$TMPDIR/cheapshot-allow"
+hook_bg /tmp/shot.pdf
+if hook_done; then pass "FIFO at the old allow path: the hook finishes without opening it"
+else fail "FIFO at the old allow path: the hook hung on it"; sh -c ': 1<>"$1"' _ "$TMPDIR/cheapshot-allow"; fi
+wait "$bg" 2>/dev/null
+o=$(cat "$TMPDIR/bg.out"); denied "FIFO at the old allow path"
+[ -p "$TMPDIR/cheapshot-allow" ] && pass "FIFO at the old allow path: left as it was" || fail "FIFO at the old allow path: replaced"
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"no longer looks"*) fail "FIFO at the old allow path: a FIFO is not a recent grant file";; *) pass "FIFO at the old allow path: no old-file note";; esac
+# A 64 GiB sparse file (no disk used; a grep of it takes well over 15 s) is a regular file changed
+# just now, so the user gets the note, from its metadata alone.
+fresh
+if dd if=/dev/zero of="$TMPDIR/cheapshot-allow" bs=1 count=0 seek=68719476736 2>/dev/null; then
+  hook_bg /tmp/shot.pdf
+  if hook_done; then pass "64 GiB old allow file: the hook finishes without reading it"
+  else fail "64 GiB old allow file: the hook is reading it"; kill "$bg" 2>/dev/null; fi
+  wait "$bg" 2>/dev/null
+  o=$(cat "$TMPDIR/bg.out"); denied "64 GiB old allow file"
+  case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"recent"*"no longer looks"*) pass "64 GiB old allow file: the user is told";; *) fail "64 GiB old allow file: user message: $o";; esac
+  rm -f "$TMPDIR/cheapshot-allow"
+else
+  pass "64 GiB old allow file: skipped, this filesystem cannot make a sparse file"
+fi
+# An unreadable old file still gets the note (so nothing reads it), and the note does not claim
+# it holds an entry for this file; one not changed in the last 5 minutes gets none.
+fresh
+printf '%s\t/tmp/other.pdf\n' "$(($(date +%s) + 200))" > "$TMPDIR/cheapshot-allow"; chmod 000 "$TMPDIR/cheapshot-allow"
+o=$(input /tmp/shot.pdf | run_hook 2>/dev/null); denied "unreadable old allow file"
+m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
+case "$m" in *"recent"*"no longer looks"*"brew upgrade"*) pass "unreadable old allow file: the user is told from its metadata alone";; *) fail "unreadable old allow file: user message: $m";; esac
+case "$m" in *"entry for this file"*) fail "old allow file: the note claims a matching entry";; *) pass "old allow file: the note claims no matching entry";; esac
+chmod 600 "$TMPDIR/cheapshot-allow"
+then_s=$(( $(date +%s) - 600 ))
+TZ=UTC touch -t "$(date -u -r "$then_s" +%Y%m%d%H%M.%S 2>/dev/null || date -u -d "@$then_s" +%Y%m%d%H%M.%S)" "$TMPDIR/cheapshot-allow"
+o=$(input /tmp/shot.pdf | run_hook 2>/dev/null)
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"no longer looks"*) fail "10-minute-old old allow file: noted";; *) pass "10-minute-old old allow file: no note";; esac
+# A symlink at grants/allow itself is never followed, even to a live entry; the link is kept.
+fresh
+now=$(date +%s)
+printf '%s\t/tmp/shot.pdf\n' "$((now + 200))" > "$TMPDIR/elsewhere-allow"
+ln -s "$TMPDIR/elsewhere-allow" "$G/allow"
+o=$(input /tmp/shot.pdf | run_hook 2>/dev/null); denied "symlink at grants/allow"
+grep -q '/tmp/shot.pdf' "$TMPDIR/elsewhere-allow" && pass "symlink at grants/allow: the entry behind it is left alone" || fail "symlink at grants/allow: entry used"
+[ -L "$G/allow" ] && pass "symlink at grants/allow: the link is not replaced" || fail "symlink at grants/allow: link replaced"
+[ ! -e "$G/allow.lock" ] && pass "symlink at grants/allow: no lock taken" || fail "symlink at grants/allow: lock left"
+# A CHEAPSHOT_HOME that is not an absolute path means no grants, even when the relative folder
+# would resolve (from the hook's working folder) to a private grants folder with a live entry.
+for rel in rel-home ./rel-home; do
+  fresh
+  now=$(date +%s)
+  mkdir -p "$TMPDIR/rel-home"; mkdir -m 700 "$TMPDIR/rel-home/grants"
+  printf '%s\t/tmp/shot.pdf\n' "$((now + 200))" > "$TMPDIR/rel-home/grants/allow"
+  o=$(cd "$TMPDIR" && input /tmp/shot.pdf | CHEAPSHOT_HOME="$rel" run_hook 2>/dev/null); denied "CHEAPSHOT_HOME=$rel"
+  grep -q '/tmp/shot.pdf' "$TMPDIR/rel-home/grants/allow" && pass "CHEAPSHOT_HOME=$rel: the entry is left alone" || fail "CHEAPSHOT_HOME=$rel: entry used"
+done
+# HOME and CHEAPSHOT_HOME both unset: no grants folder at all, the Read is denied as usual and
+# set -u does not trip.
+fresh
+o=$(input /tmp/shot.pdf | (unset CHEAPSHOT_HOME HOME; run_hook 2>"$TMPDIR/nohome.err")); denied "HOME and CHEAPSHOT_HOME unset"
+grep -q 'parameter not set\|unbound variable' "$TMPDIR/nohome.err" && fail "HOME and CHEAPSHOT_HOME unset: $(cat "$TMPDIR/nohome.err")" || pass "HOME and CHEAPSHOT_HOME unset: no unset-variable error"
 
 # 7. pdf with pages: passed as --pages, denied with text
 fresh
