@@ -68,9 +68,7 @@ final class RedactionGapTests: XCTestCase {
     // passes today, so it stays a plain regression test over all three prefixes, on both
     // paths: a full-length key (OPENAI_KEY) and a short one OPENAI_KEY's 20-character floor
     // skips, which only the SECRET keyword assignment can catch.
-    // Not covered here (the card names the key prefix): a VALUE that starts with one of these
-    // prefixes, such as `password = "this.is.my.passw0rd"`, is still kept by the
-    // `codeReferencePrefixes` veto in Validators.secretValue (a known gap noted there).
+    // A VALUE that starts with one of these prefixes is gap 2b below (CHE-491).
     func testKeyAssignedThroughObjectPrefixIsRedacted() {
         let longKey = Self.assemble("sk-proj-Ab3dEf6Hh9" + Self.m + "Kk2Ll5Oo8Pp1")
         let shortKey = Self.assemble("sk-Ab3d" + Self.m + "Ef6Hh9")
@@ -79,6 +77,36 @@ final class RedactionGapTests: XCTestCase {
                            "\(prefix).apiKey = \"[OPENAI_KEY]\"")
             XCTAssertEqual(Redactor().redact("\(prefix).apiKey = \"\(shortKey)\"").text,
                            "\(prefix).apiKey = \"[SECRET]\"")
+        }
+    }
+
+    // Gap 2b, fixed (CHE-491): a password VALUE that starts with `this.`, `self.`, `config.`,
+    // `env.`, `settings.`, `secrets.`, `vars.` or `inputs.` was kept whole by the code-reference
+    // veto in Validators.secretValue, so `password = "this.is.my.passw0rd"` reached the model.
+    // The veto now holds only for a digit-free identifier chain (`this.apiKey`, `env.DB_PASSWORD`),
+    // the shape the code-path rule beside it already uses: a value with a digit or any other
+    // character after the prefix is a passphrase and is redacted.
+    func testPasswordValueStartingWithCodePrefixIsRedacted() {
+        let tails = [Self.assemble("is.my.pass" + Self.m + "w0rd"), Self.assemble("Tr0ub4" + Self.m + "dor!3"),
+                     Self.assemble("hunter" + Self.m + "2!")]
+        for prefix in ["this", "self", "config", "env", "settings", "secrets", "vars", "inputs", "Config"] {
+            for tail in tails {
+                let value = "\(prefix).\(tail)"
+                XCTAssertEqual(Redactor().redact("password = \"\(value)\"").text, "password = \"[SECRET]\"", value)
+                XCTAssertEqual(Redactor().redact("secret: \(value)").text, "secret: [SECRET]", value)
+            }
+        }
+    }
+
+    // CHE-491 control: a value that reads the secret from code is still kept, for every prefix,
+    // with `?.` optional chaining, `$` names and a digit-free dotted chain of words (a passphrase
+    // with no digit and no symbol reads exactly like a code path, so it stays a known miss).
+    func testCodeReferenceValuesAreKept() {
+        for value in ["this.apiKey", "self._token", "config.db.password", "env.DB_PASSWORD", "settings.SECRET_KEY",
+                      "secrets.NPM_TOKEN", "vars.deployToken", "inputs.github_token", "this.config?.apiKey",
+                      "this.$store.token", "Config.Password", "this.is.my.password",
+                      "process.env.API_KEY2", "os.environ.get", "env[\"DB_PASS_2\"]", "import.meta.env.KEY"] {
+            XCTAssertEqual(Redactor().redact("password = \(value)").text, "password = \(value)", value)
         }
     }
 
