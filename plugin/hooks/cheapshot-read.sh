@@ -691,12 +691,14 @@ failed() {
     deny "cheapshot could not load its redaction rules, so $path was not read. Tell the user; do not retry another way." \
          "cheapshot: the rules file named by CHEAPSHOT_RULES is broken ($(/usr/bin/grep -m1 '^cheapshot: ' "$errf" | cut -c12-200)). Denied the Read of $path; fix the file or unset CHEAPSHOT_RULES."
   elif [ -n "$pdf_name" ] && [ -n "${pages:-}" ] \
-       && pg_n=$(sed -n 's/^cheapshot: --pages [0-9]*-[0-9]* is outside 1-\([0-9][0-9]*\) for .*/\1/p' "$errf" 2>/dev/null | head -n 1) \
+       && pg_n=$(sed -n 's/^cheapshot: --pages [0-9]*-[0-9]* is outside 1-\([0-9][0-9]*\).*/\1/p' "$errf" 2>/dev/null | head -n 1) \
        && [ -n "$pg_n" ]; then
     # CHE-822: the range is past the PDF's end (PDFSource.openChecked). Passing the Read here
     # would hand the model raw pages for asking past the end, so it is denied in every mode. The
     # model gets the page count (digits only, from the binary's own check) to ask again; pages
     # was checked to be N or N-M above, so it is digits and one dash.
+    # Only the prefix up to the count is matched, so a change to the message's tail (" for <name>")
+    # cannot quietly turn this back into a fail-open.
     deny "pages $pages is past the end of $path, which has $pg_n page(s): 1-$pg_n. Read it again with a page range inside 1-$pg_n." \
          "cheapshot: denied a Read of $path with pages $pages: the PDF has $pg_n page(s)."
   elif [ -z "$pdf_name" ] && [ "$strict" != 1 ] && [ ! -e "$path" ] && [ ! -L "$path" ] \

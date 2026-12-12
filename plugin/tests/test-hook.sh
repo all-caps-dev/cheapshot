@@ -604,6 +604,10 @@ fresh
 o=$(input /tmp/report.pdf 1-2 | FAKE_EXIT=1 run_hook 2>/dev/null)
 [ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] && grep -qx -- '--note-passthrough error' "$FAKE_LOG" \
   && pass "pages with another error still fails open in default mode" || fail "pages with another error: $o $(cat "$FAKE_LOG")"
+# The match stops at the count, so the deny holds if the message's tail (" for <name>") changes.
+fresh
+o=$(input /tmp/report.pdf 2-9999 | FAKE_EXIT=1 FAKE_STDERR='cheapshot: --pages 2-9999 is outside 1-1' run_hook 2>/dev/null)
+denied "pages past the end, message with no file name tail"
 # A warning line before the range line still denies with the page count: the whole stderr is read.
 fresh
 o=$(input /tmp/report.pdf 2-9999 | FAKE_EXIT=1 FAKE_STDERR="cheapshot: warning: something else
