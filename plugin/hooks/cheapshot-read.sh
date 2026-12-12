@@ -853,7 +853,31 @@ mask_binary_ok() {
 }
 oldmask=0
 mask_note=""
-allow="$tmp/cheapshot-allow"
+# CHE-798: the allow file lives in the cheapshot home's grants folder, resolved exactly as the binary
+# resolves it (Ledger.resolveURL, AllowGrants.defaultFolder): $CHEAPSHOT_HOME when set and not
+# empty, else "$HOME/Library/Application Support/cheapshot". Never $TMPDIR, which a sandboxed agent
+# shell can write: an entry in the old $TMPDIR/cheapshot-allow is never honoured, whether forged or
+# written by a binary older than CHE-798. The folder is trusted only when it is a plain directory
+# (not a symlink), owned by this user and mode exactly 700, the checks the binary makes before it
+# writes (PrivateFolder.ensure). Anything else and no entry is read: the Read gets the normal
+# redacted handling. The hook never creates or repairs the folder.
+grants=""
+if [ -n "${CHEAPSHOT_HOME:-}" ]; then grants="${CHEAPSHOT_HOME%/}/grants"
+elif [ -n "${HOME:-}" ]; then grants="${HOME%/}/Library/Application Support/cheapshot/grants"
+fi
+allow="$grants/allow"
+grants_ok=0
+if [ -n "$grants" ] && { [ -e "$grants" ] || [ -L "$grants" ]; }; then
+  # find -P (the default) reads a symlink itself, not its target; -perm 700 with no prefix is an
+  # exact match, so a looser or stricter mode is refused too.
+  if [ ! -L "$grants" ] && [ -d "$grants" ] \
+     && [ -n "$(find "$grants" -maxdepth 0 -type d -user "$(id -u)" -perm 700 2>/dev/null)" ]; then
+    grants_ok=1
+  else
+    echo "cheapshot: the grants folder $grants is not private (a symlink, not a folder, another user's, or not mode 700), so no allow or mask entry was used for $path." >&2
+    mask_note="(The cheapshot grants folder $grants is not private, so no allow or mask entry was used. It must be a plain folder you own with mode 700: fix it with chmod 700, or remove it, then run the cheapshot command again.)"
+  fi
+fi
 # CHE-799: every reader-rewriter and writer of the allow file takes one lock, the directory
 # "$allow.lock" (mkdir is atomic): this hook, the Codex view_image hook, and `cheapshot allow` and
 # `cheapshot mask` (Runner.writeAllowEntry). Without it, an entry appended during a rewrite was lost,
@@ -873,18 +897,18 @@ allow="$tmp/cheapshot-allow"
 # the file holds a hashed entry with no copy (the only kind that needs it) for this path, in either
 # /private spelling, not while other cheapshots wait on the lock (PR #303 review). A line read here
 # decides nothing else: a miss only means the version is asked under the lock, as before.
-if [ -f "$allow" ] && CS_P="$path" CS_R="$rpath" awk -F '\t' '
+if [ "$grants_ok" = 1 ] && [ -f "$allow" ] && [ ! -L "$allow" ] && CS_P="$path" CS_R="$rpath" awk -F '\t' '
      function same(a, b) { return a == b || "/private" a == b || a == "/private" b }
      NF == 3 && $3 != "" && (same($2, ENVIRON["CS_P"]) || same($2, ENVIRON["CS_R"])) { f = 1 }
      END { exit !f }' "$allow" 2>/dev/null; then
   mask_binary_ok
 fi
-if [ -f "$allow" ]; then
+if [ "$grants_ok" = 1 ] && [ -f "$allow" ] && [ ! -L "$allow" ]; then
   allow_lock="$allow.lock"
-  find "$tmp" -maxdepth 1 -type d -name 'cheapshot-allow.lock.break' -mmin +3 -exec rmdir {} + 2>/dev/null
-  if [ -n "$(find "$tmp" -maxdepth 1 -type d -name 'cheapshot-allow.lock' -mmin +3 2>/dev/null)" ] \
+  find "$grants" -maxdepth 1 -type d -name 'allow.lock.break' -mmin +3 -exec rmdir {} + 2>/dev/null
+  if [ -n "$(find "$grants" -maxdepth 1 -type d -name 'allow.lock' -mmin +3 2>/dev/null)" ] \
      && mkdir "$allow_lock.break" 2>/dev/null; then
-    find "$tmp" -maxdepth 1 -type d -name 'cheapshot-allow.lock' -mmin +3 -exec rmdir {} + 2>/dev/null
+    find "$grants" -maxdepth 1 -type d -name 'allow.lock' -mmin +3 -exec rmdir {} + 2>/dev/null
     rmdir "$allow_lock.break" 2>/dev/null
   fi
   # Six tries, five 1 s sleeps between them: about 5 s.
@@ -903,7 +927,9 @@ if [ -f "$allow" ]; then
     fi
   fi
 fi
-if [ "$locked" = 1 ] && keep=$(mktemp "$tmp/cheapshot-allow.XXXXXX"); then
+# The rewrite is made inside the grants folder too (CHE-798), so nothing outside it can change the
+# file between the write and the mv, and the mv stays on one filesystem.
+if [ "$locked" = 1 ] && keep=$(mktemp "$grants/allow.XXXXXX"); then
   # macOS /tmp and /var are /private/tmp and /private/var: match an entry in either spelling,
   # whichever one the entry or the Read used (CHE-799; the Codex hook matches the same way).
   case "$rpath" in /private/*) alt="${rpath#/private}" ;; /*) alt="/private$rpath" ;; *) alt="$rpath" ;; esac
@@ -1002,6 +1028,14 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$tmp/cheapshot-allow.XXXXXX"); then
 fi
 # Locked but mktemp failed: the allow file was not read, and the lock is not kept through the OCR run.
 [ "$locked" = 1 ] && { locked=0; rmdir "$allow_lock" 2>/dev/null; }
+# CHE-798: an entry for this path in the old $TMPDIR/cheapshot-allow is never used. It most likely
+# came from a cheapshot binary older than this hook, so the user (never the model) is told why the
+# allow did nothing. The old file is searched for this note only; nothing in it decides anything.
+oldallow="$tmp/cheapshot-allow"
+if [ -z "$mask_note" ] && [ -f "$oldallow" ] \
+   && { /usr/bin/grep -qF -e "$rpath" "$oldallow" 2>/dev/null || /usr/bin/grep -qF -e "${rpath#/private}" "$oldallow" 2>/dev/null; }; then
+  mask_note="(An allow or mask entry for this file is in $oldallow, where cheapshot no longer looks, so it was not used. The cheapshot binary that wrote it is older than this plugin: update it (brew upgrade all-caps-dev/tap/cheapshot), then run the command again.)"
+fi
 
 # Every read the hook makes passes --all-rules (Ryan, Q5: "A. Agents get all rules"): what an
 # agent sees always gets every built-in redaction rule, whatever presets or switches rules.json

@@ -46,8 +46,8 @@ HTML
   --force-device-scale-factor=2 --window-size=1000,520 --screenshot="$W/page.png" "file://$W/page.html" >/dev/null 2>&1
 [ -s "$W/page.png" ] || { echo "Chrome wrote no screenshot"; exit 1; }
 
-export TMPDIR="$W"   # the allow file and the default mask folder land in the temp dir
-export CHEAPSHOT_HOME="$W"   # the hook's ledger notes too, never the real ledger
+export TMPDIR="$W"   # the default mask folder and the allow copies land in the temp dir
+export CHEAPSHOT_HOME="$W"   # the grants folder (CHE-798) and the hook's ledger notes, never the real ones
 
 # The real hook, with this binary first on PATH.
 hook="$here/../plugin/hooks/cheapshot-read.sh"
