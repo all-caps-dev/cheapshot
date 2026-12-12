@@ -49,12 +49,12 @@ final class AllowFailurePathTests: XCTestCase {
     }
 
     /// Row 28: a pdf path holding a tab is refused by writeAllowEntry before any line is
-    /// appended: exit 1, and no cheapshot-allow file in TMPDIR.
+    /// appended: exit 1, and no allow file in the grants folder (CHE-798).
     func testTabInPdfPathExitsOneAndWritesNoAllowFile() async throws {
         let r = await run(["allow", "a\tb.pdf"], env: ["TMPDIR": tmp.path])
         XCTAssertEqual(r.code, 1)
         XCTAssertTrue(r.err.contains("refusing to allow"), "stderr was: \(r.err)")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("cheapshot-allow").path),
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("grants/allow").path),
                        "a refused path must not create the allow file")
     }
 
@@ -83,7 +83,7 @@ final class AllowFailurePathTests: XCTestCase {
 
     /// Row 30: a valid PNG whose path holds a tab still gets its stripped copy written, then
     /// the entry is refused by the control-character check, which removes the copy: exit 1, an
-    /// empty cheapshot-allowed folder and no cheapshot-allow file.
+    /// empty cheapshot-allowed folder and no allow file in the grants folder.
     func testTabInPngPathExitsOneAndLeavesNoCopy() async throws {
         let png = try makePNG(named: "shot\t1.png")
         let r = await run(["allow", png.path], env: ["TMPDIR": tmp.path])
@@ -93,7 +93,7 @@ final class AllowFailurePathTests: XCTestCase {
         let folder = tmp.appendingPathComponent("cheapshot-allowed")
         let names = try XCTUnwrap(FileManager.default.contentsOfDirectory(atPath: folder.path))
         XCTAssertTrue(names.isEmpty, "the refused allow must leave no copy behind: \(names)")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("cheapshot-allow").path),
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("grants/allow").path),
                        "a refused image entry must not create the allow file")
     }
 }

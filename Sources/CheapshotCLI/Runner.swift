@@ -348,15 +348,22 @@ public enum CLI {
 
     // MARK: - allow
 
-    /// Appends "<expiry>\t<path>" to $TMPDIR/cheapshot-allow. The Claude Code hook consumes the
-    /// entry on the next Read of that path and lets the pixels through once. Five minutes is long
-    /// enough for "run allow, then Read again" and short enough that a forgotten entry does nothing.
+    /// Appends "<expiry>\t<path>" to the allow file, <home>/grants/allow. The Claude Code hook
+    /// consumes the entry on the next Read of that path and lets the pixels through once. Five
+    /// minutes is long enough for "run allow, then Read again" and short enough that a forgotten
+    /// entry does nothing.
     static let allowSeconds = 300
 
-    /// Same resolution as the hook's `${TMPDIR:-/tmp}`: an unset or empty TMPDIR means /tmp.
+    /// CHE-798: the folder the allow file and its lock live in, `AllowGrants.defaultFolder`:
+    /// <home>/grants, where home is $CHEAPSHOT_HOME when set and not empty, else
+    /// ~/Library/Application Support/cheapshot. The hooks resolve home the same way. It was
+    /// $TMPDIR, which a sandboxed agent shell can write, so a grant could be forged there.
+    static func grantsFolder(_ io: CLIIO) -> URL {
+        AllowGrants.defaultFolder(environment: io.environment, home: io.home)
+    }
+
     static func allowFile(_ io: CLIIO) -> URL {
-        let tmp = io.environment["TMPDIR"].flatMap { $0.isEmpty ? nil : $0 } ?? "/tmp"
-        return URL(fileURLWithPath: tmp).appendingPathComponent("cheapshot-allow")
+        grantsFolder(io).appendingPathComponent(AllowGrants.fileName)
     }
 
     /// CHE-799: the lock every reader-rewriter and writer of the allow file takes, the directory
@@ -554,6 +561,19 @@ public enum CLI {
         let fields = [String(expiry), absolute] + (sha256.map { [$0] } ?? []) + (copy.map { [$0] } ?? [])
         let line = Data((fields.joined(separator: "\t") + "\n").utf8)
         let url = allowFile(io)
+        // CHE-798: the grants folder must be a plain 0700 directory this user owns (created so
+        // when missing), the check the tickets folder gets. Anything else allows nothing: there
+        // is no fallback to $TMPDIR, and the hooks refuse such a folder too.
+        let folder = grantsFolder(io)
+        if let problem = PrivateFolder.ensure(folder) {
+            let fix: String
+            if case .wrongMode = problem {
+                let quoted = "'" + folder.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+                fix = "; to fix it, run: chmod 700 \(quoted)"
+            } else { fix = "" }
+            io.err("cheapshot: the grants folder \(folder.path) \(problem.message)\(fix); nothing was allowed\n")
+            return nil
+        }
         // CHE-799: append only while holding the lock the hooks take for their read and rewrite,
         // so a hook's rewrite cannot drop this line. Busy means nothing is allowed (fail closed).
         let lock = allowLockPath(io)
@@ -567,7 +587,8 @@ public enum CLI {
             return nil
         }
         defer { rmdir(lock) }
-        let fd = open(url.path, O_WRONLY | O_APPEND | O_CREAT, 0o600)
+        // O_NOFOLLOW: a symlink at the file's own name is refused, never written through.
+        let fd = open(url.path, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW, 0o600)
         guard fd >= 0 else { io.err("cheapshot: cannot open \(url.path): \(String(cString: strerror(errno)))\n"); return nil }
         defer { close(fd) }
         let written = line.withUnsafeBytes { write(fd, $0.baseAddress, line.count) }

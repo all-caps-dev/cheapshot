@@ -87,7 +87,7 @@ final class PromptPixelsTests: XCTestCase {
     }
 
     var ticketsFolder: URL { tmp.appendingPathComponent("tickets") }
-    var allowURL: URL { tmp.appendingPathComponent("cheapshot-allow") }
+    var allowURL: URL { tmp.appendingPathComponent("grants/allow") }
     var ledgerURL: URL { tmp.appendingPathComponent("ledger.jsonl") }
 
     func tickets() -> [String] {

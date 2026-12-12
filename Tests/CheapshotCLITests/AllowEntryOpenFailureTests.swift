@@ -1,6 +1,7 @@
 // Swift. Two quiet failure paths in the allow writer and the stale sweeper (CHE-772), the gaps
 // docs/analysis/test-gaps-cli-runner.md rows 36 and 38 and test-gaps-cli-options.md item 14 list as
-// uncovered: `writeAllowEntry` when $TMPDIR is named by a regular file, and `sweepStale` when its
+// uncovered: `writeAllowEntry` when the cheapshot home is named by a regular file (the allow file was
+// under $TMPDIR until CHE-798), and `sweepStale` when its
 // folder is missing or is itself a file. Every path is synthetic, under one scratch folder; the real
 // $TMPDIR files are never read. No source seam is needed: both functions are called directly.
 import Foundation
@@ -23,32 +24,33 @@ final class AllowEntryOpenFailureTests: XCTestCase {
 
     override func tearDownWithError() throws { try? FileManager.default.removeItem(at: tmp) }
 
-    /// A recording io on the given TMPDIR, the shape `MaskTests` uses for direct calls.
-    private func recordingIO(tmpdir: String) -> CLIIO {
+    /// A recording io whose cheapshot home ($CHEAPSHOT_HOME, where the grants folder lives since
+    /// CHE-798) is `home`, the shape `MaskTests` uses for direct calls.
+    private func recordingIO(home: String) -> CLIIO {
         CLIIO(out: { self.outs.append($0) }, err: { self.errs.append($0) }, readStdin: { "" },
-              environment: ["TMPDIR": tmpdir], home: tmp.path)
+              environment: ["TMPDIR": tmp.path, "CHEAPSHOT_HOME": home], home: tmp.path)
     }
 
-    /// Row 38: a $TMPDIR named by a regular file gives the allow path a non-directory parent. Since
-    /// CHE-799 the writer takes the allow-file lock first, so the lock's mkdir is what fails: the
-    /// writer returns nil and prints exactly one line that names the file it could not lock.
+    /// Row 38: a cheapshot home named by a regular file gives the grants folder a non-directory
+    /// parent. Since CHE-798 the writer checks that folder first, so its lstat is what fails: the
+    /// writer returns nil and prints exactly one line that names the folder it could not check.
     /// Nothing is half-written for a later caller to use. The open failure itself is pinned below.
-    func testWriteAllowEntryWithTMPDIRNamedByARegularFileReturnsNilAndPrintsOneLine() throws {
-        let holder = tmp.appendingPathComponent("tmpdir-is-this-file")
+    func testWriteAllowEntryWithHomeNamedByARegularFileReturnsNilAndPrintsOneLine() throws {
+        let holder = tmp.appendingPathComponent("home-is-this-file")
         try Data("H".utf8).write(to: holder)
-        let io = recordingIO(tmpdir: holder.path)
+        let io = recordingIO(home: holder.path)
         let allowPath = CLI.allowFile(io).path
-        XCTAssertTrue(allowPath.hasSuffix("tmpdir-is-this-file/cheapshot-allow"), allowPath)
+        XCTAssertTrue(allowPath.hasSuffix("home-is-this-file/grants/allow"), allowPath)
 
         XCTAssertNil(CLI.writeAllowEntry("/a/shot.png", io))
 
         XCTAssertEqual(outs, [], "a failed open prints nothing on stdout: \(outs.joined())")
         XCTAssertEqual(errs.count, 1, errs.joined())
         let line = try XCTUnwrap(errs.first)
-        XCTAssertTrue(line.hasPrefix("cheapshot: cannot lock "), line)
-        XCTAssertTrue(line.contains("cheapshot-allow"), line)
+        XCTAssertTrue(line.hasPrefix("cheapshot: the grants folder "), line)
         // The whole line, with the same strerror the runner prints: the parent is a file, so ENOTDIR.
-        XCTAssertEqual(line, "cheapshot: cannot lock \(allowPath): \(String(cString: strerror(ENOTDIR))); nothing was allowed\n")
+        let folder = CLI.grantsFolder(io).path
+        XCTAssertEqual(line, "cheapshot: the grants folder \(folder) cannot be checked: \(String(cString: strerror(ENOTDIR))); nothing was allowed\n")
         // One write, and that write is one line.
         XCTAssertEqual(line.split(separator: "\n").count, 1, line.debugDescription)
         // The holder keeps its bytes, so the failed open wrote through neither it nor a new file.
@@ -59,9 +61,10 @@ final class AllowEntryOpenFailureTests: XCTestCase {
     /// taken, `open` fails with EISDIR, the writer returns nil with one "cannot open" line, and the
     /// lock is released on the way out so the next writer is not kept waiting.
     func testWriteAllowEntryWhenTheAllowPathIsADirectoryPrintsCannotOpenAndReleasesTheLock() throws {
-        let io = recordingIO(tmpdir: tmp.path)
+        let io = recordingIO(home: tmp.path)
         let allowPath = CLI.allowFile(io).path
-        try FileManager.default.createDirectory(atPath: allowPath, withIntermediateDirectories: false)
+        try FileManager.default.createDirectory(atPath: allowPath, withIntermediateDirectories: true)
+        chmod(CLI.grantsFolder(io).path, 0o700)
 
         XCTAssertNil(CLI.writeAllowEntry("/a/shot.png", io))
 

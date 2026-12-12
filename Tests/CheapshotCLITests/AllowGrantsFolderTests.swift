@@ -1,0 +1,151 @@
+// Swift. CHE-798: `cheapshot allow` and `cheapshot mask` write grants only into <home>/grants, a
+// plain 0700 folder this user owns, and refuse (exit 1, nothing written anywhere) when that folder
+// fails its checks. They never fall back to $TMPDIR/cheapshot-allow, which a sandboxed agent shell
+// can write. The hook's side is in plugin/tests/test-hook.sh ("CHE-798"). The folder checks
+// themselves are in CheapshotCoreTests/PrivateFolderTests. Every path is under one scratch folder.
+import XCTest
+import ImageIO
+import CoreGraphics
+import UniformTypeIdentifiers
+@testable import CheapshotCLI
+
+final class AllowGrantsFolderTests: XCTestCase {
+    var tmp: URL!
+    var home: URL!
+    private let fm = FileManager.default
+
+    override func setUpWithError() throws {
+        tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("cheapshot-grants-\(UUID().uuidString)")
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        home = tmp.appendingPathComponent("home")
+    }
+    override func tearDownWithError() throws { try? fm.removeItem(at: tmp) }
+
+    private var grants: URL { home.appendingPathComponent("grants") }
+    private var allowPath: String { grants.appendingPathComponent("allow").path }
+    private var oldAllowPath: String { tmp.appendingPathComponent("cheapshot-allow").path }
+
+    /// One CLI run as a person at a terminal, TMPDIR and CHEAPSHOT_HOME both under the scratch folder.
+    func run(_ args: [String]) async -> (code: Int32, out: String, err: String) {
+        final class Box { var out = "", err = "" }
+        let box = Box()
+        let io = CLIIO(out: { box.out += $0 }, err: { box.err += $0 }, readStdin: { "" },
+                       environment: ["TMPDIR": tmp.path, "CHEAPSHOT_HOME": home.path],
+                       home: tmp.path, isInteractive: true)
+        let code = await CLI.run(arguments: args, io: io)
+        return (code, box.out, box.err)
+    }
+
+    private func io(_ errs: @escaping (String) -> Void = { _ in }) -> CLIIO {
+        CLIIO(out: { _ in }, err: errs, readStdin: { "" },
+              environment: ["TMPDIR": tmp.path, "CHEAPSHOT_HOME": home.path], home: tmp.path)
+    }
+
+    private func mode(_ path: String) throws -> Int {
+        try XCTUnwrap((fm.attributesOfItem(atPath: path)[.posixPermissions] as? NSNumber)?.intValue)
+    }
+
+    /// A tiny valid PNG (4x4 white), drawn with CGContext and written through ImageIO.
+    func makePNG(named name: String) throws -> URL {
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0,
+                                          space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: 4, height: 4))
+        let img = try XCTUnwrap(ctx.makeImage())
+        let url = tmp.appendingPathComponent(name)
+        let dest = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, img, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+        return url
+    }
+
+    /// The files in $TMPDIR/cheapshot-allowed, the stripped copies an image allow writes.
+    private func copies() -> [String] {
+        (try? fm.contentsOfDirectory(atPath: tmp.appendingPathComponent("cheapshot-allowed").path)) ?? []
+    }
+
+    // MARK: the normal path
+
+    func testAllowCreatesThePrivateGrantsFolderAndWritesOnlyThere() async throws {
+        let r = await run(["allow", "/a/shot.pdf"])
+        XCTAssertEqual(r.code, 0, r.err)
+        XCTAssertEqual(try mode(grants.path), 0o700)
+        XCTAssertEqual(try mode(allowPath), 0o600)
+        XCTAssertTrue(try String(contentsOfFile: allowPath, encoding: .utf8).hasSuffix("\t/a/shot.pdf\n"))
+        XCTAssertFalse(fm.fileExists(atPath: oldAllowPath), "nothing may land in $TMPDIR/cheapshot-allow")
+    }
+
+    func testAnOldTmpdirAllowFileIsLeftAloneAndNotAppendedTo() async throws {
+        try "4102444800\t/forged.pdf\n".write(toFile: oldAllowPath, atomically: true, encoding: .utf8)
+        let r = await run(["allow", "/a/shot.pdf"])
+        XCTAssertEqual(r.code, 0, r.err)
+        XCTAssertEqual(try String(contentsOfFile: oldAllowPath, encoding: .utf8), "4102444800\t/forged.pdf\n")
+        XCTAssertFalse(try String(contentsOfFile: allowPath, encoding: .utf8).contains("/forged.pdf"))
+    }
+
+    // MARK: refusals, each with nothing written anywhere
+
+    private func assertRefused(_ r: (code: Int32, out: String, err: String), contains: String,
+                               file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(r.code, 1, r.err, file: file, line: line)
+        XCTAssertTrue(r.err.contains("the grants folder \(grants.path) \(contains)"), r.err, file: file, line: line)
+        XCTAssertTrue(r.err.contains("nothing was allowed"), r.err, file: file, line: line)
+        XCTAssertFalse(fm.fileExists(atPath: oldAllowPath), "no fallback to $TMPDIR/cheapshot-allow", file: file, line: line)
+    }
+
+    func testSymlinkedGrantsFolderIsRefusedAndNothingIsWrittenThroughIt() async throws {
+        let real = tmp.appendingPathComponent("real")
+        try fm.createDirectory(at: real, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        try fm.createDirectory(at: home, withIntermediateDirectories: false)
+        try fm.createSymbolicLink(at: grants, withDestinationURL: real)
+        let r = await run(["allow", "/a/shot.pdf"])
+        assertRefused(r, contains: "is not a plain directory")
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: real.path), [], "nothing may be written through the link")
+    }
+
+    func testLooseGrantsFolderIsRefusedNotRepairedAndTheMessageGivesTheFix() async throws {
+        try fm.createDirectory(at: grants, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+        let r = await run(["allow", "/a/shot.pdf"])
+        assertRefused(r, contains: "has mode 755, not 700; to fix it, run: chmod 700 '\(grants.path)'")
+        XCTAssertEqual(try mode(grants.path), 0o755, "a loose folder is refused, never repaired")
+        XCTAssertFalse(fm.fileExists(atPath: allowPath))
+    }
+
+    func testGrantsPathThatIsAFileIsRefused() async throws {
+        try fm.createDirectory(at: home, withIntermediateDirectories: false)
+        try "x".write(to: grants, atomically: true, encoding: .utf8)
+        let r = await run(["allow", "/a/shot.pdf"])
+        assertRefused(r, contains: "is not a plain directory")
+    }
+
+    func testImageAllowWithARefusedFolderRemovesItsCopy() async throws {
+        let png = try makePNG(named: "shot.png")
+        try fm.createDirectory(at: grants, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o750])
+        let r = await run(["allow", png.path])
+        assertRefused(r, contains: "has mode 750")
+        XCTAssertEqual(copies(), [], "the stripped copy must not outlive a refused allow")
+    }
+
+    /// The mask writer (a hashed entry, no person needed) goes through the same check.
+    func testMaskEntryWriterIsRefusedToo() throws {
+        try fm.createDirectory(at: grants, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o711])
+        var errs: [String] = []
+        XCTAssertNil(CLI.writeAllowEntry("/a/masked.png", io { errs.append($0) }, sha256: String(repeating: "0", count: 64)))
+        XCTAssertEqual(errs.count, 1, errs.joined())
+        XCTAssertTrue(errs.first?.contains("has mode 711, not 700") ?? false, errs.joined())
+        XCTAssertFalse(fm.fileExists(atPath: allowPath))
+        XCTAssertFalse(fm.fileExists(atPath: oldAllowPath))
+    }
+
+    /// A symlink at the allow file's own name is refused (O_NOFOLLOW), never written through.
+    func testSymlinkAtTheAllowFileIsNotFollowed() throws {
+        try fm.createDirectory(at: grants, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let target = tmp.appendingPathComponent("target")
+        try fm.createSymbolicLink(atPath: allowPath, withDestinationPath: target.path)
+        var errs: [String] = []
+        XCTAssertNil(CLI.writeAllowEntry("/a/shot.pdf", io { errs.append($0) }))
+        XCTAssertTrue(errs.first?.hasPrefix("cheapshot: cannot open \(allowPath)") ?? false, errs.joined())
+        XCTAssertFalse(fm.fileExists(atPath: target.path))
+    }
+}
