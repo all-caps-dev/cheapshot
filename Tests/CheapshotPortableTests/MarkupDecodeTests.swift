@@ -1066,11 +1066,39 @@ final class MarkupDecodeTests: XCTestCase {
         for fragment in ["AKIA", "IOSF", Self.body] { XCTAssertFalse(r.text.contains(fragment), r.text) }
     }
 
+    /// CHE-498: Word writes its headers and footers as `\headerr`, `\headerl`, `\headerf`,
+    /// `\footerr`, `\footerl` and `\footerf`, and its footnote separators as `\ftnsep`, `\ftnsepc`
+    /// and `\aftnsep`, not only the bare words. A key split by formatting in one of them, glued to
+    /// the body text after it, is masked like one in `\header`.
+    func testRTFWordHeaderFooterAndSeparatorVariantsJoin() {
+        for word in MarkupDecode.wordVariantDestinations.sorted() {
+            assertNoKey("{\\rtf1\\ansi {\\\(word) AK{\\b IA}IOSF\(Self.body)}x\\par}", .rtf, keys: 1)
+            assertNoKey("{\\rtf1\\ansi {\\\(word) \\pard AKIA{\\b IOSF}\(Self.body)}\\pard x\\par}", .rtf, keys: 1)
+        }
+    }
+
+    /// CHE-498, the leak that reverted the first fix (84005bf4 on #216): a Cookie or PEM mask that
+    /// runs across a variant group's mark left the masked separated view with too few marks, so
+    /// no reader view ran, the CHE-288 bookmark view among them, and a key split by a bookmark
+    /// that main masks showed. Main read these words as plain groups; a key glued across one, or
+    /// split by an empty one, stays masked.
+    func testRTFWordVariantsMaskNothingLessThanPlainGroups() {
+        for word in MarkupDecode.wordVariantDestinations.sorted() {
+            assertNoKey("{\\rtf1\\ansi AKIAIOSF" + "ODNN7{\\*\\bkmkend _GoBack}EXAMPLE\\par {\\\(word) Cookie:d=Cookie: }x\\par}",
+                        .rtf, keys: 1, leak: "EXAMPLE")
+            assertNoKey("{\\rtf1\\ansi AKIAIOSF{\\\(word) \(Self.body){\\*\\atnparent 2}{\\fonttbl{\\f0 Arial;}}}\\par}", .rtf, keys: 1)
+            assertNoKey("{\\rtf1\\ansi AK{\\\(word) }IAIOSF\(Self.body){\\*\\bkmkend a}y \\par}", .rtf, keys: 1)
+            // A group the file never closes.
+            assertNoKey("{\\rtf1\\ansi AKIA}{\\*\\bkmkstart a}IOSFODNN{\\\(word) 7EXAMPLE{\\info x\\par}", .rtf, keys: 1, leak: "IOSFODNN")
+        }
+    }
+
     /// Nothing hidden reads exactly as before: footnote and comment text with formatting inside,
     /// and no key, leave the output unchanged.
     func testRTFFootnoteAndCommentWithoutAKeyStayUnchanged() {
         for src in [
             "{\\rtf1\\ansi {\\footnote see {\\b page} 4}x\\par}",
+            "{\\rtf1\\ansi {\\headerr see {\\b page} 4}x\\par {\\ftnsep \\chftnsep}y\\par}",
             "{\\rtf1\\ansi x word{\\*\\atrfstart 0}ing{\\*\\atrfend 0}{\\*\\atnid R}{\\*\\atnauthor R}\\chatn{\\*\\annotation \\pard note}s\\par}",
         ] {
             let r = Redactor().redactMarkup(src, format: .rtf)

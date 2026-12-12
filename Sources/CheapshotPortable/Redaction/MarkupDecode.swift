@@ -603,8 +603,13 @@ public enum MarkupDecode {
     /// like, and every group inside one) is set off by line breaks, so text kept from it (a font
     /// name) is not glued onto the body text after it; formatting groups such as `{\b ...}` still
     /// join, as they render. Joined (the default), every brace goes with nothing in its place.
-    public static func rtfText(_ text: String, separated: Bool = false, breakMark: String = "\n") -> String {
-        rtfView(text, separated: separated, breakMark: breakMark).text
+    ///
+    /// With `variants` false, Word's variant words (``wordVariantDestinations``) read as plain
+    /// groups, as they did before CHE-498: ``Redactor/redactMarkup(_:format:)`` reads a file with
+    /// them both ways and keeps the new reading only when it shows nothing the old one masked.
+    public static func rtfText(_ text: String, separated: Bool = false, breakMark: String = "\n",
+                               variants: Bool = true) -> String {
+        rtfView(text, separated: separated, breakMark: breakMark, variants: variants).text
     }
 
     /// ``rtfText(_:separated:breakMark:)``, plus where its anchors are (CHE-288): for each
@@ -623,7 +628,7 @@ public enum MarkupDecode {
     /// is set off by that mark too, for the split views (``Redactor/rtfSplitViewEdits(_:shown:)``);
     /// removing every `groupMark` gives the separated view exactly, marks and bookmarks unchanged.
     static func rtfView(_ text: String, separated: Bool = false, breakMark: String = "\n",
-                        groupMark: String? = nil)
+                        groupMark: String? = nil, variants: Bool = true)
         -> (text: String, anchors: [(open: Int, close: Int)], bookmarks: [(open: Int, close: Int)],
             joins: [(open: Int, close: Int)], marks: Int) {
         let u = Array(text.unicodeScalars)
@@ -672,17 +677,18 @@ public enum MarkupDecode {
                 // that shows at most one character: a longer one keeps its text in the view, so
                 // this never hides more than one character.
                 if skip > 0, let end = groupEnd(u, from: i, within: 256),
-                   rtfText(String(String.UnicodeScalarView(u[i..<end]))).unicodeScalars.count <= 1 {
+                   rtfText(String(String.UnicodeScalarView(u[i..<end])), variants: variants).unicodeScalars.count <= 1 {
                     skip -= 1; i = end; continue
                 }
-                let opens = separated && opensDestination(u, at: i)
+                let opens = separated && opensDestination(u, at: i, variants: variants)
                 let sep = separated && ((sepStack.last ?? false) || opens)
                 let bookmark = sep && openBookmark < 0 && opensBookmark(u, at: i)
                 let anchor = sep && openAnchor < 0 && opensBookmark(u, at: i)
                     && anchorDestinations.contains(groupWord(u, at: i))
                 // CHE-488: a formatting group in footnote, header, footer or comment text joins
                 // in the reader view, as that text renders as one run.
-                let flow = opens ? flowDestinations.contains(groupWord(u, at: i)) : (flowStack.last ?? false)
+                let flow = opens ? (variants ? flowDestinations : plainFlowDestinations).contains(groupWord(u, at: i))
+                    : (flowStack.last ?? false)
                 ucStack.append(uc); sepStack.append(sep); bookmarkStack.append(bookmark); anchorStack.append(anchor)
                 flowStack.append(flow); joinStack.append(flow && !opens ? marks : nil); skip = 0; i += 1
                 groupStack.append(!sep && groupMark != nil)
@@ -785,30 +791,51 @@ public enum MarkupDecode {
     }
 
     /// RTF destinations whose text a reader does not show in the body.
-    static let destinations: Set<String> = [
+    static let destinations: Set<String> = plainDestinations.union(wordVariantDestinations)
+
+    /// ``destinations`` without Word's variant words: the set before CHE-498.
+    static let plainDestinations: Set<String> = [
         "fonttbl", "colortbl", "stylesheet", "info", "pict", "listtable", "listoverridetable",
         "revtbl", "rsidtbl", "generator", "title", "subject", "author", "operator", "keywords",
         "comment", "doccomm", "company", "header", "footer", "footnote", "fldinst", "object",
         "themedata", "colorschememapping", "latentstyles", "datastore", "xmlnstbl", "filetbl",
     ]
 
+    /// Word's own header and footer words (right, left and first page), which it writes far more
+    /// often than the bare `\header` and `\footer`, and its footnote separators (CHE-498). Their
+    /// text is prose, so they are ``flowDestinations`` too.
+    static let wordVariantDestinations: Set<String> = [
+        "headerr", "headerl", "headerf", "footerr", "footerl", "footerf", "ftnsep", "ftnsepc", "aftnsep",
+    ]
+
+    /// Whether `text` names one of ``wordVariantDestinations`` as a control word.
+    static func hasWordVariants(_ text: String) -> Bool {
+        text.range(of: #"\\(?:header|footer)[rlf](?![A-Za-z])|\\a?ftnsepc?(?![A-Za-z])"#,
+                   options: .regularExpression) != nil
+    }
+
     /// Whether the group opening at `i` (a `{`) is a destination: `{\*` or `{\<destination word>`.
-    /// A raw newline after the `{` is not text, so it is skipped first (Neon N1-8).
-    private static func opensDestination(_ u: [Unicode.Scalar], at i: Int) -> Bool {
+    /// A raw newline after the `{` is not text, so it is skipped first (Neon N1-8). With `variants`
+    /// false, ``wordVariantDestinations`` are not.
+    private static func opensDestination(_ u: [Unicode.Scalar], at i: Int, variants: Bool = true) -> Bool {
         var b = i + 1
         while b < u.count, u[b] == "\r" || u[b] == "\n" { b += 1 }
         guard b + 1 < u.count, u[b] == "\\" else { return false }
         if u[b + 1] == "*" { return true }
         var j = b + 1
         while j < u.count, isLetter(u[j]) { j += 1 }
-        return destinations.contains(String(String.UnicodeScalarView(u[(b + 1)..<j])))
+        return (variants ? destinations : plainDestinations).contains(String(String.UnicodeScalarView(u[(b + 1)..<j])))
     }
 
     /// Destinations whose text is one run of prose (CHE-488): a formatting group inside one joins
     /// in the reader view. `{\*\comment}` (an annotation some writers emit as a destination of its
     /// own) is prose all the same. Tables, field instructions
     /// and shape properties keep their breaks: glued, their words would read as a token.
-    static let flowDestinations: Set<String> = ["footnote", "header", "footer", "annotation", "comment"]
+    static let flowDestinations: Set<String> = Set(["footnote", "header", "footer", "annotation", "comment"])
+        .union(wordVariantDestinations)
+
+    /// ``flowDestinations`` without Word's variant words: the set before CHE-498.
+    static let plainFlowDestinations: Set<String> = flowDestinations.subtracting(wordVariantDestinations)
 
     /// The anchors of CHE-288: Word's bookmark and comment-range groups, which hold no text a
     /// reader sees.
@@ -1132,71 +1159,25 @@ extension Redactor {
             run.ledger = PlaceholderLedger(input: input, format: format)
             return run.redactMarkup(input, format: format)
         }
-        let pass = redactMarkupViews(input, format: format)
-        // When the whole result fails the backstop, the split views run once more and make only
-        // the edits whose own stretch passes it, so one bad pair costs only its own mask, not every
-        // split view mask in the file (Claude bot review of #212). The backstop still checks that
-        // result, and the source pass's output stands when it fails too.
         if format == .rtf {
-            // The result is the separated view when the output was the joined one, so the words
-            // of the source's views count too, where they hold nothing a view masked (Fable review).
-            let sourceViews = [pass.source, MarkupDecode.rtfText(pass.source),
-                               MarkupDecode.rtfText(pass.source, separated: true)]
-            let full = Self.maskCheck(before: [pass.text, MarkupDecode.rtfText(pass.text),
-                                               MarkupDecode.rtfText(pass.text, separated: true)],
-                                      source: sourceViews, hidden: pass.hidden)
-            // CHE-488, CHE-489: or the backstop of the output before the reader views, the result
-            // those views started from. The second run reads the same reader views on the split
-            // views' masks, so a result can mask a line a reader view read whole in pieces
-            // instead (`IOSF` and `ODNN` alone where the output showed `ODNNAKIA`); against that
-            // output the pieces are words it still had, and only what the views before it masked
-            // stays hidden. Each word such a result shows must still be in the text the output
-            // shows, whole or glued from its words, so it reveals no letter the output hid.
-            let early = pass.beforeReaders
-            let fallback = early.text == pass.text ? nil
-                : Self.maskCheck(before: [early.text, MarkupDecode.rtfText(early.text),
-                                          MarkupDecode.rtfText(early.text, separated: true)],
-                                 source: sourceViews, hidden: early.hidden)
-            // A word passes when the output shows it whole (one set lookup), shows it inside a
-            // word (`AKIA` in `AKIAAKIA`), or shows the words the joined view glued it from
-            // (`1ODNNODNNx...` from `1`, `ODNN` and `ODNNx`). Each distinct word is answered once,
-            // so only words the output does not show whole scan its text.
-            let shownList = Self.unmaskedRuns(pass.text)
-            let shownWords = Set(shownList)
-            let shownText = shownList.joined(separator: " ")
-            let longest = shownWords.map { $0.unicodeScalars.count }.max() ?? 0
-            var answers: [String: Bool] = [:]
-            func shows(_ word: String) -> Bool {
-                if word.unicodeScalars.count < 4 || shownWords.contains(word) { return true }
-                if let known = answers[word] { return known }
-                let r = shownText.contains(word) || Self.isGlued(word, from: shownWords, maxLength: longest)
-                answers[word] = r
-                return r
-            }
-            let check: ([String]) -> [Bool] = { texts in
-                let a = full(texts)
-                guard let fallback else { return a }
-                return zip(texts, zip(a, fallback(texts))).map { text, r in
-                    r.0 || (r.1 && Self.unmaskedRuns(text).allSatisfy(shows))
-                }
-            }
-            for accept in [nil, check] {
-                // The split views compare against the output before the reader views (CHE-488,
-                // CHE-489): a pair a reader view masked as one line is still split in the
-                // separated view, and the second run starts from that view, so the pair needs the
-                // split views' mask too, or the joined view reads it across groups.
-                guard let split = rtfSplitViewEdits(pass.source, shown: pass.beforeReaders.text, accept: accept) else { break }
-                // The views after the separated one run again on the split view's masks; the source
-                // pass and every view count as in that run, plus the split views' own finds.
-                let again = redactMarkupViews(input, format: .rtf, separated: split.text)
-                guard again.text != pass.text else { break }
-                guard check([again.text])[0] else { continue }
-                var report = again.report
-                for (k, v) in split.counts { report.counts[k, default: 0] += v }
-                return (again.text, report)
-            }
-            return (pass.text, pass.report)
+            // CHE-498: a file with Word's variant header, footer or footnote separator words is
+            // read twice, with them as destinations and as the plain groups they were before, and
+            // the new reading wins only when it shows no word the old one masked: a mask that
+            // runs across a variant group's mark can stop the reader views (84005bf4 on #216), so
+            // this never masks less than the old reading. Each reading has its own ledger, so the
+            // old one runs exactly as it did.
+            guard MarkupDecode.hasWordVariants(input) else { return redactRTF(input, variants: true) }
+            var plainRun = self
+            plainRun.ledger = PlaceholderLedger(input: input, format: format)
+            let plain = plainRun.redactRTF(input, variants: false)
+            let read = redactRTF(input, variants: true)
+            guard read.text != plain.text else { return read }
+            let showsNothingNew = Self.maskCheck(before: [plain.text, MarkupDecode.rtfText(plain.text, variants: false),
+                                                          MarkupDecode.rtfText(plain.text, separated: true, variants: false)])
+            let texts = [read.text, MarkupDecode.rtfText(read.text), MarkupDecode.rtfText(read.text, separated: true)]
+            return showsNothingNew(texts).allSatisfy { $0 } ? read : plain
         }
+        let pass = redactMarkupViews(input, format: format)
         // The result is read with its references decoded: the split views write a run back escaped
         // (a `"` as `&quot;`), and an entity name is not a word a reader sees (Fable review).
         let check = Self.maskCheck(before: [pass.text, MarkupDecode.renderedText(pass.text),
@@ -1214,6 +1195,74 @@ extension Redactor {
             var report = pass.sourceReport
             for (k, v) in split.counts { report.counts[k, default: 0] += v }
             for (k, v) in again.report.counts { report.counts[k, default: 0] += v }
+            return (again.text, report)
+        }
+        return (pass.text, pass.report)
+    }
+
+    /// ``redactMarkup(_:format:)`` for RTF: the views, then the split views. With `variants`
+    /// false, Word's variant words read as plain groups (``MarkupDecode/wordVariantDestinations``).
+    private func redactRTF(_ input: String, variants: Bool) -> (text: String, report: RedactionReport) {
+        let pass = redactMarkupViews(input, format: .rtf, variants: variants)
+        // When the whole result fails the backstop, the split views run once more and make only
+        // the edits whose own stretch passes it, so one bad pair costs only its own mask, not every
+        // split view mask in the file (Claude bot review of #212). The backstop still checks that
+        // result, and the source pass's output stands when it fails too.
+        // The result is the separated view when the output was the joined one, so the words
+        // of the source's views count too, where they hold nothing a view masked (Fable review).
+        let sourceViews = [pass.source, MarkupDecode.rtfText(pass.source, variants: variants),
+                           MarkupDecode.rtfText(pass.source, separated: true, variants: variants)]
+        let full = Self.maskCheck(before: [pass.text, MarkupDecode.rtfText(pass.text, variants: variants),
+                                           MarkupDecode.rtfText(pass.text, separated: true, variants: variants)],
+                                  source: sourceViews, hidden: pass.hidden)
+        // CHE-488, CHE-489: or the backstop of the output before the reader views, the result
+        // those views started from. The second run reads the same reader views on the split
+        // views' masks, so a result can mask a line a reader view read whole in pieces
+        // instead (`IOSF` and `ODNN` alone where the output showed `ODNNAKIA`); against that
+        // output the pieces are words it still had, and only what the views before it masked
+        // stays hidden. Each word such a result shows must still be in the text the output
+        // shows, whole or glued from its words, so it reveals no letter the output hid.
+        let early = pass.beforeReaders
+        let fallback = early.text == pass.text ? nil
+            : Self.maskCheck(before: [early.text, MarkupDecode.rtfText(early.text, variants: variants),
+                                      MarkupDecode.rtfText(early.text, separated: true, variants: variants)],
+                             source: sourceViews, hidden: early.hidden)
+        // A word passes when the output shows it whole (one set lookup), shows it inside a
+        // word (`AKIA` in `AKIAAKIA`), or shows the words the joined view glued it from
+        // (`1ODNNODNNx...` from `1`, `ODNN` and `ODNNx`). Each distinct word is answered once,
+        // so only words the output does not show whole scan its text.
+        let shownList = Self.unmaskedRuns(pass.text)
+        let shownWords = Set(shownList)
+        let shownText = shownList.joined(separator: " ")
+        let longest = shownWords.map { $0.unicodeScalars.count }.max() ?? 0
+        var answers: [String: Bool] = [:]
+        func shows(_ word: String) -> Bool {
+            if word.unicodeScalars.count < 4 || shownWords.contains(word) { return true }
+            if let known = answers[word] { return known }
+            let r = shownText.contains(word) || Self.isGlued(word, from: shownWords, maxLength: longest)
+            answers[word] = r
+            return r
+        }
+        let check: ([String]) -> [Bool] = { texts in
+            let a = full(texts)
+            guard let fallback else { return a }
+            return zip(texts, zip(a, fallback(texts))).map { text, r in
+                r.0 || (r.1 && Self.unmaskedRuns(text).allSatisfy(shows))
+            }
+        }
+        for accept in [nil, check] {
+            // The split views compare against the output before the reader views (CHE-488,
+            // CHE-489): a pair a reader view masked as one line is still split in the
+            // separated view, and the second run starts from that view, so the pair needs the
+            // split views' mask too, or the joined view reads it across groups.
+            guard let split = rtfSplitViewEdits(pass.source, shown: pass.beforeReaders.text, accept: accept, variants: variants) else { break }
+            // The views after the separated one run again on the split view's masks; the source
+            // pass and every view count as in that run, plus the split views' own finds.
+            let again = redactMarkupViews(input, format: .rtf, separated: split.text, variants: variants)
+            guard again.text != pass.text else { break }
+            guard check([again.text])[0] else { continue }
+            var report = again.report
+            for (k, v) in split.counts { report.counts[k, default: 0] += v }
             return (again.text, report)
         }
         return (pass.text, pass.report)
@@ -1348,7 +1397,8 @@ extension Redactor {
     /// found something, else the source pass), and `sourceReport` the counts up to that point.
     /// For RTF, `separated` replaces the separated view (the RTF split views' masks in it, its
     /// marks where the separated view has them), and the output starts from it.
-    private func redactMarkupViews(_ input: String, format: MarkupDecode.Format, separated given: String? = nil)
+    private func redactMarkupViews(_ input: String, format: MarkupDecode.Format, separated given: String? = nil,
+                                   variants: Bool = true)
         -> (text: String, report: RedactionReport, source: String, sourceReport: RedactionReport, hidden: [[Unicode.Scalar]],
             beforeReaders: (text: String, hidden: [[Unicode.Scalar]])) {
         var (current, report) = redact(input)
@@ -1560,7 +1610,7 @@ extension Redactor {
                 unjoinedSource = current
             }
         case .rtf:
-            let view = MarkupDecode.rtfView(current, separated: true, breakMark: mark)
+            let view = MarkupDecode.rtfView(current, separated: true, breakMark: mark, variants: variants)
             separatedView = given ?? view.text
             if let given { output = given.replacingOccurrences(of: mark, with: "\n") }
             anchors = view.anchors
@@ -1683,14 +1733,15 @@ extension Redactor {
     /// run after where they meet it word to word, the only text an edit can glue to its mask. ``redactMarkup(_:format:)`` passes it when the whole result failed its
     /// backstop, so one bad pair costs only its own mask (Claude bot review of #212).
     func rtfSplitViewEdits(_ source: String, shown: String,
-                           accept: (([String]) -> [Bool])? = nil) -> (text: String, counts: [String: Int])? {
+                           accept: (([String]) -> [Bool])? = nil,
+                           variants: Bool = true) -> (text: String, counts: [String: Int])? {
         let mark = MarkupDecode.viewBreak, markScalar = mark.unicodeScalars.first!
-        let used = Set(source.unicodeScalars).union(MarkupDecode.rtfView(source, separated: true, breakMark: mark).text.unicodeScalars)
+        let used = Set(source.unicodeScalars).union(MarkupDecode.rtfView(source, separated: true, breakMark: mark, variants: variants).text.unicodeScalars)
         guard let groupScalar = (0xFDD0...0xFDEF as ClosedRange<UInt32>).lazy.compactMap({ Unicode.Scalar($0) })
             .first(where: { !used.contains($0) }) else { return nil }
         let group = String(groupScalar)
-        var t = Array(MarkupDecode.rtfView(source, separated: true, breakMark: mark, groupMark: group).text.unicodeScalars)
-        let haystacks = [Array(shown.unicodeScalars), Array(MarkupDecode.rtfText(shown).unicodeScalars)]
+        var t = Array(MarkupDecode.rtfView(source, separated: true, breakMark: mark, groupMark: group, variants: variants).text.unicodeScalars)
+        let haystacks = [Array(shown.unicodeScalars), Array(MarkupDecode.rtfText(shown, variants: variants).unicodeScalars)]
         var counts: [String: Int] = [:]
         /// The runs of `t`: each stretch of text between two marks, empty ones left out.
         func runs() -> [Range<Int>] {
