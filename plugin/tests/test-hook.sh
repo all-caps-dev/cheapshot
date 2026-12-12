@@ -376,6 +376,81 @@ grep -q '/tmp/x.pdf' "$TMPDIR/cheapshot-allow" && fail "/private prefix: entry c
 dec=$(input /private/tmp/x.pdf | run_hook 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision')
 [ "$dec" = deny ] && pass "/private prefix: second Read denied again" || fail "/private prefix: second Read denied again"
 
+# 6d. CHE-799: the hook reads and rewrites the allow file only while holding the shared lock, the
+# directory "$TMPDIR/cheapshot-allow.lock" that `cheapshot allow`/`mask` and the Codex hook take too.
+# Busy fails closed: no entry is used, the entry stays for a retry, and only the user is told.
+fresh
+now=$(date +%s)
+printf '%s\t/tmp/shot.png\tabc\t%s\n' "$((now + 200))" "$TMPDIR/cheapshot-allowed/c.png" > "$TMPDIR/cheapshot-allow"
+mkdir "$TMPDIR/cheapshot-allow.lock"
+t0=$(date +%s); o=$(input /tmp/shot.png | run_hook 2>/dev/null); el=$(($(date +%s) - t0))
+denied "busy lock, image"
+grep -q '/tmp/shot.png' "$TMPDIR/cheapshot-allow" && pass "busy lock: the entry is kept for a retry" || fail "busy lock: entry was used or dropped"
+[ -d "$TMPDIR/cheapshot-allow.lock" ] && pass "busy lock: the holder's lock is left alone" || fail "busy lock: the hook removed a lock it did not take"
+[ "$el" -ge 4 ] && [ "$el" -le 12 ] && pass "busy lock: waited about 5 s, then gave up ($el s)" || fail "busy lock: waited $el s"
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"allow file was busy"*"Read the file again"*) pass "busy lock: the user is told";; *) fail "busy lock: user message: $o";; esac
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in *busy*|*"allow file"*) fail "busy lock: the model is told about the allow file";; *) pass "busy lock: model reason unchanged";; esac
+# A busy lock with no entry for this path says nothing to the user about it.
+fresh
+now=$(date +%s)
+printf '%s\t/tmp/other.pdf\n' "$((now + 200))" > "$TMPDIR/cheapshot-allow"
+mkdir "$TMPDIR/cheapshot-allow.lock"
+o=$(input /tmp/shot.png | run_hook 2>/dev/null)
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"allow file was busy"*) fail "busy lock, no entry for this path: user told anyway";; *) pass "busy lock, no entry for this path: no note";; esac
+# A lock left by a killed holder (older than 3 minutes) is cleared and the entry is used.
+fresh
+now=$(date +%s)
+printf '%s\t/tmp/shot.pdf\n' "$((now + 200))" > "$TMPDIR/cheapshot-allow"
+mkdir "$TMPDIR/cheapshot-allow.lock"; touch -t 202001010000 "$TMPDIR/cheapshot-allow.lock"
+out=$(input /tmp/shot.pdf | run_hook 2>/dev/null)
+[ -z "$out" ] && pass "stale lock: cleared, the allowed PDF passes" || fail "stale lock: $out"
+[ ! -e "$TMPDIR/cheapshot-allow.lock" ] && pass "stale lock: no lock left behind" || fail "stale lock: lock left behind"
+# A holder that lets go inside the wait: the hook takes the lock then and uses the entry.
+fresh
+now=$(date +%s)
+printf '%s\t/tmp/shot.pdf\n' "$((now + 200))" > "$TMPDIR/cheapshot-allow"
+mkdir "$TMPDIR/cheapshot-allow.lock"
+( sleep 2; rmdir "$TMPDIR/cheapshot-allow.lock" ) &
+out=$(input /tmp/shot.pdf | run_hook 2>/dev/null)
+wait
+[ -z "$out" ] && pass "lock released in time: the hook waits and the PDF passes" || fail "lock released in time: $out"
+grep -q '/tmp/shot.pdf' "$TMPDIR/cheapshot-allow" && fail "lock released in time: entry not consumed" || pass "lock released in time: entry consumed"
+[ ! -e "$TMPDIR/cheapshot-allow.lock" ] && pass "lock released in time: the hook released its own lock" || fail "lock released in time: lock left behind"
+# Every exit releases the lock: a hit (allow with a fresh copy), a miss, and a PDF pass-through.
+fresh
+now=$(date +%s)
+m="$TMPDIR/masked.png"; printf 'masked-bytes' > "$m"
+sum=$(shasum -a 256 "$m" | cut -d' ' -f1)
+printf '%s\t%s\t%s\n%s\t/tmp/other.pdf\n' "$((now + 200))" "$m" "$sum" "$((now + 200))" > "$TMPDIR/cheapshot-allow"
+dec=$(input "$m" | run_hook 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision')
+[ "$dec" = allow ] && [ ! -e "$TMPDIR/cheapshot-allow.lock" ] && pass "lock released after an allow" || fail "lock after an allow (dec=$dec)"
+input /tmp/shot.png | run_hook >/dev/null 2>&1
+[ ! -e "$TMPDIR/cheapshot-allow.lock" ] && pass "lock released after a miss" || fail "lock left after a miss"
+# Two hooks at once on one mask entry: the lock lets exactly one of them spend it.
+fresh
+now=$(date +%s)
+m="$TMPDIR/masked.png"; printf 'masked-bytes' > "$m"
+sum=$(shasum -a 256 "$m" | cut -d' ' -f1)
+printf '%s\t%s\t%s\n' "$((now + 200))" "$m" "$sum" > "$TMPDIR/cheapshot-allow"
+( input "$m" | run_hook > "$T/race1.out" 2>/dev/null ) &
+( input "$m" | run_hook > "$T/race2.out" 2>/dev/null ) &
+wait
+n=0
+for r in "$T/race1.out" "$T/race2.out"; do
+  [ "$(jq -r '.hookSpecificOutput.permissionDecision // empty' < "$r")" = allow ] && n=$((n + 1))
+done
+[ "$n" = 1 ] && pass "two hooks at once: the mask entry is spent once" || fail "two hooks at once: $n allows"
+[ ! -e "$TMPDIR/cheapshot-allow.lock" ] && pass "two hooks at once: no lock left behind" || fail "two hooks at once: lock left behind"
+
+# 6e. CHE-799: the /private match runs both ways (PR 278 fixed it for the Codex hook): an entry
+# spelled /private/tmp/... matches a Read of /tmp/..., as 6c matches the reverse.
+fresh
+now=$(date +%s)
+printf '%s\t/private/tmp/y.pdf\n' "$((now + 200))" > "$TMPDIR/cheapshot-allow"
+out=$(input /tmp/y.pdf | run_hook 2>/dev/null)
+[ -z "$out" ] && pass "/private entry: a Read of the /tmp path passes" || fail "/private entry: $out"
+grep -q 'y.pdf' "$TMPDIR/cheapshot-allow" && fail "/private entry: entry consumed" || pass "/private entry: entry consumed"
+
 # 7. pdf with pages: passed as --pages, denied with text
 fresh
 dec=$(input /tmp/report.pdf 3-5 | run_hook 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision')

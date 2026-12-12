@@ -272,7 +272,14 @@ bytes the agent gets. The entry is consumed, and when an `allow` entry is used
 or expires, its stripped copy is deleted. A hashless entry is honoured only for a PDF; a hashless
 entry for an image is refused as stale and the Read falls through to the normal
 redacted deny. An entry also matches a Read of the copy itself, and a path with
-a leading `/private` is matched without that prefix.
+or without a leading `/private` matches an entry spelled the other way.
+`allow`, `mask` and the hook take one lock, the folder
+`$TMPDIR/cheapshot-allow.lock`, before they change the file, so an entry added
+while the hook rewrites it is not lost and a used entry cannot come back. If the
+lock stays busy for 5 seconds, `allow` and `mask` allow nothing and say so (run
+them again), and the hook leaves the file alone, so the Read gets the normal
+redacted handling and the entry is kept. A lock older than 3 minutes is left
+from a crash and is cleared.
 `allow` refuses to run unless stdin and stdout are a terminal
 and it is in that terminal's foreground process group, so cheapshot stops
 offering the agent the bypass. It is not a sandbox: a model with a free Bash
