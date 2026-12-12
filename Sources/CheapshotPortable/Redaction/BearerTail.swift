@@ -76,13 +76,18 @@ public enum BearerTail {
     /// ``MarkupDecode/decodedSource(_:unjoined:keepSoftHyphens:)`` decodes up to three rounds.
     private static let entityPadding = #"&(?:amp;){0,2}(?:equals;|#0*61(?![0-9]);?|#[xX]0*3[dD](?![a-fA-F0-9]);?)"#
     private static let markupPadding = try! NSRegularExpression(pattern: entityPadding)
-    /// RTF: `\'3d`, and `\u61` with its delimiting space and up to 8 fallbacks the RTF reader
-    /// may skip (`\ucN`): each one `?`, `=`, `\'hh`, a control symbol (`\~`), a control word or a
-    /// `{...}` group, as ``MarkupDecode`` counts them. Under `\uc0` there are none, and a
-    /// fallback taken that the reader keeps only widens the mask; a letter or digit is never
-    /// taken, so the tail still starts where it did.
+    /// RTF: `\'3d`, and `\u61` with its delimiting space and the run after it that adds no text:
+    /// the fallbacks the reader skips under `\ucN` (any N) and the formatting after them (a Word
+    /// run reset such as `\plain\f0\fs24`). Each item is `?`, `=`, `\'hh`, a control symbol
+    /// (`\~`), a `{...}` group (one level of nesting), or a control word other than the ones
+    /// ``MarkupDecode`` turns into text or a break (`\par`, `\tab`, `\emdash` and the like), `\u`
+    /// (a real character) and `\bin`. An item the reader keeps only widens the mask; a letter,
+    /// digit or break is never taken, so the tail still starts where it did. The items start on
+    /// different characters, so the unbounded run cannot backtrack badly.
     private static let rtfPadding = try! NSRegularExpression(
-        pattern: entityPadding + #"|\\'3[dD]|\\u0*61(?![0-9]) ?(?:\?|=|\\'[0-9a-fA-F]{2}|\\[a-zA-Z]+-?[0-9]* ?|\\[^a-zA-Z0-9'\s]|\{[^{}]*\}){0,8}"#)
+        pattern: entityPadding + #"|\\'3[dD]|\\u0*61(?![0-9]) ?(?:\?|=|\\'[0-9a-fA-F]{2}|\\"#
+            + #"(?!(?:par|line|sect|page|row|tab|cell|emspace|enspace|qmspace|lquote|rquote|ldblquote|rdblquote|emdash|endash|bullet|u|bin)(?![a-zA-Z]))"#
+            + #"[a-zA-Z]+-?[0-9]* ?|\\[^a-zA-Z0-9'\s]|\{(?:[^{}]|\{[^{}]*\})*\})*"#)
 
     static func encodedPaddingView(_ text: String, format: MarkupDecode.Format) -> String? {
         guard text.contains("&") || (format == .rtf && text.contains("\\")) else { return nil }

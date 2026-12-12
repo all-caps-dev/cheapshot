@@ -673,6 +673,11 @@ final class MarkupDecodeTests: XCTestCase {
                 (#"{\rtf1\uc2 "#, #"\u61??\u61??"#, "}", .rtf),
                 (#"{\rtf1 "#, #"\u61\~\u61\~"#, "}", .rtf),
                 (#"{\rtf1 "#, #"\u61\b0 \u61\'3d"#, "}", .rtf),
+                // Second review of #310: `\ucN` past 8, a nested fallback group, and a Word run
+                // reset after the padding.
+                (#"{\rtf1\uc9 "#, #"\u61?????????\u61?????????"#, "}", .rtf),
+                (#"{\rtf1 "#, #"\u61{\b {?}}"#, "}", .rtf),
+                (#"{\rtf1 "#, #"\u61?\u61?\plain\f0\fs24\cf1\lang1033\langfe1033\loch\af0\hich\af0 "#, "}", .rtf),
                 ("<p>", "&amp;#61;&amp;#61;", "</p>", .markup),
                 ("<p>", "&amp;amp;#x3D;&amp;#X3D;", "</p>", .markup)
             ] {
@@ -692,6 +697,15 @@ final class MarkupDecodeTests: XCTestCase {
         // Prose is still prose.
         let prose = "<p>Basic training&#61;fun, bearer of&amp;#61;news</p>"
         XCTAssertEqual(r.redactMarkup(prose, format: .markup).text, prose)
+        // A break ends the run after `\u61`: the next paragraph is not read as the tail.
+        let broken = r.redactMarkup(#"{\rtf1 Basic "# + basic + #"\u61\par Next steps}"#, format: .rtf).text
+        XCTAssertTrue(broken.contains("Next steps"), broken)
+        // The run has no cap and stays linear.
+        let run = String(repeating: #"\f0\fs24?"#, count: 20_000)
+        var long = ""
+        let t = seconds { long = r.redactMarkup(#"{\rtf1 Basic "# + basic + #"\u61"# + run + tail + "}", format: .rtf).text }
+        XCTAssertFalse(long.contains(tail), String(long.suffix(40)))
+        XCTAssertLessThan(t, Self.splitBound, "20,000 control words took \(t) s")
     }
 
     /// Second bot review of #229: the source pass ends a placed key's Bearer tail at the first `&`
