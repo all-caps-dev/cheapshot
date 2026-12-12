@@ -144,10 +144,9 @@ final class TextCRLFRedactionTests: XCTestCase {
         let r = Pipeline.Redaction.redact(Redactor())
         let lone = Pipeline.readText("account:\r12345678", redaction: r)
         let lf = Pipeline.readText("account:\n12345678", redaction: r)
-        // Pinned outright, not only against the LF read: the two inputs are the same string once
-        // the CR is an LF, so equality alone would pass even if the cue reached the number.
-        XCTAssertEqual(lone.text, "account:\n12345678")
-        XCTAssertEqual(lone.report.total, 0)
+        // Only the match with the LF read is pinned. That the number shows at all is a gap the LF
+        // case already had (CHANGELOG, Security: hides less on lone-CR text), not a result to
+        // keep: a later fix that masks the LF case should not have to undo this test.
         XCTAssertEqual(lone.text, lf.text)
         XCTAssertEqual(lone.report, lf.report)
     }
