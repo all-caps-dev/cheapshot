@@ -26,7 +26,7 @@ public struct Redactor {
         /// Every name a pass of this call counted.
         var placed: Set<String> = []
         private let input: String
-        private let format: MarkupDecode.Format
+        let format: MarkupDecode.Format
         private var typedCache: [String: Int]?
         init(input: String, format: MarkupDecode.Format) { self.input = input; self.format = format }
         /// How many of each `[NAME]` the raw input held, read in the raw text and in each way a
@@ -190,6 +190,12 @@ public struct Redactor {
             if let late = c.rule.lateMatcher {
                 let plainNow = Set(plainHits.map { NSRange($0, in: text) })
                 lateNow = late(text)
+                if let format = ledger?.format, !plainHits.isEmpty, !c.readsPastFences,
+                   c.rule.matcher == nil, c.rule.name == "BEARER" || c.rule.name == "BASIC_AUTH",
+                   let view = BearerTail.encodedPaddingView(text, format: format) {
+                    let existing = Set(lateNow)
+                    lateNow += late(view).filter { !existing.contains($0) }
+                }
                 if c.rule.absorbsPlaceholder { lateNow = droppingTypedKeyTails(lateNow, in: text, input: input, report: report) }
                 let extra = lateNow.filter { $0.length > 0 }
                     .compactMap { Self.characterAligned($0, in: text).map { NSRange($0, in: text) } }

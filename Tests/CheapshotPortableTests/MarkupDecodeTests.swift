@@ -627,6 +627,30 @@ final class MarkupDecodeTests: XCTestCase {
         }
     }
 
+    func testEncodedPaddingStaysInsideAuthMask() {
+        let marker = GoldenTests.joinMarker
+        let basic = Data(GoldenTests.assemble("demo:" + marker + "sample").utf8).base64EncodedString()
+        let bearer = GoldenTests.assemble("exampleA" + marker + "exampleB")
+        let tail = GoldenTests.assemble("sam" + marker + "ple")
+        let r = Redactor()
+        for (cue, value, label) in [("Basic", basic, "BASIC_AUTH"), ("Bearer", bearer, "BEARER")] {
+            for (open, padding, close, format): (String, String, String, MarkupDecode.Format) in [
+                ("<p>", "&#61;&#61;&#61;", "</p>", .markup),
+                ("<item>", "&equals;&#x3D;=", "</item>", .markup),
+                ("<pre>Authorization: ", "&#x3D;&#x3D;=", "</pre>", .markup),
+                (#"{\rtf1 "#, #"\'3d\u61?"#, "}", .rtf),
+                (#"{\rtf1 "#, "&#61;&#61;", "}", .rtf)
+            ] {
+                let result = r.redactMarkup(open + cue + " " + value + padding + tail + close, format: format)
+                XCTAssertEqual(result.text, open + "[" + label + "]" + close)
+                // A header can also mask the source spelling before the late hit is applied.
+                XCTAssertEqual(result.report.counts, [label: open.contains("Authorization") ? 2 : 1], open)
+            }
+        }
+        let typed = "<p>[BASIC_AUTH]&#61;sample [BEARER]&#61;sample</p>"
+        XCTAssertEqual(r.redactMarkup(typed, format: .markup).text, typed)
+    }
+
     /// Second bot review of #229: the source pass ends a placed key's Bearer tail at the first `&`
     /// or `<`, and a later view reads `Bearer [GITHUB_PAT][BEARER]<rest>`, where `<rest>` is the
     /// same token (`Bearer <key>==abc-def` is one tail in plain text). Stopping BEARER at its own

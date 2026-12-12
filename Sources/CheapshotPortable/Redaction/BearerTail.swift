@@ -69,6 +69,25 @@ public enum BearerTail {
         pattern: #"\bBasic[ \t]+([A-Za-z0-9+/]{6}[A-Za-z0-9+/]*)={0,64}(?<==)([.=]*[A-Za-z0-9_~+/\-][A-Za-z0-9._~+/=\-]*)"#,
         options: [.caseInsensitive])
 
+    /// Read encoded padding before the source pass replaces the credential and loses its cue.
+    /// Each spelling occupies the same UTF-16 range in both readings, so a late hit can
+    /// absorb the entire original reference, even if a later header rule stops at its semicolon.
+    private static let entityPadding = #"&(?:equals;|#0*61(?![0-9]);?|#[xX]0*3[dD](?![a-fA-F0-9]);?)"#
+    private static let markupPadding = try! NSRegularExpression(pattern: entityPadding)
+    private static let rtfPadding = try! NSRegularExpression(pattern: entityPadding + #"|\\'3[dD]|\\u61\?"#)
+
+    static func encodedPaddingView(_ text: String, format: MarkupDecode.Format) -> String? {
+        guard text.contains("&") || (format == .rtf && text.contains("\\")) else { return nil }
+        let pattern = format == .rtf ? rtfPadding : markupPadding
+        let hits = pattern.matches(in: text, range: NSRange(text.startIndex..., in: text))
+        guard !hits.isEmpty else { return nil }
+        var units = Array(text.utf16)
+        for hit in hits {
+            for i in hit.range.location..<NSMaxRange(hit.range) { units[i] = equals }
+        }
+        return String(decoding: units, as: UTF16.self)
+    }
+
     /// Swift: the NSRanges (UTF-16) of every match, left to right, not overlapping.
     public static func ranges(in text: String) -> [NSRange] { scan(text, tails: false) }
 
