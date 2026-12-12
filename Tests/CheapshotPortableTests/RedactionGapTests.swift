@@ -84,27 +84,42 @@ final class RedactionGapTests: XCTestCase {
     // `env.`, `settings.`, `secrets.`, `vars.` or `inputs.` was kept whole by the code-reference
     // veto in Validators.secretValue, so `password = "this.is.my.passw0rd"` reached the model.
     // The veto now holds only for a digit-free identifier chain (`this.apiKey`, `env.DB_PASSWORD`),
-    // the shape the code-path rule beside it already uses: a value with a digit or any other
-    // character after the prefix is a passphrase and is redacted.
+    // the shape the code-path rule beside it already uses: a value with a digit, a `$` inside a
+    // name or any other character after the prefix is a passphrase and is redacted, and so is a
+    // chain after a root in another case (`Self.`, `THIS.`).
     func testPasswordValueStartingWithCodePrefixIsRedacted() {
         let tails = [Self.assemble("is.my.pass" + Self.m + "w0rd"), Self.assemble("Tr0ub4" + Self.m + "dor!3"),
-                     Self.assemble("hunter" + Self.m + "2!")]
+                     Self.assemble("hunter" + Self.m + "2!"), Self.assemble("Pa$$" + Self.m + "word")]
+        var values: [String] = []
         for prefix in ["this", "self", "config", "env", "settings", "secrets", "vars", "inputs", "Config"] {
-            for tail in tails {
-                let value = "\(prefix).\(tail)"
-                XCTAssertEqual(Redactor().redact("password = \"\(value)\"").text, "password = \"[SECRET]\"", value)
-                XCTAssertEqual(Redactor().redact("secret: \(value)").text, "secret: [SECRET]", value)
-            }
+            values += tails.map { "\(prefix).\($0)" }
+        }
+        let wordsOnly = Self.assemble("Correct" + Self.m + "HorseBattery")
+        values += ["Self", "This", "SELF", "Env"].map { "\($0).\(wordsOnly)" }
+        for value in values {
+            XCTAssertEqual(Redactor().redact("password = \"\(value)\"").text, "password = \"[SECRET]\"", value)
+            XCTAssertEqual(Redactor().redact("secret: \(value)").text, "secret: [SECRET]", value)
+        }
+    }
+
+    // Gap 2c, open (CHE-491): a passphrase that is a digit-free, symbol-free chain of words after
+    // a code root reads exactly like code (`this.is.my.password` next to `this.config.apiKey`),
+    // so the veto keeps it. Control: the same words with one digit are redacted.
+    func testWordOnlyChainAfterCodeRootIsAKnownMiss() {
+        let words = Self.assemble("this.is.my.pass" + Self.m + "word")
+        let control = Self.assemble("this.is.my.pass" + Self.m + "w0rd")
+        XCTAssertEqual(Redactor().redact("password = \(control)").text, "password = [SECRET]")
+        XCTExpectFailure("CHE-491 gap 2c: a word-only chain after a code root is kept", strict: true) {
+            XCTAssertEqual(Redactor().redact("password = \(words)").text, "password = [SECRET]")
         }
     }
 
     // CHE-491 control: a value that reads the secret from code is still kept, for every prefix,
-    // with `?.` optional chaining, `$` names and a digit-free dotted chain of words (a passphrase
-    // with no digit and no symbol reads exactly like a code path, so it stays a known miss).
+    // with `?.` optional chaining and a name that opens with `$`.
     func testCodeReferenceValuesAreKept() {
         for value in ["this.apiKey", "self._token", "config.db.password", "env.DB_PASSWORD", "settings.SECRET_KEY",
                       "secrets.NPM_TOKEN", "vars.deployToken", "inputs.github_token", "this.config?.apiKey",
-                      "this.$store.token", "Config.Password", "this.is.my.password",
+                      "this.$store.token", "Config.Password", "Settings.apiKey",
                       "process.env.API_KEY2", "os.environ.get", "env[\"DB_PASS_2\"]", "import.meta.env.KEY"] {
             XCTAssertEqual(Redactor().redact("password = \(value)").text, "password = \(value)", value)
         }
