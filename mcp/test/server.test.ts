@@ -1,4 +1,4 @@
-import { test, before } from "node:test";
+import { test, before, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
 import fs from "node:fs";
@@ -8,6 +8,10 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createServer, newestFiles } from "../src/server.js";
 import { SESSION_ID } from "../src/args.js";
+import { forgetRejectedFlags } from "../src/run.js";
+
+// Tests flip one fake binary between old and new; the server remembers rejections (CHE-286).
+beforeEach(() => forgetRejectedFlags());
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // dist/test/server.test.js -> ../../test/fake-bin holds the fake binary (tests run from dist/).

@@ -1,8 +1,8 @@
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import type { Readable } from "node:stream";
-import { mkdtempSync, rmSync } from "node:fs";
+import { accessSync, constants, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { ALL_RULES, NO_TEXT_FILES, SESSION, VIA } from "./args.js";
 
 export interface RunResult { code: number; stdout: string; stderr: string; }
@@ -21,7 +21,14 @@ const INSTALL = "Install it: brew install all-caps-dev/tap/cheapshot";
  *  on a non-zero exit; the caller reads `code`. Throws only when the binary cannot be found. Any other
  *  spawn failure (EACCES, a signal) resolves with code 1 and the failure message appended to stderr. */
 export async function runCheapshot(args: string[], timeoutMs: number = RUN_TIMEOUT_MS, graceMs: number = KILL_GRACE_MS): Promise<RunResult> {
+  // CHE-286: a flag this binary already rejected in this server process is dropped up front, so
+  // an old binary costs one spawn per read, not two (four for a PDF: probe plus read). The memory
+  // is keyed on the binary file itself (binaryIdentity), so a brew upgrade mid-session, which
+  // swaps the file, starts over with every flag.
+  const identity = binaryIdentity();
+  const known = identity === undefined ? undefined : rejectedFlags.get(identity);
   let current = args;
+  for (const flag of known ?? []) if (current.includes(flag)) current = dropFlag(current, flag);
   let run = await runOnce(current, timeoutMs, graceMs);
   // An older binary rejects a flag it does not know with exactly "cheapshot: unknown option <flag>"
   // and exit 2. For the flags in DROPPABLE that is safe to answer by running the same read once
@@ -31,20 +38,57 @@ export async function runCheapshot(args: string[], timeoutMs: number = RUN_TIMEO
     const lines = run.stderr.split("\n");
     const flag = DROPPABLE.find((f) => current.includes(f) && lines.includes(unknownOptionLine(f)));
     if (flag === undefined) break;
+    if (identity !== undefined) {
+      const set = rejectedFlags.get(identity) ?? new Set<string>();
+      set.add(flag);
+      rejectedFlags.set(identity, set);
+    }
     current = dropFlag(current, flag);
     run = await runOnce(current, timeoutMs, graceMs);
   }
-  // Dropping --no-text-files rests on the binary having no text reader. A build that has the reader
-  // but not the flag (or a later rename) would break that, so check the shape too: after that drop,
-  // any result in the --text shape fails the whole run, and its stdout (the file's text) is dropped.
-  if (args.includes(NO_TEXT_FILES) && !current.includes(NO_TEXT_FILES)) {
+  // A read that asked for --no-text-files must never return a file's text, whether the binary took
+  // the flag or it was dropped (CHE-328). Dropping it rests on the binary having no text reader; a
+  // build that has the reader but not the flag (or a later rename) would break that, and a binary
+  // that takes the flag but ignores it would too. Any result in the --text shape fails the whole
+  // run, and its stdout (the file's text) is dropped. The check is a JSON parse of output the
+  // server parses anyway, so it runs on every such read.
+  if (args.includes(NO_TEXT_FILES)) {
     const files = textShapedFiles(run.stdout);
     if (files.length > 0) {
-      const lines = files.map((f) => `cheapshot: ${f} came back as a text file; this binary does not take ${NO_TEXT_FILES}, so the result was refused. Update cheapshot.`);
+      const why = current.includes(NO_TEXT_FILES)
+        ? `the read passed ${NO_TEXT_FILES}, so the result was refused`
+        : `this binary does not take ${NO_TEXT_FILES}, so the result was refused. Update cheapshot.`;
+      const lines = files.map((f) => `cheapshot: ${f} came back as a text file; ${why}`);
       return { code: 1, stdout: "", stderr: appendLine(run.stderr, lines.join("\n")) };
     }
   }
   return run;
+}
+
+/** Flags each binary file rejected as unknown, by binaryIdentity (CHE-286). Lives as long as the
+ *  server process; nothing is written to disk. */
+const rejectedFlags = new Map<string, Set<string>>();
+
+/** Forgets every rejected flag. For tests, which flip one fake binary between old and new. */
+export function forgetRejectedFlags(): void { rejectedFlags.clear(); }
+
+/** The binary runOnce will start (CHEAPSHOT_BIN, else the first executable cheapshot on PATH),
+ *  named by its resolved path plus the file's device, inode, size and change times. A brew upgrade
+ *  replaces the file, so the identity changes and remembered rejections no longer apply. Undefined
+ *  when the binary cannot be found or read: then nothing is remembered or skipped, as before. */
+export function binaryIdentity(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const bin = env.CHEAPSHOT_BIN && env.CHEAPSHOT_BIN.length > 0 ? env.CHEAPSHOT_BIN : "cheapshot";
+  const candidates = bin.includes("/") ? [resolve(bin)]
+    : (env.PATH ?? "").split(delimiter).filter((d) => d.length > 0).map((d) => resolve(d, bin));
+  for (const file of candidates) {
+    try {
+      const st = statSync(file);   // follows a symlink, so a brew relink to a new keg changes it
+      if (!st.isFile()) continue;
+      accessSync(file, constants.X_OK);
+      return `${file}\0${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
+    } catch { /* not this one */ }
+  }
+  return undefined;
 }
 
 /** The files whose result in a --json payload has the --text shape: not an error entry, not a PDF
@@ -67,8 +111,8 @@ export function textShapedFiles(stdout: string): string[] {
  *    only the array form of rules.json, which adds rules, and skips a version 2 file with a
  *    warning), so every built-in still runs.
  *  - --no-text-files (before the CS-13 text lane): such a binary has no text reader, so a text
- *    name already goes to the image decoder. runCheapshot still checks the result shape after
- *    dropping it (textShapedFiles), so a build that breaks this assumption fails closed.
+ *    name already goes to the image decoder. runCheapshot checks the result shape of every read
+ *    that asked for the flag (textShapedFiles), so a build that breaks this assumption fails closed.
  *  - --via (before CHE-94): the tag only labels the ledger line; without it the read is the same
  *    and the line simply has no via, which the ledger counts as real savings (CHE-271). Its value
  *    is dropped with it (see dropFlag).
