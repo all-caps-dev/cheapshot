@@ -52,8 +52,10 @@ public enum ImageLoader {
     /// ``decodeFile(path:)`` for `cheapshot mask` (CHE-802): refuses a PDF by its bytes, whatever
     /// its name says. ImageIO sniffs the contents, so a PDF renamed to `shot.png`, hardlinked under
     /// an image name, or reached through a link to an extensionless file is `.pdf` here. The type
-    /// is read from the same source that is decoded, so the check and the decode see one open of
-    /// the file, not two that a swap could fall between. Known limit: ImageIO types a PDF only when
+    /// is read from the same CGImageSource that is decoded, not from a second open of the path.
+    /// ImageIO may read the file lazily, so this does not promise both steps saw the same bytes; a
+    /// swap in between leaves no image or the image that was decoded, and either is safe to mask
+    /// or refuse. Known limit: ImageIO types a PDF only when
     /// its `%PDF-` header is at the start; one with bytes in front is typed nil and comes back
     /// `.unreadable` (no image), so it is still refused, as "cannot read image".
     public static func decodeFileRefusingPDF(path: String) -> FileDecode {

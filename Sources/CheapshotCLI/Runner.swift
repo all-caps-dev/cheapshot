@@ -556,7 +556,7 @@ public enum CLI {
         do {
             // The read path's decode (CHE-65), so mask reads the pixels a plain read would. A PDF
             // with no `.pdf` name anywhere (renamed, hardlinked, or a link to an extensionless
-            // file) is refused by its bytes, on the same open the decode uses (CHE-802).
+            // file) is refused by its bytes, from the image source the decode uses (CHE-802).
             switch ImageLoader.decodeFileRefusingPDF(path: path) {
             case .pdf: return .failure(notPDF)
             case .unreadable: return .failure(MaskFailure(message: "cannot read image \(path)"))
