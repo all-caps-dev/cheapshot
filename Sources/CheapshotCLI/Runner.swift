@@ -627,7 +627,7 @@ public enum CLI {
             try? FileManager.default.removeItem(at: dest)
             return fail("could not allow the masked copy; removed \(dest.path)")
         }
-        writeTerminalTicket(original: path, copy: dest.path, io: io)
+        writeTerminalTicket(original: path, copy: dest.path, rulesIgnoredKeys: opts.rulesMark?.ignoredKeys.count, io: io)
 
         let redacted = result.boxes.filter { $0.reason == .redacted }.count
         let low = result.boxes.count - redacted
@@ -653,7 +653,8 @@ public enum CLI {
     /// `allow` uses) gets a one-time ticket for the copy too, with no session, so a view hook can
     /// show it once. An agent's shell is not a foreground terminal and gets none. Off with
     /// CHEAPSHOT_NO_PIXELS=1. A ticket that cannot be written never fails the mask: stderr only.
-    static func writeTerminalTicket(original: String, copy: String, io: CLIIO) {
+    /// rulesIgnoredKeys (CHE-821) goes on the ticket, so the redeem's `masked` line keeps the mark.
+    static func writeTerminalTicket(original: String, copy: String, rulesIgnoredKeys: Int? = nil, io: CLIIO) {
         guard io.isInteractive, io.environment[PixelsPrompt.offSwitch] != "1" else { return }
         do {
             // The original as given: the store resolves it against the cwd with PixelsPaths, the
@@ -661,7 +662,7 @@ public enum CLI {
             // run NSString.standardizingPath, which drops a leading /private, so a ticket for
             // /private/tmp/x.png would never match a redeem of that same path.
             try PixelsTicketStore(environment: io.environment, home: io.home)
-                .write(original: original, copy: copy)
+                .write(original: original, copy: copy, rulesIgnoredKeys: rulesIgnoredKeys)
         } catch {
             io.err("cheapshot: mask: no #pixels ticket was written (\(PromptPixels.describe(error))); the masked copy is still allowed\n")
         }

@@ -174,6 +174,14 @@ a code fence cheapshot adds or a PDF page break, or keys on a fence line, every
 line of that image or PDF keeps its number, box and confidence and shows
 `[REDACTED]` as the text; `text` and the counts are not affected.
 
+Text files, stdin and PDF text reach your rules with `\n` line ends: CRLF
+(Windows) and a lone CR (classic Mac OS) are turned into `\n` first, and the
+redacted output uses `\n` too. So write `\n` in a multi-line rule, such as
+`creds-begin\n[0-9a-f]{20}`, and it matches a file saved on Windows. `\r?\n`
+still works. A pattern that requires `\r` no longer matches on those reads.
+`--raw` text-file and stdin output keeps the line ends as read; a `--raw` PDF
+read lists a CRLF page's lines one by one, as for any page.
+
 The Claude Code hook and the MCP server never pass `--rules`, so the binary
 reads `$CHEAPSHOT_RULES`, else `rules.json` next to the ledger; see
 [Custom rules in Claude Code](/cheapshot/claude-code/#custom-rules).
