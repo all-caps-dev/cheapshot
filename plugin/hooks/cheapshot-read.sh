@@ -910,7 +910,7 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$tmp/cheapshot-allow.XXXXXX"); then
   now=$(date +%s)
   hit=0
   fresh=""
-  spent_copy=""
+  spent_copies=""
   stale=0
   tab=$(printf '\t')
   # Delete an allow copy whose entry is used up or expired. Only a file inside our own
@@ -948,8 +948,11 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$tmp/cheapshot-allow.XXXXXX"); then
         fi
         # The allow copy has done its job (or was tampered with): the fresh copy is what is read.
         # Deleted once the rewrite has removed its entry, so a failed rewrite does not leave an
-        # entry whose copy is gone (CHE-799 review).
-        spent_copy="$copy"
+        # entry whose copy is gone (CHE-799 review). Every used-up copy is kept, one per line
+        # (the binary refuses control characters in paths), so a tampered entry before the one
+        # honoured does not leave its copy behind (CHE-799 re-land review).
+        [ -n "$copy" ] && spent_copies="$spent_copies$copy
+"
         continue
       fi
       # A plain (hashless) entry is honoured for a PDF only. The current binary always writes a
@@ -967,7 +970,7 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$tmp/cheapshot-allow.XXXXXX"); then
   # An allow is answered only once the spent entry is gone from the file. If the rewrite fails,
   # the fresh copy is removed and the Read gets the normal redacted handling.
   if mv "$keep" "$allow" 2>/dev/null; then
-    [ -n "$spent_copy" ] && drop_copy "$spent_copy"
+    printf '%s' "$spent_copies" | while IFS= read -r c; do [ -n "$c" ] && drop_copy "$c"; done
   else
     rm -f "$keep"
     [ -n "$fresh" ] && rm -rf "${fresh%/*}"

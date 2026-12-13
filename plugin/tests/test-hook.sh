@@ -343,6 +343,14 @@ ls -d "$TMPDIR"/cheapshot-read.* >/dev/null 2>&1 && [ "$(ls -d "$TMPDIR"/cheapsh
 printf '%s\t%s\t%s\t%s\n' "$((now + 200))" "$orig" "$csum" "$TMPDIR/nope.png" > "$TMPDIR/cheapshot-allow"
 dec=$(input "$orig" | run_hook 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision')
 [ "$dec" = deny ] && pass "image allow: a missing copy is denied" || fail "image allow: missing copy ($dec)"
+# Two entries for one file, the first one's copy changed: both entries are used up and both
+# copies deleted, not only the honoured one's (CHE-799 re-land review).
+c1="$TMPDIR/cheapshot-allowed/IMG_0001-allowed-1.png"; printf 'tampered' > "$c1"
+printf 'stripped-pixels' > "$c"
+printf '%s\t%s\t%s\t%s\n%s\t%s\t%s\t%s\n' "$((now + 200))" "$orig" "$csum" "$c1" "$((now + 200))" "$orig" "$csum" "$c" > "$TMPDIR/cheapshot-allow"
+dec=$(input "$orig" | run_hook 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision')
+[ "$dec" = allow ] && pass "image allow: the second entry is honoured after a changed first copy" || fail "image allow: two entries ($dec)"
+[ ! -e "$c1" ] && [ ! -e "$c" ] && pass "image allow: every used-up copy is deleted, not only the last" || fail "image allow: copies left: $(ls "$TMPDIR/cheapshot-allowed")"
 # An expired entry's copy is deleted; a forged entry cannot delete a file outside cheapshot-allowed.
 printf 'stripped-pixels' > "$c"; printf 'keep-me' > "$TMPDIR/precious.png"
 printf '%s\t%s\t%s\t%s\n%s\t%s\t%s\t%s\n' "$((now - 10))" "$orig" "$csum" "$c" "$((now - 10))" "$orig" "$csum" "$TMPDIR/precious.png" > "$TMPDIR/cheapshot-allow"
