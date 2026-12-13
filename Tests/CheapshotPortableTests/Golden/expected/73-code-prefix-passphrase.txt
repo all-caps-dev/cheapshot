@@ -1,0 +1,6 @@
+password = "[SECRET]"
+secret: [SECRET]
+DB_PASSWORD=[SECRET]
+password = this.config?.apiKey
+token: env.DB_PASSWORD
+secret = secrets.NPM_TOKEN

@@ -1,0 +1,6 @@
+password = "this.is.my.pass⟦⟧w0rd"
+secret: self.Tr0ub4⟦⟧dor!3
+DB_PASSWORD=config.hunter⟦⟧2!
+password = this.config?.apiKey
+token: env.DB_PASSWORD
+secret = secrets.NPM_TOKEN

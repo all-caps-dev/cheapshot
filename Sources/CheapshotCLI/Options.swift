@@ -549,13 +549,18 @@ public struct RulesMark: Equatable {
             for name in partial.keys.sorted() { line += "; \(name) is partial (\(partial[name]!))" }
             parts.append(line)
         }
-        if !ignoredKeys.isEmpty {
-            let one = ignoredKeys.count == 1
-            let keys = ignoredKeys.map { "\"" + $0.unicodeScalars.map { $0.escaped(asASCII: true) }.joined() + "\"" }
-                .joined(separator: ", ")
-            parts.append("custom rules may be missing: rules file key\(one ? "" : "s") \(keys) \(one ? "was" : "were") ignored, so nothing under \(one ? "it" : "them") is loaded")
-        }
+        if let keys = ignoredKeysNotice { parts.append(keys) }
         return "cheapshot: " + parts.joined(separator: "; ") + "\n"
+    }
+
+    /// The ignored-key part of ``notice``, nil when no key was ignored. Also the `#pixels`
+    /// notice's line (CHE-821), so both say it the same way.
+    var ignoredKeysNotice: String? {
+        guard !ignoredKeys.isEmpty else { return nil }
+        let one = ignoredKeys.count == 1
+        let keys = ignoredKeys.map { "\"" + $0.unicodeScalars.map { $0.escaped(asASCII: true) }.joined() + "\"" }
+            .joined(separator: ", ")
+        return "custom rules may be missing: rules file key\(one ? "" : "s") \(keys) \(one ? "was" : "were") ignored, so nothing under \(one ? "it" : "them") is loaded"
     }
 
     /// Puts the mark on a ledger line: `rules_off` when a built-in rule was off, and
