@@ -1,7 +1,8 @@
 // Swift. The per-request Vision deadline (CHE-135): `VisionGate` driven with stub bodies, and the
 // OCR error policies around it. No committed test here starts a Vision request: only test 7 makes
-// a Vision type, and it goes through a gate that refuses to start one. The whole-read budget that
-// caps all the requests of one read together is in ReadBudgetTests.
+// a Vision type, and it goes through a gate that refuses to start one (two abandons in a row,
+// CHE-815). The whole-read budget that caps all the requests of one read together is in
+// ReadBudgetTests.
 import XCTest
 import CoreGraphics
 import Vision
@@ -28,13 +29,18 @@ final class VisionGateTests: XCTestCase {
         return f
     }
 
-    /// Leaves `gate` with one stuck request: a body that ignores cancel, abandoned after a 0.2 s
-    /// grace. Returns the semaphore that lets that body finish; the caller signals it (in a defer).
+    /// Leaves `gate` with one more stuck request: a body that ignores cancel, abandoned after a
+    /// 0.2 s grace. Returns the semaphore that lets that body finish; the caller signals it (in a
+    /// defer). Called again on the same gate it adds one more (CHE-815).
     func makeStuck(_ gate: VisionGate, file: StaticString = #filePath, line: UInt = #line) -> DispatchSemaphore {
         let release = DispatchSemaphore(value: 0)
+        let before = gate.stuck
         XCTAssertThrowsError(try gate.run(deadline: 0.2, grace: 0.2, cancel: {}, { release.wait(); return 0 }),
-                             file: file, line: line)
-        XCTAssertEqual(gate.stuck, 1, "the abandoned request should count as stuck", file: file, line: line)
+                             file: file, line: line) { error in
+            XCTAssertTrue((error as? OCR.Failure)?.message.contains("did not stop when cancelled") ?? false,
+                          "the request should have run and been abandoned, not refused: \(error)", file: file, line: line)
+        }
+        XCTAssertEqual(gate.stuck, before + 1, "the abandoned request should count as stuck", file: file, line: line)
         return release
     }
 
@@ -108,22 +114,178 @@ final class VisionGateTests: XCTestCase {
     }
 
     // 5
-    func testNoNewRequestStartsWhileOneIsStuck() throws {
+    /// CHE-815: one abandoned request no longer stops the gate. On the mini's CI runners one
+    /// TextRecognition request now and then went silent and never returned before the test process
+    /// ended, and the old latch failed every later read in that process (51 to 69 tests from one
+    /// stall). Each request gets its own thread and handler, so the next one is tried.
+    func testOneAbandonedRequestDoesNotRefuseTheNext() throws {
         let gate = VisionGate()
         let release = makeStuck(gate)
         defer { release.signal() }
+        XCTAssertFalse(gate.refusing, "one abandoned request is not a wedged Vision")
+        let ran = Counter()
+        XCTAssertEqual(try gate.run(deadline: 5, cancel: {}) { () -> Int in ran.bump(); return 1 }, 1)
+        XCTAssertEqual(ran.value, 1, "the next request starts while the abandoned one is still out")
+        XCTAssertEqual(gate.stuck, 1, "the abandoned thread is still counted until it returns")
+        release.signal()
+        XCTAssertTrue(waitUntilUnstuck(gate))
+    }
+
+    // 5b
+    /// CHE-815: Vision is taken as wedged when `VisionGate.wedgeRun` (2) requests in a row were
+    /// abandoned. The gate then refuses at once, starts nothing, and the refusal is a timeout
+    /// failure with the wording the Read hook matches ("an earlier request never returned").
+    func testAbandonsInARowRefuseAtOnce() throws {
+        XCTAssertEqual(VisionGate.wedgeRun, 2)
+        let gate = VisionGate()
+        let first = makeStuck(gate)
+        defer { first.signal() }
+        let second = makeStuck(gate)
+        defer { second.signal() }
+        XCTAssertTrue(gate.refusing)
         let ran = Counter()
         let t0 = Date()
         XCTAssertThrowsError(try gate.run(deadline: 10, cancel: {}) { () -> Int in ran.bump(); return 1 }) { error in
             guard let f = failure(error) else { return }
-            XCTAssertTrue(f.timedOut)
-            XCTAssertTrue(f.message.contains("never returned"), f.message)
+            XCTAssertTrue(f.timedOut, "a refusal is a timeout, so the hook denies the read")
+            XCTAssertFalse(f.outOfBudget)
+            XCTAssertTrue(f.message.hasPrefix("vision: an earlier request never returned, so no new one was started"), f.message)
         }
-        XCTAssertLessThan(seconds(since: t0), 2, "a stuck gate must refuse at once, not wait its deadline")
-        XCTAssertEqual(ran.value, 0, "no new request starts while one is stuck")
-        release.signal()
+        XCTAssertLessThan(seconds(since: t0), 2, "a refusing gate must refuse at once, not wait its deadline")
+        XCTAssertEqual(ran.value, 0, "no new request starts while Vision looks wedged")
+    }
+
+    // 5c
+    /// CHE-815: an answer in time between two abandons breaks the run, so the gate still accepts.
+    func testAnAnswerInTimeResetsTheRunOfAbandons() throws {
+        let gate = VisionGate()
+        let first = makeStuck(gate)
+        defer { first.signal() }
+        XCTAssertEqual(try gate.run(deadline: 5, cancel: {}) { 2 }, 2)
+        let second = makeStuck(gate)
+        defer { second.signal() }
+        XCTAssertEqual(gate.stuck, 2)
+        XCTAssertFalse(gate.refusing, "the answer in between reset the run of abandons")
+        XCTAssertEqual(try gate.run(deadline: 5, cancel: {}) { 3 }, 3)
+    }
+
+    // 5c2
+    /// CHE-815: an answer that is the body's own error counts as an answer in time too: Vision came
+    /// back, so it breaks the run between two abandons.
+    func testAnErrorInTimeResetsTheRunOfAbandons() throws {
+        let gate = VisionGate()
+        let first = makeStuck(gate)
+        defer { first.signal() }
+        XCTAssertThrowsError(try gate.run(deadline: 5, cancel: {}) { () throws -> Int in throw StubError() }) { error in
+            XCTAssertEqual(error as? StubError, StubError())
+        }
+        let second = makeStuck(gate)
+        defer { second.signal() }
+        XCTAssertEqual(gate.stuck, 2)
+        XCTAssertFalse(gate.refusing, "the error in time between the two abandons reset the run")
+    }
+
+    // 5c3
+    /// CHE-815: a request that stops when cancelled (late, inside the grace) is not an answer in
+    /// time, so it neither breaks nor extends a run: abandon, late stop, abandon still refuses.
+    /// Fails closed on purpose (PR #313 bot review).
+    func testALateStopNeitherBreaksNorExtendsTheRunOfAbandons() throws {
+        let gate = VisionGate()
+        let first = makeStuck(gate)
+        defer { first.signal() }
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        XCTAssertThrowsError(try gate.run(deadline: 0.2, grace: 2, cancel: { release.signal() }) { () -> Int in
+            release.wait(); return 7
+        }) { error in
+            guard let f = failure(error) else { return }
+            XCTAssertTrue(f.timedOut)
+            XCTAssertTrue(f.message.contains("the request stopped when cancelled"), f.message)
+        }
+        XCTAssertEqual(gate.stuck, 1, "the late stop is not stuck")
+        XCTAssertFalse(gate.refusing, "one abandon, and the late stop did not extend the run")
+        let second = makeStuck(gate)
+        defer { second.signal() }
+        XCTAssertTrue(gate.refusing, "the late stop did not break the run, so two abandons refuse")
+    }
+
+    // 5d
+    /// CHE-815: however the abandons are spread out, at most `VisionGate.stuckCap` (4) abandoned
+    /// threads may be alive at once, so one process (a batch, a video, an app built on
+    /// CheapshotCore) cannot leak one thread per wedge without limit. When one of them returns, the gate accepts again.
+    func testTheCapOnLiveAbandonedThreadsRefuses() throws {
+        XCTAssertEqual(VisionGate.stuckCap, 4)
+        let gate = VisionGate()
+        var releases: [DispatchSemaphore] = []
+        defer { releases.forEach { $0.signal() } }
+        for i in 0..<VisionGate.stuckCap {
+            releases.append(makeStuck(gate))
+            if i < VisionGate.stuckCap - 1 {
+                XCTAssertFalse(gate.refusing, "under the cap with \(i + 1) abandoned")
+                XCTAssertEqual(try gate.run(deadline: 5, cancel: {}) { 1 }, 1)   // breaks the run each time
+            }
+        }
+        XCTAssertEqual(gate.stuck, VisionGate.stuckCap)
+        XCTAssertTrue(gate.refusing)
+        let ran = Counter()
+        XCTAssertThrowsError(try gate.run(deadline: 10, cancel: {}) { () -> Int in ran.bump(); return 1 }) { error in
+            guard let f = failure(error) else { return }
+            XCTAssertTrue(f.timedOut)
+            XCTAssertTrue(f.message.hasPrefix("vision: an earlier request never returned, so no new one was started"), f.message)
+        }
+        XCTAssertEqual(ran.value, 0)
+        releases[0].signal()
+        let t0 = Date()
+        while gate.stuck >= VisionGate.stuckCap && seconds(since: t0) < 5 { Thread.sleep(forTimeInterval: 0.02) }
+        XCTAssertEqual(gate.stuck, VisionGate.stuckCap - 1, "the returned request lowers the live count")
+        XCTAssertFalse(gate.refusing)
+        XCTAssertEqual(try gate.run(deadline: 5, cancel: {}) { 4 }, 4, "under the cap again, the gate accepts")
+    }
+
+    // 5e
+    /// CHE-815: a gate refusing after abandons in a row accepts again once every abandoned request
+    /// has returned.
+    func testAbandonedRequestsThatReturnLetTheGateAcceptAgain() throws {
+        let gate = VisionGate()
+        let first = makeStuck(gate)
+        defer { first.signal() }
+        let second = makeStuck(gate)
+        defer { second.signal() }
+        XCTAssertTrue(gate.refusing)
+        first.signal()
+        let t0 = Date()
+        while gate.stuck > 1 && seconds(since: t0) < 5 { Thread.sleep(forTimeInterval: 0.02) }
+        XCTAssertEqual(gate.stuck, 1)
+        XCTAssertTrue(gate.refusing, "one of the run is still out, so Vision still looks wedged")
+        second.signal()
         XCTAssertTrue(waitUntilUnstuck(gate))
-        XCTAssertEqual(try gate.run(deadline: 5, cancel: {}) { 3 }, 3, "once the stuck request returns, the gate works again")
+        XCTAssertFalse(gate.refusing)
+        XCTAssertEqual(try gate.run(deadline: 5, cancel: {}) { 3 }, 3, "once the abandoned requests return, the gate works again")
+    }
+
+    // 5f
+    /// CHE-815 review: a run of abandons is over once its own requests have all returned, even
+    /// while an older abandoned request from before the run is still out. Without that, the run
+    /// stayed at 2 with nothing left to reset it (a refusing gate starts nothing), and the gate
+    /// refused for the rest of the process.
+    func testARunEndsWhenItsOwnRequestsReturnWhileAnOlderOneIsStillOut() throws {
+        let gate = VisionGate()
+        let older = makeStuck(gate)                               // A: never returns in this test
+        defer { older.signal() }
+        XCTAssertEqual(try gate.run(deadline: 5, cancel: {}) { 1 }, 1)   // an answer in time: run 0
+        let b = makeStuck(gate)
+        defer { b.signal() }
+        let c = makeStuck(gate)
+        defer { c.signal() }
+        XCTAssertEqual(gate.stuck, 3)
+        XCTAssertTrue(gate.refusing, "B and C in a row: Vision looks wedged")
+        b.signal()
+        c.signal()
+        let t0 = Date()
+        while gate.stuck > 1 && seconds(since: t0) < 5 { Thread.sleep(forTimeInterval: 0.02) }
+        XCTAssertEqual(gate.stuck, 1, "only A is still out")
+        XCTAssertFalse(gate.refusing, "the run of B and C ended when both returned; A alone does not refuse")
+        XCTAssertEqual(try gate.run(deadline: 5, cancel: {}) { 2 }, 2, "the gate starts requests again")
     }
 
     // 6
@@ -138,10 +300,13 @@ final class VisionGateTests: XCTestCase {
     }
 
     // 7
-    func testPerformFailsAtOnceThroughAStuckGate() throws {
+    func testPerformFailsAtOnceThroughARefusingGate() throws {
         let gate = VisionGate()
         let release = makeStuck(gate)
         defer { release.signal() }
+        let second = makeStuck(gate)      // two in a row: the gate refuses (CHE-815)
+        defer { second.signal() }
+        XCTAssertTrue(gate.refusing, "this test must never start a real Vision request")
         let ctx = try XCTUnwrap(CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 0,
                                           space: CGColorSpaceCreateDeviceRGB(),
                                           bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
@@ -152,6 +317,7 @@ final class VisionGateTests: XCTestCase {
         }
         XCTAssertLessThan(seconds(since: t0), 2)
         release.signal()
+        second.signal()
         XCTAssertTrue(waitUntilUnstuck(gate))
     }
 

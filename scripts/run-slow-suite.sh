@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs one slow suite for a test-slow-* job (or windows-cookie-fuzz) in ci.yml (CHE-226) and fails unless at least
+# Runs one slow suite for a test-slow-* job in ci.yml (or windows-cookie-fuzz in windows-weekly.yml) (CHE-226) and fails unless at least
 # <floor> of its tests ran, skipped tests not counted: swift test exits 0 when its filter matches
 # nothing, so a suite that is renamed, moved or compiled out would otherwise pass green with no
 # tests. With no floor given, it is read from scripts/test-floors/slow/<Suite> (CHE-389), the file

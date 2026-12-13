@@ -115,9 +115,11 @@ public enum Pipeline {
     /// or the constant. `.raw` returns the lines unchanged.
     package static func redactLines(_ lines: [RenderedLine], with redaction: Redaction) -> [RenderedLine] {
         guard redaction.isRedacting else { return lines }
-        // Split on the Character "\n", the way PDFSource.textLines splits a page: a "\r\n" is one
-        // Character there and stays inside its line. Foundation's components(separatedBy:) would
-        // split inside it, so every page with CRLF text would be withheld for no reason.
+        // Split on the Character "\n": a "\r\n" is one Character and stays inside its line.
+        // PDFSource.textLines split a page that way too before CHE-806, so a PDF line could hold
+        // "\r\n"; it now ends a line at CRLF and lone CR, and no line it makes holds one. The split
+        // and the CR guards stay as a backstop for lines from anywhere else. Foundation's
+        // components(separatedBy:) would split inside a "\r\n", so such a line would be withheld.
         let raw = lines.map(\.text).joined(separator: "\n")
         // The raw lines must split back one part per line first (CHE-202): a line holding "\n"
         // adds a part and a line ending in CR joins the LF after it, so the two can cancel out and
@@ -222,11 +224,12 @@ public enum Pipeline {
         return out
     }
 
-    /// `text` split on the Character "\n", the way `PDFSource.textLines` splits a page: a "\r\n"
-    /// is one Character and stays inside its line.
     /// True when a line's text ends in CR, which would join the LF written after it.
     static func endsInCR(_ lines: [RenderedLine]) -> Bool { lines.contains { $0.text.unicodeScalars.last == "\r" } }
 
+    /// `text` split on the Character "\n": a "\r\n" is one Character and stays inside its line.
+    /// `PDFSource.textLines` split a page the same way before CHE-806, so a PDF line could hold
+    /// "\r\n"; it no longer can, and this split and the CR guards stay as a backstop.
     static func textLines(_ text: String) -> [String] {
         text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
     }
@@ -265,18 +268,25 @@ public enum Pipeline {
         public var redacted: Bool
     }
 
-    /// Redacts plain text. One trailing newline is dropped first, so text read from a file or a
-    /// pipe ends where its last line ends. Inline `data:image/...;base64,...` URIs are stripped to
-    /// `[IMAGE]` before redaction (CHE-809) so embedded image blobs never flood output or trigger
-    /// false-positive token hits.
+    /// Redacts plain text. CRLF and lone CR line ends are turned into LF first (`LineEnds.lf`,
+    /// CHE-806): the redactor treats CR as an ordinary character, so a custom rule written with a
+    /// bare `\n` never matched a file saved on Windows. The output therefore uses LF. Then one
+    /// trailing newline is dropped, so text read from a file or a pipe ends where its last line
+    /// ends (a trailing CRLF counts, since it is an LF by then). Inline
+    /// `data:image/...;base64,...` URIs are stripped to `[IMAGE]` before redaction (CHE-809) so
+    /// embedded image blobs never flood output or trigger false-positive token hits.
     ///
     /// `markup` names the source format of a file whose name says it is RTF, HTML or XML
     /// (``markupFormat(ofPath:)``). Its decoded views are redacted too, and a view that holds a
     /// secret the source hid behind an escape or markup replaces the output
     /// (`Redactor.redactMarkup(_:format:)`, CHE-254). With nothing hidden the output is the
-    /// source, redacted, as for any text. `.raw` reads stay verbatim either way.
+    /// source, redacted, as for any text. `.raw` reads stay verbatim either way, line ends
+    /// included.
     public static func readText(_ raw: String, redaction: Redaction, markup: MarkupDecode.Format? = nil) -> TextRead {
-        let trimmed = raw.hasSuffix("\n") ? String(raw.dropLast()) : raw
+        // Line ends first, so the trim below and every rule see LF only. Normalising after the
+        // redaction would bring the CHE-806 leak back.
+        let lf = redaction.isRedacting ? LineEnds.lf(raw) : raw
+        let trimmed = lf.hasSuffix("\n") ? String(lf.dropLast()) : lf
         let input = redaction.isRedacting ? DataURIStrip.stripBase64Images(trimmed) : trimmed
         let (text, report): (String, RedactionReport)
         if let markup, case .redact(let redactor) = redaction {
@@ -295,7 +305,7 @@ public enum Pipeline {
         /// ``kind(ofPath:)`` found no content type it reads and the image decoder could not open
         /// the file either (``read(path:redaction:minConfidence:pages:forceOCR:)``).
         case unknownType
-        /// A text-typed file that is neither UTF-8 nor UTF-16 with a byte order mark.
+        /// A text-typed file that is neither NUL-free UTF-8 nor UTF-16 with a byte order mark.
         case unreadableText
         /// A text-typed file bigger than ``Pipeline/textFileLimit``. `bytes` is the size from the
         /// file's attributes, refused before any read; nil when only the bounded read found it
@@ -856,7 +866,7 @@ public enum Pipeline {
                                     minConfidence: minConfidence, forceOCR: forceOCR, redaction: redaction))
         case .text:
             // An image saved under a text name (shot.txt) has always read by its bytes in the CLI,
-            // so bytes that are neither UTF-8 nor BOM-marked UTF-16 go to the image decoder before
+            // so bytes that are neither NUL-free UTF-8 nor BOM-marked UTF-16 go to the image decoder before
             // the read gives up. Both readers redact; the text error stands when the decoder
             // cannot open them either.
             do { return .text(try readTextFile(path: path, redaction: redaction)) }
@@ -882,7 +892,8 @@ public enum Pipeline {
     /// ``ReadError/textTooLarge(bytes:)`` when it is over ``textFileLimit``. UTF-8 is the
     /// default; a file that opens with a UTF-16 byte order mark (FF FE little-endian, FE FF
     /// big-endian, as Windows tools write) is decoded as UTF-16 (CHE-255). UTF-16 with no mark is
-    /// not guessed at. The CLI's --text lane decodes a file the same way, through
+    /// not guessed at: unmarked bytes holding any NUL are refused, since unmarked UTF-16 reads as
+    /// UTF-8 with NULs between its letters, which no rule matches (CHE-480). The CLI's --text lane decodes a file the same way, through
     /// ``decodeText(_:)``, and has no size cap.
     public static func readTextFile(path: String, redaction: Redaction) throws -> TextRead {
         // Open first and judge that descriptor: a stat-then-open by path let a path swapped to a
@@ -983,7 +994,7 @@ public enum Pipeline {
     }
 
     /// UTF-16 when the bytes open with a mark and the rest is well-formed 16-bit units, otherwise
-    /// UTF-8. Nil when neither fits.
+    /// NUL-free UTF-8. Unmarked UTF-16 can otherwise look like UTF-8 with embedded NULs.
     public static func decodeText(_ data: Data) -> String? {
         // A UTF-32LE mark (FF FE 00 00) opens with the UTF-16LE one; read as UTF-16 it would be
         // NUL-interleaved text that redaction patterns cannot match, so it is refused.
@@ -1010,6 +1021,7 @@ public enum Pipeline {
                 }
             }
         }
+        guard !data.contains(0) else { return nil }
         return String(data: data, encoding: .utf8)
     }
 
