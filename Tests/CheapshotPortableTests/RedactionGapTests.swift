@@ -82,7 +82,7 @@ final class RedactionGapTests: XCTestCase {
 
     // Gap 2b, fixed (CHE-491): a password VALUE that starts with `this.`, `self.`, `config.`,
     // `env.`, `settings.`, `secrets.`, `vars.` or `inputs.` was kept whole by the code-reference
-    // veto in Validators.secretValue, so `password = "this.is.my.passw0rd"` reached the model.
+    // veto in Validators.secretValue, so a `password = "this.is.my.<passphrase>"` line reached the model.
     // The veto now holds only for a digit-free identifier chain (`this.apiKey`, `env.DB_PASSWORD`),
     // the shape the code-path rule beside it already uses: a value with a digit, a `$` inside a
     // name or any other character after the prefix is a passphrase and is redacted, and so is a
@@ -140,13 +140,16 @@ final class RedactionGapTests: XCTestCase {
         XCTAssertEqual(Redactor().redact("f(password=\(Self.assemble(value)))").text, "f(password=[SECRET]")
         XCTAssertEqual(Redactor().redact("password = \(Self.assemble(value))(").text, "password = [SECRET]")
         // Neon review: the same object-literal shape with a passphrase in it is redacted, and so
-        // is an array value (`secrets: [this.items]` is redacted too, as on main: the value
-        // starts with `[`, so no code root opens it).
-        for line in ["{token: \(Self.assemble(value))}", "secrets: [\(Self.assemble(value))]"] {
-            let out = Redactor().redact(line).text
-            XCTAssertFalse(out.contains(Self.assemble(value)), "\(line) -> \(out)")
-            XCTAssertTrue(out.contains("[SECRET]"), "\(line) -> \(out)")
-        }
+        // is an array value. Pinned whole (Fable review), so a partial leak fails.
+        XCTAssertEqual(Redactor().redact("{token: \(Self.assemble(value))}").text, "{token: [SECRET]")
+        XCTAssertEqual(Redactor().redact("secrets: [\(Self.assemble(value))]").text, "secrets: [SECRET]")
+        // `secrets: [this.items]` is redacted too, as on main: the value starts with `[`, so no
+        // code root opens it. Over-redaction, so it stays fail closed; pinned so a change shows.
+        XCTAssertEqual(Redactor().redact("secrets: [this.items]").text, "secrets: [SECRET]")
+        // Fable review: the root first and a `]` closer after it, so the chain's closer class is
+        // what keeps the code reference and redacts the passphrase.
+        XCTAssertEqual(Redactor().redact("x[token=this.items]").text, "x[token=this.items]")
+        XCTAssertEqual(Redactor().redact("x[token=\(Self.assemble(value))]").text, "x[token=[SECRET]")
     }
 
     // Gap 3, closed as intended behaviour (product decision, 2026-11-28): the
