@@ -55,7 +55,8 @@ notafolder="$tmp/file-parent/notafolder"
 printf 'not a directory\n' > "$notafolder"
 # A T3 root whose providers/codex and providers/antigravity cannot be listed.
 locked="$tmp/locked"
-mkdir -p "$locked/providers/codex/cdx-1/shadow" "$locked/providers/antigravity/agy-1"
+mkdir -p "$locked/providers/codex/cdx-1/shadow" "$locked/providers/antigravity/agy-1/config"
+printf '{}\n' > "$locked/providers/antigravity/agy-1/config/plugins.json"
 
 # check_run <shell> <label> <fixture> <want-exit> [helper args...]
 # Runs the helper, checks the exit status and that the fixture is byte-identical.
@@ -192,6 +193,25 @@ for sh_bin in sh dash; do
     done
   fi
   chmod 755 "$locked/providers/codex" "$locked/providers/antigravity"
+
+  # An unreadable instance folder, or agy's config/ under it, fails the same way instead of
+  # giving "would write" over an existing plugins.json or "not created yet" for an existing
+  # shadow home (bot review fix).
+  for lk in codex/cdx-1 antigravity/agy-1 antigravity/agy-1/config; do
+    chmod 000 "$locked/providers/$lk"
+    if [ -r "$locked/providers/$lk" ]; then
+      echo "skip: $sh_bin: unreadable $lk (running as root)"
+    else
+      case $lk in codex/*) h=codex ;; *) h=agy ;; esac
+      check_run "$sh_bin" "$sh_bin: unreadable $lk" "$locked" 1 --host "$h" --t3-home "$locked"
+      if [ "$(cat "$tmp/err")" = "cannot read $locked/providers/$lk: check its permissions" ]; then
+        ok "$sh_bin: unreadable $lk: error on stderr"
+      else
+        bad "$sh_bin: unreadable $lk: want one error line on stderr"
+      fi
+    fi
+    chmod 755 "$locked/providers/$lk"
+  done
 
   # T3's default Codex instance has no providers folder, so an empty root still has a plan
   # (Opus review fix: the old helper exited 1 here on a real T3 home).

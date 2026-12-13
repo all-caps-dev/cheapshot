@@ -77,8 +77,10 @@ while [ "$t3home" != "/" ] && [ "${t3home%/}" != "$t3home" ]; do
 done
 t3root=${t3home%/}
 
-# check_readable <dir>: an existing provider folder that cannot be listed would look
-# empty to the glob below, so fail on it instead of printing a short plan.
+# check_readable <dir>: an existing provider, instance or config folder that cannot be listed
+# would look empty or missing to the tests below, so fail on it instead of printing a wrong plan
+# (bot review fix: an unreadable <id>/ folder used to give "would write" over an existing
+# plugins.json, or "not created yet" for an existing shadow home, with exit 0).
 check_readable() {
   if [ -d "$1" ] && { [ ! -r "$1" ] || [ ! -x "$1" ]; }; then
     printf '%s\n' "cannot read $1: check its permissions" >&2
@@ -100,6 +102,8 @@ case "$host" in
       for d in "$base"/*/; do
         [ -d "$d" ] || continue
         found=1
+        check_readable "${d%/}"
+        check_readable "${d%/}/config"
         file="${d%/}/config/plugins.json"
         if [ -f "$file" ]; then
           printf '%s\n' "agy: would extend $file with entries [{\"path\": \"~/.gemini/config/plugins\"}]"
@@ -125,6 +129,7 @@ case "$host" in
         id=${id##*/}
         # A folder named codex is the default instance, already covered above.
         [ "$id" = "codex" ] && continue
+        check_readable "${d%/}"
         if [ -d "${d}shadow" ]; then
           printf '%s\n' "codex: instance $id runs with CODEX_HOME=${d}shadow, an auth overlay over the shared home; whether config is read there waits on CHE-797"
         else
