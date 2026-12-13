@@ -60,6 +60,9 @@ fresh() {
   # New TMPDIR per case so the allowlist never leaks between cases.
   T=$(mktemp -d "$ROOT/case.XXXXXX")
   export TMPDIR="$T"
+  export CHEAPSHOT_HOME="$T/home"
+  G="$CHEAPSHOT_HOME/grants"
+  mkdir -m 700 "$CHEAPSHOT_HOME" "$G" || exit 1
   export FAKE_LOG="$T/argv.log"
   : > "$FAKE_LOG"
 }
@@ -90,9 +93,9 @@ check_contract() {
   n=$(printf '%s' "$o" | jq -s 'length' 2>/dev/null) || n=bad
   if [ "$n" != 1 ]; then fail "$1: stdout is not exactly one JSON value: $o"; return; fi
   # The reply goes by stdin: a long one passed with --argjson would hit Linux's 128 KiB cap.
-  v=$(printf '%s' "$o" | jq -c --arg tmp "$TMPDIR" --argjson top "$top_keys" --argjson hso "$hso_keys" \
+  contract_verdict=$(printf '%s' "$o" | jq -c --arg tmp "$TMPDIR" --argjson top "$top_keys" --argjson hso "$hso_keys" \
         '{o: ., tmp: $tmp, top: $top, hso: $hso}' | jq -r "$contract" 2>&1)
-  [ "$v" = ok ] && pass "$1: reply meets the Codex contract" || fail "$1: contract: $v :: $o"
+  [ "$contract_verdict" = ok ] && pass "$1: reply meets the Codex contract" || fail "$1: contract: $contract_verdict :: $o"
 }
 dec() { printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty'; }
 reason() { printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty'; }
@@ -132,7 +135,7 @@ case "$(reason)" in *"$line") pass "png: reason ends with the savings line" ;; *
 has_msg "png" "cheapshot: Done: read as text. 1018 image tokens -> 37 text tokens. To show the agent the pixels, run in a terminal: cheapshot allow '/tmp/shot.png'"
 has_msg "png" "cheapshot mask '/tmp/shot.png'"
 case "$e" in *"cheapshot allow '/tmp/shot.png'"*) pass "png: user line on stderr" ;; *) fail "png: user line on stderr: $e" ;; esac
-grep -qx -- '--via read_hook --all-rules --session s1 --json --stats /tmp/shot.png' "$FAKE_LOG" \
+grep -qx -- '--via read_hook --all-rules --session s1 --no-text-files --json --stats /tmp/shot.png' "$FAKE_LOG" \
   && pass "png: binary called with --via read_hook --all-rules --session --json --stats" || fail "png argv: $(cat "$FAKE_LOG")"
 grep -q -- '--note-passthrough' "$FAKE_LOG" && fail "png: a deny is not recorded as a pass" || pass "png: no pass-through recorded"
 
@@ -231,7 +234,7 @@ has_msg "relative path" "cheapshot allow '/work/dir/shots/a.png'"
 fresh
 printf '{"session_id":"s1","cwd":"/work","tool_name":"view_image","tool_input":{"path":"-dash.png"}}' > "$TMPDIR/in"; run
 check_contract "dash path"; has_reason "dash path" "hello world"
-grep -qx -- '--via read_hook --all-rules --session s1 --json --stats -- /work/-dash.png' "$FAKE_LOG" && pass "dash path: -- before the path" || fail "dash path argv: $(cat "$FAKE_LOG")"
+grep -qx -- '--via read_hook --all-rules --session s1 --no-text-files --json --stats -- /work/-dash.png' "$FAKE_LOG" && pass "dash path: -- before the path" || fail "dash path argv: $(cat "$FAKE_LOG")"
 has_msg "dash path" "cheapshot allow '/work/-dash.png'"
 fresh
 printf '{"session_id":"s1","cwd":"/work","tool_name":"view_image","tool_input":{"path":"-dash.png"}}' > "$TMPDIR/in"; run FAKE_EXIT=2 FAKE_STDERR='cheapshot: unknown option --' 
@@ -303,8 +306,8 @@ grep -qvx unset "$TMPDIR/env" && fail "CHEAPSHOT_READ_BUDGET reached the binary:
 
 # 12. Older binaries: unknown flags are dropped one at a time; the read still works.
 fresh
-input /tmp/shot.png > "$TMPDIR/in"; run FAKE_OLD=1 FAKE_NOSESSION=1 FAKE_NOVIA=1 
-check_contract "old binary"; has_reason "old binary" "hello world"
+input /tmp/shot.png > "$TMPDIR/in"; run FAKE_OLD=1 FAKE_NOSESSION=1 FAKE_NOVIA=1 FAKE_NOTEXT=1
+check_contract "old binary"; has_reason "old binary" "could not verify an image-only read"
 tail -n 1 "$FAKE_LOG" | grep -qx -- '--json --stats /tmp/shot.png' && pass "old binary: every unknown flag dropped" || fail "old binary argv: $(cat "$FAKE_LOG")"
 fresh
 printf '{"session_id":"-h","cwd":"/tmp","tool_name":"view_image","tool_input":{"path":"/tmp/shot.png"}}' > "$TMPDIR/in"; run
@@ -337,10 +340,11 @@ fresh
 input /tmp/s.png > "$TMPDIR/in"; run FAKE_RAW="$flagged" 
 check_contract "retried read"; has_reason "retried read" "partial line"; has_reason "retried read" "some lines may be missing"
 has_msg "retried read" "Read as text, with gaps"
-pdfshape='{"version":"0.7.0","results":[{"file":"/tmp/s.png","text":"x","source":{"pages":2},"image_tokens":9,"text_tokens":1}],"image_tokens":9,"text_tokens":1}'
+pdfshape='{"version":"0.7.0","results":[{"file":"/tmp/s.png","text":"pdf-result-marker","source":{"pages":2},"image_tokens":9,"text_tokens":1}],"image_tokens":9,"text_tokens":1}'
 fresh
 input /tmp/s.png > "$TMPDIR/in"; run FAKE_RAW="$pdfshape" 
-check_contract "PDF-shaped result on an image name"; has_reason "PDF-shaped result on an image name" "some lines may be missing"
+check_contract "PDF-shaped result on an image name"; denied "PDF-shaped result on an image name"
+case "$o" in *pdf-result-marker*) fail "PDF result text disclosed" ;; *) pass "PDF result text withheld" ;; esac
 
 # 14. A long text arrives whole in the reason (no argument limit on the way).
 fresh
@@ -361,7 +365,7 @@ now=$(date +%s)
 fresh
 mkdir -m 700 "$TMPDIR/cheapshot-allowed"
 printf 'stripped pixels' > "$TMPDIR/cheapshot-allowed/shot.png"
-printf '%s\t%s\t%s\t%s\n' "$((now + 200))" /tmp/shot.png "$(sha "$TMPDIR/cheapshot-allowed/shot.png")" "$TMPDIR/cheapshot-allowed/shot.png" > "$TMPDIR/cheapshot-allow"
+printf '%s\t%s\t%s\t%s\n' "$((now + 200))" /tmp/shot.png "$(sha "$TMPDIR/cheapshot-allowed/shot.png")" "$TMPDIR/cheapshot-allowed/shot.png" > "$G/allow"
 input /tmp/shot.png ',"detail":"original"' > "$TMPDIR/in"; run
 check_contract "image allow"
 [ "$(dec)" = allow ] && pass "image allow: allowed" || fail "image allow: $o"
@@ -370,9 +374,9 @@ case "$cp_path" in "$TMPDIR"/cheapshot-read.*/shot.png) pass "image allow: path 
 [ -f "$cp_path" ] && [ "$(cat "$cp_path")" = "stripped pixels" ] && pass "image allow: the copy holds the stripped bytes" || fail "image allow: copy content"
 [ "$(mode "$cp_path")" = 600 ] && [ "$(mode "$(dirname "$cp_path")")" = 700 ] && pass "image allow: copy 0600 in a 0700 folder" || fail "image allow: modes $(mode "$cp_path") $(mode "$(dirname "$cp_path")")"
 [ "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.updatedInput.detail')" = original ] && pass "image allow: detail kept" || fail "image allow: detail lost: $o"
-[ ! -s "$TMPDIR/cheapshot-allow" ] && pass "image allow: entry used up" || fail "image allow: entry left: $(cat "$TMPDIR/cheapshot-allow")"
+[ ! -s "$G/allow" ] && pass "image allow: entry used up" || fail "image allow: entry left: $(cat "$G/allow")"
 [ ! -e "$TMPDIR/cheapshot-allowed/shot.png" ] && pass "image allow: allow copy deleted" || fail "image allow: allow copy left"
-grep -qx -- '--note-passthrough allow' "$FAKE_LOG" && pass "image allow: recorded" || fail "image allow: not recorded: $(cat "$FAKE_LOG")"
+grep -qx -- '--note-passthrough allow --session s1' "$FAKE_LOG" && pass "image allow: recorded" || fail "image allow: not recorded: $(cat "$FAKE_LOG")"
 grep -q -- '--json' "$FAKE_LOG" && fail "image allow: OCR ran" || pass "image allow: no OCR run"
 # Used once: the next call is read as text again.
 input /tmp/shot.png > "$TMPDIR/in"; run
@@ -381,7 +385,7 @@ check_contract "image allow, second call"; has_reason "image allow, second call"
 # 15b. A mask entry (three fields: the masked copy and its hash), on a 0.6.1 binary.
 fresh
 printf 'masked pixels' > "$TMPDIR/masked.png"
-printf '%s\t%s\t%s\n' "$((now + 200))" "$TMPDIR/masked.png" "$(sha "$TMPDIR/masked.png")" > "$TMPDIR/cheapshot-allow"
+printf '%s\t%s\t%s\n' "$((now + 200))" "$TMPDIR/masked.png" "$(sha "$TMPDIR/masked.png")" > "$G/allow"
 input "$TMPDIR/masked.png" > "$TMPDIR/in"; run
 check_contract "mask entry"
 [ "$(dec)" = allow ] && pass "mask entry: allowed" || fail "mask entry: $o"
@@ -392,29 +396,29 @@ case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.updatedInput.path')" in "$
 for v in 0.6.0 0.6.1-dev garbage; do
   fresh
   printf 'masked pixels' > "$TMPDIR/masked.png"
-  printf '%s\t%s\t%s\n' "$((now + 200))" "$TMPDIR/masked.png" "$(sha "$TMPDIR/masked.png")" > "$TMPDIR/cheapshot-allow"
+  printf '%s\t%s\t%s\n' "$((now + 200))" "$TMPDIR/masked.png" "$(sha "$TMPDIR/masked.png")" > "$G/allow"
   input "$TMPDIR/masked.png" > "$TMPDIR/in"; run FAKE_VERSION=$v 
   check_contract "mask entry, binary $v"; denied "mask entry, binary $v"
   has_msg "mask entry, binary $v" "mask entry for this file was not honoured"
-  [ ! -s "$TMPDIR/cheapshot-allow" ] && pass "mask entry, binary $v: used up" || fail "mask entry, binary $v: left"
+  [ ! -s "$G/allow" ] && pass "mask entry, binary $v: used up" || fail "mask entry, binary $v: left"
 done
 
 # 15d. A plain (hashless) entry is stale: used up, and the image is read as text.
 fresh
-printf '%s\t%s\n' "$((now + 200))" /tmp/shot.png > "$TMPDIR/cheapshot-allow"
+printf '%s\t%s\n' "$((now + 200))" /tmp/shot.png > "$G/allow"
 input /tmp/shot.png > "$TMPDIR/in"; run
 check_contract "plain entry"; denied "plain entry"; has_reason "plain entry" "hello world"
 has_msg "plain entry" "was not honoured"
-[ ! -s "$TMPDIR/cheapshot-allow" ] && pass "plain entry: used up" || fail "plain entry: left"
+[ ! -s "$G/allow" ] && pass "plain entry: used up" || fail "plain entry: left"
 
 # 15e. A tampered copy (hash mismatch) is refused and used up.
 fresh
 mkdir -m 700 "$TMPDIR/cheapshot-allowed"
 printf 'tampered' > "$TMPDIR/cheapshot-allowed/shot.png"
-printf '%s\t%s\t%s\t%s\n' "$((now + 200))" /tmp/shot.png "0000000000000000000000000000000000000000000000000000000000000000" "$TMPDIR/cheapshot-allowed/shot.png" > "$TMPDIR/cheapshot-allow"
+printf '%s\t%s\t%s\t%s\n' "$((now + 200))" /tmp/shot.png "0000000000000000000000000000000000000000000000000000000000000000" "$TMPDIR/cheapshot-allowed/shot.png" > "$G/allow"
 input /tmp/shot.png > "$TMPDIR/in"; run
 check_contract "tampered copy"; denied "tampered copy"; has_reason "tampered copy" "hello world"
-[ ! -s "$TMPDIR/cheapshot-allow" ] && pass "tampered copy: used up" || fail "tampered copy: left"
+[ ! -s "$G/allow" ] && pass "tampered copy: used up" || fail "tampered copy: left"
 ls -d "$TMPDIR"/cheapshot-read.* >/dev/null 2>&1 && fail "tampered copy: a fresh copy was left behind" || pass "tampered copy: no copy left"
 
 # 15f. A symlinked copy is refused.
@@ -422,7 +426,7 @@ fresh
 mkdir -m 700 "$TMPDIR/cheapshot-allowed"
 printf 'real' > "$TMPDIR/real.png"
 ln -s "$TMPDIR/real.png" "$TMPDIR/cheapshot-allowed/shot.png"
-printf '%s\t%s\t%s\t%s\n' "$((now + 200))" /tmp/shot.png "$(sha "$TMPDIR/real.png")" "$TMPDIR/cheapshot-allowed/shot.png" > "$TMPDIR/cheapshot-allow"
+printf '%s\t%s\t%s\t%s\n' "$((now + 200))" /tmp/shot.png "$(sha "$TMPDIR/real.png")" "$TMPDIR/cheapshot-allowed/shot.png" > "$G/allow"
 input /tmp/shot.png > "$TMPDIR/in"; run
 check_contract "symlinked copy"; denied "symlinked copy"
 
@@ -431,17 +435,17 @@ fresh
 mkdir -m 700 "$TMPDIR/cheapshot-allowed"
 printf 'old' > "$TMPDIR/cheapshot-allowed/shot.png"
 { printf '%s\t%s\t%s\t%s\n' "$((now - 10))" /tmp/shot.png "$(sha "$TMPDIR/cheapshot-allowed/shot.png")" "$TMPDIR/cheapshot-allowed/shot.png"
-  printf '%s\t%s\t%s\n' "$((now + 200))" /tmp/other.png abc; } > "$TMPDIR/cheapshot-allow"
+  printf '%s\t%s\t%s\n' "$((now + 200))" /tmp/other.png abc; } > "$G/allow"
 input /tmp/shot.png > "$TMPDIR/in"; run
 check_contract "expired entry"; denied "expired entry"
 [ ! -e "$TMPDIR/cheapshot-allowed/shot.png" ] && pass "expired entry: copy deleted" || fail "expired entry: copy left"
-grep -q '/tmp/other.png' "$TMPDIR/cheapshot-allow" && ! grep -q '/tmp/shot.png' "$TMPDIR/cheapshot-allow" \
-  && pass "expired entry: dropped, live entry kept" || fail "expired entry: allow file $(cat "$TMPDIR/cheapshot-allow")"
+grep -q '/tmp/other.png' "$G/allow" && ! grep -q '/tmp/shot.png' "$G/allow" \
+  && pass "expired entry: dropped, live entry kept" || fail "expired entry: allow file $(cat "$G/allow")"
 
 # 15h. A relative path matches its absolute entry (resolved against .cwd).
 fresh
 printf 'masked pixels' > "$TMPDIR/m.png"
-printf '%s\t%s\t%s\n' "$((now + 200))" "$TMPDIR/m.png" "$(sha "$TMPDIR/m.png")" > "$TMPDIR/cheapshot-allow"
+printf '%s\t%s\t%s\n' "$((now + 200))" "$TMPDIR/m.png" "$(sha "$TMPDIR/m.png")" > "$G/allow"
 printf '{"session_id":"s1","cwd":"%s","tool_name":"view_image","tool_input":{"path":"m.png"}}' "$TMPDIR" > "$TMPDIR/in"; run
 check_contract "relative path, absolute entry"
 [ "$(dec)" = allow ] && pass "relative path, absolute entry: allowed" || fail "relative path, absolute entry: $o"
@@ -449,7 +453,7 @@ check_contract "relative path, absolute entry"
 # 15i. An entry spelled with /private matches the path without it (macOS /tmp is /private/tmp).
 fresh
 printf 'masked pixels' > "$TMPDIR/m.png"
-printf '%s\t%s\t%s\n' "$((now + 200))" "/private$TMPDIR/m.png" "$(sha "$TMPDIR/m.png")" > "$TMPDIR/cheapshot-allow"
+printf '%s\t%s\t%s\n' "$((now + 200))" "/private$TMPDIR/m.png" "$(sha "$TMPDIR/m.png")" > "$G/allow"
 input "$TMPDIR/m.png" > "$TMPDIR/in"; run
 check_contract "/private entry"
 [ "$(dec)" = allow ] && pass "/private entry: allowed" || fail "/private entry: $o"
@@ -457,40 +461,47 @@ check_contract "/private entry"
 # 15j. A call for another file leaves the allow file as it was (no rewrite to race with).
 fresh
 printf 'masked pixels' > "$TMPDIR/m.png"
-printf '%s\t%s\t%s\n' "$((now + 200))" "$TMPDIR/m.png" "$(sha "$TMPDIR/m.png")" > "$TMPDIR/cheapshot-allow"
-before=$(ls -i "$TMPDIR/cheapshot-allow")
+printf '%s\t%s\t%s\n' "$((now + 200))" "$TMPDIR/m.png" "$(sha "$TMPDIR/m.png")" > "$G/allow"
+before=$(ls -i "$G/allow")
 input /tmp/other.png > "$TMPDIR/in"; run
 check_contract "unrelated call"; denied "unrelated call"
-[ "$(ls -i "$TMPDIR/cheapshot-allow")" = "$before" ] && pass "unrelated call: allow file not rewritten" || fail "unrelated call: allow file rewritten"
-[ ! -e "$TMPDIR/cheapshot-allow.lock" ] && pass "unrelated call: lock released" || fail "unrelated call: lock left"
+[ "$(ls -i "$G/allow")" = "$before" ] && pass "unrelated call: allow file not rewritten" || fail "unrelated call: allow file rewritten"
+[ ! -e "$G/allow.lock" ] && pass "unrelated call: lock released" || fail "unrelated call: lock left"
 
 # 15k. While another hook holds the lock, the entry is not spent and the image is read as text.
 fresh
 printf 'masked pixels' > "$TMPDIR/m.png"
-printf '%s\t%s\t%s\n' "$((now + 200))" "$TMPDIR/m.png" "$(sha "$TMPDIR/m.png")" > "$TMPDIR/cheapshot-allow"
-mkdir "$TMPDIR/cheapshot-allow.lock"
-input "$TMPDIR/m.png" > "$TMPDIR/in"; run
+printf '%s\t%s\t%s\n' "$((now + 200))" "$TMPDIR/m.png" "$(sha "$TMPDIR/m.png")" > "$G/allow"
+mkdir "$G/allow.lock"
+: > "$G/allow.lock/owner"
+input "$TMPDIR/m.png" > "$TMPDIR/in"
+started=$(date +%s)
+run
+elapsed=$(( $(date +%s) - started ))
+[ "$elapsed" -ge 5 ] && [ "$elapsed" -le 15 ] && pass "busy wait: $elapsed s" || fail "busy wait: $elapsed s"
+has_msg "busy grant" "allow file was busy"
+case "$(reason)" in *busy*) fail "busy note in model reason" ;; *) pass "busy note user-only" ;; esac
 check_contract "lock held"; denied "lock held"
-grep -q "$TMPDIR/m.png" "$TMPDIR/cheapshot-allow" && pass "lock held: entry not spent" || fail "lock held: entry spent"
-[ -d "$TMPDIR/cheapshot-allow.lock" ] && pass "lock held: other hook's lock left alone" || fail "lock held: lock removed"
+grep -q "$TMPDIR/m.png" "$G/allow" && pass "lock held: entry not spent" || fail "lock held: entry spent"
+[ -d "$G/allow.lock" ] && pass "lock held: other hook's lock left alone" || fail "lock held: lock removed"
 
 # 15k2. A lock older than 3 minutes (a killed hook) is cleared; a 2-minute-old one (a holder still
 # in its 90 s version check plus the read) is not. touch -t takes local time, so TZ=UTC on both.
 lock_aged() {
   then_s=$(( $(date +%s) - $1 ))
   ts=$(date -u -r "$then_s" +%Y%m%d%H%M.%S 2>/dev/null || date -u -d "@$then_s" +%Y%m%d%H%M.%S)
-  mkdir "$TMPDIR/cheapshot-allow.lock" && TZ=UTC touch -t "$ts" "$TMPDIR/cheapshot-allow.lock"
+  mkdir "$G/allow.lock" && touch "$G/allow.lock/owner" && TZ=UTC touch -t "$ts" "$G/allow.lock"
 }
 fresh
 printf 'masked pixels' > "$TMPDIR/m.png"
-printf '%s\t%s\t%s\n' "$((now + 200))" "$TMPDIR/m.png" "$(sha "$TMPDIR/m.png")" > "$TMPDIR/cheapshot-allow"
+printf '%s\t%s\t%s\n' "$((now + 200))" "$TMPDIR/m.png" "$(sha "$TMPDIR/m.png")" > "$G/allow"
 lock_aged 120
 input "$TMPDIR/m.png" > "$TMPDIR/in"; run
 check_contract "2-minute lock"; denied "2-minute lock"
-grep -q "$TMPDIR/m.png" "$TMPDIR/cheapshot-allow" && pass "2-minute lock: entry not spent" || fail "2-minute lock: entry spent"
+grep -q "$TMPDIR/m.png" "$G/allow" && pass "2-minute lock: entry not spent" || fail "2-minute lock: entry spent"
 fresh
 printf 'masked pixels' > "$TMPDIR/m.png"
-printf '%s\t%s\t%s\n' "$((now + 200))" "$TMPDIR/m.png" "$(sha "$TMPDIR/m.png")" > "$TMPDIR/cheapshot-allow"
+printf '%s\t%s\t%s\n' "$((now + 200))" "$TMPDIR/m.png" "$(sha "$TMPDIR/m.png")" > "$G/allow"
 lock_aged 240
 input "$TMPDIR/m.png" > "$TMPDIR/in"; run
 check_contract "4-minute lock"
@@ -499,10 +510,10 @@ check_contract "4-minute lock"
 # 15l. A recorded review (review_only) spends no allow entry and writes no ledger line.
 fresh
 printf 'masked pixels' > "$TMPDIR/m.png"
-printf '%s\t%s\t%s\n' "$((now + 200))" "$TMPDIR/m.png" "$(sha "$TMPDIR/m.png")" > "$TMPDIR/cheapshot-allow"
+printf '%s\t%s\t%s\n' "$((now + 200))" "$TMPDIR/m.png" "$(sha "$TMPDIR/m.png")" > "$G/allow"
 printf '{"session_id":"s1","cwd":"/work","review_only":true,"tool_name":"view_image","tool_input":{"path":"%s"}}' "$TMPDIR/m.png" > "$TMPDIR/in"; run
 check_contract "review_only"; denied "review_only"
-grep -q "$TMPDIR/m.png" "$TMPDIR/cheapshot-allow" && pass "review_only: entry not spent" || fail "review_only: entry spent"
+grep -q "$TMPDIR/m.png" "$G/allow" && pass "review_only: entry not spent" || fail "review_only: entry spent"
 grep -q -- '--no-ledger' "$FAKE_LOG" && pass "review_only: read with --no-ledger" || fail "review_only argv: $(cat "$FAKE_LOG")"
 grep -q -- '--note-passthrough' "$FAKE_LOG" && fail "review_only: passthrough noted" || pass "review_only: no passthrough note"
 
@@ -517,6 +528,181 @@ input /tmp/shot.png > "$TMPDIR/in"
 # No env(1) in between: a Rust env (uutils, Ubuntu 26.04) reopens a closed stdout on /dev/null.
 (PATH="$fake:$PATH" "$HS" "$hook" <"$TMPDIR/in" >&- 2>/dev/null); code=$?
 [ "$code" = 2 ] && pass "closed stdout: exit 2" || fail "closed stdout: exit $code"
+
+# Grant consumption tests use a new private home for each fake-binary invocation.
+mask_fixture() {
+  m="$TMPDIR/m.png"
+  printf 'masked fixture' > "$m"
+  printf '%s\t%s\t%s\n' "$(( $(date +%s) + 300 ))" "$m" "$(sha "$m")" > "$G/allow"
+  input "$m" > "$TMPDIR/in"
+}
+for state in missing linked wrong_mode relative legacy; do
+  fresh
+  mask_fixture
+  case "$state" in
+    missing) mv "$G" "$T/held" ;;
+    linked) mv "$G" "$T/held"; ln -s "$T/held" "$G" ;;
+    wrong_mode) chmod 755 "$G" ;;
+    relative) CHEAPSHOT_HOME=relative ;;
+    legacy) mv "$G/allow" "$TMPDIR/cheapshot-allow" ;;
+  esac
+  run
+  denied "$state grant directory"; has_reason "$state grants" "hello world"
+  case "$state" in
+    missing) [ ! -e "$G" ] && pass "missing directory stays missing" || fail "created grants directory" ;;
+    linked) has_msg "linked directory" "remove it" ;;
+    wrong_mode) has_msg "wrong mode" "chmod 700" ;;
+    legacy) has_msg "legacy entry" "no longer looks" ;;
+  esac
+  case "$(reason)" in *grants*|*"no longer looks"*) fail "$state grant details in model reason" ;; esac
+done
+
+fresh
+for cwd in 'null' 'false' '""' '"relative"' '"/a\u007fb"' '"/a\nb"'; do
+  printf '{"tool_name":"view_image","tool_input":{"path":"a.png"},"cwd":%s}\n' "$cwd" > "$T/in"
+  run; denied "invalid relative-path cwd"; not_called "invalid relative-path cwd"
+done
+
+fresh
+for suffix in txt pdf; do
+  printf 'target-marker' > "$T/sample.$suffix"
+  ln -s "$T/sample.$suffix" "$T/link-$suffix.png"
+  input "$T/link-$suffix.png" > "$T/in"; run
+  denied "$suffix link"; not_called "$suffix link"
+  case "$o" in *target-marker*) fail "$suffix target text disclosed" ;; esac
+done
+printf '%%PDF-1.7\n' > "$T/document.png"
+input "$T/document.png" > "$T/in"; run
+has_reason "PDF header" "cheapshot_ocr"; not_called "PDF header"
+
+fresh
+input "$T/image.png" > "$T/in"
+for result in '[]' '[false]' '[{"text":"legacy-marker"}]'; do
+  run FAKE_RAW="{\"results\":$result}" FAKE_NOTEXT=1
+  denied "ambiguous image-only fallback"
+  case "$o" in *legacy-marker*) fail "legacy text disclosed" ;; esac
+done
+run FAKE_NOTEXT=1 FAKE_RAW='{"results":[{"ocr_status":"ok","retried":false,"text":"image-marker"}]}'
+has_reason "fallback with image OCR status" "image-marker"
+
+# Both readers share one owner claim, even with a mkdir that reports an existing
+# directory as success (the compatibility case covered by the Claude hook).
+liar="$ROOT/mkdir-compat"; mkdir "$liar"
+printf '#!/bin/sh\n"%s" "$@" 2>/dev/null\n[ -d "$1" ]\n' "$(command -v mkdir)" > "$liar/mkdir"
+chmod +x "$liar/mkdir"
+for claim in lock breaker stale_breaker; do
+  fresh; mask_fixture
+  mkdir "$G/allow.lock"; : > "$G/allow.lock/owner"
+  if [ "$claim" != lock ]; then
+    mkdir "$G/allow.lock.break"; : > "$G/allow.lock.break/owner"
+    touch -t 202001010000 "$G/allow.lock"
+    [ "$claim" != stale_breaker ] || touch -t 202001010000 "$G/allow.lock.break"
+  fi
+  run_path "$liar:$fake:$PATH"
+  if [ "$claim" = stale_breaker ]; then
+    [ "$(dec)" = allow ] && [ ! -e "$G/allow.lock.break" ] && pass "stale breaker cleared" || fail "stale breaker"
+  else
+    denied "$claim held"; [ -s "$G/allow" ] && [ -f "$G/allow.lock/owner" ] && pass "$claim owner preserved" || fail "$claim lost"
+  fi
+done
+fresh; mask_fixture
+PATH="$liar:$fake:$PATH" "$HS" "$hook" < "$T/in" > "$T/a" 2>"$T/err-a" & pid_a=$!
+PATH="$liar:$fake:$PATH" "$HS" "$hook" < "$T/in" > "$T/b" 2>"$T/err-b" & pid_b=$!
+wait "$pid_a"; wait "$pid_b"
+if jq -es 'map(.hookSpecificOutput.permissionDecision) | sort == ["allow","deny"]' "$T/a" "$T/b" >/dev/null; then
+  pass "parallel hooks consume a single grant"
+else fail "parallel grant consumption"; fi
+
+fresh; mask_fixture
+mkdir "$T/check"
+cat > "$T/check/cheapshot" <<'STUB'
+#!/bin/sh
+if [ "$1" = --version ] && [ -d "$CHEAPSHOT_HOME/grants/allow.lock" ]; then exit 1; fi
+exec "$FAKE_BINARY" "$@"
+STUB
+chmod +x "$T/check/cheapshot"
+export FAKE_BINARY="$fake/cheapshot"
+run_path "$T/check:$fake:$PATH"
+[ "$(dec)" = allow ] && [ "$(grep -cx -- '--version' "$FAKE_LOG")" = 1 ] && pass "mask version checked once before lock" || fail "mask pre-probe"
+mask_fixture; : > "$FAKE_LOG"; input "$T/unrelated.png" > "$T/in"; run
+grep -qx -- '--version' "$FAKE_LOG" && fail "unrelated version probe" || pass "unrelated entry skips version probe"
+
+# Interrupt only after the hash helper starts inside the critical section.
+fresh; mask_fixture
+mkdir "$T/slow"
+printf '#!/bin/sh\n: > "$TMPDIR/hashing"\nsleep 1\nexec "%s" "$@"\n' "$(command -v shasum)" > "$T/slow/shasum"
+chmod +x "$T/slow/shasum"
+PATH="$T/slow:$fake:$PATH" "$HS" "$hook" < "$T/in" > "$T/out" 2>"$T/err" & hp=$!
+i=0; while [ ! -e "$T/hashing" ] && [ "$i" -lt 100 ]; do sleep 0.05; i=$((i+1)); done
+if [ -e "$T/hashing" ]; then kill -TERM "$hp"; else fail "signal: lock never reached"; fi
+wait "$hp"; status=$?
+[ "$status" = 143 ] && [ ! -s "$T/out" ] && [ ! -e "$G/allow.lock" ] && pass "TERM exits 143 and releases grant lock" || fail "TERM cleanup, exit $status"
+
+# A failed rewrite allocation must release the lock before the OCR binary starts.
+fresh; mask_fixture
+mkdir "$T/no-rewrite"
+cat > "$T/no-rewrite/mktemp" <<'STUB'
+#!/bin/sh
+case "$1" in "$CHEAPSHOT_HOME"/grants/allow.XXXXXX) exit 1 ;; esac
+exec "$REAL_MKTEMP" "$@"
+STUB
+cat > "$T/no-rewrite/cheapshot" <<'STUB'
+#!/bin/sh
+[ ! -d "$CHEAPSHOT_HOME/grants/allow.lock" ] || exit 1
+exec "$FAKE_BINARY" "$@"
+STUB
+chmod +x "$T/no-rewrite/mktemp" "$T/no-rewrite/cheapshot"
+export REAL_MKTEMP; REAL_MKTEMP=$(command -v mktemp)
+run_path "$T/no-rewrite:$fake:$PATH"
+has_reason "allocation failure released lock before OCR" "hello world"
+[ -s "$G/allow" ] && pass "allocation failure preserves entry" || fail "allocation failure lost entry"
+
+for fault in write rename; do
+  fresh; mask_fixture
+  mkdir "$T/cheapshot-allowed"
+  copy="$T/cheapshot-allowed/stripped.png"
+  printf 'stripped' > "$copy"
+  { printf '0\t%s\tx\t%s\n' "$m" "$copy"
+    printf '%s\t%s\n' "$((now+300))" "$m"
+    cat "$G/allow"
+    printf '%s\t/other.png\n' "$((now+300))"; } > "$T/original"
+  cp "$T/original" "$G/allow"
+  if [ "$fault" = rename ]; then
+    command -v chflags >/dev/null || continue
+    chflags uchg "$G/allow" || { fail "immutable fixture"; continue; }
+    run; chflags nouchg "$G/allow"
+  else
+    mkdir "$T/fault"
+    cat > "$T/fault/mktemp" <<'STUB'
+#!/bin/sh
+f=$("$REAL_MKTEMP" "$@") || exit 1
+case "$f" in "$CHEAPSHOT_HOME"/grants/allow.*) chmod 400 "$f" || exit 1 ;; esac
+printf '%s\n' "$f"
+STUB
+    chmod +x "$T/fault/mktemp"; export REAL_MKTEMP; REAL_MKTEMP=$(command -v mktemp)
+    run_path "$T/fault:$fake:$PATH"
+  fi
+  denied "$fault failure"
+  if cmp -s "$T/original" "$G/allow" && [ -f "$copy" ] && [ ! -e "$G/allow.lock" ] &&
+     [ -z "$(find "$T" -name 'cheapshot-read.*' -o -name 'allow.??????')" ]; then pass "$fault failure rolls back"; else fail "$fault rollback"; fi
+  case "$(msg)" in *"not honoured"*) fail "$fault left stale note" ;; esac
+done
+
+fresh; mask_fixture
+mkdir "$T/cheapshot-allowed"
+for name in bad good; do
+  copy="$T/cheapshot-allowed/$name.png"; echo "$name" > "$copy"
+  sum=$(sha "$copy"); [ "$name" = good ] || sum=wrong
+  printf '%s\t%s\t%s\t%s\n' "$((now+300))" "$m" "$sum" "$copy"
+done > "$G/allow"
+run
+[ "$(dec)" = allow ] && [ -z "$(ls -A "$T/cheapshot-allowed")" ] && pass "both spent copies removed on commit" || fail "two spent copies"
+fresh; mask_fixture
+run FAKE_NOSESSION=1
+if [ "$(dec)" = allow ] && grep -qx -- '--note-passthrough allow --session s1' "$FAKE_LOG" && grep -qx -- '--note-passthrough allow' "$FAKE_LOG"; then pass "legacy note fallback"; else fail "legacy note fallback"; fi
+fresh; mask_fixture
+(PATH="$fake:$PATH" "$HS" "$hook" < "$T/in" >&- 2>/dev/null); code=$?
+if [ "$code" = 2 ] && ! grep -q -- '--note-passthrough' "$FAKE_LOG"; then pass "allow stdout failure skips ledger"; else fail "allow stdout failure: exit $code"; fi
 
 # 16. The hook never answers ask, and never a bare allow, anywhere in its source.
 grep -n '"ask"' "$hook" && fail "the hook source contains \"ask\"" || pass "no \"ask\" in the hook source"

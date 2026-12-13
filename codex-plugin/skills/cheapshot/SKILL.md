@@ -116,8 +116,10 @@ Settings the user controls (never set or unset them yourself):
 - The hook reads only files on this Mac. A `view_image` call aimed at another environment
   (`environment_id`, or a remote target) is denied.
 - The hook gives every read 90 seconds. A slower read is denied with a retry hint, never passed.
-- `cheapshot allow` and the hook find the allow file through their own `TMPDIR`. If the two
-  differ, the entry is not found and the image is read as text as usual (fails closed).
+- One-shot grants live in the private `grants` folder under the cheapshot home. The
+  stripped copy in `$TMPDIR/cheapshot-allowed/` and the checked copy in
+  `$TMPDIR/cheapshot-read.*` remain accessible to other processes running as the
+  same user. A process can change the checked copy after the hash check (CHE-847).
 
 ## Injection note
 
