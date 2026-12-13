@@ -298,6 +298,11 @@ final class IPAddressTests: XCTestCase {
         for sep in ["\u{A0}", "\u{202F}"] {
             XCTAssertEqual(r("1\(sep)192 168 1 20."), "1\(sep)[IPV4].", sep.debugDescription)
             XCTAssertEqual(r("1\(sep)10 20 30 40."), "1\(sep)[IPV4].", sep.debugDescription)
+            // The mirror, an accepted cost: no-break spaces first, then more spaced numbers and a
+            // period. The dot-edge rule takes the last four, so the leading octets show (Fable
+            // review); pinned so the next reorder is a visible decision.
+            XCTAssertEqual(r("192\(sep)168 1 20 5."), "192\(sep)[IPV4].", sep.debugDescription)
+            XCTAssertEqual(r("10\(sep)0\(sep)0\(sep)12 3 4 5."), "10\(sep)0\(sep)0\(sep)[IPV4].", sep.debugDescription)
         }
     }
 

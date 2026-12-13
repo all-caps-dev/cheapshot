@@ -1,19 +1,22 @@
 // Swift. Differential for CHE-727: the spaced-digit IPv4 reading against main's.
 //
 // CHE-727 lets a spaced-digit quad sit at a sentence period or after a dot, and reads a no-break
-// space (U+00A0, U+202F) between octets as a separator. It adds a last IPV4 rule with that open
-// quad and has the spaced IPV6 rule's late hits (CHE-724) read it. This file runs the builtins as
+// space (U+00A0, U+202F) between octets as a separator. It adds two IPV4 rules after main's quad
+// (a dot-edge quad, then the open quad), so three spaced IPV4 rules run, and has the spaced IPV6
+// rule's late hits (CHE-724) read the open quad. This file runs the builtins as
 // main had them (main's quad pattern, kept below as a constant, in both places) against the live
 // builtins over the golden cases, a grid of spaced quads between every edge character, and seeded
 // mixed lines, and asserts that the live output hides everything main's output hid. Zero losses
 // are allowed, and each run must widen some lines, so it cannot pass by testing nothing.
 //
-// The check is the one testSpacedQuadLateHitsNeverShowWhatTheyHid uses: the live output's
-// literal text, in order, must match main's output with each live token standing for one or more
-// characters. Sound only when the input holds no token shape (`[NAME]`); lines that do are
-// skipped and counted. Synthetic addresses only: RFC 1918, documentation (RFC 5737) and link-local
-// ranges, plus 100 102 55 50 from the shared CGNAT space (100.64.0.0/10, RFC 6598), and shapes
-// that are no one's address (1 2 3 4, a netmask, a viewBox).
+// The check (`hidesAtLeast`) is stricter than the one testSpacedQuadLateHitsNeverShowWhatTheyHid
+// uses: each of main's tokens is first flattened to one sentinel (U+E000), then the live output's
+// literal text, in order, must match that with each live token standing for one or more
+// characters, so a shown literal can never match inside a main token. Sound only when the input
+// holds no token shape (`[NAME]`) and no sentinel; lines that do are skipped and counted.
+// Synthetic addresses only: RFC 1918, documentation (RFC 5737) and link-local ranges, plus
+// 100 102 55 50 from the shared CGNAT space (100.64.0.0/10, RFC 6598), and shapes that are no
+// one's address (1 2 3 4, a netmask, a viewBox).
 //
 // Runtime: about 10 s on the mini (9.7 s measured 2026-12-12 for testNothingHidesLessThanMain, which
 // redacts 37,130 lines twice). It stays in scripts/test-floors/redaction/ with the other portable
@@ -123,6 +126,7 @@ final class SpacedQuadDifferentialTests: XCTestCase {
 
     /// Swift: true when `live` shows no text `main` hid: `live`'s literal pieces, in order, match
     /// `main` with each token in `live` standing for one or more characters.
+    /// Throws ``SentinelInInput`` when either string holds U+E000, the sentinel it uses.
     static func hidesAtLeast(_ live: String, _ main: String, token: NSRegularExpression) throws -> Bool {
         if live == main { return true }
         let nb = live as NSString
@@ -135,14 +139,22 @@ final class SpacedQuadDifferentialTests: XCTestCase {
         let re = try NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators])
         // Each of main's tokens becomes one private-use sentinel first, so a text run of live
         // cannot match the characters inside a token ("[IPV4]4[IPV4]" against "[IPV4]"). An
-        // input holding the sentinel already is not a case this helper can judge.
+        // input holding the sentinel already is not a case this helper can judge: it throws,
+        // so one such line fails its test instead of killing the run. Checked by scalar, since
+        // a Character compare would let U+E000 with a combining mark through.
         let sentinel = "\u{E000}"
-        precondition(!live.contains(sentinel) && !main.contains(sentinel), "input holds the sentinel")
+        if Self.holdsSentinel(live) || Self.holdsSentinel(main) { throw SentinelInInput() }
         let mainNS = main as NSString
         let flat = token.stringByReplacingMatches(in: main, range: NSRange(location: 0, length: mainNS.length),
                                                   withTemplate: sentinel)
         return re.firstMatch(in: flat, range: NSRange(location: 0, length: (flat as NSString).length)) != nil
     }
+
+    /// Swift: thrown by ``hidesAtLeast`` for a string that already holds the sentinel.
+    struct SentinelInInput: Error {}
+
+    /// True when `s` holds U+E000 as a scalar, whatever marks follow it.
+    static func holdsSentinel(_ s: String) -> Bool { s.unicodeScalars.contains("\u{E000}") }
 
     /// The swap above reached what it had to: main's list has one spaced IPV4 rule, at the end,
     /// and the live list still reads spaced quads.
@@ -182,17 +194,23 @@ final class SpacedQuadDifferentialTests: XCTestCase {
         XCTAssertTrue(try Self.hidesAtLeast("1 [IPV4]", "1 [IPV4]", token: token))
         XCTAssertTrue(try Self.hidesAtLeast("[IPV6].", "[IPV6] 0 0 1.", token: token))
         XCTAssertTrue(try Self.hidesAtLeast(".[IPV6]", ".10 0 0 [IPV6]", token: token))
+        // Reaches the sentinel path (live != main): one live token over main's text and token.
+        XCTAssertTrue(try Self.hidesAtLeast("[IPV6]", "[IPV4] : [IPV6]", token: token))
+        // Two touching live tokens over one main token read as false (fails loud, never quiet).
+        XCTAssertFalse(try Self.hidesAtLeast("[IPV4][IPV6]", "[IPV6]", token: token))
     }
 
     func testNothingHidesLessThanMain() throws {
         let live = Redactor(), main = Redactor(rules: Self.mainRules)
         let token = try NSRegularExpression(pattern: #"\[[A-Z0-9_]+\]"#)
         let generated = Self.generatedLines() + Self.seededLines(5000), golden = try Self.goldenLines()
-        var lines = 0, skipped = 0, widened = 0, losses = 0
+        var lines = 0, skipped = 0, sentinelSkipped = 0, widened = 0, losses = 0
         for s in golden + generated {
             if token.firstMatch(in: s, range: NSRange(location: 0, length: (s as NSString).length)) != nil {
                 skipped += 1; continue
             }
+            // The judge cannot read a line that holds its sentinel: hidesAtLeast would throw.
+            if Self.holdsSentinel(s) { sentinelSkipped += 1; continue }
             lines += 1
             let a = main.redact(s).text, b = live.redact(s).text
             if a != b { widened += 1 }
@@ -203,7 +221,7 @@ final class SpacedQuadDifferentialTests: XCTestCase {
                 }
             }
         }
-        print("spaced quad differential: \(lines) lines (\(golden.count) golden, \(generated.count) generated), \(skipped) skipped for a token shape, \(widened) widened, \(losses) losses")
+        print("spaced quad differential: \(lines) lines (\(golden.count) golden, \(generated.count) generated), \(skipped) skipped for a token shape, \(sentinelSkipped) skipped for the sentinel, \(widened) widened, \(losses) losses")
         XCTAssertEqual(losses, 0)
         XCTAssertGreaterThan(lines, 10_000, "the corpus went missing")
         XCTAssertGreaterThan(widened, 500, "too few lines where the live rules changed anything: the run proves nothing")
