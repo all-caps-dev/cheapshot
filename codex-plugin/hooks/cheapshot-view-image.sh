@@ -520,7 +520,8 @@ if [ -z "$review_only" ] && [ "$grants_ok" = 1 ] && [ -f "$allow" ] && [ ! -L "$
     echo "cheapshot: the allow file was busy, so it was not checked for $path." >&2
     # Told to the user only when an entry may be waiting for this path (a read without the lock,
     # used for this note and nothing else).
-    if /usr/bin/grep -qF -e "$rpath" "$allow" 2>/dev/null || /usr/bin/grep -qF -e "${rpath#/private}" "$allow" 2>/dev/null; then
+    if /usr/bin/grep -qF -e "$rpath" "$allow" 2>/dev/null || /usr/bin/grep -qF -e "${rpath#/private}" "$allow" 2>/dev/null \
+       || /usr/bin/grep -qF -e "$npath" "$allow" 2>/dev/null || /usr/bin/grep -qF -e "${npath#/private}" "$allow" 2>/dev/null; then
       mask_note="(The cheapshot allow file was busy with another cheapshot, so an allow or mask entry for this file was not used. It is kept: View the image again.)"
     fi
   fi
