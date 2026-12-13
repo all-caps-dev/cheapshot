@@ -327,14 +327,26 @@ public struct Redactor {
         // go back only now. Every read of the counts that decides what is masked (the ledger
         // line above, ``droppingTypedKeyTails(_:in:input:report:)`` and the take-backs in the
         // loop) has run on main's arithmetic, so this changes the report and never the text.
-        // Never below zero: a count can stay one high, never go low.
+        // Never below zero, and never an empty report where the uncorrected one had a name: the
+        // markup split views (``MarkupDecode``) read an empty report as nothing masked, so that
+        // must stay as on main. A count can stay one high, never go low.
         if correctsDeferredCounts, let back = track?.deferredTakeBacks {
-            for (name, k) in back {
-                guard let c = report.counts[name] else { continue }
-                report.counts[name] = c > k ? c - k : nil
-            }
+            report.counts = Self.correctedCounts(report.counts, owed: back)
         }
         return (text, report)
+    }
+
+    /// CHE-623: `counts` after the deferred take-backs `owed`. A name is lowered by what it is
+    /// owed and taken off when that leaves nothing. If that would leave no name at all where
+    /// `counts` had one, `counts` comes back as it is (one high, never low), so the correction
+    /// never turns a report with names into an empty one and never raises a count.
+    static func correctedCounts(_ counts: [String: Int], owed: [String: Int]) -> [String: Int] {
+        var out = counts
+        for (name, k) in owed {
+            guard let c = out[name] else { continue }
+            out[name] = c > k ? c - k : nil
+        }
+        return out.isEmpty && !counts.isEmpty ? counts : out
     }
 
     /// Swift: the early fence-free hits of the custom rules, and the late hits of a rule with a

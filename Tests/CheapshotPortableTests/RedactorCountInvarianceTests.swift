@@ -111,7 +111,8 @@ final class RedactorCountInvarianceTests: XCTestCase {
     static let perMode = 1_250
 
     /// P1 and P2: the correction never changes the text or the ledger's placed names, and it only
-    /// lowers counts, never below one (a name at zero has no key).
+    /// lowers counts: never below zero, and never an empty report where the uncorrected one had a
+    /// name (the markup split views read an empty report as nothing masked).
     func testCorrectionChangesOnlyCounts() {
         for (i, mode) in Mode.allCases.enumerated() {
             var lowered = 0
@@ -119,15 +120,32 @@ final class RedactorCountInvarianceTests: XCTestCase {
                 let on = Self.run(c, mode, corrects: true), off = Self.run(c, mode, corrects: false)
                 XCTAssertEqual(on.text, off.text, "\(mode) text: \(c.debugDescription)")
                 XCTAssertEqual(on.placed, off.placed, "\(mode) ledger: \(c.debugDescription)")
-                for (name, k) in on.counts {
+                // Walk the names without the correction too, so a name it took off is checked.
+                XCTAssertEqual(on.counts.isEmpty, off.counts.isEmpty, "\(mode) empty: \(c.debugDescription)")
+                XCTAssertTrue(Set(on.counts.keys).isSubset(of: off.counts.keys), "\(mode) names: \(c.debugDescription)")
+                for (name, k0) in off.counts {
+                    guard let k = on.counts[name] else { continue }
                     XCTAssertGreaterThan(k, 0, "\(mode) \(name): \(c.debugDescription)")
-                    XCTAssertLessThanOrEqual(k, off.counts[name] ?? 0, "\(mode) \(name): \(c.debugDescription)")
+                    XCTAssertLessThanOrEqual(k, k0, "\(mode) \(name): \(c.debugDescription)")
                 }
                 if on.counts != off.counts { lowered += 1 }
             }
             // The cases must reach the correction, or the properties above prove nothing.
             XCTAssertGreaterThan(lowered, 0, "\(mode): no case changed a count")
         }
+    }
+
+    /// The correction rule itself: lowered by what is owed, a name taken off when nothing is left,
+    /// and the counts kept as they are when every name would go (so a report with names never comes
+    /// back empty). A count already below one (CHE-860) is taken off only while another name stays.
+    func testCorrectedCountsNeverEmptyAReport() {
+        XCTAssertEqual(Redactor.correctedCounts(["BEARER": 3], owed: ["BEARER": 1]), ["BEARER": 2])
+        XCTAssertEqual(Redactor.correctedCounts(["BEARER": 2, "GITHUB_PAT": 1], owed: ["GITHUB_PAT": 1]), ["BEARER": 2])
+        XCTAssertEqual(Redactor.correctedCounts(["GITHUB_PAT": 1], owed: ["GITHUB_PAT": 1]), ["GITHUB_PAT": 1])
+        XCTAssertEqual(Redactor.correctedCounts(["A": 1, "B": 2], owed: ["A": 1, "B": 5]), ["A": 1, "B": 2])
+        XCTAssertEqual(Redactor.correctedCounts(["A": 2, "B": -1], owed: ["B": 1]), ["A": 2])
+        XCTAssertEqual(Redactor.correctedCounts(["A": 2], owed: ["C": 1]), ["A": 2])
+        XCTAssertEqual(Redactor.correctedCounts([:], owed: ["A": 1]), [:])
     }
 
     /// Swift: the `[NAME]`s in `text`, with entity and RTF spellings read as brackets.
