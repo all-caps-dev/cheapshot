@@ -38,7 +38,9 @@ final class RedactorCountInvarianceTests: XCTestCase {
         "pair(Bearer \(low)==\(tail), \(aws))",
     ]
 
-    /// Custom rules that take built-in tokens in whole (the take-back paths CHE-623 changes).
+    /// Custom rules for the wrap lines of the pool. Custom rules run before the built-ins, so these
+    /// take raw text, not built-in tokens: the custom mode reaches the CHE-623 correction through
+    /// the built-in Authorization path only. Rules placed after the built-ins are not pinned here.
     private static let wrap = [
         Rule(name: "LINE", pattern: #"(?m)^wrap: .*$"#),
         Rule(name: "HDR", pattern: #"X-Wrap: \S+"#),
@@ -136,7 +138,9 @@ final class RedactorCountInvarianceTests: XCTestCase {
     }
 
     /// P3: in plain and custom-rule text the corrected count of each name is at least the number
-    /// of `[NAME]`s the output shows beyond the ones the input already had.
+    /// of `[NAME]`s the output shows beyond the ones the input already had. This holds for tokens
+    /// printed on one line: a token printed over several lines counts once, so a fence line in the
+    /// pool would need a token-aware check here.
     func testPlainCountsNeverUnder() {
         for (i, mode) in [Mode.plain, .custom].enumerated() {
             for c in Self.cases(mode, n: Self.perMode, seed: 0x6230 + UInt64(i)) {
