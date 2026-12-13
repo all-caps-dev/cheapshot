@@ -10,9 +10,11 @@
 // budget, which stays as it is, so they warm first instead.
 //
 // `ensure()` waits for a free gate, runs `WarmUp.run()` once per process, on the warm-up's own 60 s budget
-// (`OCR.warmBudget`, built-in image only), then waits up to 120 s for any request an earlier test
-// abandoned, as OCRBandingTests' setUp does, so each test starts on a free gate. A warm-up that
-// fails is not a test failure: the tests then run and fail with their own errors.
+// (`OCR.warmBudget`, built-in image only), then waits up to 120 s while the gate refuses, as
+// OCRBandingTests' setUp does, so each test starts on a gate that takes requests. Since CHE-815 the
+// gate refuses only when Vision looks wedged (two abandoned requests in a row, or four still
+// running), not on one abandoned request, so the waits follow `VisionGate.refusing`, not `stuck`.
+// A warm-up that fails is not a test failure: the tests then run and fail with their own errors.
 //
 // After a 120 s wait times out, later setUps stop waiting while the gate stays stuck (CHE-738),
 // as CheapshotCoreTests/VisionWarmUp.swift does. Without that, one wedged request cost every later
@@ -50,11 +52,14 @@ enum VisionWarmUp {
     /// Test setUp runs on one thread, so the plain flag is safe.
     nonisolated(unsafe) private static var gaveUp = false
 
+    /// Waits while the gate refuses (CHE-815), not while any request is stuck: since CHE-815 one
+    /// abandoned request no longer stops the gate, and waiting on `stuck` would sit out 120 s on a
+    /// gate that already accepts reads.
     private static func waitForFreeGate() {
-        if VisionGate.shared.stuck == 0 { gaveUp = false; return }
+        if !VisionGate.shared.refusing { gaveUp = false; return }
         guard !gaveUp else { return }
         let t0 = Date()
-        while VisionGate.shared.stuck > 0 {
+        while VisionGate.shared.refusing {
             if Date().timeIntervalSince(t0) >= 120 { gaveUp = true; return }
             Thread.sleep(forTimeInterval: 0.5)
         }

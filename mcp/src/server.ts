@@ -1,4 +1,5 @@
-import { readFileSync, realpathSync, readdirSync, lstatSync } from "node:fs";
+import { readFileSync, realpathSync, readdirSync, lstatSync, statSync } from "node:fs";
+import { basename } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { runCheapshot } from "./run.js";
@@ -12,7 +13,8 @@ function pdfTarget(path: string): boolean {
 }
 
 /** CHE-812: the files `cheapshot --newest <dir> <count>` would read, picked the way the binary
- *  picks them (Runner.newest): names with an image or PDF extension, any case, newest
+ *  picks them (Runner.newest): names with an image or PDF extension, any case, that are a regular
+ *  file or a symlink to one (CHE-813: directories, FIFOs and dangling links are skipped), newest
  *  modification time first (of the entry itself, as FileManager reports it, so a symlink counts
  *  by its own time), at most `count`. The server picks them itself so the page probe runs on PDFs
  *  only: binary 0.7.0 refuses `--pages` when any input is an image (7d8028b), so a probe of the
@@ -28,7 +30,15 @@ export function newestFiles(dir: string, count: number): string[] {
     // Concatenate, never path.join: join folds ".." by string while readdirSync lets the kernel
     // resolve it through symlinks, and Swift's appendingPathComponent does not fold it either.
     const path = dir.endsWith("/") ? dir + name : `${dir}/${name}`;
-    try { dated.push({ path, mtime: lstatSync(path).mtimeMs }); } catch { /* gone or unreadable: the binary skips it too */ }
+    // CHE-813: only a regular file, or a symlink that points at one, is a candidate. A directory
+    // named exports.pdf/ or a dangling symlink named latest.png is not readable input, so it does
+    // not take a count slot; Runner.newest skips the same entries.
+    try {
+      const entry = lstatSync(path);
+      const target = entry.isSymbolicLink() ? statSync(path) : entry;
+      if (!target.isFile()) continue;
+      dated.push({ path, mtime: entry.mtimeMs });
+    } catch { /* gone, dangling or unreadable: the binary skips it too */ }
   }
   return dated.sort((a, b) => b.mtime - a.mtime).slice(0, count).map((d) => d.path);
 }
@@ -287,6 +297,32 @@ export function createServer(env: NodeJS.ProcessEnv = process.env): McpServer {
       // CHE-210: a floor above the 0.3 default can empty a good read, so it is not called a failure.
       const raisedFloor = input.min_confidence !== undefined && input.min_confidence > 0.3
         ? input.min_confidence : undefined;
+      // CHE-813: --pages with --newest used to reach the binary as "--pages ... --newest <dir>",
+      // and binary 0.7.0 refuses --pages when any input is an image (7d8028b). So the server picks
+      // the files itself, and pages applies only when every picked file is a PDF; otherwise the
+      // call is refused clearly instead of failing inside the binary.
+      if (input.pages !== undefined && input.newest !== undefined && !(input.paths && input.paths.length > 0)) {
+        let picked: string[];
+        try { picked = newestFiles(input.newest.dir, input.newest.count ?? 1); }
+        catch (e) { return errorResult(`cannot read directory ${input.newest.dir}: ${e instanceof Error ? e.message : String(e)}`); }
+        if (picked.length === 0) return errorResult(`no image or PDF files found in ${input.newest.dir}`);
+        const notPdf = picked.filter((path) => !pdfTarget(path));
+        if (notPdf.length > 0) {
+          // Name only the first non-PDF, by file name, plus a count, so the error stays short and
+          // does not list every full path in the folder.
+          const first = basename(notPdf[0]);
+          const which = notPdf.length === 1
+            ? `${first} is not a PDF`
+            : `${notPdf.length} of the ${picked.length} newest files are not PDFs (first: ${first})`;
+          return errorResult(`pages applies to PDF input only: in ${input.newest.dir}, ${which}. ` +
+            `Drop pages, or pass PDF paths with pages.`);
+        }
+        // A pages range skips the page-count probe, so no probe is needed here. ocrArgs can throw
+        // (a picked path that reads as an option), so it is caught like the call at the top.
+        try { args = ocrArgs({ ...input, newest: undefined, paths: picked }, gate); }
+        catch (e) { return errorResult(e instanceof Error ? e.message : String(e)); }
+        return runTool(args, true, raisedFloor);
+      }
       if (input.pages !== undefined) return runTool(args, true, raisedFloor);
       try {
         if (input.newest !== undefined && !(input.paths && input.paths.length > 0)) {
