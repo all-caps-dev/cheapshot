@@ -86,6 +86,17 @@ final class AllowLockTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: lockPath))
     }
 
+    /// A stale lock the Read hook left holds the hook's "owner" file: it is cleared too, or a killed
+    /// hook would block every allow for good.
+    func testAStaleHookLockWithItsOwnerFileIsCleared() throws {
+        try FileManager.default.createDirectory(atPath: lockPath, withIntermediateDirectories: false)
+        try Data().write(to: URL(fileURLWithPath: lockPath).appendingPathComponent("owner"))
+        let old = Date().addingTimeInterval(-(CLI.allowLockStale + 60))
+        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: lockPath)
+        XCTAssertEqual(CLI.writeAllowEntry("/a/shot.pdf", io(), lockWait: 0.3), "/a/shot.pdf")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: lockPath))
+    }
+
     /// Another process holds the break lock: it may already have replaced the stale lock with its
     /// own, so this writer leaves the lock alone and times out busy.
     func testAStaleLockIsLeftAloneWhileAnotherProcessBreaksIt() throws {

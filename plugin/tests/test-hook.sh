@@ -445,6 +445,14 @@ mkdir "$TMPDIR/cheapshot-allow.lock"; touch -t 202001010000 "$TMPDIR/cheapshot-a
 out=$(input /tmp/shot.pdf | run_hook 2>/dev/null)
 [ -z "$out" ] && pass "stale lock: cleared, the allowed PDF passes" || fail "stale lock: $out"
 [ ! -e "$TMPDIR/cheapshot-allow.lock" ] && pass "stale lock: no lock left behind" || fail "stale lock: lock left behind"
+# A stale lock a killed hook left holds its owner file: that is cleared with it.
+fresh
+now=$(date +%s)
+printf '%s\t/tmp/shot.pdf\n' "$((now + 200))" > "$TMPDIR/cheapshot-allow"
+mkdir "$TMPDIR/cheapshot-allow.lock"; : > "$TMPDIR/cheapshot-allow.lock/owner"
+touch -t 202001010000 "$TMPDIR/cheapshot-allow.lock"
+out=$(input /tmp/shot.pdf | run_hook 2>/dev/null)
+[ -z "$out" ] && [ ! -e "$TMPDIR/cheapshot-allow.lock" ] && pass "stale hook lock: cleared with its owner file, the PDF passes" || fail "stale hook lock: $out $(ls -a "$TMPDIR")"
 # Clearing a stale lock is guarded by cheapshot-allow.lock.break: while another process holds it,
 # the hook leaves the stale lock alone (that process may already have replaced it with its own).
 fresh
@@ -544,6 +552,35 @@ for r in "$T/race1.out" "$T/race2.out"; do
 done
 [ "$n" = 1 ] && pass "two hooks at once: the mask entry is spent once" || fail "two hooks at once: $n allows"
 [ ! -e "$TMPDIR/cheapshot-allow.lock" ] && pass "two hooks at once: no lock left behind" || fail "two hooks at once: lock left behind"
+# PR #319 CI: uutils mkdir 0.8.0 (Ubuntu 26.04 LTS) can exit 0 when a racing process made the
+# directory first, so the lock is not mkdir alone. This stand-in says yes every time the directory
+# is there afterwards. A hook that holds the lock (directory and owner file) keeps it.
+liar="$ROOT/liar-bin"; mkdir -p "$liar"
+printf '#!/bin/sh\n"%s" "$@" 2>/dev/null\nfor d; do :; done\n[ -d "$d" ]\n' "$(command -v mkdir)" > "$liar/mkdir"
+chmod +x "$liar/mkdir"
+fresh
+now=$(date +%s)
+printf '%s\t/tmp/shot.png\tabc\t%s\n' "$((now + 200))" "$TMPDIR/cheapshot-allowed/c.png" > "$TMPDIR/cheapshot-allow"
+mkdir "$TMPDIR/cheapshot-allow.lock"; : > "$TMPDIR/cheapshot-allow.lock/owner"
+o=$( (PATH="$liar:$PATH"; input /tmp/shot.png | run_hook 2>/dev/null) )
+[ "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty')" = deny ] && pass "mkdir that says yes: a held lock stays busy" || fail "mkdir that says yes: $o"
+grep -q '/tmp/shot.png' "$TMPDIR/cheapshot-allow" && pass "mkdir that says yes: the entry is kept" || fail "mkdir that says yes: entry used"
+[ -f "$TMPDIR/cheapshot-allow.lock/owner" ] && pass "mkdir that says yes: the holder's lock is left alone" || fail "mkdir that says yes: the holder's owner file is gone"
+# The same mkdir, two hooks at once on one mask entry: still exactly one allow.
+fresh
+now=$(date +%s)
+m="$TMPDIR/masked.png"; printf 'masked-bytes' > "$m"
+sum=$(shasum -a 256 "$m" | cut -d' ' -f1)
+printf '%s\t%s\t%s\n' "$((now + 200))" "$m" "$sum" > "$TMPDIR/cheapshot-allow"
+( PATH="$liar:$PATH"; input "$m" | run_hook > "$T/race1.out" 2>/dev/null ) &
+( PATH="$liar:$PATH"; input "$m" | run_hook > "$T/race2.out" 2>/dev/null ) &
+wait
+n=0
+for r in "$T/race1.out" "$T/race2.out"; do
+  [ "$(jq -r '.hookSpecificOutput.permissionDecision // empty' < "$r")" = allow ] && n=$((n + 1))
+done
+[ "$n" = 1 ] && pass "mkdir that says yes, two hooks at once: the entry is spent once" || fail "mkdir that says yes, two hooks at once: $n allows"
+[ ! -e "$TMPDIR/cheapshot-allow.lock" ] && pass "mkdir that says yes, two hooks at once: no lock left behind" || fail "mkdir that says yes, two hooks at once: lock left behind"
 
 # 6e. CHE-799: the /private match runs both ways (PR 278 fixed it for the Codex hook): an entry
 # spelled /private/tmp/... matches a Read of /tmp/..., as 6c matches the reverse.

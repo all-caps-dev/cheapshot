@@ -391,7 +391,13 @@ public enum CLI {
             // rename to a unique name first would not close it, as the rename is also by path.
             if isStaleDirectory(breaker) { rmdir(breaker) }
             if isStaleDirectory(lock), mkdir(breaker, 0o700) == 0 {
-                let removed = isStaleDirectory(lock) && rmdir(lock) == 0
+                // A lock the Read hook left holds its "owner" file (cheapshot-read.sh, PR #319 CI),
+                // so rmdir alone would leave it for good. A lock of ours never holds one.
+                var removed = false
+                if isStaleDirectory(lock) {
+                    unlink(lock + "/owner")
+                    removed = rmdir(lock) == 0
+                }
                 rmdir(breaker)
                 if removed { continue }  // only after a removal, so a stale lock that stays still times out
             }

@@ -631,10 +631,11 @@ note() {
 # The binary's stderr, kept so a failure can be told apart: a broken rules file must never fail open.
 errf=$(mktemp "$tmp/cheapshot-err.XXXXXX") || errf=/dev/null
 # The allow-file lock (CHE-799, below) is released on every exit too, but only by the hook that
-# took it: locked flips to 1 on a successful mkdir and back to 0 on the normal rmdir.
+# took it: locked flips to 1 once the mkdir and the owner claim both succeed, and back to 0 on the
+# normal release.
 locked=0
 allow_lock=/dev/null
-trap '[ "$errf" = /dev/null ] || rm -f "$errf"; [ "$locked" = 1 ] && rmdir "$allow_lock" 2>/dev/null; :' EXIT
+trap '[ "$errf" = /dev/null ] || rm -f "$errf"; [ "$locked" = 1 ] && { rm -f "$allow_lock/owner"; rmdir "$allow_lock"; } 2>/dev/null; :' EXIT
 # dash runs no EXIT trap when a signal kills it, so a cancelled Read would leave the lock for 3
 # minutes (PR #303 review): a signal exits through the EXIT trap instead, with the usual 128+n.
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
@@ -892,6 +893,12 @@ allow="$tmp/cheapshot-allow"
 # two clearers at once; renaming it away first would not help, as a rename is also by path.
 # A hook that cannot take the lock in 5 s skips the allow file, so the Read gets the normal redacted
 # handling: busy fails closed, and the entry stays for a retry.
+# The hook holds the lock only once it has also created "$allow_lock/owner" with noclobber, which
+# the shell itself opens with O_EXCL. mkdir alone is not enough: uutils mkdir 0.8.0, the default on
+# Ubuntu 26.04 LTS, can exit 0 when a racing process made the directory first (uutils issue 13970,
+# fixed in 0.11.0), so two hooks could both think they hold it (PR #319 CI). Only one of them can
+# create the owner file. A stale lock is cleared with its owner file; `cheapshot allow` and `mask`
+# take the directory with the mkdir call itself, which reports EEXIST truly, and need no owner file.
 # `cheapshot --version` can take seconds on a cold binary, so it is asked before the lock whenever
 # the file holds a hashed entry with no copy (the only kind that needs it) for this path, in either
 # /private spelling, not while other cheapshots wait on the lock (PR #303 review). A line read here
@@ -907,12 +914,14 @@ if [ -f "$allow" ]; then
   find "$tmp" -maxdepth 1 -type d -name 'cheapshot-allow.lock.break' -mmin +3 -exec rmdir {} + 2>/dev/null
   if [ -n "$(find "$tmp" -maxdepth 1 -type d -name 'cheapshot-allow.lock' -mmin +3 2>/dev/null)" ] \
      && mkdir "$allow_lock.break" 2>/dev/null; then
-    find "$tmp" -maxdepth 1 -type d -name 'cheapshot-allow.lock' -mmin +3 -exec rmdir {} + 2>/dev/null
+    find "$tmp" -maxdepth 1 -type d -name 'cheapshot-allow.lock' -mmin +3 \
+      -exec sh -c 'rm -f "$1/owner"; rmdir "$1"' sh {} \; 2>/dev/null
     rmdir "$allow_lock.break" 2>/dev/null
   fi
   # Six tries, five 1 s sleeps between them: about 5 s.
   w=0
-  while ! mkdir "$allow_lock" 2>/dev/null; do
+  # The subshell keeps noclobber here, and a failed redirection on ':' ends only the subshell.
+  while ! { mkdir "$allow_lock" 2>/dev/null && ( set -C; : > "$allow_lock/owner" ) 2>/dev/null; }; do
     w=$((w + 1)); [ "$w" -gt 5 ] && break
     sleep 1
   done
@@ -1003,7 +1012,7 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$tmp/cheapshot-allow.XXXXXX"); then
   fi
   # The flag is cleared first: a signal between the two then leaves a lock that goes stale and fails
   # closed, never a second rmdir that could free a peer's fresh lock (PR #303 second review).
-  locked=0; rmdir "$allow_lock" 2>/dev/null
+  locked=0; rm -f "$allow_lock/owner"; rmdir "$allow_lock" 2>/dev/null
   if [ "$hit" = 1 ]; then
     [ -z "$fresh" ] && note allow
     if [ -n "$fresh" ]; then
@@ -1026,7 +1035,7 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$tmp/cheapshot-allow.XXXXXX"); then
   fi
 fi
 # Locked but mktemp failed: the allow file was not read, and the lock is not kept through the OCR run.
-[ "$locked" = 1 ] && { locked=0; rmdir "$allow_lock" 2>/dev/null; }
+[ "$locked" = 1 ] && { locked=0; rm -f "$allow_lock/owner"; rmdir "$allow_lock" 2>/dev/null; }
 
 # Every read the hook makes passes --all-rules (Ryan, Q5: "A. Agents get all rules"): what an
 # agent sees always gets every built-in redaction rule, whatever presets or switches rules.json
