@@ -362,12 +362,13 @@ final class BandsTests: XCTestCase {
         XCTAssertEqual(Set((m.lines + m.alternates).map(\.text)), Set([user, pw, tall, bare].map(\.text)))
     }
 
-    /// CHE-228: a band line with a finite box of no area is not covered by the whole pass (it used
-    /// to count as covered, so it never reached the page). It joins the page like any line no
-    /// whole-pass line covers; a non-finite box still counts as covered (BandsEdgeInputTests).
-    func testAZeroAreaBandLineIsNotCovered() {
+    /// CHE-228: a band line with a finite box of no area is measured as 1 px thick (it used to
+    /// count as covered whatever lay under it, so it never reached the page). One no whole-pass
+    /// line covers joins the page; a non-finite box still counts as covered (BandsEdgeInputTests).
+    func testAZeroAreaBandLineIsMeasuredOnePxThick() {
         let flat = CGRect(x: 40, y: 100, width: 200, height: 0)
-        XCTAssertEqual(Bands.coveredShare(flat, by: [CGRect(x: 0, y: 0, width: 1000, height: 1000)]), 0)
+        XCTAssertEqual(Bands.coveredShare(flat, by: []), 0)
+        XCTAssertEqual(Bands.coveredShare(flat, by: [CGRect(x: 0, y: 0, width: 1000, height: 50)]), 0)
         XCTAssertEqual(Bands.coveredShare(CGRect(x: 40, y: 100, width: 0, height: 16), by: []), 0)
         let whole = [line("alpha", y: 10)]
         let zero = OCRLine(text: "beta", bbox: flat, confidence: 0.5)
@@ -382,6 +383,35 @@ final class BandsTests: XCTestCase {
         let c = Bands.merge(whole: whole, bands: [(top: 0, lines: [edgeFlat])], imageHeight: 2000)
         XCTAssertEqual(c.lines.map(\.text), ["alpha", "gamma"])
         XCTAssertEqual(c.lines.last?.confidence, 0)
+    }
+
+    /// Final review of #334: a flat band box inside a whole-pass line counts as covered, as on
+    /// main, so a value read flat under `API_KEY=<value>` stays an alternate and never prints bare
+    /// on the page beside the whole line (the row pass hides the whole line's value). Finite
+    /// edges whose area overflows count as covered too.
+    func testAFlatBandLineInsideAWholeLineIsCovered() {
+        let whole = [line("API_KEY=hunter2hunter2", y: 100)]                  // 40...640, 100...116
+        XCTAssertEqual(Bands.coveredShare(CGRect(x: 300, y: 108, width: 200, height: 0), by: whole.map(\.bbox)), 1)
+        XCTAssertEqual(Bands.coveredShare(CGRect(x: 300, y: 100, width: 0, height: 16), by: whole.map(\.bbox)), 1)
+        XCTAssertEqual(Bands.coveredShare(CGRect(x: 0, y: 0, width: 1e200, height: 1e200), by: []), 1)
+        // A point inside the line is covered; one outside it is not; a flat box on the line's top
+        // edge is half under it, which still counts as covered (rule 3 needs under 0.5).
+        XCTAssertEqual(Bands.coveredShare(CGRect(x: 300, y: 108, width: 0, height: 0), by: whole.map(\.bbox)), 1)
+        XCTAssertEqual(Bands.coveredShare(CGRect(x: 300, y: 300, width: 0, height: 0), by: whole.map(\.bbox)), 0)
+        XCTAssertEqual(Bands.coveredShare(CGRect(x: 300, y: 100, width: 200, height: 0), by: whole.map(\.bbox)), 0.5)
+        // A flat value under a flat whole-pass line is covered too (fix check of #334).
+        let flatWhole = CGRect(x: 40, y: 108, width: 600, height: 0)
+        XCTAssertEqual(Bands.coveredShare(CGRect(x: 300, y: 108, width: 200, height: 0), by: [flatWhole]), 1)
+        let m2 = Bands.merge(whole: [OCRLine(text: "API_KEY=hunter2hunter2", bbox: flatWhole, confidence: 0.9)],
+                             bands: [(top: 0, lines: [OCRLine(text: "hunter2hunter2", bbox: CGRect(x: 300, y: 108, width: 200, height: 0), confidence: 0.9)])],
+                             imageHeight: 2000)
+        XCTAssertEqual(m2.lines.map(\.text), ["API_KEY=hunter2hunter2"])
+        // So far out that adding half a pixel rounds away: counts as covered, as before.
+        XCTAssertEqual(Bands.coveredShare(CGRect(x: 300, y: 1e17, width: 200, height: 0), by: [CGRect(x: 40, y: 1e17 - 64, width: 600, height: 128)]), 1)
+        let flat = OCRLine(text: "hunter2hunter2", bbox: CGRect(x: 300, y: 108, width: 200, height: 0), confidence: 0.9)
+        let m = Bands.merge(whole: whole, bands: [(top: 0, lines: [flat])], imageHeight: 2000)
+        XCTAssertEqual(m.lines.map(\.text), ["API_KEY=hunter2hunter2"])
+        XCTAssertEqual(m.alternates.map(\.text), ["hunter2hunter2"])
     }
 
     /// The page as the text path prints it, with all whitespace removed, so two boxes on one row

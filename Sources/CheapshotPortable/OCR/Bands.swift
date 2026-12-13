@@ -280,14 +280,22 @@ public enum Bands {
     }
 
     /// Share of `box`'s area under the exact union of `by` (ReadCoverage's union, so overlapping
-    /// boxes are not counted twice). A box with a non-finite edge counts as covered, so it reaches
-    /// mask only as an alternate; a finite box with no area counts as uncovered, so its reading
-    /// still reaches the page (CHE-228: it used to count as covered and never joined the page).
+    /// boxes are not counted twice). A box with a non-finite edge, or finite edges whose area
+    /// overflows, counts as covered, so it reaches mask only as an alternate. A finite box with no
+    /// width or no height is measured as 1 px thick on that side (CHE-228): it used to count as
+    /// covered whatever lay under it, so its reading never joined the page. Counting it as
+    /// uncovered everywhere let a flat value box inside a whole-pass line print bare beside that
+    /// line, whose own value the row pass hides (final review of #334); measured this way, a flat
+    /// box inside a kept line stays an alternate, and one no kept line covers reaches the page.
     /// A box with no height gets the single-line rules only there: `RowRedaction.usable` needs a
     /// height, so the row passes skip it, as they did when it was only an alternate (CHE-867).
+    /// Inside the flat branch the `by` boxes are made 1 px thick the same way, so a flat value
+    /// under a flat whole-pass line is covered too (fix check of #334). Boxes `usable` accepts take
+    /// the same path as before.
     static func coveredShare(_ box: CGRect, by: [CGRect]) -> CGFloat {
         guard let b = ReadCoverage.usable(box) else {
-            return [box.minX, box.minY, box.maxX, box.maxY].allSatisfy(\.isFinite) ? 0 : 1
+            guard let thick = onePxThick(box) else { return 1 }
+            return coveredShare(thick, by: by.map { onePxThick($0) ?? $0 })
         }
         let clipped = by.compactMap { r -> CGRect? in
             guard let u = ReadCoverage.usable(r) else { return nil }
@@ -295,6 +303,19 @@ public enum Bands {
             return i.isNull || i.width <= 0 || i.height <= 0 ? nil : i
         }
         return ReadCoverage.unionArea(clipped) / (b.width * b.height)
+    }
+
+    /// A finite box with no width or no height, made 1 px thick on each side that has no size;
+    /// nil for any other box, and for one whose thickened edges collapse or overflow (coordinates
+    /// so large that adding half a pixel rounds away).
+    static func onePxThick(_ box: CGRect) -> CGRect? {
+        let s = box.standardized
+        guard [box.minX, box.minY, box.maxX, box.maxY].allSatisfy(\.isFinite), s.width == 0 || s.height == 0 else { return nil }
+        let thick = CGRect(x: s.width == 0 ? s.minX - 0.5 : s.minX, y: s.height == 0 ? s.minY - 0.5 : s.minY,
+                           width: max(s.width, 1), height: max(s.height, 1))
+        guard let t = ReadCoverage.usable(thick), t.maxX > t.minX, t.maxY > t.minY,
+              s.width > 0 || t.width >= 1, s.height > 0 || t.height >= 1 else { return nil }
+        return t
     }
 
     /// Two boxes that share some area.
