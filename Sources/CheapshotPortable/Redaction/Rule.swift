@@ -60,29 +60,45 @@ public struct Rule: Sendable {
                 lateMatcher: (@Sendable (String) -> [NSRange])? = nil,
                 absorbsPlaceholder: Bool = false,
                 cueRules: [String] = []) {
-        // The name is printed verbatim inside the `[NAME]` placeholder, so every Character that
-        // is not an ASCII letter, digit, `_` or `-` becomes `_` (CHE-350): a newline in a name
-        // split a redacted line, and with `--json` the line count and the text stopped matching.
+        // The name is printed inside the `[NAME]` placeholder, so every Character that is not an
+        // ASCII letter, digit, `_` or `-` becomes `_` (CHE-350): a newline in a name split a
+        // redacted line, and with `--json` the line count and the text stopped matching.
         // `RuleFile` refuses such a name with an error before it gets here; this covers a library
-        // caller. Replacing, not refusing, keeps the rule redacting. A plain name is unchanged.
-        // An empty name becomes `_`: `[]` is not the already-redacted shape, so a later rule
-        // could redact the placeholder again.
-        self.name = name.isEmpty ? "_" : name.allSatisfy(Self.isPlainNameCharacter)
-            ? name : String(name.map { Self.isPlainNameCharacter($0) ? $0 : "_" })
+        // caller. Replacing, not refusing, keeps the rule redacting.
+        // The name is then put in the already-redacted shape, upper case and `-` as `_`
+        // (CHE-483): a lower-case or `-` name used to print `[my_rule]` or `[MY-RULE]`, which is
+        // outside that shape, so a later SECRET hit redacted the placeholder again and it stopped
+        // naming the rule. An empty name becomes `_`: `[]` is not the shape either.
+        self.name = Self.placeholderName(name)
         self.pattern = pattern; self.options = options; self.validator = validator
         self.retryShorter = retryShorter; self.replacesCaptureGroup = replacesCaptureGroup
         self.matcher = matcher; self.rescansValues = rescansValues; self.lateMatcher = lateMatcher
-        self.absorbsPlaceholder = absorbsPlaceholder; self.cueRules = cueRules
+        // Cue targets name other rules by their printed name, so they get the same shape
+        // (pre-push review of CHE-483): `cueRules: ["acct"]` still finds a rule named `acct`.
+        self.absorbsPlaceholder = absorbsPlaceholder; self.cueRules = cueRules.map(Self.placeholderName)
     }
 
-    /// True when `name` is non-empty and only ASCII letters, digits, `_` or `-`: a name that can
-    /// sit inside its `[NAME]` placeholder without ending it early or splitting the line.
+    /// True when `name` is a plain token a rule may be given: non-empty, only ASCII letters,
+    /// digits, `_` or `-`. ``placeholderName(_:)`` then puts it in the placeholder shape.
     public static func isPlainName(_ name: String) -> Bool {
         !name.isEmpty && name.allSatisfy(isPlainNameCharacter)
     }
 
     static func isPlainNameCharacter(_ c: Character) -> Bool {
         c.isASCII && (c.isLetter || c.isNumber || c == "_" || c == "-")
+    }
+
+    /// The name a rule prints in its `[NAME]` placeholder and counts under. Only `[A-Z0-9_]` is
+    /// the already-redacted shape (``Validators/referenceShapes``), so every name is put in it:
+    /// upper case, and `-` as `_` (CHE-483). A lower-case or `-` name used to print `[my_rule]`
+    /// or `[MY-RULE]`, which a later SECRET hit redacted again, so the placeholder stopped
+    /// naming the rule (over-redaction only; nothing leaked). Any other character becomes `_`
+    /// (CHE-350), and an empty name becomes `_`, since `[]` is not the shape.
+    static func placeholderName(_ raw: String) -> String {
+        // Upper case first, as `RuleFile` checks it, so both give one name (`ſ` reads as `S`).
+        let plain = String(raw.uppercased().map { isPlainNameCharacter($0) ? $0 : "_" })
+        let shape = plain.replacingOccurrences(of: "-", with: "_")
+        return shape.isEmpty ? "_" : shape
     }
 
     /// Keywords that mark the value after them as a credential: `password=`, `api_key:`,

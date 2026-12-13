@@ -6,7 +6,8 @@ import XCTest
 /// or `Redactor(customRules:)` directly got no check, so a newline in the name split a redacted
 /// line and, with `--json` lines, the line count and the text stopped matching.
 final class RuleNameTests: XCTestCase {
-    /// Every character outside ASCII letters, digits, `_` and `-` becomes `_`, one per Character.
+    /// Every character outside ASCII letters, digits, `_` and `-` becomes `_`, one per Character,
+    /// and the result is then put in the already-redacted shape: upper case, `-` as `_` (CHE-483).
     func testInitReplacesCharactersThatAreNotPlainToken() {
         let cases: [(String, String)] = [
             ("A\nB", "A_B"),
@@ -15,8 +16,8 @@ final class RuleNameTests: XCTestCase {
             ("A\u{2028}B", "A_B"),      // LINE SEPARATOR
             ("A\u{85}B", "A_B"),        // NEXT LINE
             ("A]B", "A_B"),             // would end the placeholder early
-            ("my rule", "my_rule"),
-            ("über", "_ber"),
+            ("my rule", "MY_RULE"),
+            ("über", "_BER"),
             ("", "_"),                  // `[]` is not the already-redacted shape
         ]
         for (raw, want) in cases {
@@ -24,11 +25,63 @@ final class RuleNameTests: XCTestCase {
         }
     }
 
-    /// A plain name is left exactly as given, case included, and so is every builtin's.
-    func testInitKeepsPlainNames() {
-        XCTAssertEqual(Rule(name: "my_Rule-2", pattern: "x").name, "my_Rule-2")
+    /// A plain name is kept, then put in the shape every placeholder must have: `[A-Z0-9_]`, so
+    /// a later SECRET hit reads the placeholder as already redacted (CHE-483). Every builtin's
+    /// name is already in the shape, so no builtin placeholder changes.
+    func testInitNormalisesPlainNamesToThePlaceholderShape() {
+        XCTAssertEqual(Rule(name: "my_Rule-2", pattern: "x").name, "MY_RULE_2")
+        XCTAssertEqual(Rule(name: "my_rule", pattern: "x").name, "MY_RULE")
+        XCTAssertEqual(Rule(name: "MY-RULE", pattern: "x").name, "MY_RULE")
+        XCTAssertEqual(Rule(name: "AWS_KEY", pattern: "x").name, "AWS_KEY")
         for rule in Rule.builtin {
             XCTAssertTrue(Rule.isPlainName(rule.name), "builtin \(rule.name) is not a plain name")
+            XCTAssertEqual(rule.name, Rule(name: rule.name, pattern: "x").name,
+                           "builtin \(rule.name) would be renamed")
+            XCTAssertTrue(Validators.referenceShapes.contains { Validators.fullMatch($0, "[\(rule.name)]") },
+                          "builtin \(rule.name) placeholder is not the already-redacted shape")
+        }
+    }
+
+    /// CHE-483 (a): a rule built in code with a lower-case name prints a placeholder that a later
+    /// SECRET hit leaves alone. Before, `[my_rule]` was outside the already-redacted shape, so
+    /// `token: [my_rule]` became `token: [SECRET]` and the placeholder stopped naming the rule.
+    func testLowercaseRuleNamePlaceholderIsNotRedactedAgain() {
+        let rule = Rule(name: "my_rule", pattern: #"secret\d+"#)
+        let r = Redactor(customRules: [rule])
+        XCTAssertEqual(r.redact("token: secret123").text, "token: [MY_RULE]")
+        XCTAssertEqual(r.redact("token: secret123").report.counts, ["MY_RULE": 1])
+    }
+
+    /// CHE-483 (b): the same for a `--rules` file name with a `-`, which `RuleFile` upper-cased
+    /// but left as a `-` (outside `[A-Z0-9_]`).
+    func testHyphenRuleFileNamePlaceholderIsNotRedactedAgain() throws {
+        let json = #"[{"name":"MY-RULE","pattern":"secret\\d+"}]"#
+        let contents = try RuleFile.parseContents(Data(json.utf8), strict: true, warn: { _ in })
+        XCTAssertEqual(contents.customRules.map(\.name), ["MY_RULE"])
+        let r = Redactor(selection: try RuleSelection.resolve(contents))
+        XCTAssertEqual(r.redact("token: secret123").text, "token: [MY_RULE]")
+        XCTAssertEqual(r.redact("token: secret123").report.counts, ["MY_RULE": 1])
+    }
+
+    /// CHE-483 (c): a placeholder that was already in the shape behaves as it always has.
+    func testExistingPlaceholderShapeIsUnchanged() {
+        XCTAssertFalse(Validators.secretValue("[AWS_KEY]"))
+        XCTAssertEqual(Redactor().redact("token: [AWS_KEY]").text, "token: [AWS_KEY]")
+    }
+
+    /// CHE-483: the fix normalises names rather than widening the shape, so a real secret in
+    /// brackets is still redacted. This test fails if the shape is ever widened to lower case.
+    func testBracketedSecretIsStillRedacted() {
+        XCTAssertTrue(Validators.secretValue("[hunter2]"))
+        XCTAssertEqual(Redactor().redact("token: [hunter2]").text, "token: [SECRET]")
+    }
+
+    /// CHE-483: names that normalise to the same token would merge their counts in the report,
+    /// so a rules file that holds both is refused, as a duplicate name always was.
+    func testRuleFileRejectsNamesThatNormaliseTogether() {
+        let json = #"[{"name":"my-rule","pattern":"x"},{"name":"MY_RULE","pattern":"y"}]"#
+        XCTAssertThrowsError(try RuleFile.parse(Data(json.utf8))) { error in
+            XCTAssertTrue("\(error)".contains("duplicate rule name MY_RULE"), "\(error)")
         }
     }
 
@@ -59,5 +112,23 @@ final class RuleNameTests: XCTestCase {
         XCTAssertThrowsError(try RuleFile.parse(Data(json.utf8))) { error in
             XCTAssertTrue("\(error)".contains("must be letters, digits, _ or - only"), "\(error)")
         }
+    }
+
+    /// Pre-push review of CHE-483: a cue target names another rule by its printed name, so it is
+    /// put in the same shape, and `cueRules: ["acct"]` still finds a rule named `acct`.
+    func testCueRulesTakeThePlaceholderShape() {
+        let lead = Rule(name: "lead", pattern: "x", cueRules: ["acct", "my-rule", "BANK_ACCT"])
+        XCTAssertEqual(lead.cueRules, ["ACCT", "MY_RULE", "BANK_ACCT"])
+        XCTAssertTrue(lead.cueRules.contains(Rule(name: "acct", pattern: "y").name))
+    }
+
+    /// A rules-file name is checked after upper-casing, as before CHE-483, so a name that only
+    /// upper-cases to ASCII still loads, now in the placeholder shape.
+    func testRuleFileNameIsCheckedUpperCased() throws {
+        let rules = try RuleFile.parse(Data(#"[{"name":"\u017Fecret-x","pattern":"x"}]"#.utf8))
+        XCTAssertEqual(rules.map(\.name), ["SECRET_X"])
+        // A library rule and a cue target get the same name (Neon review).
+        XCTAssertEqual(Rule(name: "\u{017F}ecret-x", pattern: "x").name, "SECRET_X")
+        XCTAssertEqual(Rule(name: "lead", pattern: "x", cueRules: ["\u{017F}ecret-x"]).cueRules, ["SECRET_X"])
     }
 }

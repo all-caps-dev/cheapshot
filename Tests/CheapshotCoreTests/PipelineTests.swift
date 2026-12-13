@@ -130,7 +130,7 @@ final class PipelineTests: XCTestCase {
         // Fires only with the line above in view, so per-line redaction would miss it.
         let redactor = Redactor(rules: [Rule(name: "bearer", pattern: #"(?<=Authorization: Bearer\n)\S+"#)])
         let out = Pipeline.redactLines([line(1, "Authorization: Bearer"), line(2, "abc123")], with: .redact(redactor))
-        XCTAssertEqual(out.map(\.text), ["Authorization: Bearer", "[bearer]"])
+        XCTAssertEqual(out.map(\.text), ["Authorization: Bearer", "[BEARER]"])
     }
 
     // CHE-132: when a rule eats a newline the page no longer splits into its lines, so every line

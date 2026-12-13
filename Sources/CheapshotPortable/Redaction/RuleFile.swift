@@ -190,13 +190,19 @@ public enum RuleFile {
         var seen = Set<String>()
         var out: [Rule] = []
         for e in entries {
-            // The name is printed verbatim inside the [NAME] placeholder, so it must be a plain
-            // ASCII token, and it must be unique or two rules' counts merge in the report.
+            // The name is printed inside the [NAME] placeholder, so it must be a plain ASCII
+            // token, and it must be unique or two rules' counts merge in the report.
             // `Rule.init` would replace a bad character with `_`; a file author is told instead.
-            let name = e.name.uppercased()
-            guard Rule.isPlainName(name) else {
+            // The accepted name is then put in the placeholder shape (`[A-Z0-9_]`, upper case,
+            // `-` as `_`, CHE-483), and uniqueness is checked on that name: `my-rule` and
+            // `MY_RULE` would print the same placeholder and merge their counts.
+            // The check runs on the upper-cased name, as before CHE-483, so a name that only
+            // upper-cases to ASCII (`ſecret` to `SECRET`) still loads.
+            let upper = e.name.uppercased()
+            guard Rule.isPlainName(upper) else {
                 throw LoadError(message: "rule name \"\(e.name)\" must be letters, digits, _ or - only")
             }
+            let name = Rule.placeholderName(upper)
             guard seen.insert(name).inserted else {
                 throw LoadError(message: "duplicate rule name \(name)")
             }

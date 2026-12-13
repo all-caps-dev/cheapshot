@@ -583,7 +583,7 @@ final class RunnerTests: XCTestCase {
     /// every line keeps its `n` and box and its text is withheld as `[REDACTED]`.
     func testLineJSONWithholdsLineTextWhenACustomRuleEatsANewline() throws {
         let redactor = Redactor(rules: [Rule(name: "span", pattern: #"TOKEN:\s+\S+"#)])
-        XCTAssertEqual(redactor.redact("TOKEN:\nabc123").text, "[span]", "the fixture rule really does span lines")
+        XCTAssertEqual(redactor.redact("TOKEN:\nabc123").text, "[SPAN]", "the fixture rule really does span lines")
         let lines = [RenderedLine(n: 1, text: "TOKEN:", bbox: CGRect(x: 0, y: 0, width: 50, height: 16), confidence: 1, fenced: false),
                      RenderedLine(n: 2, text: "abc123", bbox: CGRect(x: 0, y: 16, width: 50, height: 16), confidence: 1, fenced: false)]
         let out = CLI.lineJSON(lines, redactor: redactor)
@@ -855,13 +855,13 @@ final class RunnerTests: XCTestCase {
     func testLineJSONJoinPathRedactsAContextSensitiveRuleThatPerLineCannot() throws {
         let rule = Rule(name: "bearer", pattern: #"(?<=Authorization: Bearer\n)\S+"#)
         let redactor = Redactor(rules: [rule])
-        XCTAssertEqual(redactor.redact("Authorization: Bearer\nabc123").text, "Authorization: Bearer\n[bearer]")
+        XCTAssertEqual(redactor.redact("Authorization: Bearer\nabc123").text, "Authorization: Bearer\n[BEARER]")
         XCTAssertEqual(redactor.redact("abc123").text, "abc123", "per-line redaction leaves the token in the clear")
         let lines = [RenderedLine(n: 1, text: "Authorization: Bearer", bbox: CGRect(x: 0, y: 0, width: 50, height: 16), confidence: 1, fenced: false),
                      RenderedLine(n: 2, text: "abc123", bbox: CGRect(x: 0, y: 16, width: 50, height: 16), confidence: 1, fenced: false)]
         let out = CLI.lineJSON(lines, redactor: redactor)
         XCTAssertEqual(out.map { $0["n"] as? Int }, [1, 2])
-        XCTAssertEqual(out.map { $0["text"] as? String }, ["Authorization: Bearer", "[bearer]"])
+        XCTAssertEqual(out.map { $0["text"] as? String }, ["Authorization: Bearer", "[BEARER]"])
     }
 
     /// --stats said "image(s)" for a PDF-only run. The noun follows what was actually read.
