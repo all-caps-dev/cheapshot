@@ -954,7 +954,13 @@ if [ "$grants_ok" = 1 ] && [ -f "$allow" ] && [ ! -L "$allow" ] && CS_P="$path" 
 fi
 # take_dir: mkdir plus the owner claim. The subshell keeps noclobber in, and a failed redirection on
 # ':' ends only the subshell. drop_dir: the owner file first, then the directory.
-take_dir() { mkdir "$1" 2>/dev/null && ( set -C; : > "$1/owner" ) 2>/dev/null; }
+take_dir() {
+  mkdir "$1" 2>/dev/null || return 1
+  ( set -C; : > "$1/owner" ) 2>/dev/null && return 0
+  # The mkdir was ours, so no owner file means the create failed (full disk, quota): remove the
+  # empty folder, as Runner's takeLockDir does, so it does not hold the lock for 3 minutes.
+  rmdir "$1" 2>/dev/null; return 1
+}
 drop_dir() { rm -f "$1/owner"; rmdir "$1" 2>/dev/null; }
 if [ "$grants_ok" = 1 ] && [ -f "$allow" ] && [ ! -L "$allow" ]; then
   allow_lock="$allow.lock"

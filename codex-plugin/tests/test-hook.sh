@@ -382,6 +382,17 @@ grep -q -- '--json' "$FAKE_LOG" && fail "image allow: OCR ran" || pass "image al
 input /tmp/shot.png > "$TMPDIR/in"; run
 check_contract "image allow, second call"; has_reason "image allow, second call" "hello world"
 
+# 15a2. A relative path with "." and ".." parts matches the entry `cheapshot allow` saved for the
+# folded path (standardizingPath), so the allow command the hook prints works for it.
+fresh
+mkdir -m 700 "$TMPDIR/cheapshot-allowed"
+printf 'stripped pixels' > "$TMPDIR/cheapshot-allowed/shot.png"
+printf '%s\t%s\t%s\t%s\n' "$((now + 200))" /tmp/shot.png "$(sha "$TMPDIR/cheapshot-allowed/shot.png")" "$TMPDIR/cheapshot-allowed/shot.png" > "$G/allow"
+input ./x/../shot.png > "$TMPDIR/in"; run
+check_contract "folded relative allow"
+[ "$(dec)" = allow ] && pass "folded relative allow: allowed" || fail "folded relative allow: $o"
+[ ! -s "$G/allow" ] && pass "folded relative allow: entry used up" || fail "folded relative allow: entry left: $(cat "$G/allow")"
+
 # 15b. A mask entry (three fields: the masked copy and its hash), on a 0.6.1 binary.
 fresh
 printf 'masked pixels' > "$TMPDIR/masked.png"

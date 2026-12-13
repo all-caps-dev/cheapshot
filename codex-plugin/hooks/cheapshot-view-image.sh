@@ -156,6 +156,21 @@ cwd=$(printf '%s' "$input" | jq -r '.cwd // empty')
 # where the live call would answer allow; that fails closed and leaves the entry unspent.
 review_only=$(printf '%s' "$input" | jq -r 'if .review_only == true then "1" else empty end')
 case "$path" in /*) rpath="$path" ;; *) rpath="$cwd/$path" ;; esac
+# npath: rpath with "." and ".." parts folded away, as `cheapshot allow` saves a path
+# (standardizingPath). Used only to match allow entries, never to read: an image allow hands over
+# its own hashed stripped copy, and a mask entry is checked by hash, so a fold that names another
+# file cannot show that file's pixels; without it, an allow for ./shot.png never matched.
+npath=$(printf '%s' "$rpath" | awk 'BEGIN { RS = "\001" } {
+  n = split($0, a, "/"); k = 0
+  for (i = 1; i <= n; i++) {
+    if (a[i] == "" || a[i] == ".") continue
+    if (a[i] == "..") { if (k > 0) k--; continue }
+    s[++k] = a[i]
+  }
+  o = ""; for (i = 1; i <= k; i++) o = o "/" s[i]
+  printf "%s", (o == "" ? "/" : o)
+}')
+[ -n "$npath" ] || npath="$rpath"
 # The extension comes from the last path component only, so a dotted folder is not one; ?*.*
 # so a dotfile (.avatar) has no extension, as the binary sees it.
 check_image_name() {
@@ -469,15 +484,21 @@ if [ -n "$grants" ] && { [ -e "$grants" ] || [ -L "$grants" ]; }; then
 fi
 # Probe before taking the shared grant lock. If a mask arrives after the probe,
 # leave that entry for the next call rather than running the binary under lock.
-if [ -z "$review_only" ] && [ "$grants_ok" = 1 ] && [ -f "$allow" ] && [ ! -L "$allow" ] && CS_P="$path" CS_R="$rpath" awk -F '\t' '
+if [ -z "$review_only" ] && [ "$grants_ok" = 1 ] && [ -f "$allow" ] && [ ! -L "$allow" ] && CS_P="$path" CS_R="$rpath" CS_N="$npath" awk -F '\t' '
      function same(a, b) { return a == b || "/private" a == b || a == "/private" b }
-     NF == 3 && $3 != "" && (same($2, ENVIRON["CS_P"]) || same($2, ENVIRON["CS_R"])) { f = 1 }
+     NF == 3 && $3 != "" && (same($2, ENVIRON["CS_P"]) || same($2, ENVIRON["CS_R"]) || same($2, ENVIRON["CS_N"])) { f = 1 }
      END { exit !f }' "$allow" 2>/dev/null; then
   if mask_binary_ok; then mask_bin_ok=1; else mask_bin_ok=0; fi
 fi
 # take_dir: mkdir plus the owner claim. The subshell keeps noclobber in, and a failed redirection on
 # ':' ends only the subshell. drop_dir: the owner file first, then the directory.
-take_dir() { mkdir "$1" 2>/dev/null && ( set -C; : > "$1/owner" ) 2>/dev/null; }
+take_dir() {
+  mkdir "$1" 2>/dev/null || return 1
+  ( set -C; : > "$1/owner" ) 2>/dev/null && return 0
+  # The mkdir was ours, so no owner file means the create failed (full disk, quota): remove the
+  # empty folder, as Runner's takeLockDir does, so it does not hold the lock for 3 minutes.
+  rmdir "$1" 2>/dev/null; return 1
+}
 if [ -z "$review_only" ] && [ "$grants_ok" = 1 ] && [ -f "$allow" ] && [ ! -L "$allow" ]; then
   allow_lock="$allow.lock"
   find "$grants" -maxdepth 1 -type d -name 'allow.lock.break' -mmin +3 \
@@ -524,7 +545,8 @@ if [ "$locked" = 1 ] && [ -f "$allow" ] && [ ! -L "$allow" ] && keep=$(mktemp "$
       [ ! -L "$parent" ] && [ -f "$1" ] && [ ! -L "$1" ] && rm -f "$1" ;;
     esac
   }
-  matches_path() { [ "$1" = "$path" ] || [ "$1" = "$rpath" ] || [ "$1" = "$alt" ]; }
+  case "$npath" in /private/*) nalt="${npath#/private}" ;; *) nalt="/private$npath" ;; esac
+  matches_path() { [ "$1" = "$path" ] || [ "$1" = "$rpath" ] || [ "$1" = "$alt" ] || [ "$1" = "$npath" ] || [ "$1" = "$nalt" ]; }
   while IFS="$tab" read -r exp p sum copy || [ -n "$exp" ]; do
     if ! [ "$exp" -ge "$now" ] 2>/dev/null; then
       changed=1
