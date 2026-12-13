@@ -308,6 +308,59 @@ final class RedactCommandGapTests: XCTestCase {
         XCTAssertEqual(CLI.folderProblem(under), "cannot create \(under.path): \(file.path) is not a folder")
     }
 
+    /// folderProblem and symlinks (CHE-206). A symlink to a folder is fine, as publish opens it on
+    /// purpose (~/Dropbox is one). A symlink to a file is not a folder. A symlink that leads nowhere
+    /// (dangling, or a loop) is refused too, as is any path under one: the real run could not make
+    /// the folder there, so a dry run must not promise a write into it.
+    func testFolderProblemAndSymlinks() throws {
+        let real = tmp.appendingPathComponent("real")
+        try fm.createDirectory(at: real, withIntermediateDirectories: true)
+        let toFolder = tmp.appendingPathComponent("to-folder")
+        try fm.createSymbolicLink(atPath: toFolder.path, withDestinationPath: real.path)
+        XCTAssertNil(CLI.folderProblem(toFolder))
+        XCTAssertNil(CLI.folderProblem(toFolder.appendingPathComponent("new")))
+
+        let plain = try junk("plain")
+        let toFile = tmp.appendingPathComponent("to-file")
+        try fm.createSymbolicLink(atPath: toFile.path, withDestinationPath: plain.path)
+        XCTAssertEqual(CLI.folderProblem(toFile), "cannot create \(toFile.path): \(toFile.path) is not a folder")
+
+        let dangling = tmp.appendingPathComponent("dangling")
+        try fm.createSymbolicLink(atPath: dangling.path, withDestinationPath: tmp.appendingPathComponent("nowhere").path)
+        let loopA = tmp.appendingPathComponent("loop-a"), loopB = tmp.appendingPathComponent("loop-b")
+        try fm.createSymbolicLink(atPath: loopA.path, withDestinationPath: loopB.path)
+        try fm.createSymbolicLink(atPath: loopB.path, withDestinationPath: loopA.path)
+        for link in [dangling, loopA] {
+            XCTAssertEqual(CLI.folderProblem(link), "cannot create \(link.path): \(link.path) is a symlink that leads to no folder")
+            let under = link.appendingPathComponent("sub")
+            XCTAssertEqual(CLI.folderProblem(under), "cannot create \(under.path): \(link.path) is a symlink that leads to no folder")
+        }
+    }
+
+    /// The dry run and the real run fail one --out-dir the same way (CHE-206): a regular file, a
+    /// symlink to one, and a symlink that leads nowhere are each failed/write with one message,
+    /// before the engine runs (so the junk input is never read), and nothing is made on disk.
+    func testDryRunAndRealRunRefuseABadOutDirAlike() async throws {
+        let input = try junk("in.png")
+        let plain = try junk("plain")
+        let toFile = tmp.appendingPathComponent("to-file")
+        try fm.createSymbolicLink(atPath: toFile.path, withDestinationPath: plain.path)
+        let dangling = tmp.appendingPathComponent("dangling")
+        try fm.createSymbolicLink(atPath: dangling.path, withDestinationPath: tmp.appendingPathComponent("nowhere").path)
+        for dir in [plain, toFile, dangling, dangling.appendingPathComponent("sub")] {
+            var messages: [String] = []
+            for dry in [true, false] {
+                let r = await run(["redact", "--json", "--no-ledger", "--out-dir", dir.path] + (dry ? ["--dry-run"] : []) + [input.path])
+                let row = try row(r, input)
+                XCTAssertEqual(row["status"] as? String, "failed", "\(dir.lastPathComponent) dry \(dry): \(row)")
+                XCTAssertEqual(row["reason"] as? String, "write", "\(dir.lastPathComponent) dry \(dry): \(row)")
+                messages.append(row["error"] as? String ?? "")
+            }
+            XCTAssertEqual(messages[0], messages[1], "one message for the dry run and the real run")
+        }
+        XCTAssertFalse(fm.fileExists(atPath: tmp.appendingPathComponent("nowhere").path), "nothing made behind the dangling link")
+    }
+
     /// folderProblem on a read-only folder: "permission denied" for the folder itself, "is not
     /// writable" for the ancestor a new folder would be made in. Root ignores permission bits.
     func testFolderProblemReadOnlySentences() throws {

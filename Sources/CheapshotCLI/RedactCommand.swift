@@ -571,10 +571,17 @@ extension CLI {
 
     /// Why copies cannot go into `folder`, or nil when they can: it is a folder, or it does not
     /// exist and its nearest existing ancestor is a folder this user can write into. Makes nothing.
+    /// The dry run and the real run both ask this before the engine runs, so a dry run fails an
+    /// --out-dir exactly where the real run would (CHE-206).
     static func folderProblem(_ folder: URL) -> String? {
         var url = folder
         while true {
             var st = stat()
+            if stat(url.path, &st) != 0, lstat(url.path, &st) == 0 {
+                // Something has the name but stat cannot follow it: a symlink to nothing, or a loop.
+                // The real run's mkdir would stop on it, so it is not a missing folder to make.
+                return "cannot create \(folder.path): \(url.path) is a symlink that leads to no folder"
+            }
             if stat(url.path, &st) == 0 {   // follows symlinks: a symlinked folder is fine
                 guard (st.st_mode & S_IFMT) == S_IFDIR else {
                     return "cannot create \(folder.path): \(url.path) is not a folder"
