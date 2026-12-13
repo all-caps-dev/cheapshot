@@ -114,7 +114,7 @@ public enum RuleFile {
                 if let names = RuleCatalog.resolve(item) {
                     out.formUnion(names)
                 } else {
-                    try soft("\(context): \"\(item)\" is not a built-in rule name or group", instead: "ignoring it")
+                    try soft("\(context): \"\(shown(item))\" is not a built-in rule name or group", instead: "ignoring it")
                 }
             }
             return out
@@ -130,8 +130,7 @@ public enum RuleFile {
                 let hint = knownKeys.first { $0 == key.lowercased() }.map { " (did you mean \"\($0)\"?)" } ?? ""
                 // The key comes from the file: escape it to ASCII so a newline or U+2028 in it
                 // cannot split stderr into a line the file chose (CHE-486 review).
-                let shown = key.unicodeScalars.map { $0.escaped(asASCII: true) }.joined()
-                try soft("unknown top-level key \"\(shown)\"\(hint) (known keys: \(knownKeys.joined(separator: ", ")))", instead: "ignoring it")
+                try soft("unknown top-level key \"\(shown(key))\"\(hint) (known keys: \(knownKeys.joined(separator: ", ")))", instead: "ignoring it")
                 ignoredKeys.append(key)
             }
         }
@@ -140,14 +139,14 @@ public enum RuleFile {
         for (rawName, p) in (obj.presets ?? [:]).sorted(by: { $0.key < $1.key }) {
             let name = rawName.lowercased()
             if RuleCatalog.preset(named: name) != nil {
-                try soft("preset \"\(rawName)\" has the name of a built-in preset", instead: "ignoring the file's version")
+                try soft("preset \"\(shown(rawName))\" has the name of a built-in preset", instead: "ignoring the file's version")
                 continue
             }
             if userPresets[name] != nil {
-                try soft("preset \"\(rawName)\" is defined twice", instead: "ignoring the second")
+                try soft("preset \"\(shown(rawName))\" is defined twice", instead: "ignoring the second")
                 continue
             }
-            userPresets[name] = try resolveList(p.disabled ?? [], where: "preset \(rawName)")
+            userPresets[name] = try resolveList(p.disabled ?? [], where: "preset \(shown(rawName))")
         }
 
         var preset: String? = nil
@@ -156,7 +155,7 @@ public enum RuleFile {
             if RuleCatalog.preset(named: lower) != nil || userPresets[lower] != nil {
                 preset = lower
             } else {
-                try soft("unknown preset \"\(p)\"", instead: "using \(RuleCatalog.defaultPreset)")
+                try soft("unknown preset \"\(shown(p))\"", instead: "using \(RuleCatalog.defaultPreset)")
                 preset = nil
             }
         }
@@ -168,6 +167,14 @@ public enum RuleFile {
     }
 
     // MARK: - helpers
+
+    /// File text for a warning, escaped to ASCII, so a newline, U+2028 or a C1 control in it
+    /// cannot split stderr into a line the file chose (CHE-486 review for keys; CHE-821 for rule,
+    /// preset and `disabled` names). Letters, digits and spaces come out unchanged; quotes and
+    /// backslashes are escaped too.
+    static func shown(_ text: String) -> String {
+        text.unicodeScalars.map { $0.escaped(asASCII: true) }.joined()
+    }
 
     /// The object form's keys, in the order the docs list them.
     static let knownKeys = ["version", "preset", "disabled", "presets", "rules"]

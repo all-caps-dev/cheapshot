@@ -243,10 +243,23 @@ public enum Validators {
         "str", "bool", "boolean", "int", "integer", "number", "object", "example", "redacted",
         "hidden", "secret", "password", "token", "empty", "unset", "default", "changeit",
     ]
+    /// Prefixes that make any value a code reference: no passphrase starts this way.
     private static let codeReferencePrefixes = [
-        "process.env", "os.environ", "os.getenv", "env.", "env[", "config.", "settings.",
-        "self.", "this.", "secrets.", "vars.", "inputs.", "import.meta",
+        "process.env", "os.environ", "os.getenv", "env[", "import.meta",
     ]
+    /// Object roots that make a value a code reference only when the whole value is a digit-free
+    /// identifier chain after them (`this.apiKey`, `env.DB_PASSWORD`, `this.config?.apiKey`). A
+    /// value with a digit or any other character after the root, such as `this.is.my.passw0rd`,
+    /// is a passphrase (CHE-491). `$` may only open a name (`this.$store`), since `Pa$$word` is how
+    /// people spell passwords. Case counts: roots are lowercase, plus the type names `Config` and
+    /// `Settings`, so `Self.CorrectHorse` or `THIS.PASSWORD` is a passphrase.
+    /// The chain may end in one `(` or a run of `)`, `]` and `}`: the unquoted value stops at a
+    /// quote, so `password = config.get("db_password")` reaches here as `config.get(`, and a keyword
+    /// argument or object literal brings its closer along (`password=self.password)`,
+    /// `{token: this.token}`). `!` is not allowed: passwords end in it more often than code does.
+    /// A plain `.` follows the root; `?.` only joins later names (`this.config?.apiKey`), so
+    /// `this?.Word`, which main redacted, is not kept (bot review on #317).
+    static let codeReferenceChain = #"(?:this|self|config|env|settings|secrets|vars|inputs|Config|Settings)\.\$?[A-Za-z_][A-Za-z_]*(?:\??\.\$?[A-Za-z_][A-Za-z_]*)*(?:\(|[)\]}]+)?"#
 
     /// Whole-value shapes that point at a secret instead of being one. Each is a full match,
     /// so a real password that merely starts with "$" or "#", or holds "(", is still caught.
@@ -344,12 +357,13 @@ public enum Validators {
         // A path has a second "/" (/etc/secrets, ~/.ssh/key); "/x9Kq2..." alone is a password.
         if (t.hasPrefix("/") || t.hasPrefix("~/")) && t.dropFirst(2).contains("/") { return false }
         if codeReferencePrefixes.contains(where: { lower.hasPrefix($0) }) { return false }
+        if fullMatch(codeReferenceChain, t) { return false }
         if fullMatch(#"your[a-z0-9_\-]*"#, lower) { return false }    // your_api_key_here
         // A dotted code path with no digit reads the secret from elsewhere: `response.data.token`.
         // It must also start with a code root such as `req` or `process`, so a dotted passphrase
-        // such as `data.center.rocks` still redacts. Known gap, as on v0.5.0: the prefixes in
-        // `codeReferencePrefixes` above (`this.`, `self.`, `config.`, `env.` and the rest) veto any
-        // value that starts with them, so `this.is.my.password` is kept.
+        // such as `data.center.rocks` still redacts. Known miss: a digit-free chain after one of
+        // `codeReferenceChain`'s roots reads exactly like code, so `this.is.my.password` is kept
+        // (RedactionGapTests, gap 2c).
         if fullMatch(#"[a-z_][A-Za-z_]*(?:\.[A-Za-z_][A-Za-z_]*)+"#, t) && looksLikeCodePath(t) { return false }
         // A fraction or ratio is a count, not a PIN: `tests pass: 142/150`, `tokens: 123.4k/200k`.
         if fullMatch(#"\d+(?:\.\d+)?[kKmM]?/\d+(?:\.\d+)?[kKmM]?"#, t) { return false }

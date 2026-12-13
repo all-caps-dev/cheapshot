@@ -62,13 +62,16 @@ enum PromptPixels {
         let selected = request.images.filter { $0.status == .selected }
         var timedOut = false
         var masker = deps.mask
+        // CHE-821: the real masker's rules mark (a default rules file key it ignored), for the
+        // notice and each ticket. nil with a stub masker or a clean rules file.
+        var mark: RulesMark? = nil
         if !selected.isEmpty {
             // Cold Vision is the slow part (plan, decision row 3), so it is loaded first, inside
             // the same budget. A failed warm-up does not stop the run: each mask then fails or
             // succeeds on its own. A warm-up still running at the deadline means Vision is stuck.
             let warmed = runBefore(deadline) { Result { try deps.warm() } }
             if warmed == nil { timedOut = true }
-            if masker == nil { masker = realMasker(io) }
+            if masker == nil { (masker, mark) = realMasker(io) }
         }
 
         var outcomes: [Outcome] = []
@@ -95,11 +98,12 @@ enum PromptPixels {
                     io.err("cheapshot: prompt-pixels: no masked copy of \(candidate.path): \(f.message)\n")
                     outcomes.append(Outcome(source: candidate.path, masked: nil, status: .failed))
                 case .success(let png):
-                    outcomes.append(keep(png, for: candidate.path, session: session, store: store, io: io))
+                    outcomes.append(keep(png, for: candidate.path, session: session, rulesIgnoredKeys: mark?.ignoredKeys.count,
+                                         store: store, io: io))
                 }
             }
         }
-        let text = Text(mode: request.mode, tool: tool, pastedOnly: request.pastedOnly, outcomes: outcomes)
+        let text = Text(mode: request.mode, tool: tool, pastedOnly: request.pastedOnly, outcomes: outcomes, rulesMark: mark)
         return emit(mode: request.mode, skip: nil, outcomes: outcomes, context: text.context, notice: text.notice, io: io)
     }
 
@@ -135,32 +139,40 @@ enum PromptPixels {
 
     /// The masking `cheapshot mask` uses: the same rules (every built-in, CLI.togglePolicy), the
     /// same confidence floor, the same decode and masker, then the PNG encode. A rules file that
-    /// cannot be loaded fails each image, with the reason on stderr.
-    static func realMasker(_ io: CLIIO) -> (String) -> Result<Data, CLI.MaskFailure> {
+    /// cannot be loaded fails each image, with the reason on stderr. The ``RulesMark`` comes back
+    /// too (CHE-821): a default rules file with an unknown top-level key (a misspelt `rules`)
+    /// masks without what was under it, and that must reach the notice and the ledger, not only
+    /// stderr, which a hook reading this command's JSON does not show.
+    static func realMasker(_ io: CLIIO) -> (mask: (String) -> Result<Data, CLI.MaskFailure>, mark: RulesMark?) {
         let opts = Options(command: .promptPixels(cwd: nil, tool: "Read"))
         let redactor: Redactor
-        do { redactor = try CLI.makeRedactor(opts, io).0 ?? Redactor() }
-        catch {
+        let mark: RulesMark?
+        do {
+            let made = try CLI.makeRedactor(opts, io)
+            redactor = made.0 ?? Redactor()
+            mark = made.1
+        } catch {
             let failure = CLI.MaskFailure(message: "\(error)")
-            return { _ in .failure(failure) }
+            return ({ _ in .failure(failure) }, nil)
         }
-        return { path in
+        return ({ path in
             CLI.computeMask(path: path, redactor: redactor, minConfidence: opts.minConfidence).flatMap { result in
                 do { return .success(try Masker.pngData(result.image)) }
                 catch { return .failure(CLI.MaskFailure(message: "cannot encode the masked copy: \(error.localizedDescription)")) }
             }
-        }
+        }, mark)
     }
 
     /// Writes the copy where `cheapshot mask` writes one, then its ticket. No ticket means no copy:
     /// a copy is removed when its ticket cannot be written, since nothing could open it.
-    static func keep(_ png: Data, for path: String, session: String?, store: PixelsTicketStore, io: CLIIO) -> Outcome {
+    static func keep(_ png: Data, for path: String, session: String?, rulesIgnoredKeys: Int? = nil,
+                     store: PixelsTicketStore, io: CLIIO) -> Outcome {
         let dest = CLI.defaultMaskURL(for: path, io)
         if case .failure(let f) = CLI.writeMaskedCopy({ png }, to: dest, explicitOut: false) {
             io.err("cheapshot: prompt-pixels: no masked copy of \(path): \(f.message)\n")
             return Outcome(source: path, masked: nil, status: .failed)
         }
-        do { try store.write(original: path, copy: dest.path, session: session) }
+        do { try store.write(original: path, copy: dest.path, session: session, rulesIgnoredKeys: rulesIgnoredKeys) }
         catch {
             try? FileManager.default.removeItem(at: dest)
             io.err("cheapshot: prompt-pixels: no ticket for the masked copy of \(path): \(describe(error))\n")
@@ -221,7 +233,7 @@ enum PromptPixels {
         var context = ""
         var notice = ""
 
-        init(mode: PixelsMode, tool: String, pastedOnly: Bool, outcomes: [Outcome]) {
+        init(mode: PixelsMode, tool: String, pastedOnly: Bool, outcomes: [Outcome], rulesMark: RulesMark? = nil) {
             var model: [String] = [], person: [String] = []
             if pastedOnly {
                 model.append("#pixels does nothing for a pasted image: it already reached you as pixels.")
@@ -234,6 +246,11 @@ enum PromptPixels {
             if !outcomes.isEmpty {
                 let painted = maskedCount > 0 ? " Lines with secrets or low-confidence text are painted black." : ""
                 person.append("cheapshot #pixels: masked \(maskedCount) of \(outcomes.count) file(s).\(painted)")
+            }
+            // CHE-821: the person only. The keys are escaped to ASCII (RulesMark), so the line
+            // cannot be split; the model's context says nothing about the rules file.
+            if let keys = rulesMark?.ignoredKeysNotice {
+                person.append("cheapshot #pixels: \(keys).")
             }
             for o in outcomes {
                 let path = o.source ?? ""
@@ -291,14 +308,18 @@ enum PromptPixels {
             io.err("cheapshot: mask --redeem: refused: #pixels is off (CHEAPSHOT_NO_PIXELS=1)\n")
             return 1
         }
-        let copy: String
-        do { copy = try PixelsTicketStore(environment: io.environment, home: io.home).redeem(path: path, session: opts.session) }
+        let ticket: PixelsTicket
+        do { ticket = try PixelsTicketStore(environment: io.environment, home: io.home).redeemTicket(path: path, session: opts.session) }
         catch {
             io.err("cheapshot: mask --redeem: refused: \(describe(error))\n")
             return 1
         }
-        io.out(copy + "\n")
-        CLI.record(.passthrough(reason: "masked"), opts, io)
+        io.out(ticket.copyPath + "\n")
+        // CHE-821: a copy masked while the default rules file had an ignored key says so on its
+        // line, as a read run's line does (RulesMark.stamp). A count only, never the keys.
+        var entry = LedgerEntry.passthrough(reason: "masked")
+        if let n = ticket.rulesIgnoredKeys, n > 0 { entry.rulesIgnoredKeys = n }
+        CLI.record(entry, opts, io)
         return 0
     }
 

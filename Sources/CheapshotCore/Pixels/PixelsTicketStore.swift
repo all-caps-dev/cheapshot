@@ -60,7 +60,10 @@ public enum PixelsTicketError: Error, Equatable {
 }
 
 /// The JSON a ticket file holds. `expires` is seconds since 1970 (a Double, so the five minutes
-/// are exact). `session` is left out when nil.
+/// are exact). `session` is left out when nil. `rulesIgnoredKeys` (CHE-821) is how many top-level
+/// keys the default rules file ignored when the copy was masked, so the redeem's `masked` ledger
+/// line can carry `rules_ignored_keys`; left out when none were, and a ticket without it reads as
+/// none.
 public struct PixelsTicket: Codable, Equatable {
     public let originalPath: String
     public let originalSHA256: String
@@ -68,6 +71,7 @@ public struct PixelsTicket: Codable, Equatable {
     public let copySHA256: String
     public let expires: Double
     public let session: String?
+    public var rulesIgnoredKeys: Int? = nil
 }
 
 public struct PixelsTicketStore {
@@ -119,8 +123,8 @@ public struct PixelsTicketStore {
     /// the same way the `#pixels` prompt finder does it (``PixelsPaths``). `now` must track the
     /// wall clock: the sweep this runs ages leftovers by their real file times.
     @discardableResult
-    public func write(original: String, copy: String, session: String? = nil, now: Date = Date(),
-                      cwd: String = FileManager.default.currentDirectoryPath) throws -> URL {
+    public func write(original: String, copy: String, session: String? = nil, rulesIgnoredKeys: Int? = nil,
+                      now: Date = Date(), cwd: String = FileManager.default.currentDirectoryPath) throws -> URL {
         let originalPath = PixelsPaths.absolute(original, cwd: cwd, home: home)
         let copyPath = PixelsPaths.absolute(copy, cwd: cwd, home: home)
         guard !PixelsPaths.containsRefusedCharacter(originalPath),
@@ -145,7 +149,8 @@ public struct PixelsTicketStore {
         }
         let ticket = PixelsTicket(originalPath: originalPath, originalSHA256: originalFile.hash,
                                   copyPath: copyPath, copySHA256: copyFile.hash,
-                                  expires: now.timeIntervalSince1970 + Self.lifetime, session: session)
+                                  expires: now.timeIntervalSince1970 + Self.lifetime, session: session,
+                                  rulesIgnoredKeys: rulesIgnoredKeys.flatMap { $0 > 0 ? $0 : nil })
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let data = try encoder.encode(ticket)
@@ -185,6 +190,13 @@ public struct PixelsTicketStore {
     /// takes another redeem's fresh claim for a stale leftover and deletes it (CHE-833).
     public func redeem(path: String, session: String? = nil, now: Date = Date(),
                        cwd: String = FileManager.default.currentDirectoryPath) throws -> String {
+        try redeemTicket(path: path, session: session, now: now, cwd: cwd).copyPath
+    }
+
+    /// ``redeem(path:session:now:cwd:)``, returning the whole verified ticket (CHE-821: the
+    /// redeem's ledger line reads `rulesIgnoredKeys` from it).
+    public func redeemTicket(path: String, session: String? = nil, now: Date = Date(),
+                             cwd: String = FileManager.default.currentDirectoryPath) throws -> PixelsTicket {
         try ensureFolder()
         // Swept after the redeem, not before, so an expired ticket for this path is still found
         // and reported as expired rather than as missing.
@@ -257,7 +269,7 @@ public struct PixelsTicketStore {
 
     /// The checks on a claimed ticket, in order. The ticket is read again from the claimed file
     /// (O_NOFOLLOW), since the file read during the scan may have been swapped before the claim.
-    func verify(claimed: String, target: String, session: String?, now: Date) throws -> String {
+    func verify(claimed: String, target: String, session: String?, now: Date) throws -> PixelsTicket {
         var st = stat()
         guard lstat(claimed, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == uid else {
             throw PixelsTicketError.badTicketFile
@@ -278,7 +290,7 @@ public struct PixelsTicketStore {
         guard Self.sha256(ticket.copyPath, followSymlink: false) == ticket.copySHA256 else {
             throw PixelsTicketError.copyChanged
         }
-        return ticket.copyPath
+        return ticket
     }
 
     // MARK: sweep
