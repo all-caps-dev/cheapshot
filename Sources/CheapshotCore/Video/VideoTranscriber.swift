@@ -47,9 +47,9 @@ public struct VideoTranscriber {
         for try await frame in try source.frames(of: video, maxFrames: maxFrames) {
             let rendered: [RenderedLine]
             do { rendered = try ocr(frame.image, minConfidence) }
-            // A Vision timeout fails the run, not one frame (CHE-135): a stuck request makes the
-            // gate refuse every later frame, which would pass as a near-empty transcript, and a
-            // slow one would spend a whole deadline on each frame.
+            // A Vision timeout fails the run, not one frame (CHE-135): a gate that takes Vision as
+            // wedged refuses every later frame (CHE-815), which would pass as a near-empty
+            // transcript, and a slow request would spend a whole deadline on each frame.
             catch let f as OCR.Failure where f.timedOut { throw f }
             catch { failedFrames += 1; lastError = error; continue }
             frameCount += 1
