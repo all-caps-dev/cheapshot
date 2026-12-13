@@ -303,6 +303,12 @@ final class IPAddressTests: XCTestCase {
             // review); pinned so the next reorder is a visible decision.
             XCTAssertEqual(r("192\(sep)168 1 20 5."), "192\(sep)[IPV4].", sep.debugDescription)
             XCTAssertEqual(r("10\(sep)0\(sep)0\(sep)12 3 4 5."), "10\(sep)0\(sep)0\(sep)[IPV4].", sep.debugDescription)
+            // Also an accepted cost: a run of five with no-break spaces in every gap reads from the
+            // left, so the last number shows, as main's rule does to an all-space run
+            // (`1 192 168 1 20` prints `[IPV4] 20`). Main showed these lines whole (bot review).
+            XCTAssertEqual(r("1\(sep)192\(sep)168\(sep)1\(sep)20"), "[IPV4]\(sep)20", sep.debugDescription)
+            XCTAssertEqual(r("1\(sep)192\(sep)168\(sep)1\(sep)20."), "[IPV4]\(sep)20.", sep.debugDescription)
+            XCTAssertEqual(r("1 192\(sep)168\(sep)1\(sep)20"), "[IPV4]\(sep)20", sep.debugDescription)
         }
     }
 
