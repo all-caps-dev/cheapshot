@@ -69,7 +69,7 @@ Added tests:
   (:323-339): the success payload fails, the error envelope is emitted, and the read is
   recorded.
 - `ClipboardOutTests.testClipboardOutJSONSuccessAndFailedWriteEachRecordTheRead` (:341-357): a
-  written copy records one line after the output, and a failed write whose error envelope is
+  written copy records one line (the order against the output is not pinned), and a failed write whose error envelope is
   emitted records one line.
 - `JSONEmitFailureTests.ledgerLines()` (JSONEmitFailureTests.swift:54-61),
   `testClipboardJSONEmitFailureWritesNoLedgerLine` (:93-103) and

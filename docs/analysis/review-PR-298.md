@@ -23,7 +23,8 @@ the `ignoredKeys` array, which is read by the mark and never by the redactor
 (`Sources/CheapshotPortable/Redaction/RuleSelection.swift:59-62`). No existing expected output is
 edited, so GoldenTests, CookieChainTests, RedactorTests and the Mask tests have no expected output edited.
 
-One code defect, since fixed on main, two documentation defects and one test-coverage gap.
+One code defect, since fixed on main, two documentation defects and one test-coverage gap (three
+changed branches no test covers).
 
 ## Findings
 
@@ -111,5 +112,5 @@ Ship as is. The change only widens what is surfaced and cannot reduce redaction.
 #pixels path (`PromptPixels.swift:142`), which main has since fixed in #307. Two documentation defects should be fixed in a follow-up docs change:
 `site/src/content/docs/use.md:241` is now false for an ignored-key run, and
 `site/src/content/docs/redaction.md:219-227` still calls the typo warning "easy to miss" and omits
-the new mark. The `redact` command's `ignored_keys` JSON and `rules_ignored_keys` ledger branches
-want a test. The `Options.swift:556` wording is optional. Both docs are still stale on origin/main fce6e3da (`use.md:247`, `redaction.md:219-223` and `227-235`).
+the new mark. The `redact` command's `ignored_keys` JSON and `rules_ignored_keys` ledger branches,
+and the `"` and `\` escape at `Options.swift:554`, want a test. The `Options.swift:556` wording is optional. Both docs are still stale on origin/main fce6e3da (`use.md:247`, `redaction.md:219-223` and `227-235`).

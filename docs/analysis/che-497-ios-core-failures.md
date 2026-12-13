@@ -58,7 +58,8 @@ Evidence that would settle it:
    scan gives a ratio near 4; a quadratic one gives about 16. If the ratio stays under 8 at the
    larger sizes, the 8.96 was noise.
 3. Use a monotonic clock (`DispatchTime.now().uptimeNanoseconds` or `ContinuousClock`) instead of
-   `Date()`, and repeat on an idle Simulator.
+   `Date()`, and repeat on an idle Simulator. A monotonic clock removes clock jumps, not scheduler
+   preemption; thread CPU time (`clock_gettime(CLOCK_THREAD_CPUTIME_ID)`) removes both.
 4. Compare the same measurement on macOS, where the test passes, and against a deliberately
    quadratic pattern as a control.
 
@@ -105,8 +106,8 @@ iOS; what differs is either the large size or the HEIC-decoded source image (onl
 attributes, such as its colour space, carry over through `CGImageDestinationAddImage`, not the
 source file's properties).
 
-Most likely reason iOS differs from macOS: the HEIC-decoded source's per-image properties reach
-the JPEG encoder, and the iOS ImageIO build reports one of them in
+Most likely reason iOS differs from macOS: the HEIC-decoded `CGImage`'s own attributes (such as its
+colour space) reach the JPEG encoder, and the iOS ImageIO build reports one of them in
 `CGImageSourceCopyPropertiesAtIndex` that macOS does not. The generic kind `"property"` means the
 key is either a top-level key outside `allowedTopLevel` or an extra key inside `{JFIF}`, `{PNG}`, `{GIF}` or
 `ContentLightLevelInfo`, or a top-level dictionary not on the list other than `{GPS}`, `{IPTC}`,
@@ -116,8 +117,9 @@ already reports it for HEIC-backed images, which is why it is allowlisted inside
 `{FileContents}.Images` (`ImageMetadata.swift:49-51`), and `allowedTopLevel` does not carry it. The
 alternative is an extra `{JFIF}` key. The kind-only error cannot settle which, so the first
 diagnostic step is to print `Self.keySet(raw)` and `Self.keySet(try MetadataScrubJPEG.strip(raw))`
-before the `scrubAndCheck` call on the Simulator, and the same for the 1600x1200 encode (catch the
-throw and print the raw ImageIO output's key set); the test already has `keySet` (`ImageEncoderTests.swift:221-239`), which prints the
+before the `scrubAndCheck` call on the Simulator, and the same for the 1600x1200 encode (`ImageEncoder.encode` throws a kind-only error and
+returns no bytes, so call `ImageEncoder.rawEncode` (`ImageEncoder.swift:143`) on the same canvas
+and print the key set of what it returns); the test already has `keySet` (`ImageEncoderTests.swift:221-239`), which prints the
 top-level keys and each dictionary's keys.
 
 Proposed fix, in order of preference:
@@ -129,6 +131,9 @@ Proposed fix, in order of preference:
    constant in the switch at `ImageMetadata.swift:119-127` (for `NamedColorSpace`, the canvas's
    sRGB name, the same equality idea as `ProfileName` at `:122`; a boolean such as `IsFloat` or
    `IsIndexed` pinned to `false`), the way `Headroom` was added (`ImageMetadata.swift:13,30,125`).
+   If the confirmed key is an extra key inside a dictionary such as `{JFIF}`, the list to change is
+   that dictionary's entry in `allowedDictionaries` (`ImageMetadata.swift:36-42`), not
+   `allowedTopLevel`, with the same value pin and the same approval.
    If it carries free-form text, it must be stripped, never allowed.
 
 Strictness: option 1 keeps every allowlist as it is. Option 2 is a deliberate allowlist addition
@@ -170,8 +175,11 @@ not a markup decoder bug: the decoder would handle the file if it were reached.
 
 Proposed fix: add a fixed XML-family extension set to `Pipeline` (for example
 `xmlFamilyExtensions`) and consult it in `Pipeline.markupFormat(ofName:)`
-(`Pipeline.swift:830-836`) and in `Pipeline.kind(ofPath:)` (`Pipeline.swift:774-781`) when the
-`UTType` lookup returns nil or a type that is not text or XML. The set should hold the extensions macOS types as `public.xml` or text but the
+(`Pipeline.swift:830-836`) and in `Pipeline.kind(ofPath:)` (`Pipeline.swift:774-781`), each with its
+own condition: `kind` uses the set only when the `UTType` lookup yields no kind (nil, or a type that
+is not PDF, image or text), and `markupFormat` uses it whenever the type conforms to neither `.html`
+nor `.xml` (so a set member the database types as plain text still gets the markup view). Both
+functions already lowercase the extension (`Pipeline.swift:774`, `:831`). The set should hold the extensions macOS types as `public.xml` or text but the
 iOS database may not know: at least `storyboard` and `xib`, plus `xml`, `xsd`, `xsl`, `xslt`,
 `rss` and `atom`. Keep `UTType` as the first choice; the set only adds names. `kind` returns
 `.text` for a set member, and `markupFormat` returns `.markup`.
@@ -192,9 +200,10 @@ Follow-up cards to file, in this order:
    median) and settle linearity there. Test-only, rule unchanged. File:
    `Tests/CheapshotPortableTests/OCRConfusableTests.swift`.
 2. Failure 2 card: print the key sets for both JPEG encodes on the Simulator, then strip the
-   confirmed key at the encoder; a value-pinned `allowedTopLevel` entry only with Ryan's approval. Files:
-   `Tests/CheapshotCoreTests/ImageEncoderTests.swift`,
-   `Sources/CheapshotCore/Redact/ImageMetadata.swift`.
+   confirmed key at the encoder; a value-pinned `allowedTopLevel` (or per-dictionary) entry only
+   with Ryan's approval. Files: `Tests/CheapshotCoreTests/ImageEncoderTests.swift`,
+   `Sources/CheapshotCore/Redact/ImageEncoder.swift` and the format's scrubber (option 1),
+   `Sources/CheapshotCore/Redact/ImageMetadata.swift` (option 2).
 3. Failure 3 card: add the XML-family extension set in `Pipeline.markupFormat(ofName:)` and
    `Pipeline.kind(ofPath:)`. File: `Sources/CheapshotCore/Pipeline/Pipeline.swift`.
 4. Failures 4 and 5 are already tracked by CHE-393 and are not fixed here:
