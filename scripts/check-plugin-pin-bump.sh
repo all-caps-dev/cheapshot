@@ -10,6 +10,10 @@
 # merge base. scripts/check-plugin.sh already requires the two to be equal.
 # It reads git only, so it needs the base in history: in CI, after the fetch the golden check
 # makes; locally, `git fetch origin main` first. From main itself there is nothing to compare.
+# GitHub does not rerun a PR's CI when main moves, so a PR that was green before another PR bumped
+# the plugin can pass with a version main already has. Before merging a PR that changes
+# plugin/.mcp.json, rerun it on the PR head after a fresh fetch:
+#   git fetch origin main && scripts/check-plugin-pin-bump.sh
 # Exit 0: the pin did not change, or the plugin version went up. Exit 1: the pin changed and the
 # version did not go up (bump both files). Exit 2: usage.
 # scripts/test-check-plugin-pin-bump.sh tests it.

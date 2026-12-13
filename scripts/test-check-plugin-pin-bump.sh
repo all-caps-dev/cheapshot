@@ -2,6 +2,8 @@
 # Tests scripts/check-plugin-pin-bump.sh (CHE-736) in a throwaway git repo: a moved pin needs a
 # higher plugin version in both plugin.json and marketplace.json; an unmoved pin needs nothing.
 set -e
+# Run from a git hook, these would point the throwaway repo's commands at the real one.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/test-check-plugin-pin-bump.XXXXXX")
 trap 'rm -rf "${tmp:?}"' EXIT

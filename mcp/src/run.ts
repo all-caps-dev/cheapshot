@@ -24,24 +24,29 @@ export async function runCheapshot(args: string[], timeoutMs: number = RUN_TIMEO
   // CHE-286: a flag this binary already rejected in this server process is dropped up front, so
   // an old binary costs one spawn per read, not two (four for a PDF: probe plus read). The memory
   // is keyed on the binary file itself (binaryIdentity), so a brew upgrade mid-session, which
-  // swaps the file, starts over with every flag.
+  // swaps the file, starts over with every flag. A rejection is also forgotten after
+  // REJECTION_TTL_MS, so a binary upgraded behind a launcher that keeps its own file (a wrapper
+  // script or a version-manager shim) is asked again within that time.
   const identity = binaryIdentity();
+  const now = clock();
   const known = identity === undefined ? undefined : rejectedFlags.get(identity);
   let current = args;
-  for (const flag of known ?? []) if (current.includes(flag)) current = dropFlag(current, flag);
+  for (const [flag, at] of known ?? []) {
+    if (now - at >= REJECTION_TTL_MS) { known?.delete(flag); continue; }
+    if (current.includes(flag)) current = dropFlag(current, flag);
+  }
   let run = await runOnce(current, timeoutMs, graceMs);
   // An older binary rejects a flag it does not know with exactly "cheapshot: unknown option <flag>"
   // and exit 2. For the flags in DROPPABLE that is safe to answer by running the same read once
   // more without it, because such a binary already behaves as the flag asks. Each flag is dropped
   // at most once; any other failure is returned as it is.
   for (let i = 0; i < DROPPABLE.length && run.code === 2; i++) {
-    const lines = run.stderr.split("\n");
-    const flag = DROPPABLE.find((f) => current.includes(f) && lines.includes(unknownOptionLine(f)));
+    const flag = DROPPABLE.find((f) => current.includes(f) && rejectsFlag(run.stderr, f));
     if (flag === undefined) break;
     if (identity !== undefined) {
-      const set = rejectedFlags.get(identity) ?? new Set<string>();
-      set.add(flag);
-      rejectedFlags.set(identity, set);
+      const seen = rejectedFlags.get(identity) ?? new Map<string, number>();
+      seen.set(flag, clock());
+      rejectedFlags.set(identity, seen);
     }
     current = dropFlag(current, flag);
     run = await runOnce(current, timeoutMs, graceMs);
@@ -65,12 +70,29 @@ export async function runCheapshot(args: string[], timeoutMs: number = RUN_TIMEO
   return run;
 }
 
-/** Flags each binary file rejected as unknown, by binaryIdentity (CHE-286). Lives as long as the
- *  server process; nothing is written to disk. */
-const rejectedFlags = new Map<string, Set<string>>();
+/** True when stderr opens with the parser's refusal of flag. The binary parses its options before
+ *  it does anything else (CLI.run), so a real refusal is always the first line. Only the first line
+ *  counts: a later line can echo a path the caller chose, and a path holding a newline could
+ *  otherwise forge a refusal and switch a flag such as --all-rules off for the session. */
+export function rejectsFlag(stderr: string, flag: string): boolean {
+  return stderr.split("\n")[0] === unknownOptionLine(flag);
+}
 
-/** Forgets every rejected flag. For tests, which flip one fake binary between old and new. */
-export function forgetRejectedFlags(): void { rejectedFlags.clear(); }
+/** How long a remembered rejection holds (CHE-286): ten minutes, so an old binary behind a
+ *  launcher whose own file never changes is asked again once that long, at the cost of one extra
+ *  spawn per flag. */
+export const REJECTION_TTL_MS = 10 * 60 * 1000;
+
+/** Flags each binary file rejected as unknown, by binaryIdentity, with when (CHE-286). Lives as
+ *  long as the server process; nothing is written to disk. */
+const rejectedFlags = new Map<string, Map<string, number>>();
+
+/** The time source for REJECTION_TTL_MS; tests swap it to move time on. */
+let clock: () => number = Date.now;
+
+/** Forgets every rejected flag and restores the real clock. For tests, which flip one fake binary
+ *  between old and new; pass a clock to control when a rejection expires. */
+export function forgetRejectedFlags(testClock: () => number = Date.now): void { rejectedFlags.clear(); clock = testClock; }
 
 /** The binary runOnce will start (CHEAPSHOT_BIN, else the first executable cheapshot on PATH),
  *  named by its resolved path plus the file's device, inode, size and change times. A brew upgrade

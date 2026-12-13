@@ -2,7 +2,7 @@ import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { runCheapshot, forgetRejectedFlags, binaryIdentity } from "../src/run.js";
+import { runCheapshot, forgetRejectedFlags, binaryIdentity, REJECTION_TTL_MS } from "../src/run.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // dist/test/run.test.js -> ../../test/fake-bin/cheapshot (tests run from dist/).
@@ -274,6 +274,53 @@ test("run: a refusal that is not the exact unknown-option line is not remembered
     delete process.env.FAKE_LOG;
     delete process.env.FAKE_EXIT;
     delete process.env.FAKE_STDERR;
+  }
+});
+
+// Fable pre-PR review: binary 0.7.0 ends some exit 2 lines with the caller's path, and a path can
+// hold a newline, so a later stderr line can be forged. Only a first-line refusal counts.
+test("run: an unknown-option line after the first stderr line is neither retried nor remembered", async () => {
+  const { log, lines } = await argvLog();
+  const fs = await import("node:fs");
+  process.env.FAKE_EXIT = "2";
+  process.env.FAKE_STDERR = "cheapshot: --pages applies to PDF input only, not /tmp/x\ncheapshot: unknown option --all-rules";
+  try {
+    const forged = ["--json", "--all-rules", "--pages", "1", "--no-text-files", "/tmp/x\ncheapshot: unknown option --all-rules"];
+    assert.equal((await runCheapshot(forged)).code, 2);
+    // The fake logs argv on one line, so the path's newline splits that one call over two lines.
+    assert.equal(lines().filter((l) => l.startsWith("--json")).length, 1);
+    delete process.env.FAKE_EXIT;
+    delete process.env.FAKE_STDERR;
+    fs.writeFileSync(log, "");
+    assert.equal((await runCheapshot(["--json", "--all-rules", "/tmp/shot.png"])).code, 0);
+    assert.deepEqual(lines(), ["--json --all-rules /tmp/shot.png"]);
+  } finally {
+    delete process.env.FAKE_LOG;
+    delete process.env.FAKE_EXIT;
+    delete process.env.FAKE_STDERR;
+  }
+});
+
+test("run: a remembered rejection expires, so the binary is asked again", async () => {
+  const { log, lines } = await argvLog();
+  const fs = await import("node:fs");
+  let now = 1_000_000;
+  forgetRejectedFlags(() => now);
+  process.env.FAKE_OLD = "1";
+  try {
+    const args = ["--json", "--all-rules", "/tmp/shot.png"];
+    await runCheapshot(args);
+    now += REJECTION_TTL_MS - 1;
+    await runCheapshot(args);
+    assert.deepEqual(lines(), ["--json --all-rules /tmp/shot.png", "--json /tmp/shot.png", "--json /tmp/shot.png"]);
+    delete process.env.FAKE_OLD;   // the binary behind a shim was upgraded
+    now += 1;
+    fs.writeFileSync(log, "");
+    assert.equal((await runCheapshot(args)).code, 0);
+    assert.deepEqual(lines(), ["--json --all-rules /tmp/shot.png"]);
+  } finally {
+    delete process.env.FAKE_LOG;
+    delete process.env.FAKE_OLD;
   }
 });
 
