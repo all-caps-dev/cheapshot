@@ -94,6 +94,34 @@ final class RuleFileLoadTests: XCTestCase {
         XCTAssertTrue(warnings[0].contains(#"x\ncheapshot: rule y\u{2028}z"#), warnings[0])
     }
 
+    /// CHE-834: the hard errors that throw quote file text too (a custom rule's name, its pattern,
+    /// and the key path of a decode error, which can hold a user preset's name). Each comes out
+    /// escaped to ASCII on one line, so a newline, U+2028 or U+0085 in the file cannot add a
+    /// forged `cheapshot: ` line to stderr. Both strictness levels throw these.
+    func testEveryHardErrorIsOneLine() throws {
+        let files: [(String, String, String)] = [
+            ("name.json", #"{"version": 2, "rules": [{"name": "a\ncheapshot: x", "pattern": "a"}]}"#,
+             #"rule name "a\ncheapshot: x""#),
+            ("name2028.json", #"{"version": 2, "rules": [{"name": "a\u2028b\u0085c", "pattern": "a"}]}"#,
+             #"rule name "a\u{2028}b\u{0085}c""#),
+            ("pattern.json", #"{"version": 2, "rules": [{"name": "ok", "pattern": "(\ncheapshot: y\u2028\u0085"}]}"#,
+             #"rule OK: invalid pattern (\ncheapshot: y\u{2028}\u{0085}"#),
+            ("path.json", #"{"version": 2, "presets": {"p\ncheapshot: z\u2028\u0085": {"disabled": 3}}}"#,
+             #"presets.p\ncheapshot: z\u{2028}\u{0085}.disabled"#),
+        ]
+        for (name, body, expected) in files {
+            let url = try write(name, body)
+            for strict in [true, false] {
+                XCTAssertThrowsError(try RuleFile.loadContents(url, strict: strict) { _ in }) { error in
+                    let text = "\(error)"
+                    XCTAssertFalse(text.contains("\n") || text.contains("\u{2028}") || text.contains("\u{85}"),
+                                   "\(name) strict=\(strict): \(text)")
+                    XCTAssertTrue(text.contains(expected), "\(name) strict=\(strict): \(text)")
+                }
+            }
+        }
+    }
+
     /// A named file (strict) still throws on the same file, so it never gets as far as recording.
     func testStrictLoadStillThrowsOnUnknownKey() throws {
         let url = try write("typo.json", #"{"version": 2, "Rules": []}"#)
