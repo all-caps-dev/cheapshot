@@ -496,6 +496,13 @@ public enum RowRedaction {
             let out = keyed.redact(joined)
             guard out != joined, !out.contains("\n") else { continue }
             let pieces = cut(out, like: cur, names: names)
+            // A piece can land on a box the alternates pass changed: `split`'s fallback puts the
+            // whole row in the first piece, and a hit that takes a separator moves text to the
+            // first box of the run, so the later boxes come back empty. A skipped box keeps its
+            // line, so that piece is thrown away; never let it empty a written box over text the
+            // box had (Fable F6: an empty line lays over nothing in the banded-read guard, which
+            // then took the banded page's own lines away). Skip the row and leave it as it is.
+            guard pieces.indices.allSatisfy({ !left.contains(g[$0]) || !pieces[$0].text.isEmpty || cur[$0].isEmpty }) else { continue }
             let fresh = gained(from: joined, to: out, names: names)
             var counts: [String: Int] = [:]
             for (i, k) in g.enumerated() where left.contains(k) {

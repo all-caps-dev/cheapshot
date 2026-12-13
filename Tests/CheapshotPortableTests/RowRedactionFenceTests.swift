@@ -236,4 +236,25 @@ final class RowRedactionFenceTests: XCTestCase {
             XCTAssertLessThanOrEqual(visible(secret, in: fenced.text), visible(secret, in: main.text), "hides at least what main hides")
         }
     }
+
+    /// Review of f4e15ae, finding 1: the crossing pass writes only into boxes the alternates
+    /// pass left as the row pass wrote them. A key in a skipped box still hides a value in a
+    /// written box (`testCrossingCountsOnceWhetherTheBoxBeforeIsWrittenOrSkipped`), but a key in
+    /// a written box does not hide a value in a skipped one: that box keeps the line the
+    /// alternates pass wrote. Here the value box holds `hunter2xyz [EMAIL]` from that pass, so
+    /// the crossing pass's `[SECRET]` for `hunter2xyz` is thrown away and the value prints bare.
+    /// The row pass prints it bare too (the alternates pass rewrote the box), so this is a known
+    /// gap, not a regression; it is pinned as it stands so a fix for it shows up here.
+    func testCrossingLeavesASkippedBoxesValueBare() {
+        let password = "hunter" + "2xyz"
+        let boxes: [CGRect?] = [CGRect(x: 40, y: 100, width: 74, height: 16), nil,
+                                CGRect(x: 121, y: 100, width: 150, height: 16)]
+        var lines = ["password:", "```", password + " [EMAIL]"]
+        let names = Set(Redactor().rules.map(\.name))
+        var keyed = RowRedaction.Keyed(Redactor())
+        let report = RowRedaction.crossing(&lines, boxes: boxes, fences: [1], left: [0], keyed: &keyed, names: names)
+        XCTAssertEqual(lines, ["password:", "```", password + " [EMAIL]"],
+                       "known gap: a key in a written box does not reach a skipped box")
+        XCTAssertEqual(report.counts, [:])
+    }
 }
