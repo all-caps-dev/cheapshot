@@ -184,6 +184,10 @@ refuse "empty version" cheapshot-mcp@
 refuse "other package" other-mcp@0.1.7
 refuse "unpinned package" cheapshot@0.1.7
 refuse "bare version" 0.1.7
+refuse "oversized part (npm reads it as a tag)" cheapshot-mcp@99999999999999999999.0.0
+refuse "ten-digit part" cheapshot-mcp@1234567890.0.0
+refuse "leading zero" cheapshot-mcp@00.1.7
+refuse "leading zero in the last part" cheapshot-mcp@0.1.07
 # A pin holding a newline must still give one stderr line (Neon review fix).
 refuse "newline in pin" "$(printf 'cheapshot-mcp@0.1.7\nextra')"
 

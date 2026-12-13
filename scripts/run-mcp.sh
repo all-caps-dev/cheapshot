@@ -1,13 +1,15 @@
 #!/bin/sh
 # Thin-PATH MCP launcher for GUI apps (CHE-825). Antigravity Desktop and ChatGPT Desktop start
 # MCP servers with a PATH that lacks the Homebrew folders, so a bare `npx cheapshot-mcp@X.Y.Z`
-# fails there. This script takes the exact npm pin as its one argument, puts the Homebrew folders
-# first on PATH (only the ones not already there, original order kept after them), and execs
+# fails there. This script takes the exact npm pin as its one argument, adds the Homebrew folders
+# that are missing from PATH in front of it (a folder already on PATH keeps its place, so the
+# caller's order wins when it has one; original order kept after them), and execs
 # `npx -y <pin>` so the MCP stdio stream is the npx process's own, with stdin, stdout and stderr
 # untouched.
 #
 # Usage: /bin/sh run-mcp.sh cheapshot-mcp@X.Y.Z
-#   The pin must be cheapshot-mcp@ followed by three dot-separated runs of digits. A missing or
+#   The pin must be cheapshot-mcp@ followed by three dot-separated runs of digits, each 1 to 9
+#   digits with no leading zero (a lone 0 is fine). A missing or
 #   extra argument, @latest, a range such as ^0.1.7, ~0.1.7, 0.1.x or >=0.1.7, a tag, another
 #   package or a wrong part count prints one line on stderr and exits 2 before npx runs.
 #   CHEAPSHOT_MCP_PATH_PREPEND overrides the folders to prepend (colon list, default
@@ -52,6 +54,12 @@ rest=$version
 while :; do
   part=${rest%%.*}
   [ -n "$part" ] || die "bad package pin '$pin': want cheapshot-mcp@X.Y.Z with digits only" 2
+  # npm reads a part past the safe-integer limit as a dist-tag, and a leading zero as a loose
+  # version, so cap each part at 9 digits and refuse a leading zero (bot review fix).
+  [ "${#part}" -le 9 ] || die "bad package pin '$pin': want cheapshot-mcp@X.Y.Z with digits only" 2
+  case $part in
+    0?*) die "bad package pin '$pin': want cheapshot-mcp@X.Y.Z with digits only" 2 ;;
+  esac
   parts=$((parts + 1))
   case $rest in
     *.*) rest=${rest#*.} ;;
