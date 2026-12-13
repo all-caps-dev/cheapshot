@@ -220,11 +220,14 @@ jobs:
       # Every target the manifest declares on Linux, tests included.
       - name: Build (portable target and its tests only)
         run: swift build --build-tests
-      # Every portable test. shell: bash runs with pipefail, so a failing swift test still fails the
-      # step through tee. The log feeds the floors step below, as in test-core.
+      # Every portable test but the Cookie differential fuzz. shell: bash runs with pipefail, so a
+      # failing swift test still fails the step through tee. The log feeds the floors step below, as
+      # in test-core. The fuzz took 1551 s here on its first run (41 of the job's 45 minutes in all;
+      # run 49042928934), so it is skipped, as on Windows, where it has its own weekly job;
+      # check-redact-portable-tests.sh leaves it out of the floors on Linux to match.
       - name: Portable tests
         shell: bash
-        run: swift test 2>&1 | tee "$RUNNER_TEMP/swift-test.log"
+        run: swift test --skip CookieChainDifferentialTests 2>&1 | tee "$RUNNER_TEMP/swift-test.log"
       - name: Redact engine portable tests (per-suite floors)
         run: scripts/check-redact-portable-tests.sh --log "$RUNNER_TEMP/swift-test.log"
       # The Windows gate's script: golden cases, redactor, validators, rule files, ledger, each at

@@ -31,12 +31,14 @@ fi
 floors=$(floors_list scripts/test-floors/redact-portable) || exit 1
 # On Windows the Cookie differential fuzz takes about 21 minutes (CHE-180 grew its inputs), which
 # pushed windows-core past its 30-minute limit, so there it runs in its own windows-cookie-fuzz job
-# through scripts/run-slow-suite.sh (CHE-251). macOS still runs it here.
+# through scripts/run-slow-suite.sh (CHE-251). On Linux it took about 26 minutes (1551 s, the first
+# linux-portable run), so the linux-portable job skips it and Linux leaves it out too. macOS still
+# runs it here.
 # The over-floor warning only where the floors are the real count: on macOS the PDFKit and ImageIO
 # tests run too, so three suites always come out over floors that Windows cannot meet.
 notes=scripts/test-floors/redact-portable
 case "$(uname -s)" in
-  MINGW*|MSYS*|CYGWIN*) floors=$(printf '%s\n' "$floors" | grep -v '^CookieChainDifferentialTests ') ;;
+  MINGW*|MSYS*|CYGWIN*|Linux) floors=$(printf '%s\n' "$floors" | grep -v '^CookieChainDifferentialTests ') ;;
   Darwin) notes= ;;
 esac
 if [ -n "$from_log" ]; then

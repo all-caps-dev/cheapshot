@@ -332,7 +332,7 @@ ruby -ryaml -e '
     end
     bad << "linux-portable: no step may have an if: or continue-on-error" if st.any? { |s| s.key?("if") || s.key?("continue-on-error") }
     runs = st.map { |s| s["run"].to_s.strip }
-    ti = runs.index("swift test 2>&1 | tee \"$RUNNER_TEMP/swift-test.log\"")
+    ti = runs.index("swift test --skip CookieChainDifferentialTests 2>&1 | tee \"$RUNNER_TEMP/swift-test.log\"")
     fi = runs.index("scripts/check-redact-portable-tests.sh --log \"$RUNNER_TEMP/swift-test.log\"")
     ri = runs.index("scripts/check-redaction-tests.sh")
     bad << "linux-portable: needs a swift test step teeing to $RUNNER_TEMP/swift-test.log, then the redact-portable floors with --log on it, then scripts/check-redaction-tests.sh" unless ti && fi && ri && ti < fi
