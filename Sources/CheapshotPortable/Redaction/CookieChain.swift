@@ -293,17 +293,29 @@ import Foundation
 /// With the floor (rule 12), ``ranges(in:)`` is a superset of the regex by construction, also for
 /// values longer than 4096 code points, where the regex resumed mid-value.
 public enum CookieChain {
-    /// Commands that run a later argument as the program. After `|`, `&&` or a background `&`,
-    /// a command that starts with one of these may still be curl (CHE-482).
+    /// Commands that run a later argument as the program. After `|` or `&&`, where main already
+    /// ended the attached reading, a command that starts with one of these may still be curl for
+    /// cmd's reading of digit clusters (CHE-482).
     static let launchers: Set<String> = [
         "env", "command", "exec", "sudo", "xargs", "nohup", "time", "nice", "timeout", "doas",
         "setsid", "stdbuf", "ionice", "taskset", "chrt", "caffeinate", "unbuffer", "builtin",
         "eval", "su", "runuser", "pkexec", "run-one", "chroot", "flock", "watch", "parallel",
         "proxychains", "torsocks", "strace", "ltrace", "valgrind", "firejail", "arch",
         // Shells, remote and Windows launchers take the command as a later (often quoted)
-        // argument: `& bash -c "$CURL -bsid=<v>"`, `& cmd /c "%CURL% ..."` (Neon review).
+        // argument: `bash -c "$CURL -bsid=<v>"`, `cmd /c "%CURL% ..."` (Neon review).
         "sh", "bash", "dash", "zsh", "ksh", "fish", "cmd", "pwsh", "powershell", "start", "call",
         "ssh",
+    ]
+
+    /// Commands that never run a later argument as a program. After `|`, `&&` or a background
+    /// `&` (and inside a wrapper quote), where main kept the attached reading, only one of these
+    /// ends curl's command (CHE-482). Any other word may launch curl from
+    /// a later argument (`& gtimeout 5 "$C" -bsid=<v>`, `| retry $C ...`), and no list of
+    /// launchers can be complete, so the narrowing fails closed (bot review on #338).
+    static let plainCommands: Set<String> = [
+        "echo", "printf", "cat", "tail", "head", "grep", "egrep", "fgrep", "jq", "sleep", "wait",
+        "tee", "wc", "sort", "uniq", "cut", "tr", "ls", "mkdir", "touch", "cp", "mv", "rm", "kill",
+        "true", "false", "git", "go", "less", "more", "diff", "base64", "pbcopy", "open",
     ]
 
     /// A cookie value: quoted, or up to the next ";" or whitespace. Either may be empty
@@ -935,7 +947,10 @@ public enum CookieChain {
         // Require a separate operator and a literal following command. If the command name
         // contains escapes, expansion or quotes, it could still invoke curl. A single '&' may
         // touch the next command on its right, but never consume part of a URL or a redirect.
-        func startsOtherCommand(at i: Int) -> Bool {
+        // `plainOnly`: where main kept the attached reading (a background `&`, a separator inside
+        // a wrapper quote), only a known plain command counts, so an unknown launcher fails
+        // closed (bot review on #338). After `|` or `&&` any word but a launcher counts.
+        func startsOtherCommand(at i: Int, plainOnly: Bool = true) -> Bool {
             guard i > 0, isSP(u[i - 1]) else { return false }
             var j = i + 1
             let doubleAmp = u[i] == 0x26 && j < n && u[j] == 0x26
@@ -952,8 +967,8 @@ public enum CookieChain {
             guard j > start, j == n || isWS(u[j]) else { return false }
             // Launchers can take a computed executable name in a later argument, so after one
             // the next command may still be curl (`& nohup "$CURL" -bsid=<v>`: pre-push review).
-            let command = String(decoding: u[start..<j], as: UTF16.self)
-            return !Self.launchers.contains(command.lowercased())
+            let command = String(decoding: u[start..<j], as: UTF16.self).lowercased()
+            return plainOnly ? Self.plainCommands.contains(command) : !Self.launchers.contains(command)
         }
 
         var curlAtLineStart = false  // Text inside a header or prose is not a shell command.
@@ -1083,7 +1098,7 @@ public enum CookieChain {
             } else if !inSubst, !inBackticks, c == 0x7C || (c == 0x26 && i + 1 < n && u[i + 1] == 0x26) {
                 curlInSimple = false
                 // Not bash's `>|` (a redirect) nor cmd's escaped `^|`, `^&&` (review).
-                if curlInCmdSimple, !quoteSinceCurl, startsOtherCommand(at: i) { curlInCmdSimple = false }
+                if curlInCmdSimple, !quoteSinceCurl, startsOtherCommand(at: i, plainOnly: false) { curlInCmdSimple = false }
             } else if curlInSimple || curlInCmdSimple, !inSubst, !inBackticks, !quoteSinceCurl,
                       c == 0x26, startsOtherCommand(at: i) {
                 // CHE-402: a single `&` that runs the command in the background (`curl <url> &

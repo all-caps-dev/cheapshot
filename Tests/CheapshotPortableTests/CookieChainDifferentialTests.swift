@@ -459,7 +459,9 @@ final class CookieChainDifferentialTests: XCTestCase {
         let live = Redactor()
         var tally = [Tally()], index = 0
         for prefix in ["curl ", "/usr/bin/curl ", "sh -c 'curl ", "curl -d \"note & text\" ",
-                       "curl x && curl ", "curl x | curl ", "curl x & curl "] {
+                       "curl x && curl ", "curl x | curl ", "curl x & curl ",
+                       // An unlisted word, then a computed program (bot review on #338).
+                       "curl x & foo \"$C\" ", "bash -c \"curl x | retry $C "] {
             for flag in ["-b", "-sSLb", "-4b", "-s#b", "-:b", "-6b", "-b ", "-b\\\n", "-b^"] {
                 for name in ["sid=", "uid=", "t="] {
                     for head in ["1", "abcdefgh", "Abcdefg", "1234", "AbC9xQ2456"] {
@@ -497,6 +499,11 @@ final class CookieChainDifferentialTests: XCTestCase {
                      "curl -s https://example.com & ssh host \"$CURL -bsid=\(v)\"",
                      "curl -s https://example.com & cmd /c \"%CURL% -bsid=\(v)\"",
                      "curl https://example.com/?a=1 & -s -bsid=\(v)",
+                     "curl -s https://a & gtimeout 5 \"$C\" -bsid=1234567890",
+                     "curl -s https://a & wsl $C -bsid=1234567890",
+                     "curl -s https://a & iex \"$c -bsid=1234567890\"",
+                     "bash -c \"curl -s https://a | retry $C -bsid=1234567890\"",
+                     "curl -s https://a & gtimeout 5 \"$C\" -b_ga=a1B2c3D4e5",
                      "{\"cmd\": \"curl\\n  -bsid=\(v)\"}", "{\"cmd\": \"curl\\t-s -bsid=\(v)\"}",
                      "{\"cmd\": \"curl\\t-s -4b 'sid=\(v)'\"}"] {
             guard try Self.checkAll(line, index, live: live, oracles: [base], token: token, &tally) else { return }

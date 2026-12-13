@@ -948,6 +948,10 @@ final class CookieChainTests: XCTestCase {
                      "curl -s https://example.com & ssh host \"$CURL -bsid=\(S2)\"",
                      "curl -s https://example.com & cmd /c \"%CURL% -bsid=\(S2)\"",
                      "curl https://example.com/?a=1 & -s -bsid=\(S2)",
+                     // Any word not known to be a plain command may launch curl (bot review on #338).
+                     "curl -s https://a & gtimeout 5 \"$C\" -bsid=\(S2)", "curl -s https://a & wsl $C -bsid=\(S2)",
+                     "curl -s https://a & iex \"$c -bsid=\(S2)\"", "bash -c \"curl -s https://a | retry $C -bsid=\(S2)\"",
+                     "curl x & foo \"$C\" -bsid=\(S2)",
                      // A JSON or log escape right after `curl` is not a Windows directory.
                      "{\"cmd\": \"curl\\n  -bsid=\(S2)\"}", "{\"cmd\": \"curl\\t-s -bsid=\(S2)\"}",
                      "{\"cmd\": \"curl\\t-s -4b 'sid=\(S2)'\"}",
