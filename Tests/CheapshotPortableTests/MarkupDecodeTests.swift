@@ -1129,16 +1129,35 @@ final class MarkupDecodeTests: XCTestCase {
     /// when a mask makes one. A custom rule that takes the letters after `\headerr` leaves
     /// `\headerr[CUSTOM]`, which the new reading would take as a destination; its mark then let
     /// the Cookie mask stop the bookmark view, and the key main masks showed.
+    /// The second source (Fable review) is the same mask-made word behind `\*`, where only the
+    /// flow flag differs; both pin the report counts too, not only the text.
     func testRTFVariantWordAMaskMakesReadsAsMain() {
-        let src = "{\\rtf1\\ansi AKIAIOSF" + "ODNN7{\\*\\bkmkend _GoBack}EXAMPLE\\par {\\headerrSECRETVAL Cookie:d=Cookie: }x\\par}"
-        XCTAssertFalse(MarkupDecode.hasWordVariants(src))
-        let r = Redactor(customRules: [Rule(name: "MY.RULE", pattern: "SECRETVAL")])
-        var old = r
-        old.ledger = Redactor.PlaceholderLedger(input: src, format: .rtf, variants: false)
-        let main = old.redactRTF(src, variants: false)
-        let got = r.redactMarkup(src, format: .rtf)
-        XCTAssertFalse(got.text.contains("EXAMPLE"), got.text)
-        XCTAssertEqual(got.text, main.text)
+        for (src, keyHidden) in [
+            ("{\\rtf1\\ansi AKIAIOSF" + "ODNN7{\\*\\bkmkend _GoBack}EXAMPLE\\par {\\headerrSECRETVAL Cookie:d=Cookie: }x\\par}", true),
+            ("{\\rtf1\\ansi AKIAIOSF" + "ODNN7{\\*\\bkmkend _GoBack}EXAMPLE\\par {\\*\\ftnsepSECRETVAL Cookie:d=Cookie: }x\\par}", false),
+        ] {
+            XCTAssertFalse(MarkupDecode.hasWordVariants(src), src)
+            let r = Redactor(customRules: [Rule(name: "MY.RULE", pattern: "SECRETVAL")])
+            var old = r
+            old.ledger = Redactor.PlaceholderLedger(input: src, format: .rtf, variants: false)
+            let main = old.redactRTF(src, variants: false)
+            let got = r.redactMarkup(src, format: .rtf)
+            if keyHidden { XCTAssertFalse(got.text.contains("EXAMPLE"), got.text) }
+            XCTAssertEqual(got.text, main.text, src)
+            XCTAssertEqual(got.report.counts, main.report.counts, src)
+        }
+    }
+
+    /// Fable review of CHE-498: the no-variant path is main's reading only while the hand-written
+    /// regex in ``MarkupDecode/hasWordVariants(_:)`` names every word in
+    /// ``MarkupDecode/wordVariantDestinations``. A word added to the set alone fails here.
+    func testEveryWordVariantIsFoundByTheCheck() {
+        for word in MarkupDecode.wordVariantDestinations {
+            XCTAssertTrue(MarkupDecode.hasWordVariants("{\\\(word) x}"), word)
+            XCTAssertTrue(MarkupDecode.hasWordVariants("{\\\(word)1 x}"), word)
+            XCTAssertFalse(MarkupDecode.hasWordVariants("{\\\(word)x y}"), word)
+        }
+        XCTAssertFalse(MarkupDecode.hasWordVariants("{\\header x}{\\footer y}{\\footnote z}"))
     }
 
     /// Nothing hidden reads exactly as before: footnote and comment text with formatting inside,
