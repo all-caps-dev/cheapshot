@@ -94,6 +94,23 @@ final class RuleFileLoadTests: XCTestCase {
         XCTAssertTrue(warnings[0].contains(#"x\ncheapshot: rule y\u{2028}z"#), warnings[0])
     }
 
+    /// CHE-821: every other soft warning that quotes file text (a `disabled` item, a user preset's
+    /// name and items, the `preset` value) escapes it to ASCII as the key warning does, so a line
+    /// break, U+2028 or a C1 control in the file cannot split stderr.
+    func testEverySoftWarningIsOneLine() throws {
+        let url = try write("split.json", #"{"version": 2, "presets": {"M\u2028X": {"disabled": ["n\u2028o"]}, "m\u2028x": {}}, "preset": "u\nv", "disabled": ["d\u0085e"]}"#)
+        var warnings: [String] = []
+        _ = try RuleFile.loadContents(url, strict: false) { warnings.append($0) }
+        XCTAssertEqual(warnings.count, 4, "\(warnings)")
+        for w in warnings {
+            XCTAssertFalse(w.contains("\n") || w.contains("\u{2028}") || w.contains("\u{85}"), w)
+        }
+        for shown in [#"preset M\u{2028}X: "n\u{2028}o""#, #"preset "m\u{2028}x" is defined twice"#,
+                      #"unknown preset "u\nv""#, #"disabled: "d\u{0085}e""#] {
+            XCTAssertTrue(warnings.contains { $0.contains(shown) }, "\(shown) in \(warnings)")
+        }
+    }
+
     /// A named file (strict) still throws on the same file, so it never gets as far as recording.
     func testStrictLoadStillThrowsOnUnknownKey() throws {
         let url = try write("typo.json", #"{"version": 2, "Rules": []}"#)
