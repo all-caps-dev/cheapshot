@@ -20,6 +20,9 @@ public enum CLI {
             return runLedger(json: json, migrate: migrate, days: days, byMode: byMode, bySession: bySession, io: io)
         case .allow(let path): return runAllow(path: path, io: io)
         case .notePassthrough(let reason):
+            // Keep this 0 (CHE-436): exit 2 from the note path must mean only a usage error, which
+            // writes nothing. The Read hook's note() resends the note without --session on exit 2,
+            // so a 2 after record() would count one pass-through twice.
             record(.passthrough(reason: reason), opts, io)
             return 0
         // #pixels (PR 2). Neither loads the rules here: a redeem masks nothing, and

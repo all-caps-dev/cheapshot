@@ -203,6 +203,18 @@ export function quoteSessionId(id: string): string {
     (c) => c.split("").map((u) => "\\u" + u.charCodeAt(0).toString(16).padStart(4, "0")).join(""));
 }
 
+// A mode name for the text view's by-mode rows (CHE-435). The binary writes only the modes listed
+// here, and they print bare as before. Anything else came from a ledger line the binary did not
+// write (a hand edit, another tool) and is any string at all, so it is quoted by quoteSessionId:
+// a line break or a backtick inside it stays inside its quotes and cannot pass for another
+// summary line, a mode row or a session row. A row with no mode at all keeps its bare "?".
+export const KNOWN_MODES: ReadonlySet<string> = new Set(["image", "pdf", "video", "redact"]);
+export function modeLabel(mode: unknown): string {
+  if (mode == null) return "?";
+  const m = String(mode);
+  return KNOWN_MODES.has(m) ? m : quoteSessionId(m);
+}
+
 // TypeScript. MCP tool annotations. cheapshot_ocr and cheapshot_video append one line to the local
 // ledger (internal telemetry); none of the tools changes a user file or reaches the network, so all
 // three are read-only for a host's approval prompt (Codex skips the prompt for a readOnlyHint tool
@@ -385,7 +397,7 @@ export function createServer(env: NodeJS.ProcessEnv = process.env): McpServer {
       const modes = payload.modes as Array<Record<string, unknown>> | undefined;
       if (Array.isArray(modes) && modes.length > 0) {
         text += modes
-          .map((m) => `\n  ${String(m.mode ?? "?")}: ${rowSaved(m)} tokens (${rowPercent(m)}%) over ` +
+          .map((m) => `\n  ${modeLabel(m.mode)}: ${rowSaved(m)} tokens (${rowPercent(m)}%) over ` +
                       `${Number(m.runs ?? 0)} runs and ${Number(m.inputs ?? 0)} inputs`)
           .join("");
       }
