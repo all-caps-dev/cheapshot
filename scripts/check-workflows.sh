@@ -335,7 +335,7 @@ ruby -ryaml -e '
     ti = runs.index("swift test --skip CookieChainDifferentialTests 2>&1 | tee \"$RUNNER_TEMP/swift-test.log\"")
     fi = runs.index("scripts/check-redact-portable-tests.sh --log \"$RUNNER_TEMP/swift-test.log\"")
     ri = runs.index("scripts/check-redaction-tests.sh")
-    bad << "linux-portable: needs a swift test step teeing to $RUNNER_TEMP/swift-test.log, then the redact-portable floors with --log on it, then scripts/check-redaction-tests.sh" unless ti && fi && ri && ti < fi
+    bad << "linux-portable: needs a swift test step teeing to $RUNNER_TEMP/swift-test.log, then the redact-portable floors with --log on it, then scripts/check-redaction-tests.sh" unless ti && fi && ri && ti < fi && fi < ri
     bad << "linux-portable: the swift test step needs shell: bash (pipefail through tee)" unless ti && st[ti]["shell"] == "bash"
   end
   abort("ci.yml: " + bad.join("; ")) unless bad.empty?
