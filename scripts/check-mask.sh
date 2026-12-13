@@ -125,8 +125,9 @@ warm_up 3
 # and a later read (the masked re-OCR, the tagged-JPEG mask) cold-starts past its 25 s budget
 # (about 1 run in 3 to 4 under load on macOS 27). So every read this script makes itself goes
 # through vision_read. Only a timeout is retried: stderr naming a spent budget (OCR.swift, "used
-# up its"), a request that never returned (VisionGate.swift) or CRImageReaderError. Then Vision
-# is warmed again (2 tries, as a cold warm-up under load can fail once) and the read runs once
+# up its") or a request that never returned (VisionGate.swift). A CRImageReaderError is not
+# retried here: the binary already retries a cold one once in process (CHE-653), so one that
+# reaches this script is the read's real answer. Then Vision is warmed again (2 tries, as a cold warm-up under load can fail once) and the read runs once
 # more, and only the second result is checked. Any other failure returns its first exit code and
 # output, as before, so an intermittent real fault still fails. The first try's stdout is dropped
 # on a retry, never mixed into the second's; its stderr always reaches the log. Each retry is
@@ -134,7 +135,7 @@ warm_up 3
 vision_read() {
   "$bin" "$@" >"$W/read.out" 2>"$W/read.err"; rc=$?
   cat "$W/read.err" >&2
-  if [ "$rc" = 0 ] || ! /usr/bin/grep -q -e 'used up its' -e 'never returned' -e 'CRImageReaderError' "$W/read.err"; then
+  if [ "$rc" = 0 ] || ! /usr/bin/grep -q -e 'used up its' -e 'never returned' "$W/read.err"; then
     cat "$W/read.out"
     return "$rc"
   fi
@@ -177,8 +178,9 @@ done
 again=$(vision_read --json --no-ledger "$masked" | jq -c '.results[0].redactions')
 [ "$again" = "{}" ] && pass "re-OCR of the masked copy finds no redactions" || fail "masked copy still redacts: $again"
 
-# The hook's own read of the original is not a vision_read: warm Vision first, so a warm state
-# evicted by now does not turn that read into a timeout deny.
+# The hook's own reads are not vision_reads: warm Vision first, so a warm state evicted by now
+# does not turn the read of the original into a timeout deny. The hook's read of the masked copy
+# below runs straight after it with no warm-up or retry of its own.
 warm_up 1 || true
 r=$(run_hook "$W/page.png" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
 case "$r" in *"cheapshot mask "*) pass "hook denies the original and points at cheapshot mask";; *) fail "hook reason: $r";; esac
