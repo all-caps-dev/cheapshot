@@ -46,6 +46,41 @@ final class StdinDecodeTests: XCTestCase {
         XCTAssertFalse(r.out.contains("a@b.co"))
     }
 
+    func testUnmarkedUTF16RefusesFileAndStdinWithoutOutput() async throws {
+        // Markup files read by name decode through the same reader (Neon review of CHE-480).
+        for name in ["sample.txt", "sample.rtf", "sample.html", "sample.xml"] {
+        let file = tmp.appendingPathComponent(name)
+        for encoding in [String.Encoding.utf16LittleEndian, .utf16BigEndian] {
+            let bytes = try XCTUnwrap("sample text".data(using: encoding))
+            try bytes.write(to: file)
+            let expected = [
+                (["--text", "-"], "cannot read stdin: expected NUL-free UTF-8"),
+                (["--text", file.path], "cannot read \(file.path): expected NUL-free UTF-8"),
+                ([file.path], "cannot read text")
+            ]
+            for (args, message) in expected {
+                let r = await run(args, bytes: bytes)
+                XCTAssertEqual(r.code, 1, r.err)
+                XCTAssertEqual(r.out, "")
+                XCTAssertTrue(r.err.contains(message), "\(name) \(args): \(r.err)")
+            }
+        }
+        }
+    }
+
+    /// An embedder that hands in a String (no byte reader) gets the NUL refusal too.
+    func testAStringStdinWithANULIsRefused() async {
+        final class Box { var out = "", err = "" }
+        let box = Box()
+        let io = CLIIO(out: { box.out += $0 }, err: { box.err += $0 },
+                       readStdin: { "a\u{0}@\u{0}b\u{0}.\u{0}c\u{0}o\u{0}" },
+                       environment: ["CHEAPSHOT_HOME": tmp.path], home: tmp.path)
+        let code = await CLI.run(arguments: ["--text", "-"], io: io)
+        XCTAssertEqual(code, 1, box.err)
+        XCTAssertEqual(box.out, "")
+        XCTAssertTrue(box.err.contains("cannot read stdin: expected NUL-free UTF-8"), box.err)
+    }
+
     func testUTF8StillWorks() async {
         let r = await run(["--text", "-"], bytes: Data(sample.utf8))
         XCTAssertEqual(r.code, 0, r.err)
