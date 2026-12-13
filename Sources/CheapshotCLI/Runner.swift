@@ -373,7 +373,7 @@ public enum CLI {
     enum AllowLock: Equatable { case acquired, busy, failed(String) }
 
     /// Takes the allow-file lock at `lock`, retrying every 50 ms for up to `wait` seconds. On
-    /// `.acquired` the caller owns the directory and must rmdir it. A stale lock (a real directory
+    /// `.acquired` the caller owns the directory and must release it with `dropLockDir`. A stale lock (a real directory
     /// older than `allowLockStale`) is removed and the mkdir retried, but only by the holder of
     /// "<lock>.break", which checks the age again first: two processes that both saw the same stale
     /// lock cannot then remove each other's fresh one and both hold it. The hooks break the same way.
@@ -381,29 +381,49 @@ public enum CLI {
         let deadline = Date().addingTimeInterval(wait)
         let breaker = lock + ".break"
         while true {
-            if mkdir(lock, 0o700) == 0 { return .acquired }
-            let code = errno
+            let code = takeLockDir(lock)
+            if code == 0 { return .acquired }
             guard code == EEXIST else { return .failed(String(cString: strerror(code))) }
             // A break lock is held for one check and rmdir; one left by a crash in that instant
             // is cleared after the same three minutes. Known limit (PR #303 review): that clear is
             // itself a check then rmdir, so two processes that both see a stale break lock can both
             // take it. It needs a crash inside that instant first, then two clearers at once; a
             // rename to a unique name first would not close it, as the rename is also by path.
-            if isStaleDirectory(breaker) { rmdir(breaker) }
-            if isStaleDirectory(lock), mkdir(breaker, 0o700) == 0 {
-                // A lock the Read hook left holds its "owner" file (cheapshot-read.sh, PR #319 CI),
-                // so rmdir alone would leave it for good. A lock of ours never holds one.
+            if isStaleDirectory(breaker) { dropLockDir(breaker) }
+            if isStaleDirectory(lock), takeLockDir(breaker) == 0 {
                 var removed = false
                 if isStaleDirectory(lock) {
                     unlink(lock + "/owner")
                     removed = rmdir(lock) == 0
                 }
-                rmdir(breaker)
+                dropLockDir(breaker)
                 if removed { continue }  // only after a removal, so a stale lock that stays still times out
             }
             if Date() >= deadline { return .busy }
             usleep(50_000)
         }
+    }
+
+    /// Takes the lock directory `path`: mkdir, then an "owner" file inside it opened with O_EXCL.
+    /// Returns 0 when held, EEXIST when another process holds it, else the errno. The Read hook
+    /// takes it the same way (take_dir in cheapshot-read.sh): its mkdir binary can be uutils mkdir
+    /// 0.8.0 (Ubuntu 26.04 LTS), which can exit 0 when another process made the directory first
+    /// (uutils issue 13970), so the owner file, not the directory, decides who holds it (PR #319).
+    static func takeLockDir(_ path: String) -> Int32 {
+        guard mkdir(path, 0o700) == 0 else { return errno }
+        let fd = open(path + "/owner", O_WRONLY | O_CREAT | O_EXCL, 0o600)
+        if fd >= 0 { close(fd); return 0 }
+        let code = errno
+        // EEXIST: a hook whose mkdir said yes claimed it first; it is that hook's to release.
+        if code == EEXIST { return EEXIST }
+        rmdir(path)
+        return code
+    }
+
+    /// Releases a lock directory taken with `takeLockDir`: the owner file first, then the directory.
+    static func dropLockDir(_ path: String) {
+        unlink(path + "/owner")
+        rmdir(path)
     }
 
     /// A real directory (lstat, so not a link) whose mtime is older than `allowLockStale`.
@@ -572,7 +592,7 @@ public enum CLI {
             io.err("cheapshot: cannot lock \(url.path): \(why); nothing was allowed\n")
             return nil
         }
-        defer { rmdir(lock) }
+        defer { dropLockDir(lock) }
         let fd = open(url.path, O_WRONLY | O_APPEND | O_CREAT, 0o600)
         guard fd >= 0 else { io.err("cheapshot: cannot open \(url.path): \(String(cString: strerror(errno)))\n"); return nil }
         defer { close(fd) }

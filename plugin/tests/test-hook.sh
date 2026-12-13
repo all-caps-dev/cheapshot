@@ -566,6 +566,16 @@ o=$( (PATH="$liar:$PATH"; input /tmp/shot.png | run_hook 2>/dev/null) )
 [ "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty')" = deny ] && pass "mkdir that says yes: a held lock stays busy" || fail "mkdir that says yes: $o"
 grep -q '/tmp/shot.png' "$TMPDIR/cheapshot-allow" && pass "mkdir that says yes: the entry is kept" || fail "mkdir that says yes: entry used"
 [ -f "$TMPDIR/cheapshot-allow.lock/owner" ] && pass "mkdir that says yes: the holder's lock is left alone" || fail "mkdir that says yes: the holder's owner file is gone"
+# The same mkdir and a stale lock while another process holds the break lock (directory and owner
+# file): only that process clears the stale lock, so this hook leaves it and the entry alone.
+fresh
+now=$(date +%s)
+printf '%s\t/tmp/shot.pdf\n' "$((now + 200))" > "$TMPDIR/cheapshot-allow"
+mkdir "$TMPDIR/cheapshot-allow.lock" "$TMPDIR/cheapshot-allow.lock.break"
+: > "$TMPDIR/cheapshot-allow.lock/owner"; : > "$TMPDIR/cheapshot-allow.lock.break/owner"
+touch -t 202001010000 "$TMPDIR/cheapshot-allow.lock"
+( PATH="$liar:$PATH"; input /tmp/shot.pdf | run_hook >/dev/null 2>&1 )
+[ -f "$TMPDIR/cheapshot-allow.lock/owner" ] && grep -q '/tmp/shot.pdf' "$TMPDIR/cheapshot-allow" && pass "mkdir that says yes: a held break lock keeps the stale lock for its breaker" || fail "mkdir that says yes: the hook cleared a stale lock under another's break lock"
 # The same mkdir, two hooks at once on one mask entry: still exactly one allow.
 fresh
 now=$(date +%s)
