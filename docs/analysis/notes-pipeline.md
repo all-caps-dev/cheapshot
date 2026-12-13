@@ -246,10 +246,12 @@ Gaps found while reading, none of them a leak:
    (`Pipeline.swift:115-132`, documented at `Pipeline.swift:104-114`). `CLI.lineJSON(_:redactor:)`
    uses it (`Runner.swift:202-204`). Production image and PDF results use the matching overload, so
    no leak today; a future caller could keep a line the document view hides.
-5. **A CRLF-ended text file keeps its final line break.** `readText` drops a trailing newline only
-   when `raw.hasSuffix("\n")` (`Pipeline.swift:276`). In Swift `"\r\n"` is one Character, so
-   `hasSuffix("\n")` is false and the whole final CRLF stays; the CLI then prints `text + "\n"`
-   (`Runner.swift:631`, `Runner.swift:710`), giving a trailing blank line. No leak, cosmetic.
+5. **A CRLF-ended text file loses its final line break, like an LF one** (changed by CHE-806).
+   A redacted read turns CRLF and lone CR into LF first (`LineEnds.lf`, called from
+   `Pipeline.readText`), so `hasSuffix("\n")` is true for a trailing CRLF and the final break is
+   dropped as a trailing LF is; the CLI's `text + "\n"` then gives no blank line. Before CHE-806
+   `"\r\n"` was one Character, `hasSuffix("\n")` was false and the whole CRLF stayed. A `.raw`
+   read is not normalised: it keeps its CRs, so a trailing CRLF still stays there.
 6. **One guard serves both the read path and mask's counts.** `Masker` calls
    `Pipeline.bandsShow` for the report it shows (`Masker.swift:1027-1034`), so a change to that guard
    moves the text path and the counts mask reports together. Worth a pin on both sides if either is
