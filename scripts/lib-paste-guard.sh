@@ -4,7 +4,8 @@
 # can branch on the token alone. docs/paste-guard.md carries the rule and its caveat.
 #
 # Rule: a prompt carrying a pasted-image marker is blocked by default. It passes when the prompt
-# has a #pixels word, starts with cheapshot or lastshot, or CHEAPSHOT_ALLOW_PASTE is exactly 1.
+# has a #pixels word outside the markers, is a cheapshot or lastshot command (the tool name alone,
+# or followed by a flag), or CHEAPSHOT_ALLOW_PASTE is exactly 1.
 #
 # No dependency beyond sh and case patterns, and no Swift build.
 
@@ -27,23 +28,34 @@ fi
 # Prints exactly one line: block, pass:no_marker, pass:pixels, pass:opt_out or
 # pass:command_prompt. Always returns 0 and writes nothing else.
 #
-# Precedence, widest pass first: a command prompt (cheapshot or lastshot as the first word), the
-# opt-out, a #pixels word, then the marker list. #pixels only counts with whitespace (or the
+# Precedence, widest pass first: a command prompt (cheapshot or lastshot alone, or followed by a
+# flag), the opt-out, a #pixels word outside the markers, then the marker list. #pixels only counts with whitespace (or the
 # prompt's start or end) on both sides, so #pixelsfoo, foo#pixels, ##pixels, `#pixels` and a
 # path such as /tmp/#pixels/shot.png are not it.
 cheapshot_paste_decision() {
   _cpg_prompt=${1-}
   _cpg_token=pass:no_marker
 
-  # A prompt that starts with the tool name is a command, not prose: skip it, markers and all.
-  # Leading whitespace goes in one expansion, not one character per pass, so a long run of it
-  # costs linear time (Opus review fix: the old loop was quadratic and a hook could time out).
+  # A command is the tool name alone, or the tool name followed by a flag: skip it, markers and
+  # all. Prose that merely starts with the word ("cheapshot keeps blocking this [Image #1]") is
+  # not a command and is checked like any prompt (bot review fix: any first word used to count, so
+  # prose and the guard's own message quoted back got through). Leading whitespace goes in one
+  # expansion, not one character per pass, so a long run of it costs linear time (Opus review fix:
+  # the old loop was quadratic and a hook could time out).
   _cpg_lead=${_cpg_prompt%%[![:space:]]*}
   _cpg_rest=${_cpg_prompt#"$_cpg_lead"}
+  _cpg_tool=
   case $_cpg_rest in
-    cheapshot|cheapshot[[:space:]]*|lastshot|lastshot[[:space:]]*)
-      _cpg_token=pass:command_prompt ;;
+    cheapshot|cheapshot[[:space:]]*) _cpg_tool=1; _cpg_args=${_cpg_rest#cheapshot} ;;
+    lastshot|lastshot[[:space:]]*) _cpg_tool=1; _cpg_args=${_cpg_rest#lastshot} ;;
   esac
+  if [ -n "$_cpg_tool" ]; then
+    _cpg_lead=${_cpg_args%%[![:space:]]*}
+    _cpg_args=${_cpg_args#"$_cpg_lead"}
+    case $_cpg_args in
+      '' | -*) _cpg_token=pass:command_prompt ;;
+    esac
+  fi
 
   # The opt-out is exact: only 1 turns the guard off, so 0, true, empty or 11 still block.
   if [ "$_cpg_token" = pass:no_marker ] && [ "${CHEAPSHOT_ALLOW_PASTE-}" = 1 ]; then
@@ -53,16 +65,15 @@ cheapshot_paste_decision() {
   # #pixels as a whitespace-bounded word: padded so a bare "#pixels" is bounded, and whitespace
   # is required on each side (Opus review fix: any non-word character used to count, so a path
   # inside a marker or the guard's own message quoted back could pass).
-  if [ "$_cpg_token" = pass:no_marker ]; then
-    case " $_cpg_prompt " in
-      *[[:space:]]#pixels[[:space:]]*) _cpg_token=pass:pixels ;;
-    esac
-  fi
-
-  # Any marker from the list blocks. The list is walked one line at a time with parameter
+  # One walk of the marker list does two jobs: it notes whether any marker is present, and it
+  # cuts every marker span (the marker up to the next ']', or to the end) out of a copy of the
+  # prompt, so a #pixels inside a marker, such as a path in [Image: source: /tmp/a #pixels b.png],
+  # is not the user's word (bot review fix). The list is walked one line at a time with parameter
   # expansion, never by word splitting, so a marker may carry spaces or glob characters (* ? [ ])
   # and is still matched literally, and the caller's IFS and -f setting are never touched.
   # Empty lines are skipped, since an empty marker would match every prompt.
+  _cpg_hit=
+  _cpg_free=$_cpg_prompt
   if [ "$_cpg_token" = pass:no_marker ]; then
     _cpg_nl='
 '
@@ -76,10 +87,36 @@ cheapshot_paste_decision() {
         *) _cpg_list= ;;
       esac
       [ -n "$_cpg_m" ] || continue
-      case $_cpg_prompt in
-        *"$_cpg_m"*) _cpg_token=block; break ;;
-      esac
+      # Each pass removes one occurrence, so the copy shrinks and the loop ends.
+      while :; do
+        case $_cpg_free in
+          *"$_cpg_m"*) ;;
+          *) break ;;
+        esac
+        _cpg_hit=1
+        _cpg_pre=${_cpg_free%%"$_cpg_m"*}
+        _cpg_post=${_cpg_free#*"$_cpg_m"}
+        case $_cpg_post in
+          *]*) _cpg_post=${_cpg_post#*]} ;;
+          *) _cpg_post= ;;
+        esac
+        _cpg_free="$_cpg_pre $_cpg_post"
+      done
     done
+  fi
+
+  # #pixels as a whitespace-bounded word in the text outside the markers: padded so a bare
+  # "#pixels" is bounded, and whitespace is required on each side (Opus review fix: any non-word
+  # character used to count, so the guard's own message quoted back could pass).
+  if [ "$_cpg_token" = pass:no_marker ]; then
+    case " $_cpg_free " in
+      *[[:space:]]#pixels[[:space:]]*) _cpg_token=pass:pixels ;;
+    esac
+  fi
+
+  # Any marker from the list blocks.
+  if [ "$_cpg_token" = pass:no_marker ] && [ -n "$_cpg_hit" ]; then
+    _cpg_token=block
   fi
 
   printf '%s\n' "$_cpg_token"
@@ -88,9 +125,10 @@ cheapshot_paste_decision() {
 
 # cheapshot_paste_message
 # One fixed line naming the three ways forward. It takes no input and echoes no prompt or path.
-# #pixels sits in backticks, which are not whitespace, so quoting this line back with the image
-# still attached does not pass the guard (Opus review fix).
+# #pixels sits in backticks, which are not whitespace, and the line does not start with the tool
+# name, so quoting it back with the image still attached does not pass the guard (Opus and bot
+# review fixes).
 cheapshot_paste_message() {
   # shellcheck disable=SC2016 # the backticks are literal text, not an expansion
-  printf '%s\n' 'cheapshot paste guard: the pasted image was not sent to the model. Three ways forward: run cheapshot --clipboard --clipboard-out <path>, paste a file path in the prompt, or add `#pixels` to allow the pixels.'
+  printf '%s\n' 'Paste guard (cheapshot): the pasted image was not sent to the model. Three ways forward: run cheapshot --clipboard --clipboard-out <path>, paste a file path in the prompt, or add `#pixels` to allow the pixels.'
 }

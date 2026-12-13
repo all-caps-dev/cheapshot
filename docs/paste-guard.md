@@ -16,14 +16,17 @@ A prompt passes when any of these holds:
 1. It contains `#pixels` with whitespace, or the start or end of the prompt, on both sides,
    including `#pixels raw`. `#pixelsfoo`, `foo#pixels`, `##pixels`, a backticked `` `#pixels` ``
    and a path such as `/tmp/#pixels/shot.png` do not pass on their own, and neither does the
-   guard's own message quoted back, which shows `#pixels` in backticks.
-2. Its first word is `cheapshot` or `lastshot`. A prompt that starts with the tool name is a
-   command, so it is skipped, markers and all.
+   guard's own message quoted back, which shows `#pixels` in backticks. Only text outside the
+   markers counts: a `#pixels` inside a marker, such as a path in
+   `[Image: source: /tmp/a #pixels b.png]`, is not the user's word.
+2. It is a command: `cheapshot` or `lastshot` alone, or followed by a flag
+   (`cheapshot --clipboard ...`). A command is skipped, markers and all. Prose that only starts
+   with the word, such as `cheapshot keeps blocking this [Image #1]`, is checked like any prompt.
 3. `CHEAPSHOT_ALLOW_PASTE` is exactly `1`. Any other value, including `0`, `true`, an empty
    string and `11`, leaves the guard on.
 
 A prompt with no marker passes. Precedence is command prompt, then opt-out, then `#pixels`, then
-the markers, so `cheapshot ... [Image #1]` reports `pass:command_prompt` and `#pixels` beats a
+the markers, so `cheapshot --pages 1 [Image #1]` reports `pass:command_prompt` and `#pixels` beats a
 marker in the same prompt.
 
 `cheapshot_paste_decision "<prompt>"` prints exactly one of `block`, `pass:no_marker`,
@@ -50,7 +53,8 @@ well, so setting, emptying or unsetting the variable adds markers but never remo
 `cheapshot_paste_message` prints one fixed line and takes no input, so a host cannot echo a prompt
 or a path into it by accident. The line names the three ways forward: run
 `cheapshot --clipboard --clipboard-out <path>`, paste a file path in the prompt, or add `#pixels`
-to allow the pixels.
+to allow the pixels. It starts with `Paste guard (cheapshot):`, not the tool name, so a user who
+quotes it back at the start of the next prompt, image still attached, is still blocked.
 
 ## Caveat: hosts that hide pasted images from hooks
 

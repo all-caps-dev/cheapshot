@@ -113,11 +113,15 @@ decide "backticked #pixels is not it" block "[Image #1] \`#pixels\`"
 decide "#pixels inside a marker path" block "[Image: source: /tmp/#pixels/shot.png]"
 decide "message quoted back" block "why did I get: $(cheapshot_paste_message) [Image #1]"
 decide "#pixels after a tab" pass:pixels "[Image #1]	#pixels"
+decide "message quoted back at the start" block "$(cheapshot_paste_message) [Image #1]"
+decide "#pixels with spaces inside a marker path" block "[Image: source: /tmp/a #pixels b.png]"
+decide "#pixels outside the marker still passes" pass:pixels "[Image: source: /tmp/a #pixels b.png] #pixels"
+decide "#pixels inside an unclosed marker" block "[Image: source: /tmp/a #pixels b.png"
 
 # 10c. A long run of leading whitespace is stripped in one step, so a command prompt behind it
 # is still seen (the old one-character loop was quadratic).
 long=$(awk 'BEGIN { for (i = 0; i < 20000; i++) printf " " }')
-decide "command after 20000 spaces" pass:command_prompt "${long}lastshot [Image #1]"
+decide "command after 20000 spaces" pass:command_prompt "${long}lastshot --pages 1 [Image #1]"
 decide "marker after 20000 spaces" block "${long}x [Image #1]"
 
 # 11. The opt-out passes only for exactly 1.
@@ -127,11 +131,18 @@ decide "opt-out true" block "[Image #1] what is this" true
 decide "opt-out empty" block "[Image #1] what is this" ""
 decide "opt-out 11" block "[Image #1] what is this" 11
 
-# 12. A prompt that starts with cheapshot or lastshot is a command, so it passes.
+# 12. The tool name alone, or followed by a flag, is a command, so it passes.
 decide "cheapshot command" pass:command_prompt "cheapshot --clipboard --clipboard-out /tmp/a.png"
-decide "cheapshot command with marker" pass:command_prompt "cheapshot [Image #2] --pages 1 x.pdf"
-decide "lastshot command" pass:command_prompt "lastshot [Image #1]"
+decide "cheapshot command with marker" pass:command_prompt "cheapshot --pages 1 [Image #2] x.pdf"
+decide "lastshot alone" pass:command_prompt "lastshot"
 decide "cheapshot after leading spaces" pass:command_prompt "   cheapshot --pages 1 x.pdf"
+
+# 12b. Prose that starts with the tool name is not a command (bot review fix).
+decide "cheapshot prose with marker" block "cheapshot keeps blocking this, why? [Image #1]"
+decide "lastshot prose with marker" block "lastshot was wrong, see [Image #2]"
+decide "lastshot then marker" block "lastshot [Image #1]"
+decide "prose with :- in it" block "cheapshot fails :-( [Image #1]"
+decide "cheapshot then a non-flag word" block "cheapshot [Image #2] --pages 1 x.pdf"
 
 # 13. The tool name only counts as the first word.
 decide "cheapshot not first" block "please run cheapshot [Image #1]"
@@ -265,8 +276,8 @@ fi
 # (docs/paste-guard.md). A marker and #pixels on separate lines of one prompt still pass.
 unset CHEAPSHOT_PASTE_MARKERS
 . scripts/lib-paste-guard.sh
-decide "command prompt beats the opt-out" pass:command_prompt "cheapshot [Image #1]" 1
-decide "command prompt beats #pixels" pass:command_prompt "cheapshot #pixels [Image #1]"
+decide "command prompt beats the opt-out" pass:command_prompt "cheapshot --clipboard [Image #1]" 1
+decide "command prompt beats #pixels" pass:command_prompt "cheapshot -x #pixels [Image #1]"
 decide "opt-out beats #pixels" pass:opt_out "#pixels [Image #1]" 1
 nl='
 '
