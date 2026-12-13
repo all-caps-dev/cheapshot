@@ -75,6 +75,16 @@ public enum Bands {
     ///    least half its height lies on that line's rows, so a new box over two rows is decided
     ///    alone (it must beat every line it overlaps) and does not hold one row's best margin
     ///    against another row's lines; an old box over two rows still joins the new lines of both.
+    ///    A new line also joins a group through an earlier line on its own row that it overlaps by
+    ///    more than a graze (`sameRow`), but only when the joined group's new lines and earlier
+    ///    lines span the same stretch of the row (`spans`, both ways), read the same number of
+    ///    non-space characters, and are each on one row, its earlier lines come from one band,
+    ///    and no new line outside it half-overlaps them: then the row two bands split at
+    ///    different words is decided once, whole reading against whole reading (CHE-479), and
+    ///    the losing reading, when it is two or more lines, is also kept as joined alternates
+    ///    after every other alternate (first without the space where its pieces touch, then
+    ///    with spaces).
+    ///    Otherwise the half-overlap groups stand.
     ///    A winning new line inside a winning new box over more rows from the same band, replacing
     ///    nothing the box did not, is the box's duplicate and goes to `alternates`.
     ///    Any two bands, not only adjacent ones: the last band is anchored to the bottom, so it can sit a few
@@ -90,6 +100,7 @@ public enum Bands {
         typealias Added = (line: OCRLine, band: Int, margin: CGFloat)
         var added: [Added] = []
         var alternates: [OCRLine] = []
+        var rowAlternates: [OCRLine] = []                 // after the rest (see below)
         var cut: [OCRLine] = []
         for (k, band) in bands.enumerated() {
             let top = CGFloat(band.top), bottom = CGFloat(band.top + bandHeight)
@@ -119,22 +130,72 @@ public enum Bands {
             // alone against every line it overlaps, and each row's other lines only against that
             // row. An earlier box over two rows still joins the new lines on both, since removing
             // it takes both rows off the page.
+            //
+            // Two bands can also split one row at different token boundaries (CHE-479): band 0
+            // reads `export KEY=` and `secret`, band 1 `export` and `KEY=secret`. The two readings
+            // of `KEY=` overlap by under half, so half overlaps alone made two groups, and the row
+            // came out as `export secret` (key dropped) or `export KEY= KEY=secret` (key doubled),
+            // by margins. A new line also joins through an earlier line on its own row that it
+            // overlaps by more than a graze (`sameRow`). The joined group is used only when it is
+            // two whole readings of one stretch of the row: its earlier lines span each of its new
+            // lines and its new lines span each of its earlier lines (`spans`). Then rule 4 holds
+            // as for one half-overlapping pair: one reading wins by margins and the other, where its
+            // text differs, is an alternate. When either band read past the other (a piece one band
+            // missed, a key only one read), the lines keep the groups half overlaps make, as before,
+            // so no reading of a stretch only one band saw is decided by the other band's margins.
             let edges = fresh.indices.map { i in added.indices.filter { overlapsHalf(added[$0].line.bbox, fresh[i].line.bbox) } }
-            var group = Array(fresh.indices)                  // union-find over this band's lines
-            func root(_ i: Int) -> Int { var i = i; while group[i] != i { i = group[i] }; return i }
-            var owner: [Int: Int] = [:]                       // earlier added line -> a fresh line
-            for i in fresh.indices {
-                for j in edges[i] where onRows(fresh[i].line.bbox, of: added[j].line.bbox) {
-                    if let o = owner[j] { group[root(i)] = root(o) } else { owner[j] = i }
-                }
+            let rowLinks = fresh.indices.map { i in
+                added.indices.filter { !edges[i].contains($0) && sameRow(added[$0].line.bbox, fresh[i].line.bbox) }
             }
+            func roots(_ links: [[Int]]) -> [Int] {           // union-find over this band's lines
+                var group = Array(fresh.indices)
+                func root(_ i: Int) -> Int { var i = i; while group[i] != i { i = group[i] }; return i }
+                var owner: [Int: Int] = [:]                   // earlier added line -> a fresh line
+                for i in fresh.indices {
+                    for j in links[i] where onRows(fresh[i].line.bbox, of: added[j].line.bbox) {
+                        if let o = owner[j] { group[root(i)] = root(o) } else { owner[j] = i }
+                    }
+                }
+                return fresh.indices.map(root)
+            }
+            let apart = roots(edges), joined = roots(fresh.indices.map { edges[$0] + rowLinks[$0] })
+            // A joined group is clean when it is two readings of the same stretch: each side's
+            // boxes span every box on the other side. An apart group lies inside its joined group,
+            // so a line takes its joined root only when the whole joined group is clean. It is
+            // not clean when its earlier lines come from more than one band (one reading against
+            // two others decided by one margin doubled `22` in an ssh row, Fable pre-PR review),
+            // or when a new line outside it half-overlaps one of its earlier lines (a tall new box
+            // over the row would also decide that line, and the row's value left the page), or
+            // when its two sides do not read the same number of characters, spaces aside: a
+            // piece one band missed leaves a gap the width of a word space in monospace text, so
+            // only the count tells the two apart (`DB_URL=post` | `res://...`, `g` missed). Nor
+            // when one side's lines are not all on each other's rows (a value read taller than
+            // its key): the losing side could not then be joined into one alternate below, and
+            // the winner's cut (`passwor` | `d: <value>`) would leave no alternate holding key and
+            // value together (Fable re-review).
+            let clean = Set(joined.filter { r in
+                let mine = fresh.indices.filter { joined[$0] == r }
+                let theirs = Set(mine.flatMap { edges[$0] + rowLinks[$0] })
+                func oneRow(_ boxes: [CGRect]) -> Bool { boxes.allSatisfy { a in boxes.allSatisfy { onRows(a, of: $0) } } }
+                guard mine.contains(where: { !rowLinks[$0].isEmpty }),
+                      oneRow(mine.map { fresh[$0].line.bbox }), oneRow(theirs.map { added[$0].line.bbox }),
+                      Set(theirs.map { added[$0].band }).count == 1,
+                      !fresh.indices.contains(where: { j in !mine.contains(j) && edges[j].contains(where: theirs.contains) }),
+                      characters(mine.map { fresh[$0].line }) == characters(theirs.map { added[$0].line })
+                else { return false }
+                let mineBoxes = mine.map { fresh[$0].line.bbox }, theirBoxes = theirs.map { added[$0].line.bbox }
+                return mine.allSatisfy { spans(fresh[$0].line.bbox, by: theirBoxes) }
+                    && theirs.allSatisfy { spans(added[$0].line.bbox, by: mineBoxes) }
+            })
+            let root = fresh.indices.map { clean.contains(joined[$0]) ? joined[$0] : apart[$0] }
+            let links = fresh.indices.map { clean.contains(joined[$0]) ? edges[$0] + rowLinks[$0] : edges[$0] }
             var removed: [Int] = []                           // in the order the groups won them
             var winners: [Int] = []                           // fresh lines that reach the page
             var insertions: [(at: Int, lines: [Int])] = []
             var appended: [Added] = []
-            for r in fresh.indices where root(r) == r {
-                let mine = fresh.indices.filter { root($0) == r }
-                let theirs = Array(Set(mine.flatMap { edges[$0] })).sorted()
+            for r in fresh.indices where root[r] == r {
+                let mine = fresh.indices.filter { root[$0] == r }
+                let theirs = Array(Set(mine.flatMap { links[$0] })).sorted()
                 guard !theirs.isEmpty else {
                     appended += mine.map { fresh[$0] }
                     continue
@@ -143,6 +204,30 @@ public enum Bands {
                 // margin of the readings already there; ties keep the earlier band's readings, so
                 // the result does not depend on floating-point noise in the margins.
                 let worst = mine.map { fresh[$0].margin }.min()!, best = theirs.map { added[$0].margin }.max()!
+                // A row decided once (CHE-479) also keeps the losing band's whole reading as one
+                // alternate, its pieces joined left to right: the winner can cut the key off the
+                // value (`passwor` | `d: <value>`) where the loser read `password:` | `<value>`,
+                // and no single alternate then holds both. The clean rule put each side's lines on
+                // one row, so this never joins two rows' text. When pieces touch or overlap, within
+                // box jitter (a quarter of the height, under one character; one word cut in two:
+                // `hunt` | `er`), an alternate joins those without the space, so the value reads
+                // whole; it goes before the spaced join, so a part hit on the spaced join does not
+                // block it (Fable re-review). These go after every other alternate, so the band
+                // readings act first and these only add hits (stacked text path fuzz: an earlier
+                // joined row split a value at its space and blocked the run).
+                let lost = worst > best ? theirs.map { added[$0].line } : mine.map { fresh[$0].line }
+                if clean.contains(r), lost.count > 1 {
+                    let row = lost.sorted { $0.bbox.minX < $1.bbox.minX }
+                    let box = row.dropFirst().reduce(row[0].bbox) { $0.union($1.bbox) }
+                    let confidence = row.map(\.confidence).min()!
+                    let spaced = row.map(\.text).joined(separator: " ")
+                    var tight = row[0].text
+                    for (a, b) in zip(row, row.dropFirst()) {
+                        tight += (b.bbox.minX - a.bbox.maxX <= 0.25 * min(a.bbox.height, b.bbox.height) ? "" : " ") + b.text
+                    }
+                    if tight != spaced { rowAlternates.append(OCRLine(text: tight, bbox: box, confidence: confidence)) }
+                    rowAlternates.append(OCRLine(text: spaced, bbox: box, confidence: confidence))
+                }
                 if worst > best {
                     removed += theirs.filter { !removed.contains($0) }
                     winners += mine
@@ -154,15 +239,20 @@ public enum Bands {
                 }
             }
             // A winner that lies inside another winner from this band, on its rows, where that one
-            // reads more rows, and that replaced only lines the taller box also replaced, is the
+            // reads more rows, and whose half-overlapped lines the taller box also replaced, is the
             // box's duplicate (pre-push review of the per-row fix): both on the page left a bare
-            // value beside the tall line that already carries it. It is an alternate instead.
+            // value beside the tall line that already carries it. It is an alternate instead. Only
+            // the lines the winner half-overlaps (`edges`) must be among the taller box's: an
+            // earlier line it reached only through a same-row link (CHE-479) is not checked. The
+            // clean rule made the group's other new lines span that line, but the winner itself is
+            // only half under the taller box, so a part of it can lie outside; that reading is
+            // still kept as an alternate.
             let duplicates = Set(winners.filter { i in
                 winners.contains { m in
                     m != i && overlapsHalf(fresh[i].line.bbox, fresh[m].line.bbox)
                         && onRows(fresh[i].line.bbox, of: fresh[m].line.bbox)
                         && !onRows(fresh[m].line.bbox, of: fresh[i].line.bbox)
-                        && Set(edges[i]).isSubset(of: edges[m])
+                        && Set(edges[i]).isSubset(of: links[m])
                 }
             })
             for i in winners where duplicates.contains(i) { alternates.append(fresh[i].line) }
@@ -186,13 +276,17 @@ public enum Bands {
             fragment.confidence = 0
             lines.append(fragment)
         }
-        return Merged(lines: lines, alternates: alternates)
+        return Merged(lines: lines, alternates: alternates + rowAlternates)
     }
 
     /// Share of `box`'s area under the exact union of `by` (ReadCoverage's union, so overlapping
-    /// boxes are not counted twice). A box with no usable area counts as covered.
+    /// boxes are not counted twice). A box with a non-finite edge counts as covered, so it reaches
+    /// mask only as an alternate; a finite box with no area counts as uncovered, so its reading
+    /// still reaches the page (CHE-228: it used to count as covered and never joined the page).
     static func coveredShare(_ box: CGRect, by: [CGRect]) -> CGFloat {
-        guard let b = ReadCoverage.usable(box) else { return 1 }
+        guard let b = ReadCoverage.usable(box) else {
+            return [box.minX, box.minY, box.maxX, box.maxY].allSatisfy(\.isFinite) ? 0 : 1
+        }
         let clipped = by.compactMap { r -> CGRect? in
             guard let u = ReadCoverage.usable(r) else { return nil }
             let i = u.intersection(b)
@@ -212,6 +306,43 @@ public enum Bands {
     /// one-row line is on the rows of a box over two rows.
     static func onRows(_ a: CGRect, of b: CGRect) -> Bool {
         min(a.maxY, b.maxY) - max(a.minY, b.minY) >= 0.5 * a.height
+    }
+
+    /// Two boxes on one text row (each has at least half its height inside the other's vertical
+    /// extent) whose horizontal overlap is more than a graze: over half the smaller box's height,
+    /// about half a glyph, past the few pixels two readings' boxes jitter by (CHE-479). Neighbouring
+    /// words whose boxes only touch are not linked. A box with a non-finite edge links nothing.
+    static func sameRow(_ a: CGRect, _ b: CGRect) -> Bool {
+        guard [a.minX, a.maxX, a.minY, a.maxY, b.minX, b.maxX, b.minY, b.maxY].allSatisfy(\.isFinite),
+              onRows(a, of: b), onRows(b, of: a) else { return false }
+        return min(a.maxX, b.maxX) - max(a.minX, b.minX) > 0.5 * min(a.height, b.height)
+    }
+
+    /// The boxes in `boxes` that lie on `box`'s row and overlap it span its width: no gap between
+    /// them wider than three quarters of `box`'s height (a word space, under a two-character key
+    /// such as `k=`; a one-character piece the other band missed can leave a gap as narrow, which
+    /// the character count in `merge` catches), and no more than a quarter of its height left at
+    /// either end (box jitter, under one character). False when none does, and for a box with a
+    /// non-finite edge.
+    static func spans(_ box: CGRect, by boxes: [CGRect]) -> Bool {
+        let gap = 0.75 * box.height, end = 0.25 * box.height
+        guard [box.minX, box.maxX, box.minY, box.maxY].allSatisfy(\.isFinite), box.height > 0 else { return false }
+        let row = boxes.filter { b in
+            [b.minX, b.maxX, b.minY, b.maxY].allSatisfy(\.isFinite) && b.maxX > b.minX && b.maxX > box.minX
+                && b.minX < box.maxX && onRows(b, of: box) && onRows(box, of: b)
+        }.sorted { $0.minX < $1.minX }
+        guard let first = row.first, first.minX - box.minX <= end else { return false }
+        var reach = first.maxX                            // covered from box.minX up to here
+        for b in row.dropFirst() {
+            guard b.minX - reach <= gap else { return false }
+            reach = max(reach, b.maxX)
+        }
+        return box.maxX - reach <= end
+    }
+
+    /// The characters `lines` read, spaces aside.
+    static func characters(_ lines: [OCRLine]) -> Int {
+        lines.reduce(0) { $0 + $1.text.filter { !$0.isWhitespace }.count }
     }
 
     /// Two boxes whose intersection is at least half the smaller one's area.
