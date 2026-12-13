@@ -52,8 +52,10 @@ cheapshot_paste_decision() {
   if [ -n "$_cpg_tool" ]; then
     _cpg_lead=${_cpg_args%%[![:space:]]*}
     _cpg_args=${_cpg_args#"$_cpg_lead"}
+    # A flag is a dash followed by a letter or digit (-v, --pages); a bare "-" or "--" followed by
+    # prose is not one (second bot review: "cheapshot -- why? [Image #1]" used to pass).
     case $_cpg_args in
-      '' | -*) _cpg_token=pass:command_prompt ;;
+      '' | -[[:alnum:]]* | --[[:alnum:]]*) _cpg_token=pass:command_prompt ;;
     esac
   fi
 
@@ -65,15 +67,22 @@ cheapshot_paste_decision() {
   # #pixels as a whitespace-bounded word: padded so a bare "#pixels" is bounded, and whitespace
   # is required on each side (Opus review fix: any non-word character used to count, so a path
   # inside a marker or the guard's own message quoted back could pass).
-  # One walk of the marker list does two jobs: it notes whether any marker is present, and it
-  # cuts every marker span (the marker up to the next ']', or to the end) out of a copy of the
-  # prompt, so a #pixels inside a marker, such as a path in [Image: source: /tmp/a #pixels b.png],
-  # is not the user's word (bot review fix). The list is walked one line at a time with parameter
+  # The marker list is walked once with case alone, to note whether any marker is present.
+  # Only when the prompt also has a whitespace-bounded #pixels is every marker span (the marker up
+  # to the next ']', or to the end) cut out of a copy of the prompt, so a #pixels inside a marker,
+  # such as a path in [Image: source: /tmp/a #pixels b.png], is not the user's word (bot review
+  # fix). The cut costs about the square of the prompt length under dash, so it never runs on a
+  # prompt without #pixels, which is every prompt that blocks: a large prompt cannot push a block
+  # past a hook timeout (second bot review). The list is walked one line at a time with parameter
   # expansion, never by word splitting, so a marker may carry spaces or glob characters (* ? [ ])
   # and is still matched literally, and the caller's IFS and -f setting are never touched.
   # Empty lines are skipped, since an empty marker would match every prompt.
   _cpg_hit=
   _cpg_free=$_cpg_prompt
+  _cpg_px=
+  case " $_cpg_prompt " in
+    *[[:space:]]#pixels[[:space:]]*) _cpg_px=1 ;;
+  esac
   if [ "$_cpg_token" = pass:no_marker ]; then
     _cpg_nl='
 '
@@ -87,13 +96,17 @@ cheapshot_paste_decision() {
         *) _cpg_list= ;;
       esac
       [ -n "$_cpg_m" ] || continue
+      case $_cpg_prompt in
+        *"$_cpg_m"*) _cpg_hit=1 ;;
+        *) continue ;;
+      esac
+      [ -n "$_cpg_px" ] || continue
       # Each pass removes one occurrence, so the copy shrinks and the loop ends.
       while :; do
         case $_cpg_free in
           *"$_cpg_m"*) ;;
           *) break ;;
         esac
-        _cpg_hit=1
         _cpg_pre=${_cpg_free%%"$_cpg_m"*}
         _cpg_post=${_cpg_free#*"$_cpg_m"}
         case $_cpg_post in
@@ -108,7 +121,7 @@ cheapshot_paste_decision() {
   # #pixels as a whitespace-bounded word in the text outside the markers: padded so a bare
   # "#pixels" is bounded, and whitespace is required on each side (Opus review fix: any non-word
   # character used to count, so the guard's own message quoted back could pass).
-  if [ "$_cpg_token" = pass:no_marker ]; then
+  if [ "$_cpg_token" = pass:no_marker ] && [ -n "$_cpg_px" ]; then
     case " $_cpg_free " in
       *[[:space:]]#pixels[[:space:]]*) _cpg_token=pass:pixels ;;
     esac

@@ -18,10 +18,18 @@ A prompt passes when any of these holds:
    and a path such as `/tmp/#pixels/shot.png` do not pass on their own, and neither does the
    guard's own message quoted back, which shows `#pixels` in backticks. Only text outside the
    markers counts: a `#pixels` inside a marker, such as a path in
-   `[Image: source: /tmp/a #pixels b.png]`, is not the user's word.
-2. It is a command: `cheapshot` or `lastshot` alone, or followed by a flag
-   (`cheapshot --clipboard ...`). A command is skipped, markers and all. Prose that only starts
-   with the word, such as `cheapshot keeps blocking this [Image #1]`, is checked like any prompt.
+   `[Image: source: /tmp/a #pixels b.png]`, is not the user's word. A marker span ends at the
+   first `]`, so a path with a `]` before ` #pixels ` (`[Image: source: /tmp/a]b #pixels c.png]`)
+   still passes. Marker spans are cut only when the prompt has such a `#pixels` at all, so a
+   prompt without it, which is every prompt that blocks, decides in time linear in its length.
+2. It is a command: `cheapshot` or `lastshot` alone, or followed by a flag, which is a dash
+   followed by a letter or digit (`cheapshot --clipboard ...`, `lastshot -1`). A command is
+   skipped, markers and all, so a call such as `cheapshot --pages 1 [Image #1]` still runs when a
+   host attaches a marker to it. Prose that only starts with the word, such as
+   `cheapshot keeps blocking this [Image #1]`, is checked like any prompt, and so is prose after
+   a bare dash, such as `cheapshot -- why? [Image #1]`. Known gap: prose that opens with a word
+   shaped like a flag, such as `cheapshot -v is broken [Image #1]`, still reads as a command and
+   passes.
 3. `CHEAPSHOT_ALLOW_PASTE` is exactly `1`. Any other value, including `0`, `true`, an empty
    string and `11`, leaves the guard on.
 
@@ -69,7 +77,8 @@ the prompt string alone.
 ## Tests
 
 `scripts/test-paste-guard.sh` covers every token, every shipped marker, an added marker, glued
-`#pixels`, every opt-out value, command prompts and the fixed message line. It prints ok or FAIL
+`#pixels`, every opt-out value, command prompts, a 200 KB prompt that must block within 5
+seconds and the fixed message line. It prints ok or FAIL
 per case and exits non-zero on any FAIL.
 
 ```

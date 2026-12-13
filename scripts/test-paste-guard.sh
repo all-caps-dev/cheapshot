@@ -284,5 +284,31 @@ nl='
 decide "multiline: marker and #pixels on separate lines" pass:pixels "[Image #1]${nl}#pixels"
 decide "multiline: marker on the second line blocks" block "look at this${nl}[Image #1]"
 
+# 18. A dash alone is not a flag: prose after "cheapshot --" or "lastshot -" is checked like any
+# prompt (second bot review). A real flag still makes a command.
+decide "double dash then prose blocks" block "cheapshot -- why does this block? [Image #1]"
+decide "single dash then prose blocks" block "lastshot - what happened [Image #1]"
+decide "digit flag is a command" pass:command_prompt "lastshot -1 [Image #1]"
+
+# 19. A large prompt still decides fast (second bot review: cutting marker spans on every prompt
+# cost about the square of its length under dash, so a 100 KB paste with one marker took seconds
+# and a hook could time out before it blocked). About 200 KB of log lines with one marker, and
+# the same with 50 markers, must each block within 5 seconds.
+big='2026-12-12T02:00:00Z INFO worker 7 processed batch 1234 in 56 ms, queue depth 89, ok'
+i=0
+while [ "$i" -lt 11 ]; do big="$big$nl$big"; i=$((i + 1)); done
+many=$big
+i=0
+while [ "$i" -lt 50 ]; do many="$many [Image #$i]$nl$big"; i=$((i + 1)); done
+many=$(printf '%s' "$many" | head -c 220000)
+start=$(date +%s)
+decide "200 KB prompt with one marker blocks" block "$big [Image #1]"
+decide "large prompt with many markers blocks" block "$many [Image #1]"
+took=$(( $(date +%s) - start ))
+n=$((n + 1))
+if [ "$took" -gt 5 ]; then
+  echo "FAIL (case $n, large prompts): took ${took}s, want 5s or less"; fail=1
+fi
+
 if [ "$fail" = 0 ]; then echo "test-paste-guard.sh: ok ($n cases)"; fi
 exit "$fail"
