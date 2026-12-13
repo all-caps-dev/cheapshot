@@ -328,6 +328,10 @@ m=$(stat -c %a "$(dirname "$pidf")" 2>/dev/null || stat -f %Lp "$(dirname "$pidf
 [ "$m" = 700 ] && pass "pid file: in the 0700 stamp folder" || fail "pid file: folder mode $m"
 i=0; while [ -e "$pidf" ] && [ "$i" -lt 60 ]; do sleep 0.1; i=$((i + 1)); done
 [ ! -e "$pidf" ] && pass "pid file: removed when the warm-up ends" || fail "pid file: still there after the run"
+# The run removes the file a moment before it exits (cheapshot-warm.sh: rm of warm.pid, then the
+# subshell ends), so a slow runner can still find the process here after the file is gone (CHE-857:
+# PR 324 failed this once). Wait for the process the same bounded way, instead of checking once.
+i=0; while kill -0 "$pp" 2>/dev/null && [ "$i" -lt 60 ]; do sleep 0.1; i=$((i + 1)); done
 [ -n "$pp" ] && kill -0 "$pp" 2>/dev/null && fail "pid file: warm-up still running" || pass "pid file: the warm-up process has ended"
 
 # 21. a pid file a later warm-up took over is not removed by the earlier one
