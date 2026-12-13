@@ -638,6 +638,9 @@ trap '[ "$errf" = /dev/null ] || rm -f "$errf"; [ "$locked" = 1 ] && rmdir "$all
 # dash runs no EXIT trap when a signal kills it, so a cancelled Read would leave the lock for 3
 # minutes (PR #303 review): a signal exits through the EXIT trap instead, with the usual 128+n.
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+# Set to 1 only after a run that exited 0 (below). Reset here so a value left in the environment
+# cannot turn a failed read with pages and no temp file into a pass (CHE-822).
+ed_none=0
 
 # CHE-240: " Its error: <line>." for the user message of a failed image read, so a fast failure (an
 # exit 1 in 0.3 s) is not silent through the hook: the binary's stderr was caught in $errf but never
@@ -688,11 +691,25 @@ err_detail() {
 # A failure: deny for an image in every mode (NOV-160), and in strict mode for a PDF too;
 # otherwise let the Read through with a visible hint. A rules file error denies in every mode,
 # since the pixels would also skip the built-in redaction. With no temp file the binary's stderr
-# is unseen, so a failed PDF read with CHEAPSHOT_RULES set is denied too (CHE-134).
+# is unseen, so a failed PDF read with CHEAPSHOT_RULES set is denied too (CHE-134). A pages range
+# past the PDF's end is denied in every mode, and so is any failed read with pages when its error
+# is unseen (CHE-822). The range line's form is pinned by
+# Tests/CheapshotCLITests/PagesPastEndStderrTests.swift: change the sed below and that test together.
 failed() {
   if /usr/bin/grep -Eq '^cheapshot: (cannot read rules file|rules file|rule |duplicate rule|CHEAPSHOT_RULES)' "$errf" 2>/dev/null; then
     deny "cheapshot could not load its redaction rules, so $path was not read. Tell the user; do not retry another way." \
          "cheapshot: the rules file named by CHEAPSHOT_RULES is broken ($(/usr/bin/grep -m1 '^cheapshot: ' "$errf" | cut -c12-200)). Denied the Read of $path; fix the file or unset CHEAPSHOT_RULES."
+  elif [ -n "$pdf_name" ] && [ -n "${pages:-}" ] \
+       && pg_n=$(sed -n 's/^cheapshot: --pages [0-9]*-[0-9]* is outside 1-\([0-9][0-9]*\).*/\1/p' "$errf" 2>/dev/null | head -n 1) \
+       && [ -n "$pg_n" ]; then
+    # CHE-822: the range is past the PDF's end (PDFSource.openChecked). Passing the Read here
+    # would hand the model raw pages for asking past the end, so it is denied in every mode. The
+    # model gets the page count (digits only, from the binary's own check) to ask again; pages
+    # was checked to be N or N-M above, so it is digits and one dash.
+    # Only the prefix up to the count is matched, so a change to the message's tail (" for <name>")
+    # cannot quietly turn this back into a fail-open.
+    deny "pages $pages is past the end of $path, which has $pg_n page(s): 1-$pg_n. Read it again with a page range inside 1-$pg_n." \
+         "cheapshot: denied a Read of $path with pages $pages: the PDF has $pg_n page(s)."
   elif [ -z "$pdf_name" ] && [ "$strict" != 1 ] && [ ! -e "$path" ] && [ ! -L "$path" ] \
        && [ ! -e "$rpath" ] && [ ! -L "$rpath" ] \
        && /usr/bin/grep -q '^cheapshot: no such file ' "$errf" 2>/dev/null; then
@@ -759,6 +776,12 @@ failed() {
     qpath=$(qp)
     deny "cheapshot could not check its redaction rules, so $path was not read. Tell the user; do not retry another way." \
          "cheapshot: $1 The hook could not make a temp file in $tmp to catch the binary's error, and CHEAPSHOT_RULES is set, so a broken rules file cannot be ruled out. Denied the Read of $path. Fix TMPDIR, or fix the rules file or unset CHEAPSHOT_RULES; run cheapshot $qpath in a terminal to see the error."
+  elif [ "$errf" = /dev/null ] && [ -n "${pages:-}" ] && [ "${ed_none:-0}" != 1 ]; then
+    # CHE-822: no temp file, so the out-of-range check above could not see the binary's error. A
+    # failed run with pages may be a range past the PDF's end, so it must not fail open either. Not
+    # for unreadable output from a run that exited 0 (ed_none): a range past the end never gets one.
+    deny "cheapshot could not read pages $pages of $path. Tell the user; do not retry another way." \
+         "cheapshot: $1 The hook could not make a temp file in $tmp to catch the binary's error, so a pages range past the end of the PDF cannot be ruled out. Denied the Read of $path. Fix TMPDIR, or run cheapshot --pages $pages $(qp) in a terminal to see the error."
   else
     note error
     hint "cheapshot: $1 Reading $path as pixels instead."

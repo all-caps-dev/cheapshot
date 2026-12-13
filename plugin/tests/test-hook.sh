@@ -611,6 +611,64 @@ done
 fresh
 o=$(printf '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"/tmp/report.pdf","pages":""}}' | run_hook 2>/dev/null)
 grep -q -- '--no-ledger --pages 1-1 /tmp/report.pdf' "$FAKE_LOG" && pass "empty pages probes the page count" || fail "empty pages probes the page count: $(cat "$FAKE_LOG")"
+# 7b. CHE-822: a well-formed range past the PDF's end ("2-9999" on a 1-page PDF) makes the binary
+# fail with "--pages 2-9999 is outside 1-1 for report.pdf" (PDFSource.openChecked). failed() used
+# to pass that PDF as pixels outside strict mode, so asking for a span past the end got the raw
+# pages. It is denied in every mode now, and the model is told the page count so it can retry.
+past='cheapshot: --pages 2-9999 is outside 1-1 for report.pdf'
+for s in '' 1; do
+  fresh
+  o=$(input /tmp/report.pdf 2-9999 | CHEAPSHOT_STRICT=$s FAKE_EXIT=1 FAKE_STDERR="$past" run_hook 2>/dev/null)
+  denied "pages past the end (strict='$s')"
+  r=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
+  case "$r" in
+    *"1 page"*"1-1"*) pass "pages past the end (strict='$s'): reason names the page count" ;;
+    *) fail "pages past the end (strict='$s'): reason names the page count: $r" ;;
+  esac
+  case "$r" in *"cheapshot allow"*|*"brew "*|*"CHEAPSHOT_PASSTHROUGH"*) fail "pages past the end (strict='$s'): model reason names a bypass: $r";; *) pass "pages past the end (strict='$s'): model reason names no bypass";; esac
+  grep -q -- '--note-passthrough' "$FAKE_LOG" && fail "pages past the end (strict='$s'): recorded as a pass-through" || pass "pages past the end (strict='$s'): not a pass-through"
+done
+# With no temp file the binary's stderr is unseen, so a failed read with pages cannot be told
+# apart from a range past the end: it is denied too, not passed as pixels.
+fresh
+o=$(input /tmp/report.pdf 2-9999 | TMPDIR=/nonexistent/cheapshot-test FAKE_EXIT=1 FAKE_STDERR="$past" run_hook 2>/dev/null)
+denied "pages past the end, no temp file"
+# Controls: a failed PDF read with no pages, or with pages but another error, still fails open
+# in default mode, as before (only a range the PDF does not have is new).
+fresh
+o=$(input /tmp/report.pdf 1-2 | FAKE_EXIT=1 run_hook 2>/dev/null)
+[ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] && grep -qx -- '--note-passthrough error --session s1' "$FAKE_LOG" \
+  && pass "pages with another error still fails open in default mode" || fail "pages with another error: $o $(cat "$FAKE_LOG")"
+# The match stops at the count, so the deny holds if the message's tail (" for <name>") changes.
+fresh
+o=$(input /tmp/report.pdf 2-9999 | FAKE_EXIT=1 FAKE_STDERR='cheapshot: --pages 2-9999 is outside 1-1' run_hook 2>/dev/null)
+denied "pages past the end, message with no file name tail"
+# A warning line before the range line still denies with the page count: the whole stderr is read.
+fresh
+o=$(input /tmp/report.pdf 2-9999 | FAKE_EXIT=1 FAKE_STDERR="cheapshot: warning: something else
+$past" run_hook 2>/dev/null)
+denied "pages past the end after a warning line"
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in
+  *"1 page"*"1-1"*) pass "pages past the end after a warning line: reason names the page count" ;;
+  *) fail "pages past the end after a warning line: $o" ;;
+esac
+# A broken rules file still wins over the range error: its deny names CHEAPSHOT_RULES.
+fresh
+o=$(input /tmp/report.pdf 2-9999 | CHEAPSHOT_RULES=/x.json FAKE_EXIT=1 FAKE_STDERR='cheapshot: rules file: unknown preset "nope"
+'"$past" run_hook 2>/dev/null)
+fail_closed "broken rules and pages past the end" "CHEAPSHOT_RULES"
+# The exit-0 exception: no temp file, pages set, unreadable output from a run that exited 0 is not
+# a range past the end (that always fails), so it keeps the old default-mode pass.
+fresh
+o=$(unset CHEAPSHOT_RULES; input /tmp/report.pdf 1-2 | TMPDIR=/nonexistent/cheapshot-test FAKE_RAW='not json' run_hook 2>/dev/null)
+[ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] && pass "pages, no temp file, unreadable exit-0 output still fails open" || fail "pages, no temp file, unreadable exit-0 output: $o"
+# ed_none left in the environment does not turn the no-temp-file deny into a pass.
+fresh
+o=$(input /tmp/report.pdf 2-9999 | ed_none=1 TMPDIR=/nonexistent/cheapshot-test FAKE_EXIT=1 FAKE_STDERR="$past" run_hook 2>/dev/null)
+denied "pages past the end, no temp file, ed_none=1 in the environment"
+fresh
+o=$(input /tmp/report.pdf | TMPDIR=/nonexistent/cheapshot-test FAKE_EXIT=1 run_hook 2>/dev/null)
+[ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] && pass "no pages, no temp file: a failed PDF read still fails open" || fail "no pages, no temp file: $o"
 
 # 8. pdf without pages: small one is denied, big one passes through with a hint
 fresh
@@ -1461,9 +1519,11 @@ o=$(input /tmp/report.pdf 1-2 | TMPDIR=$notmp CHEAPSHOT_RULES=/x.json FAKE_OLD=1
 fail_closed "no temp file, broken rules, old binary retry" "CHEAPSHOT_RULES"
 grep -qx -- '--via read_hook --all-rules --session s1 --json --stats --pages 1-2 /tmp/report.pdf' "$FAKE_LOG" && grep -qx -- '--via read_hook --session s1 --json --stats --pages 1-2 /tmp/report.pdf' "$FAKE_LOG" \
   && pass "no temp file, broken rules, old binary: tried with the flag, then without" || fail "no temp file old binary argv: $(cat "$FAKE_LOG")"
-# Controls: the new deny fires only when both conditions hold and the run failed.
+# Controls: the new deny fires only when both conditions hold and the run failed. The two that
+# leave CHEAPSHOT_RULES out read with no pages: a failed read with pages and no temp file is denied
+# anyway since CHE-822 (7b).
 fresh
-o=$(input /tmp/report.pdf 1-2 | TMPDIR=$notmp CHEAPSHOT_RULES= FAKE_EXIT=1 run_hook 2>/dev/null)
+o=$(input /tmp/report.pdf | TMPDIR=$notmp CHEAPSHOT_RULES= FAKE_EXIT=1 run_hook 2>/dev/null)
 [ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] && grep -qx -- '--note-passthrough error --session s1' "$FAKE_LOG" \
   && pass "no temp file, no CHEAPSHOT_RULES: PDF still fails open" || fail "no temp file, no rules var: $o $(cat "$FAKE_LOG")"
 fresh
@@ -1478,7 +1538,7 @@ fresh
 o=$(input /tmp/report.pdf 1-2 | TMPDIR=$notmp CHEAPSHOT_STRICT=1 CHEAPSHOT_RULES=/x.json FAKE_EXIT=2 FAKE_STDERR="$rules_err" run_hook 2>/dev/null); denied "no temp file, broken rules, strict PDF"
 # The variable unset (not just empty): the PDF default is unchanged and the hook still exits 0.
 fresh
-o=$(unset CHEAPSHOT_RULES; input /tmp/report.pdf 1-2 | TMPDIR=$notmp FAKE_EXIT=1 run_hook 2>/dev/null); code=$?
+o=$(unset CHEAPSHOT_RULES; input /tmp/report.pdf | TMPDIR=$notmp FAKE_EXIT=1 run_hook 2>/dev/null); code=$?
 [ "$code" = 0 ] && [ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] \
   && pass "no temp file, CHEAPSHOT_RULES unset: PDF still fails open, exit 0" || fail "no temp file, rules var unset: code $code $o"
 # The third failed() call site: unreadable output on a PDF, no temp file, CHEAPSHOT_RULES set.

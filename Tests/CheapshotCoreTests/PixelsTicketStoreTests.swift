@@ -237,6 +237,23 @@ final class PixelsTicketStoreTests: XCTestCase {
         XCTAssertNil(json["session"])
     }
 
+    /// CHE-821: the ignored-key count is stored under "rulesIgnoredKeys" only when above 0, and
+    /// redeemTicket hands it back with the copy.
+    func testRulesIgnoredKeysIsStoredOnlyAboveZeroAndRedeemed() throws {
+        for n in [0, -1] {
+            let url = try store.write(original: original, copy: copy, rulesIgnoredKeys: n, now: t0)
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+            XCTAssertNil(json["rulesIgnoredKeys"], "count \(n) leaves the key out")
+            _ = try store.redeem(path: original, session: nil, now: t0)
+        }
+        let url = try store.write(original: original, copy: copy, rulesIgnoredKeys: 2, now: t0)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        XCTAssertEqual(json["rulesIgnoredKeys"] as? Int, 2)
+        let ticket = try store.redeemTicket(path: original, session: nil, now: t0)
+        XCTAssertEqual(ticket.copyPath, copy)
+        XCTAssertEqual(ticket.rulesIgnoredKeys, 2)
+    }
+
     /// A ticket file that is a symlink (here to a real ticket moved out of the folder) is claimed,
     /// refused on lstat, and the link removed. The target outside the folder is left alone.
     func testTicketFileThatIsASymlinkIsRefused() throws {
