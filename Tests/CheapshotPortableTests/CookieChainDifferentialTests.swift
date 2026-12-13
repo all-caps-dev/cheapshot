@@ -1,9 +1,9 @@
 // Swift. Differential fuzz for the Cookie rule (CHE-146, CHE-151, CHE-175, CHE-176 to CHE-178,
-// CHE-180, CHE-181, CHE-146 item 4b): the live `CookieChain` against four frozen verbatim copies
+// CHE-180, CHE-181, CHE-146 item 4b): the live `CookieChain` against frozen verbatim copies
 // (Frozen/): `CookieChainMainCE8487D`, main at ce8487d, `CookieChainMain85B3121`, main at 85b3121
 // (after #79 and #80), and `CookieChainMainAF48CE4`, main at af48ce4 (after #112, so with
 // CHE-180 and CHE-181's 13g and 13h), which every test checks, and `CookieChainMainB86E4E0`, main at
-// b86e4e0 (with rule 15), which only the JSON test checks, beside af48ce4.
+// b86e4e0 (with rule 15). The attached-flag tests also check main deea99e, after CHE-402.
 // (`CookieChainMain2B15CBE`, main at 2b15cbe, before CHE-180, is no longer an oracle: af48ce4
 // took its place in PR #135's review, so 13g and 13h are guarded too.) Rule 10b (a cue kept
 // inside an accepted head reads its own value), rule 13 (loose pairs, with 13g in every region
@@ -18,7 +18,7 @@
 //
 // 60,000 strings per fuzz test by default (40,000 for the JSON test, which checks af48ce4
 // and b86e4e0); 400,000 with CHEAPSHOT_LARGE_FUZZ=1 (the size PR #72's review used).
-// Floor of 4 in two places, so CI fails when this suite stops running: on macOS in
+// Floor of 6 in two places, so CI fails when this suite stops running: on macOS in
 // scripts/check-redact-portable-tests.sh (CHE-204), and on Windows in windows-weekly.yml's windows-cookie-fuzz
 // job through scripts/run-slow-suite.sh (CHE-251), since that script leaves it out on Windows.
 // Rename the suite in both. scripts/check-redaction-tests.sh names CookieChainTests exactly and skips it.
@@ -280,7 +280,14 @@ final class CookieChainDifferentialTests: XCTestCase {
         XCTAssertEqual(Rule.builtin.filter(Self.isCookieRule).count, 1)
         XCTAssertEqual(Self.baseAFRules.filter(Self.isCookieRule).count, 1)
         XCTAssertEqual(Self.baseB86Rules.filter(Self.isCookieRule).count, 1)
-        let live = Redactor(), oracles = [Self.newestOracle(), Self.rule15Oracle()]
+        try checkJSONCorpus(count: Self.large ? 400_000 : 40_000, withCurlFragments: false)
+        try checkJSONCorpus(count: Self.large ? 40_000 : 4_000, withCurlFragments: true)
+    }
+
+    private func checkJSONCorpus(count: Int, withCurlFragments: Bool) throws {
+        let live = Redactor()
+        var oracles = [Self.newestOracle(), Self.rule15Oracle()]
+        if withCurlFragments { oracles.append(Self.ticketBaseOracle()) }
         let token = try NSRegularExpression(pattern: #"\[[A-Z0-9_]+\]"#)
         let m = Self.m
 
@@ -293,7 +300,9 @@ final class CookieChainDifferentialTests: XCTestCase {
         let openings = ["prefs=", "prefs={", "prefs=[\"", "p = {", "p=\"{", "sid=", "a=1; p={", "a=1, p=[{", "="]
         let pieces = ["{", "}", "[\"", "\"]", "[{", "}]", "\"", "\":\"", "\":", ",\"", "\\\"", "\\\\\\\"", "\\", "\\\\", ";", "; ",
                       ",", " ", "\t", "'", "\n", "\r\n", "\u{A0}", "=", ":", "\"sid\":\"", "{\"a\":\"x;y\"}", "é"]
-        let frags = cues + openings + pieces + accepted + refused
+        let curlFragments = ["curl -bsid=", "curl -sSLbsid=", "curl -s4bsid=", "curl -#bsid=",
+                             "curl -:bsid=", " | ", " && ", "|tail", "&tail", "curl -bsid=1234&& x"]
+        let frags = cues + openings + pieces + accepted + refused + (withCurlFragments ? curlFragments : [])
         // Followers for the escaped-quote shape below: WS, `;` and every closer.
         let follows = [" ", ";", ",", ")", "]", "}", "\"", ""]
 
@@ -303,9 +312,6 @@ final class CookieChainDifferentialTests: XCTestCase {
             return Int(state % UInt64(n))
         }
 
-        // 40,000 by default (about 1 minute on macOS, under the 60,000 of the other tests, to
-        // hold CI time; CHE-146 item 4b review); 400,000 with CHEAPSHOT_LARGE_FUZZ=1.
-        let count = Self.large ? 400_000 : 40_000
         var ts = oracles.map { _ in Tally() }
         var run3 = 0
         cases: for i in 0..<count {
@@ -433,11 +439,79 @@ final class CookieChainDifferentialTests: XCTestCase {
         print("cookie sweep: \(files.count) files, \(lines) lines, \(changed) changed")
     }
 
+    private static func ticketBaseOracle() -> Oracle {
+        let rules = Rule.builtin.map { rule in
+            guard Self.isCookieRule(rule) else { return rule }
+            return Rule(name: rule.name, pattern: rule.pattern, options: rule.options,
+                        validator: rule.validator, retryShorter: rule.retryShorter,
+                        replacesCaptureGroup: rule.replacesCaptureGroup, matcher: rule.matcher,
+                        rescansValues: rule.rescansValues, lateMatcher: { CookieChainMainDEEA99E.scannerRanges(in: $0) })
+        }
+        return Oracle(name: "main deea99e", scan: CookieChainMainDEEA99E.scannerRanges,
+                      all: CookieChainMainDEEA99E.ranges, redactor: Redactor(rules: rules))
+    }
+
+    /// Compare the scanner and complete redactor with the ticket base, including quoted and
+    /// continued CHE-402 forms. A glued word after punctuation can be part of the OCR value.
+    func testAttachedValuesNeverLessThanTicketBase() throws {
+        let base = Self.ticketBaseOracle()
+        let token = try NSRegularExpression(pattern: #"\[[A-Z0-9_]+\]"#)
+        let live = Redactor()
+        var tally = [Tally()], index = 0
+        for prefix in ["curl ", "/usr/bin/curl ", "sh -c 'curl ", "curl -d \"note & text\" ",
+                       "curl x && curl ", "curl x | curl ", "curl x & curl "] {
+            for flag in ["-b", "-sSLb", "-4b", "-s#b", "-:b", "-6b", "-b ", "-b\\\n", "-b^"] {
+                for name in ["sid=", "uid=", "t="] {
+                    for head in ["1", "abcdefgh", "Abcdefg", "1234", "AbC9xQ2456"] {
+                        for tail in ["|sessiontokenabcd", "&sessionsecretxyz", "&&lowerword", "| x", ""] {
+                            let line = prefix + flag + name + head + tail
+                            guard try Self.checkAll(line, index, live: live, oracles: [base],
+                                                    token: token, &tally) else { return }
+                            index += 1
+                        }
+                    }
+                }
+            }
+        }
+        // Case 592 from mixing curl fragments into the JSON generator. Here curl is text
+        // inside a Set-Cookie header, so the ampersands remain part of the baseline mask.
+        let header = "Set-Cookie: curl -sSLbsid=" + Self.assemble("a1b2c3" + Self.m + "d4e5f6a7b81234") + "&& x"
+        guard try Self.checkAll(header, index, live: live, oracles: [base], token: token,
+                                &tally) else { return }
+        index += 1
+        for prefix in ["curl -bt=", "curl -sSLbt=", "curl -b t="] {
+            for weakValue in ["abcdefgh| x", "abcdefgh& x", "Abcdefg& x", "1234&& x"] {
+                guard try Self.checkAll(prefix + weakValue, index, live: live, oracles: [base],
+                                        token: token, &tally) else { return }
+                index += 1
+            }
+        }
+        // Launchers that run a later argument as curl, a flag after a stray `&`, and JSON escapes
+        // right after `curl` (pre-push and Neon reviews): each masked on deea99e.
+        let v = "AbC9xQ2456"
+        for line in ["curl -s https://example.com & nohup \"$CURL\" -bsid=\(v)",
+                     "curl x | nohup \"$C\" -4b 'sid=\(v)'", "curl x & timeout 5 \"$C\" -bsid=\(v)",
+                     "curl -s https://example.com & NOHUP \"$CURL\" -bsid=\(v)",
+                     "curl x | NOHUP \"$C\" -4b 'sid=\(v)'",
+                     "curl -s https://example.com & bash -c \"$CURL -bsid=\(v)\"",
+                     "curl -s https://example.com & ssh host \"$CURL -bsid=\(v)\"",
+                     "curl -s https://example.com & cmd /c \"%CURL% -bsid=\(v)\"",
+                     "curl https://example.com/?a=1 & -s -bsid=\(v)",
+                     "{\"cmd\": \"curl\\n  -bsid=\(v)\"}", "{\"cmd\": \"curl\\t-s -bsid=\(v)\"}",
+                     "{\"cmd\": \"curl\\t-s -4b 'sid=\(v)'\"}"] {
+            guard try Self.checkAll(line, index, live: live, oracles: [base], token: token, &tally) else { return }
+            index += 1
+        }
+        print("cookie attached differential vs main deea99e: \(index) strings, \(tally[0].losses) losses")
+        XCTAssertEqual(tally[0].losses, 0)
+    }
+
     /// Swift: an attached `-b` word with a `|` in it reads as main b86e4e0 does (#196 reviews:
     /// CHE-402's pipe stop showed these values; it moved to CHE-482). Synthetic values.
     func testAttachedPipeEqualsMain() {
         let main = Self.rule15Oracle().redactor
         for s in ["curl -bsid=1|sessiontokenabcd", "curl -bsid=AbC9xQ2|qwertyuiopasdfgh -o x",
+                  "curl -bsid=1&sessionsecretxyz", "curl -bsid=x|abcd-efgh_ijklmn",
                   "curl -bsid=12345| jq .", "curl -bsid=abcdefgh| x", "curl -bsid=Abcdefg& x",
                   "curl -sSLbsid=abcdefgh| jq .", "curl -bsid=1234&& x"] {
             XCTAssertEqual(Redactor().redact(s).text, main.redact(s).text, s)
