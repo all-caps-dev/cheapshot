@@ -6,8 +6,9 @@ of 20 pages or fewer, into redacted text before the pixels reach the model. An M
 
 ## Limits first
 
-- **Checked against the agy 1.5.27 docs, not yet run live.** The offline tests prove the hook's
-  output contract, not that agy fires it.
+- **Run live on agy 1.5.28 and 1.5.30 (macOS) only.** agy updates itself and its hook doc has
+  changed between versions; `scripts/agy-schema-drift.sh` says when to re-check
+  (`tests/SOURCE.md` has the live records).
 - **Pasted or dropped images bypass hooks.** An image pasted into the prompt (CLI, App or T3 Code)
   reaches the model before any tool runs. Give the agent a file path instead.
 - **Browser subagent screenshots are not seen.** Only `read_file` (and `view_file`) are hooked.
