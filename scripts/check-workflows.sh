@@ -498,6 +498,7 @@ ruby -ryaml -e '
 # CHE-46: windows-core actions pinned to SHAs with a # vX.Y.Z comment.
 sh scripts/check-windows-pins.sh
 sh scripts/test-check-windows-pins.sh
+sh scripts/test-t3-install-helper.sh
 sh scripts/test-ci-changes.sh
 sh scripts/test-ci-test-gate.sh
 sh scripts/test-check-test-floors.sh
