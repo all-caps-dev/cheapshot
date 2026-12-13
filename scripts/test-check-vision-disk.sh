@@ -71,6 +71,12 @@ check 1 "no reading fails" "no free-space reading" sh scripts/check-vision-disk.
 fakedf $((12 * gib))
 check 74 "vision-lock refuses on a full disk" "under the 20 GiB floor" env CHEAPSHOT_VISION_LOCK="$d/lock" sh scripts/vision-lock.sh touch "$d/ran"
 [ ! -f "$d/ran" ] || { echo "FAIL: vision-lock ran the command on a full disk"; fail=1; }
+# F2. An exported CDPATH with its own scripts/ dir must not move the disk check: `cd scripts`
+# would print that dir into vision-lock.sh's path, and the check would not run (Fable review).
+mkdir -p "$d/cdpath/scripts"
+fakedf $((12 * gib))
+check 74 "CDPATH does not move the disk check" "under the 20 GiB floor" env CDPATH="$d/cdpath" CHEAPSHOT_VISION_LOCK="$d/lock" sh scripts/vision-lock.sh touch "$d/ran"
+[ ! -f "$d/ran" ] || { echo "FAIL: vision-lock ran the command with CDPATH set"; fail=1; }
 # G. With no lock named (GitHub's hosted runners) the disk is not checked.
 rm -f "$d/df.calls"
 check 0 "no lock, no check" - env CHEAPSHOT_VISION_LOCK= sh scripts/vision-lock.sh true

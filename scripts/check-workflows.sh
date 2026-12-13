@@ -502,4 +502,5 @@ sh scripts/test-ci-changes.sh
 sh scripts/test-ci-test-gate.sh
 sh scripts/test-check-test-floors.sh
 sh scripts/test-check-vision-disk.sh
+sh scripts/test-run-slow-suite.sh
 echo "ok: workflows parse and carry the required steps"
