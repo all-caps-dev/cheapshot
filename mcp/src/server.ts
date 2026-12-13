@@ -1,4 +1,5 @@
 import { readFileSync, realpathSync, readdirSync, lstatSync, statSync } from "node:fs";
+import { basename } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { runCheapshot } from "./run.js";
@@ -305,8 +306,13 @@ export function createServer(env: NodeJS.ProcessEnv = process.env): McpServer {
         if (picked.length === 0) return errorResult(`no image or PDF files found in ${input.newest.dir}`);
         const notPdf = picked.filter((path) => !pdfTarget(path));
         if (notPdf.length > 0) {
-          return errorResult(`pages applies to PDF input only: the newest files in ${input.newest.dir} include ` +
-            `${notPdf.join(", ")}, which ${notPdf.length === 1 ? "is not a PDF" : "are not PDFs"}. ` +
+          // Name only the first non-PDF, by file name, plus a count, so the error stays short and
+          // does not list every full path in the folder.
+          const first = basename(notPdf[0]);
+          const which = notPdf.length === 1
+            ? `${first} is not a PDF`
+            : `${notPdf.length} of the ${picked.length} newest files are not PDFs (first: ${first})`;
+          return errorResult(`pages applies to PDF input only: in ${input.newest.dir}, ${which}. ` +
             `Drop pages, or pass PDF paths with pages.`);
         }
         // A pages range skips the page-count probe, so no probe is needed here. ocrArgs can throw
