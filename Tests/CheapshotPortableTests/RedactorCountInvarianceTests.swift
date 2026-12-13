@@ -1,0 +1,172 @@
+import XCTest
+@testable import CheapshotPortable
+
+/// CHE-623: the count correction for tokens taken in inside a token taken in whole runs at the
+/// very end of ``Redactor/redact(_:)``, after every read of the counts that decides what is
+/// masked (the markup ledger and the typed-key check). These properties pin that it changes the
+/// report and never the text, on seeded cases built like the review's ledger fuzz: one to three
+/// lines that mix take-backs, then a line whose key placeholder is typed plainly, as entities
+/// or as RTF escapes. No main build is needed: with ``Redactor/correctsDeferredCounts`` off the
+/// arithmetic is main's.
+final class RedactorCountInvarianceTests: XCTestCase {
+    // Test tokens are built from pieces so no secret scanner reads this file as a secret.
+    private static let m = GoldenTests.joinMarker
+    private static let pat = GoldenTests.assemble("gh" + m + "p_aB3dE6gH9jK2mN5pQ8sT" + m + "1vW4yZ7bC0eF3hI6k")
+    private static let aws = GoldenTests.assemble("AKIA" + m + "IOSFODNN7" + m + "EXAMPLE")
+    private static let low = GoldenTests.assemble("abcdefgh" + m + "ijklmnopqrstuvwx")
+    private static let tail = GoldenTests.assemble("9f8e7d6c5b" + m + "4a3f2e1d0c")
+    private static let b64 = GoldenTests.assemble("dXNlcjpodW50" + m + "ZXIyeFE5eno")
+
+    /// The lines of the review's ledger fuzz (absorbed take-backs mixed with plain ones), plus a
+    /// password line and lines for the custom rules below.
+    private static let pool: [String] = [
+        "Authorization: Bearer xy-\(pat)==\(pat)=.\(pat)\u{200B}more",
+        "Bearer xy-\(pat)==abc-\(pat)-z9",
+        "Bearer \(pat)==\(tail)",
+        "Bearer xy-\(pat)==\(tail).",
+        "Authorization: Bearer \(low)==\(tail)",
+        "X\u{200B}Bearer \(pat)==Zm9v.",
+        "X-Api-Key: Bearer xy-\(pat)==\(pat)\u{200B}z",
+        "Authorization: Bearer \(pat)-zz=/\(tail)",
+        "Authorization: Bearer xy-\(aws)==\(aws)=.\(aws)\u{200B}more",
+        "Bearer xy-\(aws)==abc-\(aws)-z9",
+        "token: \(pat)\u{200B}q Bearer xy-\(pat)==abc-\(pat)-z9",
+        "Authorization: Basic \(b64)==\(pat)\u{200B}more",
+        "password=hunter2xQ9zz",
+        "wrap: Bearer \(low)==\(tail) and \(pat)",
+        "X-Wrap: Bearer-\(pat)",
+        "pair(Bearer \(low)==\(tail), \(aws))",
+    ]
+
+    /// Custom rules that take built-in tokens in whole (the take-back paths CHE-623 changes).
+    private static let wrap = [
+        Rule(name: "LINE", pattern: #"(?m)^wrap: .*$"#),
+        Rule(name: "HDR", pattern: #"X-Wrap: \S+"#),
+        Rule(name: "TWO", pattern: #"Authorization: [^\n]+\n[^\n]+"#),
+        Rule(name: "PAIR", pattern: #"pair\([^)\n]*\)"#),
+    ]
+
+    enum Mode: CaseIterable { case plain, custom, markup, rtf }
+
+    /// Swift: a SplitMix64 generator, so the cases are the same on every run and platform.
+    struct Seeded: RandomNumberGenerator {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
+    }
+
+    /// `n` seeded inputs for `mode`: one to three pool lines, then a typed key placeholder line,
+    /// first or last.
+    static func cases(_ mode: Mode, n: Int, seed: UInt64) -> [String] {
+        var g = Seeded(state: seed)
+        let (lb, rb, sep, pre, post): (String, String, String, String, String)
+        switch mode {
+        case .plain, .custom: (lb, rb, sep, pre, post) = ("[", "]", "\n", "", "")
+        case .markup: (lb, rb, sep, pre, post) = ("&#91;", "&#93;", "\n", "", "")
+        case .rtf: (lb, rb, sep, pre, post) = ("\\'5b", "\\'5d", "\\par ", "{\\rtf1\\ansi ", "\\par}")
+        }
+        var finals = ["GITHUB_PAT", "AWS_KEY", "BEARER", "SECRET", "BASIC_AUTH"].map { "Bearer \(lb)\($0)\(rb)==\(tail)" }
+        finals += ["Bearer [GITHUB_PAT]==\(tail)", "Bearer xy-\(lb)GITHUB_PAT\(rb)==\(tail)"]
+        return (0..<n).map { _ in
+            var lines = (0..<Int.random(in: 1...3, using: &g)).map { _ in pool.randomElement(using: &g)! }
+            let f = finals.randomElement(using: &g)!
+            if Bool.random(using: &g) { lines.append(f) } else { lines.insert(f, at: 0) }
+            return pre + lines.joined(separator: sep) + post
+        }
+    }
+
+    private static func redactor(_ mode: Mode, corrects: Bool) -> Redactor {
+        var r = mode == .custom ? Redactor(customRules: wrap) : Redactor()
+        r.correctsDeferredCounts = corrects
+        return r
+    }
+
+    /// Swift: one run of `input` in `mode`, with a ledger of the caller's so its placed names can
+    /// be read after a markup or RTF call (``Redactor/redactMarkup(_:format:)`` keeps a ledger
+    /// it is given).
+    static func run(_ input: String, _ mode: Mode, corrects: Bool) -> (text: String, counts: [String: Int], placed: Set<String>) {
+        var r = redactor(mode, corrects: corrects)
+        let out: (text: String, report: RedactionReport)
+        switch mode {
+        case .plain, .custom:
+            out = r.redact(input)  // no ledger, as in a plain call: placed stays empty
+        case .markup:
+            r.ledger = Redactor.PlaceholderLedger(input: input, format: .markup)
+            out = r.redactMarkup(input, format: .markup)
+        case .rtf:
+            r.ledger = Redactor.PlaceholderLedger(input: input, format: .rtf)
+            out = r.redactMarkup(input, format: .rtf)
+        }
+        return (out.text, out.report.counts, r.ledger?.placed ?? [])
+    }
+
+    /// How many seeded cases each mode runs. About 5,000 in all.
+    static let perMode = 1_250
+
+    /// P1 and P2: the correction never changes the text or the ledger's placed names, and it only
+    /// lowers counts, never below one (a name at zero has no key).
+    func testCorrectionChangesOnlyCounts() {
+        for (i, mode) in Mode.allCases.enumerated() {
+            var lowered = 0
+            for c in Self.cases(mode, n: Self.perMode, seed: 0x623 + UInt64(i)) {
+                let on = Self.run(c, mode, corrects: true), off = Self.run(c, mode, corrects: false)
+                XCTAssertEqual(on.text, off.text, "\(mode) text: \(c.debugDescription)")
+                XCTAssertEqual(on.placed, off.placed, "\(mode) ledger: \(c.debugDescription)")
+                for (name, k) in on.counts {
+                    XCTAssertGreaterThan(k, 0, "\(mode) \(name): \(c.debugDescription)")
+                    XCTAssertLessThanOrEqual(k, off.counts[name] ?? 0, "\(mode) \(name): \(c.debugDescription)")
+                }
+                if on.counts != off.counts { lowered += 1 }
+            }
+            // The cases must reach the correction, or the properties above prove nothing.
+            XCTAssertGreaterThan(lowered, 0, "\(mode): no case changed a count")
+        }
+    }
+
+    /// Swift: the `[NAME]`s in `text`, with entity and RTF spellings read as brackets.
+    private static func placeholders(_ text: String) -> [String: Int] {
+        var t = text
+        for (a, b) in [("&#91;", "["), ("&#93;", "]"), ("\\'5b", "["), ("\\'5d", "]")] { t = t.replacingOccurrences(of: a, with: b) }
+        return BearerTail.placeholderCounts(in: t[...])
+    }
+
+    /// P3: in plain and custom-rule text the corrected count of each name is at least the number
+    /// of `[NAME]`s the output shows beyond the ones the input already had.
+    func testPlainCountsNeverUnder() {
+        for (i, mode) in [Mode.plain, .custom].enumerated() {
+            for c in Self.cases(mode, n: Self.perMode, seed: 0x6230 + UInt64(i)) {
+                let on = Self.run(c, mode, corrects: true)
+                let typed = Self.placeholders(c)
+                for (name, k) in Self.placeholders(on.text) where k > typed[name, default: 0] {
+                    XCTAssertGreaterThanOrEqual(on.counts[name, default: 0], k - typed[name, default: 0],
+                                                "\(mode) \(name): \(c.debugDescription) -> \(on.text.debugDescription)")
+                }
+            }
+        }
+    }
+
+    /// The review's fixed inputs for the ledger hole (an absorbed take-back 2 to 1, then a plain
+    /// take-back 1 to 0): the text is the same with and without the correction, the padded tail
+    /// stays masked, and the call counts what it shows.
+    func testLedgerHoleInputs() {
+        let line1 = Self.pool[0], line2 = Self.pool[1]
+        let last = "Bearer &#91;GITHUB_PAT&#93;==" + Self.tail
+        let markup = [line1 + "\n" + line2 + "\n" + last, line1 + "\n" + last,
+                      line2 + "\n" + line1 + "\n" + last, line1 + "\n" + line2 + "\n" + line2 + "\n" + last]
+        let rtf = ["{\\rtf1\\ansi " + line1 + "\\par " + line2 + "\\par Bearer \\'5bGITHUB_PAT\\'5d==" + Self.tail + "\\par}"]
+        for (mode, inputs) in [(Mode.markup, markup), (.rtf, rtf)] {
+            for c in inputs {
+                let on = Self.run(c, mode, corrects: true), off = Self.run(c, mode, corrects: false)
+                XCTAssertEqual(on.text, off.text, "\(mode): \(c.debugDescription)")
+                XCTAssertEqual(on.placed, off.placed, "\(mode): \(c.debugDescription)")
+                XCTAssertFalse(on.text.contains(Self.tail) || on.text.contains(Self.pat), on.text)
+                XCTAssertTrue(on.placed.contains("GITHUB_PAT"), "\(mode): \(c.debugDescription)")
+            }
+        }
+    }
+}

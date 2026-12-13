@@ -1211,4 +1211,29 @@ final class MarkupDecodeTests: XCTestCase {
             XCTAssertLessThan(t, Self.splitBound, "\(n) rejected pairs in \(format) took \(t) s")
         }
     }
+
+    // MARK: - CHE-623: the count correction never changes what is masked
+
+    /// Fable review of the first CHE-623 fix: in markup and RTF mode a take-back made inside
+    /// the end step dropped GITHUB_PAT's count to zero before the call's
+    /// ``Redactor/PlaceholderLedger`` read the counts, so it never recorded the name as placed; a
+    /// later view pass then read line 2's `[GITHUB_PAT]` as typed, dropped the padded-tail hit
+    /// and showed the tail, which main masks. The correction now runs after the ledger has read
+    /// main's counts. The text must equal main's; the counts are CHE-623's (main counted
+    /// BEARER 3 and GITHUB_PAT 1 here).
+    func testAbsorbedTakeBackStillRecordsThePlacedName() {
+        let m = GoldenTests.joinMarker
+        let pat = GoldenTests.assemble("gh" + m + "p_aB3dE6gH9jK2mN5pQ8sT" + m + "1vW4yZ7bC0eF3hI6k")
+        let tail = GoldenTests.assemble("9f8e7d6c5b" + m + "4a3f2e1d0c")
+        let line1 = "Authorization: Bearer xy-\(pat)==\(pat)=.\(pat)\u{200B}more"
+        let markup = Redactor().redactMarkup(line1 + "\nBearer &#91;GITHUB_PAT&#93;==" + tail, format: .markup)
+        XCTAssertEqual(markup.text, "Authorization: [BEARER]\nBearer [GITHUB_PAT][BEARER]")
+        XCTAssertFalse(markup.text.contains(tail) || markup.text.contains(pat), markup.text)
+        XCTAssertEqual(markup.report.counts, ["BEARER": 2])
+        let rtf = Redactor().redactMarkup("{\\rtf1\\ansi " + line1 + "\\par Bearer \\'5bGITHUB_PAT\\'5d==" + tail + "\\par}",
+                                          format: .rtf)
+        XCTAssertEqual(rtf.text, "Authorization: [BEARER] Bearer [GITHUB_PAT][BEARER]\n")
+        XCTAssertFalse(rtf.text.contains(tail) || rtf.text.contains(pat), rtf.text)
+        XCTAssertEqual(rtf.report.counts, ["BEARER": 2])
+    }
 }
