@@ -222,4 +222,31 @@ final class ImageLoaderTests: XCTestCase {
         }
     }
     #endif
+
+    // MARK: - isPDFContent (CHE-802)
+
+    func testIsPDFContentSniffsBytesNotName() throws {
+        // A real one-page PDF under an image name: ImageIO types it by its bytes.
+        var box = CGRect(x: 0, y: 0, width: 100, height: 50)
+        let data = NSMutableData()
+        let consumer = try XCTUnwrap(CGDataConsumer(data: data as CFMutableData))
+        let ctx = try XCTUnwrap(CGContext(consumer: consumer, mediaBox: &box, nil))
+        ctx.beginPDFPage(nil); ctx.endPDFPage(); ctx.closePDF()
+        let renamed = tmp.appendingPathComponent("shot.png")
+        try (data as Data).write(to: renamed)
+        XCTAssertTrue(ImageLoader.isPDFContent(path: renamed.path))
+
+        // A real PNG named .pdf is not a PDF by content; the name guard is the caller's job.
+        let png = tmp.appendingPathComponent("named.pdf")
+        let dest = try XCTUnwrap(CGImageDestinationCreateWithURL(png as CFURL, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, try storedImage(), nil)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+        XCTAssertFalse(ImageLoader.isPDFContent(path: png.path))
+
+        // Text bytes and a missing file are not PDFs.
+        let text = tmp.appendingPathComponent("notes.png")
+        try Data("not an image\n".utf8).write(to: text)
+        XCTAssertFalse(ImageLoader.isPDFContent(path: text.path))
+        XCTAssertFalse(ImageLoader.isPDFContent(path: tmp.appendingPathComponent("missing.png").path))
+    }
 }

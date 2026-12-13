@@ -39,6 +39,18 @@ public enum ImageLoader {
         return (image, CGImageSourceGetCount(src))
     }
 
+    /// True when ImageIO types the file's bytes as a PDF (com.adobe.pdf), whatever its name says
+    /// (CHE-802). ImageIO sniffs the contents, so a PDF renamed to `shot.png`, hardlinked under an
+    /// image name, or reached through a link to an extensionless file is still a PDF here. False
+    /// when the file cannot be opened or ImageIO cannot type it.
+    public static func isPDFContent(path: String) -> Bool {
+        guard let src = source(path: path), let type = CGImageSourceGetType(src) else { return false }
+        return (type as String) == pdfTypeIdentifier
+    }
+
+    /// The uniform type ImageIO reports for a PDF.
+    static let pdfTypeIdentifier = "com.adobe.pdf"
+
     /// Same as ``pixelSize(path:)`` for an image held in memory.
     public static func pixelSize(data: Data) -> (width: Int, height: Int)? {
         CGImageSourceCreateWithData(data as CFData, nil).flatMap(orientedSize)

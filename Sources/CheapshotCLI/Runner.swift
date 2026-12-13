@@ -548,8 +548,11 @@ public enum CLI {
     static func computeMask(path: String, redactor: Redactor, minConfidence: Float) -> Result<MaskResult, MaskFailure> {
         guard FileManager.default.fileExists(atPath: path) else { return .failure(MaskFailure(message: "no such file \(path)")) }
         // A link is typed by what it points at (CHE-253's rule, shared with the read path), so
-        // `shot.png -> doc.pdf` is a PDF; the path's own `.pdf` name is refused too.
-        guard (path as NSString).pathExtension.lowercased() != "pdf", Pipeline.kind(ofPath: path) != .pdf else {
+        // `shot.png -> doc.pdf` is a PDF; the path's own `.pdf` name is refused too. A PDF with no
+        // `.pdf` name anywhere (renamed, hardlinked, or a link to an extensionless file) is
+        // refused by its bytes, before any decode (CHE-802).
+        guard (path as NSString).pathExtension.lowercased() != "pdf", Pipeline.kind(ofPath: path) != .pdf,
+              !ImageLoader.isPDFContent(path: path) else {
             return .failure(MaskFailure(message: "mask works on images, not PDFs: \(path)"))
         }
         do {
