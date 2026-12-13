@@ -167,6 +167,11 @@ hit too.
 Custom rules run before the built-in rules, so a pattern of yours wins over a
 looser built-in that would otherwise swallow the same text.
 
+A name is letters, digits, `_` or `-`. It is printed upper case with `-` as `_`,
+so `my-rule` prints `[MY_RULE]` and counts under `MY_RULE` in `--json` and
+`--stats`: that is the shape a later rule treats as already redacted. Two names
+that print the same (`my-rule` and `MY_RULE`) are refused as duplicates.
+
 A custom rule may match across lines. The `--json` `lines` array is kept only
 when its redacted lines, laid out the way `text` is (code fences, PDF page
 markers), rebuild `text` exactly. When a rule's match takes a line break, crosses
