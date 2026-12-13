@@ -141,13 +141,20 @@ rules that need a key word in front of the value: `SECRET`, `BEARER`,
 match one box at a time, so a row of table cells prints as it did. When a hit
 takes the space between two boxes, its token prints in both and counts once.
 
+A fence line between two boxes of one row (a monospaced key beside an unfenced
+value) does not end the row: the key and the value are still read together. That
+reading comes last, and the choices made on the redacted text (which page of a
+banded image is printed, which video frames are kept) are made without it, so it
+only adds tokens to what is printed. A PDF page marker and the blank line between
+pages do end a row.
+
 Known limits: a key column beside a value column three or more rows tall is read
-as two columns, not as rows; a fence line ends a row, so a monospaced key beside
-an unfenced value is still read as two lines; a box split inside one word is not
-rejoined; a shape cut across two boxes (a phone number, an IPv6 address split at
-`::`) is not joined; and a custom rule hit that takes a line break turns the row
-reading off for the stretch it sits in (that PDF page, or the lines between two
-fences).
+as two columns, not as rows; in an image, or a whole PDF, where a custom rule
+hit took a line break, every fence line still ends a row; a box split inside one
+word is not rejoined; a shape cut across two boxes (a phone number, an IPv6
+address split at `::`) is not joined; and a custom rule hit that takes a line
+break turns the row reading off for the stretch it sits in (that PDF page, or
+the lines between two fences).
 
 A custom rule can span lines. It also matches across a code fence line: the
 text output puts a ```` ``` ```` line after a monospaced run, and a pattern
