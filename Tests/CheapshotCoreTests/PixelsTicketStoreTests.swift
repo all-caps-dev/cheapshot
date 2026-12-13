@@ -488,7 +488,7 @@ final class PixelsTicketStoreTests: XCTestCase {
         defer { unlink(claimed) }
         assertThrows(.noTicket) { _ = try self.store.redeem(path: self.original, now: now) }
         XCTAssertTrue(fm.fileExists(atPath: claimed), "the losing redeem's sweep deleted the winner's claim")
-        XCTAssertEqual(try store.verify(claimed: claimed, target: original, session: nil, now: now), copy)
+        XCTAssertEqual(try store.verify(claimed: claimed, target: original, session: nil, now: now).copyPath, copy)
     }
 
     /// Many redeems of one ticket at once: exactly one gets the copy, every other one fails.
