@@ -237,71 +237,71 @@ check_contract "dash path"; has_reason "dash path" "hello world"
 grep -qx -- '--via read_hook --all-rules --session s1 --no-text-files --json --stats -- /work/-dash.png' "$FAKE_LOG" && pass "dash path: -- before the path" || fail "dash path argv: $(cat "$FAKE_LOG")"
 has_msg "dash path" "cheapshot allow '/work/-dash.png'"
 fresh
-printf '{"session_id":"s1","cwd":"/work","tool_name":"view_image","tool_input":{"path":"-dash.png"}}' > "$TMPDIR/in"; run FAKE_EXIT=2 FAKE_STDERR='cheapshot: unknown option --' 
+printf '{"session_id":"s1","cwd":"/work","tool_name":"view_image","tool_input":{"path":"-dash.png"}}' > "$TMPDIR/in"; run FAKE_EXIT=2 FAKE_STDERR='cheapshot: unknown option --'
 fail_closed "dash path, binary without --" "brew upgrade all-caps-dev/tap/cheapshot"
 
 # 10. A failing binary: error, garbage, empty, wrong shape. All denied, user told how to fix it.
 fresh
 fakekey="AKIA""ABCDEFGHIJKLMNOP" # split so secret scanners skip the fixture, as in plugin/tests/test-hook.sh
-input /tmp/shot.png > "$TMPDIR/in"; run FAKE_EXIT=1 FAKE_STDERR="cheapshot: boom $fakekey" 
+input /tmp/shot.png > "$TMPDIR/in"; run FAKE_EXIT=1 FAKE_STDERR="cheapshot: boom $fakekey"
 fail_closed "binary error" "brew reinstall all-caps-dev/tap/cheapshot"
 has_msg "binary error" "Its error: cheapshot: boom [AWS_KEY]."
 case "$(msg)" in *"$fakekey"*) fail "binary error: the error line was shown unredacted" ;; *) pass "binary error: the error line is redacted" ;; esac
 fresh
-input /tmp/shot.png > "$TMPDIR/in"; run FAKE_EXIT=1 FAKE_STDERR='cheapshot: boom' FAKE_TEXT_EXIT=1 
+input /tmp/shot.png > "$TMPDIR/in"; run FAKE_EXIT=1 FAKE_STDERR='cheapshot: boom' FAKE_TEXT_EXIT=1
 fail_closed "binary error, redaction run fails" "could not be redacted"
 fresh
-input /tmp/shot.png > "$TMPDIR/in"; run FAKE_RAW='not json' 
+input /tmp/shot.png > "$TMPDIR/in"; run FAKE_RAW='not json'
 fail_closed "garbage output" "unreadable output"
 fresh
-input /tmp/shot.png > "$TMPDIR/in"; run FAKE_RAW='' 
+input /tmp/shot.png > "$TMPDIR/in"; run FAKE_RAW=''
 fail_closed "empty output" "unreadable output"
 fresh
-input /tmp/shot.png > "$TMPDIR/in"; run FAKE_RAW='{"results":{}}' 
+input /tmp/shot.png > "$TMPDIR/in"; run FAKE_RAW='{"results":{}}'
 fail_closed "results not an array" "unreadable output"
 fresh
-input /tmp/shot.png > "$TMPDIR/in"; run FAKE_RAW='[1,2]' 
+input /tmp/shot.png > "$TMPDIR/in"; run FAKE_RAW='[1,2]'
 fail_closed "output not an object" "unreadable output"
 fresh
-input /tmp/shot.png > "$TMPDIR/in"; run FAKE_PARTIAL=1 
+input /tmp/shot.png > "$TMPDIR/in"; run FAKE_PARTIAL=1
 fail_closed "partial failure" "brew reinstall"
 fresh
-input /tmp/shot.png > "$TMPDIR/in"; run FAKE_EXIT=1 FAKE_STDERR='cheapshot: cannot read rules file /x/rules.json' 
+input /tmp/shot.png > "$TMPDIR/in"; run FAKE_EXIT=1 FAKE_STDERR='cheapshot: cannot read rules file /x/rules.json'
 fail_closed "broken rules file" "CHEAPSHOT_RULES"
 fresh
-input /tmp/cheapshot-test-none.png > "$TMPDIR/in"; run FAKE_EXIT=1 FAKE_STDERR='cheapshot: no such file /tmp/cheapshot-test-none.png' 
+input /tmp/cheapshot-test-none.png > "$TMPDIR/in"; run FAKE_EXIT=1 FAKE_STDERR='cheapshot: no such file /tmp/cheapshot-test-none.png'
 check_contract "missing file"; denied "missing file"; has_reason "missing file" "does not exist"
 fresh
-input /tmp/shot.png > "$TMPDIR/in"; run FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/shot.png: vision: the image is 20000 px tall, over the 40-band limit (12992 px), so it was not read' 
+input /tmp/shot.png > "$TMPDIR/in"; run FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/shot.png: vision: the image is 20000 px tall, over the 40-band limit (12992 px), so it was not read'
 fail_closed "band limit" "too tall to read"
 fresh
 printf 'x' > "$TMPDIR/blob"
-input "$TMPDIR/blob" > "$TMPDIR/in"; run FAKE_EXIT=1 FAKE_STDERR="cheapshot: cannot read $TMPDIR/blob" 
+input "$TMPDIR/blob" > "$TMPDIR/in"; run FAKE_EXIT=1 FAKE_STDERR="cheapshot: cannot read $TMPDIR/blob"
 fail_closed "extensionless file that will not decode" "will not decode as an image"
 
 # 11. Out of time: the binary's own limit, and the hook's budget (a hang). Never a pass.
 fresh
-input /tmp/shot.png > "$TMPDIR/in"; run FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/shot.png: vision: no answer after 25 s, so the read was stopped' 
+input /tmp/shot.png > "$TMPDIR/in"; run FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/shot.png: vision: no answer after 25 s, so the read was stopped'
 fail_closed "binary timeout" "Run it again to retry"
 has_msg "binary timeout" "cheapshot's own time limit"
 # A path that merely carries the words does not count as a timeout.
 fresh
-input /tmp/shot.png > "$TMPDIR/in"; run FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/other.png: vision: no answer after 25 s, so the read was stopped' 
+input /tmp/shot.png > "$TMPDIR/in"; run FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/other.png: vision: no answer after 25 s, so the read was stopped'
 fail_closed "timeout line for another path" "brew reinstall"
 fresh
 s0=$(date +%s)
-input /tmp/shot.png > "$TMPDIR/in"; run FAKE_SLEEP=6 FAKE_PIDS="$TMPDIR/pids" CHEAPSHOT_TEST_HOOK_BUDGET=1 
+input /tmp/shot.png > "$TMPDIR/in"; run FAKE_SLEEP=6 FAKE_PIDS="$TMPDIR/pids" CHEAPSHOT_TEST_HOOK_BUDGET=1
 s1=$(date +%s)
 fail_closed "hang" "the hook's 1 s limit"
 [ $((s1 - s0)) -lt 6 ] && pass "hang: stopped before the binary finished ($((s1 - s0)) s)" || fail "hang: took $((s1 - s0)) s"
 grep -q 'done' "$TMPDIR/pids" 2>/dev/null && fail "hang: the binary's child ran to the end" || pass "hang: the binary and its child were stopped"
 fresh
-input /tmp/shot.png > "$TMPDIR/in"; run FAKE_SLEEP=6 FAKE_TERM_EXIT0=1 CHEAPSHOT_TEST_HOOK_BUDGET=1 
+input /tmp/shot.png > "$TMPDIR/in"; run FAKE_SLEEP=6 FAKE_TERM_EXIT0=1 CHEAPSHOT_TEST_HOOK_BUDGET=1
 fail_closed "hang, binary exits 0 on SIGTERM" "limit"
 # The test budget only shrinks: 90 is the ceiling, and junk is ignored.
 grep -qx 'budget=90' "$hook" && pass "budget is 90 s" || fail "budget line changed"
 fresh
-input /tmp/shot.png > "$TMPDIR/in"; run FAKE_ENV_LOG="$TMPDIR/env" CHEAPSHOT_READ_BUDGET=600 
+input /tmp/shot.png > "$TMPDIR/in"; run FAKE_ENV_LOG="$TMPDIR/env" CHEAPSHOT_READ_BUDGET=600
 grep -qvx unset "$TMPDIR/env" && fail "CHEAPSHOT_READ_BUDGET reached the binary: $(cat "$TMPDIR/env")" || pass "CHEAPSHOT_READ_BUDGET never reaches the binary"
 
 # 12. Older binaries: unknown flags are dropped one at a time; the read still works.
@@ -318,31 +318,31 @@ check_contract "no session id"; grep -q -- '--session' "$FAKE_LOG" && fail "no s
 
 # 13. OCR status. Empty text always denies (a photo too: no pass in Codex); flagged text goes through.
 fresh
-input /tmp/shot.png > "$TMPDIR/in"; run FAKE_EMPTY_TEXT=1 
+input /tmp/shot.png > "$TMPDIR/in"; run FAKE_EMPTY_TEXT=1
 fail_closed "empty text, legacy binary" "cheapshot allow '/tmp/shot.png'"
 photo='{"version":"0.7.0","results":[{"file":"/tmp/p.jpg","text":"","ocr_status":"empty","retried":false,"screenshot_like":false,"image_tokens":900,"text_tokens":0}],"image_tokens":900,"text_tokens":0}'
 fresh
-input /tmp/p.jpg > "$TMPDIR/in"; run FAKE_RAW="$photo" 
+input /tmp/p.jpg > "$TMPDIR/in"; run FAKE_RAW="$photo"
 fail_closed "blank photo" "cheapshot allow '/tmp/p.jpg'"
 has_msg "blank photo" "cheapshot mask '/tmp/p.jpg'"
 grep -q -- '--note-passthrough' "$FAKE_LOG" && fail "blank photo: recorded as a pass" || pass "blank photo: not a pass"
 retried='{"version":"0.7.0","results":[{"file":"/tmp/s.png","text":"","ocr_status":"empty","retried":true,"image_tokens":900,"text_tokens":0}],"image_tokens":900,"text_tokens":0}'
 fresh
-input /tmp/s.png > "$TMPDIR/in"; run FAKE_RAW="$retried" 
+input /tmp/s.png > "$TMPDIR/in"; run FAKE_RAW="$retried"
 fail_closed "blank after retry" "even after a retry"
 oldv='{"version":"0.6.0","results":[{"file":"/tmp/s.png","text":"","ocr_status":"empty","retried":true,"image_tokens":900,"text_tokens":0}],"image_tokens":900,"text_tokens":0}'
 fresh
-input /tmp/s.png > "$TMPDIR/in"; run FAKE_RAW="$oldv" 
+input /tmp/s.png > "$TMPDIR/in"; run FAKE_RAW="$oldv"
 fail_closed "blank on a 0.6.0 binary" "first update cheapshot"
 case "$(msg)" in *"cheapshot mask"*) fail "0.6.0 binary: mask named" ;; *) pass "0.6.0 binary: mask not named" ;; esac
 flagged='{"version":"0.7.0","results":[{"file":"/tmp/s.png","text":"partial line","ocr_status":"ok","retried":true,"image_tokens":900,"text_tokens":3}],"image_tokens":900,"text_tokens":3}'
 fresh
-input /tmp/s.png > "$TMPDIR/in"; run FAKE_RAW="$flagged" 
+input /tmp/s.png > "$TMPDIR/in"; run FAKE_RAW="$flagged"
 check_contract "retried read"; has_reason "retried read" "partial line"; has_reason "retried read" "some lines may be missing"
 has_msg "retried read" "Read as text, with gaps"
 pdfshape='{"version":"0.7.0","results":[{"file":"/tmp/s.png","text":"pdf-result-marker","source":{"pages":2},"image_tokens":9,"text_tokens":1}],"image_tokens":9,"text_tokens":1}'
 fresh
-input /tmp/s.png > "$TMPDIR/in"; run FAKE_RAW="$pdfshape" 
+input /tmp/s.png > "$TMPDIR/in"; run FAKE_RAW="$pdfshape"
 check_contract "PDF-shaped result on an image name"; denied "PDF-shaped result on an image name"
 case "$o" in *pdf-result-marker*) fail "PDF result text disclosed" ;; *) pass "PDF result text withheld" ;; esac
 
@@ -351,7 +351,7 @@ fresh
 big=$(awk 'BEGIN { for (i = 0; i < 6000; i++) printf "line %05d of a long screenshot text\\n", i }')
 # The payload goes by file: one environment string over 128 KiB fails execve on Linux (E2BIG).
 printf '{"version":"0.7.0","results":[{"file":"/tmp/s.png","text":"%send","ocr_status":"ok","retried":false,"image_tokens":9,"text_tokens":1}],"image_tokens":9,"text_tokens":1}\n' "$big" > "$TMPDIR/raw"
-input /tmp/s.png > "$TMPDIR/in"; run FAKE_RAW_FILE="$TMPDIR/raw" 
+input /tmp/s.png > "$TMPDIR/in"; run FAKE_RAW_FILE="$TMPDIR/raw"
 check_contract "long text"
 case "$(reason)" in "line 00000"*"line 05999 of a long screenshot text${nl:-
 }end${nl:-
@@ -397,7 +397,7 @@ for v in 0.6.0 0.6.1-dev garbage; do
   fresh
   printf 'masked pixels' > "$TMPDIR/masked.png"
   printf '%s\t%s\t%s\n' "$((now + 200))" "$TMPDIR/masked.png" "$(sha "$TMPDIR/masked.png")" > "$G/allow"
-  input "$TMPDIR/masked.png" > "$TMPDIR/in"; run FAKE_VERSION=$v 
+  input "$TMPDIR/masked.png" > "$TMPDIR/in"; run FAKE_VERSION=$v
   check_contract "mask entry, binary $v"; denied "mask entry, binary $v"
   has_msg "mask entry, binary $v" "mask entry for this file was not honoured"
   [ ! -s "$G/allow" ] && pass "mask entry, binary $v: used up" || fail "mask entry, binary $v: left"
@@ -577,13 +577,15 @@ has_reason "PDF header" "cheapshot_ocr"; not_called "PDF header"
 
 fresh
 input "$T/image.png" > "$T/in"
-for result in '[]' '[false]' '[{"text":"legacy-marker"}]'; do
+for result in '[]' '[false]' '[{"text":"legacy-marker"}]' '[{"retried":false,"text":"legacy-marker"}]'; do
   run FAKE_RAW="{\"results\":$result}" FAKE_NOTEXT=1
   denied "ambiguous image-only fallback"
   case "$o" in *legacy-marker*) fail "legacy text disclosed" ;; esac
 done
 run FAKE_NOTEXT=1 FAKE_RAW='{"results":[{"ocr_status":"ok","retried":false,"text":"image-marker"}]}'
 has_reason "fallback with image OCR status" "image-marker"
+run FAKE_EXIT=3
+fail_closed "binary exit 3" "could not read"
 
 # Both readers share one owner claim, even with a mkdir that reports an existing
 # directory as success (the compatibility case covered by the Claude hook).

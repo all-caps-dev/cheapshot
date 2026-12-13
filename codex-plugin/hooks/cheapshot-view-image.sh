@@ -640,16 +640,26 @@ cs_read() {
     break
   done
   case "$rc" in 0|124) ;; *) printf '%s\n' "$cs_err" | said_out_of_time && rc=125 ;; esac
+  # Carry the fallback decision in the exit status too. A missing temp marker
+  # must never promote a legacy result to a verified image read.
+  case "$rc" in
+    0) [ -n "$cs_nt" ] || return 3 ;;
+    3) return 1 ;;  # Reserve 3 for a successful read without --no-text-files.
+  esac
   return "$rc"
 }
 
 nt_file=$(mktemp "$tmp/cheapshot-notext.XXXXXX") || failed "could not track image-only mode."
 out=$(cs_read --json --stats ${sep:+"$sep"} "$rpath" 4>"$nt_file")
 code=$?
-case "$code" in 124) out_of_time hook ;; 125) out_of_time binary ;; esac
+notext_dropped=0
+case "$code" in
+  3) code=0; notext_dropped=1 ;;
+  124) out_of_time hook ;;
+  125) out_of_time binary ;;
+esac
 [ "$code" = 0 ] || failed "could not read $path (exit $code)."
 ed_none=1
-notext_dropped=0
 [ ! -s "$nt_file" ] || notext_dropped=1
 
 # The output must be a JSON object whose results is an array. Anything else is a failed read; a
@@ -700,7 +710,7 @@ else
 fi
 if [ "$notext_dropped" = 1 ]; then
   case " $ocr " in
-    *" legacy "*|"  ") deny "cheapshot could not verify an image-only read." \
+    *" legacy "*|*" unknown "*|"  ") deny "cheapshot could not verify an image-only read." \
                             "cheapshot: update the binary to verify the input is an image." ;;
   esac
 fi
