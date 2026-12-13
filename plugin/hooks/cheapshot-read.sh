@@ -631,16 +631,20 @@ note() {
 # The binary's stderr, kept so a failure can be told apart: a broken rules file must never fail open.
 errf=$(mktemp "$tmp/cheapshot-err.XXXXXX") || errf=/dev/null
 # The allow-file lock (CHE-799, below) is released on every exit too, but only by the hook that
-# took it: locked flips to 1 on a successful mkdir and back to 0 on the normal rmdir.
+# took it: locked flips to 1 once the mkdir and the owner claim both succeed, and back to 0 on the
+# normal release.
 # keep is the hook's rewrite of the allow file (CHE-798, below), removed on every exit too; once the
 # mv has put it in place it is cleared, so the trap never removes the live allow file.
 locked=0
 allow_lock=/dev/null
 keep=""
-trap '[ "$errf" = /dev/null ] || rm -f "$errf"; [ -n "$keep" ] && rm -f "$keep"; [ "$locked" = 1 ] && rmdir "$allow_lock" 2>/dev/null; :' EXIT
+trap '[ "$errf" = /dev/null ] || rm -f "$errf"; [ -n "$keep" ] && rm -f "$keep"; [ "$locked" = 1 ] && { rm -f "$allow_lock/owner"; rmdir "$allow_lock"; } 2>/dev/null; :' EXIT
 # dash runs no EXIT trap when a signal kills it, so a cancelled Read would leave the lock for 3
 # minutes (PR #303 review): a signal exits through the EXIT trap instead, with the usual 128+n.
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+# Set to 1 only after a run that exited 0 (below). Reset here so a value left in the environment
+# cannot turn a failed read with pages and no temp file into a pass (CHE-822).
+ed_none=0
 
 # CHE-240: " Its error: <line>." for the user message of a failed image read, so a fast failure (an
 # exit 1 in 0.3 s) is not silent through the hook: the binary's stderr was caught in $errf but never
@@ -691,11 +695,25 @@ err_detail() {
 # A failure: deny for an image in every mode (NOV-160), and in strict mode for a PDF too;
 # otherwise let the Read through with a visible hint. A rules file error denies in every mode,
 # since the pixels would also skip the built-in redaction. With no temp file the binary's stderr
-# is unseen, so a failed PDF read with CHEAPSHOT_RULES set is denied too (CHE-134).
+# is unseen, so a failed PDF read with CHEAPSHOT_RULES set is denied too (CHE-134). A pages range
+# past the PDF's end is denied in every mode, and so is any failed read with pages when its error
+# is unseen (CHE-822). The range line's form is pinned by
+# Tests/CheapshotCLITests/PagesPastEndStderrTests.swift: change the sed below and that test together.
 failed() {
   if /usr/bin/grep -Eq '^cheapshot: (cannot read rules file|rules file|rule |duplicate rule|CHEAPSHOT_RULES)' "$errf" 2>/dev/null; then
     deny "cheapshot could not load its redaction rules, so $path was not read. Tell the user; do not retry another way." \
          "cheapshot: the rules file named by CHEAPSHOT_RULES is broken ($(/usr/bin/grep -m1 '^cheapshot: ' "$errf" | cut -c12-200)). Denied the Read of $path; fix the file or unset CHEAPSHOT_RULES."
+  elif [ -n "$pdf_name" ] && [ -n "${pages:-}" ] \
+       && pg_n=$(sed -n 's/^cheapshot: --pages [0-9]*-[0-9]* is outside 1-\([0-9][0-9]*\).*/\1/p' "$errf" 2>/dev/null | head -n 1) \
+       && [ -n "$pg_n" ]; then
+    # CHE-822: the range is past the PDF's end (PDFSource.openChecked). Passing the Read here
+    # would hand the model raw pages for asking past the end, so it is denied in every mode. The
+    # model gets the page count (digits only, from the binary's own check) to ask again; pages
+    # was checked to be N or N-M above, so it is digits and one dash.
+    # Only the prefix up to the count is matched, so a change to the message's tail (" for <name>")
+    # cannot quietly turn this back into a fail-open.
+    deny "pages $pages is past the end of $path, which has $pg_n page(s): 1-$pg_n. Read it again with a page range inside 1-$pg_n." \
+         "cheapshot: denied a Read of $path with pages $pages: the PDF has $pg_n page(s)."
   elif [ -z "$pdf_name" ] && [ "$strict" != 1 ] && [ ! -e "$path" ] && [ ! -L "$path" ] \
        && [ ! -e "$rpath" ] && [ ! -L "$rpath" ] \
        && /usr/bin/grep -q '^cheapshot: no such file ' "$errf" 2>/dev/null; then
@@ -762,6 +780,12 @@ failed() {
     qpath=$(qp)
     deny "cheapshot could not check its redaction rules, so $path was not read. Tell the user; do not retry another way." \
          "cheapshot: $1 The hook could not make a temp file in $tmp to catch the binary's error, and CHEAPSHOT_RULES is set, so a broken rules file cannot be ruled out. Denied the Read of $path. Fix TMPDIR, or fix the rules file or unset CHEAPSHOT_RULES; run cheapshot $qpath in a terminal to see the error."
+  elif [ "$errf" = /dev/null ] && [ -n "${pages:-}" ] && [ "${ed_none:-0}" != 1 ]; then
+    # CHE-822: no temp file, so the out-of-range check above could not see the binary's error. A
+    # failed run with pages may be a range past the PDF's end, so it must not fail open either. Not
+    # for unreadable output from a run that exited 0 (ed_none): a range past the end never gets one.
+    deny "cheapshot could not read pages $pages of $path. Tell the user; do not retry another way." \
+         "cheapshot: $1 The hook could not make a temp file in $tmp to catch the binary's error, so a pages range past the end of the PDF cannot be ruled out. Denied the Read of $path. Fix TMPDIR, or run cheapshot --pages $pages $(qp) in a terminal to see the error."
   else
     note error
     hint "cheapshot: $1 Reading $path as pixels instead."
@@ -911,6 +935,13 @@ fi
 # two clearers at once; renaming it away first would not help, as a rename is also by path.
 # A hook that cannot take the lock in 5 s skips the allow file, so the Read gets the normal redacted
 # handling: busy fails closed, and the entry stays for a retry.
+# A lock (and a break lock) is held only once its taker has also created "owner" inside it with
+# noclobber, which the shell itself opens with O_EXCL (take_dir below). mkdir alone is not enough:
+# uutils mkdir 0.8.0, the default on Ubuntu 26.04 LTS, can exit 0 when a racing process made the
+# directory first (uutils issue 13970, fixed in 0.11.0), so two hooks could both think they held it
+# (PR #319 CI). Only one taker can create the owner file. A holder removes it before its rmdir, and
+# a stale lock is cleared with it. `cheapshot allow` and `mask` follow the same rule
+# (Runner.takeLockDir), so a lock looks the same whoever holds it.
 # `cheapshot --version` can take seconds on a cold binary, so it is asked before the lock whenever
 # the file holds a hashed entry with no copy (the only kind that needs it) for this path, in either
 # /private spelling, not while other cheapshots wait on the lock (PR #303 review). A line read here
@@ -921,17 +952,23 @@ if [ "$grants_ok" = 1 ] && [ -f "$allow" ] && [ ! -L "$allow" ] && CS_P="$path" 
      END { exit !f }' "$allow" 2>/dev/null; then
   mask_binary_ok
 fi
+# take_dir: mkdir plus the owner claim. The subshell keeps noclobber in, and a failed redirection on
+# ':' ends only the subshell. drop_dir: the owner file first, then the directory.
+take_dir() { mkdir "$1" 2>/dev/null && ( set -C; : > "$1/owner" ) 2>/dev/null; }
+drop_dir() { rm -f "$1/owner"; rmdir "$1" 2>/dev/null; }
 if [ "$grants_ok" = 1 ] && [ -f "$allow" ] && [ ! -L "$allow" ]; then
   allow_lock="$allow.lock"
-  find "$grants" -maxdepth 1 -type d -name 'allow.lock.break' -mmin +3 -exec rmdir {} + 2>/dev/null
+  find "$grants" -maxdepth 1 -type d -name 'allow.lock.break' -mmin +3 \
+    -exec sh -c 'rm -f "$1/owner"; rmdir "$1"' sh {} \; 2>/dev/null
   if [ -n "$(find "$grants" -maxdepth 1 -type d -name 'allow.lock' -mmin +3 2>/dev/null)" ] \
-     && mkdir "$allow_lock.break" 2>/dev/null; then
-    find "$grants" -maxdepth 1 -type d -name 'allow.lock' -mmin +3 -exec rmdir {} + 2>/dev/null
-    rmdir "$allow_lock.break" 2>/dev/null
+     && take_dir "$allow_lock.break"; then
+    find "$grants" -maxdepth 1 -type d -name 'allow.lock' -mmin +3 \
+      -exec sh -c 'rm -f "$1/owner"; rmdir "$1"' sh {} \; 2>/dev/null
+    drop_dir "$allow_lock.break"
   fi
   # Six tries, five 1 s sleeps between them: about 5 s.
   w=0
-  while ! mkdir "$allow_lock" 2>/dev/null; do
+  while ! take_dir "$allow_lock"; do
     w=$((w + 1)); [ "$w" -gt 5 ] && break
     sleep 1
   done
@@ -1025,7 +1062,7 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$grants/allow.XXXXXX"); then
   fi
   # The flag is cleared first: a signal between the two then leaves a lock that goes stale and fails
   # closed, never a second rmdir that could free a peer's fresh lock (PR #303 second review).
-  locked=0; rmdir "$allow_lock" 2>/dev/null
+  locked=0; drop_dir "$allow_lock"
   if [ "$hit" = 1 ]; then
     [ -z "$fresh" ] && note allow
     if [ -n "$fresh" ]; then
@@ -1048,7 +1085,7 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$grants/allow.XXXXXX"); then
   fi
 fi
 # Locked but mktemp failed: the allow file was not read, and the lock is not kept through the OCR run.
-[ "$locked" = 1 ] && { locked=0; rmdir "$allow_lock" 2>/dev/null; }
+[ "$locked" = 1 ] && { locked=0; drop_dir "$allow_lock"; }
 # CHE-798: an entry in the old $TMPDIR/cheapshot-allow is never used, and that file is never opened:
 # an agent can put anything there (a FIFO, a huge file), and reading it could stall the hook past
 # Claude Code's 120 s timeout, which sends the file unredacted (CHE-798 review). Only its metadata

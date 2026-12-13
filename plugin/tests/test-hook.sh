@@ -454,6 +454,14 @@ mkdir "$G/allow.lock"; touch -t 202001010000 "$G/allow.lock"
 out=$(input /tmp/shot.pdf | run_hook 2>/dev/null)
 [ -z "$out" ] && pass "stale lock: cleared, the allowed PDF passes" || fail "stale lock: $out"
 [ ! -e "$G/allow.lock" ] && pass "stale lock: no lock left behind" || fail "stale lock: lock left behind"
+# A stale lock a killed hook left holds its owner file: that is cleared with it.
+fresh
+now=$(date +%s)
+printf '%s\t/tmp/shot.pdf\n' "$((now + 200))" > "$G/allow"
+mkdir "$G/allow.lock"; : > "$G/allow.lock/owner"
+touch -t 202001010000 "$G/allow.lock"
+out=$(input /tmp/shot.pdf | run_hook 2>/dev/null)
+[ -z "$out" ] && [ ! -e "$G/allow.lock" ] && pass "stale hook lock: cleared with its owner file, the PDF passes" || fail "stale hook lock: $out $(ls -a "$G")"
 # Clearing a stale lock is guarded by allow.lock.break: while another process holds it,
 # the hook leaves the stale lock alone (that process may already have replaced it with its own).
 fresh
@@ -553,6 +561,45 @@ for r in "$T/race1.out" "$T/race2.out"; do
 done
 [ "$n" = 1 ] && pass "two hooks at once: the mask entry is spent once" || fail "two hooks at once: $n allows"
 [ ! -e "$G/allow.lock" ] && pass "two hooks at once: no lock left behind" || fail "two hooks at once: lock left behind"
+# PR #319 CI: uutils mkdir 0.8.0 (Ubuntu 26.04 LTS) can exit 0 when a racing process made the
+# directory first, so the lock is not mkdir alone. This stand-in says yes every time the directory
+# is there afterwards. A hook that holds the lock (directory and owner file) keeps it.
+liar="$ROOT/liar-bin"; mkdir -p "$liar"
+printf '#!/bin/sh\n"%s" "$@" 2>/dev/null\nfor d; do :; done\n[ -d "$d" ]\n' "$(command -v mkdir)" > "$liar/mkdir"
+chmod +x "$liar/mkdir"
+fresh
+now=$(date +%s)
+printf '%s\t/tmp/shot.png\tabc\t%s\n' "$((now + 200))" "$TMPDIR/cheapshot-allowed/c.png" > "$G/allow"
+mkdir "$G/allow.lock"; : > "$G/allow.lock/owner"
+o=$( (PATH="$liar:$PATH"; input /tmp/shot.png | run_hook 2>/dev/null) )
+[ "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty')" = deny ] && pass "mkdir that says yes: a held lock stays busy" || fail "mkdir that says yes: $o"
+grep -q '/tmp/shot.png' "$G/allow" && pass "mkdir that says yes: the entry is kept" || fail "mkdir that says yes: entry used"
+[ -f "$G/allow.lock/owner" ] && pass "mkdir that says yes: the holder's lock is left alone" || fail "mkdir that says yes: the holder's owner file is gone"
+# The same mkdir and a stale lock while another process holds the break lock (directory and owner
+# file): only that process clears the stale lock, so this hook leaves it and the entry alone.
+fresh
+now=$(date +%s)
+printf '%s\t/tmp/shot.pdf\n' "$((now + 200))" > "$G/allow"
+mkdir "$G/allow.lock" "$G/allow.lock.break"
+: > "$G/allow.lock/owner"; : > "$G/allow.lock.break/owner"
+touch -t 202001010000 "$G/allow.lock"
+( PATH="$liar:$PATH"; input /tmp/shot.pdf | run_hook >/dev/null 2>&1 )
+[ -f "$G/allow.lock/owner" ] && grep -q '/tmp/shot.pdf' "$G/allow" && pass "mkdir that says yes: a held break lock keeps the stale lock for its breaker" || fail "mkdir that says yes: the hook cleared a stale lock under another's break lock"
+# The same mkdir, two hooks at once on one mask entry: still exactly one allow.
+fresh
+now=$(date +%s)
+m="$TMPDIR/masked.png"; printf 'masked-bytes' > "$m"
+sum=$(shasum -a 256 "$m" | cut -d' ' -f1)
+printf '%s\t%s\t%s\n' "$((now + 200))" "$m" "$sum" > "$G/allow"
+( PATH="$liar:$PATH"; input "$m" | run_hook > "$T/race1.out" 2>/dev/null ) &
+( PATH="$liar:$PATH"; input "$m" | run_hook > "$T/race2.out" 2>/dev/null ) &
+wait
+n=0
+for r in "$T/race1.out" "$T/race2.out"; do
+  [ "$(jq -r '.hookSpecificOutput.permissionDecision // empty' < "$r")" = allow ] && n=$((n + 1))
+done
+[ "$n" = 1 ] && pass "mkdir that says yes, two hooks at once: the entry is spent once" || fail "mkdir that says yes, two hooks at once: $n allows"
+[ ! -e "$G/allow.lock" ] && pass "mkdir that says yes, two hooks at once: no lock left behind" || fail "mkdir that says yes, two hooks at once: lock left behind"
 
 # 6e. CHE-799: the /private match runs both ways (PR 278 fixed it for the Codex hook): an entry
 # spelled /private/tmp/... matches a Read of /tmp/..., as 6c matches the reverse.
@@ -772,6 +819,64 @@ done
 fresh
 o=$(printf '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"/tmp/report.pdf","pages":""}}' | run_hook 2>/dev/null)
 grep -q -- '--no-ledger --pages 1-1 /tmp/report.pdf' "$FAKE_LOG" && pass "empty pages probes the page count" || fail "empty pages probes the page count: $(cat "$FAKE_LOG")"
+# 7b. CHE-822: a well-formed range past the PDF's end ("2-9999" on a 1-page PDF) makes the binary
+# fail with "--pages 2-9999 is outside 1-1 for report.pdf" (PDFSource.openChecked). failed() used
+# to pass that PDF as pixels outside strict mode, so asking for a span past the end got the raw
+# pages. It is denied in every mode now, and the model is told the page count so it can retry.
+past='cheapshot: --pages 2-9999 is outside 1-1 for report.pdf'
+for s in '' 1; do
+  fresh
+  o=$(input /tmp/report.pdf 2-9999 | CHEAPSHOT_STRICT=$s FAKE_EXIT=1 FAKE_STDERR="$past" run_hook 2>/dev/null)
+  denied "pages past the end (strict='$s')"
+  r=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
+  case "$r" in
+    *"1 page"*"1-1"*) pass "pages past the end (strict='$s'): reason names the page count" ;;
+    *) fail "pages past the end (strict='$s'): reason names the page count: $r" ;;
+  esac
+  case "$r" in *"cheapshot allow"*|*"brew "*|*"CHEAPSHOT_PASSTHROUGH"*) fail "pages past the end (strict='$s'): model reason names a bypass: $r";; *) pass "pages past the end (strict='$s'): model reason names no bypass";; esac
+  grep -q -- '--note-passthrough' "$FAKE_LOG" && fail "pages past the end (strict='$s'): recorded as a pass-through" || pass "pages past the end (strict='$s'): not a pass-through"
+done
+# With no temp file the binary's stderr is unseen, so a failed read with pages cannot be told
+# apart from a range past the end: it is denied too, not passed as pixels.
+fresh
+o=$(input /tmp/report.pdf 2-9999 | TMPDIR=/nonexistent/cheapshot-test FAKE_EXIT=1 FAKE_STDERR="$past" run_hook 2>/dev/null)
+denied "pages past the end, no temp file"
+# Controls: a failed PDF read with no pages, or with pages but another error, still fails open
+# in default mode, as before (only a range the PDF does not have is new).
+fresh
+o=$(input /tmp/report.pdf 1-2 | FAKE_EXIT=1 run_hook 2>/dev/null)
+[ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] && grep -qx -- '--note-passthrough error --session s1' "$FAKE_LOG" \
+  && pass "pages with another error still fails open in default mode" || fail "pages with another error: $o $(cat "$FAKE_LOG")"
+# The match stops at the count, so the deny holds if the message's tail (" for <name>") changes.
+fresh
+o=$(input /tmp/report.pdf 2-9999 | FAKE_EXIT=1 FAKE_STDERR='cheapshot: --pages 2-9999 is outside 1-1' run_hook 2>/dev/null)
+denied "pages past the end, message with no file name tail"
+# A warning line before the range line still denies with the page count: the whole stderr is read.
+fresh
+o=$(input /tmp/report.pdf 2-9999 | FAKE_EXIT=1 FAKE_STDERR="cheapshot: warning: something else
+$past" run_hook 2>/dev/null)
+denied "pages past the end after a warning line"
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in
+  *"1 page"*"1-1"*) pass "pages past the end after a warning line: reason names the page count" ;;
+  *) fail "pages past the end after a warning line: $o" ;;
+esac
+# A broken rules file still wins over the range error: its deny names CHEAPSHOT_RULES.
+fresh
+o=$(input /tmp/report.pdf 2-9999 | CHEAPSHOT_RULES=/x.json FAKE_EXIT=1 FAKE_STDERR='cheapshot: rules file: unknown preset "nope"
+'"$past" run_hook 2>/dev/null)
+fail_closed "broken rules and pages past the end" "CHEAPSHOT_RULES"
+# The exit-0 exception: no temp file, pages set, unreadable output from a run that exited 0 is not
+# a range past the end (that always fails), so it keeps the old default-mode pass.
+fresh
+o=$(unset CHEAPSHOT_RULES; input /tmp/report.pdf 1-2 | TMPDIR=/nonexistent/cheapshot-test FAKE_RAW='not json' run_hook 2>/dev/null)
+[ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] && pass "pages, no temp file, unreadable exit-0 output still fails open" || fail "pages, no temp file, unreadable exit-0 output: $o"
+# ed_none left in the environment does not turn the no-temp-file deny into a pass.
+fresh
+o=$(input /tmp/report.pdf 2-9999 | ed_none=1 TMPDIR=/nonexistent/cheapshot-test FAKE_EXIT=1 FAKE_STDERR="$past" run_hook 2>/dev/null)
+denied "pages past the end, no temp file, ed_none=1 in the environment"
+fresh
+o=$(input /tmp/report.pdf | TMPDIR=/nonexistent/cheapshot-test FAKE_EXIT=1 run_hook 2>/dev/null)
+[ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] && pass "no pages, no temp file: a failed PDF read still fails open" || fail "no pages, no temp file: $o"
 
 # 8. pdf without pages: small one is denied, big one passes through with a hint
 fresh
@@ -1622,9 +1727,11 @@ o=$(input /tmp/report.pdf 1-2 | TMPDIR=$notmp CHEAPSHOT_RULES=/x.json FAKE_OLD=1
 fail_closed "no temp file, broken rules, old binary retry" "CHEAPSHOT_RULES"
 grep -qx -- '--via read_hook --all-rules --session s1 --json --stats --pages 1-2 /tmp/report.pdf' "$FAKE_LOG" && grep -qx -- '--via read_hook --session s1 --json --stats --pages 1-2 /tmp/report.pdf' "$FAKE_LOG" \
   && pass "no temp file, broken rules, old binary: tried with the flag, then without" || fail "no temp file old binary argv: $(cat "$FAKE_LOG")"
-# Controls: the new deny fires only when both conditions hold and the run failed.
+# Controls: the new deny fires only when both conditions hold and the run failed. The two that
+# leave CHEAPSHOT_RULES out read with no pages: a failed read with pages and no temp file is denied
+# anyway since CHE-822 (7b).
 fresh
-o=$(input /tmp/report.pdf 1-2 | TMPDIR=$notmp CHEAPSHOT_RULES= FAKE_EXIT=1 run_hook 2>/dev/null)
+o=$(input /tmp/report.pdf | TMPDIR=$notmp CHEAPSHOT_RULES= FAKE_EXIT=1 run_hook 2>/dev/null)
 [ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] && grep -qx -- '--note-passthrough error --session s1' "$FAKE_LOG" \
   && pass "no temp file, no CHEAPSHOT_RULES: PDF still fails open" || fail "no temp file, no rules var: $o $(cat "$FAKE_LOG")"
 fresh
@@ -1639,7 +1746,7 @@ fresh
 o=$(input /tmp/report.pdf 1-2 | TMPDIR=$notmp CHEAPSHOT_STRICT=1 CHEAPSHOT_RULES=/x.json FAKE_EXIT=2 FAKE_STDERR="$rules_err" run_hook 2>/dev/null); denied "no temp file, broken rules, strict PDF"
 # The variable unset (not just empty): the PDF default is unchanged and the hook still exits 0.
 fresh
-o=$(unset CHEAPSHOT_RULES; input /tmp/report.pdf 1-2 | TMPDIR=$notmp FAKE_EXIT=1 run_hook 2>/dev/null); code=$?
+o=$(unset CHEAPSHOT_RULES; input /tmp/report.pdf | TMPDIR=$notmp FAKE_EXIT=1 run_hook 2>/dev/null); code=$?
 [ "$code" = 0 ] && [ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] \
   && pass "no temp file, CHEAPSHOT_RULES unset: PDF still fails open, exit 0" || fail "no temp file, rules var unset: code $code $o"
 # The third failed() call site: unreadable output on a PDF, no temp file, CHEAPSHOT_RULES set.

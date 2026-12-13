@@ -351,6 +351,61 @@ final class RunnerTests: XCTestCase {
         XCTAssertEqual(r.out, "[TICKET] [EMAIL]\n")
     }
 
+    // MARK: - CRLF text and a bare-newline rule (CHE-806)
+
+    static let crlfHex = "b1946ac924" + "92d2347f2a"
+    /// The F1 bytes: a two-line custom-rule hit with Windows line ends.
+    static let crlfCreds = "creds-begin\r\n\(crlfHex)\r\n"
+
+    /// A rules file whose one rule spans two lines with a bare `\n`.
+    func bareNewlineRules() throws -> URL {
+        let rules = tmp.appendingPathComponent("crlf-rules.json")
+        try #"[{"name":"MYCREDS","pattern":"creds-begin\\n[0-9a-f]{20}"}]"#.write(to: rules, atomically: true, encoding: .utf8)
+        return rules
+    }
+
+    /// --text <file>: a CRLF file is redacted by a rule written with `\n`. The hit takes the line
+    /// break, so it prints as one `[MYCREDS]`, as the LF file does.
+    func testTextLaneRedactsABareNewlineRuleOnACRLFFile() async throws {
+        let f = tmp.appendingPathComponent("creds.txt")
+        try Data(Self.crlfCreds.utf8).write(to: f)
+        let r = await run(["--rules", try bareNewlineRules().path, "--text", f.path])
+        XCTAssertEqual(r.code, 0, r.err)
+        XCTAssertEqual(r.out, "[MYCREDS]\n")
+        XCTAssertFalse(r.out.contains(Self.crlfHex), r.out)
+    }
+
+    /// The file lane reads the same file the same way, with the count in --json.
+    func testFileLaneRedactsABareNewlineRuleOnACRLFFile() async throws {
+        let f = tmp.appendingPathComponent("creds.txt")
+        try Data(Self.crlfCreds.utf8).write(to: f)
+        let r = await run(["--json", "--rules", try bareNewlineRules().path, f.path])
+        XCTAssertEqual(r.code, 0, r.err)
+        let entry = try XCTUnwrap((try json(r.out)["results"] as? [[String: Any]])?.first)
+        XCTAssertEqual(entry["text"] as? String, "[MYCREDS]")
+        XCTAssertEqual((entry["redactions"] as? [String: Int])?["MYCREDS"], 1)
+        XCTAssertFalse(r.out.contains(Self.crlfHex), r.out)
+    }
+
+    /// F2: CRLF on stdin, through both stdin branches of --text -: the String reader and the
+    /// byte reader that decodes like a file.
+    func testStdinCRLFIsRedacted() async throws {
+        let rules = try bareNewlineRules().path
+        let text = await run(["--rules", rules, "--text", "-"], stdin: Self.crlfCreds)
+        XCTAssertEqual(text.code, 0, text.err)
+        XCTAssertEqual(text.out, "[MYCREDS]\n")
+
+        final class Box { var out = "", err = "" }
+        let box = Box()
+        let io = CLIIO(out: { box.out += $0 }, err: { box.err += $0 }, readStdin: { "" },
+                       environment: ["CHEAPSHOT_HOME": tmp.path], home: tmp.path,
+                       readStdinData: { Data(Self.crlfCreds.utf8) })
+        let code = await CLI.run(arguments: ["--rules", rules, "--text", "-"], io: io)
+        XCTAssertEqual(code, 0, box.err)
+        XCTAssertEqual(box.out, "[MYCREDS]\n")
+        XCTAssertFalse(box.out.contains(Self.crlfHex), box.out)
+    }
+
     func testBadRulesFileExit2() async {
         let r = await run(["--rules", "/nonexistent.json", "--text", "-"], stdin: "x")
         XCTAssertEqual(r.code, 2)

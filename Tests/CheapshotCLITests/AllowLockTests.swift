@@ -89,6 +89,32 @@ final class AllowLockTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: lockPath))
     }
 
+    /// The CLI takes the lock the way the Read hook does: the directory plus an "owner" file made
+    /// with O_EXCL. A directory whose owner file already exists is someone else's (a hook whose
+    /// mkdir said yes to a directory another process made, PR #319), so it is busy and left alone.
+    func testTheLockHoldsAnOwnerFileAndAClaimedOneIsBusy() throws {
+        XCTAssertEqual(CLI.acquireAllowLock(lockPath, wait: 0.2), .acquired)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: lockPath + "/owner"))
+        CLI.dropLockDir(lockPath)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: lockPath))
+        try FileManager.default.createDirectory(atPath: lockPath, withIntermediateDirectories: false)
+        try Data().write(to: URL(fileURLWithPath: lockPath).appendingPathComponent("owner"))
+        XCTAssertEqual(CLI.takeLockDir(lockPath), EEXIST)
+        XCTAssertEqual(CLI.acquireAllowLock(lockPath, wait: 0.2), .busy)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: lockPath + "/owner"), "the holder's owner file stays")
+    }
+
+    /// A stale lock the Read hook left holds the hook's "owner" file: it is cleared too, or a killed
+    /// hook would block every allow for good.
+    func testAStaleHookLockWithItsOwnerFileIsCleared() throws {
+        try FileManager.default.createDirectory(atPath: lockPath, withIntermediateDirectories: false)
+        try Data().write(to: URL(fileURLWithPath: lockPath).appendingPathComponent("owner"))
+        let old = Date().addingTimeInterval(-(CLI.allowLockStale + 60))
+        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: lockPath)
+        XCTAssertEqual(CLI.writeAllowEntry("/a/shot.pdf", io(), lockWait: 0.3), "/a/shot.pdf")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: lockPath))
+    }
+
     /// Another process holds the break lock: it may already have replaced the stale lock with its
     /// own, so this writer leaves the lock alone and times out busy.
     func testAStaleLockIsLeftAloneWhileAnotherProcessBreaksIt() throws {
@@ -110,7 +136,7 @@ final class AllowLockTests: XCTestCase {
         }
         XCTAssertEqual(CLI.acquireAllowLock(lockPath, wait: 0.2), .acquired)
         XCTAssertFalse(FileManager.default.fileExists(atPath: lockPath + ".break"))
-        rmdir(lockPath)
+        CLI.dropLockDir(lockPath)
     }
 
     /// A lock just under the stale age is a live holder, not cleared.
