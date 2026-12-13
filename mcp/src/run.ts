@@ -26,14 +26,16 @@ export async function runCheapshot(args: string[], timeoutMs: number = RUN_TIMEO
   // is keyed on the binary file itself (binaryIdentity), so a brew upgrade mid-session, which
   // swaps the file, starts over with every flag. A rejection is also forgotten after
   // REJECTION_TTL_MS, so a binary upgraded behind a launcher that keeps its own file (a wrapper
-  // script or a version-manager shim) is asked again within that time.
+  // script or a version-manager shim) is asked again within that time. --all-rules is never
+  // remembered (see REMEMBERED): nothing checks it after the run, so it is refused live every time.
   const identity = binaryIdentity();
   const now = clock();
   const known = identity === undefined ? undefined : rejectedFlags.get(identity);
   let current = args;
+  const droppedFromMemory = new Set<string>();
   for (const [flag, at] of known ?? []) {
     if (now - at >= REJECTION_TTL_MS) { known?.delete(flag); continue; }
-    if (current.includes(flag)) current = dropFlag(current, flag);
+    if (current.includes(flag)) { current = dropFlag(current, flag); droppedFromMemory.add(flag); }
   }
   let run = await runOnce(current, timeoutMs, graceMs);
   // An older binary rejects a flag it does not know with exactly "cheapshot: unknown option <flag>"
@@ -43,7 +45,7 @@ export async function runCheapshot(args: string[], timeoutMs: number = RUN_TIMEO
   for (let i = 0; i < DROPPABLE.length && run.code === 2; i++) {
     const flag = DROPPABLE.find((f) => current.includes(f) && rejectsFlag(run.stderr, f));
     if (flag === undefined) break;
-    if (identity !== undefined) {
+    if (identity !== undefined && REMEMBERED.includes(flag)) {
       const seen = rejectedFlags.get(identity) ?? new Map<string, number>();
       seen.set(flag, clock());
       rejectedFlags.set(identity, seen);
@@ -60,9 +62,15 @@ export async function runCheapshot(args: string[], timeoutMs: number = RUN_TIMEO
   if (args.includes(NO_TEXT_FILES)) {
     const files = textShapedFiles(run.stdout);
     if (files.length > 0) {
+      // A drop that came from memory may be stale: the binary behind the same launcher file may
+      // have been upgraded since. Forget it, so the next read asks the binary again.
+      const remembered = droppedFromMemory.has(NO_TEXT_FILES);
+      if (remembered && identity !== undefined) rejectedFlags.get(identity)?.delete(NO_TEXT_FILES);
       const why = current.includes(NO_TEXT_FILES)
         ? `the read passed ${NO_TEXT_FILES}, so the result was refused`
-        : `this binary does not take ${NO_TEXT_FILES}, so the result was refused. Update cheapshot.`;
+        : remembered
+          ? `an earlier run of this binary refused ${NO_TEXT_FILES}, so it was not passed and the result was refused. The next read asks the binary again.`
+          : `this binary does not take ${NO_TEXT_FILES}, so the result was refused. Update cheapshot.`;
       const lines = files.map((f) => `cheapshot: ${f} came back as a text file; ${why}`);
       return { code: 1, stdout: "", stderr: appendLine(run.stderr, lines.join("\n")) };
     }
@@ -82,6 +90,13 @@ export function rejectsFlag(stderr: string, flag: string): boolean {
  *  launcher whose own file never changes is asked again once that long, at the cost of one extra
  *  spawn per flag. */
 export const REJECTION_TTL_MS = 10 * 60 * 1000;
+
+/** The DROPPABLE flags a rejection of which is remembered (CHE-286). --all-rules is left out: a
+ *  stale memory (a binary upgraded behind an unchanged launcher) would run a newer binary without
+ *  it, and that binary would then apply the user's rules.json toggles to agent reads, with no check
+ *  after the run to catch it. --no-text-files has the shape check behind it, and --via and
+ *  --session only label the ledger. So a pre-0.6.5 binary still costs two spawns per read. */
+const REMEMBERED: readonly string[] = [NO_TEXT_FILES, VIA, SESSION];
 
 /** Flags each binary file rejected as unknown, by binaryIdentity, with when (CHE-286). Lives as
  *  long as the server process; nothing is written to disk. */

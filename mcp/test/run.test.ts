@@ -219,7 +219,6 @@ async function argvLog(): Promise<{ log: string; lines: () => string[] }> {
 test("run: a rejected flag is remembered, so the next read spawns the binary once", async () => {
   const { lines } = await argvLog();
   process.env.FAKE_NOTEXT = "1";
-  process.env.FAKE_OLD = "1";
   try {
     const args = ["--json", "--all-rules", "--no-text-files", "/tmp/shot.png"];
     assert.equal((await runCheapshot(args)).code, 0);
@@ -227,14 +226,37 @@ test("run: a rejected flag is remembered, so the next read spawns the binary onc
     assert.equal((await runCheapshot(["--json", "--all-rules", "--no-ledger", "--pages", "1-1", "--no-text-files", "/tmp/a.pdf"])).code, 0);
     assert.deepEqual(lines(), [
       "--json --all-rules --no-text-files /tmp/shot.png",
-      "--json --no-text-files /tmp/shot.png",
-      "--json /tmp/shot.png",
-      "--json /tmp/shot.png",
-      "--json --no-ledger --pages 1-1 /tmp/a.pdf",
+      "--json --all-rules /tmp/shot.png",
+      "--json --all-rules /tmp/shot.png",
+      "--json --all-rules --no-ledger --pages 1-1 /tmp/a.pdf",
     ]);
   } finally {
     delete process.env.FAKE_LOG;
     delete process.env.FAKE_NOTEXT;
+  }
+});
+
+// PR #329 bot review: a remembered --all-rules drop could run a binary upgraded behind an
+// unchanged launcher without it, and that binary would apply the user's rules.json toggles. So
+// --all-rules is refused live on every read and never remembered.
+test("run: a rejected --all-rules is never remembered, so an upgraded binary behind the same file gets it", async () => {
+  const { log, lines } = await argvLog();
+  const fs = await import("node:fs");
+  process.env.FAKE_OLD = "1";
+  try {
+    const args = ["--json", "--all-rules", "/tmp/shot.png"];
+    assert.equal((await runCheapshot(args)).code, 0);
+    assert.equal((await runCheapshot(args)).code, 0);
+    assert.deepEqual(lines(), ["--json --all-rules /tmp/shot.png", "--json /tmp/shot.png",
+      "--json --all-rules /tmp/shot.png", "--json /tmp/shot.png"]);
+    const before = binaryIdentity();
+    delete process.env.FAKE_OLD;   // the binary behind a shim was upgraded; the shim's file did not change
+    assert.equal(binaryIdentity(), before);
+    fs.writeFileSync(log, "");
+    assert.equal((await runCheapshot(args)).code, 0);
+    assert.deepEqual(lines(), ["--json --all-rules /tmp/shot.png"]);
+  } finally {
+    delete process.env.FAKE_LOG;
     delete process.env.FAKE_OLD;
   }
 });
@@ -248,9 +270,16 @@ test("run: a remembered drop of --no-text-files still refuses a text-shaped resu
     const r = await runCheapshot(["--json", "--no-text-files", "/repo/.env.json"]);
     assert.equal(r.code, 1);
     assert.equal(r.stdout, "");
-    assert.match(r.stderr, /came back as a text file; this binary does not take --no-text-files/);
+    assert.match(r.stderr, /came back as a text file; an earlier run of this binary refused --no-text-files/);
+    assert.match(r.stderr, /The next read asks the binary again\./);
     assert.doesNotMatch(r.stderr, /hunter2/);
     assert.equal(lines().pop(), "--json /repo/.env.json");
+    // The stale-looking memory was forgotten: the next read passes the flag again.
+    const n = lines().length;
+    const again = await runCheapshot(["--json", "--no-text-files", "/repo/.env.json"]);
+    assert.equal(again.code, 1);
+    assert.match(again.stderr, /this binary does not take --no-text-files/);
+    assert.deepEqual(lines().slice(n), ["--json --no-text-files /repo/.env.json", "--json /repo/.env.json"]);
   } finally {
     delete process.env.FAKE_LOG;
     delete process.env.FAKE_NOTEXT;
@@ -306,21 +335,21 @@ test("run: a remembered rejection expires, so the binary is asked again", async 
   const fs = await import("node:fs");
   let now = 1_000_000;
   forgetRejectedFlags(() => now);
-  process.env.FAKE_OLD = "1";
+  process.env.FAKE_NOTEXT = "1";
   try {
-    const args = ["--json", "--all-rules", "/tmp/shot.png"];
+    const args = ["--json", "--no-text-files", "/tmp/shot.png"];
     await runCheapshot(args);
     now += REJECTION_TTL_MS - 1;
     await runCheapshot(args);
-    assert.deepEqual(lines(), ["--json --all-rules /tmp/shot.png", "--json /tmp/shot.png", "--json /tmp/shot.png"]);
-    delete process.env.FAKE_OLD;   // the binary behind a shim was upgraded
+    assert.deepEqual(lines(), ["--json --no-text-files /tmp/shot.png", "--json /tmp/shot.png", "--json /tmp/shot.png"]);
+    delete process.env.FAKE_NOTEXT;   // the binary behind a shim was upgraded
     now += 1;
     fs.writeFileSync(log, "");
     assert.equal((await runCheapshot(args)).code, 0);
-    assert.deepEqual(lines(), ["--json --all-rules /tmp/shot.png"]);
+    assert.deepEqual(lines(), ["--json --no-text-files /tmp/shot.png"]);
   } finally {
     delete process.env.FAKE_LOG;
-    delete process.env.FAKE_OLD;
+    delete process.env.FAKE_NOTEXT;
   }
 });
 
