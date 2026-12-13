@@ -175,6 +175,25 @@ final class AllowGrantsFolderTests: XCTestCase {
         XCTAssertFalse(CLI.sandboxHint(EPERM).isEmpty)
     }
 
+    /// The first cheapshot write on a machine: the home folder itself is missing and its parent
+    /// refuses it. The parent's errno (EACCES here, EPERM under a sandbox) is kept, so the hint
+    /// still shows; before, it was dropped and the grants mkdir said ENOENT (PR #327 review).
+    func testMissingHomeThatCannotBeCreatedStillGivesTheSandboxHint() throws {
+        let shut = tmp.appendingPathComponent("shut")
+        try fm.createDirectory(at: shut, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o500])
+        defer { try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: shut.path) }
+        let missingHome = shut.appendingPathComponent("cheapshot")
+        var errs: [String] = []
+        let io = CLIIO(out: { _ in }, err: { errs.append($0) }, readStdin: { "" },
+                       environment: ["TMPDIR": tmp.path, "CHEAPSHOT_HOME": missingHome.path], home: tmp.path)
+        XCTAssertNil(CLI.writeAllowEntry("/a/shot.pdf", io))
+        XCTAssertEqual(errs.count, 1, errs.joined())
+        let e = errs.first ?? ""
+        XCTAssertTrue(e.contains("cannot be created: \(String(cString: strerror(EACCES)))"), e)
+        XCTAssertTrue(e.contains("nothing was allowed. If an agent ran this in a sandboxed shell"), e)
+        XCTAssertFalse(fm.fileExists(atPath: missingHome.path))
+    }
+
     /// Once the grants folder exists, a sandbox refuses the lock's mkdir instead (EPERM there,
     /// EACCES here through a 0500 parent). The lock carries the errno, so the hint still shows and
     /// the message is the one a refused folder check gives (CHE-798 review). Nothing is written.

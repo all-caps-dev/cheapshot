@@ -52,8 +52,10 @@ public enum PrivateFolder {
         var st = stat()
         if lstat(path, &st) != 0 {
             guard errno == ENOENT else { return .cannotCheck(errno) }
-            try? FileManager.default.createDirectory(at: folder.deletingLastPathComponent(),
-                                                     withIntermediateDirectories: true)
+            // The parent's own errno is kept: a sandbox refusing it (EPERM) would otherwise turn
+            // into ENOENT from the mkdir below, and lose the "run it in your own terminal" hint
+            // (PR #327 review).
+            if let code = makeParents(folder.deletingLastPathComponent().path) { return .cannotCreate(code) }
             beforeCreate?()
             if mkdir(path, 0o700) == 0 {
                 // mkdir's mode is filtered by the umask, so set it again. Through a descriptor
@@ -77,6 +79,24 @@ public enum PrivateFolder {
         // the hooks' `find -perm 700` (an exact match) refuses it (CHE-798 review).
         let mode = Int(st.st_mode & 0o7777)
         guard mode == 0o700 else { return .wrongMode(mode) }
+        return nil
+    }
+
+    /// `mkdir -p` for `path` that returns the first real errno (nil when every folder is there or
+    /// was made). A racer making one of them first (EEXIST) is fine; anything left wrong is
+    /// caught by the checks that follow.
+    static func makeParents(_ path: String) -> Int32? {
+        var missing: [String] = []
+        var p = path
+        var st = stat()
+        while !p.isEmpty, p != "/", lstat(p, &st) != 0 {
+            guard errno == ENOENT else { return errno }
+            missing.append(p)
+            p = (p as NSString).deletingLastPathComponent
+        }
+        for d in missing.reversed() where mkdir(d, 0o777) != 0 {
+            guard errno == EEXIST else { return errno }
+        }
         return nil
     }
 }

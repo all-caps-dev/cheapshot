@@ -275,7 +275,10 @@ be a plain folder you own with mode 700: `allow` and `mask` create it that way,
 refuse to write when it is a symlink, someone else's or looser than 700 (the
 error gives the `chmod` that fixes it), and the hook ignores every entry in such
 a folder. A `CHEAPSHOT_HOME` that is not an absolute path means no grants:
-`allow` and `mask` refuse it and the hook uses no entry. Known limit: with
+`allow` and `mask` refuse it and the hook uses no entry. Keep the cheapshot
+folder out of every path an agent's sandbox may write: a `CHEAPSHOT_HOME` inside
+a project or `$TMPDIR`, or Claude Code started in `~`, lets the agent rename the
+`grants` folder away and make its own, and every check passes then. Known limit: with
 `CHEAPSHOT_HOME` unset, the hook finds your home folder through `$HOME`, while
 the binary asks the system (your account's home folder, or `CFFIXED_USER_HOME`
 when set). If the two differ they look in different folders and the Read fails
