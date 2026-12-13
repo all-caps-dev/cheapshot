@@ -169,7 +169,7 @@ public enum RuleFile {
     // MARK: - helpers
 
     /// File text for a message, escaped to ASCII, so a newline, U+2028 or a C1 control in it
-    /// cannot split stderr into a line the file chose (CHE-486 review for keys; CHE-834 for every
+    /// cannot split stderr into a line the file chose (CHE-486 review for keys; CHE-821 and CHE-834 for every
     /// other message that quotes the file: rule, preset and `disabled` names, a decode error's key
     /// path; with `--rules` the soft problems throw too). Letters, digits and
     /// spaces come out unchanged; quotes and backslashes are escaped too.
