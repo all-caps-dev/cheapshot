@@ -809,8 +809,12 @@ fi
 #                                               and <sha256> is the copy's hash
 # Expired lines are dropped; the first live match for this path is consumed. `cheapshot allow`
 # standardises paths, which strips a leading /private, while Read may pass /private/tmp/...,
-# so an entry also matches the path with that prefix removed. A Read of the copy itself matches
-# its entry too (a HEIC the hook does not intercept: the person can hand the agent the copy path).
+# so an entry also matches the path with that prefix removed. An entry also matches the resolved
+# path ($rpath, the relative path joined to .cwd) as is (CHE-725): a relative Read whose base starts
+# with /private (a /private path `allow` keeps, or an entry written by hand) matched only that path
+# with /private removed, so its entry never matched and the Read was denied. A Read of the copy
+# itself matches its entry too (a HEIC the hook does not intercept: the person can hand the agent
+# the copy path).
 #
 # A hashed entry (mask or image allow) is never read in place. The hook copies the source to a
 # fresh private folder, hashes that copy, and on a match rewrites the Read to it with
@@ -863,7 +867,7 @@ if [ -f "$allow" ]; then
       [ -n "$copy" ] && drop_copy "$copy"
       continue
     fi
-    if [ "$hit" = 0 ] && { [ "$p" = "$path" ] || [ "$p" = "$alt" ] || { [ -n "$copy" ] && { [ "$copy" = "$path" ] || [ "$copy" = "$alt" ]; }; }; }; then
+    if [ "$hit" = 0 ] && { [ "$p" = "$path" ] || [ "$p" = "$rpath" ] || [ "$p" = "$alt" ] || { [ -n "$copy" ] && { [ "$copy" = "$path" ] || [ "$copy" = "$rpath" ] || [ "$copy" = "$alt" ]; }; }; }; then
       # Either way the entry is used up: a tampered entry falls through to normal handling.
       if [ -n "$sum" ] && [ -z "$copy" ] && ! mask_binary_ok; then
         # A mask entry from a binary below 0.6.1: its copy may be the unmasked original. Used

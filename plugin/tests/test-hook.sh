@@ -1100,6 +1100,14 @@ fresh
 printf '%s\t%s\n' "$(($(date +%s) + 200))" "$PWD/-dash.pdf" > "$TMPDIR/cheapshot-allow"
 out=$(input "-dash.pdf" | run_hook 2>/dev/null)
 [ -z "$out" ] && grep -qx -- '--note-passthrough allow --session s1' "$FAKE_LOG" && pass "dash path: absolute allow entry matches" || fail "dash path allow entry: $out $(cat "$FAKE_LOG")"
+# CHE-725: the same match when the base the relative path resolves against starts with /private
+# (a suite run from a folder under /private/tmp, or a shell whose $PWD is the physical path). The
+# entry names the resolved path exactly, so it matches the path Read opens, not only that path
+# with /private removed. Set by .cwd, so it holds wherever the suite runs; the file need not exist.
+fresh
+printf '%s\t%s\n' "$(($(date +%s) + 200))" "/private$T/-dash.pdf" > "$TMPDIR/cheapshot-allow"
+out=$(printf '{"session_id":"s1","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"-dash.pdf"}}' "/private$T" | run_hook 2>/dev/null)
+[ -z "$out" ] && grep -qx -- '--note-passthrough allow --session s1' "$FAKE_LOG" && pass "dash path: /private allow entry matches a relative Read under /private" || fail "dash path /private allow entry: $out $(cat "$FAKE_LOG")"
 fresh
 o=$(input "-dash.png" | run_hook 2>/dev/null)
 case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in *"cheapshot mask '$PWD/-dash.png'"*) pass "dash path: model's mask command is absolute";; *) fail "dash path mask command: $o";; esac
