@@ -2212,6 +2212,13 @@ for p in png heic; do
     timeout_remedy "binary timeout, $p, ${line%%,*}" "/tmp/shot.$p"
   done
 done
+# Since CHE-815 the gate's refusal names its reason in brackets after the old words; the hook's
+# said_out_of_time match must still take it as a timeout, for both reasons the gate gives.
+for reason in 'the last 2 requests in a row did not stop when cancelled' '4 abandoned requests are still running'; do
+  fresh
+  o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR="cheapshot: /tmp/shot.png: vision: an earlier request never returned, so no new one was started ($reason)" run_hook 2>/dev/null)
+  timeout_remedy "binary timeout, png, gate refusal with reason ($reason)" "/tmp/shot.png"
+done
 # The no-temp-file case with CHEAPSHOT_RULES set is still denied, now with the timeout remedy
 # (a timeout line says what went wrong, so a broken rules file is not the only possibility left).
 fresh
