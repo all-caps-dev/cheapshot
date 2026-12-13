@@ -279,19 +279,22 @@ a folder. A `CHEAPSHOT_HOME` that is not an absolute path means no grants:
 `CHEAPSHOT_HOME` unset, the hook finds your home folder through `$HOME`, while
 the binary asks the system (your account's home folder, or `CFFIXED_USER_HOME`
 when set). If the two differ they look in different folders and the Read fails
-closed; set `CHEAPSHOT_HOME` to an absolute path to make them agree. Until 0.7.1
+closed; set `CHEAPSHOT_HOME` to an absolute path to make them agree. Before 0.7.1
 the file was `$TMPDIR/cheapshot-allow`, which a sandboxed agent can write; the
 hook never opens it now, and when it was changed in the last five minutes the
 hook tells you cheapshot no longer looks there, as a binary older than the
-plugin still writes it. For a PDF, the entry is the path, and the next Read of that exact path
-passes through and the entry is consumed. For an image, `allow` writes a
+plugin still writes it. For a PDF, the entry binds the path, not the content: the next Read of that
+exact path passes through, whatever is at that path by then, and the entry is
+consumed. For an image, `allow` writes a
 stripped copy (pixels only, no location, camera or date metadata) and the entry
 carries that copy's hash. A hashed entry, from `allow` on an image or from
 `mask`, is never read in place: the hook copies the file the entry names (the
 stripped copy for `allow`, the masked copy for `mask`) to a fresh private
 folder, hashes that copy, and when the hash matches it answers `allow` with
-`updatedInput` pointing the Read at the copy, so the bytes checked are the
-bytes the agent gets. The entry is consumed, and when an `allow` entry is used
+`updatedInput` pointing the Read at the copy, so a copy swapped before the
+check is refused. A same-uid agent can still swap the checked copy between the
+check and the Read (CHE-847, which moves the fresh copy into the private folder
+too, not only the stripped and masked copies). The entry is consumed, and when an `allow` entry is used
 or expires, its stripped copy is deleted. A hashless entry is honoured only for a PDF; a hashless
 entry for an image is refused as stale and the Read falls through to the normal
 redacted deny. An entry also matches a Read of the copy itself, and a path with

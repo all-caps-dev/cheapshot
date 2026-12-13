@@ -378,7 +378,9 @@ public enum CLI {
 
     static func allowLockPath(_ io: CLIIO) -> String { allowFile(io).path + ".lock" }
 
-    enum AllowLock: Equatable { case acquired, busy, failed(String) }
+    /// `.failed` carries the mkdir errno, so a caller can tell a sandbox refusal (EPERM, EACCES)
+    /// by its code, not by matching message text (CHE-798 review).
+    enum AllowLock: Equatable { case acquired, busy, failed(Int32) }
 
     /// Takes the allow-file lock at `lock`, retrying every 50 ms for up to `wait` seconds. On
     /// `.acquired` the caller owns the directory and must rmdir it. A stale lock (a real directory
@@ -391,7 +393,7 @@ public enum CLI {
         while true {
             if mkdir(lock, 0o700) == 0 { return .acquired }
             let code = errno
-            guard code == EEXIST else { return .failed(String(cString: strerror(code))) }
+            guard code == EEXIST else { return .failed(code) }
             // A break lock is held for one check and rmdir; one left by a crash in that instant
             // is cleared after the same three minutes. Known limit (PR #303 review): that clear is
             // itself a check then rmdir, so two processes that both see a stale break lock can both
@@ -554,8 +556,9 @@ public enum CLI {
     /// `copy`, when given (allow of an image, NOV-117), is a fourth field: the stripped copy the
     /// hook shows in place of `path`; `sha256` is then the copy's hash, not the original's.
     /// `lockWait` is how long to wait for the allow-file lock (`allowLockWait`); tests pass less.
+    /// `lockPath` replaces the lock's path (`allowLockPath`), only so a test can make its mkdir fail.
     static func writeAllowEntry(_ path: String, _ io: CLIIO, sha256: String? = nil, copy: String? = nil,
-                                lockWait: TimeInterval = allowLockWait) -> String? {
+                                lockWait: TimeInterval = allowLockWait, lockPath: String? = nil) -> String? {
         let absolute = absolutePath(path)
         // A newline, CR or tab in the path would let one call forge extra allow lines (for
         // example a far-future entry for another file with no hash). Refuse any control
@@ -597,15 +600,14 @@ public enum CLI {
         }
         // CHE-799: append only while holding the lock the hooks take for their read and rewrite,
         // so a hook's rewrite cannot drop this line. Busy means nothing is allowed (fail closed).
-        let lock = allowLockPath(io)
+        let lock = lockPath ?? allowLockPath(io)
         switch acquireAllowLock(lock, wait: lockWait) {
         case .acquired: break
         case .busy:
             io.err("cheapshot: the allow file \(url.path) is busy (another cheapshot is reading it); nothing was allowed. Run the command again.\n")
             return nil
-        case .failed(let why):
-            let denied = [EPERM, EACCES].first { String(cString: strerror($0)) == why }
-            io.err("cheapshot: cannot lock \(url.path): \(why); nothing was allowed\(denied.map(sandboxHint) ?? "")\n")
+        case .failed(let code):
+            io.err("cheapshot: cannot lock \(url.path): \(String(cString: strerror(code))); nothing was allowed\(sandboxHint(code))\n")
             return nil
         }
         defer { rmdir(lock) }

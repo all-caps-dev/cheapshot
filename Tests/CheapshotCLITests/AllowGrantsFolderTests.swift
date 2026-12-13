@@ -175,6 +175,26 @@ final class AllowGrantsFolderTests: XCTestCase {
         XCTAssertFalse(CLI.sandboxHint(EPERM).isEmpty)
     }
 
+    /// Once the grants folder exists, a sandbox refuses the lock's mkdir instead (EPERM there,
+    /// EACCES here through a 0500 parent). The lock carries the errno, so the hint still shows and
+    /// the message is the one a refused folder check gives (CHE-798 review). Nothing is written.
+    func testLockMkdirDeniedSaysTheSandboxCannotWriteGrants() throws {
+        try fm.createDirectory(at: grants, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let shut = tmp.appendingPathComponent("shut")
+        try fm.createDirectory(at: shut, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o500])
+        defer { try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: shut.path) }
+        let lock = shut.appendingPathComponent("allow.lock").path
+        XCTAssertEqual(CLI.acquireAllowLock(lock, wait: 0.2), .failed(EACCES))
+        var errs: [String] = []
+        XCTAssertNil(CLI.writeAllowEntry("/a/shot.pdf", io { errs.append($0) }, lockWait: 0.2, lockPath: lock))
+        XCTAssertEqual(errs.count, 1, errs.joined())
+        let e = errs.first ?? ""
+        XCTAssertTrue(e.hasPrefix("cheapshot: cannot lock \(allowPath): \(String(cString: strerror(EACCES))); nothing was allowed. If an agent ran this in a sandboxed shell"), e)
+        XCTAssertTrue(e.hasSuffix("grants again\n"), e)
+        XCTAssertFalse(fm.fileExists(atPath: allowPath), "no lock, no entry")
+        XCTAssertFalse(fm.fileExists(atPath: lock))
+    }
+
     /// A symlink at the allow file's own name is refused (O_NOFOLLOW), never written through.
     func testSymlinkAtTheAllowFileIsNotFollowed() throws {
         try fm.createDirectory(at: grants, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])

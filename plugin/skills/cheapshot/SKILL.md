@@ -155,7 +155,7 @@ not a hostile agent.
   `$CHEAPSHOT_HOME` when set, else `~/Library/Application Support/cheapshot` (CHE-798). The
   folder must be a plain 0700 directory owned by the user: `allow` and `mask` refuse to write
   anything otherwise, and the hook refuses to use any entry from it. The hook never opens
-  `$TMPDIR/cheapshot-allow` (it looks only at whether that file exists), so an entry there is
+  `$TMPDIR/cheapshot-allow` (it looks only at its metadata), so an entry there is
   ignored. The binary and the hook each resolve `<home>` themselves; if they see different
   `CHEAPSHOT_HOME` values, the Read fails closed (it is denied, never passed raw). A
   `CHEAPSHOT_HOME` that is not an absolute path means no grants: `allow` and `mask` refuse it
@@ -165,7 +165,8 @@ not a hostile agent.
   `$HOME`. If the two differ, they look in different folders and the Read fails closed.
 - Since CHE-798 an agent's sandboxed shell cannot write the grants folder, so `allow` and `mask`
   run there exit 1 with nothing allowed; the user runs them in a terminal. Making the folder
-  writable for the sandbox would bring back the forged grants CHE-798 closed.
+  writable for the sandbox would bring back the forged grants CHE-798 closed, and so does a
+  grants folder inside any path the sandbox may write, the default one included.
 - A binary older than this plugin still writes to `$TMPDIR/cheapshot-allow`. The hook ignores
   that file and, when it was changed in the last five minutes, tells the user (not you) that
   cheapshot no longer looks there and to update the binary. An older hook with a newer binary
