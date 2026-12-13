@@ -283,8 +283,8 @@ public enum Bands {
     /// boxes are not counted twice). A box with a non-finite edge counts as covered, so it reaches
     /// mask only as an alternate; a finite box with no area counts as uncovered, so its reading
     /// still reaches the page (CHE-228: it used to count as covered and never joined the page).
-    /// There it gets the single-line rules only: `RowRedaction.usable` needs a height, so the row
-    /// passes skip it, as they did when it was only an alternate (CHE-867).
+    /// A box with no height gets the single-line rules only there: `RowRedaction.usable` needs a
+    /// height, so the row passes skip it, as they did when it was only an alternate (CHE-867).
     static func coveredShare(_ box: CGRect, by: [CGRect]) -> CGFloat {
         guard let b = ReadCoverage.usable(box) else {
             return [box.minX, box.minY, box.maxX, box.maxY].allSatisfy(\.isFinite) ? 0 : 1
