@@ -98,7 +98,7 @@ final class MaskRowSplitTests: XCTestCase {
             bandedPlain: { img, _ in OCRResult(lines: lines, width: img.width, height: img.height) },
             floor: { _, _ in [] }, mainFloor: { _, _ in rendered })
         let result = try Masker.mask(image, redactor: Redactor(), minConfidence: 0.3, ocr: ocr)
-        XCTAssertEqual(Set(result.boxes.map(\.rect)), [lines[0].bbox, lines[1].bbox])
+        XCTAssertEqual(rectKeys(result.boxes.map(\.rect)), rectKeys([lines[0].bbox, lines[1].bbox]))
         XCTAssertEqual(result.report.counts, ["SECRET": 1])
     }
 
@@ -319,7 +319,7 @@ final class MaskRowSplitTests: XCTestCase {
         let text = RowRedaction.redact(rendered, alternates: [], with: Redactor()).text
         XCTAssertNotEqual(text, Layout.text(rendered), "fixture: the text output redacts something")
         let boxes = Masker.outputBoxes(rendered, redacted: text, redactor: Redactor())
-        XCTAssertEqual(Set(boxes.map(\.rect)), Set(rendered.map(\.bbox)))
+        XCTAssertEqual(rectKeys(boxes.map(\.rect)), rectKeys(rendered.map(\.bbox)))
     }
 
     /// Fable review 2, finding 3: when the line-up cannot account for the change (`unaccounted`),
@@ -333,9 +333,15 @@ final class MaskRowSplitTests: XCTestCase {
         var after = RowRedaction.redact(rendered, alternates: [], with: Redactor()).text.components(separatedBy: "\n")
         XCTAssertEqual(after.count, parts.count, "fixture: the text output keeps its line count")
         after[1] = parts[1]   // the second address left as it was
-        let every = Set(rendered.map(\.bbox))
-        XCTAssertEqual(Set(Masker.outputBoxes(rendered, redacted: after.joined(separator: "\n"), redactor: Redactor()).map(\.rect)), every)
+        let every = rectKeys(rendered.map(\.bbox))
+        XCTAssertEqual(rectKeys(Masker.outputBoxes(rendered, redacted: after.joined(separator: "\n"), redactor: Redactor()).map(\.rect)), every)
         let extraLine = Layout.text(rendered) + "\n"
-        XCTAssertEqual(Set(Masker.outputBoxes(rendered, redacted: extraLine, redactor: Redactor()).map(\.rect)), every)
+        XCTAssertEqual(rectKeys(Masker.outputBoxes(rendered, redacted: extraLine, redactor: Redactor()).map(\.rect)), every)
     }
+}
+
+/// Boxes as a set of "x,y,w,h" strings: `CGRect` is `Hashable` only on newer SDKs, and the package
+/// targets macOS 13, so a `Set<CGRect>` would not compile there (bot review on #328).
+private func rectKeys(_ rects: [CGRect]) -> Set<String> {
+    Set(rects.map { "\($0.minX),\($0.minY),\($0.width),\($0.height)" })
 }

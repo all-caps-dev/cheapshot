@@ -16,8 +16,9 @@ extension RowRedaction {
     /// key sits; a hit that cannot be cut back, or whose key cannot be placed, marks the row from
     /// its start to the hit (fail closed). The row is read again with its hits written in until
     /// nothing changes, as the text path's alternates pass reads a row the row pass already wrote
-    /// (a BANK_ACCT cue then reaches the next number: Fable F2).
-    public static func rowHits(_ redacted: [String], boxes: [CGRect?], with redactor: Redactor) -> Set<Int> {
+    /// (a BANK_ACCT cue then reaches the next number: Fable F2). A row still changing after
+    /// `rounds` reads is marked whole (fail closed): the cap paints more, never less.
+    public static func rowHits(_ redacted: [String], boxes: [CGRect?], with redactor: Redactor, rounds: Int = 4) -> Set<Int> {
         guard redacted.count == boxes.count else { return [] }
         let names = Set(redactor.rules.map(\.name))
         var keyed = Keyed(redactor)
@@ -25,14 +26,15 @@ extension RowRedaction {
         for g in groups(boxes) {
             // The row's texts without their indent, joined with a space, as `rows` reads them.
             var cur = g.map { String(redacted[$0].dropFirst(indent(redacted[$0]).count)) }
-            for _ in 0 ..< 4 {   // a few re-reads; each must add a token or the loop ends
+            var settled = false
+            for _ in 0 ..< rounds {   // a few re-reads; each must add a token or the loop ends
                 let joined = cur.joined(separator: " ")
                 let all = keyed.redact(joined)
-                guard all != joined else { break }
-                guard !all.contains("\n") else { out.formUnion(g); break }
+                guard all != joined else { settled = true; break }
+                guard !all.contains("\n") else { out.formUnion(g); settled = true; break }
                 let pieces = cut(all, like: cur, names: names)
                 let changed = cur.indices.filter { pieces[$0].text != cur[$0] }
-                guard !changed.isEmpty else { out.formUnion(g); break }
+                guard !changed.isEmpty else { out.formUnion(g); settled = true; break }
                 for p in changed { out.insert(g[p]) }
                 // Each run of changed slots shares one key: place it once per run.
                 for p in changed where p == 0 || !changed.contains(p - 1) {
@@ -57,9 +59,11 @@ extension RowRedaction {
                 }
                 // Read the row again with this reading's pieces in place.
                 let next = pieces.map(\.text)
-                guard next != cur else { break }
+                guard next != cur else { settled = true; break }
                 cur = next
             }
+            // The cap ran out with the row still changing: a further read could find more.
+            if !settled { out.formUnion(g) }
         }
         return out
     }

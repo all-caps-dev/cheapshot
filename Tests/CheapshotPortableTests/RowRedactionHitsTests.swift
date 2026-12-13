@@ -99,6 +99,16 @@ final class RowRedactionHitsTests: XCTestCase {
         XCTAssertEqual(got, [0, 1, 2], "the second number is painted too")
     }
 
+    /// A row still changing when the re-read cap runs out is marked whole (fail closed), so the
+    /// cap paints more and never less (bot review on #328).
+    func testARowStillChangingAtTheCapIsHitWhole() {
+        let n = "1234567" + "8901", r = Redactor()
+        let texts = ["account", n, n, "page"].map { r.redact($0).text }
+        let boxes: [CGRect?] = [box(40, 70), box(120, 110), box(240, 110), box(360, 40)]
+        XCTAssertEqual(RowRedaction.rowHits(texts, boxes: boxes, with: r, rounds: 1), [0, 1, 2, 3])
+        XCTAssertEqual(RowRedaction.rowHits(texts, boxes: boxes, with: r), [0, 1, 2], "settles within the default cap")
+    }
+
     /// Merge order and a right-hand alternate: `rowPage` returns the row left to right and takes
     /// every page line on it, however far in the list (Fable F1, Neon N1-3).
     func testRowPageIsLeftToRightAndTakesTheWholeRow() {
