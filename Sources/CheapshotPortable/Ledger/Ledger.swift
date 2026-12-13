@@ -494,7 +494,7 @@ public struct Ledger {
         var out = "cheapshot ledger  (\(s.days) day\(s.days == 1 ? "" : "s"), by mode)\n"
         out += row(["mode", "runs", "inputs", "image tokens", "text tokens", "saved", "%", "redactions"]) + "\n"
         for m in modes {
-            out += row([m.mode, "\(m.runs)", "\(m.inputs)", "\(m.imageTokens)",
+            out += row([Ledger.modeLabel(m.mode), "\(m.runs)", "\(m.inputs)", "\(m.imageTokens)",
                         "\(m.textTokens)", "\(m.saved)", "\(m.percent)", "\(m.redactions)"]) + "\n"
         }
         out += row(["TOTAL", "\(s.runs)", "\(s.inputs)", "\(s.imageTokens)",
@@ -541,6 +541,15 @@ public struct Ledger {
         let quote = name == "TOTAL" || name == "(untagged)" || name.hasPrefix("\"") || lookalike
         return quote ? "\"\(label)\"" : label
     }
+
+    /// The mode cell of the by-mode table (CHE-435). The binary writes only plain ASCII mode
+    /// names (image, pdf, video, redact), and those print bare as before. But `mode` is read back
+    /// from the ledger file as any string, so a line the binary did not write could carry a line
+    /// break, an escape sequence or a bidi override that splits or reorders the table, or the name
+    /// `TOTAL`, which would pass for the summary row. It gets the session cell's treatment:
+    /// ``sessionLabel(_:)`` on a non-nil value, so hidden characters become `?` and a reserved or
+    /// lookalike name is quoted. Display only: the JSON `mode` field stays verbatim.
+    static func modeLabel(_ mode: String) -> String { sessionLabel(mode) }
 
     public func summaryTextBySession(_ s: LedgerSummary, _ sessions: [LedgerSessionSummary]) -> String {
         let labels = sessions.map { Ledger.sessionLabel($0.session) }

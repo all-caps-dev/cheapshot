@@ -83,7 +83,7 @@ grep -q 'npm publish --provenance' $n || { echo "npm-publish.yml must publish wi
 grep -q 'runs-on: ubuntu-latest' $n || { echo "npm-publish.yml must run on a GitHub-hosted runner"; exit 1; }
 if grep -q 'NODE_AUTH_TOKEN\|NPM_TOKEN' $n; then echo "npm-publish.yml must not use a stored npm token"; exit 1; fi
 # CHE-136: the redact engine's per-suite floors run in the macOS test-core job (gating) and in the
-# windows-core job (gating too, both in the `gating` list below). A step with
+# windows-core job in windows-weekly.yml (gating too, both in the `gating` list below). A step with
 # continue-on-error, an if: (on the step or the job) or extra shell around the script does not gate. CHE-135: the test-core job has a time limit, so a hung
 # test cannot hold the runner for the 6-hour default. test-core runs the script with --log on its
 # Tests step's output, after that step, so the 11 suites run once on macOS, not twice; windows-core
@@ -91,6 +91,8 @@ if grep -q 'NODE_AUTH_TOKEN\|NPM_TOKEN' $n; then echo "npm-publish.yml must not 
 # may declare a class with a redact-portable floor file's name.
 ruby -ryaml -e '
   y = begin; YAML.load_file(ARGV[0], aliases: true); rescue ArgumentError; YAML.load_file(ARGV[0]); end
+  # windows-core lives in windows-weekly.yml (weekly and by hand, 2026-12-12), test-core in ci.yml.
+  w = begin; YAML.load_file(ARGV[1], aliases: true); rescue ArgumentError; YAML.load_file(ARGV[1]); end
   script = "scripts/check-redact-portable-tests.sh"
   gating = %w[test-core windows-core]
   bad = []
@@ -110,7 +112,7 @@ ruby -ryaml -e '
   bad << "checks: must run scripts/check-no-canimport-appkit.sh" unless ck.include?("scripts/check-no-canimport-appkit.sh")
   want_run = { "test-core" => "#{script} --log \"$RUNNER_TEMP/swift-test.log\"", "windows-core" => script }
   { "test-core" => nil, "windows-core" => "bash" }.each do |job, shell|
-    j = y.dig("jobs", job)
+    j = (job == "windows-core" ? w : y).dig("jobs", job)
     if j.nil? then bad << "#{job}: job missing"; next; end
     must_gate = gating.include?(job)
     bad << "#{job}: job-level continue-on-error" if must_gate && j.key?("continue-on-error") && j["continue-on-error"] != false
@@ -148,8 +150,8 @@ ruby -ryaml -e '
     dup = others.select { |f| File.read(f, encoding: "UTF-8").scrub.match?(/\bclass\s+#{Regexp.escape(suite)}\b/) }
     bad << "#{suite}: also declared in #{dup.join(", ")}; check-redact-portable-tests.sh --log would count that class too" unless dup.empty?
   end
-  abort("ci.yml: " + bad.join("; ")) unless bad.empty?
-' .github/workflows/ci.yml
+  abort("ci.yml, windows-weekly.yml: " + bad.join("; ")) unless bad.empty?
+' .github/workflows/ci.yml .github/workflows/windows-weekly.yml
 # CHE-226: the slowest macOS suites run in the test-slow-* jobs, one suite each, and test-core
 # skips exactly those suites. A suite in one list but not the other would run twice or not at all;
 # each test-slow job gates like test-core (same docs-only if:, no continue-on-error), has a time
@@ -328,11 +330,11 @@ ruby -ryaml -e '
   # file in scripts/test-floors/redaction/, so those classes count as covered too.
   listed += Dir.children("scripts/test-floors/redaction") if runs.any? { |r| r =~ /^\s*scripts\/check-redaction-tests\.sh\s*$/ }
   missing = classes - listed
-  abort("ci.yml: windows-core: add to the portable tests filter, in a step with no if: " + missing.sort.join(", ")) unless missing.empty?
+  abort("windows-weekly.yml: windows-core: add to the portable tests filter, in a step with no if: " + missing.sort.join(", ")) unless missing.empty?
   # swift test --skip takes a regular expression, so a literal name check misses skips such as
   # --skip Ledger. Any --skip in a step that holds the filter fails instead (CHE-333 second review).
-  abort("ci.yml: windows-core: the step with the portable tests filter must not use --skip") if runs.any? { |r| r.match?(pat) && r.match?(/--skip\b/) }
-' .github/workflows/ci.yml
+  abort("windows-weekly.yml: windows-core: the step with the portable tests filter must not use --skip") if runs.any? { |r| r.match?(pat) && r.match?(/--skip\b/) }
+' .github/workflows/windows-weekly.yml
 # CHE-251: on Windows the Cookie differential fuzz (about 21 minutes there since CHE-180) runs in
 # its own windows-cookie-fuzz job beside windows-core, which held it in its floors step and ran
 # out its 30 minutes. scripts/check-redact-portable-tests.sh drops the suite from its default
@@ -375,8 +377,8 @@ ruby -ryaml -e '
     wt = w["timeout-minutes"]
     bad << "windows-core: needs timeout-minutes, a whole number from 1 to 60" unless wt.is_a?(Integer) && wt >= 1 && wt <= 60
   end
-  abort("ci.yml: " + bad.join("; ")) unless bad.empty?
-' .github/workflows/ci.yml
+  abort("windows-weekly.yml: " + bad.join("; ")) unless bad.empty?
+' .github/workflows/windows-weekly.yml
 # Run the floors script under a stub uname and a stub swift that prints its arguments: on Darwin
 # (macOS test-core) the suite must stay in the filter and keep a floor of at least 3; under Git Bash
 # (MINGW) it must be gone from both, since windows-cookie-fuzz runs it. A grep for the floor's
@@ -459,6 +461,26 @@ ruby -ryaml -e '
   bad << "ios-slow-* suites (#{suites.sort.join(", ")}) must match ci.yml test-slow suites (#{slow.sort.join(", ")})" unless suites.sort == slow.sort
   abort("ios-core.yml: " + bad.join("; ")) unless bad.empty?
 ' $i .github/workflows/ci.yml
+# windows-core and windows-cookie-fuzz run weekly and by hand only, from windows-weekly.yml (Ryan,
+# 2026-12-12: "What about running it weekly"), not on every pull request or push to main. An
+# allowlist of triggers, as for ios-core.yml, and neither job may come back to ci.yml.
+v=.github/workflows/windows-weekly.yml
+test -f $v || { echo "$v missing"; exit 1; }
+ruby -ryaml -e '
+  y = YAML.load_file(ARGV[0])
+  ci = YAML.load_file(ARGV[1])
+  on = y["on"] || y[true]
+  bad = []
+  got = on.is_a?(Hash) ? on.keys.map(&:to_s).sort.join(", ") : on.inspect
+  on = {} unless on.is_a?(Hash)
+  bad << "triggers must be exactly schedule and workflow_dispatch, never push or pull_request (weekly and by hand only; got #{got})" unless on.keys.map(&:to_s).sort == ["schedule", "workflow_dispatch"]
+  bad << "needs a schedule" unless on["schedule"].is_a?(Array) && !on["schedule"].empty?
+  %w[windows-core windows-cookie-fuzz].each do |job|
+    bad << "#{job}: job missing" unless y.dig("jobs", job)
+    bad << "#{job}: runs from windows-weekly.yml now, not ci.yml" if ci.dig("jobs", job)
+  end
+  abort("windows-weekly.yml: " + bad.join("; ")) unless bad.empty?
+' $v .github/workflows/ci.yml
 # CHE-48: the ledger suites gate windows-core through check-redaction-tests.sh (each has a floor
 # file in scripts/test-floors/redaction/), and the not-gating step no longer names them.
 for s in LedgerTests LedgerMigrationTests LedgerEdgeCaseTests LedgerEntryCodingTests LedgerMigrationOrderTests LedgerMigrationAtomicTests; do
@@ -466,12 +488,12 @@ for s in LedgerTests LedgerMigrationTests LedgerEdgeCaseTests LedgerEntryCodingT
 done
 ruby -ryaml -e '
   # Parsed, not line-scanned (Neon review): block scalars, unnamed steps and comments all count right.
-  steps = (YAML.load_file(ARGV[0]).dig("jobs", "windows-core", "steps") or abort("ci.yml: windows-core: job or steps missing"))
+  steps = (YAML.load_file(ARGV[0]).dig("jobs", "windows-core", "steps") or abort("windows-weekly.yml: windows-core: job or steps missing"))
   # Only check-redaction-tests.sh may run them: a run: step naming a Ledger suite is the old
   # not-gating step (continue-on-error) coming back.
   bad = steps.select { |st| st["run"].to_s =~ /Ledger/ }.map { |st| st["name"] || st["run"].to_s.lines.first.to_s.strip }
-  abort("ci.yml: windows-core: a step runs ledger tests outside check-redaction-tests.sh (CHE-48): " + bad.join("; ")) unless bad.empty?
-' .github/workflows/ci.yml || exit 1
+  abort("windows-weekly.yml: windows-core: a step runs ledger tests outside check-redaction-tests.sh (CHE-48): " + bad.join("; ")) unless bad.empty?
+' .github/workflows/windows-weekly.yml || exit 1
 
 # CHE-46: windows-core actions pinned to SHAs with a # vX.Y.Z comment.
 sh scripts/check-windows-pins.sh
