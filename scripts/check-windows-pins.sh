@@ -1,11 +1,11 @@
 #!/bin/sh
-# CHE-46: every action in ci.yml's windows-core job is pinned to a full 40-character commit SHA
+# CHE-46: every action in windows-weekly.yml's windows-core job (in ci.yml until 2026-12-12) is pinned to a full 40-character commit SHA
 # with its release tag in a trailing comment (`uses: owner/repo@<sha> # vX.Y.Z`), so a moved tag
 # cannot change what the Windows job runs.
-# Usage: sh scripts/check-windows-pins.sh [workflow file]   (default: .github/workflows/ci.yml)
+# Usage: sh scripts/check-windows-pins.sh [workflow file]   (default: .github/workflows/windows-weekly.yml)
 set -e
 cd "$(dirname "$0")/.."
-f="${1:-.github/workflows/ci.yml}"
+f="${1:-.github/workflows/windows-weekly.yml}"
 # Ruby: the step list comes from the parsed YAML, so step layout (extra spaces, flow maps, quoted
 # keys) cannot hide a step. YAML drops comments, so the `# vX.Y.Z` tag is then checked against the
 # raw text: some line must carry that exact `uses:` value followed by the comment.

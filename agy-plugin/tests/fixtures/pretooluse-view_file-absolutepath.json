@@ -1,0 +1,15 @@
+{
+  "toolCall": {
+    "id": "toolu_fixture_02",
+    "name": "view_file",
+    "args": {
+      "AbsolutePath": "__PATH__"
+    }
+  },
+  "stepIdx": 3,
+  "conversationId": "0b6f3c1e-fixture-conversation",
+  "workspacePaths": ["__CWD__"],
+  "modelName": "auto",
+  "hookEventName": "PreToolUse",
+  "cwd": "__CWD__"
+}

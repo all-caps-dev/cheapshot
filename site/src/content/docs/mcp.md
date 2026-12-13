@@ -21,7 +21,7 @@ brew install all-caps-dev/tap/cheapshot
 ```
 
 Then one entry in the host's MCP config. Every host runs the same
-`npx -y cheapshot-mcp@0.1.6` command; only the file and the key differ.
+`npx -y cheapshot-mcp@0.1.7` command; only the file and the key differ.
 
 ### Cursor and Claude Desktop
 
@@ -32,7 +32,7 @@ Then one entry in the host's MCP config. Every host runs the same
   "mcpServers": {
     "cheapshot": {
       "command": "npx",
-      "args": ["-y", "cheapshot-mcp@0.1.6"]
+      "args": ["-y", "cheapshot-mcp@0.1.7"]
     }
   }
 }
@@ -43,13 +43,13 @@ Then one entry in the host's MCP config. Every host runs the same
 The [plugin](/cheapshot/claude-code/) already carries this entry. Without the plugin:
 
 ```sh
-claude mcp add cheapshot -- npx -y cheapshot-mcp@0.1.6
+claude mcp add cheapshot -- npx -y cheapshot-mcp@0.1.7
 ```
 
 ### Cline
 
 ```sh
-cline mcp add cheapshot --yes -- npx -y cheapshot-mcp@0.1.6
+cline mcp add cheapshot --yes -- npx -y cheapshot-mcp@0.1.7
 ```
 
 Or the Configure tab in the extension. The file is the Cursor shape plus two keys:
@@ -59,7 +59,7 @@ Or the Configure tab in the extension. The file is the Cursor shape plus two key
   "mcpServers": {
     "cheapshot": {
       "command": "npx",
-      "args": ["-y", "cheapshot-mcp@0.1.6"],
+      "args": ["-y", "cheapshot-mcp@0.1.7"],
       "disabled": false,
       "autoApprove": []
     }
@@ -74,7 +74,7 @@ Or the Configure tab in the extension. The file is the Cursor shape plus two key
 ```toml
 [mcp_servers.cheapshot]
 command = "npx"
-args = ["-y", "cheapshot-mcp@0.1.6"]
+args = ["-y", "cheapshot-mcp@0.1.7"]
 startup_timeout_sec = 20
 tool_timeout_sec = 300
 
@@ -96,7 +96,7 @@ needs, and the limits it does not cover.
   "mcp": {
     "cheapshot": {
       "type": "local",
-      "command": ["npx", "-y", "cheapshot-mcp@0.1.6"],
+      "command": ["npx", "-y", "cheapshot-mcp@0.1.7"],
       "enabled": true
     }
   }
@@ -106,7 +106,7 @@ needs, and the limits it does not cover.
 ### pi
 
 ```sh
-pi mcp add cheapshot -- npx -y cheapshot-mcp@0.1.6
+pi mcp add cheapshot -- npx -y cheapshot-mcp@0.1.7
 ```
 
 Or the Cursor shape in `~/.pi/agent/mcp.json`. pi gives MCP tools codemode
@@ -124,7 +124,7 @@ declare them to the model like built-in tools.
 |---|---|---|
 | `cheapshot_ocr` | One of `paths` (string[], absolute; the server refuses any that start with `-`) or `newest` ({`dir` required, absolute; `count` integer >= 1, default 1}), and a non-empty `paths` wins; optional `raw` (boolean, refused unless `CHEAPSHOT_ALLOW_RAW=1` is set for the server), `min_confidence` (0 to 1, default 0.3), `pages` ("N" or "N-M", PDFs only, at most 20 pages). Images and PDFs only: the server passes `--no-text-files`, so a text file is not read | Redacted text; `structuredContent` is the binary's `--json` payload (`results[]` with `text`, `lines[]` with `bbox` and `confidence`, `redactions` as rule name to hit count, PDF `source` and `pages`; the [use page](/cheapshot/use/#json-output) documents every field). A non-empty `redactions` means the image held a secret; use the text, not the pixels. An empty `redactions` does not make the pixels safe: lines under `min_confidence` and text OCR missed are never checked. `cheapshot mask` also paints lines under the floor, but not text OCR missed, so have a person check the masked copy before sharing it |
 | `cheapshot_video` | `path` (required); optional `scene` (0 to 1, default 0.25), `max_frames` (integer >= 1, default 200), `dedupe` (0 to 1, default 0.90), `raw` (boolean, same opt-in) | Timestamped transcript; `structuredContent` is the `--json` payload with `segments[]` |
-| `cheapshot_ledger` | `days` (integer >= 1, optional; default all time), `by_mode` (boolean, optional), `by_session` (boolean, optional) | The ledger summary as text and as `structuredContent`. The text quotes real savings (`saved_real`, `percent_real`: text a prompt hook adds beside a pasted image is left out), or `saved` and `percent` on a binary from before the split; the payload carries every key. With `by_mode`, one extra text line per mode and a `modes` array in the payload. With `by_session`, a `by session:` line, one row per session (id JSON-quoted, `(untagged)` for runs with none, savings real where the binary reports them) and a `sessions` array in the payload, where an untagged run has `session: null`. Every `cheapshot_ocr` and `cheapshot_video` read is tagged `--via mcp` on its ledger line |
+| `cheapshot_ledger` | `days` (integer >= 1, optional; default all time), `by_mode` (boolean, optional), `by_session` (boolean, optional) | The ledger summary as text and as `structuredContent`. The text quotes real savings (`saved_real`, `percent_real`: text a prompt hook adds beside a pasted image is left out), or `saved` and `percent` on a binary from before the split; the payload carries every key. With `by_mode`, one extra text line per mode (a mode the binary does not write is JSON-quoted, as a session id is) and a `modes` array in the payload. With `by_session`, a `by session:` line, one row per session (id JSON-quoted, `(untagged)` for runs with none, savings real where the binary reports them) and a `sessions` array in the payload, where an untagged run has `session: null`. Every `cheapshot_ocr` and `cheapshot_video` read is tagged `--via mcp` on its ledger line |
 
 Resource `cheapshot://ledger` returns the all time summary as JSON.
 

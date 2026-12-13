@@ -74,14 +74,15 @@ final class BandsTextPathTests: XCTestCase {
 
     /// The CHE-479 card layout. Band 0 reads `export API_KEY=` and the value as two boxes; band 1
     /// reads `export` and `API_KEY=<value>`. Which band's reading reaches the page depends on the
-    /// tops, and on main the first pair printed `export | <value>`: the key was only in an
-    /// alternate. Now the alternate is read with the page boxes beside it, and each pair hides
-    /// the value once.
+    /// tops, and before CHE-816 the first pair printed `export | <value>`: the key was only in an
+    /// alternate. CHE-816 reads the alternate with the page boxes beside it, so each pair hides
+    /// the value once. CHE-479 decides the row once, so the key prints once too: band 0's reading
+    /// whole unless both of band 1's readings beat it (the third pair).
     func testCardLayoutCrossBand() throws {
         let keyed = box("export API_KEY=", x: 40, y: 408, w: 220), value = box(Self.value, x: 270, y: 408, w: 120)
         let cases: [(CGFloat, CGFloat, [String])] = [
-            (409, 407, ["export", "[SECRET]"]),
-            (407, 409, ["export API_KEY=", "API_KEY=[SECRET]"]),
+            (409, 407, ["export API_KEY=", "[SECRET]"]),
+            (407, 409, ["export API_KEY=", "[SECRET]"]),
             (410, 409, ["export", "API_KEY=[SECRET]"]),
         ]
         for (ey, jy, want) in cases {
@@ -91,6 +92,29 @@ final class BandsTextPathTests: XCTestCase {
             XCTAssertEqual(out.report.counts, ["SECRET": 1], "export y \(ey), joined y \(jy)")
             XCTAssertFalse(out.text.contains(Self.value))
         }
+    }
+
+    /// A row two bands split at different words, where the winning band cuts the key
+    /// (`passwor` | `d: <value> user: bob`) and the losing band reads `password:` | `<value> ...`
+    /// (fuzz of the stacked text path). The losing row, joined as one alternate, hides the value.
+    func testALosingRowReadWholeHidesAValueTheWinnerCutTheKeyOff() throws {
+        let pw = "hunter" + "2xyz"
+        let out = try bandedText([[box("passwor", x: 38, y: 407, w: 57), box("d: \(pw) user: bob", x: 94, y: 409, w: 186)],
+                                  [box("password:", x: 38, y: 407, w: 75), box("\(pw) user: bob", x: 119, y: 409, w: 161)]])
+        XCTAssertFalse(out.text.contains("2xyz"), out.text)
+        XCTAssertEqual(out.report.counts, ["SECRET": 1], out.text)
+    }
+
+    /// Fable re-review of CHE-479: the same row where band 1 reads the value taller than its key
+    /// (y 400 to 431 beside y 407 to 422), so its two pieces are not on each other's rows and
+    /// cannot join into one alternate. The row is then not decided once: each piece is decided
+    /// against the line it half-overlaps, as on main, and the value stays hidden.
+    func testALosingRowWhosePiecesAreNotOnOneRowIsNotDecidedOnce() throws {
+        let pw = "hunter" + "2xyz"
+        let tall = OCRLine(text: "\(pw) user: bob", bbox: CGRect(x: 119, y: 400, width: 161, height: 31), confidence: 1)
+        let out = try bandedText([[box("passwor", x: 38, y: 407, w: 57), box("d: \(pw) user: bob", x: 94, y: 409, w: 186)],
+                                  [OCRLine(text: "password:", bbox: CGRect(x: 38, y: 407, width: 75, height: 15), confidence: 1), tall]])
+        XCTAssertFalse(out.text.contains("2xyz"), out.text)
     }
 
     /// PR #294 bot review: when the CHE-133 guard flips to main's page, that page gets the

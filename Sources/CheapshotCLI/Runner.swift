@@ -20,6 +20,9 @@ public enum CLI {
             return runLedger(json: json, migrate: migrate, days: days, byMode: byMode, bySession: bySession, io: io)
         case .allow(let path): return runAllow(path: path, io: io)
         case .notePassthrough(let reason):
+            // Keep this 0 (CHE-436): exit 2 from the note path must mean only a usage error, which
+            // writes nothing. The Read hook's note() resends the note without --session on exit 2,
+            // so a 2 after record() would count one pass-through twice.
             record(.passthrough(reason: reason), opts, io)
             return 0
         // #pixels (PR 2). Neither loads the rules here: a redeem masks nothing, and
@@ -356,54 +359,6 @@ public enum CLI {
         return URL(fileURLWithPath: tmp).appendingPathComponent("cheapshot-allow")
     }
 
-    /// CHE-799: the lock every reader-rewriter and writer of the allow file takes, the directory
-    /// "<allow file>.lock" (mkdir is atomic): this writer, the Claude Code Read hook
-    /// (`plugin/hooks/cheapshot-read.sh`) and the Codex view_image hook. A writer waits this long,
-    /// then gives up and allows nothing. A hook holds it only for one read and rewrite of the file.
-    static let allowLockWait: TimeInterval = 5
-    /// A lock older than this was left by a holder that was killed, and is cleared. Same three
-    /// minutes as the hooks' `find -mmin +3`, longer than any holder runs.
-    static let allowLockStale: TimeInterval = 180
-
-    static func allowLockPath(_ io: CLIIO) -> String { allowFile(io).path + ".lock" }
-
-    enum AllowLock: Equatable { case acquired, busy, failed(String) }
-
-    /// Takes the allow-file lock at `lock`, retrying every 50 ms for up to `wait` seconds. On
-    /// `.acquired` the caller owns the directory and must rmdir it. A stale lock (a real directory
-    /// older than `allowLockStale`) is removed and the mkdir retried, but only by the holder of
-    /// "<lock>.break", which checks the age again first: two processes that both saw the same stale
-    /// lock cannot then remove each other's fresh one and both hold it. The hooks break the same way.
-    static func acquireAllowLock(_ lock: String, wait: TimeInterval) -> AllowLock {
-        let deadline = Date().addingTimeInterval(wait)
-        let breaker = lock + ".break"
-        while true {
-            if mkdir(lock, 0o700) == 0 { return .acquired }
-            let code = errno
-            guard code == EEXIST else { return .failed(String(cString: strerror(code))) }
-            // A break lock is held for one check and rmdir; one left by a crash in that instant
-            // is cleared after the same three minutes. Known limit (PR #303 review): that clear is
-            // itself a check then rmdir, so two processes that both see a stale break lock can both
-            // take it. It needs a crash inside that instant first, then two clearers at once; a
-            // rename to a unique name first would not close it, as the rename is also by path.
-            if isStaleDirectory(breaker) { rmdir(breaker) }
-            if isStaleDirectory(lock), mkdir(breaker, 0o700) == 0 {
-                let removed = isStaleDirectory(lock) && rmdir(lock) == 0
-                rmdir(breaker)
-                if removed { continue }  // only after a removal, so a stale lock that stays still times out
-            }
-            if Date() >= deadline { return .busy }
-            usleep(50_000)
-        }
-    }
-
-    /// A real directory (lstat, so not a link) whose mtime is older than `allowLockStale`.
-    static func isStaleDirectory(_ path: String) -> Bool {
-        var st = stat()
-        return lstat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR
-            && Date().timeIntervalSince1970 - TimeInterval(st.st_mtimespec.tv_sec) > allowLockStale
-    }
-
     /// Image types `allow` re-encodes into a metadata-free copy (NOV-117). Anything else (a PDF)
     /// is allowed as the file itself, as before. CHE-464: the same names the Read hook gates
     /// (`cheapshot-read.sh`), every one an image type ImageIO decodes, so an allowed AVIF, JPEG
@@ -534,9 +489,7 @@ public enum CLI {
     /// for another file after `mask` does not unlock raw pixels (PR #18 review).
     /// `copy`, when given (allow of an image, NOV-117), is a fourth field: the stripped copy the
     /// hook shows in place of `path`; `sha256` is then the copy's hash, not the original's.
-    /// `lockWait` is how long to wait for the allow-file lock (`allowLockWait`); tests pass less.
-    static func writeAllowEntry(_ path: String, _ io: CLIIO, sha256: String? = nil, copy: String? = nil,
-                                lockWait: TimeInterval = allowLockWait) -> String? {
+    static func writeAllowEntry(_ path: String, _ io: CLIIO, sha256: String? = nil, copy: String? = nil) -> String? {
         let absolute = absolutePath(path)
         // A newline, CR or tab in the path would let one call forge extra allow lines (for
         // example a far-future entry for another file with no hash). Refuse any control
@@ -551,19 +504,6 @@ public enum CLI {
         let fields = [String(expiry), absolute] + (sha256.map { [$0] } ?? []) + (copy.map { [$0] } ?? [])
         let line = Data((fields.joined(separator: "\t") + "\n").utf8)
         let url = allowFile(io)
-        // CHE-799: append only while holding the lock the hooks take for their read and rewrite,
-        // so a hook's rewrite cannot drop this line. Busy means nothing is allowed (fail closed).
-        let lock = allowLockPath(io)
-        switch acquireAllowLock(lock, wait: lockWait) {
-        case .acquired: break
-        case .busy:
-            io.err("cheapshot: the allow file \(url.path) is busy (another cheapshot is reading it); nothing was allowed. Run the command again.\n")
-            return nil
-        case .failed(let why):
-            io.err("cheapshot: cannot lock \(url.path): \(why); nothing was allowed\n")
-            return nil
-        }
-        defer { rmdir(lock) }
         let fd = open(url.path, O_WRONLY | O_APPEND | O_CREAT, 0o600)
         guard fd >= 0 else { io.err("cheapshot: cannot open \(url.path): \(String(cString: strerror(errno)))\n"); return nil }
         defer { close(fd) }
@@ -682,7 +622,7 @@ public enum CLI {
             try? FileManager.default.removeItem(at: dest)
             return fail("could not allow the masked copy; removed \(dest.path)")
         }
-        writeTerminalTicket(original: path, copy: dest.path, io: io)
+        writeTerminalTicket(original: path, copy: dest.path, rulesIgnoredKeys: opts.rulesMark?.ignoredKeys.count, io: io)
 
         let redacted = result.boxes.filter { $0.reason == .redacted }.count
         let low = result.boxes.count - redacted
@@ -708,7 +648,8 @@ public enum CLI {
     /// `allow` uses) gets a one-time ticket for the copy too, with no session, so a view hook can
     /// show it once. An agent's shell is not a foreground terminal and gets none. Off with
     /// CHEAPSHOT_NO_PIXELS=1. A ticket that cannot be written never fails the mask: stderr only.
-    static func writeTerminalTicket(original: String, copy: String, io: CLIIO) {
+    /// rulesIgnoredKeys (CHE-821) goes on the ticket, so the redeem's `masked` line keeps the mark.
+    static func writeTerminalTicket(original: String, copy: String, rulesIgnoredKeys: Int? = nil, io: CLIIO) {
         guard io.isInteractive, io.environment[PixelsPrompt.offSwitch] != "1" else { return }
         do {
             // The original as given: the store resolves it against the cwd with PixelsPaths, the
@@ -716,7 +657,7 @@ public enum CLI {
             // run NSString.standardizingPath, which drops a leading /private, so a ticket for
             // /private/tmp/x.png would never match a redeem of that same path.
             try PixelsTicketStore(environment: io.environment, home: io.home)
-                .write(original: original, copy: copy)
+                .write(original: original, copy: copy, rulesIgnoredKeys: rulesIgnoredKeys)
         } catch {
             io.err("cheapshot: mask: no #pixels ticket was written (\(PromptPixels.describe(error))); the masked copy is still allowed\n")
         }
@@ -740,17 +681,27 @@ public enum CLI {
             guard let s = data.flatMap(Pipeline.decodeText) else {
                 if opts.json { _ = emit(payload([["file": path, "error": "cannot read"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark), io) }
                 io.err(data == nil ? "cheapshot: cannot read stdin\n"
-                                   : "cheapshot: cannot read stdin: not UTF-8, or UTF-16 with a byte order mark\n")
+                                   : "cheapshot: cannot read stdin: expected NUL-free UTF-8 or UTF-16 with a byte order mark\n")
                 return 1
             }
             raw = s
         } else if path == "-" {
-            raw = io.readStdin()
-        } else {
-            // A file decodes like the file lane's: UTF-8, or UTF-16 with a mark (CHE-255).
-            guard let data = FileManager.default.contents(atPath: path), let s = Pipeline.decodeText(data) else {
+            // An embedder's String reader gets the same NUL refusal as the byte reader (CHE-480).
+            let s = io.readStdin()
+            guard !s.unicodeScalars.contains("\u{0}") else {
                 if opts.json { _ = emit(payload([["file": path, "error": "cannot read"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark), io) }
-                io.err("cheapshot: cannot read \(path)\n")
+                io.err("cheapshot: cannot read stdin: expected NUL-free UTF-8 or UTF-16 with a byte order mark\n")
+                return 1
+            }
+            raw = s
+        } else {
+            // A file decodes like the file lane's: NUL-free UTF-8, or UTF-16 with a mark (CHE-255,
+            // CHE-480).
+            let data = FileManager.default.contents(atPath: path)
+            guard let s = data.flatMap(Pipeline.decodeText) else {
+                if opts.json { _ = emit(payload([["file": path, "error": "cannot read"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark), io) }
+                io.err(data == nil ? "cheapshot: cannot read \(path)\n"
+                                   : "cheapshot: cannot read \(path): expected NUL-free UTF-8 or UTF-16 with a byte order mark\n")
                 return 1
             }
             raw = s
@@ -1233,7 +1184,19 @@ public enum CLI {
         let fm = FileManager.default
         let items = try fm.contentsOfDirectory(atPath: dir)
         let exts = ["png", "jpg", "jpeg", "webp", "gif", "pdf"]
-        let candidates = items.filter { exts.contains(($0 as NSString).pathExtension.lowercased()) }
+        // CHE-813: only a regular file, or a symlink that points at one, is a candidate. A directory
+        // named exports.pdf/ or a dangling symlink named latest.png would otherwise take a count
+        // slot by extension alone and then fail the read. The MCP server's newestFiles skips the
+        // same entries, so the two picks stay matched. stat follows a symlink, so a link to a
+        // regular file counts and a broken one does not; S_IFREG also leaves out a FIFO, socket or
+        // device named like an image, as the server's isFile() does (review fix: a FIFO in a slot
+        // would block the read).
+        let candidates = items.filter { name in
+            guard exts.contains((name as NSString).pathExtension.lowercased()) else { return false }
+            let p = (dir as NSString).appendingPathComponent(name)
+            var st = stat()
+            return stat(p, &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG
+        }
         let withDates: [(String, Date)] = candidates.compactMap {
             let p = (dir as NSString).appendingPathComponent($0)
             let d = (try? fm.attributesOfItem(atPath: p)[.modificationDate] as? Date) ?? nil

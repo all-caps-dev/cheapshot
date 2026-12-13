@@ -93,7 +93,7 @@ final class LedgerReadFailureCLITests: XCTestCase {
         let r = await run(["--text", "-"], bytes: Data([0x61, 0xC3, 0x28, 0x62]))   // lone UTF-8 lead byte
         XCTAssertEqual(r.code, 1)
         XCTAssertEqual(r.out, "")
-        XCTAssertEqual(r.err, "cheapshot: cannot read stdin: not UTF-8, or UTF-16 with a byte order mark\n")
+        XCTAssertEqual(r.err, "cheapshot: cannot read stdin: expected NUL-free UTF-8 or UTF-16 with a byte order mark\n")
     }
 
     /// A stdin read error keeps the plain message, with no decode suffix, so the two cases stay

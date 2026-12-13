@@ -29,10 +29,9 @@ final class AllowEntryOpenFailureTests: XCTestCase {
               environment: ["TMPDIR": tmpdir], home: tmp.path)
     }
 
-    /// Row 38: a $TMPDIR named by a regular file gives the allow path a non-directory parent. Since
-    /// CHE-799 the writer takes the allow-file lock first, so the lock's mkdir is what fails: the
-    /// writer returns nil and prints exactly one line that names the file it could not lock.
-    /// Nothing is half-written for a later caller to use. The open failure itself is pinned below.
+    /// Row 38: a $TMPDIR named by a regular file gives the allow path a non-directory parent, so
+    /// `open` fails, the writer returns nil, and it prints exactly one line that names the file it
+    /// could not open. Nothing is half-written for a later caller to use.
     func testWriteAllowEntryWithTMPDIRNamedByARegularFileReturnsNilAndPrintsOneLine() throws {
         let holder = tmp.appendingPathComponent("tmpdir-is-this-file")
         try Data("H".utf8).write(to: holder)
@@ -45,29 +44,14 @@ final class AllowEntryOpenFailureTests: XCTestCase {
         XCTAssertEqual(outs, [], "a failed open prints nothing on stdout: \(outs.joined())")
         XCTAssertEqual(errs.count, 1, errs.joined())
         let line = try XCTUnwrap(errs.first)
-        XCTAssertTrue(line.hasPrefix("cheapshot: cannot lock "), line)
+        XCTAssertTrue(line.hasPrefix("cheapshot: cannot open "), line)
         XCTAssertTrue(line.contains("cheapshot-allow"), line)
         // The whole line, with the same strerror the runner prints: the parent is a file, so ENOTDIR.
-        XCTAssertEqual(line, "cheapshot: cannot lock \(allowPath): \(String(cString: strerror(ENOTDIR))); nothing was allowed\n")
+        XCTAssertEqual(line, "cheapshot: cannot open \(allowPath): \(String(cString: strerror(ENOTDIR)))\n")
         // One write, and that write is one line.
         XCTAssertEqual(line.split(separator: "\n").count, 1, line.debugDescription)
         // The holder keeps its bytes, so the failed open wrote through neither it nor a new file.
         XCTAssertEqual(try Data(contentsOf: holder), Data("H".utf8))
-    }
-
-    /// The open failure under the lock (CHE-799): the allow path is a directory, so the lock is
-    /// taken, `open` fails with EISDIR, the writer returns nil with one "cannot open" line, and the
-    /// lock is released on the way out so the next writer is not kept waiting.
-    func testWriteAllowEntryWhenTheAllowPathIsADirectoryPrintsCannotOpenAndReleasesTheLock() throws {
-        let io = recordingIO(tmpdir: tmp.path)
-        let allowPath = CLI.allowFile(io).path
-        try FileManager.default.createDirectory(atPath: allowPath, withIntermediateDirectories: false)
-
-        XCTAssertNil(CLI.writeAllowEntry("/a/shot.png", io))
-
-        XCTAssertEqual(outs, [])
-        XCTAssertEqual(errs, ["cheapshot: cannot open \(allowPath): \(String(cString: strerror(EISDIR)))\n"])
-        XCTAssertFalse(FileManager.default.fileExists(atPath: CLI.allowLockPath(io)), "the lock must be released")
     }
 
     /// Row 36, missing folder: the listing fails, so `sweepStale` returns with no throw, creates
