@@ -229,6 +229,13 @@ public enum PDFSource {
     /// One RenderedLine per non-blank line of the text layer, with its selection bounds
     /// converted to a top-left origin and `fenced` set when the first glyph's font is fixed pitch.
     ///
+    /// A line ends at a CRLF, an LF or a lone CR (CHE-806), so no line's text holds a line break.
+    /// The split was on the Character "\n" before, which a "\r\n" is not, so a page whose text
+    /// layer used CRLF came out as one line with the breaks inside it, and a custom rule written
+    /// with a bare `\n` never matched there. The string is walked in UTF-16 units, the index
+    /// space `page.selection(for:)` and the attributed string use, and each line's range leaves
+    /// its break out. A string with no CR splits exactly as it did.
+    ///
     /// The fonts come from one attributed string for the whole page rather than one per line:
     /// PDFKit logs a diagnostic to stderr for every attributed string it builds, so building one
     /// per line made the noise scale with the page. Its index space is only used when its length
@@ -237,12 +244,28 @@ public enum PDFSource {
         var out: [RenderedLine] = []
         var location = 0
         let attributed = page.attributedString
-        let fontsAreAddressable = attributed?.length == (string as NSString).length
-        for raw in string.split(separator: "\n", omittingEmptySubsequences: false) {
-            let length = (String(raw) as NSString).length
-            let range = NSRange(location: location, length: length)
-            location += length + 1
-            let text = String(raw).replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
+        let ns = string as NSString
+        let fontsAreAddressable = attributed?.length == ns.length
+        let cr: unichar = 0x0D, lf: unichar = 0x0A
+        // Each line's range in UTF-16 units, its break left out. The last line runs to the end,
+        // so a string that ends in a break still gives one empty last line, as the split did.
+        var ranges: [NSRange] = []
+        var at = 0
+        while at < ns.length {
+            let unit = ns.character(at: at)
+            if unit == lf || unit == cr {
+                ranges.append(NSRange(location: location, length: at - location))
+                // A CRLF is one break: step over both units.
+                at += unit == cr && at + 1 < ns.length && ns.character(at: at + 1) == lf ? 2 : 1
+                location = at
+            } else {
+                at += 1
+            }
+        }
+        ranges.append(NSRange(location: location, length: ns.length - location))
+        for range in ranges {
+            let raw = ns.substring(with: range)
+            let text = raw.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
             if text.trimmingCharacters(in: .whitespaces).isEmpty { continue }
             var bbox = CGRect.zero
             var mono = false

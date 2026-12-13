@@ -644,7 +644,8 @@ public enum RowRedaction {
     // MARK: - small helpers
 
     /// `text` split on the Character "\n", as `Pipeline.textLines` splits it: a "\r\n" is one
-    /// Character and stays inside its line.
+    /// Character and stays inside its line. A PDF line could hold one before CHE-806, when
+    /// `PDFSource.textLines` still split that way; it no longer can, and this stays as a backstop.
     static func textLines(_ text: String) -> [String] {
         text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
     }
