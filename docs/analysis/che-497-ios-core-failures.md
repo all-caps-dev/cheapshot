@@ -2,7 +2,8 @@
 
 Scope: the three failures the card lists for the ios-core job (failures 1 to 3). Diagnosis only:
 this doc was written from the code at origin/main 93b990f1 with Read and git log; the Claude
-review rebased it onto origin/main fce6e3da and updated the line numbers to that tree. No Simulator,
+review rebased it onto origin/main fce6e3da, and the push review updated the line numbers to
+origin/main 5a5e694f (the only cited file that moved between the two is OCRBandingTests.swift). No Simulator,
 xcodebuild or scripts/check-ios-core.sh run, and no Swift file changed. Failures 4 and 5 are the
 OCRBandingTests pair and belong to CHE-393 (see "## Next").
 
@@ -80,7 +81,7 @@ accepting every line `OCRConfusableTests.testMeasuredMisreadsAreRedacted`,
 ## Failure 2: ImageEncoderTests.testTightenedScrubbersAcceptImageIOLayouts
 
 Test and line: `Tests/CheapshotCoreTests/ImageEncoderTests.swift:387-421`. The failure is thrown
-inside `ImageEncoder.scrubAndCheck` at `Sources/CheapshotCore/Redact/ImageEncoder.swift:216` (the
+inside `ImageEncoder.scrubAndCheck` at `Sources/CheapshotCore/Redact/ImageEncoder.swift:217` (the
 unique/throw pair at `ImageEncoder.swift:216-217`), with the message "the encoded file failed the
 metadata check: property".
 
@@ -122,7 +123,19 @@ returns no bytes, so call `ImageEncoder.rawEncode` (`ImageEncoder.swift:143`) on
 and print the key set of what it returns); the test already has `keySet` (`ImageEncoderTests.swift:221-239`), which prints the
 top-level keys and each dictionary's keys.
 
-Proposed fix, in order of preference:
+First, let the diagnostic decide which path carries the key. Production never encodes the decoded
+image as is: `ImageEncoder.encode` always redraws its input through `sRGBCanvas`
+(`ImageEncoder.swift:61`) before `rawEncoder` and `scrubAndCheck` (`:63-64`). Only the test's HEIC
+half skips that redraw: it builds a raw ImageIO JPEG straight from the decoded `CGImage`
+(`ImageEncoderTests.swift:412`) and passes it to `scrubAndCheck` (`:418`).
+
+- Key only on the HEIC-decoded raw path: a test-only change. Draw `decoded` onto the encoder's
+  canvas (`ImageEncoder.sRGBCanvas`) before encoding, or keep the raw path and assert the layout
+  properties it exists to check instead of the full allowlist. The scrubber and every allowlist
+  stay as they are.
+- Key on the 1600x1200 `ImageEncoder.encode` path: a production change, by the options below.
+
+Proposed fix for the production case, in order of preference:
 
 1. Strip the confirmed key at the encoder (the scrubber for that format), so the written file no
    longer carries it and the allowlist stays as it is. This is strictly stricter than today.
@@ -199,8 +212,10 @@ Follow-up cards to file, in this order:
 1. Failure 1 card: make `testLookAlikeRuleIsLinear` noise-proof (larger sizes, monotonic clock,
    median) and settle linearity there. Test-only, rule unchanged. File:
    `Tests/CheapshotPortableTests/OCRConfusableTests.swift`.
-2. Failure 2 card: print the key sets for both JPEG encodes on the Simulator, then strip the
-   confirmed key at the encoder; a value-pinned `allowedTopLevel` (or per-dictionary) entry only
+2. Failure 2 card: print the key sets for both JPEG encodes on the Simulator. If the key is only
+   on the HEIC-decoded raw path, fix the test (redraw onto the sRGB canvas) and touch no scrubber or
+   allowlist. If the 1600x1200 `encode` path carries it, strip the confirmed key at the encoder; a
+   value-pinned `allowedTopLevel` (or per-dictionary) entry only
    with Ryan's approval. Files: `Tests/CheapshotCoreTests/ImageEncoderTests.swift`,
    `Sources/CheapshotCore/Redact/ImageEncoder.swift` and the format's scrubber (option 1),
    `Sources/CheapshotCore/Redact/ImageMetadata.swift` (option 2).

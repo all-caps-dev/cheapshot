@@ -3,6 +3,7 @@
 Date: 2026-12-12 (UTC 2026-12-12T17:25Z).
 Tree: written on origin/main 035289cd, rebased onto origin/main fce6e3da in the Claude review, in worktree `ds-nightly/worktrees/2026-12-12-day1210/CHE-829`.
 Commit reviewed: 33849787, PR #298, CHE-486, merged. Read only: no file outside this doc changed.
+Line numbers are at 33849787 unless marked otherwise (the Verdict gives the current main lines for the two stale docs).
 
 ## Summary
 
