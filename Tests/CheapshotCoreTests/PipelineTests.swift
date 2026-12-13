@@ -638,6 +638,27 @@ final class PipelineTests: XCTestCase {
         XCTAssertNil(Pipeline.decodeText(Data("ab\u{0}".utf8)))
     }
 
+    func testMarkedUTF16LittleEndianWithTrailingNULIsRefused() {
+        XCTAssertNil(Pipeline.decodeText(Data([0xff, 0xfe, 0x61, 0x00, 0x00, 0x00])))
+    }
+
+    func testMarkedUTF16BigEndianWithTrailingNULIsRefused() {
+        XCTAssertNil(Pipeline.decodeText(Data([0xfe, 0xff, 0x00, 0x61, 0x00, 0x00])))
+    }
+
+    func testMarkedUTF16WithInterleavedNULsIsRefused() throws {
+        let body = try XCTUnwrap("c\u{0}a\u{0}t\u{0}".data(using: .utf16LittleEndian))
+        XCTAssertNil(Pipeline.decodeText(Data([0xff, 0xfe]) + body))
+    }
+
+    func testMarkedUTF16WithoutNULDecodesInBothByteOrders() throws {
+        let sample = "a🌱"
+        let le = try XCTUnwrap(sample.data(using: .utf16LittleEndian))
+        let be = try XCTUnwrap(sample.data(using: .utf16BigEndian))
+        XCTAssertEqual(Pipeline.decodeText(Data([0xff, 0xfe]) + le), sample)
+        XCTAssertEqual(Pipeline.decodeText(Data([0xfe, 0xff]) + be), sample)
+    }
+
     #if !os(Windows)
     /// The read is bounded, not only the size check: a link to a device reports size 0 and never
     /// ends, and is stopped one byte past the cap (CHE-252 Neon review).

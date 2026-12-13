@@ -993,8 +993,7 @@ public enum Pipeline {
         return CGImageSourceCreateWithDataProvider(provider, nil)
     }
 
-    /// UTF-16 when the bytes open with a mark and the rest is well-formed 16-bit units, otherwise
-    /// NUL-free UTF-8. Unmarked UTF-16 can otherwise look like UTF-8 with embedded NULs.
+    /// Decode marked UTF-16 or unmarked UTF-8. Both must be well-formed and free of NUL scalars.
     public static func decodeText(_ data: Data) -> String? {
         // A UTF-32LE mark (FF FE 00 00) opens with the UTF-16LE one; read as UTF-16 it would be
         // NUL-interleaved text that redaction patterns cannot match, so it is refused.
@@ -1015,7 +1014,10 @@ public enum Pipeline {
             var iterator = units.makeIterator()
             while true {
                 switch parser.parseScalar(from: &iterator) {
-                case .valid(let encoded): scalars.append(Unicode.UTF16.decode(encoded))
+                case .valid(let encoded):
+                    let scalar = Unicode.UTF16.decode(encoded)
+                    guard scalar.value != 0 else { return nil }
+                    scalars.append(scalar)
                 case .emptyInput: return String(scalars)
                 case .error: return nil
                 }
