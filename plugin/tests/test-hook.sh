@@ -489,6 +489,16 @@ if command -v chflags >/dev/null 2>&1; then
   [ ! -e "$G/allow.lock" ] && pass "failed rewrite: lock released" || fail "failed rewrite: lock left"
   f=$(input "$orig" | run_hook 2>/dev/null | jq -r '.hookSpecificOutput.updatedInput.file_path // empty')
   [ "$(cat "$f" 2>/dev/null)" = stripped ] && pass "failed rewrite: the next Read still gets the copy" || fail "failed rewrite: next Read ($f)"
+  # A plain image entry (from an older binary) that the failed rewrite could not use up is still
+  # in the file, so the deny does not say it was not honoured (PR #319 review).
+  fresh
+  now=$(date +%s)
+  printf '%s\t/tmp/shot.png\n' "$((now + 200))" > "$G/allow"
+  chflags uchg "$G/allow"
+  o=$(input /tmp/shot.png | run_hook 2>/dev/null)
+  chflags nouchg "$G/allow"
+  case "$o" in *"older cheapshot binary"*) fail "failed rewrite: no older-binary note for a kept entry: $o";; *) pass "failed rewrite: no older-binary note for a kept entry";; esac
+  grep -q '/tmp/shot.png' "$G/allow" && pass "failed rewrite: the plain entry is kept" || fail "failed rewrite: plain entry lost"
 fi
 # A hook killed by a signal while it holds the lock releases it (PR #303 review: dash runs no EXIT
 # trap on a signal by itself). A slow shasum keeps the hook inside the locked rewrite.

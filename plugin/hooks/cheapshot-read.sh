@@ -1019,7 +1019,9 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$grants/allow.XXXXXX"); then
   else
     rm -f "$keep"; keep=""
     [ -n "$fresh" ] && rm -rf "${fresh%/*}"
-    hit=0; fresh=""
+    # Nothing was used up: the entries are still in the file, so no "not honoured" note either
+    # (PR #319 review).
+    hit=0; fresh=""; stale=0; oldmask=0; mask_note=""
   fi
   # The flag is cleared first: a signal between the two then leaves a lock that goes stale and fails
   # closed, never a second rmdir that could free a peer's fresh lock (PR #303 second review).
