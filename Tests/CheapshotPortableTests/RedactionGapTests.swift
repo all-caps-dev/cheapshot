@@ -152,6 +152,17 @@ final class RedactionGapTests: XCTestCase {
         XCTAssertEqual(Redactor().redact("x[token=\(Self.assemble(value))]").text, "x[token=[SECRET]")
     }
 
+    // Bot review on #317: `?.` right after the root (`this?.Word`) was redacted on main, since the
+    // old prefixes were `this.` and so on and the dotted code-path rule refuses `?`. The chain must
+    // not keep it either: `?.` is allowed only after the first name (`this.config?.apiKey`).
+    func testOptionalChainRightAfterTheRootIsRedacted() {
+        for root in ["this", "self", "config", "env", "Settings"] {
+            let value = Self.assemble(root + "?.Correct" + Self.m + "HorseBattery")
+            XCTAssertEqual(Redactor().redact("password = \(value)").text, "password = [SECRET]", root)
+        }
+        XCTAssertEqual(Redactor().redact("password = this.config?.apiKey").text, "password = this.config?.apiKey")
+    }
+
     // Gap 3, closed as intended behaviour (product decision, 2026-11-28): the
     // unquoted value class in the SECRET assignment contains ".", so `TOKEN=Kk...5.` redacts as
     // `TOKEN=[SECRET]` and the sentence loses its period. That stays: a password can end in ".",

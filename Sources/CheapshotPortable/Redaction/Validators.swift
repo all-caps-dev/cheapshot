@@ -257,7 +257,9 @@ public enum Validators {
     /// quote, so `password = config.get("db_password")` reaches here as `config.get(`, and a keyword
     /// argument or object literal brings its closer along (`password=self.password)`,
     /// `{token: this.token}`). `!` is not allowed: passwords end in it more often than code does.
-    static let codeReferenceChain = #"(?:this|self|config|env|settings|secrets|vars|inputs|Config|Settings)(?:\??\.\$?[A-Za-z_][A-Za-z_]*)+(?:\(|[)\]}]+)?"#
+    /// A plain `.` follows the root; `?.` only joins later names (`this.config?.apiKey`), so
+    /// `this?.Word`, which main redacted, is not kept (bot review on #317).
+    static let codeReferenceChain = #"(?:this|self|config|env|settings|secrets|vars|inputs|Config|Settings)\.\$?[A-Za-z_][A-Za-z_]*(?:\??\.\$?[A-Za-z_][A-Za-z_]*)*(?:\(|[)\]}]+)?"#
 
     /// Whole-value shapes that point at a secret instead of being one. Each is a full match,
     /// so a real password that merely starts with "$" or "#", or holds "(", is still caught.
