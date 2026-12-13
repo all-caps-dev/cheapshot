@@ -577,12 +577,19 @@ extension CLI {
         var url = folder
         while true {
             var st = stat()
-            if stat(url.path, &st) != 0, lstat(url.path, &st) == 0 {
+            let found = stat(url.path, &st) == 0
+            let err = errno
+            if !found, lstat(url.path, &st) == 0 {
                 // Something has the name but stat cannot follow it: a symlink to nothing, or a loop.
                 // The real run's mkdir would stop on it, so it is not a missing folder to make.
                 return "cannot create \(folder.path): \(url.path) is a symlink that leads to no folder"
             }
-            if stat(url.path, &st) == 0 {   // follows symlinks: a symlinked folder is fine
+            if !found, err == ENAMETOOLONG {
+                // A name over the volume's limit is not missing: mkdir would fail on it after the
+                // engine ran, so the dry run must not walk up past it and promise a write.
+                return "cannot create \(folder.path): \(url.path) is too long a name"
+            }
+            if found {   // follows symlinks: a symlinked folder is fine
                 guard (st.st_mode & S_IFMT) == S_IFDIR else {
                     return "cannot create \(folder.path): \(url.path) is not a folder"
                 }

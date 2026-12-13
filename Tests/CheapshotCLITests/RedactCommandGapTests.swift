@@ -337,6 +337,16 @@ final class RedactCommandGapTests: XCTestCase {
         }
     }
 
+    /// A missing --out-dir with a name over the volume's 255-byte limit is a problem, not a folder
+    /// to make (CHE-206 review): mkdir would refuse it after the engine ran.
+    func testFolderProblemRefusesANameTooLong() {
+        let long = tmp.appendingPathComponent(String(repeating: "x", count: 300))
+        XCTAssertEqual(CLI.folderProblem(long), "cannot create \(long.path): \(long.path) is too long a name")
+        let under = long.appendingPathComponent("sub")
+        let problem = CLI.folderProblem(under) ?? ""
+        XCTAssertTrue(problem.hasPrefix("cannot create \(under.path): ") && problem.hasSuffix(" is too long a name"), problem)
+    }
+
     /// The dry run and the real run fail one --out-dir the same way (CHE-206): a regular file, a
     /// symlink to one, and a symlink that leads nowhere are each failed/write with one message,
     /// before the engine runs (so the junk input is never read), and nothing is made on disk.

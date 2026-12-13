@@ -106,6 +106,9 @@ final class RuleFileLoadTests: XCTestCase {
              #"rule name "a\u{2028}b\u{0085}c""#),
             ("pattern.json", #"{"version": 2, "rules": [{"name": "ok", "pattern": "(\ncheapshot: y\u2028\u0085"}]}"#,
              #"rule OK: invalid pattern (\ncheapshot: y\u{2028}\u{0085}"#),
+            // Printable ASCII in a pattern, backslashes and quotes included, is shown as written.
+            ("ascii.json", #"{"version": 2, "rules": [{"name": "ok", "pattern": "\\d{3\"'("}]}"#,
+             #"rule OK: invalid pattern \d{3"'("#),
             ("path.json", #"{"version": 2, "presets": {"p\ncheapshot: z\u2028\u0085": {"disabled": 3}}}"#,
              #"presets.p\ncheapshot: z\u{2028}\u{0085}.disabled"#),
         ]
@@ -119,6 +122,33 @@ final class RuleFileLoadTests: XCTestCase {
                     XCTAssertTrue(text.contains(expected), "\(name) strict=\(strict): \(text)")
                 }
             }
+        }
+    }
+
+    /// CHE-834: the soft problems quote file text too (the `preset` value, a `disabled` item, a user
+    /// preset's name). A named file throws them and the default file warns them; both come out on
+    /// one ASCII line, so a newline, U+2028 or U+0085 cannot forge a `cheapshot: ` line.
+    func testEverySoftProblemIsOneLine() throws {
+        let files: [(String, String, String)] = [
+            ("preset.json", #"{"version": 2, "preset": "x\ncheapshot: forged\u2028\u0085"}"#,
+             #"unknown preset "x\ncheapshot: forged\u{2028}\u{0085}""#),
+            ("disabled.json", #"{"version": 2, "disabled": ["a\ncheapshot: x\u2028"]}"#,
+             #"disabled: "a\ncheapshot: x\u{2028}""#),
+            ("twice.json", #"{"version": 2, "presets": {"A\ncheapshot: x": {}, "a\ncheapshot: x": {}}}"#,
+             #"is defined twice"#),
+            ("context.json", #"{"version": 2, "presets": {"p\ncheapshot: x\u0085": {"disabled": ["NOPE"]}}}"#,
+             #"preset p\ncheapshot: x\u{0085}: "NOPE""#),
+        ]
+        for (name, body, expected) in files {
+            let url = try write(name, body)
+            var warnings: [String] = []
+            _ = try RuleFile.loadContents(url, strict: false) { warnings.append($0) }
+            var texts = warnings
+            XCTAssertThrowsError(try RuleFile.loadContents(url, strict: true) { _ in }) { texts.append("\($0)") }
+            for text in texts {
+                XCTAssertFalse(text.contains("\n") || text.contains("\u{2028}") || text.contains("\u{85}"), "\(name): \(text)")
+            }
+            XCTAssertTrue(texts.count == 2 && texts.allSatisfy { $0.contains(expected) }, "\(name): \(texts)")
         }
     }
 

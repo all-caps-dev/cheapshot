@@ -114,7 +114,7 @@ public enum RuleFile {
                 if let names = RuleCatalog.resolve(item) {
                     out.formUnion(names)
                 } else {
-                    try soft("\(context): \"\(item)\" is not a built-in rule name or group", instead: "ignoring it")
+                    try soft("\(context): \"\(shown(item))\" is not a built-in rule name or group", instead: "ignoring it")
                 }
             }
             return out
@@ -139,14 +139,14 @@ public enum RuleFile {
         for (rawName, p) in (obj.presets ?? [:]).sorted(by: { $0.key < $1.key }) {
             let name = rawName.lowercased()
             if RuleCatalog.preset(named: name) != nil {
-                try soft("preset \"\(rawName)\" has the name of a built-in preset", instead: "ignoring the file's version")
+                try soft("preset \"\(shown(rawName))\" has the name of a built-in preset", instead: "ignoring the file's version")
                 continue
             }
             if userPresets[name] != nil {
-                try soft("preset \"\(rawName)\" is defined twice", instead: "ignoring the second")
+                try soft("preset \"\(shown(rawName))\" is defined twice", instead: "ignoring the second")
                 continue
             }
-            userPresets[name] = try resolveList(p.disabled ?? [], where: "preset \(rawName)")
+            userPresets[name] = try resolveList(p.disabled ?? [], where: "preset \(shown(rawName))")
         }
 
         var preset: String? = nil
@@ -155,7 +155,7 @@ public enum RuleFile {
             if RuleCatalog.preset(named: lower) != nil || userPresets[lower] != nil {
                 preset = lower
             } else {
-                try soft("unknown preset \"\(p)\"", instead: "using \(RuleCatalog.defaultPreset)")
+                try soft("unknown preset \"\(shown(p))\"", instead: "using \(RuleCatalog.defaultPreset)")
                 preset = nil
             }
         }
@@ -169,11 +169,19 @@ public enum RuleFile {
     // MARK: - helpers
 
     /// File text for a message, escaped to ASCII, so a newline, U+2028 or a C1 control in it
-    /// cannot split stderr into a line the file chose (CHE-486 review for keys; CHE-834 for the
-    /// hard errors: a rule's name and pattern, a decode error's key path). Letters, digits and
+    /// cannot split stderr into a line the file chose (CHE-486 review for keys; CHE-834 for every
+    /// other message that quotes the file: rule, preset and `disabled` names, a decode error's key
+    /// path; with `--rules` the soft problems throw too). Letters, digits and
     /// spaces come out unchanged; quotes and backslashes are escaped too.
     static func shown(_ text: String) -> String {
         text.unicodeScalars.map { $0.escaped(asASCII: true) }.joined()
+    }
+
+    /// A regex pattern for a message: printable ASCII (backslashes and quotes included) stays as
+    /// written, so `\d{3` reads as the file has it, and every other scalar is escaped as in
+    /// ``shown(_:)``, which keeps the message on one ASCII line (CHE-834).
+    static func shownPattern(_ pattern: String) -> String {
+        pattern.unicodeScalars.map { (0x20...0x7E).contains($0.value) ? String($0) : $0.escaped(asASCII: true) }.joined()
     }
 
     /// The object form's keys, in the order the docs list them.
@@ -202,7 +210,7 @@ public enum RuleFile {
             }
             let opts: NSRegularExpression.Options = (e.caseInsensitive ?? true) ? [.caseInsensitive] : []
             do { _ = try NSRegularExpression(pattern: e.pattern, options: opts) }
-            catch { throw LoadError(message: "rule \(name): invalid pattern \(shown(e.pattern))") }
+            catch { throw LoadError(message: "rule \(name): invalid pattern \(shownPattern(e.pattern))") }
             if honourEnabled, e.enabled == false { continue }
             out.append(Rule(name: name, pattern: e.pattern, options: opts))
         }
