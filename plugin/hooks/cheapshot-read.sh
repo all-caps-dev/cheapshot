@@ -686,7 +686,8 @@ err_detail() {
 # since the pixels would also skip the built-in redaction. With no temp file the binary's stderr
 # is unseen, so a failed PDF read with CHEAPSHOT_RULES set is denied too (CHE-134). A pages range
 # past the PDF's end is denied in every mode, and so is any failed read with pages when its error
-# is unseen (CHE-822).
+# is unseen (CHE-822). The range line's form is pinned by
+# Tests/CheapshotCLITests/PagesPastEndStderrTests.swift: change the sed below and that test together.
 failed() {
   if /usr/bin/grep -Eq '^cheapshot: (cannot read rules file|rules file|rule |duplicate rule|CHEAPSHOT_RULES)' "$errf" 2>/dev/null; then
     deny "cheapshot could not load its redaction rules, so $path was not read. Tell the user; do not retry another way." \
