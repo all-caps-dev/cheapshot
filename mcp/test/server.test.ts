@@ -392,7 +392,27 @@ test("cheapshot_ocr newest with pages: a picked image is refused and the binary 
     const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { newest: { dir }, pages: "1-1" } })) as ToolResult;
     assert.equal(r.isError, true);
     assert.match(r.content[0].text ?? "", /pages applies to PDF input only/);
-    assert.match(r.content[0].text ?? "", /shot\.png/);
+    assert.match(r.content[0].text ?? "", /shot\.png is not a PDF/);
+    // The file is named by its base name only, never by its full path.
+    assert.equal((r.content[0].text ?? "").includes(path.join(dir, "shot.png")), false);
+    assert.equal(fs.existsSync(log), false);
+  } finally {
+    delete process.env.FAKE_LOG;
+  }
+});
+
+test("cheapshot_ocr newest with pages: two picked images are counted, and only the first is named", async () => {
+  const dir = inbox({ "new.png": 3, "older.jpg": 2, "report.pdf": 1 });
+  const log = argvLog();
+  process.env.FAKE_LOG = log;
+  try {
+    const c = await connected();
+    const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { newest: { dir, count: 3 }, pages: "1-1" } })) as ToolResult;
+    const text = r.content[0].text ?? "";
+    assert.equal(r.isError, true);
+    assert.match(text, /2 of the 3 newest files are not PDFs \(first: new\.png\)/);
+    assert.equal(text.includes("older.jpg"), false);
+    assert.equal(text.includes(path.join(dir, "new.png")), false);
     assert.equal(fs.existsSync(log), false);
   } finally {
     delete process.env.FAKE_LOG;
