@@ -92,6 +92,9 @@ if [ -x /usr/bin/lockf ]; then
   fakedf $((56 * gib)) $((12 * gib))
   check 74 "vision-lock rechecks once held" "under the 20 GiB floor" env CHEAPSHOT_VISION_LOCK="$d/lock" sh scripts/vision-lock.sh touch "$d/ran"
   [ ! -f "$d/ran" ] || { echo "FAIL: vision-lock ran the command after the disk filled"; fail=1; }
+elif [ "$(uname)" = Darwin ]; then
+  # test-core runs this on macOS to cover H and I; a silent skip there would undo that (bot review).
+  echo "FAIL: /usr/bin/lockf missing on macOS, cases H and I did not run"; fail=1
 fi
 
 [ "$fail" -eq 0 ] || exit 1
