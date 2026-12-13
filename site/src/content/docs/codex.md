@@ -121,6 +121,36 @@ repository, and Codex picks one by its description or when you name it, as
 `plugin/skills/cheapshot/SKILL.md`, which already carries the tool rules, the
 redaction limits and the `mask` step.
 
+## Plugin
+
+The repository is also a Codex plugin marketplace. The plugin bundles the MCP
+server, a skill and a hook on `view_image`:
+
+```bash
+codex plugin marketplace add all-caps-dev/cheapshot
+```
+
+```bash
+codex plugin add cheapshot@all-caps-dev
+```
+
+Codex asks you to trust the hook the next time it starts, and again after any
+update to the plugin. Until you do, the hook does not run.
+
+- When a model calls `view_image` on an image, the hook reads it with cheapshot
+  and blocks the call. The block reason carries the redacted text and a savings
+  line, so the model gets the words, not the pixels.
+- Every failure blocks: a missing binary, a timeout, a file that is not an
+  image. A `.pdf` is pointed at `cheapshot_ocr`.
+- To let the model see one image, run `cheapshot allow <path>` in a terminal,
+  or `cheapshot mask <path>` for a copy with the secrets painted black. The next
+  `view_image` of that file is let through once, on a fresh checked copy.
+
+Keep `view_image = false` in `config.toml` with the plugin installed: an
+untrusted hook does not run, and the setting is what holds then. The plugin's
+`view_image` hook only matters in a session started with
+`codex --enable view_image`.
+
 ## Approval
 
 All three tools are marked read-only (`readOnlyHint`) in cheapshot-mcp 0.1.6;
@@ -144,4 +174,7 @@ can refuse it. An approval mode that skips prompts, or a session that runs with
 approvals turned off, skips this one too. Leave the variable unset unless you
 need raw text.
 
-Checked against Codex rust-v0.175.0 source on 2026-12-09, not yet run on Codex.
+Checked against Codex rust-v0.175.0 source on 2026-12-09. Run in Codex CLI
+0.175.0 on 2026-12-10: the config route (`cheapshot_ocr` with no approval
+prompt) and the plugin hook. The IDE extension and the ChatGPT desktop app have
+not been run yet.

@@ -24,6 +24,8 @@
 # included) from one that ran out on its own. A --text run (CHE-240) prints its file with AWS key ids
 # swapped for [AWS_KEY] and exits 0 whatever FAKE_EXIT says; FAKE_TEXT_EXIT=<n> makes it print
 # nothing and exit n instead. FAKE_RAW_STDERR is a line a FAKE_RAW run also prints on stderr.
+# FAKE_RAW_FILE names a file printed verbatim like FAKE_RAW, for output over Linux's 128 KiB cap on
+# one environment string (MAX_ARG_STRLEN), which FAKE_RAW itself cannot carry.
 # FAKE_ENV_LOG names a file that gets one line per call: CHEAPSHOT_READ_BUDGET's value, or "unset",
 # so a test can prove the hook never passes the CLI-only read budget on.
 [ -n "$FAKE_LOG" ] && printf '%s\n' "$*" >> "$FAKE_LOG"
@@ -76,6 +78,9 @@ if [ "$exit_code" != "0" ]; then
   # Set but empty: no stderr at all (CHE-240).
   [ -n "${FAKE_STDERR-x}" ] && echo "${FAKE_STDERR:-cheapshot: fake failure}" >&2
   exit "$exit_code"
+fi
+if [ -n "${FAKE_RAW_FILE:-}" ]; then
+  cat "$FAKE_RAW_FILE"; exit 0
 fi
 if [ -n "${FAKE_RAW+set}" ]; then
   [ -n "${FAKE_RAW_STDERR:-}" ] && printf '%s\n' "$FAKE_RAW_STDERR" >&2
