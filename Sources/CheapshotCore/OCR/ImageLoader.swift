@@ -39,13 +39,28 @@ public enum ImageLoader {
         return (image, CGImageSourceGetCount(src))
     }
 
-    /// True when ImageIO types the file's bytes as a PDF (com.adobe.pdf), whatever its name says
-    /// (CHE-802). ImageIO sniffs the contents, so a PDF renamed to `shot.png`, hardlinked under an
-    /// image name, or reached through a link to an extensionless file is still a PDF here. False
-    /// when the file cannot be opened or ImageIO cannot type it.
-    public static func isPDFContent(path: String) -> Bool {
-        guard let src = source(path: path), let type = CGImageSourceGetType(src) else { return false }
-        return (type as String) == pdfTypeIdentifier
+    /// What ``decodeFileRefusingPDF(path:)`` found in a file.
+    public enum FileDecode {
+        /// The upright first image and the file's frame (page) count, as ``decodeFile(path:)``.
+        case image(CGImage, frames: Int)
+        /// ImageIO typed the bytes as a PDF (com.adobe.pdf); nothing was decoded.
+        case pdf
+        /// ImageIO could not open, type or decode the file.
+        case unreadable
+    }
+
+    /// ``decodeFile(path:)`` for `cheapshot mask` (CHE-802): refuses a PDF by its bytes, whatever
+    /// its name says. ImageIO sniffs the contents, so a PDF renamed to `shot.png`, hardlinked under
+    /// an image name, or reached through a link to an extensionless file is `.pdf` here. The type
+    /// is read from the same source that is decoded, so the check and the decode see one open of
+    /// the file, not two that a swap could fall between. Known limit: ImageIO types a PDF only when
+    /// its `%PDF-` header is at the start; one with bytes in front is typed nil and comes back
+    /// `.unreadable` (no image), so it is still refused, as "cannot read image".
+    public static func decodeFileRefusingPDF(path: String) -> FileDecode {
+        guard let src = source(path: path) else { return .unreadable }
+        if CGImageSourceGetType(src).map({ $0 as String }) == pdfTypeIdentifier { return .pdf }
+        guard let image = decode(src) else { return .unreadable }
+        return .image(image, frames: CGImageSourceGetCount(src))
     }
 
     /// The uniform type ImageIO reports for a PDF.
