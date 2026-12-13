@@ -53,7 +53,7 @@ For `report.pdf`, the script writes `report/` with six things:
 | `report.docling.json` | Docling's full record, with the page and position of every item |
 | `images/` | Every picture Docling cut out of the pages |
 | `report.ocr-pages.txt` | cheapshot's page by page text, redacted, with `--- page N ---` markers |
-| `manifest.json` | The source file name, its SHA-256, page and picture counts, tool versions, and the date |
+| `manifest.json` | The source file name, its SHA-256, page and picture counts, the Docling version, and the date |
 
 The picture links in the markdown are relative (`images/...`), so the folder
 still works after you move it.

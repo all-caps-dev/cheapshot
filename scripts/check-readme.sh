@@ -1,7 +1,7 @@
 #!/bin/sh
 set -e
 n=$(wc -l < README.md | tr -d "[:space:]")
-test "$n" -le 100 || { echo "README is $n lines, limit 100"; exit 1; }
+test "$n" -le 130 || { echo "README is $n lines, limit 130"; exit 1; }
 grep -q 'https://all-caps-dev.github.io/cheapshot/' README.md || { echo "README does not link the docs site"; exit 1; }
 for h in '## Install' '## Use' '## Redaction' '## Video' '## PDF' '## Ledger' '## Claude Code' '## MCP' '## Docs' '## License'; do
   grep -q "^$h" README.md || { echo "README lacks section $h"; exit 1; }

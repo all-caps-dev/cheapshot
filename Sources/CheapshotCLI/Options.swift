@@ -12,7 +12,11 @@ public struct Options: Equatable {
         case ledger(json: Bool, migrate: Bool, days: Int?, byMode: Bool, bySession: Bool)
         case allow(path: String)         // one-shot hook escape hatch, see plugin/hooks/cheapshot-read.sh
         case mask(path: String, out: String?)  // masked copy for an agent to look at (NOV-95)
-        case notePassthrough(reason: String)  // the hook records a pass-through in the ledger (#290 item 4)
+        /// `mask --redeem <path>`: open one `#pixels` ticket and print the masked copy's path.
+        case redeem(path: String)
+        /// `prompt-pixels`: read a prompt on stdin and make the masked copies `#pixels` asks for.
+        case promptPixels(cwd: String?, tool: String)
+        case notePassthrough(reason: String)  // the hook records a pass-through in the ledger (#290 item 4); --via, --session optional
         case text(path: String)          // "-" means stdin
         case video(path: String)
         case files([String])
@@ -51,6 +55,9 @@ public struct Options: Equatable {
     /// ``LedgerEntry/viaValues``, or nil when the caller did not say.
     public var via: String? = nil
     public var pages: ClosedRange<Int>? = nil
+    /// With --text: the image or PDF the text came from. The run then writes one ledger line with
+    /// what that file would have cost as images, from its sizes alone (``Pipeline/imageCost(ofPath:pages:)``).
+    public var costOf: String? = nil
 
     public init(command: Command) { self.command = command }
 
@@ -122,9 +129,15 @@ public struct Options: Equatable {
     /// `CLI.togglePolicy`); --all-rules is accepted and changes nothing.
     /// Its own small parser, so a flag that makes no sense here (--raw above all: a mask with
     /// redaction off would paint nothing) is a usage error instead of being silently accepted.
+    /// `cheapshot mask --redeem <path> [--via <how>] [--session <id>]` (#pixels, PR 2) is the
+    /// plugin hooks' plumbing: it takes no other flag and no other path.
     static func parseMask(_ args: [String]) throws -> Options {
         var o = Options(command: .help)
         var out: String? = nil
+        var redeem: String? = nil
+        // Flags that make a mask (anything but --redeem, --via and --session), to refuse them
+        // with --redeem, which makes nothing.
+        var maskFlags: [String] = []
         var positional: [String] = []
         var i = 0
         func value(_ flag: String) throws -> String {
@@ -148,10 +161,33 @@ public struct Options: Equatable {
                     throw UsageError(message: "mask: --out must not contain control characters, bidi overrides, tag characters or variation selectors")
                 }
                 out = v
-            case "--json":     o.json = true
-            case "--rules":    o.rulesPath = try value(a)
-            case "--all-rules": o.allRules = true
+                maskFlags.append(a)
+            case "--redeem":
+                // A path, refused with a control or bidi character as --out is: the ticket store
+                // would never match it, and the stderr reason must not carry one.
+                let v = try value(a)
+                guard !PixelsPaths.containsRefusedCharacter(v) else {
+                    throw UsageError(message: "mask: --redeem must not contain control characters or bidi controls")
+                }
+                redeem = v
+            case "--via":
+                let v = try value(a)
+                guard LedgerEntry.viaValues.contains(v) else {
+                    throw UsageError(message: "mask: --via takes " + LedgerEntry.viaValues.joined(separator: ", ") + ": \(v)")
+                }
+                o.via = v
+            case "--session":
+                // Not "empty is unset" here, unlike prompt-pixels: an empty id on a redeem would
+                // drop the session check silently, so it is a usage error. (A caller with no
+                // session at all leaves the flag out.)
+                let v = try value(a)
+                guard !v.isEmpty else { throw UsageError(message: "mask: --session needs a non-empty id") }
+                o.session = v
+            case "--json":     o.json = true; maskFlags.append(a)
+            case "--rules":    o.rulesPath = try value(a); maskFlags.append(a)
+            case "--all-rules": o.allRules = true; maskFlags.append(a)
             case "--min-conf":
+                maskFlags.append(a)
                 let v = try value(a)
                 guard let n = Float(v), n.isFinite, n >= 0, n <= 1 else {
                     throw UsageError(message: "mask: --min-conf must be between 0 and 1: \(v)")
@@ -168,12 +204,108 @@ public struct Options: Equatable {
             }
             i += 1
         }
+        if let path = redeem {
+            // #pixels (PR 2): the view hooks' call. It writes one `masked` ledger line, exactly as
+            // `--note-passthrough masked` does, so --via and --session go on that line.
+            guard positional.isEmpty else { throw UsageError(message: "mask: --redeem takes no image paths besides its own") }
+            if let flag = maskFlags.first { throw UsageError(message: "mask: --redeem takes only --via and --session, not \(flag)") }
+            o.command = .redeem(path: path)
+            return o
+        }
+        guard o.via == nil, o.session == nil else { throw UsageError(message: "mask: --via and --session go with --redeem") }
         guard positional.count == 1 else { throw UsageError(message: "mask takes exactly one image") }
         if let out = out, (out as NSString).pathExtension.lowercased() != "png" {
             throw UsageError(message: "mask: --out must end in .png (the copy is always a lossless PNG)")
         }
         o.command = .mask(path: positional[0], out: out)
         o.noLedger = true   // a mask is not a savings run; the hook records the Read of the copy
+        return o
+    }
+
+    /// `--note-passthrough <reason> [--via <how>] [--session <id>]`, everything after the flag.
+    /// The reason comes first and is one of a fixed set, and `--via` takes only the values a run's
+    /// `--via` takes (no new one for #pixels), so neither can carry a file name. `--session` is the
+    /// same opaque id as on a run: free text the caller is trusted to supply. `record` puts both on
+    /// the line, as for any run. Any other token is refused: an unknown flag with the CLI's
+    /// usual "unknown option" wording, anything else as a stray token. Older binaries refuse
+    /// `--via` and `--session` here, so a hook that passes them must check the version or retry
+    /// without them on exit 2.
+    static func parseNotePassthrough(_ args: [String]) throws -> Options {
+        guard let reason = args.first, LedgerEntry.passthroughReasons.contains(reason) else {
+            throw UsageError(message: "--note-passthrough takes one of: " + LedgerEntry.passthroughReasons.joined(separator: ", "))
+        }
+        var o = Options(command: .notePassthrough(reason: reason))
+        var i = 1
+        // The flag's value, refusing a missing one or another flag in its place (as in `parse`).
+        func value(_ flag: String) throws -> String {
+            guard i + 1 < args.count, !args[i + 1].hasPrefix("--") else { throw UsageError(message: "\(flag) needs a value") }
+            i += 1
+            return args[i]
+        }
+        while i < args.count {
+            let a = args[i]
+            switch a {
+            case "--session": let v = try value(a); o.session = v.isEmpty ? nil : v  // empty is unset
+            case "--via":
+                let v = try value(a)
+                guard LedgerEntry.viaValues.contains(v) else {
+                    throw UsageError(message: "--via takes " + LedgerEntry.viaValues.joined(separator: ", ") + ": \(v)")
+                }
+                o.via = v
+            default:
+                if a.hasPrefix("-") { throw UsageError(message: "unknown option \(a)") }
+                throw UsageError(message: "--note-passthrough takes a reason, then only --via and --session: \(a)")
+            }
+            i += 1
+        }
+        return o
+    }
+
+    /// The longest `--tool` name `prompt-pixels` accepts.
+    static let maxToolName = 32
+
+    /// `prompt-pixels [--cwd <dir>] [--session <id>] [--tool <name>]`, everything after the word.
+    /// The prompt comes on stdin, so there are no positional arguments. `--tool` is the viewing
+    /// tool the model-facing sentence names (Read, view_image), so it is held to a short word of
+    /// letters and underscores: it goes into text a model reads.
+    static func parsePromptPixels(_ args: [String]) throws -> Options {
+        var cwd: String? = nil
+        var tool = "Read"
+        var session: String? = nil
+        var i = 0
+        func value(_ flag: String) throws -> String {
+            guard i + 1 < args.count, !args[i + 1].hasPrefix("--") else { throw UsageError(message: "prompt-pixels: \(flag) needs a value") }
+            i += 1
+            return args[i]
+        }
+        while i < args.count {
+            let a = args[i]
+            switch a {
+            case "--cwd": let v = try value(a); cwd = v.isEmpty ? nil : v  // empty is unset (process cwd)
+            case "--session":
+                // An empty id would silently write tickets bound to no session, so it is a usage
+                // error, the same as `mask --redeem --session ""`. A caller with no session leaves
+                // the flag out.
+                let v = try value(a)
+                guard !v.isEmpty else { throw UsageError(message: "prompt-pixels: --session needs a non-empty id") }
+                session = v
+            case "--tool":
+                let v = try value(a)
+                let word = !v.isEmpty && v.count <= maxToolName
+                    && v.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || ("A"..."Z").contains($0) || $0 == "_" }
+                guard word else {
+                    throw UsageError(message: "prompt-pixels: --tool takes a short tool name of letters and underscores (Read, view_image)")
+                }
+                tool = v
+            default:
+                if a.hasPrefix("-") { throw UsageError(message: "prompt-pixels: unknown option \(a)") }
+                throw UsageError(message: "prompt-pixels reads the prompt on stdin and takes no paths: \(a)")
+            }
+            i += 1
+        }
+        var o = Options(command: .promptPixels(cwd: cwd, tool: tool))
+        o.session = session
+        o.noLedger = true   // it writes tickets, not ledger lines; the redeem writes the line
         return o
     }
 
@@ -189,14 +321,9 @@ public struct Options: Equatable {
             return Options(command: .allow(path: args[1]))
         }
         if args.first == "mask" { return try parseMask(Array(args.dropFirst())) }
+        if args.first == "prompt-pixels" { return try parsePromptPixels(Array(args.dropFirst())) }
         if args.first == "redact" { return try parseRedact(Array(args.dropFirst())) }
-        if args.first == "--note-passthrough" {
-            // Only a fixed set of reasons, never a path, so the ledger cannot collect file names.
-            guard args.count == 2, LedgerEntry.passthroughReasons.contains(args[1]) else {
-                throw UsageError(message: "--note-passthrough takes one of: " + LedgerEntry.passthroughReasons.joined(separator: ", "))
-            }
-            return Options(command: .notePassthrough(reason: args[1]))
-        }
+        if args.first == "--note-passthrough" { return try parseNotePassthrough(Array(args.dropFirst())) }
 
         var o = Options(command: .files([]))
         var positional: [String] = []
@@ -270,8 +397,8 @@ public struct Options: Equatable {
             case "--session":   let v = try value(a); o.session = v.isEmpty ? nil : v  // empty is unset
             case "--via":
                 let v = try value(a)
-                // Only the four ways a run can be asked for; anything else (including empty) is
-                // a typo, not a fifth source, so it is a usage error rather than an unknown value
+                // Only the ways a run can be asked for (LedgerEntry.viaValues); anything else
+                // (including empty) is a typo, not a new source, so it is a usage error rather than an unknown value
                 // on the ledger line.
                 guard LedgerEntry.viaValues.contains(v) else {
                     throw UsageError(message: "--via takes " + LedgerEntry.viaValues.joined(separator: ", ") + ": \(v)")
@@ -279,6 +406,7 @@ public struct Options: Equatable {
                 o.via = v
             case "--pages":     o.pages = try parsePages(try value(a))
             case "--text":      text = try value(a)
+            case "--cost-of":   o.costOf = try value(a)
             case "--video":     video = try value(a)
             case "--clipboard": clipboard = true
             case "--clipboard-out": o.clipboardOut = true
@@ -322,6 +450,13 @@ public struct Options: Equatable {
             throw UsageError(message: "files cannot be combined with \(m): \(positional.joined(separator: " "))")
         }
 
+        // --cost-of prices the file a --text run's text came from; every other mode reads (or
+        // reports) its own input, so the flag would be silently dropped there. Checked before the
+        // --list-rules and --clipboard returns below, which would otherwise drop it too.
+        if o.costOf != nil {
+            if ledger { throw UsageError(message: "--cost-of cannot be combined with --ledger") }
+            if text == nil { throw UsageError(message: "--cost-of needs --text") }
+        }
         if listRules {
             // Report a clash instead of dropping the other flag (the rule for modes above).
             let other: [(Bool, String)] = [(ledger, "--ledger"), (text != nil, "--text"), (video != nil, "--video"),
@@ -376,30 +511,58 @@ public struct Options: Equatable {
 }
 
 /// Which built-in rules a run switched off, for the weakened-run marks: one stderr line, a
-/// `rules` key in --json and `rules_off` on the ledger line (plan 4.4).
+/// `rules` key in --json and `rules_off` on the ledger line (plan 4.4). Also any top-level key
+/// the default rules file ignored (CHE-486): `ignored_keys` in --json and `rules_ignored_keys` on
+/// the ledger line, both counts, so no text from the file reaches either.
 public struct RulesMark: Equatable {
     public let preset: String
     /// Built-in names, in catalog order.
     public let disabled: [String]
     /// Built-in names still on but catching less, each with the reason ("no MICR cue").
     public let partial: [String: String]
-    public init(preset: String, disabled: [String], partial: [String: String] = [:]) {
-        self.preset = preset; self.disabled = disabled; self.partial = partial
+    /// Unknown top-level keys the default rules file ignored, sorted (RuleSelection.ignoredKeys).
+    public let ignoredKeys: [String]
+    public init(preset: String, disabled: [String], partial: [String: String] = [:], ignoredKeys: [String] = []) {
+        self.preset = preset; self.disabled = disabled; self.partial = partial; self.ignoredKeys = ignoredKeys
     }
 
-    /// The --json `rules` value. `partial` appears only when a rule is partial.
+    /// The --json `rules` value. `partial` appears only when a rule is partial, `ignored_keys`
+    /// (how many keys, never their text: under --all-rules this JSON goes to an agent) only when
+    /// a key was ignored.
     var json: [String: Any] {
         var j: [String: Any] = ["preset": preset, "disabled": disabled]
         if !partial.isEmpty { j["partial"] = partial }
+        if !ignoredKeys.isEmpty { j["ignored_keys"] = ignoredKeys.count }
         return j
     }
 
-    /// The stderr line.
+    /// The stderr line. The built-in part appears only when a rule is off, so a run with only an
+    /// ignored key does not claim "0 built-in rules are off". The key part starts "custom rules may
+    /// be missing", never "rules file" or "rule ": the Read hook reads a line starting with those
+    /// as a broken rules file (cheapshot-read.sh, failed()). Keys print with every non-ASCII or
+    /// control scalar escaped, so no line or paragraph separator can split the notice.
     var notice: String {
+        var parts: [String] = []
         let n = disabled.count
-        var line = "cheapshot: \(n) built-in rule\(n == 1 ? " is" : "s are") off (preset \(preset))"
-        for name in partial.keys.sorted() { line += "; \(name) is partial (\(partial[name]!))" }
-        return line + "\n"
+        if n > 0 {
+            var line = "\(n) built-in rule\(n == 1 ? " is" : "s are") off (preset \(preset))"
+            for name in partial.keys.sorted() { line += "; \(name) is partial (\(partial[name]!))" }
+            parts.append(line)
+        }
+        if !ignoredKeys.isEmpty {
+            let one = ignoredKeys.count == 1
+            let keys = ignoredKeys.map { "\"" + $0.unicodeScalars.map { $0.escaped(asASCII: true) }.joined() + "\"" }
+                .joined(separator: ", ")
+            parts.append("custom rules may be missing: rules file key\(one ? "" : "s") \(keys) \(one ? "was" : "were") ignored, so nothing under \(one ? "it" : "them") is loaded")
+        }
+        return "cheapshot: " + parts.joined(separator: "; ") + "\n"
+    }
+
+    /// Puts the mark on a ledger line: `rules_off` when a built-in rule was off, and
+    /// `rules_ignored_keys` when a key was ignored. Counts only, so no file text reaches the ledger.
+    func stamp(_ entry: inout LedgerEntry) {
+        if !disabled.isEmpty { entry.rulesOff = disabled.count }
+        if !ignoredKeys.isEmpty { entry.rulesIgnoredKeys = ignoredKeys.count }
     }
 }
 

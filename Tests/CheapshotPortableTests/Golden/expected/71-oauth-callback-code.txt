@@ -1,0 +1,4 @@
+http://localhost:8080/callback?code=[SECRET]&state=s12345
+https://app.example.com/oauth/callback?code=[SECRET]
+https://example.com/error?code=404
+https://shop.example.com/cart?code=SUMMER2026

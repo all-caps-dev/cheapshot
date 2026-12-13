@@ -959,8 +959,8 @@ public enum Masker {
     /// alone (what the run would have seen without CHE-726) or against `seen + alsoSeen`, so
     /// those lines only ever add refusals (Fable final review: in the share check a line a later
     /// read brings back raises both counts, which alone could trust a read main refused). The
-    /// `.first` callers in `mask` use `sets` only (a refused first read can still drop an unread
-    /// box, a known limit older than CHE-209).
+    /// `.first` callers in `mask` paint `refused` too (CHE-728): at that site only the all-empty
+    /// rule refuses, so a refused first read holds nothing but unread boxes (CHE-71).
     static func confirmedPasses(_ image: CGImage, ocr: OCRSource, kind: PassKind, site: ReadSite, seen: [CGRect],
                                 alsoSeen: [CGRect] = [], painted: [CGRect], rerunLeft: inout Bool,
                                 refusal: String) throws -> (sets: [PassSet], refused: [PassSet]) {
@@ -984,6 +984,14 @@ public enum Masker {
         throw Failure(message: refusal, kind: .unconfirmed)
     }
 
+    /// `base` plus each of a refused read's boxes that no box of `base` covers (CHE-726, CHE-728),
+    /// so a refused box never makes `dedupe` drop a box of the read the round trusted (Fable final
+    /// review of #257). A non-finite box is never covered (CHE-353; Neon N1-1 on CHE-728):
+    /// `covered`'s size guard passes NaN, so without the check it was dropped beside any box.
+    static func withRefused(_ base: [MaskBox], _ refused: [MaskBox]) -> [MaskBox] {
+        base + refused.filter { r in nonFinite(r.rect) || !base.contains { covered(r.rect, by: $0.rect) } }
+    }
+
     /// Every box a pass set holds, for CHE-64's `seen`.
     static func bboxes(_ sets: [PassSet]) -> [CGRect] {
         sets.flatMap { $0.layout.map(\.bbox) + $0.plain.flatMap { $0.map(\.bbox) } }
@@ -995,7 +1003,9 @@ public enum Masker {
     /// back all blank while unpainted text was seen (the first read included, against the checked
     /// read's lines), or a re-read that brings back under half of the distinct unpainted lines,
     /// is re-run once per call, then refused (CHE-64, CHE-209). When the re-run of a re-read is
-    /// trusted, the round still paints what the refused read found (CHE-726).
+    /// trusted, the round still paints what the refused read found (CHE-726), and so does the
+    /// first read of the original and phase 2's first banded read (CHE-728). The blank gate is
+    /// still held to the trusted read's boxes alone, so a refused read never opens it.
     ///
     /// CHE-133: on an image taller than one band this runs in two phases. Phase 1 is main's own
     /// loop: main's unbanded passes only, from main's unbanded page, with main's floor read, so it
@@ -1024,15 +1034,21 @@ public enum Masker {
         // fence lines as the text the read path redacts (a faint line in the warm passes can
         // reorder them).
         var rerunLeft = true
-        let firstSets = try confirmedPasses(image, ocr: ocr, kind: .main, site: .first, seen: mainShown.map(\.bbox), painted: [],
-                                            rerunLeft: &rerunLeft, refusal: blankFirstReadRefusal).sets
-        let firstBoxes = union(firstSets, textOutput: mainShown, redactor: redactor, minConfidence: minConfidence)
+        let (firstSets, firstRefused) = try confirmedPasses(image, ocr: ocr, kind: .main, site: .first, seen: mainShown.map(\.bbox),
+                                                            painted: [], rerunLeft: &rerunLeft, refusal: blankFirstReadRefusal)
+        let trustedBoxes = union(firstSets, textOutput: mainShown, redactor: redactor, minConfidence: minConfidence)
         // The blank gate on both pages: the checked one, and main's (the same page with no bands).
+        // It reads the trusted read's boxes only (CHE-728): a refused read's boxes only ever add
+        // paint, never let through an image the gate refused.
         let mainStatus: OCR.Status = mainShown.isEmpty ? .empty : .ok
-        if refusesBlank(screenshotLike: checked.screenshotLike, retried: checked.retried, status: checked.status, boxes: firstBoxes)
-            || refusesBlank(screenshotLike: checked.screenshotLike, retried: checked.retried, status: mainStatus, boxes: firstBoxes) {
+        if refusesBlank(screenshotLike: checked.screenshotLike, retried: checked.retried, status: checked.status, boxes: trustedBoxes)
+            || refusesBlank(screenshotLike: checked.screenshotLike, retried: checked.retried, status: mainStatus, boxes: trustedBoxes) {
             throw Failure(message: blankRefusal, kind: .unconfirmed)
         }
+        // CHE-728: a refused first read's boxes are painted too, as `settle` paints a refused
+        // re-read's (CHE-726). Only the all-empty rule refuses here, so they are unread boxes
+        // (CHE-71) the trusted re-run missed.
+        let firstBoxes = withRefused(trustedBoxes, union(firstRefused, textOutput: [], redactor: redactor, minConfidence: minConfidence))
         // CHE-133 (plan 2R): a read that leaves too much of the fast probe's text unread is
         // refused whatever the boxes: the unread rows were never flagged, so they would show.
         if checked.thin { throw Failure(message: thinRefusal, kind: .unconfirmed) }
@@ -1052,8 +1068,9 @@ public enum Masker {
 
         // CHE-64: every line any read has seen (the first page, then each round's passes).
         var seen = mainShown.map(\.bbox) + bboxes(firstSets)
-        // CHE-726: lines only a refused re-read saw; later reads are held to them too.
-        var refusedSeen: [CGRect] = []
+        // CHE-726: lines only a refused read saw; later reads are held to them too. CHE-728: a
+        // refused first read's boxes start it.
+        var refusedSeen: [CGRect] = bboxes(firstRefused)
         let one = try settle(image, boxes: firstBoxes, seen: &seen, refusedSeen: &refusedSeen, kind: .main, rerunLeft: &rerunLeft, ocr: ocr,
                              redactor: redactor, minConfidence: minConfidence,
                              floor: { try banded ? ocr.mainFloor($0, minConfidence) : ocr.floor($0, minConfidence) },
@@ -1062,14 +1079,17 @@ public enum Masker {
 
         // Phase 2: the banded passes and the banded page, read on the original as main's set was.
         seen += checked.lines.map(\.bbox)
-        let bandSets = try confirmedPasses(image, ocr: ocr, kind: .banded, site: .first, seen: checked.lines.map(\.bbox), painted: [],
-                                           rerunLeft: &rerunLeft, refusal: blankFirstReadRefusal).sets
+        let (bandSets, bandRefused) = try confirmedPasses(image, ocr: ocr, kind: .banded, site: .first, seen: checked.lines.map(\.bbox),
+                                                          painted: [], rerunLeft: &rerunLeft, refusal: blankFirstReadRefusal)
         seen += bboxes(bandSets)
+        refusedSeen += bboxes(bandRefused)
         let onePainted = one.boxes.map { painted($0.rect, width: image.width, height: image.height) }
         // Clipped to the image as phase 1's paint is (CHE-351), so a line Vision boxed from just
         // left of the image is not added a second time.
         let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
-        let added = union(bandSets, textOutput: checked.lines, redactor: redactor, minConfidence: minConfidence)
+        // CHE-728: a refused first banded read's boxes are added too, as in phase 1.
+        let added = withRefused(union(bandSets, textOutput: checked.lines, redactor: redactor, minConfidence: minConfidence),
+                                union(bandRefused, textOutput: [], redactor: redactor, minConfidence: minConfidence))
             // A non-finite box is never covered (CHE-353): `covered`'s size guard passes NaN.
             .filter { b in nonFinite(b.rect) || !coveredByPaint(clipped(b.rect, to: bounds), painted: onePainted) }
         // Main's page of each masked copy is read in the floor round too, as phase 1 read it.
@@ -1110,7 +1130,7 @@ public enum Masker {
                 let base = extra.isEmpty ? read : dedupe(read + extra)
                 // A refused read's box is added only where no box of this read covers it, so
                 // it never makes `dedupe` drop one of this read's boxes (Fable final review).
-                return (base + refusedBoxes.filter { r in !base.contains { covered(r.rect, by: $0.rect) } })
+                return withRefused(base, refusedBoxes)
                     // Clipped to the image as the paint is (CHE-351): a box that starts past the
                     // edge is otherwise never covered, so it is painted again every round until
                     // `maxRounds` refuses. A non-finite box is never covered (CHE-353): `covered`'s

@@ -117,4 +117,17 @@ final class VideoTranscriberTests: XCTestCase {
         XCTAssertEqual(VideoTranscriber.stamp(1e300), "--:--")
         XCTAssertEqual(VideoTranscriber.stamp(3725), "62:05")
     }
+
+    /// CHE-816: a frame whose OCR read a key and its value as two boxes on one row. The frame's
+    /// text is redacted with the row pass, so the value does not reach the transcript.
+    func testRowSplitSecretInAFrameIsRedacted() async throws {
+        let pw = "hunter" + "2xyz"
+        let ocr: VideoTranscriber.OCRFunction = { _, _ in
+            [RenderedLine(n: 1, text: "password:", bbox: CGRect(x: 10, y: 40, width: 90, height: 16), confidence: 1, fenced: false),
+             RenderedLine(n: 2, text: pw, bbox: CGRect(x: 110, y: 41, width: 100, height: 16), confidence: 1, fenced: false)]
+        }
+        let t = try await VideoTranscriber(source: Blank(), ocr: ocr).transcribe(URL(fileURLWithPath: "/x.mp4"), maxFrames: 10)
+        XCTAssertEqual(t.segments.map(\.text), ["password:\n[SECRET]"])
+        XCTAssertEqual(t.redactions.counts, ["SECRET": 1])
+    }
 }

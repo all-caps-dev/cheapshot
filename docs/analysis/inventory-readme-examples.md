@@ -65,7 +65,7 @@ the README text but not written into a command line.
 | 16 | README.md:73 | prose: `--json` reports the lane per page; `--force-ocr`; `--pages` on a non-PDF is a usage error | `--json`, `--force-ocr`, `--pages` | Options.swift:252, Options.swift:255, Options.swift:280 |
 | 17 | README.md:78 | `cheapshot --ledger` | `--ledger` | Options.swift:256 |
 | 18 | README.md:79 | `cheapshot --ledger --by-mode` | `--ledger`, `--by-mode`; prose `--by-session` | Options.swift:256, Options.swift:258; Options.swift:259 |
-| 19 | README.md:83 | prose: `--session <id>`, `--via read_hook\|prompt_hook\|mcp\|cli`, `--ledger --json` | `--session`, `--via`, `--ledger`, `--json` | Options.swift:270, Options.swift:271, Options.swift:256, Options.swift:252 |
+| 19 | README.md:83 | prose: `--session <id>`, `--via read_hook\|prompt_hook\|mcp\|cli` (`\|auto_ocr` since 2026-12-10), `--ledger --json` | `--session`, `--via`, `--ledger`, `--json` | Options.swift:270, Options.swift:271, Options.swift:256, Options.swift:252 |
 | 20 | README.md:84 | prose: `--by-mode` combines with `--json` and `--days` | `--by-mode`, `--json`, `--days` | Options.swift:258, Options.swift:252, Options.swift:260 |
 
 Non-`cheapshot` commands, listed so the inventory covers every fenced or inline command in

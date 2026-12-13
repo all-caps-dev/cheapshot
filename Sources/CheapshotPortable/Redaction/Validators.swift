@@ -1,7 +1,8 @@
 import Foundation
 
 public enum Validators {
-    /// Luhn check so CARD only fires on a real card number.
+    /// Luhn check on 13 to 19 digits. Pure checksum helper; ``paymentCard(_:)`` layers card
+    /// network IIN/length validation on top of it so non-card numeric IDs and timestamps stay clear.
     public static func luhn(_ s: String) -> Bool {
         let digits = s.compactMap { $0.wholeNumberValue }
         guard digits.count >= 13, digits.count <= 19 else { return false }
@@ -10,6 +11,25 @@ public enum Validators {
             if i % 2 == 1 { let x = d * 2; sum += x > 9 ? x - 9 : x } else { sum += d }
         }
         return sum % 10 == 0
+    }
+
+    /// Payment card validator (CHE-809): the Luhn checksum, and for an unspaced run a leading
+    /// digit some card network uses. Epoch timestamps, snowflakes and AliExpress `100500...` item
+    /// IDs start with `1`, and no card network issues 13, 14, 16, 17, 18 or 19 digit numbers that
+    /// start with `0` or `1` (UATP's 15 digit `1` numbers are kept), so those unspaced runs stay
+    /// clear. Every other Luhn-valid run, and every grouped number (`4111 1111 1111 1111`), is a
+    /// card, as before: no IIN table to fall out of date, so no real card that passed Luhn is
+    /// dropped. Digits are read the way ``luhn(_:)`` reads them (fullwidth and other scripts too).
+    public static func paymentCard(_ s: String) -> Bool {
+        guard luhn(s) else { return false }
+        if s.contains(" ") || s.contains("-") { return true }
+        let d = s.compactMap { $0.wholeNumberValue }
+        guard let first = d.first else { return false }
+        switch first {
+        case 0: return false
+        case 1: return d.count == 15
+        default: return true
+        }
     }
 
     /// ABA routing numbers carry a checksum; validating it keeps ROUTING from eating every 9-digit number.

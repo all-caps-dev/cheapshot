@@ -7,8 +7,8 @@ import PDFKit
 /// Pins the three `PDFSource.textLines` edges left untested by `PDFSourceTests` (CHE-701):
 /// G7, the attributed string length disagreeing with the page string so nothing is fenced;
 /// G8, a whitespace-only line being skipped; G9, a line the page cannot select: through real
-/// PDFKit it gets an empty selection and a null box, and when `selection(for:)` returns nil the
-/// box stays `.zero`. No source file changes: these are tests only.
+/// PDFKit it gets an empty selection whose null bounds are reported as a `.zero` box (CHE-732),
+/// and when `selection(for:)` returns nil the box stays `.zero`.
 final class PDFTextLinesEdgeTests: XCTestCase {
     var tmp: URL!
     override func setUpWithError() throws {
@@ -74,14 +74,10 @@ final class PDFTextLinesEdgeTests: XCTestCase {
 
     /// G9: a line past the end of the page text cannot be selected. PDFKit does not return nil
     /// for such a range: it returns an empty `PDFSelection` whose bounds are non-finite, so the
-    /// nil branch at `PDFSource.swift:220` is not reached this way. What comes out is a null box
-    /// (infinite origin, zero width and height; `Runner.jsonBBox` folds a non-finite box to
-    /// `[0, 0, 0, 0]`), and the line is still reported. Records what PDFKit returned so a
-    /// behaviour change shows up as a failure, not a silent pass.
-    ///
-    /// Known bug, found in CHE-701: `PDFSource.swift:220-222` copies `CGRect.null` through without
-    /// checking it. When that is fixed, flip the `isNull` assertion below to `== .zero`; do not
-    /// revert the fix to make this test pass.
+    /// nil-selection branch of `PDFSource.textLines` is not reached this way. Those bounds are `CGRect.null`
+    /// (infinite origin, zero width and height); `textLines` guards them (CHE-732), so the line is
+    /// still reported with a `.zero` box. Records what PDFKit returned so a behaviour change shows
+    /// up as a failure, not a silent pass.
     func testTextLinesKeepsAnEmptyBBoxForALineOffThePage() throws {
         let url = try makeMenloPDF(["def main():", "return 1"])
         let doc = try XCTUnwrap(PDFDocument(url: url))
@@ -96,11 +92,11 @@ final class PDFTextLinesEdgeTests: XCTestCase {
         let selection = page.selection(for: NSRange(location: extraStart, length: 15))
         XCTAssertNotNil(selection, "PDFKit now returns nil for a range past the page text, so the .zero branch ran")
         XCTAssertTrue(selection?.bounds(for: page).isNull ?? false, "the empty selection's bounds are CGRect.null")
-        // Known bug, pinned as it is: see the doc comment. Flip to `== .zero` when it is fixed.
-        XCTAssertTrue(last.bbox.isNull, "the null bounds pass through as a null box: \(last.bbox)")
+        // The null bounds are guarded in the source and reported as `.zero`.
+        XCTAssertEqual(last.bbox, .zero, "a null selection box is reported as .zero: \(last.bbox)")
     }
 
-    /// G9, the nil branch at `PDFSource.swift:220`: when the page gives no selection for a line,
+    /// G9, the nil-selection branch of `PDFSource.textLines`: when the page gives no selection for a line,
     /// the line is still reported and its box stays `.zero`.
     func testTextLinesKeepsAZeroBBoxWhenThereIsNoSelection() {
         let lines = PDFSource.textLines(NoSelectionPage(), string: "def main():\nreturn 1",

@@ -1,0 +1,4 @@
+http://localhost:8080/callback?code=a1b2c3d4⟦⟧e5f67890abcd&state=s12345
+https://app.example.com/oauth/callback?code=4%2F0AfJohXn⟦⟧8s9d8f7g6h5j
+https://example.com/error?code=404
+https://shop.example.com/cart?code=SUMMER2026

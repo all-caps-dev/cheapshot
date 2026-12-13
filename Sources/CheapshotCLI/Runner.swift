@@ -20,8 +20,17 @@ public enum CLI {
             return runLedger(json: json, migrate: migrate, days: days, byMode: byMode, bySession: bySession, io: io)
         case .allow(let path): return runAllow(path: path, io: io)
         case .notePassthrough(let reason):
+            // Keep this 0 (CHE-436): exit 2 from the note path must mean only a usage error, which
+            // writes nothing. The Read hook's note() resends the note without --session on exit 2,
+            // so a 2 after record() would count one pass-through twice.
             record(.passthrough(reason: reason), opts, io)
             return 0
+        // #pixels (PR 2). Neither loads the rules here: a redeem masks nothing, and
+        // prompt-pixels loads them itself only when it has an image to mask, so a broken rules
+        // file still gets its JSON answer (PromptPixels.swift).
+        case .redeem(let path): return PromptPixels.redeem(path: path, opts, io: io)
+        case .promptPixels(let cwd, let tool):
+            return PromptPixels.run(cwd: cwd, tool: tool, session: opts.session, io: io)
         default: break
         }
 
@@ -39,7 +48,8 @@ public enum CLI {
         }
 
         switch opts.command {
-        case .help, .version, .ledger, .allow, .notePassthrough, .listRules: preconditionFailure("handled above")
+        case .help, .version, .ledger, .allow, .notePassthrough, .listRules, .redeem, .promptPixels:
+            preconditionFailure("handled above")
         case .mask(let path, let out): return runMask(opts, path: path, out: out, redactor: redactor ?? Redactor(), io: io)
         case .text(let path): return runText(opts, path: path, redactor: redactor, io: io)
         case .video(let path): return await runVideo(opts, path: path, redactor: redactor, io: io)
@@ -85,14 +95,15 @@ public enum CLI {
     ///
     /// Rules file v2 (NOV-156): when the file or --preset switches any built-in rule off, this
     /// prints one stderr line and returns a ``RulesMark`` that the run puts in --json and the
-    /// ledger. A run with every built-in on prints and returns nothing extra, so its output is
-    /// byte-identical to before.
+    /// ledger. A default rules file with an unknown top-level key (a misspelt `rules`) is marked
+    /// the same way (CHE-486). A run with every built-in on and no ignored key prints and returns
+    /// nothing extra, so its output is byte-identical to before.
     static func makeRedactor(_ opts: Options, _ io: CLIIO) throws -> (Redactor?, RulesMark?) {
         guard opts.redact else { return (nil, nil) }
         let selection = try ruleSelection(opts, io)
-        guard selection.isWeakened else { return (Redactor(selection: selection), nil) }
+        guard selection.needsMark else { return (Redactor(selection: selection), nil) }
         let mark = RulesMark(preset: selection.preset, disabled: selection.disabled,
-                             partial: selection.partialByName)
+                             partial: selection.partialByName, ignoredKeys: selection.ignoredKeys)
         io.err(mark.notice)
         return (Redactor(selection: selection), mark)
     }
@@ -109,6 +120,8 @@ public enum CLI {
     static func togglePolicy(_ opts: Options) -> RuleTogglePolicy {
         if opts.allRules { return .allRules }
         if case .mask = opts.command { return .allRules }
+        // prompt-pixels makes the same masked copies for an agent, so the same rule applies.
+        if case .promptPixels = opts.command { return .allRules }
         return defaultTogglePolicy
     }
 
@@ -224,7 +237,7 @@ public enum CLI {
         catch { io.err("cheapshot: \(error)\n"); return false }
     }
 
-    /// `rules` is the run's ``RulesMark``: present only when a built-in rule was off.
+    /// `rules` is the run's ``RulesMark``: present only when a built-in rule was off or a rules file key was ignored.
     static func payload(_ results: [[String: Any]], imageTokens: Int, textTokens: Int, rules: RulesMark? = nil) -> [String: Any] {
         var p: [String: Any] = ["version": cheapshotVersion, "results": results, "image_tokens": imageTokens, "text_tokens": textTokens]
         if let rules = rules { p["rules"] = rules.json }
@@ -251,7 +264,7 @@ public enum CLI {
         guard !opts.noLedger else { return }
         // #290 item 4: a raw run is visible in the ledger.
         var entry = Pipeline.ledgerEntry(entry, redacted: opts.redact)
-        if let mark = opts.rulesMark { entry.rulesOff = mark.disabled.count }
+        if let mark = opts.rulesMark { mark.stamp(&entry) }
         // --session: the caller's opaque id, on every line this run writes. Empty counts as unset.
         if let id = opts.session, !id.isEmpty { entry.session = id }
         // --via: how the run was asked for, on every line this run writes (CS-89). Absent when unset.
@@ -298,6 +311,8 @@ public enum CLI {
                                         "text_tokens": s.textTokens, "saved": s.saved, "redactions": s.redactions,
                                         "percent": s.percent, "path": l.url.path,
                                         "raw_runs": s.rawRuns, "passthroughs": s.passthroughs,
+                                        // #pixels: masked copies whose pixels were sent, kept out of savings.
+                                        "masked_images": s.maskedImages,
                                         // CS-89: the prompt_hook share apart from real savings.
                                         "saved_real": s.savedReal, "saved_alongside": s.savedAlongside,
                                         // CHE-271: the rate over real lines only, for the status line and MCP.
@@ -525,52 +540,80 @@ public enum CLI {
         return dir.appendingPathComponent("\(safe)-\(tag)-\(f.string(from: Date()))-\(rand).png")
     }
 
+    /// Why a masked copy could not be made: the message `mask` prints after "cheapshot: ".
+    struct MaskFailure: Error, Equatable { let message: String }
+
+    /// The first half of `mask`, shared with `prompt-pixels`: the file checks, the decode and the
+    /// mask itself. Writes nothing, so a caller decides where the copy goes and what it unlocks.
+    static func computeMask(path: String, redactor: Redactor, minConfidence: Float) -> Result<MaskResult, MaskFailure> {
+        guard FileManager.default.fileExists(atPath: path) else { return .failure(MaskFailure(message: "no such file \(path)")) }
+        // A link is typed by what it points at (CHE-253's rule, shared with the read path), so
+        // `shot.png -> doc.pdf` is a PDF; the path's own `.pdf` name is refused too.
+        guard (path as NSString).pathExtension.lowercased() != "pdf", Pipeline.kind(ofPath: path) != .pdf else {
+            return .failure(MaskFailure(message: "mask works on images, not PDFs: \(path)"))
+        }
+        do {
+            // The read path's decode (CHE-65), so mask reads the pixels a plain read would.
+            guard let image = ImageLoader.decodeFile(path: path)?.image else {
+                return .failure(MaskFailure(message: "cannot read image \(path)"))
+            }
+            return .success(try maskForFile(image, redactor, minConfidence))
+        } catch { return .failure(MaskFailure(message: "\(error)")) }
+    }
+
+    /// The second half of `mask`, shared with `prompt-pixels`: writes the PNG `encode` returns to
+    /// `dest` (mode 0600, never over an existing file or through a symlink) and returns its
+    /// SHA-256. With `explicitOut` false, `dest` is in the default folder, which is checked and
+    /// swept first. It writes no allow entry and no ticket: each caller adds its own.
+    static func writeMaskedCopy(_ encode: () throws -> Data, to dest: URL, explicitOut: Bool) -> Result<String, MaskFailure> {
+        // CS-18: the default folder's stale copies go before a new one lands. Only that folder
+        // is ever swept; an explicit --out directory is the caller's, and is left alone.
+        // ensurePrivateDir first: a symlink planted at $TMPDIR/cheapshot-masked (or a folder
+        // another user owns) is refused, so the sweep can never list and delete files elsewhere.
+        let dir = dest.deletingLastPathComponent()
+        if !explicitOut {
+            // ensurePrivateDir makes only the last folder; a missing $TMPDIR is created first, as
+            // the old createDirectory(withIntermediateDirectories:) call did.
+            try? FileManager.default.createDirectory(at: dir.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if let why = ensurePrivateDir(dir) { return .failure(MaskFailure(message: why)) }
+            sweepStale(in: dir, olderThan: maskSweepAge)
+        }
+        do {
+            if explicitOut {
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
+                                                        attributes: [.posixPermissions: 0o700])
+            }
+            let png = try encode()
+            // writePrivateFile: mode 0600, O_EXCL refuses an existing file (the source, or
+            // anything already at --out) and O_NOFOLLOW a symlink, so nothing is overwritten.
+            if let why = writePrivateFile(png, to: dest) {
+                return .failure(MaskFailure(message: "cannot write \(dest.path): \(why)"))
+            }
+            return .success(SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined())
+        } catch { return .failure(MaskFailure(message: "cannot write \(dest.path): \(error.localizedDescription)")) }
+    }
+
     static func runMask(_ opts: Options, path: String, out: String?, redactor: Redactor, io: CLIIO) -> Int32 {
         func fail(_ message: String) -> Int32 {
             if opts.json { _ = emit(["version": cheapshotVersion, "file": path, "error": message], io) }
             io.err("cheapshot: \(message)\n")
             return 1
         }
-        guard FileManager.default.fileExists(atPath: path) else { return fail("no such file \(path)") }
-        guard (path as NSString).pathExtension.lowercased() != "pdf" else { return fail("mask works on images, not PDFs: \(path)") }
-
         let result: MaskResult
-        do {
-            // The read path's decode (CHE-65), so mask reads the pixels a plain read would.
-            guard let image = ImageLoader.decodeFile(path: path)?.image else { return fail("cannot read image \(path)") }
-            result = try maskForFile(image, redactor, opts.minConfidence)
-        } catch { return fail("\(error)") }
+        switch computeMask(path: path, redactor: redactor, minConfidence: opts.minConfidence) {
+        case .success(let r): result = r
+        case .failure(let f): return fail(f.message)
+        }
 
         let dest = out.map { URL(fileURLWithPath: absolutePath($0)) } ?? defaultMaskURL(for: path, io)
         guard dest.standardizedFileURL.path != URL(fileURLWithPath: absolutePath(path)).standardizedFileURL.path else {
             return fail("--out is the source image; mask never overwrites it")
         }
-        // CS-18: the default folder's stale copies go before a new one lands. Only that folder
-        // is ever swept; an explicit --out directory is the caller's, and is left alone.
-        // ensurePrivateDir first: a symlink planted at $TMPDIR/cheapshot-masked (or a folder
-        // another user owns) is refused, so the sweep can never list and delete files elsewhere.
-        let dir = dest.deletingLastPathComponent()
-        if out == nil {
-            // ensurePrivateDir makes only the last folder; a missing $TMPDIR is created first, as
-            // the old createDirectory(withIntermediateDirectories:) call did.
-            try? FileManager.default.createDirectory(at: dir.deletingLastPathComponent(), withIntermediateDirectories: true)
-            if let why = ensurePrivateDir(dir) { return fail(why) }
-            sweepStale(in: dir, olderThan: maskSweepAge)
-        }
         let digest: String
-        do {
-            if out != nil {
-                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
-                                                        attributes: [.posixPermissions: 0o700])
-            }
-            let png = try Masker.pngData(result.image)
-            // writePrivateFile: mode 0600, O_EXCL refuses an existing file (the source, or
-            // anything already at --out) and O_NOFOLLOW a symlink, so nothing is overwritten.
-            if let why = writePrivateFile(png, to: dest) {
-                return fail("cannot write \(dest.path): \(why)")
-            }
-            digest = SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined()
-        } catch { return fail("cannot write \(dest.path): \(error.localizedDescription)") }
+        switch writeMaskedCopy({ try Masker.pngData(result.image) }, to: dest, explicitOut: out != nil) {
+        case .success(let d): digest = d
+        case .failure(let f): return fail(f.message)
+        }
 
         // The same one-shot, five-minute entry `cheapshot allow` writes, for the masked copy only.
         // If the allow line cannot be written, remove the copy so no orphan is left behind, and
@@ -579,6 +622,7 @@ public enum CLI {
             try? FileManager.default.removeItem(at: dest)
             return fail("could not allow the masked copy; removed \(dest.path)")
         }
+        writeTerminalTicket(original: path, copy: dest.path, io: io)
 
         let redacted = result.boxes.filter { $0.reason == .redacted }.count
         let low = result.boxes.count - redacted
@@ -600,9 +644,34 @@ public enum CLI {
         return 0
     }
 
+    /// `#pixels` (PR 2): a person who runs `cheapshot mask` in a foreground terminal (the test
+    /// `allow` uses) gets a one-time ticket for the copy too, with no session, so a view hook can
+    /// show it once. An agent's shell is not a foreground terminal and gets none. Off with
+    /// CHEAPSHOT_NO_PIXELS=1. A ticket that cannot be written never fails the mask: stderr only.
+    static func writeTerminalTicket(original: String, copy: String, io: CLIIO) {
+        guard io.isInteractive, io.environment[PixelsPrompt.offSwitch] != "1" else { return }
+        do {
+            // The original as given: the store resolves it against the cwd with PixelsPaths, the
+            // same lexical way the #pixels prompt finder and the redeem do. absolutePath would
+            // run NSString.standardizingPath, which drops a leading /private, so a ticket for
+            // /private/tmp/x.png would never match a redeem of that same path.
+            try PixelsTicketStore(environment: io.environment, home: io.home)
+                .write(original: original, copy: copy)
+        } catch {
+            io.err("cheapshot: mask: no #pixels ticket was written (\(PromptPixels.describe(error))); the masked copy is still allowed\n")
+        }
+    }
+
     // MARK: - --text
 
     static func runText(_ opts: Options, path: String, redactor: Redactor?, io: CLIIO) -> Int32 {
+        // --pages prices a PDF's pages only: on any other cost file it is a usage error before
+        // anything is read, as for a file read (runImages). Without --cost-of, --text ignores
+        // --pages, as it always has.
+        if opts.pages != nil, let c = opts.costOf, Pipeline.kind(ofPath: c) != .pdf {
+            io.err("cheapshot: --pages applies to PDF input only, not \(c)\ntry: cheapshot --help\n")
+            return 2
+        }
         let raw: String
         if path == "-", let readData = io.readStdinData {
             // Stdin decodes like a file (CHE-357): UTF-16 with a mark no longer reads as "".
@@ -611,17 +680,27 @@ public enum CLI {
             guard let s = data.flatMap(Pipeline.decodeText) else {
                 if opts.json { _ = emit(payload([["file": path, "error": "cannot read"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark), io) }
                 io.err(data == nil ? "cheapshot: cannot read stdin\n"
-                                   : "cheapshot: cannot read stdin: not UTF-8, or UTF-16 with a byte order mark\n")
+                                   : "cheapshot: cannot read stdin: expected NUL-free UTF-8 or UTF-16 with a byte order mark\n")
                 return 1
             }
             raw = s
         } else if path == "-" {
-            raw = io.readStdin()
-        } else {
-            // A file decodes like the file lane's: UTF-8, or UTF-16 with a mark (CHE-255).
-            guard let data = FileManager.default.contents(atPath: path), let s = Pipeline.decodeText(data) else {
+            // An embedder's String reader gets the same NUL refusal as the byte reader (CHE-480).
+            let s = io.readStdin()
+            guard !s.unicodeScalars.contains("\u{0}") else {
                 if opts.json { _ = emit(payload([["file": path, "error": "cannot read"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark), io) }
-                io.err("cheapshot: cannot read \(path)\n")
+                io.err("cheapshot: cannot read stdin: expected NUL-free UTF-8 or UTF-16 with a byte order mark\n")
+                return 1
+            }
+            raw = s
+        } else {
+            // A file decodes like the file lane's: NUL-free UTF-8, or UTF-16 with a mark (CHE-255,
+            // CHE-480).
+            let data = FileManager.default.contents(atPath: path)
+            guard let s = data.flatMap(Pipeline.decodeText) else {
+                if opts.json { _ = emit(payload([["file": path, "error": "cannot read"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark), io) }
+                io.err(data == nil ? "cheapshot: cannot read \(path)\n"
+                                   : "cheapshot: cannot read \(path): expected NUL-free UTF-8 or UTF-16 with a byte order mark\n")
                 return 1
             }
             raw = s
@@ -631,14 +710,53 @@ public enum CLI {
         let markup = path == "-" ? nil : Pipeline.markupFormat(ofPath: path)
         let read = Pipeline.readText(raw, redaction: redaction(redactor), markup: markup)
         let (text, report, tt) = (read.text, read.report, read.textTokens)
+        // --cost-of: what the file the text came from would have cost as images, from its sizes
+        // alone (no render, no OCR). A cost that cannot be given never holds back the redacted
+        // text: the text is still printed, no ledger line is written, stderr says why, exit 3. Exit 1
+        // keeps meaning "no redacted text was printed", so a caller can branch on the code alone.
+        var cost: Pipeline.ImageCost? = nil
+        var costError: String? = nil
+        if let c = opts.costOf {
+            do { cost = try Pipeline.imageCost(ofPath: c, pages: opts.pages) }
+            catch { costError = "\(error)" }
+        }
+        // No text (empty or whitespace only: a pdftotext that failed, a scanned PDF's form
+        // feeds) is no saving, since the model got nothing to read, so no line is written and
+        // the run warns and exits 3 like any cost it cannot give, and neither --stats nor
+        // --json shows a saving for it. With --no-ledger no line was coming anyway, so an
+        // empty run there is a plain size query: it shows the cost and exits 0.
+        if cost != nil, costError == nil, !opts.noLedger,
+           text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            costError = "no text to set against it"
+        }
+        // Only a cost that stands is shown: image tokens beside a cost_error would read as a saving.
+        let it = costError == nil ? (cost?.imageTokens ?? 0) : 0
         if opts.json {
-            guard emit(payload([["file": path, "text": text, "redactions": report.counts,
-                                 "image_tokens": 0, "text_tokens": tt]], imageTokens: 0, textTokens: tt, rules: opts.rulesMark), io) else { return 1 }
+            var entry: [String: Any] = ["file": path, "text": text, "redactions": report.counts,
+                                        "image_tokens": it, "text_tokens": tt]
+            if let costError { entry["cost_error"] = costError }
+            guard emit(payload([entry], imageTokens: it, textTokens: tt, rules: opts.rulesMark), io) else { return 1 }
         } else {
             io.out(text + "\n")
         }
-        if opts.stats { io.err("cheapshot: \(report.total) redaction(s), \(tt) text tokens\n") }
-        return 0
+        if let c = opts.costOf, let costError {
+            io.err("cheapshot: warning: --cost-of \(c): \(costError); no ledger line written\n")
+        }
+        if let cost, costError == nil {
+            // The same numbers the --stats line below prints. text_tokens is Tokens.text of the
+            // exact redacted text printed above (about four characters per token, an estimate).
+            record(LedgerEntry(mode: cost.mode, inputs: 1, imageTokens: cost.imageTokens, textTokens: tt,
+                               redactions: report.total), opts, io)
+        }
+        if opts.stats {
+            io.err("cheapshot: \(report.total) redaction(s), \(tt) text tokens\n")
+            // The savings line a file read prints, so a caller parses one format for every run.
+            if let cost, costError == nil {
+                io.err(statsLine(inputs: 1, noun: cost.mode == "pdf" ? "pdf(s)" : "image(s)",
+                                 imageTokens: cost.imageTokens, textTokens: tt))
+            }
+        }
+        return costError == nil ? 0 : 3
     }
 
     // MARK: - images
@@ -803,12 +921,14 @@ public enum CLI {
     /// clipboard is untouched when it is not.
     static func runClipboard(_ opts: Options, redactor: Redactor, io: CLIIO) -> Int32 {
         let redaction = Pipeline.Redaction.redact(redactor)
+        /// False once a `--json` error envelope could not be emitted (CHE-733: no ledger line then).
+        var failureEmitted = true
         func fail(_ message: String, code: Int32 = 1, entry: [String: Any]? = nil) -> Int32 {
             if opts.json {
                 var r = entry ?? ["file": "clipboard"]
                 r["error"] = message
                 let it = r["image_tokens"] as? Int ?? 0, tt = r["text_tokens"] as? Int ?? 0
-                _ = emit(payload([r], imageTokens: it, textTokens: tt, rules: opts.rulesMark), io)
+                failureEmitted = emit(payload([r], imageTokens: it, textTokens: tt, rules: opts.rulesMark), io)
             }
             io.err("cheapshot: \(message)\n")
             return code
@@ -913,15 +1033,26 @@ public enum CLI {
             return fail("no image on the clipboard (clipboard text is never read; use: pbpaste | cheapshot --text -)")
         }
 
-        // A read happened, so it is recorded the way a file read records it, blank or not.
-        for e in Pipeline.ledgerEntries(pdfs: pdfs, images: images, redacted: true) { record(e, opts, io) }
+        // A read happened, so it is recorded the way a file read records it, blank or not. The
+        // lines are written only once the run's output is out: a --json emit that fails (CHE-733)
+        // must not leave a ledger line for a read no caller saw.
+        let ledgerLines = Pipeline.ledgerEntries(pdfs: pdfs, images: images, redacted: true)
+        func writeLedger() { for e in ledgerLines { record(e, opts, io) } }
+        /// A failure after the read: the read is still recorded, as before CHE-733. Only a
+        /// --json error envelope that cannot be emitted leaves no line.
+        func failAfterRead(_ message: String, code: Int32 = 1) -> Int32 {
+            let exit = fail(message, code: code, entry: entry)
+            if failureEmitted { writeLedger() }
+            return exit
+        }
         let it = pdfs.imageTokens + images.imageTokens, tt = pdfs.textTokens + images.textTokens
         if opts.stats {
             io.err(statsLine(inputs: 1, noun: pdfs.inputs > 0 ? "pdf(s)" : "image(s)", imageTokens: it, textTokens: tt))
         }
         // Stricter than a file read (plan 4.3): blank text is a failed run, not an empty success,
-        // and the clipboard is left exactly as it was (mutation C4).
-        if let b = blank { return fail(b.message, code: b.code, entry: entry) }
+        // and the clipboard is left exactly as it was (mutation C4). The read is still recorded,
+        // blank or not, once the failure is reported.
+        if let b = blank { return failAfterRead(b.message, code: b.code) }
 
         var entryOut = entry
         if opts.clipboardOut {
@@ -934,7 +1065,7 @@ public enum CLI {
                 // and its error is never printed: for a copied file it could name the path.
                 let pixels: CGImage
                 do { pixels = try source() }
-                catch { return fail("could not load the clipboard image again to mask it; clipboard left untouched", entry: entry) }
+                catch { return failAfterRead("could not load the clipboard image again to mask it; clipboard left untouched") }
                 // Masker errors describe the pixels, never a path (it is handed a CGImage).
                 let masked: MaskResult
                 do { masked = try maskForClipboard(pixels, redactor, opts.minConfidence) }
@@ -942,14 +1073,14 @@ public enum CLI {
                     // The blank-screenshot gate or the max-rounds refusal: OCR could not prove the
                     // copy safe, often a cold start, so exit 3 (try again). Masker's own refusal
                     // text points at `allow`, which has no clipboard twin, so it is not repeated.
-                    return fail("could not confirm a safe masked copy (OCR read blank, perhaps a cold start, or risky text kept showing after masking); clipboard left untouched", code: 3, entry: entry)
+                    return failAfterRead("could not confirm a safe masked copy (OCR read blank, perhaps a cold start, or risky text kept showing after masking); clipboard left untouched", code: 3)
                 } catch {
                     // A canvas, render or OCR error: not a cold start, so a retry is not promised
                     // (exit 1). The error is safe to print: it describes pixels or Vision, never a path.
-                    return fail("could not make the masked copy (\(error)); clipboard left untouched", entry: entry)
+                    return failAfterRead("could not make the masked copy (\(error)); clipboard left untouched")
                 }
                 do { payload = .png(try Masker.pngData(masked.image)) }
-                catch { return fail("could not encode the masked copy; clipboard left untouched", entry: entry) }
+                catch { return failAfterRead("could not encode the masked copy; clipboard left untouched") }
                 entryOut["clipboard_out"] = "image"
             } else {
                 // Only redacted text: `text` came out of the redactor (C1: never the raw read).
@@ -962,25 +1093,31 @@ public enum CLI {
             var json: String? = nil
             if opts.json {
                 do { json = try Output.json(CLI.payload([entryOut], imageTokens: it, textTokens: tt, rules: opts.rulesMark)) }
-                catch { return fail("could not build the --json result (\(error)); clipboard left untouched", entry: entry) }
+                // failAfterRead, like every other failure after the read: the read is recorded only
+                // when the error envelope reached the caller (today that envelope fails too).
+                catch { return failAfterRead("could not build the --json result (\(error)); clipboard left untouched") }
             }
             guard clip.changeCount == startCount else {
-                return fail("clipboard changed during the read; left untouched", entry: entry)
+                return failAfterRead("clipboard changed during the read; left untouched")
             }
             // replace clears first, so a failed write has already removed the original: say so.
             guard clip.replace(with: payload) else {
-                return fail("could not write the clipboard; it is now empty and the original is gone (copy it again)", entry: entry)
+                return failAfterRead("could not write the clipboard; it is now empty and the original is gone (copy it again)")
             }
             let what = entryOut["clipboard_out"] as? String == "image" ? "the masked image" : "the redacted text"
             io.err("cheapshot: the clipboard now holds \(what) only (clipboard history and Universal Clipboard may still hold the original)\n")
-            // Printing a built string cannot fail, so the exit is 0 from here on.
+            // Printing a built string cannot fail, so the exit is 0 from here on, and the ledger
+            // line goes down only once the output is out (CHE-733).
             io.out(json ?? (text + "\n"))
+            writeLedger()
             return 0
         }
         if opts.json {
             guard emit(payload([entryOut], imageTokens: it, textTokens: tt, rules: opts.rulesMark), io) else { return 1 }
+            writeLedger()
         } else {
             io.out(text + "\n")
+            writeLedger()
         }
         return 0
     }

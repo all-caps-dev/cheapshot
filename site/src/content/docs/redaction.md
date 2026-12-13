@@ -42,13 +42,13 @@ fails, and one only fires when an account cue sits nearby.
 | `URL_CREDS` | the `user:password` part of a URL; scheme and host stay | none | `postgres://[URL_CREDS]@db:5432/app` |
 | `BEARER` | `Bearer` followed by 16 or more token characters | none | `Authorization: Bearer abcdef0123456789abcdef` |
 | `BASIC_AUTH` | `Basic` plus base64 that decodes to `user:password` | decodes, needs a colon | `Authorization: Basic YWxhZGRpbjpvcGVuc2VzYW1l` |
-| `SECRET` | the value after `password=`, `api_key:`, `client_secret =`, `X-API-Key:` and similar | drops placeholders and code | `DB_PASSWORD=[SECRET]` |
+| `SECRET` | the value after `password=`, `api_key:`, `client_secret =`, `X-API-Key:`, OAuth callback `code=` in URLs, and similar | drops placeholders and code | `DB_PASSWORD=[SECRET]` |
 | `EMAIL` | addresses; a scale suffix like `@2x.png` is not one | none | `user ryan@example.com` |
 | `SSN` | US social security numbers, with the invalid prefixes excluded | none | `SSN 123-45-6789` |
 | `PRODUCT_KEY` | Windows and Office keys: five groups of five from the product-key alphabet | none | `VK7JG-NPHTM-C97JM-9MPGT-3V66T` |
 | `IBAN` | international bank account numbers, spaced or not; a number or currency code after one is left out | ISO 13616 mod-97 | `DE89 3704 0044 0532 0130 00` |
 | `ROUTING` | a 9 digit ABA number | ABA checksum | `routing 021000021` |
-| `CARD` | 13 to 19 digits | Luhn | `card 4111 1111 1111 1111` |
+| `CARD` | 13 to 19 digits, outside product IDs in URL paths | Luhn; unspaced runs starting 0, or 1 unless 15 digits, are skipped | `card 4111 1111 1111 1111` |
 | `BANK_ACCT` | 8 to 17 digits after an account cue or a redacted routing number | none | `acct 12345678` |
 | `PHONE` | US phone formats, and `+` international numbers with 8 to 15 digits | international: 8 to 15 digits, a separator, not a date | `(415) 555-0132`, `+44 7911 123456` |
 | `TOKEN` | opaque mixed case runs of 20 characters or more | looks like a secret | `dGhpcyBpcyBhIHNlY3JldCB0b2tlbiBub2JvZHkgc2hvdWxkIHNlZQ==` |
@@ -63,7 +63,7 @@ survives untouched.
 
 `SECRET` only fires after a credential keyword (`password`, `passwd`, `pwd`,
 `secret`, `token`, `credential`, `api_key`, `access_key`, `client_key`,
-`session_id` and similar) followed by `=`, `:`, `=>` or `:=`. Since CHE-245 a
+`session_id` and similar) followed by `=`, `:`, `=>` or `:=`. A
 key that is or ends in `session` or `sid` counts too, alone or with a short
 `_`, `-` or `.` suffix (`session_cookie`), with no Cookie header around it:
 `{"session": ...}`, `sid=...`, `PHPSESSID=...`, `connect.sid: ...`. The Wi-Fi
@@ -85,15 +85,34 @@ survives. A password that merely starts with `$` or `#`, or holds a bracket, is
 still caught. Keys that name a count or a kind are not cues: `input_tokens`,
 `max_tokens`, `token_count`, `token_type`, `pass_rate`. A number is a secret only
 after a password key, so `password=483920` goes and `token_limit: 100000` stays. This is also how hex-only secrets are caught: a hex string after
-`client_secret =` goes, a bare commit SHA or sha256 stays.
+`client_secret =` goes, a bare commit SHA or sha256 stays. OAuth authorization
+codes (`?code=...`, `&code=...`, `#code=...`) in URLs are also masked as `SECRET`
+when the URL is on a loopback host (`localhost`, `127.0.0.1`, `[::1]`), carries
+an OAuth path segment (`/callback`, `/oauth`, `/auth`, `/login`, `/redirect` and
+similar), or has an OAuth sibling parameter (`state=`, `scope=`, `iss=`,
+`session_state=`, `client_id=` and similar); `auth_code`, `authorization_code`
+and `oauth_code` are cues everywhere, while HTTP status codes (`?code=404`) and
+promo codes on unrelated URLs stay untouched.
 
-Since 0.6.5, an empty pair no longer stops the Cookie check. In
-`Cookie: foo=; sid=<value>` the first pair has no value, and every later value
-used to be left in the clear. An empty or `""` value is now read and kept, and
-the check goes on to the next pair.
+`CARD` checks the Luhn checksum. An unspaced run that starts with `0`, or with
+`1` unless it is 15 digits long, is left alone: epoch timestamps, snowflakes and
+many item IDs start that way, and no card network issues such numbers. An
+unspaced run in the path of an `http(s)` URL, a scheme-less web URL or a request
+path is also left alone when the path segment right before it names a shop
+product (`/item/4000123456789017`, `/item/4000123456789017.html`, `/products/`,
+`/dp/`), before any `?` or `#`, and nothing in
+the host, the path or the 32 characters before the URL names a card or a payment
+(`card`, `pay`, `checkout`, `charge`, `billing` and similar). Grouped card
+numbers, query and fragment values, chat and media paths (`/messages/`,
+`/photos/`, with or without `.html`), `file://` paths and bare card numbers, `4111111111111111.html`
+included, are still masked.
+
+An empty pair does not stop the Cookie check. In `Cookie: foo=; sid=<value>`
+the first pair has no value; an empty or `""` value is read and kept, and the
+check goes on to the next pair.
 
 `OPENAI_KEY` skips an `sk-` run made of short lowercase words, because that is
-usually a CSS class (`.sk-cube-grid-container-wrapper`). Since 0.6.5, such a run
+usually a CSS class (`.sk-cube-grid-container-wrapper`). Such a run
 is redacted when a key word comes right before it, which is how a LiteLLM-style
 proxy key reads: `Your key sk-my-super-secret-litellm-key`, `token sk-...`,
 `` api_key: `sk-...` ``, `OPENAI_KEY_DEV=sk-...`. It is labelled `OPENAI_KEY`, or
@@ -113,10 +132,27 @@ than `\s+` for exactly this reason. A rule that could cross a newline redacted a
 joined document differently from the lines it was joined from, which changed the
 line count in the `--json` line array and left the token in the clear there.
 
-A custom rule can span lines. Since 0.6.5 it also matches across a code fence
-line: the text output puts a ```` ``` ```` line after a monospaced run, so a
-pattern such as `creds-begin\n[0-9a-f]{20}` used to miss when the fence fell
-between its lines. Each line such a hit covers becomes `[NAME]` and the fence
+OCR often reads one row as two boxes, such as `password:` and its value, so the
+text output also reads each row's boxes joined with a space and writes any hit
+back into them, keeping the line count. The joined row is read only with the
+rules that need a key word in front of the value: `SECRET`, `BEARER`,
+`BASIC_AUTH`, `OPENAI_KEY`, and `BANK_ACCT` when the row holds a word such as
+`account`. Shape rules (phone, card, routing, email, IP) and custom rules still
+match one box at a time, so a row of table cells prints as it did. When a hit
+takes the space between two boxes, its token prints in both and counts once.
+
+Known limits: a key column beside a value column three or more rows tall is read
+as two columns, not as rows; a fence line ends a row, so a monospaced key beside
+an unfenced value is still read as two lines; a box split inside one word is not
+rejoined; a shape cut across two boxes (a phone number, an IPv6 address split at
+`::`) is not joined; and a custom rule hit that takes a line break turns the row
+reading off for the stretch it sits in (that PDF page, or the lines between two
+fences).
+
+A custom rule can span lines. It also matches across a code fence line: the
+text output puts a ```` ``` ```` line after a monospaced run, and a pattern
+such as `creds-begin\n[0-9a-f]{20}` still matches when the fence falls between
+its lines. Each line such a hit covers becomes `[NAME]` and the fence
 lines stay, so the line count does not change, and `cheapshot mask` paints the
 hit too.
 
@@ -138,13 +174,13 @@ a code fence cheapshot adds or a PDF page break, or keys on a fence line, every
 line of that image or PDF keeps its number, box and confidence and shows
 `[REDACTED]` as the text; `text` and the counts are not affected.
 
-The Claude Code hook and the MCP server never pass `--rules`. From 0.6.0 they
-read `$CHEAPSHOT_RULES`, else `rules.json` next to the ledger; see
+The Claude Code hook and the MCP server never pass `--rules`, so the binary
+reads `$CHEAPSHOT_RULES`, else `rules.json` next to the ledger; see
 [Custom rules in Claude Code](/cheapshot/claude-code/#custom-rules).
 
 ## Rules file version 2
 
-Since 0.6.5 the rules file (`--rules`, `$CHEAPSHOT_RULES`, or `rules.json` next
+The rules file (`--rules`, `$CHEAPSHOT_RULES`, or `rules.json` next
 to the ledger) can also be a version 2 object. It switches built-in rules off
 as well as adding your own:
 
@@ -191,19 +227,11 @@ miss. If your custom rules matter, name the file with `$CHEAPSHOT_RULES` so a
 mistake stops the run. An unknown `--preset` exits 2 either way. Rule names match in plain ASCII only, so a
 lookalike such as `ſecret` names nothing.
 
-The Claude Code Read hook (plugin 0.1.4) and cheapshot-mcp 0.1.4 or later pass
-`--all-rules` on every read, and `cheapshot mask` always runs every built-in
-rule, so through those a preset or switch never thins out what an agent sees.
-cheapshot-mcp 0.1.3 does not pass it, so its tools apply a preset or switch.
-That includes the MCP tools bundled with plugin 0.1.3 and older, which pin
-cheapshot-mcp 0.1.3; plugin 0.1.4 pins 0.1.4. Switches also apply to your
-own CLI runs and `--clipboard`.
-
-:::caution
-Binaries older than 0.6.5 do not read the object form. A 0.6.0 binary warns
-and drops the whole default file, custom rules included. Upgrade before you
-switch `rules.json` to version 2.
-:::
+The Claude Code Read hook and cheapshot-mcp pass `--all-rules` on every read,
+and `cheapshot mask` always runs every built-in rule, so through those a preset
+or switch never thins out what an agent sees. Switches also apply to your own
+CLI runs, `--clipboard` and `cheapshot redact`. `redact` does not take
+`--preset` or `--all-rules` yet; both exit 2.
 
 ## Text with no OCR
 
@@ -214,7 +242,11 @@ input:
 cat notes.txt | cheapshot --text -
 ```
 
-Same rules, same output, no image work at all.
+Same rules, same output, no image work at all. Inline
+`data:image/...;base64,...` URIs (such as embedded pictures in Markdown or HTML)
+are stripped to `[IMAGE]` before redaction so megabytes of base64 never crowd
+out real text or trigger false-positive `[TOKEN]` hits; `--raw` keeps the input
+verbatim.
 
 ## What redaction does not promise
 

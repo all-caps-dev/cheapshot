@@ -89,7 +89,7 @@ Field meanings and presence rules:
 | `passthrough_reason` | string, one of `allow`, `passthrough_env`, `error`, `over_cap`, `no_text` | only on a `mode: "passthrough"` line | `Sources/CheapshotPortable/Ledger/Ledger.swift:17-19`, `Sources/CheapshotPortable/Ledger/Ledger.swift:37`, `Sources/CheapshotPortable/Ledger/Ledger.swift:62-64` |
 | `rules_off` | integer | only when built-in rules were switched off | `Sources/CheapshotPortable/Ledger/Ledger.swift:20-22`, set at `Sources/CheapshotCLI/Runner.swift:247` and `Sources/CheapshotCLI/RedactCommand.swift:191` |
 | `session` | opaque string, caller-supplied | only when `--session` was non-empty | `Sources/CheapshotPortable/Ledger/Ledger.swift:23-28`, `Sources/CheapshotPortable/Ledger/Ledger.swift:57` |
-| `via` | string, one of `read_hook`, `prompt_hook`, `mcp`, `cli` (the CLI rejects anything else) | only when `--via` was set | `Sources/CheapshotPortable/Ledger/Ledger.swift:29-32`, `Sources/CheapshotPortable/Ledger/Ledger.swift:40`, `Sources/CheapshotPortable/Ledger/Ledger.swift:58`, `Sources/CheapshotCLI/Options.swift:276-277` |
+| `via` | string, one of `read_hook`, `prompt_hook`, `mcp`, `cli`, `auto_ocr` (the CLI rejects anything else; `auto_ocr` added 2026-12-10) | only when `--via` was set | `Sources/CheapshotPortable/Ledger/Ledger.swift:29-32`, `Sources/CheapshotPortable/Ledger/Ledger.swift:40`, `Sources/CheapshotPortable/Ledger/Ledger.swift:58`, `Sources/CheapshotCLI/Options.swift:276-277` |
 
 Modes seen in the tree: `image` and `pdf` (`Sources/CheapshotCore/Pipeline/Pipeline.swift:850-853`),
 `video` (`Sources/CheapshotCLI/Runner.swift:1025`), `redact` (`Sources/CheapshotCLI/RedactCommand.swift:186`),

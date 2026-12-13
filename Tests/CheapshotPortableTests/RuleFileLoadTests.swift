@@ -68,4 +68,65 @@ final class RuleFileLoadTests: XCTestCase {
             XCTAssertEqual(warnings, [], "strict=\(strict): a valid file is silent")
         }
     }
+
+    // MARK: - CHE-486: an ignored top-level key is recorded, so the run can be marked
+
+    /// The default file (not strict) records each unknown top-level key it ignored, sorted, so a
+    /// misspelt `rules` ("Rules", "rule") is visible past the warning. The warning text is unchanged.
+    func testLenientLoadRecordsIgnoredKeys() throws {
+        let url = try write("typo.json", #"{"version": 2, "rule": [], "Rules": [{"name": "acme", "pattern": "acme-[0-9]{6}"}]}"#)
+        var warnings: [String] = []
+        let c = try RuleFile.loadContents(url, strict: false) { warnings.append($0) }
+        XCTAssertEqual(c.ignoredKeys, ["Rules", "rule"])
+        XCTAssertEqual(c.customRules.count, 0, "the custom rules under the misspelt key are not loaded")
+        XCTAssertEqual(warnings.count, 2)
+    }
+
+    /// A key with a newline or U+2028 in it is escaped in the warning, so it cannot split stderr.
+    func testIgnoredKeyWarningIsOneLine() throws {
+        let url = try write("split.json", #"{"version": 2, "x\ncheapshot: rule y\u2028z": []}"#)
+        var warnings: [String] = []
+        let c = try RuleFile.loadContents(url, strict: false) { warnings.append($0) }
+        XCTAssertEqual(c.ignoredKeys, ["x\ncheapshot: rule y\u{2028}z"])
+        XCTAssertEqual(warnings.count, 1)
+        XCTAssertFalse(warnings[0].contains("\n"), warnings[0])
+        XCTAssertFalse(warnings[0].contains("\u{2028}"), warnings[0])
+        XCTAssertTrue(warnings[0].contains(#"x\ncheapshot: rule y\u{2028}z"#), warnings[0])
+    }
+
+    /// A named file (strict) still throws on the same file, so it never gets as far as recording.
+    func testStrictLoadStillThrowsOnUnknownKey() throws {
+        let url = try write("typo.json", #"{"version": 2, "Rules": []}"#)
+        XCTAssertThrowsError(try RuleFile.loadContents(url, strict: true) { _ in }) { error in
+            XCTAssertTrue("\(error)".hasPrefix("rules file: unknown top-level key \"Rules\""), "\(error)")
+        }
+    }
+
+    /// A version 1 array and a clean version 2 object record no ignored key.
+    func testCleanFilesRecordNoIgnoredKeys() throws {
+        for (name, body) in [("v1.json", #"[{"name":"ticket","pattern":"\\bINT-\\d{6}\\b"}]"#), ("v2.json", v2JSON)] {
+            let c = try RuleFile.loadContents(write(name, body), strict: false) { XCTFail("\(name) warned: \($0)") }
+            XCTAssertEqual(c.ignoredKeys, [], name)
+        }
+    }
+
+    /// The ignored keys reach the selection under every policy: an --all-rules or `mask` run loses
+    /// the custom rules under a misspelt key just as an honouring run does. `isWeakened` keeps its
+    /// meaning (a built-in rule is off); `needsMark` is the either-or the CLI marks on.
+    func testIgnoredKeysSurviveEveryPolicy() throws {
+        let url = try write("typo.json", #"{"version": 2, "Rules": [], "preset": "secrets-only"}"#)
+        let c = try RuleFile.loadContents(url, strict: false) { _ in }
+        for policy: RuleTogglePolicy in [.honour, .allRules, .locked([.credentials])] {
+            let s = try RuleSelection.resolve(c, policy: policy)
+            XCTAssertEqual(s.ignoredKeys, ["Rules"], "\(policy)")
+            XCTAssertTrue(s.needsMark, "\(policy)")
+        }
+        let all = try RuleSelection.resolve(c, policy: .allRules)
+        XCTAssertFalse(all.isWeakened, "--all-rules still turns every built-in on")
+
+        let clean = try RuleSelection.resolve(RuleFileContents(version: 2, customRules: []))
+        XCTAssertEqual(clean.ignoredKeys, [])
+        XCTAssertFalse(clean.needsMark)
+        XCTAssertFalse(RuleSelection.everything.needsMark)
+    }
 }

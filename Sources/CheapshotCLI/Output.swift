@@ -19,6 +19,8 @@ public enum Output {
           cheapshot --cleanshot [n]
           cheapshot --video <file.mp4>
           cheapshot --text <file|->        redact text instead of an image (- is stdin)
+          cheapshot --text <file|-> --cost-of <image|pdf>  and write one ledger line pricing the
+                                           file the text came from
           cheapshot --clipboard            read the one file copied in Finder, else the image on the clipboard,
                                            always redacted. Never reads clipboard text: use
                                            pbpaste | cheapshot --text - for that. macOS only
@@ -46,6 +48,17 @@ public enum Output {
           cheapshot warm                   load Vision's models by reading a built-in image, for the
                                            Claude Code plugin's warm-up hook. Takes no arguments,
                                            prints nothing, writes no ledger line; exit 3 if it fails
+          cheapshot prompt-pixels [--cwd <dir>] [--session <id>] [--tool <name>]  plumbing for the
+                                           plugin's #pixels prompt hook: reads the prompt on stdin,
+                                           masks each image it names after #pixels (at most 4, 40
+                                           seconds in all) and prints one JSON line. Each masked copy
+                                           gets a one-time ticket; nothing is allowed raw.
+                                           CHEAPSHOT_NO_PIXELS=1 turns #pixels off
+          cheapshot mask --redeem <path> [--via <how>] [--session <id>]  plumbing for the plugin's
+                                           view hooks: use the ticket for <path> once, print its
+                                           masked copy's path and write one passthrough ledger line;
+                                           exit 1 with no ticket. A terminal `cheapshot mask` writes
+                                           a ticket too
 
         OPTIONS
           --raw             do not redact (redaction is ON by default)
@@ -65,6 +78,10 @@ public enum Output {
                             (with --json: as JSON). When any built-in rule is off, a run says so on
                             stderr, in a "rules" key in --json and as rules_off in the ledger
           --pages <N|N-M>   PDF page range, default all
+          --cost-of <file>  with --text: the image or PDF the text came from. Writes one ledger
+                            line priced from its pixel sizes (no render, no OCR; --pages applies);
+                            text tokens are the 4-chars-per-token estimate. If the file cannot be
+                            priced, the text still prints, stderr warns, no line, exit 3
           --force-ocr       OCR every PDF page, even one whose text layer checks out
           --scene <f>       video scene-change threshold, default 0.25
           --frames-at <list>  with --video: read these times instead of scene detection
@@ -83,8 +100,10 @@ public enum Output {
           --session <id>    tag this run's ledger line with an opaque caller id, so a later
                             tool can attribute the saving to whoever asked for it
           --via <how>       with a run: record how it was asked for on the ledger line, one of
-                            read_hook, prompt_hook, mcp or cli. prompt_hook marks text added
-                            beside a pasted image, reported apart from real savings
+                            read_hook, prompt_hook, mcp, cli or auto_ocr. prompt_hook marks text
+                            added beside a pasted image, reported apart from real savings;
+                            auto_ocr marks a prompt hook that read a file named by path, whose
+                            pixels never went to the model, so it counts as real savings
           --no-ledger       do not record this run
           --no-text-files   send text names (.txt, .json, ...) to the image decoder; the MCP
                             server passes it, so its tool reads images and PDFs only
@@ -113,6 +132,8 @@ public enum Output {
         EXIT CODES
           0 ok   1 an input failed   2 usage error
           3 redact: a copy was refused (nothing written for it)
+          3 --text --cost-of: the text printed, but no ledger line (the file or the text
+            could not be priced); 1 means no text was printed
           3 with --clipboard: the read was retried and still came back blank (a cold-start OCR
             failure is likely; try again), or --clipboard-out could not prove a safe masked copy
             (a blank screenshot, where a retry may work, or the mask kept finding new text)

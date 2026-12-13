@@ -22,7 +22,7 @@ final class LedgerContractPinTests: XCTestCase {
     // Item 6: the exact list `--via` validates against (Options.swift). Mirrors
     // testPassthroughReasonsArePinned so an added value fails here instead of widening `--via`.
     func testViaValuesArePinned() {
-        XCTAssertEqual(LedgerEntry.viaValues, ["read_hook", "prompt_hook", "mcp", "cli"])
+        XCTAssertEqual(LedgerEntry.viaValues, ["read_hook", "prompt_hook", "mcp", "cli", "auto_ocr"])
     }
 
     // Item 7: the selector itself. A wrong default would send Windows users to the macOS rule,

@@ -9,12 +9,12 @@ description: What you need, then install with Homebrew, ask your agent, or build
   Intel is best-effort since Homebrew moved x86_64 to Tier 3 in September 2026.
 - Nothing else for screenshots and PDFs. OCR is Apple's Vision framework, already
   on the machine. No account, no API key, no network.
-- `ffmpeg` on the PATH for `--video` (`brew install ffmpeg`).
+- `ffmpeg` for `--video` (`brew install ffmpeg`; cheapshot looks on the PATH, then in the usual install folders).
 - Node 22 or later for the MCP server, which runs through `npx`. The Claude Code
   plugin needs it too, since the plugin bundles that server.
-- `jq` on the PATH for the Claude Code hook (`brew install jq`). Without it the
-  hook denies image Reads until you install it, and PDFs reach the agent as they
-  are.
+- `jq` on the PATH for the Claude Code hook. Homebrew installs it with
+  cheapshot; from source, run `brew install jq`. Without it the hook denies
+  image Reads until you install it, and PDFs reach the agent as they are.
 - Xcode, only if you build from source.
 
 ## Install with Homebrew
@@ -35,7 +35,7 @@ Install cheapshot on this Mac. If Homebrew is missing, stop and tell me.
 
 Run: brew install all-caps-dev/tap/cheapshot
 
-If you are Claude Code, make sure jq is installed (brew install jq), then run:
+If you are Claude Code, run:
 claude plugin marketplace add all-caps-dev/cheapshot
 claude plugin install cheapshot@all-caps-dev
 
@@ -67,4 +67,4 @@ notarizes it with a profile you made once with
 `make install` rebuilds. Set `CHEAPSHOT_SIGN_IDENTITY` to the full certificate name
 or its SHA-1 to sign with another team's identity.
 
-`make test` runs the suite. `--video` needs `ffmpeg` on the PATH (`brew install ffmpeg`); everything else is Apple frameworks only.
+`make test` runs the suite. `--video` needs `ffmpeg` (`brew install ffmpeg`); everything else is Apple frameworks only.

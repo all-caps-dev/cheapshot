@@ -3,8 +3,9 @@ title: Ledger
 description: Where the ledger lives, the shape of one line, and how to total, export, or migrate it.
 ---
 
-Every run appends one JSON line to a ledger file, so the savings add up across
-every screenshot, PDF and recording you ever read.
+Every image, PDF, video and `cheapshot redact` run appends one JSON line to a
+ledger file, so the savings add up across every screenshot, PDF and recording
+you ever read. `--text` runs and `cheapshot mask` add none.
 
 ## Where it lives
 
@@ -18,35 +19,126 @@ If `$CHEAPSHOT_HOME` is set and not empty, the file is
 {"image_tokens":1550,"inputs":1,"mode":"image","redactions":10,"saved":1496,"text_tokens":54,"ts":"2026-09-08T01:05:35Z"}
 ```
 
-`mode` is `image`, `pdf`, or `video` for a run (and `passthrough`, below). A run that mixes PDFs
+`mode` is `image`, `pdf`, or `video` for a run, `redact` for a `cheapshot redact`
+run (zero tokens, `inputs` is the number of copies written), and `passthrough`
+(below). A run that mixes PDFs
 and screenshots writes one line per kind. They are kept apart because the PDF
 number is an estimate of what reading the pages as images would have cost, not a
 measured saving, and mixing the two would quietly inflate the total.
 
-`redactions` is the number of hits for the run, across every rule. 0.6.0 adds
-24 built-in rule entries (see [Redaction](/cheapshot/redaction/)), so the same
-screenshot can count more redactions than it did under 0.5.x.
+`redactions` is the number of hits for the run, across every rule. A new
+built-in rule (see [Redaction](/cheapshot/redaction/)) can raise it for the
+same screenshot.
 
 A run with redaction off (`--raw`) adds `"raw":true`. A redacted run has no
 `raw` key, so old and new redacted lines look the same.
 
-Since 0.6.5, a run with any built-in rule switched off by the
+A run with any built-in rule switched off by the
 [rules file or `--preset`](/cheapshot/redaction/#rules-file-version-2) adds
 `rules_off`, the number of built-in rules that were off. A run with every
 built-in rule on has no `rules_off` key.
 
-Since 0.6.0 the Claude Code hook also writes a zero-token line each time it lets
+A run whose default `rules.json` had an unknown top-level key, such as a
+misspelt `rules` that drops every custom rule, adds `rules_ignored_keys`, the
+number of keys that were ignored. It is a count, never the key names, and
+`--json` carries the same count as `ignored_keys` in its `rules` key. A run
+with no ignored key has no `rules_ignored_keys` key.
+
+The Claude Code hook also writes a zero-token line each time it lets
 the pixels through, with `mode` set to `passthrough` and a reason, never a path:
 
 ```json
 {"image_tokens":0,"inputs":1,"mode":"passthrough","passthrough_reason":"allow","redactions":0,"saved":0,"text_tokens":0,"ts":"2026-11-20T00:00:00Z"}
 ```
 
-`passthrough_reason` is one of `allow`, `passthrough_env`, `error`, `over_cap`
-or `no_text`. These lines stay out of the savings and the `--by-mode` split.
+`passthrough_reason` is one of `allow`, `passthrough_env`, `error`, `over_cap`,
+`no_text` or `masked`. `masked` means the model was shown a masked copy of an
+image (`#pixels`): the pixels it saw are that copy's, with risky text painted
+over, not the original's. These lines stay out of the savings and the
+`--by-mode` and `--by-session` splits.
 `--ledger` counts them as `passthroughs`, counts raw runs as `raw runs`, and
-prints both only when they are not zero; `--json` always carries `raw_runs` and
+prints both when either is not zero; `--json` always carries `raw_runs` and
 `passthroughs`.
+
+The masked lines are also counted on their own. `--ledger` adds a
+`masked images` row when there is at least one, and `--json` always
+carries `masked_images` (0 when there is none). They are counted inside
+`passthroughs` too, and add nothing to `saved`, `saved_real`,
+`saved_alongside`, either percent, `runs` or the token totals: a masked view
+sends pixels, so it saves nothing.
+
+```
+  raw runs       0
+  passthroughs   3
+  masked images  2  (pixels sent, not in saved)
+```
+
+The hook writes a pass-through line with `--note-passthrough`, which is
+plumbing for hooks and not in `--help`:
+
+```bash
+cheapshot --note-passthrough <reason> [--via <how>] [--session <id>]
+```
+
+The reason comes first; any other reason is a usage error (exit 2), and so is
+anything after it except `--via` and `--session` (an unknown flag says
+`unknown option`). The reason and `--via` come from fixed lists, so neither can
+carry a path. `--via` takes the same values as on a run (see
+[below](#how-the-run-was-asked-for---via)). `--session` is the same opaque id
+as on a run (see [by session](#splitting-the-total-by-session-and-by-model)):
+free text the caller is trusted to supply, so never pass a path there. Each
+adds its key to the line, as on a run. Both are optional, so a hook that calls
+`cheapshot --note-passthrough allow` as before writes the same line as before.
+A binary from before `masked` refuses it with the five-reason message, and one
+from before the flags refuses `--via` and `--session` after the reason; both
+exit 2 and write nothing.
+The Claude Code plugin's Read hook passes `--session` with its session id on
+every pass-through line, and sends the note again with the reason alone when the
+binary refuses the flag (exit 2).
+
+## Text with a known source (`--cost-of`)
+
+`cheapshot --text` redacts text that is already text, so it writes no ledger line. When that
+text came out of an image or a PDF some faster way (`pdftotext`, say), `--cost-of <file>` names
+the file, and the run writes one line for it:
+
+```bash
+pdftotext report.pdf - | cheapshot --text - --cost-of report.pdf --via auto_ocr
+```
+
+- **PDF** (`mode` `pdf`, `inputs` 1): `image_tokens` is the sum over every page of what that page
+  costs as an image at the size a PDF read renders it (2x the media box, quarter-turned pages
+  swapped). `--pages N|N-M` prices only those pages. No page is rendered or OCR'd, so a
+  97-page file is priced in a fraction of a second, not minutes (the whole
+  `pdftotext | cheapshot --text - --cost-of` pipe took about 0.6 s on one).
+- **Image** (`mode` `image`, `inputs` 1): `image_tokens` is what the image costs at its upright
+  pixel size, read from the file's metadata.
+- `text_tokens` is the estimate every run uses, about four characters per token, of the exact
+  redacted text the run printed; `redactions` is that text's hit count. Both are counted on
+  this machine; nothing leaves it.
+
+The cost file's type comes from its name, as for a file read: a `.pdf` is a PDF, an image type
+is an image, a text name (a `.md`) is refused, and any other name (no type, a `.docx`) is
+offered to the image decoder, as a file read offers it, and refused when the decoder finds no
+image size. `--stats` adds the savings line a file read prints
+(`cheapshot: 1 pdf(s)  245701 image tokens -> 111327 text tokens  (saved 134374, 54%)`) after the
+usual `--text` line, from the same numbers; `--json` puts the cost in `image_tokens`.
+`--no-ledger`, `--via`, `--session`, `--raw` and a rules file that switches rules off mark the
+line as they do any other.
+
+Empty text (a `pdftotext` that failed, a scanned PDF that gave only form feeds) is not a saving:
+the text is printed, no ledger line is written, no saving is shown (`--stats` prints no
+savings line, `--json` gives `image_tokens` 0), and the run warns and exits 3 as below; with
+`--no-ledger` an empty run only reports the cost (`--stats`, `--json`) and exits 0.
+
+A cost file that is missing, not a regular file, not an image or PDF, or that a PDF read would
+refuse (locked, a `--pages` range outside it, a page with an invalid media box) never holds back
+the text: the redacted text is still printed, no ledger line is written, stderr carries one
+`cheapshot: warning: --cost-of <file>: ...` line, `--json` adds `cost_error`, and the run exits 3.
+Exit 1 still means no redacted text was printed (stdin or the text file could not be read), so a
+hook can branch on the code alone.
+`--cost-of` without `--text`, or with `--ledger`, is a usage error (exit 2), as is `--pages`
+with a cost file that is not a PDF.
 
 ## Reading it
 
@@ -89,6 +181,11 @@ about cost.
 alongside the flat totals, one object per mode with the same keys plus `mode`. The
 key is absent without the flag, so an existing parser sees no change. The rows
 always reconcile with the flat totals in the same payload.
+
+The binary writes only the modes `image`, `pdf`, `video` and `redact`. A mode it did
+not write (a hand-edited line) prints the way a session id does: control and format
+characters as `?`, and quoted when it reads `TOTAL` or holds a non-ASCII character, so
+it stays on its own row. The JSON `mode` is verbatim.
 
 `--by-mode` without `--ledger` is a usage error (exit 2).
 
@@ -153,13 +250,15 @@ cheapshot --via cli shot.png
 | `prompt_hook` | a hook that adds text beside an image pasted into a prompt |
 | `mcp` | cheapshot-mcp, on every `cheapshot_ocr` and `cheapshot_video` read |
 | `cli` | a person, or a script that wants its runs told apart |
+| `auto_ocr` | a prompt hook that read a file the prompt names by path, so the file's pixels never went to the model |
 
 Any other value, or none after the flag, is a usage error (exit 2). `--via` is refused with
 `--ledger` and `--list-rules`, which write no line. A run without it writes no `via` key, so
 every older line still decodes and reads as unknown.
 
 `prompt_hook` is kept apart because the pixels of a pasted image have already gone to the
-model; the text beside them saves nothing. `--ledger --json` therefore carries the split:
+model; the text beside them saves nothing. `auto_ocr` is not: the hook read a file named in the
+prompt instead of sending it, so its line counts as a real saving, like `read_hook`. `--ledger --json` therefore carries the split:
 
 - `saved_real`: `saved` over every line not marked `prompt_hook`, unknown included.
 - `saved_alongside`: `saved` over the `prompt_hook` lines. The two add up to `saved`.

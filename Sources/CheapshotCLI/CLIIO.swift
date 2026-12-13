@@ -11,11 +11,16 @@ public struct CLIIO {
     /// both on a value, set `readStdin` first and `readStdinData` after, or the raw reader is dropped.
     public var readStdin: () -> String { didSet { readStdinData = nil } }
     /// Raw stdin bytes for `--text -` (CHE-357). When set, the runner decodes them the way it
-    /// decodes a file (UTF-8, or UTF-16 with a byte order mark) and fails on bytes neither
-    /// accepts, instead of `readStdin`'s UTF-8-only read, which turned UTF-16 into "". It throws
+    /// decodes a file (NUL-free UTF-8, or UTF-16 with a byte order mark) and fails on bytes neither
+    /// accepts, instead of `readStdin`'s UTF-8-only read, which turned marked UTF-16 into "". A `readStdin`
+    /// String holding a NUL is refused too (CHE-480). It throws
     /// on a read error (closed stdin, a directory on stdin), which the runner reports like
     /// undecodable bytes. Defaults to nil so existing tests and embedders keep handing in a String.
     public var readStdinData: (() throws -> Data)?
+    /// At most the given number of stdin bytes, for `prompt-pixels`, which must not read an
+    /// unbounded prompt into memory. nil means the runner falls back to `readStdinData`, then
+    /// `readStdin`, and checks the size after (tests and embedders hand in a String).
+    public var readStdinPrefix: ((Int) throws -> Data)?
     public var environment: [String: String]
     public var home: String
     /// True when stdin and stdout are both a terminal and this process is in that terminal's
@@ -42,9 +47,11 @@ public struct CLIIO {
                 readStdin: @escaping () -> String, environment: [String: String], home: String,
                 isInteractive: Bool = false, clipboard: ClipboardSource? = nil,
                 readStdinData: (() throws -> Data)? = nil,
-                tryOut: ((String) -> Bool)? = nil, tryErr: ((String) -> Bool)? = nil) {
+                tryOut: ((String) -> Bool)? = nil, tryErr: ((String) -> Bool)? = nil,
+                readStdinPrefix: ((Int) throws -> Data)? = nil) {
         self.out = out; self.err = err; self.readStdin = readStdin; self.environment = environment; self.home = home
         self.readStdinData = readStdinData
+        self.readStdinPrefix = readStdinPrefix
         self.isInteractive = isInteractive
         self.clipboard = clipboard
         self.tryOut = tryOut
@@ -97,7 +104,17 @@ public struct CLIIO {
               // Objective-C exception and aborts the process.
               readStdinData: { try FileHandle.standardInput.readToEnd() ?? Data() },
               tryOut: descriptorWriter(STDOUT_FILENO),
-              tryErr: descriptorWriter(STDERR_FILENO))
+              tryErr: descriptorWriter(STDERR_FILENO),
+              readStdinPrefix: { limit in
+                  // read(upToCount:) returns nil or empty at end of input.
+                  var data = Data()
+                  while data.count < limit,
+                        let chunk = try FileHandle.standardInput.read(upToCount: min(64 * 1024, limit - data.count)),
+                        !chunk.isEmpty {
+                      data.append(chunk)
+                  }
+                  return data
+              })
     }
 
     /// The general pasteboard on macOS, nil elsewhere. Building the wrapper reads nothing:

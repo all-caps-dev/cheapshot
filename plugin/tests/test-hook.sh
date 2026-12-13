@@ -135,7 +135,7 @@ denied "binary without --via, --all-rules or --session"
 tail -n 1 "$FAKE_LOG" | grep -qx -- '--json --stats /tmp/shot.png' && pass "all three unknown flags dropped" || fail "all three unknown flags dropped: $(cat "$FAKE_LOG")"
 # Any other refusal of --via (a usage error, not "unknown option") is a failed run: denied, no retry.
 fresh
-o=$(input /tmp/shot.png | FAKE_EXIT=2 FAKE_STDERR='cheapshot: --via takes read_hook, prompt_hook, mcp, cli: read_hook' run_hook 2>/dev/null)
+o=$(input /tmp/shot.png | FAKE_EXIT=2 FAKE_STDERR='cheapshot: --via takes read_hook, prompt_hook, mcp, cli, auto_ocr: read_hook' run_hook 2>/dev/null)
 denied "--via refused another way"
 [ "$(grep -c -- '--json --stats' "$FAKE_LOG")" = 1 ] && pass "--via refused another way: not retried without it" || fail "--via refused another way: not retried without it: $(cat "$FAKE_LOG")"
 case "$(printf '%s' "$o" | jq -r '.systemMessage')" in "cheapshot: Done"*) fail "--via refused another way: a failure must not read as success: $o";; *) pass "--via refused another way: failure does not read as success";; esac
@@ -163,7 +163,24 @@ done
 fresh
 out=$(input /tmp/shot.png | CHEAPSHOT_PASSTHROUGH=1 run_hook 2>/dev/null); code=$?
 [ "$code" = 0 ] && [ -z "$out" ] && pass "CHEAPSHOT_PASSTHROUGH=1 passes through" || fail "CHEAPSHOT_PASSTHROUGH=1 passes through"
-grep -qx -- '--note-passthrough passthrough_env' "$FAKE_LOG" && pass "passthrough env recorded in the ledger" || fail "passthrough env recorded: $(cat "$FAKE_LOG")"
+grep -qx -- '--note-passthrough passthrough_env --session s1' "$FAKE_LOG" && pass "passthrough env recorded in the ledger" || fail "passthrough env recorded: $(cat "$FAKE_LOG")"
+# CHE-436: the pass-through line carries the session id verbatim, no session_id means no flag,
+# and a binary that refuses --session there (exit 2) gets the note once more with the reason alone.
+fresh
+input /tmp/shot.png "" '5b6f-UPPER.Case_id' | CHEAPSHOT_PASSTHROUGH=1 run_hook >/dev/null 2>&1
+grep -qx -- '--note-passthrough passthrough_env --session 5b6f-UPPER.Case_id' "$FAKE_LOG" && pass "pass-through note carries the session id verbatim" || fail "pass-through note session: $(cat "$FAKE_LOG")"
+fresh
+printf '{"hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"/tmp/shot.png"}}' | CHEAPSHOT_PASSTHROUGH=1 run_hook >/dev/null 2>&1
+[ "$(cat "$FAKE_LOG")" = '--note-passthrough passthrough_env' ] && pass "no session_id: pass-through note has no --session" || fail "no session_id pass-through note: $(cat "$FAKE_LOG")"
+fresh
+out=$(input /tmp/shot.png | CHEAPSHOT_PASSTHROUGH=1 FAKE_NOSESSION=1 run_hook 2>/dev/null); code=$?
+[ "$code" = 0 ] && [ -z "$out" ] && [ "$(sed -n 1p "$FAKE_LOG")" = '--note-passthrough passthrough_env --session s1' ] \
+  && [ "$(sed -n 2p "$FAKE_LOG")" = '--note-passthrough passthrough_env' ] && [ "$(wc -l < "$FAKE_LOG" | tr -d ' ')" = 2 ] \
+  && pass "binary without --session on the note: retried once with the reason alone" || fail "note --session fallback: code=$code out=$out $(cat "$FAKE_LOG")"
+# Any other failure is not retried: the note is best effort, and only a usage error writes nothing.
+fresh
+input /tmp/shot.png | CHEAPSHOT_PASSTHROUGH=1 FAKE_EXIT=1 run_hook >/dev/null 2>&1
+[ "$(wc -l < "$FAKE_LOG" | tr -d ' ')" = 1 ] && pass "a note that fails other than exit 2 is not retried" || fail "note failure retried: $(cat "$FAKE_LOG")"
 
 # 5. binary missing. An image is denied every time, in default mode too (NOV-160), and the user
 # message names the brew install and CHEAPSHOT_PASSTHROUGH (an allow entry needs the binary).
@@ -195,7 +212,7 @@ now=$(date +%s)
 printf '%s\t/tmp/shot.pdf\n%s\t/tmp/other.pdf\n' "$((now + 200))" "$((now + 200))" > "$TMPDIR/cheapshot-allow"
 out=$(input /tmp/shot.pdf | run_hook 2>/dev/null)
 [ -z "$out" ] && pass "allowed path passes through" || fail "allowed path passes through"
-grep -qx -- '--note-passthrough allow' "$FAKE_LOG" && pass "allow recorded in the ledger" || fail "allow recorded: $(cat "$FAKE_LOG")"
+grep -qx -- '--note-passthrough allow --session s1' "$FAKE_LOG" && pass "allow recorded in the ledger" || fail "allow recorded: $(cat "$FAKE_LOG")"
 grep -q '/tmp/shot.pdf' "$TMPDIR/cheapshot-allow" && fail "entry consumed" || pass "entry consumed"
 grep -q '/tmp/other.pdf' "$TMPDIR/cheapshot-allow" && pass "other entries kept" || fail "other entries kept"
 dec=$(input /tmp/shot.pdf | run_hook 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision')
@@ -287,7 +304,7 @@ f=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.updatedInput.file_path // em
 [ "$(cat "$f" 2>/dev/null)" = stripped-pixels ] && pass "image allow: the Read is pointed at the stripped bytes" || fail "image allow: rewritten path $f"
 case "$f" in "$orig"|"$c") fail "image allow: Read must not name the original or the reusable copy: $f";; *) pass "image allow: Read names a fresh copy, not the original";; esac
 [ "$(printf '%s' "$out" | jq -c '.hookSpecificOutput.updatedInput | {offset, limit}')" = '{"offset":3,"limit":9}' ] && pass "image allow: other Read fields are kept" || fail "image allow: fields $out"
-grep -qx -- '--note-passthrough allow' "$FAKE_LOG" && pass "image allow: recorded in the ledger" || fail "image allow: ledger $(cat "$FAKE_LOG")"
+grep -qx -- '--note-passthrough allow --session s1' "$FAKE_LOG" && pass "image allow: recorded in the ledger" || fail "image allow: ledger $(cat "$FAKE_LOG")"
 grep -q "$orig" "$TMPDIR/cheapshot-allow" && fail "image allow: entry consumed" || pass "image allow: entry consumed"
 grep -q '/tmp/other.png' "$TMPDIR/cheapshot-allow" && pass "image allow: other entries kept" || fail "image allow: other entries kept"
 [ ! -e "$c" ] && pass "image allow: the allow copy is deleted once its entry is used" || fail "image allow: allow copy left on disk"
@@ -381,6 +398,58 @@ fresh
 dec=$(input /tmp/report.pdf 3-5 | run_hook 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision')
 [ "$dec" = deny ] && pass "pdf with pages is denied" || fail "pdf with pages is denied"
 grep -q -- '--pages 3-5 /tmp/report.pdf' "$FAKE_LOG" && pass "pages forwarded as --pages" || fail "pages forwarded: $(cat "$FAKE_LOG")"
+# 7a. CHE-484: pages is checked as cheapshot-mcp's parsePages does (N or N-M, N >= 1, M >= N)
+# before it reaches the command line. The binary reads -h, --help or --version anywhere before
+# "--", so pages "-h" ran help, the hook saw non-JSON, and failed() passed the PDF as pixels
+# outside strict mode. A bad value is denied in every mode and the binary never runs.
+# '1-5\n' and '\n' are JSON escapes (a trailing or lone newline), checked on the raw value
+# because $(...) would strip them (Neon review N1-2).
+for p in -h --help --version -1 --raw 0 0-3 5-3 1- -5 1--2 1,3 'a' '1 ' ' 1' '1-5-7' '99999999999999999999' '1-5\n' '\n' '\u0000' '1\u0000'; do
+  for s in '' 1; do
+    fresh
+    o=$(input /tmp/report.pdf "$p" | CHEAPSHOT_STRICT=$s run_hook 2>/dev/null)
+    denied "pages '$p' (strict='$s')"
+    [ ! -s "$FAKE_LOG" ] && pass "pages '$p' (strict='$s'): binary never runs" || fail "pages '$p' (strict='$s'): binary never runs: $(cat "$FAKE_LOG")"
+    case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in
+      *'pages: "1-5"'*) pass "pages '$p' (strict='$s'): reason asks for a page range" ;;
+      *) fail "pages '$p' (strict='$s'): reason asks for a page range: $o" ;;
+    esac
+  done
+done
+# The same check holds on an image name: pages "-h" there was a help run too.
+fresh
+o=$(input /tmp/shot.png -h | run_hook 2>/dev/null)
+denied "pages '-h' on a png"
+[ ! -s "$FAKE_LOG" ] && pass "pages '-h' on a png: binary never runs" || fail "pages '-h' on a png: binary never runs: $(cat "$FAKE_LOG")"
+# Valid ranges still reach the binary as --pages.
+for p in 3 1-1 2-20 07-09; do
+  fresh
+  o=$(input /tmp/report.pdf "$p" | run_hook 2>/dev/null)
+  case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in
+    *"Quarterly notes"*) pass "pages '$p' reads the PDF" ;;
+    *) fail "pages '$p' reads the PDF: $o" ;;
+  esac
+  grep -q -- "--pages $p /tmp/report.pdf" "$FAKE_LOG" && pass "pages '$p' forwarded" || fail "pages '$p' forwarded: $(cat "$FAKE_LOG")"
+done
+# A JSON number is a page too (jq -r prints it bare); an empty string means no pages.
+fresh
+o=$(printf '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"/tmp/report.pdf","pages":4}}' | run_hook 2>/dev/null)
+grep -q -- '--pages 4 /tmp/report.pdf' "$FAKE_LOG" && pass "numeric pages forwarded" || fail "numeric pages forwarded: $(cat "$FAKE_LOG")"
+fresh
+o=$(printf '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"/tmp/report.pdf","pages":["-h"]}}' | run_hook 2>/dev/null)
+denied "array pages"
+[ ! -s "$FAKE_LOG" ] && pass "array pages: binary never runs" || fail "array pages: binary never runs: $(cat "$FAKE_LOG")"
+# false is not "no pages" (jq's // would read it so: Neon review N1-1), and 4.5 is not a page.
+for v in false true 4.5 -2 '{}'; do
+  fresh
+  o=$(printf '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"/tmp/report.pdf","pages":%s}}' "$v" | FAKE_PAGES=42 run_hook 2>/dev/null)
+  denied "pages $v"
+  [ ! -s "$FAKE_LOG" ] && pass "pages $v: binary never runs" || fail "pages $v: binary never runs: $(cat "$FAKE_LOG")"
+done
+# An empty string still means no pages: the page-count probe runs as before.
+fresh
+o=$(printf '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"/tmp/report.pdf","pages":""}}' | run_hook 2>/dev/null)
+grep -q -- '--no-ledger --pages 1-1 /tmp/report.pdf' "$FAKE_LOG" && pass "empty pages probes the page count" || fail "empty pages probes the page count: $(cat "$FAKE_LOG")"
 
 # 8. pdf without pages: small one is denied, big one passes through with a hint
 fresh
@@ -742,7 +811,7 @@ fresh
 out=$(input /tmp/report.pdf 1-2 | FAKE_EXIT=1 run_hook 2>/dev/null); code=$?
 [ "$code" = 0 ] && [ -z "$(printf '%s' "$out" | jq -r '.hookSpecificOutput // empty')" ] && pass "binary failure on a PDF passes through" || fail "binary failure on a PDF: $out"
 case "$(printf '%s' "$out" | jq -r '.systemMessage // empty')" in *"could not read /tmp/report.pdf (exit 1)"*) pass "PDF failure is a visible systemMessage";; *) fail "PDF failure systemMessage: $out";; esac
-grep -qx -- '--note-passthrough error' "$FAKE_LOG" && pass "PDF failure recorded in the ledger" || fail "PDF failure recorded: $(cat "$FAKE_LOG")"
+grep -qx -- '--note-passthrough error --session s1' "$FAKE_LOG" && pass "PDF failure recorded in the ledger" || fail "PDF failure recorded: $(cat "$FAKE_LOG")"
 
 # 9b. binary exits 0 with output that is not the JSON shape: an image is denied in default mode
 # too (NOV-160), with a stderr line
@@ -779,7 +848,7 @@ err=$(mktemp "$ROOT/err.XXXXXX")
 out=$(input /tmp/shot.png | FAKE_RAW="$(ocr_result '"empty"' false '' false)" run_hook 2>"$err"); code=$?
 [ "$code" = 0 ] && [ -z "$out" ] && pass "empty text (photo, not retried) passes through" || fail "empty text passes through (code=$code out=$out)"
 grep -qF 'cheapshot: no text in /tmp/shot.png, reading it as pixels.' "$err" && pass "empty text reported on stderr" || fail "empty text reported on stderr: $(cat "$err")"
-grep -qx -- '--note-passthrough no_text' "$FAKE_LOG" && pass "empty text recorded in the ledger" || fail "empty text recorded: $(cat "$FAKE_LOG")"
+grep -qx -- '--note-passthrough no_text --session s1' "$FAKE_LOG" && pass "empty text recorded in the ledger" || fail "empty text recorded: $(cat "$FAKE_LOG")"
 # CHE-464 (Ryan's pick on Neon N1-1): a photo is still passed through with no decision at all, on
 # the ten older image names, in default and strict mode. An "allow" with updatedInput pointing at a copy
 # would make the permission rules check the copy, so a Read deny rule on the original, or the
@@ -960,7 +1029,7 @@ o=$(input /tmp/shot.png | FAKE_RAW="$(ocr_result '"empty"' false '' null)" run_h
 fresh
 # No screenshot_like field at all (allowed absent): a photo still passes.
 o=$(input /tmp/shot.png | FAKE_RAW='{"version":"0.6.0","results":[{"file":"/tmp/shot.png","text":"","redactions":{},"image_tokens":1018,"text_tokens":0,"lines":[],"ocr_status":"empty","retried":false}],"image_tokens":1018,"text_tokens":0}' run_hook 2>/dev/null)
-[ -z "$o" ] && grep -qx -- '--note-passthrough no_text' "$FAKE_LOG" && pass "photo without screenshot_like still passes" || fail "photo without screenshot_like: $o"
+[ -z "$o" ] && grep -qx -- '--note-passthrough no_text --session s1' "$FAKE_LOG" && pass "photo without screenshot_like still passes" || fail "photo without screenshot_like: $o"
 # 9d-h. one field without the other: denied when empty
 fresh
 o=$(input /tmp/shot.png | FAKE_RAW='{"version":"0.6.0","results":[{"file":"/tmp/shot.png","text":"","image_tokens":1018,"text_tokens":0,"ocr_status":"empty"}],"image_tokens":1018,"text_tokens":0}' run_hook 2>/dev/null); denied "ocr_status without retried"
@@ -992,7 +1061,7 @@ eval "set -- $m"
 # 9d-f. PDFs carry no ocr_status: an empty PDF result keeps the old pass-through.
 fresh
 o=$(input /tmp/report.pdf 1-2 | FAKE_RAW='{"version":"0.6.0","results":[{"file":"/tmp/report.pdf","text":"","redactions":{},"image_tokens":2200,"text_tokens":0,"source":{"path":"/tmp/report.pdf","sha256":"ab12","pages":2},"pages":[]}],"image_tokens":2200,"text_tokens":0}' run_hook 2>/dev/null)
-[ -z "$o" ] && grep -qx -- '--note-passthrough no_text' "$FAKE_LOG" && pass "empty PDF text still passes through" || fail "empty PDF: $o $(cat "$FAKE_LOG")"
+[ -z "$o" ] && grep -qx -- '--note-passthrough no_text --session s1' "$FAKE_LOG" && pass "empty PDF text still passes through" || fail "empty PDF: $o $(cat "$FAKE_LOG")"
 # A PDF with text is never flagged: it has no ocr_status by design.
 fresh
 o=$(input /tmp/report.pdf 3-5 | run_hook 2>/dev/null)
@@ -1030,7 +1099,7 @@ case "$(printf '%s' "$o" | jq -r '.systemMessage')" in *"cheapshot allow '$PWD/-
 fresh
 printf '%s\t%s\n' "$(($(date +%s) + 200))" "$PWD/-dash.pdf" > "$TMPDIR/cheapshot-allow"
 out=$(input "-dash.pdf" | run_hook 2>/dev/null)
-[ -z "$out" ] && grep -qx -- '--note-passthrough allow' "$FAKE_LOG" && pass "dash path: absolute allow entry matches" || fail "dash path allow entry: $out $(cat "$FAKE_LOG")"
+[ -z "$out" ] && grep -qx -- '--note-passthrough allow --session s1' "$FAKE_LOG" && pass "dash path: absolute allow entry matches" || fail "dash path allow entry: $out $(cat "$FAKE_LOG")"
 fresh
 o=$(input "-dash.png" | run_hook 2>/dev/null)
 case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in *"cheapshot mask '$PWD/-dash.png'"*) pass "dash path: model's mask command is absolute";; *) fail "dash path mask command: $o";; esac
@@ -1234,7 +1303,7 @@ grep -qx -- '--via read_hook --all-rules --session s1 --json --stats --pages 1-2
 # Controls: the new deny fires only when both conditions hold and the run failed.
 fresh
 o=$(input /tmp/report.pdf 1-2 | TMPDIR=$notmp CHEAPSHOT_RULES= FAKE_EXIT=1 run_hook 2>/dev/null)
-[ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] && grep -qx -- '--note-passthrough error' "$FAKE_LOG" \
+[ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] && grep -qx -- '--note-passthrough error --session s1' "$FAKE_LOG" \
   && pass "no temp file, no CHEAPSHOT_RULES: PDF still fails open" || fail "no temp file, no rules var: $o $(cat "$FAKE_LOG")"
 fresh
 o=$(input /tmp/report.pdf 1-2 | CHEAPSHOT_RULES=/x.json FAKE_EXIT=1 run_hook 2>/dev/null)
@@ -1283,10 +1352,10 @@ o=$(input /tmp/x.pdf | FAKE_RAW="$(ocr_result '"empty"' false '' true)" run_hook
 # default mode and in strict mode.
 fresh
 o=$(input /tmp/x.pdf | FAKE_RAW="$(pdfshape '' 3)" run_hook 2>/dev/null)
-[ -z "$o" ] && grep -qx -- '--note-passthrough no_text' "$FAKE_LOG" && pass "empty PDF result passes through" || fail "empty PDF result: $o $(cat "$FAKE_LOG")"
+[ -z "$o" ] && grep -qx -- '--note-passthrough no_text --session s1' "$FAKE_LOG" && pass "empty PDF result passes through" || fail "empty PDF result: $o $(cat "$FAKE_LOG")"
 fresh
 o=$(input /tmp/x.pdf | CHEAPSHOT_STRICT=1 FAKE_RAW="$(pdfshape '' 3)" run_hook 2>/dev/null)
-[ -z "$o" ] && grep -qx -- '--note-passthrough no_text' "$FAKE_LOG" && pass "strict: empty PDF result still passes through" || fail "strict empty PDF result: $o $(cat "$FAKE_LOG")"
+[ -z "$o" ] && grep -qx -- '--note-passthrough no_text --session s1' "$FAKE_LOG" && pass "strict: empty PDF result still passes through" || fail "strict empty PDF result: $o $(cat "$FAKE_LOG")"
 # 15c. a .PNG whose result carries .source.pages does not get the PDF leniency: the PDF handling
 # needs the .pdf name too (the real binary routes on extension, so an image result never has
 # .source.pages). It is ambiguous (ocr=unknown): empty is denied in default and strict mode with
@@ -1610,7 +1679,7 @@ for c in 124 125; do
   o=$(input /tmp/shot.png | FAKE_EXIT=$c run_hook 2>/dev/null); fail_closed "binary exit $c, image" "brew reinstall"
   fresh
   o=$(input /tmp/report.pdf 1-2 | FAKE_EXIT=$c run_hook 2>/dev/null)
-  [ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] && grep -qx -- '--note-passthrough error' "$FAKE_LOG" \
+  [ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] && grep -qx -- '--note-passthrough error --session s1' "$FAKE_LOG" \
     && pass "binary exit $c, PDF: the usual failure, not an ask" || fail "binary exit $c, PDF: $o"
 done
 # Fable review 3: the watchdog is waited for, so bash prints no "Terminated" job notice when a
@@ -2025,6 +2094,12 @@ fresh
 o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR="$(printf 'cheapshot: warning: ignoring /h/rules.json: bad JSON; using built-in rules only\ncheapshot: cannot read /tmp/shot.png')" run_hook 2>/dev/null)
 m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
 case "$m" in *"warning"*) fail "rules warning quoted as the error: $m";; *'Its error: cheapshot: cannot read /tmp/shot.png.'*) pass "rules warning skipped, the real error quoted";; *) fail "rules warning case: $m";; esac
+# CHE-486: a default rules file with an ignored key adds a notice after its warning. The notice is
+# skipped like the warning, so the real error is quoted, and it is not read as a broken rules file.
+fresh
+o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR="$(printf 'cheapshot: warning: /h/rules.json: unknown top-level key "Rules" (did you mean "rules"?) (known keys: version, preset, disabled, presets, rules); ignoring it\ncheapshot: custom rules may be missing: rules file key "Rules" was ignored, so nothing under it is loaded\ncheapshot: cannot read /tmp/shot.png')" run_hook 2>/dev/null)
+m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
+case "$m" in *"is broken"*) fail "ignored-key notice read as a broken rules file: $m";; *"custom rules may be missing"*) fail "ignored-key notice quoted as the error: $m";; *'Its error: cheapshot: cannot read /tmp/shot.png.'*) pass "ignored-key notice skipped, the real error quoted";; *) fail "ignored-key notice case: $m";; esac
 # The --stats line is never quoted as the error.
 fresh
 o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR='cheapshot: 0 image(s)  0 image tokens -> 0 text tokens  (saved 0, 0%)' run_hook 2>/dev/null)

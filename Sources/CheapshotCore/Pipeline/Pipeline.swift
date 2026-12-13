@@ -266,7 +266,9 @@ public enum Pipeline {
     }
 
     /// Redacts plain text. One trailing newline is dropped first, so text read from a file or a
-    /// pipe ends where its last line ends.
+    /// pipe ends where its last line ends. Inline `data:image/...;base64,...` URIs are stripped to
+    /// `[IMAGE]` before redaction (CHE-809) so embedded image blobs never flood output or trigger
+    /// false-positive token hits.
     ///
     /// `markup` names the source format of a file whose name says it is RTF, HTML or XML
     /// (``markupFormat(ofPath:)``). Its decoded views are redacted too, and a view that holds a
@@ -274,7 +276,8 @@ public enum Pipeline {
     /// (`Redactor.redactMarkup(_:format:)`, CHE-254). With nothing hidden the output is the
     /// source, redacted, as for any text. `.raw` reads stay verbatim either way.
     public static func readText(_ raw: String, redaction: Redaction, markup: MarkupDecode.Format? = nil) -> TextRead {
-        let input = raw.hasSuffix("\n") ? String(raw.dropLast()) : raw
+        let trimmed = raw.hasSuffix("\n") ? String(raw.dropLast()) : raw
+        let input = redaction.isRedacting ? DataURIStrip.stripBase64Images(trimmed) : trimmed
         let (text, report): (String, RedactionReport)
         if let markup, case .redact(let redactor) = redaction {
             (text, report) = redactor.redactMarkup(input, format: markup)
@@ -292,7 +295,7 @@ public enum Pipeline {
         /// ``kind(ofPath:)`` found no content type it reads and the image decoder could not open
         /// the file either (``read(path:redaction:minConfidence:pages:forceOCR:)``).
         case unknownType
-        /// A text-typed file that is neither UTF-8 nor UTF-16 with a byte order mark.
+        /// A text-typed file that is neither NUL-free UTF-8 nor UTF-16 with a byte order mark.
         case unreadableText
         /// A text-typed file bigger than ``Pipeline/textFileLimit``. `bytes` is the size from the
         /// file's attributes, refused before any read; nil when only the bounded read found it
@@ -401,19 +404,18 @@ public enum Pipeline {
         let checked = try OCR.recognizeLayoutChecked(image: image, minConfidence: minConfidence, banded: true, budget: budget)
         var rendered = checked.lines
         var mainEmitted: [RenderedLine]? = nil
-        var (text, report) = redact(Layout.text(rendered), with: redaction)
+        var (text, report) = redactRows(rendered, alternates: checked.alternates, with: redaction)
         // CHE-133 text path guard: a line the bands added can sit between two lines a cross-line
         // rule matched on main's unbanded page and break the match. So on a banded image, main's
         // page is read and redacted too, and main's output is emitted instead when the banded
         // output may show what main's hid (`bandsShow`).
         if redaction.isRedacting, !Bands.plan(height: image.height).isEmpty {
             let main = try OCR.recognizeLayout(image: image, minConfidence: minConfidence, banded: false, budget: budget)
-            let mainRedacted = redact(Layout.text(main), with: redaction)
-            if bandsShow(main: main, mainRedacted: mainRedacted.text, banded: rendered, bandedRedacted: text,
-                         redaction: redaction) {
+            if let flip = guardFlip(main: main, alternates: checked.alternates, banded: rendered, bandedRedacted: text,
+                                    redaction: redaction) {
                 rendered = main
                 mainEmitted = main
-                (text, report) = mainRedacted
+                (text, report) = flip
             }
         }
         let size = pixelSize ?? (image.width, image.height)
@@ -437,12 +439,23 @@ public enum Pipeline {
     /// banded lines were altered but did not hide the same spans (`spansShow`, CHE-227): fewer
     /// tokens of a name than main wrote there, or a span main hid still standing as read. Main's redaction
     /// altering nothing never does: main's page then hides nothing.
+    /// The CHE-133 guard's decision: main's redacted page when it must be emitted in place of the
+    /// banded one, else nil. The alternates share main's pixel space, so main's page gets the same
+    /// extra hiding: a flip never drops what the alternates pass hid (PR #294 bot review).
+    static func guardFlip(main: [RenderedLine], alternates: [OCRLine], banded: [RenderedLine], bandedRedacted: String,
+                          redaction: Redaction) -> (text: String, report: RedactionReport)? {
+        let mainRedacted = redactRows(main, alternates: alternates, with: redaction)
+        return bandsShow(main: main, mainRedacted: mainRedacted.text, banded: banded, bandedRedacted: bandedRedacted,
+                         redaction: redaction) ? mainRedacted : nil
+    }
+
     static func bandsShow(main: [RenderedLine], mainRedacted: String, banded: [RenderedLine], bandedRedacted: String,
                           redaction: Redaction) -> Bool {
         let mainRaw = Layout.text(main)
         if bandsShow(mainRaw: mainRaw, mainRedacted: mainRedacted, bandedRedacted: bandedRedacted) { return true }
         guard mainRaw != mainRedacted else { return false }
-        let mainOut = redactLines(main, with: redaction), bandedOut = redactLines(banded, with: redaction)
+        let mainOut = redactLines(main, matching: mainRedacted, with: redaction)
+        let bandedOut = redactLines(banded, matching: bandedRedacted, with: redaction)
         guard Layout.text(mainOut) == mainRedacted, Layout.text(bandedOut) == bandedRedacted else { return true }
         let names = placeholderNames(redaction)
         let bandedTexts = bandedOut.map(\.text)
@@ -648,11 +661,82 @@ public enum Pipeline {
     public static func readPDF(url: URL, pages: ClosedRange<Int>?, minConfidence: Float, forceOCR: Bool,
                                redaction: Redaction) throws -> PDFRead {
         let read = try PDFSource.pages(of: url, range: pages, minConfidence: minConfidence, forceOCR: forceOCR)
-        let (text, report) = redact(PDFSource.text(of: read), with: redaction)
+        let (text, report) = redactRows(document: read, with: redaction)
         let it = read.pages.reduce(0) { $0 + Tokens.image(width: $1.width, height: $1.height) }
         let doc = redactPages(read, matching: text, with: redaction)
         return PDFRead(document: doc, text: text, report: report, imageTokens: it, textTokens: Tokens.text(text),
                        redacted: redaction.isRedacting)
+    }
+
+    // MARK: - image cost from sizes alone
+
+    /// What a file would have cost to read as images, from its sizes alone: the ledger mode it
+    /// counts under ("pdf" or "image") and the image tokens a real read of it would bill.
+    public struct ImageCost: Equatable {
+        public var mode: String
+        public var imageTokens: Int
+        public init(mode: String, imageTokens: Int) { self.mode = mode; self.imageTokens = imageTokens }
+    }
+
+    /// Why ``imageCost(ofPath:pages:)`` gave no cost.
+    public enum ImageCostError: Error, Equatable, CustomStringConvertible {
+        /// A text name (a .md), or a name typed as neither text, PDF nor image (no type, a
+        /// .docx) whose size the image decoder cannot read.
+        case notImageOrPDF
+        /// An image-typed name whose size the decoder cannot read.
+        case unreadableImage
+        /// Missing, or not a regular file (a folder, a FIFO, a socket).
+        case notAFile
+        /// The PDF read's own refusal (locked, no pages, range outside it, a page with no usable size).
+        case pdf(String)
+        public var description: String {
+            switch self {
+            case .notImageOrPDF: return "not an image or PDF"
+            case .unreadableImage: return "cannot read image size"
+            case .notAFile: return "no such file, or not a regular file"
+            case .pdf(let message): return message
+            }
+        }
+    }
+
+    /// The image tokens a read of `path` would bill, with nothing decoded, rendered or OCR'd, for
+    /// `cheapshot --text --cost-of`: text already pulled out of a file some faster way (pdftotext)
+    /// is redacted by `--text`, and this says what the file would have cost as pixels.
+    ///
+    /// - A PDF (by name, as ``kind(ofPath:)`` types it) is "pdf": ``Tokens/image(width:height:)``
+    ///   summed over each chosen page's rendered size (``PDFSource/renderedPageSizes(of:range:)``,
+    ///   the size ``readPDF(url:pages:minConfidence:forceOCR:redaction:)`` bills). `pages` nil
+    ///   means every page.
+    /// - An image is "image": ``Tokens/image(width:height:)`` of its upright pixel size, read from
+    ///   the file's metadata (``ImageLoader/pixelSize(path:)``), the size
+    ///   ``readImage(path:redaction:minConfidence:)`` bills. Any other name (no type, a .docx) is
+    ///   offered to the same size read, as the file lane offers it to the image decoder, and is
+    ///   ``ImageCostError/notImageOrPDF`` when that read finds no size.
+    /// - A text name is ``ImageCostError/notImageOrPDF``. `pages` on a non-PDF
+    ///   is the caller's to refuse (the CLI makes it a usage error, as for a file read).
+    ///
+    /// The path must be a regular file (after links): a FIFO named here is refused before anything
+    /// opens it. The decoders then open the path again by name, so a file swapped for a FIFO
+    /// between the check and the open is not covered (it needs a local writer racing the run).
+    /// The formula lives in ``Tokens`` only.
+    public static func imageCost(ofPath path: String, pages: ClosedRange<Int>?) throws -> ImageCost {
+        var info = stat()
+        guard stat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { throw ImageCostError.notAFile }
+        switch kind(ofPath: path) {
+        case .pdf:
+            let sizes: [(width: Int, height: Int)]
+            do { sizes = try PDFSource.renderedPageSizes(of: URL(fileURLWithPath: path), range: pages) }
+            catch { throw ImageCostError.pdf("\(error)") }
+            return ImageCost(mode: "pdf", imageTokens: sizes.reduce(0) { $0 + Tokens.image(width: $1.width, height: $1.height) })
+        case .image:
+            guard let size = ImageLoader.pixelSize(path: path) else { throw ImageCostError.unreadableImage }
+            return ImageCost(mode: "image", imageTokens: Tokens.image(width: size.width, height: size.height))
+        case nil:
+            guard let size = ImageLoader.pixelSize(path: path) else { throw ImageCostError.notImageOrPDF }
+            return ImageCost(mode: "image", imageTokens: Tokens.image(width: size.width, height: size.height))
+        case .text:
+            throw ImageCostError.notImageOrPDF
+        }
     }
 
     // MARK: - one entry point: which reader
@@ -772,7 +856,7 @@ public enum Pipeline {
                                     minConfidence: minConfidence, forceOCR: forceOCR, redaction: redaction))
         case .text:
             // An image saved under a text name (shot.txt) has always read by its bytes in the CLI,
-            // so bytes that are neither UTF-8 nor BOM-marked UTF-16 go to the image decoder before
+            // so bytes that are neither NUL-free UTF-8 nor BOM-marked UTF-16 go to the image decoder before
             // the read gives up. Both readers redact; the text error stands when the decoder
             // cannot open them either.
             do { return .text(try readTextFile(path: path, redaction: redaction)) }
@@ -798,7 +882,8 @@ public enum Pipeline {
     /// ``ReadError/textTooLarge(bytes:)`` when it is over ``textFileLimit``. UTF-8 is the
     /// default; a file that opens with a UTF-16 byte order mark (FF FE little-endian, FE FF
     /// big-endian, as Windows tools write) is decoded as UTF-16 (CHE-255). UTF-16 with no mark is
-    /// not guessed at. The CLI's --text lane decodes a file the same way, through
+    /// not guessed at: unmarked bytes holding any NUL are refused, since unmarked UTF-16 reads as
+    /// UTF-8 with NULs between its letters, which no rule matches (CHE-480). The CLI's --text lane decodes a file the same way, through
     /// ``decodeText(_:)``, and has no size cap.
     public static func readTextFile(path: String, redaction: Redaction) throws -> TextRead {
         // Open first and judge that descriptor: a stat-then-open by path let a path swapped to a
@@ -899,7 +984,7 @@ public enum Pipeline {
     }
 
     /// UTF-16 when the bytes open with a mark and the rest is well-formed 16-bit units, otherwise
-    /// UTF-8. Nil when neither fits.
+    /// NUL-free UTF-8. Unmarked UTF-16 can otherwise look like UTF-8 with embedded NULs.
     public static func decodeText(_ data: Data) -> String? {
         // A UTF-32LE mark (FF FE 00 00) opens with the UTF-16LE one; read as UTF-16 it would be
         // NUL-interleaved text that redaction patterns cannot match, so it is refused.
@@ -926,6 +1011,7 @@ public enum Pipeline {
                 }
             }
         }
+        guard !data.contains(0) else { return nil }
         return String(data: data, encoding: .utf8)
     }
 

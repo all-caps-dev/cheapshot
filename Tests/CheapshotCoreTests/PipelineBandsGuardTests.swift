@@ -274,4 +274,51 @@ final class PipelineBandsGuardTests: XCTestCase {
         XCTAssertFalse(Pipeline.spansShow(mainRaw: "id: abcdefgh", mainOut: "id: [R]",
                                           bandedOuts: ["id: [R] abc"], names: names), "three characters")
     }
+
+    // MARK: - CHE-816: the guard and the row pass
+
+    /// Main's page and the banded page both read `password:` and its value as two boxes on one
+    /// row, and the row pass hides the value on both. The guard must not flip to main for that:
+    /// it re-derives each page's lines from that page's own redacted text, so a row hit that a
+    /// plain re-redaction of the lines would not make cannot look like a disagreement.
+    func testGuardDoesNotFlipOnRowHit() throws {
+        let pw = "hunter" + "2xyz"
+        func l(_ t: String, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat) -> OCRLine {
+            OCRLine(text: t, bbox: CGRect(x: x, y: y, width: w, height: 16), confidence: 0.9)
+        }
+        let redaction = Pipeline.Redaction.redact(Redactor())
+        let main = Layout.render([l("intro", 40, 60, 60), l("password:", 40, 100, 100), l(pw, 150, 101, 120)])
+        let banded = Layout.render([l("intro", 40, 60, 60), l("small band line", 40, 80, 140),
+                                    l("password:", 40, 100, 100), l(pw, 150, 100, 120)])
+        let mainRedacted = Pipeline.redactRows(main, with: redaction).text
+        let bandedRedacted = Pipeline.redactRows(banded, with: redaction).text
+        XCTAssertFalse(mainRedacted.contains(pw), "fixture: the row pass hides the value on main's page: \(mainRedacted)")
+        XCTAssertFalse(bandedRedacted.contains(pw), "fixture: and on the banded page: \(bandedRedacted)")
+        XCTAssertFalse(Pipeline.bandsShow(main: main, mainRedacted: mainRedacted, banded: banded,
+                                          bandedRedacted: bandedRedacted, redaction: redaction))
+        // The control: a banded page that did not hide the value still emits main's.
+        XCTAssertTrue(Pipeline.bandsShow(main: main, mainRedacted: mainRedacted, banded: banded,
+                                         bandedRedacted: Layout.text(banded), redaction: redaction))
+    }
+
+    /// Both pages read `Authorization: Bearer` and the token as two boxes, and the BEARER hit
+    /// takes the space between them. The token's box must not print an empty line: the guard
+    /// lays each altered line over its raw text, and an empty line lays over nothing, so it
+    /// read as a disagreement and the banded page's own lines were dropped (Fable F6).
+    func testGuardDoesNotFlipOnSwallowedSeparator() throws {
+        let bearer = "abcdefghijklmnop" + "qrstuvwxyz012345"
+        func l(_ t: String, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat) -> OCRLine {
+            OCRLine(text: t, bbox: CGRect(x: x, y: y, width: w, height: 16), confidence: 0.9)
+        }
+        let redaction = Pipeline.Redaction.redact(Redactor())
+        let main = Layout.render([l("intro", 40, 60, 60), l("Authorization: Bearer", 40, 100, 200), l(bearer, 250, 100, 300)])
+        let banded = Layout.render([l("intro", 40, 60, 60), l("small band line", 40, 80, 140),
+                                    l("Authorization: Bearer", 40, 100, 200), l(bearer, 250, 100, 300)])
+        let mainRedacted = Pipeline.redactRows(main, with: redaction).text
+        let bandedRedacted = Pipeline.redactRows(banded, with: redaction).text
+        XCTAssertFalse(mainRedacted.contains(bearer), mainRedacted)
+        XCTAssertFalse(bandedRedacted.contains(bearer), bandedRedacted)
+        XCTAssertFalse(Pipeline.bandsShow(main: main, mainRedacted: mainRedacted, banded: banded,
+                                          bandedRedacted: bandedRedacted, redaction: redaction))
+    }
 }

@@ -1,0 +1,4 @@
+https://www.aliexpress.us/item/1005006824910350.html
+https://www.aliexpress.com/item/4000123456789017.html
+card [CARD]
+https://pay.example.com/cards/[CARD]

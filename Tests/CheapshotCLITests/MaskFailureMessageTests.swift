@@ -44,6 +44,62 @@ final class MaskFailureMessageTests: XCTestCase {
         XCTAssertEqual(r.out, "", "a failure must not claim a masked copy")
     }
 
+    func testMaskRefusesImageNamedLinkToPDF() async throws {
+        // `shot.png -> document.pdf`: the link's own name says image, the target's says PDF. The
+        // guard goes by the name the link resolves to. A PDF with no `.pdf` name anywhere is not
+        // caught here; the decoder refuses it (cannot read image).
+        let pdf = tmp.appendingPathComponent("document.pdf")
+        try Data("%PDF-1.4\n%%EOF\n".utf8).write(to: pdf)
+        let link = tmp.appendingPathComponent("shot.png")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: pdf)
+        let r = await run(["mask", link.path])
+        XCTAssertEqual(r.code, 1, r.err)
+        XCTAssertEqual(r.err, "cheapshot: mask works on images, not PDFs: \(link.path)\n")
+        XCTAssertEqual(r.out, "", "a failure must not claim a masked copy")
+    }
+
+    func testMaskRefusesLinkChainEndingInPDF() async throws {
+        // `a.png -> sub/b.jpg -> ../document.pdf`: every link in the chain is followed, and a
+        // relative target resolves against its own link's folder.
+        let pdf = tmp.appendingPathComponent("document.pdf")
+        try Data("%PDF-1.4\n%%EOF\n".utf8).write(to: pdf)
+        let sub = tmp.appendingPathComponent("sub")
+        try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+        let mid = sub.appendingPathComponent("b.jpg")
+        try FileManager.default.createSymbolicLink(atPath: mid.path, withDestinationPath: "../document.pdf")
+        let link = tmp.appendingPathComponent("a.png")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: mid)
+        let r = await run(["mask", link.path])
+        XCTAssertEqual(r.code, 1, r.err)
+        XCTAssertEqual(r.err, "cheapshot: mask works on images, not PDFs: \(link.path)\n")
+        XCTAssertEqual(r.out, "", "a failure must not claim a masked copy")
+    }
+
+    func testMaskStillRefusesPDFNamedLinkToImage() async throws {
+        // The link's own `.pdf` name is still refused, as before: either name saying PDF is enough.
+        let png = tmp.appendingPathComponent("real.png")
+        try Data("this is text, not a PNG\n".utf8).write(to: png)
+        let link = tmp.appendingPathComponent("named.pdf")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: png)
+        let r = await run(["mask", link.path])
+        XCTAssertEqual(r.code, 1, r.err)
+        XCTAssertEqual(r.err, "cheapshot: mask works on images, not PDFs: \(link.path)\n")
+        XCTAssertEqual(r.out, "", "a failure must not claim a masked copy")
+    }
+
+    func testMaskLinkToNonPDFIsNotRefusedAsPDF() async throws {
+        // Control: a link to an image-named file passes the PDF guard and fails later, at decode,
+        // so the guard does not treat every link as a PDF.
+        let bogus = tmp.appendingPathComponent("not-really.png")
+        try Data("this is text, not a PNG\n".utf8).write(to: bogus)
+        let link = tmp.appendingPathComponent("shot.png")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: bogus)
+        let r = await run(["mask", link.path])
+        XCTAssertEqual(r.code, 1, r.err)
+        XCTAssertEqual(r.err, "cheapshot: cannot read image \(link.path)\n")
+        XCTAssertEqual(r.out, "", "a failure must not claim a masked copy")
+    }
+
     func testMaskUndecodableImageExits1WithCannotReadImage() async throws {
         // A text file with an image extension: the file exists, is not a PDF, and does not decode.
         let bogus = tmp.appendingPathComponent("not-really.png")

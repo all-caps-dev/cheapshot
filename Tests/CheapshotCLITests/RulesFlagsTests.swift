@@ -240,6 +240,113 @@ final class RulesFlagsTests: XCTestCase {
         XCTAssertEqual(r.out, "mail ryan@example.com password=[SECRET]\n")
     }
 
+    // MARK: - an ignored top-level key in the default file (CHE-486)
+
+    static let misspelt = #"{"version": 2, "Rules": [{"name": "acme", "pattern": "acme-[0-9]{6}"}]}"#
+    /// The stderr notice for that file. It must not start "cheapshot: rules file" or "cheapshot: rule ":
+    /// the Read hook reads those as a broken rules file and denies the Read.
+    static let notice = "cheapshot: custom rules may be missing: rules file key \"Rules\" was ignored, so nothing under it is loaded\n"
+
+    /// A misspelt `rules` key in the default rules.json drops every custom rule. The run still
+    /// goes ahead (the default file never fails a run), but it is marked the three ways a weakened
+    /// run is: one stderr line, the `rules` key in --json (with `ignored_keys`) and the ledger.
+    func testMisspeltRulesKeyInDefaultFileIsMarkedThreeWays() async throws {
+        try defaultFile(Self.misspelt)
+        let input = "ticket acme-123456 mail ryan@example.com"
+
+        let t = await run(["--json", "--text", "-"], stdin: input)
+        XCTAssertEqual(t.code, 0, t.err)
+        XCTAssertTrue(t.err.contains("unknown top-level key \"Rules\""), t.err)
+        XCTAssertTrue(t.err.hasSuffix(Self.notice), t.err)
+        XCTAssertFalse(t.err.contains("built-in rule"), "no built-in rule is off: \(t.err)")
+        let j = try json(t.out)
+        let mark = try XCTUnwrap(j["rules"] as? [String: Any], "the --json payload must carry the mark")
+        XCTAssertEqual(mark["ignored_keys"] as? Int, 1, "a count: no file text in --json")
+        XCTAssertEqual(mark["disabled"] as? [String], [])
+        XCTAssertEqual(mark["preset"] as? String, "everything")
+        let text = try XCTUnwrap((j["results"] as? [[String: Any]])?.first?["text"] as? String)
+        XCTAssertEqual(text, "ticket acme-123456 mail [EMAIL]", "the custom rule did not load")
+
+        let f = await run([try textPDF()])
+        XCTAssertEqual(f.code, 0, f.err)
+        let line = try json(try XCTUnwrap(try ledgerLines().last))
+        XCTAssertEqual(line["rules_ignored_keys"] as? Int, 1)
+        XCTAssertNil(line["rules_off"], "no built-in rule was off")
+    }
+
+    /// --all-rules (the Read hook, cheapshot-mcp) and `mask` lose the custom rules too, so they
+    /// are marked as well.
+    func testIgnoredKeyIsMarkedUnderAllRules() async throws {
+        try defaultFile(Self.misspelt)
+        let r = await run(["--all-rules", "--json", "--text", "-"], stdin: "acme-123456")
+        XCTAssertEqual(r.code, 0, r.err)
+        XCTAssertTrue(r.err.hasSuffix(Self.notice), r.err)
+        let mark = try XCTUnwrap(try json(r.out)["rules"] as? [String: Any])
+        XCTAssertEqual(mark["ignored_keys"] as? Int, 1)
+
+        let f = await run(["--all-rules", try textPDF()])
+        XCTAssertEqual(f.code, 0, f.err)
+        let line = try json(try XCTUnwrap(try ledgerLines().last))
+        XCTAssertEqual(line["rules_ignored_keys"] as? Int, 1)
+        XCTAssertNil(line["rules_off"])
+    }
+
+    /// Built-ins off and a key ignored: one line, the built-in part first and unchanged.
+    func testIgnoredKeyAndRulesOffShareOneLine() async throws {
+        try defaultFile(#"{"version": 2, "disabled": ["IPV4"], "rule": [], "Rules": []}"#)
+        let r = await run(["--json", "--text", "-"], stdin: "x")
+        XCTAssertEqual(r.code, 0, r.err)
+        let last = try XCTUnwrap(r.err.split(separator: "\n").last.map(String.init))
+        XCTAssertEqual(last, "cheapshot: 1 built-in rule is off (preset everything); custom rules may be missing: rules file keys \"Rules\", \"rule\" were ignored, so nothing under them is loaded")
+        let mark = try XCTUnwrap(try json(r.out)["rules"] as? [String: Any])
+        XCTAssertEqual(mark["disabled"] as? [String], ["IPV4"])
+        XCTAssertEqual(mark["ignored_keys"] as? Int, 2)
+
+        let f = await run([try textPDF()])
+        XCTAssertEqual(f.code, 0, f.err)
+        let line = try json(try XCTUnwrap(try ledgerLines().last))
+        XCTAssertEqual(line["rules_off"] as? Int, 1)
+        XCTAssertEqual(line["rules_ignored_keys"] as? Int, 2)
+    }
+
+    /// A clean default file adds nothing: no stderr, no `rules` key, no ledger mark.
+    func testCleanDefaultFileLeavesOutputUnmarked() async throws {
+        try defaultFile(#"{"version": 2, "rules": [{"name": "acme", "pattern": "acme-[0-9]{6}"}]}"#)
+        let r = await run(["--json", "--text", "-"], stdin: "acme-123456")
+        XCTAssertEqual(r.code, 0)
+        XCTAssertEqual(r.err, "")
+        let j = try json(r.out)
+        XCTAssertNil(j["rules"])
+        XCTAssertEqual((j["results"] as? [[String: Any]])?.first?["text"] as? String, "[ACME]")
+
+        let f = await run([try textPDF()])
+        XCTAssertEqual(f.code, 0, f.err)
+        let line = try XCTUnwrap(try ledgerLines().last)
+        XCTAssertFalse(line.contains("rules_"), line)
+    }
+
+    /// The notice escapes a key ASCII-only, so a line break, U+2028 or a C1 control in a key
+    /// cannot split the one stderr line or reach stderr raw.
+    func testIgnoredKeyNoticeStaysOneLine() {
+        for (key, shown) in [("a\nb", #"a\nb"#), ("a\u{2028}b", #"a\u{2028}b"#), ("a\u{85}b", #"a\u{0085}b"#)] {
+            let mark = RulesMark(preset: "everything", disabled: [], ignoredKeys: [key])
+            XCTAssertEqual(mark.notice, "cheapshot: custom rules may be missing: rules file key \"\(shown)\" was ignored, so nothing under it is loaded\n")
+            XCTAssertTrue(mark.notice.unicodeScalars.allSatisfy { $0.isASCII }, shown)
+        }
+    }
+
+    /// The Read hook denies a failed read as "the rules file is broken" when a stderr line matches
+    /// this pattern (plugin/hooks/cheapshot-read.sh, failed()). The ignored-key notice must not,
+    /// alone or after the built-in part.
+    func testIgnoredKeyNoticeIsNotABrokenRulesLine() throws {
+        let hook = try NSRegularExpression(pattern: "^cheapshot: (cannot read rules file|rules file|rule |duplicate rule|CHEAPSHOT_RULES)")
+        for mark in [RulesMark(preset: "everything", disabled: [], ignoredKeys: ["Rules"]),
+                     RulesMark(preset: "everything", disabled: ["IPV4"], ignoredKeys: ["Rules", "rule"])] {
+            let n = mark.notice
+            XCTAssertNil(hook.firstMatch(in: n, range: NSRange(n.startIndex..., in: n)), n)
+        }
+    }
+
     // MARK: - --list-rules
 
     func testListRulesText() async throws {
