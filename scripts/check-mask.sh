@@ -9,8 +9,12 @@
 # the copy.
 # CHE-242: a 1 x 13000 PNG is refused by the binary with the band-limit line, and the hook turns
 # that into its too-tall message, not the reinstall advice.
+# CHE-363: a read this script makes that times out retries once after a fresh warm-up
+# (vision_read below).
 #
 # Usage: scripts/check-mask.sh <path to a cheapshot binary>   (default ./cheapshot)
+# On a Mac that runs other Vision tests, take the Vision lock (scripts/vision-lock.sh) first:
+#   CHEAPSHOT_VISION_LOCK=/Users/Shared/cheapshot-vision.lock scripts/vision-lock.sh scripts/check-mask.sh ./cheapshot
 # Needs: Google Chrome, jq, swift, exiftool. Writes only to a temp dir it removes on exit.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
@@ -104,16 +108,46 @@ fi
 # cold machine. `warm` has its own 60 s budget. Under load (several Vision test runs at once) a cold
 # warm-up can itself fail with CRImageReaderError and pass on the next try, so it gets 3 tries. A
 # failed warm-up is not fatal: the read still runs and reports its own error.
-for try in 1 2 3; do
-  if "$bin" warm 2>"$W/warm.err"; then break; else rc=$?; fi
-  echo "warm-up try $try failed (exit $rc): $(cat "$W/warm.err")"
-  [ "$try" -lt 3 ] && sleep 2
-done
+# Messages go to stderr, since vision_read runs inside $(...).
+warm_up() {
+  try=1
+  while [ "$try" -le "$1" ]; do
+    if "$bin" warm 2>"$W/warm.err"; then return 0; else rc=$?; fi
+    echo "warm-up try $try failed (exit $rc): $(cat "$W/warm.err")" >&2
+    [ "$try" -lt "$1" ] && sleep 2
+    try=$((try + 1))
+  done
+  return 1
+}
+warm_up 3
 
-orig=$("$bin" --json --no-ledger "$W/page.png") || { echo "OCR of the original failed"; exit 1; }
+# CHE-363: when other Vision runs share the Mac, the warm state can be evicted partway through,
+# and a later read (the masked re-OCR, the tagged-JPEG mask) cold-starts past its 25 s budget
+# (about 1 run in 3 to 4 under load on macOS 27). So every read this script makes itself goes
+# through vision_read. Only a timeout is retried: stderr naming a spent budget (OCR.swift, "used
+# up its"), a request that never returned (VisionGate.swift) or CRImageReaderError. Then Vision
+# is warmed again (2 tries, as a cold warm-up under load can fail once) and the read runs once
+# more, and only the second result is checked. Any other failure returns its first exit code and
+# output, as before, so an intermittent real fault still fails. The first try's stdout is dropped
+# on a retry, never mixed into the second's; its stderr always reaches the log. Each retry is
+# counted in $W/retries and the count is printed at the end.
+vision_read() {
+  "$bin" "$@" >"$W/read.out" 2>"$W/read.err"; rc=$?
+  cat "$W/read.err" >&2
+  if [ "$rc" = 0 ] || ! /usr/bin/grep -q -e 'used up its' -e 'never returned' -e 'CRImageReaderError' "$W/read.err"; then
+    cat "$W/read.out"
+    return "$rc"
+  fi
+  echo "Vision read timed out (exit $rc), warming up and trying once more" >&2
+  echo retry >>"$W/retries"
+  warm_up 2 || true
+  "$bin" "$@"
+}
+
+orig=$(vision_read --json --no-ledger "$W/page.png") || { echo "OCR of the original failed"; exit 1; }
 echo "original redactions: $(printf '%s' "$orig" | jq -c '.results[0].redactions')"
 
-m=$("$bin" mask --json "$W/page.png") || { echo "mask failed"; exit 1; }
+m=$(vision_read mask --json "$W/page.png") || { echo "mask failed"; exit 1; }
 masked=$(printf '%s' "$m" | jq -r '.masked')
 echo "mask: $(printf '%s' "$m" | jq -c '{box_count, redactions, width, height, rounds}')"
 [ -s "$masked" ] && pass "masked copy written under \$TMPDIR/cheapshot-masked" || fail "no masked copy"
@@ -140,9 +174,12 @@ for word in "Account settings" "Theme"; do
 done
 
 # A plain OCR of the masked copy finds nothing to redact.
-again=$("$bin" --json --no-ledger "$masked" | jq -c '.results[0].redactions')
+again=$(vision_read --json --no-ledger "$masked" | jq -c '.results[0].redactions')
 [ "$again" = "{}" ] && pass "re-OCR of the masked copy finds no redactions" || fail "masked copy still redacts: $again"
 
+# The hook's own read of the original is not a vision_read: warm Vision first, so a warm state
+# evicted by now does not turn that read into a timeout deny.
+warm_up 1 || true
 r=$(run_hook "$W/page.png" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
 case "$r" in *"cheapshot mask "*) pass "hook denies the original and points at cheapshot mask";; *) fail "hook reason: $r";; esac
 o=$(run_hook "$masked")
@@ -158,13 +195,13 @@ exiftool -q -overwrite_original -GPSLatitude=40.7557 -GPSLatitudeRef=N -GPSLongi
   -IPTC:City=FakeTownIPTC -XMP-photoshop:City=FakeTownXMP "$W/photo.jpg"
 tags() { exiftool -s -s -s -a -G1 -GPS:all -Make -Model -Software -DateTimeOriginal -IPTC:all -XMP:all -MakerNotes:all "$1" 2>/dev/null; }
 [ "$(tags "$W/photo.jpg" | /usr/bin/grep -c .)" -ge 8 ] && pass "tagged JPEG carries GPS, camera, date, IPTC and XMP" || fail "tagging the JPEG failed: $(tags "$W/photo.jpg")"
-pm=$("$bin" mask --json "$W/photo.jpg" | jq -r '.masked // empty')
+pm=$(vision_read mask --json "$W/photo.jpg" | jq -r '.masked // empty')
 [ -s "$pm" ] && pass "mask of the tagged JPEG wrote a copy" || fail "mask of the tagged JPEG failed"
 left=$(tags "$pm")
 [ -z "$left" ] && pass "exiftool finds no GPS, camera, date, IPTC, XMP or MakerNote in the masked copy" || fail "metadata in the masked copy: $left"
 chunks=$(exiftool -s -s -s -PNG:all -EXIF:all "$pm" 2>/dev/null | /usr/bin/grep -c .)
 echo "masked copy PNG/EXIF tags exiftool lists: $chunks ($(exiftool -s -PNG:all -EXIF:all "$pm" 2>/dev/null | cut -d: -f1 | tr -s ' ' | tr '\n' ' '))"
 
-echo "$fails failure(s)"
+echo "$fails failure(s), $( [ -f "$W/retries" ] && /usr/bin/grep -c . "$W/retries" || echo 0) timed-out read(s) retried"
 echo "rerun: sh scripts/check-mask.sh $bin"
 [ "$fails" = 0 ]
