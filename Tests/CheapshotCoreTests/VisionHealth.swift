@@ -64,8 +64,11 @@ enum VisionHealth {
     /// The decision with Vision taken out: `rows` are the drawn rows, `read` the read's line
     /// boxes or its error. Tests pass stubs.
     static func verdict(rows: [CGRect], read: Result<[CGRect], Error>) -> String? {
-        let fix = "Free disk space (macOS purges Vision's compiled models on a nearly full disk) or reboot, then rerun;"
-            + " until then this class's coverage results say nothing about the code (CHE-393)."
+        // The read goes through product code (the whole-image OCR.recognize, ReadCoverage.unread,
+        // BandingFixtures), so the message must not rule out a code regression (bot review on #316).
+        let fix = "Free disk space (macOS purges Vision's compiled models on a nearly full disk) or reboot, then rerun."
+            + " If the disk has room and a reboot does not clear it, suspect a regression in the whole-image read"
+            + " (OCR.recognize banded: false, ReadCoverage.unread) or BandingFixtures, the path mask uses (CHE-393)."
         switch read {
         case .failure(let error):
             return "Vision degraded on this machine: the health read of \(spec.name) failed (\(error)). " + fix
