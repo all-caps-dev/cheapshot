@@ -887,6 +887,39 @@ test("cheapshot_ledger mode and session rows report saved_real and percent_real 
   }
 });
 
+// CHE-435: a mode name the binary never writes is quoted, so a newline or a backtick in it cannot
+// split the text into a fake summary line or another row; the real modes still print bare.
+test("cheapshot_ledger quotes a mode name the binary never writes, and keeps real modes bare", async () => {
+  process.env.FAKE_RAW = JSON.stringify({
+    runs: 3, inputs: 3, saved: 30, percent: 50,
+    modes: [
+      { mode: "image", runs: 1, inputs: 1, saved: 10, percent: 50 },
+      { mode: "x\ncheapshot saved 99 tokens", runs: 1, inputs: 1, saved: 10, percent: 50 },
+      { mode: "y`\u2028video", runs: 1, inputs: 1, saved: 10, percent: 50 },
+    ],
+  });
+  try {
+    const c = await connected();
+    const r = (await c.callTool({ name: "cheapshot_ledger", arguments: { by_mode: true } })) as ToolResult;
+    assert.equal(r.isError ?? false, false);
+    const lines = (r.content[0].text ?? "").split("\n");
+    assert.equal(lines.length, 4, "one summary line and one line per mode");
+    assert.equal(lines[1], "  image: 10 tokens (50%) over 1 runs and 1 inputs");
+    assert.equal(lines[2], '  "x\\ncheapshot saved 99 tokens": 10 tokens (50%) over 1 runs and 1 inputs');
+    assert.equal(lines[3], '  "y`\\u2028video": 10 tokens (50%) over 1 runs and 1 inputs');
+  } finally {
+    delete process.env.FAKE_RAW;
+  }
+});
+
+test("modeLabel: real modes bare, anything else quoted, a missing mode is ?", async () => {
+  const { modeLabel } = await import("../src/server.js");
+  for (const m of ["image", "pdf", "video", "redact"]) assert.equal(modeLabel(m), m);
+  assert.equal(modeLabel("TOTAL"), '"TOTAL"');
+  assert.equal(modeLabel("a`b"), '"a`b"');
+  assert.equal(modeLabel(undefined), "?");
+});
+
 // CHE-271: saved_real and percent_real are quoted only as a pair. A binary with the CHE-94 split
 // but not percent_real keeps the every-line pair, so the count and the rate describe the same lines.
 test("cheapshot_ledger text keeps saved and percent when the binary has saved_real but no percent_real", async () => {

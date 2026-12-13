@@ -20,6 +20,9 @@ public enum CLI {
             return runLedger(json: json, migrate: migrate, days: days, byMode: byMode, bySession: bySession, io: io)
         case .allow(let path): return runAllow(path: path, io: io)
         case .notePassthrough(let reason):
+            // Keep this 0 (CHE-436): exit 2 from the note path must mean only a usage error, which
+            // writes nothing. The Read hook's note() resends the note without --session on exit 2,
+            // so a 2 after record() would count one pass-through twice.
             record(.passthrough(reason: reason), opts, io)
             return 0
         // #pixels (PR 2). Neither loads the rules here: a redeem masks nothing, and
@@ -677,17 +680,27 @@ public enum CLI {
             guard let s = data.flatMap(Pipeline.decodeText) else {
                 if opts.json { _ = emit(payload([["file": path, "error": "cannot read"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark), io) }
                 io.err(data == nil ? "cheapshot: cannot read stdin\n"
-                                   : "cheapshot: cannot read stdin: not UTF-8, or UTF-16 with a byte order mark\n")
+                                   : "cheapshot: cannot read stdin: expected NUL-free UTF-8 or UTF-16 with a byte order mark\n")
                 return 1
             }
             raw = s
         } else if path == "-" {
-            raw = io.readStdin()
-        } else {
-            // A file decodes like the file lane's: UTF-8, or UTF-16 with a mark (CHE-255).
-            guard let data = FileManager.default.contents(atPath: path), let s = Pipeline.decodeText(data) else {
+            // An embedder's String reader gets the same NUL refusal as the byte reader (CHE-480).
+            let s = io.readStdin()
+            guard !s.unicodeScalars.contains("\u{0}") else {
                 if opts.json { _ = emit(payload([["file": path, "error": "cannot read"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark), io) }
-                io.err("cheapshot: cannot read \(path)\n")
+                io.err("cheapshot: cannot read stdin: expected NUL-free UTF-8 or UTF-16 with a byte order mark\n")
+                return 1
+            }
+            raw = s
+        } else {
+            // A file decodes like the file lane's: NUL-free UTF-8, or UTF-16 with a mark (CHE-255,
+            // CHE-480).
+            let data = FileManager.default.contents(atPath: path)
+            guard let s = data.flatMap(Pipeline.decodeText) else {
+                if opts.json { _ = emit(payload([["file": path, "error": "cannot read"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark), io) }
+                io.err(data == nil ? "cheapshot: cannot read \(path)\n"
+                                   : "cheapshot: cannot read \(path): expected NUL-free UTF-8 or UTF-16 with a byte order mark\n")
                 return 1
             }
             raw = s
