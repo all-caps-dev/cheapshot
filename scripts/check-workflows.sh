@@ -502,4 +502,5 @@ sh scripts/test-t3-install-helper.sh
 sh scripts/test-ci-changes.sh
 sh scripts/test-ci-test-gate.sh
 sh scripts/test-check-test-floors.sh
+sh scripts/test-paste-guard.sh
 echo "ok: workflows parse and carry the required steps"
