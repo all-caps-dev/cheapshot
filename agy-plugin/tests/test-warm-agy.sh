@@ -95,6 +95,24 @@ fresh
 run FAKE_SLEEP=5
 want_ok "a slow warm-up does not hold the hook"
 
+# warm.pid, as in the Claude plugin's warm-up hook: while the run is going it holds
+# "<pid> <stamp epoch>" for a live process, so the Claude Read hook (which shares the stamp)
+# waits for an agy-started warm-up; the run removes it when it ends.
+fresh
+pidf="$(dirname "$stamp")/warm.pid"
+run FAKE_SLEEP=2
+want_ok "a warm-up with warm.pid still replies"
+i=0; while [ ! -s "$pidf" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+pl=$(cat "$pidf" 2>/dev/null)
+wpid=${pl%% *}
+case "$pl" in
+  *' '*) [ "${pl#* }" = "$(cat "$stamp" 2>/dev/null)" ] && kill -0 "$wpid" 2>/dev/null \
+           && pass "warm.pid holds a live pid and the stamp's epoch" || fail "warm.pid: '$pl', stamp '$(cat "$stamp" 2>/dev/null)'" ;;
+  *) fail "warm.pid not written: '$pl'" ;;
+esac
+i=0; while [ -e "$pidf" ] && [ "$i" -lt 60 ]; do sleep 0.1; i=$((i + 1)); done
+[ ! -e "$pidf" ] && pass "warm.pid removed when the run ends" || fail "warm.pid left behind"
+
 fresh
 run FAKE_EXIT=1
 want_ok "a failing warm-up still replies"

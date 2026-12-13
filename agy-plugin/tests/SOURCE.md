@@ -59,7 +59,7 @@ The maintainer ran the plugin as installed from this branch at `20f4cde`. What i
 - The `SessionStart` reply `{"injectSteps":[{"systemMessage":{"systemMessage":"","metadata":
   {"user_markdown":"..."}}}]}` (the `hooks.md:377-383` shape in 1.5.30) panicked in agy's hook caller:
   "type mismatch: cannot convert string to message". The warm-up now replies `{}`, and on a
-  missing binary or jq the `:300-310` example shape with no `metadata`.
+  missing binary or jq the `:303-312` example shape (1.5.30 numbering) with no `metadata`.
 - Image reads through `read_file` were intercepted and read as text; the MCP tools ran as
   `cheapshot_ocr/cheapshot_ocr` and `cheapshot_ocr/cheapshot_ledger`; a pasted image reached the
   model as pixels (a documented limit).
