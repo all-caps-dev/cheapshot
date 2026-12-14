@@ -180,6 +180,65 @@ test("run: after dropping --no-text-files, image, pdf and error entries still pa
   }
 });
 
+test("run: a PDF entry with no page count still passes the shape check (the server refuses it, CHE-782)", async () => {
+  const noCount = { version: "0.7.0", results: [
+    { file: "/tmp/c.pdf", text: "x", redactions: {}, image_tokens: 0, text_tokens: 1, source: { path: "/tmp/c.pdf", sha256: "ab" }, pages: [] },
+  ], image_tokens: 0, text_tokens: 1 };
+  process.env.FAKE_RAW = JSON.stringify(noCount);
+  try {
+    const r = await runCheapshot(["--json", "--no-text-files", "/tmp/c.pdf"]);
+    assert.equal(r.code, 0);
+    assert.deepEqual(JSON.parse(r.stdout), noCount);
+  } finally {
+    delete process.env.FAKE_RAW;
+  }
+});
+
+// PR #329 Astra review: an incompatible binary could write an entry that has a key the old check
+// looked for but not the shape behind it. Each is refused, whether the binary took the flag or
+// an earlier rejection had the flag dropped from memory.
+const AMBIGUOUS: Array<[string, unknown]> = [
+  ["source null beside text", { file: "/repo/.env.json", text: "SECRET=hunter2", source: null }],
+  ["an error entry that carries text", { file: "/repo/.env.json", error: "partial", text: "SECRET=hunter2" }],
+  ["an error that is not a string", { file: "/repo/.env.json", error: true, text: "SECRET=hunter2" }],
+  ["lines that are not an array", { file: "/repo/.env.json", text: "SECRET=hunter2", lines: null }],
+  ["ocr_status with no lines", { file: "/repo/.env.json", text: "SECRET=hunter2", ocr_status: "ok", retried: false }],
+  ["a source with no pages array", { file: "/repo/.env.json", text: "SECRET=hunter2", source: { path: "/repo/.env.json", pages: 1 } }],
+  ["a source that is a string", { file: "/repo/.env.json", text: "SECRET=hunter2", source: "file_url", lines: [] }],
+  ["lines beside source null", { file: "/repo/.env.json", text: "SECRET=hunter2", source: null, lines: [] }],
+  ["an entry that is not an object", "SECRET=hunter2"],
+];
+for (const [name, entry] of AMBIGUOUS) {
+  const raw = JSON.stringify({ version: "9.9.9", results: [entry], image_tokens: 0, text_tokens: 4 });
+  test(`run: ${name} is refused when the binary took --no-text-files`, async () => {
+    process.env.FAKE_RAW = raw;
+    try {
+      const r = await runCheapshot(["--json", "--no-text-files", "/repo/.env.json"]);
+      assert.equal(r.code, 1);
+      assert.equal(r.stdout, "");
+      assert.match(r.stderr, /came back as a text file; the read passed --no-text-files/);
+      assert.doesNotMatch(r.stderr, /hunter2/);
+    } finally {
+      delete process.env.FAKE_RAW;
+    }
+  });
+  test(`run: ${name} is refused after --no-text-files was dropped from memory`, async () => {
+    process.env.FAKE_NOTEXT = "1";
+    try {
+      assert.equal((await runCheapshot(["--json", "--no-text-files", "/tmp/shot.png"])).code, 0);
+      process.env.FAKE_RAW = raw;
+      const r = await runCheapshot(["--json", "--no-text-files", "/repo/.env.json"]);
+      assert.equal(r.code, 1);
+      assert.equal(r.stdout, "");
+      assert.match(r.stderr, /came back as a text file; an earlier run of this binary refused --no-text-files/);
+      assert.doesNotMatch(r.stderr, /hunter2/);
+    } finally {
+      delete process.env.FAKE_NOTEXT;
+      delete process.env.FAKE_RAW;
+    }
+  });
+}
+
 // CHE-328: the shape check runs on every read that asked for --no-text-files, not only after the
 // flag was dropped, so a binary that takes the flag but still returns a file's text fails closed.
 test("run: a text-shaped result is refused even when the binary took --no-text-files", async () => {

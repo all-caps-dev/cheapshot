@@ -128,19 +128,32 @@ export function binaryIdentity(env: NodeJS.ProcessEnv = process.env): string | u
   return undefined;
 }
 
-/** The files whose result in a --json payload has the --text shape: not an error entry, not a PDF
- *  (`source`), and not an image (`lines` or `ocr_status`). Output that is not a JSON payload gives
- *  none here; the server already reports it as an error. */
+/** The files whose result in a --json payload is not one of the shapes an image read gives, so
+ *  may hold a text file's text. Every binary from v0.5.0 on writes exactly one of three shapes for
+ *  a file read (Runner.runImages): an error entry (`file` and a string `error`, never `text`), a
+ *  PDF (`source` an object and `pages` an array) or an image (`lines` an array). Anything else is
+ *  refused: the --text shape, and also an ambiguous entry from an incompatible binary, such as
+ *  `source: null` beside text or an error entry that carries text as well (PR #329 Astra review).
+ *  Output that is not a JSON payload gives none here; the server already reports it as an error. */
 export function textShapedFiles(stdout: string): string[] {
   let payload: unknown;
   try { payload = JSON.parse(stdout); } catch { return []; }
   const results = (payload as { results?: unknown } | null)?.results;
   if (!Array.isArray(results)) return [];
-  // An entry that is not an object is refused too: the binary never writes one.
   return results
-    .filter((r) => r === null || typeof r !== "object"
-      || (typeof r.error !== "string" && !("source" in r) && !("lines" in r) && !("ocr_status" in r)))
+    .filter((r) => !imageReadShaped(r))
     .map((r) => String((r as { file?: unknown } | null)?.file ?? "(unnamed)"));
+}
+
+/** True when r is an error, PDF or image entry as described at textShapedFiles. An entry that is
+ *  not an object is refused too: the binary never writes one. */
+function imageReadShaped(r: unknown): boolean {
+  if (r === null || typeof r !== "object" || Array.isArray(r)) return false;
+  const e = r as Record<string, unknown>;
+  if ("error" in e) return typeof e.error === "string" && !("text" in e);
+  const isObject = (v: unknown) => v !== null && typeof v === "object" && !Array.isArray(v);
+  if (isObject(e.source)) return Array.isArray(e.pages);
+  return Array.isArray(e.lines) && !("source" in e);
 }
 
 /** Flags an older binary may reject that are safe to drop for it:
