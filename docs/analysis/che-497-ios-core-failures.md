@@ -192,7 +192,7 @@ Proposed fix: add a fixed XML-family extension set to `Pipeline` (for example
 own condition: `kind` uses the set only when the `UTType` lookup yields no kind (nil, or a type that
 is not PDF, image or text), and `markupFormat` uses it whenever the type conforms to neither `.html`
 nor `.xml` (so a set member the database types as plain text still gets the markup view). Both
-functions already lowercase the extension (`Pipeline.swift:774`, `:831`). The set should hold the extensions macOS types as `public.xml` or text but the
+functions already lowercase the extension (`Pipeline.swift:775`, `:831`). The set should hold the extensions macOS types as `public.xml` or text but the
 iOS database may not know: at least `storyboard` and `xib`, plus `xml`, `xsd`, `xsl`, `xslt`,
 `rss` and `atom`. Keep `UTType` as the first choice; the set only adds names. `kind` returns
 `.text` for a set member, and `markupFormat` returns `.markup`.
@@ -205,8 +205,9 @@ correctly is unaffected. One exception: that
 fallback catches only `ReadError.unreadableText` (`Pipeline.swift:873`). A set member over
 `textFileLimit` (50 MB) throws `ReadError.textTooLarge` before any decode
 (`Pipeline.swift:909-915`), and nothing catches it, so a renamed image over 50 MB is refused, not
-decoded as an image. Today only extensionless names and names the system types as an image reach the
-image decoder at that size, so the new set widens this refusal to the added names. No coverage check is removed. Do not add `svg` to this set unless that
+decoded as an image. Today a name with no type, or a type that is not PDF, image or text (an extensionless or
+unknown name), reaches the image decoder at that size, so the new set turns that into a refusal
+for the added names. No coverage check is removed. Do not add `svg` to this set unless that
 route change is intended: on macOS SVG conforms to `public.image` and reads through the image
 lane, so adding it to the text set would move it to the text reader.
 
