@@ -7,7 +7,7 @@ Advisory review of merged PR #308, "Ledger labels: pass-through notes carry the 
 The commit makes three behavior changes and adds tests, a CI floor, docs and a comment:
 
 1. `plugin/hooks/cheapshot-read.sh:624-629`: `note()` passes `--session` with the Read's raw session id and, when the binary exits 2, sends the note once more with the reason alone.
-2. `Sources/CheapshotPortable/Ledger/Ledger.swift:488-503` and `:552`: the terminal by-mode table prints each mode through `modeLabel`, which delegates to `sessionLabel` (hidden characters as `?`, reserved or non-ASCII names quoted).
+2. `Sources/CheapshotPortable/Ledger/Ledger.swift:488-503` and `:552`: the terminal by-mode table prints each mode through `modeLabel`, which at 25188823 delegates to `sessionLabel` (hidden characters as `?`, reserved or non-ASCII names quoted). Line numbers in this doc are at 25188823.
 3. `mcp/src/server.ts:211-215` and `:400`: the MCP `by_mode` text quotes any mode outside `image`, `pdf`, `video`, `redact`.
 
 Everything is display-only except the ledger field the hook now writes. The redaction and masking paths are untouched, so the "never hide less" rule is not in play here; the change only widens what is quoted. The hidden-character and reserved-name handling reuses `sessionLabel`, whose branches are already pinned in `LedgerSessionRowTests` (`Tests/CheapshotPortableTests/LedgerSessionRowTests.swift:57-85`), and the new tests pin the mode wiring on both surfaces.
@@ -26,11 +26,15 @@ Failing state: a pass-through that carries a session id (`raw_sid` non-empty, fo
 
 `Sources/CheapshotPortable/Ledger/Ledger.swift:463` leaves pass-through lines out of `--by-session` rows, and `:404-420` leaves them out of the totals. State: a ledger whose only line for session `s1` is `cheapshot --note-passthrough allow --session s1`. Input: `cheapshot --ledger --by-session` (or the same with `--json`). Result: no `s1` row appears, so the tie between the pass-through and its conversation is visible only in the raw JSONL. `CHANGELOG.md:50` says this is intended, but if CHE-436's purpose is to tie a pass-through to a conversation, no view shows the tie yet.
 
-### 3. The MCP mode list is a hardcoded copy, so the two surfaces can disagree (nit)
+### 3. The MCP mode list is a hardcoded copy, so the two surfaces can disagree (nit; superseded on main)
 
-`mcp/src/server.ts:211` hardcodes `image`, `pdf`, `video`, `redact`. The terminal side has no list: `Sources/CheapshotPortable/Ledger/Ledger.swift:552` passes any printable-ASCII mode through bare, while `mcp/src/server.ts:215` quotes every mode not in the set. State: a mode the binary starts writing later (for example `text`) or a hand-edited mode with padding (`" image"`). Input: a ledger line whose mode is `" image"`. Result: `cheapshot --ledger --by-mode` prints the mode bare, because `sessionLabel` trims only for the reserved-name test and returns the untrimmed label (`Sources/CheapshotPortable/Ledger/Ledger.swift:538-542`), while `cheapshot_ledger` with `by_mode` prints it quoted. Neither splits a row (`" image"` gets its own single row beside `image` on both surfaces), so the cost is cosmetic: the two surfaces describe the same ledger differently.
+Superseded: on main at 9121531e, `Ledger.modeLabel` (`Sources/CheapshotPortable/Ledger/Ledger.swift:558-560`) checks a `knownModes` list kept in step with `KNOWN_MODES` in mcp/src/server.ts (`:545-548`) and quotes every other mode, so `" image"` prints quoted on both surfaces. No follow-up is needed. The finding as written at 25188823:
+
+`mcp/src/server.ts:211` hardcodes `image`, `pdf`, `video`, `redact`. The terminal side has no list: `Sources/CheapshotPortable/Ledger/Ledger.swift:552` passes through bare any printable-ASCII mode that is not reserved (`TOTAL`, `(untagged)`) and does not start with a quote, while `mcp/src/server.ts:215` quotes every mode not in the set. State: a mode the binary starts writing later (for example `text`) or a hand-edited mode with padding (`" image"`). Input: a ledger line whose mode is `" image"`. Result: `cheapshot --ledger --by-mode` prints the mode bare, because `sessionLabel` trims only for the reserved-name test and returns the untrimmed label (`Sources/CheapshotPortable/Ledger/Ledger.swift:538-542`), while `cheapshot_ledger` with `by_mode` prints it quoted. Neither splits a row (`" image"` gets its own single row beside `image` on both surfaces), so the cost is cosmetic: the two surfaces describe the same ledger differently.
 
 ## Test coverage
+
+This section comes from reading the tests against the code at 25188823; no test run is recorded for this doc.
 
 Tests added or changed by the commit:
 
@@ -48,4 +52,4 @@ Changed branches with no test:
 
 ## Verdict
 
-No blocking findings. The change widens what is quoted and adds a ledger field; no redaction or masking path changes, and every existing expected output that matters (the real modes, plain session ids) still prints bare. The terminal and MCP handling matches the session-id treatment shipped for CHE-481, and the new tests pin the rows that could split. Findings 1 to 3 are nits: an unenforced single-write invariant, a session tag with no summary reader, and a hardcoded mode list that can drift from the binary. Test coverage is adequate for the behavior that changed; the uncovered items are the `over_cap` call site and the non-string mode path. The morning review can file a follow-up only if it wants the pass-through tag surfaced in a view (finding 2); nothing here needs a revert or a patch.
+No blocking findings. The change widens what is quoted and adds a ledger field; no redaction or masking path changes, and every existing expected output that matters (the real modes, plain session ids) still prints bare. The terminal and MCP handling matches the session-id treatment shipped for CHE-481, and the new tests pin the rows that could split. Findings 1 to 3 are nits: an unenforced single-write invariant, a session tag with no summary reader, and a hardcoded mode list that could drift from the binary (since superseded on main). Test coverage is adequate for the behavior that changed; the uncovered items are the `over_cap` call site, the exit-2 retry with no session id (`plugin/hooks/cheapshot-read.sh:627`) and the non-string mode path. The morning review can file a follow-up only if it wants the pass-through tag surfaced in a view (finding 2); nothing here needs a revert or a patch.

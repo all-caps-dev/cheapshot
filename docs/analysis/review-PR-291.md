@@ -11,7 +11,7 @@ The commit makes the 20-page PDF cap fail closed for an explicit `paths` PDF. Be
 - The explicit-path branch now requires a probe answer with exactly one entry and refuses the whole call otherwise (server.ts:302-308). The newest branch now carries the probe's stderr on its refusal (server.ts:290-292).
 - `noPageCount()` (server.ts:177) builds the refusal with the probe's stderr.
 
-The change only widens what is refused; it never widens what is read. A PDF that main read whole because the probe gave no page count is now refused, and a caller retries with `pages`, which skips the probe. It touches no redaction code: the new refusal text is the binary's own error line, which main already showed through `textOf` (server.ts:112), so nothing that was masked on main is now shown unmasked.
+The change only widens what is refused; it never widens what is read. A PDF that main read whole because the probe gave no page count is now refused, and a caller retries with `pages`, which skips the probe. It touches no redaction code: the new refusal text is the binary's own error line, which main already showed through `textOf` (server.ts:112), so no JSON `error` line that was masked on main is now shown unmasked. That holds for the `error` lines only: `noPageCount()` (server.ts:177) also adds the probe's stderr to the refusal, and this review did not check what the binary can write to stderr on a failed probe, so the stderr half is unverified.
 
 The README (mcp/README.md:43) and CHANGELOG (CHANGELOG.md:38) describe the new behavior correctly: an explicit PDF with no probe JSON or no page count is refused, a failed entry keeps the binary's error, one uncountable PDF refuses the whole call, and images are not probed.
 
@@ -25,7 +25,7 @@ I read each added test against the code at 63d4e04b. I did not run the MCP suite
 
 3. `mcp/src/server.ts:171-173`. `rangeCanHelp` adds the pages hint only when the error matches `/\bpage \d|media box/i`. An error that names a page without a digit gets no hint even though a range could still get past it. Input: a probe entry with `error: "cannot read page of report.pdf"` and no page count; the refusal reads "report.pdf: cannot read page of report.pdf" with no "pass that PDF alone with pages" advice. The current binary's page errors carry a digit ("cannot read page 1 of <name>", Sources/CheapshotCore/PDF/PDFSource.swift:93; "page <n> has a media box ...", Sources/CheapshotCore/PDF/PDFSource.swift:132), so the hint appears wherever a range can help today. Severity: low.
 
-No fail-open finding. Every path that could read a PDF over the cap without a range now needs a probe entry with a page count, and every way the probe can fail to give one is refused: no JSON (server.ts:308 and :292), no entry for the path (:308), no page count on the entry (server.ts:186-188), or more or fewer entries than picked PDFs (:292).
+No fail-open finding. Every path that could read a PDF over the cap without a range now needs a probe entry with a page count, and every way the probe can fail to give one is refused: no JSON (server.ts:308 and :292), zero or several entries (:308), no page count on the entry (server.ts:186-188), or more or fewer entries than picked PDFs (:292).
 
 ## Test coverage
 
@@ -39,7 +39,7 @@ The commit adds seven tests to mcp/test/server.test.ts and changes no existing t
 - `:607` a newest PDF whose probed entry has no pages value is refused.
 - `:628` an explicit image path is read without a page probe, a regression guard for the unchanged image path.
 
-Each of the first six fails on the parent commit: without the change, `overCap` passed an entry with no page count, so the full read ran and the refusal or argv-log assertions did not hold. The seventh passes on both trees, as a guard should.
+Read against the parent commit, not run there: at `:516` and `:592` a probe with no JSON skipped the cap check, and at `:536` and `:607` `overCap` passed an entry with no page count, so the full read ran and the refusal or argv-log assertions would not hold; at `:577` the refusal and its pages hint would not appear. `:557` may pass on the parent too, since main already returned the binary's error line through `textOf`. The seventh passes on both trees, as a guard should.
 
 Changed branches no test covers:
 
@@ -51,4 +51,4 @@ Changed branches no test covers:
 
 ## Verdict
 
-Keep the commit. It closes the size gap the CHE-753 docs check found: an explicit PDF whose page count cannot be proved is now refused rather than read whole, matching the newest branch. The README and CHANGELOG match the code, and the seven tests pin the new refusals, each failing on the parent commit. The three findings are low and none is a live fail-open on the current binary: one misleading refusal that names PDFs the probe did count, one defensive gap where a probe entry's identity is not checked, and one hint heuristic that misses a page-naming error with no digit.
+Keep the commit. It closes the size gap the CHE-753 docs check found: an explicit PDF whose page count cannot be proved is now refused rather than read whole, matching the newest branch. The README and CHANGELOG match the code, and six of the seven tests pin the new refusals (the seventh guards the unchanged image path); by reading, at least five of the six would fail on the parent commit. The three findings are low and none is a live fail-open on the current binary: one misleading refusal that names PDFs the probe did count, one defensive gap where a probe entry's identity is not checked, and one hint heuristic that misses a page-naming error with no digit.
