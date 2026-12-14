@@ -953,8 +953,17 @@ if [ "$grants_ok" = 1 ] && [ -f "$allow" ] && [ ! -L "$allow" ] && CS_P="$path" 
   mask_binary_ok
 fi
 # take_dir: mkdir plus the owner claim. The subshell keeps noclobber in, and a failed redirection on
-# ':' ends only the subshell. drop_dir: the owner file first, then the directory.
-take_dir() { mkdir "$1" 2>/dev/null && ( set -C; : > "$1/owner" ) 2>/dev/null; }
+# ':' ends only the subshell. When the claim fails with no owner file there (a full disk, a quota,
+# not "someone else claimed it"), the directory this call made is removed, as Runner.takeLockDir
+# does, so no ownerless lock keeps every allow busy until it goes stale (PR #319 pre-push review).
+# rmdir removes only an empty directory, so a holder's lock (it has its owner file) is never taken.
+# drop_dir: the owner file first, then the directory.
+take_dir() {
+  mkdir "$1" 2>/dev/null || return 1
+  ( set -C; : > "$1/owner" ) 2>/dev/null && return 0
+  [ -e "$1/owner" ] || rmdir "$1" 2>/dev/null
+  return 1
+}
 drop_dir() { rm -f "$1/owner"; rmdir "$1" 2>/dev/null; }
 if [ "$grants_ok" = 1 ] && [ -f "$allow" ] && [ ! -L "$allow" ]; then
   allow_lock="$allow.lock"
@@ -1001,7 +1010,16 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$grants/allow.XXXXXX"); then
       case "$1" in */../*) ;; *) [ -f "$1" ] && [ ! -L "$1" ] && rm -f "$1" ;; esac ;;
     esac
   }
-  while IFS="$tab" read -r exp p sum copy || [ -n "$exp" ]; do
+  # The entries to keep are gathered here and written in one go after the loop, so the write can
+  # be checked once and read back (PR #319 Astra review).
+  kept=""
+  # read_ok is set inside the braces, so it stays 0 when the file cannot be opened for reading.
+  read_ok=0
+  # Only a line that ends in a newline is a record. A last line without one is a write that was
+  # cut short (a full disk, a killed writer): never honoured, and left out of the rewrite, as
+  # `cheapshot allow` and `mask` leave it out of theirs (PR #319 Astra review).
+  { read_ok=1
+  while IFS="$tab" read -r exp p sum copy; do
     if ! [ "$exp" -ge "$now" ] 2>/dev/null; then
       [ -n "$copy" ] && drop_copy "$copy"
       continue
@@ -1046,11 +1064,24 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$grants/allow.XXXXXX"); then
     line="$exp$tab$p"
     [ -n "$sum" ] && line="$line$tab$sum"
     [ -n "$copy" ] && line="$line$tab$copy"
-    printf '%s\n' "$line" >> "$keep"
-  done < "$allow"
-  # An allow is answered only once the spent entry is gone from the file. If the rewrite fails,
-  # the fresh copy is removed and the Read gets the normal redacted handling.
-  if mv "$keep" "$allow" 2>/dev/null; then
+    kept="$kept$line
+"
+  done; } < "$allow"
+  # One write of the kept entries, then a read-back: a short or failed write (a full disk, a quota,
+  # a file size limit) must not be moved over the allow file, which would drop other grants while
+  # this Read is still allowed (PR #319 Astra review). The subshell keeps a failed printf from
+  # leaving its unwritten bytes in the shell's own stdout buffer (bash prints them on the next
+  # flush, which here would be the hook's reply). The trailing x keeps $(...) from stripping the
+  # last newline.
+  write_ok=0
+  if [ "$read_ok" = 1 ] && ( printf '%s' "$kept" ) > "$keep" 2>/dev/null \
+     && [ "$(cat "$keep" 2>/dev/null; echo x)" = "${kept}x" ]; then
+    write_ok=1
+  fi
+  # An allow is answered only once the spent entry is gone from the file. If the read, the write or
+  # the rewrite fails, the allow file is left as it was, the fresh copy is removed, and the Read
+  # gets the normal redacted handling.
+  if [ "$write_ok" = 1 ] && mv "$keep" "$allow" 2>/dev/null; then
     keep=""
     printf '%s' "$spent_copies" | while IFS= read -r c; do [ -n "$c" ] && drop_copy "$c"; done
   else

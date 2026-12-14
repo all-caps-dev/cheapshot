@@ -406,14 +406,66 @@ dec=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision')
 case "$(printf '%s' "$out" | jq -r '.systemMessage')" in *"older cheapshot binary"*) pass "plain image entry: user told the binary is old";; *) fail "plain image entry: old-binary notice: $out";; esac
 grep -q '/tmp/shot.png' "$G/allow" && fail "plain image entry used up" || pass "plain image entry used up"
 
-# 6b. allowlist last line without a trailing newline is honoured
+# 6b. PR #319 Astra review: a last line with no trailing newline is a record whose write did not
+# finish (a write cut short before its newline), so it is never honoured, even as a plain PDF
+# entry, and the rewrite drops it. The complete entry before it is kept.
 fresh
 now=$(date +%s)
 printf '%s\t/tmp/other.pdf\n%s\t/tmp/shot.pdf' "$((now + 200))" "$((now + 200))" > "$G/allow"
 out=$(input /tmp/shot.pdf | run_hook 2>/dev/null)
-[ -z "$out" ] && pass "allow entry without trailing newline passes through" || fail "allow entry without trailing newline passes through"
-grep -q '/tmp/shot.pdf' "$G/allow" && fail "unterminated entry consumed" || pass "unterminated entry consumed"
-grep -q '/tmp/other.pdf' "$G/allow" && pass "other entry kept alongside it" || fail "other entry kept alongside it"
+[ "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision // empty')" = deny ] && pass "unterminated entry: the PDF Read is denied with text, not passed" || fail "unterminated entry: the PDF Read was passed: $out"
+grep -q -- '--note-passthrough allow' "$FAKE_LOG" && fail "unterminated entry: recorded as an allow" || pass "unterminated entry: not recorded as an allow"
+grep -q '/tmp/shot.pdf' "$G/allow" && fail "unterminated entry dropped on the rewrite" || pass "unterminated entry dropped on the rewrite"
+[ "$(cat "$G/allow")" = "$((now + 200))	/tmp/other.pdf" ] && pass "unterminated entry: the complete entry before it is kept" || fail "unterminated entry: other entry: $(cat "$G/allow")"
+
+# 6b2. PR #319 Astra review: an allow file the hook cannot open for reading (mode 000 here) is not
+# rewritten from an empty read. Every entry stays, the Read is not allowed, and the lock and the
+# rewrite's temp file are gone. Root reads a mode 000 file, so the case is skipped as root.
+if [ "$(id -u)" = 0 ]; then
+  echo "skip unreadable allow file (running as root, which reads a mode 000 file)"
+else
+  fresh
+  now=$(date +%s)
+  printf '%s\t/tmp/shot.pdf\n%s\t/tmp/other.pdf\n%s\t/tmp/third.pdf\n' "$((now + 200))" "$((now + 200))" "$((now + 200))" > "$G/allow"
+  cp "$G/allow" "$T/allow.before"
+  chmod 000 "$G/allow"
+  out=$(input /tmp/shot.pdf | run_hook 2>/dev/null)
+  chmod 600 "$G/allow"
+  [ "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision // empty')" = deny ] && pass "unreadable allow file: the PDF Read is denied with text, not passed" || fail "unreadable allow file: the PDF Read: $out"
+  cmp -s "$G/allow" "$T/allow.before" && pass "unreadable allow file: every entry is kept" || fail "unreadable allow file: entries lost: $(cat "$G/allow")"
+  [ ! -e "$G/allow.lock" ] && pass "unreadable allow file: lock released" || fail "unreadable allow file: lock left behind"
+  set -- "$G"/allow.??????
+  [ ! -e "$1" ] && pass "unreadable allow file: no rewrite temp file left" || fail "unreadable allow file: temp file left: $*"
+fi
+
+# 6b3. PR #319 Astra review: the rewrite's write fails (here a file size limit, so it fails with
+# EFBIG; SIGXFSZ is ignored so the shell sees the error instead of dying). The hook must not move
+# a short rewrite over the allow file: it stays byte for byte, and the Read is not allowed. The
+# kept entries total well over the 512-byte limit (`ulimit -f` counts 512-byte blocks in POSIX sh
+# and dash), and one of them is longer than the limit on its own: macOS checks the limit against a
+# write's own size for an O_APPEND write, so only a single write past it fails there.
+fresh
+now=$(date +%s)
+long=$(printf '%01500d' 0 | tr 0 a)
+{ printf '%s\t/tmp/shot.pdf\n' "$((now + 200))"
+  for i in 1 2 3 4 5 6 7 8; do printf '%s\t/tmp/kept-%s.pdf\n' "$((now + 200))" "$i"; done
+  printf '%s\t/tmp/%s.pdf\n' "$((now + 200))" "$long"; } > "$G/allow"
+cp "$G/allow" "$T/allow.before"
+out=$(input /tmp/shot.pdf | ( trap '' XFSZ; ulimit -f 1; run_hook ) 2>/dev/null)
+[ "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision // empty' 2>/dev/null)" = deny ] && pass "short rewrite: the PDF Read is denied with text, not passed" || fail "short rewrite: the PDF Read: $out"
+grep -q -- '--note-passthrough allow' "$FAKE_LOG" && fail "short rewrite: recorded as an allow" || pass "short rewrite: not recorded as an allow"
+cmp -s "$G/allow" "$T/allow.before" && pass "short rewrite: the allow file is unchanged" || fail "short rewrite: the allow file changed ($(wc -c < "$G/allow") bytes, was $(wc -c < "$T/allow.before"))"
+[ ! -e "$G/allow.lock" ] && pass "short rewrite: lock released" || fail "short rewrite: lock left behind"
+set -- "$G"/allow.??????
+[ ! -e "$1" ] && pass "short rewrite: no rewrite temp file left" || fail "short rewrite: temp file left: $*"
+# Control: the same file with no size limit is used, so the deny above is the failed write.
+before="$T/allow.before"
+fresh
+cp "$before" "$G/allow"
+out=$(input /tmp/shot.pdf | run_hook 2>/dev/null)
+[ -z "$out" ] && pass "short rewrite control: with no limit the entry is used" || fail "short rewrite control: $out"
+grep -q '/tmp/shot.pdf' "$G/allow" && fail "short rewrite control: entry consumed" || pass "short rewrite control: entry consumed"
+[ "$(grep -c . "$G/allow")" = 9 ] && pass "short rewrite control: the nine other entries kept" || fail "short rewrite control: $(grep -c . "$G/allow") entries left"
 
 # 6c. an entry standardised to /tmp/x matches a Read of /private/tmp/x (Task 3 strips /private)
 fresh
@@ -575,6 +627,25 @@ o=$( (PATH="$liar:$PATH"; input /tmp/shot.png | run_hook 2>/dev/null) )
 [ "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty')" = deny ] && pass "mkdir that says yes: a held lock stays busy" || fail "mkdir that says yes: $o"
 grep -q '/tmp/shot.png' "$G/allow" && pass "mkdir that says yes: the entry is kept" || fail "mkdir that says yes: entry used"
 [ -f "$G/allow.lock/owner" ] && pass "mkdir that says yes: the holder's lock is left alone" || fail "mkdir that says yes: the holder's owner file is gone"
+# PR #319 pre-push review: a mkdir that works but an owner file that cannot be made (here the new
+# directory is mode 500, as a full disk or a quota could also refuse it) must not leave an
+# ownerless lock behind, which would keep every allow and mask busy for 3 minutes. The hook
+# removes the directory it made, as Runner.takeLockDir does. Root writes into a mode 500 folder,
+# so the case is skipped as root.
+if [ "$(id -u)" = 0 ]; then
+  echo "skip owner file refused (running as root, which writes into a mode 500 folder)"
+else
+  nowner="$ROOT/nowner-bin"; mkdir -p "$nowner"
+  printf '#!/bin/sh\n"%s" "$@" || exit\nfor d; do :; done\nchmod 500 "$d"\n' "$(command -v mkdir)" > "$nowner/mkdir"
+  chmod +x "$nowner/mkdir"
+  fresh
+  now=$(date +%s)
+  printf '%s\t/tmp/shot.pdf\n' "$((now + 200))" > "$G/allow"
+  o=$( (PATH="$nowner:$PATH"; input /tmp/shot.pdf | run_hook 2>/dev/null) )
+  [ ! -e "$G/allow.lock" ] && pass "owner file refused: no ownerless lock left behind" || { chmod 700 "$G/allow.lock"; fail "owner file refused: an ownerless lock was left behind"; }
+  [ "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty')" = deny ] && pass "owner file refused: the Read is not allowed" || fail "owner file refused: $o"
+  grep -q '/tmp/shot.pdf' "$G/allow" && pass "owner file refused: the entry is kept" || fail "owner file refused: entry used"
+fi
 # The same mkdir and a stale lock while another process holds the break lock (directory and owner
 # file): only that process clears the stale lock, so this hook leaves it and the entry alone.
 fresh
