@@ -73,6 +73,8 @@ grep -q 'scripts/check-formula.sh' .github/workflows/ci.yml || { echo "ci.yml la
 for s in check-license check-workflows check-readme check-codex-doc check-plugin check-mcp check-mask check-antigravity-plugin check-plugin-pin-bump test-check-plugin-pin-bump; do
   grep -q "scripts/$s.sh" .github/workflows/ci.yml || { echo "ci.yml lacks scripts/$s.sh"; exit 1; }
 done
+# The lockf cases of test-check-vision-disk.sh run only on macOS; test-core runs them (CHE-393).
+ruby -ryaml -e 'y = begin; YAML.load_file(ARGV[0], aliases: true); rescue ArgumentError; YAML.load_file(ARGV[0]); end; st = y.dig("jobs", "test-core", "steps") || []; exit(st.any? { |x| x["run"].to_s.include?("scripts/test-check-vision-disk.sh") } ? 0 : 1)' .github/workflows/ci.yml || { echo "ci.yml: test-core must run scripts/test-check-vision-disk.sh (its lockf cases skip on Linux)"; exit 1; }
 grep -q "^  plugin-and-mcp:" .github/workflows/ci.yml || { echo "ci.yml lacks the plugin-and-mcp job"; exit 1; }
 grep -q "cache-dependency-path: mcp/package-lock.json" .github/workflows/ci.yml || { echo "plugin-and-mcp job must cache npm against mcp/package-lock.json"; exit 1; }
 n=.github/workflows/npm-publish.yml
@@ -304,6 +306,42 @@ ruby -ryaml -e '
   end
   abort("ci.yml: " + bad.join("; ")) unless bad.empty?
 ' .github/workflows/ci.yml
+# Off-mini plan, move 4: linux-portable builds and tests CheapshotPortable on Linux on every PR.
+# It must keep the docs-only gate, run in the swift image pinned by digest, pin its actions to a
+# commit SHA like windows-core, run swift test under shell: bash (a container step defaults to
+# sh -e, with no pipefail, so tee would hide a failing swift test), then both floor scripts.
+ruby -ryaml -e '
+  y = begin; YAML.load_file(ARGV[0], aliases: true); rescue ArgumentError; YAML.load_file(ARGV[0]); end
+  bad = []
+  gate = "${{ !cancelled() && (needs.changes.result != \x27success\x27 || needs.changes.outputs.code != \x27false\x27) }}"
+  j = y.dig("jobs", "linux-portable")
+  if j.nil?
+    bad << "linux-portable: job missing"
+  else
+    bad << "linux-portable: must run on ubuntu-latest" unless j["runs-on"] == "ubuntu-latest"
+    bad << "linux-portable: must need the changes job" unless j["needs"] == "changes"
+    bad << "linux-portable: needs exactly if: #{gate}" unless j["if"] == gate
+    bad << "linux-portable: job-level continue-on-error" if j.key?("continue-on-error") && j["continue-on-error"] != false
+    c = j["container"]; c = c["image"] if c.is_a?(Hash)
+    bad << "linux-portable: container must be a swift image pinned by @sha256 digest" unless c.is_a?(String) && c =~ /\Aswift:[0-9][^@\s]*@sha256:[0-9a-f]{64}\z/
+    t = j["timeout-minutes"]
+    bad << "linux-portable: needs timeout-minutes, a whole number from 1 to 60" unless t.is_a?(Integer) && t >= 1 && t <= 60
+    st = j["steps"] || []
+    raw = File.readlines(ARGV[0]).map(&:rstrip)
+    st.map { |s| s["uses"] }.compact.each do |u|
+      ok = u =~ /\A[A-Za-z0-9_.-]+\/[A-Za-z0-9_.\/-]+@[0-9a-f]{40}\z/ && raw.any? { |l| l =~ /uses"?\s*:\s*"?#{Regexp.escape(u)}"?\s+# v[0-9]+\.[0-9]+\.[0-9]+\s*\z/ }
+      bad << "linux-portable: pin #{u} to a 40-character SHA with a # vX.Y.Z comment" unless ok
+    end
+    bad << "linux-portable: no step may have an if: or continue-on-error" if st.any? { |s| s.key?("if") || s.key?("continue-on-error") }
+    runs = st.map { |s| s["run"].to_s.strip }
+    ti = runs.index("swift test --skip CookieChainDifferentialTests 2>&1 | tee \"$RUNNER_TEMP/swift-test.log\"")
+    fi = runs.index("scripts/check-redact-portable-tests.sh --log \"$RUNNER_TEMP/swift-test.log\"")
+    ri = runs.index("scripts/check-redaction-tests.sh")
+    bad << "linux-portable: needs a swift test step teeing to $RUNNER_TEMP/swift-test.log, then the redact-portable floors with --log on it, then scripts/check-redaction-tests.sh" unless ti && fi && ri && ti < fi && fi < ri
+    bad << "linux-portable: the swift test step needs shell: bash (pipefail through tee)" unless ti && st[ti]["shell"] == "bash"
+  end
+  abort("ci.yml: " + bad.join("; ")) unless bad.empty?
+' .github/workflows/ci.yml
 # CHE-333: windows-core names its ledger test classes one by one in a swift test --filter, so a new
 # Ledger*Tests class in CheapshotPortableTests ran on macOS only until someone added it by hand
 # (LedgerMigrationAtomicTests, CHE-246). Every such class must be in that filter, or have a floor
@@ -502,5 +540,7 @@ sh scripts/test-t3-install-helper.sh
 sh scripts/test-ci-changes.sh
 sh scripts/test-ci-test-gate.sh
 sh scripts/test-check-test-floors.sh
+sh scripts/test-check-vision-disk.sh
+sh scripts/test-run-slow-suite.sh
 sh scripts/test-paste-guard.sh
 echo "ok: workflows parse and carry the required steps"
