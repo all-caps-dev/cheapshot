@@ -267,6 +267,29 @@ if ! path=$(printf '%s' "$input" | jq -r '.tool_input.file_path // empty'); then
   exit 0
 fi
 [ -n "$path" ] || exit 0
+# CHE-725 (Astra review of PR #333): $(...) strips trailing newlines, and the shell drops a NUL, so
+# a file_path or .cwd holding one names a different file here than the one Read opens: .cwd
+# "/x/ex\n" with file_path "report.pdf" became /x/ex/report.pdf, matched that file's allow entry,
+# and Read then opened /x/ex\n/report.pdf raw, strict mode included. So the strings are checked in
+# jq before the shell sees them: a control character (U+0000 to U+001F, U+007F) in file_path, or
+# in .cwd when file_path is relative, makes the Read ambiguous, and a failing jq counts as one too.
+# An ambiguous image or PDF Read is denied in every mode and never matched against an allow entry.
+# It is typed by raw_kind, from the escaped JSON (any \n or \u escape there types as an image), as
+# in the jq-failure branch above, which this follows: CHEAPSHOT_PASSTHROUGH=1 still passes, and so
+# do other names, which the hook never reads.
+ctl_jq='def ctl: type == "string" and (explode | any(. < 32 or . == 127));
+  .tool_input.file_path as $p
+  | if ($p | ctl) or (($p | type) == "string" and ($p | startswith("/") | not) and (.cwd | ctl))
+    then "1" else "0" end'
+amb=$(printf '%s' "$input" | jq -r "$ctl_jq" 2>/dev/null) || amb=1
+if [ "$amb" != 0 ]; then
+  [ "${CHEAPSHOT_PASSTHROUGH:-0}" = "1" ] && exit 0
+  if [ -n "$(raw_kind)" ]; then
+    echo "cheapshot: the Read's path or working directory holds a control character (such as a newline), so the hook cannot tell which file it names; denied the Read. Rename the file or folder, or set CHEAPSHOT_PASSTHROUGH=1 for the session to read it as pixels." >&2
+    printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot could not tell which file this Read names (its path holds a control character), so it was denied. Tell the user; do not retry another way."},"systemMessage":"cheapshot: the Read'"'"'s path or working directory holds a control character (such as a newline), so the hook cannot tell which file it names; denied the Read. Rename the file or folder, or set CHEAPSHOT_PASSTHROUGH=1 for the session to read it as pixels."}'
+  fi
+  exit 0
+fi
 # Read resolves a relative file_path against the session's working directory, which the hook
 # input carries as .cwd. Checks and printed commands use that base (the hook's own $PWD only when
 # .cwd is absent), so they look at the file the Read will open (PR #21 review).
@@ -630,7 +653,21 @@ note() {
 
 # The binary's stderr, kept so a failure can be told apart: a broken rules file must never fail open.
 errf=$(mktemp "$tmp/cheapshot-err.XXXXXX") || errf=/dev/null
-trap '[ "$errf" = /dev/null ] || rm -f "$errf"' EXIT
+# The allow-file lock (CHE-799, below) is released on every exit too, but only by the hook that
+# took it: locked flips to 1 once the mkdir and the owner claim both succeed, and back to 0 on the
+# normal release.
+# keep is the hook's rewrite of the allow file (CHE-798, below), removed on every exit too; once the
+# mv has put it in place it is cleared, so the trap never removes the live allow file.
+locked=0
+allow_lock=/dev/null
+keep=""
+trap '[ "$errf" = /dev/null ] || rm -f "$errf"; [ -n "$keep" ] && rm -f "$keep"; [ "$locked" = 1 ] && { rm -f "$allow_lock/owner"; rmdir "$allow_lock"; } 2>/dev/null; :' EXIT
+# dash runs no EXIT trap when a signal kills it, so a cancelled Read would leave the lock for 3
+# minutes (PR #303 review): a signal exits through the EXIT trap instead, with the usual 128+n.
+trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+# Set to 1 only after a run that exited 0 (below). Reset here so a value left in the environment
+# cannot turn a failed read with pages and no temp file into a pass (CHE-822).
+ed_none=0
 
 # CHE-240: " Its error: <line>." for the user message of a failed image read, so a fast failure (an
 # exit 1 in 0.3 s) is not silent through the hook: the binary's stderr was caught in $errf but never
@@ -681,11 +718,25 @@ err_detail() {
 # A failure: deny for an image in every mode (NOV-160), and in strict mode for a PDF too;
 # otherwise let the Read through with a visible hint. A rules file error denies in every mode,
 # since the pixels would also skip the built-in redaction. With no temp file the binary's stderr
-# is unseen, so a failed PDF read with CHEAPSHOT_RULES set is denied too (CHE-134).
+# is unseen, so a failed PDF read with CHEAPSHOT_RULES set is denied too (CHE-134). A pages range
+# past the PDF's end is denied in every mode, and so is any failed read with pages when its error
+# is unseen (CHE-822). The range line's form is pinned by
+# Tests/CheapshotCLITests/PagesPastEndStderrTests.swift: change the sed below and that test together.
 failed() {
   if /usr/bin/grep -Eq '^cheapshot: (cannot read rules file|rules file|rule |duplicate rule|CHEAPSHOT_RULES)' "$errf" 2>/dev/null; then
     deny "cheapshot could not load its redaction rules, so $path was not read. Tell the user; do not retry another way." \
          "cheapshot: the rules file named by CHEAPSHOT_RULES is broken ($(/usr/bin/grep -m1 '^cheapshot: ' "$errf" | cut -c12-200)). Denied the Read of $path; fix the file or unset CHEAPSHOT_RULES."
+  elif [ -n "$pdf_name" ] && [ -n "${pages:-}" ] \
+       && pg_n=$(sed -n 's/^cheapshot: --pages [0-9]*-[0-9]* is outside 1-\([0-9][0-9]*\).*/\1/p' "$errf" 2>/dev/null | head -n 1) \
+       && [ -n "$pg_n" ]; then
+    # CHE-822: the range is past the PDF's end (PDFSource.openChecked). Passing the Read here
+    # would hand the model raw pages for asking past the end, so it is denied in every mode. The
+    # model gets the page count (digits only, from the binary's own check) to ask again; pages
+    # was checked to be N or N-M above, so it is digits and one dash.
+    # Only the prefix up to the count is matched, so a change to the message's tail (" for <name>")
+    # cannot quietly turn this back into a fail-open.
+    deny "pages $pages is past the end of $path, which has $pg_n page(s): 1-$pg_n. Read it again with a page range inside 1-$pg_n." \
+         "cheapshot: denied a Read of $path with pages $pages: the PDF has $pg_n page(s)."
   elif [ -z "$pdf_name" ] && [ "$strict" != 1 ] && [ ! -e "$path" ] && [ ! -L "$path" ] \
        && [ ! -e "$rpath" ] && [ ! -L "$rpath" ] \
        && /usr/bin/grep -q '^cheapshot: no such file ' "$errf" 2>/dev/null; then
@@ -752,6 +803,12 @@ failed() {
     qpath=$(qp)
     deny "cheapshot could not check its redaction rules, so $path was not read. Tell the user; do not retry another way." \
          "cheapshot: $1 The hook could not make a temp file in $tmp to catch the binary's error, and CHEAPSHOT_RULES is set, so a broken rules file cannot be ruled out. Denied the Read of $path. Fix TMPDIR, or fix the rules file or unset CHEAPSHOT_RULES; run cheapshot $qpath in a terminal to see the error."
+  elif [ "$errf" = /dev/null ] && [ -n "${pages:-}" ] && [ "${ed_none:-0}" != 1 ]; then
+    # CHE-822: no temp file, so the out-of-range check above could not see the binary's error. A
+    # failed run with pages may be a range past the PDF's end, so it must not fail open either. Not
+    # for unreadable output from a run that exited 0 (ed_none): a range past the end never gets one.
+    deny "cheapshot could not read pages $pages of $path. Tell the user; do not retry another way." \
+         "cheapshot: $1 The hook could not make a temp file in $tmp to catch the binary's error, so a pages range past the end of the PDF cannot be ruled out. Denied the Read of $path. Fix TMPDIR, or run cheapshot --pages $pages $(qp) in a terminal to see the error."
   else
     note error
     hint "cheapshot: $1 Reading $path as pixels instead."
@@ -809,8 +866,12 @@ fi
 #                                               and <sha256> is the copy's hash
 # Expired lines are dropped; the first live match for this path is consumed. `cheapshot allow`
 # standardises paths, which strips a leading /private, while Read may pass /private/tmp/...,
-# so an entry also matches the path with that prefix removed. A Read of the copy itself matches
-# its entry too (a HEIC the hook does not intercept: the person can hand the agent the copy path).
+# so an entry also matches the path with that prefix removed. An entry also matches the resolved
+# path ($rpath, the relative path joined to .cwd) as is (CHE-725): a relative Read whose base starts
+# with /private (a /private path `allow` keeps, or an entry written by hand) matched only that path
+# with /private removed, so its entry never matched and the Read was denied. A Read of the copy
+# itself matches its entry too (a HEIC the hook does not intercept: the person can hand the agent
+# the copy path).
 #
 # A hashed entry (mask or image allow) is never read in place. The hook copies the source to a
 # fresh private folder, hashes that copy, and on a match rewrites the Read to it with
@@ -836,34 +897,178 @@ mask_ok_jq='
 # time, which need not be the binary that wrote the entry (an absolute-path or stale dev build,
 # or an upgrade inside the entry's 5-minute life). Closing that needs the binary to record its
 # version in the mask entry.
+# Asked once per hook and kept: the answer cannot change while the hook runs (PR #303 review).
+mask_ok=""
 mask_binary_ok() {
-  [ "$(bounded cheapshot --version 2>/dev/null | head -n 1 | jq -Rr '{version: .}' 2>/dev/null | jq -r "$mask_ok_jq" 2>/dev/null)" = 1 ]
+  if [ -z "$mask_ok" ]; then
+    if [ "$(bounded cheapshot --version 2>/dev/null | head -n 1 | jq -Rr '{version: .}' 2>/dev/null | jq -r "$mask_ok_jq" 2>/dev/null)" = 1 ]; then mask_ok=1; else mask_ok=0; fi
+  fi
+  [ "$mask_ok" = 1 ]
 }
 oldmask=0
 mask_note=""
-allow="$tmp/cheapshot-allow"
-if [ -f "$allow" ]; then
-  alt="$rpath"
-  case "$alt" in /private/*) alt="${alt#/private}" ;; esac
+# CHE-798: the allow file lives in the cheapshot home's grants folder, resolved by the binary's rule
+# (Ledger.resolveURL, AllowGrants.defaultFolder): $CHEAPSHOT_HOME when set and not empty, else
+# "$HOME/Library/Application Support/cheapshot". Not exactly as the binary resolves it: the binary
+# takes the home folder from NSHomeDirectory(), which follows CFFIXED_USER_HOME and the passwd
+# entry, not $HOME. When those differ the two look in different folders and the Read fails closed
+# (no entry is found; the Read gets the normal redacted handling). A CHEAPSHOT_HOME that is not an
+# absolute path means no grants at all: it would be resolved against this hook's working folder,
+# and the binary refuses to write one. Never $TMPDIR, which a sandboxed agent shell can write: an
+# entry in the old $TMPDIR/cheapshot-allow is never honoured, whether forged or written by a binary
+# older than CHE-798, and that file is never opened. The folder is trusted only when it is a plain
+# directory (not a symlink), owned by this user and mode exactly 700, the checks the binary makes
+# before it writes (PrivateFolder.ensure). Anything else and no entry is read: the Read gets the
+# normal redacted handling. The hook never creates or repairs the folder.
+grants=""
+if [ -n "${CHEAPSHOT_HOME:-}" ]; then
+  case "$CHEAPSHOT_HOME" in /*) grants="${CHEAPSHOT_HOME%/}/grants" ;; esac
+elif [ -n "${HOME:-}" ]; then
+  case "$HOME" in /*) grants="${HOME%/}/Library/Application Support/cheapshot/grants" ;; esac
+fi
+allow="$grants/allow"
+grants_ok=0
+if [ -n "$grants" ] && { [ -e "$grants" ] || [ -L "$grants" ]; }; then
+  # find -P (the default) reads a symlink itself, not its target; -perm 700 with no prefix is an
+  # exact match, so a looser or stricter mode is refused too.
+  if [ ! -L "$grants" ] && [ -d "$grants" ] \
+     && [ -n "$(find "$grants" -maxdepth 0 -type d -user "$(id -u)" -perm 700 2>/dev/null)" ]; then
+    grants_ok=1
+  else
+    # chmod 700 fixes only a plain folder this user owns with the wrong mode (as Runner's
+    # .wrongMode message); on a symlink it would change the target and the folder stays refused.
+    if [ ! -L "$grants" ] && [ -d "$grants" ] \
+       && [ -n "$(find "$grants" -maxdepth 0 -type d -user "$(id -u)" 2>/dev/null)" ]; then
+      grants_fix="fix it with chmod 700"
+    else
+      grants_fix="remove it"
+    fi
+    echo "cheapshot: the grants folder $grants is not private (a symlink, not a folder, another user's, or not mode 700), so no allow or mask entry was used for $path." >&2
+    mask_note="(The cheapshot grants folder $grants is not private, so no allow or mask entry was used. It must be a plain folder you own with mode 700: $grants_fix, then run the cheapshot command again.)"
+  fi
+fi
+# CHE-799: every reader-rewriter and writer of the allow file takes one lock, the directory
+# "$allow.lock" (mkdir is atomic): this hook, the Codex view_image hook (PR #278, not on main yet), and `cheapshot allow` and
+# `cheapshot mask` (Runner.writeAllowEntry). Without it, an entry appended during a rewrite was lost,
+# and a mask entry another hook had just spent came back when this hook's mv landed last (its copy
+# is still on disk, so it passed the hash check twice). A lock left by a killed holder is cleared
+# after 3 minutes, longer than any holder runs (a hook's whole budget is 30 s; Codex's version
+# check is bounded at 90 s). Clearing one is itself guarded by "$allow.lock.break": only its holder
+# removes a stale lock, after checking the age again, so two processes that both saw the same stale
+# lock cannot remove each other's fresh one and both hold it (Runner.acquireAllowLock does the same).
+# A break lock is held for one find; one left by a crash in that instant is cleared after 3 minutes.
+# Known limit (PR #303 review): clearing a stale break lock is itself a find then rmdir, so two
+# processes that both find one can both take it. That needs a crash inside that instant first, then
+# two clearers at once; renaming it away first would not help, as a rename is also by path.
+# A hook that cannot take the lock in 5 s skips the allow file, so the Read gets the normal redacted
+# handling: busy fails closed, and the entry stays for a retry.
+# A lock (and a break lock) is held only once its taker has also created "owner" inside it with
+# noclobber, which the shell itself opens with O_EXCL (take_dir below). mkdir alone is not enough:
+# uutils mkdir 0.8.0, the default on Ubuntu 26.04 LTS, can exit 0 when a racing process made the
+# directory first (uutils issue 13970, fixed in 0.11.0), so two hooks could both think they held it
+# (PR #319 CI). Only one taker can create the owner file. A holder removes it before its rmdir, and
+# a stale lock is cleared with it. `cheapshot allow` and `mask` follow the same rule
+# (Runner.takeLockDir), so a lock looks the same whoever holds it.
+# `cheapshot --version` can take seconds on a cold binary, so it is asked before the lock whenever
+# the file holds a hashed entry with no copy (the only kind that needs it) for this path, in either
+# /private spelling, not while other cheapshots wait on the lock (PR #303 review). A line read here
+# decides nothing else: a miss only means the version is asked under the lock, as before.
+if [ "$grants_ok" = 1 ] && [ -f "$allow" ] && [ ! -L "$allow" ] && CS_P="$path" CS_R="$rpath" awk -F '\t' '
+     function same(a, b) { return a == b || "/private" a == b || a == "/private" b }
+     NF == 3 && $3 != "" && (same($2, ENVIRON["CS_P"]) || same($2, ENVIRON["CS_R"])) { f = 1 }
+     END { exit !f }' "$allow" 2>/dev/null; then
+  mask_binary_ok
+fi
+# take_dir: mkdir plus the owner claim. The subshell keeps noclobber in, and a failed redirection on
+# ':' ends only the subshell. When the claim fails with no owner file there (a full disk, a quota,
+# not "someone else claimed it"), the directory this call made is removed, as Runner.takeLockDir
+# does, so no ownerless lock keeps every allow busy until it goes stale (PR #319 pre-push review).
+# rmdir removes only an empty directory, so a holder's lock (it has its owner file) is never taken.
+# drop_dir: the owner file first, then the directory.
+take_dir() {
+  mkdir "$1" 2>/dev/null || return 1
+  ( set -C; : > "$1/owner" ) 2>/dev/null && return 0
+  [ -e "$1/owner" ] || rmdir "$1" 2>/dev/null
+  return 1
+}
+drop_dir() { rm -f "$1/owner"; rmdir "$1" 2>/dev/null; }
+if [ "$grants_ok" = 1 ] && [ -f "$allow" ] && [ ! -L "$allow" ]; then
+  allow_lock="$allow.lock"
+  find "$grants" -maxdepth 1 -type d -name 'allow.lock.break' -mmin +3 \
+    -exec sh -c 'rm -f "$1/owner"; rmdir "$1"' sh {} \; 2>/dev/null
+  if [ -n "$(find "$grants" -maxdepth 1 -type d -name 'allow.lock' -mmin +3 2>/dev/null)" ] \
+     && take_dir "$allow_lock.break"; then
+    find "$grants" -maxdepth 1 -type d -name 'allow.lock' -mmin +3 \
+      -exec sh -c 'rm -f "$1/owner"; rmdir "$1"' sh {} \; 2>/dev/null
+    drop_dir "$allow_lock.break"
+  fi
+  # Six tries, five 1 s sleeps between them: about 5 s.
+  w=0
+  while ! take_dir "$allow_lock"; do
+    w=$((w + 1)); [ "$w" -gt 5 ] && break
+    sleep 1
+  done
+  [ "$w" -le 5 ] && locked=1
+  if [ "$locked" = 0 ]; then
+    echo "cheapshot: the allow file was busy, so it was not checked for $path." >&2
+    # Told to the user only when an entry may be waiting for this path (a read without the lock,
+    # used for this note and nothing else).
+    if /usr/bin/grep -qF -e "$rpath" "$allow" 2>/dev/null || /usr/bin/grep -qF -e "${rpath#/private}" "$allow" 2>/dev/null; then
+      mask_note="(The cheapshot allow file was busy with another cheapshot, so an allow or mask entry for this file was not used. It is kept: Read the file again.)"
+    fi
+  fi
+fi
+# The rewrite is made inside the grants folder too (CHE-798), so nothing outside it can change the
+# file between the write and the mv, and the mv stays on one filesystem.
+if [ "$locked" = 1 ] && keep=$(mktemp "$grants/allow.XXXXXX"); then
+  # macOS /tmp and /var are /private/tmp and /private/var: match an entry in either spelling,
+  # whichever one the entry or the Read used (CHE-799; the Codex hook matches the same way).
+  case "$rpath" in /private/*) alt="${rpath#/private}" ;; /*) alt="/private$rpath" ;; *) alt="$rpath" ;; esac
   now=$(date +%s)
-  keep=$(mktemp "$tmp/cheapshot-allow.XXXXXX")
   hit=0
   fresh=""
+  spent_copies=""
   stale=0
   tab=$(printf '\t')
-  # Delete an allow copy whose entry is used up or expired. Only a file inside our own
-  # cheapshot-allowed folder, so a forged entry cannot point this at anything else.
+  # Delete an allow copy whose entry is used up or expired. `cheapshot allow` writes every copy to
+  # one private root beside the allow file, "$grants/allowed" (Runner.allowedCopyFolder), not under
+  # $TMPDIR: the allow file is shared by every TMPDIR (CHE-798), so a hook running with another
+  # TMPDIR must still find and delete the copy (PR #327 Astra review). Only a regular file, not a
+  # symlink, directly in that root, and only while the root is a plain folder, not a symlink: an
+  # entry naming anything else (a nested file, a "..", a path in $TMPDIR) deletes nothing.
+  # The folders are compared by their physical path (cd then pwd -P), not as text: CHEAPSHOT_HOME
+  # may hold a "//" or "/./" that the binary and this hook spell differently, and a text match
+  # would then miss a real copy and leave it on disk (pre-push review of the Astra fix).
+  copy_root=""
+  if [ -d "$grants/allowed" ] && [ ! -L "$grants/allowed" ]; then
+    copy_root=$(cd "$grants/allowed" 2>/dev/null && pwd -P) || copy_root=""
+  fi
   drop_copy() {
-    case "$1" in "${tmp%/}"/cheapshot-allowed/*|/private"${tmp%/}"/cheapshot-allowed/*)
-      case "$1" in */../*) ;; *) [ -f "$1" ] && [ ! -L "$1" ] && rm -f "$1" ;; esac ;;
-    esac
+    [ -n "$copy_root" ] || return 0
+    case "$1" in /*/?*) ;; *) return 0 ;; esac
+    dc_name=${1##*/}
+    case "$dc_name" in .|..) return 0 ;; esac
+    # The entry's folder, resolved; it must be the copy root itself, not a folder under it.
+    dc_dir=$(cd "${1%/*}" 2>/dev/null && pwd -P) || return 0
+    [ "$dc_dir" = "$copy_root" ] || return 0
+    [ -f "$copy_root/$dc_name" ] && [ ! -L "$copy_root/$dc_name" ] && rm -f "$copy_root/$dc_name"
+    return 0
   }
-  while IFS="$tab" read -r exp p sum copy || [ -n "$exp" ]; do
+  # The entries to keep are gathered here and written in one go after the loop, so the write can
+  # be checked once and read back (PR #319 Astra review).
+  kept=""
+  # read_ok is set inside the braces, so it stays 0 when the file cannot be opened for reading.
+  read_ok=0
+  # Only a line that ends in a newline is a record. A last line without one is a write that was
+  # cut short (a full disk, a killed writer): never honoured, and left out of the rewrite, as
+  # `cheapshot allow` and `mask` leave it out of theirs (PR #319 Astra review).
+  { read_ok=1
+  while IFS="$tab" read -r exp p sum copy; do
     if ! [ "$exp" -ge "$now" ] 2>/dev/null; then
       [ -n "$copy" ] && drop_copy "$copy"
       continue
     fi
-    if [ "$hit" = 0 ] && { [ "$p" = "$path" ] || [ "$p" = "$alt" ] || { [ -n "$copy" ] && { [ "$copy" = "$path" ] || [ "$copy" = "$alt" ]; }; }; }; then
+    if [ "$hit" = 0 ] && { [ "$p" = "$path" ] || [ "$p" = "$rpath" ] || [ "$p" = "$alt" ] || { [ -n "$copy" ] && { [ "$copy" = "$path" ] || [ "$copy" = "$rpath" ] || [ "$copy" = "$alt" ]; }; }; }; then
       # Either way the entry is used up: a tampered entry falls through to normal handling.
       if [ -n "$sum" ] && [ -z "$copy" ] && ! mask_binary_ok; then
         # A mask entry from a binary below 0.6.1: its copy may be the unmasked original. Used
@@ -885,7 +1090,12 @@ if [ -f "$allow" ]; then
           fi
         fi
         # The allow copy has done its job (or was tampered with): the fresh copy is what is read.
-        [ -n "$copy" ] && drop_copy "$copy"
+        # Deleted once the rewrite has removed its entry, so a failed rewrite does not leave an
+        # entry whose copy is gone (CHE-799 review). Every used-up copy is kept, one per line
+        # (the binary refuses control characters in paths), so a tampered entry before the one
+        # honoured does not leave its copy behind (CHE-799 re-land review).
+        [ -n "$copy" ] && spent_copies="$spent_copies$copy
+"
         continue
       fi
       # A plain (hashless) entry is honoured for a PDF only. The current binary always writes a
@@ -898,9 +1108,36 @@ if [ -f "$allow" ]; then
     line="$exp$tab$p"
     [ -n "$sum" ] && line="$line$tab$sum"
     [ -n "$copy" ] && line="$line$tab$copy"
-    printf '%s\n' "$line" >> "$keep"
-  done < "$allow"
-  mv "$keep" "$allow"
+    kept="$kept$line
+"
+  done; } < "$allow"
+  # One write of the kept entries, then a read-back: a short or failed write (a full disk, a quota,
+  # a file size limit) must not be moved over the allow file, which would drop other grants while
+  # this Read is still allowed (PR #319 Astra review). The subshell keeps a failed printf from
+  # leaving its unwritten bytes in the shell's own stdout buffer (bash prints them on the next
+  # flush, which here would be the hook's reply). The trailing x keeps $(...) from stripping the
+  # last newline.
+  write_ok=0
+  if [ "$read_ok" = 1 ] && ( printf '%s' "$kept" ) > "$keep" 2>/dev/null \
+     && [ "$(cat "$keep" 2>/dev/null; echo x)" = "${kept}x" ]; then
+    write_ok=1
+  fi
+  # An allow is answered only once the spent entry is gone from the file. If the read, the write or
+  # the rewrite fails, the allow file is left as it was, the fresh copy is removed, and the Read
+  # gets the normal redacted handling.
+  if [ "$write_ok" = 1 ] && mv "$keep" "$allow" 2>/dev/null; then
+    keep=""
+    printf '%s' "$spent_copies" | while IFS= read -r c; do [ -n "$c" ] && drop_copy "$c"; done
+  else
+    rm -f "$keep"; keep=""
+    [ -n "$fresh" ] && rm -rf "${fresh%/*}"
+    # Nothing was used up: the entries are still in the file, so no "not honoured" note either
+    # (PR #319 review).
+    hit=0; fresh=""; stale=0; oldmask=0; mask_note=""
+  fi
+  # The flag is cleared first: a signal between the two then leaves a lock that goes stale and fails
+  # closed, never a second rmdir that could free a peer's fresh lock (PR #303 second review).
+  locked=0; drop_dir "$allow_lock"
   if [ "$hit" = 1 ]; then
     [ -z "$fresh" ] && note allow
     if [ -n "$fresh" ]; then
@@ -921,6 +1158,18 @@ if [ -f "$allow" ]; then
     fi
     exit 0
   fi
+fi
+# Locked but mktemp failed: the allow file was not read, and the lock is not kept through the OCR run.
+[ "$locked" = 1 ] && { locked=0; drop_dir "$allow_lock"; }
+# CHE-798: an entry in the old $TMPDIR/cheapshot-allow is never used, and that file is never opened:
+# an agent can put anything there (a FIFO, a huge file), and reading it could stall the hook past
+# Claude Code's 120 s timeout, which sends the file unredacted (CHE-798 review). Only its metadata
+# is looked at: a regular file changed in the last 5 minutes, the allow window, may be a grant from
+# a cheapshot binary older than this hook, so the user (never the model) is told where cheapshot
+# looks now. It does not say the file holds an entry for this path: nothing in it is read.
+oldallow="$tmp/cheapshot-allow"
+if [ -z "$mask_note" ] && [ -n "$(find "$tmp/" -maxdepth 1 -name cheapshot-allow -type f -mmin -5 2>/dev/null)" ]; then
+  mask_note="(There is a recent $oldallow, where cheapshot no longer looks for allow or mask entries, so nothing in it was used. If you just ran cheapshot allow or mask, that binary is older than this plugin: update it (brew upgrade all-caps-dev/tap/cheapshot), then run the command again.)"
 fi
 
 # Every read the hook makes passes --all-rules (Ryan, Q5: "A. Agents get all rules"): what an

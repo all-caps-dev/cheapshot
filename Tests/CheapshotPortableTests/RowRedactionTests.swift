@@ -179,9 +179,10 @@ final class RowRedactionTests: XCTestCase {
         XCTAssertEqual(got.report, want.report)
     }
 
-    /// A fenced line and an unfenced box on its row are split by the ``` slot: no join, and the
-    /// fences stay where the layout put them.
-    func testFenceSlotBreaksRow() {
+    /// A fenced line and an unfenced box on its row have the ``` slot between them. The crossing
+    /// pass steps over it (CHE-864), and with nothing to hide the text is main's: the fences stay
+    /// where the layout put them. The leak this fixes is pinned in RowRedactionFenceTests.
+    func testFenceSlotKeepsLayout() {
         let c = [L("let a = b + c;", 40, 100, 140), L("let d = e + f;", 40, 120, 140), L("let g = h + i;", 40, 140, 140),
                  L("password:", 400, 140, 100)]
         let rendered = Layout.render(c)
@@ -220,7 +221,8 @@ final class RowRedactionTests: XCTestCase {
 
     // MARK: - the document form
 
-    /// The text-and-boxes form (what a PDF uses): nil slots (markers, blanks, fences) break a row.
+    /// The text-and-boxes form (what a PDF uses): nil slots (markers, blanks) break a row; a fence
+    /// slot does too unless the caller names it in `fences` (RowRedactionFenceTests).
     func testNilSlotBreaksRow() {
         let b = CGRect(x: 40, y: 100, width: 100, height: 16), v = CGRect(x: 150, y: 100, width: 120, height: 16)
         let joined = RowRedaction.redact("password:\n" + Self.password, boxes: [b, v], with: Redactor())

@@ -676,7 +676,7 @@ final class RedactCommandTests: XCTestCase {
         let r = await run(["redact", "--beside", fx.url.path, refused.path])
         XCTAssertEqual(r.code, 3, r.err)
         XCTAssertTrue(fm.fileExists(atPath: tmp.appendingPathComponent("k-redacted.png").path))
-        XCTAssertFalse(fm.fileExists(atPath: tmp.appendingPathComponent("cheapshot-allow").path))
+        XCTAssertFalse(fm.fileExists(atPath: tmp.appendingPathComponent("grants/allow").path))
     }
 
     func testOutDirIsCreatedAndASymlinkedOutDirWorks() async throws {

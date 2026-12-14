@@ -456,10 +456,8 @@ final class RedactorTests: XCTestCase {
             for lead in ["", "send ", "Authorization: "] {
                 let r = Redactor().redact(lead + head + glue + tail)
                 XCTAssertEqual(r.text, lead + "[BEARER]", lead + glue)
-                // After `Authorization: ` the header rule replaces the plain hit's token without
-                // taking its count back, so that line counts 2, as main counted it (SECRET and
-                // BEARER there); a follow-up, not this change.
-                if lead.isEmpty || lead == "send " { XCTAssertEqual(r.report.counts, ["BEARER": 1], lead + glue) }
+                // CHE-623: after `Authorization: ` too, one mask counts once.
+                XCTAssertEqual(r.report.counts, ["BEARER": 1], lead + glue)
             }
         }
         XCTAssertEqual(Redactor().redact(head + "=" + short).text, "[BEARER]")
@@ -484,6 +482,34 @@ final class RedactorTests: XCTestCase {
         XCTAssertEqual(Redactor().redact(head + "==, next").text, "[BEARER], next")
     }
 
+    /// CHE-623 (follow-up of #228): after `Authorization: `, the header rule (SECRET) took the
+    /// plain BEARER hit's `[BEARER]` with the tail glued to it, and the late Bearer hit then took
+    /// that `[SECRET]` back, taking back SECRET's count but not the `[BEARER]` SECRET had
+    /// swallowed: one mask, BEARER 2. A late hit now takes back every token it swallows, and the
+    /// tokens those had swallowed, as it already did for the tokens themselves.
+    func testPaddedBearerAfterAuthorizationCountsOnce() {
+        let m = GoldenTests.joinMarker
+        let tail = GoldenTests.assemble("Xy9AbCdEfG" + m + "hIjKlMnOpQrStUvWx")
+        let head = GoldenTests.assemble("Bearer abcdefgh" + m + "ijklmnop")
+        for lead in ["Authorization: ", "authorization=", "Authorization: \"", "  Authorization:\t"] {
+            for (glue, end) in [("==", ""), ("=/", " ok"), ("=", ", next")] {
+                let r = Redactor().redact(lead + head + glue + tail + end)
+                XCTAssertEqual(r.text, lead + "[BEARER]" + end, lead + glue)
+                XCTAssertEqual(r.report.counts, ["BEARER": 1], lead + glue)
+            }
+        }
+        // Two lines: each counts once, and an unrelated SECRET keeps its own count.
+        let two = Redactor().redact("Authorization: " + head + "==" + tail + "\npassword=hunter2xQ9zz\nAuthorization: "
+                                    + head + "=/" + tail)
+        XCTAssertEqual(two.text, "Authorization: [BEARER]\npassword=[SECRET]\nAuthorization: [BEARER]")
+        XCTAssertEqual(two.report.counts, ["BEARER": 2, "SECRET": 1])
+        // Unchanged: no tail (BEARER 1), and a non-Bearer header value (SECRET 1).
+        XCTAssertEqual(Redactor().redact("Authorization: " + head + "==").report.counts, ["BEARER": 1])
+        let token = Redactor().redact("Authorization: token " + tail)
+        XCTAssertEqual(token.text, "Authorization: token [SECRET]")
+        XCTAssertEqual(token.report.counts, ["SECRET": 1])
+    }
+
     /// CHE-624 (Neon N1-3 on #228) and CHE-626 item 4: a Bearer token with another rule's key
     /// inside it (`Bearer xy-ghp_<36>==<tail>`) reads `Bearer xy-[GITHUB_PAT]==<tail>` by the
     /// time BEARER runs. The placeholder rule (CHE-475) stopped after the padding, and neither
@@ -504,8 +530,11 @@ final class RedactorTests: XCTestCase {
                     }
                 }
             }
-            // After `Authorization: ` the header rule takes the line, as for the plain tail.
-            XCTAssertEqual(Redactor().redact("Authorization: Bearer " + token + "==" + hex).text, "Authorization: [BEARER]")
+            // After `Authorization: ` the header rule takes the line, as for the plain tail, and
+            // the one mask counts once (CHE-623).
+            let auth = Redactor().redact("Authorization: Bearer " + token + "==" + hex)
+            XCTAssertEqual(auth.text, "Authorization: [BEARER]")
+            XCTAssertEqual(auth.report.counts, ["BEARER": 1], String(token.prefix(3)))
             // Over-mask pins: no tail after the padding, so the text stays as before.
             XCTAssertEqual(Redactor().redact("I sent Bearer " + token + "==.").text, "I sent [BEARER].")
             XCTAssertEqual(Redactor().redact("I sent Bearer " + token + "==..").text, "I sent [BEARER]..")
@@ -778,9 +807,10 @@ final class RedactorTests: XCTestCase {
         // shapes macOS finishes in well under its cap, on three unrelated PRs, so a 3.0 s limit
         // there failed on runner noise, not on backtracking. The liveness checks below still run
         // on the Simulator; the macOS and Windows caps are what catch a runaway regex.
+        // Linux runs the same swift-corelibs Foundation regex as Windows, so it gets Windows' cap.
         #if targetEnvironment(simulator)
         let limit: Double? = nil
-        #elseif os(Windows)
+        #elseif os(Windows) || os(Linux)
         let limit: Double? = 20.0
         #else
         let limit: Double? = 2.0
@@ -862,7 +892,14 @@ final class RedactorTests: XCTestCase {
         let start = Date()
         let out = r.redact(text)
         let elapsed = Date().timeIntervalSince(start)
-        #if os(Windows)
+        // The Simulator keeps a wall-clock cap here, unlike the 100k test above (CHE-129 dropped
+        // its cap because that test ran 6 to 11 s there, over the 3.0 s limit, on runner noise).
+        // This test is one custom rule over 12,500 fence groups, and it measured 0.415 s, 0.542 s
+        // and 0.568 s on the Simulator in ios-core runs 47586940656, 47585519971 and 47687205363
+        // (2026-12-06), so 3.0 s is about five times the slowest run and still catches a quadratic
+        // fence-free reading. Windows and Linux get 20 s (Foundation's regex is 4 to 8 times slower there);
+        // macOS gets 2.0 s, the same as the 100k test's macOS cap.
+        #if os(Windows) || os(Linux)
         let limit = 20.0
         #elseif targetEnvironment(simulator)
         let limit = 3.0

@@ -57,18 +57,23 @@ final class OCRBandingTests: XCTestCase {
         #endif
     }
 
-    /// A request an earlier test abandoned (it "did not stop when cancelled") keeps the shared gate
-    /// stuck until Vision finally answers, and a stuck gate refuses every new request at once. On
-    /// the iOS Simulator the 1440x9640 mask left one, and the next test failed with "an earlier
+    /// A request an earlier test abandoned (it "did not stop when cancelled") stays stuck until
+    /// Vision finally answers, and before CHE-815 one stuck request made the shared gate refuse
+    /// every new request at once. On the iOS Simulator the 1440x9640 mask left one, and the next test failed with "an earlier
     /// request never returned" (PR #113, run 47021695193). Wait for it here, up to 120 s, so each
     /// test starts on a free gate; past that the test runs and fails with the gate's own error.
-    /// Where nothing is stuck (as on macOS) this returns at once.
+    /// Where nothing is stuck (as on macOS) this returns at once. Since CHE-815 one abandoned
+    /// request no longer stops the gate, so this waits only while the gate refuses.
+    /// Then the Vision health check (CHE-393): on a machine whose Vision returns short reads,
+    /// every test fails here with one "Vision degraded on this machine" message, not with
+    /// scattered "rows unread" failures that look like banding bugs.
     override func setUpWithError() throws {
         try super.setUpWithError()
         let t0 = Date()
-        while VisionGate.shared.stuck > 0 && Date().timeIntervalSince(t0) < 120 {
+        while VisionGate.shared.refusing && Date().timeIntervalSince(t0) < 120 {
             Thread.sleep(forTimeInterval: 0.5)
         }
+        try VisionHealth.require()
     }
 
     // MARK: - class warm-up (CHE-365)

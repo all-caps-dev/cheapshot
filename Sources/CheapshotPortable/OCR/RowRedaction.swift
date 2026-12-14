@@ -10,7 +10,7 @@ import CoreGraphics
 // The text path redacts `Layout.text`, one OCR box per line, and every built-in rule matches
 // inside one line ("No rule spans a line" in the redaction docs). Vision often reads one row as
 // two or more boxes (`export API_KEY=` and its value), so the key and the value land on two lines
-// and no rule sees them together. This file adds two passes after the page pass, both of which
+// and no rule sees them together. This file adds three passes after the page pass, all of which
 // only ever add redaction:
 //
 // 1. Row pass: consecutive slots whose boxes sit side by side on one row are joined left to right
@@ -18,6 +18,16 @@ import CoreGraphics
 // 2. Alternates pass (banded reads only): each reading `Bands.merge` set aside is read on its own
 //    and joined with the page boxes beside it on its row; a hit is written only into the page
 //    boxes under the hidden text (Fable F3).
+// 3. Crossing pass (CHE-864): a ``` fence line `Layout.textParts` puts between two boxes of one
+//    row (`fenced` is decided per line, so a row whose boxes fall on both sides of a fenced run
+//    gets one) ends the row in pass 1, and the value printed bare beside its key. After the two
+//    passes above, the rows a fence slot sits inside are read again on the lines those passes
+//    wrote; a piece is written into a box the alternates pass left alone, or into one it
+//    changed when the piece is that box's line with only more text under tokens. Passes 1 and
+//    2 run exactly as before CHE-864 (see `passes`), and `readings` hands back the text both
+//    with and without pass 3: a caller that decides anything on the redacted text (which page
+//    to print, which video frame to keep) decides on the text without it and prints the text
+//    with it, so every decision is the one made before CHE-864 and pass 3 only adds tokens.
 //
 // Joined text is read only with the key-word rules (`keyedRules`, Fable F2): a hit needs a word
 // like `password` or `Bearer` in front of it, so a row of table cells (`398` | `612` | `3004`)
@@ -30,62 +40,110 @@ import CoreGraphics
 // or the rules.
 //
 // Known limits, same as before this file: a key column beside a value column three or more rows
-// tall is two columns (`Layout.columns`), not rows; a ``` fence line ends a row; a box split
-// inside one word is not rejoined; a custom rule hit that takes a line break turns the passes
-// off for the stretch it sits in (one PDF page, or the lines between two fences).
+// tall is two columns (`Layout.columns`), not rows; a box split inside one word is not rejoined;
+// a custom rule hit that takes a line break turns the passes off for the stretch it sits in (one
+// PDF page, or the lines between two fences), and in the stretches it leaves on, a fence line
+// still ends a row (no crossing pass runs there). A PDF page marker and the blank line between
+// pages always end a row.
 public enum RowRedaction {
 
     // MARK: - entry points
 
-    /// The redacted text of rendered lines, as `Layout.text` lays them out, with the row pass and
-    /// (for a banded read) the alternates pass after the page pass.
+    /// One redacted text and the counts it wrote.
+    public typealias Reading = (text: String, report: RedactionReport)
+
+    /// The redacted text of rendered lines, as `Layout.text` lays them out, with the row pass,
+    /// (for a banded read) the alternates pass, and the crossing pass after the page pass.
     public static func redact(_ lines: [RenderedLine], alternates: [OCRLine] = [],
-                              with redactor: Redactor) -> (text: String, report: RedactionReport) {
-        // One box per laid-out line; nil for the ``` fence lines `Layout.text` adds.
+                              with redactor: Redactor) -> Reading {
+        readings(lines, alternates: alternates, with: redactor).crossed
+    }
+
+    /// Both readings of rendered lines (see the text form).
+    public static func readings(_ lines: [RenderedLine], alternates: [OCRLine] = [],
+                                with redactor: Redactor) -> (plain: Reading, crossed: Reading) {
+        // One box per laid-out line; nil for the ``` fence lines `Layout.text` adds, and every
+        // one of those is a fence slot (CHE-864).
         let parts = Layout.textParts(lines)
-        return redact(parts.map(\.text).joined(separator: "\n"), boxes: parts.map { p in p.line.map { lines[$0].bbox } },
-                      alternates: alternates, with: redactor)
+        return readings(parts.map(\.text).joined(separator: "\n"), boxes: parts.map { p in p.line.map { lines[$0].bbox } },
+                        fences: Set(parts.indices.filter { parts[$0].line == nil }), alternates: alternates, with: redactor)
     }
 
     /// The same for any laid-out text whose lines are described by `boxes`: `boxes[k]` is the box
     /// of the text's line k, or nil for a line no box stands behind (a fence, a PDF page marker,
-    /// the blank line between pages). A nil slot ends a row.
+    /// the blank line between pages). A nil slot ends a row. `fences` names the nil slots that
+    /// are ``` lines `Layout.textParts` added, and the crossing pass reads the rows they sit
+    /// inside (CHE-864); none named is the behavior before CHE-864.
     ///
     /// The page pass is `redactor.redact(text)`, exactly as before. When its result does not
     /// split into one line per slot (a custom rule's match took a line break), the passes run
     /// only on the stretches between nil slots that still line up (`stretches`); the rest is the
     /// page pass as it stands.
-    public static func redact(_ text: String, boxes: [CGRect?], alternates: [OCRLine] = [],
-                              with redactor: Redactor) -> (text: String, report: RedactionReport) {
+    public static func redact(_ text: String, boxes: [CGRect?], fences: Set<Int> = [], alternates: [OCRLine] = [],
+                              with redactor: Redactor) -> Reading {
+        readings(text, boxes: boxes, fences: fences, alternates: alternates, with: redactor).crossed
+    }
+
+    /// Both readings of the same text (CHE-864): `plain` stops before the crossing pass, so it is
+    /// the text and counts from before CHE-864 byte for byte, and `crossed` adds that pass. They
+    /// have the same lines, line for line, except that `crossed` may have swapped more text in a
+    /// line for `[NAME]` tokens. Decide on `plain`, print `crossed`: a decision taken on the
+    /// redacted text (`Pipeline.guardFlip` comparing two pages, the video dedupe comparing two
+    /// frames) then comes out as it did before CHE-864, and what it prints hides at least as much.
+    /// With no fences named, or when the page pass took a line break, the two are the same.
+    public static func readings(_ text: String, boxes: [CGRect?], fences: Set<Int> = [], alternates: [OCRLine] = [],
+                                with redactor: Redactor) -> (plain: Reading, crossed: Reading) {
         let base = redactor.redact(text)
         let raw = textLines(text)
-        guard raw.count == boxes.count else { return base }
+        guard raw.count == boxes.count else { return (base, base) }
         let names = Set(redactor.rules.map(\.name))
         var keyed = Keyed(redactor)
         var report = base.report
         let lines = textLines(base.text)
-        let out: String
-        if lines.count == boxes.count {
-            var lines = lines
-            add(passes(&lines, raw: raw, boxes: boxes, alternates: alternates, redactor: redactor, keyed: &keyed, names: names).counts,
-                to: &report)
-            out = lines.joined(separator: "\n")
-        } else {
-            out = stretches(base.text, raw: raw, boxes: boxes, alternates: alternates, redactor: redactor,
-                            keyed: &keyed, names: names, report: &report)
-        }
         // Nothing changed: the page pass byte for byte.
-        guard out != base.text else { return base }
-        return (out, report)
+        func reading(_ out: String, _ report: RedactionReport) -> Reading { out == base.text ? base : (out, report) }
+        guard lines.count == boxes.count else {
+            // No crossing pass here: `stretches` names no fences, so a fence still ends a row.
+            let out = stretches(base.text, raw: raw, boxes: boxes, alternates: alternates, redactor: redactor,
+                                keyed: &keyed, names: names, report: &report)
+            let one = reading(out, report)
+            return (one, one)
+        }
+        var crossed = lines
+        let done = passes(&crossed, raw: raw, boxes: boxes, fences: fences, alternates: alternates, redactor: redactor,
+                          keyed: &keyed, names: names)
+        var plainReport = report
+        add(done.first.counts, to: &plainReport)
+        let plain = reading(done.plain.joined(separator: "\n"), plainReport)
+        guard !fences.isEmpty else { return (plain, plain) }
+        add(done.first.counts, to: &report)
+        add(done.crossing.counts, to: &report)
+        return (plain, reading(crossed.joined(separator: "\n"), report))
     }
 
-    /// The row pass, then the alternates pass, on lines that line up with `raw` and `boxes`.
-    static func passes(_ lines: inout [String], raw: [String], boxes: [CGRect?], alternates: [OCRLine],
-                       redactor: Redactor, keyed: inout Keyed, names: Set<String>) -> RedactionReport {
+    /// The row pass, then the alternates pass, then (with `fences` named) the crossing pass, on
+    /// lines that line up with `raw` and `boxes`. Returns the counts of the first two passes and
+    /// of the crossing pass apart, and `plain`, the lines before the crossing pass.
+    ///
+    /// Invariant (CHE-864): the row pass and the alternates pass run exactly as before CHE-864,
+    /// on the same lines, so after them `lines` are the lines main writes. The crossing pass then
+    /// only replaces a line with a piece of the keyed redaction of those already-redacted lines
+    /// (a line the alternates pass changed only when the piece lays over it with more text under
+    /// tokens). The keyed rules only swap text for `[NAME]` tokens, so
+    /// each stretch of a piece between spaces and tokens is text some box already shows on its
+    /// own line after the first two passes: no character they hid comes back.
+    static func passes(_ lines: inout [String], raw: [String], boxes: [CGRect?], fences: Set<Int> = [], alternates: [OCRLine],
+                       redactor: Redactor, keyed: inout Keyed, names: Set<String>)
+        -> (first: RedactionReport, crossing: RedactionReport, plain: [String]) {
         var report = rows(&lines, boxes: boxes, keyed: &keyed, names: names)
+        let rowed = lines
         add(apply(alternates: alternates, to: &lines, raw: raw, boxes: boxes, redactor: redactor, keyed: &keyed, names: names).counts,
             to: &report)
-        return report
+        let plain = lines
+        guard !fences.isEmpty else { return (report, RedactionReport(), plain) }
+        // The boxes the alternates pass left as the row pass wrote them.
+        let left = Set(lines.indices.filter { lines[$0] == rowed[$0] })
+        return (report, crossing(&lines, boxes: boxes, fences: fences, left: left, keyed: &keyed, names: names), plain)
     }
 
     /// Fable F4: the page pass took a line break somewhere (a custom rule's cross-line hit), so
@@ -129,7 +187,7 @@ public enum RowRedaction {
             let at = base.index(r.lowerBound, offsetBy: lead.count) ..< base.index(r.upperBound, offsetBy: -tail.count)
             cursor = at.upperBound
             add(passes(&lines, raw: Array(raw[a ..< b]), boxes: Array(boxes[a ..< b]), alternates: alternates,
-                       redactor: redactor, keyed: &keyed, names: names).counts, to: &report)
+                       redactor: redactor, keyed: &keyed, names: names).first.counts, to: &report)
             let text = lines.joined(separator: "\n")
             if text != own { edits.append((at, text)) }
         }
@@ -224,14 +282,21 @@ public enum RowRedaction {
     /// box, so a fence, a page marker or a blank never sits inside one. Two columns
     /// (`Layout.columns`) are never joined: the first box of the next column sits rows above
     /// the last box of the one before and shares no height with it.
-    static func groups(_ boxes: [CGRect?]) -> [[Int]] {
+    ///
+    /// A fence slot named in `fences` is the one nil slot stepped over, without counting as a
+    /// step (CHE-864): it is never taken into the row, so it keeps its text. Only the crossing
+    /// pass names fences; with none named (the row pass) the grouping is the one before CHE-864.
+    static func groups(_ boxes: [CGRect?], fences: Set<Int> = []) -> [[Int]] {
         func box(_ k: Int) -> CGRect? { boxes[k].flatMap { usable($0) ? $0 : nil } }
         var out: [[Int]] = []
         var used = Array(repeating: false, count: boxes.count)
         for s in boxes.indices where !used[s] {
             guard let first = box(s) else { continue }
             var row = [s], last = first, k = s + 1, stepped = 0
-            while k < boxes.count, let b = box(k) {
+            while k < boxes.count {
+                // A fence line between two boxes of one row is not a box: step over it.
+                if boxes[k] == nil, fences.contains(k) { k += 1; continue }
+                guard let b = box(k) else { break }
                 if !used[k], sameRow(last, b), sharedHeight(first, b) > 0, row.allSatisfy({ apart(boxes[$0]!, b) }) {
                     row.append(k); last = b; stepped = 0
                 } else if stepped < 2, sharedHeight(last, b) > 0 {
@@ -403,6 +468,77 @@ public enum RowRedaction {
             }
         }
         return out
+    }
+
+    // MARK: - crossing pass (CHE-864)
+
+    /// The rows a ``` fence slot sits inside (`groups` with `fences` stepped over, kept only when
+    /// some fence slot lies between the row's first and last slot), read after the alternates
+    /// pass as `rows` reads a row: the current lines joined with one space (indents kept out),
+    /// the keyed rules, and `cut` back into one piece per box. A box in `left` (one the
+    /// alternates pass did not change) gets its piece. A box that pass changed gets its piece
+    /// only when the piece is its current line with more of its text swapped for tokens
+    /// (`hiddenRuns` lays the piece over the line end to end), so the hit merges into what that
+    /// pass already hid and nothing it hid comes back (Astra review of f4e15ae: `hunter2xyz
+    /// x9[BASIC_AUTH]` beside a fenced `password:` kept the password bare). When the piece cannot
+    /// be laid over the line, the box keeps its line, as main prints it.
+    ///
+    /// Counts are the tokens written, as `rows` counts them (`gained` of each written box, a
+    /// token repeated from the box before dropped when that box is written too, since it counted
+    /// it). When the box before was not written, a repeated token is the first copy written and
+    /// counts here. Each name's count is capped at the hits the row's redaction added
+    /// (`gained` of the joined row): a piece can hold a token `cut` moved over from a box that
+    /// was not written, which that box still shows and was counted when it was first written.
+    ///
+    /// Each row's span is checked against the fence slots sorted once, by binary search, so a
+    /// long PDF with a fence on every page stays linear in its rows (Astra review, MED).
+    static func crossing(_ lines: inout [String], boxes: [CGRect?], fences: Set<Int>, left: Set<Int>,
+                         keyed: inout Keyed, names: Set<String>) -> RedactionReport {
+        var report = RedactionReport()
+        let sorted = fences.sorted()
+        // Whether a fence slot lies strictly between `lo` and `hi`: the first fence after `lo`.
+        func fenced(_ lo: Int, _ hi: Int) -> Bool {
+            var a = 0, b = sorted.count
+            while a < b { let m = (a + b) / 2; if sorted[m] <= lo { a = m + 1 } else { b = m } }
+            return a < sorted.count && sorted[a] < hi
+        }
+        let crossers = groups(boxes, fences: fences).filter { g in
+            let lo = g.min()!, hi = g.max()!
+            return hi - lo > 1 && fenced(lo, hi)
+        }
+        for g in crossers {
+            let lead = g.map { indent(lines[$0]) }
+            let cur = zip(g, lead).map { String(lines[$0].dropFirst($1.count)) }
+            let joined = cur.joined(separator: " ")
+            let out = keyed.redact(joined)
+            guard out != joined, !out.contains("\n") else { continue }
+            let pieces = cut(out, like: cur, names: names)
+            // The boxes written: every box the alternates pass left alone, and a box it changed
+            // whose piece lays over its line with only more text under tokens.
+            let write = g.indices.map { i in
+                left.contains(g[i]) || pieces[i].text == cur[i]
+                    || (!pieces[i].text.isEmpty && hiddenRuns(raw: cur[i], redacted: pieces[i].text, names: names) != nil)
+            }
+            guard write.contains(true) else { continue }
+            // A piece can come back empty: `split`'s fallback puts the whole row in the first
+            // piece, and a hit that takes a separator moves text to the first box of the run.
+            // Never let it empty a written box over text the box had (Fable F6: an empty line
+            // lays over nothing in the banded-read guard, which then took the banded page's own
+            // lines away). Skip the row and leave it as it is.
+            guard g.indices.allSatisfy({ !write[$0] || !pieces[$0].text.isEmpty || cur[$0].isEmpty }) else { continue }
+            let fresh = gained(from: joined, to: out, names: names)
+            var counts: [String: Int] = [:]
+            for (i, k) in g.enumerated() where write[i] {
+                // The token this piece shares with the piece before is counted there when that
+                // box is written too, and here when it is not.
+                let shared = i > 0 && write[i - 1]
+                let counted = shared ? String(pieces[i].text.dropFirst(pieces[i].repeated)) : pieces[i].text
+                for (n, c) in gained(from: lines[k], to: lead[i] + counted, names: names) { counts[n, default: 0] += c }
+                lines[k] = lead[i] + pieces[i].text
+            }
+            for (n, c) in counts { report.counts[n, default: 0] += min(c, fresh[n] ?? 0) }
+        }
+        return report
     }
 
     // MARK: - alternates pass
@@ -644,7 +780,8 @@ public enum RowRedaction {
     // MARK: - small helpers
 
     /// `text` split on the Character "\n", as `Pipeline.textLines` splits it: a "\r\n" is one
-    /// Character and stays inside its line.
+    /// Character and stays inside its line. A PDF line could hold one before CHE-806, when
+    /// `PDFSource.textLines` still split that way; it no longer can, and this stays as a backstop.
     static func textLines(_ text: String) -> [String] {
         text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
     }

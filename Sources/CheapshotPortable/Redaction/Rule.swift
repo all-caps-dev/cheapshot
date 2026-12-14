@@ -60,29 +60,45 @@ public struct Rule: Sendable {
                 lateMatcher: (@Sendable (String) -> [NSRange])? = nil,
                 absorbsPlaceholder: Bool = false,
                 cueRules: [String] = []) {
-        // The name is printed verbatim inside the `[NAME]` placeholder, so every Character that
-        // is not an ASCII letter, digit, `_` or `-` becomes `_` (CHE-350): a newline in a name
-        // split a redacted line, and with `--json` the line count and the text stopped matching.
+        // The name is printed inside the `[NAME]` placeholder, so every Character that is not an
+        // ASCII letter, digit, `_` or `-` becomes `_` (CHE-350): a newline in a name split a
+        // redacted line, and with `--json` the line count and the text stopped matching.
         // `RuleFile` refuses such a name with an error before it gets here; this covers a library
-        // caller. Replacing, not refusing, keeps the rule redacting. A plain name is unchanged.
-        // An empty name becomes `_`: `[]` is not the already-redacted shape, so a later rule
-        // could redact the placeholder again.
-        self.name = name.isEmpty ? "_" : name.allSatisfy(Self.isPlainNameCharacter)
-            ? name : String(name.map { Self.isPlainNameCharacter($0) ? $0 : "_" })
+        // caller. Replacing, not refusing, keeps the rule redacting.
+        // The name is then put in the already-redacted shape, upper case and `-` as `_`
+        // (CHE-483): a lower-case or `-` name used to print `[my_rule]` or `[MY-RULE]`, which is
+        // outside that shape, so a later SECRET hit redacted the placeholder again and it stopped
+        // naming the rule. An empty name becomes `_`: `[]` is not the shape either.
+        self.name = Self.placeholderName(name)
         self.pattern = pattern; self.options = options; self.validator = validator
         self.retryShorter = retryShorter; self.replacesCaptureGroup = replacesCaptureGroup
         self.matcher = matcher; self.rescansValues = rescansValues; self.lateMatcher = lateMatcher
-        self.absorbsPlaceholder = absorbsPlaceholder; self.cueRules = cueRules
+        // Cue targets name other rules by their printed name, so they get the same shape
+        // (pre-push review of CHE-483): `cueRules: ["acct"]` still finds a rule named `acct`.
+        self.absorbsPlaceholder = absorbsPlaceholder; self.cueRules = cueRules.map(Self.placeholderName)
     }
 
-    /// True when `name` is non-empty and only ASCII letters, digits, `_` or `-`: a name that can
-    /// sit inside its `[NAME]` placeholder without ending it early or splitting the line.
+    /// True when `name` is a plain token a rule may be given: non-empty, only ASCII letters,
+    /// digits, `_` or `-`. ``placeholderName(_:)`` then puts it in the placeholder shape.
     public static func isPlainName(_ name: String) -> Bool {
         !name.isEmpty && name.allSatisfy(isPlainNameCharacter)
     }
 
     static func isPlainNameCharacter(_ c: Character) -> Bool {
         c.isASCII && (c.isLetter || c.isNumber || c == "_" || c == "-")
+    }
+
+    /// The name a rule prints in its `[NAME]` placeholder and counts under. Only `[A-Z0-9_]` is
+    /// the already-redacted shape (``Validators/referenceShapes``), so every name is put in it:
+    /// upper case, and `-` as `_` (CHE-483). A lower-case or `-` name used to print `[my_rule]`
+    /// or `[MY-RULE]`, which a later SECRET hit redacted again, so the placeholder stopped
+    /// naming the rule (over-redaction only; nothing leaked). Any other character becomes `_`
+    /// (CHE-350), and an empty name becomes `_`, since `[]` is not the shape.
+    static func placeholderName(_ raw: String) -> String {
+        // Upper case first, as `RuleFile` checks it, so both give one name (`ſ` reads as `S`).
+        let plain = String(raw.uppercased().map { isPlainNameCharacter($0) ? $0 : "_" })
+        let shape = plain.replacingOccurrences(of: "-", with: "_")
+        return shape.isEmpty ? "_" : shape
     }
 
     /// Keywords that mark the value after them as a credential: `password=`, `api_key:`,
@@ -196,14 +212,38 @@ public struct Rule: Sendable {
             + #"(?<![ ]|[^:]:)(?!\w|[ ]?:[ ]?[0-9A-Fa-f]{1,4}(?!\w)|[ ]?::|\.\d+\.\d+\.\d)"#
     }()
 
-    /// The spaced-digit quad the last IPV4 rule takes, and its validator, shared so the late
-    /// reading below cannot drift from that rule.
+    /// The spaced-digit quad the first of the three spaced IPV4 rules takes; all three share the
+    /// validator below. Octets are separated by a space or a middle dot, and a digit or a dot on
+    /// either side refuses the quad. This is the reading from before CHE-727, kept as it was.
     static let spacedQuad = #"(?<![\d.])(?!0+[ \u00B7])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)[ \u00B7]){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.])"#
+    /// CHE-727: the same quad with open edges, for the last IPV4 rule and the late hits below. A
+    /// dot is refused only with a digit beyond it (`1.10 0 0 1`, `10 0 0 1.5` are dotted numbers),
+    /// so a quad that ends a sentence (`10 0 0 1.`) or follows a dot (`.10 0 0 1`) is read, and a
+    /// no-break space (U+00A0) or narrow no-break space (U+202F) separates octets too, in the
+    /// first-octet-0 refusal as well. It runs after the rule above, on what that rule left: read
+    /// first, an open edge can move a quad one number left in a run of five (`.10 20 30 40 50`,
+    /// `1<U+00A0>10 20 30 40`) and show the last number, which the rule above hides.
+    static let openSpacedQuad = #"(?<!\d)(?<!\d\.)(?!0+[ \u00A0\u202F\u00B7])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)[ \u00A0\u202F\u00B7]){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?!\d|\.\d)"#
+    /// The open quad's dot edges with only the first rule's separators (space, middle dot). It
+    /// runs before ``openSpacedQuad``: a no-break space before a quad that ends a sentence is an
+    /// edge here, not a separator, so `1<U+00A0>192 168 1 20.` hides all four octets
+    /// (`1<U+00A0>[IPV4].`); read by the open quad first it took `1 192 168 1` and showed `20`.
+    static let dotEdgeSpacedQuad = #"(?<!\d)(?<!\d\.)(?!0+[ \u00B7])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)[ \u00B7]){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?!\d|\.\d)"#
+    /// Every spaced-quad pattern, for tests that swap the spaced IPV4 rules out.
+    static let spacedQuadPatterns: Set<String> = [spacedQuad, dotEdgeSpacedQuad, openSpacedQuad]
+    /// True for a spaced quad with more than four digits and a first octet that is not 0. It
+    /// counts digits only, so any separator the three patterns take passes through it unchanged.
     static func isSpacedQuad(_ s: String) -> Bool {
         s.filter(\.isNumber).count > 4 && Int(s.prefix(while: \.isNumber)) != 0
     }
-    private static let quadBeforeColon = try! NSRegularExpression(pattern: spacedQuad + "(?=[ ]?:)")
-    private static let quadAfterColon = try! NSRegularExpression(pattern: "(?<=:[ ]?)" + spacedQuad)
+    /// The late hits' two readings of a spaced-quad pattern: the quad right before a colon and
+    /// right after one (one optional space beside the colon).
+    static func quadsBesideColon(_ quad: String) -> (before: NSRegularExpression, after: NSRegularExpression) {
+        (try! NSRegularExpression(pattern: quad + "(?=[ ]?:)"), try! NSRegularExpression(pattern: "(?<=:[ ]?)" + quad))
+    }
+    /// The late hits read the open quad (CHE-727). Anchored on the colon, an open edge cannot
+    /// move a quad, and late hits only add, so this hides at least what main's quad did here.
+    static let besideColon = quadsBesideColon(openSpacedQuad)
     private static let spacedV6 = try! NSRegularExpression(pattern: ipv6SpacedCandidate)
     private static let plainV6 = try! NSRegularExpression(pattern: ipv6Candidate)
 
@@ -220,12 +260,13 @@ public struct Rule: Sendable {
     /// prints `[IPV6] ms`), and a spaced quad right beside an address with no colon of its
     /// own joins its token (`fe80::1 10 0 0 2`). That shape cannot be told apart from the
     /// real leak (`fe80::1:10 0 0 1`), and hiding more is the safe side.
-    /// Known gap (CHE-727): a quad that ends a sentence or follows a dot
-    /// (`fe80::1 : 10 0 0 1.`) is no spaced quad to either regex, so its octets stay as
-    /// they did before this fix.
-    static func spacedQuadsCutByIPv6(in text: String) -> [NSRange] {
+    /// A quad that ends a sentence or follows a dot (`fe80::1 : 10 0 0 1.`, `.10 0 0 1 : fe80::1`)
+    /// or has no-break spaces between its octets is read too, through the open quad (CHE-727).
+    /// `besideColon` is a parameter only so a test can run main's quad here.
+    static func spacedQuadsCutByIPv6(in text: String,
+                                     besideColon: (before: NSRegularExpression, after: NSRegularExpression) = besideColon) -> [NSRange] {
         let ns = text as NSString, all = NSRange(location: 0, length: ns.length)
-        let quads = (quadBeforeColon.matches(in: text, range: all) + quadAfterColon.matches(in: text, range: all))
+        let quads = (besideColon.before.matches(in: text, range: all) + besideColon.after.matches(in: text, range: all))
             .map(\.range).filter { isSpacedQuad(ns.substring(with: $0)) }
         guard !quads.isEmpty else { return [] }
         // Mirrors the two IPV6 rules' own hits (plain matches plus validator; neither rule
@@ -573,6 +614,16 @@ public struct Rule: Sendable {
         // `viewBox="0 0 24 24"` and CSS `margin: 0 16 24 16` are on most code screenshots. The
         // refusal sits in the pattern too, so `0 192 168 1 20` and `00 192 168 1 20` still match from 192.
         Rule(name: "IPV4",        pattern: spacedQuad, options: [],
+             validator: { isSpacedQuad($0) }),
+        // CHE-727: the same quad with open edges (``dotEdgeSpacedQuad``, ``openSpacedQuad``) reads what the rule above
+        // left: a quad at a sentence period (`10 0 0 1.`), after a dot (`.10 0 0 1`), or with
+        // no-break spaces between its octets. A dot with a digit beyond it still refuses it.
+        // It runs after it, so every quad the rule above hides stays hidden as it was. The dot
+        // edges come first with plain separators (``dotEdgeSpacedQuad``), then no-break spaces
+        // too, so a no-break space before a quad at a sentence period stays an edge.
+        Rule(name: "IPV4",        pattern: dotEdgeSpacedQuad, options: [],
+             validator: { isSpacedQuad($0) }),
+        Rule(name: "IPV4",        pattern: openSpacedQuad, options: [],
              validator: { isSpacedQuad($0) }),
     ]
 }

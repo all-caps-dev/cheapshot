@@ -303,7 +303,10 @@ public enum OutputNaming {
     /// "straße.png" and "strasse.png" (one inode), and so does this fold. Apart from the
     /// default-ignorable characters (below), the only names the fold joins that APFS keeps apart
     /// are dotless i (U+0131) with "i" and with "I", which only costs an extra -2. Multi-code-point
-    /// names were not swept beyond those, so publish's device and inode check stays the backstop.
+    /// names are checked against the volume itself by `testKeyJoinsWhatTheVolumeJoins` (CHE-206):
+    /// decomposed and precomposed letters, marks in either order, Hangul jamo, the angstrom sign,
+    /// and a few one-to-many case mappings each get one key wherever APFS joins them. That is a
+    /// sample, not a sweep, so publish's device and inode check stays the backstop.
     ///
     /// Why drop the default-ignorable characters (Unicode Default_Ignorable_Code_Point, from the
     /// standard library's tables): HFS+ ignores U+200C to U+200F, U+202A to U+202E, U+206A to U+206F
@@ -493,6 +496,11 @@ public enum OutputNaming {
     ///   `collidesWithInput`. If an earlier input of this run claimed it, the row is
     ///   `claimed(_:by:)`: it depends on that row (see `Planned.claimed`). If it exists on disk, the
     ///   row is `skip(existing:)` or `fail(.clash)`.
+    ///
+    /// The output folder itself is not judged here (this file never asks the disk). The redact
+    /// command checks it once per row, before the engine, the same way for --dry-run and the real
+    /// run (`CLI.folderProblem`): a file, a symlink to a file and a symlink that leads nowhere all
+    /// fail there, and a symlink to a folder is followed, as publish follows it (CHE-206).
     public static func plan(inputs: [URL], mode: Mode, onClash: ClashPolicy = RedactDefaults.onClash,
                             naming: OutDirNaming = RedactDefaults.outDirNaming,
                             webP: UnwritableFormatPolicy = RedactDefaults.webP, pdf: Bool = false,

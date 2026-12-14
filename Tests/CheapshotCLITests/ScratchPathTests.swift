@@ -2,7 +2,8 @@ import Foundation
 import XCTest
 @testable import CheapshotCLI
 
-/// Pins the paths `allow` and `mask` build: the allow file, the scratch copy under $TMPDIR, the
+/// Pins the paths `allow` and `mask` build: the allow file (in the cheapshot home's grants folder
+/// since CHE-798), the scratch copy under $TMPDIR, the
 /// default mask folder, and the standardised absolute path the hook compares against. A change to
 /// any of them moves a file on someone's machine, so each is asserted here (CHE-165).
 final class ScratchPathTests: XCTestCase {
@@ -15,12 +16,22 @@ final class ScratchPathTests: XCTestCase {
                      environment: environment, home: "/nonexistent-cheapshot-home", isInteractive: false)
     }
 
-    /// The hook resolves ${TMPDIR:-/tmp}, so an unset or empty TMPDIR must land on /tmp. A set one
-    /// is used as the base; a trailing slash collapses, which names the same file as the hook's "$tmp/".
-    func testAllowFileFallsBackToTmpWhenTMPDIRIsUnsetOrEmpty() {
-        XCTAssertEqual(CLI.allowFile(io(tmpdir: nil)).path, "/tmp/cheapshot-allow")
-        XCTAssertEqual(CLI.allowFile(io(tmpdir: "")).path, "/tmp/cheapshot-allow")
-        XCTAssertEqual(CLI.allowFile(io(tmpdir: "/x/y/")).path, "/x/y/cheapshot-allow")
+    /// CHE-798: the allow file is <home>/grants/allow, home resolved as the ledger's (and as the
+    /// Read hook resolves it): $CHEAPSHOT_HOME when set and not empty, else
+    /// <user home>/Library/Application Support/cheapshot. $TMPDIR, set or not, never moves it.
+    func testAllowFileIsInTheGrantsFolderOfTheCheapshotHomeNeverTMPDIR() {
+        let mac = "/nonexistent-cheapshot-home/Library/Application Support/cheapshot/grants/allow"
+        XCTAssertEqual(CLI.allowFile(io(tmpdir: nil)).path, mac)
+        XCTAssertEqual(CLI.allowFile(io(tmpdir: "")).path, mac)
+        XCTAssertEqual(CLI.allowFile(io(tmpdir: "/x/y/")).path, mac)
+        var empty = io(tmpdir: "/x"); empty.environment["CHEAPSHOT_HOME"] = ""
+        XCTAssertEqual(CLI.allowFile(empty).path, mac, "an empty CHEAPSHOT_HOME counts as unset")
+        var set = io(tmpdir: "/x"); set.environment["CHEAPSHOT_HOME"] = "/h/cs/"
+        XCTAssertEqual(CLI.allowFile(set).path, "/h/cs/grants/allow")
+        XCTAssertEqual(CLI.allowLockPath(set), "/h/cs/grants/allow.lock")
+        XCTAssertEqual(CLI.grantsFolder(set).path, "/h/cs/grants")
+        // PR #327 Astra review: allow's stripped copies sit beside the allow file, not under $TMPDIR.
+        XCTAssertEqual(CLI.allowedCopyFolder(in: CLI.grantsFolder(set)).path, "/h/cs/grants/allowed")
     }
 
     /// A macOS screenshot name carries spaces and U+202F, neither of which may reach a shell as

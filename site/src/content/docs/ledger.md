@@ -42,7 +42,9 @@ A run whose default `rules.json` had an unknown top-level key, such as a
 misspelt `rules` that drops every custom rule, adds `rules_ignored_keys`, the
 number of keys that were ignored. It is a count, never the key names, and
 `--json` carries the same count as `ignored_keys` in its `rules` key. A run
-with no ignored key has no `rules_ignored_keys` key.
+with no ignored key has no `rules_ignored_keys` key. A `masked` line (below)
+carries it too when the copy it stands for was masked while the default
+`rules.json` had an ignored key.
 
 The Claude Code hook also writes a zero-token line each time it lets
 the pixels through, with `mode` set to `passthrough` and a reason, never a path:
@@ -182,10 +184,10 @@ alongside the flat totals, one object per mode with the same keys plus `mode`. T
 key is absent without the flag, so an existing parser sees no change. The rows
 always reconcile with the flat totals in the same payload.
 
-The binary writes only the modes `image`, `pdf`, `video` and `redact`. A mode it did
-not write (a hand-edited line) prints the way a session id does: control and format
-characters as `?`, and quoted when it reads `TOTAL` or holds a non-ASCII character, so
-it stays on its own row. The JSON `mode` is verbatim.
+The binary writes only the modes `image`, `pdf`, `video` and `redact`, and those
+print bare. Any other mode (a hand-edited line) is printed in quotes, with control and
+format characters as `?`, so it stays on its own row and cannot pass for a real mode
+or the `TOTAL` row. The JSON `mode` is verbatim.
 
 `--by-mode` without `--ledger` is a usage error (exit 2).
 

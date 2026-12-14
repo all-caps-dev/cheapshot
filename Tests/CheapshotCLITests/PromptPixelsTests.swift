@@ -87,7 +87,7 @@ final class PromptPixelsTests: XCTestCase {
     }
 
     var ticketsFolder: URL { tmp.appendingPathComponent("tickets") }
-    var allowURL: URL { tmp.appendingPathComponent("cheapshot-allow") }
+    var allowURL: URL { tmp.appendingPathComponent("grants/allow") }
     var ledgerURL: URL { tmp.appendingPathComponent("ledger.jsonl") }
 
     func tickets() -> [String] {
@@ -400,6 +400,44 @@ final class PromptPixelsTests: XCTestCase {
         assertNoAllowFile()
     }
 
+    /// CHE-802: a real PDF renamed to `shot.png` goes through the real masking path and is refused
+    /// by its bytes: `failed`, no masked copy, no ticket, no allow entry, and the masker never runs.
+    func testRealMaskingPathFailsARenamedPDFByContent() throws {
+        let shot = tmp.appendingPathComponent("shot.png")
+        var mediaBox = CGRect(x: 0, y: 0, width: 200, height: 100)
+        let data = NSMutableData()
+        guard let consumer = CGDataConsumer(data: data as CFMutableData),
+              let ctx = CGContext(consumer: consumer, mediaBox: &mediaBox, nil) else {
+            throw XCTSkip("Core Graphics could not make a PDF context")
+        }
+        ctx.beginPDFPage(nil)
+        ctx.setFillColor(CGColor(gray: 0, alpha: 1))
+        ctx.fill(CGRect(x: 10, y: 10, width: 50, height: 20))
+        ctx.endPDFPage()
+        ctx.closePDF()
+        try (data as Data).write(to: shot)
+
+        let saved = CLI.maskForFile
+        defer { CLI.maskForFile = saved }
+        var calls = 0
+        CLI.maskForFile = { image, _, _ in
+            calls += 1
+            return MaskResult(image: image, boxes: [], report: RedactionReport(), rounds: 1)
+        }
+        let box = OutputBox()
+        var deps = PromptPixels.Dependencies()
+        deps.warm = {}
+        let code = PromptPixels.run(cwd: tmp.path, tool: "Read", session: nil, io: io(stdin: "#pixels \(shot.path)", box: box), deps: deps)
+        XCTAssertEqual(code, 0, box.err)
+        XCTAssertEqual(calls, 0, "the masker never sees a PDF")
+        let imgs = try images(try json(box.out))
+        XCTAssertEqual(imgs.map { $0["status"] as? String }, ["failed"], box.err)
+        XCTAssertTrue(imgs[0]["masked"] is NSNull)
+        XCTAssertEqual(tickets(), [])
+        XCTAssertEqual(maskedCopies(), [])
+        assertNoAllowFile()
+    }
+
     /// Runs prompt-pixels through the real masker (`realMasker`), with `CLI.maskForFile` swapped
     /// so no Vision call runs, and returns the run plus the rule names of each redactor it got.
     func realMaskerRun(_ prompt: String, env: [String: String] = [:]) throws -> (run: Run, ruleNames: [Set<String>]) {
@@ -433,6 +471,47 @@ final class PromptPixelsTests: XCTestCase {
         XCTAssertEqual(weakened.run.code, 0, weakened.run.err)
         XCTAssertEqual(try images(try json(weakened.run.out)).map { $0["status"] as? String }, ["masked"])
         XCTAssertEqual(weakened.ruleNames, [all], "the rules file switched nothing off for the masker")
+    }
+
+    /// CHE-821: a default rules file with a misspelt `rules` key masks with the built-in rules
+    /// only. That is said in the person's notice (the key escaped to ASCII, so it stays one line),
+    /// carried in the ticket, and put on the `masked` ledger line the redeem writes as
+    /// `rules_ignored_keys`. The model's context says nothing about the rules file.
+    func testMisspeltRulesKeyIsMarkedInTheNoticeTicketAndMaskedLine() async throws {
+        let shot = try realPNG("real.png")
+        try Data(#"{"version": 2, "Rules": [{"name": "acme", "pattern": "acme-[0-9]{6}"}], "x\u2028y": 1}"#.utf8)
+            .write(to: tmp.appendingPathComponent("rules.json"))
+        let r = try realMaskerRun("#pixels \(shot)")
+        XCTAssertEqual(r.run.code, 0, r.run.err)
+        let object = try json(r.run.out)
+        XCTAssertEqual(try images(object).map { $0["status"] as? String }, ["masked"], r.run.err)
+        let notice = try XCTUnwrap(object["notice"] as? String)
+        XCTAssertTrue(notice.contains(#"cheapshot #pixels: custom rules may be missing: rules file keys "Rules", "x\u{2028}y" were ignored"#), notice)
+        XCTAssertFalse(notice.contains("\u{2028}"), "the key is escaped, so the notice keeps its lines")
+        let context = try XCTUnwrap(object["context"] as? String)
+        XCTAssertFalse(context.contains("rules"), "the model is not told about the rules file: \(context)")
+
+        let redeemed = await cli(["mask", "--redeem", shot, "--via", "read_hook"])
+        XCTAssertEqual(redeemed.code, 0, redeemed.err)
+        let lines = try ledgerLines()
+        XCTAssertEqual(lines.count, 1)
+        XCTAssertEqual(lines[0]["passthrough_reason"] as? String, "masked")
+        XCTAssertEqual(lines[0]["rules_ignored_keys"] as? Int, 2)
+    }
+
+    /// A clean rules file adds nothing: no notice line and no `rules_ignored_keys` on the line.
+    func testCleanRulesFileLeavesNoMark() async throws {
+        let shot = try realPNG("real.png")
+        try Data(#"{"version": 2, "rules": [{"name": "acme", "pattern": "acme-[0-9]{6}"}]}"#.utf8)
+            .write(to: tmp.appendingPathComponent("rules.json"))
+        let r = try realMaskerRun("#pixels \(shot)")
+        XCTAssertEqual(r.run.code, 0, r.run.err)
+        let notice = try XCTUnwrap(try json(r.run.out)["notice"] as? String)
+        XCTAssertFalse(notice.contains("custom rules may be missing"), notice)
+        _ = await cli(["mask", "--redeem", shot])
+        let lines = try ledgerLines()
+        XCTAssertEqual(lines.count, 1)
+        XCTAssertNil(lines[0]["rules_ignored_keys"])
     }
 
     /// A rules file that cannot be loaded fails every image, and the run still prints its JSON
@@ -680,6 +759,22 @@ final class PromptPixelsTests: XCTestCase {
         XCTAssertEqual(redeemed.out, shown(copy) + "\n")
     }
 
+    /// CHE-821: a terminal `mask` with a misspelt key in the default rules.json carries the count
+    /// on its ticket, so the redeem's `masked` line says custom rules may be missing.
+    func testTerminalMaskCarriesTheRulesMarkToTheMaskedLine() async throws {
+        let shot = try realPNG("shot.png")
+        try Data(#"{"version": 2, "Rules": [{"name": "acme", "pattern": "acme-[0-9]{6}"}]}"#.utf8)
+            .write(to: tmp.appendingPathComponent("rules.json"))
+        let r = await maskRun(shot, interactive: true)
+        XCTAssertEqual(r.code, 0, r.err)
+        XCTAssertEqual(tickets().count, 1)
+        let redeemed = await cli(["mask", "--redeem", shot, "--via", "read_hook"])
+        XCTAssertEqual(redeemed.code, 0, redeemed.err)
+        let lines = try ledgerLines().filter { $0["passthrough_reason"] as? String == "masked" }
+        XCTAssertEqual(lines.count, 1)
+        XCTAssertEqual(lines[0]["rules_ignored_keys"] as? Int, 1)
+    }
+
     /// The terminal ticket keeps the original as typed: a /private/... path is not shortened to
     /// /var/... (NSString.standardizingPath does that), so a redeem of the same path matches.
     func testTerminalTicketKeepsAPrivatePrefixAsTyped() async throws {
@@ -742,7 +837,7 @@ final class PromptPixelsTests: XCTestCase {
         // Code only: the header comment names what the file never does.
         let source = file.split(separator: "\n")
             .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }.joined(separator: "\n")
-        for banned in ["writeAllowEntry", "allowFile", "runAllow", "cheapshot-allow", "setenv", "CHEAPSHOT_PASSTHROUGH"] {
+        for banned in ["writeAllowEntry", "allowFile", "runAllow", "cheapshot-allow", "AllowGrants", "grantsFolder", "allowLockPath", "setenv", "CHEAPSHOT_PASSTHROUGH"] {
             XCTAssertFalse(source.contains(banned), "PromptPixels.swift mentions \(banned)")
         }
     }

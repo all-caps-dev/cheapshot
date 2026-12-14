@@ -52,8 +52,8 @@ fails, and one only fires when an account cue sits nearby.
 | `BANK_ACCT` | 8 to 17 digits after an account cue or a redacted routing number | none | `acct 12345678` |
 | `PHONE` | US phone formats, and `+` international numbers with 8 to 15 digits | international: 8 to 15 digits, a separator, not a date | `(415) 555-0132`, `+44 7911 123456` |
 | `TOKEN` | opaque mixed case runs of 20 characters or more | looks like a secret | `dGhpcyBpcyBhIHNlY3JldCB0b2tlbiBub2JvZHkgc2hvdWxkIHNlZQ==` |
-| `IPV6` | full, compressed (`fe80::1`) and v4-mapped (`::ffff:10.0.0.1`) addresses, also with a netstat `.port` tail; a `::` at the start needs two groups after it, so `::1` and `a[::2]` stay; a short two-group form (`1::2`, `a::b`, `Face::Add`) stays, while `dead::beef` and `fe80::1C2b` go; one OCR space beside a colon (`2001:db8: 85a3::1`, `fe80 :: 1`) does not hide it; a label glued on with a colon (`IPv6:2001:db8::1`, `src:fe80::1`) does not hide it; an EUI-64 (`02:1a:2b:ff:fe:3c:4d:5e`) is redacted too, since it can carry a MAC; a spaced-digit IPv4 joined to the address by a colon (`10 0 0 1 : fe80::1`) goes with it as one `IPV6` token, except where the quad ends a sentence or follows a dot (`fe80::1 : 10 0 0 1.`), which the spaced-digit IPv4 rule does not read on its own either, and so do numbers that read as a spaced quad right beside an address (`2001:db8::1 100 200 50 ms` prints `[IPV6] ms`) | parses RFC 4291 form | `fe80::1c2b:3d4e:5f60:7182` |
-| `IPV4` | every complete dotted quad, public or private, with the octet range checked, including the first four parts of a five-part run (`10.0.0.5.443`); a run of six or more parts that holds a quad (an OID) goes whole, as does a run of five or more right after `version` or `ver`; a four-part version string (`version 1.2.3.4`) redacts too, and a cut-off `10.10.1...` stays | a run of five or more parts must hold a quad | `10.0.42.7` |
+| `IPV6` | full, compressed (`fe80::1`) and v4-mapped (`::ffff:10.0.0.1`) addresses, also with a netstat `.port` tail; a `::` at the start needs two groups after it, so `::1` and `a[::2]` stay; a short two-group form (`1::2`, `a::b`, `Face::Add`) stays, while `dead::beef` and `fe80::1C2b` go; one OCR space beside a colon (`2001:db8: 85a3::1`, `fe80 :: 1`) does not hide it; a label glued on with a colon (`IPv6:2001:db8::1`, `src:fe80::1`) does not hide it; an EUI-64 (`02:1a:2b:ff:fe:3c:4d:5e`) is redacted too, since it can carry a MAC; a spaced-digit IPv4 joined to the address by a colon (`10 0 0 1 : fe80::1`) goes with it as one `IPV6` token, also where the quad ends a sentence, follows a dot or has no-break spaces between its octets (`fe80::1 : 10 0 0 1.` prints `[IPV6].`), and so do numbers that read as a spaced quad right beside an address (`2001:db8::1 100 200 50 ms` prints `[IPV6] ms`) | parses RFC 4291 form | `fe80::1c2b:3d4e:5f60:7182` |
+| `IPV4` | every complete dotted quad, public or private, with the octet range checked, including the first four parts of a five-part run (`10.0.0.5.443`); a run of six or more parts that holds a quad (an OID) goes whole, as does a run of five or more right after `version` or `ver`; a four-part version string (`version 1.2.3.4`) redacts too, and a cut-off `10.10.1...` stays; a spaced-digit quad (`10 0 0 1`, octets split by spaces, middle dots or no-break spaces) goes too, also at a sentence period or after a dot (`10 0 0 1.` prints `[IPV4].`), while a dotted number stays (`1.10 0 0 1`); accepted cost: four digit groups with no-break spaces between them (`12<U+00A0>34<U+00A0>56<U+00A0>78`) and prose like `scores 10 20 30 40.` print `[IPV4]` | a run of five or more parts must hold a quad | `10.0.42.7` |
 
 `BANK_ACCT` needs a cue within 20 characters: the word `acct`, `account`,
 `a/c` or `micr`, or a `[ROUTING]` marker already placed on the same line by the
@@ -140,14 +140,23 @@ rules that need a key word in front of the value: `SECRET`, `BEARER`,
 `account`. Shape rules (phone, card, routing, email, IP) and custom rules still
 match one box at a time, so a row of table cells prints as it did. When a hit
 takes the space between two boxes, its token prints in both and counts once.
+`cheapshot mask` reads rows the same way and paints every box from the key to
+the value, and it paints the whole box of every line the text output changed.
+
+A fence line between two boxes of one row (a monospaced key beside an unfenced
+value) does not end the row: the key and the value are still read together. That
+reading comes last, and the choices made on the redacted text (which page of a
+banded image is printed, which video frames are kept) are made without it, so it
+only adds tokens to what is printed. A PDF page marker and the blank line between
+pages do end a row.
 
 Known limits: a key column beside a value column three or more rows tall is read
-as two columns, not as rows; a fence line ends a row, so a monospaced key beside
-an unfenced value is still read as two lines; a box split inside one word is not
-rejoined; a shape cut across two boxes (a phone number, an IPv6 address split at
-`::`) is not joined; and a custom rule hit that takes a line break turns the row
-reading off for the stretch it sits in (that PDF page, or the lines between two
-fences).
+as two columns, not as rows; in an image, or a whole PDF, where a custom rule
+hit took a line break, every fence line still ends a row; a box split inside one
+word is not rejoined; a shape cut across two boxes (a phone number, an IPv6
+address split at `::`) is not joined; and a custom rule hit that takes a line
+break turns the row reading off for the stretch it sits in (that PDF page, or
+the lines between two fences).
 
 A custom rule can span lines. It also matches across a code fence line: the
 text output puts a ```` ``` ```` line after a monospaced run, and a pattern
@@ -167,12 +176,32 @@ hit too.
 Custom rules run before the built-in rules, so a pattern of yours wins over a
 looser built-in that would otherwise swallow the same text.
 
+A name is letters, digits, `_` or `-`. It is printed upper case with `-` as `_`,
+so `my-rule` prints `[MY_RULE]` and counts under `MY_RULE` in `--json` and
+`--stats`: that is the shape a later rule treats as already redacted. Two names
+that differ only in case (`host` and `HOST`) are refused as duplicates. When two
+names would print the same (`my-rule` and `MY_RULE`), or a name would print as a
+built-in's (`aws-key` as `AWS_KEY`), both rules still run and cheapshot warns: a
+name already in that shape keeps it, and the other prints with the first free
+`_2`, `_3` (`[MY_RULE_2]`, `[AWS_KEY_2]`), so no two rules share a count. A
+custom rule named as a built-in in any case (`EMAIL`, `email`) keeps that name
+and shares its count, as before, and still runs when that built-in is switched
+off; only `aws-key`, whose `-` the shape changes, is moved.
+
 A custom rule may match across lines. The `--json` `lines` array is kept only
 when its redacted lines, laid out the way `text` is (code fences, PDF page
 markers), rebuild `text` exactly. When a rule's match takes a line break, crosses
 a code fence cheapshot adds or a PDF page break, or keys on a fence line, every
 line of that image or PDF keeps its number, box and confidence and shows
 `[REDACTED]` as the text; `text` and the counts are not affected.
+
+Text files, stdin and PDF text reach your rules with `\n` line ends: CRLF
+(Windows) and a lone CR (classic Mac OS) are turned into `\n` first, and the
+redacted output uses `\n` too. So write `\n` in a multi-line rule, such as
+`creds-begin\n[0-9a-f]{20}`, and it matches a file saved on Windows. `\r?\n`
+still works. A pattern that requires `\r` no longer matches on those reads.
+`--raw` text-file and stdin output keeps the line ends as read; a `--raw` PDF
+read lists a CRLF page's lines one by one, as for any page.
 
 The Claude Code hook and the MCP server never pass `--rules`, so the binary
 reads `$CHEAPSHOT_RULES`, else `rules.json` next to the ledger; see

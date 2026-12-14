@@ -237,6 +237,23 @@ final class PixelsTicketStoreTests: XCTestCase {
         XCTAssertNil(json["session"])
     }
 
+    /// CHE-821: the ignored-key count is stored under "rulesIgnoredKeys" only when above 0, and
+    /// redeemTicket hands it back with the copy.
+    func testRulesIgnoredKeysIsStoredOnlyAboveZeroAndRedeemed() throws {
+        for n in [0, -1] {
+            let url = try store.write(original: original, copy: copy, rulesIgnoredKeys: n, now: t0)
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+            XCTAssertNil(json["rulesIgnoredKeys"], "count \(n) leaves the key out")
+            _ = try store.redeem(path: original, session: nil, now: t0)
+        }
+        let url = try store.write(original: original, copy: copy, rulesIgnoredKeys: 2, now: t0)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        XCTAssertEqual(json["rulesIgnoredKeys"] as? Int, 2)
+        let ticket = try store.redeemTicket(path: original, session: nil, now: t0)
+        XCTAssertEqual(ticket.copyPath, copy)
+        XCTAssertEqual(ticket.rulesIgnoredKeys, 2)
+    }
+
     /// A ticket file that is a symlink (here to a real ticket moved out of the folder) is claimed,
     /// refused on lstat, and the link removed. The target outside the folder is left alone.
     func testTicketFileThatIsASymlinkIsRefused() throws {
@@ -457,15 +474,37 @@ final class PixelsTicketStoreTests: XCTestCase {
 
     // MARK: races
 
+    /// The interleaving behind CHE-833 and CHE-853, step by step: one redeem has claimed the
+    /// ticket, a second redeem of the same path finds nothing and sweeps on its way out, and only
+    /// then does the first one verify its claim. The sweep must leave the claim alone. The clock
+    /// is the real one: a sweep ages a `.claimed-` file from its real ctime, so an injected clock
+    /// more than the lifetime ahead of the wall clock makes every fresh claim look stale, as t0
+    /// (2027-01-15) did until that date. This test passes on main too: it pins the behaviour; the
+    /// same test with `now = t0` reproduces the bug (badTicketFile).
+    func testALosingRedeemsSweepLeavesTheWinnersClaim() throws {
+        let now = Date()
+        let url = try store.write(original: original, copy: copy, now: now)
+        let claimed = try XCTUnwrap(store.claim(url.lastPathComponent))
+        defer { unlink(claimed) }
+        assertThrows(.noTicket) { _ = try self.store.redeem(path: self.original, now: now) }
+        XCTAssertTrue(fm.fileExists(atPath: claimed), "the losing redeem's sweep deleted the winner's claim")
+        XCTAssertEqual(try store.verify(claimed: claimed, target: original, session: nil, now: now).copyPath, copy)
+    }
+
     /// Many redeems of one ticket at once: exactly one gets the copy, every other one fails.
+    /// On the real clock, not t0 (CHE-833, CHE-853): every redeem sweeps when it ends, and with
+    /// t0 (2027-01-15) ahead of the files' real ctimes by more than the lifetime, a loser that
+    /// finished first swept the winner's fresh `.claimed-` file as a stale leftover, so about 1
+    /// run in 4 had no winner.
     func testConcurrentRedeemsGiveExactlyOneWinner() throws {
+        let now = Date()
         for round in 0..<40 {
-            try store.write(original: original, copy: copy, now: t0)
+            try store.write(original: original, copy: copy, now: now)
             let lock = NSLock()
             var wins = 0
             var losses = 0
             DispatchQueue.concurrentPerform(iterations: 8) { _ in
-                let result = try? self.store.redeem(path: self.original, now: self.t0)
+                let result = try? self.store.redeem(path: self.original, now: now)
                 lock.lock(); defer { lock.unlock() }
                 if result == self.copy { wins += 1 } else { losses += 1 }
             }

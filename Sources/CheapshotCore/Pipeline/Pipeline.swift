@@ -115,9 +115,11 @@ public enum Pipeline {
     /// or the constant. `.raw` returns the lines unchanged.
     package static func redactLines(_ lines: [RenderedLine], with redaction: Redaction) -> [RenderedLine] {
         guard redaction.isRedacting else { return lines }
-        // Split on the Character "\n", the way PDFSource.textLines splits a page: a "\r\n" is one
-        // Character there and stays inside its line. Foundation's components(separatedBy:) would
-        // split inside it, so every page with CRLF text would be withheld for no reason.
+        // Split on the Character "\n": a "\r\n" is one Character and stays inside its line.
+        // PDFSource.textLines split a page that way too before CHE-806, so a PDF line could hold
+        // "\r\n"; it now ends a line at CRLF and lone CR, and no line it makes holds one. The split
+        // and the CR guards stay as a backstop for lines from anywhere else. Foundation's
+        // components(separatedBy:) would split inside a "\r\n", so such a line would be withheld.
         let raw = lines.map(\.text).joined(separator: "\n")
         // The raw lines must split back one part per line first (CHE-202): a line holding "\n"
         // adds a part and a line ending in CR joins the LF after it, so the two can cancel out and
@@ -222,11 +224,12 @@ public enum Pipeline {
         return out
     }
 
-    /// `text` split on the Character "\n", the way `PDFSource.textLines` splits a page: a "\r\n"
-    /// is one Character and stays inside its line.
     /// True when a line's text ends in CR, which would join the LF written after it.
     static func endsInCR(_ lines: [RenderedLine]) -> Bool { lines.contains { $0.text.unicodeScalars.last == "\r" } }
 
+    /// `text` split on the Character "\n": a "\r\n" is one Character and stays inside its line.
+    /// `PDFSource.textLines` split a page the same way before CHE-806, so a PDF line could hold
+    /// "\r\n"; it no longer can, and this split and the CR guards stay as a backstop.
     static func textLines(_ text: String) -> [String] {
         text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
     }
@@ -265,18 +268,25 @@ public enum Pipeline {
         public var redacted: Bool
     }
 
-    /// Redacts plain text. One trailing newline is dropped first, so text read from a file or a
-    /// pipe ends where its last line ends. Inline `data:image/...;base64,...` URIs are stripped to
-    /// `[IMAGE]` before redaction (CHE-809) so embedded image blobs never flood output or trigger
-    /// false-positive token hits.
+    /// Redacts plain text. CRLF and lone CR line ends are turned into LF first (`LineEnds.lf`,
+    /// CHE-806): the redactor treats CR as an ordinary character, so a custom rule written with a
+    /// bare `\n` never matched a file saved on Windows. The output therefore uses LF. Then one
+    /// trailing newline is dropped, so text read from a file or a pipe ends where its last line
+    /// ends (a trailing CRLF counts, since it is an LF by then). Inline
+    /// `data:image/...;base64,...` URIs are stripped to `[IMAGE]` before redaction (CHE-809) so
+    /// embedded image blobs never flood output or trigger false-positive token hits.
     ///
     /// `markup` names the source format of a file whose name says it is RTF, HTML or XML
     /// (``markupFormat(ofPath:)``). Its decoded views are redacted too, and a view that holds a
     /// secret the source hid behind an escape or markup replaces the output
     /// (`Redactor.redactMarkup(_:format:)`, CHE-254). With nothing hidden the output is the
-    /// source, redacted, as for any text. `.raw` reads stay verbatim either way.
+    /// source, redacted, as for any text. `.raw` reads stay verbatim either way, line ends
+    /// included.
     public static func readText(_ raw: String, redaction: Redaction, markup: MarkupDecode.Format? = nil) -> TextRead {
-        let trimmed = raw.hasSuffix("\n") ? String(raw.dropLast()) : raw
+        // Line ends first, so the trim below and every rule see LF only. Normalising after the
+        // redaction would bring the CHE-806 leak back.
+        let lf = redaction.isRedacting ? LineEnds.lf(raw) : raw
+        let trimmed = lf.hasSuffix("\n") ? String(lf.dropLast()) : lf
         let input = redaction.isRedacting ? DataURIStrip.stripBase64Images(trimmed) : trimmed
         let (text, report): (String, RedactionReport)
         if let markup, case .redact(let redactor) = redaction {
@@ -404,15 +414,17 @@ public enum Pipeline {
         let checked = try OCR.recognizeLayoutChecked(image: image, minConfidence: minConfidence, banded: true, budget: budget)
         var rendered = checked.lines
         var mainEmitted: [RenderedLine]? = nil
-        var (text, report) = redactRows(rendered, alternates: checked.alternates, with: redaction)
+        let bandedReadings = redactRowsReadings(rendered, alternates: checked.alternates, with: redaction)
+        var (text, report) = bandedReadings.crossed
         // CHE-133 text path guard: a line the bands added can sit between two lines a cross-line
         // rule matched on main's unbanded page and break the match. So on a banded image, main's
         // page is read and redacted too, and main's output is emitted instead when the banded
-        // output may show what main's hid (`bandsShow`).
+        // output may show what main's hid (`bandsShow`). The guard compares both pages without
+        // the CHE-864 crossing pass (`guardFlip`), and the page it picks is printed with it.
         if redaction.isRedacting, !Bands.plan(height: image.height).isEmpty {
             let main = try OCR.recognizeLayout(image: image, minConfidence: minConfidence, banded: false, budget: budget)
-            if let flip = guardFlip(main: main, alternates: checked.alternates, banded: rendered, bandedRedacted: text,
-                                    redaction: redaction) {
+            if let flip = guardFlip(main: main, alternates: checked.alternates, banded: rendered,
+                                    bandedRedacted: bandedReadings.plain.text, redaction: redaction) {
                 rendered = main
                 mainEmitted = main
                 (text, report) = flip
@@ -442,11 +454,18 @@ public enum Pipeline {
     /// The CHE-133 guard's decision: main's redacted page when it must be emitted in place of the
     /// banded one, else nil. The alternates share main's pixel space, so main's page gets the same
     /// extra hiding: a flip never drops what the alternates pass hid (PR #294 bot review).
+    ///
+    /// CHE-864: the decision is taken on both pages without the crossing pass, so
+    /// `bandedRedacted` is the banded page's `plain` reading (`redactRowsReadings`) and main's
+    /// page is compared the same way; it is the decision from before CHE-864. The page returned
+    /// is main's with the crossing pass, which only adds tokens to it. Deciding on the crossing
+    /// output instead could flip to main's page on a value only that pass hid, and print a row
+    /// main's page shows bare that the banded page hid.
     static func guardFlip(main: [RenderedLine], alternates: [OCRLine], banded: [RenderedLine], bandedRedacted: String,
                           redaction: Redaction) -> (text: String, report: RedactionReport)? {
-        let mainRedacted = redactRows(main, alternates: alternates, with: redaction)
-        return bandsShow(main: main, mainRedacted: mainRedacted.text, banded: banded, bandedRedacted: bandedRedacted,
-                         redaction: redaction) ? mainRedacted : nil
+        let mainRedacted = redactRowsReadings(main, alternates: alternates, with: redaction)
+        return bandsShow(main: main, mainRedacted: mainRedacted.plain.text, banded: banded, bandedRedacted: bandedRedacted,
+                         redaction: redaction) ? mainRedacted.crossed : nil
     }
 
     static func bandsShow(main: [RenderedLine], mainRedacted: String, banded: [RenderedLine], bandedRedacted: String,
@@ -983,8 +1002,7 @@ public enum Pipeline {
         return CGImageSourceCreateWithDataProvider(provider, nil)
     }
 
-    /// UTF-16 when the bytes open with a mark and the rest is well-formed 16-bit units, otherwise
-    /// NUL-free UTF-8. Unmarked UTF-16 can otherwise look like UTF-8 with embedded NULs.
+    /// Decode marked UTF-16 or unmarked UTF-8. Both must be well-formed and free of NUL scalars.
     public static func decodeText(_ data: Data) -> String? {
         // A UTF-32LE mark (FF FE 00 00) opens with the UTF-16LE one; read as UTF-16 it would be
         // NUL-interleaved text that redaction patterns cannot match, so it is refused.
@@ -1005,7 +1023,10 @@ public enum Pipeline {
             var iterator = units.makeIterator()
             while true {
                 switch parser.parseScalar(from: &iterator) {
-                case .valid(let encoded): scalars.append(Unicode.UTF16.decode(encoded))
+                case .valid(let encoded):
+                    let scalar = Unicode.UTF16.decode(encoded)
+                    guard scalar.value != 0 else { return nil }
+                    scalars.append(scalar)
                 case .emptyInput: return String(scalars)
                 case .error: return nil
                 }

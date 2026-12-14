@@ -130,7 +130,7 @@ final class PipelineTests: XCTestCase {
         // Fires only with the line above in view, so per-line redaction would miss it.
         let redactor = Redactor(rules: [Rule(name: "bearer", pattern: #"(?<=Authorization: Bearer\n)\S+"#)])
         let out = Pipeline.redactLines([line(1, "Authorization: Bearer"), line(2, "abc123")], with: .redact(redactor))
-        XCTAssertEqual(out.map(\.text), ["Authorization: Bearer", "[bearer]"])
+        XCTAssertEqual(out.map(\.text), ["Authorization: Bearer", "[BEARER]"])
     }
 
     // CHE-132: when a rule eats a newline the page no longer splits into its lines, so every line
@@ -636,6 +636,27 @@ final class PipelineTests: XCTestCase {
         }
         XCTAssertNil(Pipeline.decodeText(Data("a\u{0}b".utf8)))
         XCTAssertNil(Pipeline.decodeText(Data("ab\u{0}".utf8)))
+    }
+
+    func testMarkedUTF16LittleEndianWithTrailingNULIsRefused() {
+        XCTAssertNil(Pipeline.decodeText(Data([0xff, 0xfe, 0x61, 0x00, 0x00, 0x00])))
+    }
+
+    func testMarkedUTF16BigEndianWithTrailingNULIsRefused() {
+        XCTAssertNil(Pipeline.decodeText(Data([0xfe, 0xff, 0x00, 0x61, 0x00, 0x00])))
+    }
+
+    func testMarkedUTF16WithInterleavedNULsIsRefused() throws {
+        let body = try XCTUnwrap("c\u{0}a\u{0}t\u{0}".data(using: .utf16LittleEndian))
+        XCTAssertNil(Pipeline.decodeText(Data([0xff, 0xfe]) + body))
+    }
+
+    func testMarkedUTF16WithoutNULDecodesInBothByteOrders() throws {
+        let sample = "a🌱"
+        let le = try XCTUnwrap(sample.data(using: .utf16LittleEndian))
+        let be = try XCTUnwrap(sample.data(using: .utf16BigEndian))
+        XCTAssertEqual(Pipeline.decodeText(Data([0xff, 0xfe]) + le), sample)
+        XCTAssertEqual(Pipeline.decodeText(Data([0xfe, 0xff]) + be), sample)
     }
 
     #if !os(Windows)

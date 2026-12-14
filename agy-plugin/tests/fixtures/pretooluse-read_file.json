@@ -1,0 +1,18 @@
+{
+  "toolCall": {
+    "id": "toolu_fixture_01",
+    "name": "read_file",
+    "args": {
+      "Path": "__PATH__"
+    }
+  },
+  "stepIdx": 7,
+  "conversationId": "0b6f3c1e-fixture-conversation",
+  "workspacePaths": ["__CWD__"],
+  "transcriptPath": "__CWD__/.gemini/antigravity-cli/transcript.jsonl",
+  "artifactDirectoryPath": "__CWD__/.gemini/antigravity-cli/artifacts",
+  "modelName": "auto",
+  "lastUserInput": "read the screenshot",
+  "hookEventName": "PreToolUse",
+  "cwd": "__CWD__"
+}

@@ -68,9 +68,7 @@ final class RedactionGapTests: XCTestCase {
     // passes today, so it stays a plain regression test over all three prefixes, on both
     // paths: a full-length key (OPENAI_KEY) and a short one OPENAI_KEY's 20-character floor
     // skips, which only the SECRET keyword assignment can catch.
-    // Not covered here (the card names the key prefix): a VALUE that starts with one of these
-    // prefixes, such as `password = "this.is.my.passw0rd"`, is still kept by the
-    // `codeReferencePrefixes` veto in Validators.secretValue (a known gap noted there).
+    // A VALUE that starts with one of these prefixes is gap 2b below (CHE-491).
     func testKeyAssignedThroughObjectPrefixIsRedacted() {
         let longKey = Self.assemble("sk-proj-Ab3dEf6Hh9" + Self.m + "Kk2Ll5Oo8Pp1")
         let shortKey = Self.assemble("sk-Ab3d" + Self.m + "Ef6Hh9")
@@ -80,6 +78,89 @@ final class RedactionGapTests: XCTestCase {
             XCTAssertEqual(Redactor().redact("\(prefix).apiKey = \"\(shortKey)\"").text,
                            "\(prefix).apiKey = \"[SECRET]\"")
         }
+    }
+
+    // Gap 2b, fixed (CHE-491): a password VALUE that starts with `this.`, `self.`, `config.`,
+    // `env.`, `settings.`, `secrets.`, `vars.` or `inputs.` was kept whole by the code-reference
+    // veto in Validators.secretValue, so a `password = "this.is.my.<passphrase>"` line reached the model.
+    // The veto now holds only for a digit-free identifier chain (`this.apiKey`, `env.DB_PASSWORD`),
+    // the shape the code-path rule beside it already uses: a value with a digit, a `$` inside a
+    // name or any other character after the prefix is a passphrase and is redacted, and so is a
+    // chain after a root in another case (`Self.`, `THIS.`).
+    func testPasswordValueStartingWithCodePrefixIsRedacted() {
+        let tails = [Self.assemble("is.my.pass" + Self.m + "w0rd"), Self.assemble("Tr0ub4" + Self.m + "dor!3"),
+                     Self.assemble("hunter" + Self.m + "2!"), Self.assemble("Pa$$" + Self.m + "word"),
+                     Self.assemble("is.my.pass" + Self.m + "word!")]
+        var values: [String] = []
+        for prefix in ["this", "self", "config", "env", "settings", "secrets", "vars", "inputs", "Config", "Settings"] {
+            values += tails.map { "\(prefix).\($0)" }
+        }
+        let wordsOnly = Self.assemble("Correct" + Self.m + "HorseBattery")
+        values += ["Self", "This", "SELF", "Env"].map { "\($0).\(wordsOnly)" }
+        for value in values {
+            XCTAssertEqual(Redactor().redact("password = \"\(value)\"").text, "password = \"[SECRET]\"", value)
+            XCTAssertEqual(Redactor().redact("secret: \(value)").text, "secret: [SECRET]", value)
+        }
+    }
+
+    // Gap 2c, open (CHE-491): a passphrase that is a digit-free, symbol-free chain of words after
+    // a code root reads exactly like code (`this.is.my.password` next to `this.config.apiKey`),
+    // so the veto keeps it. Control: the same words with one digit are redacted.
+    func testWordOnlyChainAfterCodeRootIsAKnownMiss() {
+        let words = Self.assemble("this.is.my.pass" + Self.m + "word")
+        let control = Self.assemble("this.is.my.pass" + Self.m + "w0rd")
+        XCTAssertEqual(Redactor().redact("password = \(control)").text, "password = [SECRET]")
+        XCTExpectFailure("CHE-491 gap 2c: a word-only chain after a code root is kept", strict: true) {
+            XCTAssertEqual(Redactor().redact("password = \(words)").text, "password = [SECRET]")
+        }
+    }
+
+    // CHE-491 control: a value that reads the secret from code is still kept, for every prefix,
+    // with `?.` optional chaining and a name that opens with `$`.
+    func testCodeReferenceValuesAreKept() {
+        for value in ["this.apiKey", "self._token", "config.db.password", "env.DB_PASSWORD", "settings.SECRET_KEY",
+                      "secrets.NPM_TOKEN", "vars.deployToken", "inputs.github_token", "this.config?.apiKey",
+                      "this.$store.token", "Config.Password", "Settings.apiKey",
+                      "process.env.API_KEY2", "os.environ.get", "env[\"DB_PASS_2\"]", "import.meta.env.KEY"] {
+            XCTAssertEqual(Redactor().redact("password = \(value)").text, "password = \(value)", value)
+        }
+    }
+
+    // CHE-491 review: a call with a quoted argument reaches the validator cut at the quote
+    // (`config.get(`), and a keyword argument or object literal brings its closer. Both are code.
+    func testCodeReferenceCallsAndClosersAreKept() {
+        for line in ["password = config.get(\"db_password\")", "token = self.get_secret(\"api\")",
+                     "secret: this.getToken('x')", "api_key = settings.get(\"API_KEY\")",
+                     "password = env.get(\"DB_PASS\")", "db.connect(user=self.user, password=self.password)",
+                     "{token: this.token}"] {
+            XCTAssertEqual(Redactor().redact(line).text, line, line)
+        }
+        // Control: a passphrase still redacts with a closer or an open paren after it.
+        let value = "this.is.my.pass" + Self.m + "w0rd"
+        XCTAssertEqual(Redactor().redact("f(password=\(Self.assemble(value)))").text, "f(password=[SECRET]")
+        XCTAssertEqual(Redactor().redact("password = \(Self.assemble(value))(").text, "password = [SECRET]")
+        // Neon review: the same object-literal shape with a passphrase in it is redacted, and so
+        // is an array value. Pinned whole (Fable review), so a partial leak fails.
+        XCTAssertEqual(Redactor().redact("{token: \(Self.assemble(value))}").text, "{token: [SECRET]")
+        XCTAssertEqual(Redactor().redact("secrets: [\(Self.assemble(value))]").text, "secrets: [SECRET]")
+        // `secrets: [this.items]` is redacted too, as on main: the value starts with `[`, so no
+        // code root opens it. Over-redaction, so it stays fail closed; pinned so a change shows.
+        XCTAssertEqual(Redactor().redact("secrets: [this.items]").text, "secrets: [SECRET]")
+        // Fable review: the root first and a `]` closer after it, so the chain's closer class is
+        // what keeps the code reference and redacts the passphrase.
+        XCTAssertEqual(Redactor().redact("x[token=this.items]").text, "x[token=this.items]")
+        XCTAssertEqual(Redactor().redact("x[token=\(Self.assemble(value))]").text, "x[token=[SECRET]")
+    }
+
+    // Bot review on #317: `?.` right after the root (`this?.Word`) was redacted on main, since the
+    // old prefixes were `this.` and so on and the dotted code-path rule refuses `?`. The chain must
+    // not keep it either: `?.` is allowed only after the first name (`this.config?.apiKey`).
+    func testOptionalChainRightAfterTheRootIsRedacted() {
+        for root in ["this", "self", "config", "env", "Settings"] {
+            let value = Self.assemble(root + "?.Correct" + Self.m + "HorseBattery")
+            XCTAssertEqual(Redactor().redact("password = \(value)").text, "password = [SECRET]", root)
+        }
+        XCTAssertEqual(Redactor().redact("password = this.config?.apiKey").text, "password = this.config?.apiKey")
     }
 
     // Gap 3, closed as intended behaviour (product decision, 2026-11-28): the
@@ -215,6 +296,26 @@ final class RedactionGapTests: XCTestCase {
         XCTAssertEqual(Redactor().redactMarkup("<p>AKIA&#73;\(body)&amp;X</p>", format: .markup).text, "<p>[AWS_KEY]&X</p>")
         XCTAssertEqual(Redactor().redactMarkup("<p>AKIA&#73;\(body)&shy;X</p>", format: .markup).text, "<p>[AWS_KEY]X</p>")
         XCTAssertEqual(Redactor().redactMarkup("<p>AKIA&#73;\(body)&fjlig;</p>", format: .markup).text, "<p>[AWS_KEY]fj</p>")
+    }
+
+    // Gap 7, open (CHE-498 known miss): a key split by formatting inside one of Word's variant
+    // header, footer or separator groups (`\headerr` and the like) and glued to the body text
+    // after it is masked only when the rest of the file masks nothing. Where the old reading
+    // (those words as plain groups) masks anything else, its output stands as before CHE-498,
+    // and that key shows whole. CHE-498 stays open for the redesign (old reading plus the new
+    // reading's extra masks).
+    func testRTFVariantGroupKeyInAFileWithAnotherMask() {
+        let body = Self.assemble("IOSFODNN" + Self.m + "7EXAMPLE")
+        let header = "{\\headerr AK{\\b IA}\(body)}x\\par"
+        // Control: alone in the file, the key is masked.
+        let alone = Redactor().redactMarkup("{\\rtf1 \(header)}", format: .rtf).text
+        XCTAssertFalse(alone.contains(body), alone)
+        // With a Cookie line the old reading masks, the key shows.
+        let mixed = Redactor().redactMarkup("{\\rtf1 \(header) Cookie: a=b\\par}", format: .rtf).text
+        XCTAssertTrue(mixed.contains("a=[SECRET]"), mixed)
+        XCTExpectFailure("CHE-498 known miss: the old reading's output stands", strict: true) {
+            XCTAssertFalse(mixed.contains(body), mixed)
+        }
     }
 }
 #endif

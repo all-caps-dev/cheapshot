@@ -16,6 +16,11 @@ public struct Redactor {
     /// what tells a placed `[NAME]` from a typed one across that call's `redact` passes
     /// (pre-push review of cada361c). Nil for a plain ``redact(_:)``.
     var ledger: PlaceholderLedger?
+    /// CHE-623: whether ``redact(_:)`` applies the count correction it defers to its very end
+    /// (``FenceTrack/deferredTakeBacks``). Internal, for the tests only: with it off the report
+    /// is main's arithmetic, and the text is the same either way, since the correction runs after
+    /// every read of the counts that decides what is masked.
+    var correctsDeferredCounts = true
 
     /// Swift: the placeholders of one ``redactMarkup(_:format:)`` call. Each markup view runs a
     /// `redact` of its own over text an earlier pass already masked (`Bearer [GITHUB_PAT]==<tail>`
@@ -27,8 +32,13 @@ public struct Redactor {
         var placed: Set<String> = []
         private let input: String
         private let format: MarkupDecode.Format
+        /// RTF only: false for the old reading (CHE-498), so its typed counts read Word's variant
+        /// words as plain groups, as that reading's own views do.
+        private let variants: Bool
         private var typedCache: [String: Int]?
-        init(input: String, format: MarkupDecode.Format) { self.input = input; self.format = format }
+        init(input: String, format: MarkupDecode.Format, variants: Bool = true) {
+            self.input = input; self.format = format; self.variants = variants
+        }
         /// How many of each `[NAME]` the raw input held, read in the raw text and in each way a
         /// view reads it (an entity-written `&#91;TOKEN&#93;` is typed too), the most of any;
         /// made on first use.
@@ -40,7 +50,8 @@ public struct Redactor {
                 views = [input, MarkupDecode.decodedSource(input), MarkupDecode.decodeReferencesToFixedPoint(input),
                          MarkupDecode.renderedText(input)]
             case .rtf:
-                views = [input, MarkupDecode.rtfText(input), MarkupDecode.rtfText(input, separated: true)]
+                views = [input, MarkupDecode.rtfText(input, variants: variants),
+                         MarkupDecode.rtfText(input, separated: true, variants: variants)]
             }
             var out: [String: Int] = [:]
             for v in views {
@@ -279,7 +290,8 @@ public struct Redactor {
                 if !plainHits.isEmpty, typed == nil { typed = BearerTail.placeholderCounts(in: input[...]) }
                 for r in plainHits { Self.takeBackPlaceholders(in: text[r], typed: &typed!, report: &report) }
             }
-            Self.replace(plainHits, with: c.rule.name, in: &text, report: &report, track: &track)
+            Self.replace(plainHits, with: c.rule.name, in: &text, report: &report, track: &track,
+                         keepsCounts: !c.rule.absorbsPlaceholder)
             if !plainHits.isEmpty { spaced = nil }
         }
         // Second reading, for rules that may span lines: the text with its code-fence lines
@@ -317,7 +329,31 @@ public struct Redactor {
         }
         track?.apply(to: &text, report: &report)
         ledger?.placed.formUnion(report.counts.keys)
+        // CHE-623: the counts of tokens the end step took in, inside a token it took in whole,
+        // go back only now. Every read of the counts that decides what is masked (the ledger
+        // line above, ``droppingTypedKeyTails(_:in:input:report:)`` and the take-backs in the
+        // loop) has run on main's arithmetic, so this changes the report and never the text.
+        // Never below zero, and never an empty report where the uncorrected one had a name: the
+        // markup split views (``MarkupDecode``) read an empty report as nothing masked, so that
+        // must stay as on main. A count can stay high (the whole uncorrected report when it
+        // would empty), never go low.
+        if correctsDeferredCounts, let back = track?.deferredTakeBacks {
+            report.counts = Self.correctedCounts(report.counts, owed: back)
+        }
         return (text, report)
+    }
+
+    /// CHE-623: `counts` after the deferred take-backs `owed`. A name is lowered by what it is
+    /// owed and taken off when that leaves nothing. If that would leave no name at all where
+    /// `counts` had one, `counts` comes back as it is (high by all that was owed, never low), so
+    /// the correction never turns a report with names into an empty one and never raises a count.
+    static func correctedCounts(_ counts: [String: Int], owed: [String: Int]) -> [String: Int] {
+        var out = counts
+        for (name, k) in owed {
+            guard let c = out[name] else { continue }
+            out[name] = c > k ? c - k : nil
+        }
+        return out.isEmpty && !counts.isEmpty ? counts : out
     }
 
     /// Swift: the early fence-free hits of the custom rules, and the late hits of a rule with a
@@ -345,11 +381,23 @@ public struct Redactor {
         /// overlapping. The end step folds the tokens an early hit swallows into its own, and
         /// takes their counts back, so the report counts what is in the text (`[KEYBODY]`
         /// counts once, as it does without a fence, not as KEYBODY plus PRIVATE_KEY).
-        var tokens: [(start: Int, end: Int, name: String)] = []
+        ///
+        /// `absorbed` (CHE-623): the names of the tokens this one's replace took in whole and
+        /// whose counts are still in the report (a rule that is not ``Rule/absorbsPlaceholder``
+        /// counts its own hit and leaves theirs). `Authorization: Bearer <token>==<tail>` placed
+        /// `[BEARER]`, the header rule took `[BEARER]<tail>` as `[SECRET]`, and the late Bearer
+        /// hit took that back for one `[BEARER]`, which counted BEARER 2.
+        var tokens: [(start: Int, end: Int, name: String, absorbed: [String])] = []
+        /// CHE-623: for each name, how many counts ``apply(to:report:)`` owes back for tokens it
+        /// took in inside a token it took in whole. Read and taken back only at the very end of
+        /// ``Redactor/redact(_:)``, after every read of the counts that decides what is masked.
+        var deferredTakeBacks: [String: Int] = [:]
 
         /// Moves everything across one replace: each of `hits` (sorted, not overlapping, offsets
         /// in the text before it) became a token `lengths[k]` units long named `name`.
-        mutating func shift(_ hits: [NSRange], lengths: [Int], name: String) {
+        /// `keepsCounts`: the replace left the counts of the tokens it took in whole (CHE-623,
+        /// ``tokens``); false for a ``Rule/absorbsPlaceholder`` rule, which took them back itself.
+        mutating func shift(_ hits: [NSRange], lengths: [Int], name: String, keepsCounts: Bool = true) {
             if hits.isEmpty { return }
             // moveBefore[k]: how far text after hits 0..<k moved (each hit's token length minus
             // its own length, added up).
@@ -366,22 +414,30 @@ public struct Redactor {
                 }
                 return lo
             }
-            // Old tokens: one a hit touches is no longer whole and drops out; the rest move.
-            var old: [(start: Int, end: Int, name: String)] = []
+            // Old tokens: one a hit touches is no longer whole and drops out; the rest move. One
+            // a hit takes in whole, with what it had taken in, goes on the hit's new token when
+            // its count stays (CHE-623).
+            var old: [(start: Int, end: Int, name: String, absorbed: [String])] = []
             old.reserveCapacity(tokens.count)
+            var absorbed: [Int: [String]] = [:]
             for t in tokens {
                 let k = firstEndingAfter(t.start)
-                if k < hits.count && hits[k].location < t.end { continue }
-                old.append((t.start + moveBefore[k], t.end + moveBefore[k], t.name))
+                if k < hits.count && hits[k].location < t.end {
+                    if keepsCounts, hits[k].location <= t.start, t.end <= NSMaxRange(hits[k]) {
+                        absorbed[k, default: []] += [t.name] + t.absorbed
+                    }
+                    continue
+                }
+                old.append((t.start + moveBefore[k], t.end + moveBefore[k], t.name, t.absorbed))
             }
             // New tokens, merged in by start (no old token overlaps a hit, so none overlap).
-            var merged: [(start: Int, end: Int, name: String)] = []
+            var merged: [(start: Int, end: Int, name: String, absorbed: [String])] = []
             merged.reserveCapacity(old.count + hits.count)
             var oi = 0
             for (k, h) in hits.enumerated() {
                 let s = h.location + moveBefore[k]
                 while oi < old.count && old[oi].start < s { merged.append(old[oi]); oi += 1 }
-                merged.append((s, s + lengths[k], name))
+                merged.append((s, s + lengths[k], name, absorbed[k] ?? []))
             }
             merged += old[oi...]
             tokens = merged
@@ -449,6 +505,10 @@ public struct Redactor {
                     let n = tokens[t].name
                     report.counts[n, default: 0] -= 1
                     if report.counts[n] == 0 { report.counts[n] = nil }
+                    // CHE-623: the tokens it took in whole are gone from the text too. Owed, not
+                    // taken now: the counts here still decide what is masked
+                    // (``Redactor/redact(_:)`` takes them back at its end).
+                    for a in tokens[t].absorbed { deferredTakeBacks[a, default: 0] += 1 }
                     t += 1
                 }
                 report.counts[s.name, default: 0] += 1
@@ -542,15 +602,16 @@ public struct Redactor {
     /// Swift: replaces each span in `hits` (sorted, not overlapping) with `[name]` and counts it
     /// once. `keepLines` (the fence-free hits): a span over several lines becomes
     /// ``lineKeepingToken(_:name:)``, still counted once. `track`, when there is one, is moved
-    /// along with the text.
+    /// along with the text. `keepsCounts`: see ``FenceTrack/shift(_:lengths:name:keepsCounts:)``.
     private static func replace(_ hits: [Range<String.Index>], with name: String,
                                 in text: inout String, report: inout RedactionReport,
-                                track: inout FenceTrack?, keepLines: Bool = false) {
+                                track: inout FenceTrack?, keepLines: Bool = false, keepsCounts: Bool = true) {
         if hits.isEmpty { return }
         let tokens = hits.map { keepLines ? lineKeepingToken(text[$0], name: name) : "[\(name)]" }
         if track != nil {
             // UTF-16 offsets in the text before this replace.
-            track?.shift(hits.map { NSRange($0, in: text) }, lengths: tokens.map(\.utf16.count), name: name)
+            track?.shift(hits.map { NSRange($0, in: text) }, lengths: tokens.map(\.utf16.count), name: name,
+                         keepsCounts: keepsCounts)
         }
         var result = ""
         var last = text.startIndex

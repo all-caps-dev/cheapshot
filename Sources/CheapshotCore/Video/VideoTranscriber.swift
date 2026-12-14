@@ -47,22 +47,28 @@ public struct VideoTranscriber {
         for try await frame in try source.frames(of: video, maxFrames: maxFrames) {
             let rendered: [RenderedLine]
             do { rendered = try ocr(frame.image, minConfidence) }
-            // A Vision timeout fails the run, not one frame (CHE-135): a stuck request makes the
-            // gate refuse every later frame, which would pass as a near-empty transcript, and a
-            // slow one would spend a whole deadline on each frame.
+            // A Vision timeout fails the run, not one frame (CHE-135): a gate that takes Vision as
+            // wedged refuses every later frame (CHE-815), which would pass as a near-empty
+            // transcript, and a slow request would spend a whole deadline on each frame.
             catch let f as OCR.Failure where f.timedOut { throw f }
             catch { failedFrames += 1; lastError = error; continue }
             frameCount += 1
             imageTokens += Tokens.image(width: frame.image.width, height: frame.image.height)
-            var text = Layout.text(rendered)
+            var text = Layout.text(rendered), plain = text
             var frameReport = RedactionReport()
-            // CHE-816: boxes OCR split on one row are redacted together too.
-            if let r = redactor { (text, frameReport) = RowRedaction.redact(rendered, with: r) }
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty { continue }
-            if Self.similarity(trimmed, lastText) >= dedupe { continue }
-            segments.append(VideoSegment(time: frame.time, text: trimmed))
-            lastText = trimmed
+            // CHE-816: boxes OCR split on one row are redacted together too. CHE-864: which frame
+            // is kept is decided on the text without the crossing pass (`plain`), as before
+            // CHE-864, and the kept frame is printed with it, which only adds tokens.
+            if let r = redactor {
+                let both = RowRedaction.readings(rendered, with: r)
+                plain = both.plain.text
+                (text, frameReport) = both.crossed
+            }
+            let decided = plain.trimmingCharacters(in: .whitespacesAndNewlines)
+            if decided.isEmpty { continue }
+            if Self.similarity(decided, lastText) >= dedupe { continue }
+            segments.append(VideoSegment(time: frame.time, text: text.trimmingCharacters(in: .whitespacesAndNewlines)))
+            lastText = decided
             // Counted only for kept frames: the ledger total should describe the transcript the
             // user got, not every duplicate screen that was OCR'd and dropped.
             for (k, v) in frameReport.counts { report.counts[k, default: 0] += v }

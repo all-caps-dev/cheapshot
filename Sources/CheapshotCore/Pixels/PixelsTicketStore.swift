@@ -20,20 +20,6 @@
 import Foundation
 import CryptoKit
 
-/// What is wrong with the tickets folder. The folder is refused, never repaired.
-public enum PixelsTicketFolderProblem: Equatable {
-    /// A symlink, a file, or anything else that is not a plain directory (checked with lstat).
-    case notADirectory
-    /// Owned by another user.
-    case notOwned
-    /// Not mode 0700; carries the mode found.
-    case wrongMode(Int)
-    /// mkdir failed; carries errno.
-    case cannotCreate(Int32)
-    /// lstat failed for a reason other than "not there"; carries errno.
-    case cannotCheck(Int32)
-}
-
 public enum PixelsTicketError: Error, Equatable {
     case badFolder(PixelsTicketFolderProblem)
     /// No ticket names this path (or another redeem claimed it first).
@@ -60,7 +46,10 @@ public enum PixelsTicketError: Error, Equatable {
 }
 
 /// The JSON a ticket file holds. `expires` is seconds since 1970 (a Double, so the five minutes
-/// are exact). `session` is left out when nil.
+/// are exact). `session` is left out when nil. `rulesIgnoredKeys` (CHE-821) is how many top-level
+/// keys the default rules file ignored when the copy was masked, so the redeem's `masked` ledger
+/// line can carry `rules_ignored_keys`; left out when none were, and a ticket without it reads as
+/// none.
 public struct PixelsTicket: Codable, Equatable {
     public let originalPath: String
     public let originalSHA256: String
@@ -68,6 +57,7 @@ public struct PixelsTicket: Codable, Equatable {
     public let copySHA256: String
     public let expires: Double
     public let session: String?
+    public var rulesIgnoredKeys: Int? = nil
 }
 
 public struct PixelsTicketStore {
@@ -116,10 +106,11 @@ public struct PixelsTicketStore {
 
     /// Writes a ticket for `original` and its masked `copy`, good for ``lifetime`` seconds from
     /// `now`, and returns the ticket file's URL. Relative paths join `cwd`; both are standardized
-    /// the same way the `#pixels` prompt finder does it (``PixelsPaths``).
+    /// the same way the `#pixels` prompt finder does it (``PixelsPaths``). `now` must track the
+    /// wall clock: the sweep this runs ages leftovers by their real file times.
     @discardableResult
-    public func write(original: String, copy: String, session: String? = nil, now: Date = Date(),
-                      cwd: String = FileManager.default.currentDirectoryPath) throws -> URL {
+    public func write(original: String, copy: String, session: String? = nil, rulesIgnoredKeys: Int? = nil,
+                      now: Date = Date(), cwd: String = FileManager.default.currentDirectoryPath) throws -> URL {
         let originalPath = PixelsPaths.absolute(original, cwd: cwd, home: home)
         let copyPath = PixelsPaths.absolute(copy, cwd: cwd, home: home)
         guard !PixelsPaths.containsRefusedCharacter(originalPath),
@@ -144,7 +135,8 @@ public struct PixelsTicketStore {
         }
         let ticket = PixelsTicket(originalPath: originalPath, originalSHA256: originalFile.hash,
                                   copyPath: copyPath, copySHA256: copyFile.hash,
-                                  expires: now.timeIntervalSince1970 + Self.lifetime, session: session)
+                                  expires: now.timeIntervalSince1970 + Self.lifetime, session: session,
+                                  rulesIgnoredKeys: rulesIgnoredKeys.flatMap { $0 > 0 ? $0 : nil })
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let data = try encoder.encode(ticket)
@@ -179,9 +171,18 @@ public struct PixelsTicketStore {
     /// Redeems the ticket for `path` (the original or the copy) and returns the copy's path.
     /// The ticket is claimed by an atomic rename first, so of two redeems racing for one ticket
     /// only one can win; then the claimed file is checked, and deleted whatever the outcome.
-    /// `session` is compared only when both the ticket and the caller have one.
+    /// `session` is compared only when both the ticket and the caller have one. `now` must track
+    /// the wall clock, as for ``write``: with a `now` more than ``lifetime`` ahead of it, the sweep
+    /// takes another redeem's fresh claim for a stale leftover and deletes it (CHE-833).
     public func redeem(path: String, session: String? = nil, now: Date = Date(),
                        cwd: String = FileManager.default.currentDirectoryPath) throws -> String {
+        try redeemTicket(path: path, session: session, now: now, cwd: cwd).copyPath
+    }
+
+    /// ``redeem(path:session:now:cwd:)``, returning the whole verified ticket (CHE-821: the
+    /// redeem's ledger line reads `rulesIgnoredKeys` from it).
+    public func redeemTicket(path: String, session: String? = nil, now: Date = Date(),
+                             cwd: String = FileManager.default.currentDirectoryPath) throws -> PixelsTicket {
         try ensureFolder()
         // Swept after the redeem, not before, so an expired ticket for this path is still found
         // and reported as expired rather than as missing.
@@ -254,7 +255,7 @@ public struct PixelsTicketStore {
 
     /// The checks on a claimed ticket, in order. The ticket is read again from the claimed file
     /// (O_NOFOLLOW), since the file read during the scan may have been swapped before the claim.
-    func verify(claimed: String, target: String, session: String?, now: Date) throws -> String {
+    func verify(claimed: String, target: String, session: String?, now: Date) throws -> PixelsTicket {
         var st = stat()
         guard lstat(claimed, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == uid else {
             throw PixelsTicketError.badTicketFile
@@ -275,7 +276,7 @@ public struct PixelsTicketStore {
         guard Self.sha256(ticket.copyPath, followSymlink: false) == ticket.copySHA256 else {
             throw PixelsTicketError.copyChanged
         }
-        return ticket.copyPath
+        return ticket
     }
 
     // MARK: sweep
@@ -287,7 +288,8 @@ public struct PixelsTicketStore {
     /// written long ago and claimed a moment ago is not mistaken for a stale leftover and pulled
     /// out from under the redeem that holds it. Checked with lstat: only regular
     /// files are deleted, a symlink or directory is never followed or removed. Best effort; a
-    /// failure here never fails the write or redeem that called it.
+    /// failure here never fails the write or redeem that called it. File ages come from real
+    /// mtimes and ctimes, so `now` must track the wall clock.
     func sweep(now: Date) {
         let nowSeconds = now.timeIntervalSince1970
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
@@ -311,42 +313,14 @@ public struct PixelsTicketStore {
 
     // MARK: folder
 
-    /// Creates the folder with mode 0700 when missing (its parent with default permissions), or
-    /// checks an existing one: a plain directory (lstat, so a symlink is refused), owned by
-    /// `uid`, mode exactly 0700. Same rules as the CLI's `ensurePrivateDir` (Runner.swift), which
-    /// is internal to CheapshotCLI, so the logic is repeated here with typed errors.
-    ///
-    /// The mode is set only on a folder this call's own mkdir made. When mkdir finds the folder
-    /// already there (another process won the race), only the read-only checks run, so a folder
-    /// a racer made with the wrong mode is refused, never repaired.
+    /// Creates the folder with mode 0700 when missing, or checks an existing one: a plain
+    /// directory (lstat, so a symlink is refused), owned by `uid`, mode exactly 0700. The checks
+    /// are `PrivateFolder.ensure`, shared with the grants folder `cheapshot allow` writes
+    /// (CHE-798); a folder a racer made with the wrong mode is refused, never repaired.
     func ensureFolder() throws {
-        let path = folder.path
-        var st = stat()
-        if lstat(path, &st) != 0 {
-            guard errno == ENOENT else { throw PixelsTicketError.badFolder(.cannotCheck(errno)) }
-            try? FileManager.default.createDirectory(at: folder.deletingLastPathComponent(),
-                                                     withIntermediateDirectories: true)
-            beforeCreate?()
-            if mkdir(path, 0o700) == 0 {
-                // mkdir's mode is filtered by the umask, so set it again. Through a descriptor
-                // opened with O_NOFOLLOW, so a symlink swapped in at the path is never chmodded.
-                let fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
-                guard fd >= 0 else { throw PixelsTicketError.badFolder(.cannotCheck(errno)) }
-                defer { close(fd) }
-                guard fstat(fd, &st) == 0 else { throw PixelsTicketError.badFolder(.cannotCheck(errno)) }
-                if (st.st_mode & S_IFMT) == S_IFDIR, st.st_uid == uid {
-                    fchmod(fd, 0o700)
-                    guard fstat(fd, &st) == 0 else { throw PixelsTicketError.badFolder(.cannotCheck(errno)) }
-                }
-            } else {
-                guard errno == EEXIST else { throw PixelsTicketError.badFolder(.cannotCreate(errno)) }
-                guard lstat(path, &st) == 0 else { throw PixelsTicketError.badFolder(.cannotCheck(errno)) }
-            }
+        if let problem = PrivateFolder.ensure(folder, uid: uid, beforeCreate: beforeCreate) {
+            throw PixelsTicketError.badFolder(problem)
         }
-        guard (st.st_mode & S_IFMT) == S_IFDIR else { throw PixelsTicketError.badFolder(.notADirectory) }
-        guard st.st_uid == uid else { throw PixelsTicketError.badFolder(.notOwned) }
-        let mode = Int(st.st_mode & 0o777)
-        guard mode == 0o700 else { throw PixelsTicketError.badFolder(.wrongMode(mode)) }
     }
 
     // MARK: file helpers

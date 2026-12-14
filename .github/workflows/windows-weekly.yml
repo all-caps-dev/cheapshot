@@ -110,6 +110,6 @@ jobs:
           swift-build: 6.4.3-RELEASE
       - name: Swift version
         run: swift --version
-      - name: Cookie differential fuzz (CookieChainDifferentialTests, floor 5)
+      - name: Cookie differential fuzz (CookieChainDifferentialTests, floor 6)
         shell: bash
-        run: scripts/run-slow-suite.sh CookieChainDifferentialTests 5 CheapshotPortableTests
+        run: scripts/run-slow-suite.sh CookieChainDifferentialTests 6 CheapshotPortableTests

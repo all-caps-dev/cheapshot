@@ -47,10 +47,14 @@ public enum RuleFile {
 
     /// The version 1 array, unchanged: an object, even a valid version 2 one, is an error here.
     public static func parse(_ data: Data) throws -> [Rule] {
+        try parseArray(data, warn: { _ in })
+    }
+
+    private static func parseArray(_ data: Data, warn: (String) -> Void) throws -> [Rule] {
         let entries: [Entry]
         do { entries = try JSONDecoder().decode([Entry].self, from: data) }
         catch { throw LoadError(message: "rules file must be a JSON array of {name, pattern, caseInsensitive}: \(error.localizedDescription)") }
-        return try rules(from: entries, honourEnabled: false)
+        return try rules(from: entries, honourEnabled: false, warn: warn)
     }
 
     /// Reads either form from disk. See ``parseContents(_:strict:warn:)``.
@@ -82,7 +86,7 @@ public enum RuleFile {
         }
 
         if top is [Any] {
-            return RuleFileContents(version: 1, customRules: try parse(data))
+            return RuleFileContents(version: 1, customRules: try parseArray(data, warn: warn))
         }
 
         let obj: ObjectForm
@@ -114,7 +118,7 @@ public enum RuleFile {
                 if let names = RuleCatalog.resolve(item) {
                     out.formUnion(names)
                 } else {
-                    try soft("\(context): \"\(item)\" is not a built-in rule name or group", instead: "ignoring it")
+                    try soft("\(context): \"\(shown(item))\" is not a built-in rule name or group", instead: "ignoring it")
                 }
             }
             return out
@@ -130,8 +134,7 @@ public enum RuleFile {
                 let hint = knownKeys.first { $0 == key.lowercased() }.map { " (did you mean \"\($0)\"?)" } ?? ""
                 // The key comes from the file: escape it to ASCII so a newline or U+2028 in it
                 // cannot split stderr into a line the file chose (CHE-486 review).
-                let shown = key.unicodeScalars.map { $0.escaped(asASCII: true) }.joined()
-                try soft("unknown top-level key \"\(shown)\"\(hint) (known keys: \(knownKeys.joined(separator: ", ")))", instead: "ignoring it")
+                try soft("unknown top-level key \"\(shown(key))\"\(hint) (known keys: \(knownKeys.joined(separator: ", ")))", instead: "ignoring it")
                 ignoredKeys.append(key)
             }
         }
@@ -140,14 +143,14 @@ public enum RuleFile {
         for (rawName, p) in (obj.presets ?? [:]).sorted(by: { $0.key < $1.key }) {
             let name = rawName.lowercased()
             if RuleCatalog.preset(named: name) != nil {
-                try soft("preset \"\(rawName)\" has the name of a built-in preset", instead: "ignoring the file's version")
+                try soft("preset \"\(shown(rawName))\" has the name of a built-in preset", instead: "ignoring the file's version")
                 continue
             }
             if userPresets[name] != nil {
-                try soft("preset \"\(rawName)\" is defined twice", instead: "ignoring the second")
+                try soft("preset \"\(shown(rawName))\" is defined twice", instead: "ignoring the second")
                 continue
             }
-            userPresets[name] = try resolveList(p.disabled ?? [], where: "preset \(rawName)")
+            userPresets[name] = try resolveList(p.disabled ?? [], where: "preset \(shown(rawName))")
         }
 
         var preset: String? = nil
@@ -156,18 +159,34 @@ public enum RuleFile {
             if RuleCatalog.preset(named: lower) != nil || userPresets[lower] != nil {
                 preset = lower
             } else {
-                try soft("unknown preset \"\(p)\"", instead: "using \(RuleCatalog.defaultPreset)")
+                try soft("unknown preset \"\(shown(p))\"", instead: "using \(RuleCatalog.defaultPreset)")
                 preset = nil
             }
         }
 
         let disabled = try resolveList(obj.disabled ?? [], where: "disabled")
-        let custom = try rules(from: obj.rules ?? [], honourEnabled: true)
+        let custom = try rules(from: obj.rules ?? [], honourEnabled: true, warn: warn)
         return RuleFileContents(version: version, customRules: custom, preset: preset,
                                 disabled: disabled, userPresets: userPresets, ignoredKeys: ignoredKeys)
     }
 
     // MARK: - helpers
+
+    /// File text for a message, escaped to ASCII, so a newline, U+2028 or a C1 control in it
+    /// cannot split stderr into a line the file chose (CHE-486 review for keys; CHE-821 and CHE-834 for every
+    /// other message that quotes the file: rule, preset and `disabled` names, a decode error's key
+    /// path; with `--rules` the soft problems throw too). Letters, digits and
+    /// spaces come out unchanged; quotes and backslashes are escaped too.
+    static func shown(_ text: String) -> String {
+        text.unicodeScalars.map { $0.escaped(asASCII: true) }.joined()
+    }
+
+    /// A regex pattern for a message: printable ASCII (backslashes and quotes included) stays as
+    /// written, so `\d{3` reads as the file has it, and every other scalar is escaped as in
+    /// ``shown(_:)``, which keeps the message on one ASCII line (CHE-834).
+    static func shownPattern(_ pattern: String) -> String {
+        pattern.unicodeScalars.map { (0x20...0x7E).contains($0.value) ? String($0) : $0.escaped(asASCII: true) }.joined()
+    }
 
     /// The object form's keys, in the order the docs list them.
     static let knownKeys = ["version", "preset", "disabled", "presets", "rules"]
@@ -179,23 +198,50 @@ public enum RuleFile {
 
     /// Validates custom rule entries. With `honourEnabled`, an entry with `enabled: false` is
     /// still validated (a broken pattern is an error either way) and then left out.
-    private static func rules(from entries: [Entry], honourEnabled: Bool) throws -> [Rule] {
-        var seen = Set<String>()
-        var out: [Rule] = []
+    private static func rules(from entries: [Entry], honourEnabled: Bool, warn: (String) -> Void) throws -> [Rule] {
+        // The name is printed inside the [NAME] placeholder, so it must be a plain ASCII token,
+        // and two names that are the same once upper-cased are refused, as they always were.
+        // `Rule.init` would replace a bad character with `_`; a file author is told instead.
+        // The check runs on the upper-cased name, so a name that only upper-cases to ASCII
+        // (`ſecret` to `SECRET`) still loads.
+        var uppers: [String] = []
         for e in entries {
-            // The name is printed verbatim inside the [NAME] placeholder, so it must be a plain
-            // ASCII token, and it must be unique or two rules' counts merge in the report.
-            // `Rule.init` would replace a bad character with `_`; a file author is told instead.
-            let name = e.name.uppercased()
-            guard Rule.isPlainName(name) else {
-                throw LoadError(message: "rule name \"\(e.name)\" must be letters, digits, _ or - only")
+            let upper = e.name.uppercased()
+            guard Rule.isPlainName(upper) else {
+                throw LoadError(message: "rule name \"\(shown(e.name))\" must be letters, digits, _ or - only")
             }
-            guard seen.insert(name).inserted else {
-                throw LoadError(message: "duplicate rule name \(name)")
+            guard !uppers.contains(upper) else {
+                throw LoadError(message: "duplicate rule name \(upper)")
             }
+            uppers.append(upper)
+        }
+        // The accepted name is then put in the placeholder shape (`[A-Z0-9_]`, upper case, `-` as
+        // `_`, CHE-483). Two names can now print the same (`my-rule` and `MY_RULE`), or print
+        // like a built-in (`aws-key` as `AWS_KEY`), and their counts would merge. Such files
+        // loaded before CHE-483, and the default file only warns when it cannot load, so a
+        // refusal would drop every custom mask (Astra review). Each rule gets its own name
+        // instead: a name already in the shape keeps it, and any other that the shape would
+        // collide with gets the first free `_2`, `_3`. A name that upper-cases to a built-in's
+        // (`EMAIL`, `email`) keeps sharing it, as it always has (the file always upper-cased) (#38 pins that a custom `EMAIL` survives
+        // `secrets-only`); only a name the shape changed into a built-in's is moved. A disabled
+        // entry holds its name too, so switching it never renames another rule.
+        let shapes = uppers.map(Rule.placeholderName)
+        let builtins = Set(Rule.builtin.map(\.name))
+        var used = builtins.union(zip(uppers, shapes).filter { $0 == $1 }.map(\.1))
+        var out: [Rule] = []
+        for (i, e) in entries.enumerated() {
+            let shape = shapes[i]
+            var name = shape
+            if uppers[i] != shape && used.contains(shape) {
+                var n = 2
+                while used.contains("\(shape)_\(n)") { n += 1 }
+                name = "\(shape)_\(n)"
+                warn("rule \"\(shown(e.name))\" prints as [\(name)]: [\(shape)] is another rule's")
+            }
+            used.insert(name)
             let opts: NSRegularExpression.Options = (e.caseInsensitive ?? true) ? [.caseInsensitive] : []
             do { _ = try NSRegularExpression(pattern: e.pattern, options: opts) }
-            catch { throw LoadError(message: "rule \(name): invalid pattern \(e.pattern)") }
+            catch { throw LoadError(message: "rule \(uppers[i]): invalid pattern \(shownPattern(e.pattern))") }
             if honourEnabled, e.enabled == false { continue }
             out.append(Rule(name: name, pattern: e.pattern, options: opts))
         }
@@ -206,7 +252,8 @@ public enum RuleFile {
     private static func describe(_ error: Error) -> String {
         guard let d = error as? DecodingError else { return error.localizedDescription }
         func path(_ c: DecodingError.Context) -> String {
-            let p = c.codingPath.map { $0.intValue.map { "[\($0)]" } ?? $0.stringValue }.joined(separator: ".")
+            // A key on the path can come from the file (a user preset's name), so it is escaped.
+            let p = c.codingPath.map { $0.intValue.map { "[\($0)]" } ?? shown($0.stringValue) }.joined(separator: ".")
             return p.isEmpty ? c.debugDescription : "\(p): \(c.debugDescription)"
         }
         switch d {
