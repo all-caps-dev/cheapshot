@@ -504,6 +504,16 @@ final class CookieChainDifferentialTests: XCTestCase {
                      "curl -s https://a & iex \"$c -bsid=1234567890\"",
                      "bash -c \"curl -s https://a | retry $C -bsid=1234567890\"",
                      "curl -s https://a & gtimeout 5 \"$C\" -b_ga=a1B2c3D4e5",
+                     // An unlisted launcher after `|` or `&&`, and a later command after a plain
+                     // one, each masked on deea99e (Astra review on #338).
+                     "curl x | gtimeout 5 \"$C\" -4b 'uid=\(v)' https://example.org",
+                     "curl x && gtimeout 5 \"$C\" -4b 'uid=\(v)' https://example.org",
+                     "curl x & echo ready & \"$C\" -buid=\(v) https://example.org",
+                     "curl x & echo ready & gtimeout 5 \"$C\" -buid=\(v)",
+                     "curl x & echo 'ready' & \"$C\" -buid=\(v)",
+                     "curl x | tail -1 | \"$C\" -4b 'uid=\(v)'",
+                     "bash -c \"curl x & echo ready & $C -buid=\(v)\"",
+                     "bash -c \"curl x && echo ready && $C -4b uid=\(v)\"",
                      "{\"cmd\": \"curl\\n  -bsid=\(v)\"}", "{\"cmd\": \"curl\\t-s -bsid=\(v)\"}",
                      "{\"cmd\": \"curl\\t-s -4b 'sid=\(v)'\"}"] {
             guard try Self.checkAll(line, index, live: live, oracles: [base], token: token, &tally) else { return }

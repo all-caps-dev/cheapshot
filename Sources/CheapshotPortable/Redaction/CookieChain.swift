@@ -295,7 +295,8 @@ import Foundation
 public enum CookieChain {
     /// Commands that run a later argument as the program. After `|` or `&&`, where main already
     /// ended the attached reading, a command that starts with one of these may still be curl for
-    /// cmd's reading of digit clusters (CHE-482).
+    /// cmd's reading of digit clusters (CHE-482). An unlisted command keeps that reading off only
+    /// up to its first other argument, which may be the program (`gtimeout 5 "$C"`: Astra review).
     static let launchers: Set<String> = [
         "env", "command", "exec", "sudo", "xargs", "nohup", "time", "nice", "timeout", "doas",
         "setsid", "stdbuf", "ionice", "taskset", "chrt", "caffeinate", "unbuffer", "builtin",
@@ -947,28 +948,35 @@ public enum CookieChain {
         // Require a separate operator and a literal following command. If the command name
         // contains escapes, expansion or quotes, it could still invoke curl. A single '&' may
         // touch the next command on its right, but never consume part of a URL or a redirect.
-        // `plainOnly`: where main kept the attached reading (a background `&`, a separator inside
-        // a wrapper quote), only a known plain command counts, so an unknown launcher fails
-        // closed (bot review on #338). After `|` or `&&` any word but a launcher counts.
-        func startsOtherCommand(at i: Int, plainOnly: Bool = true) -> Bool {
-            guard i > 0, isSP(u[i - 1]) else { return false }
+        // Returns the next command's name, lowercased, and the index just after it.
+        func commandAfter(_ i: Int) -> (name: String, end: Int)? {
+            guard i > 0, isSP(u[i - 1]) else { return nil }
             var j = i + 1
             let doubleAmp = u[i] == 0x26 && j < n && u[j] == 0x26
             if doubleAmp { j += 1 }
             if u[i] == 0x7C || doubleAmp {
-                guard j < n, isSP(u[j]) else { return false }
+                guard j < n, isSP(u[j]) else { return nil }
             }
             while j < n, isSP(u[j]) { j += 1 }
             let start = j
             // A command name starts with a letter: `& -s -bsid=<v>` is more of curl's flags
             // after a stray `&`, not another command (Neon review).
-            guard j < n, isASCIILetter(u[j]) else { return false }
+            guard j < n, isASCIILetter(u[j]) else { return nil }
             while j < n, isASCIILetter(u[j]) || u[j] == minus { j += 1 }
-            guard j > start, j == n || isWS(u[j]) else { return false }
-            // Launchers can take a computed executable name in a later argument, so after one
-            // the next command may still be curl (`& nohup "$CURL" -bsid=<v>`: pre-push review).
-            let command = String(decoding: u[start..<j], as: UTF16.self).lowercased()
-            return plainOnly ? Self.plainCommands.contains(command) : !Self.launchers.contains(command)
+            guard j > start, j == n || isWS(u[j]) else { return nil }
+            return (String(decoding: u[start..<j], as: UTF16.self).lowercased(), j)
+        }
+        // Where main kept the attached reading (a background `&`, a separator inside a wrapper
+        // quote), only a known plain command ends curl's command, so an unknown launcher fails
+        // closed (bot review on #338).
+        func startsOtherCommand(at i: Int) -> Bool {
+            commandAfter(i).map { Self.plainCommands.contains($0.name) } ?? false
+        }
+        // `u[i]` (a `|` or `&`) starts a separator: not the second unit of `&&` or `||`, and not
+        // part of a redirect (`2>&1`, `&>log`, bash's `>|`).
+        func separatorStart(_ i: Int) -> Bool {
+            if i > 0, u[i - 1] == 0x26 || u[i - 1] == 0x7C || u[i - 1] == 0x3E || u[i - 1] == 0x3C { return false }
+            return !(u[i] == 0x26 && i + 1 < n && u[i + 1] == 0x3E)
         }
 
         var curlAtLineStart = false  // Text inside a header or prose is not a shell command.
@@ -979,6 +987,15 @@ public enum CookieChain {
         // CHE-402: the same, as cmd reads it, where `;` ends nothing (`curl <url>; tool -4b '<v>'`
         // may all be curl's command there). The new readings below go by this one.
         var curlInCmdSimple = false
+        // What `curlInSimple` and `curlInCmdSimple` are on main deea99e (`curl` seen; `|`, `&&`
+        // or `;` outside a quote ends the first, the line ends both). A plain command clears the
+        // two narrowed flags for its own command only: the next separator that does not start
+        // another plain command gives these back (Astra review on #338).
+        var simpleLive = false, cmdLive = false
+        // After `|` or `&&`, a command that is neither plain nor a listed launcher: its own flags
+        // up to here are its own, but from its first other argument on, that argument may be
+        // the program (`gtimeout 5 "$C" -4b ...`), so the digit reading comes back there.
+        var pendingFrom: Int?
         // CHE-402: a shell quote opened or closed since the last `curl`. Its parity may be wrong (a
         // stray `'`), so a later `|`, `&&` or `&` may sit inside a quote: a doubt for the new readings.
         var quoteSinceCurl = false
@@ -1025,6 +1042,7 @@ public enum CookieChain {
                         inSubst = true
                     } else if !continues {
                         curlInCommand = false; curlInSimple = false; curlInCmdSimple = false
+                        simpleLive = false; cmdLive = false; pendingFrom = nil
                         quoteSinceCurl = false; curlTextOnLine = false
                         shellQuote = 0; ansiQuote = false; inSubst = false; inBackticks = false
                         innerCurl = false
@@ -1070,9 +1088,16 @@ public enum CookieChain {
                 // parity: either both are unquoted (the separator ends curl's command) or both are
                 // inside one quote (an inner shell splits there, or curl is only text). Not `;`:
                 // cmd reads `'` as text and does not split there. Not after `>` (bash's `>|`).
-                else if innerCurl, !innerDoubt, !inSubst, !inBackticks, c == 0x7C || c == 0x26,
-                        startsOtherCommand(at: i) {
-                    curlInSimple = false; curlInCmdSimple = false; innerCurl = false
+                // Each later separator in the quote decides again: a plain command there keeps the
+                // reading off, anything else gives main's back (`bash -c "curl x & echo ready &
+                // $C -bsid=<v>"`: Astra review on #338).
+                else if innerCurl, c == 0x7C || c == 0x26, separatorStart(i) {
+                    if !innerDoubt, !inSubst, !inBackticks, startsOtherCommand(at: i) {
+                        curlInSimple = false; curlInCmdSimple = false
+                    } else {
+                        curlInSimple = simpleLive; curlInCmdSimple = cmdLive
+                    }
+                    pendingFrom = nil
                 }
             } else if c == sq || c == dq {
                 shellQuote = c
@@ -1094,17 +1119,28 @@ public enum CookieChain {
                 // one opens, separators stop counting for the rest of the line.
                 inSubst = true
             } else if !inSubst, !inBackticks, c == semi {
-                curlInSimple = false
+                curlInSimple = false; simpleLive = false
             } else if !inSubst, !inBackticks, c == 0x7C || (c == 0x26 && i + 1 < n && u[i + 1] == 0x26) {
-                curlInSimple = false
-                // Not bash's `>|` (a redirect) nor cmd's escaped `^|`, `^&&` (review).
-                if curlInCmdSimple, !quoteSinceCurl, startsOtherCommand(at: i, plainOnly: false) { curlInCmdSimple = false }
-            } else if curlInSimple || curlInCmdSimple, !inSubst, !inBackticks, !quoteSinceCurl,
-                      c == 0x26, startsOtherCommand(at: i) {
+                curlInSimple = false; simpleLive = false
+                // Not bash's `>|` (a redirect) nor cmd's escaped `^|`, `^&&` (review). A plain
+                // command ends the digit reading; a launcher keeps it (`| nohup "$C" -4b ...`);
+                // any other command ends it only up to its first other argument (`pendingFrom`).
+                curlInCmdSimple = cmdLive; pendingFrom = nil
+                if cmdLive, !quoteSinceCurl, separatorStart(i), let next = commandAfter(i),
+                   !Self.launchers.contains(next.name) {
+                    curlInCmdSimple = false
+                    if !Self.plainCommands.contains(next.name) { pendingFrom = next.end }
+                }
+            } else if !inSubst, !inBackticks, c == 0x26, separatorStart(i) {
                 // CHE-402: a single `&` that runs the command in the background (`curl <url> &
-                // tool -bx=<v>`). One inside a word (`?a=1&b=2`) or a redirect (`2>&1`, `&>log`)
-                // changes nothing.
-                curlInSimple = false; curlInCmdSimple = false
+                // tool -bx=<v>`) ends curl's command when a plain command follows. Any other `&`
+                // gives back main's reading, which a plain command before it may have cleared.
+                if !quoteSinceCurl, startsOtherCommand(at: i) {
+                    curlInSimple = false; curlInCmdSimple = false
+                } else {
+                    curlInSimple = simpleLive; curlInCmdSimple = cmdLive
+                }
+                pendingFrom = nil
             }
             // `curl` as a whole word in any case (`CURL`, `curl.exe`; not `libcurl`, `curl-config`).
             let curlText = asciiLower(c) == curl[0] && i + 4 <= n && (0..<4).allSatisfy({ asciiLower(u[i + $0]) == curl[$0] })
@@ -1134,6 +1170,7 @@ public enum CookieChain {
                 curlAtLineStart = !asDirectory && (start == 0 || isLineBreak(u[start - 1]))
                 if attached, !asDirectory || curlTextOnLine {
                     curlInSimple = true; curlInCmdSimple = true
+                    simpleLive = true; cmdLive = true; pendingFrom = nil
                 }
                 if !asDirectory, shellQuote != 0, wrapperQuote { innerCurl = true }
                 curlInCommand = true
@@ -1144,6 +1181,9 @@ public enum CookieChain {
             // value may follow with no space (`-b'...'`), and the argument is read unguarded.
             // CHE-402: the whole flag word quoted (`"-bsid=<v>; t=<v2>"`) is read as attached.
             let wordStart = i == 0 || isWS(u[i - 1])
+            if let p = pendingFrom, i >= p, wordStart, !isWS(c), c != minus {
+                curlInCmdSimple = cmdLive; pendingFrom = nil
+            }
             let quotedWord = attached && !wordStart && (u[i - 1] == sq || u[i - 1] == dq) && (i == 1 || isWS(u[i - 2]))
             if c == minus, wordStart || quotedWord, i + 1 < n {
                 if curlInCommand, isCurlFlagUnit(u[i + 1]) {

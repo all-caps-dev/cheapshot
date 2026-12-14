@@ -1038,6 +1038,42 @@ final class CookieChainTests: XCTestCase {
         }
     }
 
+    /// After `|` or `&&`, a word that is neither a known plain command nor a listed launcher
+    /// may still run curl from a later argument (`gtimeout 5 "$C" -4b ...`). Its own flags before
+    /// its first other argument stay its own; from that argument on, the digit cluster reads as
+    /// on deea99e (Astra review on #338).
+    func testUnknownLauncherKeepsTheDigitCluster() {
+        for line in ["curl x | gtimeout 5 \"$C\" -4b 'uid=\(S2)' https://example.org",
+                     "curl x && gtimeout 5 \"$C\" -4b 'uid=\(S2)' https://example.org",
+                     "curl x | retry \"$C\" -s#b uid=\(S2)", "curl x && wsl $C -4b uid=\(S2)",
+                     "curl x | tool -s; other -4b uid=\(S2)"] {
+            XCTAssertFalse(redact(line).contains(S2), line)
+        }
+        for line in ["curl -s https://example.com && tool -s4b k=\(S)",
+                     "curl -s https://example.com | tool -#b 'k=\(S)'"] {
+            XCTAssertEqual(redact(line), line)
+        }
+    }
+
+    /// A known plain command narrows only its own command: the next `&`, `|` or `&&` that is not
+    /// followed by another plain command gives back the reading deea99e keeps there, outside a
+    /// quote and inside a wrapper quote (Astra review on #338).
+    func testPlainCommandNarrowsOnlyItsOwnCommand() {
+        for line in ["curl x & echo ready & \"$C\" -buid=\(S2) https://example.org",
+                     "curl x & echo ready & gtimeout 5 \"$C\" -buid=\(S2)",
+                     "curl x & echo 'ready' & \"$C\" -buid=\(S2)",
+                     "curl x | tail -1 | \"$C\" -4b 'uid=\(S2)'",
+                     "bash -c \"curl x & echo ready & $C -buid=\(S2)\"",
+                     "bash -c \"curl x && echo ready && $C -4b uid=\(S2)\""] {
+            XCTAssertFalse(redact(line).contains(S2), line)
+        }
+        for line in ["curl x & echo ready & git checkout -bx=\(S)",
+                     "curl x | tail -1 | jq -4b k=\(S)",
+                     "bash -c \"curl x & echo ready & git checkout -bx=\(S)\""] {
+            XCTAssertEqual(redact(line), line)
+        }
+    }
+
     /// CHE-402: the wider bare-word region never drops a later quoted cookie flag from `kept`
     /// (pre-push review): a `'` or `"` in the first word must not swallow `--cookie '...'`.
     func testQuoteInABareWordKeepsALaterQuotedFlag() {
