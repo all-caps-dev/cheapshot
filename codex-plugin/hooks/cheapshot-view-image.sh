@@ -618,7 +618,16 @@ if [ "$locked" = 1 ] && [ -f "$allow" ] && [ ! -L "$allow" ] && keep=$(mktemp "$
   }
   case "$npath" in /private/*) nalt="${npath#/private}" ;; *) nalt="/private$npath" ;; esac
   matches_path() { [ "$1" = "$path" ] || [ "$1" = "$rpath" ] || [ "$1" = "$alt" ] || [ "$1" = "$npath" ] || [ "$1" = "$nalt" ]; }
-  while IFS="$tab" read -r exp p sum copy || [ -n "$exp" ]; do
+  # The entries to keep are gathered here and written in one go after the loop, so the write can be
+  # checked once and read back (as the Claude Read hook does, PR #319 Astra review).
+  kept=""
+  # read_ok is set inside the braces, so it stays 0 when the file cannot be opened for reading.
+  read_ok=0
+  # Only a line that ends in a newline is a record. A last line without one is a write that was cut
+  # short (a full disk, a killed writer): never honoured, and left out of the rewrite, as
+  # `cheapshot allow` and `mask` leave it out of theirs (PR #319 Astra review).
+  { read_ok=1
+  while IFS="$tab" read -r exp p sum copy; do
     if ! [ "$exp" -ge "$now" ] 2>/dev/null; then
       changed=1
       [ -n "$copy" ] && spent_copies="$spent_copies$copy$nl"
@@ -656,12 +665,24 @@ if [ "$locked" = 1 ] && [ -f "$allow" ] && [ ! -L "$allow" ] && keep=$(mktemp "$
     line="$exp$tab$p"
     [ -n "$sum" ] && line="$line$tab$sum"
     [ -n "$copy" ] && line="$line$tab$copy"
-    printf '%s\n' "$line" >> "$keep" 2>/dev/null || { write_err=1; break; }
-  done < "$allow"
+    kept="$kept$line
+"
+  done; } < "$allow"
+  # One write of the kept entries, then a read-back: a short or failed write (a full disk, a quota,
+  # a file size limit) must not be moved over the allow file, which would drop other grants while
+  # this call is still allowed (PR #319 Astra review). The subshell keeps a failed printf from
+  # leaving its unwritten bytes in the shell's own stdout buffer, which here is the hook's reply.
+  # The trailing x keeps $(...) from stripping the last newline.
+  if [ "$read_ok" = 1 ] && [ "$changed" = 1 ]; then
+    if ! { ( printf '%s' "$kept" ) > "$keep" 2>/dev/null \
+           && [ "$(cat "$keep" 2>/dev/null; echo x)" = "${kept}x" ]; }; then
+      write_err=1
+    fi
+  fi
   # The file is rewritten only when an entry was spent or expired. An allow is answered only once
-  # the spent entry is gone from it; if the rewrite fails, the copy is removed and the call is read
-  # as text.
-  if [ "$write_err" = 0 ] && [ "$changed" = 1 ] && mv "$keep" "$allow" 2>/dev/null; then
+  # the spent entry is gone from it; if the read, the write or the rewrite fails, the allow file is
+  # left as it was, the copy is removed and the call is read as text.
+  if [ "$read_ok" = 1 ] && [ "$write_err" = 0 ] && [ "$changed" = 1 ] && mv "$keep" "$allow" 2>/dev/null; then
     keep=""
     printf '%s' "$spent_copies" | while IFS= read -r c; do drop_copy "$c"; done
   else

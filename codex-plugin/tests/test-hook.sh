@@ -517,6 +517,83 @@ check_contract "expired entry"; denied "expired entry"
 grep -q '/tmp/other.png' "$G/allow" && ! grep -q '/tmp/shot.png' "$G/allow" \
   && pass "expired entry: dropped, live entry kept" || fail "expired entry: allow file $(cat "$G/allow")"
 
+# 15g2. PR #319 Astra review: a last line with no trailing newline is a record whose write did
+# not finish, so it is never honoured. With nothing else spent the file is not rewritten; when an
+# expired entry makes the hook rewrite it, the cut-off line is left out and the live entry is kept.
+fresh
+mkdir -m 700 "$TMPDIR/cheapshot-allowed"
+printf 'stripped pixels' > "$TMPDIR/cheapshot-allowed/shot.png"
+s1=$(sha "$TMPDIR/cheapshot-allowed/shot.png")
+printf '%s\t/tmp/other.png\tabc\n%s\t/tmp/shot.png\t%s\t%s' "$((now + 200))" "$((now + 200))" "$s1" "$TMPDIR/cheapshot-allowed/shot.png" > "$G/allow"
+cp "$G/allow" "$T/allow.before"
+input /tmp/shot.png > "$TMPDIR/in"; run
+check_contract "unterminated entry"; denied "unterminated entry"
+grep -q -- '--note-passthrough allow' "$FAKE_LOG" && fail "unterminated entry: recorded as an allow" || pass "unterminated entry: not recorded as an allow"
+[ -z "$(find "$G" -name 'view.*')" ] && pass "unterminated entry: no checked copy made" || fail "unterminated entry: checked copy made"
+cmp -s "$G/allow" "$T/allow.before" && pass "unterminated entry: nothing spent, file not rewritten" || fail "unterminated entry: file changed: $(cat "$G/allow")"
+fresh
+mkdir -m 700 "$TMPDIR/cheapshot-allowed"
+printf 'stripped pixels' > "$TMPDIR/cheapshot-allowed/shot.png"
+s1=$(sha "$TMPDIR/cheapshot-allowed/shot.png")
+printf '%s\t/tmp/old.png\n%s\t/tmp/other.png\tabc\n%s\t/tmp/shot.png\t%s\t%s' "$((now - 10))" "$((now + 200))" "$((now + 200))" "$s1" "$TMPDIR/cheapshot-allowed/shot.png" > "$G/allow"
+input /tmp/shot.png > "$TMPDIR/in"; run
+check_contract "unterminated entry, rewrite"; denied "unterminated entry, rewrite"
+grep -q -- '--note-passthrough allow' "$FAKE_LOG" && fail "unterminated entry, rewrite: recorded as an allow" || pass "unterminated entry, rewrite: not recorded as an allow"
+[ "$(cat "$G/allow")" = "$((now + 200))	/tmp/other.png	abc" ] && pass "unterminated entry, rewrite: cut-off line dropped, live entry kept" || fail "unterminated entry, rewrite: allow file $(cat "$G/allow")"
+
+# 15g3. PR #319 Astra review: an allow file the hook cannot open for reading (mode 000) is not
+# rewritten from an empty read. Every entry stays, the call is read as text, and the lock and the
+# rewrite's temp file are gone. Root reads a mode 000 file, so the case is skipped as root.
+if [ "$(id -u)" = 0 ]; then
+  echo "skip unreadable allow file (running as root, which reads a mode 000 file)"
+else
+  fresh
+  mkdir -m 700 "$TMPDIR/cheapshot-allowed"
+  printf 'stripped pixels' > "$TMPDIR/cheapshot-allowed/shot.png"
+  { printf '%s\t%s\t%s\t%s\n' "$((now + 200))" /tmp/shot.png "$(sha "$TMPDIR/cheapshot-allowed/shot.png")" "$TMPDIR/cheapshot-allowed/shot.png"
+    printf '%s\t/tmp/other.png\tabc\n' "$((now + 200))"; } > "$G/allow"
+  cp "$G/allow" "$T/allow.before"
+  chmod 000 "$G/allow"
+  input /tmp/shot.png > "$TMPDIR/in"; run
+  chmod 600 "$G/allow"
+  check_contract "unreadable allow file"; denied "unreadable allow file"
+  cmp -s "$G/allow" "$T/allow.before" && pass "unreadable allow file: every entry is kept" || fail "unreadable allow file: entries lost: $(cat "$G/allow")"
+  [ ! -e "$G/allow.lock" ] && pass "unreadable allow file: lock released" || fail "unreadable allow file: lock left behind"
+  [ -z "$(find "$G" -name 'allow.??????' -o -name 'view.*')" ] && pass "unreadable allow file: no temp file or copy left" || fail "unreadable allow file: left: $(ls "$G")"
+fi
+
+# 15g4. PR #319 Astra review: the rewrite's write fails (a file size limit, so it fails with EFBIG;
+# SIGXFSZ is ignored so the shell sees the error instead of dying). A short rewrite is never moved
+# over the allow file: it stays byte for byte, and the call is read as text. The kept entries total
+# well over the 512-byte limit (`ulimit -f` counts 512-byte blocks in sh and dash), and one of them
+# is longer than the limit on its own. The reply goes to a pipe, which the limit does not cover.
+fresh
+mkdir -m 700 "$TMPDIR/cheapshot-allowed"
+printf 'stripped pixels' > "$TMPDIR/cheapshot-allowed/shot.png"
+long=$(printf '%01500d' 0 | tr 0 a)
+{ printf '%s\t%s\t%s\t%s\n' "$((now + 200))" /tmp/shot.png "$(sha "$TMPDIR/cheapshot-allowed/shot.png")" "$TMPDIR/cheapshot-allowed/shot.png"
+  for i in 1 2 3 4 5 6 7 8; do printf '%s\t/tmp/kept-%s.png\tabc\n' "$((now + 200))" "$i"; done
+  printf '%s\t/tmp/%s.png\tabc\n' "$((now + 200))" "$long"; } > "$G/allow"
+cp "$G/allow" "$T/allow.before"
+input /tmp/shot.png > "$TMPDIR/in"
+o=$( (trap '' XFSZ; ulimit -f 1; env PATH="$fake:$PATH" "$HS" "$hook" <"$TMPDIR/in" 2>/dev/null) ); code=$?
+check_contract "short rewrite"; denied "short rewrite"
+grep -q -- '--note-passthrough allow' "$FAKE_LOG" && fail "short rewrite: recorded as an allow" || pass "short rewrite: not recorded as an allow"
+cmp -s "$G/allow" "$T/allow.before" && pass "short rewrite: the allow file is unchanged" || fail "short rewrite: the allow file changed ($(wc -c < "$G/allow") bytes, was $(wc -c < "$T/allow.before"))"
+[ ! -e "$G/allow.lock" ] && pass "short rewrite: lock released" || fail "short rewrite: lock left behind"
+[ -z "$(find "$G" -name 'allow.??????' -o -name 'view.*')" ] && pass "short rewrite: no temp file or copy left" || fail "short rewrite: left: $(ls "$G")"
+[ -f "$TMPDIR/cheapshot-allowed/shot.png" ] && pass "short rewrite: allow copy kept for a retry" || fail "short rewrite: allow copy deleted"
+# Control: the same file with no size limit is used, so the deny above is the failed write.
+before="$T/allow.before"; allowed_copy="$TMPDIR/cheapshot-allowed"
+fresh
+cp -R "$allowed_copy" "$TMPDIR/cheapshot-allowed"
+sed "s#$allowed_copy#$TMPDIR/cheapshot-allowed#" "$before" > "$G/allow"
+input /tmp/shot.png > "$TMPDIR/in"; run
+check_contract "short rewrite control"
+[ "$(dec)" = allow ] && pass "short rewrite control: with no limit the entry is used" || fail "short rewrite control: $o"
+grep -q '/tmp/shot.png' "$G/allow" && fail "short rewrite control: entry consumed" || pass "short rewrite control: entry consumed"
+[ "$(grep -c . "$G/allow")" = 9 ] && pass "short rewrite control: the nine other entries kept" || fail "short rewrite control: $(grep -c . "$G/allow") entries left"
+
 # 15h. A relative path matches its absolute entry (resolved against .cwd).
 fresh
 printf 'masked pixels' > "$TMPDIR/m.png"
