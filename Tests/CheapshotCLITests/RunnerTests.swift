@@ -607,7 +607,7 @@ final class RunnerTests: XCTestCase {
     /// every line keeps its `n` and box and its text is withheld as `[REDACTED]`.
     func testLineJSONWithholdsLineTextWhenACustomRuleEatsANewline() throws {
         let redactor = Redactor(rules: [Rule(name: "span", pattern: #"TOKEN:\s+\S+"#)])
-        XCTAssertEqual(redactor.redact("TOKEN:\nabc123").text, "[span]", "the fixture rule really does span lines")
+        XCTAssertEqual(redactor.redact("TOKEN:\nabc123").text, "[SPAN]", "the fixture rule really does span lines")
         let lines = [RenderedLine(n: 1, text: "TOKEN:", bbox: CGRect(x: 0, y: 0, width: 50, height: 16), confidence: 1, fenced: false),
                      RenderedLine(n: 2, text: "abc123", bbox: CGRect(x: 0, y: 16, width: 50, height: 16), confidence: 1, fenced: false)]
         let out = CLI.lineJSON(lines, redactor: redactor)
@@ -879,13 +879,13 @@ final class RunnerTests: XCTestCase {
     func testLineJSONJoinPathRedactsAContextSensitiveRuleThatPerLineCannot() throws {
         let rule = Rule(name: "bearer", pattern: #"(?<=Authorization: Bearer\n)\S+"#)
         let redactor = Redactor(rules: [rule])
-        XCTAssertEqual(redactor.redact("Authorization: Bearer\nabc123").text, "Authorization: Bearer\n[bearer]")
+        XCTAssertEqual(redactor.redact("Authorization: Bearer\nabc123").text, "Authorization: Bearer\n[BEARER]")
         XCTAssertEqual(redactor.redact("abc123").text, "abc123", "per-line redaction leaves the token in the clear")
         let lines = [RenderedLine(n: 1, text: "Authorization: Bearer", bbox: CGRect(x: 0, y: 0, width: 50, height: 16), confidence: 1, fenced: false),
                      RenderedLine(n: 2, text: "abc123", bbox: CGRect(x: 0, y: 16, width: 50, height: 16), confidence: 1, fenced: false)]
         let out = CLI.lineJSON(lines, redactor: redactor)
         XCTAssertEqual(out.map { $0["n"] as? Int }, [1, 2])
-        XCTAssertEqual(out.map { $0["text"] as? String }, ["Authorization: Bearer", "[bearer]"])
+        XCTAssertEqual(out.map { $0["text"] as? String }, ["Authorization: Bearer", "[BEARER]"])
     }
 
     /// --stats said "image(s)" for a PDF-only run. The noun follows what was actually read.
@@ -994,7 +994,7 @@ final class RunnerTests: XCTestCase {
         let r = await run(["allow", "/tmp/report.pdf"], env: ["TMPDIR": tmp.path], interactive: true)
         XCTAssertEqual(r.code, 0)
         XCTAssertEqual(r.out, "cheapshot: allowed /tmp/report.pdf for 5 minutes\n")
-        let body = try String(contentsOf: tmp.appendingPathComponent("cheapshot-allow"), encoding: .utf8)
+        let body = try String(contentsOf: tmp.appendingPathComponent("grants/allow"), encoding: .utf8)
         let parts = body.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\t").map(String.init)
         XCTAssertEqual(parts.count, 2)
         XCTAssertEqual(parts[1], "/tmp/report.pdf")
@@ -1004,7 +1004,7 @@ final class RunnerTests: XCTestCase {
 
         // A second allow appends, never truncates, and a relative path is made absolute.
         _ = await run(["allow", "rel.pdf"], env: ["TMPDIR": tmp.path], interactive: true)
-        let lines = try String(contentsOf: tmp.appendingPathComponent("cheapshot-allow"), encoding: .utf8)
+        let lines = try String(contentsOf: tmp.appendingPathComponent("grants/allow"), encoding: .utf8)
             .split(separator: "\n")
         XCTAssertEqual(lines.count, 2)
         XCTAssertTrue(lines[1].hasSuffix("\t" + FileManager.default.currentDirectoryPath + "/rel.pdf"))
@@ -1153,7 +1153,7 @@ final class RunnerTests: XCTestCase {
         let r = await run(["allow", "/tmp/shot.png"], env: ["TMPDIR": tmp.path], interactive: false)
         XCTAssertEqual(r.code, 2)
         XCTAssertTrue(r.err.contains("must be run by a person in a terminal"), r.err)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("cheapshot-allow").path),
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("grants/allow").path),
                        "a refused allow must not create the allow file")
     }
 

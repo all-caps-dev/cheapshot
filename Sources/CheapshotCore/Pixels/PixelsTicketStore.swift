@@ -20,20 +20,6 @@
 import Foundation
 import CryptoKit
 
-/// What is wrong with the tickets folder. The folder is refused, never repaired.
-public enum PixelsTicketFolderProblem: Equatable {
-    /// A symlink, a file, or anything else that is not a plain directory (checked with lstat).
-    case notADirectory
-    /// Owned by another user.
-    case notOwned
-    /// Not mode 0700; carries the mode found.
-    case wrongMode(Int)
-    /// mkdir failed; carries errno.
-    case cannotCreate(Int32)
-    /// lstat failed for a reason other than "not there"; carries errno.
-    case cannotCheck(Int32)
-}
-
 public enum PixelsTicketError: Error, Equatable {
     case badFolder(PixelsTicketFolderProblem)
     /// No ticket names this path (or another redeem claimed it first).
@@ -327,42 +313,14 @@ public struct PixelsTicketStore {
 
     // MARK: folder
 
-    /// Creates the folder with mode 0700 when missing (its parent with default permissions), or
-    /// checks an existing one: a plain directory (lstat, so a symlink is refused), owned by
-    /// `uid`, mode exactly 0700. Same rules as the CLI's `ensurePrivateDir` (Runner.swift), which
-    /// is internal to CheapshotCLI, so the logic is repeated here with typed errors.
-    ///
-    /// The mode is set only on a folder this call's own mkdir made. When mkdir finds the folder
-    /// already there (another process won the race), only the read-only checks run, so a folder
-    /// a racer made with the wrong mode is refused, never repaired.
+    /// Creates the folder with mode 0700 when missing, or checks an existing one: a plain
+    /// directory (lstat, so a symlink is refused), owned by `uid`, mode exactly 0700. The checks
+    /// are `PrivateFolder.ensure`, shared with the grants folder `cheapshot allow` writes
+    /// (CHE-798); a folder a racer made with the wrong mode is refused, never repaired.
     func ensureFolder() throws {
-        let path = folder.path
-        var st = stat()
-        if lstat(path, &st) != 0 {
-            guard errno == ENOENT else { throw PixelsTicketError.badFolder(.cannotCheck(errno)) }
-            try? FileManager.default.createDirectory(at: folder.deletingLastPathComponent(),
-                                                     withIntermediateDirectories: true)
-            beforeCreate?()
-            if mkdir(path, 0o700) == 0 {
-                // mkdir's mode is filtered by the umask, so set it again. Through a descriptor
-                // opened with O_NOFOLLOW, so a symlink swapped in at the path is never chmodded.
-                let fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
-                guard fd >= 0 else { throw PixelsTicketError.badFolder(.cannotCheck(errno)) }
-                defer { close(fd) }
-                guard fstat(fd, &st) == 0 else { throw PixelsTicketError.badFolder(.cannotCheck(errno)) }
-                if (st.st_mode & S_IFMT) == S_IFDIR, st.st_uid == uid {
-                    fchmod(fd, 0o700)
-                    guard fstat(fd, &st) == 0 else { throw PixelsTicketError.badFolder(.cannotCheck(errno)) }
-                }
-            } else {
-                guard errno == EEXIST else { throw PixelsTicketError.badFolder(.cannotCreate(errno)) }
-                guard lstat(path, &st) == 0 else { throw PixelsTicketError.badFolder(.cannotCheck(errno)) }
-            }
+        if let problem = PrivateFolder.ensure(folder, uid: uid, beforeCreate: beforeCreate) {
+            throw PixelsTicketError.badFolder(problem)
         }
-        guard (st.st_mode & S_IFMT) == S_IFDIR else { throw PixelsTicketError.badFolder(.notADirectory) }
-        guard st.st_uid == uid else { throw PixelsTicketError.badFolder(.notOwned) }
-        let mode = Int(st.st_mode & 0o777)
-        guard mode == 0o700 else { throw PixelsTicketError.badFolder(.wrongMode(mode)) }
     }
 
     // MARK: file helpers

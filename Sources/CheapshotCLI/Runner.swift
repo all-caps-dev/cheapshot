@@ -353,21 +353,29 @@ public enum CLI {
 
     // MARK: - allow
 
-    /// Appends "<expiry>\t<path>" to $TMPDIR/cheapshot-allow. The Claude Code hook consumes the
-    /// entry on the next Read of that path and lets the pixels through once. Five minutes is long
-    /// enough for "run allow, then Read again" and short enough that a forgotten entry does nothing.
+    /// Appends "<expiry>\t<path>" to the allow file, <home>/grants/allow. The Claude Code hook
+    /// consumes the entry on the next Read of that path and lets the pixels through once. Five
+    /// minutes is long enough for "run allow, then Read again" and short enough that a forgotten
+    /// entry does nothing.
     static let allowSeconds = 300
 
-    /// Same resolution as the hook's `${TMPDIR:-/tmp}`: an unset or empty TMPDIR means /tmp.
+    /// CHE-798: the folder the allow file and its lock live in, `AllowGrants.defaultFolder`:
+    /// <home>/grants, where home is $CHEAPSHOT_HOME when set and not empty, else
+    /// ~/Library/Application Support/cheapshot. The hooks resolve home the same way. It was
+    /// $TMPDIR, which a sandboxed agent shell can write, so a grant could be forged there.
+    static func grantsFolder(_ io: CLIIO) -> URL {
+        AllowGrants.defaultFolder(environment: io.environment, home: io.home)
+    }
+
     static func allowFile(_ io: CLIIO) -> URL {
-        let tmp = io.environment["TMPDIR"].flatMap { $0.isEmpty ? nil : $0 } ?? "/tmp"
-        return URL(fileURLWithPath: tmp).appendingPathComponent("cheapshot-allow")
+        grantsFolder(io).appendingPathComponent(AllowGrants.fileName)
     }
 
     /// CHE-799: the lock every reader-rewriter and writer of the allow file takes, the directory
     /// "<allow file>.lock" (mkdir is atomic): this writer, the Claude Code Read hook
-    /// (`plugin/hooks/cheapshot-read.sh`) and the Codex view_image hook. A writer waits this long,
-    /// then gives up and allows nothing. A hook holds it only for one read and rewrite of the file.
+    /// (`plugin/hooks/cheapshot-read.sh`), and the Codex view_image hook once PR #278 lands with
+    /// the CHE-798 move. A writer waits this long, then gives up and allows nothing. A hook holds
+    /// it only for one read and rewrite of the file.
     static let allowLockWait: TimeInterval = 5
     /// A lock older than this was left by a holder that was killed, and is cleared. Same three
     /// minutes as the hooks' `find -mmin +3`, longer than any holder runs.
@@ -375,7 +383,9 @@ public enum CLI {
 
     static func allowLockPath(_ io: CLIIO) -> String { allowFile(io).path + ".lock" }
 
-    enum AllowLock: Equatable { case acquired, busy, failed(String) }
+    /// `.failed` carries the mkdir errno, so a caller can tell a sandbox refusal (EPERM, EACCES)
+    /// by its code, not by matching message text (CHE-798 review).
+    enum AllowLock: Equatable { case acquired, busy, failed(Int32) }
 
     /// Takes the allow-file lock at `lock`, retrying every 50 ms for up to `wait` seconds. On
     /// `.acquired` the caller owns the directory and must release it with `dropLockDir`. A stale lock (a real directory
@@ -388,7 +398,7 @@ public enum CLI {
         while true {
             let code = takeLockDir(lock)
             if code == 0 { return .acquired }
-            guard code == EEXIST else { return .failed(String(cString: strerror(code))) }
+            guard code == EEXIST else { return .failed(code) }
             // A break lock is held for one check and rmdir; one left by a crash in that instant
             // is cleared after the same three minutes. Known limit (PR #303 review): that clear is
             // itself a check then rmdir, so two processes that both see a stale break lock can both
@@ -474,8 +484,13 @@ public enum CLI {
         let stripped: (data: Data, width: Int, height: Int, frames: Int)
         do { stripped = try Masker.strippedPNG(path: absolutePath(path)) }
         catch { io.err("cheapshot: allow: \(error); nothing was allowed\n"); return 1 }
-        let dest = scratchURL(for: path, folder: "cheapshot-allowed", tag: "allowed", io)
-        let dir = dest.deletingLastPathComponent()
+        // PR #327 Astra review: the copy goes in <home>/grants/allowed, beside the allow file every
+        // $TMPDIR shares (CHE-798), never under $TMPDIR: a Read hook running with another $TMPDIR
+        // spends or expires the entry and must find the copy inside the one root it deletes from.
+        // The grants folder is checked first (the same check and message as the entry write).
+        guard let grants = checkedGrantsFolder(io) else { return 1 }
+        let dir = allowedCopyFolder(in: grants)
+        let dest = dir.appendingPathComponent(copyName(for: path, tag: "allowed"))
         // The copy is the person's unredacted pixels: a private folder, a 0600 file, and stale
         // copies from earlier allows (used, or never used and expired) are swept first. The
         // hook also deletes a copy as soon as its entry is used or expires.
@@ -560,6 +575,47 @@ public enum CLI {
         return ((path.hasPrefix("/") ? path : cwd + "/" + path) as NSString).standardizingPath
     }
 
+    /// CHE-798 review: an agent's sandboxed shell cannot write the grants folder, which is the
+    /// point of it, so `allow` or `mask` run there fails with EPERM or EACCES. The error says so,
+    /// and why the folder must not be made writable for the sandbox. Empty for any other errno.
+    static func sandboxHint(_ code: Int32) -> String {
+        guard code == EPERM || code == EACCES else { return "" }
+        return ". If an agent ran this in a sandboxed shell, that is expected: the sandbox cannot write the grants folder. Run the command in your own terminal. Do not add the folder to the sandbox's writable paths: that would let the agent write its own grants again"
+    }
+
+    /// The grants folder, checked and created when missing, or nil after printing why nothing can
+    /// be allowed. Shared by `writeAllowEntry` and `runAllow`, which checks it before it writes
+    /// the stripped copy into its `allowed` subfolder (PR #327 Astra review), so both refuse
+    /// with the same message.
+    static func checkedGrantsFolder(_ io: CLIIO) -> URL? {
+        // CHE-798 review: a relative CHEAPSHOT_HOME would put the grants folder under whatever
+        // folder this runs in, and the hooks resolve it against theirs and refuse it, so the two
+        // could never agree. Refused: no grant is written anywhere.
+        if let h = io.environment["CHEAPSHOT_HOME"], !h.isEmpty, !h.hasPrefix("/") {
+            io.err("cheapshot: CHEAPSHOT_HOME (\(h)) is not an absolute path, so there is no grants folder; nothing was allowed. Set it to an absolute path, or unset it.\n")
+            return nil
+        }
+        // CHE-798: the grants folder must be a plain 0700 directory this user owns (created so
+        // when missing), the check the tickets folder gets. Anything else allows nothing: there
+        // is no fallback to $TMPDIR, and the hooks refuse such a folder too.
+        let folder = grantsFolder(io)
+        if let problem = PrivateFolder.ensure(folder) {
+            let fix: String
+            if case .wrongMode = problem {
+                let quoted = "'" + folder.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+                fix = "; to fix it, run: chmod 700 \(quoted)"
+            } else { fix = "" }
+            var hint = ""
+            switch problem {
+            case .cannotCreate(let e), .cannotCheck(let e): hint = sandboxHint(e)
+            default: break
+            }
+            io.err("cheapshot: the grants folder \(folder.path) \(problem.message)\(fix); nothing was allowed\(hint)\n")
+            return nil
+        }
+        return folder
+    }
+
     /// Adds one allow line for `path` and returns the absolute path it wrote, or nil after
     /// printing why it could not. Shared by `allow` (a person, raw pixels) and `mask` (the masked
     /// copy only, which needs no person: the risky lines are already painted over).
@@ -569,9 +625,10 @@ public enum CLI {
     /// `copy`, when given (allow of an image, NOV-117), is a fourth field: the stripped copy the
     /// hook shows in place of `path`; `sha256` is then the copy's hash, not the original's.
     /// `lockWait` is how long to wait for the allow-file lock (`allowLockWait`); tests pass less.
+    /// `lockPath` replaces the lock's path (`allowLockPath`), only so a test can make its mkdir fail.
     /// `writeBytes` is the write(2) the new file goes through; tests pass one that writes short.
     static func writeAllowEntry(_ path: String, _ io: CLIIO, sha256: String? = nil, copy: String? = nil,
-                                lockWait: TimeInterval = allowLockWait,
+                                lockWait: TimeInterval = allowLockWait, lockPath: String? = nil,
                                 writeBytes: (Int32, UnsafeRawPointer?, Int) -> Int = { write($0, $1, $2) }) -> String? {
         let absolute = absolutePath(path)
         // A newline, CR or tab in the path would let one call forge extra allow lines (for
@@ -586,17 +643,18 @@ public enum CLI {
         // "<expiry>\t<path>[\t<sha256>[\t<copy>]]"
         let fields = [String(expiry), absolute] + (sha256.map { [$0] } ?? []) + (copy.map { [$0] } ?? [])
         let line = Data((fields.joined(separator: "\t") + "\n").utf8)
+        guard checkedGrantsFolder(io) != nil else { return nil }
         let url = allowFile(io)
         // CHE-799: write only while holding the lock the hooks take for their read and rewrite,
         // so a hook's rewrite cannot drop this line. Busy means nothing is allowed (fail closed).
-        let lock = allowLockPath(io)
+        let lock = lockPath ?? allowLockPath(io)
         switch acquireAllowLock(lock, wait: lockWait) {
         case .acquired: break
         case .busy:
             io.err("cheapshot: the allow file \(url.path) is busy (another cheapshot is reading it); nothing was allowed. Run the command again.\n")
             return nil
-        case .failed(let why):
-            io.err("cheapshot: cannot lock \(url.path): \(why); nothing was allowed\n")
+        case .failed(let code):
+            io.err("cheapshot: cannot lock \(url.path): \(String(cString: strerror(code))); nothing was allowed\(sandboxHint(code))\n")
             return nil
         }
         defer { dropLockDir(lock) }
@@ -611,7 +669,8 @@ public enum CLI {
         var template = Array((url.path + ".XXXXXX").utf8CString)
         let tfd = template.withUnsafeMutableBufferPointer { mkstemp($0.baseAddress!) }
         guard tfd >= 0 else {
-            io.err("cheapshot: cannot create a temp file next to \(url.path): \(String(cString: strerror(errno))); nothing was allowed\n")
+            let code = errno
+            io.err("cheapshot: cannot create a temp file next to \(url.path): \(String(cString: strerror(code))); nothing was allowed\(sandboxHint(code))\n")
             return nil
         }
         let temp = template.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
@@ -641,8 +700,9 @@ public enum CLI {
     static func readCompleteAllowRecords(_ url: URL, _ io: CLIIO) -> Data? {
         let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
         guard fd >= 0 else {
-            if errno == ENOENT { return Data() }
-            io.err("cheapshot: cannot open \(url.path): \(String(cString: strerror(errno)))\n")
+            let code = errno
+            if code == ENOENT { return Data() }
+            io.err("cheapshot: cannot open \(url.path): \(String(cString: strerror(code)))\(sandboxHint(code))\n")
             return nil
         }
         defer { close(fd) }
@@ -685,18 +745,28 @@ public enum CLI {
     /// $TMPDIR/cheapshot-masked from filling with copies no entry will ever use again.
     static let maskSweepAge: TimeInterval = 3600
 
-    /// $TMPDIR/<folder>/<name>-<tag>-<time>-<rand>.png: the masked copy, or the stripped copy
-    /// `allow` writes for an image (NOV-117).
+    /// $TMPDIR/<folder>/<name>-<tag>-<time>-<rand>.png: the masked copy. The stripped copy
+    /// `allow` writes for an image (NOV-117) is named the same way but lives in
+    /// `allowedCopyFolder` (PR #327 Astra review).
     static func scratchURL(for path: String, folder: String, tag: String, _ io: CLIIO) -> URL {
         let tmp = io.environment["TMPDIR"].flatMap { $0.isEmpty ? nil : $0 } ?? "/tmp"
-        let dir = URL(fileURLWithPath: tmp).appendingPathComponent(folder)
+        return URL(fileURLWithPath: tmp).appendingPathComponent(folder).appendingPathComponent(copyName(for: path, tag: tag))
+    }
+
+    /// The folder `allow` writes an image's stripped copy to: <grants folder>/allowed. The Read
+    /// hook deletes a spent or expired entry's copy only when it is a regular file directly in
+    /// this folder, whatever $TMPDIR the hook runs with (PR #327 Astra review).
+    static func allowedCopyFolder(in grants: URL) -> URL { grants.appendingPathComponent("allowed") }
+
+    /// <name>-<tag>-<time>-<rand>.png for a copy of `path`.
+    static func copyName(for path: String, tag: String) -> String {
         // Keep the name readable but shell-friendly: macOS screenshot names carry spaces and U+202F.
         let stem = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
         let safe = String(stem.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) || "-_.".unicodeScalars.contains($0) ? Character($0) : "_" }.prefix(60))
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "UTC"); f.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
         let rand = String(UInt32.random(in: 0...UInt32.max), radix: 16)
-        return dir.appendingPathComponent("\(safe)-\(tag)-\(f.string(from: Date()))-\(rand).png")
+        return "\(safe)-\(tag)-\(f.string(from: Date()))-\(rand).png"
     }
 
     /// Why a masked copy could not be made: the message `mask` prints after "cheapshot: ".
