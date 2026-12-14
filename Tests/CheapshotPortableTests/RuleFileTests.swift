@@ -27,7 +27,8 @@ final class RuleFileTests: XCTestCase {
                 XCTAssertTrue("\(error)".contains("name"), "error should say it is the name: \(error)")
             }
         }
-        XCTAssertEqual(try RuleFile.parse(Data(#"[{"name":"my_rule-2","pattern":"x"}]"#.utf8)).map(\.name), ["MY_RULE-2"])
+        // A `-` is accepted, then put in the placeholder shape as `_` (CHE-483).
+        XCTAssertEqual(try RuleFile.parse(Data(#"[{"name":"my_rule-2","pattern":"x"}]"#.utf8)).map(\.name), ["MY_RULE_2"])
     }
 
     func testRejectsDuplicateNames() {

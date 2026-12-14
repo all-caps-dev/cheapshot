@@ -176,6 +176,18 @@ hit too.
 Custom rules run before the built-in rules, so a pattern of yours wins over a
 looser built-in that would otherwise swallow the same text.
 
+A name is letters, digits, `_` or `-`. It is printed upper case with `-` as `_`,
+so `my-rule` prints `[MY_RULE]` and counts under `MY_RULE` in `--json` and
+`--stats`: that is the shape a later rule treats as already redacted. Two names
+that differ only in case (`host` and `HOST`) are refused as duplicates. When two
+names would print the same (`my-rule` and `MY_RULE`), or a name would print as a
+built-in's (`aws-key` as `AWS_KEY`), both rules still run and cheapshot warns: a
+name already in that shape keeps it, and the other prints with the first free
+`_2`, `_3` (`[MY_RULE_2]`, `[AWS_KEY_2]`), so no two rules share a count. A
+custom rule named as a built-in in any case (`EMAIL`, `email`) keeps that name
+and shares its count, as before, and still runs when that built-in is switched
+off; only `aws-key`, whose `-` the shape changes, is moved.
+
 A custom rule may match across lines. The `--json` `lines` array is kept only
 when its redacted lines, laid out the way `text` is (code fences, PDF page
 markers), rebuild `text` exactly. When a rule's match takes a line break, crosses

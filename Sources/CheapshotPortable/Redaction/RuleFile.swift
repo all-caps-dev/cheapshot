@@ -47,10 +47,14 @@ public enum RuleFile {
 
     /// The version 1 array, unchanged: an object, even a valid version 2 one, is an error here.
     public static func parse(_ data: Data) throws -> [Rule] {
+        try parseArray(data, warn: { _ in })
+    }
+
+    private static func parseArray(_ data: Data, warn: (String) -> Void) throws -> [Rule] {
         let entries: [Entry]
         do { entries = try JSONDecoder().decode([Entry].self, from: data) }
         catch { throw LoadError(message: "rules file must be a JSON array of {name, pattern, caseInsensitive}: \(error.localizedDescription)") }
-        return try rules(from: entries, honourEnabled: false)
+        return try rules(from: entries, honourEnabled: false, warn: warn)
     }
 
     /// Reads either form from disk. See ``parseContents(_:strict:warn:)``.
@@ -82,7 +86,7 @@ public enum RuleFile {
         }
 
         if top is [Any] {
-            return RuleFileContents(version: 1, customRules: try parse(data))
+            return RuleFileContents(version: 1, customRules: try parseArray(data, warn: warn))
         }
 
         let obj: ObjectForm
@@ -161,7 +165,7 @@ public enum RuleFile {
         }
 
         let disabled = try resolveList(obj.disabled ?? [], where: "disabled")
-        let custom = try rules(from: obj.rules ?? [], honourEnabled: true)
+        let custom = try rules(from: obj.rules ?? [], honourEnabled: true, warn: warn)
         return RuleFileContents(version: version, customRules: custom, preset: preset,
                                 disabled: disabled, userPresets: userPresets, ignoredKeys: ignoredKeys)
     }
@@ -194,23 +198,50 @@ public enum RuleFile {
 
     /// Validates custom rule entries. With `honourEnabled`, an entry with `enabled: false` is
     /// still validated (a broken pattern is an error either way) and then left out.
-    private static func rules(from entries: [Entry], honourEnabled: Bool) throws -> [Rule] {
-        var seen = Set<String>()
-        var out: [Rule] = []
+    private static func rules(from entries: [Entry], honourEnabled: Bool, warn: (String) -> Void) throws -> [Rule] {
+        // The name is printed inside the [NAME] placeholder, so it must be a plain ASCII token,
+        // and two names that are the same once upper-cased are refused, as they always were.
+        // `Rule.init` would replace a bad character with `_`; a file author is told instead.
+        // The check runs on the upper-cased name, so a name that only upper-cases to ASCII
+        // (`ſecret` to `SECRET`) still loads.
+        var uppers: [String] = []
         for e in entries {
-            // The name is printed verbatim inside the [NAME] placeholder, so it must be a plain
-            // ASCII token, and it must be unique or two rules' counts merge in the report.
-            // `Rule.init` would replace a bad character with `_`; a file author is told instead.
-            let name = e.name.uppercased()
-            guard Rule.isPlainName(name) else {
+            let upper = e.name.uppercased()
+            guard Rule.isPlainName(upper) else {
                 throw LoadError(message: "rule name \"\(shown(e.name))\" must be letters, digits, _ or - only")
             }
-            guard seen.insert(name).inserted else {
-                throw LoadError(message: "duplicate rule name \(name)")
+            guard !uppers.contains(upper) else {
+                throw LoadError(message: "duplicate rule name \(upper)")
             }
+            uppers.append(upper)
+        }
+        // The accepted name is then put in the placeholder shape (`[A-Z0-9_]`, upper case, `-` as
+        // `_`, CHE-483). Two names can now print the same (`my-rule` and `MY_RULE`), or print
+        // like a built-in (`aws-key` as `AWS_KEY`), and their counts would merge. Such files
+        // loaded before CHE-483, and the default file only warns when it cannot load, so a
+        // refusal would drop every custom mask (Astra review). Each rule gets its own name
+        // instead: a name already in the shape keeps it, and any other that the shape would
+        // collide with gets the first free `_2`, `_3`. A name that upper-cases to a built-in's
+        // (`EMAIL`, `email`) keeps sharing it, as it always has (the file always upper-cased) (#38 pins that a custom `EMAIL` survives
+        // `secrets-only`); only a name the shape changed into a built-in's is moved. A disabled
+        // entry holds its name too, so switching it never renames another rule.
+        let shapes = uppers.map(Rule.placeholderName)
+        let builtins = Set(Rule.builtin.map(\.name))
+        var used = builtins.union(zip(uppers, shapes).filter { $0 == $1 }.map(\.1))
+        var out: [Rule] = []
+        for (i, e) in entries.enumerated() {
+            let shape = shapes[i]
+            var name = shape
+            if uppers[i] != shape && used.contains(shape) {
+                var n = 2
+                while used.contains("\(shape)_\(n)") { n += 1 }
+                name = "\(shape)_\(n)"
+                warn("rule \"\(shown(e.name))\" prints as [\(name)]: [\(shape)] is another rule's")
+            }
+            used.insert(name)
             let opts: NSRegularExpression.Options = (e.caseInsensitive ?? true) ? [.caseInsensitive] : []
             do { _ = try NSRegularExpression(pattern: e.pattern, options: opts) }
-            catch { throw LoadError(message: "rule \(name): invalid pattern \(shownPattern(e.pattern))") }
+            catch { throw LoadError(message: "rule \(uppers[i]): invalid pattern \(shownPattern(e.pattern))") }
             if honourEnabled, e.enabled == false { continue }
             out.append(Rule(name: name, pattern: e.pattern, options: opts))
         }
