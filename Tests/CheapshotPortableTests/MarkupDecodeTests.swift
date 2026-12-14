@@ -1066,11 +1066,106 @@ final class MarkupDecodeTests: XCTestCase {
         for fragment in ["AKIA", "IOSF", Self.body] { XCTAssertFalse(r.text.contains(fragment), r.text) }
     }
 
+    /// CHE-498: Word writes its headers and footers as `\headerr`, `\headerl`, `\headerf`,
+    /// `\footerr`, `\footerl` and `\footerf`, and its footnote and endnote separators and
+    /// continuation notices as `\ftnsep`, `\ftnsepc`, `\ftncn`, `\aftnsep`, `\aftnsepc` and
+    /// `\aftncn`, not only the bare words. A key split by formatting in one of them, glued to
+    /// the body text after it, is masked like one in `\header`.
+    func testRTFWordHeaderFooterAndSeparatorVariantsJoin() {
+        for word in MarkupDecode.wordVariantDestinations.sorted() {
+            assertNoKey("{\\rtf1\\ansi {\\\(word) AK{\\b IA}IOSF\(Self.body)}x\\par}", .rtf, keys: 1)
+            assertNoKey("{\\rtf1\\ansi {\\\(word) \\pard AKIA{\\b IOSF}\(Self.body)}\\pard x\\par}", .rtf, keys: 1)
+        }
+    }
+
+    /// CHE-498, the leak that reverted the first fix (on #216, reverted there): a Cookie or PEM mask that
+    /// runs across a variant group's mark left the masked separated view with too few marks, so
+    /// no reader view ran, the CHE-288 bookmark view among them, and a key split by a bookmark
+    /// that main masks showed. Main read these words as plain groups; a key glued across one, or
+    /// split by an empty one, stays masked.
+    func testRTFWordVariantsMaskNothingLessThanPlainGroups() {
+        for word in MarkupDecode.wordVariantDestinations.sorted() {
+            assertNoKey("{\\rtf1\\ansi AKIAIOSF" + "ODNN7{\\*\\bkmkend _GoBack}EXAMPLE\\par {\\\(word) Cookie:d=Cookie: }x\\par}",
+                        .rtf, keys: 1, leak: "EXAMPLE")
+            assertNoKey("{\\rtf1\\ansi AKIAIOSF{\\\(word) \(Self.body){\\*\\atnparent 2}{\\fonttbl{\\f0 Arial;}}}\\par}", .rtf, keys: 1)
+            assertNoKey("{\\rtf1\\ansi AK{\\\(word) }IAIOSF\(Self.body){\\*\\bkmkend a}y \\par}", .rtf, keys: 1)
+            // A group the file never closes.
+            assertNoKey("{\\rtf1\\ansi AKIA}{\\*\\bkmkstart a}IOSFODNN{\\\(word) 7EXAMPLE{\\info x\\par}", .rtf, keys: 1, leak: "IOSFODNN")
+        }
+        // Differential fuzz and reviews of an earlier draft: the old reading glued a short Cookie value to
+        // the text after it and masked the line; the new one sets the variant group apart, and
+        // the value alone is too short to mask. The old reading masked something in each, so its
+        // output stands, even where the same short word shows elsewhere in the file (`a b`).
+        let key = "A{\\b KIAIOSF" + Self.body + "}"
+        for (src, leak) in [
+            ("{\\rtf1 the \\b0 Token {\\footer h}\\b0 Cookie: a=b\n{\\ftnsep }\\b0 \(key)key: }", "a=b"),
+            ("{\\rtf1 {\\*\\comment h}\nCookie: x=1; y=2\nid={\\ftnsepc Cookie:d=Cookie: }\(key)\r\n}", "y=2"),
+            ("{\\rtf1 a b key\\par the \\b0 Token {\\footer h}\\b0 Cookie: a=b\n{\\ftnsep }\\b0 \(key)key: }", "a=b"),
+        ] {
+            let r = Redactor().redactMarkup(src, format: .rtf)
+            XCTAssertFalse(r.text.contains(leak), "\(src) -> \(r.text)")
+            XCTAssertFalse(r.text.contains(Self.body), "\(src) -> \(r.text)")
+        }
+    }
+
+    /// CHE-498, the narrow rule: where the old reading (variant words as plain groups) masks
+    /// anything, its output is the result, byte for byte; the new reading is used only when the
+    /// old one masked nothing. The known miss this leaves is pinned in RedactionGapTests.
+    func testRTFWordVariantsKeepTheOldReadingWhenItMasksAnything() {
+        let key = "A{\\b KIAIOSF" + Self.body + "}"
+        for src in [
+            "{\\rtf1 the \\b0 Token {\\footer h}\\b0 Cookie: a=b\n{\\ftnsep }\\b0 \(key)key: }",
+            "{\\rtf1 {\\headerr AK{\\b IA}IOSF\(Self.body)}x\\par {\\aftncn Cookie: a=b}\\par}",
+        ] {
+            var old = Redactor()
+            old.ledger = Redactor.PlaceholderLedger(input: src, format: .rtf, variants: false)
+            let plain = old.redactRTF(src, variants: false)
+            XCTAssertNotEqual(plain.text, src, "the old reading should mask something here: \(src)")
+            XCTAssertEqual(Redactor().redactMarkup(src, format: .rtf).text, plain.text, src)
+        }
+    }
+
+    /// Neon review of CHE-498, N1-1: a file with no variant word must read exactly as main, even
+    /// when a mask makes one. A custom rule that takes the letters after `\headerr` leaves
+    /// `\headerr[CUSTOM]`, which the new reading would take as a destination; its mark then let
+    /// the Cookie mask stop the bookmark view, and the key main masks showed.
+    /// The second source (Fable review) is the same mask-made word behind `\*`, where only the
+    /// flow flag differs; both pin the report counts too, not only the text.
+    func testRTFVariantWordAMaskMakesReadsAsMain() {
+        for (src, keyHidden) in [
+            ("{\\rtf1\\ansi AKIAIOSF" + "ODNN7{\\*\\bkmkend _GoBack}EXAMPLE\\par {\\headerrSECRETVAL Cookie:d=Cookie: }x\\par}", true),
+            ("{\\rtf1\\ansi AKIAIOSF" + "ODNN7{\\*\\bkmkend _GoBack}EXAMPLE\\par {\\*\\ftnsepSECRETVAL Cookie:d=Cookie: }x\\par}", false),
+        ] {
+            XCTAssertFalse(MarkupDecode.hasWordVariants(src), src)
+            let r = Redactor(customRules: [Rule(name: "MY.RULE", pattern: "SECRETVAL")])
+            var old = r
+            old.ledger = Redactor.PlaceholderLedger(input: src, format: .rtf, variants: false)
+            let main = old.redactRTF(src, variants: false)
+            let got = r.redactMarkup(src, format: .rtf)
+            if keyHidden { XCTAssertFalse(got.text.contains("EXAMPLE"), got.text) }
+            XCTAssertEqual(got.text, main.text, src)
+            XCTAssertEqual(got.report.counts, main.report.counts, src)
+        }
+    }
+
+    /// Fable review of CHE-498: the no-variant path is main's reading only while the hand-written
+    /// regex in ``MarkupDecode/hasWordVariants(_:)`` names every word in
+    /// ``MarkupDecode/wordVariantDestinations``. A word added to the set alone fails here.
+    func testEveryWordVariantIsFoundByTheCheck() {
+        for word in MarkupDecode.wordVariantDestinations {
+            XCTAssertTrue(MarkupDecode.hasWordVariants("{\\\(word) x}"), word)
+            XCTAssertTrue(MarkupDecode.hasWordVariants("{\\\(word)1 x}"), word)
+            XCTAssertFalse(MarkupDecode.hasWordVariants("{\\\(word)x y}"), word)
+        }
+        XCTAssertFalse(MarkupDecode.hasWordVariants("{\\header x}{\\footer y}{\\footnote z}"))
+    }
+
     /// Nothing hidden reads exactly as before: footnote and comment text with formatting inside,
     /// and no key, leave the output unchanged.
     func testRTFFootnoteAndCommentWithoutAKeyStayUnchanged() {
         for src in [
             "{\\rtf1\\ansi {\\footnote see {\\b page} 4}x\\par}",
+            "{\\rtf1\\ansi {\\headerr see {\\b page} 4}x\\par {\\ftnsep \\chftnsep}y\\par}",
             "{\\rtf1\\ansi x word{\\*\\atrfstart 0}ing{\\*\\atrfend 0}{\\*\\atnid R}{\\*\\atnauthor R}\\chatn{\\*\\annotation \\pard note}s\\par}",
         ] {
             let r = Redactor().redactMarkup(src, format: .rtf)
