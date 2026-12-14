@@ -555,7 +555,7 @@ public enum CLI {
         return ((path.hasPrefix("/") ? path : cwd + "/" + path) as NSString).standardizingPath
     }
 
-    /// Appends one allow line for `path` and returns the absolute path it wrote, or nil after
+    /// Adds one allow line for `path` and returns the absolute path it wrote, or nil after
     /// printing why it could not. Shared by `allow` (a person, raw pixels) and `mask` (the masked
     /// copy only, which needs no person: the risky lines are already painted over).
     /// `sha256`, when given (mask), is written as a third field: the hook then honours the entry
@@ -564,8 +564,10 @@ public enum CLI {
     /// `copy`, when given (allow of an image, NOV-117), is a fourth field: the stripped copy the
     /// hook shows in place of `path`; `sha256` is then the copy's hash, not the original's.
     /// `lockWait` is how long to wait for the allow-file lock (`allowLockWait`); tests pass less.
+    /// `writeBytes` is the write(2) the new file goes through; tests pass one that writes short.
     static func writeAllowEntry(_ path: String, _ io: CLIIO, sha256: String? = nil, copy: String? = nil,
-                                lockWait: TimeInterval = allowLockWait) -> String? {
+                                lockWait: TimeInterval = allowLockWait,
+                                writeBytes: (Int32, UnsafeRawPointer?, Int) -> Int = { write($0, $1, $2) }) -> String? {
         let absolute = absolutePath(path)
         // A newline, CR or tab in the path would let one call forge extra allow lines (for
         // example a far-future entry for another file with no hash). Refuse any control
@@ -580,7 +582,7 @@ public enum CLI {
         let fields = [String(expiry), absolute] + (sha256.map { [$0] } ?? []) + (copy.map { [$0] } ?? [])
         let line = Data((fields.joined(separator: "\t") + "\n").utf8)
         let url = allowFile(io)
-        // CHE-799: append only while holding the lock the hooks take for their read and rewrite,
+        // CHE-799: write only while holding the lock the hooks take for their read and rewrite,
         // so a hook's rewrite cannot drop this line. Busy means nothing is allowed (fail closed).
         let lock = allowLockPath(io)
         switch acquireAllowLock(lock, wait: lockWait) {
@@ -593,12 +595,75 @@ public enum CLI {
             return nil
         }
         defer { dropLockDir(lock) }
-        let fd = open(url.path, O_WRONLY | O_APPEND | O_CREAT, 0o600)
-        guard fd >= 0 else { io.err("cheapshot: cannot open \(url.path): \(String(cString: strerror(errno)))\n"); return nil }
-        defer { close(fd) }
-        let written = line.withUnsafeBytes { write(fd, $0.baseAddress, line.count) }
-        guard written == line.count else { io.err("cheapshot: short write to \(url.path)\n"); return nil }
+        // PR #319 Astra review: never append in place. A write cut short just before its newline
+        // left the record's prefix in the file after this said it failed, and the next append was
+        // glued onto it. The whole new file (the complete records already there, then this one) is
+        // written to a temp file next to it, and renamed over it only once every write succeeded,
+        // so the allow file is either the old one or the new one, never a partial record.
+        guard var contents = readCompleteAllowRecords(url, io) else { return nil }
+        contents.append(line)
+        // mkstemp makes the file with mode 0600 and O_EXCL, in the same folder, so the rename is atomic.
+        var template = Array((url.path + ".XXXXXX").utf8CString)
+        let tfd = template.withUnsafeMutableBufferPointer { mkstemp($0.baseAddress!) }
+        guard tfd >= 0 else {
+            io.err("cheapshot: cannot create a temp file next to \(url.path): \(String(cString: strerror(errno))); nothing was allowed\n")
+            return nil
+        }
+        let temp = template.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
+        let written = contents.withUnsafeBytes { writeBytes(tfd, $0.baseAddress, contents.count) }
+        let closed = close(tfd)
+        guard written == contents.count, closed == 0 else {
+            unlink(temp)
+            io.err("cheapshot: short write to \(url.path)\n")
+            return nil
+        }
+        guard rename(temp, url.path) == 0 else {
+            let why = String(cString: strerror(errno))
+            unlink(temp)
+            io.err("cheapshot: cannot replace \(url.path): \(why); nothing was allowed\n")
+            return nil
+        }
         return absolute
+    }
+
+    /// The allow file's complete records (each line up to and including its newline), for
+    /// `writeAllowEntry` to copy into the new file. A missing file has none. A last line with no
+    /// newline is a write that was cut short: it is dropped, not finished, as the Read hook ignores
+    /// it (PR #319 Astra review). Opened with O_NOFOLLOW, so a symlink at the allow path is refused
+    /// rather than read (the rename would replace the link, but its target's records are not ours),
+    /// and O_NONBLOCK, so a FIFO planted there cannot hang the open. Anything but a regular file
+    /// fails closed. nil means a line saying why was printed.
+    static func readCompleteAllowRecords(_ url: URL, _ io: CLIIO) -> Data? {
+        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else {
+            if errno == ENOENT { return Data() }
+            io.err("cheapshot: cannot open \(url.path): \(String(cString: strerror(errno)))\n")
+            return nil
+        }
+        defer { close(fd) }
+        var st = stat()
+        guard fstat(fd, &st) == 0 else {
+            io.err("cheapshot: cannot open \(url.path): \(String(cString: strerror(errno)))\n")
+            return nil
+        }
+        guard (st.st_mode & S_IFMT) == S_IFREG else {
+            // A directory gets the message `open` gave before this read (EISDIR), which tests pin.
+            let why = (st.st_mode & S_IFMT) == S_IFDIR ? String(cString: strerror(EISDIR)) : "not a regular file"
+            io.err("cheapshot: cannot open \(url.path): \(why)\n")
+            return nil
+        }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+        while true {
+            let n = read(fd, &buffer, buffer.count)
+            if n > 0 { data.append(buffer, count: n); continue }
+            if n == 0 { break }
+            if errno == EINTR { continue }
+            io.err("cheapshot: cannot read \(url.path): \(String(cString: strerror(errno))); nothing was allowed\n")
+            return nil
+        }
+        guard let lastNewline = data.lastIndex(of: UInt8(ascii: "\n")) else { return Data() }
+        return Data(data[...lastNewline])
     }
 
     // MARK: - mask
