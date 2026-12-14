@@ -331,8 +331,8 @@ band_limit_line() {
 # Record a use of an allow entry in the ledger. Best effort, bounded like every binary run.
 note() {
   [ -n "$review_only" ] && return 0
-  bounded cheapshot --note-passthrough "$1" ${raw_sid:+--session} ${raw_sid:+"$raw_sid"} >/dev/null 2>&1
-  [ "$?" = 2 ] && [ -n "$raw_sid" ] && bounded cheapshot --note-passthrough "$1" >/dev/null 2>&1
+  bounded "$cs_bin" --note-passthrough "$1" ${raw_sid:+--session} ${raw_sid:+"$raw_sid"} >/dev/null 2>&1
+  [ "$?" = 2 ] && [ -n "$raw_sid" ] && bounded "$cs_bin" --note-passthrough "$1" >/dev/null 2>&1
   return 0
 }
 
@@ -356,9 +356,9 @@ err_detail() {
   if ed_d=$(mktemp -d "$tmp/cheapshot-read.XXXXXX"); then
     ed_f="$ed_d/line"; ed_e="$ed_d/err"
     printf '%s\n' "$ed_l" > "$ed_f"
-    ed_r=$(bounded cheapshot --all-rules --no-ledger --text "$ed_f" 2>"$ed_e"); ed_rc=$?
+    ed_r=$(bounded "$cs_bin" --all-rules --no-ledger --text "$ed_f" 2>"$ed_e"); ed_rc=$?
     if [ "$ed_rc" = 2 ] && /usr/bin/grep -qx 'cheapshot: unknown option --all-rules' "$ed_e" 2>/dev/null; then
-      ed_r=$(bounded cheapshot --no-ledger --text "$ed_f" 2>/dev/null); ed_rc=$?
+      ed_r=$(bounded "$cs_bin" --no-ledger --text "$ed_f" 2>/dev/null); ed_rc=$?
     fi
     rm -rf "${ed_d:?}"
     [ "$ed_rc" = 0 ] || ed_r=""
@@ -418,7 +418,72 @@ out_of_time() {
   failed "Vision did not finish reading $path in time (the hook's $budget s limit): the image took too long to read."
 }
 
-if ! command -v cheapshot >/dev/null 2>&1; then
+# Which binary to run. CHEAPSHOT_BIN, when set and not empty, names it (the variable cheapshot-mcp
+# already reads); it must be an absolute path to an executable file. Otherwise the hook walks PATH
+# itself and takes the first `cheapshot` that is not known to be too old: an app's PATH can put a
+# stale copy (a hand-built 0.5.0-dev in ~/bin, say) ahead of Homebrew's, and that copy has no
+# ocr_status, so every read used to end in "could not verify an image-only read". Each candidate
+# answers --version once; a plain X.Y.Z (with optional -pre and +build) below min_ver is skipped.
+# A version the hook cannot parse, or a probe that fails, keeps the binary: the read's own checks
+# still fail closed. Only absolute PATH entries count, so no binary is run from the working folder.
+min_ver=0.6.0
+ver_jq='
+  (if type == "string" then . else "" end) as $v
+  | ([$v | capture("\\A(?<a>[0-9]+)\\.(?<b>[0-9]+)\\.(?<c>[0-9]+)(?<pre>-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?\\z")] | first) as $m
+  | if $m == null then "unknown"
+    else ([$m.a, $m.b, $m.c] | map(tonumber)) as $n
+    | if $n > [0, 6, 0] or ($n == [0, 6, 0] and $m.pre == null) then "ok" else "old" end
+    end'
+# Sets pv_ver (the first line --version printed, when it parsed; else empty) and pv_kind (ok, old or unknown).
+probe_ver() {
+  pv_ver=$(bounded "$1" --version 2>/dev/null | head -n 1)
+  pv_kind=$(printf '%s\n' "$pv_ver" | jq -Rr "$ver_jq" 2>/dev/null | head -n 1)
+  # An unparsed line is dropped: it is whatever the binary printed, and it reaches no message.
+  case "$pv_kind" in ok|old) ;; *) pv_kind=unknown; pv_ver="" ;; esac
+}
+cs_bin=""
+cs_ver=""
+old_bin=""
+old_ver=""
+cs_badenv=0
+if [ -n "${CHEAPSHOT_BIN:-}" ]; then
+  case "$CHEAPSHOT_BIN" in
+    /*) [ -f "$CHEAPSHOT_BIN" ] && [ -x "$CHEAPSHOT_BIN" ] || cs_badenv=1 ;;
+    *) cs_badenv=1 ;;
+  esac
+  if [ "$cs_badenv" = 1 ]; then
+    deny "cheapshot is not set up correctly, so the pixels were kept out. Tell the user." \
+         "cheapshot: CHEAPSHOT_BIN ($CHEAPSHOT_BIN) is not an absolute path to an executable file; denied view_image on $path. Point it at the binary (CHEAPSHOT_BIN=/opt/homebrew/bin/cheapshot) or unset it."
+  fi
+  probe_ver "$CHEAPSHOT_BIN"
+  if [ "$pv_kind" = old ]; then old_bin=$CHEAPSHOT_BIN; old_ver=$pv_ver
+  else cs_bin=$CHEAPSHOT_BIN; cs_ver=$pv_ver; fi
+else
+  case $- in *f*) pv_noglob=1 ;; *) pv_noglob=0 ;; esac
+  set -f
+  pv_ifs=$IFS
+  IFS=:
+  for pv_dir in $PATH; do
+    IFS=$pv_ifs
+    case "$pv_dir" in /*) ;; *) continue ;; esac
+    pv_c="${pv_dir%/}/cheapshot"
+    [ -f "$pv_c" ] && [ -x "$pv_c" ] || continue
+    probe_ver "$pv_c"
+    if [ "$pv_kind" = old ]; then
+      [ -n "$old_bin" ] || { old_bin=$pv_c; old_ver=$pv_ver; }
+      continue
+    fi
+    cs_bin=$pv_c; cs_ver=$pv_ver
+    break
+  done
+  IFS=$pv_ifs
+  [ "$pv_noglob" = 1 ] || set +f
+fi
+if [ -z "$cs_bin" ] && [ -n "$old_bin" ]; then
+  deny "cheapshot is too old to read images for this plugin, so the pixels were kept out. Tell the user to update cheapshot." \
+       "cheapshot: $old_bin is version $old_ver; this plugin needs $min_ver or later. Denied view_image on $path. Update cheapshot (brew upgrade all-caps-dev/tap/cheapshot), take the old copy off PATH, or set CHEAPSHOT_BIN to a newer binary."
+fi
+if [ -z "$cs_bin" ]; then
   deny "cheapshot is not installed, so the pixels were kept out. Tell the user." \
        "cheapshot: binary not found; denied view_image on $path. Install it: brew install all-caps-dev/tap/cheapshot"
 fi
@@ -450,7 +515,8 @@ mask_ok_jq='
       else (if $n > [0, 6, 1] then "1" else "0" end) end
     end'
 mask_binary_ok() {
-  [ "$(bounded cheapshot --version 2>/dev/null | head -n 1 | jq -Rr '{version: .}' 2>/dev/null | jq -r "$mask_ok_jq" 2>/dev/null)" = 1 ]
+  # The version was read once, when the binary was picked, before any lock is taken.
+  [ "$(printf '%s\n' "$cs_ver" | jq -Rr '{version: .}' 2>/dev/null | jq -r "$mask_ok_jq" 2>/dev/null | head -n 1)" = 1 ]
 }
 mask_bin_ok=""
 stale=0
@@ -639,10 +705,10 @@ cs_read() {
   [ -n "$review_only" ] && set -- --no-ledger "$@"
   while :; do
     if [ "$errf" = /dev/null ]; then
-      { cs_err=$(bounded cheapshot ${cs_via:+--via} ${cs_via:+"$cs_via"} ${cs_all:+"$cs_all"} ${cs_sess:+--session} ${cs_sess:+"$cs_sess"} ${cs_nt:+"$cs_nt"} "$@" 2>&1 >&3 3>&-); } 3>&1
+      { cs_err=$(bounded "$cs_bin" ${cs_via:+--via} ${cs_via:+"$cs_via"} ${cs_all:+"$cs_all"} ${cs_sess:+--session} ${cs_sess:+"$cs_sess"} ${cs_nt:+"$cs_nt"} "$@" 2>&1 >&3 3>&-); } 3>&1
       rc=$?
     else
-      bounded cheapshot ${cs_via:+--via} ${cs_via:+"$cs_via"} ${cs_all:+"$cs_all"} ${cs_sess:+--session} ${cs_sess:+"$cs_sess"} ${cs_nt:+"$cs_nt"} "$@" 2>"$errf"
+      bounded "$cs_bin" ${cs_via:+--via} ${cs_via:+"$cs_via"} ${cs_all:+"$cs_all"} ${cs_sess:+--session} ${cs_sess:+"$cs_sess"} ${cs_nt:+"$cs_nt"} "$@" 2>"$errf"
       rc=$?
       cs_err=$(cat "$errf" 2>/dev/null)
     fi
@@ -733,8 +799,8 @@ else
 fi
 if [ "$notext_dropped" = 1 ]; then
   case " $ocr " in
-    *" legacy "*|*" unknown "*|"  ") deny "cheapshot could not verify an image-only read." \
-                            "cheapshot: update the binary to verify the input is an image." ;;
+    *" legacy "*|*" unknown "*|"  ") deny "cheapshot could not verify an image-only read, so view_image was denied. Tell the user to update cheapshot." \
+                            "cheapshot: $cs_bin${cs_ver:+ (version $cs_ver)} cannot confirm it read $path as an image only. Update cheapshot (brew upgrade all-caps-dev/tap/cheapshot), or set CHEAPSHOT_BIN to a newer binary." ;;
   esac
 fi
 if ! text=$(printf '%s' "$out" | jq -r '[.results[] | .text // empty] | join("\n")' 2>/dev/null); then

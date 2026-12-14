@@ -146,6 +146,13 @@ update to the plugin. Until you do, the hook does not run.
   line, so the model gets the words, not the pixels.
 - Every failure blocks: a missing binary, a timeout, a file that is not an
   image. A `.pdf` is pointed at `cheapshot_ocr`.
+- The hook runs the binary named by `CHEAPSHOT_BIN` when it is set (an
+  absolute path), else the first `cheapshot` on the PATH Codex was started
+  with that is 0.6.0 or later. An older copy earlier on that PATH (a hand-built
+  binary in `~/bin`, say) is skipped; if only old copies are found, the call is
+  blocked with "update cheapshot". Apps such as T3 Code and the ChatGPT desktop
+  app pass their own PATH, which is not always your terminal's: to pin the
+  binary, set `CHEAPSHOT_BIN=/opt/homebrew/bin/cheapshot` where the app starts.
 - To let the model see one image, run `cheapshot allow <path>` in a terminal,
   or `cheapshot mask <path>` for a copy with the secrets painted black. The next
   `view_image` of that file is let through once, on a fresh checked copy.

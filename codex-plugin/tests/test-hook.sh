@@ -15,6 +15,8 @@ command -v jq >/dev/null || { echo "jq is required"; exit 1; }
 HS=$(command -v "${HOOK_SH:-sh}") || { echo "no ${HOOK_SH:-sh} on PATH"; exit 1; }
 [ -x "$fake/cheapshot" ] || { echo "missing fake binary at $fake/cheapshot"; exit 1; }
 fails=0
+# The hook reads CHEAPSHOT_BIN; one set in the caller's shell must not pick the binary here.
+unset CHEAPSHOT_BIN
 ROOT=$(mktemp -d)
 trap 'rm -rf "$ROOT"' EXIT
 pass() { echo "ok  $1"; }
@@ -307,7 +309,8 @@ grep -qvx unset "$TMPDIR/env" && fail "CHEAPSHOT_READ_BUDGET reached the binary:
 # 12. Older binaries: unknown flags are dropped one at a time; the read still works.
 fresh
 input /tmp/shot.png > "$TMPDIR/in"; run FAKE_OLD=1 FAKE_NOSESSION=1 FAKE_NOVIA=1 FAKE_NOTEXT=1
-check_contract "old binary"; has_reason "old binary" "could not verify an image-only read"
+check_contract "old binary"; has_reason "old binary" "could not verify an image-only read"; has_reason "old binary" "update cheapshot"
+has_msg "old binary" "$fake/cheapshot (version 0.6.1)"
 tail -n 1 "$FAKE_LOG" | grep -qx -- '--json --stats /tmp/shot.png' && pass "old binary: every unknown flag dropped" || fail "old binary argv: $(cat "$FAKE_LOG")"
 fresh
 printf '{"session_id":"-h","cwd":"/tmp","tool_name":"view_image","tool_input":{"path":"/tmp/shot.png"}}' > "$TMPDIR/in"; run
@@ -315,6 +318,43 @@ check_contract "dash session id"; grep -q -- '--session' "$FAKE_LOG" && fail "a 
 fresh
 printf '{"cwd":"/tmp","tool_name":"view_image","tool_input":{"path":"/tmp/shot.png"}}' > "$TMPDIR/in"; run
 check_contract "no session id"; grep -q -- '--session' "$FAKE_LOG" && fail "no session id still passes --session" || pass "no session id: no --session"
+
+# 12b. Which binary runs. A stale cheapshot ahead of the good one on PATH (a hand-built 0.5.0-dev
+# in ~/bin, ahead of Homebrew in an app's PATH) is skipped; CHEAPSHOT_BIN names the binary outright.
+stale=$(mktemp -d "$ROOT/stale.XXXXXX")
+cat > "$stale/cheapshot" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" >> "$FAKE_LOG.stale"
+[ "$1" = --version ] && { echo 0.5.0-dev; exit 0; }
+echo '{"version":"0.5.0-dev","results":[{"file":"/tmp/shot.png","text":"stale-marker","image_tokens":9,"text_tokens":1}]}'
+STUB
+chmod +x "$stale/cheapshot"
+fresh
+input /tmp/shot.png > "$TMPDIR/in"; run_path "$stale:$fake:$PATH"
+check_contract "stale first on PATH"; has_reason "stale first on PATH" "hello world"
+[ "$(cat "$FAKE_LOG.stale" 2>/dev/null)" = --version ] && pass "stale binary: only asked its version" || fail "stale binary ran: $(cat "$FAKE_LOG.stale" 2>/dev/null)"
+fresh
+input /tmp/shot.png > "$TMPDIR/in"; run_path "$stale:$NOBIN_PATH"
+check_contract "only a stale binary"; denied "only a stale binary"
+has_reason "only a stale binary" "update cheapshot"; has_msg "only a stale binary" "$stale/cheapshot is version 0.5.0-dev"
+has_msg "only a stale binary" "needs 0.6.0 or later"
+case "$o" in *stale-marker*) fail "only a stale binary: its read was used" ;; *) pass "only a stale binary: never read" ;; esac
+fresh
+input /tmp/shot.png > "$TMPDIR/in"; o=$(env CHEAPSHOT_BIN="$fake/cheapshot" PATH="$stale:$PATH" "$HS" "$hook" <"$TMPDIR/in" 2>"$TMPDIR/stderr"); code=$?
+check_contract "CHEAPSHOT_BIN"; has_reason "CHEAPSHOT_BIN" "hello world"
+[ ! -s "$FAKE_LOG.stale" ] && pass "CHEAPSHOT_BIN: PATH not searched" || fail "CHEAPSHOT_BIN: stale binary asked"
+fresh
+input /tmp/shot.png > "$TMPDIR/in"; o=$(env CHEAPSHOT_BIN="$stale/cheapshot" PATH="$fake:$PATH" "$HS" "$hook" <"$TMPDIR/in" 2>"$TMPDIR/stderr"); code=$?
+check_contract "stale CHEAPSHOT_BIN"; denied "stale CHEAPSHOT_BIN"; has_reason "stale CHEAPSHOT_BIN" "update cheapshot"; not_called "stale CHEAPSHOT_BIN"
+for bad in cheapshot "$ROOT/nothing-here" "$stale"; do
+  fresh
+  input /tmp/shot.png > "$TMPDIR/in"; o=$(env CHEAPSHOT_BIN="$bad" PATH="$fake:$PATH" "$HS" "$hook" <"$TMPDIR/in" 2>"$TMPDIR/stderr"); code=$?
+  check_contract "CHEAPSHOT_BIN=$bad"; denied "CHEAPSHOT_BIN=$bad"; has_msg "CHEAPSHOT_BIN=$bad" "not an absolute path to an executable file"; not_called "CHEAPSHOT_BIN=$bad"
+done
+# A PATH entry that is not absolute is never searched, so nothing runs from the working folder.
+fresh
+input /tmp/shot.png > "$TMPDIR/in"; o=$(cd "$fake" && env PATH=".:$NOBIN_PATH" "$HS" "$hook" <"$TMPDIR/in" 2>"$TMPDIR/stderr"); code=$?
+check_contract "relative PATH entry"; has_reason "relative PATH entry" "not installed"; not_called "relative PATH entry"
 
 # 13. OCR status. Empty text always denies (a photo too: no pass in Codex); flagged text goes through.
 fresh
@@ -638,7 +678,8 @@ export FAKE_BINARY="$fake/cheapshot"
 run_path "$T/check:$fake:$PATH"
 [ "$(dec)" = allow ] && [ "$(grep -cx -- '--version' "$FAKE_LOG")" = 1 ] && pass "mask version checked once before lock" || fail "mask pre-probe"
 mask_fixture; : > "$FAKE_LOG"; input "$T/unrelated.png" > "$T/in"; run
-grep -qx -- '--version' "$FAKE_LOG" && fail "unrelated version probe" || pass "unrelated entry skips version probe"
+# The one --version is the probe that picks the binary; the mask check reuses it.
+[ "$(grep -cx -- '--version' "$FAKE_LOG")" = 1 ] && pass "unrelated entry: only the pick probes the version" || fail "unrelated version probe: $(cat "$FAKE_LOG")"
 
 # Interrupt only after the hash helper starts inside the critical section.
 fresh; mask_fixture
