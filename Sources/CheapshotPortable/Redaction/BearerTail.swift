@@ -74,8 +74,13 @@ public enum BearerTail {
     /// absorb the entire original reference, even if a later header rule stops at its semicolon.
     /// A reference may be escaped up to twice more (`&amp;#61;`, `&#38;#61;`, `&amp;amp;#61;`), as
     /// ``MarkupDecode/decodedSource(_:unjoined:keepSoftHyphens:)`` decodes up to three rounds of
-    /// any reference, `&` spelled by number included.
-    private static let entityPadding = #"&(?:amp;|#0*38(?![0-9]);?|#[xX]0*26(?![a-fA-F0-9]);?){0,2}(?:equals;|#0*61(?![0-9]);?|#[xX]0*3[dD](?![a-fA-F0-9]);?)"#
+    /// any reference, `&` spelled by number included. The names for `&` come from the decoder's
+    /// own tables (Astra review of d15c713): `amp;` and `AMP;`, and with no `;` too (`&amp#61;`,
+    /// `&ampequals;`), as ``MarkupDecode/legacyNoSemicolon`` decodes them.
+    private static let ampNames: String = MarkupDecode.named.filter { $0.value == "&" }.keys.sorted()
+        .map { MarkupDecode.legacyNoSemicolon.contains($0) ? $0 + ";?" : $0 + ";" }
+        .joined(separator: "|")
+    private static let entityPadding = #"&(?:"# + ampNames + #"|#0*38(?![0-9]);?|#[xX]0*26(?![a-fA-F0-9]);?){0,2}(?:equals;|#0*61(?![0-9]);?|#[xX]0*3[dD](?![a-fA-F0-9]);?)"#
     private static let markupPadding = try! NSRegularExpression(pattern: entityPadding)
 
     /// A copy of `text` of the same UTF-16 length in which every encoded `=` padding span reads

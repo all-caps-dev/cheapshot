@@ -685,6 +685,12 @@ final class MarkupDecodeTests: XCTestCase {
                 (#"{\rtf1 "#, #"\'3d{\b0 }\-"#, "}", .rtf),
                 ("<p>", "&#38;#61;&#x26;#x3D;", "</p>", .markup),
                 ("<p>", "&#038;amp;#61;&amp;#X26;#61;", "</p>", .markup),
+                // Astra review of d15c713: `&` escaped as `&AMP;`, or as the legacy `&amp` and
+                // `&AMP` with no `;`, which the decoder reads as `&` too.
+                ("<p>", "&AMP;#61;&AMP;#x3D;", "</p>", .markup),
+                ("<p>", "&amp#61;&AMP#61;", "</p>", .markup),
+                ("<p>", "&ampamp;#61;&AMP;amp#61;", "</p>", .markup),
+                ("<p>", "&ampequals;&AMPequals;", "</p>", .markup),
                 // Fable review of #310 (6f6306e masked none of these): under `\uc1` the fallback is
                 // any one item: a byte that shows as a space, tab, line break or no-break space, or
                 // a control symbol.
