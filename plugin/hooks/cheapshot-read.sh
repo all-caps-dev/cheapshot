@@ -267,6 +267,29 @@ if ! path=$(printf '%s' "$input" | jq -r '.tool_input.file_path // empty'); then
   exit 0
 fi
 [ -n "$path" ] || exit 0
+# CHE-725 (Astra review of PR #333): $(...) strips trailing newlines, and the shell drops a NUL, so
+# a file_path or .cwd holding one names a different file here than the one Read opens: .cwd
+# "/x/ex\n" with file_path "report.pdf" became /x/ex/report.pdf, matched that file's allow entry,
+# and Read then opened /x/ex\n/report.pdf raw, strict mode included. So the strings are checked in
+# jq before the shell sees them: a control character (U+0000 to U+001F, U+007F) in file_path, or
+# in .cwd when file_path is relative, makes the Read ambiguous, and a failing jq counts as one too.
+# An ambiguous image or PDF Read is denied in every mode and never matched against an allow entry.
+# It is typed by raw_kind, from the escaped JSON (any \n or \u escape there types as an image), as
+# in the jq-failure branch above, which this follows: CHEAPSHOT_PASSTHROUGH=1 still passes, and so
+# do other names, which the hook never reads.
+ctl_jq='def ctl: type == "string" and (explode | any(. < 32 or . == 127));
+  .tool_input.file_path as $p
+  | if ($p | ctl) or (($p | type) == "string" and ($p | startswith("/") | not) and (.cwd | ctl))
+    then "1" else "0" end'
+amb=$(printf '%s' "$input" | jq -r "$ctl_jq" 2>/dev/null) || amb=1
+if [ "$amb" != 0 ]; then
+  [ "${CHEAPSHOT_PASSTHROUGH:-0}" = "1" ] && exit 0
+  if [ -n "$(raw_kind)" ]; then
+    echo "cheapshot: the Read's path or working directory holds a control character (such as a newline), so the hook cannot tell which file it names; denied the Read. Rename the file or folder, or set CHEAPSHOT_PASSTHROUGH=1 for the session to read it as pixels." >&2
+    printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot could not tell which file this Read names (its path holds a control character), so it was denied. Tell the user; do not retry another way."},"systemMessage":"cheapshot: the Read'"'"'s path or working directory holds a control character (such as a newline), so the hook cannot tell which file it names; denied the Read. Rename the file or folder, or set CHEAPSHOT_PASSTHROUGH=1 for the session to read it as pixels."}'
+  fi
+  exit 0
+fi
 # Read resolves a relative file_path against the session's working directory, which the hook
 # input carries as .cwd. Checks and printed commands use that base (the hook's own $PWD only when
 # .cwd is absent), so they look at the file the Read will open (PR #21 review).
@@ -840,8 +863,12 @@ fi
 #                                               and <sha256> is the copy's hash
 # Expired lines are dropped; the first live match for this path is consumed. `cheapshot allow`
 # standardises paths, which strips a leading /private, while Read may pass /private/tmp/...,
-# so an entry also matches the path with that prefix removed. A Read of the copy itself matches
-# its entry too (a HEIC the hook does not intercept: the person can hand the agent the copy path).
+# so an entry also matches the path with that prefix removed. An entry also matches the resolved
+# path ($rpath, the relative path joined to .cwd) as is (CHE-725): a relative Read whose base starts
+# with /private (a /private path `allow` keeps, or an entry written by hand) matched only that path
+# with /private removed, so its entry never matched and the Read was denied. A Read of the copy
+# itself matches its entry too (a HEIC the hook does not intercept: the person can hand the agent
+# the copy path).
 #
 # A hashed entry (mask or image allow) is never read in place. The hook copies the source to a
 # fresh private folder, hashes that copy, and on a match rewrites the Read to it with
