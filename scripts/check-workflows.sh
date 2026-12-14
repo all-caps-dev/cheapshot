@@ -70,7 +70,7 @@ grep -q "path: ./site" $p || { echo "pages.yml must point withastro/action at ./
 grep -q "'site/\*\*'" $p || { echo "pages.yml must include site/** in its paths"; exit 1; }
 grep -q 'check-site.sh' $p || { echo "pages.yml must gate the deploy on scripts/check-site.sh"; exit 1; }
 grep -q 'scripts/check-formula.sh' .github/workflows/ci.yml || { echo "ci.yml lacks scripts/check-formula.sh"; exit 1; }
-for s in check-license check-workflows check-readme check-codex-doc check-plugin check-mcp check-mask; do
+for s in check-license check-workflows check-readme check-codex-doc check-plugin check-mcp check-mask check-antigravity-plugin; do
   grep -q "scripts/$s.sh" .github/workflows/ci.yml || { echo "ci.yml lacks scripts/$s.sh"; exit 1; }
 done
 grep -q "^  plugin-and-mcp:" .github/workflows/ci.yml || { echo "ci.yml lacks the plugin-and-mcp job"; exit 1; }
@@ -498,7 +498,9 @@ ruby -ryaml -e '
 # CHE-46: windows-core actions pinned to SHAs with a # vX.Y.Z comment.
 sh scripts/check-windows-pins.sh
 sh scripts/test-check-windows-pins.sh
+sh scripts/test-t3-install-helper.sh
 sh scripts/test-ci-changes.sh
 sh scripts/test-ci-test-gate.sh
 sh scripts/test-check-test-floors.sh
+sh scripts/test-paste-guard.sh
 echo "ok: workflows parse and carry the required steps"

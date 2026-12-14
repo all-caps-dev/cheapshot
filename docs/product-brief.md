@@ -27,7 +27,7 @@ Positioning line for the README: **Give your coding agent the words on your scre
 
 1. A PreToolUse hook for Claude Code on `Read` that turns images and PDFs into redacted text plus one line on tokens saved. A failed cheapshot run on an image denies the Read; on a PDF most failures let the Read through (a timeout asks first) unless `CHEAPSHOT_STRICT=1`, which denies every failure. Running `cheapshot allow <path>` in a terminal lets the agent read the pixels once, and a warm-up hook on `SessionStart` and `UserPromptSubmit` primes Vision before a real read. The agent never has to decide to use cheapshot. This is the flagship.
 2. A Claude Code plugin bundling that hook, a generic SKILL.md, and an MCP server. Install: `claude plugin marketplace add all-caps-dev/cheapshot`, then `claude plugin install cheapshot@all-caps-dev`.
-3. A thin TypeScript MCP server (`npx -y cheapshot-mcp@0.1.6`, pinned to an exact version) shelling out to the Swift binary, for Cursor, Codex CLI, Raycast.
+3. A thin TypeScript MCP server (`npx -y cheapshot-mcp@0.1.7`, pinned to an exact version) shelling out to the Swift binary, for Cursor, Codex CLI, Raycast.
 4. PDF support: `cheapshot --pages 3-5 report.pdf` renders and OCRs every chosen page, keeps a PDFKit text layer only when it accounts for every line the OCR reads, and `--force-ocr` skips the layer entirely; `--json` reports the lane per page. The hook covers PDFs too.
 5. `brew install all-caps-dev/tap/cheapshot`: universal, signed, notarized binary built by GitHub Actions on tag push.
 6. The ledger, surfaced where the win is felt: status line segment, one-line stderr per hook fire, local SVG badge.
