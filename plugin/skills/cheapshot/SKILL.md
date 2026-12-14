@@ -34,6 +34,8 @@ cheapshot --all-rules --newest ~/Desktop 2      # newest two images or PDFs in a
 cheapshot --all-rules --pages 3-5 report.pdf    # a page range; the hook hints one on a PDF over 20 pages, or denies it in strict mode
 cheapshot --all-rules --video screen.mp4        # timestamped transcript of a screen recording
 cheapshot --all-rules --text notes.txt          # redact text with no OCR ("-" reads stdin)
+cheapshot --all-rules --clipboard               # redacted text of the copied file or clipboard image
+cheapshot --all-rules --clipboard --clipboard-out   # and put the masked result back as the clipboard's only item
 cheapshot --raw shot.png            # skip redaction
 cheapshot --all-rules --no-ledger shot.png      # redacted text, no ledger line recorded
 cheapshot --ledger                  # cumulative savings across every run
@@ -42,6 +44,16 @@ cheapshot --ledger --by-session     # split by the --session id on each line
 cheapshot mask shot.png             # a copy with redacted and low-confidence lines painted black, allowed for one Read (0.6.1 or later)
 cheapshot allow /abs/path/shot.png  # the user, in a terminal: let the next Read see the pixels (an image arrives as a metadata-free copy)
 ```
+
+`--clipboard` reads the one file copied in Finder (an image or a PDF), else the image on the
+clipboard, and prints the redacted text with the same counts, JSON and ledger line as a file
+read; clipboard text is never read (use `pbpaste | cheapshot --text -`). Add `--clipboard-out` to
+put the result back as the clipboard's only item, same type as the input: a masked PNG for an
+image, the redacted text for a PDF. Without it the clipboard is never written. Redaction is
+always on with it, so `--raw` is a usage error. A blank read exits 1, or 3 when a screenshot-like
+image is still blank after the retry (likely a cold start; try again); `--clipboard-out` leaves
+the clipboard untouched when the read fails or is blank, or when the clipboard changed during
+the read, and exits 3 when OCR cannot prove the masked copy.
 
 `--via` and `--session` tag the ledger line a run writes: `--via` says how it was asked for
 (`read_hook`, `prompt_hook`, `mcp`, `cli` or `auto_ocr`) and `--session` takes an opaque caller id. The Read
