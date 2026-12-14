@@ -230,8 +230,10 @@ with_noext_allow() {
 
 tmp="${TMPDIR:-/tmp}"
 # Fresh copies made for an earlier allow are needed only until that view_image ran, which is
-# straight after the hook: every run removes ones over 2 minutes old. Only our own folder names.
-find "$tmp" -maxdepth 1 -type d -name 'cheapshot-read.*' -mmin +2 -exec rm -rf {} + 2>/dev/null
+# straight after the hook: every run removes ones over 2 minutes old. Only children of TMPDIR (never
+# TMPDIR itself, whatever its name), only our folder names, only this user's mode-700 folders as
+# mktemp -d makes them. The checked copies for an allow live in the grants folder (swept below).
+find "$tmp" -mindepth 1 -maxdepth 1 -type d -name 'cheapshot-read.*' -user "$(id -u)" -perm 700 -mmin +2 -exec rm -rf {} + 2>/dev/null
 # The raw session id goes on the ledger line. An id that starts with - is left off: the binary
 # would read it as a flag.
 raw_sid=$(printf '%s' "$input" | jq -r '.session_id // empty | strings')
@@ -380,7 +382,7 @@ failed() {
   mdeny="cheapshot could not read $path, so the pixels were kept out. Tell the user; do not retry another way."
   if /usr/bin/grep -Eq '^cheapshot: (cannot read rules file|rules file|rule |duplicate rule|CHEAPSHOT_RULES)' "$errf" 2>/dev/null; then
     deny "cheapshot could not load its redaction rules, so $path was not read. Tell the user; do not retry another way." \
-         "cheapshot: the rules file named by CHEAPSHOT_RULES is broken ($(/usr/bin/grep -m1 '^cheapshot: ' "$errf" | cut -c12-200)). Denied view_image on $path; fix the file or unset CHEAPSHOT_RULES."
+         "cheapshot: the rules file named by CHEAPSHOT_RULES is broken, so view_image on $path was denied. Its error is not shown here, because it can quote a rule. Run cheapshot on any image in a terminal to see it, then fix the file or unset CHEAPSHOT_RULES."
   elif [ ! -e "$rpath" ] && [ ! -L "$rpath" ] && /usr/bin/grep -q '^cheapshot: no such file ' "$errf" 2>/dev/null; then
     # Nothing to keep out, but view_image must not run on a name the hook did not read: if a file
     # appeared there before the tool ran, it would go to the model unread.
@@ -535,6 +537,8 @@ if [ -n "$grants" ] && { [ -e "$grants" ] || [ -L "$grants" ]; }; then
   if [ ! -L "$grants" ] && [ -d "$grants" ] \
      && [ -n "$(find "$grants" -maxdepth 0 -type d -user "$(id -u)" -perm 700 2>/dev/null)" ]; then
     grants_ok=1
+    # Checked copies from earlier allows (see the mask loop) are spent once view_image ran.
+    find "$grants" -mindepth 1 -maxdepth 1 -type d -name 'view.*' -user "$(id -u)" -perm 700 -mmin +2 -exec rm -rf {} + 2>/dev/null
   else
     # chmod 700 fixes only a plain folder this user owns with the wrong mode (as Runner's
     # .wrongMode message); on a symlink it would change the target and the folder stays refused.
@@ -633,7 +637,9 @@ if [ "$locked" = 1 ] && [ -f "$allow" ] && [ ! -L "$allow" ] && keep=$(mktemp "$
         src="${copy:-$rpath}"
         # Only a regular file, not a symlink. cp could race a swap, but the hash below is taken
         # of the fresh copy, which is what view_image will read.
-        if [ -f "$src" ] && [ ! -L "$src" ] && rd=$(mktemp -d "$tmp/cheapshot-read.XXXXXX"); then
+        # The copy goes in the grants folder (checked private above, and outside what the agent's
+        # sandbox may write), not $TMPDIR, so no agent can swap it between the hash and view_image.
+        if [ -f "$src" ] && [ ! -L "$src" ] && rd=$(mktemp -d "$grants/view.XXXXXX"); then
           f="$rd/$(basename "$src")"
           if cp "$src" "$f" 2>/dev/null && chmod 600 "$f" && [ "$(shasum -a 256 "$f" 2>/dev/null | cut -d' ' -f1)" = "$sum" ]; then
             hit=1; fresh="$f"

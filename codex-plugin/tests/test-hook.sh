@@ -26,7 +26,7 @@ fail() { echo "FAIL $1"; fails=$((fails + 1)); }
 # hso: [...]}. It prints "ok" or the first rule the reply breaks. top and hso are the key lists
 # the vendored schema allows at the top level and inside hookSpecificOutput.
 contract='
-  .o as $o | .tmp as $tmp | .top as $top | .hso as $hso
+  .o as $o | .tmp as $tmp | .grants as $grants | .top as $top | .hso as $hso
   | if ($o | type) != "object" then "reply is not an object"
     elif (($o | keys) - $top) != [] then "top-level keys outside the schema: \(($o | keys) - $top)"
     elif ($o | has("continue")) then "continue is set (Codex rejects continue:false; never send it)"
@@ -49,7 +49,7 @@ contract='
       | if ($u | type) != "object" then "allow without an object updatedInput"
         elif (($u | keys) - ["path", "detail", "environment_id"]) != [] then "updatedInput keys beyond path, detail, environment_id"
         elif ($u.path | type) != "string" then "updatedInput.path is not a string"
-        elif ($u.path | startswith($tmp + "/cheapshot-read.")) | not then "updatedInput.path is not a fresh cheapshot-read copy: \($u.path)"
+        elif ($u.path | startswith($grants + "/view.")) | not then "updatedInput.path is not a fresh copy in the grants folder: \($u.path)"
         elif ($u.path | contains("/../")) then "updatedInput.path climbs out"
         else "ok" end
     else "permissionDecision is \($o.hookSpecificOutput.permissionDecision | tojson), not deny or allow" end'
@@ -95,8 +95,8 @@ check_contract() {
   n=$(printf '%s' "$o" | jq -s 'length' 2>/dev/null) || n=bad
   if [ "$n" != 1 ]; then fail "$1: stdout is not exactly one JSON value: $o"; return; fi
   # The reply goes by stdin: a long one passed with --argjson would hit Linux's 128 KiB cap.
-  contract_verdict=$(printf '%s' "$o" | jq -c --arg tmp "$TMPDIR" --argjson top "$top_keys" --argjson hso "$hso_keys" \
-        '{o: ., tmp: $tmp, top: $top, hso: $hso}' | jq -r "$contract" 2>&1)
+  contract_verdict=$(printf '%s' "$o" | jq -c --arg tmp "$TMPDIR" --arg grants "${CHEAPSHOT_HOME:-}/grants" --argjson top "$top_keys" --argjson hso "$hso_keys" \
+        '{o: ., tmp: $tmp, grants: $grants, top: $top, hso: $hso}' | jq -r "$contract" 2>&1)
   [ "$contract_verdict" = ok ] && pass "$1: reply meets the Codex contract" || fail "$1: contract: $contract_verdict :: $o"
 }
 dec() { printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty'; }
@@ -145,7 +145,7 @@ grep -q -- '--note-passthrough' "$FAKE_LOG" && fail "png: a deny is not recorded
 for x in jpg jpeg jpe webp gif heic heif heics hif avif jxl jp2 j2k jpf jpx j2c heifs avci mpo tif tiff bmp ico icns psd tga exr pbm pgm ppm hdr sgi pict qtif dib dds ktx ktx2 astc atx pvr dcm dicom pfm pct pic dng cr2 cr3 crw nef nrw arw orf ori rw2 raf pef srw sr2 srf 3fr erf mrw dcr mos iiq rwl fff dxo nefx axr raw PNG JPG; do
   fresh
   input "/tmp/shot.$x" > "$TMPDIR/in"; run
-  v=$(jq -rn --argjson o "$o" --arg tmp "$TMPDIR" --argjson top "$top_keys" --argjson hso "$hso_keys" '{o: $o, tmp: $tmp, top: $top, hso: $hso}' 2>/dev/null | jq -r "$contract" 2>/dev/null)
+  v=$(jq -rn --argjson o "$o" --arg tmp "$TMPDIR" --arg grants "${CHEAPSHOT_HOME:-}/grants" --argjson top "$top_keys" --argjson hso "$hso_keys" '{o: $o, tmp: $tmp, grants: $grants, top: $top, hso: $hso}' 2>/dev/null | jq -r "$contract" 2>/dev/null)
   case "$code:$v:$(dec):$(reason)" in "0:ok:deny:hello world"*) ;; *) fail ".$x is read and denied with its text: $o" ;; esac
 done
 pass "every image extension is read and denied with its text (contract checked)"
@@ -270,6 +270,12 @@ fail_closed "partial failure" "brew reinstall"
 fresh
 input /tmp/shot.png > "$TMPDIR/in"; run FAKE_EXIT=1 FAKE_STDERR='cheapshot: cannot read rules file /x/rules.json'
 fail_closed "broken rules file" "CHEAPSHOT_RULES"
+# The binary's error for a bad rule can quote the pattern, which may be a private literal: it
+# reaches neither the user message nor stderr.
+fresh
+input /tmp/shot.png > "$TMPDIR/in"; run FAKE_EXIT=1 FAKE_STDERR='cheapshot: rule "acct" has an invalid pattern: MARKER-PRIV-7731'
+fail_closed "bad rule pattern" "CHEAPSHOT_RULES"
+case "$(msg)$e" in *MARKER-PRIV-7731*) fail "bad rule pattern: the pattern was shown" ;; *) pass "bad rule pattern: the pattern is in neither output" ;; esac
 fresh
 input /tmp/cheapshot-test-none.png > "$TMPDIR/in"; run FAKE_EXIT=1 FAKE_STDERR='cheapshot: no such file /tmp/cheapshot-test-none.png'
 check_contract "missing file"; denied "missing file"; has_reason "missing file" "does not exist"
@@ -410,7 +416,7 @@ input /tmp/shot.png ',"detail":"original"' > "$TMPDIR/in"; run
 check_contract "image allow"
 [ "$(dec)" = allow ] && pass "image allow: allowed" || fail "image allow: $o"
 cp_path=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.updatedInput.path // empty')
-case "$cp_path" in "$TMPDIR"/cheapshot-read.*/shot.png) pass "image allow: path is a fresh copy" ;; *) fail "image allow: path $cp_path" ;; esac
+case "$cp_path" in "$G"/view.*/shot.png) pass "image allow: path is a fresh copy" ;; *) fail "image allow: path $cp_path" ;; esac
 [ -f "$cp_path" ] && [ "$(cat "$cp_path")" = "stripped pixels" ] && pass "image allow: the copy holds the stripped bytes" || fail "image allow: copy content"
 [ "$(mode "$cp_path")" = 600 ] && [ "$(mode "$(dirname "$cp_path")")" = 700 ] && pass "image allow: copy 0600 in a 0700 folder" || fail "image allow: modes $(mode "$cp_path") $(mode "$(dirname "$cp_path")")"
 [ "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.updatedInput.detail')" = original ] && pass "image allow: detail kept" || fail "image allow: detail lost: $o"
@@ -440,7 +446,7 @@ printf '%s\t%s\t%s\n' "$((now + 200))" "$TMPDIR/masked.png" "$(sha "$TMPDIR/mask
 input "$TMPDIR/masked.png" > "$TMPDIR/in"; run
 check_contract "mask entry"
 [ "$(dec)" = allow ] && pass "mask entry: allowed" || fail "mask entry: $o"
-case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.updatedInput.path')" in "$TMPDIR"/cheapshot-read.*/masked.png) pass "mask entry: fresh copy" ;; *) fail "mask entry path: $o" ;; esac
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.updatedInput.path')" in "$G"/view.*/masked.png) pass "mask entry: fresh copy" ;; *) fail "mask entry path: $o" ;; esac
 [ -f "$TMPDIR/masked.png" ] && pass "mask entry: masked copy itself left alone" || fail "mask entry: masked copy deleted"
 
 # 15c. A mask entry from a binary older than 0.6.1 is used up, never honoured.
@@ -470,7 +476,25 @@ printf '%s\t%s\t%s\t%s\n' "$((now + 200))" /tmp/shot.png "0000000000000000000000
 input /tmp/shot.png > "$TMPDIR/in"; run
 check_contract "tampered copy"; denied "tampered copy"; has_reason "tampered copy" "hello world"
 [ ! -s "$G/allow" ] && pass "tampered copy: used up" || fail "tampered copy: left"
-ls -d "$TMPDIR"/cheapshot-read.* >/dev/null 2>&1 && fail "tampered copy: a fresh copy was left behind" || pass "tampered copy: no copy left"
+ls -d "$TMPDIR"/cheapshot-read.* "$G"/view.* >/dev/null 2>&1 && fail "tampered copy: a fresh copy was left behind" || pass "tampered copy: no copy left"
+
+# 15e2. The sweeps: old checked copies in the grants folder and old cheapshot-read.* folders in
+# TMPDIR go; a young copy, a folder not made by mktemp -d (mode 755), and TMPDIR itself stay.
+fresh
+mkdir -m 700 "$G/view.old" "$G/view.young" "$TMPDIR/cheapshot-read.old"
+mkdir -m 755 "$TMPDIR/cheapshot-read.loose"
+touch -t 202001010000 "$G/view.old" "$TMPDIR/cheapshot-read.old" "$TMPDIR/cheapshot-read.loose"
+input /tmp/shot.png > "$TMPDIR/in"; run
+check_contract "sweeps"; denied "sweeps"
+[ ! -e "$G/view.old" ] && [ ! -e "$TMPDIR/cheapshot-read.old" ] && pass "sweeps: old copies removed" || fail "sweeps: old copies left"
+[ -d "$G/view.young" ] && pass "sweeps: a young copy stays" || fail "sweeps: young copy removed"
+[ -d "$TMPDIR/cheapshot-read.loose" ] && pass "sweeps: a folder not made by mktemp -d stays" || fail "sweeps: mode-755 folder removed"
+self="$T/cheapshot-read.self"; mkdir -m 700 "$self"; touch -t 202001010000 "$self"
+input /tmp/shot.png > "$self/in"
+o=$(env TMPDIR="$self" PATH="$fake:$PATH" "$HS" "$hook" <"$self/in" 2>/dev/null)
+touch -t 202001010000 "$self"
+o=$(env TMPDIR="$self" PATH="$fake:$PATH" "$HS" "$hook" <"$self/in" 2>/dev/null)
+[ -d "$self" ] && [ -f "$self/in" ] && pass "sweeps: a TMPDIR named cheapshot-read.* is never removed" || fail "sweeps: TMPDIR itself removed"
 
 # 15f. A symlinked copy is refused.
 fresh
@@ -738,7 +762,7 @@ STUB
   fi
   denied "$fault failure"
   if cmp -s "$T/original" "$G/allow" && [ -f "$copy" ] && [ ! -e "$G/allow.lock" ] &&
-     [ -z "$(find "$T" -name 'cheapshot-read.*' -o -name 'allow.??????')" ]; then pass "$fault failure rolls back"; else fail "$fault rollback"; fi
+     [ -z "$(find "$T" -name 'cheapshot-read.*' -o -name 'view.*' -o -name 'allow.??????')" ]; then pass "$fault failure rolls back"; else fail "$fault rollback"; fi
   case "$(msg)" in *"not honoured"*) fail "$fault left stale note" ;; esac
 done
 

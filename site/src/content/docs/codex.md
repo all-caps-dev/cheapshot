@@ -26,10 +26,11 @@ model.
 - Codex cloud tasks and the ChatGPT app's regular (cloud) chat. They run on
   OpenAI's machines, which have no cheapshot binary and no local files, so an
   image is read there, not here.
-- One-shot grants live in the private `grants` folder under the cheapshot home. The
-  stripped copy in `$TMPDIR/cheapshot-allowed/` and the checked copy in
-  `$TMPDIR/cheapshot-read.*` remain accessible to other processes running as the
-  same user. A process can change the checked copy after the hash check (CHE-847).
+- One-shot grants live in the private `grants` folder under the cheapshot home, and
+  the checked copy that `view_image` is pointed at is made there too (`grants/view.*`),
+  so a sandboxed agent cannot change it after the hash check. The stripped copy in
+  `$TMPDIR/cheapshot-allowed/` stays reachable by other processes running as the same
+  user; a change to it before the check fails the hash and spends the grant (CHE-847).
 - macOS privacy prompts. The first read of a folder such as Desktop or Documents
   can bring a system prompt for the app that started the server. Approve it for
   Codex or ChatGPT, or point `newest` at a folder the app can already read. A
