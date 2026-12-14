@@ -213,8 +213,8 @@ public enum RuleFile {
         // loaded before CHE-483, and the default file only warns when it cannot load, so a
         // refusal would drop every custom mask (Astra review). Each rule gets its own name
         // instead: a name already in the shape keeps it, and any other that the shape would
-        // collide with gets the first free `_2`, `_3`. A name written exactly as a built-in's
-        // (`EMAIL`) keeps sharing it, as it always has (#38 pins that a custom `EMAIL` survives
+        // collide with gets the first free `_2`, `_3`. A name that upper-cases to a built-in's
+        // (`EMAIL`, `email`) keeps sharing it, as it always has (the file always upper-cased) (#38 pins that a custom `EMAIL` survives
         // `secrets-only`); only a name the shape changed into a built-in's is moved. A disabled
         // entry holds its name too, so switching it never renames another rule.
         let shapes = uppers.map(Rule.placeholderName)

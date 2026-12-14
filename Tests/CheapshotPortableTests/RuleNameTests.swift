@@ -118,7 +118,8 @@ final class RuleNameTests: XCTestCase {
         XCTAssertEqual(out.report.counts, ["AWS_KEY_2": 1, "AWS_KEY": 1])
     }
 
-    /// A name written exactly as a built-in's keeps it, as before CHE-483: only a name the shape
+    /// A name that upper-cases to a built-in's keeps it, as before CHE-483 (the rules file always
+    /// upper-cased names): only a name the shape
     /// changed into a built-in's is moved (GoldenRulesTests pins the `secrets-only` case, #38).
     func testRuleFileNameWrittenAsABuiltinKeepsIt() throws {
         let json = #"{"version":2,"rules":[{"name":"EMAIL","pattern":"staff-[0-9]{4}"},{"name":"aws_key","pattern":"x-\\d{4}"}]}"#

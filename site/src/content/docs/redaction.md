@@ -175,8 +175,9 @@ names would print the same (`my-rule` and `MY_RULE`), or a name would print as a
 built-in's (`aws-key` as `AWS_KEY`), both rules still run and cheapshot warns: a
 name already in that shape keeps it, and the other prints with the first free
 `_2`, `_3` (`[MY_RULE_2]`, `[AWS_KEY_2]`), so no two rules share a count. A
-custom rule named exactly as a built-in (`EMAIL`) keeps that name, as before,
-and still runs when that built-in is switched off.
+custom rule named as a built-in in any case (`EMAIL`, `email`) keeps that name
+and shares its count, as before, and still runs when that built-in is switched
+off; only `aws-key`, whose `-` the shape changes, is moved.
 
 A custom rule may match across lines. The `--json` `lines` array is kept only
 when its redacted lines, laid out the way `text` is (code fences, PDF page
