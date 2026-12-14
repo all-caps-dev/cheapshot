@@ -43,14 +43,16 @@ jobs:
     # Skipped only when `changes` succeeded and found documentation alone. The aggregate `test`
     # job below counts that skip as passing, so `test` stays green on a docs-only PR.
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
-    # The same runner as the test-slow jobs: MACOS_RUNNER when set, else macos-latest. See the note
-    # above test-slow-banding for what that means while the variable is set.
-    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.MACOS_RUNNER || '"macos-latest"') }}
+    # Keep the fork guard and the MACOS_RUNNER off switch outside the Vision override.
+    # See test-slow-banding for the rollout order.
+    runs-on: >-
+      ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+      && vars.MACOS_RUNNER && (vars.MACOS_VISION_RUNNER || vars.MACOS_RUNNER) || '"macos-latest"') }}
     # A hung test or build must not hold the runner for the 6-hour default (CHE-135). The two
     # slowest suites run in the test-slow jobs below (CHE-226): with them, this job took 51 of its 60
     # minutes on main (c890474).
     timeout-minutes: 90
-    # One Vision-heavy test step at a time on a self-hosted Mac (CHE-730): the mini's three runners
+    # One Vision-heavy test step at a time on a self-hosted Mac (CHE-730): the mini's runners
     # ran this job and the test-slow jobs at once, and Vision under that load failed OCR reads in
     # tests the diff never touched. The swift test step here and run-slow-suite.sh in the test-slow
     # jobs run under scripts/vision-lock.sh, which takes the lock file that CHEAPSHOT_VISION_LOCK names
@@ -60,12 +62,13 @@ jobs:
     # machine's CPU (if flakes come back while builds overlap a locked step, lock the builds too).
     # The wait counts toward timeout-minutes. flock(2) has no queue order, so vision-lock.sh caps the
     # wait (lockf -t): CHEAPSHOT_VISION_LOCK_WAIT seconds, default 2400 (40 min), after which the step
-    # fails with exit 75. Typically a job waits for the test steps on the other two runners, each at
-    # most this job's 16 minutes on the mini (test-slow-mask 11, redact 3, banding 2 at 8146e12). A job
-    # can keep losing the lock while PRs are queued, so the limit here went from 60 to 90 and this
-    # job's wait to 4200 s (90 min less the run and the build); the test-slow jobs' limit went from
-    # 45 to 60 (the most check-workflows.sh allows them) and they keep the 40-minute default.
-    # scripts/check-workflows.sh keeps the four jobs the same.
+    # fails with exit 75. After rollout, three runners leave two peers. Two typical core holds
+    # (16-19 min each) fit the slow jobs' 40 min wait inside their 60 min limit. Three in a
+    # row exhausted it on #310, #323 and #330. The pool lowers the odds but does not cap the
+    # holds: a peer that finishes takes the next queued job and races again, and flock has no
+    # queue order, so the same two peers can hold three times in a row (R2, R3, R2) while one
+    # job waits. A later exit 75 does not by itself mean the pool failed.
+    # Core keeps its 4200 s wait inside 90 min. Builds and tests share each job's limit.
     steps:
       - uses: actions/checkout@v4
       - name: Swift version
@@ -108,9 +111,11 @@ jobs:
   # a suite is renamed or compiled out. Each floor is scripts/test-floors/slow/<Suite> (CHE-389), the
   # file ios-core.yml's ios-slow jobs read too. Skipped tests do not count: three of the mask
   # suite's tests skip unless CHEAPSHOT_LARGE_FUZZ=1. Raise a floor with its suite.
-  # Both test-slow jobs and test-core run on GitHub's macos-latest unless the repo variable
-  # MACOS_RUNNER holds a JSON label list, for example ["self-hosted","macOS","cheapshot-mini"] for
-  # the temporary self-hosted runners on the mini. Deleting the variable switches them back.
+  # test-core and all three slow jobs use MACOS_RUNNER (a JSON label list) until the
+  # Vision pool is ready. GitHub queues jobs with unmatched labels. First add cheapshot-vision
+  # only to mini-cheapshot-1 through -3, then set the repository variable MACOS_VISION_RUNNER
+  # to ["self-hosted","macOS","cheapshot-mini","cheapshot-vision"]. Runner 4 keeps its labels.
+  # Clear the override before removing labels. Unset MACOS_RUNNER still selects macos-latest.
   # test-core joined them once its mask end-to-end step moved to test-mask-e2e, which stays on
   # macos-latest because headless Chrome needs a GUI session the mini's runners do not have.
   # The runs-on expression keeps pull requests from forks on macos-latest, but only while the
@@ -122,7 +127,7 @@ jobs:
   # - A green `test` ran every ci.yml macOS test but the mask end-to-end check on the mini's
   #   macOS (27) only, so a regression that shows only on macos-latest's Vision or toolchain can
   #   pass; test-mask-e2e, ios-core.yml and release.yml still run on GitHub's hosted Mac.
-  # - The mini's three runners are persistent (not --ephemeral), share one OS user and run at the
+  # - The mini's runners are persistent (not --ephemeral), share one OS user and run at the
   #   same time. A job from any branch in this repo can change a job running now on another
   #   runner (its _work checkout or build products), leave code that keeps running between jobs
   #   (the runner binaries, its .env and .path, ~/Library/LaunchAgents, shell rc files), and fill
@@ -131,7 +136,9 @@ jobs:
   test-slow-banding:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
-    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.MACOS_RUNNER || '"macos-latest"') }}
+    runs-on: >-
+      ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+      && vars.MACOS_RUNNER && (vars.MACOS_VISION_RUNNER || vars.MACOS_RUNNER) || '"macos-latest"') }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -148,7 +155,9 @@ jobs:
   test-slow-mask:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
-    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.MACOS_RUNNER || '"macos-latest"') }}
+    runs-on: >-
+      ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+      && vars.MACOS_RUNNER && (vars.MACOS_VISION_RUNNER || vars.MACOS_RUNNER) || '"macos-latest"') }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -167,7 +176,9 @@ jobs:
   test-slow-redact:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
-    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.MACOS_RUNNER || '"macos-latest"') }}
+    runs-on: >-
+      ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+      && vars.MACOS_RUNNER && (vars.MACOS_VISION_RUNNER || vars.MACOS_RUNNER) || '"macos-latest"') }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4

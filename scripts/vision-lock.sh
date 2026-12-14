@@ -3,10 +3,11 @@
 # Vision-heavy test run at a time uses the Mac's Vision framework. With the variable empty or unset it
 # just runs the command: GitHub's hosted runners and Windows run one job per machine and need no lock.
 #
-# Why: the mini's three self-hosted runners took test-core and the test-slow jobs at the same time,
+# Why: the mini's self-hosted runners took test-core and the test-slow jobs at the same time,
 # and Vision under that load failed reads ("CRImageReaderError error 1", 25 s OCR timeouts) in tests
 # the diff never touched (CHE-730). ci.yml sets the variable on those jobs only on a self-hosted
-# runner. Any other user on the same Mac can take the same lock for a local run:
+# runner. Once MACOS_VISION_RUNNER selects three runners, a waiter has at most two CI peers.
+# Skip local Vision suites while Mac CI is queued or running. When idle, use the same lock:
 #   CHEAPSHOT_VISION_LOCK=/Users/Shared/cheapshot-vision.lock scripts/vision-lock.sh swift test
 #
 # Uses macOS /usr/bin/lockf (flock(2) underneath): the lock goes when the holder exits, killed or
