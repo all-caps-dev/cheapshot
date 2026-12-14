@@ -13,7 +13,7 @@ brew install all-caps-dev/tap/cheapshot
 Then point your host at the server:
 
 ```json
-{ "mcpServers": { "cheapshot": { "command": "npx", "args": ["-y", "cheapshot-mcp@0.1.6"] } } }
+{ "mcpServers": { "cheapshot": { "command": "npx", "args": ["-y", "cheapshot-mcp@0.1.7"] } } }
 ```
 
 Pin an exact version, as above. A bare `cheapshot-mcp` runs whatever is newest on npm at every launch.
@@ -61,7 +61,7 @@ Set these in the shell that starts the host, or in the server entry's `env` bloc
 Every OCR and video read passes `--all-rules`: presets and switches in `rules.json` never apply to what this server reads. A binary older than 0.6.5 does not know the flag; the server runs that read once more without it, which is safe because such a binary cannot switch a built-in rule off anyway.
 
 ```json
-{ "mcpServers": { "cheapshot": { "command": "npx", "args": ["-y", "cheapshot-mcp@0.1.6"], "env": { "CHEAPSHOT_RULES": "/Users/me/.config/cheapshot/rules.json" } } } }
+{ "mcpServers": { "cheapshot": { "command": "npx", "args": ["-y", "cheapshot-mcp@0.1.7"], "env": { "CHEAPSHOT_RULES": "/Users/me/.config/cheapshot/rules.json" } } } }
 ```
 
 ## Injection note

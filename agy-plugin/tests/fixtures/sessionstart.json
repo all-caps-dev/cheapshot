@@ -1,0 +1,9 @@
+{
+  "conversationId": "0b6f3c1e-fixture-conversation",
+  "workspacePaths": ["/tmp/workspace"],
+  "transcriptPath": "/tmp/workspace/.gemini/antigravity-cli/transcript.jsonl",
+  "artifactDirectoryPath": "/tmp/workspace/.gemini/antigravity-cli/artifacts",
+  "modelName": "auto",
+  "hookEventName": "SessionStart",
+  "cwd": "/tmp/workspace"
+}
