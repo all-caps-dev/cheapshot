@@ -27,8 +27,13 @@ public struct Redactor {
         var placed: Set<String> = []
         private let input: String
         private let format: MarkupDecode.Format
+        /// RTF only: false for the old reading (CHE-498), so its typed counts read Word's variant
+        /// words as plain groups, as that reading's own views do.
+        private let variants: Bool
         private var typedCache: [String: Int]?
-        init(input: String, format: MarkupDecode.Format) { self.input = input; self.format = format }
+        init(input: String, format: MarkupDecode.Format, variants: Bool = true) {
+            self.input = input; self.format = format; self.variants = variants
+        }
         /// How many of each `[NAME]` the raw input held, read in the raw text and in each way a
         /// view reads it (an entity-written `&#91;TOKEN&#93;` is typed too), the most of any;
         /// made on first use.
@@ -40,7 +45,8 @@ public struct Redactor {
                 views = [input, MarkupDecode.decodedSource(input), MarkupDecode.decodeReferencesToFixedPoint(input),
                          MarkupDecode.renderedText(input)]
             case .rtf:
-                views = [input, MarkupDecode.rtfText(input), MarkupDecode.rtfText(input, separated: true)]
+                views = [input, MarkupDecode.rtfText(input, variants: variants),
+                         MarkupDecode.rtfText(input, separated: true, variants: variants)]
             }
             var out: [String: Int] = [:]
             for v in views {
