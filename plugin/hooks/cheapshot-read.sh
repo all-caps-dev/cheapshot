@@ -630,10 +630,18 @@ note() {
 
 # The binary's stderr, kept so a failure can be told apart: a broken rules file must never fail open.
 errf=$(mktemp "$tmp/cheapshot-err.XXXXXX") || errf=/dev/null
+# The allow-file lock (CHE-799, below) is released on every exit too, but only by the hook that
+# took it: locked flips to 1 once the mkdir and the owner claim both succeed, and back to 0 on the
+# normal release.
+locked=0
+allow_lock=/dev/null
+trap '[ "$errf" = /dev/null ] || rm -f "$errf"; [ "$locked" = 1 ] && { rm -f "$allow_lock/owner"; rmdir "$allow_lock"; } 2>/dev/null; :' EXIT
+# dash runs no EXIT trap when a signal kills it, so a cancelled Read would leave the lock for 3
+# minutes (PR #303 review): a signal exits through the EXIT trap instead, with the usual 128+n.
+trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 # Set to 1 only after a run that exited 0 (below). Reset here so a value left in the environment
 # cannot turn a failed read with pages and no temp file into a pass (CHE-822).
 ed_none=0
-trap '[ "$errf" = /dev/null ] || rm -f "$errf"' EXIT
 
 # CHE-240: " Its error: <line>." for the user message of a failed image read, so a fast failure (an
 # exit 1 in 0.3 s) is not silent through the hook: the binary's stderr was caught in $errf but never
@@ -859,19 +867,96 @@ mask_ok_jq='
 # time, which need not be the binary that wrote the entry (an absolute-path or stale dev build,
 # or an upgrade inside the entry's 5-minute life). Closing that needs the binary to record its
 # version in the mask entry.
+# Asked once per hook and kept: the answer cannot change while the hook runs (PR #303 review).
+mask_ok=""
 mask_binary_ok() {
-  [ "$(bounded cheapshot --version 2>/dev/null | head -n 1 | jq -Rr '{version: .}' 2>/dev/null | jq -r "$mask_ok_jq" 2>/dev/null)" = 1 ]
+  if [ -z "$mask_ok" ]; then
+    if [ "$(bounded cheapshot --version 2>/dev/null | head -n 1 | jq -Rr '{version: .}' 2>/dev/null | jq -r "$mask_ok_jq" 2>/dev/null)" = 1 ]; then mask_ok=1; else mask_ok=0; fi
+  fi
+  [ "$mask_ok" = 1 ]
 }
 oldmask=0
 mask_note=""
 allow="$tmp/cheapshot-allow"
+# CHE-799: every reader-rewriter and writer of the allow file takes one lock, the directory
+# "$allow.lock" (mkdir is atomic): this hook, the Codex view_image hook, and `cheapshot allow` and
+# `cheapshot mask` (Runner.writeAllowEntry). Without it, an entry appended during a rewrite was lost,
+# and a mask entry another hook had just spent came back when this hook's mv landed last (its copy
+# is still on disk, so it passed the hash check twice). A lock left by a killed holder is cleared
+# after 3 minutes, longer than any holder runs (a hook's whole budget is 30 s; Codex's version
+# check is bounded at 90 s). Clearing one is itself guarded by "$allow.lock.break": only its holder
+# removes a stale lock, after checking the age again, so two processes that both saw the same stale
+# lock cannot remove each other's fresh one and both hold it (Runner.acquireAllowLock does the same).
+# A break lock is held for one find; one left by a crash in that instant is cleared after 3 minutes.
+# Known limit (PR #303 review): clearing a stale break lock is itself a find then rmdir, so two
+# processes that both find one can both take it. That needs a crash inside that instant first, then
+# two clearers at once; renaming it away first would not help, as a rename is also by path.
+# A hook that cannot take the lock in 5 s skips the allow file, so the Read gets the normal redacted
+# handling: busy fails closed, and the entry stays for a retry.
+# A lock (and a break lock) is held only once its taker has also created "owner" inside it with
+# noclobber, which the shell itself opens with O_EXCL (take_dir below). mkdir alone is not enough:
+# uutils mkdir 0.8.0, the default on Ubuntu 26.04 LTS, can exit 0 when a racing process made the
+# directory first (uutils issue 13970, fixed in 0.11.0), so two hooks could both think they held it
+# (PR #319 CI). Only one taker can create the owner file. A holder removes it before its rmdir, and
+# a stale lock is cleared with it. `cheapshot allow` and `mask` follow the same rule
+# (Runner.takeLockDir), so a lock looks the same whoever holds it.
+# `cheapshot --version` can take seconds on a cold binary, so it is asked before the lock whenever
+# the file holds a hashed entry with no copy (the only kind that needs it) for this path, in either
+# /private spelling, not while other cheapshots wait on the lock (PR #303 review). A line read here
+# decides nothing else: a miss only means the version is asked under the lock, as before.
+if [ -f "$allow" ] && CS_P="$path" CS_R="$rpath" awk -F '\t' '
+     function same(a, b) { return a == b || "/private" a == b || a == "/private" b }
+     NF == 3 && $3 != "" && (same($2, ENVIRON["CS_P"]) || same($2, ENVIRON["CS_R"])) { f = 1 }
+     END { exit !f }' "$allow" 2>/dev/null; then
+  mask_binary_ok
+fi
+# take_dir: mkdir plus the owner claim. The subshell keeps noclobber in, and a failed redirection on
+# ':' ends only the subshell. When the claim fails with no owner file there (a full disk, a quota,
+# not "someone else claimed it"), the directory this call made is removed, as Runner.takeLockDir
+# does, so no ownerless lock keeps every allow busy until it goes stale (PR #319 pre-push review).
+# rmdir removes only an empty directory, so a holder's lock (it has its owner file) is never taken.
+# drop_dir: the owner file first, then the directory.
+take_dir() {
+  mkdir "$1" 2>/dev/null || return 1
+  ( set -C; : > "$1/owner" ) 2>/dev/null && return 0
+  [ -e "$1/owner" ] || rmdir "$1" 2>/dev/null
+  return 1
+}
+drop_dir() { rm -f "$1/owner"; rmdir "$1" 2>/dev/null; }
 if [ -f "$allow" ]; then
-  alt="$rpath"
-  case "$alt" in /private/*) alt="${alt#/private}" ;; esac
+  allow_lock="$allow.lock"
+  find "$tmp" -maxdepth 1 -type d -name 'cheapshot-allow.lock.break' -mmin +3 \
+    -exec sh -c 'rm -f "$1/owner"; rmdir "$1"' sh {} \; 2>/dev/null
+  if [ -n "$(find "$tmp" -maxdepth 1 -type d -name 'cheapshot-allow.lock' -mmin +3 2>/dev/null)" ] \
+     && take_dir "$allow_lock.break"; then
+    find "$tmp" -maxdepth 1 -type d -name 'cheapshot-allow.lock' -mmin +3 \
+      -exec sh -c 'rm -f "$1/owner"; rmdir "$1"' sh {} \; 2>/dev/null
+    drop_dir "$allow_lock.break"
+  fi
+  # Six tries, five 1 s sleeps between them: about 5 s.
+  w=0
+  while ! take_dir "$allow_lock"; do
+    w=$((w + 1)); [ "$w" -gt 5 ] && break
+    sleep 1
+  done
+  [ "$w" -le 5 ] && locked=1
+  if [ "$locked" = 0 ]; then
+    echo "cheapshot: the allow file was busy, so it was not checked for $path." >&2
+    # Told to the user only when an entry may be waiting for this path (a read without the lock,
+    # used for this note and nothing else).
+    if /usr/bin/grep -qF -e "$rpath" "$allow" 2>/dev/null || /usr/bin/grep -qF -e "${rpath#/private}" "$allow" 2>/dev/null; then
+      mask_note="(The cheapshot allow file was busy with another cheapshot, so an allow or mask entry for this file was not used. It is kept: Read the file again.)"
+    fi
+  fi
+fi
+if [ "$locked" = 1 ] && keep=$(mktemp "$tmp/cheapshot-allow.XXXXXX"); then
+  # macOS /tmp and /var are /private/tmp and /private/var: match an entry in either spelling,
+  # whichever one the entry or the Read used (CHE-799; the Codex hook matches the same way).
+  case "$rpath" in /private/*) alt="${rpath#/private}" ;; /*) alt="/private$rpath" ;; *) alt="$rpath" ;; esac
   now=$(date +%s)
-  keep=$(mktemp "$tmp/cheapshot-allow.XXXXXX")
   hit=0
   fresh=""
+  spent_copies=""
   stale=0
   tab=$(printf '\t')
   # Delete an allow copy whose entry is used up or expired. Only a file inside our own
@@ -881,12 +966,21 @@ if [ -f "$allow" ]; then
       case "$1" in */../*) ;; *) [ -f "$1" ] && [ ! -L "$1" ] && rm -f "$1" ;; esac ;;
     esac
   }
-  while IFS="$tab" read -r exp p sum copy || [ -n "$exp" ]; do
+  # The entries to keep are gathered here and written in one go after the loop, so the write can
+  # be checked once and read back (PR #319 Astra review).
+  kept=""
+  # read_ok is set inside the braces, so it stays 0 when the file cannot be opened for reading.
+  read_ok=0
+  # Only a line that ends in a newline is a record. A last line without one is a write that was
+  # cut short (a full disk, a killed writer): never honoured, and left out of the rewrite, as
+  # `cheapshot allow` and `mask` leave it out of theirs (PR #319 Astra review).
+  { read_ok=1
+  while IFS="$tab" read -r exp p sum copy; do
     if ! [ "$exp" -ge "$now" ] 2>/dev/null; then
       [ -n "$copy" ] && drop_copy "$copy"
       continue
     fi
-    if [ "$hit" = 0 ] && { [ "$p" = "$path" ] || [ "$p" = "$alt" ] || { [ -n "$copy" ] && { [ "$copy" = "$path" ] || [ "$copy" = "$alt" ]; }; }; }; then
+    if [ "$hit" = 0 ] && { [ "$p" = "$path" ] || [ "$p" = "$rpath" ] || [ "$p" = "$alt" ] || { [ -n "$copy" ] && { [ "$copy" = "$path" ] || [ "$copy" = "$rpath" ] || [ "$copy" = "$alt" ]; }; }; }; then
       # Either way the entry is used up: a tampered entry falls through to normal handling.
       if [ -n "$sum" ] && [ -z "$copy" ] && ! mask_binary_ok; then
         # A mask entry from a binary below 0.6.1: its copy may be the unmasked original. Used
@@ -908,7 +1002,12 @@ if [ -f "$allow" ]; then
           fi
         fi
         # The allow copy has done its job (or was tampered with): the fresh copy is what is read.
-        [ -n "$copy" ] && drop_copy "$copy"
+        # Deleted once the rewrite has removed its entry, so a failed rewrite does not leave an
+        # entry whose copy is gone (CHE-799 review). Every used-up copy is kept, one per line
+        # (the binary refuses control characters in paths), so a tampered entry before the one
+        # honoured does not leave its copy behind (CHE-799 re-land review).
+        [ -n "$copy" ] && spent_copies="$spent_copies$copy
+"
         continue
       fi
       # A plain (hashless) entry is honoured for a PDF only. The current binary always writes a
@@ -921,9 +1020,35 @@ if [ -f "$allow" ]; then
     line="$exp$tab$p"
     [ -n "$sum" ] && line="$line$tab$sum"
     [ -n "$copy" ] && line="$line$tab$copy"
-    printf '%s\n' "$line" >> "$keep"
-  done < "$allow"
-  mv "$keep" "$allow"
+    kept="$kept$line
+"
+  done; } < "$allow"
+  # One write of the kept entries, then a read-back: a short or failed write (a full disk, a quota,
+  # a file size limit) must not be moved over the allow file, which would drop other grants while
+  # this Read is still allowed (PR #319 Astra review). The subshell keeps a failed printf from
+  # leaving its unwritten bytes in the shell's own stdout buffer (bash prints them on the next
+  # flush, which here would be the hook's reply). The trailing x keeps $(...) from stripping the
+  # last newline.
+  write_ok=0
+  if [ "$read_ok" = 1 ] && ( printf '%s' "$kept" ) > "$keep" 2>/dev/null \
+     && [ "$(cat "$keep" 2>/dev/null; echo x)" = "${kept}x" ]; then
+    write_ok=1
+  fi
+  # An allow is answered only once the spent entry is gone from the file. If the read, the write or
+  # the rewrite fails, the allow file is left as it was, the fresh copy is removed, and the Read
+  # gets the normal redacted handling.
+  if [ "$write_ok" = 1 ] && mv "$keep" "$allow" 2>/dev/null; then
+    printf '%s' "$spent_copies" | while IFS= read -r c; do [ -n "$c" ] && drop_copy "$c"; done
+  else
+    rm -f "$keep"
+    [ -n "$fresh" ] && rm -rf "${fresh%/*}"
+    # Nothing was used up: the entries are still in the file, so no "not honoured" note either
+    # (PR #319 review).
+    hit=0; fresh=""; stale=0; oldmask=0; mask_note=""
+  fi
+  # The flag is cleared first: a signal between the two then leaves a lock that goes stale and fails
+  # closed, never a second rmdir that could free a peer's fresh lock (PR #303 second review).
+  locked=0; drop_dir "$allow_lock"
   if [ "$hit" = 1 ]; then
     [ -z "$fresh" ] && note allow
     if [ -n "$fresh" ]; then
@@ -945,6 +1070,8 @@ if [ -f "$allow" ]; then
     exit 0
   fi
 fi
+# Locked but mktemp failed: the allow file was not read, and the lock is not kept through the OCR run.
+[ "$locked" = 1 ] && { locked=0; drop_dir "$allow_lock"; }
 
 # Every read the hook makes passes --all-rules (Ryan, Q5: "A. Agents get all rules"): what an
 # agent sees always gets every built-in redaction rule, whatever presets or switches rules.json
