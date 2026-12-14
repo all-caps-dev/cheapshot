@@ -41,6 +41,10 @@ rm -f "$log" "$log.status"
 echo "== $suite: swift test exit $status, ran $ran, floor $floor"
 # 75 is lockf giving up on the Vision lock (vision-lock.sh): swift test never ran.
 [ "$status" -ne 75 ] || { echo "FAIL: gave up waiting for the Vision lock (CHEAPSHOT_VISION_LOCK_WAIT); swift test did not run"; exit 1; }
-[ "$status" -eq 0 ] || { echo "FAIL: swift test exited $status"; exit 1; }
+# 74 is scripts/check-vision-disk.sh (run by vision-lock.sh) finding the disk under its floor (CHE-393).
+[ "$status" -ne 74 ] || { echo "FAIL: too little free disk for Vision (scripts/check-vision-disk.sh); swift test did not run"; exit 1; }
+# vision-lock.sh runs the disk check before the command, so with a lock named a 1 or 2 may be the
+# check (no df reading, a bad floor) rather than swift test: its own stderr line above says which.
+[ "$status" -eq 0 ] || { echo "FAIL: swift test (or, with CHEAPSHOT_VISION_LOCK set, scripts/check-vision-disk.sh) exited $status"; exit 1; }
 [ "$ran" -ge "$floor" ] || { echo "FAIL: $suite ran $ran tests, under its floor of $floor"; exit 1; }
 echo "ok: $suite ran $ran tests and passed"

@@ -106,7 +106,8 @@ public struct PixelsTicketStore {
 
     /// Writes a ticket for `original` and its masked `copy`, good for ``lifetime`` seconds from
     /// `now`, and returns the ticket file's URL. Relative paths join `cwd`; both are standardized
-    /// the same way the `#pixels` prompt finder does it (``PixelsPaths``).
+    /// the same way the `#pixels` prompt finder does it (``PixelsPaths``). `now` must track the
+    /// wall clock: the sweep this runs ages leftovers by their real file times.
     @discardableResult
     public func write(original: String, copy: String, session: String? = nil, rulesIgnoredKeys: Int? = nil,
                       now: Date = Date(), cwd: String = FileManager.default.currentDirectoryPath) throws -> URL {
@@ -170,7 +171,9 @@ public struct PixelsTicketStore {
     /// Redeems the ticket for `path` (the original or the copy) and returns the copy's path.
     /// The ticket is claimed by an atomic rename first, so of two redeems racing for one ticket
     /// only one can win; then the claimed file is checked, and deleted whatever the outcome.
-    /// `session` is compared only when both the ticket and the caller have one.
+    /// `session` is compared only when both the ticket and the caller have one. `now` must track
+    /// the wall clock, as for ``write``: with a `now` more than ``lifetime`` ahead of it, the sweep
+    /// takes another redeem's fresh claim for a stale leftover and deletes it (CHE-833).
     public func redeem(path: String, session: String? = nil, now: Date = Date(),
                        cwd: String = FileManager.default.currentDirectoryPath) throws -> String {
         try redeemTicket(path: path, session: session, now: now, cwd: cwd).copyPath
@@ -285,7 +288,8 @@ public struct PixelsTicketStore {
     /// written long ago and claimed a moment ago is not mistaken for a stale leftover and pulled
     /// out from under the redeem that holds it. Checked with lstat: only regular
     /// files are deleted, a symlink or directory is never followed or removed. Best effort; a
-    /// failure here never fails the write or redeem that called it.
+    /// failure here never fails the write or redeem that called it. File ages come from real
+    /// mtimes and ctimes, so `now` must track the wall clock.
     func sweep(now: Date) {
         let nowSeconds = now.timeIntervalSince1970
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
