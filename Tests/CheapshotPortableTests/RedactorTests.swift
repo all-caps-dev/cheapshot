@@ -778,9 +778,10 @@ final class RedactorTests: XCTestCase {
         // shapes macOS finishes in well under its cap, on three unrelated PRs, so a 3.0 s limit
         // there failed on runner noise, not on backtracking. The liveness checks below still run
         // on the Simulator; the macOS and Windows caps are what catch a runaway regex.
+        // Linux runs the same swift-corelibs Foundation regex as Windows, so it gets Windows' cap.
         #if targetEnvironment(simulator)
         let limit: Double? = nil
-        #elseif os(Windows)
+        #elseif os(Windows) || os(Linux)
         let limit: Double? = 20.0
         #else
         let limit: Double? = 2.0
@@ -867,9 +868,9 @@ final class RedactorTests: XCTestCase {
         // This test is one custom rule over 12,500 fence groups, and it measured 0.415 s, 0.542 s
         // and 0.568 s on the Simulator in ios-core runs 47586940656, 47585519971 and 47687205363
         // (2026-12-06), so 3.0 s is about five times the slowest run and still catches a quadratic
-        // fence-free reading. Windows gets 20 s (Foundation's regex is 4 to 8 times slower there);
+        // fence-free reading. Windows and Linux get 20 s (Foundation's regex is 4 to 8 times slower there);
         // macOS gets 2.0 s, the same as the 100k test's macOS cap.
-        #if os(Windows)
+        #if os(Windows) || os(Linux)
         let limit = 20.0
         #elseif targetEnvironment(simulator)
         let limit = 3.0

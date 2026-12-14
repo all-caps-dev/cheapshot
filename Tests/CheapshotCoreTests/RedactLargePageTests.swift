@@ -8,6 +8,13 @@ import UniformTypeIdentifiers
 
 final class RedactLargePageTests: XCTestCase {
 
+    /// The Vision health check (CHE-393): on a machine whose Vision returns short reads, the test
+    /// fails here with one "Vision degraded on this machine" message, not with an unpainted row.
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        try VisionHealth.require()
+    }
+
     /// Finding 1, live, on the banded read (CHE-133, CHE-203). On the old branch these four
     /// large captures were refused as `unread`: Vision's whole-image accurate pass returned far
     /// fewer lines than the fast probe and the token went unread. The checked read is banded now,

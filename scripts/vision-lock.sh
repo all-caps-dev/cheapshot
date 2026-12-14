@@ -30,10 +30,17 @@
 # command only if they are all still running, and while the command runs it checks every 5 s; when
 # one is gone, it stops the command and everything under it (TERM, then KILL 5 s later).
 #
+# A nearly full disk breaks Vision for the whole machine (CHE-393), so with a lock named this runs
+# scripts/check-vision-disk.sh before waiting and again once the lock is held, and exits 74 without
+# starting the command when the volume is under its floor (CHEAPSHOT_VISION_MIN_FREE_GIB, default 20).
+#
 # Usage: scripts/vision-lock.sh <command> [args...]
 [ $# -gt 0 ] || { echo "usage: $0 <command> [args...]" >&2; exit 2; }
 lock="${CHEAPSHOT_VISION_LOCK:-}"
 [ -n "$lock" ] || exec "$@"
+# CDPATH= so an exported CDPATH cannot make cd print a directory into $disk (Neon review).
+disk="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/check-vision-disk.sh"
+sh "$disk" || exit $?
 [ -x /usr/bin/lockf ] || { echo "vision-lock: CHEAPSHOT_VISION_LOCK is set but /usr/bin/lockf is missing" >&2; exit 1; }
 wait="${CHEAPSHOT_VISION_LOCK_WAIT:-2400}"
 case $wait in ''|*[!0-9]*) echo "vision-lock: CHEAPSHOT_VISION_LOCK_WAIT must be whole seconds, got '$wait'" >&2; exit 2;; esac
@@ -56,7 +63,9 @@ exec /usr/bin/lockf -k -t "$wait" -- "$lock" /bin/sh -c '
   echo "vision-lock: held after $(( $(date +%s) - $1 ))s" >&2
   umask "$2"
   callers=$3
-  shift 3
+  # The disk may have filled during the wait (CHE-393).
+  sh "$4" || exit $?
+  shift 4
   gone() {
     [ -n "$callers" ] || return 1
     [ "$(ps -p "$callers" -o pid= 2>/dev/null | wc -l)" -lt "$(echo "$callers" | tr , "\n" | wc -l)" ]
@@ -95,4 +104,4 @@ exec /usr/bin/lockf -k -t "$wait" -- "$lock" /bin/sh -c '
     # wait, not a bare sleep, so a trap runs at once rather than when the sleep ends.
     sleep 5 & wait $!
   done
-  wait "$cmd"' vision-lock "$start" "$mask" "$callers" "$@"
+  wait "$cmd"' vision-lock "$start" "$mask" "$callers" "$disk" "$@"

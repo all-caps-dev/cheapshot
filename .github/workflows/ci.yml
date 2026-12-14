@@ -70,6 +70,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Swift version
         run: swift --version
+      # Cases H and I of the disk-check tests need lockf, which only macOS has; the checks job on
+      # ubuntu-latest skips them (CHE-393, bot review on #316). Offline: a fake df and a temp lock.
+      - name: Vision lock and disk check tests (macOS, lockf)
+        run: sh scripts/test-check-vision-disk.sh
       # Compile the tests before taking the Vision lock (CHE-730), so runners build at the same time
       # and hold the lock only while tests run; the swift test that follows reuses the build.
       - name: Build tests
@@ -198,6 +202,42 @@ jobs:
         run: brew install exiftool
       - name: Mask end to end (render, mask, hook, metadata strip)
         run: scripts/check-mask.sh ./cheapshot
+
+  # CheapshotPortable on Linux, on every pull request (off-mini plan, move 4). On Linux the manifest
+  # declares only CheapshotPortable and CheapshotPortableTests (Package.swift: `!os(Windows) &&
+  # !os(Linux)`), so a plain `swift build` and `swift test` here build and run the portable target
+  # alone and prove the guard. Same docs-only gate as the macOS jobs. The toolchain is the official
+  # swift.org image, the same 6.4.3 release as windows-weekly.yml, pinned by digest. Not one of the
+  # `test` job's needs yet, so a red run here does not block a merge: it is new, and Linux
+  # Foundation and ICU (swift-corelibs-foundation) are not proved to match Apple's until it has
+  # run green on main for a while.
+  linux-portable:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
+    runs-on: ubuntu-latest
+    container: swift:6.4.3-noble@sha256:2bc2056cd84d930f86b8a292858f7696b0e469e95d06cd74f4a542666dd32222
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Swift version
+        run: swift --version
+      # Every target the manifest declares on Linux, tests included.
+      - name: Build (portable target and its tests only)
+        run: swift build --build-tests
+      # Every portable test but the Cookie differential fuzz. shell: bash runs with pipefail, so a
+      # failing swift test still fails the step through tee. The log feeds the floors step below, as
+      # in test-core. The fuzz took 1551 s here on its first run (41 of the job's 45 minutes in all;
+      # run 49042928934), so it is skipped, as on Windows, where it has its own weekly job;
+      # check-redact-portable-tests.sh leaves it out of the floors on Linux to match.
+      - name: Portable tests
+        shell: bash
+        run: swift test --skip CookieChainDifferentialTests 2>&1 | tee "$RUNNER_TEMP/swift-test.log"
+      - name: Redact engine portable tests (per-suite floors)
+        run: scripts/check-redact-portable-tests.sh --log "$RUNNER_TEMP/swift-test.log"
+      # The Windows gate's script: golden cases, redactor, validators, rule files, ledger, each at
+      # its floor from scripts/test-floors/redaction/. It runs those suites a second time, in batches.
+      - name: Redaction and ledger tests (golden cases, redactor, validators, rule files, ledger)
+        run: scripts/check-redaction-tests.sh
 
   # The one check that says every macOS test job passed (CHE-226): green only when test-core,
   # test-mask-e2e and each test-slow job succeeded, or skipped on a docs-only pull request.
