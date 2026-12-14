@@ -863,6 +863,13 @@ final class RedactorTests: XCTestCase {
         let start = Date()
         let out = r.redact(text)
         let elapsed = Date().timeIntervalSince(start)
+        // The Simulator keeps a wall-clock cap here, unlike the 100k test above (CHE-129 dropped
+        // its cap because that test ran 6 to 11 s there, over the 3.0 s limit, on runner noise).
+        // This test is one custom rule over 12,500 fence groups, and it measured 0.415 s, 0.542 s
+        // and 0.568 s on the Simulator in ios-core runs 47586940656, 47585519971 and 47687205363
+        // (2026-12-06), so 3.0 s is about five times the slowest run and still catches a quadratic
+        // fence-free reading. Windows and Linux get 20 s (Foundation's regex is 4 to 8 times slower there);
+        // macOS gets 2.0 s, the same as the 100k test's macOS cap.
         #if os(Windows) || os(Linux)
         let limit = 20.0
         #elseif targetEnvironment(simulator)
