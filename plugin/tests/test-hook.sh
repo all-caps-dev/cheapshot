@@ -1654,7 +1654,7 @@ out=$(input "-dash.pdf" | run_hook 2>/dev/null)
 # entry names the resolved path exactly, so it matches the path Read opens, not only that path
 # with /private removed. Set by .cwd, so it holds wherever the suite runs; the file need not exist.
 fresh
-printf '%s\t%s\n' "$(($(date +%s) + 200))" "/private$T/-dash.pdf" > "$TMPDIR/cheapshot-allow"
+printf '%s\t%s\n' "$(($(date +%s) + 200))" "/private$T/-dash.pdf" > "$G/allow"
 out=$(printf '{"session_id":"s1","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"-dash.pdf"}}' "/private$T" | run_hook 2>/dev/null)
 [ -z "$out" ] && grep -qx -- '--note-passthrough allow --session s1' "$FAKE_LOG" && pass "dash path: /private allow entry matches a relative Read under /private" || fail "dash path /private allow entry: $out $(cat "$FAKE_LOG")"
 # CHE-725 (Astra review of PR #333): $(...) strips a trailing newline, so a Read from .cwd
@@ -1667,17 +1667,17 @@ nl='
 for mode in 0 1; do
   fresh
   mkdir "$T/ex" "$T/ex$nl"; printf '%%PDF-1.4 a\n' > "$T/ex/report.pdf"; printf '%%PDF-1.4 b\n' > "$T/ex$nl/report.pdf"
-  printf '%s\t%s\n' "$(($(date +%s) + 200))" "$T/ex/report.pdf" > "$TMPDIR/cheapshot-allow"
+  printf '%s\t%s\n' "$(($(date +%s) + 200))" "$T/ex/report.pdf" > "$G/allow"
   o=$(printf '{"session_id":"s1","cwd":"%s\\n","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"report.pdf"}}' "$T/ex" \
     | CHEAPSHOT_STRICT=$mode run_hook 2>/dev/null); denied "newline .cwd, strict=$mode: relative PDF"
   case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in *"control character"*) pass "newline .cwd, strict=$mode: reason names the control character";; *) fail "newline .cwd, strict=$mode reason: $o";; esac
-  grep -qF "$T/ex/report.pdf" "$TMPDIR/cheapshot-allow" && pass "newline .cwd, strict=$mode: the other folder's entry is not used" || fail "newline .cwd, strict=$mode: entry consumed"
+  grep -qF "$T/ex/report.pdf" "$G/allow" && pass "newline .cwd, strict=$mode: the other folder's entry is not used" || fail "newline .cwd, strict=$mode: entry consumed"
   [ -s "$FAKE_LOG" ] && fail "newline .cwd, strict=$mode: binary ran: $(cat "$FAKE_LOG")" || pass "newline .cwd, strict=$mode: nothing read or recorded"
   fresh
   mkdir "$T/ex"; printf '%%PDF-1.4 a\n' > "$T/ex/report.pdf"; printf '%%PDF-1.4 b\n' > "$T/ex/report.pdf$nl"
-  printf '%s\t%s\n' "$(($(date +%s) + 200))" "$T/ex/report.pdf" > "$TMPDIR/cheapshot-allow"
+  printf '%s\t%s\n' "$(($(date +%s) + 200))" "$T/ex/report.pdf" > "$G/allow"
   o=$(input "$T/ex/report.pdf\\n" | CHEAPSHOT_STRICT=$mode run_hook 2>/dev/null); denied "absolute file_path ending in a newline, strict=$mode"
-  grep -qF "$T/ex/report.pdf" "$TMPDIR/cheapshot-allow" && pass "newline file_path, strict=$mode: the other file's entry is not used" || fail "newline file_path, strict=$mode: entry consumed"
+  grep -qF "$T/ex/report.pdf" "$G/allow" && pass "newline file_path, strict=$mode: the other file's entry is not used" || fail "newline file_path, strict=$mode: entry consumed"
   [ -s "$FAKE_LOG" ] && fail "newline file_path, strict=$mode: binary ran: $(cat "$FAKE_LOG")" || pass "newline file_path, strict=$mode: nothing read or recorded"
 done
 # A NUL (the shell drops it) and an image name are ambiguous too; a name the hook never reads is not.
