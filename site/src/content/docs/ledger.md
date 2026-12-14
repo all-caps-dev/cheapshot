@@ -184,10 +184,10 @@ alongside the flat totals, one object per mode with the same keys plus `mode`. T
 key is absent without the flag, so an existing parser sees no change. The rows
 always reconcile with the flat totals in the same payload.
 
-The binary writes only the modes `image`, `pdf`, `video` and `redact`. A mode it did
-not write (a hand-edited line) prints the way a session id does: control and format
-characters as `?`, and quoted when it reads `TOTAL` or holds a non-ASCII character, so
-it stays on its own row. The JSON `mode` is verbatim.
+The binary writes only the modes `image`, `pdf`, `video` and `redact`, and those
+print bare. Any other mode (a hand-edited line) is printed in quotes, with control and
+format characters as `?`, so it stays on its own row and cannot pass for a real mode
+or the `TOTAL` row. The JSON `mode` is verbatim.
 
 `--by-mode` without `--ledger` is a usage error (exit 2).
 

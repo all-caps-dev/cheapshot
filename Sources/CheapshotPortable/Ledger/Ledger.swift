@@ -542,14 +542,22 @@ public struct Ledger {
         return quote ? "\"\(label)\"" : label
     }
 
-    /// The mode cell of the by-mode table (CHE-435). The binary writes only plain ASCII mode
-    /// names (image, pdf, video, redact), and those print bare as before. But `mode` is read back
-    /// from the ledger file as any string, so a line the binary did not write could carry a line
-    /// break, an escape sequence or a bidi override that splits or reorders the table, or the name
-    /// `TOTAL`, which would pass for the summary row. It gets the session cell's treatment:
-    /// ``sessionLabel(_:)`` on a non-nil value, so hidden characters become `?` and a reserved or
-    /// lookalike name is quoted. Display only: the JSON `mode` field stays verbatim.
-    static func modeLabel(_ mode: String) -> String { sessionLabel(mode) }
+    /// The modes the binary itself writes to the ledger (Pipeline's image and pdf, the video run,
+    /// `cheapshot redact`). Pass-through lines never reach a by-mode row. Keep in step with
+    /// `KNOWN_MODES` in mcp/src/server.ts.
+    static let knownModes: Set<String> = ["image", "pdf", "video", "redact"]
+
+    /// The mode cell of the by-mode table (CHE-435). The modes the binary writes print bare as
+    /// before. But `mode` is read back from the ledger file as any string, so a line the binary
+    /// did not write could carry a line break, an escape sequence or a bidi override that splits
+    /// or reorders the table, a name the padding makes look like a real mode (`"image "`), or a
+    /// name that passes for the summary row (`TOTAL`, `TOTAL 1`). So every other mode is quoted,
+    /// with hidden characters shown as `?` by ``displayLabel(_:)``, the same rule as `modeLabel`
+    /// in mcp/src/server.ts (which JSON-quotes it). Display only: the JSON `mode` field stays
+    /// verbatim.
+    static func modeLabel(_ mode: String) -> String {
+        knownModes.contains(mode) ? mode : "\"\(displayLabel(mode))\""
+    }
 
     public func summaryTextBySession(_ s: LedgerSummary, _ sessions: [LedgerSessionSummary]) -> String {
         let labels = sessions.map { Ledger.sessionLabel($0.session) }

@@ -308,6 +308,90 @@ final class RedactCommandGapTests: XCTestCase {
         XCTAssertEqual(CLI.folderProblem(under), "cannot create \(under.path): \(file.path) is not a folder")
     }
 
+    /// folderProblem and symlinks (CHE-206). A symlink to a folder is fine, as publish opens it on
+    /// purpose (~/Dropbox is one). A symlink to a file is not a folder. A symlink that leads nowhere
+    /// (dangling, or a loop) is refused too, as is any path under one: the real run could not make
+    /// the folder there, so a dry run must not promise a write into it.
+    func testFolderProblemAndSymlinks() throws {
+        let real = tmp.appendingPathComponent("real")
+        try fm.createDirectory(at: real, withIntermediateDirectories: true)
+        let toFolder = tmp.appendingPathComponent("to-folder")
+        try fm.createSymbolicLink(atPath: toFolder.path, withDestinationPath: real.path)
+        XCTAssertNil(CLI.folderProblem(toFolder))
+        XCTAssertNil(CLI.folderProblem(toFolder.appendingPathComponent("new")))
+
+        let plain = try junk("plain")
+        let toFile = tmp.appendingPathComponent("to-file")
+        try fm.createSymbolicLink(atPath: toFile.path, withDestinationPath: plain.path)
+        XCTAssertEqual(CLI.folderProblem(toFile), "cannot create \(toFile.path): \(toFile.path) is not a folder")
+
+        let dangling = tmp.appendingPathComponent("dangling")
+        try fm.createSymbolicLink(atPath: dangling.path, withDestinationPath: tmp.appendingPathComponent("nowhere").path)
+        let loopA = tmp.appendingPathComponent("loop-a"), loopB = tmp.appendingPathComponent("loop-b")
+        try fm.createSymbolicLink(atPath: loopA.path, withDestinationPath: loopB.path)
+        try fm.createSymbolicLink(atPath: loopB.path, withDestinationPath: loopA.path)
+        for link in [dangling, loopA] {
+            XCTAssertEqual(CLI.folderProblem(link), "cannot create \(link.path): \(link.path) is a symlink that leads to no folder")
+            let under = link.appendingPathComponent("sub")
+            XCTAssertEqual(CLI.folderProblem(under), "cannot create \(under.path): \(link.path) is a symlink that leads to no folder")
+        }
+    }
+
+    /// A missing --out-dir with a name over the volume's 255-byte limit is a problem, not a folder
+    /// to make (CHE-206 review): mkdir would refuse it after the engine ran.
+    func testFolderProblemRefusesANameTooLong() {
+        let long = tmp.appendingPathComponent(String(repeating: "x", count: 300))
+        XCTAssertEqual(CLI.folderProblem(long), "cannot create \(long.path): \(long.path) is too long a name")
+        let under = long.appendingPathComponent("sub")
+        let problem = CLI.folderProblem(under) ?? ""
+        XCTAssertTrue(problem.hasPrefix("cannot create \(under.path): ") && problem.hasSuffix(" is too long a name"), problem)
+    }
+
+    /// An overlong name below a missing parent (Astra review of #331): stat says ENOENT there, not
+    /// ENAMETOOLONG, so the walk up must still hold each folder it would make to the name limit.
+    /// A dry run and a real run both fail it before the engine runs, and nothing is made.
+    func testFolderProblemRefusesANameTooLongUnderAMissingParent() async throws {
+        let parent = tmp.appendingPathComponent("missing")
+        let long = parent.appendingPathComponent(String(repeating: "y", count: 300))
+        for dir in [long, long.appendingPathComponent("sub")] {
+            XCTAssertEqual(CLI.folderProblem(dir), "cannot create \(dir.path): \(long.path) is too long a name")
+        }
+        XCTAssertNil(CLI.folderProblem(parent.appendingPathComponent(String(repeating: "y", count: 255))), "255 bytes is within the limit")
+
+        let input = try junk("in.png")
+        for dry in [true, false] {
+            let r = await run(["redact", "--json", "--no-ledger", "--out-dir", long.path] + (dry ? ["--dry-run"] : []) + [input.path])
+            let row = try row(r, input)
+            XCTAssertEqual(row["status"] as? String, "failed", "dry \(dry): \(row)")
+            XCTAssertEqual(row["reason"] as? String, "write", "dry \(dry): \(row)")
+        }
+        XCTAssertFalse(fm.fileExists(atPath: parent.path), "the missing parent is never made")
+    }
+
+    /// The dry run and the real run fail one --out-dir the same way (CHE-206): a regular file, a
+    /// symlink to one, and a symlink that leads nowhere are each failed/write with one message,
+    /// before the engine runs (so the junk input is never read), and nothing is made on disk.
+    func testDryRunAndRealRunRefuseABadOutDirAlike() async throws {
+        let input = try junk("in.png")
+        let plain = try junk("plain")
+        let toFile = tmp.appendingPathComponent("to-file")
+        try fm.createSymbolicLink(atPath: toFile.path, withDestinationPath: plain.path)
+        let dangling = tmp.appendingPathComponent("dangling")
+        try fm.createSymbolicLink(atPath: dangling.path, withDestinationPath: tmp.appendingPathComponent("nowhere").path)
+        for dir in [plain, toFile, dangling, dangling.appendingPathComponent("sub")] {
+            var messages: [String] = []
+            for dry in [true, false] {
+                let r = await run(["redact", "--json", "--no-ledger", "--out-dir", dir.path] + (dry ? ["--dry-run"] : []) + [input.path])
+                let row = try row(r, input)
+                XCTAssertEqual(row["status"] as? String, "failed", "\(dir.lastPathComponent) dry \(dry): \(row)")
+                XCTAssertEqual(row["reason"] as? String, "write", "\(dir.lastPathComponent) dry \(dry): \(row)")
+                messages.append(row["error"] as? String ?? "")
+            }
+            XCTAssertEqual(messages[0], messages[1], "one message for the dry run and the real run")
+        }
+        XCTAssertFalse(fm.fileExists(atPath: tmp.appendingPathComponent("nowhere").path), "nothing made behind the dangling link")
+    }
+
     /// folderProblem on a read-only folder: "permission denied" for the folder itself, "is not
     /// writable" for the ancestor a new folder would be made in. Root ignores permission bits.
     func testFolderProblemReadOnlySentences() throws {

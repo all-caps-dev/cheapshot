@@ -400,6 +400,44 @@ final class PromptPixelsTests: XCTestCase {
         assertNoAllowFile()
     }
 
+    /// CHE-802: a real PDF renamed to `shot.png` goes through the real masking path and is refused
+    /// by its bytes: `failed`, no masked copy, no ticket, no allow entry, and the masker never runs.
+    func testRealMaskingPathFailsARenamedPDFByContent() throws {
+        let shot = tmp.appendingPathComponent("shot.png")
+        var mediaBox = CGRect(x: 0, y: 0, width: 200, height: 100)
+        let data = NSMutableData()
+        guard let consumer = CGDataConsumer(data: data as CFMutableData),
+              let ctx = CGContext(consumer: consumer, mediaBox: &mediaBox, nil) else {
+            throw XCTSkip("Core Graphics could not make a PDF context")
+        }
+        ctx.beginPDFPage(nil)
+        ctx.setFillColor(CGColor(gray: 0, alpha: 1))
+        ctx.fill(CGRect(x: 10, y: 10, width: 50, height: 20))
+        ctx.endPDFPage()
+        ctx.closePDF()
+        try (data as Data).write(to: shot)
+
+        let saved = CLI.maskForFile
+        defer { CLI.maskForFile = saved }
+        var calls = 0
+        CLI.maskForFile = { image, _, _ in
+            calls += 1
+            return MaskResult(image: image, boxes: [], report: RedactionReport(), rounds: 1)
+        }
+        let box = OutputBox()
+        var deps = PromptPixels.Dependencies()
+        deps.warm = {}
+        let code = PromptPixels.run(cwd: tmp.path, tool: "Read", session: nil, io: io(stdin: "#pixels \(shot.path)", box: box), deps: deps)
+        XCTAssertEqual(code, 0, box.err)
+        XCTAssertEqual(calls, 0, "the masker never sees a PDF")
+        let imgs = try images(try json(box.out))
+        XCTAssertEqual(imgs.map { $0["status"] as? String }, ["failed"], box.err)
+        XCTAssertTrue(imgs[0]["masked"] is NSNull)
+        XCTAssertEqual(tickets(), [])
+        XCTAssertEqual(maskedCopies(), [])
+        assertNoAllowFile()
+    }
+
     /// Runs prompt-pixels through the real masker (`realMasker`), with `CLI.maskForFile` swapped
     /// so no Vision call runs, and returns the run plus the rule names of each redactor it got.
     func realMaskerRun(_ prompt: String, env: [String: String] = [:]) throws -> (run: Run, ruleNames: [Set<String>]) {

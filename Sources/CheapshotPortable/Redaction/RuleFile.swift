@@ -187,12 +187,20 @@ public enum RuleFile {
 
     // MARK: - helpers
 
-    /// File text for a warning, escaped to ASCII, so a newline, U+2028 or a C1 control in it
-    /// cannot split stderr into a line the file chose (CHE-486 review for keys; CHE-821 for rule,
-    /// preset and `disabled` names). Letters, digits and spaces come out unchanged; quotes and
-    /// backslashes are escaped too.
+    /// File text for a message, escaped to ASCII, so a newline, U+2028 or a C1 control in it
+    /// cannot split stderr into a line the file chose (CHE-486 review for keys; CHE-821 and CHE-834 for every
+    /// other message that quotes the file: rule, preset and `disabled` names, a decode error's key
+    /// path; with `--rules` the soft problems throw too). Letters, digits and
+    /// spaces come out unchanged; quotes and backslashes are escaped too.
     static func shown(_ text: String) -> String {
         text.unicodeScalars.map { $0.escaped(asASCII: true) }.joined()
+    }
+
+    /// A regex pattern for a message: printable ASCII (backslashes and quotes included) stays as
+    /// written, so `\d{3` reads as the file has it, and every other scalar is escaped as in
+    /// ``shown(_:)``, which keeps the message on one ASCII line (CHE-834).
+    static func shownPattern(_ pattern: String) -> String {
+        pattern.unicodeScalars.map { (0x20...0x7E).contains($0.value) ? String($0) : $0.escaped(asASCII: true) }.joined()
     }
 
     /// The object form's keys, in the order the docs list them.
@@ -214,14 +222,14 @@ public enum RuleFile {
             // `Rule.init` would replace a bad character with `_`; a file author is told instead.
             let name = e.name.uppercased()
             guard Rule.isPlainName(name) else {
-                throw LoadError(message: "rule name \"\(e.name)\" must be letters, digits, _ or - only")
+                throw LoadError(message: "rule name \"\(shown(e.name))\" must be letters, digits, _ or - only")
             }
             guard seen.insert(name).inserted else {
                 throw LoadError(message: "duplicate rule name \(name)")
             }
             let opts: NSRegularExpression.Options = (e.caseInsensitive ?? true) ? [.caseInsensitive] : []
             do { _ = try NSRegularExpression(pattern: e.pattern, options: opts) }
-            catch { throw LoadError(message: "rule \(name): invalid pattern \(e.pattern)") }
+            catch { throw LoadError(message: "rule \(name): invalid pattern \(shownPattern(e.pattern))") }
             if honourEnabled, e.enabled == false { continue }
             out.append(Rule(name: name, pattern: e.pattern, options: opts))
         }
@@ -232,7 +240,8 @@ public enum RuleFile {
     private static func describe(_ error: Error) -> String {
         guard let d = error as? DecodingError else { return error.localizedDescription }
         func path(_ c: DecodingError.Context) -> String {
-            let p = c.codingPath.map { $0.intValue.map { "[\($0)]" } ?? $0.stringValue }.joined(separator: ".")
+            // A key on the path can come from the file (a user preset's name), so it is escaped.
+            let p = c.codingPath.map { $0.intValue.map { "[\($0)]" } ?? shown($0.stringValue) }.joined(separator: ".")
             return p.isEmpty ? c.debugDescription : "\(p): \(c.debugDescription)"
         }
         switch d {
