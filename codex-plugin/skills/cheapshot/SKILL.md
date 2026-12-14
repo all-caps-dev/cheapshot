@@ -86,8 +86,10 @@ images with `cheapshot_ocr` instead.
    random strings (`0` to `Ø`, `l` to `I`); say what looks odd instead of guessing.
 7. For a folder of screenshots, call `cheapshot_ocr` once with all the paths. Do not view them
    one by one.
-8. An image pasted or attached in the chat is already in context. cheapshot cannot un-send it,
-   and neither the hook nor `view_image = false` sees it. Ask for a path instead.
+8. An image dragged, pasted or attached in the chat (Codex CLI, the ChatGPT app, Codex in T3
+   Code) is already in context and skipped cheapshot. cheapshot cannot un-send it, and neither
+   the hook nor `view_image = false` sees it. Running `cheapshot_ocr` on its saved copy does not
+   take the pixels back out. For a sensitive image, ask for the file path instead (CHE-878).
 
 ## Commands the user runs
 

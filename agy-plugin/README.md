@@ -9,9 +9,13 @@ of 20 pages or fewer, into redacted text before the pixels reach the model. An M
 - **Run live on agy 1.5.28 and 1.5.30 (macOS) only.** agy updates itself and its hook doc has
   changed between versions; `scripts/agy-schema-drift.sh` says when to re-check
   (`tests/SOURCE.md` has the live records).
-- **Pasted or dropped images bypass hooks.** An image pasted into the prompt (CLI, App or T3 Code)
-  reaches the model before any tool runs. Give the agent a file path instead.
-- **Browser subagent screenshots are not seen.** Only `read_file` (and `view_file`) are hooked.
+- **Dragged or pasted images skip cheapshot.** An image you drag or paste into the chat (the agy
+  terminal, the Antigravity app or a T3 Code Antigravity thread) goes to the model as-is, before
+  any tool runs. Calling `cheapshot_ocr` on the uploaded copy afterwards does not take the pixels
+  back out. For a sensitive image, give the agent the file path instead (CHE-878).
+- **The app's browser helper can send page pixels.** The Antigravity app's browser subagent
+  takes its own screenshots of a page, and no hook sees them. Only `read_file` (and `view_file`)
+  are hooked, so keep it off pages that show secrets.
 - **Never run `agy plugin import claude` or `agy plugin install ./plugin`.** Those convert the
   Claude Code plugin, whose hook reads Claude's input shape and lets every image through in agy.
   Install this folder, `./agy-plugin`, only.

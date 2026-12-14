@@ -14,9 +14,11 @@ These are the paths cheapshot does not catch. A tool only ever sees a path, so
 anything that arrives as an attachment is pixels by the time it reaches the
 model.
 
-- A screenshot pasted into the chat. Codex sends it as an image before any tool
-  runs, so give it a path instead, or run `cheapshot --clipboard --clipboard-out`
-  and paste the redacted text.
+- An image you drag or paste into the chat, in the Codex CLI, the ChatGPT app or
+  Codex in T3 Code. It goes to the model as-is and skips cheapshot, even when the
+  model then runs `cheapshot_ocr` on the saved copy (CHE-878). For a sensitive
+  image, give the agent the file path instead, or run
+  `cheapshot --clipboard --clipboard-out` and paste the redacted text.
 - `codex -i` (the `--image` flag), which attaches an image to a prompt the same
   way.
 - Drag and drop into the ChatGPT desktop app, or an image attached in the IDE
