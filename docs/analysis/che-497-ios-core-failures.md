@@ -201,7 +201,12 @@ Strictness: routing more names to the text reader only adds markup decode views 
 source pass still runs (`Pipeline.readText`, `Pipeline.swift:285-298`), so redaction can only
 widen. A set member whose bytes are not text still falls back to the image decoder in
 `read(path:)` (`Pipeline.swift:872-876`), as today, and a file that the system already types
-correctly is unaffected. No coverage check is removed. Do not add `svg` to this set unless that
+correctly is unaffected. One exception: that
+fallback catches only `ReadError.unreadableText` (`Pipeline.swift:873`). A set member over
+`textFileLimit` (50 MB) throws `ReadError.textTooLarge` before any decode
+(`Pipeline.swift:909-915`), and nothing catches it, so a renamed image over 50 MB is refused, not
+decoded as an image. Today only extensionless names and names the system types as an image reach the
+image decoder at that size, so the new set widens this refusal to the added names. No coverage check is removed. Do not add `svg` to this set unless that
 route change is intended: on macOS SVG conforms to `public.image` and reads through the image
 lane, so adding it to the text set would move it to the text reader.
 
@@ -221,6 +226,10 @@ Follow-up cards to file, in this order:
    `Sources/CheapshotCore/Redact/ImageMetadata.swift` (option 2).
 3. Failure 3 card: add the XML-family extension set in `Pipeline.markupFormat(ofName:)` and
    `Pipeline.kind(ofPath:)`. File: `Sources/CheapshotCore/Pipeline/Pipeline.swift`.
+   Proposed routing tests, next to `MarkupTextLeakTests.testXMLFamilyTypeIsDecodedToo`: each set
+   member routes to `.text` with the markup view; a set member holding image bytes still falls back to
+   the image decoder; and an oversized case, a set-member name (such as `.storyboard`) holding more
+   than `textFileLimit` bytes, expects `ReadError.textTooLarge` and no image decode.
 4. Failures 4 and 5 are already tracked by CHE-393 and are not fixed here:
    `OCRBandingTests.testPage1440x9640` (`Tests/CheapshotCoreTests/OCRBandingTests.swift:232`) and
    `OCRBandingTests.testMaskPage1440x9640` (`Tests/CheapshotCoreTests/OCRBandingTests.swift:338`),
