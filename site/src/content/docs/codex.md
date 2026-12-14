@@ -21,8 +21,7 @@ model.
   `cheapshot --clipboard --clipboard-out` and paste the redacted text.
 - `codex -i` (the `--image` flag), which attaches an image to a prompt the same
   way.
-- Drag and drop into the ChatGPT desktop app, or an image attached in the IDE
-  extension, which arrives as pixels the same way.
+- An image attached in the IDE extension, which arrives as pixels the same way.
 - Image blocks returned by another MCP server. `view_image = false` turns off
   Codex's own image tool, not what other tools send back.
 - Codex cloud tasks and the ChatGPT app's regular (cloud) chat. They run on
