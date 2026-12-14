@@ -575,6 +575,7 @@ extension CLI {
     /// --out-dir exactly where the real run would (CHE-206).
     static func folderProblem(_ folder: URL) -> String? {
         var url = folder
+        var missing: [URL] = []   // the folders mkdir would make, innermost first
         while true {
             var st = stat()
             let found = stat(url.path, &st) == 0
@@ -593,6 +594,13 @@ extension CLI {
                 guard (st.st_mode & S_IFMT) == S_IFDIR else {
                     return "cannot create \(folder.path): \(url.path) is not a folder"
                 }
+                // Under a missing parent stat says ENOENT, not ENAMETOOLONG, for an overlong name,
+                // so every folder still to make is held to the existing folder's name limit here
+                // (Astra review of #331), outermost first, as mkdir would meet them.
+                let limit = pathconf(url.path, _PC_NAME_MAX)
+                if limit > 0, let long = missing.reversed().first(where: { $0.lastPathComponent.utf8.count > limit }) {
+                    return "cannot create \(folder.path): \(long.path) is too long a name"
+                }
                 // The folder itself, or the ancestor a new folder would be made in, must take new
                 // entries: write and search access, the same thing publish's temp file needs.
                 guard access(url.path, W_OK | X_OK) == 0 else {
@@ -601,6 +609,7 @@ extension CLI {
                 }
                 return nil
             }
+            missing.append(url)
             let up = url.deletingLastPathComponent()
             if up.path == url.path { return "cannot create \(folder.path)" }
             url = up

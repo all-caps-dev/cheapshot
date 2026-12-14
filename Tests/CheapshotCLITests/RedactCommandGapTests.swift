@@ -347,6 +347,27 @@ final class RedactCommandGapTests: XCTestCase {
         XCTAssertTrue(problem.hasPrefix("cannot create \(under.path): ") && problem.hasSuffix(" is too long a name"), problem)
     }
 
+    /// An overlong name below a missing parent (Astra review of #331): stat says ENOENT there, not
+    /// ENAMETOOLONG, so the walk up must still hold each folder it would make to the name limit.
+    /// A dry run and a real run both fail it before the engine runs, and nothing is made.
+    func testFolderProblemRefusesANameTooLongUnderAMissingParent() async throws {
+        let parent = tmp.appendingPathComponent("missing")
+        let long = parent.appendingPathComponent(String(repeating: "y", count: 300))
+        for dir in [long, long.appendingPathComponent("sub")] {
+            XCTAssertEqual(CLI.folderProblem(dir), "cannot create \(dir.path): \(long.path) is too long a name")
+        }
+        XCTAssertNil(CLI.folderProblem(parent.appendingPathComponent(String(repeating: "y", count: 255))), "255 bytes is within the limit")
+
+        let input = try junk("in.png")
+        for dry in [true, false] {
+            let r = await run(["redact", "--json", "--no-ledger", "--out-dir", long.path] + (dry ? ["--dry-run"] : []) + [input.path])
+            let row = try row(r, input)
+            XCTAssertEqual(row["status"] as? String, "failed", "dry \(dry): \(row)")
+            XCTAssertEqual(row["reason"] as? String, "write", "dry \(dry): \(row)")
+        }
+        XCTAssertFalse(fm.fileExists(atPath: parent.path), "the missing parent is never made")
+    }
+
     /// The dry run and the real run fail one --out-dir the same way (CHE-206): a regular file, a
     /// symlink to one, and a symlink that leads nowhere are each failed/write with one message,
     /// before the engine runs (so the junk input is never read), and nothing is made on disk.
