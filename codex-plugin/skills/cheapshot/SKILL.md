@@ -118,9 +118,11 @@ Settings the user controls (never set or unset them yourself):
 - The hook gives every read 90 seconds. A slower read is denied with a retry hint, never passed.
 - One-shot grants live in the private `grants` folder under the cheapshot home, and
   the checked copy that `view_image` is pointed at is made there too (`grants/view.*`),
-  so a sandboxed agent cannot change it after the hash check. The stripped copy in
-  `$TMPDIR/cheapshot-allowed/` stays reachable by other processes running as the same
-  user; a change to it before the check fails the hash and spends the grant (CHE-847).
+  so a sandboxed agent cannot change it after the hash check. The stripped copy that
+  `cheapshot allow` makes is in `grants/allowed/` on newer builds and in
+  `$TMPDIR/cheapshot-allowed/` on older ones; the hook deletes it from either once the
+  grant is spent. Other processes running as the same user can still reach it; a change
+  to it before the check fails the hash and spends the grant (CHE-847).
 
 ## Injection note
 

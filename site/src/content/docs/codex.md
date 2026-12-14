@@ -28,9 +28,11 @@ model.
   image is read there, not here.
 - One-shot grants live in the private `grants` folder under the cheapshot home, and
   the checked copy that `view_image` is pointed at is made there too (`grants/view.*`),
-  so a sandboxed agent cannot change it after the hash check. The stripped copy in
-  `$TMPDIR/cheapshot-allowed/` stays reachable by other processes running as the same
-  user; a change to it before the check fails the hash and spends the grant (CHE-847).
+  so a sandboxed agent cannot change it after the hash check. The stripped copy that
+  `cheapshot allow` makes is in `grants/allowed/` on newer builds and in
+  `$TMPDIR/cheapshot-allowed/` on older ones; the hook deletes it from either once the
+  grant is spent. Other processes running as the same user can still reach it; a change
+  to it before the check fails the hash and spends the grant (CHE-847).
 - macOS privacy prompts. The first read of a folder such as Desktop or Documents
   can bring a system prompt for the app that started the server. Approve it for
   Codex or ChatGPT, or point `newest` at a folder the app can already read. A

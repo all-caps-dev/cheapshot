@@ -608,13 +608,31 @@ if [ "$locked" = 1 ] && [ -f "$allow" ] && [ ! -L "$allow" ] && keep=$(mktemp "$
   spent_copies=""
   fresh=""
   tab=$(printf '\t')
-  # Delete an allow copy whose entry is used up or expired. Only a file inside our own
-  # cheapshot-allowed folder, so a forged entry cannot point this at anything else.
+  # Delete an allow copy whose entry is used up or expired. Only a file directly in one of the two
+  # folders `cheapshot allow` writes copies to, so a forged entry cannot point this at anything else:
+  # "$grants/allowed" beside the allow file (cheapshot builds with PR #327, CHE-798: the allow file is
+  # shared by every TMPDIR, so the copy must be findable from any of them), or this TMPDIR's
+  # cheapshot-allowed folder (older builds). The grants copy root is compared by its physical path
+  # (cd then pwd -P), not as text, since CHEAPSHOT_HOME may be spelled with "//" or "/./"; only a
+  # regular file, not a symlink, and only while the root is a plain folder, not a symlink.
+  copy_root=""
+  if [ -d "$grants/allowed" ] && [ ! -L "$grants/allowed" ]; then
+    copy_root=$(cd "$grants/allowed" 2>/dev/null && pwd -P) || copy_root=""
+  fi
   drop_copy() {
     parent="${1%/*}"
     case "$parent" in "${tmp%/}/cheapshot-allowed"|"/private${tmp%/}/cheapshot-allowed")
-      [ ! -L "$parent" ] && [ -f "$1" ] && [ ! -L "$1" ] && rm -f "$1" ;;
+      [ ! -L "$parent" ] && [ -f "$1" ] && [ ! -L "$1" ] && rm -f "$1"
+      return 0 ;;
     esac
+    [ -n "$copy_root" ] || return 0
+    case "$1" in /*/?*) ;; *) return 0 ;; esac
+    dc_name=${1##*/}
+    case "$dc_name" in .|..) return 0 ;; esac
+    dc_dir=$(cd "$parent" 2>/dev/null && pwd -P) || return 0
+    [ "$dc_dir" = "$copy_root" ] || return 0
+    [ -f "$copy_root/$dc_name" ] && [ ! -L "$copy_root/$dc_name" ] && rm -f "$copy_root/$dc_name"
+    return 0
   }
   case "$npath" in /private/*) nalt="${npath#/private}" ;; *) nalt="/private$npath" ;; esac
   matches_path() { [ "$1" = "$path" ] || [ "$1" = "$rpath" ] || [ "$1" = "$alt" ] || [ "$1" = "$npath" ] || [ "$1" = "$nalt" ]; }

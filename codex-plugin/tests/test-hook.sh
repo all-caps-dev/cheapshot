@@ -407,6 +407,25 @@ case "$(reason)" in "line 00000"*"line 05999 of a long screenshot text${nl:-
 # 15. The allowlist. Only hashed entries are honoured; a hit answers allow with updatedInput
 # pointing at a fresh private copy.
 now=$(date +%s)
+# 15a0. A newer `cheapshot allow` (PR #327) keeps the stripped copy in <grants>/allowed: the hook
+# serves it and deletes it once spent; a copy in a folder under that root, or a symlink, is left.
+fresh
+mkdir -m 700 "$G/allowed" "$G/allowed/sub"
+printf 'stripped pixels' > "$G/allowed/shot.png"
+printf 'keep' > "$G/allowed/sub/nested.png"
+printf '%s\t%s\t%s\t%s\n' "$((now + 200))" /tmp/shot.png "$(sha "$G/allowed/shot.png")" "$G/allowed/shot.png" > "$G/allow"
+input /tmp/shot.png > "$TMPDIR/in"; run
+[ "$(dec)" = allow ] && pass "grants copy allow: allowed" || fail "grants copy allow: $o"
+[ ! -e "$G/allowed/shot.png" ] && pass "grants copy allow: copy deleted" || fail "grants copy allow: copy left"
+printf 'keep' > "$TMPDIR/target.png"; ln -s "$TMPDIR/target.png" "$G/allowed/link.png"
+{ printf '%s\t%s\t%s\t%s\n' "$((now - 10))" /tmp/a.png "$(sha "$G/allowed/sub/nested.png")" "$G/allowed/sub/nested.png"
+  printf '%s\t%s\t%s\t%s\n' "$((now - 10))" /tmp/b.png "$(sha "$TMPDIR/target.png")" "$G/allowed/link.png"
+  printf '%s\t%s\t%s\t%s\n' "$((now - 10))" /tmp/c.png "$(sha "$TMPDIR/target.png")" "$G//allowed/./sub/../gone.png"; } > "$G/allow"
+printf 'x' > "$G/allowed/gone.png"
+input /tmp/shot.png > "$TMPDIR/in"; run
+[ -f "$G/allowed/sub/nested.png" ] && pass "grants copy: nested file left" || fail "grants copy: nested file deleted"
+[ -L "$G/allowed/link.png" ] && [ -f "$TMPDIR/target.png" ] && pass "grants copy: symlink and its target left" || fail "grants copy: symlink followed"
+[ ! -e "$G/allowed/gone.png" ] && pass "grants copy: odd spelling of the root still matched" || fail "grants copy: odd spelling missed"
 # 15a. An image allow (four fields: the stripped copy in cheapshot-allowed and its hash).
 fresh
 mkdir -m 700 "$TMPDIR/cheapshot-allowed"
