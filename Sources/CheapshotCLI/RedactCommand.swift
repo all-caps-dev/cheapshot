@@ -571,13 +571,35 @@ extension CLI {
 
     /// Why copies cannot go into `folder`, or nil when they can: it is a folder, or it does not
     /// exist and its nearest existing ancestor is a folder this user can write into. Makes nothing.
+    /// The dry run and the real run both ask this before the engine runs, so a dry run fails an
+    /// --out-dir exactly where the real run would (CHE-206).
     static func folderProblem(_ folder: URL) -> String? {
         var url = folder
+        var missing: [URL] = []   // the folders mkdir would make, innermost first
         while true {
             var st = stat()
-            if stat(url.path, &st) == 0 {   // follows symlinks: a symlinked folder is fine
+            let found = stat(url.path, &st) == 0
+            let err = errno
+            if !found, lstat(url.path, &st) == 0 {
+                // Something has the name but stat cannot follow it: a symlink to nothing, or a loop.
+                // The real run's mkdir would stop on it, so it is not a missing folder to make.
+                return "cannot create \(folder.path): \(url.path) is a symlink that leads to no folder"
+            }
+            if !found, err == ENAMETOOLONG {
+                // A name over the volume's limit is not missing: mkdir would fail on it after the
+                // engine ran, so the dry run must not walk up past it and promise a write.
+                return "cannot create \(folder.path): \(url.path) is too long a name"
+            }
+            if found {   // follows symlinks: a symlinked folder is fine
                 guard (st.st_mode & S_IFMT) == S_IFDIR else {
                     return "cannot create \(folder.path): \(url.path) is not a folder"
+                }
+                // Under a missing parent stat says ENOENT, not ENAMETOOLONG, for an overlong name,
+                // so every folder still to make is held to the existing folder's name limit here
+                // (Astra review of #331), outermost first, as mkdir would meet them.
+                let limit = pathconf(url.path, _PC_NAME_MAX)
+                if limit > 0, let long = missing.reversed().first(where: { $0.lastPathComponent.utf8.count > limit }) {
+                    return "cannot create \(folder.path): \(long.path) is too long a name"
                 }
                 // The folder itself, or the ancestor a new folder would be made in, must take new
                 // entries: write and search access, the same thing publish's temp file needs.
@@ -587,6 +609,7 @@ extension CLI {
                 }
                 return nil
             }
+            missing.append(url)
             let up = url.deletingLastPathComponent()
             if up.path == url.path { return "cannot create \(folder.path)" }
             url = up

@@ -39,6 +39,35 @@ public enum ImageLoader {
         return (image, CGImageSourceGetCount(src))
     }
 
+    /// What ``decodeFileRefusingPDF(path:)`` found in a file.
+    public enum FileDecode {
+        /// The upright first image and the file's frame (page) count, as ``decodeFile(path:)``.
+        case image(CGImage, frames: Int)
+        /// ImageIO typed the bytes as a PDF (com.adobe.pdf); nothing was decoded.
+        case pdf
+        /// ImageIO could not open, type or decode the file.
+        case unreadable
+    }
+
+    /// ``decodeFile(path:)`` for `cheapshot mask` (CHE-802): refuses a PDF by its bytes, whatever
+    /// its name says. ImageIO sniffs the contents, so a PDF renamed to `shot.png`, hardlinked under
+    /// an image name, or reached through a link to an extensionless file is `.pdf` here. The type
+    /// is read from the same CGImageSource that is decoded, not from a second open of the path.
+    /// ImageIO may read the file lazily, so this does not promise both steps saw the same bytes; a
+    /// swap in between leaves no image or the image that was decoded, and either is safe to mask
+    /// or refuse. Known limit: ImageIO types a PDF only when
+    /// its `%PDF-` header is at the start; one with bytes in front is typed nil and comes back
+    /// `.unreadable` (no image), so it is still refused, as "cannot read image".
+    public static func decodeFileRefusingPDF(path: String) -> FileDecode {
+        guard let src = source(path: path) else { return .unreadable }
+        if CGImageSourceGetType(src).map({ $0 as String }) == pdfTypeIdentifier { return .pdf }
+        guard let image = decode(src) else { return .unreadable }
+        return .image(image, frames: CGImageSourceGetCount(src))
+    }
+
+    /// The uniform type ImageIO reports for a PDF.
+    static let pdfTypeIdentifier = "com.adobe.pdf"
+
     /// Same as ``pixelSize(path:)`` for an image held in memory.
     public static func pixelSize(data: Data) -> (width: Int, height: Int)? {
         CGImageSourceCreateWithData(data as CFData, nil).flatMap(orientedSize)

@@ -94,6 +94,64 @@ final class RuleFileLoadTests: XCTestCase {
         XCTAssertTrue(warnings[0].contains(#"x\ncheapshot: rule y\u{2028}z"#), warnings[0])
     }
 
+    /// CHE-834: the hard errors that throw quote file text too (a custom rule's name, its pattern,
+    /// and the key path of a decode error, which can hold a user preset's name). Each comes out
+    /// escaped to ASCII on one line, so a newline, U+2028 or U+0085 in the file cannot add a
+    /// forged `cheapshot: ` line to stderr. Both strictness levels throw these.
+    func testEveryHardErrorIsOneLine() throws {
+        let files: [(String, String, String)] = [
+            ("name.json", #"{"version": 2, "rules": [{"name": "a\ncheapshot: x", "pattern": "a"}]}"#,
+             #"rule name "a\ncheapshot: x""#),
+            ("name2028.json", #"{"version": 2, "rules": [{"name": "a\u2028b\u0085c", "pattern": "a"}]}"#,
+             #"rule name "a\u{2028}b\u{0085}c""#),
+            ("pattern.json", #"{"version": 2, "rules": [{"name": "ok", "pattern": "(\ncheapshot: y\u2028\u0085"}]}"#,
+             #"rule OK: invalid pattern (\ncheapshot: y\u{2028}\u{0085}"#),
+            // Printable ASCII in a pattern, backslashes and quotes included, is shown as written.
+            ("ascii.json", #"{"version": 2, "rules": [{"name": "ok", "pattern": "\\d{3\"'("}]}"#,
+             #"rule OK: invalid pattern \d{3"'("#),
+            ("path.json", #"{"version": 2, "presets": {"p\ncheapshot: z\u2028\u0085": {"disabled": 3}}}"#,
+             #"presets.p\ncheapshot: z\u{2028}\u{0085}.disabled"#),
+        ]
+        for (name, body, expected) in files {
+            let url = try write(name, body)
+            for strict in [true, false] {
+                XCTAssertThrowsError(try RuleFile.loadContents(url, strict: strict) { _ in }) { error in
+                    let text = "\(error)"
+                    XCTAssertFalse(text.contains("\n") || text.contains("\u{2028}") || text.contains("\u{85}"),
+                                   "\(name) strict=\(strict): \(text)")
+                    XCTAssertTrue(text.contains(expected), "\(name) strict=\(strict): \(text)")
+                }
+            }
+        }
+    }
+
+    /// CHE-834: the soft problems quote file text too (the `preset` value, a `disabled` item, a user
+    /// preset's name). A named file throws them and the default file warns them; both come out on
+    /// one ASCII line, so a newline, U+2028 or U+0085 cannot forge a `cheapshot: ` line.
+    func testEverySoftProblemIsOneLine() throws {
+        let files: [(String, String, String)] = [
+            ("preset.json", #"{"version": 2, "preset": "x\ncheapshot: forged\u2028\u0085"}"#,
+             #"unknown preset "x\ncheapshot: forged\u{2028}\u{0085}""#),
+            ("disabled.json", #"{"version": 2, "disabled": ["a\ncheapshot: x\u2028"]}"#,
+             #"disabled: "a\ncheapshot: x\u{2028}""#),
+            ("twice.json", #"{"version": 2, "presets": {"A\ncheapshot: x": {}, "a\ncheapshot: x": {}}}"#,
+             #"is defined twice"#),
+            ("context.json", #"{"version": 2, "presets": {"p\ncheapshot: x\u0085": {"disabled": ["NOPE"]}}}"#,
+             #"preset p\ncheapshot: x\u{0085}: "NOPE""#),
+        ]
+        for (name, body, expected) in files {
+            let url = try write(name, body)
+            var warnings: [String] = []
+            _ = try RuleFile.loadContents(url, strict: false) { warnings.append($0) }
+            var texts = warnings
+            XCTAssertThrowsError(try RuleFile.loadContents(url, strict: true) { _ in }) { texts.append("\($0)") }
+            for text in texts {
+                XCTAssertFalse(text.contains("\n") || text.contains("\u{2028}") || text.contains("\u{85}"), "\(name): \(text)")
+            }
+            XCTAssertTrue(texts.count == 2 && texts.allSatisfy { $0.contains(expected) }, "\(name): \(texts)")
+        }
+    }
+
     /// CHE-821: every other soft warning that quotes file text (a `disabled` item, a user preset's
     /// name and items, the `preset` value) escapes it to ASCII as the key warning does, so a line
     /// break, U+2028 or a C1 control in the file cannot split stderr.
