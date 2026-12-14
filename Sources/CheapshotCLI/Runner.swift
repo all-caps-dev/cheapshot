@@ -773,15 +773,19 @@ public enum CLI {
         guard FileManager.default.fileExists(atPath: path) else { return .failure(MaskFailure(message: "no such file \(path)")) }
         // A link is typed by what it points at (CHE-253's rule, shared with the read path), so
         // `shot.png -> doc.pdf` is a PDF; the path's own `.pdf` name is refused too.
+        let notPDF = MaskFailure(message: "mask works on images, not PDFs: \(path)")
         guard (path as NSString).pathExtension.lowercased() != "pdf", Pipeline.kind(ofPath: path) != .pdf else {
-            return .failure(MaskFailure(message: "mask works on images, not PDFs: \(path)"))
+            return .failure(notPDF)
         }
         do {
-            // The read path's decode (CHE-65), so mask reads the pixels a plain read would.
-            guard let image = ImageLoader.decodeFile(path: path)?.image else {
-                return .failure(MaskFailure(message: "cannot read image \(path)"))
+            // The read path's decode (CHE-65), so mask reads the pixels a plain read would. A PDF
+            // with no `.pdf` name anywhere (renamed, hardlinked, or a link to an extensionless
+            // file) is refused by its bytes, from the image source the decode uses (CHE-802).
+            switch ImageLoader.decodeFileRefusingPDF(path: path) {
+            case .pdf: return .failure(notPDF)
+            case .unreadable: return .failure(MaskFailure(message: "cannot read image \(path)"))
+            case .image(let image, _): return .success(try maskForFile(image, redactor, minConfidence))
             }
-            return .success(try maskForFile(image, redactor, minConfidence))
         } catch { return .failure(MaskFailure(message: "\(error)")) }
     }
 

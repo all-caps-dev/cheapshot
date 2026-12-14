@@ -207,10 +207,10 @@ final class ImageLoaderTests: XCTestCase {
     }
 
     func testDecodeFileRefusesARealPDFUnderAnImageName() throws {
-        // `mask`'s PDF guard reads names only, so a PDF with no `.pdf` name anywhere (renamed,
-        // hardlinked, or behind a link to an extensionless file) reaches decodeFile. ImageIO types
-        // it as com.adobe.pdf and returns no image, so mask fails closed. This pins that backstop
-        // with a real one-page PDF; if a later macOS starts rendering page 1, this fails first.
+        // `mask` refuses a PDF with no `.pdf` name anywhere by its bytes (CHE-802,
+        // decodeFileRefusingPDF below). decodeFile itself also returns no image for one: ImageIO
+        // types it as com.adobe.pdf and does not render it. This pins that backstop behind the
+        // byte check with a real one-page PDF; if a later macOS starts rendering page 1, this fails first.
         let pdf = try PDFFixtures.cardPage(in: tmp).data
         // A real, renderable PDF, so a nil below is ImageIO refusing it, not a broken fixture.
         let doc = try XCTUnwrap(CGDataProvider(data: pdf as CFData).flatMap(CGPDFDocument.init))
@@ -219,6 +219,41 @@ final class ImageLoaderTests: XCTestCase {
             let url = tmp.appendingPathComponent(name)
             try pdf.write(to: url)
             XCTAssertNil(ImageLoader.decodeFile(path: url.path), "\(name): a real PDF decoded as an image")
+        }
+    }
+    #endif
+
+    // MARK: - decodeFileRefusingPDF (CHE-802)
+
+    #if os(macOS)
+    func testDecodeFileRefusingPDFTypesByBytesNotName() throws {
+        // A real one-page PDF under image names and no name: ImageIO types it by its bytes.
+        let pdf = try PDFFixtures.cardPage(in: tmp).data
+        for name in ["shot.png", "shot"] {
+            let url = tmp.appendingPathComponent(name)
+            try pdf.write(to: url)
+            guard case .pdf = ImageLoader.decodeFileRefusingPDF(path: url.path) else {
+                return XCTFail("\(name): a real PDF was not typed as a PDF")
+            }
+        }
+
+        // A real PNG named .pdf decodes as an image: the name guard is the caller's job.
+        let png = tmp.appendingPathComponent("named.pdf")
+        let dest = try XCTUnwrap(CGImageDestinationCreateWithURL(png as CFURL, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, try storedImage(), nil)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+        guard case .image(let image, let frames) = ImageLoader.decodeFileRefusingPDF(path: png.path) else {
+            return XCTFail("a real PNG did not decode")
+        }
+        XCTAssertEqual(image.width, Self.width)
+        XCTAssertEqual(frames, 1)
+
+        // Text bytes and a missing file are unreadable, not PDFs.
+        let text = tmp.appendingPathComponent("notes.png")
+        try Data("not an image\n".utf8).write(to: text)
+        guard case .unreadable = ImageLoader.decodeFileRefusingPDF(path: text.path) else { return XCTFail("text bytes") }
+        guard case .unreadable = ImageLoader.decodeFileRefusingPDF(path: tmp.appendingPathComponent("missing.png").path) else {
+            return XCTFail("missing file")
         }
     }
     #endif
