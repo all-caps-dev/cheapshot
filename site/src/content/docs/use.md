@@ -276,6 +276,9 @@ the rules file's preset or switches say. It does not take PDFs.
 - Mask refuses to run when `$TMPDIR/cheapshot-masked/` is a symlink, not a
   folder, owned by another user, or not mode 0700. The error gives the `chmod`
   that fixes it.
+- Mask and allow refuse to add an entry when the grants folder
+  (`grants/` in the cheapshot folder, where the entries live) fails the same
+  checks, and write nothing anywhere else.
 - Mask refuses to write a copy or add an allow entry when a screenshot-like
   image, or one OCR had to retry, reads blank with nothing to
   paint, when the read is `thin`, when the full read of the original or a

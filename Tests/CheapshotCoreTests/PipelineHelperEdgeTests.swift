@@ -34,4 +34,23 @@ final class PipelineHelperEdgeTests: XCTestCase {
         XCTAssertTrue(Pipeline.overlapsHalf(CGRect(x: 0, y: 0, width: 5, height: 10),
                                             CGRect(x: 0, y: 0, width: 10, height: 10)))
     }
+
+    // Astra review of CHE-483: a default rules file whose names print the same once put in the
+    // placeholder shape (`my-rule`, `MY_RULE`) loaded before CHE-483. The default file only
+    // warns when it cannot load, so a refusal there dropped every custom mask, even under
+    // --all-rules. Both masks must still apply. The values are custom-only: no built-in takes them.
+    func testDefaultRulesFileWithNamesThatPrintAlikeKeepsEveryCustomMask() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("rules.json")
+        try #"[{"name":"my-rule","pattern":"zqalpha\\d+"},{"name":"MY_RULE","pattern":"zqbeta\\d+"}]"#
+            .write(to: file, atomically: true, encoding: .utf8)
+        var warnings: [String] = []
+        let selection = try Pipeline.ruleSelection(rules: .init(url: file, named: false), policy: .allRules) { warnings.append($0) }
+        XCTAssertEqual(selection.customRules.map(\.name), ["MY_RULE_2", "MY_RULE"])
+        XCTAssertFalse(warnings.contains { $0.contains("ignoring") }, "\(warnings)")
+        XCTAssertEqual(Redactor(selection: selection).redact("id zqalpha77 and zqbeta88").text,
+                       "id [MY_RULE_2] and [MY_RULE]")
+    }
 }

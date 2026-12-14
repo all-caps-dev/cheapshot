@@ -414,15 +414,17 @@ public enum Pipeline {
         let checked = try OCR.recognizeLayoutChecked(image: image, minConfidence: minConfidence, banded: true, budget: budget)
         var rendered = checked.lines
         var mainEmitted: [RenderedLine]? = nil
-        var (text, report) = redactRows(rendered, alternates: checked.alternates, with: redaction)
+        let bandedReadings = redactRowsReadings(rendered, alternates: checked.alternates, with: redaction)
+        var (text, report) = bandedReadings.crossed
         // CHE-133 text path guard: a line the bands added can sit between two lines a cross-line
         // rule matched on main's unbanded page and break the match. So on a banded image, main's
         // page is read and redacted too, and main's output is emitted instead when the banded
-        // output may show what main's hid (`bandsShow`).
+        // output may show what main's hid (`bandsShow`). The guard compares both pages without
+        // the CHE-864 crossing pass (`guardFlip`), and the page it picks is printed with it.
         if redaction.isRedacting, !Bands.plan(height: image.height).isEmpty {
             let main = try OCR.recognizeLayout(image: image, minConfidence: minConfidence, banded: false, budget: budget)
-            if let flip = guardFlip(main: main, alternates: checked.alternates, banded: rendered, bandedRedacted: text,
-                                    redaction: redaction) {
+            if let flip = guardFlip(main: main, alternates: checked.alternates, banded: rendered,
+                                    bandedRedacted: bandedReadings.plain.text, redaction: redaction) {
                 rendered = main
                 mainEmitted = main
                 (text, report) = flip
@@ -452,11 +454,18 @@ public enum Pipeline {
     /// The CHE-133 guard's decision: main's redacted page when it must be emitted in place of the
     /// banded one, else nil. The alternates share main's pixel space, so main's page gets the same
     /// extra hiding: a flip never drops what the alternates pass hid (PR #294 bot review).
+    ///
+    /// CHE-864: the decision is taken on both pages without the crossing pass, so
+    /// `bandedRedacted` is the banded page's `plain` reading (`redactRowsReadings`) and main's
+    /// page is compared the same way; it is the decision from before CHE-864. The page returned
+    /// is main's with the crossing pass, which only adds tokens to it. Deciding on the crossing
+    /// output instead could flip to main's page on a value only that pass hid, and print a row
+    /// main's page shows bare that the banded page hid.
     static func guardFlip(main: [RenderedLine], alternates: [OCRLine], banded: [RenderedLine], bandedRedacted: String,
                           redaction: Redaction) -> (text: String, report: RedactionReport)? {
-        let mainRedacted = redactRows(main, alternates: alternates, with: redaction)
-        return bandsShow(main: main, mainRedacted: mainRedacted.text, banded: banded, bandedRedacted: bandedRedacted,
-                         redaction: redaction) ? mainRedacted : nil
+        let mainRedacted = redactRowsReadings(main, alternates: alternates, with: redaction)
+        return bandsShow(main: main, mainRedacted: mainRedacted.plain.text, banded: banded, bandedRedacted: bandedRedacted,
+                         redaction: redaction) ? mainRedacted.crossed : nil
     }
 
     static func bandsShow(main: [RenderedLine], mainRedacted: String, banded: [RenderedLine], bandedRedacted: String,
@@ -993,8 +1002,7 @@ public enum Pipeline {
         return CGImageSourceCreateWithDataProvider(provider, nil)
     }
 
-    /// UTF-16 when the bytes open with a mark and the rest is well-formed 16-bit units, otherwise
-    /// NUL-free UTF-8. Unmarked UTF-16 can otherwise look like UTF-8 with embedded NULs.
+    /// Decode marked UTF-16 or unmarked UTF-8. Both must be well-formed and free of NUL scalars.
     public static func decodeText(_ data: Data) -> String? {
         // A UTF-32LE mark (FF FE 00 00) opens with the UTF-16LE one; read as UTF-16 it would be
         // NUL-interleaved text that redaction patterns cannot match, so it is refused.
@@ -1015,7 +1023,10 @@ public enum Pipeline {
             var iterator = units.makeIterator()
             while true {
                 switch parser.parseScalar(from: &iterator) {
-                case .valid(let encoded): scalars.append(Unicode.UTF16.decode(encoded))
+                case .valid(let encoded):
+                    let scalar = Unicode.UTF16.decode(encoded)
+                    guard scalar.value != 0 else { return nil }
+                    scalars.append(scalar)
                 case .emptyInput: return String(scalars)
                 case .error: return nil
                 }

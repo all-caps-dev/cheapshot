@@ -183,13 +183,14 @@ final class StripMetadataTests: XCTestCase {
         let src = try makePhoto("IMG_0001.jpg", type: .jpeg, orientation: 6)
         let r = await run(["allow", src.path], interactive: true)
         XCTAssertEqual(r.code, 0, r.err)
-        let entry = try String(contentsOf: tmp.appendingPathComponent("cheapshot-allow"), encoding: .utf8)
+        let entry = try String(contentsOf: tmp.appendingPathComponent("grants/allow"), encoding: .utf8)
         let f = try XCTUnwrap(entry.split(separator: "\n").last).split(separator: "\t").map(String.init)
         XCTAssertEqual(f.count, 4, entry)
         // Field 2 is the original (what the agent will Read), field 4 the copy it gets instead.
         XCTAssertEqual(f[1], CLI.absolutePath(src.path))
         let copy = URL(fileURLWithPath: f[3])
-        XCTAssertTrue(copy.path.contains("/cheapshot-allowed/"), copy.path)
+        // PR #327 Astra review: the copy sits in <home>/grants/allowed, never under $TMPDIR.
+        XCTAssertEqual(copy.deletingLastPathComponent().path, tmp.appendingPathComponent("grants/allowed").path)
         XCTAssertTrue(copy.path.hasSuffix(".png"))
         XCTAssertNotEqual(copy.path, src.path)
         // Field 3 is the copy's SHA-256, so the hook can tell a swapped copy apart.
@@ -216,7 +217,7 @@ final class StripMetadataTests: XCTestCase {
             let src = try makePhoto(name, type: type)
             let r = await run(["allow", src.path], interactive: true)
             XCTAssertEqual(r.code, 0, "\(name): \(r.err)")
-            let entry = try String(contentsOf: tmp.appendingPathComponent("cheapshot-allow"), encoding: .utf8)
+            let entry = try String(contentsOf: tmp.appendingPathComponent("grants/allow"), encoding: .utf8)
             let f = try XCTUnwrap(entry.split(separator: "\n").last).split(separator: "\t").map(String.init)
             XCTAssertEqual(f.count, 4, "\(name): \(entry)")
             XCTAssertEqual(f[1], CLI.absolutePath(src.path))
@@ -280,14 +281,18 @@ final class StripMetadataTests: XCTestCase {
     /// copy from an earlier allow is swept, and a folder that is not private is refused.
     func testAllowCopyIsPrivateAndStaleCopiesAreSwept() async throws {
         let src = try makePhoto("p.png", type: .png)
-        let dir = tmp.appendingPathComponent("cheapshot-allowed")
+        // PR #327 Astra review: the copy folder is <home>/grants/allowed; the grants folder is made
+        // first, as the writer makes it (mode 700).
+        let grants = tmp.appendingPathComponent("grants")
+        try FileManager.default.createDirectory(at: grants, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let dir = grants.appendingPathComponent("allowed")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         let stale = dir.appendingPathComponent("old-allowed.png")
         try Data("old".utf8).write(to: stale)
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3600)], ofItemAtPath: stale.path)
         let r = await run(["allow", src.path], interactive: true)
         XCTAssertEqual(r.code, 0, r.err)
-        let entry = try String(contentsOf: tmp.appendingPathComponent("cheapshot-allow"), encoding: .utf8)
+        let entry = try String(contentsOf: tmp.appendingPathComponent("grants/allow"), encoding: .utf8)
         let copy = String(try XCTUnwrap(entry.split(separator: "\n").last).split(separator: "\t")[3])
         let mode = { (p: String) in (try FileManager.default.attributesOfItem(atPath: p)[.posixPermissions] as? NSNumber)?.intValue }
         XCTAssertEqual(try mode(copy), 0o600)
@@ -337,6 +342,6 @@ final class StripMetadataTests: XCTestCase {
             XCTAssertEqual(r.code, 1, r.out)
             XCTAssertTrue(r.err.contains("nothing was allowed"), r.err)
         }
-        XCTAssertFalse(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("cheapshot-allow").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("grants/allow").path))
     }
 }

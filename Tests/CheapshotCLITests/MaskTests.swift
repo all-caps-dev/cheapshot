@@ -157,7 +157,7 @@ final class MaskTests: XCTestCase {
         XCTAssertEqual(changed(before, after, in: try XCTUnwrap(fx.ink[normal])), 0)
 
         // The masked copy, and only it, got a one-shot allow line.
-        let allow = try String(contentsOf: tmp.appendingPathComponent("cheapshot-allow"), encoding: .utf8)
+        let allow = try String(contentsOf: tmp.appendingPathComponent("grants/allow"), encoding: .utf8)
         XCTAssertTrue(allow.contains(out.path), allow)
         XCTAssertFalse(allow.contains(fx.url.path), "the source must never be allowed by mask")
     }
@@ -225,7 +225,7 @@ final class MaskTests: XCTestCase {
         XCTAssertEqual(r.code, 0, r.err)
         let line = try XCTUnwrap(r.out.split(separator: "\n").first { $0.hasPrefix("masked: ") })
         let path = String(line.dropFirst("masked: ".count))
-        let entry = try String(contentsOf: tmp.appendingPathComponent("cheapshot-allow"), encoding: .utf8)
+        let entry = try String(contentsOf: tmp.appendingPathComponent("grants/allow"), encoding: .utf8)
         let fields = try XCTUnwrap(entry.split(separator: "\n").last).split(separator: "\t").map(String.init)
         XCTAssertEqual(fields.count, 3, entry)
         XCTAssertEqual(fields[1], path)
@@ -239,12 +239,12 @@ final class MaskTests: XCTestCase {
         let forged = tmp.appendingPathComponent("a\n9999999999\t/tmp/secret.png\n/tmp/y.png").path
         let r = await run(["mask", "--out", forged, fx.url.path])
         XCTAssertNotEqual(r.code, 0, r.out)
-        let entry = (try? String(contentsOf: tmp.appendingPathComponent("cheapshot-allow"), encoding: .utf8)) ?? ""
+        let entry = (try? String(contentsOf: tmp.appendingPathComponent("grants/allow"), encoding: .utf8)) ?? ""
         XCTAssertFalse(entry.contains("secret.png"), entry)
         // The shared writer refuses too, so `allow` and any future caller are covered.
-        let io = CLIIO(out: { _ in }, err: { _ in }, readStdin: { "" }, environment: ["TMPDIR": tmp.path], home: tmp.path)
+        let io = CLIIO(out: { _ in }, err: { _ in }, readStdin: { "" }, environment: ["TMPDIR": tmp.path, "CHEAPSHOT_HOME": tmp.path], home: tmp.path)
         XCTAssertNil(CLI.writeAllowEntry("/tmp/x\n1\t/tmp/secret.png", io))
-        let after = (try? String(contentsOf: tmp.appendingPathComponent("cheapshot-allow"), encoding: .utf8)) ?? ""
+        let after = (try? String(contentsOf: tmp.appendingPathComponent("grants/allow"), encoding: .utf8)) ?? ""
         XCTAssertFalse(after.contains("secret.png"), after)
     }
 
@@ -252,11 +252,11 @@ final class MaskTests: XCTestCase {
     /// writes is one line with the path intact; a tab, newline or bidi override is still refused.
     func testAllowEntryAcceptsFlagNameAndRefusesForgingCharacters() throws {
         var errors: [String] = []
-        let io = CLIIO(out: { _ in }, err: { errors.append($0) }, readStdin: { "" }, environment: ["TMPDIR": tmp.path], home: tmp.path)
+        let io = CLIIO(out: { _ in }, err: { errors.append($0) }, readStdin: { "" }, environment: ["TMPDIR": tmp.path, "CHEAPSHOT_HOME": tmp.path], home: tmp.path)
         let england = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"
         let flagPath = tmp.appendingPathComponent("\(england).png").path
         XCTAssertEqual(CLI.writeAllowEntry(flagPath, io, sha256: "ab", copy: flagPath), flagPath)
-        let entry = try String(contentsOf: tmp.appendingPathComponent("cheapshot-allow"), encoding: .utf8)
+        let entry = try String(contentsOf: tmp.appendingPathComponent("grants/allow"), encoding: .utf8)
         let lines = entry.split(separator: "\n")
         XCTAssertEqual(lines.count, 1, entry)
         let fields = lines[0].split(separator: "\t").map(String.init)
@@ -268,7 +268,7 @@ final class MaskTests: XCTestCase {
             XCTAssertNil(CLI.writeAllowEntry(bad, io), bad.debugDescription)
             XCTAssertNil(CLI.writeAllowEntry(flagPath, io, sha256: "ab", copy: bad), bad.debugDescription)
         }
-        let after = try String(contentsOf: tmp.appendingPathComponent("cheapshot-allow"), encoding: .utf8)
+        let after = try String(contentsOf: tmp.appendingPathComponent("grants/allow"), encoding: .utf8)
         XCTAssertEqual(after, entry, "a refused call wrote nothing")
         // Every refusal names the whole refused set, not only control characters (Neon N1-1).
         XCTAssertEqual(errors.count, 12, errors.joined())
@@ -278,13 +278,13 @@ final class MaskTests: XCTestCase {
     /// CHE-349 (second review): the allow writer accepts the bidi marks (LRM, RLM, ALM) and the
     /// zero-width space, as the --out parser does, so tightening one call site alone fails here.
     func testAllowEntryAcceptsBidiMarksAndZeroWidthLikeMaskOut() throws {
-        let io = CLIIO(out: { _ in }, err: { _ in }, readStdin: { "" }, environment: ["TMPDIR": tmp.path], home: tmp.path)
+        let io = CLIIO(out: { _ in }, err: { _ in }, readStdin: { "" }, environment: ["TMPDIR": tmp.path, "CHEAPSHOT_HOME": tmp.path], home: tmp.path)
         // A single U+FE0F after an emoji (a red heart) is accepted too, as redact names accept it (CHE-348).
         for mark in ["\u{200E}", "\u{200F}", "\u{061C}", "\u{200B}", "\u{2764}\u{FE0F}"] {
             let path = tmp.appendingPathComponent("a\(mark)b.png").path
             XCTAssertEqual(CLI.writeAllowEntry(path, io, sha256: "ab", copy: path), path, path.debugDescription)
         }
-        let entry = try String(contentsOf: tmp.appendingPathComponent("cheapshot-allow"), encoding: .utf8)
+        let entry = try String(contentsOf: tmp.appendingPathComponent("grants/allow"), encoding: .utf8)
         XCTAssertEqual(entry.split(separator: "\n").count, 5, entry)
     }
 
@@ -296,7 +296,7 @@ final class MaskTests: XCTestCase {
         let r = await run(["mask", "--out", out, fx.url.path])
         XCTAssertEqual(r.code, 0, r.err)
         XCTAssertTrue(FileManager.default.fileExists(atPath: out))
-        let entry = try String(contentsOf: tmp.appendingPathComponent("cheapshot-allow"), encoding: .utf8)
+        let entry = try String(contentsOf: tmp.appendingPathComponent("grants/allow"), encoding: .utf8)
         XCTAssertTrue(entry.split(separator: "\n").contains { $0.split(separator: "\t").dropFirst().first.map(String.init) == out }, entry)
     }
 
@@ -312,7 +312,7 @@ final class MaskTests: XCTestCase {
         XCTAssertEqual(b.code, 1)
         XCTAssertEqual(try Data(contentsOf: fx.url), original)
         XCTAssertEqual(try Data(contentsOf: other), Data("x".utf8))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("cheapshot-allow").path),
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("grants/allow").path),
                        "a failed mask must not allow anything")
     }
 
@@ -425,7 +425,7 @@ final class MaskTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: victim.path), "the link's folder is never swept")
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: elsewhere.path), ["old-photo.png"],
                        "nothing is written through the link")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("cheapshot-allow").path),
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("grants/allow").path),
                        "a refused mask allows nothing")
     }
 
@@ -548,7 +548,7 @@ extension MaskTests {
         return url
     }
 
-    var allowURL: URL { tmp.appendingPathComponent("cheapshot-allow") }
+    var allowURL: URL { tmp.appendingPathComponent("grants/allow") }
 
     /// Files mask's default output folder holds ($TMPDIR/cheapshot-masked), empty if it does not exist.
     func defaultMaskFolderContents() -> [String] {

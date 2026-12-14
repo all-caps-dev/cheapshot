@@ -87,7 +87,7 @@ final class PromptPixelsTests: XCTestCase {
     }
 
     var ticketsFolder: URL { tmp.appendingPathComponent("tickets") }
-    var allowURL: URL { tmp.appendingPathComponent("cheapshot-allow") }
+    var allowURL: URL { tmp.appendingPathComponent("grants/allow") }
     var ledgerURL: URL { tmp.appendingPathComponent("ledger.jsonl") }
 
     func tickets() -> [String] {
@@ -837,7 +837,7 @@ final class PromptPixelsTests: XCTestCase {
         // Code only: the header comment names what the file never does.
         let source = file.split(separator: "\n")
             .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }.joined(separator: "\n")
-        for banned in ["writeAllowEntry", "allowFile", "runAllow", "cheapshot-allow", "setenv", "CHEAPSHOT_PASSTHROUGH"] {
+        for banned in ["writeAllowEntry", "allowFile", "runAllow", "cheapshot-allow", "AllowGrants", "grantsFolder", "allowLockPath", "setenv", "CHEAPSHOT_PASSTHROUGH"] {
             XCTAssertFalse(source.contains(banned), "PromptPixels.swift mentions \(banned)")
         }
     }

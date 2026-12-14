@@ -143,13 +143,20 @@ takes the space between two boxes, its token prints in both and counts once.
 `cheapshot mask` reads rows the same way and paints every box from the key to
 the value, and it paints the whole box of every line the text output changed.
 
+A fence line between two boxes of one row (a monospaced key beside an unfenced
+value) does not end the row: the key and the value are still read together. That
+reading comes last, and the choices made on the redacted text (which page of a
+banded image is printed, which video frames are kept) are made without it, so it
+only adds tokens to what is printed. A PDF page marker and the blank line between
+pages do end a row.
+
 Known limits: a key column beside a value column three or more rows tall is read
-as two columns, not as rows; a fence line ends a row, so a monospaced key beside
-an unfenced value is still read as two lines; a box split inside one word is not
-rejoined; a shape cut across two boxes (a phone number, an IPv6 address split at
-`::`) is not joined; and a custom rule hit that takes a line break turns the row
-reading off for the stretch it sits in (that PDF page, or the lines between two
-fences).
+as two columns, not as rows; in an image, or a whole PDF, where a custom rule
+hit took a line break, every fence line still ends a row; a box split inside one
+word is not rejoined; a shape cut across two boxes (a phone number, an IPv6
+address split at `::`) is not joined; and a custom rule hit that takes a line
+break turns the row reading off for the stretch it sits in (that PDF page, or
+the lines between two fences).
 
 A custom rule can span lines. It also matches across a code fence line: the
 text output puts a ```` ``` ```` line after a monospaced run, and a pattern
@@ -168,6 +175,18 @@ hit too.
 
 Custom rules run before the built-in rules, so a pattern of yours wins over a
 looser built-in that would otherwise swallow the same text.
+
+A name is letters, digits, `_` or `-`. It is printed upper case with `-` as `_`,
+so `my-rule` prints `[MY_RULE]` and counts under `MY_RULE` in `--json` and
+`--stats`: that is the shape a later rule treats as already redacted. Two names
+that differ only in case (`host` and `HOST`) are refused as duplicates. When two
+names would print the same (`my-rule` and `MY_RULE`), or a name would print as a
+built-in's (`aws-key` as `AWS_KEY`), both rules still run and cheapshot warns: a
+name already in that shape keeps it, and the other prints with the first free
+`_2`, `_3` (`[MY_RULE_2]`, `[AWS_KEY_2]`), so no two rules share a count. A
+custom rule named as a built-in in any case (`EMAIL`, `email`) keeps that name
+and shares its count, as before, and still runs when that built-in is switched
+off; only `aws-key`, whose `-` the shape changes, is moved.
 
 A custom rule may match across lines. The `--json` `lines` array is kept only
 when its redacted lines, laid out the way `text` is (code fences, PDF page
