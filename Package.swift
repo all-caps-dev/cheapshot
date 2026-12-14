@@ -15,10 +15,10 @@ var products: [Product] = [
     .library(name: "CheapshotPortable", targets: ["CheapshotPortable"]),
 ]
 
-#if !os(Windows)
-// Apple-only targets. Left out of the manifest on Windows so `swift build` and `swift test`
-// there only see the portable target (the Windows CI job; cheapshot Windows investigation,
-// section 7, "first step").
+#if !os(Windows) && !os(Linux)
+// Apple-only targets. Left out of the manifest on Windows and Linux so `swift build` and
+// `swift test` there only see the portable target (the windows-core job in windows-weekly.yml;
+// cheapshot Windows investigation, section 7, "first step"; and the linux-portable job in ci.yml).
 targets += [
     .target(
         name: "CheapshotCore",
@@ -42,7 +42,7 @@ let package = Package(
     name: "cheapshot",
     // macOS 13 is the CLI's floor and stays put. iOS 17 is for the app (cheapshot native app plan,
     // step 1): only CheapshotCore is meant to build there; the CLI targets are macOS only.
-    // Windows has no entry here: SwiftPM has no Windows platform version to set.
+    // Windows and Linux have no entry here: SwiftPM has no version to set for either.
     platforms: [.macOS(.v13), .iOS(.v17)],
     products: products,
     targets: targets

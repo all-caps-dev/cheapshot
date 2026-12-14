@@ -30,6 +30,9 @@ final class LedgerMigrationResumeTests: XCTestCase {
         #if os(Windows)
         throw XCTSkip("POSIX permissions make the marker write fail; Windows ignores them")
         #else
+        // Root ignores directory modes, so the marker write would succeed: the linux-portable CI
+        // job runs in the swift image as root.
+        try XCTSkipIf(geteuid() == 0, "root ignores the 0o555 folder, so the marker write cannot fail")
         try writeRows()
         // The ledger file exists and stays writable, but its folder does not take a new file, so
         // every row appends and then the marker write (a temp file plus rename) fails.
