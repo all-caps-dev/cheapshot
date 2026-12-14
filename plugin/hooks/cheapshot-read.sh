@@ -1009,13 +1009,23 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$grants/allow.XXXXXX"); then
   # TMPDIR must still find and delete the copy (PR #327 Astra review). Only a regular file, not a
   # symlink, directly in that root, and only while the root is a plain folder, not a symlink: an
   # entry naming anything else (a nested file, a "..", a path in $TMPDIR) deletes nothing.
-  copy_root="$grants/allowed"
+  # The folders are compared by their physical path (cd then pwd -P), not as text: CHEAPSHOT_HOME
+  # may hold a "//" or "/./" that the binary and this hook spell differently, and a text match
+  # would then miss a real copy and leave it on disk (pre-push review of the Astra fix).
+  copy_root=""
+  if [ -d "$grants/allowed" ] && [ ! -L "$grants/allowed" ]; then
+    copy_root=$(cd "$grants/allowed" 2>/dev/null && pwd -P) || copy_root=""
+  fi
   drop_copy() {
-    case "$1" in
-      "$copy_root"/*/*|*/../*|*/..) ;;
-      "$copy_root"/?*)
-        [ -d "$copy_root" ] && [ ! -L "$copy_root" ] && [ -f "$1" ] && [ ! -L "$1" ] && rm -f "$1" ;;
-    esac
+    [ -n "$copy_root" ] || return 0
+    case "$1" in /*/?*) ;; *) return 0 ;; esac
+    dc_name=${1##*/}
+    case "$dc_name" in .|..) return 0 ;; esac
+    # The entry's folder, resolved; it must be the copy root itself, not a folder under it.
+    dc_dir=$(cd "${1%/*}" 2>/dev/null && pwd -P) || return 0
+    [ "$dc_dir" = "$copy_root" ] || return 0
+    [ -f "$copy_root/$dc_name" ] && [ ! -L "$copy_root/$dc_name" ] && rm -f "$copy_root/$dc_name"
+    return 0
   }
   # The entries to keep are gathered here and written in one go after the loop, so the write can
   # be checked once and read back (PR #319 Astra review).

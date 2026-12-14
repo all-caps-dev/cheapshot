@@ -383,6 +383,14 @@ now=$(date +%s)
 printf '%s\t/tmp/x.png\tabc\t%s\n' "$((now - 10))" "$c" > "$G/allow"
 input /tmp/shot.png | TMPDIR="$TMPDIR/" CHEAPSHOT_HOME="$CHEAPSHOT_HOME/" run_hook >/dev/null 2>&1
 [ ! -e "$c" ] && pass "trailing-slash TMPDIR and CHEAPSHOT_HOME: the expired copy is still deleted" || fail "trailing-slash TMPDIR and CHEAPSHOT_HOME: copy left"
+# 6t2. A CHEAPSHOT_HOME spelled with "//" and "/./" inside: the copy is still found and deleted,
+# whether the entry spells its path plainly or with the same oddities (the hook compares
+# physical folders, not text).
+c2="$G/allowed/y-allowed.png"; printf 'p' > "$c"; printf 'p' > "$c2"
+odd="${CHEAPSHOT_HOME%/*}//./${CHEAPSHOT_HOME##*/}//"
+printf '%s\t/tmp/x.png\tabc\t%s\n%s\t/tmp/y.png\tabc\t%s\n' "$((now - 10))" "$c" "$((now - 10))" "${odd}grants/allowed/y-allowed.png" > "$G/allow"
+input /tmp/shot.png | CHEAPSHOT_HOME="$odd" run_hook >/dev/null 2>&1
+[ ! -e "$c" ] && [ ! -e "$c2" ] && pass "CHEAPSHOT_HOME with // and /./: both spellings of the expired copy are deleted" || fail "CHEAPSHOT_HOME with // and /./: copy left: $(ls "$G/allowed")"
 
 # 6u. PR #327 Astra review: the grants file is shared by every TMPDIR (CHE-798), so the stripped
 # copies live under one private root beside it, "$G/allowed", and a hook running with any TMPDIR
