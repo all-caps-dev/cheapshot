@@ -24,7 +24,8 @@ for t in sh dirname sed shasum cut head jq; do
   ln -s "$p" "$d/minbin/$t"
 done
 
-# Stub agy: answers --version and `plugin validate --strict --json`. AGY_FINDINGS=bad makes the
+# Stub agy: answers --version and exactly `plugin validate --strict --json ./agy-plugin`; any
+# other plugin call exits 64. AGY_FINDINGS=bad makes the
 # findings list non-empty, the failed validate case. Nothing here is secret-shaped.
 mkdir -p "$d/stub"
 cat >"$d/stub/agy" <<'EOF2'
@@ -33,6 +34,8 @@ cat >"$d/stub/agy" <<'EOF2'
 case $1 in
   --version) echo "agy 1.5.30 (stub)"; exit 0 ;;
   plugin)
+    # Pin the exact call: a dropped --strict or a wrong folder must fail the test, not pass.
+    [ "$*" = "plugin validate --strict --json ./agy-plugin" ] || { echo "stub: unexpected args: $*" >&2; exit 64; }
     if [ "${AGY_FINDINGS:-}" = bad ]; then
       printf '{"findings":[{"rule":"stub"}]}\n'
     else
