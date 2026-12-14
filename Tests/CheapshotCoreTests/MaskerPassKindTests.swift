@@ -123,6 +123,24 @@ final class MaskerPassKindTests: XCTestCase {
                        "the banded set: a page per reading, then one page per alternate")
     }
 
+    /// CHE-817: an alternate that sits on a reading line's row is read with that line beside it
+    /// (`RowRedaction.rowPage`, left to right), so a key and value split between the
+    /// alternate and the page box beside it are read as one row.
+    func testAnAlternateOnAReadingLinesRowIsReadWithThatLine() throws {
+        let image = try tallPage()
+        let line = OCRLine(text: "pass" + "word:", bbox: CGRect(x: 0, y: 0, width: 60, height: 10), confidence: 1)
+        let alternate = OCRLine(text: "V" + "1", bbox: CGRect(x: 70, y: 0, width: 20, height: 10), confidence: 0.5)
+        let page = Layout.render([line])
+        let ocr = Masker.OCRSource(
+            checked: { _, _ in OCR.CheckedLayout(lines: page, retried: false, screenshotLike: true, thin: false) },
+            layout: { _ in page }, plain: { _, _ in [line] }, bandedLayout: { _ in page },
+            bandedPlain: { img, _ in OCRResult(lines: [line], width: img.width, height: img.height, alternates: [alternate]) },
+            floor: { _, _ in [] }, mainFloor: { _, _ in page })
+        let sets = try Masker.passes(image, ocr: ocr, kind: .banded)
+        XCTAssertEqual(sets[0].plain.map { $0.map(\.text) },
+                       [["password:"], ["password:", "V1"], ["password:"], ["password:", "V1"]])
+    }
+
     /// `.all` on a short image whose plan is empty: main's set only, and no banded closure runs,
     /// so the empty-plan guard holds for `.all` as well as `.banded`.
     func testAllOnAShortImageSkipsTheBandedClosures() throws {
