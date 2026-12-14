@@ -1,6 +1,7 @@
 #!/bin/sh
 # Tests scripts/check-plugin-pin-bump.sh (CHE-736) in a throwaway git repo: a moved pin needs a
-# higher plugin version in both plugin.json and marketplace.json; an unmoved pin needs nothing.
+# higher plugin version in both plugin.json and marketplace.json, above both the merge base and
+# the base's current tip; an unmoved pin needs nothing.
 set -e
 # Run from a git hook, these would point the throwaway repo's commands at the real one.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
@@ -52,6 +53,28 @@ sed 's/"npx"/"npx" /' plugin/.mcp.json > plugin/.mcp.json.new && mv plugin/.mcp.
 git commit -q -am "whitespace only"
 set +e; sh scripts/check-plugin-pin-bump.sh main >/dev/null 2>&1; code=$?; set -e
 if [ "$code" = 1 ]; then echo "ok   any change to .mcp.json needs a bump"; else echo "FAIL any change: exit $code, want 1"; fails=$((fails + 1)); fi
+
+# Main moved on after the branch left it (PR #329 Astra review): the branch's version must beat
+# main's tip too, not only the merge base. Each case branches from the old main, then main moves.
+diverged() {  # name, expected exit, main's new pin, plugin, marketplace, branch pin, plugin, marketplace
+  git checkout -q -B old main
+  git checkout -q -B t old
+  write "$6" "$7" "$8"
+  git commit -q -am "$1 (branch)" --allow-empty
+  git checkout -q -B moved old
+  write "$3" "$4" "$5"
+  git commit -q -am "$1 (main moves)" --allow-empty
+  git checkout -q t
+  set +e; out=$(sh scripts/check-plugin-pin-bump.sh moved 2>&1); code=$?; set -e
+  if [ "$code" != "$2" ]; then echo "FAIL $1: exit $code, want $2"; echo "$out"; fails=$((fails + 1)); else echo "ok   $1"; fi
+}
+diverged "diverged: main bumped to the branch's version, pin unmoved on main" 1 0.1.6 0.1.8 0.1.8  0.1.7 0.1.8 0.1.8
+diverged "diverged: main bumped past the branch"                              1 0.1.7 0.1.9 0.1.9  0.1.7 0.1.8 0.1.8
+diverged "diverged: main bumped marketplace only"                             1 0.1.6 0.1.7 0.1.8  0.1.7 0.1.8 0.1.8
+diverged "diverged: branch beats main's new version"                          0 0.1.6 0.1.8 0.1.8  0.1.7 0.1.9 0.1.9
+diverged "diverged: main moved without a bump"                                0 0.1.6 0.1.7 0.1.7  0.1.7 0.1.8 0.1.8
+diverged "diverged: branch leaves the pin alone"                              0 0.1.7 0.1.8 0.1.8  0.1.6 0.1.7 0.1.7
+git checkout -q main
 
 # A missing base ref is a usage error.
 set +e; sh scripts/check-plugin-pin-bump.sh no-such-ref >/dev/null 2>&1; code=$?; set -e

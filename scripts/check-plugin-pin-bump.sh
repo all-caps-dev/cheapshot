@@ -5,14 +5,17 @@
 # Claude Code caches a plugin by its version, so a PR that moves the cheapshot-mcp pin (or changes
 # plugin/.mcp.json any other way) while plugin.json keeps its version never reaches an install
 # that cached that version: those users keep the old pin. This compares HEAD with its merge base
-# on base-ref and, when plugin/.mcp.json changed, requires the plugin version in
+# on base-ref and, when plugin/.mcp.json changed there, requires the plugin version in
 # plugin/.claude-plugin/plugin.json and .claude-plugin/marketplace.json to be higher than at the
-# merge base. scripts/check-plugin.sh already requires the two to be equal.
+# merge base and also higher than at the tip of base-ref: main may have bumped the plugin since
+# the branch left it (to the same version this branch bumped to, say), and a version main already
+# has would not reach installs that cached it either. scripts/check-plugin.sh already requires the
+# two files to be equal.
 # It reads git only, so it needs the base in history: in CI, after the fetch the golden check
 # makes; locally, `git fetch origin main` first. From main itself there is nothing to compare.
 # GitHub does not rerun a PR's CI when main moves, so a PR that was green before another PR bumped
 # the plugin can pass with a version main already has. Before merging a PR that changes
-# plugin/.mcp.json, rerun it on the PR head after a fresh fetch:
+# plugin/.mcp.json, rerun it on the PR head after a fresh fetch, which compares against the new tip:
 #   git fetch origin main && scripts/check-plugin-pin-bump.sh
 # Exit 0: the pin did not change, or the plugin version went up. Exit 1: the pin changed and the
 # version did not go up (bump both files). Exit 2: usage.
@@ -55,6 +58,7 @@ higher() {
   [ "$3" -gt "$6" ]
 }
 
+tip=$(git rev-parse "$base^{commit}")
 fail=0
 for spec in "$plugin|.version" "$market|.plugins[0].version"; do
   file=${spec%%|*}; filter=${spec#*|}
@@ -64,6 +68,16 @@ for spec in "$plugin|.version" "$market|.plugins[0].version"; do
     echo "check-plugin-pin-bump: $file has no version at the merge base; nothing to compare" >&2
   elif ! higher "$now" "$was"; then
     echo "check-plugin-pin-bump: $pin changed but $file version is ${now:-missing} (was $was): bump it, since Claude Code caches plugins by version and installs that cached $was would keep the old pin" >&2
+    fail=1
+    continue
+  fi
+  # The base moved on since the merge base: the version must beat its tip too.
+  [ "$tip" = "$mb" ] && continue
+  on_tip=$(version_at "$tip" "$file" "$filter")
+  if [ -z "$on_tip" ]; then
+    echo "check-plugin-pin-bump: $file has no version at $base; nothing to compare there" >&2
+  elif ! higher "$now" "$on_tip"; then
+    echo "check-plugin-pin-bump: $pin changed but $file version is ${now:-missing} and $base already has $on_tip: bump it above $on_tip, since installs that cached $on_tip would keep the old pin" >&2
     fail=1
   fi
 done
