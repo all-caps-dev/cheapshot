@@ -25,7 +25,7 @@ for t in sh dirname sed shasum cut head jq; do
 done
 
 # Stub agy: answers --version and exactly `plugin validate --strict --json ./agy-plugin`; any
-# other plugin call exits 64. AGY_FINDINGS=bad makes the
+# other plugin call exits 64. AGY_FINDINGS=status prints a clean list but exits 1. AGY_FINDINGS=bad makes the
 # findings list non-empty, the failed validate case. Nothing here is secret-shaped.
 mkdir -p "$d/stub"
 cat >"$d/stub/agy" <<'EOF2'
@@ -38,6 +38,9 @@ case $1 in
     [ "$*" = "plugin validate --strict --json ./agy-plugin" ] || { echo "stub: unexpected args: $*" >&2; exit 64; }
     if [ "${AGY_FINDINGS:-}" = bad ]; then
       printf '{"findings":[{"rule":"stub"}]}\n'
+    elif [ "${AGY_FINDINGS:-}" = status ]; then
+      # A clean findings list with a failed exit: the script must still report FAIL.
+      printf '{"findings":[]}\n'; exit 1
     else
       printf '{"findings":[]}\n'
     fi
@@ -107,6 +110,12 @@ check "$d/stub:$d/minbin" 1 "changed doc exits 1" "DRIFT" sh "$d/repo/scripts/ag
 mksource "$good"
 AGY_FINDINGS=bad; export AGY_FINDINGS
 check "$d/stub:$d/minbin" 1 "findings exit 1" "FAIL: agy plugin validate --strict" sh "$d/repo/scripts/agy-schema-drift.sh"
+unset AGY_FINDINGS
+
+# F. A clean findings list but a non-zero agy exit still exits 1 and prints FAIL.
+mksource "$good"
+AGY_FINDINGS=status; export AGY_FINDINGS
+check "$d/stub:$d/minbin" 1 "agy exit status 1 exits 1" "FAIL: agy plugin validate --strict" sh "$d/repo/scripts/agy-schema-drift.sh"
 unset AGY_FINDINGS
 
 [ "$fail" -eq 0 ] || exit 1
