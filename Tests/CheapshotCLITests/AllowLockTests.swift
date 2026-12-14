@@ -1,6 +1,6 @@
-// Swift. CHE-799: `cheapshot allow` and `cheapshot mask` append to $TMPDIR/cheapshot-allow only while
+// Swift. CHE-799: `cheapshot allow` and `cheapshot mask` append to the allow file only while
 // holding the lock the Claude Code Read hook and the Codex view_image hook take for their read and
-// rewrite: the directory "$TMPDIR/cheapshot-allow.lock". These pin the writer's side: it takes and
+// rewrite: the directory "<allow file>.lock". Since CHE-798 both sit in <home>/grants, not $TMPDIR. These pin the writer's side: it takes and
 // releases the lock, waits for a holder, gives up on a busy lock without writing (fail closed),
 // clears a stale one, and never removes a lock it did not take. The hook's side is in
 // plugin/tests/test-hook.sh ("CHE-799"). Every path is under one scratch folder.
@@ -15,6 +15,9 @@ final class AllowLockTests: XCTestCase {
     override func setUpWithError() throws {
         tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("cheapshot-allow-lock-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        // The grants folder as the writer makes it (CHE-798), so a test can plant a lock in it first.
+        try FileManager.default.createDirectory(at: tmp.appendingPathComponent("grants"), withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
         errs = []
     }
 
@@ -22,11 +25,11 @@ final class AllowLockTests: XCTestCase {
 
     private func io() -> CLIIO {
         CLIIO(out: { _ in }, err: { self.errs.append($0) }, readStdin: { "" },
-              environment: ["TMPDIR": tmp.path], home: tmp.path)
+              environment: ["TMPDIR": tmp.path, "CHEAPSHOT_HOME": tmp.path], home: tmp.path)
     }
 
-    private var lockPath: String { tmp.appendingPathComponent("cheapshot-allow.lock").path }
-    private var allowPath: String { tmp.appendingPathComponent("cheapshot-allow").path }
+    private var lockPath: String { tmp.appendingPathComponent("grants/allow.lock").path }
+    private var allowPath: String { tmp.appendingPathComponent("grants/allow").path }
     private func allowText() -> String { (try? String(contentsOfFile: allowPath, encoding: .utf8)) ?? "" }
 
     /// The lock is the same path the hooks use: the allow file's own path plus ".lock".
@@ -162,7 +165,7 @@ final class AllowLockTests: XCTestCase {
         let n = 24
         // stderr is dropped here: the recording closure is not thread-safe.
         let io = CLIIO(out: { _ in }, err: { _ in }, readStdin: { "" },
-                       environment: ["TMPDIR": tmp.path], home: tmp.path)
+                       environment: ["TMPDIR": tmp.path, "CHEAPSHOT_HOME": tmp.path], home: tmp.path)
         DispatchQueue.concurrentPerform(iterations: n) { i in
             _ = CLI.writeAllowEntry("/a/shot-\(i).pdf", io)
         }

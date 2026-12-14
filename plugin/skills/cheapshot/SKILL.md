@@ -78,7 +78,11 @@ Settings the user controls (never set or unset them yourself):
    the image itself only when the question is about layout, colour, or something visual.
 2. If the hook denied a Read of an image, you need the layout, and the hook's reason told you to
    run `cheapshot mask`, run `cheapshot mask <path>` from Bash and Read the path it prints after
-   `masked: `. The hook names mask only on cheapshot 0.6.1 or later: an older `mask` can read a
+   `masked: `. In a sandboxed Bash, `mask` cannot write its entry to the grants folder (CHE-798:
+   the sandbox keeping you out of that folder is what stops a forged grant), so it exits 1 and
+   says so: ask the user to run `cheapshot mask <path>` in their own terminal and Read the path it
+   prints. Do not ask for the grants folder to be added to the sandbox's writable paths; that
+   would let any agent write its own grants. The hook names mask only on cheapshot 0.6.1 or later: an older `mask` can read a
    screenshot blank, paint nothing and allow the unmasked original. When the reason says to ask
    the user instead, or `cheapshot --version` is below 0.6.1 or unclear, do not run mask; ask the
    user, who can update cheapshot (`brew upgrade all-caps-dev/tap/cheapshot`) first. The copy has an opaque black box over
@@ -132,9 +136,11 @@ not a hostile agent.
   sr2, srf, 3fr, erf, mrw, dcr, mos, iiq, rwl, fff, dxo, nefx, axr and raw, dib, dds, ktx, ktx2,
   astc, atx, pvr, dcm, dicom, pfm, pct, pic, and pdf Reads, the same image types `allow` strips, so a Read of an
   allowed HEIC is rewritten to its copy. SVG is not intercepted: Read shows it as XML text.
-- The copies are private: `$TMPDIR/cheapshot-allowed` must be a 0700 directory owned by the user
-  (`allow` refuses anything else, symlinks included) and each copy is 0600. The hook deletes an
-  allow copy as soon as its entry is used or expires, and every hook run removes its own
+- The copies are private: `allow` writes them to `<home>/grants/allowed`, next to the grants
+  file (below), never under `$TMPDIR`. It must be a 0700 directory owned by the user (`allow`
+  refuses anything else, symlinks included) and each copy is 0600. Any hook deletes an allow
+  copy as soon as its entry is used or expires, whatever `$TMPDIR` that hook runs with, but only
+  a regular file directly in that folder (PR #327), and every hook run removes its own
   `cheapshot-read.*` copies once they are over 2 minutes old (the Read happens straight after
   the hook).
 - `allow` of a PDF still passes the file itself, including its document metadata and any EXIF
@@ -147,17 +153,41 @@ not a hostile agent.
   so on an old plugin those Reads go to the raw file, metadata included.
 - Content OCR cannot read (QR codes, faces, other images) is never masked, and a secret OCR
   reads only partly can slip through. The copy is layout, not proof the screen is clean.
-- `mask` and the hook each find the allow file through their own `TMPDIR`. If the two differ,
-  the Read of the copy fails closed (it is denied, never passed raw).
+- Allow and mask entries live in the grants folder, `<home>/grants/allow`, where `<home>` is
+  `$CHEAPSHOT_HOME` when set, else `~/Library/Application Support/cheapshot` (CHE-798). The
+  folder must be a plain 0700 directory owned by the user: `allow` and `mask` refuse to write
+  anything otherwise, and the hook refuses to use any entry from it. The hook never opens
+  `$TMPDIR/cheapshot-allow` (it looks only at its metadata), so an entry there is
+  ignored. The binary and the hook each resolve `<home>` themselves; if they see different
+  `CHEAPSHOT_HOME` values, the Read fails closed (it is denied, never passed raw). A
+  `CHEAPSHOT_HOME` that is not an absolute path means no grants: `allow` and `mask` refuse it
+  and the hook uses no entry.
+- Known limit: with `CHEAPSHOT_HOME` unset, the hook finds the home folder through `$HOME`, but
+  the binary asks the system (the account's home folder, or `CFFIXED_USER_HOME` when set), not
+  `$HOME`. If the two differ, they look in different folders and the Read fails closed.
+- Since CHE-798 an agent's sandboxed shell cannot write the grants folder, so `allow` and `mask`
+  run there exit 1 with nothing allowed; the user runs them in a terminal. Making the folder
+  writable for the sandbox would bring back the forged grants CHE-798 closed, and so does a
+  grants folder inside any path the sandbox may write, the default one included.
+- Update the plugin before the binary (PR #327 Astra review). A binary older than this plugin
+  still writes to `$TMPDIR/cheapshot-allow`. This hook ignores that file and, when it was
+  changed in the last five minutes, tells the user (not you) that cheapshot no longer looks
+  there and to update the binary: allow and mask stop working until `brew upgrade`, and nothing
+  in `$TMPDIR` is trusted. The other order is not closed: a hook older than this plugin still
+  reads and honours `$TMPDIR/cheapshot-allow`. With a newer binary it finds none of the user's
+  own entries (they are in the grants folder), so those Reads are denied, but an entry a
+  sandboxed agent forged in `$TMPDIR/cheapshot-allow` is still used until the plugin is updated.
 
 ## Who approves the Read of a copy
 
 When an allow or mask entry checks out, the hook auto-approves the Read of the fresh copy: its
 reply sets `permissionDecision: "allow"` and points the Read at the copy with `updatedInput`.
 That skips Claude Code's permission prompt and your Read rules for that one Read. It is the
-default on purpose (chosen 2026-11-24): the copy is masked or stripped pixels in a private
-`$TMPDIR` folder, and an extra prompt per Read buys little. An agent can make a mask entry
-itself with `cheapshot mask`, so a masked copy is the one Read that needs no person at all.
+default on purpose (chosen 2026-11-24): the copy is masked pixels in a private `$TMPDIR` folder
+or stripped pixels in `<home>/grants/allowed`, and an extra prompt per Read buys little. An agent with an unsandboxed
+shell can make a mask entry itself with `cheapshot mask`, so a masked copy is the one Read that
+needs no person at all. In a sandboxed shell it cannot (CHE-798: the grants folder is outside
+what the sandbox may write), so the user runs `mask` there.
 On a binary older than 0.6.1 that `mask` can be the unmasked image, which is why the hook and
 rule 2 name it only on 0.6.1 or later.
 
@@ -170,7 +200,7 @@ To change it, edit `hooks/cheapshot-read.sh`, the `jq` reply under `if [ -n "$fr
   `permissionDecision: "ask"` instead, which shows the prompt with the rewrite applied.
 - **Prompt for mask only (C).** The two entry kinds differ in the allow file: a `cheapshot allow`
   entry has four fields (`<expiry> <original> <sha256> <copy>`, the copy inside
-  `$TMPDIR/cheapshot-allowed/`), and a `cheapshot mask` entry has three (`<expiry> <masked copy>
+  `<home>/grants/allowed/`), and a `cheapshot mask` entry has three (`<expiry> <masked copy>
   <sha256>`, no fourth field). In the read loop, `$copy` is set only for an allow entry, so record
   it on a hit (for example `kind=allow` when `[ -n "$copy" ]`, else `kind=mask`), then in the
   reply pass `--arg d "$( [ "$kind" = allow ] && echo allow || echo ask )"` and write

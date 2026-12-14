@@ -105,6 +105,14 @@ writes when `cheapshot --version` on the hook's `PATH` is below 0.6.1, so a
 masked copy from an old binary never reaches the agent. The agent runs mask
 only when the hook named it.
 
+When the agent's Bash runs in Claude Code's sandbox, its `cheapshot mask` (or
+`allow`) cannot write the entry: the grants folder (below) is outside what the
+sandbox may write, which is what stops an agent forging its own grant. The run
+exits 1, allows nothing and says so. Run `cheapshot mask <path>` in your own
+terminal and give the agent the path it prints. Do not add the grants folder to
+the sandbox's writable paths: that would let the agent write its own grants
+again.
+
 The hook decides a file is a PDF from the binary's result
 and the name together, not the extension alone. A PDF-shaped result for a
 `.png`, or anything mixed or malformed, is handled as an image with an unknown
@@ -259,32 +267,59 @@ and you run this in a terminal:
 cheapshot allow /absolute/path/shot.png
 ```
 
-That writes a one-shot entry to `$TMPDIR/cheapshot-allow` with a five minute
-expiry. For a PDF, the entry is the path, and the next Read of that exact path
-passes through and the entry is consumed. For an image, `allow` writes a
+That writes a one-shot entry to the grants file with a five minute expiry. The
+grants file is `grants/allow` in the cheapshot folder: `$CHEAPSHOT_HOME/grants/allow`
+when `CHEAPSHOT_HOME` is set, else
+`~/Library/Application Support/cheapshot/grants/allow`. The `grants` folder must
+be a plain folder you own with mode 700: `allow` and `mask` create it that way,
+refuse to write when it is a symlink, someone else's or looser than 700 (the
+error gives the `chmod` that fixes it), and the hook ignores every entry in such
+a folder. A `CHEAPSHOT_HOME` that is not an absolute path means no grants:
+`allow` and `mask` refuse it and the hook uses no entry. Keep the cheapshot
+folder out of every path an agent's sandbox may write: a `CHEAPSHOT_HOME` inside
+a project or `$TMPDIR`, or Claude Code started in `~`, lets the agent rename the
+`grants` folder away and make its own, and every check passes then. Known limit: with
+`CHEAPSHOT_HOME` unset, the hook finds your home folder through `$HOME`, while
+the binary asks the system (your account's home folder, or `CFFIXED_USER_HOME`
+when set). If the two differ they look in different folders and the Read fails
+closed; set `CHEAPSHOT_HOME` to an absolute path to make them agree. Before 0.7.1
+the file was `$TMPDIR/cheapshot-allow`, which a sandboxed agent can write; the
+hook never opens it now, and when it was changed in the last five minutes the
+hook tells you cheapshot no longer looks there, as a binary older than the
+plugin still writes it. When you upgrade, update the plugin before the binary
+(`brew upgrade`): an older hook still honours an entry in
+`$TMPDIR/cheapshot-allow`, so with the new binary and the old plugin your own
+`allow` and `mask` find nothing and are denied, while an entry an agent forged
+there is still used until the plugin is updated. For a PDF, the entry binds the path, not the content: the next Read of that
+exact path passes through, whatever is at that path by then, and the entry is
+consumed. For an image, `allow` writes a
 stripped copy (pixels only, no location, camera or date metadata) and the entry
 carries that copy's hash. A hashed entry, from `allow` on an image or from
 `mask`, is never read in place: the hook copies the file the entry names (the
 stripped copy for `allow`, the masked copy for `mask`) to a fresh private
 folder, hashes that copy, and when the hash matches it answers `allow` with
-`updatedInput` pointing the Read at the copy, so the bytes checked are the
-bytes the agent gets. The entry is consumed, and when an `allow` entry is used
-or expires, its stripped copy is deleted. A hashless entry is honoured only for a PDF; a hashless
+`updatedInput` pointing the Read at the copy, so a copy swapped before the
+check is refused. A same-uid agent can still swap the checked copy between the
+check and the Read (CHE-847, which moves the masked copies and the fresh copy
+into the private folder too). The entry is consumed. `allow` keeps the stripped
+copy in `grants/allowed`, next to the grants file, so whichever hook uses or
+expires the entry deletes the copy, whatever its `$TMPDIR`. A hashless entry is honoured only for a PDF; a hashless
 entry for an image is refused as stale and the Read falls through to the normal
 redacted deny. An entry also matches a Read of the copy itself, and a path with
 or without a leading `/private` matches an entry spelled the other way.
 `allow`, `mask` and the hook take one lock, the folder
-`$TMPDIR/cheapshot-allow.lock`, before they change the file, so an entry added
+`grants/allow.lock` next to it, before they change the file, so an entry added
 while the hook rewrites it is not lost and a used entry cannot come back. If the
 lock stays busy for 5 seconds, `allow` and `mask` allow nothing and say so (run
 them again), and the hook leaves the file alone, so the Read gets the normal
 redacted handling and the entry is kept. A lock older than 3 minutes is left
 from a crash and is cleared, by one process at a time (it holds
-`cheapshot-allow.lock.break` while it checks and removes the old lock).
+`grants/allow.lock.break` while it checks and removes the old lock).
 `allow` refuses to run unless stdin and stdout are a terminal
 and it is in that terminal's foreground process group, so cheapshot stops
 offering the agent the bypass. It is not a sandbox: a model with a free Bash
-tool runs as you and can still fake a terminal (`script`) or write the file.
+tool outside a sandbox runs as you and can still fake a terminal (`script`) or
+write the grants file.
 
 ## Pasted images
 

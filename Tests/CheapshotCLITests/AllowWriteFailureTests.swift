@@ -1,5 +1,5 @@
 // Swift. PR #319 Astra review: `writeAllowEntry` must never leave part of a record in
-// $TMPDIR/cheapshot-allow. A write cut short just before its newline used to leave the record's
+// the allow file (<home>/grants/allow since CHE-798). A write cut short just before its newline used to leave the record's
 // prefix in the file after the CLI said it failed, and the Read hook honoured a last line with no
 // newline, so a PDF grant the person was told had failed still let the PDF through. The writer now
 // writes the whole new file to a temp file next to it and renames it over the old one only after
@@ -16,6 +16,9 @@ final class AllowWriteFailureTests: XCTestCase {
     override func setUpWithError() throws {
         tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("cheapshot-allow-write-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        // The grants folder as the writer makes it (CHE-798): a plain folder, mode 700.
+        try FileManager.default.createDirectory(at: grants, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
         errs = []
     }
 
@@ -23,20 +26,21 @@ final class AllowWriteFailureTests: XCTestCase {
 
     private func io() -> CLIIO {
         CLIIO(out: { _ in }, err: { self.errs.append($0) }, readStdin: { "" },
-              environment: ["TMPDIR": tmp.path], home: tmp.path)
+              environment: ["TMPDIR": tmp.path, "CHEAPSHOT_HOME": tmp.path], home: tmp.path)
     }
 
-    private var allowPath: String { tmp.appendingPathComponent("cheapshot-allow").path }
+    private var grants: URL { tmp.appendingPathComponent("grants") }
+    private var allowPath: String { grants.appendingPathComponent("allow").path }
     private var lockPath: String { allowPath + ".lock" }
 
     /// A write that stops one byte short: everything but the final newline lands, and the call
     /// reports the short count, as a full disk or a quota can.
     private let shortByOne: (Int32, UnsafeRawPointer?, Int) -> Int = { fd, buf, n in write(fd, buf, n - 1) }
 
-    /// Names in the scratch folder other than the allow file itself: a temp file left behind by a
+    /// Names in the grants folder other than the allow file itself: a temp file left behind by a
     /// failed write would show up here.
     private func strayNames() throws -> [String] {
-        try FileManager.default.contentsOfDirectory(atPath: tmp.path).filter { $0 != "cheapshot-allow" }.sorted()
+        try FileManager.default.contentsOfDirectory(atPath: grants.path).filter { $0 != "allow" }.sorted()
     }
 
     /// An existing allow file: a short write leaves it byte for byte as it was, the call returns nil

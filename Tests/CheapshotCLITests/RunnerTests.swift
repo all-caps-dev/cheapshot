@@ -970,7 +970,7 @@ final class RunnerTests: XCTestCase {
         let r = await run(["allow", "/tmp/report.pdf"], env: ["TMPDIR": tmp.path], interactive: true)
         XCTAssertEqual(r.code, 0)
         XCTAssertEqual(r.out, "cheapshot: allowed /tmp/report.pdf for 5 minutes\n")
-        let body = try String(contentsOf: tmp.appendingPathComponent("cheapshot-allow"), encoding: .utf8)
+        let body = try String(contentsOf: tmp.appendingPathComponent("grants/allow"), encoding: .utf8)
         let parts = body.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\t").map(String.init)
         XCTAssertEqual(parts.count, 2)
         XCTAssertEqual(parts[1], "/tmp/report.pdf")
@@ -980,7 +980,7 @@ final class RunnerTests: XCTestCase {
 
         // A second allow appends, never truncates, and a relative path is made absolute.
         _ = await run(["allow", "rel.pdf"], env: ["TMPDIR": tmp.path], interactive: true)
-        let lines = try String(contentsOf: tmp.appendingPathComponent("cheapshot-allow"), encoding: .utf8)
+        let lines = try String(contentsOf: tmp.appendingPathComponent("grants/allow"), encoding: .utf8)
             .split(separator: "\n")
         XCTAssertEqual(lines.count, 2)
         XCTAssertTrue(lines[1].hasSuffix("\t" + FileManager.default.currentDirectoryPath + "/rel.pdf"))
@@ -1129,7 +1129,7 @@ final class RunnerTests: XCTestCase {
         let r = await run(["allow", "/tmp/shot.png"], env: ["TMPDIR": tmp.path], interactive: false)
         XCTAssertEqual(r.code, 2)
         XCTAssertTrue(r.err.contains("must be run by a person in a terminal"), r.err)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("cheapshot-allow").path),
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("grants/allow").path),
                        "a refused allow must not create the allow file")
     }
 
