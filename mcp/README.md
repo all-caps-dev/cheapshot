@@ -58,7 +58,7 @@ Set these in the shell that starts the host, or in the server entry's `env` bloc
 
 `CHEAPSHOT_STRICT` belongs to the Claude Code Read hook, not this server; see the [Claude Code page](https://all-caps.dev/cheapshot/claude-code/).
 
-Every OCR and video read passes `--all-rules`: presets and switches in `rules.json` never apply to what this server reads. A binary older than 0.6.5 does not know the flag; the server runs that read once more without it, which is safe because such a binary cannot switch a built-in rule off anyway.
+Every OCR and video read passes `--all-rules`: presets and switches in `rules.json` never apply to what this server reads. A binary older than 0.6.5 does not know the flag; the server runs that read once more without it, which is safe because such a binary cannot switch a built-in rule off anyway. That refusal is never remembered: every read passes `--all-rules` to the binary, so a binary upgraded behind an unchanged wrapper or shim always gets it. A refusal of `--no-text-files`, `--via` or `--session` is remembered for ten minutes per binary file and that flag is dropped up front meanwhile, so it costs one spawn, not two; a new binary file (a brew upgrade) is asked again at once.
 
 ```json
 { "mcpServers": { "cheapshot": { "command": "npx", "args": ["-y", "cheapshot-mcp@0.1.7"], "env": { "CHEAPSHOT_RULES": "/Users/me/.config/cheapshot/rules.json" } } } }

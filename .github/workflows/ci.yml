@@ -294,6 +294,13 @@ jobs:
           deep=; [ "$(git rev-parse --is-shallow-repository)" = true ] && deep=--unshallow
           git fetch --no-tags --quiet $deep origin +refs/heads/main:refs/remotes/origin/main
           sh scripts/check-golden-numbers.sh origin/main
+      # CHE-736: Claude Code caches a plugin by version, so a change to plugin/.mcp.json (the
+      # cheapshot-mcp pin) must bump plugin.json and marketplace.json, or cached installs keep the
+      # old pin. Uses origin/main from the step above.
+      - name: Plugin pin bump check (self-test)
+        run: sh scripts/test-check-plugin-pin-bump.sh
+      - name: Plugin pin bump check against main
+        run: sh scripts/check-plugin-pin-bump.sh origin/main
 
   plugin-and-mcp:
     runs-on: ubuntu-latest

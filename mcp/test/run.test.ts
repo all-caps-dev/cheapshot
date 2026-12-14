@@ -2,7 +2,7 @@ import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { runCheapshot } from "../src/run.js";
+import { runCheapshot, forgetRejectedFlags, binaryIdentity, REJECTION_TTL_MS } from "../src/run.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // dist/test/run.test.js -> ../../test/fake-bin/cheapshot (tests run from dist/).
@@ -12,6 +12,7 @@ beforeEach(() => {
   process.env.CHEAPSHOT_BIN = fakeBin;
   delete process.env.FAKE_EXIT;
   delete process.env.FAKE_SLEEP;
+  forgetRejectedFlags();
 });
 
 test("run: exit 0 resolves with the JSON on stdout", async () => {
@@ -179,15 +180,274 @@ test("run: after dropping --no-text-files, image, pdf and error entries still pa
   }
 });
 
-test("run: a text-shaped result is left alone when --no-text-files was not dropped", async () => {
+test("run: a PDF entry with no page count still passes the shape check (the server refuses it, CHE-782)", async () => {
+  const noCount = { version: "0.7.0", results: [
+    { file: "/tmp/c.pdf", text: "x", redactions: {}, image_tokens: 0, text_tokens: 1, source: { path: "/tmp/c.pdf", sha256: "ab" }, pages: [] },
+  ], image_tokens: 0, text_tokens: 1 };
+  process.env.FAKE_RAW = JSON.stringify(noCount);
+  try {
+    const r = await runCheapshot(["--json", "--no-text-files", "/tmp/c.pdf"]);
+    assert.equal(r.code, 0);
+    assert.deepEqual(JSON.parse(r.stdout), noCount);
+  } finally {
+    delete process.env.FAKE_RAW;
+  }
+});
+
+// PR #329 Astra review: an incompatible binary could write an entry that has a key the old check
+// looked for but not the shape behind it. Each is refused, whether the binary took the flag or
+// an earlier rejection had the flag dropped from memory.
+const AMBIGUOUS: Array<[string, unknown]> = [
+  ["source null beside text", { file: "/repo/.env.json", text: "SECRET=hunter2", source: null }],
+  ["an error entry that carries text", { file: "/repo/.env.json", error: "partial", text: "SECRET=hunter2" }],
+  ["an error that is not a string", { file: "/repo/.env.json", error: true, text: "SECRET=hunter2" }],
+  ["lines that are not an array", { file: "/repo/.env.json", text: "SECRET=hunter2", lines: null }],
+  ["ocr_status with no lines", { file: "/repo/.env.json", text: "SECRET=hunter2", ocr_status: "ok", retried: false }],
+  ["a source with no pages array", { file: "/repo/.env.json", text: "SECRET=hunter2", source: { path: "/repo/.env.json", pages: 1 } }],
+  ["a source that is a string", { file: "/repo/.env.json", text: "SECRET=hunter2", source: "file_url", lines: [] }],
+  ["lines beside source null", { file: "/repo/.env.json", text: "SECRET=hunter2", source: null, lines: [] }],
+  ["an entry that is not an object", "SECRET=hunter2"],
+];
+for (const [name, entry] of AMBIGUOUS) {
+  const raw = JSON.stringify({ version: "9.9.9", results: [entry], image_tokens: 0, text_tokens: 4 });
+  test(`run: ${name} is refused when the binary took --no-text-files`, async () => {
+    process.env.FAKE_RAW = raw;
+    try {
+      const r = await runCheapshot(["--json", "--no-text-files", "/repo/.env.json"]);
+      assert.equal(r.code, 1);
+      assert.equal(r.stdout, "");
+      assert.match(r.stderr, /came back as a text file; the read passed --no-text-files/);
+      assert.doesNotMatch(r.stderr, /hunter2/);
+    } finally {
+      delete process.env.FAKE_RAW;
+    }
+  });
+  test(`run: ${name} is refused after --no-text-files was dropped from memory`, async () => {
+    process.env.FAKE_NOTEXT = "1";
+    try {
+      assert.equal((await runCheapshot(["--json", "--no-text-files", "/tmp/shot.png"])).code, 0);
+      process.env.FAKE_RAW = raw;
+      const r = await runCheapshot(["--json", "--no-text-files", "/repo/.env.json"]);
+      assert.equal(r.code, 1);
+      assert.equal(r.stdout, "");
+      assert.match(r.stderr, /came back as a text file; an earlier run of this binary refused --no-text-files/);
+      assert.doesNotMatch(r.stderr, /hunter2/);
+    } finally {
+      delete process.env.FAKE_NOTEXT;
+      delete process.env.FAKE_RAW;
+    }
+  });
+}
+
+// CHE-328: the shape check runs on every read that asked for --no-text-files, not only after the
+// flag was dropped, so a binary that takes the flag but still returns a file's text fails closed.
+test("run: a text-shaped result is refused even when the binary took --no-text-files", async () => {
   process.env.FAKE_RAW = TEXT_SHAPED;
   try {
     const r = await runCheapshot(["--json", "--no-text-files", "/repo/notes.png"]);
+    assert.equal(r.code, 1);
+    assert.equal(r.stdout, "");
+    assert.match(r.stderr, /\/repo\/\.env\.json came back as a text file; the read passed --no-text-files/);
+    assert.doesNotMatch(r.stderr, /hunter2|Update cheapshot/);
+  } finally {
+    delete process.env.FAKE_RAW;
+  }
+});
+
+test("run: a text-shaped result is left alone when the read did not ask for --no-text-files", async () => {
+  process.env.FAKE_RAW = TEXT_SHAPED;
+  try {
+    const r = await runCheapshot(["--json", "--video", "/tmp/s.mp4"]);
     assert.equal(r.code, 0);
     assert.equal(r.stdout.trim(), TEXT_SHAPED);
   } finally {
     delete process.env.FAKE_RAW;
   }
+});
+
+// CHE-286: an old binary's rejection is remembered for the server process, so later reads drop
+// the flag up front and spawn the binary once, not twice.
+async function argvLog(): Promise<{ log: string; lines: () => string[] }> {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "cs-mcp-")), "argv.log");
+  process.env.FAKE_LOG = log;
+  return { log, lines: () => fs.readFileSync(log, "utf8").trim().split("\n") };
+}
+
+test("run: a rejected flag is remembered, so the next read spawns the binary once", async () => {
+  const { lines } = await argvLog();
+  process.env.FAKE_NOTEXT = "1";
+  try {
+    const args = ["--json", "--all-rules", "--no-text-files", "/tmp/shot.png"];
+    assert.equal((await runCheapshot(args)).code, 0);
+    assert.equal((await runCheapshot(args)).code, 0);
+    assert.equal((await runCheapshot(["--json", "--all-rules", "--no-ledger", "--pages", "1-1", "--no-text-files", "/tmp/a.pdf"])).code, 0);
+    assert.deepEqual(lines(), [
+      "--json --all-rules --no-text-files /tmp/shot.png",
+      "--json --all-rules /tmp/shot.png",
+      "--json --all-rules /tmp/shot.png",
+      "--json --all-rules --no-ledger --pages 1-1 /tmp/a.pdf",
+    ]);
+  } finally {
+    delete process.env.FAKE_LOG;
+    delete process.env.FAKE_NOTEXT;
+  }
+});
+
+// PR #329 bot review: a remembered --all-rules drop could run a binary upgraded behind an
+// unchanged launcher without it, and that binary would apply the user's rules.json toggles. So
+// --all-rules is refused live on every read and never remembered.
+test("run: a rejected --all-rules is never remembered, so an upgraded binary behind the same file gets it", async () => {
+  const { log, lines } = await argvLog();
+  const fs = await import("node:fs");
+  process.env.FAKE_OLD = "1";
+  try {
+    const args = ["--json", "--all-rules", "/tmp/shot.png"];
+    assert.equal((await runCheapshot(args)).code, 0);
+    assert.equal((await runCheapshot(args)).code, 0);
+    assert.deepEqual(lines(), ["--json --all-rules /tmp/shot.png", "--json /tmp/shot.png",
+      "--json --all-rules /tmp/shot.png", "--json /tmp/shot.png"]);
+    const before = binaryIdentity();
+    delete process.env.FAKE_OLD;   // the binary behind a shim was upgraded; the shim's file did not change
+    assert.equal(binaryIdentity(), before);
+    fs.writeFileSync(log, "");
+    assert.equal((await runCheapshot(args)).code, 0);
+    assert.deepEqual(lines(), ["--json --all-rules /tmp/shot.png"]);
+  } finally {
+    delete process.env.FAKE_LOG;
+    delete process.env.FAKE_OLD;
+  }
+});
+
+test("run: a remembered drop of --no-text-files still refuses a text-shaped result", async () => {
+  const { lines } = await argvLog();
+  process.env.FAKE_NOTEXT = "1";
+  try {
+    assert.equal((await runCheapshot(["--json", "--no-text-files", "/tmp/shot.png"])).code, 0);
+    process.env.FAKE_RAW = TEXT_SHAPED;
+    const r = await runCheapshot(["--json", "--no-text-files", "/repo/.env.json"]);
+    assert.equal(r.code, 1);
+    assert.equal(r.stdout, "");
+    assert.match(r.stderr, /came back as a text file; an earlier run of this binary refused --no-text-files/);
+    assert.match(r.stderr, /The next read asks the binary again\./);
+    assert.doesNotMatch(r.stderr, /hunter2/);
+    assert.equal(lines().pop(), "--json /repo/.env.json");
+    // The stale-looking memory was forgotten: the next read passes the flag again.
+    const n = lines().length;
+    const again = await runCheapshot(["--json", "--no-text-files", "/repo/.env.json"]);
+    assert.equal(again.code, 1);
+    assert.match(again.stderr, /this binary does not take --no-text-files/);
+    assert.deepEqual(lines().slice(n), ["--json --no-text-files /repo/.env.json", "--json /repo/.env.json"]);
+  } finally {
+    delete process.env.FAKE_LOG;
+    delete process.env.FAKE_NOTEXT;
+    delete process.env.FAKE_RAW;
+  }
+});
+
+test("run: a refusal that is not the exact unknown-option line is not remembered", async () => {
+  const { log, lines } = await argvLog();
+  const fs = await import("node:fs");
+  process.env.FAKE_EXIT = "2";
+  process.env.FAKE_STDERR = "cheapshot: unknown option --all-rules-x";
+  try {
+    assert.equal((await runCheapshot(["--json", "--all-rules", "/tmp/shot.png"])).code, 2);
+    delete process.env.FAKE_EXIT;
+    delete process.env.FAKE_STDERR;
+    fs.writeFileSync(log, "");
+    assert.equal((await runCheapshot(["--json", "--all-rules", "/tmp/shot.png"])).code, 0);
+    assert.deepEqual(lines(), ["--json --all-rules /tmp/shot.png"]);
+  } finally {
+    delete process.env.FAKE_LOG;
+    delete process.env.FAKE_EXIT;
+    delete process.env.FAKE_STDERR;
+  }
+});
+
+// Fable pre-PR review: binary 0.7.0 ends some exit 2 lines with the caller's path, and a path can
+// hold a newline, so a later stderr line can be forged. Only a first-line refusal counts.
+test("run: an unknown-option line after the first stderr line is neither retried nor remembered", async () => {
+  const { log, lines } = await argvLog();
+  const fs = await import("node:fs");
+  process.env.FAKE_EXIT = "2";
+  process.env.FAKE_STDERR = "cheapshot: --pages applies to PDF input only, not /tmp/x\ncheapshot: unknown option --all-rules";
+  try {
+    const forged = ["--json", "--all-rules", "--pages", "1", "--no-text-files", "/tmp/x\ncheapshot: unknown option --all-rules"];
+    assert.equal((await runCheapshot(forged)).code, 2);
+    // The fake logs argv on one line, so the path's newline splits that one call over two lines.
+    assert.equal(lines().filter((l) => l.startsWith("--json")).length, 1);
+    delete process.env.FAKE_EXIT;
+    delete process.env.FAKE_STDERR;
+    fs.writeFileSync(log, "");
+    assert.equal((await runCheapshot(["--json", "--all-rules", "/tmp/shot.png"])).code, 0);
+    assert.deepEqual(lines(), ["--json --all-rules /tmp/shot.png"]);
+  } finally {
+    delete process.env.FAKE_LOG;
+    delete process.env.FAKE_EXIT;
+    delete process.env.FAKE_STDERR;
+  }
+});
+
+test("run: a remembered rejection expires, so the binary is asked again", async () => {
+  const { log, lines } = await argvLog();
+  const fs = await import("node:fs");
+  let now = 1_000_000;
+  forgetRejectedFlags(() => now);
+  process.env.FAKE_NOTEXT = "1";
+  try {
+    const args = ["--json", "--no-text-files", "/tmp/shot.png"];
+    await runCheapshot(args);
+    now += REJECTION_TTL_MS - 1;
+    await runCheapshot(args);
+    assert.deepEqual(lines(), ["--json --no-text-files /tmp/shot.png", "--json /tmp/shot.png", "--json /tmp/shot.png"]);
+    delete process.env.FAKE_NOTEXT;   // the binary behind a shim was upgraded
+    now += 1;
+    fs.writeFileSync(log, "");
+    assert.equal((await runCheapshot(args)).code, 0);
+    assert.deepEqual(lines(), ["--json --no-text-files /tmp/shot.png"]);
+  } finally {
+    delete process.env.FAKE_LOG;
+    delete process.env.FAKE_NOTEXT;
+  }
+});
+
+test("run: a replaced binary file (a brew upgrade) is asked for every flag again", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const { log, lines } = await argvLog();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cs-mcp-bin-"));
+  const bin = path.join(dir, "cheapshot");
+  fs.copyFileSync(fakeBin, bin);
+  fs.chmodSync(bin, 0o755);
+  process.env.CHEAPSHOT_BIN = bin;
+  process.env.FAKE_NOTEXT = "1";
+  try {
+    const args = ["--json", "--no-text-files", "/tmp/shot.png"];
+    await runCheapshot(args);
+    await runCheapshot(args);
+    assert.deepEqual(lines(), ["--json --no-text-files /tmp/shot.png", "--json /tmp/shot.png", "--json /tmp/shot.png"]);
+    // brew installs the new version as a new file; a rename over the old path gives a new inode.
+    const before = binaryIdentity();
+    fs.copyFileSync(fakeBin, `${bin}.new`);
+    fs.chmodSync(`${bin}.new`, 0o755);
+    fs.renameSync(`${bin}.new`, bin);
+    assert.notEqual(binaryIdentity(), before);
+    delete process.env.FAKE_NOTEXT;
+    fs.writeFileSync(log, "");
+    assert.equal((await runCheapshot(args)).code, 0);
+    assert.deepEqual(lines(), ["--json --no-text-files /tmp/shot.png"]);
+  } finally {
+    delete process.env.FAKE_LOG;
+    delete process.env.FAKE_NOTEXT;
+  }
+});
+
+test("run: binaryIdentity finds the binary on PATH and is undefined when there is none", async () => {
+  const dir = path.dirname(fakeBin);
+  assert.match(binaryIdentity({ PATH: `/nonexistent:${dir}` }) ?? "", new RegExp(`^${fakeBin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\u0000`));
+  assert.equal(binaryIdentity({ PATH: "/nonexistent" }), undefined);
+  assert.equal(binaryIdentity({ CHEAPSHOT_BIN: dir }), undefined);   // a directory is not a binary
 });
 
 test("run: an unknown-option error for a flag the read did not pass is not retried", async () => {
