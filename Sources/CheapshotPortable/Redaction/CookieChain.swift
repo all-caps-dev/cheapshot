@@ -1181,8 +1181,18 @@ public enum CookieChain {
             // value may follow with no space (`-b'...'`), and the argument is read unguarded.
             // CHE-402: the whole flag word quoted (`"-bsid=<v>; t=<v2>"`) is read as attached.
             let wordStart = i == 0 || isWS(u[i - 1])
-            if let p = pendingFrom, i >= p, wordStart, !isWS(c), c != minus {
-                curlInCmdSimple = cmdLive; pendingFrom = nil
+            // Only a bare flag word (`-s4b`, `--retry`) is still the command's own; any other
+            // word, a flag that carries a value included (`--cmd=$C`, `-c$C`: pre-push review),
+            // may name the program. Each word is scanned once, so this stays linear.
+            if let p = pendingFrom, i >= p, wordStart, !isWS(c) {
+                var e = i
+                if c == minus {
+                    e += 1
+                    while e < n, isASCIIWord(u[e]) || u[e] == minus || u[e] == 0x23 || u[e] == colon { e += 1 }
+                }
+                if c != minus || (e < n && !isWS(u[e])) {
+                    curlInCmdSimple = cmdLive; pendingFrom = nil
+                }
             }
             let quotedWord = attached && !wordStart && (u[i - 1] == sq || u[i - 1] == dq) && (i == 1 || isWS(u[i - 2]))
             if c == minus, wordStart || quotedWord, i + 1 < n {

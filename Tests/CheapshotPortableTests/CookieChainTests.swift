@@ -1046,7 +1046,10 @@ final class CookieChainTests: XCTestCase {
         for line in ["curl x | gtimeout 5 \"$C\" -4b 'uid=\(S2)' https://example.org",
                      "curl x && gtimeout 5 \"$C\" -4b 'uid=\(S2)' https://example.org",
                      "curl x | retry \"$C\" -s#b uid=\(S2)", "curl x && wsl $C -4b uid=\(S2)",
-                     "curl x | tool -s; other -4b uid=\(S2)"] {
+                     "curl x | tool -s; other -4b uid=\(S2)",
+                     // The program as a flag's value (pre-push review).
+                     "curl x | retry --cmd=$C -4b 'uid=\(S2)'", "curl x && retry -c$C -4b uid=\(S2)",
+                     "curl x | retry --exec=\"$C\" -s#b uid=\(S2)"] {
             XCTAssertFalse(redact(line).contains(S2), line)
         }
         for line in ["curl -s https://example.com && tool -s4b k=\(S)",

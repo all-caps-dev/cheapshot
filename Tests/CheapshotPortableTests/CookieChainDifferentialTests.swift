@@ -508,6 +508,7 @@ final class CookieChainDifferentialTests: XCTestCase {
                      // one, each masked on deea99e (Astra review on #338).
                      "curl x | gtimeout 5 \"$C\" -4b 'uid=\(v)' https://example.org",
                      "curl x && gtimeout 5 \"$C\" -4b 'uid=\(v)' https://example.org",
+                     "curl x | retry --cmd=$C -4b 'uid=\(v)'", "curl x && retry -c$C -4b uid=\(v)",
                      "curl x & echo ready & \"$C\" -buid=\(v) https://example.org",
                      "curl x & echo ready & gtimeout 5 \"$C\" -buid=\(v)",
                      "curl x & echo 'ready' & \"$C\" -buid=\(v)",
