@@ -48,12 +48,12 @@ cheapshot allow /abs/path/shot.png  # the user, in a terminal: let the next Read
 `--clipboard` reads the one file copied in Finder (an image or a PDF), else the image on the
 clipboard, and prints the redacted text with the same counts, JSON and ledger line as a file
 read; clipboard text is never read (use `pbpaste | cheapshot --text -`). Add `--clipboard-out` to
-put the result back as the clipboard's only item, same type as the input: a masked PNG for an
-image, the redacted text for a PDF. Without it the clipboard is never written. Redaction is
-always on with it, so `--raw` is a usage error. A blank read exits 1, or 3 when a screenshot-like
+put the result back as the clipboard's only item: a masked PNG for an image, or the redacted
+text for a PDF. Without `--clipboard-out` the clipboard is never written. Redaction is always on
+with `--clipboard`, so `--raw` is a usage error. A blank read exits 1, or 3 when a screenshot-like
 image is still blank after the retry (likely a cold start; try again); `--clipboard-out` leaves
 the clipboard untouched when the read fails or is blank, or when the clipboard changed during
-the read, and exits 3 when OCR cannot prove the masked copy.
+the read (exit 1), and exits 3 when OCR cannot prove the masked copy.
 
 `--via` and `--session` tag the ledger line a run writes: `--via` says how it was asked for
 (`read_hook`, `prompt_hook`, `mcp`, `cli` or `auto_ocr`) and `--session` takes an opaque caller id. The Read
