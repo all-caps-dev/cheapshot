@@ -22,7 +22,8 @@ import CoreGraphics
 //    row (`fenced` is decided per line, so a row whose boxes fall on both sides of a fenced run
 //    gets one) ends the row in pass 1, and the value printed bare beside its key. After the two
 //    passes above, the rows a fence slot sits inside are read again on the lines those passes
-//    wrote, and a piece is written only into a box the alternates pass left alone. Passes 1 and
+//    wrote; a piece is written into a box the alternates pass left alone, or into one it
+//    changed when the piece is that box's line with only more text under tokens. Passes 1 and
 //    2 run exactly as before CHE-864 (see `passes`), and `readings` hands back the text both
 //    with and without pass 3: a caller that decides anything on the redacted text (which page
 //    to print, which video frame to keep) decides on the text without it and prints the text
@@ -126,8 +127,9 @@ public enum RowRedaction {
     ///
     /// Invariant (CHE-864): the row pass and the alternates pass run exactly as before CHE-864,
     /// on the same lines, so after them `lines` are the lines main writes. The crossing pass then
-    /// only replaces a line the alternates pass left alone with a piece of the keyed redaction
-    /// of those already-redacted lines. The keyed rules only swap text for `[NAME]` tokens, so
+    /// only replaces a line with a piece of the keyed redaction of those already-redacted lines
+    /// (a line the alternates pass changed only when the piece lays over it with more text under
+    /// tokens). The keyed rules only swap text for `[NAME]` tokens, so
     /// each stretch of a piece between spaces and tokens is text some box already shows on its
     /// own line after the first two passes: no character they hid comes back.
     static func passes(_ lines: inout [String], raw: [String], boxes: [CGRect?], fences: Set<Int> = [], alternates: [OCRLine],
@@ -473,42 +475,63 @@ public enum RowRedaction {
     /// The rows a ``` fence slot sits inside (`groups` with `fences` stepped over, kept only when
     /// some fence slot lies between the row's first and last slot), read after the alternates
     /// pass as `rows` reads a row: the current lines joined with one space (indents kept out),
-    /// the keyed rules, and `cut` back into one piece per box. Only a box in `left` (one the
-    /// alternates pass did not change) gets its piece; a box that pass changed keeps its line,
-    /// since that pass read it against a reading `Bands.merge` set aside and may have hidden
-    /// more than this row's keyed rules would. The other boxes of the row are still read, so a
-    /// key in a skipped box still hides a value in a written one.
+    /// the keyed rules, and `cut` back into one piece per box. A box in `left` (one the
+    /// alternates pass did not change) gets its piece. A box that pass changed gets its piece
+    /// only when the piece is its current line with more of its text swapped for tokens
+    /// (`hiddenRuns` lays the piece over the line end to end), so the hit merges into what that
+    /// pass already hid and nothing it hid comes back (Astra review of f4e15ae: `hunter2xyz
+    /// x9[BASIC_AUTH]` beside a fenced `password:` kept the password bare). When the piece cannot
+    /// be laid over the line, the box keeps its line, as main prints it.
     ///
     /// Counts are the tokens written, as `rows` counts them (`gained` of each written box, a
     /// token repeated from the box before dropped when that box is written too, since it counted
-    /// it). When the box before was skipped, a repeated token is the first copy written and
+    /// it). When the box before was not written, a repeated token is the first copy written and
     /// counts here. Each name's count is capped at the hits the row's redaction added
-    /// (`gained` of the joined row): a piece can hold a token `cut` moved over from a skipped
-    /// box, which that box still shows and was counted when it was first written.
+    /// (`gained` of the joined row): a piece can hold a token `cut` moved over from a box that
+    /// was not written, which that box still shows and was counted when it was first written.
+    ///
+    /// Each row's span is checked against the fence slots sorted once, by binary search, so a
+    /// long PDF with a fence on every page stays linear in its rows (Astra review, MED).
     static func crossing(_ lines: inout [String], boxes: [CGRect?], fences: Set<Int>, left: Set<Int>,
                          keyed: inout Keyed, names: Set<String>) -> RedactionReport {
         var report = RedactionReport()
-        let crossers = groups(boxes, fences: fences).filter { g in fences.contains { f in g.min()! < f && f < g.max()! } }
-        for g in crossers where g.contains(where: left.contains) {
+        let sorted = fences.sorted()
+        // Whether a fence slot lies strictly between `lo` and `hi`: the first fence after `lo`.
+        func fenced(_ lo: Int, _ hi: Int) -> Bool {
+            var a = 0, b = sorted.count
+            while a < b { let m = (a + b) / 2; if sorted[m] <= lo { a = m + 1 } else { b = m } }
+            return a < sorted.count && sorted[a] < hi
+        }
+        let crossers = groups(boxes, fences: fences).filter { g in
+            let lo = g.min()!, hi = g.max()!
+            return hi - lo > 1 && fenced(lo, hi)
+        }
+        for g in crossers {
             let lead = g.map { indent(lines[$0]) }
             let cur = zip(g, lead).map { String(lines[$0].dropFirst($1.count)) }
             let joined = cur.joined(separator: " ")
             let out = keyed.redact(joined)
             guard out != joined, !out.contains("\n") else { continue }
             let pieces = cut(out, like: cur, names: names)
-            // A piece can land on a box the alternates pass changed: `split`'s fallback puts the
-            // whole row in the first piece, and a hit that takes a separator moves text to the
-            // first box of the run, so the later boxes come back empty. A skipped box keeps its
-            // line, so that piece is thrown away; never let it empty a written box over text the
-            // box had (Fable F6: an empty line lays over nothing in the banded-read guard, which
-            // then took the banded page's own lines away). Skip the row and leave it as it is.
-            guard pieces.indices.allSatisfy({ !left.contains(g[$0]) || !pieces[$0].text.isEmpty || cur[$0].isEmpty }) else { continue }
+            // The boxes written: every box the alternates pass left alone, and a box it changed
+            // whose piece lays over its line with only more text under tokens.
+            let write = g.indices.map { i in
+                left.contains(g[i]) || pieces[i].text == cur[i]
+                    || (!pieces[i].text.isEmpty && hiddenRuns(raw: cur[i], redacted: pieces[i].text, names: names) != nil)
+            }
+            guard write.contains(true) else { continue }
+            // A piece can come back empty: `split`'s fallback puts the whole row in the first
+            // piece, and a hit that takes a separator moves text to the first box of the run.
+            // Never let it empty a written box over text the box had (Fable F6: an empty line
+            // lays over nothing in the banded-read guard, which then took the banded page's own
+            // lines away). Skip the row and leave it as it is.
+            guard g.indices.allSatisfy({ !write[$0] || !pieces[$0].text.isEmpty || cur[$0].isEmpty }) else { continue }
             let fresh = gained(from: joined, to: out, names: names)
             var counts: [String: Int] = [:]
-            for (i, k) in g.enumerated() where left.contains(k) {
+            for (i, k) in g.enumerated() where write[i] {
                 // The token this piece shares with the piece before is counted there when that
                 // box is written too, and here when it is not.
-                let shared = i > 0 && left.contains(g[i - 1])
+                let shared = i > 0 && write[i - 1]
                 let counted = shared ? String(pieces[i].text.dropFirst(pieces[i].repeated)) : pieces[i].text
                 for (n, c) in gained(from: lines[k], to: lead[i] + counted, names: names) { counts[n, default: 0] += c }
                 lines[k] = lead[i] + pieces[i].text

@@ -150,15 +150,16 @@ final class RowRedactionFenceTests: XCTestCase {
 
     /// The crossing pass counts only the tokens it writes. A Bearer hit takes the space between
     /// the key box and the value box, so its token belongs in both. With both boxes written the
-    /// value box's copy repeats the key box's and counts once; with the key box skipped (the
-    /// alternates pass changed it, so it keeps its line) the value box's copy is the first one
-    /// written and counts there, still once.
-    func testCrossingCountsOnceWhetherTheBoxBeforeIsWrittenOrSkipped() {
+    /// value box's copy repeats the key box's and counts once. With the key box changed by the
+    /// alternates pass, its piece (`Authorization: [BEARER]`) still lays over its line with only
+    /// more text under a token, so it is merged and written too (Astra review of f4e15ae), and
+    /// the token still counts once.
+    func testCrossingCountsOnceWhetherTheBoxBeforeIsLeftOrChanged() {
         let token = "eyJhbGciOiJIUzI1" + "NiJ9.abcDEF123456"
         let boxes: [CGRect?] = [CGRect(x: 40, y: 100, width: 140, height: 16), nil,
                                 CGRect(x: 190, y: 100, width: 200, height: 16)]
         let names = Set(Redactor().rules.map(\.name))
-        for (left, key) in [(Set([0, 2]), "Authorization: [BEARER]"), (Set([2]), "Authorization: Bearer")] {
+        for (left, key) in [(Set([0, 2]), "Authorization: [BEARER]"), (Set([2]), "Authorization: [BEARER]")] {
             var lines = ["Authorization: Bearer", "```", token]
             var keyed = RowRedaction.Keyed(Redactor())
             let report = RowRedaction.crossing(&lines, boxes: boxes, fences: [1], left: left, keyed: &keyed, names: names)
@@ -237,15 +238,11 @@ final class RowRedactionFenceTests: XCTestCase {
         }
     }
 
-    /// Review of f4e15ae, finding 1: the crossing pass writes only into boxes the alternates
-    /// pass left as the row pass wrote them. A key in a skipped box still hides a value in a
-    /// written box (`testCrossingCountsOnceWhetherTheBoxBeforeIsWrittenOrSkipped`), but a key in
-    /// a written box does not hide a value in a skipped one: that box keeps the line the
-    /// alternates pass wrote. Here the value box holds `hunter2xyz [EMAIL]` from that pass, so
-    /// the crossing pass's `[SECRET]` for `hunter2xyz` is thrown away and the value prints bare.
-    /// The row pass prints it bare too (the alternates pass rewrote the box), so this is a known
-    /// gap, not a regression; it is pinned as it stands so a fix for it shows up here.
-    func testCrossingLeavesASkippedBoxesValueBare() {
+    /// Review of f4e15ae, finding 1 (bot and Astra): a key in a written box must reach a value
+    /// in a box the alternates pass changed. The value box holds `hunter2xyz [EMAIL]` from that
+    /// pass; the crossing pass's `[SECRET]` lays over that line with only more text under
+    /// tokens, so it merges in and the `[EMAIL]` that pass wrote stays.
+    func testCrossingMergesIntoABoxTheAlternatesPassChanged() {
         let password = "hunter" + "2xyz"
         let boxes: [CGRect?] = [CGRect(x: 40, y: 100, width: 74, height: 16), nil,
                                 CGRect(x: 121, y: 100, width: 150, height: 16)]
@@ -253,8 +250,68 @@ final class RowRedactionFenceTests: XCTestCase {
         let names = Set(Redactor().rules.map(\.name))
         var keyed = RowRedaction.Keyed(Redactor())
         let report = RowRedaction.crossing(&lines, boxes: boxes, fences: [1], left: [0], keyed: &keyed, names: names)
-        XCTAssertEqual(lines, ["password:", "```", password + " [EMAIL]"],
-                       "known gap: a key in a written box does not reach a skipped box")
+        XCTAssertEqual(lines, ["password:", "```", "[SECRET] [EMAIL]"])
+        XCTAssertEqual(report.counts, ["SECRET": 1])
+    }
+
+    /// Astra review of f4e15ae (HIGH): `testTallOffLineAlternateAcrossFenceHidesValue` with a
+    /// password in front of the Basic value. The Basic alternate rewrites only the value's end of
+    /// the box, so the box is no longer as the row pass wrote it; the password beside the fenced
+    /// `password:` must still be hidden, and so must the Basic value.
+    func testPasswordBeforeAlternateValueAcrossFenceIsHidden() {
+        let v = "dXNlcjpw" + "YXNz"
+        let text = "password:\n```\n" + Self.password + " x9Basic " + v
+        let k1 = CGRect(x: 40, y: 100, width: 80, height: 16), k2 = CGRect(x: 130, y: 100, width: 250, height: 16)
+        let alt = OCRLine(text: "Basic " + v, bbox: CGRect(x: 220, y: 88, width: 150, height: 40), confidence: 0.9)
+        let main = RowRedaction.redact(text, boxes: [k1, nil, k2], alternates: [alt], with: Redactor())
+        let fenced = RowRedaction.redact(text, boxes: [k1, nil, k2], fences: [1], alternates: [alt], with: Redactor())
+        XCTAssertNotEqual(main.text.components(separatedBy: "\n")[2], Self.password + " x9Basic " + v,
+                          "the alternates pass changed the value box")
+        XCTAssertFalse(fenced.text.contains(Self.password), fenced.text)
+        XCTAssertFalse(fenced.text.contains(v), fenced.text)
+        for secret in [Self.password, v] {
+            XCTAssertLessThanOrEqual(visible(secret, in: fenced.text), visible(secret, in: main.text), "hides at least what main hides")
+        }
+        XCTAssertEqual(fenced.text.components(separatedBy: "\n").count, 3)
+    }
+
+    /// A box the alternates pass changed whose piece cannot be laid over its line (here the cut
+    /// moved the key's text into it) keeps the line that pass wrote, as main prints it.
+    func testCrossingLeavesAChangedBoxWhosePieceDoesNotLayOver() {
+        let boxes: [CGRect?] = [CGRect(x: 40, y: 100, width: 74, height: 16), nil,
+                                CGRect(x: 121, y: 100, width: 150, height: 16)]
+        let names = Set(Redactor().rules.map(\.name))
+        var lines = ["password:", "```", "[EMAIL] hunter" + "2xyz"]
+        var keyed = RowRedaction.Keyed(Redactor())
+        let before = lines
+        _ = RowRedaction.crossing(&lines, boxes: boxes, fences: [1], left: [0], keyed: &keyed, names: names)
+        // Whatever the cut gives, the changed box either keeps its line or only gains tokens.
+        XCTAssertNotNil(RowRedaction.hiddenRuns(raw: before[2], redacted: lines[2], names: names), lines[2])
+        XCTAssertTrue(lines[2].contains("[EMAIL]"), lines[2])
+    }
+
+    /// Astra review of f4e15ae (MED): every row's span is checked against the fence slots by
+    /// binary search, not by a scan of every fence. 30,000 rows, each split by its own fence
+    /// (a 3,000-page PDF at 10 rows a page), pick out their crossers in well under a second;
+    /// the scan took about 30,000 x 30,000 steps here.
+    func testCrossingScalesWithManyFences() {
+        let rowsCount = 30_000
+        var boxes: [CGRect?] = [], lines: [String] = [], fences = Set<Int>()
+        for r in 0 ..< rowsCount {
+            let y = CGFloat(r) * 20
+            fences.insert(boxes.count + 1)
+            boxes += [CGRect(x: 40, y: y, width: 74, height: 16), nil, CGRect(x: 121, y: y, width: 150, height: 16)]
+            lines += ["note \(r)", "```", "plain text \(r)"]
+        }
+        let names = Set(Redactor().rules.map(\.name))
+        var keyed = RowRedaction.Keyed(Redactor())
+        let before = lines
+        let start = Date()
+        let report = RowRedaction.crossing(&lines, boxes: boxes, fences: fences, left: [], keyed: &keyed, names: names)
+        let took = Date().timeIntervalSince(start)
+        XCTAssertEqual(lines, before)
         XCTAssertEqual(report.counts, [:])
+        XCTAssertEqual(RowRedaction.groups(boxes, fences: fences).count, rowsCount)
+        XCTAssertLessThan(took, 10, "crossing over \(rowsCount) fenced rows took \(took)s")
     }
 }
