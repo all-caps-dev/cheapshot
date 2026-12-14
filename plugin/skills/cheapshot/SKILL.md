@@ -136,9 +136,11 @@ not a hostile agent.
   sr2, srf, 3fr, erf, mrw, dcr, mos, iiq, rwl, fff, dxo, nefx, axr and raw, dib, dds, ktx, ktx2,
   astc, atx, pvr, dcm, dicom, pfm, pct, pic, and pdf Reads, the same image types `allow` strips, so a Read of an
   allowed HEIC is rewritten to its copy. SVG is not intercepted: Read shows it as XML text.
-- The copies are private: `$TMPDIR/cheapshot-allowed` must be a 0700 directory owned by the user
-  (`allow` refuses anything else, symlinks included) and each copy is 0600. The hook deletes an
-  allow copy as soon as its entry is used or expires, and every hook run removes its own
+- The copies are private: `allow` writes them to `<home>/grants/allowed`, next to the grants
+  file (below), never under `$TMPDIR`. It must be a 0700 directory owned by the user (`allow`
+  refuses anything else, symlinks included) and each copy is 0600. Any hook deletes an allow
+  copy as soon as its entry is used or expires, whatever `$TMPDIR` that hook runs with, but only
+  a regular file directly in that folder (PR #327), and every hook run removes its own
   `cheapshot-read.*` copies once they are over 2 minutes old (the Read happens straight after
   the hook).
 - `allow` of a PDF still passes the file itself, including its document metadata and any EXIF
@@ -167,10 +169,14 @@ not a hostile agent.
   run there exit 1 with nothing allowed; the user runs them in a terminal. Making the folder
   writable for the sandbox would bring back the forged grants CHE-798 closed, and so does a
   grants folder inside any path the sandbox may write, the default one included.
-- A binary older than this plugin still writes to `$TMPDIR/cheapshot-allow`. The hook ignores
-  that file and, when it was changed in the last five minutes, tells the user (not you) that
-  cheapshot no longer looks there and to update the binary. An older hook with a newer binary
-  finds no entry and denies the Read. Either way it fails closed: install the two together.
+- Update the plugin before the binary (PR #327 Astra review). A binary older than this plugin
+  still writes to `$TMPDIR/cheapshot-allow`. This hook ignores that file and, when it was
+  changed in the last five minutes, tells the user (not you) that cheapshot no longer looks
+  there and to update the binary: allow and mask stop working until `brew upgrade`, and nothing
+  in `$TMPDIR` is trusted. The other order is not closed: a hook older than this plugin still
+  reads and honours `$TMPDIR/cheapshot-allow`. With a newer binary it finds none of the user's
+  own entries (they are in the grants folder), so those Reads are denied, but an entry a
+  sandboxed agent forged in `$TMPDIR/cheapshot-allow` is still used until the plugin is updated.
 
 ## Who approves the Read of a copy
 
@@ -194,7 +200,7 @@ To change it, edit `hooks/cheapshot-read.sh`, the `jq` reply under `if [ -n "$fr
   `permissionDecision: "ask"` instead, which shows the prompt with the rewrite applied.
 - **Prompt for mask only (C).** The two entry kinds differ in the allow file: a `cheapshot allow`
   entry has four fields (`<expiry> <original> <sha256> <copy>`, the copy inside
-  `$TMPDIR/cheapshot-allowed/`), and a `cheapshot mask` entry has three (`<expiry> <masked copy>
+  `<home>/grants/allowed/`), and a `cheapshot mask` entry has three (`<expiry> <masked copy>
   <sha256>`, no fourth field). In the read loop, `$copy` is set only for an allow entry, so record
   it on a hit (for example `kind=allow` when `[ -n "$copy" ]`, else `kind=mask`), then in the
   reply pass `--arg d "$( [ "$kind" = allow ] && echo allow || echo ask )"` and write

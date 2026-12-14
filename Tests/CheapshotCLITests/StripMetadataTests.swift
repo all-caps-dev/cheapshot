@@ -189,7 +189,8 @@ final class StripMetadataTests: XCTestCase {
         // Field 2 is the original (what the agent will Read), field 4 the copy it gets instead.
         XCTAssertEqual(f[1], CLI.absolutePath(src.path))
         let copy = URL(fileURLWithPath: f[3])
-        XCTAssertTrue(copy.path.contains("/cheapshot-allowed/"), copy.path)
+        // PR #327 Astra review: the copy sits in <home>/grants/allowed, never under $TMPDIR.
+        XCTAssertEqual(copy.deletingLastPathComponent().path, tmp.appendingPathComponent("grants/allowed").path)
         XCTAssertTrue(copy.path.hasSuffix(".png"))
         XCTAssertNotEqual(copy.path, src.path)
         // Field 3 is the copy's SHA-256, so the hook can tell a swapped copy apart.
@@ -280,7 +281,11 @@ final class StripMetadataTests: XCTestCase {
     /// copy from an earlier allow is swept, and a folder that is not private is refused.
     func testAllowCopyIsPrivateAndStaleCopiesAreSwept() async throws {
         let src = try makePhoto("p.png", type: .png)
-        let dir = tmp.appendingPathComponent("cheapshot-allowed")
+        // PR #327 Astra review: the copy folder is <home>/grants/allowed; the grants folder is made
+        // first, as the writer makes it (mode 700).
+        let grants = tmp.appendingPathComponent("grants")
+        try FileManager.default.createDirectory(at: grants, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let dir = grants.appendingPathComponent("allowed")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         let stale = dir.appendingPathComponent("old-allowed.png")
         try Data("old".utf8).write(to: stale)

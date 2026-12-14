@@ -479,8 +479,13 @@ public enum CLI {
         let stripped: (data: Data, width: Int, height: Int, frames: Int)
         do { stripped = try Masker.strippedPNG(path: absolutePath(path)) }
         catch { io.err("cheapshot: allow: \(error); nothing was allowed\n"); return 1 }
-        let dest = scratchURL(for: path, folder: "cheapshot-allowed", tag: "allowed", io)
-        let dir = dest.deletingLastPathComponent()
+        // PR #327 Astra review: the copy goes in <home>/grants/allowed, beside the allow file every
+        // $TMPDIR shares (CHE-798), never under $TMPDIR: a Read hook running with another $TMPDIR
+        // spends or expires the entry and must find the copy inside the one root it deletes from.
+        // The grants folder is checked first (the same check and message as the entry write).
+        guard let grants = checkedGrantsFolder(io) else { return 1 }
+        let dir = allowedCopyFolder(in: grants)
+        let dest = dir.appendingPathComponent(copyName(for: path, tag: "allowed"))
         // The copy is the person's unredacted pixels: a private folder, a 0600 file, and stale
         // copies from earlier allows (used, or never used and expired) are swept first. The
         // hook also deletes a copy as soon as its entry is used or expires.
@@ -573,6 +578,39 @@ public enum CLI {
         return ". If an agent ran this in a sandboxed shell, that is expected: the sandbox cannot write the grants folder. Run the command in your own terminal. Do not add the folder to the sandbox's writable paths: that would let the agent write its own grants again"
     }
 
+    /// The grants folder, checked and created when missing, or nil after printing why nothing can
+    /// be allowed. Shared by `writeAllowEntry` and `runAllow`, which checks it before it writes
+    /// the stripped copy into its `allowed` subfolder (PR #327 Astra review), so both refuse
+    /// with the same message.
+    static func checkedGrantsFolder(_ io: CLIIO) -> URL? {
+        // CHE-798 review: a relative CHEAPSHOT_HOME would put the grants folder under whatever
+        // folder this runs in, and the hooks resolve it against theirs and refuse it, so the two
+        // could never agree. Refused: no grant is written anywhere.
+        if let h = io.environment["CHEAPSHOT_HOME"], !h.isEmpty, !h.hasPrefix("/") {
+            io.err("cheapshot: CHEAPSHOT_HOME (\(h)) is not an absolute path, so there is no grants folder; nothing was allowed. Set it to an absolute path, or unset it.\n")
+            return nil
+        }
+        // CHE-798: the grants folder must be a plain 0700 directory this user owns (created so
+        // when missing), the check the tickets folder gets. Anything else allows nothing: there
+        // is no fallback to $TMPDIR, and the hooks refuse such a folder too.
+        let folder = grantsFolder(io)
+        if let problem = PrivateFolder.ensure(folder) {
+            let fix: String
+            if case .wrongMode = problem {
+                let quoted = "'" + folder.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+                fix = "; to fix it, run: chmod 700 \(quoted)"
+            } else { fix = "" }
+            var hint = ""
+            switch problem {
+            case .cannotCreate(let e), .cannotCheck(let e): hint = sandboxHint(e)
+            default: break
+            }
+            io.err("cheapshot: the grants folder \(folder.path) \(problem.message)\(fix); nothing was allowed\(hint)\n")
+            return nil
+        }
+        return folder
+    }
+
     /// Adds one allow line for `path` and returns the absolute path it wrote, or nil after
     /// printing why it could not. Shared by `allow` (a person, raw pixels) and `mask` (the masked
     /// copy only, which needs no person: the risky lines are already painted over).
@@ -600,32 +638,8 @@ public enum CLI {
         // "<expiry>\t<path>[\t<sha256>[\t<copy>]]"
         let fields = [String(expiry), absolute] + (sha256.map { [$0] } ?? []) + (copy.map { [$0] } ?? [])
         let line = Data((fields.joined(separator: "\t") + "\n").utf8)
-        // CHE-798 review: a relative CHEAPSHOT_HOME would put the grants folder under whatever
-        // folder this runs in, and the hooks resolve it against theirs and refuse it, so the two
-        // could never agree. Refused: no grant is written anywhere.
-        if let h = io.environment["CHEAPSHOT_HOME"], !h.isEmpty, !h.hasPrefix("/") {
-            io.err("cheapshot: CHEAPSHOT_HOME (\(h)) is not an absolute path, so there is no grants folder; nothing was allowed. Set it to an absolute path, or unset it.\n")
-            return nil
-        }
+        guard checkedGrantsFolder(io) != nil else { return nil }
         let url = allowFile(io)
-        // CHE-798: the grants folder must be a plain 0700 directory this user owns (created so
-        // when missing), the check the tickets folder gets. Anything else allows nothing: there
-        // is no fallback to $TMPDIR, and the hooks refuse such a folder too.
-        let folder = grantsFolder(io)
-        if let problem = PrivateFolder.ensure(folder) {
-            let fix: String
-            if case .wrongMode = problem {
-                let quoted = "'" + folder.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
-                fix = "; to fix it, run: chmod 700 \(quoted)"
-            } else { fix = "" }
-            var hint = ""
-            switch problem {
-            case .cannotCreate(let e), .cannotCheck(let e): hint = sandboxHint(e)
-            default: break
-            }
-            io.err("cheapshot: the grants folder \(folder.path) \(problem.message)\(fix); nothing was allowed\(hint)\n")
-            return nil
-        }
         // CHE-799: write only while holding the lock the hooks take for their read and rewrite,
         // so a hook's rewrite cannot drop this line. Busy means nothing is allowed (fail closed).
         let lock = lockPath ?? allowLockPath(io)
@@ -726,18 +740,28 @@ public enum CLI {
     /// $TMPDIR/cheapshot-masked from filling with copies no entry will ever use again.
     static let maskSweepAge: TimeInterval = 3600
 
-    /// $TMPDIR/<folder>/<name>-<tag>-<time>-<rand>.png: the masked copy, or the stripped copy
-    /// `allow` writes for an image (NOV-117).
+    /// $TMPDIR/<folder>/<name>-<tag>-<time>-<rand>.png: the masked copy. The stripped copy
+    /// `allow` writes for an image (NOV-117) is named the same way but lives in
+    /// `allowedCopyFolder` (PR #327 Astra review).
     static func scratchURL(for path: String, folder: String, tag: String, _ io: CLIIO) -> URL {
         let tmp = io.environment["TMPDIR"].flatMap { $0.isEmpty ? nil : $0 } ?? "/tmp"
-        let dir = URL(fileURLWithPath: tmp).appendingPathComponent(folder)
+        return URL(fileURLWithPath: tmp).appendingPathComponent(folder).appendingPathComponent(copyName(for: path, tag: tag))
+    }
+
+    /// The folder `allow` writes an image's stripped copy to: <grants folder>/allowed. The Read
+    /// hook deletes a spent or expired entry's copy only when it is a regular file directly in
+    /// this folder, whatever $TMPDIR the hook runs with (PR #327 Astra review).
+    static func allowedCopyFolder(in grants: URL) -> URL { grants.appendingPathComponent("allowed") }
+
+    /// <name>-<tag>-<time>-<rand>.png for a copy of `path`.
+    static func copyName(for path: String, tag: String) -> String {
         // Keep the name readable but shell-friendly: macOS screenshot names carry spaces and U+202F.
         let stem = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
         let safe = String(stem.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) || "-_.".unicodeScalars.contains($0) ? Character($0) : "_" }.prefix(60))
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "UTC"); f.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
         let rand = String(UInt32.random(in: 0...UInt32.max), radix: 16)
-        return dir.appendingPathComponent("\(safe)-\(tag)-\(f.string(from: Date()))-\(rand).png")
+        return "\(safe)-\(tag)-\(f.string(from: Date()))-\(rand).png"
     }
 
     /// Why a masked copy could not be made: the message `mask` prints after "cheapshot: ".

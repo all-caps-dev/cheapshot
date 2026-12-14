@@ -60,9 +60,9 @@ final class AllowGrantsFolderTests: XCTestCase {
         return url
     }
 
-    /// The files in $TMPDIR/cheapshot-allowed, the stripped copies an image allow writes.
+    /// The files in <home>/grants/allowed, the stripped copies an image allow writes (PR #327).
     private func copies() -> [String] {
-        (try? fm.contentsOfDirectory(atPath: tmp.appendingPathComponent("cheapshot-allowed").path)) ?? []
+        (try? fm.contentsOfDirectory(atPath: grants.appendingPathComponent("allowed").path)) ?? []
     }
 
     // MARK: the normal path
@@ -125,6 +125,37 @@ final class AllowGrantsFolderTests: XCTestCase {
         let r = await run(["allow", png.path])
         assertRefused(r, contains: "has mode 750")
         XCTAssertEqual(copies(), [], "the stripped copy must not outlive a refused allow")
+    }
+
+    /// PR #327 Astra review: the grants file is shared by every $TMPDIR, so the stripped copy an
+    /// image allow writes is too: it goes in <home>/grants/allowed (mode 700, the copy 600), never
+    /// under $TMPDIR, so a hook running with any $TMPDIR finds it inside the one root it may
+    /// delete from when the entry is spent or expires. Two allows under two different $TMPDIRs
+    /// land in the same folder, and nothing is written under either $TMPDIR.
+    func testImageAllowWritesItsCopyUnderTheGrantsFolderWhateverTheTMPDIR() async throws {
+        let png = try makePNG(named: "shot.png")
+        var copyFolders: [String] = []
+        for name in ["tmp-a", "tmp-b"] {
+            let t = tmp.appendingPathComponent(name)
+            try fm.createDirectory(at: t, withIntermediateDirectories: false)
+            final class Box { var out = "", err = "" }
+            let box = Box()
+            let io = CLIIO(out: { box.out += $0 }, err: { box.err += $0 }, readStdin: { "" },
+                           environment: ["TMPDIR": t.path, "CHEAPSHOT_HOME": home.path],
+                           home: tmp.path, isInteractive: true)
+            let code = await CLI.run(arguments: ["allow", png.path], io: io)
+            XCTAssertEqual(code, 0, box.err)
+            let entry = try String(contentsOfFile: allowPath, encoding: .utf8)
+            let copy = String(try XCTUnwrap(entry.split(separator: "\n").last).split(separator: "\t")[3])
+            XCTAssertEqual((copy as NSString).deletingLastPathComponent, grants.appendingPathComponent("allowed").path,
+                           "the copy must sit directly under <home>/grants/allowed: \(copy)")
+            copyFolders.append((copy as NSString).deletingLastPathComponent)
+            XCTAssertEqual(try mode(copy), 0o600)
+            XCTAssertEqual(try fm.contentsOfDirectory(atPath: t.path), [], "nothing may be written under $TMPDIR (\(name))")
+        }
+        XCTAssertEqual(Set(copyFolders).count, 1, "both TMPDIRs share one copy folder")
+        XCTAssertEqual(try mode(grants.appendingPathComponent("allowed").path), 0o700)
+        XCTAssertEqual(copies().count, 2, "both copies are in the shared folder until the hook uses them")
     }
 
     /// The mask writer (a hashed entry, no person needed) goes through the same check.

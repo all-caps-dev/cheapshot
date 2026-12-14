@@ -318,7 +318,7 @@ dec=$(input "$m" | FAKE_VERSION=0.6.1 run_hook 2>/dev/null | jq -r '.hookSpecifi
 fresh
 now=$(date +%s)
 orig="$TMPDIR/IMG_0001.jpg"; printf 'original-with-gps-exif' > "$orig"
-mkdir -p "$TMPDIR/cheapshot-allowed"; c="$TMPDIR/cheapshot-allowed/IMG_0001-allowed.png"; printf 'stripped-pixels' > "$c"
+[ -d "$G/allowed" ] || mkdir -m 700 "$G/allowed"; c="$G/allowed/IMG_0001-allowed.png"; printf 'stripped-pixels' > "$c"
 csum=$(shasum -a 256 "$c" | cut -d' ' -f1)
 printf '%s\t%s\t%s\t%s\n%s\t/tmp/other.png\n' "$((now + 200))" "$orig" "$csum" "$c" "$((now + 200))" > "$G/allow"
 out=$(printf '{"session_id":"s1","tool_name":"Read","tool_input":{"file_path":"%s","offset":3,"limit":9}}' "$orig" | run_hook 2>/dev/null)
@@ -354,18 +354,18 @@ dec=$(input "$orig" | run_hook 2>/dev/null | jq -r '.hookSpecificOutput.permissi
 [ "$dec" = deny ] && pass "image allow: a missing copy is denied" || fail "image allow: missing copy ($dec)"
 # Two entries for one file, the first one's copy changed: both entries are used up and both
 # copies deleted, not only the honoured one's (CHE-799 re-land review).
-c1="$TMPDIR/cheapshot-allowed/IMG_0001-allowed-1.png"; printf 'tampered' > "$c1"
+c1="$G/allowed/IMG_0001-allowed-1.png"; printf 'tampered' > "$c1"
 printf 'stripped-pixels' > "$c"
 printf '%s\t%s\t%s\t%s\n%s\t%s\t%s\t%s\n' "$((now + 200))" "$orig" "$csum" "$c1" "$((now + 200))" "$orig" "$csum" "$c" > "$G/allow"
 dec=$(input "$orig" | run_hook 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision')
 [ "$dec" = allow ] && pass "image allow: the second entry is honoured after a changed first copy" || fail "image allow: two entries ($dec)"
-[ ! -e "$c1" ] && [ ! -e "$c" ] && pass "image allow: every used-up copy is deleted, not only the last" || fail "image allow: copies left: $(ls "$TMPDIR/cheapshot-allowed")"
-# An expired entry's copy is deleted; a forged entry cannot delete a file outside cheapshot-allowed.
+[ ! -e "$c1" ] && [ ! -e "$c" ] && pass "image allow: every used-up copy is deleted, not only the last" || fail "image allow: copies left: $(ls "$G/allowed")"
+# An expired entry's copy is deleted; a forged entry cannot delete a file outside the copy root.
 printf 'stripped-pixels' > "$c"; printf 'keep-me' > "$TMPDIR/precious.png"
 printf '%s\t%s\t%s\t%s\n%s\t%s\t%s\t%s\n' "$((now - 10))" "$orig" "$csum" "$c" "$((now - 10))" "$orig" "$csum" "$TMPDIR/precious.png" > "$G/allow"
 input /tmp/shot.png | run_hook >/dev/null 2>&1
 [ ! -e "$c" ] && pass "image allow: an expired entry's copy is deleted" || fail "image allow: expired copy left on disk"
-[ -e "$TMPDIR/precious.png" ] && pass "image allow: a forged copy path outside cheapshot-allowed is never deleted" || fail "image allow: forged entry deleted a file"
+[ -e "$TMPDIR/precious.png" ] && pass "image allow: a forged copy path outside the copy root is never deleted" || fail "image allow: forged entry deleted a file"
 # Fresh folders are removed on any later run once over 2 minutes old; a new one is kept.
 old=$(mktemp -d "$TMPDIR/cheapshot-read.XXXXXX"); touch -t 202601010000 "$old"
 new=$(mktemp -d "$TMPDIR/cheapshot-read.XXXXXX")
@@ -374,20 +374,63 @@ input /tmp/shot.png | run_hook >/dev/null 2>&1
 [ ! -d "$old" ] && pass "image allow: fresh folders over 2 minutes old are removed, even with no allow file" || fail "image allow: old fresh folder kept"
 [ -d "$new" ] && pass "image allow: a just-made fresh folder is kept for its Read" || fail "image allow: new fresh folder removed"
 
-# 6t. macOS sets TMPDIR with a trailing slash; the binary writes the copy path without the double slash.
+# 6t. macOS sets TMPDIR with a trailing slash, and CHEAPSHOT_HOME may have one too; the binary
+# writes the copy path without the double slash, and the hook still deletes it (PR #327: the copy
+# root is "$grants/allowed", so TMPDIR no longer matters to it).
 fresh
 now=$(date +%s)
-mkdir -p "$TMPDIR/cheapshot-allowed"; c="$TMPDIR/cheapshot-allowed/x-allowed.png"; printf 'p' > "$c"
+[ -d "$G/allowed" ] || mkdir -m 700 "$G/allowed"; c="$G/allowed/x-allowed.png"; printf 'p' > "$c"
 printf '%s\t/tmp/x.png\tabc\t%s\n' "$((now - 10))" "$c" > "$G/allow"
-input /tmp/shot.png | TMPDIR="$TMPDIR/" run_hook >/dev/null 2>&1
-[ ! -e "$c" ] && pass "trailing-slash TMPDIR: the expired copy is still deleted" || fail "trailing-slash TMPDIR: copy left"
+input /tmp/shot.png | TMPDIR="$TMPDIR/" CHEAPSHOT_HOME="$CHEAPSHOT_HOME/" run_hook >/dev/null 2>&1
+[ ! -e "$c" ] && pass "trailing-slash TMPDIR and CHEAPSHOT_HOME: the expired copy is still deleted" || fail "trailing-slash TMPDIR and CHEAPSHOT_HOME: copy left"
+
+# 6u. PR #327 Astra review: the grants file is shared by every TMPDIR (CHE-798), so the stripped
+# copies live under one private root beside it, "$G/allowed", and a hook running with any TMPDIR
+# deletes a spent or expired entry's copy there. A grant made while TMPDIR was A, used by a hook
+# whose TMPDIR is B, must not leave the unredacted copy on disk. Only regular files directly under
+# that root are ever deleted: no symlink, no nested folder, no "..", nothing in $TMPDIR.
+fresh
+now=$(date +%s)
+B=$(mktemp -d "$ROOT/caseB.XXXXXX")
+orig="$TMPDIR/IMG_0004.jpg"; printf 'original' > "$orig"
+mkdir -m 700 "$G/allowed"; c="$G/allowed/IMG_0004-allowed.png"; printf 'stripped' > "$c"; chmod 600 "$c"
+printf '%s\t%s\t%s\t%s\n' "$((now + 200))" "$orig" "$(shasum -a 256 "$c" | cut -d' ' -f1)" "$c" > "$G/allow"
+f=$(input "$orig" | TMPDIR="$B" run_hook 2>/dev/null | jq -r '.hookSpecificOutput.updatedInput.file_path // empty')
+[ "$(cat "$f" 2>/dev/null)" = stripped ] && pass "two TMPDIRs: a grant made under A is used from B" || fail "two TMPDIRs: Read from B ($f)"
+[ ! -e "$c" ] && pass "two TMPDIRs: the spent copy is deleted by the hook running under B" || fail "two TMPDIRs: the spent copy is left on disk"
+# An expired entry's copy is swept by a hook under B too, whatever path that hook Reads.
+printf 'stripped' > "$c"
+printf '%s\t%s\t%s\t%s\n' "$((now - 10))" "$orig" "$(shasum -a 256 "$c" | cut -d' ' -f1)" "$c" > "$G/allow"
+input /tmp/shot.png | TMPDIR="$B" run_hook >/dev/null 2>&1
+[ ! -e "$c" ] && pass "two TMPDIRs: an expired copy is deleted by the hook running under B" || fail "two TMPDIRs: the expired copy is left on disk"
+# The boundary: expired entries naming a nested file, a ".." path, a symlink, the root itself and
+# a copy in the old $TMPDIR folder are all left alone.
+mkdir -m 700 "$G/allowed/sub"; printf 'n' > "$G/allowed/sub/n.png"
+printf 'k' > "$G/keep.png"
+printf 'target' > "$T/target.png"; ln -s "$T/target.png" "$G/allowed/link.png"
+mkdir -p "$TMPDIR/cheapshot-allowed"; printf 'old' > "$TMPDIR/cheapshot-allowed/old.png"
+for x in "$G/allowed/sub/n.png" "$G/allowed/../keep.png" "$G/allowed/link.png" "$G/allowed" "$TMPDIR/cheapshot-allowed/old.png"; do
+  printf '%s\t/tmp/x.png\tabc\t%s\n' "$((now - 10))" "$x"
+done > "$G/allow"
+input /tmp/shot.png | TMPDIR="$B" run_hook >/dev/null 2>&1
+[ -f "$G/allowed/sub/n.png" ] && pass "copy root: a nested file is never deleted" || fail "copy root: nested file deleted"
+[ -f "$G/keep.png" ] && pass "copy root: a .. path is never followed out" || fail "copy root: .. path deleted"
+[ -L "$G/allowed/link.png" ] && [ -f "$T/target.png" ] && pass "copy root: a symlink is never deleted or followed" || fail "copy root: symlink or its target deleted"
+[ -d "$G/allowed" ] && pass "copy root: the root itself is kept" || fail "copy root: root removed"
+[ -f "$TMPDIR/cheapshot-allowed/old.png" ] && pass "copy root: nothing in \$TMPDIR/cheapshot-allowed is deleted" || fail "copy root: a \$TMPDIR copy was deleted"
+# A copy root that is a symlink is not deleted through, even when the entry names a file under it.
+rm -f "$G/allowed/link.png"; rm -r "$G/allowed"
+mkdir -m 700 "$T/realroot"; printf 'r' > "$T/realroot/r.png"; ln -s "$T/realroot" "$G/allowed"
+printf '%s\t/tmp/x.png\tabc\t%s\n' "$((now - 10))" "$G/allowed/r.png" > "$G/allow"
+input /tmp/shot.png | TMPDIR="$B" run_hook >/dev/null 2>&1
+[ -f "$T/realroot/r.png" ] && pass "copy root: a symlinked root is never deleted through" || fail "copy root: deleted through a symlinked root"
 
 # 6h. NOV-117 review: the hook intercepts every type `allow` strips, so an allowed HEIC Read is
 # rewritten to its stripped copy instead of passing the original (and its GPS) through.
 fresh
 now=$(date +%s)
 heic="$TMPDIR/IMG_0002.HEIC"; printf 'heic-with-gps' > "$heic"
-mkdir -p "$TMPDIR/cheapshot-allowed"; hc="$TMPDIR/cheapshot-allowed/IMG_0002-allowed.png"; printf 'heic-stripped' > "$hc"
+[ -d "$G/allowed" ] || mkdir -m 700 "$G/allowed"; hc="$G/allowed/IMG_0002-allowed.png"; printf 'heic-stripped' > "$hc"
 printf '%s\t%s\t%s\t%s\n' "$((now + 200))" "$heic" "$(shasum -a 256 "$hc" | cut -d' ' -f1)" "$hc" > "$G/allow"
 f=$(input "$heic" | run_hook 2>/dev/null | jq -r '.hookSpecificOutput.updatedInput.file_path // empty')
 [ "$(cat "$f" 2>/dev/null)" = heic-stripped ] && pass "heic: an allowed HEIC Read is rewritten to the stripped copy" || fail "heic: rewritten path ($f)"
@@ -482,7 +525,7 @@ dec=$(input /private/tmp/x.pdf | run_hook 2>/dev/null | jq -r '.hookSpecificOutp
 # Busy fails closed: no entry is used, the entry stays for a retry, and only the user is told.
 fresh
 now=$(date +%s)
-printf '%s\t/tmp/shot.png\tabc\t%s\n' "$((now + 200))" "$TMPDIR/cheapshot-allowed/c.png" > "$G/allow"
+printf '%s\t/tmp/shot.png\tabc\t%s\n' "$((now + 200))" "$G/allowed/c.png" > "$G/allow"
 mkdir "$G/allow.lock"
 t0=$(date +%s); o=$(input /tmp/shot.png | run_hook 2>/dev/null); el=$(($(date +%s) - t0))
 denied "busy lock, image"
@@ -538,7 +581,7 @@ if command -v chflags >/dev/null 2>&1; then
   fresh
   now=$(date +%s)
   orig="$TMPDIR/IMG_0002.jpg"; printf 'original' > "$orig"
-  mkdir -p "$TMPDIR/cheapshot-allowed"; c="$TMPDIR/cheapshot-allowed/IMG_0002-allowed.png"; printf 'stripped' > "$c"
+  [ -d "$G/allowed" ] || mkdir -m 700 "$G/allowed"; c="$G/allowed/IMG_0002-allowed.png"; printf 'stripped' > "$c"
   printf '%s\t%s\t%s\t%s\n' "$((now + 200))" "$orig" "$(shasum -a 256 "$c" | cut -d' ' -f1)" "$c" > "$G/allow"
   chflags uchg "$G/allow"
   o=$(input "$orig" | run_hook 2>/dev/null)
@@ -567,7 +610,7 @@ now=$(date +%s)
 mkdir -p "$T/slowbin"
 printf '#!/bin/sh\nsleep 3\nexec /usr/bin/shasum "$@"\n' > "$T/slowbin/shasum"; chmod +x "$T/slowbin/shasum"
 orig="$TMPDIR/IMG_0003.jpg"; printf 'original' > "$orig"
-mkdir -p "$TMPDIR/cheapshot-allowed"; c="$TMPDIR/cheapshot-allowed/IMG_0003-allowed.png"; printf 'stripped' > "$c"
+[ -d "$G/allowed" ] || mkdir -m 700 "$G/allowed"; c="$G/allowed/IMG_0003-allowed.png"; printf 'stripped' > "$c"
 printf '%s\t%s\t%s\t%s\n' "$((now + 200))" "$orig" "$(/usr/bin/shasum -a 256 "$c" | cut -d' ' -f1)" "$c" > "$G/allow"
 input "$orig" > "$T/sig-in.json"
 PATH="$T/slowbin:$fake:$PATH" ${HOOK_SH:-sh} "$hook" < "$T/sig-in.json" > /dev/null 2>&1 &
@@ -621,7 +664,7 @@ printf '#!/bin/sh\n"%s" "$@" 2>/dev/null\nfor d; do :; done\n[ -d "$d" ]\n' "$(c
 chmod +x "$liar/mkdir"
 fresh
 now=$(date +%s)
-printf '%s\t/tmp/shot.png\tabc\t%s\n' "$((now + 200))" "$TMPDIR/cheapshot-allowed/c.png" > "$G/allow"
+printf '%s\t/tmp/shot.png\tabc\t%s\n' "$((now + 200))" "$G/allowed/c.png" > "$G/allow"
 mkdir "$G/allow.lock"; : > "$G/allow.lock/owner"
 o=$( (PATH="$liar:$PATH"; input /tmp/shot.png | run_hook 2>/dev/null) )
 [ "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty')" = deny ] && pass "mkdir that says yes: a held lock stays busy" || fail "mkdir that says yes: $o"

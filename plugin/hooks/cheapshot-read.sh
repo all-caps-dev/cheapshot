@@ -1003,11 +1003,18 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$grants/allow.XXXXXX"); then
   spent_copies=""
   stale=0
   tab=$(printf '\t')
-  # Delete an allow copy whose entry is used up or expired. Only a file inside our own
-  # cheapshot-allowed folder, so a forged entry cannot point this at anything else.
+  # Delete an allow copy whose entry is used up or expired. `cheapshot allow` writes every copy to
+  # one private root beside the allow file, "$grants/allowed" (Runner.allowedCopyFolder), not under
+  # $TMPDIR: the allow file is shared by every TMPDIR (CHE-798), so a hook running with another
+  # TMPDIR must still find and delete the copy (PR #327 Astra review). Only a regular file, not a
+  # symlink, directly in that root, and only while the root is a plain folder, not a symlink: an
+  # entry naming anything else (a nested file, a "..", a path in $TMPDIR) deletes nothing.
+  copy_root="$grants/allowed"
   drop_copy() {
-    case "$1" in "${tmp%/}"/cheapshot-allowed/*|/private"${tmp%/}"/cheapshot-allowed/*)
-      case "$1" in */../*) ;; *) [ -f "$1" ] && [ ! -L "$1" ] && rm -f "$1" ;; esac ;;
+    case "$1" in
+      "$copy_root"/*/*|*/../*|*/..) ;;
+      "$copy_root"/?*)
+        [ -d "$copy_root" ] && [ ! -L "$copy_root" ] && [ -f "$1" ] && [ ! -L "$1" ] && rm -f "$1" ;;
     esac
   }
   # The entries to keep are gathered here and written in one go after the loop, so the write can

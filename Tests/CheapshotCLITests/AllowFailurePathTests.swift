@@ -70,27 +70,36 @@ final class AllowFailurePathTests: XCTestCase {
         XCTAssertTrue(r.err.contains("nothing was allowed"), "stderr was: \(r.err)")
     }
 
-    /// Row 31: TMPDIR set to a regular file, so the folder check of $TMPDIR/cheapshot-allowed is
-    /// an lstat below a non-directory: ENOENT no, so ensurePrivateDir reports "cannot check" and
-    /// nothing is allowed.
-    func testTmpdirBelowRegularFileExitsOneWithCannotCheck() async throws {
+    /// Row 31: the copy folder is a regular file. Since PR #327 (Astra review) the copy goes in
+    /// <home>/grants/allowed, not $TMPDIR/cheapshot-allowed, so a file planted there is refused by
+    /// ensurePrivateDir ("not a plain directory") and nothing is allowed. A $TMPDIR that is a
+    /// regular file no longer matters to `allow`: the old row 31 case, kept as the control.
+    func testCopyFolderThatIsAFileExitsOneAndTmpdirNoLongerMatters() async throws {
         let png = try makePNG(named: "shot.png")
-        let r = await run(["allow", png.path], env: ["TMPDIR": png.path])
+        let grants = tmp.appendingPathComponent("grants")
+        try FileManager.default.createDirectory(at: grants, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        try Data("x".utf8).write(to: grants.appendingPathComponent("allowed"))
+        let r = await run(["allow", png.path])
         XCTAssertEqual(r.code, 1)
-        XCTAssertTrue(r.err.contains("cannot check"), "stderr was: \(r.err)")
+        XCTAssertTrue(r.err.contains("is not a plain directory"), "stderr was: \(r.err)")
         XCTAssertTrue(r.err.contains("nothing was allowed"), "stderr was: \(r.err)")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: grants.appendingPathComponent("allow").path))
+
+        try FileManager.default.removeItem(at: grants.appendingPathComponent("allowed"))
+        let ok = await run(["allow", png.path], env: ["TMPDIR": png.path])
+        XCTAssertEqual(ok.code, 0, "stderr was: \(ok.err)")
     }
 
     /// Row 30: a valid PNG whose path holds a tab still gets its stripped copy written, then
     /// the entry is refused by the control-character check, which removes the copy: exit 1, an
-    /// empty cheapshot-allowed folder and no allow file in the grants folder.
+    /// empty copy folder (<home>/grants/allowed) and no allow file in the grants folder.
     func testTabInPngPathExitsOneAndLeavesNoCopy() async throws {
         let png = try makePNG(named: "shot\t1.png")
         let r = await run(["allow", png.path], env: ["TMPDIR": tmp.path])
         XCTAssertEqual(r.code, 1)
         XCTAssertTrue(r.err.contains("refusing to allow"), "stderr was: \(r.err)")
         // The folder itself is made before the refusal; only the copy must be gone.
-        let folder = tmp.appendingPathComponent("cheapshot-allowed")
+        let folder = tmp.appendingPathComponent("grants/allowed")
         let names = try XCTUnwrap(FileManager.default.contentsOfDirectory(atPath: folder.path))
         XCTAssertTrue(names.isEmpty, "the refused allow must leave no copy behind: \(names)")
         XCTAssertFalse(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("grants/allow").path),

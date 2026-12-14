@@ -286,7 +286,11 @@ closed; set `CHEAPSHOT_HOME` to an absolute path to make them agree. Before 0.7.
 the file was `$TMPDIR/cheapshot-allow`, which a sandboxed agent can write; the
 hook never opens it now, and when it was changed in the last five minutes the
 hook tells you cheapshot no longer looks there, as a binary older than the
-plugin still writes it. For a PDF, the entry binds the path, not the content: the next Read of that
+plugin still writes it. When you upgrade, update the plugin before the binary
+(`brew upgrade`): an older hook still honours an entry in
+`$TMPDIR/cheapshot-allow`, so with the new binary and the old plugin your own
+`allow` and `mask` find nothing and are denied, while an entry an agent forged
+there is still used until the plugin is updated. For a PDF, the entry binds the path, not the content: the next Read of that
 exact path passes through, whatever is at that path by then, and the entry is
 consumed. For an image, `allow` writes a
 stripped copy (pixels only, no location, camera or date metadata) and the entry
@@ -296,9 +300,10 @@ stripped copy for `allow`, the masked copy for `mask`) to a fresh private
 folder, hashes that copy, and when the hash matches it answers `allow` with
 `updatedInput` pointing the Read at the copy, so a copy swapped before the
 check is refused. A same-uid agent can still swap the checked copy between the
-check and the Read (CHE-847, which moves the fresh copy into the private folder
-too, not only the stripped and masked copies). The entry is consumed, and when an `allow` entry is used
-or expires, its stripped copy is deleted. A hashless entry is honoured only for a PDF; a hashless
+check and the Read (CHE-847, which moves the masked copies and the fresh copy
+into the private folder too). The entry is consumed. `allow` keeps the stripped
+copy in `grants/allowed`, next to the grants file, so whichever hook uses or
+expires the entry deletes the copy, whatever its `$TMPDIR`. A hashless entry is honoured only for a PDF; a hashless
 entry for an image is refused as stale and the Read falls through to the normal
 redacted deny. An entry also matches a Read of the copy itself, and a path with
 or without a leading `/private` matches an entry spelled the other way.

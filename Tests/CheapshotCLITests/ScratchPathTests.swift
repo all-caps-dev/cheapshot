@@ -30,6 +30,8 @@ final class ScratchPathTests: XCTestCase {
         XCTAssertEqual(CLI.allowFile(set).path, "/h/cs/grants/allow")
         XCTAssertEqual(CLI.allowLockPath(set), "/h/cs/grants/allow.lock")
         XCTAssertEqual(CLI.grantsFolder(set).path, "/h/cs/grants")
+        // PR #327 Astra review: allow's stripped copies sit beside the allow file, not under $TMPDIR.
+        XCTAssertEqual(CLI.allowedCopyFolder(in: CLI.grantsFolder(set)).path, "/h/cs/grants/allowed")
     }
 
     /// A macOS screenshot name carries spaces and U+202F, neither of which may reach a shell as
