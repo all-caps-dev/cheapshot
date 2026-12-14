@@ -4,25 +4,34 @@
 # missing arguments are refused. Offline, POSIX sh, temp folder only: it never writes in the repo.
 # Usage: sh scripts/test-render-formula.sh
 set -u
+# CDPATH could make `cd` print a path or land in another tree; clear it before the first cd.
+unset CDPATH
 cd "$(dirname "$0")/.." || exit 1
 f=packaging/homebrew/cheapshot.rb
 sha=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 d="$(mktemp -d "${TMPDIR:-/tmp}/render-formula.XXXXXX")" || { echo "FAIL: mktemp"; exit 1; }
 trap 'rm -rf "${d:?}"' EXIT
+# dash (/bin/sh on Ubuntu) skips the EXIT trap when a signal kills it; turn signals into an exit.
+trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 cp "$f" "$d/formula.orig" || { echo "FAIL: cannot copy $f"; exit 1; }
 fail=0
 
 ok() { printf 'ok: %s\n' "$1"; }
 bad() { printf 'FAIL: %s: %s\n' "$1" "$2"; fail=1; }
 
-# expect_rc <case> <want> <args...>: runs render-formula.sh with those arguments and compares the
-# exit status. Output is discarded; the error text goes into the FAIL line.
+# expect_rc <case> <want> <stderr text> <args...>: runs render-formula.sh with those arguments and
+# checks the exit status, that stderr names the refusal (so the right check ran, not a shell error
+# that also exits 2) and that no formula text reached stdout.
 expect_rc() {
-  name=$1; want=$2; shift 2
+  name=$1; want=$2; needle=$3; shift 3
   rc=0
   sh scripts/render-formula.sh "$@" > "$d/out" 2> "$d/err" || rc=$?
   if [ "$rc" != "$want" ]; then
     bad "$name" "exited $rc, want $want: $(cat "$d/err")"
+  elif ! grep -qF -- "$needle" "$d/err"; then
+    bad "$name" "stderr lacks '$needle': $(cat "$d/err")"
+  elif [ -s "$d/out" ]; then
+    bad "$name" "printed formula text before refusing"
   else
     ok "$name"
   fi
@@ -79,15 +88,15 @@ fi
 # Bad tags: the tag goes into a URL and a sed replacement, so a tag that reaches the shape check
 # is refused with 2. An empty tag is caught earlier by the ${1:?} usage guard, whose status is
 # shell-dependent (see expect_usage), so that one is pinned by the usage message, not by 2.
-expect_rc bad-tag-no-leading-v 2 1.2.3 "$sha"
-expect_rc bad-tag-pipe 2 'v1.0.0|x' "$sha"
+expect_rc bad-tag-no-leading-v 2 'render-formula: bad tag:' 1.2.3 "$sha"
+expect_rc bad-tag-pipe 2 'render-formula: bad tag:' 'v1.0.0|x' "$sha"
 expect_usage bad-tag-empty '' "$sha"
 
 # Bad sha256: 64 lowercase hex only. Short, uppercase and non-hex values are refused with 2.
-expect_rc bad-sha-short 2 v1.2.3 abc
-expect_rc bad-sha-uppercase 2 v1.2.3 "$(printf '%s' "$sha" | tr 'a-f' 'A-F')"
+expect_rc bad-sha-short 2 'render-formula: bad sha256:' v1.2.3 abc
+expect_rc bad-sha-uppercase 2 'render-formula: bad sha256:' v1.2.3 "$(printf '%s' "$sha" | tr 'a-f' 'A-F')"
 z8=zzzzzzzz
-expect_rc bad-sha-non-hex 2 v1.2.3 "$z8$z8$z8$z8$z8$z8$z8$z8"
+expect_rc bad-sha-non-hex 2 'render-formula: bad sha256:' v1.2.3 "$z8$z8$z8$z8$z8$z8$z8$z8"
 
 # Missing arguments: the usage guard refuses both the empty call and a tag with no sha256.
 expect_usage missing-all-arguments

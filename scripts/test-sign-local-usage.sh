@@ -4,6 +4,8 @@
 # release.yml and by hand, not here; this runs offline on Linux and macOS alike.
 # See scripts/sign-local.sh for the script itself and its documented exit codes.
 set -e
+# CDPATH could make `cd` print a path or land in another tree; clear it before the first cd.
+unset CDPATH
 root=$(cd "$(dirname "$0")/.." && pwd)
 target="$root/scripts/sign-local.sh"
 

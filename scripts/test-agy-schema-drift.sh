@@ -4,6 +4,8 @@
 # then puts a stub agy on PATH so the real agy is never called and no real repo file is touched.
 # Model: scripts/test-check-vision-disk.sh.
 set -e
+# CDPATH could make `cd` print a path or land in another tree; clear it before the first cd.
+unset CDPATH
 cd "$(dirname "$0")/.."
 unset AGY_HOOKS_DOC AGY_FINDINGS
 
@@ -27,6 +29,7 @@ done
 mkdir -p "$d/stub"
 cat >"$d/stub/agy" <<'EOF2'
 #!/bin/sh
+[ -n "${AGY_CALLS:-}" ] && printf '%s\n' "$*" >> "$AGY_CALLS"
 case $1 in
   --version) echo "agy 1.5.30 (stub)"; exit 0 ;;
   plugin)
@@ -81,7 +84,11 @@ check "$d/minbin" 2 "no agy exits 2" "agy is not on PATH" sh "$d/repo/scripts/ag
 # B. A missing hooks doc exits 2, before the stub agy is ever asked anything.
 AGY_HOOKS_DOC="$d/no-such-hooks.md"; export AGY_HOOKS_DOC
 mksource "$good"
+AGY_CALLS="$d/agy.calls"; export AGY_CALLS
+: > "$AGY_CALLS"
 check "$d/stub:$d/minbin" 2 "missing doc exits 2" "agy hooks doc not found" sh "$d/repo/scripts/agy-schema-drift.sh"
+[ ! -s "$AGY_CALLS" ] || { echo "FAIL: missing doc exits 2: agy was called: $(cat "$AGY_CALLS")"; fail=1; }
+unset AGY_CALLS
 
 # C. A recorded sha matching the doc and a clean validate exits 0 and says both are ok.
 AGY_HOOKS_DOC="$doc"; export AGY_HOOKS_DOC

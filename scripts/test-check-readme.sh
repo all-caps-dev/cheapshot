@@ -5,6 +5,8 @@
 # check-readme.sh reads README.md from the cwd, so each case runs in a temp folder holding a
 # copy of the repo README.md and calls the checker by absolute path. The real repo is untouched.
 set -e
+# CDPATH could make `cd` print a path or land in another tree; clear it before the first cd.
+unset CDPATH
 root=$(cd "$(dirname "$0")/.." && pwd)
 check="$root/scripts/check-readme.sh"
 src="$root/README.md"
@@ -75,9 +77,9 @@ expect fail "missing brew line" "lacks the brew line"
 grep -v 'Exit codes: 0 ok, 1 an input failed' "$src" > "$work/README.md"
 expect fail "missing exit-code line" "lacks the exit-code line"
 
-# An image with empty alt text fails.
-base
-printf '\n![](shot.png)\n' >> "$work/README.md"
+# An image with empty alt text fails. It replaces the first blank line, so the README keeps its
+# line count and cannot trip the 130-line arm first.
+awk '!done && /^$/ { print "![](shot.png)"; done=1; next } { print }' "$src" > "$work/README.md"
 expect fail "image with empty alt text" "image without alt text"
 
 # The prompt-injection note is required.

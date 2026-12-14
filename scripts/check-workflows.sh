@@ -543,4 +543,12 @@ sh scripts/test-check-test-floors.sh
 sh scripts/test-check-vision-disk.sh
 sh scripts/test-run-slow-suite.sh
 sh scripts/test-paste-guard.sh
+# Arm tests for the check and helper scripts (CHE-886 to CHE-892).
+sh scripts/test-render-formula.sh
+sh scripts/test-check-readme.sh
+sh scripts/test-check-codex-doc.sh
+sh scripts/test-sign-local-usage.sh
+sh scripts/test-check-no-canimport-appkit.sh
+sh scripts/test-check-formula.sh
+sh scripts/test-agy-schema-drift.sh
 echo "ok: workflows parse and carry the required steps"

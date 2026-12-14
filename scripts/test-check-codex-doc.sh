@@ -4,6 +4,8 @@
 # The gate cds to the parent of its own directory, so each case runs the copy by absolute path.
 # See scripts/check-codex-doc.sh for the gate itself.
 set -e
+# CDPATH could make `cd` print a path or land in another tree; clear it before the first cd.
+unset CDPATH
 root=$(cd "$(dirname "$0")/.." && pwd)
 target="$root/scripts/check-codex-doc.sh"
 [ -f "$target" ] || { echo "FAIL: $target missing"; exit 1; }

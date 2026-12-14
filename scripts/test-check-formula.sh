@@ -7,6 +7,8 @@
 # Broken variants are made with sed from the real formula.
 # See scripts/check-formula.sh for the gate itself.
 set -e
+# CDPATH could make `cd` print a path or land in another tree; clear it before the first cd.
+unset CDPATH
 root=$(cd "$(dirname "$0")/.." && pwd)
 target="$root/scripts/check-formula.sh"
 formula="$root/packaging/homebrew/cheapshot.rb"
@@ -17,8 +19,6 @@ work=$(mktemp -d)
 trap 'rm -rf "${work:?}"' EXIT
 # dash (/bin/sh on Ubuntu) skips the EXIT trap when a signal kills it; turn signals into an exit.
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
-# CDPATH would let `cd scripts/..` inside render-formula.sh print a path; keep it out of the run.
-unset CDPATH
 fail=0
 
 # A PATH with no brew: a bin dir holding a symlinked ruby, then /usr/bin and /bin only.

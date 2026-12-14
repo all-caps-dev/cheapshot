@@ -8,10 +8,14 @@
 # scripts/test-check-ios-core.sh covers the guard's use inside check-ios-core.sh; this covers the
 # script on its own.
 set -e
+# CDPATH could make `cd` print a path or land in another tree; clear it before the first cd.
+unset CDPATH
 cd "$(dirname "$0")/.."
 root="$(pwd)"
 work="$(mktemp -d "${TMPDIR:-/tmp}/canimport.XXXXXX")"
 trap 'rm -rf "${work:?}"' EXIT
+# dash (/bin/sh on Ubuntu) skips the EXIT trap when a signal kills it; turn signals into an exit.
+trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 # The forbidden text, built from two quotes joined by the shell, so this file never holds it
 # whole and a scan of the checkout for it does not trip on the test.
 appkit='canImport(''AppKit)'
@@ -29,15 +33,18 @@ tree() {
 }
 
 # case_ <name> <want exit: 0 or 1> <tree> <text the output must carry, empty means no output>
+# The guard runs with $guard_path as PATH (the stub grep dir is prepended only for the last case);
+# the harness's own grep below always uses the real PATH.
+guard_path=$PATH
 case_() {
   name=$1; want=$2; dir=$3; wanttext=$4
   code=0
-  out="$(sh "$dir/scripts/check-no-canimport-appkit.sh" 2>&1)" || code=$?
+  out="$(PATH="$guard_path" sh "$dir/scripts/check-no-canimport-appkit.sh" 2>&1)" || code=$?
   okout=0
   if [ -z "$wanttext" ]; then
     [ -z "$out" ] || okout=1
   else
-    printf '%s' "$out" | grep -q -- "$wanttext" || okout=1
+    printf '%s\n' "$out" | grep -qF -- "$wanttext" || okout=1
   fi
   if [ "$code" -eq "$want" ] && [ "$okout" -eq 0 ]; then
     pass=$((pass+1)); echo "ok    $name (exit $code)"
@@ -76,23 +83,24 @@ case_ "the same text in a .md is ignored" 0 "$work/markdown" ""
 # make the real grep error here. A fake grep that reports the missing operand and exits 2, as GNU
 # grep does, stands in: the guard must stop on any code but 1, and say why.
 mkdir -p "$work/bin"
-cat > "$work/bin/grep" <<'FAKEGREP'
+real_grep=$(command -v grep)
+cat > "$work/bin/grep" <<FAKEGREP
 #!/bin/sh
-case "$*" in
+case "\$*" in
   *AppKit*)
-    for arg in "$@"; do
-      case "$arg" in
+    for arg in "\$@"; do
+      case "\$arg" in
         -*|*AppKit*) ;;
-        *) [ -e "$arg" ] || { printf 'grep: %s: No such file or directory\n' "$arg" >&2; exit 2; } ;;
+        *) [ -e "\$arg" ] || { printf 'grep: %s: No such file or directory\n' "\$arg" >&2; exit 2; } ;;
       esac
     done ;;
 esac
-exec /usr/bin/grep "$@"
+exec "$real_grep" "\$@"
 FAKEGREP
 chmod +x "$work/bin/grep"
 tree nosources
 rm -rf "$work/nosources/Sources"
-export PATH="$work/bin:$PATH"
+guard_path="$work/bin:$PATH"
 case_ "a missing Sources folder fails closed" 1 "$work/nosources" "grep exit 2"
 
 echo "passed: $pass  failed: $fail"
