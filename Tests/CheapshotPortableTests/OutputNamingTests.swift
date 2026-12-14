@@ -3,8 +3,10 @@
 // pinned here: a second percent-decode let `%2E%2E%2Fx.png` plan a file outside the out dir (T1),
 // and names compared case-sensitively let two inputs plan one APFS name (T8).
 //
-// Nothing here touches the disk: `exists` is a closure, and paths like /in and /out are never
-// created. URL(fileURLWithPath:) is how the CLI builds its inputs, so the tests build them the same way.
+// Nothing here touches the disk but `testKeyJoinsWhatTheVolumeJoins`, which checks the key against
+// the volume itself in a fresh temp folder: elsewhere `exists` is a closure, and paths like /in and
+// /out are never created. URL(fileURLWithPath:) is how the CLI builds its inputs, so the tests build
+// them the same way.
 import XCTest
 @testable import CheapshotPortable
 
@@ -238,6 +240,76 @@ final class OutputNamingTests: XCTestCase {
         // Beside, in one case-sensitive folder: same rule.
         XCTAssertEqual(names(checkedPlan([file("/in/Shot.png"), file("/in/shot.png")], .beside)),
                        ["Shot-redacted.png", "shot-redacted-2.png"])
+    }
+
+    /// Names whose characters are spelled with more than one code point (CHE-206). Each pair is one
+    /// name on APFS, which compares names canonically equivalent (NFD) and case-folded, so each
+    /// pair must get one key, byte for byte, or two inputs would plan one file.
+    static let canonicalTwins: [(String, String)] = [
+        ("cafe\u{301}.png", "caf\u{E9}.png"),                  // decomposed and precomposed e acute
+        ("CAFE\u{301}.PNG", "caf\u{E9}.png"),                  // and in another case
+        ("e\u{323}\u{301}.png", "e\u{301}\u{323}.png"),        // two marks, either order
+        ("\u{1EB9}\u{301}.png", "e\u{301}\u{323}.png"),        // e with dot below, plus acute
+        ("A\u{30A}.png", "\u{212B}.png"),                      // A with ring, and the angstrom sign
+        ("\u{C5}.png", "\u{E5}.png"),                          // capital and small A with ring
+        ("\u{1100}\u{1161}.png", "\u{AC00}.png"),              // Hangul jamo and the syllable
+    ]
+
+    func testMultiCodePointNamesKeyLikeAPFS() {
+        for (a, b) in Self.canonicalTwins {
+            let label = "\(a.debugDescription) vs \(b.debugDescription)"
+            XCTAssertEqual(Array(OutputNaming.fold(a).utf8), Array(OutputNaming.fold(b).utf8), label)
+            XCTAssertEqual(Array(OutputNaming.key(file("/x/" + a)).utf8), Array(OutputNaming.key(file("/x/" + b)).utf8), label)
+        }
+        // Through the plan: one out-dir, two inputs whose copies are one APFS name. The second gets -2.
+        XCTAssertEqual(names(checkedPlan([file("/a/e\u{323}\u{301}.png"), file("/b/\u{1EB9}\u{301}.png")], .outDir(outDir))),
+                       ["e\u{323}\u{301}-redacted.png", "\u{1EB9}\u{301}-redacted-2.png"])
+        // A skin tone is a visible part of the name, not a spelling: those stay two keys.
+        XCTAssertNotEqual(OutputNaming.fold("\u{1F44D}.png"), OutputNaming.fold("\u{1F44D}\u{1F3FD}.png"))
+    }
+
+    /// The same twins against the file system itself (CHE-206: multi-code-point names had only been
+    /// checked against the fold, never against APFS). The one test here that touches the disk, in a
+    /// fresh temp folder. Skipped where the volume keeps the NFC and NFD spellings of one name apart
+    /// or is case-sensitive (Linux, Windows, a case-sensitive APFS), since nothing joins them there.
+    /// For the twins APFS must join and the key must too; for the extra pairs, whenever the volume
+    /// joins two names the key must join them as well (the reverse only costs an extra -2).
+    func testKeyJoinsWhatTheVolumeJoins() throws {
+        let fm = FileManager.default
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("cheapshot-apfs-\(UUID().uuidString)")
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+
+        /// True when creating `a` makes `b` name the same file (one file number).
+        func volumeJoins(_ a: String, _ b: String) throws -> Bool {
+            let pa = dir.appendingPathComponent(a).path, pb = dir.appendingPathComponent(b).path
+            XCTAssertTrue(fm.createFile(atPath: pa, contents: Data()), a.debugDescription)
+            defer { try? fm.removeItem(atPath: pa) }
+            guard fm.fileExists(atPath: pb) else { return false }
+            let na = try fm.attributesOfItem(atPath: pa)[.systemFileNumber] as? NSNumber
+            let nb = try fm.attributesOfItem(atPath: pb)[.systemFileNumber] as? NSNumber
+            return na != nil && na == nb
+        }
+        try XCTSkipUnless(try volumeJoins("caf\u{E9}.png", "cafe\u{301}.png") && volumeJoins("Shot.png", "shot.png"),
+                          "this volume keeps NFC and NFD or upper and lower case apart")
+
+        for (a, b) in Self.canonicalTwins {
+            let label = "\(a.debugDescription) vs \(b.debugDescription)"
+            XCTAssertTrue(try volumeJoins(a, b), "the volume keeps \(label) apart")
+            XCTAssertEqual(Array(OutputNaming.fold(a).utf8), Array(OutputNaming.fold(b).utf8), label)
+        }
+        let extra: [(String, String)] = [
+            ("\u{1F0}.png", "J\u{30C}.png"),                    // j with caron: one code point, upper case is two
+            ("\u{390}.png", "\u{399}\u{308}\u{301}.png"),      // Greek iota with dialytika and tonos
+            ("\u{149}.png", "\u{2BC}N.png"),                   // n preceded by apostrophe
+            ("\u{FB03}.png", "FFI.png"),                       // the ffi ligature
+            ("\u{1F468}\u{200D}\u{1F469}.png", "\u{1F468}\u{1F469}.png"),  // with and without a joiner
+            ("\u{1F44D}\u{1F3FD}.png", "\u{1F44D}.png"),       // with and without a skin tone
+        ]
+        for (a, b) in extra where try volumeJoins(a, b) {
+            XCTAssertEqual(Array(OutputNaming.fold(a).utf8), Array(OutputNaming.fold(b).utf8),
+                           "the volume joins \(a.debugDescription) and \(b.debugDescription), the key does not")
+        }
     }
 
     // MARK: Q2 and the suffix counter
@@ -615,6 +687,37 @@ final class OutputNamingTests: XCTestCase {
         // Visible non-ASCII is still fine: letters, marks, symbols, an emoji with no joiner.
         for name in ["caf\u{E9}.png", "cafe\u{301}.png", "\u{05D0}\u{05D1}.png", "\u{1F600}.png", "\u{2192}.png"] {
             XCTAssertFalse(OutputNaming.isBadName(name), name.debugDescription)
+        }
+    }
+
+    /// Joined emoji (CHE-206): families, skin tones, gendered and professional sequences, the ones
+    /// with an emoji presentation selector inside. Every one is a valid file name and plans a copy,
+    /// beside and into an out-dir, never `bad_name`. What makes `bad_name` stays: the same emoji
+    /// with a slash, a colon or a control character is still refused.
+    func testJoinedEmojiNamesAreNotBadNames() {
+        let emoji = [
+            "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}",                   // family of four
+            "\u{1F44D}\u{1F3FD}",                                                           // thumbs up, medium skin tone
+            "\u{1F469}\u{1F3FD}\u{200D}\u{1F4BB}",                                          // woman technologist, skin tone
+            "\u{1F469}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}",                           // couple with heart
+            "\u{1F469}\u{1F3FB}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FF}", // kiss, two skin tones
+            "\u{1F9D1}\u{1F3FB}\u{200D}\u{1F91D}\u{200D}\u{1F9D1}\u{1F3FF}",                // people holding hands
+            "\u{1F9D4}\u{1F3FB}\u{200D}\u{2642}\u{FE0F}",                                   // man with beard, skin tone
+            "\u{1F3F3}\u{FE0F}\u{200D}\u{26A7}\u{FE0F}",                                    // transgender flag
+            "\u{1F441}\u{FE0F}\u{200D}\u{1F5E8}\u{FE0F}",                                   // eye in speech bubble
+        ]
+        for e in emoji {
+            let name = "team " + e + ".png"
+            let label = e.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: " ")
+            XCTAssertFalse(OutputNaming.isBadName(name), label)
+            XCTAssertFalse(OutputNaming.containsRefusedCharacter(name), label)
+            XCTAssertEqual(OutputNaming.outputName(forInputName: name, sameFolder: false)?.name, "team " + e + "-redacted.png", label)
+            for mode in [OutputNaming.Mode.beside, .outDir(outDir)] {
+                XCTAssertEqual(names(checkedPlan([file("/in/" + name)], mode)), ["team " + e + "-redacted.png"], "\(label) \(mode)")
+            }
+            for bad in [e + "/x.png", e + ":x.png", e + "\u{1}.png", e + "\u{202E}.png"] {
+                XCTAssertTrue(OutputNaming.isBadName(bad), "\(label) in \(bad.debugDescription)")
+            }
         }
     }
 

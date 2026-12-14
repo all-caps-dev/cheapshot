@@ -303,8 +303,9 @@ final class MarkupDecodeTests: XCTestCase {
     private static let linearBound = 3.0
     /// The split-view timing cases run the whole redactor on 2,000 to 5,000 pairs, and the Windows
     /// runner took 3.1 s for one that macOS reads in about 1 s (PR #212). A quadratic pass takes
-    /// minutes at these sizes, so the Windows cap still catches one.
-    #if os(Windows)
+    /// minutes at these sizes, so the Windows cap still catches one. Linux runs the same
+    /// swift-corelibs Foundation, so it gets the Windows cap.
+    #if os(Windows) || os(Linux)
     private static let splitBound = 10.0
     #else
     private static let splitBound = linearBound

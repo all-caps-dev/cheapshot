@@ -64,12 +64,16 @@ final class OCRBandingTests: XCTestCase {
     /// test starts on a free gate; past that the test runs and fails with the gate's own error.
     /// Where nothing is stuck (as on macOS) this returns at once. Since CHE-815 one abandoned
     /// request no longer stops the gate, so this waits only while the gate refuses.
+    /// Then the Vision health check (CHE-393): on a machine whose Vision returns short reads,
+    /// every test fails here with one "Vision degraded on this machine" message, not with
+    /// scattered "rows unread" failures that look like banding bugs.
     override func setUpWithError() throws {
         try super.setUpWithError()
         let t0 = Date()
         while VisionGate.shared.refusing && Date().timeIntervalSince(t0) < 120 {
             Thread.sleep(forTimeInterval: 0.5)
         }
+        try VisionHealth.require()
     }
 
     // MARK: - class warm-up (CHE-365)

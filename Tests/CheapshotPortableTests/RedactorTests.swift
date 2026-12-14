@@ -807,9 +807,10 @@ final class RedactorTests: XCTestCase {
         // shapes macOS finishes in well under its cap, on three unrelated PRs, so a 3.0 s limit
         // there failed on runner noise, not on backtracking. The liveness checks below still run
         // on the Simulator; the macOS and Windows caps are what catch a runaway regex.
+        // Linux runs the same swift-corelibs Foundation regex as Windows, so it gets Windows' cap.
         #if targetEnvironment(simulator)
         let limit: Double? = nil
-        #elseif os(Windows)
+        #elseif os(Windows) || os(Linux)
         let limit: Double? = 20.0
         #else
         let limit: Double? = 2.0
@@ -891,7 +892,7 @@ final class RedactorTests: XCTestCase {
         let start = Date()
         let out = r.redact(text)
         let elapsed = Date().timeIntervalSince(start)
-        #if os(Windows)
+        #if os(Windows) || os(Linux)
         let limit = 20.0
         #elseif targetEnvironment(simulator)
         let limit = 3.0
