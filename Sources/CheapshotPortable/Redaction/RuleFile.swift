@@ -212,9 +212,11 @@ public enum RuleFile {
         // like a built-in (`aws-key` as `AWS_KEY`), and their counts would merge. Such files
         // loaded before CHE-483, and the default file only warns when it cannot load, so a
         // refusal would drop every custom mask (Astra review). Each rule gets its own name
-        // instead: a name already in the shape keeps it, unless a built-in has it, and any other
-        // gets the first free `_2`, `_3`. A disabled entry holds its name too, so switching it
-        // never renames another rule.
+        // instead: a name already in the shape keeps it, and any other that the shape would
+        // collide with gets the first free `_2`, `_3`. A name written exactly as a built-in's
+        // (`EMAIL`) keeps sharing it, as it always has (#38 pins that a custom `EMAIL` survives
+        // `secrets-only`); only a name the shape changed into a built-in's is moved. A disabled
+        // entry holds its name too, so switching it never renames another rule.
         let shapes = uppers.map(Rule.placeholderName)
         let builtins = Set(Rule.builtin.map(\.name))
         var used = builtins.union(zip(uppers, shapes).filter { $0 == $1 }.map(\.1))
@@ -222,7 +224,7 @@ public enum RuleFile {
         for (i, e) in entries.enumerated() {
             let shape = shapes[i]
             var name = shape
-            if builtins.contains(shape) || (uppers[i] != shape && used.contains(shape)) {
+            if uppers[i] != shape && used.contains(shape) {
                 var n = 2
                 while used.contains("\(shape)_\(n)") { n += 1 }
                 name = "\(shape)_\(n)"

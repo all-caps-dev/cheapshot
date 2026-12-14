@@ -118,6 +118,14 @@ final class RuleNameTests: XCTestCase {
         XCTAssertEqual(out.report.counts, ["AWS_KEY_2": 1, "AWS_KEY": 1])
     }
 
+    /// A name written exactly as a built-in's keeps it, as before CHE-483: only a name the shape
+    /// changed into a built-in's is moved (GoldenRulesTests pins the `secrets-only` case, #38).
+    func testRuleFileNameWrittenAsABuiltinKeepsIt() throws {
+        let json = #"{"version":2,"rules":[{"name":"EMAIL","pattern":"staff-[0-9]{4}"},{"name":"aws_key","pattern":"x-\\d{4}"}]}"#
+        let contents = try RuleFile.parseContents(Data(json.utf8), strict: true) { XCTFail("unexpected warning: \($0)") }
+        XCTAssertEqual(contents.customRules.map(\.name), ["EMAIL", "AWS_KEY"])
+    }
+
     /// `isPlainName` refuses the empty name and anything outside ASCII letters, digits, `_`, `-`.
     func testIsPlainNameRejectsNonTokenNames() {
         for name in ["", "A]B", "A B", "A\nB", "e\u{0301}", "\u{0662}", "über", "ﬁ"] {
