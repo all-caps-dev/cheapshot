@@ -76,13 +76,46 @@ final class RuleNameTests: XCTestCase {
         XCTAssertEqual(Redactor().redact("token: [hunter2]").text, "token: [SECRET]")
     }
 
-    /// CHE-483: names that normalise to the same token would merge their counts in the report,
-    /// so a rules file that holds both is refused, as a duplicate name always was.
-    func testRuleFileRejectsNamesThatNormaliseTogether() {
-        let json = #"[{"name":"my-rule","pattern":"x"},{"name":"MY_RULE","pattern":"y"}]"#
-        XCTAssertThrowsError(try RuleFile.parse(Data(json.utf8))) { error in
-            XCTAssertTrue("\(error)".contains("duplicate rule name MY_RULE"), "\(error)")
-        }
+    /// Astra review of CHE-483: `my-rule` and `MY_RULE` loaded before CHE-483 (`MY-RULE` and
+    /// `MY_RULE`), so refusing them now would drop every custom rule from the default file, which
+    /// only warns. Both still load and redact, each under its own name: the one already in the
+    /// shape keeps it, the other gets the first free `_2`, `_3`, and a warning says so.
+    func testRuleFileKeepsNamesThatNormaliseTogether() throws {
+        let json = #"[{"name":"my-rule","pattern":"alpha\\d+"},{"name":"MY_RULE","pattern":"beta\\d+"}]"#
+        var warnings: [String] = []
+        let contents = try RuleFile.parseContents(Data(json.utf8), strict: true) { warnings.append($0) }
+        XCTAssertEqual(contents.customRules.map(\.name), ["MY_RULE_2", "MY_RULE"])
+        XCTAssertEqual(try RuleFile.parse(Data(json.utf8)).map(\.name), ["MY_RULE_2", "MY_RULE"])
+        XCTAssertEqual(warnings.count, 1, "\(warnings)")
+        XCTAssertTrue(warnings.first?.contains("my-rule") == true && warnings.first?.contains("[MY_RULE_2]") == true, "\(warnings)")
+        let out = Redactor(customRules: contents.customRules).redact("x alpha1 beta2")
+        XCTAssertEqual(out.text, "x [MY_RULE_2] [MY_RULE]")
+        XCTAssertEqual(out.report.counts, ["MY_RULE_2": 1, "MY_RULE": 1])
+    }
+
+    /// The suffix skips a name another entry already has, and a disabled entry still holds its
+    /// name, so switching it on or off never renames the other rule.
+    func testRuleFileSuffixSkipsTakenNamesAndDisabledEntries() throws {
+        let three = #"[{"name":"my-rule","pattern":"a"},{"name":"MY_RULE","pattern":"b"},{"name":"my_rule_2","pattern":"c"}]"#
+        XCTAssertEqual(try RuleFile.parse(Data(three.utf8)).map(\.name), ["MY_RULE_3", "MY_RULE", "MY_RULE_2"])
+        let v2 = #"{"version":2,"rules":[{"name":"my-rule","pattern":"alpha\\d+"},{"name":"MY_RULE","pattern":"b","enabled":false}]}"#
+        let contents = try RuleFile.parseContents(Data(v2.utf8), strict: false, warn: { _ in })
+        XCTAssertEqual(contents.customRules.map(\.name), ["MY_RULE_2"])
+    }
+
+    /// Astra review of CHE-483: a custom name that prints like a built-in's (`aws-key` as
+    /// `AWS_KEY`) would merge its count with the built-in's. It gets its own name instead, and
+    /// one hit from each rule counts once under each.
+    func testRuleFileNameTakenByABuiltinGetsItsOwnName() throws {
+        let json = #"{"version":2,"rules":[{"name":"aws-key","pattern":"ticket-\\d{4}"}]}"#
+        var warnings: [String] = []
+        let contents = try RuleFile.parseContents(Data(json.utf8), strict: true) { warnings.append($0) }
+        XCTAssertEqual(contents.customRules.map(\.name), ["AWS_KEY_2"])
+        XCTAssertEqual(warnings.count, 1, "\(warnings)")
+        let key = "AKIA" + "IOSFODNN7EXAMPLE"
+        let out = Redactor(selection: try RuleSelection.resolve(contents)).redact("ticket-1234 \(key)")
+        XCTAssertEqual(out.text, "[AWS_KEY_2] [AWS_KEY]")
+        XCTAssertEqual(out.report.counts, ["AWS_KEY_2": 1, "AWS_KEY": 1])
     }
 
     /// `isPlainName` refuses the empty name and anything outside ASCII letters, digits, `_`, `-`.
