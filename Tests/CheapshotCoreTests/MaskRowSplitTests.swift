@@ -145,6 +145,42 @@ final class MaskRowSplitTests: XCTestCase {
         XCTAssertTrue(Masker.coveredByPaint(value.bbox, painted: paint), "\(result.boxes)")
     }
 
+    /// Astra review of #328: the checked (banded) read misread a value as a short noise box and
+    /// set aside an alternate that reads it whole over a wider box at the same origin; mask's own
+    /// passes return no alternate. The text output hides the value through the alternate, so the
+    /// alternate's own box is painted, with and without the guard flipping to main's page.
+    func testACheckedAlternateWiderThanItsPageBoxIsPaintedWhole() throws {
+        let n = "1234567" + "8901"
+        let height = 3 * Bands.height
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: 600, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                          space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: 600, height: height))
+        let image = try XCTUnwrap(ctx.makeImage())
+        let page = [L("account", 40, 70, y: 100), L("~-~", 120, 54, y: 100)]
+        let alt = L(n, 120, 99, y: 100, c: 0.9)
+        let banded = Layout.render(page)
+        XCTAssertTrue(RowRedaction.redact(banded, alternates: [alt], with: Redactor()).text.contains("[BANK_ACCT]"),
+                      "fixture: the text output hides the value through the alternate")
+        for flip in [false, true] {
+            // A main-only hit forces the guard to emit main's page.
+            let mainLines = page + (flip ? [L("password: " + Self.password, 40, 300, y: 700)] : [])
+            let main = Layout.render(mainLines)
+            var checked = OCR.CheckedLayout(lines: banded, retried: false, screenshotLike: true, thin: false)
+            checked.alternates = [alt]
+            let ocr = Masker.OCRSource(
+                checked: { _, _ in checked },
+                layout: { _ in main }, plain: { _, _ in mainLines },
+                bandedLayout: { _ in banded },
+                bandedPlain: { img, _ in OCRResult(lines: page, width: img.width, height: img.height) },
+                floor: { _, _ in [] }, mainFloor: { _, _ in main })
+            let result = try Masker.mask(image, redactor: Redactor(), minConfidence: 0.3, ocr: ocr)
+            let paint = result.boxes.map { Masker.painted($0.rect, width: image.width, height: image.height) }
+            XCTAssertTrue(Masker.coveredByPaint(alt.bbox, painted: paint), "flip \(flip): \(result.boxes)")
+        }
+    }
+
     /// Fable F1 and F3: the page lines in merge order (key first, rows below, a band-added box
     /// last), and a faint box next to the alternate. Both halves are painted.
     func testAnAlternateInMergeOrderOrBesideAFaintBoxIsStillPainted() {

@@ -1085,7 +1085,9 @@ final class RedactEngineTests: XCTestCase {
     /// lines (as `.live` wires it), its banded passes setting aside `scanAlts`; the fast read
     /// returns the checked lines. Returns the lines the text output changed that the written
     /// copy's paint leaves showing, after checking the report counts what the text output counts.
-    func leftShowing(_ lines: [OCRLine], alts: [OCRLine], scanAlts: [OCRLine],
+    /// `cover` are extra boxes (an alternate's own) that must be painted too; one left showing is
+    /// returned as `"cover:<index>"`.
+    func leftShowing(_ lines: [OCRLine], alts: [OCRLine], scanAlts: [OCRLine], cover: [CGRect] = [],
                      file: StaticString = #filePath, line: UInt = #line) throws -> [String] {
         let w = 800, h = 3 * Bands.height
         let shown = Layout.render(lines.filter { $0.confidence >= 0.3 })
@@ -1111,12 +1113,22 @@ final class RedactEngineTests: XCTestCase {
         let paint = out.boxes.map { Masker.painted($0.rect, width: w, height: h) }
         // The written bytes too, not only the box list: the centre of each changed line is black.
         let pixels = try Pixels(try Self.decode(out.data))
-        return parts.indices.compactMap { k in
+        let pageLeft: [String] = parts.indices.compactMap { k in
             guard let i = parts[k].line, k < after.count, after[k] != parts[k].text else { return nil }
             let b = shown[i].bbox
             let dark = pixels.worst(in: CGRect(x: b.midX - 1, y: b.midY - 1, width: 2, height: 2)).brightest < 48
             return Masker.coveredByPaint(b, painted: paint) && dark ? nil : shown[i].text
         }
+        // An extra box is checked at both ends as well as its centre: a narrower page box painted
+        // at the same origin darkens the left end and the centre but not the right end.
+        let coverLeft: [String] = cover.indices.compactMap { k in
+            let b = cover[k]
+            let dark = [b.minX + 2, b.midX, b.maxX - 2].allSatisfy { x in
+                pixels.worst(in: CGRect(x: x - 1, y: b.midY - 1, width: 2, height: 2)).brightest < 48
+            }
+            return Masker.coveredByPaint(b, painted: paint) && dark ? nil : "cover:\(k)"
+        }
+        return pageLeft + coverLeft
     }
 
     /// "order": the alternates pass joins an alternate with its `besideBoxes` left to right; mask's
@@ -1145,6 +1157,16 @@ final class RedactEngineTests: XCTestCase {
         XCTAssertEqual(try leftShowing([Self.ocrLine("export", 40, 100, 60), Self.ocrLine(Self.rowAPI, 270, 100, 120),
                                         Self.ocrLine("password: " + Self.rowPassword, 40, 700, 200)],
                                        alts: [alt], scanAlts: []), [])
+    }
+
+    /// Astra review of #328: the page misread the value as a short noise box; a checked-only
+    /// alternate reads it whole over a wider box at the same origin. The text output hides it
+    /// through the alternate, so the alternate's own box is painted, not only the page box.
+    func testACheckedAlternateWiderThanItsPageBoxIsPaintedWholeByRedact() throws {
+        let alt = Self.ocrLine(Self.rowNumber, 120, 100, 99, c: 0.9)
+        XCTAssertEqual(try leftShowing([Self.ocrLine("account", 40, 100, 70), Self.ocrLine("~-~", 120, 100, 54),
+                                        Self.ocrLine("password: " + Self.rowPassword, 40, 700, 200)],
+                                       alts: [alt], scanAlts: [], cover: [alt.bbox]), [])
     }
 
     // MARK: - URL input

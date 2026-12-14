@@ -374,6 +374,33 @@ public enum Masker {
         return out
     }
 
+    /// CHE-817 (Astra review of #328): the boxes of the checked read's alternates that the text
+    /// output's alternates pass may have used. `outputBoxes` paints page boxes only, and an
+    /// alternate can be wider than the page box its hit was written into (the page read part of
+    /// a value as noise; the alternate reads all of it), so the alternate's own box is painted
+    /// too. Only when the text output changed something (`paint` is the `outputBoxes` result):
+    /// - each alternate whose box meets a box in `paint` (the page box under it, or every line
+    ///   when `outputBoxes` failed closed);
+    /// - each alternate read with the page boxes on its row (`RowRedaction.rowPages`, as the
+    ///   banded passes read their own alternates) whose reading flags it: a hit written only into
+    ///   a box beside it.
+    /// Paints more, never less. The alternates share the page's pixel space, so on a guard flip
+    /// the same boxes hold for main's page.
+    static func alternateBoxes(_ alternates: [OCRLine], lines: [RenderedLine], paint: [MaskBox],
+                               redactor: Redactor, minConfidence: Float) -> [MaskBox] {
+        guard !paint.isEmpty, !alternates.isEmpty else { return [] }
+        let usable = alternates.filter { a in [a.bbox.minX, a.bbox.minY, a.bbox.width, a.bbox.height].allSatisfy(\.isFinite) }
+        var out = usable.filter { a in paint.contains { $0.rect.intersects(a.bbox) } }
+            .map { MaskBox(rect: $0.bbox, reason: .redacted) }
+        let page = lines.filter { !isBlank($0.text) }.map {
+            OCRLine(text: $0.text.trimmingCharacters(in: .whitespaces), bbox: $0.bbox, confidence: $0.confidence)
+        }
+        let pages = usable.flatMap { RowRedaction.rowPages(of: $0, in: page) }
+        let flagged = boxes(layout: [], plain: pages, redactor: redactor, minConfidence: minConfidence)
+        out += usable.filter { a in flagged.contains { $0.rect == a.bbox } }.map { MaskBox(rect: $0.bbox, reason: .redacted) }
+        return out
+    }
+
     /// The pure half of `findBoxes`: which lines to paint, given their text, box and confidence
     /// in reading order. A line is redacted when a rule changes it on its own, or as part of the
     /// whole page, or together with the next line (a rule whose pattern spans a newline), or as
@@ -1132,6 +1159,9 @@ public enum Masker {
             report = flip.report
             outputPaint += outputBoxes(mainShown, redacted: flip.text, redactor: redactor)
         }
+        // Astra review of #328: the alternates the text output may have used, painted whole.
+        outputPaint += alternateBoxes(checked.alternates, lines: checked.lines, paint: outputPaint,
+                                      redactor: redactor, minConfidence: minConfidence)
 
         // CHE-64: every line any read has seen (the first page, then each round's passes).
         var seen = mainShown.map(\.bbox) + bboxes(firstSets)

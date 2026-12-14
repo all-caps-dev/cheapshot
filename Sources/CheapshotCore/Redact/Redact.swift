@@ -278,7 +278,12 @@ extension Redact {
         // `withRefused`, so a non-finite box is kept and nothing already here is dropped. Empty
         // when the checked read is, so #29's unread gate above is unchanged.
         let output = Pipeline.redactRows(checked.lines, alternates: checked.alternates, with: .redact(redactor))
-        boxes = Masker.withRefused(boxes, Masker.outputBoxes(checked.lines, redacted: output.text, redactor: redactor))
+        // Astra review of #328: an alternate the alternates pass used is painted whole too
+        // (`Masker.alternateBoxes`), since it can be wider than the page box its hit went into.
+        let outputPaint = Masker.outputBoxes(checked.lines, redacted: output.text, redactor: redactor)
+        boxes = Masker.withRefused(boxes, outputPaint + Masker.alternateBoxes(checked.alternates, lines: checked.lines,
+                                                                             paint: outputPaint, redactor: redactor,
+                                                                             minConfidence: paintFloor))
         var facts = RedactFacts(checkedLineCount: checked.lines.count, anyPassLineCount: anyPass,
                                 retried: checked.retried, screenshotLike: checked.screenshotLike, blank: false,
                                 boxCount: boxes.count, roundsSettled: false, verifyClean: false, metadataClean: false)
