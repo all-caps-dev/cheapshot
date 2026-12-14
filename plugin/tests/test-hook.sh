@@ -1166,6 +1166,44 @@ fresh
 printf '%s\t%s\n' "$(($(date +%s) + 200))" "/private$T/-dash.pdf" > "$TMPDIR/cheapshot-allow"
 out=$(printf '{"session_id":"s1","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"-dash.pdf"}}' "/private$T" | run_hook 2>/dev/null)
 [ -z "$out" ] && grep -qx -- '--note-passthrough allow --session s1' "$FAKE_LOG" && pass "dash path: /private allow entry matches a relative Read under /private" || fail "dash path /private allow entry: $out $(cat "$FAKE_LOG")"
+# CHE-725 (Astra review of PR #333): $(...) strips a trailing newline, so a Read from .cwd
+# "$T/ex<newline>" resolved to $T/ex/report.pdf here while Read opens the other folder's file,
+# and $T/ex/report.pdf's hashless allow entry passed it raw, strict mode included. Two real
+# folders, each with its own report.pdf: a control character in .cwd (for a relative path) or in
+# file_path makes the Read ambiguous, so it is denied in every mode and the entry stays unused.
+nl='
+'
+for mode in 0 1; do
+  fresh
+  mkdir "$T/ex" "$T/ex$nl"; printf '%%PDF-1.4 a\n' > "$T/ex/report.pdf"; printf '%%PDF-1.4 b\n' > "$T/ex$nl/report.pdf"
+  printf '%s\t%s\n' "$(($(date +%s) + 200))" "$T/ex/report.pdf" > "$TMPDIR/cheapshot-allow"
+  o=$(printf '{"session_id":"s1","cwd":"%s\\n","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"report.pdf"}}' "$T/ex" \
+    | CHEAPSHOT_STRICT=$mode run_hook 2>/dev/null); denied "newline .cwd, strict=$mode: relative PDF"
+  case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in *"control character"*) pass "newline .cwd, strict=$mode: reason names the control character";; *) fail "newline .cwd, strict=$mode reason: $o";; esac
+  grep -qF "$T/ex/report.pdf" "$TMPDIR/cheapshot-allow" && pass "newline .cwd, strict=$mode: the other folder's entry is not used" || fail "newline .cwd, strict=$mode: entry consumed"
+  [ -s "$FAKE_LOG" ] && fail "newline .cwd, strict=$mode: binary ran: $(cat "$FAKE_LOG")" || pass "newline .cwd, strict=$mode: nothing read or recorded"
+  fresh
+  mkdir "$T/ex"; printf '%%PDF-1.4 a\n' > "$T/ex/report.pdf"; printf '%%PDF-1.4 b\n' > "$T/ex/report.pdf$nl"
+  printf '%s\t%s\n' "$(($(date +%s) + 200))" "$T/ex/report.pdf" > "$TMPDIR/cheapshot-allow"
+  o=$(input "$T/ex/report.pdf\\n" | CHEAPSHOT_STRICT=$mode run_hook 2>/dev/null); denied "absolute file_path ending in a newline, strict=$mode"
+  grep -qF "$T/ex/report.pdf" "$TMPDIR/cheapshot-allow" && pass "newline file_path, strict=$mode: the other file's entry is not used" || fail "newline file_path, strict=$mode: entry consumed"
+  [ -s "$FAKE_LOG" ] && fail "newline file_path, strict=$mode: binary ran: $(cat "$FAKE_LOG")" || pass "newline file_path, strict=$mode: nothing read or recorded"
+done
+# A NUL (the shell drops it) and an image name are ambiguous too; a name the hook never reads is not.
+fresh
+o=$(input "$T/ex\\u0000/shot.png" | run_hook 2>/dev/null); denied "NUL in an image path"
+fresh
+o=$(printf '{"session_id":"s1","cwd":"%s\\n","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"shot.png"}}' "$T/ex" | run_hook 2>/dev/null); denied "newline .cwd: relative image"
+fresh
+o=$(printf '{"session_id":"s1","cwd":"%s\\n","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"notes.txt"}}' "$T/ex" | run_hook 2>/dev/null); code=$?
+[ "$code" = 0 ] && [ -z "$o" ] && pass "newline .cwd: a text Read passes" || fail "newline .cwd text Read: code=$code $o"
+# An absolute file_path is not resolved against .cwd, so a newline there changes nothing.
+fresh
+o=$(printf '{"session_id":"s1","cwd":"%s\\n","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"/tmp/shot.png"}}' "$T/ex" | run_hook 2>/dev/null)
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in "hello world"*) pass "newline .cwd: an absolute image path is read as usual";; *) fail "newline .cwd absolute image: $o";; esac
+fresh
+o=$(printf '{"session_id":"s1","cwd":"%s\\n","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"report.pdf"}}' "$T/ex" | CHEAPSHOT_PASSTHROUGH=1 run_hook 2>/dev/null); code=$?
+[ "$code" = 0 ] && [ -z "$o" ] && pass "newline .cwd: CHEAPSHOT_PASSTHROUGH=1 still passes" || fail "newline .cwd passthrough: code=$code $o"
 fresh
 o=$(input "-dash.png" | run_hook 2>/dev/null)
 case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in *"cheapshot mask '$PWD/-dash.png'"*) pass "dash path: model's mask command is absolute";; *) fail "dash path mask command: $o";; esac
@@ -1799,13 +1837,15 @@ fail_closed "timeout words in the file name" "brew reinstall"
 fresh
 o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/shot.png: vision: something else said no answer after 5 s' run_hook 2>/dev/null)
 fail_closed "other Vision error" "brew reinstall"
-# A newline in the file name could start a line of its own that looks like the PDF form.
+# A newline in the file name could start a line of its own that looks like the PDF form. Since
+# CHE-725 the hook denies a name holding a control character before the binary runs, so it never
+# gets that far; the newline checks in said_out_of_time and band_limit_line stay as a backstop.
 fresh
 nl='
 '
 o=$(input '/tmp/a\ncheapshot: vision: no answer after 1 s, so the read was stopped.png' | FAKE_EXIT=1 \
   FAKE_STDERR="cheapshot: /tmp/a${nl}cheapshot: vision: no answer after 1 s, so the read was stopped.png: cannot decode" run_hook 2>/dev/null)
-fail_closed "timeout line forged by a newline in the file name" "brew reinstall"
+fail_closed "timeout line forged by a newline in the file name" "control character"
 # (g) a fast read is unchanged by the budget: same redacted deny, no added wait.
 fresh
 t0=$(date +%s); o=$(input /tmp/shot.png | CHEAPSHOT_TEST_HOOK_BUDGET=$budget run_hook 2>/dev/null); el=$(($(date +%s) - t0))
