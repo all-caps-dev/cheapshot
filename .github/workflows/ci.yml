@@ -64,7 +64,10 @@ jobs:
     # wait (lockf -t): CHEAPSHOT_VISION_LOCK_WAIT seconds, default 2400 (40 min), after which the step
     # fails with exit 75. After rollout, three runners leave two peers. Two typical core holds
     # (16-19 min each) fit the slow jobs' 40 min wait inside their 60 min limit. Three in a
-    # row exhausted it on #310, #323 and #330. A new job can still overtake a waiter.
+    # row exhausted it on #310, #323 and #330. The pool lowers the odds but does not cap the
+    # holds: a peer that finishes takes the next queued job and races again, and flock has no
+    # queue order, so the same two peers can hold three times in a row (R2, R3, R2) while one
+    # job waits. A later exit 75 does not by itself mean the pool failed.
     # Core keeps its 4200 s wait inside 90 min. Builds and tests share each job's limit.
     steps:
       - uses: actions/checkout@v4
