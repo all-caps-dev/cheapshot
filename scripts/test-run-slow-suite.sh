@@ -91,6 +91,12 @@ EOF
 chmod +x "$d/swift"
 check 1 "swift exit 1 fails" "swift test exit 1" GoldenTests 3
 
+# F2. Exit 74 is scripts/check-vision-disk.sh, run by vision-lock.sh before swift test (CHE-393):
+# named as the disk check, not read as a test count.
+printf '#!/bin/sh\nexit 74\n' >"$d/swift"
+chmod +x "$d/swift"
+check 1 "disk check exit 74 is named" "too little free disk for Vision" GoldenTests 3
+
 # I. The filter run-slow-suite.sh hands swift: the trailing "/" is what keeps a longer class name out of
 # a real run (the awk in case E is only the second line of defence), and Module defaults to
 # CheapshotCoreTests. The fake records its arguments so both are pinned, then once more with Module.

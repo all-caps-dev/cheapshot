@@ -70,6 +70,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Swift version
         run: swift --version
+      # Cases H and I of the disk-check tests need lockf, which only macOS has; the checks job on
+      # ubuntu-latest skips them (CHE-393, bot review on #316). Offline: a fake df and a temp lock.
+      - name: Vision lock and disk check tests (macOS, lockf)
+        run: sh scripts/test-check-vision-disk.sh
       # Compile the tests before taking the Vision lock (CHE-730), so runners build at the same time
       # and hold the lock only while tests run; the swift test that follows reuses the build.
       - name: Build tests

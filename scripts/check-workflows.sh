@@ -73,6 +73,8 @@ grep -q 'scripts/check-formula.sh' .github/workflows/ci.yml || { echo "ci.yml la
 for s in check-license check-workflows check-readme check-codex-doc check-plugin check-mcp check-mask check-antigravity-plugin; do
   grep -q "scripts/$s.sh" .github/workflows/ci.yml || { echo "ci.yml lacks scripts/$s.sh"; exit 1; }
 done
+# The lockf cases of test-check-vision-disk.sh run only on macOS; test-core runs them (CHE-393).
+ruby -ryaml -e 'y = begin; YAML.load_file(ARGV[0], aliases: true); rescue ArgumentError; YAML.load_file(ARGV[0]); end; st = y.dig("jobs", "test-core", "steps") || []; exit(st.any? { |x| x["run"].to_s.include?("scripts/test-check-vision-disk.sh") } ? 0 : 1)' .github/workflows/ci.yml || { echo "ci.yml: test-core must run scripts/test-check-vision-disk.sh (its lockf cases skip on Linux)"; exit 1; }
 grep -q "^  plugin-and-mcp:" .github/workflows/ci.yml || { echo "ci.yml lacks the plugin-and-mcp job"; exit 1; }
 grep -q "cache-dependency-path: mcp/package-lock.json" .github/workflows/ci.yml || { echo "plugin-and-mcp job must cache npm against mcp/package-lock.json"; exit 1; }
 n=.github/workflows/npm-publish.yml
@@ -538,5 +540,7 @@ sh scripts/test-t3-install-helper.sh
 sh scripts/test-ci-changes.sh
 sh scripts/test-ci-test-gate.sh
 sh scripts/test-check-test-floors.sh
+sh scripts/test-check-vision-disk.sh
+sh scripts/test-run-slow-suite.sh
 sh scripts/test-paste-guard.sh
 echo "ok: workflows parse and carry the required steps"
