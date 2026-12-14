@@ -86,7 +86,7 @@ final class ValidatorsTests: XCTestCase {
     // PR #23: a pattern NSRegularExpression rejects never matches on Windows, while Apple's
     // String.range(of:options: .regularExpression) may still accept it. Compile every shape strictly.
     func testReferenceShapesAreValidICU() {
-        for p in Validators.referenceShapes {
+        for p in Validators.referenceShapes + [Validators.codeReferenceChain] {
             XCTAssertNoThrow(try NSRegularExpression(pattern: p), p)
         }
         XCTAssertFalse(Validators.secretValue("\u{2022}\u{2022}\u{25CF}\u{25CF}\u{2022}\u{2022}"))   // bullet mask

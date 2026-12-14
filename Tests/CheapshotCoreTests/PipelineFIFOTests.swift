@@ -21,9 +21,9 @@ final class PipelineFIFOTests: XCTestCase {
     /// and fail with their own errors.
     override class func setUp() {
         super.setUp()
-        func waitForFreeGate() {
+        func waitForFreeGate() {      // while the gate refuses, not while any request is stuck (CHE-815)
             let t0 = Date()
-            while VisionGate.shared.stuck > 0 && Date().timeIntervalSince(t0) < 120 { Thread.sleep(forTimeInterval: 0.5) }
+            while VisionGate.shared.refusing && Date().timeIntervalSince(t0) < 120 { Thread.sleep(forTimeInterval: 0.5) }
         }
         waitForFreeGate()
         do { try WarmUp.run() } catch { print("PipelineFIFOTests: warm-up failed: \(error)") }
