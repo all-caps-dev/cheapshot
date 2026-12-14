@@ -69,8 +69,9 @@ view_image = false
   `view_image = false` under that header instead: TOML refuses a second
   `[features]` table and Codex will not start.
 - A hook on image reads is only a convenience on top of it: Codex
-  skips a hook it does not trust without saying so, and a plugin update
-  untrusts it again. The setting above still holds when that happens.
+  does not run a hook it does not trust (some versions skip it without
+  saying so), and a plugin update untrusts it again. The setting above still
+  holds when that happens.
 
 The binary has to be installed for the server to work:
 
@@ -140,7 +141,17 @@ codex plugin add cheapshot@all-caps-dev
 ```
 
 Codex asks you to trust the hook the next time it starts, and again after any
-update to the plugin. Until you do, the hook does not run.
+update to the plugin. Until you do, the hook does not run: depending on the
+Codex version, `view_image` then either goes ahead without it or is blocked.
+
+If `view_image` fails with "Tool call blocked by PreToolUse hook: PreToolUse
+hook failed" right after you install or update the plugin, check `/hooks`
+before you look for a bug: seen with Codex 0.177.4, where the updated hook had
+not been trusted yet. Trust the cheapshot `PreToolUse` hook there and start a
+new session. The hook did not run, so a `cheapshot allow` entry made before
+was not spent and still works while it lasts. Do not count on an untrusted
+hook blocking: other Codex versions skip it, and `view_image = false` (below)
+is what holds then.
 
 - When a model calls `view_image` on an image, the hook reads it with cheapshot
   and blocks the call. The block reason carries the redacted text and a savings
