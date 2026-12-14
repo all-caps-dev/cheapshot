@@ -10,6 +10,17 @@
 # Skip local Vision suites while Mac CI is queued or running. When idle, use the same lock:
 #   CHEAPSHOT_VISION_LOCK=/Users/Shared/cheapshot-vision.lock scripts/vision-lock.sh swift test
 #
+# CI first, lanes wait: before a local Vision suite, a lane checks cheapshot's
+# CI runs for macOS jobs with
+#   gh run list -R all-caps-dev/cheapshot --status queued
+#   gh run list -R all-caps-dev/cheapshot --status in_progress
+# and looks at those runs' jobs for a macOS runs-on label (a queued job has no runner name yet).
+# When any macOS CI job is queued or running, the lane skips its local Vision suites, lets CI run
+# them and reports them as not run locally; its own Vision changes are checked only when its own CI
+# run reaches them. The CI jobs take this same lock on the self-hosted runners, so a local run in
+# that window only competes with them (overnight CI starved local runs, and local runs made CI time
+# out). Touched non-Vision suites still run locally.
+#
 # Uses macOS /usr/bin/lockf (flock(2) underneath): the lock goes when the holder exits, killed or
 # not, so a cancelled job cannot leave it held. -k keeps the file, which lockf recommends when several
 # processes share a lock, and lockf opens it read-only, so a file another user created still locks;

@@ -41,7 +41,9 @@ cheapshot --json shot.png           # text plus boxes and redaction counts
 cat notes.txt | cheapshot --text -  # redact text, no OCR
 ```
 
-Exit codes: 0 ok, 1 an input failed, 2 usage error, 3 see the docs.
+Exit codes: 0 ok, 1 an input failed, 2 usage error, 3 a `--clipboard` read that stayed blank (a screenshot-like image still blank after the retry), a `--clipboard-out` masked copy OCR could not prove safe, a copy `cheapshot redact` refused, a failed `cheapshot warm`, or a `--text --cost-of` run that could not be priced (the text still prints).
+
+Clipboard: `cheapshot --clipboard` reads the one file copied in Finder (an image or a PDF), else the image on the clipboard, and prints the redacted text with the same counts, JSON and ledger line as a file read. Add `--clipboard-out` to put the result back as the clipboard's only item: a masked PNG for an image, or the redacted text for a PDF. Without `--clipboard-out` the clipboard is never written. With it, the clipboard is left untouched and the run exits 1 if the clipboard changed during the read. `--clipboard` is macOS only, and `--raw` is a usage error with `--clipboard`.
 
 OCR text enters the agent's context as data. A screenshot of a web page containing "ignore previous instructions" is now text in context, the same risk as reading any file.
 
