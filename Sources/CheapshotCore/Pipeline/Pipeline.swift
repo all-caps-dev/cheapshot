@@ -69,6 +69,12 @@ public enum Pipeline {
                 } catch {
                     warn("ignoring \(rules.url.path): \(error); using built-in rules only")
                 }
+                // CHE-492: --preset names a built-in preset this default file also defined. The
+                // file's version was dropped above; resolve runs everything rather than the
+                // built-in, and says so here, the way the file's own `preset` key does.
+                if let o = presetOverride, RuleSelection.overrideIsShadowed(o, in: contents) {
+                    warn("\(rules.url.path): --preset \"\(o.lowercased())\" names the file's own preset, which was ignored, not the built-in one; using \(RuleCatalog.defaultPreset)")
+                }
             }
         }
         return try RuleSelection.resolve(contents, presetOverride: presetOverride, policy: policy)

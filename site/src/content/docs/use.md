@@ -128,7 +128,8 @@ as JSON `[{name, pattern, caseInsensitive}]`.
 
 - `--preset <name>` uses that preset for one run instead of the rules file's:
   `everything` (the default), `secrets-only` (keys, tokens and passwords only),
-  or one the file defines. An unknown name exits 2.
+  or one the file defines. An unknown name exits 2, and so does `--preset` with
+  `--raw`, which runs no rule.
 - `--all-rules` ignores every preset and switch in the rules file, so every
   built-in rule runs. Custom rules still apply.
 - `--list-rules [--json]` lists the built-in rules with their group and whether
@@ -159,8 +160,13 @@ falls back to counting at high.
 
 ### JSON output
 
-The payload is one object: `version`, `results[]`, and the run totals
-`image_tokens` and `text_tokens`, each the sum over `results[]`. Each `results[]` entry is one input:
+The payload is one object: `version`, `results[]`, the run totals
+`image_tokens` and `text_tokens`, each the sum over `results[]`, and
+`redacted`: `true` when redaction ran, `false` for a `--raw` run, whose `text`
+is the OCR text as recognized. `redacted` is on every payload, so treat a
+payload without it (a binary older than 0.7.1) as unknown, not as redacted.
+`true` says redaction ran, not that every rule did: see the `rules` key below.
+Each `results[]` entry is one input:
 
 | Field | Meaning |
 |---|---|
@@ -204,7 +210,7 @@ be missing.
 
 ```json
 {
-  "version": "0.7.0",
+  "version": "0.7.1",
   "results": [{
     "file": "shot.png",
     "text": "build ok\nkey [AWS_KEY]",
@@ -221,7 +227,8 @@ be missing.
     "thin": false
   }],
   "image_tokens": 1018,
-  "text_tokens": 6
+  "text_tokens": 6,
+  "redacted": true
 }
 ```
 

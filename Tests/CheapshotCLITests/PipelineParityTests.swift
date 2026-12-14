@@ -154,7 +154,8 @@ final class PipelineParityTests: XCTestCase {
         let before = try await capture("\(file):\(line) frozen CLI \(args)", env: env, stdin: stdin) { LegacyCLI.run(arguments: args, io: $0) }
         let after = try await capture("\(file):\(line) current CLI \(args)", env: env, stdin: stdin) { await CLI.run(arguments: args, io: $0) }
         XCTAssertEqual(after.code, before.code, "exit code for \(args)", file: file, line: line)
-        let (oldOut, newOut) = try withoutFalseThin(before.out, after.out, file: file, line: line)
+        let (flagOld, flagNew) = try withoutRedactedFlag(args, before.out, after.out, file: file, line: line)
+        let (oldOut, newOut) = try withoutFalseThin(flagOld, flagNew, file: file, line: line)
         XCTAssertEqual(newOut, oldOut, "stdout for \(args)", file: file, line: line)
         XCTAssertEqual(after.err, before.err, "stderr for \(args)", file: file, line: line)
         XCTAssertEqual(after.ledger, before.ledger, "ledger for \(args)", file: file, line: line)
@@ -174,7 +175,8 @@ final class PipelineParityTests: XCTestCase {
         XCTAssertEqual(after.code, before.code, "exit code for \(args)", file: file, line: line)
         XCTAssertEqual(after.err, before.err, "stderr for \(args)", file: file, line: line)
         XCTAssertEqual(after.ledger, before.ledger, "ledger for \(args)", file: file, line: line)
-        let (oldOut, newOut) = try withoutFalseThin(before.out, after.out, file: file, line: line)
+        let (flagOld, flagNew) = try withoutRedactedFlag(args, before.out, after.out, file: file, line: line)
+        let (oldOut, newOut) = try withoutFalseThin(flagOld, flagNew, file: file, line: line)
         let (oldTexts, oldBlank) = try blankLineTexts(oldOut, file: file, line: line)
         let (newTexts, newBlank) = try blankLineTexts(newOut, file: file, line: line)
         XCTAssertEqual(newTexts.count, oldTexts.count, "line objects for \(args)", file: file, line: line)
@@ -183,6 +185,30 @@ final class PipelineParityTests: XCTestCase {
             XCTFail("line \(i) for \(args) is not withheld: \(new)", file: file, line: line)
         }
         XCTAssertEqual(newBlank, oldBlank, "stdout with lines[].text blanked for \(args)", file: file, line: line)
+    }
+
+    /// Swift. CHE-487 added a top-level `redacted` to every --json read payload; the frozen CLI
+    /// predates it. When today's stdout carries it, require it to be false exactly when `args`
+    /// has --raw before any "--", drop it, and re-serialize both sides the way withoutFalseThin
+    /// does, so the rest still compares byte for byte.
+    func withoutRedactedFlag(_ args: [String], _ before: String, _ after: String,
+                             file: StaticString, line: UInt) throws -> (String, String) {
+        guard var root = try? JSONSerialization.jsonObject(with: Data(after.utf8)) as? [String: Any],
+              let flag = root["redacted"] else { return (before, after) }
+        let flags = args.firstIndex(of: "--").map { Array(args[..<$0]) } ?? args
+        XCTAssertEqual(flag as? Bool, !flags.contains("--raw"), "redacted for \(args)", file: file, line: line)
+        root["redacted"] = nil
+        func serialize(_ object: Any) throws -> String {
+            let data = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
+            return String(decoding: data, as: UTF8.self)
+        }
+        // Output.json ends stdout with "\n" and serialize does not: carry each side's text after
+        // its closing brace over verbatim, so a dropped or doubled newline still fails the byte
+        // comparison for payloads without `thin`. Image payloads go on to withoutFalseThin, which
+        // re-serializes them without it, as on main.
+        func tail(_ s: String) -> String { s.lastIndex(of: "}").map { String(s[s.index(after: $0)...]) } ?? "" }
+        let old = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(before.utf8)), file: file, line: line)
+        return (try serialize(old) + tail(before), try serialize(root) + tail(after))
     }
 
     /// Swift. CHE-227 added `thin` to each --json image result; the frozen CLI predates it. When
