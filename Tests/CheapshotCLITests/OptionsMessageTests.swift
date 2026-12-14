@@ -26,6 +26,8 @@ final class OptionsMessageTests: XCTestCase {
             (["--clipboard", "--text", "notes.txt"], "--clipboard cannot be combined with --text"),
             (["--clipboard", "a.png"], "files cannot be combined with --clipboard: a.png"),
             (["--clipboard", "--raw"], "--clipboard always redacts; --raw is not allowed with it"),
+            (["--raw", "--preset", "secrets-only", "a.png"], "--preset cannot be combined with --raw (--raw turns redaction off)"),
+            (["--preset", "everything", "--raw", "--text", "notes.txt"], "--preset cannot be combined with --raw (--raw turns redaction off)"),
             (["--clipboard", "--pages", "1-2"], "--pages cannot be combined with --clipboard"),
             (["--clipboard", "--migrate"], "--migrate, --days, --by-mode and --by-session need --ledger"),
             (["--clipboard", "--days", "7"], "--migrate, --days, --by-mode and --by-session need --ledger"),

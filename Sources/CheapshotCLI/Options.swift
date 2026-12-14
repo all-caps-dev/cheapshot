@@ -491,6 +491,10 @@ public struct Options: Equatable {
         }
 
         if o.clipboardOut { throw UsageError(message: "--clipboard-out needs --clipboard") }
+        // --raw runs no rule at all, so a preset would be dropped without a word (CHE-492, review
+        // of PR #41 follow-up 3). Refused like --raw with --clipboard. After the --list-rules and
+        // --clipboard returns, which already refuse --raw with their own message.
+        if !o.redact, o.preset != nil { throw UsageError(message: "--preset cannot be combined with --raw (--raw turns redaction off)") }
         // --session and --via tag the lines a run writes; --ledger only reads them, so refuse both.
         if ledger, o.session != nil { throw UsageError(message: "--session cannot be combined with --ledger") }
         if ledger, o.via != nil { throw UsageError(message: "--via cannot be combined with --ledger") }

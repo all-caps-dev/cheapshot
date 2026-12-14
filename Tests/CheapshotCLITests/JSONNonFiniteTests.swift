@@ -46,7 +46,7 @@ final class JSONNonFiniteTests: XCTestCase {
             let out = CLI.lineJSON(alreadyRedacted: [line(confidence: c), line(confidence: 0.75)])
             XCTAssertTrue(out[0]["confidence"] is NSNull, "confidence \(c) should be null")
             XCTAssertEqual(out[1]["confidence"] as? Double, 0.75)
-            XCTAssertNoThrow(try Output.json(CLI.payload([["lines": out]], imageTokens: 0, textTokens: 0)),
+            XCTAssertNoThrow(try Output.json(CLI.payload([["lines": out]], imageTokens: 0, textTokens: 0, redacted: true)),
                              "confidence \(c)")
         }
     }
