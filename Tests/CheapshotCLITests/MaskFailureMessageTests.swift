@@ -3,6 +3,7 @@
 // docs/analysis/test-gaps-cli-options.md: each asserts the exit code and the message, which no
 // other test pinned. Fixtures are written here, synthetic, and never need Vision.
 import XCTest
+import CoreGraphics
 @testable import CheapshotCLI
 
 final class MaskFailureMessageTests: XCTestCase {
@@ -46,8 +47,8 @@ final class MaskFailureMessageTests: XCTestCase {
 
     func testMaskRefusesImageNamedLinkToPDF() async throws {
         // `shot.png -> document.pdf`: the link's own name says image, the target's says PDF. The
-        // guard goes by the name the link resolves to. A PDF with no `.pdf` name anywhere is not
-        // caught here; the decoder refuses it (cannot read image).
+        // guard goes by the name the link resolves to. A PDF with no `.pdf` name anywhere is
+        // refused by its bytes instead (CHE-802, the tests below).
         let pdf = tmp.appendingPathComponent("document.pdf")
         try Data("%PDF-1.4\n%%EOF\n".utf8).write(to: pdf)
         let link = tmp.appendingPathComponent("shot.png")
@@ -69,6 +70,62 @@ final class MaskFailureMessageTests: XCTestCase {
         try FileManager.default.createSymbolicLink(atPath: mid.path, withDestinationPath: "../document.pdf")
         let link = tmp.appendingPathComponent("a.png")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: mid)
+        let r = await run(["mask", link.path])
+        XCTAssertEqual(r.code, 1, r.err)
+        XCTAssertEqual(r.err, "cheapshot: mask works on images, not PDFs: \(link.path)\n")
+        XCTAssertEqual(r.out, "", "a failure must not claim a masked copy")
+    }
+
+    /// A one-page PDF drawn with Core Graphics, so ImageIO sniffs it as com.adobe.pdf by its
+    /// bytes. Written under a name chosen by the test, which need not say PDF.
+    func writeRealPDF(to url: URL) throws {
+        var box = CGRect(x: 0, y: 0, width: 200, height: 100)
+        let data = NSMutableData()
+        guard let consumer = CGDataConsumer(data: data as CFMutableData),
+              let ctx = CGContext(consumer: consumer, mediaBox: &box, nil) else {
+            throw XCTSkip("Core Graphics could not make a PDF context")
+        }
+        ctx.beginPDFPage(nil)
+        ctx.setFillColor(CGColor(gray: 0, alpha: 1))
+        ctx.fill(CGRect(x: 10, y: 10, width: 50, height: 20))
+        ctx.endPDFPage()
+        ctx.closePDF()
+        try (data as Data).write(to: url)
+    }
+
+    func testMaskRefusesPDFRenamedToPNGByContent() async throws {
+        // CHE-802: a PDF with no `.pdf` name anywhere (renamed to shot.png). The name guard
+        // cannot see it; ImageIO's content sniff can, so mask refuses it as a PDF before decode.
+        let renamed = tmp.appendingPathComponent("shot.png")
+        try writeRealPDF(to: renamed)
+        let r = await run(["mask", renamed.path])
+        XCTAssertEqual(r.code, 1, r.err)
+        XCTAssertEqual(r.err, "cheapshot: mask works on images, not PDFs: \(renamed.path)\n")
+        XCTAssertEqual(r.out, "", "a failure must not claim a masked copy")
+    }
+
+    func testMaskRefusesHardlinkToPDFByContent() async throws {
+        // CHE-802: a hardlink is not a symlink, so no link chain names the PDF: `shot.png` and
+        // `document.pdf` are the same file under two names. The content sniff still refuses it.
+        let pdf = tmp.appendingPathComponent("document.pdf")
+        try writeRealPDF(to: pdf)
+        let hard = tmp.appendingPathComponent("shot.png")
+        try FileManager.default.linkItem(at: pdf, to: hard)
+        let r = await run(["mask", hard.path])
+        XCTAssertEqual(r.code, 1, r.err)
+        XCTAssertEqual(r.err, "cheapshot: mask works on images, not PDFs: \(hard.path)\n")
+        XCTAssertEqual(r.out, "", "a failure must not claim a masked copy")
+    }
+
+    func testMaskRefusesLinkToExtensionlessPDFByContent() async throws {
+        // CHE-802: `shot.png -> blobs/3f9a1c`, where the target has no extension at all. Neither
+        // name says PDF; the bytes do.
+        let blobs = tmp.appendingPathComponent("blobs")
+        try FileManager.default.createDirectory(at: blobs, withIntermediateDirectories: true)
+        let blob = blobs.appendingPathComponent("3f9a1c")
+        try writeRealPDF(to: blob)
+        let link = tmp.appendingPathComponent("shot.png")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: blob)
         let r = await run(["mask", link.path])
         XCTAssertEqual(r.code, 1, r.err)
         XCTAssertEqual(r.err, "cheapshot: mask works on images, not PDFs: \(link.path)\n")

@@ -196,7 +196,8 @@ public enum Masker {
         for correction in [true, false] {
             let read = try ocr.bandedPlain(image, correction)
             banded.plain.append(read.lines)
-            banded.plain += read.alternates.map { [$0] }
+            // CHE-817: each alternate read with the page lines beside it on its row (and on its own line).
+            banded.plain += read.alternates.flatMap { RowRedaction.rowPages(of: $0, in: read.lines) }
         }
         return sets + [banded]
     }
@@ -302,7 +303,9 @@ public enum Masker {
             return nil
         }
         var out: [MaskBox] = []
-        for (k, reason) in flagged(probe, redactor: redactor, minConfidence: minConfidence, options: options) {
+        let rowBoxes = parts.map { p in p.line.map { lines[$0].bbox } }   // a fence line has no box: it ends a row
+        for (k, reason) in flagged(probe, rowBoxes: rowBoxes, redactor: redactor, minConfidence: minConfidence,
+                                   options: options) {
             if let i = parts[k].line {
                 out.append(MaskBox(rect: lines[i].bbox, reason: reason))
                 continue
@@ -334,6 +337,70 @@ public enum Masker {
         return out
     }
 
+    /// CHE-817: the box of every line the text output's own redaction changed. `redacted` is
+    /// `Layout.text(lines)` as the text output redacted it (`Pipeline.redactRows`, or
+    /// `Pipeline.guardFlip`'s page): the page pass, the row pass and, on a banded read, the
+    /// alternates pass. `mask` paints these on top of its own readings, so it never has to
+    /// re-derive which boxes the text output joined (Fable final review, findings 1 to 3): a line
+    /// the text output changed is painted whole, wherever its hit came from.
+    ///
+    /// Lines are matched to `redacted` slot for slot over `Layout.textParts`, the slots
+    /// `Pipeline.redactLines` fills the `--json` lines from; when a multi-line hit took a line
+    /// break, `spanLines` lines them up as `flagged` does (CHE-139). A changed ``` fence line paints
+    /// the boxed line on each side of it, as `renderedBoxes` does. Fail closed: when a line's text
+    /// holds a line break (no slot can be trusted) or the match cannot account for the change
+    /// (`unaccounted`, `flagged`'s backstop), every line with text on it is painted.
+    static func outputBoxes(_ lines: [RenderedLine], redacted: String, redactor: Redactor) -> [MaskBox] {
+        let parts = Layout.textParts(lines)
+        let texts = parts.map(\.text)
+        guard texts.joined(separator: "\n") != redacted else { return [] }
+        let everyLine = lines.filter { !isBlank($0.text) }.map { MaskBox(rect: $0.bbox, reason: .redacted) }
+        // A line holding "\n" would shift every slot after it. Scalars, not Characters: "\r\n" is
+        // one Character, which `contains("\n")` would miss. A lone "\r" is safe: `spanLines` splits
+        // with `components(separatedBy:)`, which keeps it inside its line.
+        guard !texts.contains(where: { $0.unicodeScalars.contains("\n") }) else { return everyLine }
+        let touched = spanLines(texts, redacted)
+        if unaccounted(texts, marked: touched, redactor: redactor, redacted: redacted) { return everyLine }
+        var out: [MaskBox] = []
+        for k in touched.sorted() {
+            if let i = parts[k].line {
+                out.append(MaskBox(rect: lines[i].bbox, reason: .redacted))
+                continue
+            }
+            // A fence line: the nearest boxed line before it and after it.
+            if let j = parts[..<k].last(where: { $0.line != nil })?.line { out.append(MaskBox(rect: lines[j].bbox, reason: .redacted)) }
+            if let j = parts[(k + 1)...].first(where: { $0.line != nil })?.line { out.append(MaskBox(rect: lines[j].bbox, reason: .redacted)) }
+        }
+        return out
+    }
+
+    /// CHE-817 (Astra review of #328): the boxes of the checked read's alternates that the text
+    /// output's alternates pass may have used. `outputBoxes` paints page boxes only, and an
+    /// alternate can be wider than the page box its hit was written into (the page read part of
+    /// a value as noise; the alternate reads all of it), so the alternate's own box is painted
+    /// too. Only when the text output changed something (`paint` is the `outputBoxes` result):
+    /// - each alternate whose box meets a box in `paint` (the page box under it, or every line
+    ///   when `outputBoxes` failed closed);
+    /// - each alternate read with the page boxes on its row (`RowRedaction.rowPages`, as the
+    ///   banded passes read their own alternates) whose reading flags it: a hit written only into
+    ///   a box beside it.
+    /// Paints more, never less. The alternates share the page's pixel space, so on a guard flip
+    /// the same boxes hold for main's page.
+    static func alternateBoxes(_ alternates: [OCRLine], lines: [RenderedLine], paint: [MaskBox],
+                               redactor: Redactor, minConfidence: Float) -> [MaskBox] {
+        guard !paint.isEmpty, !alternates.isEmpty else { return [] }
+        let usable = alternates.filter { a in [a.bbox.minX, a.bbox.minY, a.bbox.width, a.bbox.height].allSatisfy(\.isFinite) }
+        var out = usable.filter { a in paint.contains { $0.rect.intersects(a.bbox) } }
+            .map { MaskBox(rect: $0.bbox, reason: .redacted) }
+        let page = lines.filter { !isBlank($0.text) }.map {
+            OCRLine(text: $0.text.trimmingCharacters(in: .whitespaces), bbox: $0.bbox, confidence: $0.confidence)
+        }
+        let pages = usable.flatMap { RowRedaction.rowPages(of: $0, in: page) }
+        let flagged = boxes(layout: [], plain: pages, redactor: redactor, minConfidence: minConfidence)
+        out += usable.filter { a in flagged.contains { $0.rect == a.bbox } }.map { MaskBox(rect: $0.bbox, reason: .redacted) }
+        return out
+    }
+
     /// The pure half of `findBoxes`: which lines to paint, given their text, box and confidence
     /// in reading order. A line is redacted when a rule changes it on its own, or as part of the
     /// whole page, or together with the next line (a rule whose pattern spans a newline), or as
@@ -357,7 +424,8 @@ public enum Masker {
     /// `flag` with its test switches (`FlagOptions`): `flagged`, each entry given its own line's box.
     static func flag(_ lines: [(text: String, bbox: CGRect, confidence: Float)], redactor: Redactor,
                      minConfidence: Float, options: FlagOptions) -> [MaskBox] {
-        flagged(lines.map { ($0.text, $0.confidence) }, redactor: redactor, minConfidence: minConfidence, options: options)
+        flagged(lines.map { ($0.text, $0.confidence) }, rowBoxes: lines.map { Optional($0.bbox) }, redactor: redactor,
+                minConfidence: minConfidence, options: options)
             .map { MaskBox(rect: lines[$0.index].bbox, reason: $0.reason) }
     }
 
@@ -365,7 +433,13 @@ public enum Masker {
     /// one entry per line, indexes rising. No box goes in and none comes out, so a caller that
     /// reads lines `flag` cannot box (the ``` fence lines in `renderedBoxes`, a PDF text layer)
     /// gets each hit's line back as a number, never decoded from a rect (CHE-150).
-    static func flagged(_ lines: [(text: String, confidence: Float)], redactor: Redactor,
+    ///
+    /// `rowBoxes` (CHE-817), one per line or empty: each line's box, nil for a line with none.
+    /// With them, the boxes OCR read side by side on one row are also read together, keyed rules
+    /// only (`RowRedaction.rowHits`), in every reading below, so a key and its value split into
+    /// two boxes are both painted, as the text output hides them (CHE-816). Without them (a PDF
+    /// text layer) nothing changes.
+    static func flagged(_ lines: [(text: String, confidence: Float)], rowBoxes: [CGRect?] = [], redactor: Redactor,
                         minConfidence: Float, options: FlagOptions = .standard) -> [(index: Int, reason: MaskReason)] {
         let attribute = options.attribute
         let texts = lines.map(\.text)
@@ -434,6 +508,22 @@ public enum Masker {
             for (a, b) in zip(r, r.dropFirst()) where b - a > 1 && gapPairs.insert([a, b]).inserted {
                 let pair = redactor.redact(texts[a] + "\n" + texts[b]).text
                 if pair != single[a] + "\n" + single[b] { for j in a...b { hit[j] = true } }
+            }
+        }
+        // CHE-817: the boxes on one row read together, in each reading (a faint or blank box
+        // between a key and its value is taken out in `shown` and `nonBlank`). Only adds hits.
+        if rowBoxes.count == texts.count {
+            for r in readings {
+                let row = RowRedaction.rowHits(r.map { single[$0] }, boxes: r.map { rowBoxes[$0] }, with: redactor)
+                for k in row { hit[r[k]] = true }
+                // A line this reading took out (faint or blank) between two of its row hits, on
+                // their row, is inside the hit: painted too, as `use.md` promises (Neon N1-2).
+                for k in row where row.contains(k + 1) && r[k + 1] - r[k] > 1 {
+                    for j in (r[k] + 1) ..< r[k + 1]
+                    where RowRedaction.onRow(rowBoxes[j], rowBoxes[r[k]]) || RowRedaction.onRow(rowBoxes[j], rowBoxes[r[k + 1]]) {
+                        hit[j] = true
+                    }
+                }
             }
         }
         // CHE-139: a match over three or more lines (a custom rule) collapses into one token, so
@@ -1056,22 +1146,33 @@ public enum Masker {
         // prints: the checked page, or on a banded image main's page when the text path guard
         // picks it (`Pipeline.bandsShow`, bot review of #95). `mainShown` is the page that guard
         // reads: main's unbanded layout at the floor.
-        let checkedReport = redactor.redact(Layout.text(checked.lines))
+        // CHE-817: counted the way the text output counts, row hits included (CHE-816).
+        let checkedReport = Pipeline.redactRows(checked.lines, alternates: checked.alternates, with: .redact(redactor))
         var report = checkedReport.report
-        if banded {
-            let mainRedacted = redactor.redact(Layout.text(mainShown))
-            if Pipeline.bandsShow(main: mainShown, mainRedacted: mainRedacted.text, banded: checked.lines,
-                                  bandedRedacted: checkedReport.text, redaction: .redact(redactor)) {
-                report = mainRedacted.report
-            }
+        // CHE-817 (Fable final review): every line the text output's own redaction changed is
+        // painted, on top of what mask's readings find, so mask never re-derives the text
+        // output's row or alternate joins. The checked page always; on a flip, main's page too.
+        var outputPaint = outputBoxes(checked.lines, redacted: checkedReport.text, redactor: redactor)
+        // Main's page is redacted with the banded read's alternates too, as the text path does.
+        if banded, let flip = Pipeline.guardFlip(main: mainShown, alternates: checked.alternates, banded: checked.lines,
+                                                 bandedRedacted: checkedReport.text, redaction: .redact(redactor)) {
+            report = flip.report
+            outputPaint += outputBoxes(mainShown, redacted: flip.text, redactor: redactor)
         }
+        // Astra review of #328: the alternates the text output may have used, painted whole.
+        outputPaint += alternateBoxes(checked.alternates, lines: checked.lines, paint: outputPaint,
+                                      redactor: redactor, minConfidence: minConfidence)
 
         // CHE-64: every line any read has seen (the first page, then each round's passes).
         var seen = mainShown.map(\.bbox) + bboxes(firstSets)
         // CHE-726: lines only a refused read saw; later reads are held to them too. CHE-728: a
         // refused first read's boxes start it.
         var refusedSeen: [CGRect] = bboxes(firstRefused)
-        let one = try settle(image, boxes: firstBoxes, seen: &seen, refusedSeen: &refusedSeen, kind: .main, rerunLeft: &rerunLeft, ocr: ocr,
+        // With no bands the checked page is main's page, so its paint starts phase 1. On a banded
+        // image it waits for phase 2, which adds the banded read's boxes, so phase 1 stays main's
+        // own loop. `withRefused` adds each box no box already there covers, a non-finite one always.
+        let oneStart = banded ? firstBoxes : withRefused(firstBoxes, outputPaint)
+        let one = try settle(image, boxes: oneStart, seen: &seen, refusedSeen: &refusedSeen, kind: .main, rerunLeft: &rerunLeft, ocr: ocr,
                              redactor: redactor, minConfidence: minConfidence,
                              floor: { try banded ? ocr.mainFloor($0, minConfidence) : ocr.floor($0, minConfidence) },
                              extra: { _ in [] })
@@ -1087,9 +1188,11 @@ public enum Masker {
         // Clipped to the image as phase 1's paint is (CHE-351), so a line Vision boxed from just
         // left of the image is not added a second time.
         let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
-        // CHE-728: a refused first banded read's boxes are added too, as in phase 1.
-        let added = withRefused(union(bandSets, textOutput: checked.lines, redactor: redactor, minConfidence: minConfidence),
-                                union(bandRefused, textOutput: [], redactor: redactor, minConfidence: minConfidence))
+        // CHE-728: a refused first banded read's boxes are added too, as in phase 1. CHE-817: and
+        // the text output's changed lines (`outputPaint`), held to the same clip-and-cover test.
+        let added = withRefused(withRefused(union(bandSets, textOutput: checked.lines, redactor: redactor, minConfidence: minConfidence),
+                                            union(bandRefused, textOutput: [], redactor: redactor, minConfidence: minConfidence)),
+                                outputPaint)
             // A non-finite box is never covered (CHE-353): `covered`'s size guard passes NaN.
             .filter { b in nonFinite(b.rect) || !coveredByPaint(clipped(b.rect, to: bounds), painted: onePainted) }
         // Main's page of each masked copy is read in the floor round too, as phase 1 read it.
