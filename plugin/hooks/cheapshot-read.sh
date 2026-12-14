@@ -911,8 +911,17 @@ if [ -f "$allow" ] && CS_P="$path" CS_R="$rpath" awk -F '\t' '
   mask_binary_ok
 fi
 # take_dir: mkdir plus the owner claim. The subshell keeps noclobber in, and a failed redirection on
-# ':' ends only the subshell. drop_dir: the owner file first, then the directory.
-take_dir() { mkdir "$1" 2>/dev/null && ( set -C; : > "$1/owner" ) 2>/dev/null; }
+# ':' ends only the subshell. When the claim fails with no owner file there (a full disk, a quota,
+# not "someone else claimed it"), the directory this call made is removed, as Runner.takeLockDir
+# does, so no ownerless lock keeps every allow busy until it goes stale (PR #319 pre-push review).
+# rmdir removes only an empty directory, so a holder's lock (it has its owner file) is never taken.
+# drop_dir: the owner file first, then the directory.
+take_dir() {
+  mkdir "$1" 2>/dev/null || return 1
+  ( set -C; : > "$1/owner" ) 2>/dev/null && return 0
+  [ -e "$1/owner" ] || rmdir "$1" 2>/dev/null
+  return 1
+}
 drop_dir() { rm -f "$1/owner"; rmdir "$1" 2>/dev/null; }
 if [ -f "$allow" ]; then
   allow_lock="$allow.lock"

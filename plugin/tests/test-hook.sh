@@ -618,6 +618,25 @@ o=$( (PATH="$liar:$PATH"; input /tmp/shot.png | run_hook 2>/dev/null) )
 [ "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty')" = deny ] && pass "mkdir that says yes: a held lock stays busy" || fail "mkdir that says yes: $o"
 grep -q '/tmp/shot.png' "$TMPDIR/cheapshot-allow" && pass "mkdir that says yes: the entry is kept" || fail "mkdir that says yes: entry used"
 [ -f "$TMPDIR/cheapshot-allow.lock/owner" ] && pass "mkdir that says yes: the holder's lock is left alone" || fail "mkdir that says yes: the holder's owner file is gone"
+# PR #319 pre-push review: a mkdir that works but an owner file that cannot be made (here the new
+# directory is mode 500, as a full disk or a quota could also refuse it) must not leave an
+# ownerless lock behind, which would keep every allow and mask busy for 3 minutes. The hook
+# removes the directory it made, as Runner.takeLockDir does. Root writes into a mode 500 folder,
+# so the case is skipped as root.
+if [ "$(id -u)" = 0 ]; then
+  echo "skip owner file refused (running as root, which writes into a mode 500 folder)"
+else
+  nowner="$ROOT/nowner-bin"; mkdir -p "$nowner"
+  printf '#!/bin/sh\n"%s" "$@" || exit\nfor d; do :; done\nchmod 500 "$d"\n' "$(command -v mkdir)" > "$nowner/mkdir"
+  chmod +x "$nowner/mkdir"
+  fresh
+  now=$(date +%s)
+  printf '%s\t/tmp/shot.pdf\n' "$((now + 200))" > "$TMPDIR/cheapshot-allow"
+  o=$( (PATH="$nowner:$PATH"; input /tmp/shot.pdf | run_hook 2>/dev/null) )
+  [ ! -e "$TMPDIR/cheapshot-allow.lock" ] && pass "owner file refused: no ownerless lock left behind" || { chmod 700 "$TMPDIR/cheapshot-allow.lock"; fail "owner file refused: an ownerless lock was left behind"; }
+  [ "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty')" = deny ] && pass "owner file refused: the Read is not allowed" || fail "owner file refused: $o"
+  grep -q '/tmp/shot.pdf' "$TMPDIR/cheapshot-allow" && pass "owner file refused: the entry is kept" || fail "owner file refused: entry used"
+fi
 # The same mkdir and a stale lock while another process holds the break lock (directory and owner
 # file): only that process clears the stale lock, so this hook leaves it and the entry alone.
 fresh
