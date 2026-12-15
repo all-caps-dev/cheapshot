@@ -319,6 +319,68 @@ final class RuleFileLoadTests: XCTestCase {
         }
     }
 
+    /// CHE-840: zero-width trivia separating an atom from an optional quantifier, free-spacing
+    /// quantifier syntax, depth-limited nesting, and ambiguous character-class delimiters must
+    /// fall back conservatively without false warnings, while positive controls still warn.
+    func testConservativeFallbackForTriviaFreeSpacingDepthAndAmbiguousClasses() throws {
+        let silentViaLoader: [(String, String, String?)] = [
+            ("comment before ?", #"alpha\r(?#note)?\nbeta"#, "alpha\nbeta"),
+            ("empty quote before ?", #"alpha\r\Q\E?\nbeta"#, "alpha\nbeta"),
+            ("group then comment then ?", #"alpha(?:\r)(?#note)?\nbeta"#, "alpha\nbeta"),
+            ("free-spacing spaced ?", #"(?x)alpha \r ? \nbeta"#, "alpha\nbeta"),
+            ("free-spacing lazy ?", #"(?x)alpha \r ? ? \nbeta"#, "alpha\nbeta"),
+            ("nested class before alternation", #"[[a]]\r|beta"#, "beta"),
+            ("POSIX class with CR", #"[\r[:space:]]"#, "alpha\nbeta"),
+        ]
+        for (label, pattern, lfSample) in silentViaLoader {
+            let body = try json(["version": 2, "rules": [["name": "boundary", "pattern": pattern]]])
+            let url = try write("boundary.json", body)
+            for strict in [true, false] {
+                let c = try RuleFile.loadContents(url, strict: strict) {
+                    XCTFail("\(label) strict=\(strict) warned: \($0)")
+                }
+                XCTAssertEqual(c.customRules.map(\.pattern), [pattern], "\(label) strict=\(strict)")
+            }
+            if let lfSample {
+                let regex = try NSRegularExpression(pattern: pattern)
+                let range = NSRange(lfSample.startIndex..<lfSample.endIndex, in: lfSample)
+                XCTAssertNotNil(regex.firstMatch(in: lfSample, range: range), "\(label) should match LF-only text")
+            }
+        }
+
+        // Direct scanner checks for boundary/depth-limit fallbacks (including syntax Foundation
+        // may reject or handle differently across ICU versions).
+        XCTAssertFalse(RuleFile.requiresCR(#"alpha\r(?i)?\nbeta"#))
+        XCTAssertFalse(RuleFile.requiresCR(#"alpha\r(?x) ?\nbeta"#))
+        XCTAssertFalse(RuleFile.requiresCR(#"(?x)alpha \r { 0 , 1 } \nbeta"#))
+        XCTAssertFalse(RuleFile.requiresCR(#"[[:]\r|b:]"#))
+        XCTAssertFalse(RuleFile.requiresCR(#"[a[.]]\r|b.]"#))
+        let deepGroups = String(repeating: "(?:", count: 260) + "a" + String(repeating: ")", count: 260)
+        XCTAssertFalse(RuleFile.requiresCR(deepGroups + #"\r"#))
+        XCTAssertFalse(RuleFile.requiresCR(#"\r"# + deepGroups + "|fallback"))
+        let deepClass = String(repeating: "[", count: 260) + "a" + String(repeating: "]", count: 260)
+        XCTAssertFalse(RuleFile.requiresCR(deepClass + #"\r"#))
+
+        // Positive controls: unambiguous POSIX class, free-spacing required brace quantifier,
+        // and moderate nesting still warn.
+        let moderateGroups = String(repeating: "(?:", count: 10) + #"\r"# + String(repeating: ")", count: 10)
+        let positiveControls: [(String, String)] = [
+            ("unambiguous POSIX class then CR", #"[[:digit:]]\r"#),
+            ("free-spacing required quantifier", #"(?x)alpha \r {1,2} \nbeta"#),
+            ("moderate group nesting with CR", "alpha" + moderateGroups + "beta"),
+        ]
+        for (label, pattern) in positiveControls {
+            let body = try json(["version": 2, "rules": [["name": "ctrl", "pattern": pattern]]])
+            let url = try write("ctrl.json", body)
+            for strict in [true, false] {
+                var warnings: [String] = []
+                let c = try RuleFile.loadContents(url, strict: strict) { warnings.append($0) }
+                XCTAssertEqual(warnings.count, 1, "\(label) strict=\(strict): \(warnings)")
+                XCTAssertEqual(c.customRules.map(\.pattern), [pattern], "\(label) strict=\(strict)")
+            }
+        }
+    }
+
     /// CHE-834: the hard errors that throw quote file text too (a custom rule's name, its pattern,
     /// and the key path of a decode error, which can hold a user preset's name). Each comes out
     /// escaped to ASCII on one line, so a newline, U+2028 or U+0085 in the file cannot add a
