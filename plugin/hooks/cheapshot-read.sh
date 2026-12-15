@@ -722,13 +722,17 @@ err_detail() {
 # past the PDF's end is denied in every mode, and so is any failed read with pages when its error
 # is unseen (CHE-822). The range line's form is pinned by
 # Tests/CheapshotCLITests/PagesPastEndStderrTests.swift: change the sed below and that test together.
+# A pages read whose error is PDFSource's "<path> has no pages" is denied in every mode too
+# (CHE-835). It is a guard only: current macOS refuses a zero-page PDF at open ("cannot open PDF",
+# Tests/CheapshotCoreTests/PDFPageRangeEdgeTests.swift), which still fails open in default mode.
 failed() {
   if /usr/bin/grep -Eq '^cheapshot: (cannot read rules file|rules file|rule |duplicate rule|CHEAPSHOT_RULES)' "$errf" 2>/dev/null; then
     deny "cheapshot could not load its redaction rules, so $path was not read. Tell the user; do not retry another way." \
          "cheapshot: the rules file named by CHEAPSHOT_RULES is broken ($(/usr/bin/grep -m1 '^cheapshot: ' "$errf" | cut -c12-200)). Denied the Read of $path; fix the file or unset CHEAPSHOT_RULES."
   elif [ -n "$pdf_name" ] && [ -n "${pages:-}" ] \
        && /usr/bin/grep -q '^cheapshot: /.* has no pages$' "$errf" 2>/dev/null; then
-    # CHE-835: PDFSource.openChecked rejects an empty PDF before it checks the range.
+    # CHE-835: PDFSource.openChecked checks the page count before the range, so a platform
+    # that opens a zero-page PDF gives this line, not the range one below.
     deny "$path has no pages. There is no page range to read." \
          "cheapshot: denied a Read of $path with pages $pages because the PDF has no pages."
   elif [ -n "$pdf_name" ] && [ -n "${pages:-}" ] \
