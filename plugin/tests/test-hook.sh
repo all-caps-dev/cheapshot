@@ -1551,6 +1551,14 @@ reason=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason'
 
 cheapshot: 1018 image tokens -> 11 text tokens. If you need the layout, ask the user to type #pixels. End your reply to the user with this line, word for word: cheapshot: saved ~1.0k (99%)  ~11 vs ~1,018 tokens. #pixels to show the agent the image" ] && pass "ok: bare keyword in deny reason" || fail "ok reason: $reason"
 [ "$(printf '%s' "$o" | jq -r '.systemMessage')" = "cheapshot: saved ~1.0k (99%)  ~11 vs ~1,018 tokens. #pixels to show the agent the image" ] && pass "ok: brief user message" || fail "ok user message: $o"
+# CHE-905: a flagged read is quoted with its gap warning, never as a clean success.
+fresh; stamp_pixels
+: > "$T/shot.png"
+o=$(input "$T/shot.png" | FAKE_RAW="$(ocr_result '"thin"' false 'hello world')" run_hook 2>/dev/null)
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in
+  *"word for word: cheapshot: Read as text, with gaps: "*"saved ~1.0k (99%)  ~11 vs ~1,018 tokens. #pixels to show the agent the image") pass "flagged read quoted with its warning";;
+  *) fail "flagged quote: $o";;
+esac
 # "ok" with empty text contradicts itself: denied.
 fresh
 o=$(input /tmp/shot.png | FAKE_RAW="$(ocr_result '"ok"' false '')" run_hook 2>/dev/null); denied "ok status with empty text"

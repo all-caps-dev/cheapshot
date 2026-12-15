@@ -1631,6 +1631,7 @@ savings() {
       "saved ~\($n) (\($pct))" end) + "  ~\($txt|commas) vs ~\($img|commas) tokens"'
 }
 qpath=$(qp)
+say=""
 user_ok="Done: read as text."
 user_line="cheapshot: $user_ok $it image tokens -> $tt text tokens. To show the agent the pixels, run in a terminal: cheapshot allow $qpath"
 # The result shape picks the checks above, but mask refuses any .pdf name (Runner.swift checks the
@@ -1651,10 +1652,10 @@ elif selection=$(remember_image 2>/dev/null) && [ -n "$selection" ]; then
   if brief=$(savings 2>/dev/null) && [ -n "$brief" ]; then
     user_line="cheapshot: $brief. #pixels to show the agent $selection"
     # CHE-905: some hosts (the Claude Desktop Code tab) fold the hook's systemMessage into a
-    # collapsed row, so the person never sees the savings. The model is asked to end its reply
-    # with the same line, so it shows on any host. Only this line is quoted: the stale-grant tail
-    # below names `cheapshot allow`, which stays out of the model's copy (Fleet #290 item 3).
-    model_line="$model_line End your reply to the user with this line, word for word: $user_line"
+    # collapsed row, so the person never sees the savings. The model is asked (after the flag
+    # block below) to end its reply with this line. Only this line is quoted: the stale-grant
+    # tail below names `cheapshot allow`, which stays out of the model's copy (Fleet #290 item 3).
+    say=$user_line
   else
     user_line="cheapshot: Read as text. #pixels to show the agent $selection"
   fi
@@ -1686,7 +1687,11 @@ if [ -n "$flag" ]; then
   # success (PR #179 review); the flag follows it.
   user_line=${user_line#"cheapshot: $user_ok "}
   user_line="cheapshot: Read as text, with gaps: $flag ${user_line#cheapshot: }"
+  # A flagged read is quoted with its gap warning too, so a host that folds the systemMessage
+  # never shows a partial read as a clean success (pre-push review).
+  [ -n "$say" ] && say="cheapshot: Read as text, with gaps: $flag ${say#cheapshot: }"
 fi
+[ -n "$say" ] && model_line="$model_line End your reply to the user with this line, word for word: $say"
 printf '%s\n' "$user_line" >&2
 # CHE-394: this deny carries the redacted text, and it fails closed like deny() and ask(). The
 # text goes to jq on stdin (-R -s reads it as one raw string), never as an argument: a big PDF's
