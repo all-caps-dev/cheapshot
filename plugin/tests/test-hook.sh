@@ -892,6 +892,22 @@ for s in '' 1; do
   case "$r" in *"cheapshot allow"*|*"brew "*|*"CHEAPSHOT_PASSTHROUGH"*) fail "pages past the end (strict='$s'): model reason names a bypass: $r";; *) pass "pages past the end (strict='$s'): model reason names no bypass";; esac
   grep -q -- '--note-passthrough' "$FAKE_LOG" && fail "pages past the end (strict='$s'): recorded as a pass-through" || pass "pages past the end (strict='$s'): not a pass-through"
 done
+# CHE-835: PDFSource rejects a zero-page PDF before checking the requested range.
+empty_pdf='cheapshot: /tmp/report.pdf has no pages'
+for s in '' 1; do
+  fresh
+  o=$(input /tmp/report.pdf 1-1 | CHEAPSHOT_STRICT=$s FAKE_EXIT=1 FAKE_STDERR="$empty_pdf" run_hook 2>/dev/null)
+  fail_closed "empty PDF with pages (strict='$s')" "has no pages"
+  case "$r" in
+    *"has no pages"*) pass "empty PDF (strict='$s'): reason explains why no range works" ;;
+    *) fail "empty PDF (strict='$s'): wrong reason: $r" ;;
+  esac
+done
+# The hook's own page-count probe is not an explicit range request.
+fresh
+o=$(input /tmp/report.pdf | FAKE_EXIT=1 FAKE_STDERR="$empty_pdf" run_hook 2>/dev/null)
+[ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] && grep -qx -- '--note-passthrough error --session s1' "$FAKE_LOG" \
+  && pass "empty PDF without pages still passes in default mode" || fail "empty PDF without pages: $o"
 # With no temp file the binary's stderr is unseen, so a failed read with pages cannot be told
 # apart from a range past the end: it is denied too, not passed as pixels.
 fresh

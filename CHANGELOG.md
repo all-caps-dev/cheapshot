@@ -8,6 +8,12 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 
 - Claude Code plugin 0.2.0 requires a valid session and a one-time ticket for a masked Read. Type `#pixels` with the path. The hook no longer offers `cheapshot mask` to the model, and a copy made by the agent gets text. A foreground terminal mask can still open one view. `CHEAPSHOT_NO_PIXELS=1` disables masked views. Warnings about missing custom rules reach the person only (CHE-836). Update the binary with the plugin: masked views need cheapshot 0.7.1 or later.
 
+## 0.7.2 (unreleased)
+
+### Fixed
+
+- Plugin Read hook: a guard for a `pages` read of a PDF with no pages (CHE-835). If the binary fails with `<path> has no pages`, which `PDFSource` gives when a PDF opens with a page count of 0, the hook now denies the Read in every mode and tells the model the PDF has no pages, where before that error fell through to the default-mode pass-through, as the CHE-822 range check did not match it. No behaviour change on current macOS: PDFKit refuses a zero-page PDF at open, so the binary fails with `cannot open PDF <path>`, and that error with `pages` still fails open in default mode, as any other failed PDF read does (CHE-822); no page content can pass, as the file has none. Pinned in `plugin/tests/test-hook.sh` with the binary's message faked; the open refusal is pinned in `PDFPageRangeEdgeTests`.
+
 ## 0.7.1 (2026-12-15)
 
 ### Added
