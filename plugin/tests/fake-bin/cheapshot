@@ -28,6 +28,60 @@
 # so a test can prove the hook never passes the CLI-only read budget on.
 [ -n "$FAKE_LOG" ] && printf '%s\n' "$*" >> "$FAKE_LOG"
 [ -n "${FAKE_ENV_LOG:-}" ] && printf '%s\n' "${CHEAPSHOT_READ_BUDGET-unset}" >> "$FAKE_ENV_LOG"
+# Synthetic #pixels fixture. Check the session and copy bytes, and claim
+# once with mkdir. No real grants, images or ledger are touched.
+case "${1:-}" in
+  --help)
+    [ "${FAKE_NO_PIXELS:-0}" = 1 ] || echo 'cheapshot prompt-pixels [--cwd <dir>]'
+    exit 0 ;;
+  prompt-pixels)
+    [ "${FAKE_NO_PIXELS:-0}" != 1 ] || exit 2
+    [ "$2" = --cwd ] && [ "$4" = --session ] && [ "$6" = --tool ] && [ "$7" = Read ] || exit 2
+    prompt=$(cat)
+    case "$prompt" in
+      *'#pixels'*) ;;
+      *) echo '{"mode":"none","context":"","notice":"","images":[]}'; exit 0 ;;
+    esac
+    [ "${CHEAPSHOT_NO_PIXELS:-0}" != 1 ] || exit 1
+    tbase="${TMPDIR:?}"; tbase="${tbase%/}"
+    mkdir -p "$tbase/cheapshot-masked" || exit 1
+    copy=$(mktemp "$tbase/cheapshot-masked/copy.XXXXXX") || exit 1
+    copy="$copy.png"
+    printf masked > "$copy"
+    printf '%s\n' "$5" > "$copy.session"
+    notice="cheapshot #pixels: masked 1 of 1 file(s)."
+    if [ -f "${CHEAPSHOT_HOME:?}/rules.json" ] && jq -e 'has("Rules")' "$CHEAPSHOT_HOME/rules.json" >/dev/null; then
+      notice="$notice custom rules may be missing"
+    fi
+    [ "${FAKE_EMPTY_NOTICE:-0}" = 1 ] && notice=""
+    jq -cn --arg copy "$copy" --arg notice "$notice" '{mode:"masked",context:("Read "+$copy),notice:$notice,images:[{masked:$copy,status:"masked"}]}'
+    exit $? ;;
+  mask)
+    [ "${2:-}" = --redeem ] && [ "${FAKE_NO_PIXELS:-0}" != 1 ] || exit 2
+    [ "${4:-}" = --via ] && [ "${5:-}" = read_hook ] || exit 2
+    sid=""
+    if [ "$#" = 5 ]; then
+      :
+    elif [ "$#" = 7 ] && [ "${6:-}" = --session ] && [ -n "${7:-}" ]; then
+      sid="$7"
+    else
+      exit 2
+    fi
+    # Lexically standardize $3 identically to Swift PixelsPaths.standardize.
+    std_p=$(jq -rn --arg p "$3" '
+      $p | split("/") | reduce .[] as $s ([];
+        if $s == "" or $s == "." then .
+        elif $s == ".." then (if length > 0 then .[:-1] else . end)
+        else . + [$s] end
+      ) | "/" + join("/")' 2>/dev/null) || exit 1
+    [ "${CHEAPSHOT_NO_PIXELS:-0}" != 1 ] && [ -f "$std_p.session" ] || exit 1
+    tsid=$(cat "$std_p.session" 2>/dev/null)
+    # PixelsTicketStore compares ids only when both caller and ticket have one.
+    [ -z "$sid" ] || [ -z "$tsid" ] || [ "$tsid" = "$sid" ] || exit 1
+    [ "$(cat "$std_p" 2>/dev/null)" = masked ] && mkdir "$std_p.claim" 2>/dev/null || exit 1
+    [ -n "${FAKE_LOG:-}" ] && echo "masked read_hook ${sid:-nosession}" >> "$FAKE_LOG"
+    printf '%s\n' "$std_p"; exit 0 ;;
+esac
 v="${FAKE_VERSION:-0.6.1}"
 # FAKE_OLD=1: a binary older than 0.6.5, which rejects --all-rules the way the real parser does.
 if [ "${FAKE_OLD:-0}" = "1" ]; then

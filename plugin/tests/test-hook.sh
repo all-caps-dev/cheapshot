@@ -26,6 +26,10 @@ fresh() {
   export FAKE_LOG="$T/argv.log"
   : > "$FAKE_LOG"
 }
+stamp_pixels() {
+  stamp_dir="$TMPDIR/cheapshot-$(id -u)"
+  mkdir -m 700 "$stamp_dir" && : > "$stamp_dir/pixels.s1"
+}
 input() {
   # $1 file_path, $2 optional pages, $3 optional session id
   if [ -n "${2:-}" ]; then
@@ -81,14 +85,14 @@ out=$(input /tmp/logo.svg | run_hook 2>/dev/null); code=$?
 [ "$code" = 0 ] && [ -z "$out" ] && [ ! -s "$FAKE_LOG" ] && pass ".svg passes through as text" || fail ".svg passes through (code=$code out=$out)"
 
 # 2. a png is denied with the text and the savings line, on stdout and stderr
-fresh
+fresh; stamp_pixels
 err=$(mktemp "$ROOT/err.XXXXXX")
 out=$(input /tmp/shot.png | run_hook 2>"$err"); code=$?
 dec=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision')
 reason=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason')
 [ "$code" = 0 ] && [ "$dec" = deny ] && pass "png is denied" || fail "png is denied (code=$code dec=$dec)"
 case "$reason" in *"hello world"*"key [AWS_KEY]"*) pass "reason carries the redacted text";; *) fail "reason carries the redacted text";; esac
-line="cheapshot: 1018 image tokens -> 37 text tokens. If you need the layout, run in Bash: cheapshot mask '/tmp/shot.png', then Read the path it prints after \"masked: \" (a copy with redacted and low-confidence lines blacked out). The raw pixels still need the user's approval."
+line="cheapshot: 1018 image tokens -> 37 text tokens. If you need the layout, ask the user to type #pixels with '/tmp/shot.png' (or #pixels raw to request the original)."
 user_line="cheapshot: Done: read as text. 1018 image tokens -> 37 text tokens. To show the agent the pixels, run in a terminal: cheapshot allow '/tmp/shot.png'"
 case "$reason" in *"$line") pass "reason ends with the savings line";; *) fail "reason ends with the savings line: $reason";; esac
 # Fleet #290 item 3: the model is never told how to approve its own raw access.
@@ -231,86 +235,16 @@ dec=$(input /tmp/shot.pdf | run_hook 2>/dev/null | jq -r '.hookSpecificOutput.pe
 [ "$dec" = deny ] && pass "expired entry is ignored" || fail "expired entry is ignored"
 grep -q '/tmp/shot.pdf' "$G/allow" && fail "expired entry dropped from the file" || pass "expired entry dropped from the file"
 
-# 6m. NOV-95 / PR #18: a mask entry carries the SHA-256 of the masked copy. The exact copy
-# passes; a file swapped in after mask, or a symlink, is denied and the entry is used up.
-fresh
-now=$(date +%s)
-m="$TMPDIR/masked.png"; printf 'masked-bytes' > "$m"
-sum=$(shasum -a 256 "$m" | cut -d' ' -f1)
-printf '%s\t%s\t%s\n' "$((now + 200))" "$m" "$sum" > "$G/allow"
-out=$(input "$m" | run_hook 2>/dev/null)
-# NOV-117: the Read is rewritten to a fresh copy whose hash was checked, not the path as named.
-dec=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision // empty')
-f=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.updatedInput.file_path // empty')
-[ "$dec" = allow ] && [ -n "$f" ] && [ "$f" != "$m" ] && pass "mask entry: the unchanged copy is allowed via a fresh copy" || fail "mask entry: unchanged copy: $out"
-case "$f" in "$TMPDIR"/cheapshot-read.*/masked.png) pass "mask entry: fresh copy sits in a private cheapshot-read folder";; *) fail "mask entry: fresh copy path $f";; esac
-[ "$(cat "$f" 2>/dev/null)" = masked-bytes ] && pass "mask entry: fresh copy holds the hashed bytes" || fail "mask entry: fresh copy bytes"
-[ "$(mode "$(dirname "$f")")" = 700 ] && pass "mask entry: fresh folder is 0700" || fail "mask entry: fresh folder mode $(mode "$(dirname "$f")")"
-# Swapping the source after the hook ran changes nothing the Read sees (the check-to-Read race).
-printf 'swapped-later' > "$m"
-[ "$(cat "$f")" = masked-bytes ] && pass "mask entry: a later swap of the source does not reach the Read" || fail "mask entry: later swap reached the fresh copy"
-printf 'masked-bytes' > "$m"
-printf '%s\t%s\t%s\n' "$((now + 200))" "$m" "$sum" > "$G/allow"
-printf 'raw-secret-bytes' > "$m"
-dec=$(input "$m" | run_hook 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision')
-[ "$dec" = deny ] && pass "mask entry: a file swapped in after mask is denied" || fail "mask entry: swapped file denied (dec=$dec)"
-grep -q "$m" "$G/allow" && fail "mask entry: tampered entry used up" || pass "mask entry: tampered entry used up"
-printf 'masked-bytes' > "$TMPDIR/real.png"; ln -sf "$TMPDIR/real.png" "$TMPDIR/link.png"
-printf '%s\t%s\t%s\n' "$((now + 200))" "$TMPDIR/link.png" "$sum" > "$G/allow"
-dec=$(input "$TMPDIR/link.png" | run_hook 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision')
-[ "$dec" = deny ] && pass "mask entry: a symlink is denied even when its target hashes right" || fail "mask entry: symlink denied (dec=$dec)"
-
-# 6v. PR #43 review: a mask entry is honoured only when `cheapshot --version` is at least 0.6.1.
-# A v0.6.0 mask that read a screenshot blank wrote the unmasked original as its copy, so on an old
-# binary the entry is used up, the Read is denied, and the user is told to update and re-run mask.
-for v in 0.6.0 0.6.1-dev garbage; do
+# Three fields cannot open a copy, even when its hash matches.
+for v in 0.6.0 0.6.1 0.7.1; do
   fresh
-  now=$(date +%s)
   m="$TMPDIR/masked.png"; printf 'masked-bytes' > "$m"
   sum=$(shasum -a 256 "$m" | cut -d' ' -f1)
-  printf '%s\t%s\t%s\n' "$((now + 200))" "$m" "$sum" > "$G/allow"
-  out=$(input "$m" | FAKE_VERSION="$v" run_hook 2>/dev/null)
-  dec=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision // empty')
-  [ "$dec" = deny ] && pass "mask entry on $v binary: denied" || fail "mask entry on $v binary: $out"
-  [ -z "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.updatedInput.file_path // empty')" ] && pass "mask entry on $v binary: no copy handed over" || fail "mask entry on $v binary: copy handed over"
-  grep -q "$m" "$G/allow" && fail "mask entry on $v binary: entry not used up" || pass "mask entry on $v binary: entry used up"
-  case "$(printf '%s' "$out" | jq -r '.systemMessage // empty')" in *"mask entry for this file was not honoured"*"brew upgrade"*) pass "mask entry on $v binary: user told why";; *) fail "mask entry on $v binary: user message: $out";; esac
-  case "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in *"brew "*|*"not honoured"*) fail "mask entry on $v binary: model told the bypass detail";; *) pass "mask entry on $v binary: model reason unchanged";; esac
+  printf '%s\t%s\t%s\n' "$(( $(date +%s) + 200 ))" "$m" "$sum" > "$G/allow"
+  o=$(input "$m" | FAKE_VERSION="$v" run_hook 2>/dev/null)
+  denied "legacy mask entry on $v"
+  case "$o" in *"hello world"*) pass "legacy copy gets OCR";; *) fail "legacy copy missing text";; esac
 done
-# PR #303 review: the version is asked once, before the allow lock, and only when a hashed entry
-# with no copy names this path; a mask entry for another file costs a Read no version run.
-fresh
-now=$(date +%s)
-m="$TMPDIR/masked.png"; printf 'masked-bytes' > "$m"
-printf '%s\t%s\t%s\n' "$((now + 200))" "$m" "$(shasum -a 256 "$m" | cut -d' ' -f1)" > "$G/allow"
-input "$m" | FAKE_VERSION=0.6.0 run_hook >/dev/null 2>&1
-[ "$(grep -cx -- '--version' "$FAKE_LOG")" = 1 ] && pass "mask entry for this path: version asked once" || fail "mask entry for this path: version runs: $(grep -cx -- '--version' "$FAKE_LOG")"
-fresh
-now=$(date +%s)
-m="$TMPDIR/masked.png"; printf 'masked-bytes' > "$m"
-printf '%s\t%s\t%s\n' "$((now + 200))" "$m" "$(shasum -a 256 "$m" | cut -d' ' -f1)" > "$G/allow"
-input /tmp/shot.png | run_hook >/dev/null 2>&1
-grep -qx -- '--version' "$FAKE_LOG" && fail "mask entry for another path: version asked" || pass "mask entry for another path: no version run"
-grep -q "$m" "$G/allow" && pass "mask entry for another path: kept" || fail "mask entry for another path: entry lost"
-# The case the fix exists for: the old copy is the unmasked original of a blank screenshot, so
-# OCR reads it blank again and the hook denies on the empty-text path. The note must reach it too.
-fresh
-now=$(date +%s)
-m="$TMPDIR/masked.png"; printf 'masked-bytes' > "$m"
-sum=$(shasum -a 256 "$m" | cut -d' ' -f1)
-printf '%s\t%s\t%s\n' "$((now + 200))" "$m" "$sum" > "$G/allow"
-out=$(input "$m" | FAKE_VERSION=0.6.0 FAKE_EMPTY_TEXT=1 run_hook 2>/dev/null)
-[ "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision // empty')" = deny ] && pass "mask entry on 0.6.0, blank copy: denied" || fail "mask entry on 0.6.0, blank copy: $out"
-case "$(printf '%s' "$out" | jq -r '.systemMessage // empty')" in *"mask entry for this file was not honoured"*) pass "mask entry on 0.6.0, blank copy: user told why";; *) fail "mask entry on 0.6.0, blank copy: user message: $out";; esac
-case "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in *"not honoured"*|*"brew "*) fail "mask entry on 0.6.0, blank copy: model told the detail";; *) pass "mask entry on 0.6.0, blank copy: model reason unchanged";; esac
-# The same entry on a 0.6.1 binary is still honoured (the 6m behaviour).
-fresh
-now=$(date +%s)
-m="$TMPDIR/masked.png"; printf 'masked-bytes' > "$m"
-sum=$(shasum -a 256 "$m" | cut -d' ' -f1)
-printf '%s\t%s\t%s\n' "$((now + 200))" "$m" "$sum" > "$G/allow"
-dec=$(input "$m" | FAKE_VERSION=0.6.1 run_hook 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision')
-[ "$dec" = allow ] && pass "mask entry on 0.6.1 binary: still allowed" || fail "mask entry on 0.6.1 binary: dec=$dec"
 
 # 6s. NOV-117: `cheapshot allow` of an image writes a stripped copy and a four-field entry
 # "<exp>\t<original>\t<sha256 of copy>\t<copy>". A Read of the original is rewritten to a fresh
@@ -644,17 +578,17 @@ fresh
 now=$(date +%s)
 m="$TMPDIR/masked.png"; printf 'masked-bytes' > "$m"
 sum=$(shasum -a 256 "$m" | cut -d' ' -f1)
-printf '%s\t%s\t%s\n%s\t/tmp/other.pdf\n' "$((now + 200))" "$m" "$sum" "$((now + 200))" > "$G/allow"
+printf '%s\t%s\t%s\t%s\n%s\t/tmp/other.pdf\n' "$((now + 200))" "$m" "$sum" "$m" "$((now + 200))" > "$G/allow"
 dec=$(input "$m" | run_hook 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision')
 [ "$dec" = allow ] && [ ! -e "$G/allow.lock" ] && pass "lock released after an allow" || fail "lock after an allow (dec=$dec)"
 input /tmp/shot.png | run_hook >/dev/null 2>&1
 [ ! -e "$G/allow.lock" ] && pass "lock released after a miss" || fail "lock left after a miss"
-# Two hooks at once on one mask entry: the lock lets exactly one of them spend it.
+# Two hooks at once on one image allow: the lock lets exactly one of them spend it.
 fresh
 now=$(date +%s)
 m="$TMPDIR/masked.png"; printf 'masked-bytes' > "$m"
 sum=$(shasum -a 256 "$m" | cut -d' ' -f1)
-printf '%s\t%s\t%s\n' "$((now + 200))" "$m" "$sum" > "$G/allow"
+printf '%s\t%s\t%s\t%s\n' "$((now + 200))" "$m" "$sum" "$m" > "$G/allow"
 ( input "$m" | run_hook > "$T/race1.out" 2>/dev/null ) &
 ( input "$m" | run_hook > "$T/race2.out" 2>/dev/null ) &
 wait
@@ -662,7 +596,7 @@ n=0
 for r in "$T/race1.out" "$T/race2.out"; do
   [ "$(jq -r '.hookSpecificOutput.permissionDecision // empty' < "$r")" = allow ] && n=$((n + 1))
 done
-[ "$n" = 1 ] && pass "two hooks at once: the mask entry is spent once" || fail "two hooks at once: $n allows"
+[ "$n" = 1 ] && pass "two hooks at once: the image allow is spent once" || fail "two hooks at once: $n allows"
 [ ! -e "$G/allow.lock" ] && pass "two hooks at once: no lock left behind" || fail "two hooks at once: lock left behind"
 # PR #319 CI: uutils mkdir 0.8.0 (Ubuntu 26.04 LTS) can exit 0 when a racing process made the
 # directory first, so the lock is not mkdir alone. This stand-in says yes every time the directory
@@ -707,12 +641,12 @@ mkdir "$G/allow.lock" "$G/allow.lock.break"
 touch -t 202001010000 "$G/allow.lock"
 ( PATH="$liar:$PATH"; input /tmp/shot.pdf | run_hook >/dev/null 2>&1 )
 [ -f "$G/allow.lock/owner" ] && grep -q '/tmp/shot.pdf' "$G/allow" && pass "mkdir that says yes: a held break lock keeps the stale lock for its breaker" || fail "mkdir that says yes: the hook cleared a stale lock under another's break lock"
-# The same mkdir, two hooks at once on one mask entry: still exactly one allow.
+# The same mkdir, two hooks at once on one image allow: still exactly one allow.
 fresh
 now=$(date +%s)
 m="$TMPDIR/masked.png"; printf 'masked-bytes' > "$m"
 sum=$(shasum -a 256 "$m" | cut -d' ' -f1)
-printf '%s\t%s\t%s\n' "$((now + 200))" "$m" "$sum" > "$G/allow"
+printf '%s\t%s\t%s\t%s\n' "$((now + 200))" "$m" "$sum" "$m" > "$G/allow"
 ( PATH="$liar:$PATH"; input "$m" | run_hook > "$T/race1.out" 2>/dev/null ) &
 ( PATH="$liar:$PATH"; input "$m" | run_hook > "$T/race2.out" 2>/dev/null ) &
 wait
@@ -1557,12 +1491,12 @@ o=$(input /tmp/shot.png | FAKE_RAW='{"version":"0.6.0","results":[{"file":"/tmp/
 reason=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
 case "$reason" in "hello"*"may be missing"*) pass "thin without ocr_status is flagged (unknown, not legacy)";; *) fail "thin without ocr_status must be flagged: $reason";; esac
 # 9d-d. ok, not retried: exactly the old deny, no flag
-fresh
+fresh; stamp_pixels
 o=$(input /tmp/shot.png | FAKE_RAW="$(ocr_result '"ok"' false 'hello world')" run_hook 2>/dev/null)
 reason=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')
 [ "$reason" = "hello world
 
-cheapshot: 1018 image tokens -> 11 text tokens. If you need the layout, run in Bash: cheapshot mask '/tmp/shot.png', then Read the path it prints after \"masked: \" (a copy with redacted and low-confidence lines blacked out). The raw pixels still need the user's approval." ] && pass "ok: deny reason is unchanged" || fail "ok reason: $reason"
+cheapshot: 1018 image tokens -> 11 text tokens. If you need the layout, ask the user to type #pixels with '/tmp/shot.png' (or #pixels raw to request the original)." ] && pass "ok: deny reason is unchanged" || fail "ok reason: $reason"
 [ "$(printf '%s' "$o" | jq -r '.systemMessage')" = "cheapshot: Done: read as text. 1018 image tokens -> 11 text tokens. To show the agent the pixels, run in a terminal: cheapshot allow '/tmp/shot.png'" ] && pass "ok: user message is unchanged" || fail "ok user message: $o"
 # "ok" with empty text contradicts itself: denied.
 fresh
@@ -1711,9 +1645,9 @@ case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason /
 fresh
 o=$(printf '{"session_id":"s1","cwd":"%s\\n","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"report.pdf"}}' "$T/ex" | CHEAPSHOT_PASSTHROUGH=1 run_hook 2>/dev/null); code=$?
 [ "$code" = 0 ] && [ -z "$o" ] && pass "newline .cwd: CHEAPSHOT_PASSTHROUGH=1 still passes" || fail "newline .cwd passthrough: code=$code $o"
-fresh
+fresh; stamp_pixels
 o=$(input "-dash.png" | run_hook 2>/dev/null)
-case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in *"cheapshot mask '$PWD/-dash.png'"*) pass "dash path: model's mask command is absolute";; *) fail "dash path mask command: $o";; esac
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in *"type #pixels with '$PWD/-dash.png'"*) pass "dash path: model's mask command is absolute";; *) fail "dash path mask command: $o";; esac
 # Pre-push review: a missing image ("no such file", the real binary's message, and no file) is
 # not a broken install. The Read runs and reports the missing file; one that exists but will not
 # decode stays denied.
@@ -1731,9 +1665,9 @@ fresh
 o=$(printf '{"session_id":"s1","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"x.png"}}' "$T/sess" | run_hook 2>/dev/null)
 grep -qx -- "--via read_hook --all-rules --session s1 --json --stats $T/sess/x.png" "$FAKE_LOG" && pass "relative path: binary reads the .cwd copy" || fail "relative path argv: $(cat "$FAKE_LOG")"
 # The dash path's printed commands and allowlist match use .cwd too.
-fresh
+fresh; stamp_pixels
 o=$(printf '{"session_id":"s1","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"-dash.png"}}' "$T" | run_hook 2>/dev/null)
-case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in *"cheapshot mask '$T/-dash.png'"*) pass "dash path: mask command uses .cwd";; *) fail "dash path .cwd mask command: $o";; esac
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in *"type #pixels with '$T/-dash.png'"*) pass "dash path: mask command uses .cwd";; *) fail "dash path .cwd mask command: $o";; esac
 fresh
 : > "$T/corrupt.png"
 o=$(input "$T/corrupt.png" | FAKE_EXIT=1 FAKE_STDERR="cheapshot: cannot read $T/corrupt.png" run_hook 2>/dev/null); denied "undecodable image that exists"
@@ -1869,20 +1803,16 @@ dec=$(input /tmp/shot.png | CHEAPSHOT_STRICT=1 run_hook 2>/dev/null | jq -r '.ho
 case "$dec" in *"hello world"*) pass "strict: a good read still returns the text";; *) fail "strict: good read: $dec";; esac
 
 # 13. The allow command in the user's message is shell-quoted: spaces and U+202F survive a paste.
-fresh
+fresh; stamp_pixels
 shot="/tmp/Screenshot 2026-11-20 at 10.00.00$(printf '\342\200\257')AM.png"
 msg=$(input "$shot" | run_hook 2>/dev/null | jq -r '.systemMessage')
 q=${msg#*cheapshot allow }
 eval "set -- $q"
 [ "$#" = 1 ] && [ "$1" = "$shot" ] && pass "allow command is shell-quoted (space, U+202F)" || fail "allow command quoting: $msg"
 
-# 13b. NOV-95: the model's copy names `cheapshot mask` with the same shell quoting, so the agent can
-# run it from Bash; a PDF (mask does images only) keeps the ask-the-user line.
+# The model can ask for a ticket but cannot approve its own view.
 reason=$(input "$shot" | run_hook 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecisionReason')
-q=${reason#*cheapshot mask }
-q=${q%%, then Read*}
-eval "set -- $q"
-[ "$#" = 1 ] && [ "$1" = "$shot" ] && pass "mask command is shell-quoted (space, U+202F)" || fail "mask command quoting: $reason"
+case "$reason" in *"cheapshot mask"*|*"run in Bash"*) fail "model offered a shell command";; *"#pixels with '$shot'"*) pass "keyword with quoted path";; *) fail "missing keyword: $reason";; esac
 fresh
 reason=$(input /tmp/report.pdf "1-2" | run_hook 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecisionReason')
 case "$reason" in *"cheapshot mask"*) fail "pdf reason must not offer mask: $reason";; *"ask the user to approve it."*) pass "pdf keeps the ask-the-user line";; *) fail "pdf line: $reason";; esac
@@ -1982,16 +1912,16 @@ case "$all" in *"brew upgrade"*) fail ".PNG with a PDF result, empty: must not s
 grep -q -- '--note-passthrough' "$FAKE_LOG" && fail ".PNG with a PDF result, empty: not a pass-through" || pass ".PNG with a PDF result, empty: not recorded as a pass-through"
 fresh
 o=$(input /tmp/shot.PNG | CHEAPSHOT_STRICT=1 FAKE_RAW="$(pdfshape '' 3)" run_hook 2>/dev/null); denied "strict: .PNG with a PDF result and no text"
-fresh
+fresh; stamp_pixels
 o=$(input /tmp/shot.PNG | FAKE_RAW="$(pdfshape 'hello' 3)" run_hook 2>/dev/null); denied ".PNG with a PDF result and text"
 reason=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
-case "$reason" in *"cheapshot mask '/tmp/shot.PNG'"*) pass ".PNG with a PDF result: image mask line";; *) fail ".PNG with a PDF result line: $reason";; esac
+case "$reason" in *"type #pixels with '/tmp/shot.PNG'"*) pass ".PNG with a PDF result: image mask line";; *) fail ".PNG with a PDF result line: $reason";; esac
 all=$(printf '%s' "$o" | jq -r '[.systemMessage, .hookSpecificOutput.permissionDecisionReason] | map(. // "") | join(" ")')
 case "$all" in *"some lines may be missing"*) pass ".PNG with a PDF result and text: missing-lines flag";; *) fail ".PNG with a PDF result and text, no flag: $all";; esac
 # Without .source.pages the same .PNG is an image: the old image handling, mask line and all.
-fresh
+fresh; stamp_pixels
 o=$(input /tmp/shot.PNG | FAKE_RAW="$(ocr_result '"ok"' false 'hello')" run_hook 2>/dev/null)
-case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in *"cheapshot mask '/tmp/shot.PNG'"*) pass ".PNG with an image result keeps the image line";; *) fail ".PNG with an image result line: $o";; esac
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in *"type #pixels with '/tmp/shot.PNG'"*) pass ".PNG with an image result keeps the image line";; *) fail ".PNG with an image result line: $o";; esac
 # 15d. an ambiguous or malformed result never gets the PDF leniency: each of these read empty
 # and is denied, for a .pdf and a .png alike, and is never recorded as a pass-through.
 for name in /tmp/x.pdf /tmp/shot.png; do
@@ -2069,7 +1999,7 @@ has_mask() {
   case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in *mask*|*allow*) fail "$1, blank: model reason names mask or allow: $o";; *) pass "$1, blank: model reason names neither";; esac
   fresh
   o=$(input /tmp/shot.png | FAKE_RAW="$(text_v "$2")" run_hook 2>/dev/null)
-  case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in *"run in Bash: cheapshot mask '/tmp/shot.png'"*) pass "$1, with text: model gets the mask line";; *) fail "$1, with text: model line: $o";; esac
+  case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in *"ask the user to approve it.") pass "$1, with text: no stamp, ask the user";; *) fail "$1, with text: model line: $o";; esac
   case "$(printf '%s' "$o" | jq -r '.systemMessage')" in *"brew "*) fail "$1, with text: no update advice on a new binary: $o";; *) pass "$1, with text: no update advice";; esac
 }
 # Old releases.
@@ -2823,6 +2753,252 @@ o=$(input /tmp/shot.png | CHEAPSHOT_READ_BUDGET=100 run_hook 2>/dev/null)
 if [ -s "$FAKE_ENV_LOG" ] && ! grep -qv '^unset$' "$FAKE_ENV_LOG"; then pass "the hook unsets CHEAPSHOT_READ_BUDGET for the binary"
 else fail "the hook unsets CHEAPSHOT_READ_BUDGET for the binary: $(cat "$FAKE_ENV_LOG")"; fi
 unset FAKE_ENV_LOG
+
+# #pixels ticket redemption edge cases:
+# (1) Non-canonical $rpath (./ and trailing-slash cwd producing //) still redeems cleanly
+#     against a binary that lexically standardizes the path.
+fresh
+mkdir -p "$TMPDIR/cheapshot-masked"
+m1="$TMPDIR/cheapshot-masked/noncanon1.png"; printf masked > "$m1"; printf 's1\n' > "$m1.session"
+o=$(printf '{"session_id":"s1","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"./cheapshot-masked/noncanon1.png"}}' "$TMPDIR" | run_hook 2>/dev/null)
+f=$(printf '%s' "$o" | jq -r 'select(.hookSpecificOutput.permissionDecision == "allow") | .hookSpecificOutput.updatedInput.file_path // empty')
+[ -n "$f" ] && [ "$(cat "$f" 2>/dev/null)" = masked ] && pass "ticket redeem: relative ./ path allowed via fresh copy" || fail "ticket redeem ./ path: $o"
+o=$(printf '{"session_id":"s1","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"./cheapshot-masked/noncanon1.png"}}' "$TMPDIR" | run_hook 2>/dev/null)
+denied "ticket redeem: relative ./ second Read denied"
+
+fresh
+mkdir -p "$TMPDIR/cheapshot-masked"
+m2="$TMPDIR/cheapshot-masked/noncanon2.png"; printf masked > "$m2"; printf 's1\n' > "$m2.session"
+o=$(printf '{"session_id":"s1","cwd":"%s/","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"cheapshot-masked/noncanon2.png"}}' "$TMPDIR" | run_hook 2>/dev/null)
+f=$(printf '%s' "$o" | jq -r 'select(.hookSpecificOutput.permissionDecision == "allow") | .hookSpecificOutput.updatedInput.file_path // empty')
+[ -n "$f" ] && [ "$(cat "$f" 2>/dev/null)" = masked ] && pass "ticket redeem: trailing-slash cwd (//) allowed via fresh copy" || fail "ticket redeem // path: $o"
+o=$(printf '{"session_id":"s1","cwd":"%s/","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"cheapshot-masked/noncanon2.png"}}' "$TMPDIR" | run_hook 2>/dev/null)
+denied "ticket redeem: trailing-slash cwd second Read denied"
+
+# The real CLI matches any ticket when the caller omits its session.
+# No usable session means the hook must not invoke redemption at all.
+for kind in terminal bound; do
+  fresh
+  mkdir -p "$TMPDIR/cheapshot-masked"
+  mt="$TMPDIR/cheapshot-masked/$kind.png"; printf masked > "$mt"; : > "$mt.session"
+  [ "$kind" = bound ] && echo s1 > "$mt.session"
+  o=$(printf '{"tool_name":"Read","tool_input":{"file_path":"%s"}}' "$mt" | run_hook 2>/dev/null)
+  denied "$kind ticket without session"
+  for bad in 'null' '""' '"-h"' '"s1\n"' '12'; do
+    o=$(printf '{"session_id":%s,"tool_name":"Read","tool_input":{"file_path":"%s"}}' "$bad" "$mt" | run_hook 2>/dev/null)
+    denied "$kind ticket invalid session $bad"
+  done
+  if grep -q '^mask --redeem ' "$FAKE_LOG"; then fail "$kind: redeemed without a usable session"
+  else pass "$kind: no redeem call without usable id"; fi
+  if [ "$kind" = bound ]; then
+    o=$(input "$mt" "" s2 | run_hook 2>/dev/null)
+    denied "bound ticket: wrong session"
+  fi
+  o=$(input "$mt" "" s1 | run_hook 2>/dev/null)
+  f=$(printf '%s' "$o" | jq -r 'select(.hookSpecificOutput.permissionDecision == "allow") | .hookSpecificOutput.updatedInput.file_path // empty')
+  [ -n "$f" ] && [ "$(cat "$f" 2>/dev/null)" = masked ] && pass "$kind: s1 sees copy" || fail "$kind: $o"
+  grep -Fxq "mask --redeem $mt --via read_hook --session s1" "$FAKE_LOG" && pass "$kind: session passed" || fail "$kind: missing --session"
+  o=$(input "$mt" "" s1 | run_hook 2>/dev/null)
+  denied "$kind: one view only"
+done
+
+# A spent masked copy with text: the model is sent to the original, never told to #pixels the
+# copy itself, and no path is guessed (pre-push review of the #pixels PR).
+fresh; stamp_pixels
+mkdir -p "$TMPDIR/cheapshot-masked"
+ms="$TMPDIR/cheapshot-masked/spent.png"; printf masked > "$ms"; echo s1 > "$ms.session"
+o=$(input "$ms" "" s1 | run_hook 2>/dev/null)
+o=$(input "$ms" "" s1 | run_hook 2>/dev/null)
+denied "spent masked copy"
+r=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
+case "$r" in *"type #pixels with the original image's path (or #pixels raw to request the original)."*) pass "spent masked copy: hint names the original";; *) fail "spent masked copy hint: $r";; esac
+case "$r" in *"#pixels with '"*|*"#pixels with $ms"*) fail "spent masked copy: hint quotes a path: $r";; *) pass "spent masked copy: hint quotes no path";; esac
+# An ordinary image keeps its own path in the hint.
+o=$(input /tmp/shot.png "" s1 | run_hook 2>/dev/null)
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in *"type #pixels with '/tmp/shot.png'"*) pass "ordinary image: hint keeps its path";; *) fail "ordinary image hint: $o";; esac
+
+# Kept on purpose: any path with a cheapshot-masked folder is a redemption candidate, so a
+# text-free photo the user keeps in a folder of that name is denied, not passed as pixels.
+# Real copies sit under whatever TMPDIR the terminal had (or anywhere, for mask --out), so a
+# narrower match could let a refused copy take the blank-photo pass-through.
+fresh; stamp_pixels
+mkdir -p "$T/work/cheapshot-masked"
+up="$T/work/cheapshot-masked/holiday.png"; printf photo > "$up"
+o=$(input "$up" "" s1 | FAKE_RAW="$(ocr_result '"empty"' false '' false)" run_hook 2>/dev/null)
+denied "same-name folder: text-free photo (conservative)"
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in "No usable ticket or text for this copy.") pass "same-name folder: masked-copy deny";; *) fail "same-name folder reason: $o";; esac
+# Alternate spellings of a real copy's path stay candidates too.
+for sp in "/cheapshot-masked/spent.png" "/./cheapshot-masked/spent.png" "/x/../cheapshot-masked/spent.png"; do
+  fresh; stamp_pixels
+  mkdir -p "$TMPDIR/cheapshot-masked" "$TMPDIR/x"
+  printf masked > "$TMPDIR/cheapshot-masked/spent.png"
+  o=$(input "$TMPDIR/$sp" "" s1 | FAKE_RAW="$(ocr_result '"empty"' false '' false)" run_hook 2>/dev/null)
+  denied "masked copy spelled \$TMPDIR/$sp, no ticket, blank OCR"
+done
+
+# A terminal `mask --out` copy outside any cheapshot-masked folder is known only by its legacy
+# three-field line. The line is kept until it expires (review of f60411ff): a Read whose
+# redemption fails, a retry, and a Read after the ticket is spent all stay masked copies, so
+# none takes the blank-photo pass-through, and the line itself never authorizes a Read.
+out_copy() {
+  fresh; stamp_pixels
+  mkdir -p "$T/out"
+  oc="$T/out/shot-masked.png"; printf masked > "$oc"; : > "$oc.session"
+  oc_sum=$(shasum -a 256 "$oc" | cut -d' ' -f1)
+  printf '%s\t%s\t%s\n' "$(( $(date +%s) + 200 ))" "$oc" "$oc_sum" > "$G/allow"
+}
+blank() { FAKE_RAW="$(ocr_result '"empty"' false '' false)" run_hook 2>/dev/null; }
+got_copy() {
+  f=$(printf '%s' "$o" | jq -r 'select(.hookSpecificOutput.permissionDecision == "allow") | .hookSpecificOutput.updatedInput.file_path // empty')
+  [ -n "$f" ] && [ "$f" != "$oc" ] && [ "$(cat "$f" 2>/dev/null)" = masked ]
+}
+# (a) failed, then valid: a first Read with no usable session or with CHEAPSHOT_NO_PIXELS=1 is
+# denied without redeeming and leaves the line; the next Read with a session redeems once.
+for first in nosession badsession nopixels; do
+  out_copy
+  case "$first" in
+    nosession) o=$(printf '{"tool_name":"Read","tool_input":{"file_path":"%s"}}' "$oc" | blank) ;;
+    badsession) o=$(printf '{"session_id":"-h","tool_name":"Read","tool_input":{"file_path":"%s"}}' "$oc" | blank) ;;
+    nopixels) o=$(input "$oc" "" s1 | CHEAPSHOT_NO_PIXELS=1 blank) ;;
+  esac
+  denied "--out copy, $first, blank OCR"
+  grep -q '^mask --redeem ' "$FAKE_LOG" && fail "--out copy, $first: redeemed" || pass "--out copy, $first: not redeemed"
+  grep -qF "$oc_sum" "$G/allow" && pass "--out copy, $first: legacy line kept" || fail "--out copy, $first: legacy line used up"
+  o=$(input "$oc" "" s1 | blank)
+  got_copy && pass "--out copy, $first then valid: one masked view" || fail "--out copy, $first then valid: $o"
+done
+# (b) spent, then a blank-OCR retry: denied as a masked copy, never passed as a photo.
+out_copy
+o=$(input "$oc" "" s1 | run_hook 2>/dev/null)
+got_copy && pass "--out copy: first valid Read redeems" || fail "--out copy first redeem: $o"
+o=$(input "$oc" "" s1 | blank)
+denied "--out copy, spent, blank OCR retry"
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in "No usable ticket or text for this copy.") pass "--out copy, spent: masked-copy deny";; *) fail "--out copy, spent reason: $o";; esac
+[ "$(grep -c '^masked read_hook ' "$FAKE_LOG")" = 1 ] && pass "--out copy: redeemed exactly once" || fail "--out copy redeems: $(cat "$FAKE_LOG")"
+# (c) a spent retry with text gets the original-image hint, not the copy's path.
+o=$(input "$oc" "" s1 | run_hook 2>/dev/null)
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in *"#pixels with the original image's path"*) pass "--out copy, spent with text: original hint";; *) fail "--out copy spent hint: $o";; esac
+# (d) the line never authorizes: with no ticket file the copy is denied, and the line stays.
+out_copy; rm -f "$oc.session"
+o=$(input "$oc" "" s1 | blank)
+denied "--out copy, no ticket, blank OCR"
+got_copy && fail "--out copy, no ticket: legacy line authorized a Read" || pass "--out copy, no ticket: no view"
+# (e) an explicit four-field grant for the same path still works beside the legacy line.
+out_copy
+mkdir -m 700 -p "$G/allowed"
+gc="$G/allowed/granted.png"; printf granted > "$gc"; gsum=$(shasum -a 256 "$gc" | cut -d' ' -f1)
+printf '%s\t%s\t%s\t%s\n' "$(( $(date +%s) + 200 ))" "$oc" "$gsum" "$gc" >> "$G/allow"
+o=$(input "$oc" "" s1 | run_hook 2>/dev/null)
+f=$(printf '%s' "$o" | jq -r 'select(.hookSpecificOutput.permissionDecision == "allow") | .hookSpecificOutput.updatedInput.file_path // empty')
+[ -n "$f" ] && [ "$(cat "$f" 2>/dev/null)" = granted ] && pass "--out copy: explicit grant still honoured" || fail "--out copy explicit grant: $o"
+grep -q '^mask --redeem ' "$FAKE_LOG" && fail "--out copy grant: redeemed a ticket too" || pass "--out copy grant: ticket left alone"
+grep -qF "$gsum" "$G/allow" && fail "--out copy grant: entry not used up" || pass "--out copy grant: entry used up"
+grep -qF "$oc_sum" "$G/allow" && pass "--out copy grant: legacy line kept" || fail "--out copy grant: legacy line dropped"
+# (f) an expired legacy line is dropped and no longer marks the copy.
+out_copy
+printf '%s\t%s\t%s\n' "$(( $(date +%s) - 10 ))" "$oc" "$oc_sum" > "$G/allow"
+o=$(input "$oc" "" s1 | run_hook 2>/dev/null)
+grep -qF "$oc_sum" "$G/allow" && fail "--out copy: expired legacy line kept" || pass "--out copy: expired legacy line dropped"
+grep -q '^mask --redeem ' "$FAKE_LOG" && fail "--out copy: expired line still redeems" || pass "--out copy: expired line does not redeem"
+
+# Lock contention (review of 00ea966e): a busy allow file is not read by the locked pass, so a
+# strictness-only scan still finds a live legacy line for the path. It sends the Read to ticket
+# redemption and the strict deny, and never grants, uses up or rewrites anything. Each busy case
+# waits the hook's ~5 s for the lock.
+busy() { mkdir "$G/allow.lock"; : > "$G/allow.lock/owner"; }
+free() { rm -f "$G/allow.lock/owner"; rmdir "$G/allow.lock"; }
+masked_deny() {
+  denied "$1"
+  case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in "No usable ticket or text for this copy.") pass "$1: masked-copy deny";; *) fail "$1: not the masked-copy deny: $o";; esac
+}
+# (g) busy, then free: a busy Read with no session is denied as a masked copy and redeems
+# nothing; the same Read once the lock is free redeems once.
+out_copy; cp "$G/allow" "$T/allow.before"; busy
+o=$(printf '{"tool_name":"Read","tool_input":{"file_path":"%s"}}' "$oc" | blank)
+masked_deny "busy, --out copy, no session, blank OCR"
+grep -q '^mask --redeem ' "$FAKE_LOG" && fail "busy, no session: redeemed" || pass "busy, no session: not redeemed"
+cmp -s "$G/allow" "$T/allow.before" && pass "busy: the allow file is untouched" || fail "busy: the allow file changed"
+free
+o=$(input "$oc" "" s1 | blank)
+got_copy && pass "busy then free: one masked view" || fail "busy then free: $o"
+# (g2) busy with a valid session: the ticket alone gives the view, the line stays.
+out_copy; busy
+o=$(input "$oc" "" s1 | blank)
+got_copy && pass "busy, valid session: one masked view through the ticket" || fail "busy, valid session: $o"
+grep -qF "$oc_sum" "$G/allow" && pass "busy, valid session: legacy line kept" || fail "busy, valid session: line gone"
+free
+# (h) spent, then a blank-OCR retry while busy: the masked-copy deny, not a photo.
+out_copy
+o=$(input "$oc" "" s1 | run_hook 2>/dev/null)
+got_copy && pass "spent while busy: first Read redeems" || fail "spent while busy, first Read: $o"
+busy
+o=$(input "$oc" "" s1 | blank)
+masked_deny "busy, spent --out copy, blank OCR retry"
+free
+# (i) the scan grants nothing: a four-field grant for the path is not honoured while busy, and
+# with no ticket the copy is denied; the grant stays in the file for a later Read.
+out_copy; rm -f "$oc.session"
+mkdir -m 700 -p "$G/allowed"
+gc="$G/allowed/granted.png"; printf granted > "$gc"; gsum=$(shasum -a 256 "$gc" | cut -d' ' -f1)
+printf '%s\t%s\t%s\t%s\n' "$(( $(date +%s) + 200 ))" "$oc" "$gsum" "$gc" >> "$G/allow"
+busy
+o=$(input "$oc" "" s1 | blank)
+masked_deny "busy, grant and marker, no ticket"
+case "$o" in *granted*) fail "busy: the scan honoured a grant";; *) pass "busy: no grant through the scan";; esac
+grep -qF "$gsum" "$G/allow" && pass "busy: the grant is kept" || fail "busy: the grant was used up"
+free
+# (j) grant before the marker, lock free: the grant is honoured and used up, the marker kept,
+# and no ticket is touched.
+out_copy
+cp "$G/allow" "$T/marker"
+mkdir -m 700 -p "$G/allowed"
+gc="$G/allowed/granted.png"; printf granted > "$gc"; gsum=$(shasum -a 256 "$gc" | cut -d' ' -f1)
+{ printf '%s\t%s\t%s\t%s\n' "$(( $(date +%s) + 200 ))" "$oc" "$gsum" "$gc"; cat "$T/marker"; } > "$G/allow"
+o=$(input "$oc" "" s1 | run_hook 2>/dev/null)
+f=$(printf '%s' "$o" | jq -r 'select(.hookSpecificOutput.permissionDecision == "allow") | .hookSpecificOutput.updatedInput.file_path // empty')
+[ -n "$f" ] && [ "$(cat "$f" 2>/dev/null)" = granted ] && pass "grant before marker: grant honoured" || fail "grant before marker: $o"
+grep -qF "$gsum" "$G/allow" && fail "grant before marker: grant not used up" || pass "grant before marker: grant used up"
+grep -qF "$oc_sum" "$G/allow" && pass "grant before marker: marker kept" || fail "grant before marker: marker dropped"
+grep -q '^mask --redeem ' "$FAKE_LOG" && fail "grant before marker: ticket redeemed too" || pass "grant before marker: ticket left alone"
+# (k) a failed rewrite (file size limit, as 6b3) after the ticket is spent: the locked pass read
+# the marker, so the blank retry is still the masked-copy deny, and the file is unchanged.
+out_copy
+o=$(input "$oc" "" s1 | run_hook 2>/dev/null)
+got_copy && pass "failed rewrite: first Read redeems" || fail "failed rewrite, first Read: $o"
+long=$(printf '%01500d' 0 | tr 0 a)
+{ for i in 1 2 3 4 5 6 7 8; do printf '%s\t/tmp/kept-%s.pdf\n' "$(( $(date +%s) + 200 ))" "$i"; done
+  printf '%s\t/tmp/%s.pdf\n' "$(( $(date +%s) + 200 ))" "$long"; } >> "$G/allow"
+cp "$G/allow" "$T/allow.before"
+o=$(input "$oc" "" s1 | ( trap '' XFSZ; ulimit -f 1; FAKE_RAW="$(ocr_result '"empty"' false '' false)" run_hook ) 2>/dev/null)
+masked_deny "failed rewrite, spent --out copy, blank OCR retry"
+cmp -s "$G/allow" "$T/allow.before" && pass "failed rewrite: the allow file is unchanged" || fail "failed rewrite: the allow file changed"
+# (l) the scan matches the path exactly, backslashes kept literal (awk -v would turn "\b" into a
+# backspace and miss it): busy, no session, blank OCR is the masked-copy deny.
+fresh; stamp_pixels
+mkdir -p "$T/out"
+bs="$T/out/a\\b.png"; printf masked > "$bs"; : > "$bs.session"
+printf '%s\t%s\t%s\n' "$(( $(date +%s) + 200 ))" "$bs" "$(shasum -a 256 "$bs" | cut -d' ' -f1)" > "$G/allow"
+busy
+o=$(jq -cn --arg f "$bs" '{tool_name:"Read",tool_input:{file_path:$f}}' | blank)
+masked_deny "busy, backslash path, no session, blank OCR"
+free
+# (m) no over-match: while busy, a marker for another path, an expired marker, or a four-field
+# entry alone does not stop an ordinary blank photo passing through.
+for kind in other expired grantonly; do
+  fresh; stamp_pixels
+  mkdir -p "$T/out"
+  ph="$T/out/photo.png"; printf photo > "$ph"
+  case "$kind" in
+    other) printf '%s\t%s\t%s\n' "$(( $(date +%s) + 200 ))" "$T/out/photo2.png" abc > "$G/allow" ;;
+    expired) printf '%s\t%s\t%s\n' "$(( $(date +%s) - 10 ))" "$ph" abc > "$G/allow" ;;
+    grantonly) printf '%s\t%s\t%s\t%s\n' "$(( $(date +%s) + 200 ))" "$ph" abc "$G/allowed/x.png" > "$G/allow" ;;
+  esac
+  busy
+  o=$(input "$ph" "" s1 | blank)
+  [ -z "$o" ] && pass "busy, $kind: an ordinary blank photo still passes" || fail "busy, $kind: $o"
+  grep -q '^mask --redeem ' "$FAKE_LOG" && fail "busy, $kind: redeemed" || pass "busy, $kind: not redeemed"
+  free
+done
 
 echo "$fails failure(s)"
 [ "$fails" = 0 ]

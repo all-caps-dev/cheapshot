@@ -36,6 +36,7 @@ test -x plugin/tests/fake-bin/cheapshot || { echo "fake binary is not executable
 # only checked by scripts/check-phase3.sh, which no workflow runs, so the copies drifted apart.
 cmp plugin/tests/fake-bin/cheapshot mcp/test/fake-bin/cheapshot || { echo "the two fake binaries drifted apart: copy plugin/tests/fake-bin/cheapshot over mcp/test/fake-bin/cheapshot"; exit 1; }
 sh plugin/tests/test-hook.sh
+sh plugin/tests/test-pixels.sh
 # The warm-up hook (SessionStart and UserPromptSubmit) and the image it reads ship with the plugin.
 test -x plugin/hooks/cheapshot-warm.sh || { echo "warm-up hook is not executable"; exit 1; }
 test -f plugin/hooks/warm-up.png || { echo "plugin/hooks/warm-up.png missing"; exit 1; }
@@ -79,3 +80,23 @@ test "$(jq -r '.plugins[] | select(.name == "cheapshot-paste") | .version' .clau
   || { echo "marketplace.json cheapshot-paste version must equal paste-plugin plugin.json version"; exit 1; }
 jq -e '.modules == ["./register.ts"]' paste-plugin/hooks/hooks.json >/dev/null || { echo "paste-plugin hooks.json must name ./register.ts"; exit 1; }
 echo "ok: plugin manifests"
+
+# Keep the approved #pixels guarantees on all six pages, including the
+# foreground terminal exception.
+for page in README.md site/src/content/docs/claude-code.md site/src/content/docs/use.md \
+  site/src/content/docs/redaction.md site/src/content/docs/mcp.md site/src/content/docs/codex.md; do
+  for phrase in 'Would `#pixels` show secrets?' \
+    'The original image never goes out with `#pixels`; only the masked copy does.' \
+    '`#pixels raw` sends nothing on its own. Raw pixels go out only after the person runs `cheapshot allow` in a terminal.' \
+    'With tickets, nothing goes out unless `#pixels` was typed or a person ran `cheapshot mask` in a terminal.'; do
+    grep -Fq "$phrase" "$page" || { echo "$page missing $phrase"; exit 1; }
+  done
+done
+if grep -nE 'run in Bash: cheapshot mask|run `cheapshot mask <path>` from Bash|agent can run `cheapshot mask`' "$skill" site/src/content/docs/*.md site/src/content/docs/introduction.mdx; then
+  echo "the model must ask for #pixels"; exit 1
+fi
+awk '/^## / { unreleased = ($0 == "## Unreleased"); changed = 0 }
+     /^### / { changed = unreleased && ($0 == "### Changed") }
+     changed && /Claude Code plugin 0[.]2[.]0/ && /#pixels/ && /CHE-836/ { found=1 }
+     END { exit !found }' CHANGELOG.md || { echo "missing #pixels Changed entry"; exit 1; }
+echo "ok: #pixels docs and changelog"

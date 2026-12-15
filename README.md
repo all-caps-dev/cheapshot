@@ -59,6 +59,20 @@ Before any text leaves your Mac, cheapshot runs a best-effort redaction pass wit
 
 Custom rules and presets: see the [redaction docs](https://all-caps-dev.github.io/cheapshot/).
 
+## [`#pixels` in Claude Code](https://all-caps-dev.github.io/cheapshot/redaction/#masked-images)
+
+> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret cheapshot can read in the image is covered with a black box before the model sees it.
+>
+> What can still show:
+> 1. Text Vision didn't read: tiny, blurry, rotated or low-contrast text, or handwriting.
+> 2. Secrets that aren't text: QR codes, barcodes, a face or a signature.
+> 3. Text the redaction rules don't treat as a secret: a password with no recognizable shape and no label next to it.
+>
+> What can't happen:
+> - The original image never goes out with `#pixels`; only the masked copy does.
+> - `#pixels raw` sends nothing on its own. Raw pixels go out only after the person runs `cheapshot allow` in a terminal.
+> - With tickets, nothing goes out unless `#pixels` was typed or a person ran `cheapshot mask` in a terminal.
+
 ## Install with an agent
 
 Paste this into Claude Code, T3 Code or another coding agent. Read the steps it follows first: [install/AGENT-INSTALL.md](install/AGENT-INSTALL.md).

@@ -45,11 +45,11 @@ base() { cp "$src" "$work/README.md"; }
 base
 expect pass "real README passes" "ok: README"
 
-# A README over the 130-line limit fails. Append enough lines to cross the limit whatever
+# A README over the 145-line limit fails. Append enough lines to cross the limit whatever
 # the current README length is.
 base
 n=$(wc -l < "$work/README.md" | tr -d '[:space:]')
-extra=$((131 - n))
+extra=$((146 - n))
 [ "$extra" -lt 1 ] && extra=1
 printf '\n' >> "$work/README.md"
 i=0
@@ -57,7 +57,7 @@ while [ "$i" -lt "$extra" ]; do
   printf 'padding line %s\n' "$i" >> "$work/README.md"
   i=$((i + 1))
 done
-expect fail "over 130 lines" "limit 130"
+expect fail "over 145 lines" "limit 145"
 
 # A README that does not link the docs site fails.
 sed 's|https://all-caps-dev.github.io/cheapshot/|https://example.com/cheapshot/|g' "$src" > "$work/README.md"
@@ -78,7 +78,7 @@ grep -v 'Exit codes: 0 ok, 1 an input failed' "$src" > "$work/README.md"
 expect fail "missing exit-code line" "lacks the exit-code line"
 
 # An image with empty alt text fails. It replaces the first blank line, so the README keeps its
-# line count and cannot trip the 130-line arm first.
+# line count and cannot trip the 145-line arm first.
 awk '!done && /^$/ { print "![](shot.png)"; done=1; next } { print }' "$src" > "$work/README.md"
 expect fail "image with empty alt text" "image without alt text"
 
