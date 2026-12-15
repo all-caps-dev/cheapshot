@@ -1057,14 +1057,16 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$grants/allow.XXXXXX"); then
       [ -n "$copy" ] && drop_copy "$copy"
       continue
     fi
-    if [ "$hit" = 0 ] && { [ "$p" = "$path" ] || [ "$p" = "$rpath" ] || [ "$p" = "$alt" ] || { [ -n "$copy" ] && { [ "$copy" = "$path" ] || [ "$copy" = "$rpath" ] || [ "$copy" = "$alt" ]; }; }; }; then
+    if [ -n "$sum" ] && [ -z "$copy" ] && { [ "$p" = "$path" ] || [ "$p" = "$rpath" ] || [ "$p" = "$alt" ]; }; then
+      # A legacy three-field line never authorizes a Read. It identifies a terminal --out copy
+      # outside the default folder for a ticket check, so it is kept, not used up, until it
+      # expires: a first Read whose redemption fails (no or bad session, CHEAPSHOT_NO_PIXELS, a
+      # timeout) and every retry, before or after the ticket is spent, still reach redemption
+      # and the strict deny, never the blank-photo pass-through (review of f60411ff). It does
+      # not count as a hit, so an allow entry for the same path further down still works.
+      masked_path=1
+    elif [ "$hit" = 0 ] && { [ "$p" = "$path" ] || [ "$p" = "$rpath" ] || [ "$p" = "$alt" ] || { [ -n "$copy" ] && { [ "$copy" = "$path" ] || [ "$copy" = "$rpath" ] || [ "$copy" = "$alt" ]; }; }; }; then
       # Either way the entry is used up: a tampered entry falls through to normal handling.
-      if [ -n "$sum" ] && [ -z "$copy" ]; then
-        # A legacy three-field line never authorizes a Read. It can identify
-        # a terminal --out copy outside the default folder for a ticket check.
-        masked_path=1
-        continue
-      fi
       if [ -n "$sum" ]; then
         src="$copy"
         # Only a regular file, not a symlink (PR #18 review). cp could still race a swap, but

@@ -2820,5 +2820,70 @@ for sp in "/cheapshot-masked/spent.png" "/./cheapshot-masked/spent.png" "/x/../c
   denied "masked copy spelled \$TMPDIR/$sp, no ticket, blank OCR"
 done
 
+# A terminal `mask --out` copy outside any cheapshot-masked folder is known only by its legacy
+# three-field line. The line is kept until it expires (review of f60411ff): a Read whose
+# redemption fails, a retry, and a Read after the ticket is spent all stay masked copies, so
+# none takes the blank-photo pass-through, and the line itself never authorizes a Read.
+out_copy() {
+  fresh; stamp_pixels
+  mkdir -p "$T/out"
+  oc="$T/out/shot-masked.png"; printf masked > "$oc"; : > "$oc.session"
+  oc_sum=$(shasum -a 256 "$oc" | cut -d' ' -f1)
+  printf '%s\t%s\t%s\n' "$(( $(date +%s) + 200 ))" "$oc" "$oc_sum" > "$G/allow"
+}
+blank() { FAKE_RAW="$(ocr_result '"empty"' false '' false)" run_hook 2>/dev/null; }
+got_copy() {
+  f=$(printf '%s' "$o" | jq -r 'select(.hookSpecificOutput.permissionDecision == "allow") | .hookSpecificOutput.updatedInput.file_path // empty')
+  [ -n "$f" ] && [ "$f" != "$oc" ] && [ "$(cat "$f" 2>/dev/null)" = masked ]
+}
+# (a) failed, then valid: a first Read with no usable session or with CHEAPSHOT_NO_PIXELS=1 is
+# denied without redeeming and leaves the line; the next Read with a session redeems once.
+for first in nosession badsession nopixels; do
+  out_copy
+  case "$first" in
+    nosession) o=$(printf '{"tool_name":"Read","tool_input":{"file_path":"%s"}}' "$oc" | blank) ;;
+    badsession) o=$(printf '{"session_id":"-h","tool_name":"Read","tool_input":{"file_path":"%s"}}' "$oc" | blank) ;;
+    nopixels) o=$(input "$oc" "" s1 | CHEAPSHOT_NO_PIXELS=1 blank) ;;
+  esac
+  denied "--out copy, $first, blank OCR"
+  grep -q '^mask --redeem ' "$FAKE_LOG" && fail "--out copy, $first: redeemed" || pass "--out copy, $first: not redeemed"
+  grep -qF "$oc_sum" "$G/allow" && pass "--out copy, $first: legacy line kept" || fail "--out copy, $first: legacy line used up"
+  o=$(input "$oc" "" s1 | blank)
+  got_copy && pass "--out copy, $first then valid: one masked view" || fail "--out copy, $first then valid: $o"
+done
+# (b) spent, then a blank-OCR retry: denied as a masked copy, never passed as a photo.
+out_copy
+o=$(input "$oc" "" s1 | run_hook 2>/dev/null)
+got_copy && pass "--out copy: first valid Read redeems" || fail "--out copy first redeem: $o"
+o=$(input "$oc" "" s1 | blank)
+denied "--out copy, spent, blank OCR retry"
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in "No usable ticket or text for this copy.") pass "--out copy, spent: masked-copy deny";; *) fail "--out copy, spent reason: $o";; esac
+[ "$(grep -c '^masked read_hook ' "$FAKE_LOG")" = 1 ] && pass "--out copy: redeemed exactly once" || fail "--out copy redeems: $(cat "$FAKE_LOG")"
+# (c) a spent retry with text gets the original-image hint, not the copy's path.
+o=$(input "$oc" "" s1 | run_hook 2>/dev/null)
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in *"#pixels with the original image's path"*) pass "--out copy, spent with text: original hint";; *) fail "--out copy spent hint: $o";; esac
+# (d) the line never authorizes: with no ticket file the copy is denied, and the line stays.
+out_copy; rm -f "$oc.session"
+o=$(input "$oc" "" s1 | blank)
+denied "--out copy, no ticket, blank OCR"
+got_copy && fail "--out copy, no ticket: legacy line authorized a Read" || pass "--out copy, no ticket: no view"
+# (e) an explicit four-field grant for the same path still works beside the legacy line.
+out_copy
+mkdir -m 700 -p "$G/allowed"
+gc="$G/allowed/granted.png"; printf granted > "$gc"; gsum=$(shasum -a 256 "$gc" | cut -d' ' -f1)
+printf '%s\t%s\t%s\t%s\n' "$(( $(date +%s) + 200 ))" "$oc" "$gsum" "$gc" >> "$G/allow"
+o=$(input "$oc" "" s1 | run_hook 2>/dev/null)
+f=$(printf '%s' "$o" | jq -r 'select(.hookSpecificOutput.permissionDecision == "allow") | .hookSpecificOutput.updatedInput.file_path // empty')
+[ -n "$f" ] && [ "$(cat "$f" 2>/dev/null)" = granted ] && pass "--out copy: explicit grant still honoured" || fail "--out copy explicit grant: $o"
+grep -q '^mask --redeem ' "$FAKE_LOG" && fail "--out copy grant: redeemed a ticket too" || pass "--out copy grant: ticket left alone"
+grep -qF "$gsum" "$G/allow" && fail "--out copy grant: entry not used up" || pass "--out copy grant: entry used up"
+grep -qF "$oc_sum" "$G/allow" && pass "--out copy grant: legacy line kept" || fail "--out copy grant: legacy line dropped"
+# (f) an expired legacy line is dropped and no longer marks the copy.
+out_copy
+printf '%s\t%s\t%s\n' "$(( $(date +%s) - 10 ))" "$oc" "$oc_sum" > "$G/allow"
+o=$(input "$oc" "" s1 | run_hook 2>/dev/null)
+grep -qF "$oc_sum" "$G/allow" && fail "--out copy: expired legacy line kept" || pass "--out copy: expired legacy line dropped"
+grep -q '^mask --redeem ' "$FAKE_LOG" && fail "--out copy: expired line still redeems" || pass "--out copy: expired line does not redeem"
+
 echo "$fails failure(s)"
 [ "$fails" = 0 ]
