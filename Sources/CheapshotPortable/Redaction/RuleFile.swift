@@ -273,81 +273,433 @@ public enum RuleFile {
         return out
     }
 
-    /// True when `pattern` requires a carriage return: a literal U+000D, or a regex escape that
-    /// matches CR (`\r`, `\x0D`, `\u000D`, `\cM`). An optional CR (`\r?`, `\r*`, `\r{0,1}`) is
-    /// not required, so `\r?\n` stays silent, and a doubled backslash before `r` (`\\r`) matches
-    /// a literal backslash and an `r`, not CR. Escapes are consumed in pairs, so only an odd
-    /// backslash run reaches `r` as an escape.
+    /// True when `pattern` requires a carriage return on every matching path: a literal U+000D,
+    /// or a regex escape that matches CR (`\r`, `\x0D`, `\x{0D}`, `\u000D`, `\U0000000D`, `\cM`).
+    /// Optional forms (`\r?`, `\r*`, `\r{0,1}`, `(?:\r)?\n`), alternations with a CR-free branch
+    /// (`\r\n|\n`), negated or multi-character classes (`[^\r\n]+`, `[\r\n]`), negative
+    /// lookarounds (`(?!\r)`), comments (`(?#\r)`), and quoted literals (`\Q\r\E`) stay silent so
+    /// the diagnostic only fires when the rule genuinely cannot match LF-only text.
     static func requiresCR(_ pattern: String) -> Bool {
-        let s = Array(pattern.unicodeScalars)
+        var scanner = CRScanner(Array(pattern.unicodeScalars))
+        return scanner.parseAlternation(freeSpacing: false, depth: 0)
+    }
+
+    private struct CRScanner {
+        let s: [Unicode.Scalar]
         var i = 0
-        var inClass = false
-        while i < s.count {
-            let c = s[i]
-            if c.value == 0x0D {
-                if !inClass, isOptionalQuantifier(s, at: i + 1) { i += 1; continue }
-                return true
+
+        init(_ scalars: [Unicode.Scalar]) {
+            self.s = scalars
+        }
+
+        mutating func parseAlternation(freeSpacing initialFreeSpacing: Bool, depth: Int) -> Bool {
+            if depth > 256 {
+                skipToGroupEnd()
+                return false
             }
-            if c == "[" && !inClass {
-                inClass = true
+            var freeSpacing = initialFreeSpacing
+            var allBranchesRequireCR = true
+            while true {
+                let branchRequiresCR = parseBranch(freeSpacing: &freeSpacing, depth: depth)
+                if !branchRequiresCR { allBranchesRequireCR = false }
+                if i < s.count, s[i] == "|" {
+                    i += 1
+                    continue
+                }
+                break
+            }
+            return allBranchesRequireCR
+        }
+
+        private mutating func skipToGroupEnd() {
+            var nesting = 0
+            while i < s.count {
+                let c = s[i]
+                if c == "\\" {
+                    i = min(i + 2, s.count)
+                } else if c == "(" {
+                    nesting += 1
+                    i += 1
+                } else if c == ")" {
+                    if nesting == 0 { return }
+                    nesting -= 1
+                    i += 1
+                } else {
+                    i += 1
+                }
+            }
+        }
+
+        private mutating func parseBranch(freeSpacing: inout Bool, depth: Int) -> Bool {
+            var requiresCR = false
+            while i < s.count {
+                if freeSpacing {
+                    skipFreeSpacingTrivia()
+                    if i >= s.count { break }
+                }
+                let c = s[i]
+                if c == "|" || c == ")" { break }
+
+                if c == "(" {
+                    i += 1
+                    if i < s.count, s[i] == "?" {
+                        i += 1
+                        if let groupRequiresCR = parseSpecialGroup(freeSpacing: &freeSpacing, depth: depth) {
+                            let optional = parseQuantifierIsOptional(freeSpacing: freeSpacing)
+                            if groupRequiresCR && !optional { requiresCR = true }
+                        }
+                    } else {
+                        let inner = parseAlternation(freeSpacing: freeSpacing, depth: depth + 1)
+                        if i < s.count, s[i] == ")" { i += 1 }
+                        let optional = parseQuantifierIsOptional(freeSpacing: freeSpacing)
+                        if inner && !optional { requiresCR = true }
+                    }
+                    continue
+                }
+
+                if c == "[" {
+                    let atomRequiresCR = parseCharacterClass(depth: depth)
+                    let optional = parseQuantifierIsOptional(freeSpacing: freeSpacing)
+                    if atomRequiresCR && !optional { requiresCR = true }
+                    continue
+                }
+
+                if c == "\\" {
+                    if i + 1 < s.count, s[i + 1] == "Q" {
+                        // Quoted literal `\Q...\E`: metacharacters and escape spellings are plain
+                        // text. Only a literal U+000D inside the quote matches CR; a quantifier
+                        // after `\E` applies only to the last scalar before `\E`.
+                        i += 2
+                        var priorHasCR = false
+                        var lastScalar: Unicode.Scalar? = nil
+                        while i < s.count {
+                            if s[i] == "\\", i + 1 < s.count, s[i + 1] == "E" {
+                                i += 2
+                                break
+                            }
+                            if let prev = lastScalar, prev.value == 0x0D {
+                                priorHasCR = true
+                            }
+                            lastScalar = s[i]
+                            i += 1
+                        }
+                        if priorHasCR { requiresCR = true }
+                        if let last = lastScalar {
+                            let optional = parseQuantifierIsOptional(freeSpacing: freeSpacing)
+                            if last.value == 0x0D && !optional { requiresCR = true }
+                        }
+                        continue
+                    }
+                    let atomRequiresCR = parseEscape()
+                    let optional = parseQuantifierIsOptional(freeSpacing: freeSpacing)
+                    if atomRequiresCR && !optional { requiresCR = true }
+                    continue
+                }
+
+                // Plain scalar (in freeSpacing mode, whitespace and `#` were already skipped).
                 i += 1
-                continue
+                let optional = parseQuantifierIsOptional(freeSpacing: freeSpacing)
+                if c.value == 0x0D && !optional { requiresCR = true }
             }
-            if c == "]" && inClass {
-                inClass = false
+            return requiresCR
+        }
+
+        /// Parses the body of `(?...)` after `(?` has been consumed. Returns `nil` for inline
+        /// comments and standalone flag modifiers (which are not quantifiable atoms).
+        private mutating func parseSpecialGroup(freeSpacing: inout Bool, depth: Int) -> Bool? {
+            guard i < s.count else { return nil }
+            let next = s[i]
+            if next == "#" {
+                // Inline comment `(?#...)`: runs to the first `)`.
                 i += 1
-                continue
+                while i < s.count, s[i] != ")" { i += 1 }
+                if i < s.count { i += 1 }
+                return nil
             }
-            guard c == "\\", i + 1 < s.count else { i += 1; continue }
+            if next == ":" || next == ">" || next == "=" {
+                i += 1
+                let inner = parseAlternation(freeSpacing: freeSpacing, depth: depth + 1)
+                if i < s.count, s[i] == ")" { i += 1 }
+                return inner
+            }
+            if next == "!" {
+                i += 1
+                _ = parseAlternation(freeSpacing: freeSpacing, depth: depth + 1)
+                if i < s.count, s[i] == ")" { i += 1 }
+                return false
+            }
+            if next == "<" {
+                i += 1
+                if i < s.count, s[i] == "=" {
+                    i += 1
+                    let inner = parseAlternation(freeSpacing: freeSpacing, depth: depth + 1)
+                    if i < s.count, s[i] == ")" { i += 1 }
+                    return inner
+                }
+                if i < s.count, s[i] == "!" {
+                    i += 1
+                    _ = parseAlternation(freeSpacing: freeSpacing, depth: depth + 1)
+                    if i < s.count, s[i] == ")" { i += 1 }
+                    return false
+                }
+                // Named capturing group `(?<name>...)`.
+                while i < s.count, s[i] != ">" && s[i] != ")" { i += 1 }
+                if i < s.count, s[i] == ">" { i += 1 }
+                let inner = parseAlternation(freeSpacing: freeSpacing, depth: depth + 1)
+                if i < s.count, s[i] == ")" { i += 1 }
+                return inner
+            }
+            // Inline flags `(?i)`, `(?x)`, `(?-x:...)`.
+            var scopedFreeSpacing = freeSpacing
+            var negating = false
+            var sawFlag = false
+            let flagStart = i
+            while i < s.count {
+                let f = s[i]
+                if f == "-" {
+                    negating = true
+                    sawFlag = true
+                    i += 1
+                } else if (f.value >= 0x41 && f.value <= 0x5A) || (f.value >= 0x61 && f.value <= 0x7A) {
+                    if f == "x" { scopedFreeSpacing = !negating }
+                    sawFlag = true
+                    i += 1
+                } else {
+                    break
+                }
+            }
+            if sawFlag, i < s.count {
+                if s[i] == ")" {
+                    i += 1
+                    freeSpacing = scopedFreeSpacing
+                    return nil
+                }
+                if s[i] == ":" {
+                    i += 1
+                    let inner = parseAlternation(freeSpacing: scopedFreeSpacing, depth: depth + 1)
+                    if i < s.count, s[i] == ")" { i += 1 }
+                    return inner
+                }
+            }
+            // Unrecognized `(?...)` construct: consume to matching `)` and stay conservative.
+            i = flagStart
+            _ = parseAlternation(freeSpacing: freeSpacing, depth: depth + 1)
+            if i < s.count, s[i] == ")" { i += 1 }
+            return false
+        }
+
+        /// Parses a `[...]` character class starting at `[`. Returns true only when the class is
+        /// positive and every element in it matches CR exclusively (e.g. `[\r]`).
+        private mutating func parseCharacterClass(depth: Int) -> Bool {
+            guard i < s.count, s[i] == "[" else { return false }
+            i += 1
+            if depth > 256 { return false }
+            var negated = false
+            if i < s.count, s[i] == "^" {
+                negated = true
+                i += 1
+            }
+            var hasCR = false
+            var hasOther = false
+            var first = true
+            while i < s.count {
+                let c = s[i]
+                if c == "]" && !first {
+                    i += 1
+                    break
+                }
+                first = false
+                if c == "[" {
+                    if i + 1 < s.count, s[i + 1] == ":" || s[i + 1] == "." || s[i + 1] == "=" {
+                        let delim = s[i + 1]
+                        i += 2
+                        while i < s.count {
+                            if s[i] == delim, i + 1 < s.count, s[i + 1] == "]" {
+                                i += 2
+                                break
+                            }
+                            i += 1
+                        }
+                    } else {
+                        _ = parseCharacterClass(depth: depth + 1)
+                    }
+                    hasOther = true
+                    continue
+                }
+                if c == "\\" {
+                    if i + 1 < s.count, s[i + 1] == "Q" {
+                        i += 2
+                        while i < s.count {
+                            if s[i] == "\\", i + 1 < s.count, s[i + 1] == "E" {
+                                i += 2
+                                break
+                            }
+                            if s[i].value == 0x0D { hasCR = true } else { hasOther = true }
+                            i += 1
+                        }
+                        continue
+                    }
+                    if parseEscape() { hasCR = true } else { hasOther = true }
+                    continue
+                }
+                if c == "-" {
+                    i += 1
+                    hasOther = true
+                    continue
+                }
+                if c == "&", i + 1 < s.count, s[i + 1] == "&" {
+                    i += 2
+                    hasOther = true
+                    continue
+                }
+                i += 1
+                if c.value == 0x0D { hasCR = true } else { hasOther = true }
+            }
+            return !negated && hasCR && !hasOther
+        }
+
+        /// Parses an escape starting at `\`. Returns true iff the escape matches CR exclusively.
+        private mutating func parseEscape() -> Bool {
+            guard i < s.count, s[i] == "\\" else { return false }
+            guard i + 1 < s.count else { i += 1; return false }
             let e = s[i + 1]
-            var end = i + 2
-            var matchesCR = false
             switch e {
             case "r":
-                matchesCR = true
+                i += 2
+                return true
             case "x", "u":
                 let digits = e == "x" ? 2 : 4
                 if i + 2 < s.count, s[i + 2] == "{" {
-                    // Braced form: \x{0D} or \u{000D}.
                     var j = i + 3
                     while j < s.count, s[j] != "}" { j += 1 }
                     if j < s.count {
-                        matchesCR = hexValue(s[(i + 3)..<j]) == 0x0D
-                        end = j + 1
+                        let matches = RuleFile.hexValue(s[(i + 3)..<j]) == 0x0D
+                        i = j + 1
+                        return matches
                     }
-                } else if i + 2 + digits <= s.count {
-                    matchesCR = hexValue(s[(i + 2)..<(i + 2 + digits)]) == 0x0D
-                    end = i + 2 + digits
+                    i += 2
+                    return false
                 }
-            case "c":
-                if i + 2 < s.count, s[i + 2] == "M" || s[i + 2] == "m" { matchesCR = true }
-                end = min(i + 3, s.count)
-            default:
-                // Consume the escaped scalar (`\\` included), so `\\r` leaves a plain `r`.
+                if i + 2 + digits <= s.count {
+                    let matches = RuleFile.hexValue(s[(i + 2)..<(i + 2 + digits)]) == 0x0D
+                    i += 2 + digits
+                    return matches
+                }
                 i += 2
-                continue
+                return false
+            case "U":
+                if i + 10 <= s.count {
+                    let matches = RuleFile.hexValue(s[(i + 2)..<(i + 10)]) == 0x0D
+                    i += 10
+                    return matches
+                }
+                i += 2
+                return false
+            case "c":
+                if i + 2 < s.count {
+                    let matches = s[i + 2] == "M" || s[i + 2] == "m"
+                    i += 3
+                    return matches
+                }
+                i += 2
+                return false
+            case "p", "P", "N":
+                if i + 2 < s.count, s[i + 2] == "{" {
+                    var j = i + 3
+                    while j < s.count, s[j] != "}" { j += 1 }
+                    i = j < s.count ? j + 1 : i + 2
+                    return false
+                }
+                i += 2
+                return false
+            default:
+                // Consume the escaped scalar (`\\` included), so `\\r` leaves a plain `r`,
+                // while an escaped literal U+000D still matches CR.
+                i += 2
+                return e.value == 0x0D
             }
-            if matchesCR {
-                if !inClass, isOptionalQuantifier(s, at: end) { i = end; continue }
+        }
+
+        /// Consumes a following quantifier (`?`, `*`, `+`, `{m}`, `{m,}`, `{m,n}` with optional
+        /// lazy/possessive modifier) and returns true iff it allows zero repetitions.
+        private mutating func parseQuantifierIsOptional(freeSpacing: Bool) -> Bool {
+            if freeSpacing { skipFreeSpacingTrivia() }
+            guard i < s.count else { return false }
+            let c = s[i]
+            if c == "?" || c == "*" {
+                i += 1
+                consumeQuantifierModifier()
                 return true
             }
-            i = end
+            if c == "+" {
+                i += 1
+                consumeQuantifierModifier()
+                return false
+            }
+            if c == "{" {
+                let start = i
+                var j = i + 1
+                let mStart = j
+                while j < s.count, isASCIIDigit(s[j]) { j += 1 }
+                if j > mStart, j < s.count {
+                    if s[j] == "}" {
+                        let minCount = RuleFile.decimalValue(s[mStart..<j])
+                        i = j + 1
+                        consumeQuantifierModifier()
+                        return minCount == 0
+                    }
+                    if s[j] == "," {
+                        let minCount = RuleFile.decimalValue(s[mStart..<j])
+                        j += 1
+                        while j < s.count, isASCIIDigit(s[j]) { j += 1 }
+                        if j < s.count, s[j] == "}" {
+                            i = j + 1
+                            consumeQuantifierModifier()
+                            return minCount == 0
+                        }
+                    }
+                }
+                i = start
+            }
+            return false
         }
-        return false
+
+        private mutating func consumeQuantifierModifier() {
+            if i < s.count, s[i] == "?" || s[i] == "+" { i += 1 }
+        }
+
+        private mutating func skipFreeSpacingTrivia() {
+            while i < s.count {
+                let c = s[i]
+                if c == "#" {
+                    i += 1
+                    while i < s.count, !isLineBreak(s[i]) { i += 1 }
+                    if i < s.count { i += 1 }
+                } else if isFreeSpacingWhitespace(c) {
+                    i += 1
+                } else {
+                    break
+                }
+            }
+        }
+
+        private func isASCIIDigit(_ sc: Unicode.Scalar) -> Bool {
+            sc.value >= 0x30 && sc.value <= 0x39
+        }
+
+        private func isLineBreak(_ sc: Unicode.Scalar) -> Bool {
+            sc.value == 0x0A || sc.value == 0x0D || sc.value == 0x85 || sc.value == 0x2028 || sc.value == 0x2029
+        }
+
+        private func isFreeSpacingWhitespace(_ sc: Unicode.Scalar) -> Bool {
+            sc.value == 0x20 || (0x09...0x0D).contains(sc.value) || sc.value == 0x85
+                || sc.value == 0x200E || sc.value == 0x200F || sc.value == 0x2028 || sc.value == 0x2029
+        }
     }
 
-    /// Whether the quantifier at `j` can match zero times (`?`, `*`, `{0}`, `{0,n}`).
-    private static func isOptionalQuantifier(_ s: [Unicode.Scalar], at j: Int) -> Bool {
-        guard j < s.count else { return false }
-        if s[j] == "?" || s[j] == "*" { return true }
-        if s[j] == "{", j + 2 < s.count, s[j + 1] == "0" {
-            return s[j + 2] == "}" || s[j + 2] == ","
-        }
-        return false
-    }
-
-    /// Parses hex digits (case-insensitive); nil when empty or not hex.
-    private static func hexValue(_ scalars: ArraySlice<Unicode.Scalar>) -> UInt32? {
+    /// Parses hex digits (case-insensitive) with overflow checking; nil when empty, not hex, or
+    /// out of `UInt32` range.
+    static func hexValue(_ scalars: ArraySlice<Unicode.Scalar>) -> UInt32? {
         guard !scalars.isEmpty else { return nil }
         var v: UInt32 = 0
         for sc in scalars {
@@ -358,7 +710,28 @@ public enum RuleFile {
             case 0x61...0x66: d = sc.value - 0x61 + 10
             default: return nil
             }
-            v = v * 16 + d
+            let (shifted, overflow1) = v.multipliedReportingOverflow(by: 16)
+            if overflow1 { return nil }
+            let (next, overflow2) = shifted.addingReportingOverflow(d)
+            if overflow2 { return nil }
+            v = next
+        }
+        return v
+    }
+
+    /// Parses ASCII decimal digits with overflow checking; nil when empty, not decimal, or out of
+    /// `Int` range.
+    static func decimalValue(_ scalars: ArraySlice<Unicode.Scalar>) -> Int? {
+        guard !scalars.isEmpty else { return nil }
+        var v = 0
+        for sc in scalars {
+            guard sc.value >= 0x30 && sc.value <= 0x39 else { return nil }
+            let d = Int(sc.value - 0x30)
+            let (shifted, overflow1) = v.multipliedReportingOverflow(by: 10)
+            if overflow1 { return nil }
+            let (next, overflow2) = shifted.addingReportingOverflow(d)
+            if overflow2 { return nil }
+            v = next
         }
         return v
     }

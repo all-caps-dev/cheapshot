@@ -213,6 +213,112 @@ final class RuleFileLoadTests: XCTestCase {
         }
     }
 
+    /// CHE-840: patterns that can match LF-only text (negated or multi-character classes,
+    /// optional groups, alternations with a CR-free branch, negative lookarounds, comments,
+    /// free-spacing whitespace/comments, and `\R`) must stay silent.
+    func testNoCRWarningForClassesOptionalGroupsAlternationAndComments() throws {
+        let safe: [(String, String, String?)] = [
+            ("negated class", #"[^\r\n]+"#, "alpha\nbeta"),
+            ("multi-char class", #"[\r\n]"#, "alpha\nbeta"),
+            ("optional non-capturing group", #"alpha(?:\r)?\nbeta"#, "alpha\nbeta"),
+            ("optional capturing group", #"alpha(\r)?\nbeta"#, "alpha\nbeta"),
+            ("optional CRLF group", #"alpha(?:\r\n)?beta"#, "alphabeta"),
+            ("alternation with LF branch", #"alpha(?:\r\n|\n)beta"#, "alpha\nbeta"),
+            ("top-level alternation", #"alpha\r|beta\n"#, "beta\n"),
+            ("optional CR-only class", #"alpha[\r]?\nbeta"#, "alpha\nbeta"),
+            ("brace quantifier 0..1", #"alpha\r{0,1}\nbeta"#, "alpha\nbeta"),
+            ("brace quantifier 00..2", #"alpha\r{00,2}\nbeta"#, "alpha\nbeta"),
+            ("brace quantifier exact 0", #"alpha\r{0}\nbeta"#, "alpha\nbeta"),
+            ("negative lookahead", #"alpha(?!\r)\nbeta"#, "alpha\nbeta"),
+            ("negative lookbehind", #"alpha\n(?<!\r)beta"#, "alpha\nbeta"),
+            ("inline comment", #"alpha(?#\r)\nbeta"#, "alpha\nbeta"),
+            ("free-spacing comment", "(?x)alpha # \\r comment\n\\nbeta", "alpha\nbeta"),
+            ("free-spacing literal CR", "(?x)alpha\r\\nbeta", "alpha\nbeta"),
+            ("unicode line break", #"alpha\Rbeta"#, "alpha\nbeta"),
+        ]
+        for (label, pattern, lfSample) in safe {
+            let v1 = try json([["name": "sample", "pattern": pattern]])
+            let v2 = try json(["version": 2, "rules": [["name": "sample", "pattern": pattern]]])
+            for (form, body) in [("v1", v1), ("v2", v2)] {
+                let url = try write("cr-safe-\(form).json", body)
+                for strict in [true, false] {
+                    let c = try RuleFile.loadContents(url, strict: strict) {
+                        XCTFail("\(label) \(form) strict=\(strict) warned: \($0)")
+                    }
+                    XCTAssertEqual(c.customRules.map(\.pattern), [pattern], "\(label) \(form) strict=\(strict)")
+                }
+            }
+            if let lfSample {
+                let regex = try NSRegularExpression(pattern: pattern)
+                let range = NSRange(lfSample.startIndex..<lfSample.endIndex, in: lfSample)
+                XCTAssertNotNil(regex.firstMatch(in: lfSample, range: range), "\(label) should match LF-only text")
+            }
+        }
+    }
+
+    /// CHE-840: quoted literals (`\Q...\E`) are plain text rather than escapes, including long
+    /// braced hex sequences whose numeric value exceeds `UInt32.max`. Numeric conversion fails
+    /// gracefully on out-of-range text instead of trapping.
+    func testNoCRWarningForQuotedLiteralsAndLongBracedHex() throws {
+        let quoted: [(String, String)] = [
+            ("quoted backslash r", #"alpha\Q\r\Ebeta"#),
+            ("quoted hex escape", #"alpha\Q\x0D\Ebeta"#),
+            ("quoted unicode escape", #"alpha\Q\u000D\Ebeta"#),
+            ("quoted control escape", #"alpha\Q\cM\Ebeta"#),
+            ("long quoted braced hex", #"alpha\Q\x{1234567890ABCDEF1234567890}\Ebeta"#),
+            ("long quoted braced unicode", #"alpha\Q\u{FFFFFFFFFFFFFFFFFFFF}\Ebeta"#),
+            ("quoted CR made optional", "alpha\\Q\r\\E?beta"),
+            ("quoted escape inside class", #"[\Q\r\E]"#),
+        ]
+        for (label, pattern) in quoted {
+            let v1 = try json([["name": "quoted", "pattern": pattern]])
+            let v2 = try json(["version": 2, "rules": [["name": "quoted", "pattern": pattern]]])
+            for (form, body) in [("v1", v1), ("v2", v2)] {
+                let url = try write("quoted-\(form).json", body)
+                for strict in [true, false] {
+                    let c = try RuleFile.loadContents(url, strict: strict) {
+                        XCTFail("\(label) \(form) strict=\(strict) warned: \($0)")
+                    }
+                    XCTAssertEqual(c.customRules.map(\.pattern), [pattern], "\(label) \(form) strict=\(strict)")
+                }
+            }
+        }
+        // Direct overflow / out-of-range checks on the scanner helpers.
+        XCTAssertNil(RuleFile.hexValue(Array("100000000".unicodeScalars)[...]))
+        XCTAssertNil(RuleFile.hexValue(Array("FFFFFFFFFFFFFFFFFFFFFFFF".unicodeScalars)[...]))
+        XCTAssertNil(RuleFile.hexValue(Array("0G".unicodeScalars)[...]))
+        XCTAssertEqual(RuleFile.hexValue(Array("00000000000000000D".unicodeScalars)[...]), 0x0D)
+        XCTAssertNil(RuleFile.decimalValue(Array("99999999999999999999999999".unicodeScalars)[...]))
+        XCTAssertEqual(RuleFile.decimalValue(Array("000".unicodeScalars)[...]), 0)
+        XCTAssertFalse(RuleFile.requiresCR(#"\x{1234567890ABCDEF1234567890}"#))
+        XCTAssertTrue(RuleFile.requiresCR(#"\r{99999999999999999999999999}"#))
+    }
+
+    /// CHE-840: positive CR-only classes, alternations where every branch requires CR, required
+    /// quantified groups, braced/8-digit hex CR escapes, and a required literal CR inside `\Q...\E`
+    /// still emit the single-line warning.
+    func testCRWarningStillFiresForRequiredGroupsClassesAndQuotedLiteralCR() throws {
+        let required: [(String, String)] = [
+            ("CR-only class", #"alpha[\r]beta"#),
+            ("all-CR alternation", #"alpha(?:\r\n|\r)beta"#),
+            ("required quantified group", #"alpha(?:\r)+beta"#),
+            ("required braced group", #"alpha(?:\r){1,2}beta"#),
+            ("braced hex CR", #"alpha\x{0D}beta"#),
+            ("8-digit unicode CR", #"alpha\U0000000Dbeta"#),
+            ("required literal CR in quote", "alpha\\Q\rbeta\\E?"),
+        ]
+        for (label, pattern) in required {
+            let body = try json(["version": 2, "rules": [["name": "req", "pattern": pattern]]])
+            let url = try write("req.json", body)
+            for strict in [true, false] {
+                var warnings: [String] = []
+                let c = try RuleFile.loadContents(url, strict: strict) { warnings.append($0) }
+                XCTAssertEqual(warnings.count, 1, "\(label) strict=\(strict): \(warnings)")
+                XCTAssertEqual(c.customRules.map(\.pattern), [pattern], "\(label) strict=\(strict)")
+            }
+        }
+    }
+
     /// CHE-834: the hard errors that throw quote file text too (a custom rule's name, its pattern,
     /// and the key path of a decode error, which can hold a user preset's name). Each comes out
     /// escaped to ASCII on one line, so a newline, U+2028 or U+0085 in the file cannot add a
