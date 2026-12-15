@@ -609,6 +609,51 @@ describe('core', () => {
     expect(h.submits[0]?.text).toContain('second pass')
   })
 
+  test('two images, one with text, one photo: text for the first, empty notice for the photo, no pixels', async () => {
+    const h = harness(argv => {
+      const files = filesOf(argv)
+      return ok(JSON.stringify({ results: [
+        { file: files[0], text: 'AWS_SECRET_ACCESS_KEY=[SECRET]', text_tokens: 9, image_tokens: 1365, redactions: { aws_secret: 1 } },
+        { file: files[1], text: '', text_tokens: 0, image_tokens: 1365, ...PHOTO },
+      ] }))
+    })
+    const b = bottom()
+    const r = await createHandler(h.deps)(
+      submitted({ text: 'what is this?', attachments: [IMAGE, { type: 'image', mediaType: 'image/png', id: 'img-2' }] }),
+      b.next,
+    )
+    expect(b.entered).toHaveLength(0)
+    expect(r.drop).toContain('cheapshot read 2 images as text')
+    expect(h.submits).toHaveLength(1)
+    const sent = h.submits[0]!.text
+    expect(sent).toContain('what is this?')
+    expect(sent).toContain('AWS_SECRET_ACCESS_KEY=[SECRET]')
+    expect(sent).toContain(emptyNotice('Image #2'))
+    // A photo is not retried: one cheapshot run.
+    expect(h.runs.filter(a => a[0] === BIN)).toHaveLength(1)
+  })
+
+  test('two photos, no text in either: pixels go, as for one photo', async () => {
+    const h = harness(argv => ok(emptyJson(filesOf(argv), PHOTO)))
+    const b = bottom()
+    const r = await createHandler(h.deps)(
+      submitted({ attachments: [IMAGE, { type: 'image', mediaType: 'image/png', id: 'img-2' }] }),
+      b.next,
+    )
+    expect(r.drop).toBeUndefined()
+    expect(b.entered).toHaveLength(1)
+    expect(h.submits).toHaveLength(0)
+  })
+
+  test('one photo alone: pixels still go through', async () => {
+    const h = harness(argv => ok(emptyJson(filesOf(argv), PHOTO)))
+    const b = bottom()
+    const r = await createHandler(h.deps)(submitted({ text: 'nice view', attachments: [IMAGE] }), b.next)
+    expect(r.drop).toBeUndefined()
+    expect(b.entered).toHaveLength(1)
+    expect(h.submits).toHaveLength(0)
+  })
+
   test('the retry times out: held back, pixels never sent', async () => {
     let n = 0
     const h = harness(argv => (n++ === 0 ? ok(emptyJson(filesOf(argv), EMPTY_SHOT)) : new Error('aborted: still running after 30000ms')))

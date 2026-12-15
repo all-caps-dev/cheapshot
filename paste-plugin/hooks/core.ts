@@ -1102,12 +1102,23 @@ export function createHandler(deps: Deps) {
         }
       }
 
+      // A photo: read fine, no text, not a retried screenshot, not still being read.
+      const photos = images
+        .map((_, i) => i)
+        .filter(i => !pendingAfter.has(i) && !emptyAfter.has(i) && (byImage[i]!.text ?? '').trim() === '')
+      // Pixels go only when every image in the paste is a photo. In a mixed paste the
+      // photo gets the empty notice instead, so the images that read as text never
+      // go as pixels alongside it.
+      if (photos.length === images.length) {
+        throw new NoText(`no text found in ${labelOf(images[photos[0]!]!, photos[0]!)}`)
+      }
+      for (const i of photos) emptyAfter.add(i)
+
       const out: OcrImage[] = images.map((image, i) => {
         const r = byImage[i]!
         const label = labelOf(image, i)
         const text = (r.text ?? '').trim()
         if (pendingAfter.has(i)) return { label, text: '', pending: true, keptPath: pendingAfter.get(i), textTokens: 0, imageTokens: 0, redactions: 0 }
-        if (text === '' && !emptyAfter.has(i)) throw new NoText(`no text found in ${label}`)
         return {
           label,
           text,

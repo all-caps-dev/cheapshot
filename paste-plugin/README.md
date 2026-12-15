@@ -87,7 +87,7 @@ The terminal puts a dropped prompt back in the box, image attached, so Enter ret
 
 These go through unchanged:
 
-- an image with no text in it (a photo): the model gets the pixels, with a toast;
+- a paste where every image has no text in it (photos): the model gets the pixels, with a toast. In a paste that mixes a photo with images that read as text, the photo is not sent: the model gets the text of the others and, for the photo, a note to ask you first (`#pixels` resends it);
 - a prompt that also carries audio or a document: a text-only resubmit would lose it, so it goes as is, with a toast.
 
 A screenshot-sized image that reads empty twice (cheapshot retries once) is not sent: the model gets a note that no text was found and to ask you first.
