@@ -433,6 +433,25 @@ final class BandsTests: XCTestCase {
         }
     }
 
+    /// Bot review of #351: a copy never suppresses a more confident one, in either band order, so
+    /// the reading that passes the text-path floor stays on the page.
+    func testALowConfidenceCopyNeverPushesTheConfidentOneToAlternates() {
+        let imageHeight = 832
+        let tops = Bands.plan(height: imageHeight)
+        let box = CGRect(x: 40, y: 400, width: 200, height: 0)
+        let low = OCRLine(text: "token=abc", bbox: box, confidence: 0.1)
+        let high = OCRLine(text: "token=abc", bbox: box, confidence: 0.95)
+        for order in [[low, high], [high, low]] {
+            let m = Bands.merge(whole: [], bands: [(top: tops[0], lines: [order[0]]), (top: tops[1], lines: [order[1]])],
+                                imageHeight: imageHeight)
+            XCTAssertTrue(m.lines.contains(high), "the confident copy stays on the page: \(order.map(\.confidence))")
+        }
+        let tall = OCRLine(text: "token=abc", bbox: CGRect(x: 40, y: 400, width: 200, height: 16), confidence: 0.1)
+        let m = Bands.merge(whole: [], bands: [(top: tops[0], lines: [tall]), (top: tops[1], lines: [high])],
+                            imageHeight: imageHeight)
+        XCTAssertTrue(m.lines.contains(high), "a low-confidence containing box does not take the confident flat copy")
+    }
+
     /// A later flat line is a duplicate when an earlier kept had the same text and a coincident or
     /// containing box, flat or not.
     func testDuplicateFlatLineInsideAnEarlierKeptBoxIsAnAlternate() {
@@ -460,14 +479,25 @@ final class BandsTests: XCTestCase {
         let small = CGRect(x: 80, y: 400, width: 100, height: 0)
         let large = CGRect(x: 40, y: 400, width: 200, height: 0)
         for (first, second) in [(small, large), (large, small)] {
-            let a = OCRLine(text: "flat value", bbox: first, confidence: 0.9)
-            let b = OCRLine(text: "flat value", bbox: second, confidence: 0.8)
+            // The larger box is also the more confident read, so the confidence guard (bot review
+            // of #351) lets it suppress the smaller one.
+            let a = OCRLine(text: "flat value", bbox: first, confidence: first == large ? 0.9 : 0.8)
+            let b = OCRLine(text: "flat value", bbox: second, confidence: second == large ? 0.9 : 0.8)
             let m = Bands.merge(whole: [], bands: [(top: tops[0], lines: [a]), (top: tops[1], lines: [b])],
                                 imageHeight: imageHeight)
             let keep = first == large ? a : b
             let drop = first == large ? b : a
             XCTAssertEqual(m.lines, [keep], "\(first) / \(second)")
             XCTAssertEqual(m.alternates, [drop], "\(first) / \(second)")
+        }
+        // A larger box that is less confident does not take the smaller, more confident copy:
+        // both stay on the page, as on main.
+        let lowLarge = OCRLine(text: "flat value", bbox: large, confidence: 0.1)
+        let highSmall = OCRLine(text: "flat value", bbox: small, confidence: 0.9)
+        for order in [[lowLarge, highSmall], [highSmall, lowLarge]] {
+            let m = Bands.merge(whole: [], bands: [(top: tops[0], lines: [order[0]]), (top: tops[1], lines: [order[1]])],
+                                imageHeight: imageHeight)
+            XCTAssertTrue(m.lines.contains(highSmall), "the confident copy stays: \(order.map(\.confidence))")
         }
     }
 

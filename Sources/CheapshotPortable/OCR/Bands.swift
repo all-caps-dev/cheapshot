@@ -284,6 +284,9 @@ public enum Bands {
         func suppresses(_ other: Added, _ item: Added) -> Bool {
             (other.band != item.band || other.replaced)
                 && other.line.text == item.line.text
+                // A copy suppresses another only when it is at least as confident, so the page never
+                // keeps a reading below the text-path floor while the usable one moves to alternates.
+                && other.line.confidence >= item.line.confidence
                 && containsOrCoincides(other.line.bbox, item.line.bbox)
         }
         var finalAdded: [Added] = []
