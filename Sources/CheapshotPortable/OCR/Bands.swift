@@ -192,24 +192,12 @@ public enum Bands {
             var removed: [Int] = []                           // in the order the groups won them
             var winners: [Int] = []                           // fresh lines that reach the page
             var insertions: [(at: Int, lines: [Int])] = []
-            var appended: [Added] = []
+            var unlinked: [Added] = []
             for r in fresh.indices where root[r] == r {
                 let mine = fresh.indices.filter { root[$0] == r }
                 let theirs = Array(Set(mine.flatMap { links[$0] })).sorted()
                 guard !theirs.isEmpty else {
-                    // CHE-867: a finite flat box can never link (half overlap needs area), so a
-                    // later band re-reading a flat line the page already keeps went through here
-                    // and the line printed twice. An earlier kept line with the same text whose box
-                    // contains or coincides with this one makes the fresh reading an alternate.
-                    for i in mine {
-                        let line = fresh[i].line
-                        if onePxThick(line.bbox) != nil,
-                           added.contains(where: { $0.line.text == line.text && containsOrCoincides($0.line.bbox, line.bbox) }) {
-                            alternates.append(line)
-                        } else {
-                            appended.append(fresh[i])
-                        }
-                    }
+                    unlinked += mine.map { fresh[$0] }
                     continue
                 }
                 // The new readings replace the group only when their worst margin beats the best
@@ -280,7 +268,23 @@ public enum Bands {
             let at = Dictionary(insertions.map { ($0.at, $0.lines.filter { !duplicates.contains($0) }.map { fresh[$0] }) },
                                 uniquingKeysWith: +)
             let gone = Set(removed)
-            added = added.indices.flatMap { j -> [Added] in (at[j] ?? []) + (gone.contains(j) ? [] : [added[j]]) } + appended
+            let surviving = added.indices.flatMap { j -> [Added] in (at[j] ?? []) + (gone.contains(j) ? [] : [added[j]]) }
+            // CHE-867: a finite flat box can never link (`overlapsHalf` needs area), so a later
+            // band re-reading a flat line the page still keeps went through the unlinked path and
+            // printed twice. Deduplicate against surviving band readings (after this band's
+            // replacements) so a winner with different text cannot drop both copies of the
+            // original text into `alternates`.
+            var appended: [Added] = []
+            for item in unlinked {
+                let line = item.line
+                if onePxThick(line.bbox) != nil,
+                   surviving.contains(where: { $0.line.text == line.text && containsOrCoincides($0.line.bbox, line.bbox) }) {
+                    alternates.append(line)
+                } else {
+                    appended.append(item)
+                }
+            }
+            added = surviving + appended
         }
         var lines = whole + added.map(\.line)
         let kept = lines.map(\.bbox)

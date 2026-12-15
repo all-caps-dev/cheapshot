@@ -481,12 +481,42 @@ final class BandsTests: XCTestCase {
         }
     }
 
+    /// CHE-867: flat deduplication runs against surviving band readings after this band's
+    /// replacements. When a later band replaces an earlier box with different text, a matching
+    /// flat line in that band stays on the page in either candidate order instead of dropping
+    /// both copies of the original text into alternates. When the surviving winner carries the
+    /// same text, the flat line still becomes an alternate in either order.
+    func testDuplicateFlatLineUsesSurvivingReadingsAfterReplacement() {
+        let imageHeight = 832
+        let tops = Bands.plan(height: imageHeight)
+        XCTAssertEqual(Array(tops.prefix(2)), [0, 320])
+        let box = CGRect(x: 40, y: 430, width: 200, height: 16)
+        let earlier = OCRLine(text: "original label", bbox: box, confidence: 0.9)
+        let winner = OCRLine(text: "replaced label", bbox: box, confidence: 0.9)
+        let flat = OCRLine(text: earlier.text, bbox: CGRect(x: 40, y: 438, width: 200, height: 0), confidence: 0.8)
+        for candidates in [[flat, winner], [winner, flat]] {
+            let m = Bands.merge(whole: [], bands: [(top: tops[0], lines: [earlier]), (top: tops[1], lines: candidates)],
+                                imageHeight: imageHeight)
+            XCTAssertEqual(m.lines, [winner, flat], "\(candidates.map(\.text))")
+            XCTAssertEqual(m.alternates, [earlier], "\(candidates.map(\.text))")
+        }
+        let sameWinner = OCRLine(text: earlier.text, bbox: box, confidence: 0.9)
+        for candidates in [[flat, sameWinner], [sameWinner, flat]] {
+            let m = Bands.merge(whole: [], bands: [(top: tops[0], lines: [earlier]), (top: tops[1], lines: candidates)],
+                                imageHeight: imageHeight)
+            XCTAssertEqual(m.lines, [sameWinner], "\(candidates.map(\.text))")
+            XCTAssertEqual(m.alternates, [flat], "\(candidates.map(\.text))")
+        }
+    }
+
     /// The flat duplicate rule leaves whole-pass coverage and normal merges as they were.
     func testDuplicateFlatRuleLeavesWholePassCoverageAndNormalMergesUnchanged() {
         let imageHeight = 832
         let tops = Bands.plan(height: imageHeight)
-        let whole = [line("API_KEY=hunter2", y: 400)]
-        let flat = OCRLine(text: "hunter2", bbox: CGRect(x: 300, y: 408, width: 200, height: 0), confidence: 0.9)
+        let m = GoldenTests.joinMarker
+        let value = GoldenTests.assemble("sample" + m + "token9")
+        let whole = [line(GoldenTests.assemble("API_KEY" + m + "=" + value), y: 400)]
+        let flat = OCRLine(text: value, bbox: CGRect(x: 300, y: 408, width: 200, height: 0), confidence: 0.9)
         let covered = Bands.merge(whole: whole, bands: [(top: tops[0], lines: [flat])], imageHeight: imageHeight)
         XCTAssertEqual(covered.lines, whole)
         XCTAssertEqual(covered.alternates, [flat])
