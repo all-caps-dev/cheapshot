@@ -414,6 +414,90 @@ final class BandsTests: XCTestCase {
         XCTAssertEqual(m.alternates.map(\.text), ["hunter2hunter2"])
     }
 
+    /// CHE-867: two adjacent bands both read the same flat line (same text, same box). A flat
+    /// box can never link to another reading (`overlapsHalf` needs area), so before this the line
+    /// went through the unlinked append path twice and reached the page twice. The later reading
+    /// stays an alternate and the page keeps the earlier band's one. Covers zero width too.
+    func testDuplicateFlatLineFromALaterBandIsAnAlternate() {
+        let imageHeight = 832
+        let tops = Bands.plan(height: imageHeight)
+        XCTAssertEqual(Array(tops.prefix(2)), [0, 320])
+        let boxes = [CGRect(x: 40, y: 400, width: 200, height: 0), CGRect(x: 40, y: 400, width: 0, height: 16)]
+        for box in boxes {
+            let earlier = OCRLine(text: "flat value", bbox: box, confidence: 0.9)
+            let later = OCRLine(text: "flat value", bbox: box, confidence: 0.8)
+            let m = Bands.merge(whole: [], bands: [(top: tops[0], lines: [earlier]), (top: tops[1], lines: [later])],
+                                imageHeight: imageHeight)
+            XCTAssertEqual(m.lines, [earlier], "\(box)")
+            XCTAssertEqual(m.alternates, [later], "\(box)")
+        }
+    }
+
+    /// A later flat line is a duplicate when an earlier kept had the same text and a coincident or
+    /// containing box, flat or not.
+    func testDuplicateFlatLineInsideAnEarlierKeptBoxIsAnAlternate() {
+        let imageHeight = 832
+        let tops = Bands.plan(height: imageHeight)
+        let earlier = OCRLine(text: "flat value", bbox: CGRect(x: 40, y: 400, width: 200, height: 0), confidence: 0.9)
+        let inside = OCRLine(text: "flat value", bbox: CGRect(x: 80, y: 400, width: 100, height: 0), confidence: 0.8)
+        let m = Bands.merge(whole: [], bands: [(top: tops[0], lines: [earlier]), (top: tops[1], lines: [inside])],
+                            imageHeight: imageHeight)
+        XCTAssertEqual(m.lines, [earlier])
+        XCTAssertEqual(m.alternates, [inside])
+        let tall = OCRLine(text: "flat value", bbox: CGRect(x: 40, y: 400, width: 200, height: 16), confidence: 0.9)
+        let upright = OCRLine(text: "flat value", bbox: CGRect(x: 100, y: 400, width: 0, height: 16), confidence: 0.8)
+        let m2 = Bands.merge(whole: [], bands: [(top: tops[0], lines: [tall]), (top: tops[1], lines: [upright])],
+                             imageHeight: imageHeight)
+        XCTAssertEqual(m2.lines, [tall])
+        XCTAssertEqual(m2.alternates, [upright])
+    }
+
+    /// The duplicate rule needs identical text and an earlier box that contains the fresh one:
+    /// isolated flat lines, different text and spatially separate repeats stay on the page.
+    func testFlatLineDuplicatesRequireIdenticalTextAndContainingGeometry() {
+        let imageHeight = 832
+        let tops = Bands.plan(height: imageHeight)
+        let solo = OCRLine(text: "solo", bbox: CGRect(x: 40, y: 400, width: 200, height: 0), confidence: 0.9)
+        let alone = Bands.merge(whole: [], bands: [(top: tops[0], lines: [solo])], imageHeight: imageHeight)
+        XCTAssertEqual(alone.lines, [solo])
+        XCTAssertEqual(alone.alternates, [])
+        let box = CGRect(x: 40, y: 400, width: 200, height: 0)
+        let a = OCRLine(text: "alpha flat", bbox: box, confidence: 0.9)
+        let b = OCRLine(text: "beta flat", bbox: box, confidence: 0.8)
+        let different = Bands.merge(whole: [], bands: [(top: tops[0], lines: [a]), (top: tops[1], lines: [b])],
+                                    imageHeight: imageHeight)
+        XCTAssertEqual(different.lines, [a, b])
+        XCTAssertEqual(different.alternates, [])
+        for (first, second) in [
+            (CGRect(x: 40, y: 400, width: 200, height: 0), CGRect(x: 40, y: 401, width: 200, height: 0)),
+            (CGRect(x: 40, y: 400, width: 0, height: 16), CGRect(x: 44, y: 400, width: 0, height: 16)),
+        ] {
+            let x = OCRLine(text: "repeat", bbox: first, confidence: 0.9)
+            let y = OCRLine(text: "repeat", bbox: second, confidence: 0.8)
+            let m = Bands.merge(whole: [], bands: [(top: tops[0], lines: [x]), (top: tops[1], lines: [y])],
+                                imageHeight: imageHeight)
+            XCTAssertEqual(m.lines, [x, y], "\(first) / \(second)")
+            XCTAssertEqual(m.alternates, [], "\(first) / \(second)")
+        }
+    }
+
+    /// The flat duplicate rule leaves whole-pass coverage and normal merges as they were.
+    func testDuplicateFlatRuleLeavesWholePassCoverageAndNormalMergesUnchanged() {
+        let imageHeight = 832
+        let tops = Bands.plan(height: imageHeight)
+        let whole = [line("API_KEY=hunter2", y: 400)]
+        let flat = OCRLine(text: "hunter2", bbox: CGRect(x: 300, y: 408, width: 200, height: 0), confidence: 0.9)
+        let covered = Bands.merge(whole: whole, bands: [(top: tops[0], lines: [flat])], imageHeight: imageHeight)
+        XCTAssertEqual(covered.lines, whole)
+        XCTAssertEqual(covered.alternates, [flat])
+        let normal = line("same", y: 380)
+        let merged = Bands.merge(whole: [], bands: [(top: tops[0], lines: [normal]),
+                                                    (top: tops[1], lines: [line("same", y: 380)])],
+                                 imageHeight: imageHeight)
+        XCTAssertEqual(merged.lines, [normal])
+        XCTAssertEqual(merged.alternates, [])
+    }
+
     /// The page as the text path prints it, with all whitespace removed, so two boxes on one row
     /// read the same whether a band split them or not.
     func squeezed(_ lines: [OCRLine]) -> String {

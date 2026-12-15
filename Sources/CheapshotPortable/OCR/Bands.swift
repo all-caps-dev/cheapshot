@@ -197,7 +197,19 @@ public enum Bands {
                 let mine = fresh.indices.filter { root[$0] == r }
                 let theirs = Array(Set(mine.flatMap { links[$0] })).sorted()
                 guard !theirs.isEmpty else {
-                    appended += mine.map { fresh[$0] }
+                    // CHE-867: a finite flat box can never link (half overlap needs area), so a
+                    // later band re-reading a flat line the page already keeps went through here
+                    // and the line printed twice. An earlier kept line with the same text whose box
+                    // contains or coincides with this one makes the fresh reading an alternate.
+                    for i in mine {
+                        let line = fresh[i].line
+                        if onePxThick(line.bbox) != nil,
+                           added.contains(where: { $0.line.text == line.text && containsOrCoincides($0.line.bbox, line.bbox) }) {
+                            alternates.append(line)
+                        } else {
+                            appended.append(fresh[i])
+                        }
+                    }
                     continue
                 }
                 // The new readings replace the group only when their worst margin beats the best
@@ -316,6 +328,13 @@ public enum Bands {
         guard let t = ReadCoverage.usable(thick), t.maxX > t.minX, t.maxY > t.minY,
               s.width > 0 || t.width >= 1, s.height > 0 || t.height >= 1 else { return nil }
         return t
+    }
+
+    /// `outer` contains `inner` (coincident counts), both finite. Used for flat duplicates only.
+    static func containsOrCoincides(_ outer: CGRect, _ inner: CGRect) -> Bool {
+        let o = outer.standardized, i = inner.standardized
+        guard [o.minX, o.maxX, o.minY, o.maxY, i.minX, i.maxX, i.minY, i.maxY].allSatisfy(\.isFinite) else { return false }
+        return o.minX <= i.minX && o.maxX >= i.maxX && o.minY <= i.minY && o.maxY >= i.maxY
     }
 
     /// Two boxes that share some area.
