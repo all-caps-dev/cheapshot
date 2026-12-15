@@ -41,7 +41,6 @@ cheapshot --all-rules --no-ledger shot.png      # redacted text, no ledger line 
 cheapshot --ledger                  # cumulative savings across every run
 cheapshot --ledger --by-mode        # split that total into video / image / pdf before quoting it
 cheapshot --ledger --by-session     # split by the --session id on each line
-cheapshot mask shot.png             # a copy with redacted and low-confidence lines painted black, allowed for one Read (0.6.1 or later)
 cheapshot allow /abs/path/shot.png  # the user, in a terminal: let the next Read see the pixels (an image arrives as a metadata-free copy)
 ```
 
@@ -71,8 +70,6 @@ or switch in the user's rules.json, so you get every built-in redaction rule, th
 Read hook and the MCP server. If the binary answers `cheapshot: unknown option --all-rules`, it
 is 0.6.0 or older, or a main build from before rules v2, and cannot switch rules off at all: run
 the same command without the flag.
-`cheapshot mask` always runs every rule, so it needs no `--all-rules`; `--out <file.png>` chooses
-the copy's path, and `--min-conf` can only raise the floor.
 
 Settings the user controls (never set or unset them yourself):
 
@@ -80,6 +77,7 @@ Settings the user controls (never set or unset them yourself):
 |---|---|
 | `CHEAPSHOT_PASSTHROUGH=1` | The Read hook steps aside for the session. |
 | `CHEAPSHOT_STRICT=1` | The Read hook denies the Read on any failure (missing binary or `jq`, a binary error, a PDF over 20 pages with no range) instead of passing the pixels through. A read that runs out of time is denied in place of the yes/no question the user gets without it (on the hook's budget, 30 s for an image and 100 s for a PDF, or a PDF's own Vision timeout; an image's own Vision timeout is denied in both modes). On an image, a broken install or failed OCR run (missing binary or `jq`, a binary error, unreadable output) and a blank read that is not a plain photo under one of the ten older image names (a screenshot still blank after the retry, a no-text file under a newer name such as .avif or a camera raw, or a binary that does not report `ocr_status`) are denied with or without it. |
+| `CHEAPSHOT_NO_PIXELS=1` | Disable masked tickets and views. |
 | `CHEAPSHOT_NO_WARM=1` | The plugin stops reading its small warm-up image in the background at session start and on prompts. The first image read after a pause can then be slow, or refused as out of time. |
 | `CHEAPSHOT_ALLOW_RAW=1` | The MCP tools accept `raw: true` (cheapshot-mcp 0.1.3 or later). |
 | `CHEAPSHOT_RULES=<file>` | Extra redaction rules for runs without `--rules` (the hook, the MCP server); else `rules.json` next to the ledger. A broken named file denies the Read; a broken default file is skipped with a warning. Needs cheapshot 0.6.0. |
@@ -88,19 +86,12 @@ Settings the user controls (never set or unset them yourself):
 
 1. When the user points at a screenshot, PDF, or recording, work from cheapshot's text. Read
    the image itself only when the question is about layout, colour, or something visual.
-2. If the hook denied a Read of an image, you need the layout, and the hook's reason told you to
-   run `cheapshot mask`, run `cheapshot mask <path>` from Bash and Read the path it prints after
-   `masked: `. In a sandboxed Bash, `mask` cannot write its entry to the grants folder (CHE-798:
-   the sandbox keeping you out of that folder is what stops a forged grant), so it exits 1 and
-   says so: ask the user to run `cheapshot mask <path>` in their own terminal and Read the path it
-   prints. Do not ask for the grants folder to be added to the sandbox's writable paths; that
-   would let any agent write its own grants. The hook names mask only on cheapshot 0.6.1 or later: an older `mask` can read a
-   screenshot blank, paint nothing and allow the unmasked original. When the reason says to ask
-   the user instead, or `cheapshot --version` is below 0.6.1 or unclear, do not run mask; ask the
-   user, who can update cheapshot (`brew upgrade all-caps-dev/tap/cheapshot`) first. The copy has an opaque black box over
-   every line a redaction rule changed and every line under the confidence floor; only that copy
-   is allowed, once, for five minutes. Text Vision did not read at all (or read only part of)
-   is not masked, so treat the copy as layout, not as proof nothing sensitive is on screen.
+2. For layout, if the Claude Code hook suggests `#pixels`, ask the user to type it with the image path.
+   Read only the masked copy named by the prompt hook, once within five minutes.
+   Never create your own copy or ticket. Text Vision missed and non-text content
+   such as faces and QR codes may still show. If masking fails, Read the original for redacted text.
+   The keyword is unavailable in MCP-only setups. `#pixels raw` requests the
+   original and gives the user the approval command. It grants no raw access.
    If you really need the raw pixels, ask the user. They run
    `cheapshot allow <path>` in a terminal (it refuses to run without a foreground terminal), then
    you Read the same path again. For an image, that Read returns a copy: the pixels re-encoded as
@@ -134,10 +125,9 @@ Settings the user controls (never set or unset them yourself):
 The threat model is a cooperating agent. The checks below stop accidents and casual misuse,
 not a hostile agent.
 
-- The allow entry for a masked copy carries its SHA-256. The hook refuses a symlink, copies the
-  file into a fresh private folder (`$TMPDIR/cheapshot-read.*`, 0700), hashes that copy, and
-  points the Read at it (`updatedInput`), so the hashed bytes are the bytes read (NOV-117). A
-  hostile agent could still read the fresh copy's folder, but it holds only the masked pixels.
+- A ticket binds the original and masked copy by path and hash. The Read hook
+  redeems it once and ignores legacy three-field entries. Keep the tickets and
+  grants folders outside any directory the sandbox can write.
 - Location and device metadata never come along (NOV-117). The masked copy, and the copy
   `cheapshot allow` makes of an image, are re-encoded PNGs with no EXIF, GPS, TIFF Make, Model
   or Software, IPTC, XMP, MakerNote or orientation tag: ImageIO's own eXIf chunk (colour space
@@ -192,34 +182,10 @@ not a hostile agent.
 
 ## Who approves the Read of a copy
 
-When an allow or mask entry checks out, the hook auto-approves the Read of the fresh copy: its
-reply sets `permissionDecision: "allow"` and points the Read at the copy with `updatedInput`.
-That skips Claude Code's permission prompt and your Read rules for that one Read. It is the
-default on purpose (chosen 2026-11-24): the copy is masked pixels in a private `$TMPDIR` folder
-or stripped pixels in `<home>/grants/allowed`, and an extra prompt per Read buys little. An agent with an unsandboxed
-shell can make a mask entry itself with `cheapshot mask`, so a masked copy is the one Read that
-needs no person at all. In a sandboxed shell it cannot (CHE-798: the grants folder is outside
-what the sandbox may write), so the user runs `mask` there.
-On a binary older than 0.6.1 that `mask` can be the unmasked image, which is why the hook and
-rule 2 name it only on 0.6.1 or later.
-
-To change it, edit `hooks/cheapshot-read.sh`, the `jq` reply under `if [ -n "$fresh" ]`:
-
-- **Always prompt (B).** Delete `permissionDecision: "allow",` and the `permissionDecisionReason`
-  line, and keep `updatedInput`. The Read then goes through the normal permission flow at the
-  copy's path. This relies on Claude Code honouring `updatedInput` with no decision, which newer
-  versions do (not checked against a version number); on an older one, use
-  `permissionDecision: "ask"` instead, which shows the prompt with the rewrite applied.
-- **Prompt for mask only (C).** The two entry kinds differ in the allow file: a `cheapshot allow`
-  entry has four fields (`<expiry> <original> <sha256> <copy>`, the copy inside
-  `<home>/grants/allowed/`), and a `cheapshot mask` entry has three (`<expiry> <masked copy>
-  <sha256>`, no fourth field). In the read loop, `$copy` is set only for an allow entry, so record
-  it on a hit (for example `kind=allow` when `[ -n "$copy" ]`, else `kind=mask`), then in the
-  reply pass `--arg d "$( [ "$kind" = allow ] && echo allow || echo ask )"` and write
-  `permissionDecision: $d`.
-
-Run `sh plugin/tests/test-hook.sh` after either change; the image-allow and mask-entry cases
-assert on the decision.
+The hook auto-approves a checked image grant or redeemed ticket by rewriting
+the Read to a fresh copy. This skips the normal permission prompt for that Read.
+A prompt can come from a peer or schedule. An unsandboxed shell running as the
+same user can forge a ticket. The ledger records each redemption as `masked`.
 
 ## Injection note
 

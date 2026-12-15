@@ -119,7 +119,7 @@ The other route is a skill folder. Skills live at
 repository, and Codex picks one by its description or when you name it, as
 `$cheapshot`. The text to put there is the skill in the repository at
 `plugin/skills/cheapshot/SKILL.md`, which already carries the tool rules, the
-redaction limits and the `mask` step.
+redaction limits and the Claude Code keyword. The Codex setup here is text-only.
 
 ## Approval
 
@@ -145,3 +145,21 @@ approvals turned off, skips this one too. Leave the variable unset unless you
 need raw text.
 
 Checked against Codex rust-v0.175.0 source on 2026-12-09, not yet run on Codex.
+
+## Masked images
+
+> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret cheapshot can read in the image is covered with a black box before the model sees it.
+>
+> What can still show:
+> 1. Text Vision didn't read: tiny, blurry, rotated or low-contrast text, or handwriting.
+> 2. Secrets that aren't text: QR codes, barcodes, a face or a signature.
+> 3. Text the redaction rules don't treat as a secret: a password with no recognizable shape and no label next to it.
+>
+> What can't happen:
+> - The original image never goes out with `#pixels`; only the masked copy does.
+> - `#pixels raw` sends nothing on its own. Raw pixels go out only after the person runs `cheapshot allow` in a terminal.
+> - With tickets, nothing goes out unless `#pixels` was typed or a person ran `cheapshot mask` in a terminal.
+
+Without a cheapshot prompt hook this setup has no masked pixel route. The MCP server is text-only. `CHEAPSHOT_NO_PIXELS=1` disables the keyword where supported.
+
+See [redaction limits](/cheapshot/redaction/#masked-images), including why an unsandboxed shell can forge a ticket.

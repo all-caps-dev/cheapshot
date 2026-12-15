@@ -2,6 +2,12 @@
 
 Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mcp. Versions follow semver. Dates are UTC.
 
+## Unreleased
+
+### Changed
+
+- Claude Code plugin 0.2.0 requires a valid session and a one-time ticket for a masked Read. Type `#pixels` with the path. The hook no longer offers `cheapshot mask` to the model, and a copy made by the agent gets text. A foreground terminal mask can still open one view. `CHEAPSHOT_NO_PIXELS=1` disables masked views. Warnings about missing custom rules reach the person only (CHE-836). Update the binary with the plugin: masked views need cheapshot 0.7.1 or later.
+
 ## 0.7.2 (unreleased)
 
 ### Fixed

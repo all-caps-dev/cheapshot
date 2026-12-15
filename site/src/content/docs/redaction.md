@@ -321,3 +321,25 @@ something reads it to their tools.
 
 This is also why redaction is on by default. The pages worth doing this with
 are the ones with account numbers on them.
+
+## Masked images
+
+In Claude Code, type `#pixels` with a file path. Pasted images may already have reached the model.
+
+> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret cheapshot can read in the image is covered with a black box before the model sees it.
+>
+> What can still show:
+> 1. Text Vision didn't read: tiny, blurry, rotated or low-contrast text, or handwriting.
+> 2. Secrets that aren't text: QR codes, barcodes, a face or a signature.
+> 3. Text the redaction rules don't treat as a secret: a password with no recognizable shape and no label next to it.
+>
+> What can't happen:
+> - The original image never goes out with `#pixels`; only the masked copy does.
+> - `#pixels raw` sends nothing on its own. Raw pixels go out only after the person runs `cheapshot allow` in a terminal.
+> - With tickets, nothing goes out unless `#pixels` was typed or a person ran `cheapshot mask` in a terminal.
+
+The ticket binds both paths and hashes for five minutes. A prompt event
+can come from a peer or schedule. A shell running as the same user outside
+a sandbox can forge a ticket. Keep the tickets folder outside the sandbox's
+writable paths. A redemption still records a `masked` ledger entry.
+These limits apply to the keyword. Ordinary photo and PDF handling is separate.

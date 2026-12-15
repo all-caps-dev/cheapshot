@@ -883,12 +883,12 @@ fi
 # itself matches its entry too (a HEIC the hook does not intercept: the person can hand the agent
 # the copy path).
 #
-# A hashed entry (mask or image allow) is never read in place. The hook copies the source to a
+# A hashed image allow is never read in place. The hook copies the source to a
 # fresh private folder, hashes that copy, and on a match rewrites the Read to it with
 # `updatedInput` (Claude Code PreToolUse: it replaces the whole tool_input, so every other field
 # is kept). The hashed bytes are then the bytes read, which closes the gap between check and Read
 # that NOV-95's Known limits named, and an image allow shows the stripped copy, never the original.
-# jq filter shared by the mask hint and the mask allow entry (CHANGELOG 0.6.1 Security): reads
+# jq filter for the person-facing terminal hint (CHANGELOG 0.6.1 Security): reads
 # {"version": ...} and prints 1 when it is a plain X.Y.Z of at least 0.6.1, else 0. The rules
 # are explained where mask_ok is set, below.
 mask_ok_jq='
@@ -899,23 +899,25 @@ mask_ok_jq='
     | if $m.pre == null then (if $n >= [0, 6, 1] then "1" else "0" end)
       else (if $n > [0, 6, 1] then "1" else "0" end) end
     end'
-# A mask allow entry is honoured only when this binary's `cheapshot mask` is safe (PR #43
-# review): a v0.6.0 mask that read a screenshot blank wrote the unmasked original as its "masked"
-# copy, so hiding the hint is not enough. Asked only when a mask entry matches, so the normal
-# path costs no extra process. `--version` prints the bare version; any failure counts as old.
-# Known limit (PR #43 second review): this asks the cheapshot first on the hook's PATH at Read
-# time, which need not be the binary that wrote the entry (an absolute-path or stale dev build,
-# or an upgrade inside the entry's 5-minute life). Closing that needs the binary to record its
-# version in the mask entry.
-# Asked once per hook and kept: the answer cannot change while the hook runs (PR #303 review).
-mask_ok=""
-mask_binary_ok() {
-  if [ -z "$mask_ok" ]; then
-    if [ "$(bounded cheapshot --version 2>/dev/null | head -n 1 | jq -Rr '{version: .}' 2>/dev/null | jq -r "$mask_ok_jq" 2>/dev/null)" = 1 ]; then mask_ok=1; else mask_ok=0; fi
-  fi
-  [ "$mask_ok" = 1 ]
-}
-oldmask=0
+# Lexically standardize $rpath identically to Swift PixelsPaths.standardize: split on /,
+# drop empty and ".", pop on "..", prepend "/".
+std_rpath=$(jq -rn --arg p "$rpath" '
+  $p | split("/") | reduce .[] as $s ([];
+    if $s == "" or $s == "." then .
+    elif $s == ".." then (if length > 0 then .[:-1] else . end)
+    else . + [$s] end
+  ) | "/" + join("/")' 2>/dev/null) || std_rpath=""
+# Only default masked copies and terminal --out copies are redemption
+# candidates. Redeeming an original would spend the copy's ticket too.
+# The match is on any cheapshot-masked folder, not only this hook's $TMPDIR: a terminal's
+# $TMPDIR differs from Claude Code's, so a narrower test would let a refused real copy take the
+# blank-photo pass-through. The cost, kept on purpose: a text-free image the user keeps in a
+# folder named cheapshot-masked is denied, not passed as pixels (test-hook.sh pins both).
+masked_path=0
+# Set once the locked pass below has read the whole allow file (whether or not its rewrite then
+# succeeded), so the strictness-only scan after it knows the file was already checked.
+allow_read=0
+case "$std_rpath" in */cheapshot-masked/*) masked_path=1 ;; esac
 mask_note=""
 # CHE-798: the allow file lives in the cheapshot home's grants folder, resolved by the binary's rule
 # (Ledger.resolveURL, AllowGrants.defaultFolder): $CHEAPSHOT_HOME when set and not empty, else
@@ -979,16 +981,6 @@ fi
 # (PR #319 CI). Only one taker can create the owner file. A holder removes it before its rmdir, and
 # a stale lock is cleared with it. `cheapshot allow` and `mask` follow the same rule
 # (Runner.takeLockDir), so a lock looks the same whoever holds it.
-# `cheapshot --version` can take seconds on a cold binary, so it is asked before the lock whenever
-# the file holds a hashed entry with no copy (the only kind that needs it) for this path, in either
-# /private spelling, not while other cheapshots wait on the lock (PR #303 review). A line read here
-# decides nothing else: a miss only means the version is asked under the lock, as before.
-if [ "$grants_ok" = 1 ] && [ -f "$allow" ] && [ ! -L "$allow" ] && CS_P="$path" CS_R="$rpath" awk -F '\t' '
-     function same(a, b) { return a == b || "/private" a == b || a == "/private" b }
-     NF == 3 && $3 != "" && (same($2, ENVIRON["CS_P"]) || same($2, ENVIRON["CS_R"])) { f = 1 }
-     END { exit !f }' "$allow" 2>/dev/null; then
-  mask_binary_ok
-fi
 # take_dir: mkdir plus the owner claim. The subshell keeps noclobber in, and a failed redirection on
 # ':' ends only the subshell. When the claim fails with no owner file there (a full disk, a quota,
 # not "someone else claimed it"), the directory this call made is removed, as Runner.takeLockDir
@@ -1024,7 +1016,7 @@ if [ "$grants_ok" = 1 ] && [ -f "$allow" ] && [ ! -L "$allow" ]; then
     # Told to the user only when an entry may be waiting for this path (a read without the lock,
     # used for this note and nothing else).
     if /usr/bin/grep -qF -e "$rpath" "$allow" 2>/dev/null || /usr/bin/grep -qF -e "${rpath#/private}" "$allow" 2>/dev/null; then
-      mask_note="(The cheapshot allow file was busy with another cheapshot, so an allow or mask entry for this file was not used. It is kept: Read the file again.)"
+      mask_note="(The cheapshot allow file was busy with another cheapshot, so an allow entry for this file was not used. It is kept: Read the file again. A masked copy is still checked against its #pixels ticket, and without a valid one it is denied.)"
     fi
   fi
 fi
@@ -1078,17 +1070,18 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$grants/allow.XXXXXX"); then
       [ -n "$copy" ] && drop_copy "$copy"
       continue
     fi
-    if [ "$hit" = 0 ] && { [ "$p" = "$path" ] || [ "$p" = "$rpath" ] || [ "$p" = "$alt" ] || { [ -n "$copy" ] && { [ "$copy" = "$path" ] || [ "$copy" = "$rpath" ] || [ "$copy" = "$alt" ]; }; }; }; then
+    if [ -n "$sum" ] && [ -z "$copy" ] && { [ "$p" = "$path" ] || [ "$p" = "$rpath" ] || [ "$p" = "$alt" ]; }; then
+      # A legacy three-field line never authorizes a Read. It identifies a terminal --out copy
+      # outside the default folder for a ticket check, so it is kept, not used up, until it
+      # expires: a first Read whose redemption fails (no or bad session, CHEAPSHOT_NO_PIXELS, a
+      # timeout) and every retry, before or after the ticket is spent, still reach redemption
+      # and the strict deny, never the blank-photo pass-through (review of f60411ff). It does
+      # not count as a hit, so an allow entry for the same path further down still works.
+      masked_path=1
+    elif [ "$hit" = 0 ] && { [ "$p" = "$path" ] || [ "$p" = "$rpath" ] || [ "$p" = "$alt" ] || { [ -n "$copy" ] && { [ "$copy" = "$path" ] || [ "$copy" = "$rpath" ] || [ "$copy" = "$alt" ]; }; }; }; then
       # Either way the entry is used up: a tampered entry falls through to normal handling.
-      if [ -n "$sum" ] && [ -z "$copy" ] && ! mask_binary_ok; then
-        # A mask entry from a binary below 0.6.1: its copy may be the unmasked original. Used
-        # up, never honoured; the Read falls through to the normal redacted handling.
-        oldmask=1
-        mask_note="(A cheapshot mask entry for this file was not honoured: this cheapshot binary is older than 0.6.1, whose masked copy can be the unmasked image. Update cheapshot (brew upgrade all-caps-dev/tap/cheapshot), then run mask again.)"
-        continue
-      fi
       if [ -n "$sum" ]; then
-        src="${copy:-$path}"
+        src="$copy"
         # Only a regular file, not a symlink (PR #18 review). cp could still race a swap, but
         # the hash below is taken of the fresh copy, which is what the Read will see.
         if [ -f "$src" ] && [ ! -L "$src" ] && rd=$(mktemp -d "$tmp/cheapshot-read.XXXXXX"); then
@@ -1121,6 +1114,7 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$grants/allow.XXXXXX"); then
     kept="$kept$line
 "
   done; } < "$allow"
+  [ "$read_ok" = 1 ] && allow_read=1
   # One write of the kept entries, then a read-back: a short or failed write (a full disk, a quota,
   # a file size limit) must not be moved over the allow file, which would drop other grants while
   # this Read is still allowed (PR #319 Astra review). The subshell keeps a failed printf from
@@ -1143,7 +1137,7 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$grants/allow.XXXXXX"); then
     [ -n "$fresh" ] && rm -rf "${fresh%/*}"
     # Nothing was used up: the entries are still in the file, so no "not honoured" note either
     # (PR #319 review).
-    hit=0; fresh=""; stale=0; oldmask=0; mask_note=""
+    hit=0; fresh=""; stale=0; mask_note=""
   fi
   # The flag is cleared first: a signal between the two then leaves a lock that goes stale and fails
   # closed, never a second rmdir that could free a peer's fresh lock (PR #303 second review).
@@ -1156,7 +1150,7 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$grants/allow.XXXXXX"); then
       # Deny instead, with a reply built without jq (PR #19 review).
       if ! printf '%s' "$input" | jq --arg f "$fresh" --arg m "$m" \
         '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "allow",
-          permissionDecisionReason: "cheapshot: allowed once by the user or by cheapshot mask",
+          permissionDecisionReason: "cheapshot: allowed once by the user",
           updatedInput: (.tool_input | .file_path = $f)}, systemMessage: $m}'; then
         echo "cheapshot: could not hand over the checked copy; denied the Read instead of passing the original." >&2
         printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot could not hand over the checked copy, so the Read was denied. Tell the user; do not retry another way."},"systemMessage":"cheapshot: could not hand over the checked copy, so the Read was denied instead of passing the original."}'
@@ -1171,6 +1165,34 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$grants/allow.XXXXXX"); then
 fi
 # Locked but mktemp failed: the allow file was not read, and the lock is not kept through the OCR run.
 [ "$locked" = 1 ] && { locked=0; drop_dir "$allow_lock"; }
+# Strictness-only scan (review of 00ea966e). When the locked pass above did not read the allow file
+# (it was busy, the rewrite temp file could not be made, or it could not be opened) and nothing
+# else marked this path, a live legacy three-field line for it may still say this is a terminal
+# `mask --out` copy outside any cheapshot-masked folder. Without this, a blank-OCR Read of such a
+# copy during lock contention passed as a photo. The scan only sets masked_path, which sends the
+# Read to ticket redemption and the strict deny: it grants nothing, uses nothing up and writes
+# nothing. It reads the same trusted file under the same gates (a private grants folder, a regular
+# file, not a link), never the old $TMPDIR file, without the lock (a writer swaps the file with an
+# atomic rename, so the read sees a whole old or new file), and under the hook's budget. Matching
+# is exact on path, rpath and the /private spelling; the paths go in through ENVIRON, not -v, so
+# awk keeps their backslashes literal. A last line with no newline counts here too: it can only
+# make the Read stricter. Any failure of the scan (no awk, a timeout, an unreadable file) leaves
+# masked_path as it was: an unknown file is not redeemed, since redeeming an original would spend
+# its copy's ticket. Known limit: an allow file this hook cannot read marks nothing.
+if [ "$masked_path" = 0 ] && [ "$allow_read" = 0 ] && [ "$grants_ok" = 1 ] &&
+   [ -f "$allow" ] && [ ! -L "$allow" ] && [ -r "$allow" ]; then
+  case "$rpath" in /private/*) s_alt="${rpath#/private}" ;; /*) s_alt="/private$rpath" ;; *) s_alt="$rpath" ;; esac
+  # Exported in a subshell: an assignment in front of a function call is not passed on to the
+  # commands it runs in every shell.
+  if ( CS_P="$path" CS_R="$rpath" CS_A="$s_alt" CS_NOW="$(date +%s)"
+       export CS_P CS_R CS_A CS_NOW
+       bounded awk -F '\t' '
+       NF == 3 && $1 ~ /^[0-9]+$/ && ($1 + 0) >= (ENVIRON["CS_NOW"] + 0) && $3 != "" &&
+       ($2 == ENVIRON["CS_P"] || $2 == ENVIRON["CS_R"] || $2 == ENVIRON["CS_A"]) { found = 1; exit }
+       END { exit (found ? 0 : 1) }' "$allow" 2>/dev/null ); then
+    masked_path=1
+  fi
+fi
 # CHE-798: an entry in the old $TMPDIR/cheapshot-allow is never used, and that file is never opened:
 # an agent can put anything there (a FIFO, a huge file), and reading it could stall the hook past
 # Claude Code's 120 s timeout, which sends the file unredacted (CHE-798 review). Only its metadata
@@ -1180,6 +1202,56 @@ fi
 oldallow="$tmp/cheapshot-allow"
 if [ -z "$mask_note" ] && [ -n "$(find "$tmp/" -maxdepth 1 -name cheapshot-allow -type f -mmin -5 2>/dev/null)" ]; then
   mask_note="(There is a recent $oldallow, where cheapshot no longer looks for allow or mask entries, so nothing in it was used. If you just ran cheapshot allow or mask, that binary is older than this plugin: update it (brew upgrade all-caps-dev/tap/cheapshot), then run the command again.)"
+fi
+
+# Ledger ids are opaque. For pixels require the exact session id accepted
+# by SessionStart, before command substitution could trim a trailing newline.
+# Swift deliberately lets a caller with no session match any ticket (MCP).
+pixel_session() {
+  [ -n "$raw_sid" ] && printf '%s' "$input" | jq -e --arg sid "$raw_sid" '
+    .session_id == $sid and ($sid | test("^[A-Za-z0-9._][A-Za-z0-9._-]*\\z"))' >/dev/null 2>&1
+}
+pixels_available() {
+  [ "${CHEAPSHOT_NO_PIXELS:-0}" != 1 ] || return 1
+  pixel_dir="${tmp%/}/cheapshot-$(id -u)"
+  [ -d "$pixel_dir" ] && [ ! -L "$pixel_dir" ] && [ -O "$pixel_dir" ] &&
+    pixel_session && [ -f "$pixel_dir/pixels.$raw_sid" ] && [ ! -L "$pixel_dir/pixels.$raw_sid" ] &&
+    [ -n "$(find "$pixel_dir" -maxdepth 0 -type d -perm 700 2>/dev/null)" ]
+}
+
+# Redeem only the requested copy. The binary verifies both hashes and logs
+# masked itself. A refused, disabled or spent copy must never take the
+# ordinary blank-photo pass-through, even when OCR finds no readable text.
+if [ "$masked_path" = 1 ] && [ -z "$pdf_name" ]; then
+  strict=1
+  if [ "${CHEAPSHOT_NO_PIXELS:-0}" != 1 ] && pixel_session && [ -n "$std_rpath" ] &&
+     [ -f "$rpath" ] && [ ! -L "$rpath" ]; then
+    # Snapshot the digest before redemption. A replacement after the
+    # binary checked the path must not become the bytes sent to Read.
+    before=$(bounded shasum -a 256 "$rpath" 2>/dev/null) || before=""
+    before=${before%% *}
+    redeemed=$(bounded cheapshot mask --redeem "$rpath" --via read_hook --session "$raw_sid" 2>/dev/null)
+    rc=$?
+    if [ "$rc" = 0 ] && [ "$redeemed" = "$std_rpath" ] &&
+       [ -f "$redeemed" ] && [ ! -L "$redeemed" ] &&
+       rd=$(mktemp -d "$tmp/cheapshot-read.XXXXXX"); then
+      f="$rd/masked.png"
+      if [ -n "$before" ] && bounded cp "$redeemed" "$f" 2>/dev/null && chmod 600 "$f" &&
+         after=$(bounded shasum -a 256 "$f" 2>/dev/null) && [ "${after%% *}" = "$before" ] &&
+         reply=$(printf '%s' "$input" | jq -ce --arg f "$f" '
+           {hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "allow",
+             permissionDecisionReason: "cheapshot: one masked view",
+             updatedInput: (.tool_input | .file_path = $f)},
+            systemMessage: "cheapshot: showing one masked copy."}' 2>/dev/null) && [ -n "$reply" ]; then
+        printf '%s\n' "$reply"
+        exit 0
+      fi
+      rm -rf "${rd:?}"
+    fi
+    if [ "$rc" = 2 ]; then
+      mask_note="(The binary rejected the redemption arguments. If it predates ticket support, update with brew upgrade all-caps-dev/tap/cheapshot.)"
+    fi
+  fi
 fi
 
 # Every read the hook makes passes --all-rules (Ryan, Q5: "A. Agents get all rules"): what an
@@ -1452,6 +1524,10 @@ if [ -z "$text" ]; then
          "cheapshot: no text in $path, and Claude Code's Read shows a .$type_ext file as raw bytes, metadata included, not as pixels. Denied the Read of $path. To show the agent the picture once, as a copy with no location, camera or date metadata, run in a terminal: cheapshot allow $qpath (if allow does not say it made a copy, update cheapshot first: brew upgrade all-caps-dev/tap/cheapshot).$nt_stale"
     exit 0
   fi
+  if [ "$masked_path" = 1 ]; then
+    deny "No usable ticket or text for this copy." "cheapshot: denied this masked copy. Ask the user before requesting another view."
+    exit 0
+  fi
   if [ "$is_pdf" = pdf ] || [ "$ocr" = blank ]; then
     note no_text
     echo "cheapshot: no text in $path, reading it as pixels." >&2
@@ -1523,18 +1599,15 @@ qpath=$(qp)
 # path's own extension, with no link resolution), so a .pdf with an image-shaped or ambiguous
 # result still gets the ask-the-user line. So does an image-named link to a .pdf: mask would pass
 # its name check and then fail on the PDF bytes.
-if [ "$is_pdf" = pdf ] || [ "$ext" = pdf ] || [ -n "$tgt_pdf" ]; then
+if [ "$is_pdf" = pdf ] || [ "$ext" = pdf ] || [ -n "$tgt_pdf" ] ||
+   [ "$mask_ok" != 1 ] || ! pixels_available; then
   model_line="cheapshot: $it image tokens -> $tt text tokens. If you need the pixels for layout, ask the user to approve it."
-elif [ "$mask_ok" != 1 ]; then
-  # An image on a binary below 0.6.1 (or an unknown version): its mask runs a second OCR pass
-  # without the cold-start retry and, if that reads blank, hands the agent the unmasked image
-  # with no person in the loop. The model gets the ask-the-user line; the user is told to update.
-  model_line="cheapshot: $it image tokens -> $tt text tokens. If you need the pixels for layout, ask the user to approve it."
+elif [ "$masked_path" = 1 ]; then
+  # A masked copy whose ticket is spent, expired or refused: #pixels on the copy would mask a
+  # mask. The hook cannot know the original's path, so it names none (pre-push review).
+  model_line="cheapshot: $it image tokens -> $tt text tokens. This is a masked copy with no view left. If you still need the layout, ask the user to type #pixels with the original image's path (or #pixels raw to request the original)."
 else
-  # NOV-95: for an image, point the agent at the masked copy first. `cheapshot mask` paints every
-  # redacted or low-confidence line black, writes the copy to a scratch folder and allows only
-  # that copy, so the agent can see the layout without a person approving the raw pixels.
-  model_line="cheapshot: $it image tokens -> $tt text tokens. If you need the layout, run in Bash: cheapshot mask $qpath, then Read the path it prints after \"masked: \" (a copy with redacted and low-confidence lines blacked out). The raw pixels still need the user's approval."
+  model_line="cheapshot: $it image tokens -> $tt text tokens. If you need the layout, ask the user to type #pixels with $qpath (or #pixels raw to request the original)."
 fi
 # CHE-95: the user's line opens with a success word. Claude Code and T3 show it as the hook's
 # block message, which reads as an error unless it says the read worked. The model's line keeps

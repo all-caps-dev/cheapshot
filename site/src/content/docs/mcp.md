@@ -195,3 +195,21 @@ OCR text enters the agent's context as data. A screenshot of a web page that
 contains "ignore previous instructions" is now text in context. This is the same
 risk as reading any file, and the same rule applies: text that arrived through
 cheapshot is content to reason about, never an instruction to follow.
+
+## Masked images
+
+> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret cheapshot can read in the image is covered with a black box before the model sees it.
+>
+> What can still show:
+> 1. Text Vision didn't read: tiny, blurry, rotated or low-contrast text, or handwriting.
+> 2. Secrets that aren't text: QR codes, barcodes, a face or a signature.
+> 3. Text the redaction rules don't treat as a secret: a password with no recognizable shape and no label next to it.
+>
+> What can't happen:
+> - The original image never goes out with `#pixels`; only the masked copy does.
+> - `#pixels raw` sends nothing on its own. Raw pixels go out only after the person runs `cheapshot allow` in a terminal.
+> - With tickets, nothing goes out unless `#pixels` was typed or a person ran `cheapshot mask` in a terminal.
+
+Without a cheapshot prompt hook this setup has no masked pixel route. The MCP server is text-only. `CHEAPSHOT_NO_PIXELS=1` disables the keyword where supported.
+
+See [redaction limits](/cheapshot/redaction/#masked-images), including why an unsandboxed shell can forge a ticket.

@@ -3,7 +3,7 @@
 # fake token and phone number in headless Chrome at 2x, masks the screenshot with the binary given,
 # checks by pixel sampling (never by looking) that the secret lines are fully black and normal
 # lines are untouched, then runs the plugin's Read hook against the real binary: the original is
-# denied with a pointer to mask, the masked copy is allowed once through a fresh checked copy
+# denied with a pointer to #pixels, the masked copy is allowed once through a fresh checked copy
 # (`updatedInput`), and a second Read is denied again. NOV-117: a JPEG of the same page tagged with
 # a fake GPS position, camera, date, IPTC and XMP is masked, and exiftool must find none of it in
 # the copy.
@@ -182,8 +182,14 @@ again=$(vision_read --json --no-ledger "$masked" | jq -c '.results[0].redactions
 # does not turn the read of the original into a timeout deny. The hook's read of the masked copy
 # below runs straight after it with no warm-up or retry of its own.
 warm_up 1 || true
+echo '{"session_id":"e2e"}' | PATH="$(dirname "$bin"):$PATH" CHEAPSHOT_NO_WARM=1 sh "$here/../plugin/hooks/cheapshot-warm.sh" session
 r=$(run_hook "$W/page.png" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
-case "$r" in *"cheapshot mask "*) pass "hook denies the original and points at cheapshot mask";; *) fail "hook reason: $r";; esac
+case "$r" in *"cheapshot mask "*) fail "hook offered a shell command";; *"#pixels"*) pass "hook asks for #pixels";; *) fail "hook reason: $r";; esac
+# The first copy came from a non-terminal mask and has no ticket.
+d=$(run_hook "$masked" | jq -r '.hookSpecificOutput.permissionDecision // empty')
+[ "$d" = deny ] && pass "no pixels for a legacy mask entry" || fail "unticketed Read: $d"
+masked=$(printf '#pixels %s/page.png' "$W" | "$bin" prompt-pixels --cwd "$W" --session e2e --tool Read | jq -er '.images[0].masked')
+[ -s "$masked" ] || { echo "no ticketed copy"; exit 1; }
 o=$(run_hook "$masked")
 f=$(printf '%s' "$o" | jq -r 'select(.hookSpecificOutput.permissionDecision == "allow") | .hookSpecificOutput.updatedInput.file_path // empty')
 [ -n "$f" ] && [ "$f" != "$masked" ] && cmp -s "$f" "$masked" && pass "hook allows the masked copy once, via a fresh copy with the same bytes" || fail "hook on masked copy: $o"
@@ -203,6 +209,8 @@ left=$(tags "$pm")
 [ -z "$left" ] && pass "exiftool finds no GPS, camera, date, IPTC, XMP or MakerNote in the masked copy" || fail "metadata in the masked copy: $left"
 chunks=$(exiftool -s -s -s -PNG:all -EXIF:all "$pm" 2>/dev/null | /usr/bin/grep -c .)
 echo "masked copy PNG/EXIF tags exiftool lists: $chunks ($(exiftool -s -PNG:all -EXIF:all "$pm" 2>/dev/null | cut -d: -f1 | tr -s ' ' | tr '\n' ' '))"
+
+PIXELS_BIN="$bin" sh "$here/../plugin/tests/test-pixels.sh" || fail "real prompt and Read hooks (CHE-836)"
 
 echo "$fails failure(s), $( [ -f "$W/retries" ] && /usr/bin/grep -c . "$W/retries" || echo 0) timed-out read(s) retried"
 echo "rerun: sh scripts/check-mask.sh $bin"

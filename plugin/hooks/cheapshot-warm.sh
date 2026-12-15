@@ -47,16 +47,26 @@
 #   PDF file by extension (png, jpg, jpeg, heic, heif, gif, tif, tiff, webp, bmp, pdf, any case),
 #   such as "read ~/Desktop/shot.png": that Read would start at once, and a warm-up racing it
 #   would slow it (PR #109 review). Matched on the raw JSON, so jq is not needed.
-# - CHEAPSHOT_NO_WARM=1 turns it off, and so does CHEAPSHOT_PASSTHROUGH=1 (the Read hook steps
-#   aside then, so nothing would use a warm Vision). No cheapshot on PATH also means no warm-up.
+# - CHEAPSHOT_NO_WARM=1 turns the warm-up off, and so does CHEAPSHOT_PASSTHROUGH=1 (the Read hook
+#   steps aside then, so nothing would use a warm Vision). No cheapshot on PATH also means no
+#   warm-up. On a prompt either switch makes the hook do nothing at all.
+# - SessionStart also writes the #pixels marker "pixels.<session_id>" in the same folder, and it
+#   does so under both switches and under CHEAPSHOT_NO_PIXELS=1, on purpose. The marker says
+#   which handler owns #pixels prompts and grants no access: a separate auto-OCR prompt hook that
+#   steps aside for it (the dotfiles guard, D1) leaves #pixels images to cheapshot even when
+#   cheapshot is switched off, so an older handler never masks or OCRs them behind the user's
+#   back. With a switch on, cheapshot-pixels.sh then does nothing for those images either: the
+#   person reads the original for redacted text, or turns the switch off.
 set -u
 # The binary's opt-in longer read budget (CHEAPSHOT_READ_BUDGET, OCR.userReadBudget) is for CLI
 # use only. The older-binary fallback below is a plain read, so without this it would inherit a
 # raised budget and could run past `warm_stale` in the Read hook. test-warm.sh pins this.
 unset CHEAPSHOT_READ_BUDGET
 input=$(cat)
-[ "${CHEAPSHOT_NO_WARM:-0}" = "1" ] && exit 0
-[ "${CHEAPSHOT_PASSTHROUGH:-0}" = "1" ] && exit 0
+if [ "${1:-}" != session ]; then
+  [ "${CHEAPSHOT_NO_WARM:-0}" = "1" ] && exit 0
+  [ "${CHEAPSHOT_PASSTHROUGH:-0}" = "1" ] && exit 0
+fi
 if [ "${1:-}" = prompt ]; then
   case "$input" in *'[Image #'*|*'[Attached image'*) exit 0 ;; esac
   # *.[tT][iI][fF]* covers .tiff too.
@@ -79,6 +89,40 @@ dir="${base%/}/cheapshot-$(id -u)"
 mkdir -m 700 "$dir" 2>/dev/null
 # Only a real folder owned by this user: never write the stamp through a link someone planted.
 { [ -d "$dir" ] && [ ! -L "$dir" ] && [ -O "$dir" ]; } || exit 0
+# Announce the prompt handler before the warm throttle, even with pixels
+# switched off. The marker selects a handler and grants no access.
+# `cheapshot --help` tells a binary with prompt-pixels from an older one. A cold first launch
+# (after an upgrade, a Gatekeeper scan) can take seconds, and SessionStart's timeout is 10 s
+# (hooks.json): past it Claude Code kills the hook, so no marker and no warm-up. The probe gets
+# `help_wait` tenths of a second, then is killed and counts as an older binary (no marker), and
+# the warm-up below still starts.
+help_wait=40
+probe_help() {
+  hf=$(mktemp "$dir/help.XXXXXX") || return 1
+  cheapshot --help >"$hf" 2>&1 </dev/null &
+  hp=$!
+  i=0
+  while kill -0 "$hp" 2>/dev/null; do
+    if [ "$i" -ge "$help_wait" ]; then
+      kill -9 "$hp" 2>/dev/null; wait "$hp" 2>/dev/null; rm -f "$hf"; return 1
+    fi
+    # `sleep 0.1` is not POSIX; a sleep that refuses it sleeps 1 s and counts as ten tenths.
+    if sleep 0.1 2>/dev/null; then i=$((i + 1)); else sleep 1; i=$((i + 10)); fi
+  done
+  wait "$hp" || { rm -f "$hf"; return 1; }
+  grep -qF 'cheapshot prompt-pixels ' "$hf"; hr=$?
+  rm -f "$hf"
+  return "$hr"
+}
+if [ "${1:-}" = session ] && command -v jq >/dev/null 2>&1; then
+  pixel_sid=$(printf '%s' "$input" | jq -er '.session_id | strings | select(test("^[A-Za-z0-9._][A-Za-z0-9._-]*\\z"))' 2>/dev/null) || pixel_sid=""
+  if [ -n "$pixel_sid" ] && [ -n "$(find "$dir" -maxdepth 0 -type d -perm 700 2>/dev/null)" ] &&
+     probe_help; then
+    (umask 077; set -C; : > "$dir/pixels.$pixel_sid") 2>/dev/null
+  fi
+fi
+[ "${CHEAPSHOT_PASSTHROUGH:-0}" = "1" ] && exit 0
+[ "${CHEAPSHOT_NO_WARM:-0}" = "1" ] && exit 0
 stamp="$dir/warm.stamp"
 now=$(date +%s)
 last=$(cat "$stamp" 2>/dev/null)

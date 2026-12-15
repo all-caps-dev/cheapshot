@@ -99,11 +99,11 @@ done
 # 8. session start warms, and shares the throttle with prompts
 fresh
 run session "$(session)"
-await_calls 1
-[ "$code" = 0 ] && [ -z "$out" ] && [ "$(calls)" = 1 ] && pass "session start: warms, no output" || fail "session start: warms, no output (code=$code calls=$(calls) out=$out)"
+await_calls 2
+[ "$code" = 0 ] && [ -z "$out" ] && [ "$(calls)" = 2 ] && pass "session start: warms, no output" || fail "session start: warms, no output (code=$code calls=$(calls) out=$out)"
 run prompt "$(prompt "first prompt")"
 settle
-[ "$(calls)" = 1 ] && pass "session start and prompt share the throttle" || fail "session start and prompt share the throttle ($(calls) calls)"
+[ "$(calls)" = 2 ] && pass "session start and prompt share the throttle" || fail "session start and prompt share the throttle ($(calls) calls)"
 
 # 9. session start ignores image text (only prompts are checked)
 fresh
@@ -143,17 +143,17 @@ run prompt "$(prompt "x")"
 await_calls 1
 [ "$code" = 0 ] && [ -z "$out" ] && [ "$(calls)" = 1 ] && pass "throttle: a 0-led stamp is stale, no output" || fail "throttle: a 0-led stamp is stale, no output (code=$code calls=$(calls) out=$out)"
 
-# 12. CHEAPSHOT_NO_WARM=1 turns it off
+# 12. CHEAPSHOT_NO_WARM=1 turns it off (and leaves the temp folder uncreated on prompt events)
 fresh
 run prompt "$(prompt "x")" CHEAPSHOT_NO_WARM=1
 settle
-[ "$(calls)" = 0 ] && [ -z "$out" ] && pass "CHEAPSHOT_NO_WARM=1: off" || fail "CHEAPSHOT_NO_WARM=1: off ($(calls) calls)"
+[ "$(calls)" = 0 ] && [ -z "$out" ] && [ ! -e "$(dirname "$stamp")" ] && pass "CHEAPSHOT_NO_WARM=1: off" || fail "CHEAPSHOT_NO_WARM=1: off ($(calls) calls)"
 
 # 12b. CHEAPSHOT_PASSTHROUGH=1 turns it off too (the Read hook steps aside, so nothing would use it)
 fresh
 run prompt "$(prompt "x")" CHEAPSHOT_PASSTHROUGH=1
 settle
-[ "$(calls)" = 0 ] && [ -z "$out" ] && pass "CHEAPSHOT_PASSTHROUGH=1: off" || fail "CHEAPSHOT_PASSTHROUGH=1: off ($(calls) calls)"
+[ "$(calls)" = 0 ] && [ -z "$out" ] && [ ! -e "$(dirname "$stamp")" ] && pass "CHEAPSHOT_PASSTHROUGH=1: off" || fail "CHEAPSHOT_PASSTHROUGH=1: off ($(calls) calls)"
 
 # 12c. a stamp that cannot be written (it is a folder) skips the warm-up and stays silent
 fresh
@@ -366,6 +366,48 @@ for ev in SessionStart:session UserPromptSubmit:prompt; do
   esac
 done
 [ -x "$hook" ] && pass "warm-up hook is executable" || fail "warm-up hook is executable"
+
+# 23. the #pixels marker probe is bounded (pre-push review): a `--help` slower than help_wait is
+# killed, so SessionStart ends inside its 10 s timeout with no marker, and the warm-up still runs.
+mkdir -p "$ROOT/slowhelp"
+cat > "$ROOT/slowhelp/cheapshot" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" >> "$FAKE_LOG"
+case "${1:-}" in
+  --help) sleep "${HELP_SLEEP:-8}"; echo 'cheapshot prompt-pixels [--cwd <dir>]'; exit 0 ;;
+esac
+exit 0
+STUB
+chmod +x "$ROOT/slowhelp/cheapshot"
+marker() { printf '%s' "$T/cheapshot-$(id -u)/pixels.s1"; }
+fresh
+t0=$(date +%s); BIN="$ROOT/slowhelp" run session "$(session)"; el=$(($(date +%s) - t0))
+await_calls 2
+[ "$code" = 0 ] && [ -z "$out" ] && [ "$el" -le 6 ] && pass "slow --help: hook ends in ${el}s, inside the 10 s SessionStart timeout" || fail "slow --help: took ${el}s (code=$code out=$out)"
+[ ! -e "$(marker)" ] && pass "slow --help: no #pixels marker" || fail "slow --help: wrote a marker"
+grep -qx warm "$FAKE_LOG" && pass "slow --help: the warm-up still runs" || fail "slow --help: no warm-up ($(cat "$FAKE_LOG"))"
+[ -z "$(find "$(dirname "$(marker)")" -name 'help.*' 2>/dev/null)" ] && pass "slow --help: no probe file left" || fail "slow --help: probe file left"
+# A --help that answers inside the bound still writes the marker.
+fresh
+BIN="$ROOT/slowhelp" run session "$(session)" HELP_SLEEP=1
+[ -f "$(marker)" ] && pass "--help in 1 s: marker written" || fail "--help in 1 s: no marker"
+# A sleep that refuses fractions must not collapse the probe budget to nothing.
+mkdir -p "$ROOT/wholesleep"
+printf '#!/bin/sh\ncase "$1" in *.*) exit 1 ;; esac\nexec /bin/sleep "$@"\n' > "$ROOT/wholesleep/sleep"
+chmod +x "$ROOT/wholesleep/sleep"
+cp "$ROOT/slowhelp/cheapshot" "$ROOT/wholesleep/cheapshot"
+fresh
+BIN="$ROOT/wholesleep" run session "$(session)" HELP_SLEEP=1
+[ -f "$(marker)" ] && pass "whole-second sleep: marker written" || fail "whole-second sleep: no marker"
+# Both switches keep the marker on purpose (it names the #pixels handler, D1) and start no warm-up.
+for sw in CHEAPSHOT_PASSTHROUGH=1 CHEAPSHOT_NO_WARM=1; do
+  fresh
+  # BIN set before a function call stays set in some shells, so name the shared fake.
+  BIN="$fake" run session "$(session)" "$sw"
+  settle
+  [ -f "$(marker)" ] && pass "$sw: session start keeps the #pixels marker" || fail "$sw: no marker"
+  grep -qx warm "$FAKE_LOG" && fail "$sw: warmed anyway" || pass "$sw: no warm-up"
+done
 
 echo "$fails failure(s)"
 [ "$fails" = 0 ]
