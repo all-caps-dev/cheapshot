@@ -107,8 +107,8 @@ final class SpacedQuadDifferentialTests: XCTestCase {
         let quads = ["10 0 0 1", "192 168 1 20", "100 102 55 50", "172 16 0 5", "255 255 255 0",
                      "1 2 3 4", "0 0 24 24", "0 192 168 1 20", "10 20 30 40 50", "10 0 0 100 5",
                      "1 10 20 30 40", "203 0 113 7 443"]
-        let seps = [" ", "\u{A0}", "\u{202F}", "\u{B7}", "\u{2009}", "\u{2007}", "\t", "mixed"]
-        let mixed = [" ", "\u{A0}", "\u{202F}", "\u{2009}", "\u{2007}", "\t", "\u{B7}"]
+        let seps = [" ", "\u{A0}", "\u{202F}", "\u{B7}", "\u{2009}", "\u{2007}", "\t", "\u{200A}", "\u{2008}", "\u{3000}", "mixed"]
+        let mixed = [" ", "\u{A0}", "\u{202F}", "\u{2009}", "\u{2007}", "\t", "\u{B7}", "\u{200A}", "\u{2008}", "\u{2003}", "\u{205F}", "\u{3000}", "\u{1680}"]
         let before = ["", " ", "ip ", ".", "..", "x.", "1.", "1 ", "1", "0 ", "1\u{A0}", "1\u{202F}",
                       "\u{A0}", "1\u{B7}", ":", ": ", "fe80::1 : ", "fe80::1:", "2001:db8::1 ", "(", "-", "/", ",", "v"]
         let after = ["", " ", ".", ". next", "..", ".x", ".5", ".1.2", "1", " 5", "\u{A0}5", "\u{202F}5",
@@ -271,7 +271,7 @@ final class SpacedQuadDifferentialTests: XCTestCase {
         XCTAssertGreaterThan(widened, 500, "too few lines where the live rules changed anything: the run proves nothing")
     }
 
-    /// CHE-845: a thin space (U+2009), figure space (U+2007) or tab between the octets of a
+    /// CHE-845: any horizontal space (thin, figure, hair, em, tab and the rest of ICU `\h`) between the octets of a
     /// spaced-digit IPv4 is read as a separator, individually and mixed. Sentence periods,
     /// preceding dots and IPv6 colon adjacency on both sides stay read; first-octet zero, four
     /// single digits, dotted numbers and a newline stay out.
@@ -312,10 +312,15 @@ final class SpacedQuadDifferentialTests: XCTestCase {
                 XCTAssertEqual(r(s), s, "\(label): \(s.debugDescription)")
             }
         }
-        for (sep, label) in [("\u{2009}", "thin space"), ("\u{2007}", "figure space"), ("\t", "tab")] {
+        for (sep, label) in [("\u{2009}", "thin space"), ("\u{2007}", "figure space"), ("\t", "tab"),
+                             ("\u{200A}", "hair space"), ("\u{2008}", "punctuation space"), ("\u{2002}", "en space"),
+                             ("\u{2003}", "em space"), ("\u{205F}", "medium mathematical space"),
+                             ("\u{3000}", "ideographic space"), ("\u{1680}", "ogham space mark")] {
             checkQuad(quad([sep, sep, sep]), label)
             checkExclusions(sep, sep, sep, label)
         }
+        // Decided, not incidental: a tab-separated row of four numbers reads as an address.
+        XCTAssertEqual(r("12\t30\t45\t200"), "[IPV4]", "tab-separated quad")
         let mixedList: [[String]] = [
             ["\u{2009}", "\u{2007}", "\t"],
             ["\t", "\u{2009}", "\u{2007}"],
@@ -323,6 +328,7 @@ final class SpacedQuadDifferentialTests: XCTestCase {
             ["\u{2009}", "\u{00A0}", "\u{202F}"],
             [" ", "\u{2007}", "\t"],
             ["\u{2009}", " ", "\u{202F}"],
+            ["\u{200A}", "\u{3000}", "\u{2008}"],
         ]
         for seps in mixedList {
             checkQuad(quad(seps), "mixed \(seps.map(\.debugDescription).joined(separator: " "))")

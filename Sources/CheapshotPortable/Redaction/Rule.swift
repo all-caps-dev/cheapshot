@@ -229,12 +229,13 @@ public struct Rule: Sendable {
     /// edge here, not a separator, so `1<U+00A0>192 168 1 20.` hides all four octets
     /// (`1<U+00A0>[IPV4].`); read by the open quad first it took `1 192 168 1` and showed `20`.
     static let dotEdgeSpacedQuad = #"(?<!\d)(?<!\d\.)(?!0+[ \u00B7])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)[ \u00B7]){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?!\d|\.\d)"#
-    /// CHE-845: the open quad with a thin space (U+2009), a figure space (U+2007) or a tab
-    /// between octets as well. It runs last, after the other three spaced IPV4 rules, so
+    /// CHE-845: the open quad with any horizontal space between octets as well: ICU `\h` is a
+    /// tab plus every `\p{Zs}` (thin, figure, en, em, hair and punctuation spaces, U+205F,
+    /// U+3000, U+1680), and the middle dot stays. A newline is not `\h`, so it still ends a quad. It runs last, after the other three spaced IPV4 rules, so
     /// widening one of them in place cannot move a match in a mixed run: on
     /// `10<U+2009>11<U+00A0>22<U+00A0>33<U+00A0>44` the open quad reads `11` through `44`, while a
     /// widened open quad read first would start at `10` and show `44`.
-    static let wideSpacedQuad = #"(?<!\d)(?<!\d\.)(?!0+[ \u00A0\u202F\u00B7\u2009\u2007\t])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)[ \u00A0\u202F\u00B7\u2009\u2007\t]){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?!\d|\.\d)"#
+    static let wideSpacedQuad = #"(?<!\d)(?<!\d\.)(?!0+[\h\u00B7])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)[\h\u00B7]){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?!\d|\.\d)"#
     /// Every spaced-quad pattern, for tests that swap the spaced IPV4 rules out.
     static let spacedQuadPatterns: Set<String> = [spacedQuad, dotEdgeSpacedQuad, openSpacedQuad, wideSpacedQuad]
     /// True for a spaced quad with more than four digits and a first octet that is not 0. It
@@ -646,7 +647,7 @@ public struct Rule: Sendable {
              validator: { isSpacedQuad($0) }),
         Rule(name: "IPV4",        pattern: openSpacedQuad, options: [],
              validator: { isSpacedQuad($0) }),
-        // CHE-845: thin space (U+2009), figure space (U+2007) and tab between octets too, read
+        // CHE-845: any horizontal space (thin, figure, hair, em, tab and the rest of \h) between octets too, read
         // last so none of the three rules above changes its match on a mixed run.
         Rule(name: "IPV4",        pattern: wideSpacedQuad, options: [],
              validator: { isSpacedQuad($0) }),
