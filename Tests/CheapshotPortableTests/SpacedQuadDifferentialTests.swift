@@ -30,6 +30,12 @@ final class SpacedQuadDifferentialTests: XCTestCase {
     /// refused it, and only a space or a middle dot separated octets.
     static let mainSpacedQuad = #"(?<![\d.])(?!0+[ ·])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)[ ·]){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.])"#
 
+    /// Frozen 656093e (main before CHE-845) spaced-quad readings: all three patterns that
+    /// commit had, kept as literals so this oracle cannot move with Rule.swift.
+    static let frozen656SpacedQuad = #"(?<![\d.])(?!0+[ ·])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)[ ·]){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.])"#
+    static let frozen656DotEdgeSpacedQuad = #"(?<!\d)(?<!\d\.)(?!0+[ ·])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)[ ·]){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?!\d|\.\d)"#
+    static let frozen656OpenSpacedQuad = #"(?<!\d)(?<!\d\.)(?!0+[   ·])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)[   ·]){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?!\d|\.\d)"#
+
     /// Swift: a builtin that reads spaced-digit quads: an IPV4 rule whose pattern is one of the
     /// live spaced-quad patterns.
     private static func isSpacedIPv4(_ r: Rule) -> Bool {
@@ -64,6 +70,35 @@ final class SpacedQuadDifferentialTests: XCTestCase {
         return out
     }()
 
+    /// Swift: the builtins as 656093e had them. Its three spaced IPv4 rules replace every live
+    /// spaced IPv4 rule, and the spaced IPV6 rule's late hits read its open quad only.
+    static let frozen656Rules: [Rule] = {
+        let frozenColon = Rule.quadsBesideColon(frozen656OpenSpacedQuad)
+        let frozenQuads = [
+            Rule(name: "IPV4", pattern: frozen656SpacedQuad, options: [], validator: { Rule.isSpacedQuad($0) }),
+            Rule(name: "IPV4", pattern: frozen656DotEdgeSpacedQuad, options: [], validator: { Rule.isSpacedQuad($0) }),
+            Rule(name: "IPV4", pattern: frozen656OpenSpacedQuad, options: [], validator: { Rule.isSpacedQuad($0) }),
+        ]
+        var out: [Rule] = []
+        var placed = false
+        for r in Rule.builtin {
+            if isSpacedIPv4(r) {
+                if !placed { out += frozenQuads; placed = true }
+                continue
+            }
+            if r.lateMatcher != nil, r.name == "IPV6" {
+                out.append(Rule(name: r.name, pattern: r.pattern, options: r.options, validator: r.validator,
+                                retryShorter: r.retryShorter, replacesCaptureGroup: r.replacesCaptureGroup,
+                                matcher: r.matcher, rescansValues: r.rescansValues,
+                                lateMatcher: { Rule.spacedQuadsCutByIPv6(in: $0, besideColon: frozenColon) },
+                                absorbsPlaceholder: r.absorbsPlaceholder, cueRules: r.cueRules))
+                continue
+            }
+            out.append(r)
+        }
+        return out
+    }()
+
     /// Generated lines: each quad below, written with each separator, between every left and
     /// right edge. The edges hold every character the old and new edges treat differently (a
     /// dot with and without a digit beyond it, a digit, a no-break space with a digit before it)
@@ -72,7 +107,8 @@ final class SpacedQuadDifferentialTests: XCTestCase {
         let quads = ["10 0 0 1", "192 168 1 20", "100 102 55 50", "172 16 0 5", "255 255 255 0",
                      "1 2 3 4", "0 0 24 24", "0 192 168 1 20", "10 20 30 40 50", "10 0 0 100 5",
                      "1 10 20 30 40", "203 0 113 7 443"]
-        let seps = [" ", "\u{A0}", "\u{202F}", "\u{B7}", "mixed"]
+        let seps = [" ", "\u{A0}", "\u{202F}", "\u{B7}", "\u{2009}", "\u{2007}", "\t", "\u{200A}", "\u{2008}", "\u{3000}", "mixed"]
+        let mixed = [" ", "\u{A0}", "\u{202F}", "\u{2009}", "\u{2007}", "\t", "\u{B7}", "\u{200A}", "\u{2008}", "\u{2003}", "\u{205F}", "\u{3000}", "\u{1680}"]
         let before = ["", " ", "ip ", ".", "..", "x.", "1.", "1 ", "1", "0 ", "1\u{A0}", "1\u{202F}",
                       "\u{A0}", "1\u{B7}", ":", ": ", "fe80::1 : ", "fe80::1:", "2001:db8::1 ", "(", "-", "/", ",", "v"]
         let after = ["", " ", ".", ". next", "..", ".x", ".5", ".1.2", "1", " 5", "\u{A0}5", "\u{202F}5",
@@ -82,7 +118,9 @@ final class SpacedQuadDifferentialTests: XCTestCase {
             for sep in seps {
                 var body = ""
                 for (i, part) in q.split(separator: " ").enumerated() {
-                    if i > 0 { body += sep == "mixed" ? (i % 2 == 1 ? " " : "\u{A0}") : sep }
+                    if i > 0 {
+                        body += sep == "mixed" ? mixed[(i - 1) % mixed.count] : sep
+                    }
                     body += part
                 }
                 for b in before { for a in after { out.append(b + body + a) } }
@@ -96,9 +134,15 @@ final class SpacedQuadDifferentialTests: XCTestCase {
     static func seededLines(_ count: Int) -> [String] {
         let frags = ["10 0 0 1", "192 168 1 20", "172 16 0 5", "1 2 3 4", "0 0 24 24", "100 102 55 50",
                      "10\u{A0}0\u{A0}0\u{A0}1", "10\u{202F}0\u{202F}0\u{202F}1", "10\u{B7}0\u{B7}0\u{B7}1",
+                     "10\u{2009}0\u{2009}0\u{2009}1", "10\u{2007}0\u{2007}0\u{2007}1", "10\t0\t0\t1",
+                     "10\u{2009}0\u{2007}0\t1", "1\u{2009}10 20 30 40", "10 20 30 40 50", "1 10 20 30 40",
+                     "1\u{2009}10\u{2009}20\u{2009}30\u{2009}40",
+                     "10\u{2007}0\u{2007}0\u{2007}1\u{2007}5", "10\t0\t0\t1\t5",
+                     "10\u{2009}11\u{00A0}22\u{00A0}33\u{00A0}44",
                      "fe80::1", "2001:db8::1", "2001:db8: 85a3::1", "fe80 :: 1", "::ffff:192.168.1.10",
                      "10.0.0.1", "1.5", "0.10", "1", "20", "100", "255", "5", "443", "12:34:56", "note",
-                     " : ", " :: ", ":", "::", " ", " ", "\u{A0}", "\u{202F}", ", ", ".", ". ", "..", "x."]
+                     " : ", " :: ", ":", "::", " ", " ", "\u{A0}", "\u{202F}",
+                     "\u{2009}", "\u{2007}", "\t", ", ", ".", ". ", "..", "x."]
         var state: UInt64 = 0x727
         func next(_ n: Int) -> Int {
             state ^= state << 13; state ^= state >> 7; state ^= state << 17
@@ -225,5 +269,117 @@ final class SpacedQuadDifferentialTests: XCTestCase {
         XCTAssertEqual(losses, 0)
         XCTAssertGreaterThan(lines, 10_000, "the corpus went missing")
         XCTAssertGreaterThan(widened, 500, "too few lines where the live rules changed anything: the run proves nothing")
+    }
+
+    /// CHE-845: any horizontal space (thin, figure, hair, em, tab and the rest of ICU `\h`) between the octets of a
+    /// spaced-digit IPv4 is read as a separator, individually and mixed. Sentence periods,
+    /// preceding dots and IPv6 colon adjacency on both sides stay read; first-octet zero, four
+    /// single digits, dotted numbers and a newline stay out.
+    func testSpacedIPv4WithThinFigureSpaceAndTabIsRedacted() {
+        let live = Redactor()
+        func r(_ s: String) -> String { live.redact(s).text }
+        let parts = ["10", "0", "0", "1"]
+        func quad(_ seps: [String]) -> String {
+            var s = parts[0]
+            for (i, sep) in seps.enumerated() { s += sep + parts[i + 1] }
+            return s
+        }
+        func checkQuad(_ q: String, _ label: String) {
+            for (input, want) in [
+                ("host \(q) up", "host [IPV4] up"),
+                ("\(q).", "[IPV4]."),
+                (".\(q)", ".[IPV4]"),
+                ("\(q) : fe80::1", "[IPV6]"),
+                ("\(q):fe80::1", "[IPV6]"),
+                ("fe80::1 : \(q)", "[IPV6]"),
+                ("host \(q)\nnext", "host [IPV4]\nnext"),
+            ] {
+                XCTAssertEqual(r(input), want, "\(label): \(input.debugDescription)")
+            }
+        }
+        func checkExclusions(_ sep1: String, _ sep2: String, _ sep3: String, _ label: String) {
+            let q = "10\(sep1)0\(sep2)0\(sep3)1"
+            for s in [
+                "viewBox=\"0\(sep1)0\(sep2)24\(sep3)24\"",
+                "0\(sep1)192\(sep2)168\(sep3)1",
+                "00\(sep1)192\(sep2)168\(sep3)1",
+                "1\(sep1)2\(sep2)3\(sep3)4",
+                "\(q).5",
+                "1.\(q)",
+                "10\u{2009}0\u{2007}0\n1",
+                "10\u{2009}0\u{2007}0\t\n1",
+            ] {
+                XCTAssertEqual(r(s), s, "\(label): \(s.debugDescription)")
+            }
+        }
+        for (sep, label) in [("\u{2009}", "thin space"), ("\u{2007}", "figure space"), ("\t", "tab"),
+                             ("\u{200A}", "hair space"), ("\u{2008}", "punctuation space"), ("\u{2002}", "en space"),
+                             ("\u{2003}", "em space"), ("\u{205F}", "medium mathematical space"),
+                             ("\u{3000}", "ideographic space"), ("\u{1680}", "ogham space mark")] {
+            checkQuad(quad([sep, sep, sep]), label)
+            checkExclusions(sep, sep, sep, label)
+        }
+        // Decided, not incidental: a tab-separated row of four numbers reads as an address.
+        XCTAssertEqual(r("12\t30\t45\t200"), "[IPV4]", "tab-separated quad")
+        let mixedList: [[String]] = [
+            ["\u{2009}", "\u{2007}", "\t"],
+            ["\t", "\u{2009}", "\u{2007}"],
+            ["\u{2007}", "\t", "\u{2009}"],
+            ["\u{2009}", "\u{00A0}", "\u{202F}"],
+            [" ", "\u{2007}", "\t"],
+            ["\u{2009}", " ", "\u{202F}"],
+            ["\u{200A}", "\u{3000}", "\u{2008}"],
+        ]
+        for seps in mixedList {
+            checkQuad(quad(seps), "mixed \(seps.map(\.debugDescription).joined(separator: " "))")
+            checkExclusions(seps[0], seps[1], seps[2], "mixed exclusions")
+        }
+    }
+
+    /// CHE-845: seeded differential against frozen 656093e. The frozen oracle holds that
+    /// commit's three spaced IPv4 patterns and its open-quad IPv6 late matcher. Over golden
+    /// lines, the generated grid and seeded mixed/five-number lines, live must hide at least
+    /// what frozen hid (zero losses) and mask some line frozen showed.
+    func testNothingHidesLessThanFrozen656093e() throws {
+        let frozen = Redactor(rules: Self.frozen656Rules), live = Redactor()
+        let token = try NSRegularExpression(pattern: #"\[[A-Z0-9_]+\]"#)
+        let frozenPatterns = [Self.frozen656SpacedQuad, Self.frozen656DotEdgeSpacedQuad, Self.frozen656OpenSpacedQuad]
+        XCTAssertEqual(Self.frozen656Rules.filter { $0.name == "IPV4" && frozenPatterns.contains($0.pattern) }.count, 3)
+        XCTAssertEqual(Self.frozen656Rules.filter { $0.lateMatcher != nil && $0.name == "IPV6" }.count, 1)
+        // The frozen oracle still masks 656093e's shapes and leaves the new separators clear.
+        for (input, want) in [
+            ("10 0 0 1.", "[IPV4]."),
+            (".10 0 0 1 : fe80::1", ".[IPV6]"),
+            ("10\u{00A0}0\u{00A0}0\u{00A0}1", "[IPV4]"),
+            ("10\u{2009}0\u{2009}0\u{2009}1", "10\u{2009}0\u{2009}0\u{2009}1"),
+            ("10\u{2007}0\u{2007}0\u{2007}1", "10\u{2007}0\u{2007}0\u{2007}1"),
+            ("10\t0\t0\t1", "10\t0\t0\t1"),
+        ] {
+            XCTAssertEqual(frozen.redact(input).text, want, input.debugDescription)
+        }
+        XCTAssertEqual(live.redact("10\u{2009}0\u{2009}0\u{2009}1").text, "[IPV4]")
+        // A final wider pass keeps the frozen open reading's last number masked in a run.
+        XCTAssertEqual(live.redact("10\u{2009}11\u{00A0}22\u{00A0}33\u{00A0}44").text, "10\u{2009}[IPV4]")
+        let generated = Self.generatedLines() + Self.seededLines(5000), golden = try Self.goldenLines()
+        var lines = 0, skipped = 0, sentinelSkipped = 0, widened = 0, losses = 0
+        for s in golden + generated {
+            if token.firstMatch(in: s, range: NSRange(location: 0, length: (s as NSString).length)) != nil {
+                skipped += 1; continue
+            }
+            if Self.holdsSentinel(s) { sentinelSkipped += 1; continue }
+            lines += 1
+            let a = frozen.redact(s).text, b = live.redact(s).text
+            if a != b { widened += 1 }
+            if try !Self.hidesAtLeast(b, a, token: token) {
+                losses += 1
+                if losses <= 10 {
+                    XCTFail("the live output shows text frozen 656093e hid\n in:     \(s.debugDescription)\n frozen: \(a.debugDescription)\n live:   \(b.debugDescription)")
+                }
+            }
+        }
+        print("frozen 656093e spaced quad differential: \(lines) lines (\(golden.count) golden, \(generated.count) generated), \(skipped) skipped for a token shape, \(sentinelSkipped) skipped for the sentinel, \(widened) widened, \(losses) losses")
+        XCTAssertEqual(losses, 0)
+        XCTAssertGreaterThan(lines, 10_000, "the corpus went missing")
+        XCTAssertGreaterThan(widened, 0, "no line widened over frozen 656093e: the run proves nothing")
     }
 }
