@@ -19,10 +19,10 @@ import {
   invokeNotice, notSentNotice, notSentText, stripAttachmentPaths, PENDING_EXIT, PENDING_MARK, pendingNotice, PERL, readingStatus, RUN_CAP_S,
   SETSID_EXEC, WRAPPER_TIMEOUT_MS,
   alignmentOf, blocksOf, columnsOf, decodeHead, imageSize, LAYOUT_MAX_BLOCKS, layoutBlock, MODE_FILE,
-  attachmentLines, autoloadNote, AUTOLOAD_NOTE_START, DEFAULT_LEVEL, FAIL_CLOSED_LEVEL, LEVEL_FILE, levelName, MASK_TIMEOUT_MS, maskedLine, parseLevel, runAs,
+  attachmentLines, DEFAULT_LEVEL, FAIL_CLOSED_LEVEL, LEVEL_FILE, levelName, parseLevel, runAs,
   stripAllowMarker, hasAllowMarker, T3_ATTACHMENTS, UNLOCK_FILE, UNLOCK_WINDOW_MS, withheldLine, withheldNotice,
-  resetBinaryCache, resetFirstNote, noTextLine, COMMAND_HELD, MASKED_VIA_ARGS, NO_LEDGER_ARGS, neutralise, labelOf, resetWarmClock, FIRST_PASTE_NOTE, savedLine, savingsLine, REPEAT_LINE_REQUEST, VIA_ARGS, EX_USAGE,
-  shortLine, shortMaskedLine, SHORT_FIRST_NOTE, parseNotice, NOTICE_FILE, NOTICE_SEEN_DIR, stripPixelsMarker, warmIfStale, WARM_EVERY_MS, warmUp, WARM_UP_PNG_B64, WARM_UP_TIMEOUT_MS,
+  resetBinaryCache, resetFirstNote, noTextLine, COMMAND_HELD, NO_LEDGER_ARGS, neutralise, labelOf, resetWarmClock, FIRST_PASTE_NOTE, savedLine, savingsLine, REPEAT_LINE_REQUEST, VIA_ARGS, EX_USAGE,
+  shortLine, SHORT_FIRST_NOTE, parseNotice, NOTICE_FILE, NOTICE_SEEN_DIR, stripPixelsMarker, warmIfStale, WARM_EVERY_MS, warmUp, WARM_UP_PNG_B64, WARM_UP_TIMEOUT_MS,
 } from '../hooks/core'
 import type { Deps } from '../hooks/core'
 
@@ -94,15 +94,13 @@ const WRAPPED_AT = 12
 type HostOpts = {
   mode?: string | 'none'
   sips?: string
-  /** `cheapshot mask`: 'fail' exits 1; otherwise it prints a masked path for the file. */
-  mask?: 'ok' | 'fail'
   /** Regular files under the fake T3 attachments folder. */
   t3?: readonly string[]
   /** The unlock file: its epoch ms and its `stat -f '%Lp %HT'` answer; absent = no file. */
   unlock?: { at: string; stat?: string }
 }
 
-/** Where the fake `cheapshot mask` writes, and the masked path it prints for `file`. */
+/** Where a fake `cheapshot mask` would write. Nothing should run it: level 01 makes no masked copy. */
 const MASKED_DIR = '/var/folders/xx/T/cheapshot-masked'
 const maskedOf = (file: string) => `${MASKED_DIR}/${file.slice(file.lastIndexOf('/') + 1).replace(/\.[a-z]+$/, '')}-masked.png`
 const T3_DIR = `/Users/test/${'.t3/userdata/attachments'}`
@@ -126,7 +124,6 @@ function fakeRun(log: string[][], cheapshot: FakeCheapshot, host: HostOpts = {})
     const cmd = argv[0]
     const last = String(argv.at(-1))
     if (cmd === BIN && argv[1] === 'mask') {
-      if (host.mask === 'fail') return { ...ok('', 1), stderr: 'cheapshot: mask failed\n' }
       return ok(`masked: ${maskedOf(last)}\nboxes: 1 (1 redacted, 0 low-confidence)\ncheapshot: allowed the masked copy for 5 minutes; Read the path above.\n`)
     }
     if (cmd === '/bin/test' && last.startsWith(T3_DIR)) {
@@ -805,17 +802,11 @@ describe('core', () => {
     expect(h.submits[0]!.text).not.toMatch(/word for word: .*#pixels/)
   })
 
-  test('level 01 with a masked copy to Read: no savings line (the model pays the image tokens too)', async () => {
+  test('level 01: no masked copy, so the ask-first note and the savings line, as at 02', async () => {
     const h = harness(argv => ok(cheapshotJson(filesOf(argv))), { text: 'ok' }, { mode: 'none' })
     await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
-    expect(h.submits[0]?.text).toContain(AUTOLOAD_NOTE_START)
-    expect(h.submits[0]?.text).not.toContain(REPEAT_LINE_REQUEST)
-  })
-
-  test('level 01, mask fails: ask-first note, and the savings line is asked for', async () => {
-    const h = harness(argv => ok(cheapshotJson(filesOf(argv))), { text: 'ok' }, { mode: 'none', mask: 'fail' })
-    await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
     expect(h.submits[0]!.text.endsWith(ASK_FIRST_NOTE + '\n\n' + REPEAT_LINE_REQUEST + savingsLine(1365, 12))).toBe(true)
+    expect(h.runs.some(a => a[0] === BIN && a[1] === 'mask')).toBe(false)
   })
 
   test('no savings line when no image read as text', async () => {
@@ -1183,13 +1174,13 @@ describe('nov62', () => {
 
   test('T3 attachment lines are used only from an SDK host, not from a peer or notice (hasNoBox is wider)', async () => {
     const t3File = `${T3_DIR}/abc-123.png`
-    const h = harness(argv => ok(cheapshotJson(argv.filter(a => a.startsWith(TMP)), REDACTED_SHOT)), { text: 'ok' }, { mode: 'none', t3: [t3File] })
+    const h = harness(() => STILL_RUNNING, { text: 'ok' }, { mode: 'none', t3: [t3File] })
     await createHandler(h.deps)(
       submitted({ text: `x\n[Attached image "shot.png" is saved at: ${t3File}]`, origin: { kind: 'unclassified' }, attachments: [IMAGE] }),
       bottom().next,
     )
-    const masks = h.runs.filter(a => a[0] === BIN && a[1] === 'mask')
-    expect(masks.map(a => a.at(-1))).not.toContain(t3File)
+    expect(h.submits[0]?.text).not.toContain(t3File)
+    expect(h.submits[0]?.text).toContain(pendingNotice('Image #1 (shot.png)'))
   })
 
   // A non-person prompt is read, but its text drives nothing of the person's.
@@ -1355,64 +1346,48 @@ describe('levels', () => {
     expect(h.runs.some(a => a.includes('cheapshot-paste-keep'))).toBe(false)
   })
 
-  test('01 (no file, the default), terminal: the mod masks the temp file itself; autoload note, no kept copy', async () => {
+  test('01 (no file, the default): OCR text and the ask-first note; no masked copy, nothing kept', async () => {
+    // The cheapshot plugin's Read hook (0.2.0, CHE-836) opens a masked copy only with a #pixels
+    // ticket, and a mask a hook runs writes none, so 01 offers no copy: the Read would be denied.
     const h = lvl('none')
     const b = bottom()
     const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), b.next)
     expect(b.entered).toHaveLength(0) // the raw pixels never went on
-    // mask ran under the lock, with the rules file, on the working temp file (no T3 path here)
-    expect(masks(h)).toEqual([[BIN, 'mask', '--rules', '/Users/test/.config/cheapshot/redaction-rules.json', '--', `${TMP}/image-1.png`]])
-    expect(h.runs.find(a => a[0] === LOCKF && a.includes('mask'))?.slice(0, 6)).toEqual([LOCKF, '-k', '-s', '-t', '8', LOCK])
-    expect(text(h)).toBe('why does this fail?\n\n' + OCR_BLOCK + '\n\n' +
-      autoloadNote([{ label: 'Image #1 (shot.png)', path: maskedOf(`${TMP}/image-1.png`) }]))
-    // no raw copy kept anywhere, and the temp folder is still removed
+    expect(masks(h)).toHaveLength(0)
+    expect(text(h)).toBe('why does this fail?\n\n' + OCR_BLOCK + '\n\n' + ASK_FIRST_NOTE)
+    expect(text(h)).not.toContain('masked')
     expect(h.runs.some(a => a.includes('cheapshot-paste-keep'))).toBe(false)
     expect(h.runs.at(-1)).toEqual(['/bin/rm', '-rf', '--', TMP])
-    expect(r.drop).toBe(maskedLine(1, 12 + Math.ceil((text(h).length - text(h).lastIndexOf(AUTOLOAD_NOTE_START)) / 4), 1365, 1, 1))
-    expect(r.drop).toContain('masked from a temp copy: no T3 attachment path')
+    expect(r.drop).toContain('tokens saved')
   })
 
-  test('01 autoload note, word for word: one Read, nothing to run', () => {
-    expect(autoloadNote([{ label: 'Image #1 (shot.png)', path: '/m/a.png' }])).toBe(
-      '[cheapshot: a masked copy is ready (the image itself was not sent). Read it now, before you answer: Image #1: /m/a.png. ' +
-        'Secret and low-confidence lines are blacked out, metadata stripped; each copy is allowed for one Read within 5 minutes. ' +
-        'Do not open any other copy of the image and do not run cheapshot allow or cheapshot mask. The raw image needs the user (they resend with #pixels).]',
-    )
-    expect(autoloadNote([{ label: 'Image #1', path: '/a' }, { label: 'Image #2', path: '/b' }])).toContain(
-      'a masked copy of each image is ready (the image itself was not sent). Read each now, before you answer: Image #1: /a; Image #2: /b.',
-    )
-  })
-
-  test('01 in T3: mask runs on T3\'s own attachment file (parsed before the line is stripped); no temp note', async () => {
+  test('01 in T3: T3\'s attachment line is stripped and nothing runs on T3\'s file', async () => {
     const h = lvl('none', { t3: [T3_FILE] })
-    const r = await createHandler(h.deps)(
+    await createHandler(h.deps)(
       submitted({ text: `what is this?\n\n${T3_LINE}`, origin: { kind: 'sdk' }, attachments: [IMAGE] }),
       bottom().next,
     )
-    expect(masks(h).map(a => a.at(-1))).toEqual([T3_FILE])
-    expect(h.runs).toContainEqual(['/bin/test', '-L', T3_FILE])
-    expect(h.runs).toContainEqual(['/bin/test', '-f', T3_FILE])
+    expect(masks(h)).toHaveLength(0)
+    expect(h.runs.some(a => a[0] === BIN && a.includes(T3_FILE))).toBe(false)
     expect(text(h)).not.toContain('saved at')
     expect(text(h)).not.toContain(T3_FILE)
-    expect(text(h)).toContain(autoloadNote([{ label: 'Image #1 (shot.png)', path: maskedOf(T3_FILE) }]))
-    expect(r.drop).not.toContain('temp copy')
-    expect(h.runs.some(a => a.includes('cheapshot-paste-keep'))).toBe(false)
+    expect(text(h)).toBe('what is this?\n\n' + OCR_BLOCK + '\n\n' + ASK_FIRST_NOTE)
   })
 
-  test('01 in T3: a path outside the attachments folder, a missing file or a link is not used; temp fallback', async () => {
+  test('01 in T3, cold: a path outside the attachments folder, a missing file or a link is not named', async () => {
     for (const path of ['/etc/passwd.png', `${T3_DIR}/../x.png`, `${T3_DIR}/missing.png`]) {
-      const h = lvl('none', { t3: [T3_FILE] })
+      const h = harness(() => STILL_RUNNING, { text: 'ok' }, { mode: 'none', t3: [T3_FILE] })
       await createHandler(h.deps)(
         submitted({ text: `x\n[Attached image "shot.png" is saved at: ${path}]`, origin: { kind: 'sdk' }, attachments: [IMAGE] }),
         bottom().next,
       )
-      expect(masks(h).map(a => a.at(-1))).toEqual([`${TMP}/image-1.png`])
+      expect(text(h)).toBe('x\n\n' + pendingNotice('Image #1 (shot.png)'))
     }
   })
 
-  test('01 in T3, two images: matched by file name, else by order', async () => {
+  test('01 in T3, cold, two images: matched by file name, else by order', async () => {
     const other = `${T3_DIR}/def-456.png`
-    const h = lvl('none', { t3: [T3_FILE, other] })
+    const h = harness(() => STILL_RUNNING, { text: 'ok' }, { mode: 'none', t3: [T3_FILE, other] })
     await createHandler(h.deps)(
       submitted({
         text: `two\n[Attached image "b.png" is saved at: ${other}]\n[Attached image "shot.png" is saved at: ${T3_FILE}]`,
@@ -1421,27 +1396,8 @@ describe('levels', () => {
       }),
       bottom().next,
     )
-    expect(masks(h).map(a => a.at(-1))).toEqual([T3_FILE, other])
-    expect(text(h)).toContain(`Image #1: ${maskedOf(T3_FILE)}; Image #2: ${maskedOf(other)}`)
-  })
-
-  test('01, mask fails: the paste still goes on as text, with the ask-first note and the saved line', async () => {
-    const h = lvl('none', { mask: 'fail' })
-    const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
-    expect(text(h)).toBe('why does this fail?\n\n' + OCR_BLOCK + '\n\n' + ASK_FIRST_NOTE)
-    expect(r.drop).toContain('tokens saved')
-  })
-
-  test('01, the mask run gets its own timeout', async () => {
-    const h = lvl('none')
-    const seen: (number | undefined)[] = []
-    const run = h.deps.run
-    h.deps.run = async (argv, init) => {
-      if (argv[0] === LOCKF && argv.includes('mask')) seen.push(init?.timeoutMs)
-      return run(argv, init)
-    }
-    await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
-    expect(seen).toEqual([MASK_TIMEOUT_MS])
+    expect(text(h)).toContain(invokeNotice('Image #1 (shot.png)', T3_FILE))
+    expect(text(h)).toContain(invokeNotice('Image #2 (b.png)', other))
   })
 
   test('01, screenshot empty twice: nothing masked, ask-first as before', async () => {
@@ -1488,8 +1444,9 @@ describe('levels', () => {
 
   test('`normal` is 01', async () => {
     const h = lvl('normal')
-    await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
-    expect(text(h)).toContain(AUTOLOAD_NOTE_START)
+    resetFirstNote()
+    const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(r.drop).toContain(`${FIRST_PASTE_NOTE} (level 01)`)
   })
 
   test('#pixels is the same at 00, 01 and 02: the raw image, that prompt only, nothing run on it', async () => {
@@ -1511,13 +1468,12 @@ describe('levels', () => {
     expect(r.drop).toContain(`${FIRST_PASTE_NOTE} (level 01)`)
   })
 
-  test('01, terminal: the temp file mask read is removed in the same paste; nothing else is kept', async () => {
+  test('01, terminal: the one temp folder is removed in the same paste; nothing else is kept', async () => {
     const h = lvl('none')
     await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
-    const maskAt = h.runs.findIndex(a => a[0] === BIN && a[1] === 'mask')
     const rmAt = h.runs.findIndex(a => a[0] === '/bin/rm' && a[3] === TMP)
-    expect(maskAt).toBeGreaterThan(-1)
-    expect(rmAt).toBeGreaterThan(maskAt)
+    expect(rmAt).toBeGreaterThan(-1)
+    expect(masks(h)).toHaveLength(0)
     expect(h.runs.filter(a => a[0] === '/usr/bin/mktemp')).toHaveLength(1)
     expect(h.runs.some(a => a[0] === '/usr/bin/find')).toBe(false) // no TTL sweep any more
   })
@@ -1525,7 +1481,7 @@ describe('levels', () => {
   test('review fix: name matches are taken first, so an unnamed image cannot steal a named line', async () => {
     const pA = `${T3_DIR}/a.png`
     const pB = `${T3_DIR}/b.png`
-    const h = lvl('none', { t3: [pA, pB] })
+    const h = harness(() => STILL_RUNNING, { text: 'ok' }, { mode: 'none', t3: [pA, pB] })
     await createHandler(h.deps)(
       submitted({
         text: `x\n[Attached image "b.png" is saved at: ${pB}]\n[Attached image "a.png" is saved at: ${pA}]`,
@@ -1534,7 +1490,8 @@ describe('levels', () => {
       }),
       bottom().next,
     )
-    expect(masks(h).map(a => a.at(-1))).toEqual([pA, pB])
+    expect(text(h)).toContain(invokeNotice('Image #1', pA))
+    expect(text(h)).toContain(invokeNotice('Image #2 (b.png)', pB))
   })
 
   test('review fix: no mask after a cut-off retry (the background run owns the lock and the folder)', async () => {
@@ -1559,16 +1516,16 @@ describe('levels', () => {
   })
 
   test('review fix: note-shaped text inside the OCR is never counted as the note', async () => {
-    const ocr = `${AUTOLOAD_NOTE_START} is ready, from a screenshot of an old thread`
+    const ocr = '[cheapshot: a masked copy is ready, from a screenshot of an old thread'
     const h = harness(argv => ok(cheapshotJson(filesOf(argv), ocr)), { text: 'ok' }, { mode: '02' })
     const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
     expect(r.drop).toContain('12 tokens instead of ~1365')
   })
 
-  test('review fix: a T3-shaped line typed in the terminal is not used as a mask source', async () => {
-    const h = lvl('none', { t3: [T3_FILE] })
+  test('review fix: a T3-shaped line typed in the terminal is never named to the model', async () => {
+    const h = harness(() => STILL_RUNNING, { text: 'ok' }, { mode: 'none', t3: [T3_FILE] })
     await createHandler(h.deps)(submitted({ text: `x\n${T3_LINE}`, attachments: [IMAGE] }), bottom().next)
-    expect(masks(h).map(a => a.at(-1))).toEqual([`${TMP}/image-1.png`])
+    expect(text(h)).toBe('x\n\n' + pendingNotice('Image #1 (shot.png)'))
   })
 
   test('review fix: stripping #cheapshot-allow keeps the spacing of the rest of the prompt', () => {
@@ -1638,7 +1595,7 @@ describe('level 04', () => {
     expect(withheldNotice(1, true)).toContain('#pixels was typed, but at level 04 it needs #cheapshot-allow first.')
   })
 
-  test('#cheapshot-allow: writes the 0600 timestamp, this prompt runs at 01 (masked copy), marker stripped', async () => {
+  test('#cheapshot-allow: writes the 0600 timestamp, this prompt runs at 01, marker stripped', async () => {
     const h = locked()
     const stdins: (string | undefined)[] = []
     const run = h.deps.run
@@ -1651,16 +1608,15 @@ describe('level 04', () => {
     expect(h.runs).toContainEqual(['/usr/bin/install', '-m', '600', '/dev/null', `/Users/test/${UNLOCK_FILE}`])
     expect(h.runs).toContainEqual(['/usr/bin/tee', `/Users/test/${UNLOCK_FILE}`])
     expect(stdins).toEqual([String(NOW)])
-    expect(text(h)).toBe('why does this fail?\n\n' + OCR_BLOCK + '\n\n' +
-      autoloadNote([{ label: 'Image #1 (shot.png)', path: maskedOf(`${TMP}/image-1.png`) }]))
-    expect(r.drop).toContain('masked copy ready')
+    expect(text(h)).toBe('why does this fail?\n\n' + OCR_BLOCK + '\n\n' + ASK_FIRST_NOTE)
+    expect(r.drop).toContain('tokens saved')
     expect(h.toasts).toContain('cheapshot: level 04 unlocked for 2 minutes')
   })
 
   test('inside the window (1 min ago): attachments go through at 01; at 2 min it has expired', async () => {
     const open = locked({ unlock: { at: String(NOW - 60_000) } })
     await createHandler(open.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
-    expect(text(open)).toContain(AUTOLOAD_NOTE_START)
+    expect(text(open)).toBe('why does this fail?\n\n' + OCR_BLOCK + '\n\n' + ASK_FIRST_NOTE)
     expect(UNLOCK_WINDOW_MS).toBe(120_000)
     for (const at of [NOW - UNLOCK_WINDOW_MS, NOW - UNLOCK_WINDOW_MS - 1, NOW + 1_000]) {
       const h = locked({ unlock: { at: String(at) } })
@@ -1669,7 +1625,7 @@ describe('level 04', () => {
     }
     const edge = locked({ unlock: { at: String(NOW - UNLOCK_WINDOW_MS + 1) } })
     await createHandler(edge.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
-    expect(text(edge)).toContain(AUTOLOAD_NOTE_START)
+    expect(text(edge)).toBe('why does this fail?\n\n' + OCR_BLOCK + '\n\n' + ASK_FIRST_NOTE)
   })
 
   test('an unlock file that is not a 0600 regular file, or not a number, stays locked', async () => {
@@ -1803,14 +1759,12 @@ describe('layout', () => {
     expect(layoutBlock('Image #1', { width: 400, height: 100 }, [{ ...lines[0]!, text: 'token [AWS_KEY]' }], 'token [AWS_KEY]')).toContain('"token [AWS_KEY]"')
   })
 
-  test('the drop line counts the layout block and the autoload note in the text tokens', async () => {
+  test('the drop line counts the layout block in the text tokens', async () => {
     const h = harness(argv => ok(linesJson(filesOf(argv))), { text: 'ok' }, { mode: 'none' })
     h.deps.readMedia = async () => ({ type: 'image', mediaType: 'image/png', base64: PNG_1200x600, size: 33 })
     const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
-    const text = bodyOf(h.submits[0]!.text)
-    const note = text.slice(text.lastIndexOf(AUTOLOAD_NOTE_START))
-    const tokens = 12 + Math.ceil((SHIFTED_LAYOUT.length + note.length) / 4)
-    expect(r.drop).toContain(`cheapshot read 1 image on device: ${tokens} text tokens, plus ~960 image tokens when the model opens the masked copy`)
+    const tokens = 12 + Math.ceil(SHIFTED_LAYOUT.length / 4)
+    expect(r.drop).toContain(`cheapshot read 1 image as text: ${tokens} tokens instead of ~960`)
   })
 
   test('long snippets are cut; no usable boxes means no block', () => {
@@ -1827,7 +1781,7 @@ describe('layout', () => {
       const text = bodyOf(h.submits[0]?.text ?? '')
       expect(text).toContain('[end of Image #1]\n' + SHIFTED_LAYOUT)
       expect(h.runs.some(a => a[0] === '/usr/bin/sips')).toBe(false)
-      expect(text.endsWith(mode === 'none' ? 'the user (they resend with #pixels).]' : ASK_FIRST_NOTE)).toBe(true)
+      expect(text.endsWith(ASK_FIRST_NOTE)).toBe(true)
     })
   }
 
@@ -1888,7 +1842,7 @@ describe('notice', () => {
     expect(shortLine(1, 900, 400, 0)).toBe('cheapshot +125% (400→900 tok), 0 secrets')
     expect(shortLine(1, 12, 0, 1)).toBe('cheapshot 12 tok of text, 1 secret redacted')
     // A large real paste: 9 images, ~100k image tokens, 99 redactions, still within 60.
-    for (const l of [shortLine(9, 9999, 99999, 99), shortMaskedLine(9, 9999, 99999, 99)]) expect(l.length).toBeLessThanOrEqual(60)
+    for (const l of [shortLine(9, 9999, 99999, 99)]) expect(l.length).toBeLessThanOrEqual(60)
   })
 
   test('parseNotice: short, full, off; anything else is undefined', () => {
@@ -1979,7 +1933,7 @@ describe('notice', () => {
     expect(texts[0]).not.toContain(SHORT_FIRST_NOTE)
   })
 
-  test('short masked line (level 01, T3 file): fits in 60 characters', async () => {
+  test('short line at level 01 (T3 file): savings first, no masked copy, fits in 60 characters', async () => {
     const t3File = `${T3_DIR}/shot.png`
     const h = harness(argv => ok(cheapshotJson(argv.slice(2))), { text: 'ok' }, { mode: 'none', t3: [t3File] })
     h.deps.noticeEnv = async () => 'short'
@@ -1988,7 +1942,8 @@ describe('notice', () => {
       submitted({ text: `why?\n[Attached image "shot.png" is saved at: ${t3File}]`, attachments: [IMAGE], origin: { kind: 'sdk' } as never }),
       bottom().next,
     )
-    expect(r.drop!.startsWith('cheapshot masked copy, ')).toBe(true)
+    expect(r.drop!.startsWith('cheapshot -')).toBe(true)
+    expect(r.drop).not.toContain('masked')
     expect(r.drop!.length).toBeLessThanOrEqual(60)
   })
 })
@@ -2114,16 +2069,13 @@ describe('review fixes', () => {
     }
   })
 
-  test('Q2: level 01 tags its run prompt_hook; an older binary that refuses it gets one run without', async () => {
-    expect(MASKED_VIA_ARGS).toEqual(['--via', 'prompt_hook'])
-    const h = harness(argv => ok(cheapshotJson(filesOf(argv))), { text: 'ok' }, { mode: 'none' })
-    await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
-    const ocrRuns = h.runs.filter(a => a[0] === BIN && a[1] === '--json')
-    expect(ocrRuns[0]?.slice(2, 4)).toEqual(['--via', 'prompt_hook'])
-    for (const mode of ['00', 'hardened']) {
+  test('every level tags its first run auto_ocr (01 offers no masked copy); an older binary that refuses it gets one run without', async () => {
+    expect(VIA_ARGS).toEqual(['--via', 'auto_ocr'])
+    for (const mode of ['none', '00', 'hardened']) {
       const o = harness(argv => ok(cheapshotJson(filesOf(argv))), { text: 'ok' }, { mode })
       await createHandler(o.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
       expect(o.runs.find(a => a[0] === BIN && a[1] === '--json')?.slice(2, 4)).toEqual(['--via', 'auto_ocr'])
+      expect(o.runs.some(a => a.includes('prompt_hook'))).toBe(false)
     }
     const seen: string[][] = []
     const old = harness(argv => {
@@ -2132,10 +2084,10 @@ describe('review fixes', () => {
     }, { text: 'ok' }, { mode: 'none' })
     const b = bottom()
     await createHandler(old.deps)(submitted({ attachments: [IMAGE] }), b.next)
-    expect(seen[0]).toContain('prompt_hook')
+    expect(seen[0]).toContain('auto_ocr')
     expect(seen[1]).not.toContain('--via')
     expect(b.entered).toHaveLength(0)
-    expect(old.submits[0]?.text).toContain(AUTOLOAD_NOTE_START)
+    expect(bodyOf(old.submits[0]?.text ?? '').endsWith(ASK_FIRST_NOTE)).toBe(true)
   })
 
   test('cheapshot output that says it did not redact: held back, never sent', async () => {

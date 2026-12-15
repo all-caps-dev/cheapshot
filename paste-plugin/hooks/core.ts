@@ -16,11 +16,11 @@
 // Five levels, set by ~/.config/cheapshot/paste-mode
 // (LEVEL_FILE), numbered by rising paranoia (LEVELS below):
 //   00 off: redacted OCR text and the layout block, no closing note at all.
-//   01 normal (no file, the default): the same, and the mod runs `cheapshot
-//      mask` itself, on T3's own attachment file when the prompt names one, so
-//      a masked copy is ready and the closing note tells the model to Read it
-//      first (autoloadNote). No raw copy is kept. A hook cannot attach pixels
-//      to the prompt (README "Why not real autoload"), so one Read remains.
+//   01 normal (no file, the default): the same, with the ask-first note.
+//      It makes no masked copy: the cheapshot plugin's Read hook (0.2.0,
+//      CHE-836) opens a masked copy only with a #pixels ticket, and a mask
+//      run by a hook writes none, so that Read would be denied. 01 differs
+//      from 02 only in the photo, document and cold-paste cases below.
 //   02 hardened: OCR text and layout only; no image and no path (ASK_FIRST_NOTE).
 //   03 reserved, not built yet: runs as 02.
 //   04 lockdown: every attachment the mod sees is withheld, no pixels and no
@@ -108,17 +108,14 @@ export const EX_USAGE = 2
 /**
  * Every first OCR run for a paste tags its ledger line with how it was asked for. `auto_ocr` is
  * the tag for a prompt hook whose image never went to the model, so `cheapshot --ledger` counts
- * the line as a real saving. At level 01 the model is offered a masked copy to Read, so it pays
- * image tokens too: that run is tagged `prompt_hook` (MASKED_VIA_ARGS), which the ledger
- * reports apart, not as a real saving. A binary that refuses the value with a usage error is
+ * the line as a real saving. Every level uses it: no level offers the model a masked copy (see
+ * the level list above). A binary that refuses the value with a usage error is
  * asked once more without the tag, and the line is written untagged (counted as real).
  * The warm-up and the empty-read retry write no line (`--no-ledger`): the first run already
  * counted that image. Not covered: when every image in a paste is a photo and goes as pixels
  * (00 and 01), the first run's line still counts a saving that did not happen.
  */
 export const VIA_ARGS = ['--via', 'auto_ocr'] as const
-/** Level 01's tag: the model may Read a masked copy, so the ledger does not count it as real. */
-export const MASKED_VIA_ARGS = ['--via', 'prompt_hook'] as const
 /** The empty-read retry: no ledger line, as the first run already wrote one. */
 export const NO_LEDGER_ARGS = ['--no-ledger'] as const
 
@@ -299,10 +296,6 @@ export type OcrImage = {
    * cheapshot_ocr tool. Unset when there is none: pendingNotice (resend).
    */
   keptPath?: string
-  /** Level 01: the masked copy `cheapshot mask` wrote (autoloadNote). */
-  maskedPath?: string
-  /** Level 01: the mask ran on the mod's temp file because no T3 attachment path was found. */
-  maskedFromTemp?: boolean
   /** The layout block from the OCR line boxes (layoutBlock), when there were lines and a size. */
   layout?: string
 }
@@ -411,13 +404,6 @@ export function shortLine(n: number, textTokens: number, imageTokens: number, re
   const diff = imageTokens - textTokens
   const pct = Math.floor((Math.abs(diff) * 100) / imageTokens)
   return `cheapshot ${diff >= 0 ? '-' : '+'}${pct}% (${imageTokens}→${textTokens} tok${many}), ${secretsShort(redactions)}`
-}
-
-/** Level 01's short line: text tokens now, plus the image tokens the model pays when it opens the copy. */
-export function shortMaskedLine(n: number, textTokens: number, imageTokens: number, redactions: number): string {
-  const what = n === 1 ? 'masked copy' : `${n} masked`
-  const cost = imageTokens > 0 ? `${textTokens}+~${imageTokens} tok` : `${textTokens} tok`
-  return `cheapshot ${what}, ${secretsShort(redactions)}, ${cost}`
 }
 
 /**
@@ -591,22 +577,6 @@ function tools(deps: Pick<Deps, 'run' | 'getHome' | 'now'>) {
   }
 
   /**
-   * Level 01: `cheapshot mask` on one image, under the same lock as every
-   * other run. Returns the masked copy's path from the "masked: " line, or
-   * undefined on any failure (the paste then goes on with ASK_FIRST_NOTE).
-   * mask writes the copy to $TMPDIR/cheapshot-masked/ (0700) as a re-encoded
-   * PNG with no metadata, and a one-shot allow entry bound to its SHA-256.
-   */
-  async function maskImage(bin: string, rules: readonly string[], lock: string, file: string): Promise<string | undefined> {
-    const r = await deps
-      .run([LOCKF, '-k', '-s', '-t', String(MASK_LOCK_WAIT_S), lock, bin, 'mask', ...rules, '--', file], { timeoutMs: MASK_TIMEOUT_MS })
-      .catch(() => undefined)
-    if (r?.exitCode !== 0) return undefined
-    const m = /^masked: (\/[^\n]*\.png)$/m.exec(r.stdout)
-    return m && !m[1]!.includes('/../') ? m[1] : undefined
-  }
-
-  /**
    * True for a T3 attachment file: under $HOME/.t3/userdata/attachments/, no
    * `..`, a regular file and not a symlink. Anything else is not used.
    */
@@ -628,7 +598,7 @@ function tools(deps: Pick<Deps, 'run' | 'getHome' | 'now'>) {
     return w && h ? { width: Number(w), height: Number(h) } : undefined
   }
 
-  return { findBinary, firstNoteDue, isT3File, isUnlocked, lockPath, makeTempDir, maskImage, readLevel, readNotice, removeTempDir, sipsSize, unlock, writeBytes }
+  return { findBinary, firstNoteDue, isT3File, isUnlocked, lockPath, makeTempDir, readLevel, readNotice, removeTempDir, sipsSize, unlock, writeBytes }
 }
 
 // ---------- Levels 00 to 04 ----------
@@ -686,25 +656,6 @@ export const ALLOW_MARKER = /(^|\s)#cheapshot-allow(?=\s|$)/gi
 /** Where T3 Code saves each pasted file, relative to $HOME. */
 export const T3_ATTACHMENTS = '.t3/userdata/attachments'
 
-/** Seconds `cheapshot mask` waits for the lock, and its engine timeout. */
-export const MASK_LOCK_WAIT_S = 8
-export const MASK_TIMEOUT_MS = 15_000
-
-/** How the level 01 note starts. */
-export const AUTOLOAD_NOTE_START = '[cheapshot: a masked copy'
-
-/**
- * Level 01's line after the OCR blocks. The hook has already run `cheapshot
- * mask`, so the model has nothing to run: one Read of each listed path. The
- * cheapshot plugin's Read hook honours the one-shot, SHA-256-bound allow
- * entry mask wrote and auto-approves that Read; the entry lasts 5 minutes.
- */
-export function autoloadNote(masked: readonly { label: string; path: string }[]): string {
-  const one = masked.length === 1
-  const list = masked.map(m => `${m.label.split(' (')[0]}: ${m.path}`).join('; ')
-  return `${AUTOLOAD_NOTE_START}${one ? ' is' : ' of each image is'} ready (the image itself was not sent). Read ${one ? 'it' : 'each'} now, before you answer: ${list}. Secret and low-confidence lines are blacked out, metadata stripped; each copy is allowed for one Read within 5 minutes. Do not open any other copy of the image and do not run cheapshot allow or cheapshot mask. The raw image needs the user (they resend with #pixels).]`
-}
-
 /** Level 04: what the model reads in place of the withheld attachments. */
 export function withheldNotice(n: number, pixelsAsked: boolean): string {
   const s = n === 1 ? '' : 's'
@@ -716,15 +667,6 @@ export function withheldNotice(n: number, pixelsAsked: boolean): string {
 export function withheldLine(n: number): string {
   const s = n === 1 ? '' : 's'
   return `cheapshot: level 04, ${n} attachment${s} withheld (not sent, not read); your text went on. Type #cheapshot-allow to let attachments through for ${UNLOCK_WINDOW_MS / 60_000} minutes`
-}
-
-/** Level 01 with masked copies: the drop line. Leads with redactions; no "saved" figure, since the model opens the copy. */
-export function maskedLine(n: number, textTokens: number, imageTokens: number, redactions: number, fromTemp: number): string {
-  const secrets = redactions === 0 ? 'no secrets found' : `${redactions} secret${redactions === 1 ? '' : 's'} redacted`
-  const copies = n === 1 ? 'masked copy' : 'masked copies'
-  const temp = fromTemp > 0 ? ` (${fromTemp === n ? '' : `${fromTemp} `}masked from a temp copy: no T3 attachment path)` : ''
-  const cost = imageTokens > 0 ? `, plus ~${imageTokens} image tokens when the model opens the ${copies}` : ''
-  return `${secrets}, ${copies} ready for the model. cheapshot read ${n} image${n === 1 ? '' : 's'} on device: ${textTokens} text tokens${cost}${temp}`
 }
 
 export function hasAllowMarker(text: string): boolean {
@@ -999,7 +941,7 @@ export function hasNoBox(e: PromptSubmitInput): boolean {
 }
 
 export function createHandler(deps: Deps) {
-  const { findBinary, firstNoteDue, isT3File, isUnlocked, lockPath, makeTempDir, maskImage, readLevel, readNotice, removeTempDir, sipsSize, unlock, writeBytes } = tools(deps)
+  const { findBinary, firstNoteDue, isT3File, isUnlocked, lockPath, makeTempDir, readLevel, readNotice, removeTempDir, sipsSize, unlock, writeBytes } = tools(deps)
 
   /** Reads every slice of one attachment and joins the base64. */
   async function readAll(id: string): Promise<{ base64: string; mediaType: string }> {
@@ -1109,10 +1051,8 @@ export function createHandler(deps: Deps) {
 
   /**
    * Runs cheapshot over every image at once and returns one result per image.
-   * Every image with line boxes gets a layout block. At level 01, each image
-   * that read as text is masked (`cheapshot mask`, on T3's file when there is
-   * one, else on the mod's temp file before it is removed). `sources` are
-   * T3's files (t3Sources); a cold paste names them in place of kept copies.
+   * Every image with line boxes gets a layout block. `sources` are T3's
+   * files (t3Sources); a cold paste names them in place of kept copies.
    */
   async function ocr(images: readonly PromptSubmitAttachment[], level: Level = 2, sources: readonly (string | undefined)[] = []): Promise<OcrImage[]> {
     const bin = await findBinary()
@@ -1133,8 +1073,7 @@ export function createHandler(deps: Deps) {
 
       let results: CheapshotResult[]
       try {
-        // Level 01 offers the model a masked copy, so its ledger line is not a real saving.
-        results = await runCheapshot(bin, dir, files, level === 1 ? MASKED_VIA_ARGS : VIA_ARGS)
+        results = await runCheapshot(bin, dir, files)
       } catch (err) {
         if (err instanceof Pending) {
           handedOff = true
@@ -1218,21 +1157,6 @@ export function createHandler(deps: Deps) {
         if (block) img.layout = block
       }
 
-      // Level 01: mask each image that read as text now, so the model has nothing to run.
-      // A failed mask leaves maskedPath unset and the note falls back to ASK_FIRST_NOTE.
-      // Not after a cut-off retry: the background run holds the lock and owns `dir`.
-      if (level === 1 && !handedOff) {
-        const rules = await rulesArgs()
-        for (const [i, img] of out.entries()) {
-          if (img.pending || img.empty) continue
-          const src = sources[i] ?? files[i]!
-          const masked = await maskImage(bin, rules, lockPath(dir), src)
-          if (masked) {
-            img.maskedPath = masked
-            if (!sources[i]) img.maskedFromTemp = true
-          }
-        }
-      }
       return out
     } finally {
       if (!handedOff) await removeTempDir(dir)
@@ -1385,18 +1309,14 @@ export function createHandler(deps: Deps) {
     // be resent with #pixels, and a cold one is read later.
     const withText = read.filter(r => !r.pending && !r.empty)
     // The drop line counts what this mod adds on top of cheapshot's text too:
-    // the layout blocks and the autoload note, estimated at 4 characters a token.
-    // Only the note buildText appended counts (never note-shaped text inside the OCR).
-    const note = closingNote(read, level)
-    const loaded = note !== undefined && note.startsWith(AUTOLOAD_NOTE_START)
-    const added = withText.reduce((a, r) => a + (r.layout?.length ?? 0), 0) + (loaded ? note.length : 0)
+    // the layout blocks, estimated at 4 characters a token.
+    const added = withText.reduce((a, r) => a + (r.layout?.length ?? 0), 0)
     const textTokens = withText.reduce((a, r) => a + r.textTokens, 0) + Math.ceil(added / 4)
     const imageTokens = withText.reduce((a, r) => a + r.imageTokens, 0)
     // The same figures as the drop line, asked for near the end of the model's reply so the
     // person sees them on every host. Only for the person's own prompt, only when the notice
-    // is on, only when an image read as text, and not when the model is told to Read the
-    // masked copy: it then pays the image tokens too (the masked drop line claims no saving).
-    const line = person && mode !== 'off' && !loaded && withText.length > 0 ? savingsLine(imageTokens, textTokens) : undefined
+    // is on, and only when an image read as text.
+    const line = person && mode !== 'off' && withText.length > 0 ? savingsLine(imageTokens, textTokens) : undefined
     const newText = line ? `${built}\n\n${REPEAT_LINE_REQUEST}${line}` : built
 
     // Whether this session still owes the first-paste note, settled before the resubmit is
@@ -1466,14 +1386,7 @@ export function createHandler(deps: Deps) {
 
     const k = withText.length
     const redactions = read.reduce((a, r) => a + r.redactions, 0)
-    const masked = read.filter(r => r.maskedPath)
-    const maskedTokens = masked.reduce((a, r) => a + r.imageTokens, 0)
-    return loaded
-      ? announce(
-        maskedLine(k, textTokens, maskedTokens, redactions, masked.filter(r => r.maskedFromTemp).length),
-        shortMaskedLine(k, textTokens, maskedTokens, redactions),
-      )
-      : announce(savedLine(k, textTokens, imageTokens, redactions), shortLine(k, textTokens, imageTokens, redactions))
+    return announce(savedLine(k, textTokens, imageTokens, redactions), shortLine(k, textTokens, imageTokens, redactions))
   }
 }
 
@@ -1530,9 +1443,8 @@ export function attachmentLines(typed: string): { kind: 'image' | 'file'; name: 
 
 /**
  * The typed text, then one clearly marked block per image (with its layout
- * block when there is one), then one closing note by level: none at 00;
- * autoloadNote at 01 when every image that read as text has a masked copy
- * (else ASK_FIRST_NOTE); ASK_FIRST_NOTE at 02.
+ * block when there is one), then one closing note by level: none at 00,
+ * ASK_FIRST_NOTE from 01 up.
  */
 export function buildText(typed: string, images: readonly OcrImage[], level: Level = 2): string {
   const blocks = images.map(img => {
@@ -1546,7 +1458,6 @@ export function buildText(typed: string, images: readonly OcrImage[], level: Lev
   // When the OCR text is too unclear to work from, the model asks the person before getting
   // the image; it never requests or opens the image file on its own.
   // Only blocks that carry OCR text (or the empty notice) need it. Level 00: no note at all.
-  // Level 01: the masked copies are ready, so the note says to Read them.
   const note = closingNote(images, level)
   return [stripAttachmentPaths(typed, true), ...blocks, ...(note ? [note] : [])].filter(s => s !== '').join('\n\n')
 }
@@ -1568,10 +1479,6 @@ export function neutralise(text: string): string {
 /** The one note buildText ends with, by level, or undefined for none. */
 export function closingNote(images: readonly OcrImage[], level: Level): string | undefined {
   if (level === 0) return undefined
-  const withText = images.filter(img => !img.pending && !img.empty)
-  if (level === 1 && withText.length > 0 && withText.every(img => img.maskedPath)) {
-    return autoloadNote(withText.map(img => ({ label: img.label, path: img.maskedPath! })))
-  }
   return images.some(img => !img.pending) ? ASK_FIRST_NOTE : undefined
 }
 
@@ -1609,8 +1516,8 @@ export function readingStatus(n: number): string {
 }
 
 /**
- * One line after the OCR blocks at level 02 (and at 01 when no masked copy
- * could be made): the person approves pixels, never the model.
+ * One line after the OCR blocks from level 01 up: the person approves
+ * pixels, never the model.
  */
 export const ASK_FIRST_NOTE =
   '[cheapshot: if this text is too unclear and you need the image itself, ask the user first; they can resend it with #pixels. Do not request or open the image file yourself.]'

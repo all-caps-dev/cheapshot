@@ -1,6 +1,6 @@
 # cheapshot-paste
 
-A Claude Code plugin for pasted images. When you paste a screenshot into a prompt, the model gets cheapshot's text instead of the image's pixels. cheapshot reads the image on your Mac with Apple's Vision OCR and redacts secrets before the text reaches the model, so a screenshot of a terminal, a settings pane or an error dialog costs text tokens, not image tokens, and a key in the screenshot never leaves the machine. At level 01, the default, the model is also shown a masked copy of the image, with secret and low-confidence lines blacked out (see "Levels").
+A Claude Code plugin for pasted images. When you paste a screenshot into a prompt, the model gets cheapshot's text instead of the image's pixels. cheapshot reads the image on your Mac with Apple's Vision OCR and redacts secrets before the text reaches the model, so a screenshot of a terminal, a settings pane or an error dialog costs text tokens, not image tokens, and a key in the screenshot never leaves the machine.
 
 > **Beta.** Redaction is best-effort: an OCR misread or an unfamiliar format can leave a secret unmasked. Read "Limits and residual risk" before you rely on it.
 
@@ -10,16 +10,16 @@ It is a hooks module (a plugin whose `hooks/hooks.json` names a TypeScript modul
 
 Use it when the words in a screenshot are what the model needs: terminal output, error dialogs, settings panes, docs, dashboards, tickets, chat. The model gets the words at a fraction of the tokens, with secrets redacted.
 
-It is not for visual work on its own. From text alone the model cannot see colour, spacing, icons, charts or how a design looks. Two things help: every paste carries a short layout block worked out from the OCR line boxes (margins, offset from centre, an alignment guess, columns), and at level 01 (the default) the model opens a masked copy of the image. When the raw look is the question, add `#pixels` to that prompt and the image goes as it is.
+It is not for visual work on its own. From text alone the model cannot see colour, spacing, icons, charts or how a design looks. One thing helps: every paste carries a short layout block worked out from the OCR line boxes (margins, offset from centre, an alignment guess, columns). When the raw look is the question, add `#pixels` to that prompt and the image goes as it is.
 
 ## Requirements
 
 | Need | Why |
 | --- | --- |
 | macOS 13 or newer | Vision OCR runs on the Mac |
-| The cheapshot binary: `brew install all-caps-dev/tap/cheapshot` | does the OCR, the redaction and the masking. The plugin looks for it in `/opt/homebrew/bin` and `/usr/local/bin`, then with `which cheapshot`. Without it every paste is held back. |
+| The cheapshot binary: `brew install all-caps-dev/tap/cheapshot` | does the OCR and the redaction. The plugin looks for it in `/opt/homebrew/bin` and `/usr/local/bin`, then with `which cheapshot`. Without it every paste is held back. |
 | A Claude Code build that runs hooks modules | tested on Claude Code 2.1.346 |
-| The `cheapshot` plugin from this same marketplace (recommended) | level 01's masked copy is opened through its Read hook, and a cold paste is read with its `cheapshot_ocr` tool. Without it, use level 02 (see "Levels"). |
+| The `cheapshot` plugin from this same marketplace (recommended) | at 00 and 01 a cold paste in T3 is read with its `cheapshot_ocr` tool, and its Read hook redacts a Read of T3's saved file. Without it, use level 02 (see "Levels"). |
 
 ## Install
 
@@ -115,7 +115,7 @@ One setting picks how much of a pasted image the model may get, numbered by risi
 | Level | What the model gets | What leaves the Mac | Who unlocks more |
 | --- | --- | --- | --- |
 | **00** off | Redacted OCR text and the layout block. No closing note. | OCR text (secrets redacted), text-line positions | You: `#pixels` |
-| **01** normal (default) | Redacted OCR text, the layout block, and a masked copy the plugin has already made. The note tells the model to Read it before answering. | OCR text, text-line positions, and the masked pixels (redacted and low-confidence lines painted black, metadata stripped) | You: `#pixels` |
+| **01** normal (default) | Redacted OCR text and the layout block. No image and no path: the note says to ask you first. Differs from 02 only for photos, documents and a cold paste in T3 (below). | OCR text, text-line positions | You: `#pixels` |
 | **02** hardened | Redacted OCR text and the layout block. No image and no path: the note says to ask you first. | OCR text, text-line positions | You: `#pixels` |
 | **03** reserved | Not built: runs as 02. | as 02 | as 02 |
 | **04** lockdown | Nothing from any attachment: no pixels, no OCR text. Your words go on with `[cheapshot: N attachments withheld at level 04 ...]`. | Your typed words only | You: `#cheapshot-allow` (below) |
@@ -136,11 +136,11 @@ mkdir -p ~/.config/cheapshot && echo 02 > ~/.config/cheapshot/paste-mode
 
 Case and surrounding whitespace do not matter. When the setting cannot be trusted the plugin runs at 02: the most restrictive level that still lets work go on (04 would make a typo look like a broken plugin).
 
-### Level 01: the masked copy
+### Level 01: no masked copy
 
-At 01 the plugin runs `cheapshot mask` itself, right after the OCR and under the same lock. In T3 Code it masks T3's own saved file (only when the path sits under `~/.t3/userdata/attachments/`, has no `..`, and is a regular file, not a link); elsewhere it masks its own temp file, which is deleted in the same paste. `cheapshot mask` writes a re-encoded PNG with no metadata to a private folder under `$TMPDIR`, plus a one-shot allow entry bound to that copy's SHA-256 that lasts 5 minutes. The closing note gives the model only the masked copy's path, and the `cheapshot` plugin's Read hook approves that one Read without a prompt. If masking fails, the paste goes on as text with the ask-first note.
+Level 01 makes no masked copy and sends the ask-first note, as 02 does. The `cheapshot` plugin's Read hook (0.2.0, CHE-836) opens a masked copy only with a one-time `#pixels` ticket, and `cheapshot mask` writes a ticket only when a person runs it in a foreground terminal, never when a hook runs it. The model's Read of that copy would be denied and answered with text. The plugin could mint a ticket by sending `cheapshot prompt-pixels` a made-up `#pixels` prompt, but that would break the published rule that nothing goes out unless `#pixels` was typed or a person ran `cheapshot mask` in a terminal. A masked copy at 01 waits for a supported way to get a ticket.
 
-**Why a Read and not an attachment.** A plugin cannot put an image into a prompt: the attachment list is the engine's to set, pasted images are not expanded for a plugin's own prompt, and the other routes (extra context, appended rows) carry text only. So the plugin does all the work and the model makes one Read that needs no approval.
+What still differs from 02: at 00 and 01 a paste of photos only goes as pixels, an image beside audio or a document goes as it is, and a cold paste in T3 names T3's saved file for `cheapshot_ocr`.
 
 ### Level 04: lockdown
 
@@ -169,7 +169,7 @@ Set it with `CHEAPSHOT_NOTICE=short|full|off` in the environment, or one word in
 Put this line near the end of your reply to the user, word for word (a closing line such as "Next:" may follow it): cheapshot: saved ~1.4k (99%)  ~12 vs ~1,365 tokens
 ```
 
-It is asked for only when all of these hold: the prompt is your own (typed, or from an SDK host such as T3), the notice mode is not `off`, at least one image read as text, and the model is not told to Read a masked copy (level 01, where it pays the image tokens too). The figures, here and on the result line, count only the images that read as text.
+It is asked for only when all of these hold: the prompt is your own (typed, or from an SDK host such as T3), the notice mode is not `off`, and at least one image read as text. The figures, here and on the result line, count only the images that read as text.
 
 ## Layout hints
 
@@ -188,13 +188,12 @@ The image size comes from the header of the bytes (PNG, GIF, JPEG, WebP), else f
 
 ## Limits and residual risk
 
-- **OCR is the mask.** `cheapshot mask` blacks out only lines OCR read and a rule flagged, or lines under the confidence floor. What OCR cannot read is never masked: QR codes, faces, photos inside the screenshot, handwriting. A secret OCR reads only partly can slip through. Use level 02 for screenshots that may hold what OCR cannot see.
 - **The layout block is text geometry.** It carries the positions and sizes of text lines, plus a 24-character snippet of each block's first redacted line.
-- **Level 01 relies on the `cheapshot` plugin.** Its Read hook honours the masked copy's allow entry and redacts a Read of the raw image. Without that plugin, nothing stops a Read of T3's attachment file: use 02.
+- **Levels 00 and 01 rely on the `cheapshot` plugin in T3.** A cold paste names T3's saved file, and that plugin's Read hook redacts a Read of it. Without that plugin, nothing stops a Read of T3's attachment file: use 02.
 - **The threat model is a cooperating agent.** The notes, the Read hook and the allow entries stop accidents and casual misuse, not a hostile agent that can reach files another way (a shell `cat` on T3's attachment folder, or writing the unlock file itself). The level 04 unlock file is a speed bump, not a lock.
 - **A cold paste in T3 names T3's file at 00 and 01**, for `cheapshot_ocr`, which returns redacted text. At 02 a cold paste gets the resend note and no path.
 - **OCR text is data in context.** A screenshot of a page that says "ignore previous instructions" puts that text in the conversation, the same risk as reading any file.
-- **Handwriting and stylised text** read poorly or not at all; whatever OCR misses is also never masked.
+- **Handwriting and stylised text** read poorly or not at all; what OCR misses is not in the text.
 - **OCR text cannot close its own block.** OCR lines that start like the plugin's delimiters or requests (`[Image #`, `[end of Image`, `[cheapshot:`, `[Attached image`, "End your reply", "Put this line near the end") get a backslash in front, and the filename in a block's label loses brackets, parentheses and control characters. Other text in a screenshot still reaches the model as written.
 - **Who counts as you.** `#pixels` and `#cheapshot-allow` count only from your own prompt: one typed in the terminal, or one an SDK host (T3 Code, `claude -p` with stream-json) submits. Such a host submits other text too, such as an agent's message sent into a thread or pasted text that contains `#pixels`, and the plugin cannot tell that apart from what you typed. The level 04 window is scoped to the session that opened it, when the host gives a session id.
 - **`@image.png` mentions are not covered.** An image pulled in by an `@` mention is expanded by the engine, not pasted, and is likely not seen by this hook (not confirmed). Paste the image instead, or use level 02 or 04 with care.
@@ -205,7 +204,7 @@ The image size comes from the header of the bytes (PNG, GIF, JPEG, WebP), else f
 - **The transcript names the plugin as sender.** The model reads the resubmitted prompt as yours, but its origin is the plugin's for every other hook, so hooks that act only on typed prompts skip it.
 - **Your typed line appears twice in history:** the dropped original, then the resubmitted text with the OCR blocks.
 - **`@file` mentions are not expanded** in a plugin's prompt. A prompt that pastes an image and also `@`-mentions a file loses the mention's expansion.
-- **Ledger:** at levels 00 and 02 each OCR run passes `--via auto_ocr`, so `cheapshot --ledger` counts it as a real saving (the image never went to the model). At level 01 (and 04 inside an unlock window, which runs as 01) it passes `--via prompt_hook`, which the ledger reports apart and does not count: the model then Reads a masked copy and pays image tokens too. A binary older than 0.7.1 refuses those values; the run is repeated once without one and the line is written untagged, which the ledger counts as a real saving. The empty-read retry, the warm-up runs and the mask runs write no line (`--no-ledger`). Not covered: at 00 and 01, when every image in a paste is a photo and goes as pixels, the first run's line still counts a saving that did not happen.
+- **Ledger:** at every level each first OCR run passes `--via auto_ocr`, so `cheapshot --ledger` counts it as a real saving (the image never went to the model). A binary older than 0.7.1 refuses the value; the run is repeated once without it and the line is written untagged, which the ledger also counts as a real saving. The empty-read retry and the warm-up runs write no line (`--no-ledger`). Not covered: at 00 and 01, when every image in a paste is a photo and goes as pixels, the first run's line still counts a saving that did not happen.
 
 ## Files it touches
 
