@@ -367,5 +367,39 @@ for ev in SessionStart:session UserPromptSubmit:prompt; do
 done
 [ -x "$hook" ] && pass "warm-up hook is executable" || fail "warm-up hook is executable"
 
+# 23. the #pixels marker probe is bounded (pre-push review): a `--help` slower than help_wait is
+# killed, so SessionStart ends inside its 10 s timeout with no marker, and the warm-up still runs.
+mkdir -p "$ROOT/slowhelp"
+cat > "$ROOT/slowhelp/cheapshot" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" >> "$FAKE_LOG"
+case "${1:-}" in
+  --help) sleep "${HELP_SLEEP:-8}"; echo 'cheapshot prompt-pixels [--cwd <dir>]'; exit 0 ;;
+esac
+exit 0
+STUB
+chmod +x "$ROOT/slowhelp/cheapshot"
+marker() { printf '%s' "$T/cheapshot-$(id -u)/pixels.s1"; }
+fresh
+t0=$(date +%s); BIN="$ROOT/slowhelp" run session "$(session)"; el=$(($(date +%s) - t0))
+await_calls 2
+[ "$code" = 0 ] && [ -z "$out" ] && [ "$el" -le 6 ] && pass "slow --help: hook ends in ${el}s, inside the 10 s SessionStart timeout" || fail "slow --help: took ${el}s (code=$code out=$out)"
+[ ! -e "$(marker)" ] && pass "slow --help: no #pixels marker" || fail "slow --help: wrote a marker"
+grep -qx warm "$FAKE_LOG" && pass "slow --help: the warm-up still runs" || fail "slow --help: no warm-up ($(cat "$FAKE_LOG"))"
+[ -z "$(find "$(dirname "$(marker)")" -name 'help.*' 2>/dev/null)" ] && pass "slow --help: no probe file left" || fail "slow --help: probe file left"
+# A --help that answers inside the bound still writes the marker.
+fresh
+BIN="$ROOT/slowhelp" run session "$(session)" HELP_SLEEP=1
+[ -f "$(marker)" ] && pass "--help in 1 s: marker written" || fail "--help in 1 s: no marker"
+# Both switches keep the marker on purpose (it names the #pixels handler, D1) and start no warm-up.
+for sw in CHEAPSHOT_PASSTHROUGH=1 CHEAPSHOT_NO_WARM=1; do
+  fresh
+  # BIN set before a function call stays set in some shells, so name the shared fake.
+  BIN="$fake" run session "$(session)" "$sw"
+  settle
+  [ -f "$(marker)" ] && pass "$sw: session start keeps the #pixels marker" || fail "$sw: no marker"
+  grep -qx warm "$FAKE_LOG" && fail "$sw: warmed anyway" || pass "$sw: no warm-up"
+done
+
 echo "$fails failure(s)"
 [ "$fails" = 0 ]

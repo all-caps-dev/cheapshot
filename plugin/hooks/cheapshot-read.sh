@@ -899,6 +899,10 @@ std_rpath=$(jq -rn --arg p "$rpath" '
   ) | "/" + join("/")' 2>/dev/null) || std_rpath=""
 # Only default masked copies and terminal --out copies are redemption
 # candidates. Redeeming an original would spend the copy's ticket too.
+# The match is on any cheapshot-masked folder, not only this hook's $TMPDIR: a terminal's
+# $TMPDIR differs from Claude Code's, so a narrower test would let a refused real copy take the
+# blank-photo pass-through. The cost, kept on purpose: a text-free image the user keeps in a
+# folder named cheapshot-masked is denied, not passed as pixels (test-hook.sh pins both).
 masked_path=0
 case "$std_rpath" in */cheapshot-masked/*) masked_path=1 ;; esac
 mask_note=""
@@ -1554,6 +1558,10 @@ qpath=$(qp)
 if [ "$is_pdf" = pdf ] || [ "$ext" = pdf ] || [ -n "$tgt_pdf" ] ||
    [ "$mask_ok" != 1 ] || ! pixels_available; then
   model_line="cheapshot: $it image tokens -> $tt text tokens. If you need the pixels for layout, ask the user to approve it."
+elif [ "$masked_path" = 1 ]; then
+  # A masked copy whose ticket is spent, expired or refused: #pixels on the copy would mask a
+  # mask. The hook cannot know the original's path, so it names none (pre-push review).
+  model_line="cheapshot: $it image tokens -> $tt text tokens. This is a masked copy with no view left. If you still need the layout, ask the user to type #pixels with the original image's path (or #pixels raw to request the original)."
 else
   model_line="cheapshot: $it image tokens -> $tt text tokens. If you need the layout, ask the user to type #pixels with $qpath (or #pixels raw to request the original)."
 fi

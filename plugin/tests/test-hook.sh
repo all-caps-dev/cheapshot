@@ -2786,5 +2786,39 @@ for kind in terminal bound; do
   denied "$kind: one view only"
 done
 
+# A spent masked copy with text: the model is sent to the original, never told to #pixels the
+# copy itself, and no path is guessed (pre-push review of the #pixels PR).
+fresh; stamp_pixels
+mkdir -p "$TMPDIR/cheapshot-masked"
+ms="$TMPDIR/cheapshot-masked/spent.png"; printf masked > "$ms"; echo s1 > "$ms.session"
+o=$(input "$ms" "" s1 | run_hook 2>/dev/null)
+o=$(input "$ms" "" s1 | run_hook 2>/dev/null)
+denied "spent masked copy"
+r=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
+case "$r" in *"type #pixels with the original image's path (or #pixels raw to request the original)."*) pass "spent masked copy: hint names the original";; *) fail "spent masked copy hint: $r";; esac
+case "$r" in *"#pixels with '"*|*"#pixels with $ms"*) fail "spent masked copy: hint quotes a path: $r";; *) pass "spent masked copy: hint quotes no path";; esac
+# An ordinary image keeps its own path in the hint.
+o=$(input /tmp/shot.png "" s1 | run_hook 2>/dev/null)
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in *"type #pixels with '/tmp/shot.png'"*) pass "ordinary image: hint keeps its path";; *) fail "ordinary image hint: $o";; esac
+
+# Kept on purpose: any path with a cheapshot-masked folder is a redemption candidate, so a
+# text-free photo the user keeps in a folder of that name is denied, not passed as pixels.
+# Real copies sit under whatever TMPDIR the terminal had (or anywhere, for mask --out), so a
+# narrower match could let a refused copy take the blank-photo pass-through.
+fresh; stamp_pixels
+mkdir -p "$T/work/cheapshot-masked"
+up="$T/work/cheapshot-masked/holiday.png"; printf photo > "$up"
+o=$(input "$up" "" s1 | FAKE_RAW="$(ocr_result '"empty"' false '' false)" run_hook 2>/dev/null)
+denied "same-name folder: text-free photo (conservative)"
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in "No usable ticket or text for this copy.") pass "same-name folder: masked-copy deny";; *) fail "same-name folder reason: $o";; esac
+# Alternate spellings of a real copy's path stay candidates too.
+for sp in "/cheapshot-masked/spent.png" "/./cheapshot-masked/spent.png" "/x/../cheapshot-masked/spent.png"; do
+  fresh; stamp_pixels
+  mkdir -p "$TMPDIR/cheapshot-masked" "$TMPDIR/x"
+  printf masked > "$TMPDIR/cheapshot-masked/spent.png"
+  o=$(input "$TMPDIR/$sp" "" s1 | FAKE_RAW="$(ocr_result '"empty"' false '' false)" run_hook 2>/dev/null)
+  denied "masked copy spelled \$TMPDIR/$sp, no ticket, blank OCR"
+done
+
 echo "$fails failure(s)"
 [ "$fails" = 0 ]

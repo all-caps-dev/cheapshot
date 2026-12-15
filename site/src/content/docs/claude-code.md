@@ -178,13 +178,18 @@ Warnings about ignored custom rules appear in your message only.
 SessionStart marks support with `$TMPDIR/cheapshot-<uid>/pixels.<session_id>`
 (default temp folder `/tmp`). This lets other prompt hooks step aside.
 `CHEAPSHOT_NO_PIXELS=1` keeps the marker and turns off masking and redemption.
+`CHEAPSHOT_PASSTHROUGH=1` and `CHEAPSHOT_NO_WARM=1` keep the marker too.
 The marker grants no access. Older binaries cannot redeem a ticket.
+The support check gives the binary 4 seconds to start. A slower first launch
+writes no marker for that session, and the warm-up still runs.
 Read requires a valid session ID even for a foreground terminal ticket.
 A terminal ticket works once in any session. A prompt ticket works only
 in the session that requested it.
 
 If your separate auto-OCR hook steps aside for the marker, it skips prompt
-OCR for those images even when masking is disabled, fails or times out.
+OCR for those images even when masking is disabled, fails or times out, and
+with `CHEAPSHOT_PASSTHROUGH=1`. This is on purpose: the marker says cheapshot
+owns `#pixels` prompts, so an older handler never masks them for you.
 Read the original for redacted text in that case.
 
 A peer or scheduled prompt can trigger the keyword too. A process running
@@ -243,7 +248,8 @@ not yours is ignored.
 A read can still start while Vision is cold, such as the first prompt with an
 image after a long pause. The time-limit deny above is the backstop for those.
 `CHEAPSHOT_NO_WARM=1` turns the warm-up off, and `CHEAPSHOT_PASSTHROUGH=1` turns
-it off with the Read hook.
+it off with the Read hook. Session start still writes the `#pixels` marker
+under both (above).
 
 ## Strict mode
 
