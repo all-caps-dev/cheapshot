@@ -69,6 +69,22 @@ if ($action eq 'save') {
     @$items = grep { $_->{path} ne $path } @$items;
     unshift @$items, {path => $path, hash => $hash, at => time};
     save_batch($batch);
+
+    # Describe the saved queue under the lock. Only the person sees this text.
+    if (@$items == 1) {
+        print "the image";
+    } else {
+        my @names;
+        for my $item (@$items[0, 1]) {
+            my $name = $item->{path};
+            $name =~ s{.*/}{}s;
+            $name =~ s/[\p{C}\p{Zl}\p{Zp}]/?/g;
+            $name = substr($name, 0, 39) . "\x{2026}" if length($name) > 40;
+            push @names, $name;
+        }
+        print encode_utf8(join(", ", @names));
+        print " +" . (@$items - 2) if @$items > 2;
+    }
     exit;
 }
 

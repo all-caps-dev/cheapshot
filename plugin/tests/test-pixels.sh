@@ -79,7 +79,7 @@ no_session() {
 }
 fallback='.hookSpecificOutput.permissionDecisionReason | contains("ask the user to approve it") and (contains("#pixels")|not)'
 test -x "$hooks/cheapshot-pixels.sh"
-jq -e '.hooks.UserPromptSubmit[].hooks[] | select(.timeout==50 and (.command|endswith("/hooks/cheapshot-pixels.sh")))' "$hooks/hooks.json" >/dev/null
+jq -e '.hooks.UserPromptSubmit[].hooks[] | select(.timeout==60 and (.command|endswith("/hooks/cheapshot-pixels.sh")))' "$hooks/hooks.json" >/dev/null
 if [ -z "${PIXELS_BIN:-}" ]; then
   (FAKE_NO_PIXELS=1 start_session)
   test ! -e "$stamp" && test -z "$(submit '#pixels shot.png')" || exit 1
@@ -161,7 +161,7 @@ fi
 # CHE-899. Start a clean batch, then check the person and model outputs.
 shot="$root/a 'quoted' shot.png"
 cp "$root/shot.png" "$shot"
-hinted() { check "$(read_copy "$1")" '.systemMessage|contains("#pixels to show the agent the image")'; }
+hinted() { check "$(read_copy "$1")" '.systemMessage|contains("#pixels to show the agent ")'; }
 reset_prompt() { test -z "$(submit 'ordinary')"; }
 no_binding() {
   test -z "$(submit '#pixels')"
@@ -322,6 +322,30 @@ out=$(submit '#pixels')
 check "$out" '.systemMessage | contains("a.png") and contains("c.png")'
 no_binding
 echo 'ok  parallel Reads in one batch are both retained'
+
+# The person sees a snapshot at save time, before submitting the keyword.
+hint_line() {
+  response=$(read_copy "$1")
+  actual=$(printf '%s' "$response" | jq -er '.systemMessage')
+  expected="cheapshot: saved ~981 (96%)  ~37 vs ~1,018 tokens. #pixels to show the agent $2"
+  test "$actual" = "$expected" || { echo "FAIL hint: $actual"; exit 1; }
+  check "$response" '(.systemMessage | contains("/") | not) and
+    (.hookSpecificOutput.permissionDecisionReason | endswith("ask the user to type #pixels."))'
+}
+hint_line "$root/a.png" "the image"
+hint_line "$root/b.png" "b.png, a.png"
+hint_line "$root/c.png" "c.png, b.png +1"
+hint_line "$root/a.png" "a.png, c.png +1"
+echo 'ok  exact one-image hint, newest two basenames and deduplicated count without paths'
+long=1234567890123456789012345678901234567890.png
+cp "$shot" "$root/$long"
+hint_line "$root/$long" "123456789012345678901234567890123456789…, a.png +2"
+echo 'ok  long hint names are limited to 40 characters including the ellipsis'
+hidden=$(printf 'left\342\200\250right.png')
+cp "$shot" "$root/$hidden"
+hint_line "$root/$hidden" "left?right.png, 123456789012345678901234567890123456789… +3"
+echo 'ok  Unicode line separators cannot split the hint'
+reset_prompt
 
 # Match the large-batch example and exercise the next page with more left.
 i=1

@@ -58,6 +58,10 @@ also adds a line to the [ledger](/cheapshot/ledger/).
 cheapshot: saved ~2.2k (94%)  ~142 vs ~2,349 tokens. #pixels to show the agent the image
 ```
 
+With several images queued, the hint names the two newest files and counts
+the rest. For example, `#pixels to show the agent shot.png, a.png +2` means
+four images are queued. Long names are shortened to 40 characters.
+
 When the keyword is unavailable, the message gives you the shell-quoted
 terminal command to approve the image instead.
 

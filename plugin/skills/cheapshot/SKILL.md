@@ -88,7 +88,8 @@ Settings the user controls (never set or unset them yourself):
    the image itself only when the question is about layout, colour, or something visual.
 2. For layout, if the Claude Code hook suggests `#pixels`, ask the user to type #pixels.
    This selects up to four images that got the hint since the last ordinary prompt,
-   newest first. Each expires after five minutes. The user can repeat the keyword
+   newest first. With several queued, the user sees the two newest filenames and
+   a count of any others. Each expires after five minutes. The user can repeat the keyword
    for the next four. Other prompts clear the queue.
    If you need a different image, ask the user to name it explicitly with the keyword.
    Read only the masked copies named by the prompt hook, each once within five minutes.

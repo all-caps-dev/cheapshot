@@ -1646,10 +1646,10 @@ elif [ "$masked_path" = 1 ]; then
   model_line="cheapshot: $it image tokens -> $tt text tokens. This is a masked copy with no view left. If you still need the layout, ask the user to type #pixels with the original image's path (or #pixels raw to request the original)."
 elif ! prompt_image_path; then
   model_line="cheapshot: $it image tokens -> $tt text tokens. If you need the pixels for layout, ask the user to approve it."
-elif remember_image 2>/dev/null; then
+elif selection=$(remember_image 2>/dev/null) && [ -n "$selection" ]; then
   model_line="cheapshot: $it image tokens -> $tt text tokens. If you need the layout, ask the user to type #pixels."
   brief=$(savings 2>/dev/null) || brief="Read as text"
-  user_line="cheapshot: $brief. #pixels to show the agent the image"
+  user_line="cheapshot: $brief. #pixels to show the agent $selection"
   if [ "${stale:-0}" = 1 ]; then
     user_line="$user_line. For the original, run in a terminal: cheapshot allow $qpath"
   fi
@@ -1679,7 +1679,7 @@ if [ -n "$flag" ]; then
   user_line=${user_line#"cheapshot: $user_ok "}
   user_line="cheapshot: Read as text, with gaps: $flag ${user_line#cheapshot: }"
 fi
-echo "$user_line" >&2
+printf '%s\n' "$user_line" >&2
 # CHE-394: this deny carries the redacted text, and it fails closed like deny() and ask(). The
 # text goes to jq on stdin (-R -s reads it as one raw string), never as an argument: a big PDF's
 # text passed as --arg could pass ARG_MAX (or Linux's 128 KB per-argument cap), jq would never
