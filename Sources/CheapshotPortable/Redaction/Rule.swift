@@ -212,11 +212,11 @@ public struct Rule: Sendable {
             + #"(?<![ ]|[^:]:)(?!\w|[ ]?:[ ]?[0-9A-Fa-f]{1,4}(?!\w)|[ ]?::|\.\d+\.\d+\.\d)"#
     }()
 
-    /// The spaced-digit quad the first of the three spaced IPV4 rules takes; all three share the
+    /// The spaced-digit quad the first of the four spaced IPV4 rules takes; all four share the
     /// validator below. Octets are separated by a space or a middle dot, and a digit or a dot on
     /// either side refuses the quad. This is the reading from before CHE-727, kept as it was.
     static let spacedQuad = #"(?<![\d.])(?!0+[ \u00B7])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)[ \u00B7]){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.])"#
-    /// CHE-727: the same quad with open edges, for the last IPV4 rule and the late hits below. A
+    /// CHE-727: the same quad with open edges, for the third IPV4 rule and the late hits below. A
     /// dot is refused only with a digit beyond it (`1.10 0 0 1`, `10 0 0 1.5` are dotted numbers),
     /// so a quad that ends a sentence (`10 0 0 1.`) or follows a dot (`.10 0 0 1`) is read, and a
     /// no-break space (U+00A0) or narrow no-break space (U+202F) separates octets too, in the
@@ -229,10 +229,18 @@ public struct Rule: Sendable {
     /// edge here, not a separator, so `1<U+00A0>192 168 1 20.` hides all four octets
     /// (`1<U+00A0>[IPV4].`); read by the open quad first it took `1 192 168 1` and showed `20`.
     static let dotEdgeSpacedQuad = #"(?<!\d)(?<!\d\.)(?!0+[ \u00B7])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)[ \u00B7]){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?!\d|\.\d)"#
+    /// CHE-845: the open quad with any horizontal space between octets as well: ICU `\h` is a
+    /// tab plus every `\p{Zs}` (thin, figure, en, em, hair and punctuation spaces, U+205F,
+    /// U+3000, U+1680), and the middle dot stays. A newline is not `\h`, so it still ends a quad. It runs last, after the other three spaced IPV4 rules, so
+    /// widening one of them in place cannot move a match in a mixed run: on
+    /// `10<U+2009>11<U+00A0>22<U+00A0>33<U+00A0>44` the open quad reads `11` through `44`, while a
+    /// widened open quad read first would start at `10` and show `44`.
+    static let wideSpacedQuad = #"(?<!\d)(?<!\d\.)(?!0+[\h\u00B7])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)[\h\u00B7]){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?!\d|\.\d)"#
     /// Every spaced-quad pattern, for tests that swap the spaced IPV4 rules out.
-    static let spacedQuadPatterns: Set<String> = [spacedQuad, dotEdgeSpacedQuad, openSpacedQuad]
+    static let spacedQuadPatterns: Set<String> = [spacedQuad, dotEdgeSpacedQuad, openSpacedQuad, wideSpacedQuad]
     /// True for a spaced quad with more than four digits and a first octet that is not 0. It
-    /// counts digits only, so any separator the three patterns take passes through it unchanged.
+    /// counts digits only, so any separator the four patterns take (thin space, figure space and
+    /// tab included) passes through it unchanged.
     static func isSpacedQuad(_ s: String) -> Bool {
         s.filter(\.isNumber).count > 4 && Int(s.prefix(while: \.isNumber)) != 0
     }
@@ -244,6 +252,8 @@ public struct Rule: Sendable {
     /// The late hits read the open quad (CHE-727). Anchored on the colon, an open edge cannot
     /// move a quad, and late hits only add, so this hides at least what main's quad did here.
     static let besideColon = quadsBesideColon(openSpacedQuad)
+    /// The wider separator reading for the late hits (CHE-845).
+    static let wideBesideColon = quadsBesideColon(wideSpacedQuad)
     private static let spacedV6 = try! NSRegularExpression(pattern: ipv6SpacedCandidate)
     private static let plainV6 = try! NSRegularExpression(pattern: ipv6Candidate)
 
@@ -262,12 +272,24 @@ public struct Rule: Sendable {
     /// real leak (`fe80::1:10 0 0 1`), and hiding more is the safe side.
     /// A quad that ends a sentence or follows a dot (`fe80::1 : 10 0 0 1.`, `.10 0 0 1 : fe80::1`)
     /// or has no-break spaces between its octets is read too, through the open quad (CHE-727).
-    /// `besideColon` is a parameter only so a test can run main's quad here.
+    /// The live late hits read both the open quad (CHE-727) and the wide quad (CHE-845).
+    static func spacedQuadsCutByIPv6(in text: String) -> [NSRange] {
+        spacedQuadsCutByIPv6(in: text, besideColon: besideColon, also: wideBesideColon)
+    }
+
+    /// `besideColon` is a parameter only so a test can run main's quad here. A second pair
+    /// (`also`) adds its quads too; both are matched separately, not as one alternation, so the
+    /// open quad's hit on a mixed run is not moved by an earlier wider one.
     static func spacedQuadsCutByIPv6(in text: String,
-                                     besideColon: (before: NSRegularExpression, after: NSRegularExpression) = besideColon) -> [NSRange] {
+                                     besideColon: (before: NSRegularExpression, after: NSRegularExpression),
+                                     also wider: (before: NSRegularExpression, after: NSRegularExpression)? = nil) -> [NSRange] {
         let ns = text as NSString, all = NSRange(location: 0, length: ns.length)
-        let quads = (besideColon.before.matches(in: text, range: all) + besideColon.after.matches(in: text, range: all))
-            .map(\.range).filter { isSpacedQuad(ns.substring(with: $0)) }
+        func quadsBeside(_ pair: (before: NSRegularExpression, after: NSRegularExpression)) -> [NSRange] {
+            (pair.before.matches(in: text, range: all) + pair.after.matches(in: text, range: all))
+                .map(\.range).filter { isSpacedQuad(ns.substring(with: $0)) }
+        }
+        var quads = quadsBeside(besideColon)
+        if let wider { quads += quadsBeside(wider) }
         guard !quads.isEmpty else { return [] }
         // Mirrors the two IPV6 rules' own hits (plain matches plus validator; neither rule
         // uses retryShorter or a capture group). Keep it in step if either rule changes. The
@@ -624,6 +646,10 @@ public struct Rule: Sendable {
         Rule(name: "IPV4",        pattern: dotEdgeSpacedQuad, options: [],
              validator: { isSpacedQuad($0) }),
         Rule(name: "IPV4",        pattern: openSpacedQuad, options: [],
+             validator: { isSpacedQuad($0) }),
+        // CHE-845: any horizontal space (thin, figure, hair, em, tab and the rest of \h) between octets too, read
+        // last so none of the three rules above changes its match on a mixed run.
+        Rule(name: "IPV4",        pattern: wideSpacedQuad, options: [],
              validator: { isSpacedQuad($0) }),
     ]
 }
