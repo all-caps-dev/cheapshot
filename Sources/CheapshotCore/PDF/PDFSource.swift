@@ -107,6 +107,8 @@ public enum PDFSource {
         // lane and reports a saving on text nobody read.
         guard !doc.isLocked else { throw Failure(message: "\(url.lastPathComponent) is password-protected") }
         let count = doc.pageCount
+        // plugin/hooks/cheapshot-read.sh (CHE-835) denies a pages Read on this line, matching
+        // "has no pages" at the end: change the hook with this message.
         guard count > 0 else { throw Failure(message: "\(url.path) has no pages") }
         let r = range ?? 1...count
         guard r.lowerBound >= 1, r.upperBound <= count else {
