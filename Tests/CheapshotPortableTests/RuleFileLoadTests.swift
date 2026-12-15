@@ -334,6 +334,10 @@ final class RuleFileLoadTests: XCTestCase {
             ("free-spacing class comment hiding ]", "(?x)[a # ]\\r\n]", "a"),
             ("free-spacing class comment before alternation", "(?x)[a # ]\n]\\r|beta", "beta"),
             ("free-spacing space before ^ in class", #"(?x)[ ^\r\n]+"#, "alpha"),
+            ("empty quote before ] in free-spacing class", #"(?x)[\Q\E]\r]"#, "]"),
+            ("empty quote before ] in class", #"[\Q\E]\r]"#, "]"),
+            ("empty quote before ^ in class", #"[\Q\E^\r]"#, "a"),
+            ("one-digit hex escape before alternation", #"\r\x1|beta"#, "beta"),
             ("nested class before alternation", #"[[a]]\r|beta"#, "beta"),
             ("POSIX class with CR", #"[\r[:space:]]"#, "alpha\nbeta"),
         ]
@@ -372,6 +376,7 @@ final class RuleFileLoadTests: XCTestCase {
         let positiveControls: [(String, String)] = [
             ("unambiguous POSIX class then CR", #"[[:digit:]]\r"#),
             ("free-spacing unambiguous class then CR", #"(?x)[a-z]\r"#),
+            ("valid two-digit hex escape then CR", #"alpha\x0A\rbeta"#),
             ("free-spacing required quantifier", #"(?x)alpha \r {1,2} \nbeta"#),
             ("moderate group nesting with CR", "alpha" + moderateGroups + "beta"),
         ]

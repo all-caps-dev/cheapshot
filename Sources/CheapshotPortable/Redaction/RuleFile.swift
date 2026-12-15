@@ -385,6 +385,7 @@ public enum RuleFile {
                         continue
                     }
                     let atomRequiresCR = parseEscape()
+                    if uncertain { return false }
                     let optional = parseQuantifierIsOptional(freeSpacing: &freeSpacing)
                     if atomRequiresCR && !optional { requiresCR = true }
                     continue
@@ -561,18 +562,14 @@ public enum RuleFile {
                 }
                 if c == "\\" {
                     if i + 1 < s.count, s[i + 1] == "Q" {
-                        i += 2
-                        while i < s.count {
-                            if s[i] == "\\", i + 1 < s.count, s[i + 1] == "E" {
-                                i += 2
-                                break
-                            }
-                            if s[i].value == 0x0D { hasCR = true } else { hasOther = true }
-                            i += 1
-                        }
-                        continue
+                        // Quoted segments inside a character class (including empty `\Q\E` before
+                        // `^` or `]`) can alter class boundaries; suppress conservatively.
+                        markUncertain()
+                        return false
                     }
-                    if parseEscape() { hasCR = true } else { hasOther = true }
+                    let matchesCR = parseEscape()
+                    if uncertain { return false }
+                    if matchesCR { hasCR = true } else { hasOther = true }
                     continue
                 }
                 if c == "-" {
@@ -611,9 +608,14 @@ public enum RuleFile {
         }
 
         /// Parses an escape starting at `\`. Returns true iff the escape matches CR exclusively.
+        /// Any short, malformed, or out-of-range escape slice marks the parse uncertain instead
+        /// of consuming across a following delimiter such as `|`, `)`, or `]`.
         private mutating func parseEscape() -> Bool {
             guard i < s.count, s[i] == "\\" else { return false }
-            guard i + 1 < s.count else { i += 1; return false }
+            guard i + 1 < s.count else {
+                markUncertain()
+                return false
+            }
             let e = s[i + 1]
             switch e {
             case "r":
@@ -624,45 +626,54 @@ public enum RuleFile {
                 if i + 2 < s.count, s[i + 2] == "{" {
                     var j = i + 3
                     while j < s.count, s[j] != "}" { j += 1 }
-                    if j < s.count {
-                        let matches = RuleFile.hexValue(s[(i + 3)..<j]) == 0x0D
-                        i = j + 1
-                        return matches
+                    guard j < s.count, let value = RuleFile.hexValue(s[(i + 3)..<j]) else {
+                        markUncertain()
+                        return false
                     }
-                    i += 2
+                    i = j + 1
+                    return value == 0x0D
+                }
+                guard i + 2 + digits <= s.count,
+                      let value = RuleFile.hexValue(s[(i + 2)..<(i + 2 + digits)]) else {
+                    markUncertain()
                     return false
                 }
-                if i + 2 + digits <= s.count {
-                    let matches = RuleFile.hexValue(s[(i + 2)..<(i + 2 + digits)]) == 0x0D
-                    i += 2 + digits
-                    return matches
-                }
-                i += 2
-                return false
+                i += 2 + digits
+                return value == 0x0D
             case "U":
-                if i + 10 <= s.count {
-                    let matches = RuleFile.hexValue(s[(i + 2)..<(i + 10)]) == 0x0D
-                    i += 10
-                    return matches
-                }
-                i += 2
-                return false
-            case "c":
-                if i + 2 < s.count {
-                    let matches = s[i + 2] == "M" || s[i + 2] == "m"
-                    i += 3
-                    return matches
-                }
-                i += 2
-                return false
-            case "p", "P", "N":
-                if i + 2 < s.count, s[i + 2] == "{" {
-                    var j = i + 3
-                    while j < s.count, s[j] != "}" { j += 1 }
-                    i = j < s.count ? j + 1 : i + 2
+                guard i + 10 <= s.count,
+                      let value = RuleFile.hexValue(s[(i + 2)..<(i + 10)]) else {
+                    markUncertain()
                     return false
                 }
-                i += 2
+                i += 10
+                return value == 0x0D
+            case "c":
+                guard i + 2 < s.count else {
+                    markUncertain()
+                    return false
+                }
+                let ctrl = s[i + 2]
+                guard (ctrl.value >= 0x41 && ctrl.value <= 0x5A) || (ctrl.value >= 0x61 && ctrl.value <= 0x7A) else {
+                    markUncertain()
+                    return false
+                }
+                i += 3
+                return ctrl == "M" || ctrl == "m"
+            case "p", "P", "N":
+                guard i + 2 < s.count, s[i + 2] == "{" else {
+                    markUncertain()
+                    return false
+                }
+                var j = i + 3
+                while j < s.count, s[j] != "}", s[j] != "|", s[j] != ")", s[j] != "]", s[j] != "\\" {
+                    j += 1
+                }
+                guard j < s.count, s[j] == "}" else {
+                    markUncertain()
+                    return false
+                }
+                i = j + 1
                 return false
             default:
                 // Consume the escaped scalar (`\\` included), so `\\r` leaves a plain `r`,
