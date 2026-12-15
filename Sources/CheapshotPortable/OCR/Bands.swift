@@ -296,10 +296,13 @@ public enum Bands {
                (finalAdded.contains(where: { suppresses($0, item) })
                 || added[(i + 1)...].contains(where: { later in
                     // A later flat box suppresses only when it strictly contains this one, so the
-                    // larger of two flat re-reads stays in either band order and a coincident
-                    // later copy still leaves the earlier one on the page.
-                    (onePxThick(later.line.bbox) == nil || later.line.bbox.standardized != line.bbox.standardized)
-                        && suppresses(later, item)
+                    // larger of two flat re-reads stays in either band order; a coincident later
+                    // copy does so only when it is strictly more confident, so the more confident
+                    // of two coincident copies stays in either band order (bot review of #351) and
+                    // a coincident, equally confident later copy still leaves the earlier one.
+                    suppresses(later, item)
+                        && ((onePxThick(later.line.bbox) == nil || later.line.bbox.standardized != line.bbox.standardized)
+                            || later.line.confidence > line.confidence)
                 })) {
                 alternates.append(line)
             } else {

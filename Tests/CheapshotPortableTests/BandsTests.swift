@@ -452,6 +452,25 @@ final class BandsTests: XCTestCase {
         XCTAssertTrue(m.lines.contains(high), "a low-confidence containing box does not take the confident flat copy")
     }
 
+    /// Second bot review of #351: two coincident flat copies collapse to one in either band order,
+    /// and the more confident copy is the one that stays, also when the later band read it.
+    func testCoincidentFlatCopiesCollapseToTheMoreConfidentOneInEitherOrder() {
+        let imageHeight = 832
+        let tops = Bands.plan(height: imageHeight)
+        let box = CGRect(x: 40, y: 400, width: 200, height: 0)
+        let pairs: [(Float, Float)] = [(0.9, 0.8), (0.8, 0.9), (0.60, 0.61), (0.61, 0.60)]
+        for (first, second) in pairs {
+            let a = OCRLine(text: "token=abc", bbox: box, confidence: first)
+            let b = OCRLine(text: "token=abc", bbox: box, confidence: second)
+            let m = Bands.merge(whole: [], bands: [(top: tops[0], lines: [a]), (top: tops[1], lines: [b])],
+                                imageHeight: imageHeight)
+            let keep = first > second ? a : b
+            let drop = first > second ? b : a
+            XCTAssertEqual(m.lines, [keep], "\(first) then \(second)")
+            XCTAssertEqual(m.alternates, [drop], "\(first) then \(second)")
+        }
+    }
+
     /// A later flat line is a duplicate when an earlier kept had the same text and a coincident or
     /// containing box, flat or not.
     func testDuplicateFlatLineInsideAnEarlierKeptBoxIsAnAlternate() {
