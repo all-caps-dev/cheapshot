@@ -1,7 +1,7 @@
 {
   "name": "cheapshot-paste",
   "version": "0.1.0",
-  "description": "Pasted images reach the model as cheapshot's on-device OCR text (secrets redacted) instead of pixels. Type #pixels to send the image itself. Needs the cheapshot binary: brew install all-caps-dev/tap/cheapshot.",
+  "description": "Pasted images reach the model as cheapshot's on-device OCR text (secrets redacted) instead of pixels; at level 01, the default, the model is also shown a masked copy. Type #pixels to send the image itself. Needs the cheapshot binary: brew install all-caps-dev/tap/cheapshot.",
   "author": {
     "name": "Ryan Ilano"
   },

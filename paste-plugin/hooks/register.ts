@@ -68,16 +68,20 @@ export const register: Register = on => {
     // T3 lists each pasted image twice (attachment and path line): count the larger, as core does.
     const media = Math.max((e.attachments ?? []).length, attachmentLines(e.text).length)
     if (next.called || media === 0) return next(e)
-    $.ui.status(undefined)
+    // Nothing below may throw: this is the last word on the prompt, and it must hold it back.
+    try { $.ui.status(undefined) } catch { /* no status surface */ }
     const why = 'the cheapshot-paste hook failed'
     // No box to restore the prompt into (T3, an SDK host): resubmit the typed
     // text with a visible not-sent line, from a timer as in the handler.
-    if (hasNoBox(e)) {
-      const text = notSentText(e.text, Math.max(images.length, media), why)
-      $.clock.after(0, () => {
-        // asUser only for the person's own prompt; a peer's or a notice's stays theirs.
-        void $.prompt.submit({ text, ...(isPersonOrigin(e) ? { asUser: true as const } : {}) }).catch(() => undefined)
-      })
+    // Not for a slash command or hidden prompt: its text is not a prompt to resend.
+    if (hasNoBox(e) && e.command === undefined && e.isMeta !== true) {
+      try {
+        const text = notSentText(e.text, Math.max(images.length, media), why)
+        $.clock.after(0, () => {
+          // asUser only for the person's own prompt; a peer's or a notice's stays theirs.
+          void $.prompt.submit({ text, ...(isPersonOrigin(e) ? { asUser: true as const } : {}) }).catch(() => undefined)
+        })
+      } catch { /* the drop below still holds the prompt back */ }
     }
     return { drop: heldBack(why) }
   })

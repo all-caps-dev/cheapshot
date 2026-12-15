@@ -1,6 +1,6 @@
 # cheapshot-paste
 
-A Claude Code plugin for pasted images. When you paste a screenshot into a prompt, the model gets cheapshot's text instead of the image's pixels. cheapshot reads the image on your Mac with Apple's Vision OCR and redacts secrets before the text reaches the model, so a screenshot of a terminal, a settings pane or an error dialog costs text tokens, not image tokens, and a key in the screenshot never leaves the machine.
+A Claude Code plugin for pasted images. When you paste a screenshot into a prompt, the model gets cheapshot's text instead of the image's pixels. cheapshot reads the image on your Mac with Apple's Vision OCR and redacts secrets before the text reaches the model, so a screenshot of a terminal, a settings pane or an error dialog costs text tokens, not image tokens, and a key in the screenshot never leaves the machine. At level 01, the default, the model is also shown a masked copy of the image, with secret and low-confidence lines blacked out (see "Levels").
 
 > **Beta.** Redaction is best-effort: an OCR misread or an unfamiliar format can leave a secret unmasked. Read "Limits and residual risk" before you rely on it.
 
@@ -17,7 +17,7 @@ It is not for visual work on its own. From text alone the model cannot see colou
 | Need | Why |
 | --- | --- |
 | macOS 13 or newer | Vision OCR runs on the Mac |
-| The cheapshot binary: `brew install all-caps-dev/tap/cheapshot` | does the OCR, the redaction and the masking. The plugin looks for it with `which cheapshot`, then in `/opt/homebrew/bin` and `/usr/local/bin`. Without it every paste is held back. |
+| The cheapshot binary: `brew install all-caps-dev/tap/cheapshot` | does the OCR, the redaction and the masking. The plugin looks for it in `/opt/homebrew/bin` and `/usr/local/bin`, then with `which cheapshot`. Without it every paste is held back. |
 | A Claude Code build that runs hooks modules | tested on Claude Code 2.1.346 |
 | The `cheapshot` plugin from this same marketplace (recommended) | level 01's masked copy is opened through its Read hook, and a cold paste is read with its `cheapshot_ocr` tool. Without it, use level 02 (see "Levels"). |
 
@@ -85,12 +85,12 @@ cheapshot: prompt held back, image NOT sent (<reason>). Press Enter to retry, or
 
 The terminal puts a dropped prompt back in the box, image attached, so Enter retries and `#pixels` sends it on purpose. Where there is no box (T3 Code, `claude -p` with stream-json, a peer or a notification), the plugin resubmits your typed text with one visible line saying the image was not sent and why. If the hook itself throws or runs out of time, its `.catch` holds back any prompt with an attachment the same way.
 
-These go through unchanged:
+Every image that reads empty is read once more, in a fresh process (a cold start can return no text). One still empty after that is not sent: the model gets a note that no text was found and to ask you first (`#pixels` resends it), and the result line says no text was found. Two cases go through unchanged at levels 00 and 01 only:
 
-- a paste where every image has no text in it (photos): the model gets the pixels, with a toast. In a paste that mixes a photo with images that read as text, the photo is not sent: the model gets the text of the others and, for the photo, a note to ask you first (`#pixels` resends it);
-- a prompt that also carries audio or a document: a text-only resubmit would lose it, so it goes as is, with a toast.
+- a paste where every image is a photo with no text in it: the model gets the pixels, with a toast. At 02 the photos are not sent; the model gets the note instead;
+- a prompt that also carries audio or a document: a text-only resubmit would lose it, so it goes as is, image included, with a toast. At 02 it is held back: send the image and the other file in separate prompts.
 
-A screenshot-sized image that reads empty twice (cheapshot retries once) is not sent: the model gets a note that no text was found and to ask you first.
+A slash command or a hidden prompt that carries an image is held back at every level: the engine does not apply a new text for a command, so the image cannot be swapped for its OCR text. Send the image in a plain prompt, or add `#pixels` to send it with the command. A command with no attachment goes through as is.
 
 ### Cold paste
 
@@ -146,8 +146,8 @@ At 01 the plugin runs `cheapshot mask` itself, right after the OCR and under the
 
 Every attachment the plugin can see is withheld: images, documents and audio, and in T3 every `[Attached image|file ...]` path line. Nothing is read.
 
-- **Unlock:** type `#cheapshot-allow` anywhere in a prompt. The marker is stripped, and that prompt and every prompt in the next 2 minutes run at 01. The time is written to `~/.config/cheapshot/paste-unlock` (0600). Typed alone, it opens the window and sends nothing.
-- **The window is closed** when that file is missing, is not a regular 0600 file, holds anything but a number, is dated in the future, or is 2 minutes old or more.
+- **Unlock:** type `#cheapshot-allow` anywhere in a prompt. The marker is stripped, and that prompt and every prompt in the next 2 minutes run at 01. The time and the session id are written to `~/.config/cheapshot/paste-unlock` (0600). Typed alone, it opens the window and sends nothing.
+- **The window is closed** when that file is missing, is not a regular 0600 file, holds anything but a number and a session id, names another session, is dated in the future, or is 2 minutes old or more. A host that gives no session id writes and accepts the time alone.
 - **`#pixels` at 04** needs `#cheapshot-allow` first, in the same prompt or inside the window.
 - **Below 04**, `#cheapshot-allow` is stripped and does nothing.
 
@@ -163,11 +163,13 @@ Type `#pixels` anywhere in the prompt when the raw image matters. The images go 
 | `full` | `707 tokens saved (72%), no secrets found. cheapshot read 1 image as text: 272 tokens instead of ~979` |
 | `off` | `cheapshot` (no toast) |
 
-Set it with `CHEAPSHOT_NOTICE=short|full|off` in the environment, or one word in `~/.config/cheapshot/notice` (the variable wins). A held-back prompt always says everything. The first paste in a session adds a one-line note on what the plugin does; it is remembered as an empty file named for the session id in `~/.config/cheapshot/notice-seen/`. The model never sees the result line itself. Some hosts (the desktop app's Code tab) fold the drop line and the toast out of sight, so when at least one image read as text the resubmitted text ends by asking the model to end its reply with the same figures, in the format the `cheapshot` plugin's Read hook and cheapshot-mcp use:
+Set it with `CHEAPSHOT_NOTICE=short|full|off` in the environment, or one word in `~/.config/cheapshot/notice` (the variable wins). A held-back prompt always says everything. The first paste in a session adds a one-line note on what the plugin does; it is remembered as an empty file named for the session id in `~/.config/cheapshot/notice-seen/`. The model never sees the result line itself. Some hosts (the desktop app's Code tab) fold the drop line and the toast out of sight, so the resubmitted text ends by asking the model to put the same figures near the end of its reply, in the format cheapshot-mcp uses (a closing line of its own, such as a "Next:" line, may follow):
 
 ```text
-End your reply to the user with this line, word for word: cheapshot: saved ~1.4k (99%)  ~12 vs ~1,365 tokens
+Put this line near the end of your reply to the user, word for word (a closing line such as "Next:" may follow it): cheapshot: saved ~1.4k (99%)  ~12 vs ~1,365 tokens
 ```
+
+It is asked for only when all of these hold: the prompt is your own (typed, or from an SDK host such as T3), the notice mode is not `off`, at least one image read as text, and the model is not told to Read a masked copy (level 01, where it pays the image tokens too). The figures, here and on the result line, count only the images that read as text.
 
 ## Layout hints
 
@@ -193,13 +195,17 @@ The image size comes from the header of the bytes (PNG, GIF, JPEG, WebP), else f
 - **A cold paste in T3 names T3's file at 00 and 01**, for `cheapshot_ocr`, which returns redacted text. At 02 a cold paste gets the resend note and no path.
 - **OCR text is data in context.** A screenshot of a page that says "ignore previous instructions" puts that text in the conversation, the same risk as reading any file.
 - **Handwriting and stylised text** read poorly or not at all; whatever OCR misses is also never masked.
+- **OCR text cannot close its own block.** OCR lines that start like the plugin's delimiters or requests (`[Image #`, `[end of Image`, `[cheapshot:`, `[Attached image`, "End your reply", "Put this line near the end") get a backslash in front, and the filename in a block's label loses brackets, parentheses and control characters. Other text in a screenshot still reaches the model as written.
+- **Who counts as you.** `#pixels` and `#cheapshot-allow` count only from your own prompt: one typed in the terminal, or one an SDK host (T3 Code, `claude -p` with stream-json) submits. Such a host submits other text too, such as an agent's message sent into a thread or pasted text that contains `#pixels`, and the plugin cannot tell that apart from what you typed. The level 04 window is scoped to the session that opened it, when the host gives a session id.
+- **`@image.png` mentions are not covered.** An image pulled in by an `@` mention is expanded by the engine, not pasted, and is likely not seen by this hook (not confirmed). Paste the image instead, or use level 02 or 04 with care.
+- **cheapshot must say it redacted.** When cheapshot's JSON has a `redacted` field that is not `true`, the prompt is held back. A binary that does not write the field is trusted to redact, as every release so far does.
 
 ## Trade-offs
 
 - **The transcript names the plugin as sender.** The model reads the resubmitted prompt as yours, but its origin is the plugin's for every other hook, so hooks that act only on typed prompts skip it.
 - **Your typed line appears twice in history:** the dropped original, then the resubmitted text with the OCR blocks.
 - **`@file` mentions are not expanded** in a plugin's prompt. A prompt that pastes an image and also `@`-mentions a file loses the mention's expansion.
-- **Ledger:** each OCR run passes `--via auto_ocr`, so `cheapshot --ledger` counts it as a real saving (the image never went to the model). A binary older than 0.7.1 refuses that value; the run is repeated once without it and the line is written untagged, which the ledger also counts as a real saving. The warm-up runs write no line, and the level 01 mask runs write none either.
+- **Ledger:** at levels 00 and 02 each OCR run passes `--via auto_ocr`, so `cheapshot --ledger` counts it as a real saving (the image never went to the model). At level 01 (and 04 inside an unlock window, which runs as 01) it passes `--via prompt_hook`, which the ledger reports apart and does not count: the model then Reads a masked copy and pays image tokens too. A binary older than 0.7.1 refuses those values; the run is repeated once without one and the line is written untagged, which the ledger counts as a real saving. The empty-read retry, the warm-up runs and the mask runs write no line (`--no-ledger`). Not covered: at 00 and 01, when every image in a paste is a photo and goes as pixels, the first run's line still counts a saving that did not happen.
 
 ## Files it touches
 
