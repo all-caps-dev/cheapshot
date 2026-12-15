@@ -262,9 +262,105 @@ public enum RuleFile {
             do { _ = try NSRegularExpression(pattern: e.pattern, options: opts) }
             catch { throw LoadError(message: "rule \(uppers[i]): invalid pattern \(shownPattern(e.pattern))") }
             if honourEnabled, e.enabled == false { continue }
+            if requiresCR(e.pattern) {
+                // CHE-840: text and PDF text are normalised to LF first (CHE-806), so a rule
+                // that needs a literal CR silently stops matching there. The pattern is not
+                // printed; the rule is named and the warning stays on one ASCII line.
+                warn("rule \"\(shown(e.name))\" [\(name)]: pattern requires a literal CR, but text and PDF text are normalized to LF line ends (CRLF and lone CR become LF), so it will not match there; use \\n or \\r?\\n instead")
+            }
             out.append(Rule(name: name, pattern: e.pattern, options: opts))
         }
         return out
+    }
+
+    /// True when `pattern` requires a carriage return: a literal U+000D, or a regex escape that
+    /// matches CR (`\r`, `\x0D`, `\u000D`, `\cM`). An optional CR (`\r?`, `\r*`, `\r{0,1}`) is
+    /// not required, so `\r?\n` stays silent, and a doubled backslash before `r` (`\\r`) matches
+    /// a literal backslash and an `r`, not CR. Escapes are consumed in pairs, so only an odd
+    /// backslash run reaches `r` as an escape.
+    static func requiresCR(_ pattern: String) -> Bool {
+        let s = Array(pattern.unicodeScalars)
+        var i = 0
+        var inClass = false
+        while i < s.count {
+            let c = s[i]
+            if c.value == 0x0D {
+                if !inClass, isOptionalQuantifier(s, at: i + 1) { i += 1; continue }
+                return true
+            }
+            if c == "[" && !inClass {
+                inClass = true
+                i += 1
+                continue
+            }
+            if c == "]" && inClass {
+                inClass = false
+                i += 1
+                continue
+            }
+            guard c == "\\", i + 1 < s.count else { i += 1; continue }
+            let e = s[i + 1]
+            var end = i + 2
+            var matchesCR = false
+            switch e {
+            case "r":
+                matchesCR = true
+            case "x", "u":
+                let digits = e == "x" ? 2 : 4
+                if i + 2 < s.count, s[i + 2] == "{" {
+                    // Braced form: \x{0D} or \u{000D}.
+                    var j = i + 3
+                    while j < s.count, s[j] != "}" { j += 1 }
+                    if j < s.count {
+                        matchesCR = hexValue(s[(i + 3)..<j]) == 0x0D
+                        end = j + 1
+                    }
+                } else if i + 2 + digits <= s.count {
+                    matchesCR = hexValue(s[(i + 2)..<(i + 2 + digits)]) == 0x0D
+                    end = i + 2 + digits
+                }
+            case "c":
+                if i + 2 < s.count, s[i + 2] == "M" || s[i + 2] == "m" { matchesCR = true }
+                end = min(i + 3, s.count)
+            default:
+                // Consume the escaped scalar (`\\` included), so `\\r` leaves a plain `r`.
+                i += 2
+                continue
+            }
+            if matchesCR {
+                if !inClass, isOptionalQuantifier(s, at: end) { i = end; continue }
+                return true
+            }
+            i = end
+        }
+        return false
+    }
+
+    /// Whether the quantifier at `j` can match zero times (`?`, `*`, `{0}`, `{0,n}`).
+    private static func isOptionalQuantifier(_ s: [Unicode.Scalar], at j: Int) -> Bool {
+        guard j < s.count else { return false }
+        if s[j] == "?" || s[j] == "*" { return true }
+        if s[j] == "{", j + 2 < s.count, s[j + 1] == "0" {
+            return s[j + 2] == "}" || s[j + 2] == ","
+        }
+        return false
+    }
+
+    /// Parses hex digits (case-insensitive); nil when empty or not hex.
+    private static func hexValue(_ scalars: ArraySlice<Unicode.Scalar>) -> UInt32? {
+        guard !scalars.isEmpty else { return nil }
+        var v: UInt32 = 0
+        for sc in scalars {
+            let d: UInt32
+            switch sc.value {
+            case 0x30...0x39: d = sc.value - 0x30
+            case 0x41...0x46: d = sc.value - 0x41 + 10
+            case 0x61...0x66: d = sc.value - 0x61 + 10
+            default: return nil
+            }
+            v = v * 16 + d
+        }
+        return v
     }
 
     /// A decoding error in one line, naming the key path when there is one.

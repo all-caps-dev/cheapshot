@@ -94,6 +94,125 @@ final class RuleFileLoadTests: XCTestCase {
         XCTAssertTrue(warnings[0].contains(#"x\ncheapshot: rule y\u{2028}z"#), warnings[0])
     }
 
+    // MARK: - CHE-840: a rule that requires a literal CR warns (LF normalisation)
+
+    /// Writes a fixture from a JSON object or array, so escaping stays out of the test literals.
+    private func json(_ value: Any) throws -> String {
+        let data = try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    /// CHE-840: a pattern that requires a literal CR (U+000D, `\r`, `\x0D`, `\u000D` or `\cM`)
+    /// warns once, in both file forms and at both strictness levels, naming the rule, explaining
+    /// that text and PDF text read with LF line ends, and suggesting `\n` or `\r?\n`. The pattern
+    /// is not printed and is loaded unchanged.
+    func testCRWarningForEachCRSpellingInV1AndV2() throws {
+        let spellings: [(String, String)] = [
+            ("literal CR", "creds\rBEGINPATTERN"),
+            ("backslash r", #"creds\rBEGINPATTERN"#),
+            ("hex escape", #"creds\x0DBEGINPATTERN"#),
+            ("unicode escape", #"creds\u000DBEGINPATTERN"#),
+            ("control escape", #"creds\cMBEGINPATTERN"#),
+            ("escaping backslash then backslash r", #"creds\\\rBEGINPATTERN"#),
+        ]
+        for (label, pattern) in spellings {
+            let v1 = try json([["name": "creds", "pattern": pattern]])
+            let v2 = try json(["version": 2, "rules": [["name": "creds", "pattern": pattern]]])
+            for (form, body) in [("v1", v1), ("v2", v2)] {
+                let url = try write("cr-\(form).json", body)
+                for strict in [true, false] {
+                    var warnings: [String] = []
+                    let c = try RuleFile.loadContents(url, strict: strict) { warnings.append($0) }
+                    XCTAssertEqual(warnings.count, 1, "\(label) \(form) strict=\(strict): \(warnings)")
+                    guard let w = warnings.first else { continue }
+                    XCTAssertFalse(w.contains("\n") || w.contains("\r") || w.contains("\u{2028}") || w.contains("\u{85}"),
+                                   "\(label) \(form) strict=\(strict): \(w)")
+                    XCTAssertTrue(w.contains("creds") && w.contains("[CREDS]"), "\(label): \(w)")
+                    XCTAssertTrue(w.contains("LF"), "\(label): \(w)")
+                    XCTAssertTrue(w.contains(#"\n"#), "\(label): \(w)")
+                    XCTAssertTrue(w.contains(#"\r?\n"#), "\(label): \(w)")
+                    XCTAssertFalse(w.contains("BEGINPATTERN"), "\(label) printed the pattern: \(w)")
+                    XCTAssertEqual(c.customRules.map(\.pattern), [pattern], "\(label) \(form) strict=\(strict)")
+                }
+            }
+        }
+    }
+
+    /// CHE-840: one warning per affected rule, however many CRs the pattern asks for, and each
+    /// affected rule gets its own.
+    func testCRWarningIsOncePerRuleEvenWithMultipleCRs() throws {
+        let multi = #"a\rb\rc\x0Dd\u000De\cMf"#
+        let v1 = try json([["name": "one", "pattern": multi], ["name": "two", "pattern": #"x\ry"#]])
+        let v2 = try json(["version": 2, "rules": [["name": "one", "pattern": multi], ["name": "two", "pattern": #"x\ry"#]]])
+        for (form, body) in [("v1", v1), ("v2", v2)] {
+            let url = try write("multi-\(form).json", body)
+            for strict in [true, false] {
+                var warnings: [String] = []
+                _ = try RuleFile.loadContents(url, strict: strict) { warnings.append($0) }
+                XCTAssertEqual(warnings.count, 2, "\(form) strict=\(strict): \(warnings)")
+                XCTAssertTrue(warnings.contains { $0.contains("[ONE]") }, "\(form): \(warnings)")
+                XCTAssertTrue(warnings.contains { $0.contains("[TWO]") }, "\(form): \(warnings)")
+            }
+        }
+    }
+
+    /// CHE-840: patterns that do not require a CR stay silent: LF alone, optional CR (`\r?\n`,
+    /// `\r*`, `\x0D?`), a doubled backslash followed by `r`, and disabled version 2 entries.
+    func testNoCRWarningForLFOptionalCRQuotedBackslashAndDisabled() throws {
+        let safe: [(String, String)] = [
+            ("lf escape", #"creds\nBEGIN"#),
+            ("lf literal", "creds\nBEGIN"),
+            ("optional CR then LF", #"creds\r?\nBEGIN"#),
+            ("optional hex CR then LF", #"creds\x0D?\nBEGIN"#),
+            ("star CR then LF", #"creds\r*\nBEGIN"#),
+            ("doubled backslash then r", #"creds\\rBEGIN"#),
+            ("LF escapes", #"creds\x0A\u000A\cJBEGIN"#),
+        ]
+        for (label, pattern) in safe {
+            let v1 = try json([["name": "creds", "pattern": pattern]])
+            let v2 = try json(["version": 2, "rules": [["name": "creds", "pattern": pattern]]])
+            for (form, body) in [("v1", v1), ("v2", v2)] {
+                let url = try write("safe-\(form).json", body)
+                for strict in [true, false] {
+                    let c = try RuleFile.loadContents(url, strict: strict) {
+                        XCTFail("\(label) \(form) strict=\(strict) warned: \($0)")
+                    }
+                    XCTAssertEqual(c.customRules.map(\.pattern), [pattern], "\(label) \(form) strict=\(strict)")
+                }
+            }
+        }
+        let disabled = try json(["version": 2, "rules": [
+            ["name": "on", "pattern": #"ok\d+"#],
+            ["name": "off", "pattern": #"creds\rBEGIN"#, "enabled": false],
+        ]])
+        let url = try write("disabled.json", disabled)
+        for strict in [true, false] {
+            var warnings: [String] = []
+            let c = try RuleFile.loadContents(url, strict: strict) { warnings.append($0) }
+            XCTAssertEqual(warnings, [], "strict=\(strict)")
+            XCTAssertEqual(c.customRules.map(\.name), ["ON"], "strict=\(strict)")
+        }
+    }
+
+    /// CHE-840: the legacy `parse` and `load` (version 1 only, no warn hook) stay silent and keep
+    /// the pattern, and a bad pattern still throws the same error text.
+    func testLegacyParseStaysSilentAndErrorsAreUnchanged() throws {
+        for pattern in [#"creds\rBEGIN"#, "creds\rBEGIN", #"creds\x0DBEGIN"#] {
+            let body = try json([["name": "creds", "pattern": pattern]])
+            XCTAssertEqual(try RuleFile.parse(Data(body.utf8)).map(\.pattern), [pattern])
+            XCTAssertEqual(try RuleFile.load(write("legacy.json", body)).map(\.pattern), [pattern])
+        }
+        let bad = try json([["name": "creds", "pattern": #"creds\rBEGIN["#]])
+        let url = try write("bad.json", bad)
+        for strict in [true, false] {
+            var warnings: [String] = []
+            XCTAssertThrowsError(try RuleFile.loadContents(url, strict: strict) { warnings.append($0) }) { error in
+                XCTAssertTrue("\(error)".contains(#"rule CREDS: invalid pattern creds\rBEGIN["#), "\(error)")
+            }
+            XCTAssertEqual(warnings, [], "the invalid rule throws before any warning (strict=\(strict))")
+        }
+    }
+
     /// CHE-834: the hard errors that throw quote file text too (a custom rule's name, its pattern,
     /// and the key path of a decode error, which can hold a user preset's name). Each comes out
     /// escaped to ASCII on one line, so a newline, U+2028 or U+0085 in the file cannot add a
