@@ -97,7 +97,7 @@ public enum Bands {
     public static func merge(whole: [OCRLine], bands: [(top: Int, lines: [OCRLine])], imageHeight: Int,
                              bandHeight: Int = height) -> Merged {
         let wholeBoxes = whole.map(\.bbox)
-        typealias Added = (line: OCRLine, band: Int, margin: CGFloat)
+        typealias Added = (line: OCRLine, band: Int, margin: CGFloat, replaced: Bool)
         var added: [Added] = []
         var alternates: [OCRLine] = []
         var rowAlternates: [OCRLine] = []                 // after the rest (see below)
@@ -118,7 +118,7 @@ public enum Bands {
                     }
                     continue
                 }
-                fresh.append((line, k, min(line.bbox.midY - top, bottom - line.bbox.midY)))
+                fresh.append((line, k, min(line.bbox.midY - top, bottom - line.bbox.midY), false))
             }
             // Rule 4 per row (CHE-223): a group is one row, this band's lines and the earlier added
             // lines joined by half overlaps, so a row one band read as pieces and another as one
@@ -192,12 +192,12 @@ public enum Bands {
             var removed: [Int] = []                           // in the order the groups won them
             var winners: [Int] = []                           // fresh lines that reach the page
             var insertions: [(at: Int, lines: [Int])] = []
-            var appended: [Added] = []
+            var unlinked: [Added] = []
             for r in fresh.indices where root[r] == r {
                 let mine = fresh.indices.filter { root[$0] == r }
                 let theirs = Array(Set(mine.flatMap { links[$0] })).sorted()
                 guard !theirs.isEmpty else {
-                    appended += mine.map { fresh[$0] }
+                    unlinked += mine.map { fresh[$0] }
                     continue
                 }
                 // The new readings replace the group only when their worst margin beats the best
@@ -265,11 +265,51 @@ public enum Bands {
             }
             // A winning group takes the place of its first replaced line; lines with no match
             // follow in band order.
-            let at = Dictionary(insertions.map { ($0.at, $0.lines.filter { !duplicates.contains($0) }.map { fresh[$0] }) },
-                                uniquingKeysWith: +)
+            let at = Dictionary(insertions.map {
+                ($0.at, $0.lines.filter { !duplicates.contains($0) }.map { i -> Added in
+                    (fresh[i].line, fresh[i].band, fresh[i].margin, true)
+                })
+            }, uniquingKeysWith: +)
             let gone = Set(removed)
-            added = added.indices.flatMap { j -> [Added] in (at[j] ?? []) + (gone.contains(j) ? [] : [added[j]]) } + appended
+            added = added.indices.flatMap { j -> [Added] in (at[j] ?? []) + (gone.contains(j) ? [] : [added[j]]) } + unlinked
         }
+        // CHE-867: a finite flat box can never link (`overlapsHalf` needs area), so a later band
+        // re-reading a flat line the page still keeps went through the unlinked path and printed
+        // twice. Deduplicate after all bands finish so a later band (including a third-band
+        // overlap) replacing an earlier box with different text cannot drop both copies of the
+        // original text into `alternates`. Both earlier and later lookups use the same band
+        // eligibility (another band, or a linked winner that replaced an earlier band's reading),
+        // so ordinary unlinked same-band peers stay on the page in either candidate order.
+        // Appending here keeps flat duplicates before `rowAlternates`.
+        func suppresses(_ other: Added, _ item: Added) -> Bool {
+            (other.band != item.band || other.replaced)
+                && other.line.text == item.line.text
+                // A copy suppresses another only when it is at least as confident, so the page never
+                // keeps a reading below the text-path floor while the usable one moves to alternates.
+                && other.line.confidence >= item.line.confidence
+                && containsOrCoincides(other.line.bbox, item.line.bbox)
+        }
+        var finalAdded: [Added] = []
+        for (i, item) in added.enumerated() {
+            let line = item.line
+            if onePxThick(line.bbox) != nil,
+               (finalAdded.contains(where: { suppresses($0, item) })
+                || added[(i + 1)...].contains(where: { later in
+                    // A later flat box suppresses only when it strictly contains this one, so the
+                    // larger of two flat re-reads stays in either band order; a coincident later
+                    // copy does so only when it is strictly more confident, so the more confident
+                    // of two coincident copies stays in either band order (bot review of #351) and
+                    // a coincident, equally confident later copy still leaves the earlier one.
+                    suppresses(later, item)
+                        && ((onePxThick(later.line.bbox) == nil || later.line.bbox.standardized != line.bbox.standardized)
+                            || later.line.confidence > line.confidence)
+                })) {
+                alternates.append(line)
+            } else {
+                finalAdded.append(item)
+            }
+        }
+        added = finalAdded
         var lines = whole + added.map(\.line)
         let kept = lines.map(\.bbox)
         for var fragment in cut where coveredShare(fragment.bbox, by: kept) < 0.5 {
@@ -316,6 +356,13 @@ public enum Bands {
         guard let t = ReadCoverage.usable(thick), t.maxX > t.minX, t.maxY > t.minY,
               s.width > 0 || t.width >= 1, s.height > 0 || t.height >= 1 else { return nil }
         return t
+    }
+
+    /// `outer` contains `inner` (coincident counts), both finite. Used for flat duplicates only.
+    static func containsOrCoincides(_ outer: CGRect, _ inner: CGRect) -> Bool {
+        let o = outer.standardized, i = inner.standardized
+        guard [o.minX, o.maxX, o.minY, o.maxY, i.minX, i.maxX, i.minY, i.maxY].allSatisfy(\.isFinite) else { return false }
+        return o.minX <= i.minX && o.maxX >= i.maxX && o.minY <= i.minY && o.maxY >= i.maxY
     }
 
     /// Two boxes that share some area.
