@@ -6,6 +6,7 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 
 ### Fixed
 
+- Rules file: a warning when an enabled rule's pattern requires a literal carriage return (CHE-840). Text, stdin and PDF text reach rules with `\n` line ends since CHE-806, so a pattern such as `creds\rBEGIN` can no longer match; the loader now prints `cheapshot: warning: rule "..." [...]: pattern requires a literal CR` on stderr for each such rule instead of leaving it silent. The rule still loads, and a named `--rules` file is not rejected. The check is best effort and stays silent when it cannot tell, so a few rare CR spellings (octal `\015`, one-digit `\xD`, `\c-`) are not flagged. No redaction output changes.
 - Plugin Read hook: a guard for a `pages` read of a PDF with no pages (CHE-835). If the binary fails with `<path> has no pages`, which `PDFSource` gives when a PDF opens with a page count of 0, the hook now denies the Read in every mode and tells the model the PDF has no pages, where before that error fell through to the default-mode pass-through, as the CHE-822 range check did not match it. No behaviour change on current macOS: PDFKit refuses a zero-page PDF at open, so the binary fails with `cannot open PDF <path>`, and that error with `pages` still fails open in default mode, as any other failed PDF read does (CHE-822); no page content can pass, as the file has none. Pinned in `plugin/tests/test-hook.sh` with the binary's message faked; the open refusal is pinned in `PDFPageRangeEdgeTests`.
 
 ## 0.7.1 (2026-12-15)
