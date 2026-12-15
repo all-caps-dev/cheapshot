@@ -146,15 +146,38 @@ if [ -z "${PIXELS_BIN:-}" ]; then
   test ! -s "$root/silent"
   echo 'ok  symlink stamp untouched and missing jq silent'
 
-  ticket_copy() { submit '#pixels shot.png' | jq -er '.hookSpecificOutput.additionalContext | ltrimstr("Read ")'; }
-  copy=$(ticket_copy)
-  printf changed > "$copy"
-  check "$(read_copy "$copy")" '.hookSpecificOutput.permissionDecision=="deny"'
-  copy=$(ticket_copy)
+  ticket_fail() { printf 'FAIL ticket: %s\n' "$1" >&2; exit 1; }
+  ticket_copy() {
+    reply=$(submit '#pixels shot.png') || ticket_fail "$1 prompt failed"
+    path=$(printf '%s' "$reply" | jq -er '
+      .hookSpecificOutput.additionalContext | strings | select(startswith("Read /")) | ltrimstr("Read ")
+    ') || ticket_fail "$1 missing or malformed Read context"
+    test -f "$path" || ticket_fail "$1 missing masked copy"
+    printf '%s\n' "$path"
+  }
+  copy=$(ticket_copy changed) || exit 1
+  printf changed > "$copy" || ticket_fail "could not modify the copy"
+  changed=$(read_copy "$copy") || ticket_fail "changed-copy Read failed"
+  printf '%s' "$changed" | jq -es 'length == 1 and .[0].hookSpecificOutput.permissionDecision == "deny"' >/dev/null ||
+    ticket_fail "changed copy was not denied"
+  copy=$(ticket_copy concurrent) || exit 1
   read_copy "$copy" > "$root/first" & first=$!
   read_copy "$copy" > "$root/second" & second=$!
-  wait "$first"; wait "$second"
-  jq -se 'map(.hookSpecificOutput.permissionDecision) | sort == ["allow","deny"]' "$root/first" "$root/second" >/dev/null
+  first_rc=0; second_rc=0
+  wait "$first" || first_rc=$?
+  wait "$second" || second_rc=$?
+  [ "$first_rc" = 0 ] && [ "$second_rc" = 0 ] ||
+    ticket_fail "concurrent Read exit codes: first=$first_rc second=$second_rc"
+  decision() {
+    jq -ers 'select(length == 1) | .[0].hookSpecificOutput.permissionDecision | strings' "$root/$1" ||
+      ticket_fail "$1 concurrent Read missing a single valid decision"
+  }
+  one=$(decision first) || exit 1
+  two=$(decision second) || exit 1
+  case "$one:$two" in
+    allow:deny|deny:allow) ;;
+    *) ticket_fail "expected one winner, got first=$one second=$two" ;;
+  esac
   echo 'ok  changed copy denied and concurrent Reads have one winner'
 fi
 
@@ -289,7 +312,7 @@ echo 'ok  masked Read preserves next page, queue is consumed exactly once'
 for n in a b c d e f; do hinted "$root/$n.png"; done
 out=$(FAKE_PAGE=partial submit '#pixels')
 check "$out" '(.systemMessage | startswith("cheapshot: showing f.png, d.png, c.png (3 of 6). 1 could not be shown.") and contains("3 remaining.")) and
-  (.hookSpecificOutput.additionalContext | contains("e.png") | not)'
+  (.hookSpecificOutput.additionalContext | contains("/e.png") | not)'
 check "$(submit '#pixels')" '.systemMessage | startswith("cheapshot: showing e.png, b.png, a.png\n")'
 no_binding
 echo 'ok  partial masking consumes only successes and retries the failed image'
