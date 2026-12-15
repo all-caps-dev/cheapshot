@@ -21,12 +21,18 @@ import {
   alignmentOf, blocksOf, columnsOf, decodeHead, imageSize, LAYOUT_MAX_BLOCKS, layoutBlock, MODE_FILE,
   attachmentLines, autoloadNote, AUTOLOAD_NOTE_START, DEFAULT_LEVEL, FAIL_CLOSED_LEVEL, LEVEL_FILE, levelName, MASK_TIMEOUT_MS, maskedLine, parseLevel, runAs,
   stripAllowMarker, hasAllowMarker, T3_ATTACHMENTS, UNLOCK_FILE, UNLOCK_WINDOW_MS, withheldLine, withheldNotice,
-  resetBinaryCache, resetFirstNote, resetWarmClock, FIRST_PASTE_NOTE, savedLine,
+  resetBinaryCache, resetFirstNote, resetWarmClock, FIRST_PASTE_NOTE, savedLine, savingsLine, REPEAT_LINE_REQUEST, VIA_ARGS, EX_USAGE,
   shortLine, shortMaskedLine, SHORT_FIRST_NOTE, parseNotice, NOTICE_FILE, NOTICE_SEEN_DIR, stripPixelsMarker, warmIfStale, WARM_EVERY_MS, warmUp, WARM_UP_PNG_B64, WARM_UP_TIMEOUT_MS,
 } from '../hooks/core'
 import type { Deps } from '../hooks/core'
 
 const PNG_B64 = 'iVBORw0KGgo=' // any base64: cheapshot is faked
+
+/** The resubmitted text without its closing request to repeat the savings line (pinned on its own below). */
+const bodyOf = (t: string) => {
+  const i = t.lastIndexOf('\n\n' + REPEAT_LINE_REQUEST)
+  return i < 0 ? t : t.slice(0, i)
+}
 const TMP = '/var/folders/xx/T/cheapshot-paste.AbC123xyz'
 const BIN = '/opt/homebrew/bin/cheapshot'
 
@@ -338,12 +344,15 @@ describe('core', () => {
         '[Image #1 (shot.png), read on device by cheapshot: OCR text, secrets redacted (1)]\n' +
         'Error: build failed at step 3\n' +
         '[end of Image #1]\n\n' +
-        ASK_FIRST_NOTE,
+        ASK_FIRST_NOTE + '\n\n' +
+        'End your reply to the user with this line, word for word: cheapshot: saved ~1.4k (99%)  ~12 vs ~1,365 tokens',
     )
-    // The exact cheapshot argv: binary, --json, the private temp file.
+    // The exact cheapshot argv: binary, --json, the ledger tag, the rules file, the private temp file.
     expect(h.runs.find(a => a[0] === BIN)).toEqual([
       BIN,
       '--json',
+      '--via',
+      'auto_ocr',
       '--rules',
       '/Users/test/.config/cheapshot/redaction-rules.json',
       `${TMP}/image-1.png`,
@@ -654,6 +663,71 @@ describe('core', () => {
     expect(h.submits).toHaveLength(0)
   })
 
+  // ---------- Ledger tag and the savings line the model repeats ----------
+
+  test('every OCR run tags its ledger line --via auto_ocr; an older binary that refuses it gets one run without', async () => {
+    const seen: string[][] = []
+    const h = harness(argv => {
+      const wrapped = [...argv]
+      seen.push(wrapped)
+      // A binary from before auto_ocr: a usage error (exit 2) with no output.
+      return wrapped.includes('--via') ? ok('', EX_USAGE) : ok(cheapshotJson(filesOf(argv)))
+    })
+    const b = bottom()
+    const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), b.next)
+    expect(VIA_ARGS).toEqual(['--via', 'auto_ocr'])
+    expect(seen).toHaveLength(2)
+    expect(seen[0]).toContain('auto_ocr')
+    expect(seen[1]).not.toContain('--via')
+    expect(b.entered).toHaveLength(0)
+    expect(r.drop).toContain('cheapshot read 1 image as text')
+    expect(h.submits[0]?.text).toContain('Error: build failed at step 3')
+  })
+
+  test('a usage error without --via too: held back, never sent as pixels', async () => {
+    const h = harness(() => ok('', EX_USAGE))
+    const b = bottom()
+    const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), b.next)
+    expect(h.runs.filter(a => a[0] === BIN)).toHaveLength(2)
+    expect(b.entered).toHaveLength(0)
+    expect(r.drop).toContain('prompt held back')
+  })
+
+  test('savingsLine: the Read hook and cheapshot-mcp format, half-up rounding, both ends of the range', () => {
+    const cases: Array<[number, number, string]> = [
+      [2349, 142, 'saved ~2.2k (94%)  ~142 vs ~2,349 tokens'],
+      [1000, 65, 'saved ~935 (94%)  ~65 vs ~1,000 tokens'],
+      [1000, 66, 'saved ~934 (93%)  ~66 vs ~1,000 tokens'],
+      [3000, 750, 'saved ~2.3k (75%)  ~750 vs ~3,000 tokens'],
+      [3000, 751, 'saved ~2.2k (75%)  ~751 vs ~3,000 tokens'],
+      [1001, 1, 'saved ~1.0k (99%)  ~1 vs ~1,001 tokens'],
+      [1001, 1000, 'saved ~1 (<1%)  ~1,000 vs ~1,001 tokens'],
+      [1001, 1002, 'no saving  ~1,002 vs ~1,001 tokens'],
+      [1234567, 0, 'saved ~1234.6k (100%)  ~0 vs ~1,234,567 tokens'],
+    ]
+    for (const [img, txt, want] of cases) expect(savingsLine(img, txt)).toBe(`cheapshot: ${want}`)
+    for (const [img, txt] of [[0, 0], [-1, 0], [10, -1], [1.5, 1]]) expect(savingsLine(img!, txt!)).toBeUndefined()
+  })
+
+  test('the resubmitted text ends with the request to repeat the savings line, word for word', async () => {
+    const h = harness(argv => ok(cheapshotJson(filesOf(argv))))
+    const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(REPEAT_LINE_REQUEST).toBe('End your reply to the user with this line, word for word: ')
+    // Same figures as the drop line: 1365 image tokens, 12 text tokens.
+    expect(r.drop).toContain('12 tokens instead of ~1365')
+    expect(h.submits[0]!.text.endsWith(
+      '\n\nEnd your reply to the user with this line, word for word: cheapshot: saved ~1.4k (99%)  ~12 vs ~1,365 tokens',
+    )).toBe(true)
+    expect(h.submits[0]!.text).not.toMatch(/word for word: .*#pixels/)
+  })
+
+  test('no savings line when no image read as text', async () => {
+    const h = harness(argv => ok(emptyJson(filesOf(argv), EMPTY_SHOT)))
+    await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(h.submits[0]?.text).toContain('cheapshot found no readable text')
+    expect(h.submits[0]?.text).not.toContain(REPEAT_LINE_REQUEST)
+  })
+
   test('the retry times out: held back, pixels never sent', async () => {
     let n = 0
     const h = harness(argv => (n++ === 0 ? ok(emptyJson(filesOf(argv), EMPTY_SHOT)) : new Error('aborted: still running after 30000ms')))
@@ -833,7 +907,7 @@ describe('cutoff', () => {
     // the wrapper starts the run in its own session (setsid) with the lock and the 120 s cap
     const w = h.runs.find(a => a[0] === PERL)!
     expect(w.slice(0, 3)).toEqual([PERL, '-e', SETSID_EXEC])
-    expect(w.slice(WRAPPED_AT)).toEqual([BIN, '--json', '--rules', '/Users/test/.config/cheapshot/redaction-rules.json', `${TMP}/image-1.png`])
+    expect(w.slice(WRAPPED_AT)).toEqual([BIN, '--json', ...VIA_ARGS, '--rules', '/Users/test/.config/cheapshot/redaction-rules.json', `${TMP}/image-1.png`])
   })
 
   test('the status line shows while cheapshot reads and clears after a cutoff', async () => {
@@ -1126,7 +1200,7 @@ const OCR_BLOCK =
 
 describe('levels', () => {
   const filesOf = (argv: readonly string[]) => argv.filter(a => a.startsWith(TMP))
-  const text = (h: Harness) => h.submits[0]?.text ?? ''
+  const text = (h: Harness) => bodyOf(h.submits[0]?.text ?? '')
   const masks = (h: Harness) => h.runs.filter(a => a[0] === BIN && a[1] === 'mask')
   const T3_FILE = `${T3_DIR}/abc-123.png`
   const T3_LINE = `[Attached image "shot.png" is saved at: ${T3_FILE}]`
@@ -1418,7 +1492,7 @@ describe('levels', () => {
 
 describe('level 04', () => {
   const filesOf = (argv: readonly string[]) => argv.filter(a => a.startsWith(TMP))
-  const text = (h: Harness) => h.submits[0]?.text ?? ''
+  const text = (h: Harness) => bodyOf(h.submits[0]?.text ?? '')
   const locked = (over: HostOpts = {}) => harness(argv => ok(cheapshotJson(filesOf(argv))), { text: 'ok' }, { mode: '04', ...over })
   const DOC = { type: 'document', mediaType: 'application/pdf', filename: 'r.pdf', id: 'doc-1' } as const
 
@@ -1632,7 +1706,7 @@ describe('layout', () => {
     const h = harness(argv => ok(linesJson(filesOf(argv))), { text: 'ok' }, { mode: 'none' })
     h.deps.readMedia = async () => ({ type: 'image', mediaType: 'image/png', base64: PNG_1200x600, size: 33 })
     const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
-    const text = h.submits[0]!.text
+    const text = bodyOf(h.submits[0]!.text)
     const note = text.slice(text.lastIndexOf(AUTOLOAD_NOTE_START))
     const tokens = 12 + Math.ceil((SHIFTED_LAYOUT.length + note.length) / 4)
     expect(r.drop).toContain(`cheapshot read 1 image on device: ${tokens} text tokens, plus ~960 image tokens when the model opens the masked copy`)
@@ -1649,7 +1723,7 @@ describe('layout', () => {
       const h = harness(argv => ok(linesJson(filesOf(argv))), { text: 'ok' }, { mode })
       h.deps.readMedia = async () => ({ type: 'image', mediaType: 'image/png', base64: PNG_1200x600, size: 33 })
       await createHandler(h.deps)(submitted({ text: 'oof check this dek', attachments: [IMAGE] }), bottom().next)
-      const text = h.submits[0]?.text ?? ''
+      const text = bodyOf(h.submits[0]?.text ?? '')
       expect(text).toContain('[end of Image #1]\n' + SHIFTED_LAYOUT)
       expect(h.runs.some(a => a[0] === '/usr/bin/sips')).toBe(false)
       expect(text.endsWith(mode === 'none' ? 'the user (they resend with #pixels).]' : ASK_FIRST_NOTE)).toBe(true)

@@ -100,6 +100,18 @@ export const LOCK_NAME = 'cheapshot-paste.lock'
 export const LOCK_WAIT_S = 80
 /** lockf's exit status when the lock stayed taken (sysexits EX_TEMPFAIL). */
 export const EX_TEMPFAIL = 75
+/** cheapshot's exit code for a usage error, such as a --via value an older binary does not know. */
+export const EX_USAGE = 2
+
+/**
+ * Every OCR run for a paste tags its ledger line with how it was asked for. `auto_ocr` is the
+ * tag for a prompt hook whose image never went to the model, so `cheapshot --ledger` counts
+ * the line as a real saving (`prompt_hook` is for text added beside pixels that were sent).
+ * A binary from before `auto_ocr` (0.7.0 and older) refuses it with a usage error; the run is
+ * then repeated once without the tag, and the line is written untagged, which the ledger also
+ * counts as a real saving. The warm-up run writes no line (`--no-ledger`) and carries no tag.
+ */
+export const VIA_ARGS = ['--via', 'auto_ocr'] as const
 
 /**
  * How long a paste waits for cheapshot before the typed text goes on without
@@ -313,6 +325,37 @@ class NoText extends Error {}
 export function emptyNotice(label: string): string {
   return `[${label}: cheapshot found no readable text, even after a retry. It may be a photo or an OCR miss. The image was NOT sent. If you need to see it, ask the user first; they can resend it with #pixels. Do not open the image file yourself.]`
 }
+
+/**
+ * The savings line the model is asked to repeat, in the format the cheapshot plugin's Read
+ * hook and cheapshot-mcp use: `cheapshot: saved ~X (Y%)  ~a vs ~b tokens` (two spaces before
+ * `~a`), with no #pixels tail. Integer half-up rounding on the percent and the k figure, and a
+ * partial saving never rounds to 100%. Undefined when the counts are not whole numbers or
+ * there were no image tokens to save.
+ */
+export function savingsLine(imageTokens: number, textTokens: number): string | undefined {
+  const img = imageTokens, txt = textTokens
+  if (!Number.isSafeInteger(img) || !Number.isSafeInteger(txt) || img <= 0 || txt < 0) return undefined
+  const commas = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+  const v = img - txt
+  let head: string
+  if (v <= 0) head = 'no saving'
+  else {
+    const p = Math.floor((200 * v + img) / (2 * img))
+    const pct = p < 1 ? '<1%' : p >= 100 && v < img ? '99%' : `${p}%`
+    const k = Math.floor((v + 50) / 100)
+    const n = v >= 1000 ? `${Math.floor(k / 10)}.${k % 10}k` : String(v)
+    head = `saved ~${n} (${pct})`
+  }
+  return `cheapshot: ${head}  ~${commas(txt)} vs ~${commas(img)} tokens`
+}
+
+/**
+ * Some hosts (the Claude desktop app's Code tab) fold the drop line and the toast out of
+ * sight, so the model is asked to end its reply with the savings line, word for word.
+ * The same request sentence the Read hook and cheapshot-mcp use.
+ */
+export const REPEAT_LINE_REQUEST = 'End your reply to the user with this line, word for word: '
 
 /**
  * The success notice, toasted and used as the drop reason. T3 Code shows it as "Prompt dropped by
@@ -962,10 +1005,10 @@ export function createHandler(deps: Deps) {
    * `results`, a Pending (still running in the background, which then owns
    * `dir`), or a PassThrough.
    */
-  async function runCheapshot(bin: string, dir: string, files: readonly string[]): Promise<CheapshotResult[]> {
+  async function runCheapshot(bin: string, dir: string, files: readonly string[], via = true): Promise<CheapshotResult[]> {
     // Use the custom rules file when it exists, as the cheapshot plugin's Read hook does,
     // so the mod redacts as much as the rest of the cheapshot setup.
-    const argv = detachedArgv(dir, lockPath(dir), [bin, '--json', ...(await rulesArgs()), ...files])
+    const argv = detachedArgv(dir, lockPath(dir), [bin, '--json', ...(via ? VIA_ARGS : []), ...(await rulesArgs()), ...files])
     const ran = await deps
       .run(argv, { timeoutMs: WRAPPER_TIMEOUT_MS })
       .catch((err: unknown) => {
@@ -983,6 +1026,11 @@ export function createHandler(deps: Deps) {
     if (ran.exitCode === EX_TEMPFAIL && ran.stdout.trim() === '') {
       throw new PassThrough(`cheapshot busy for ${LOCK_WAIT_S} s with another run, likely a cold start`)
     }
+
+    // A usage error with no output: most likely an older binary refusing the --via value
+    // (the wrapper drops stderr). Once more without it; any other usage error fails again
+    // and is held back below.
+    if (via && ran.exitCode === EX_USAGE && ran.stdout.trim() === '') return runCheapshot(bin, dir, files, false)
 
     try {
       return (JSON.parse(ran.stdout) as { results?: CheapshotResult[] }).results ?? []
@@ -1271,7 +1319,7 @@ export function createHandler(deps: Deps) {
     deps.status(undefined)
 
     // The new text is complete before anything is dropped.
-    const newText = buildText(text, read, level)
+    const built = buildText(text, read, level)
     const n = read.length
     // The drop line counts what this mod adds on top of cheapshot's text too:
     // the layout blocks and the autoload note, estimated at 4 characters a token.
@@ -1281,6 +1329,10 @@ export function createHandler(deps: Deps) {
     const added = read.reduce((a, r) => a + (r.layout?.length ?? 0), 0) + (loaded ? note.length : 0)
     const textTokens = read.reduce((a, r) => a + r.textTokens, 0) + Math.ceil(added / 4)
     const imageTokens = read.reduce((a, r) => a + r.imageTokens, 0)
+    // The same figures as the drop line, asked for at the end of the model's reply so the
+    // person sees them on every host. Only when an image read as text: nothing else was saved.
+    const line = read.some(r => !r.pending && !r.empty) ? savingsLine(imageTokens, textTokens) : undefined
+    const newText = line ? `${built}\n\n${REPEAT_LINE_REQUEST}${line}` : built
 
     // The notice mode and whether this session still owes the
     // first-paste note, settled before the resubmit is queued so the drop line

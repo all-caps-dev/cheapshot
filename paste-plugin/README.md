@@ -163,7 +163,11 @@ Type `#pixels` anywhere in the prompt when the raw image matters. The images go 
 | `full` | `707 tokens saved (72%), no secrets found. cheapshot read 1 image as text: 272 tokens instead of ~979` |
 | `off` | `cheapshot` (no toast) |
 
-Set it with `CHEAPSHOT_NOTICE=short|full|off` in the environment, or one word in `~/.config/cheapshot/notice` (the variable wins). A held-back prompt always says everything. The first paste in a session adds a one-line note on what the plugin does; it is remembered as an empty file named for the session id in `~/.config/cheapshot/notice-seen/`. The model never sees the result line: it gets only the resubmitted text, the same at every mode.
+Set it with `CHEAPSHOT_NOTICE=short|full|off` in the environment, or one word in `~/.config/cheapshot/notice` (the variable wins). A held-back prompt always says everything. The first paste in a session adds a one-line note on what the plugin does; it is remembered as an empty file named for the session id in `~/.config/cheapshot/notice-seen/`. The model never sees the result line itself. Some hosts (the desktop app's Code tab) fold the drop line and the toast out of sight, so when at least one image read as text the resubmitted text ends by asking the model to end its reply with the same figures, in the format the `cheapshot` plugin's Read hook and cheapshot-mcp use:
+
+```text
+End your reply to the user with this line, word for word: cheapshot: saved ~1.4k (99%)  ~12 vs ~1,365 tokens
+```
 
 ## Layout hints
 
@@ -195,7 +199,7 @@ The image size comes from the header of the bytes (PNG, GIF, JPEG, WebP), else f
 - **The transcript names the plugin as sender.** The model reads the resubmitted prompt as yours, but its origin is the plugin's for every other hook, so hooks that act only on typed prompts skip it.
 - **Your typed line appears twice in history:** the dropped original, then the resubmitted text with the OCR blocks.
 - **`@file` mentions are not expanded** in a plugin's prompt. A prompt that pastes an image and also `@`-mentions a file loses the mention's expansion.
-- **Ledger:** cheapshot records each run in its own ledger as `mode: image`; runs from this plugin are not marked separately.
+- **Ledger:** each OCR run passes `--via auto_ocr`, so `cheapshot --ledger` counts it as a real saving (the image never went to the model). A binary older than 0.7.1 refuses that value; the run is repeated once without it and the line is written untagged, which the ledger also counts as a real saving. The warm-up runs write no line, and the level 01 mask runs write none either.
 
 ## Files it touches
 
