@@ -391,6 +391,14 @@ grep -qx warm "$FAKE_LOG" && pass "slow --help: the warm-up still runs" || fail 
 fresh
 BIN="$ROOT/slowhelp" run session "$(session)" HELP_SLEEP=1
 [ -f "$(marker)" ] && pass "--help in 1 s: marker written" || fail "--help in 1 s: no marker"
+# A sleep that refuses fractions must not collapse the probe budget to nothing.
+mkdir -p "$ROOT/wholesleep"
+printf '#!/bin/sh\ncase "$1" in *.*) exit 1 ;; esac\nexec /bin/sleep "$@"\n' > "$ROOT/wholesleep/sleep"
+chmod +x "$ROOT/wholesleep/sleep"
+cp "$ROOT/slowhelp/cheapshot" "$ROOT/wholesleep/cheapshot"
+fresh
+BIN="$ROOT/wholesleep" run session "$(session)" HELP_SLEEP=1
+[ -f "$(marker)" ] && pass "whole-second sleep: marker written" || fail "whole-second sleep: no marker"
 # Both switches keep the marker on purpose (it names the #pixels handler, D1) and start no warm-up.
 for sw in CHEAPSHOT_PASSTHROUGH=1 CHEAPSHOT_NO_WARM=1; do
   fresh

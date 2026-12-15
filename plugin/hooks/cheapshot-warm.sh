@@ -106,7 +106,8 @@ probe_help() {
     if [ "$i" -ge "$help_wait" ]; then
       kill -9 "$hp" 2>/dev/null; wait "$hp" 2>/dev/null; rm -f "$hf"; return 1
     fi
-    sleep 0.1; i=$((i + 1))
+    # `sleep 0.1` is not POSIX; a sleep that refuses it sleeps 1 s and counts as ten tenths.
+    if sleep 0.1 2>/dev/null; then i=$((i + 1)); else sleep 1; i=$((i + 10)); fi
   done
   wait "$hp" || { rm -f "$hf"; return 1; }
   grep -qF 'cheapshot prompt-pixels ' "$hf"; hr=$?
