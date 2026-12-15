@@ -189,14 +189,16 @@ submit a prompt cannot add an old image to the new batch.
 The hook keeps paths, file hashes, session ID and timestamps in the private
 `recent` folder under the cheapshot home. A Perl helper uses core modules to
 coordinate concurrent Reads. Each page shares five seconds for hash checks.
-Missing, changed or expired files are skipped. Every masked copy gets its
+Missing, changed or expired files are skipped. If hashing times out or masking
+fails, repeat `#pixels` to retry within the original five minutes. Only images
+successfully masked in a valid reply leave the queue. Every masked copy gets its
 own one-use ticket valid for five minutes in this session.
 
 To pick a different image, type `#pixels shot.png`. Explicit paths and
 attachment lines take precedence. Name up to four PNG,
 JPEG, WebP or GIF files. The hook has 40 seconds for all four. It leaves
 PDFs, videos and documents alone. If masking fails, ask Claude to Read the original for redacted text.
-Bare `#pixels raw` selects only the newest eligible image and clears the queue.
+Bare `#pixels raw` selects only the newest eligible image and clears the queue on success.
 It makes a masked copy and shows you how to approve the original in a terminal.
 Warnings about ignored custom rules appear in your message only.
 

@@ -30,11 +30,22 @@ if [ "$1" = prompt-pixels ]; then
   printf '\n' >> "$TMPDIR/prompt"
   # The canned binary otherwise invents a ticket even without a path.
   case "$(cat "$TMPDIR/prompt")" in '#pixels'|'#pixels raw') exit 0 ;; esac
+  case "${FAKE_PAGE:-}" in
+    fail) exit 1 ;;
+    empty) echo '{"context":"","notice":"","images":[]}'; exit 0 ;;
+    malformed) echo '{'; exit 0 ;;
+  esac
   # Model Swift's per-image output, including the source paths that must
   # be removed from the model context while retaining all masked paths.
   if grep -q '^\[Attached image "Read" is saved at: ' "$TMPDIR/prompt"; then
     sed -n 's/^\[Attached image "Read" is saved at: \(.*\)]$/\1/p' "$TMPDIR/prompt" |
       while IFS= read -r src; do
+        case "${FAKE_PAGE:-}:$src" in
+          partial:*/e.png|timeout:*)
+            jq -cn --arg src "$src" '{images:[{source:$src,status:"timeout",masked:null}],
+              context:("No masked copy of " + $src),notice:"mask timed out"}'
+            continue ;;
+        esac
         "$FAKE_BIN" "$@" < "$TMPDIR/prompt" | jq -c --arg src "$src" '
           .images[0].source = $src | .context = ("Masked copy of " + $src + " for #pixels: " + .context)'
       done | jq -cs '{images:map(.images[0]),context:(map(.context)|join("\n")),notice:.[0].notice}'
@@ -58,7 +69,7 @@ read_copy() {
   jq -cn --arg f "$1" --arg s "${2:-s1}" '{session_id:$s,tool_name:"Read",tool_input:{file_path:$f,limit:3}}' |
     ${HOOK_SH:-sh} "$hooks/cheapshot-read.sh" 2>/dev/null
 }
-check() { printf '%s' "$1" | jq -e "$2" >/dev/null || { echo "FAIL $2: $1"; exit 1; }; }
+check() { [ -n "$1" ] && printf '%s' "$1" | jq -e "$2" >/dev/null || { echo "FAIL $2: $1"; exit 1; }; }
 no_session() {
   before=$(grep -c '^mask --redeem ' "$FAKE_LOG" || :)
   result=$(jq -cn --arg f "$1" '{tool_name:"Read",tool_input:{file_path:$f}}' |
@@ -202,7 +213,9 @@ test -z "$(PATH="$root/slow:$PATH" submit '#pixels')"
 elapsed=$(( $(date +%s) - start ))
 test "$elapsed" -ge 4 && test "$elapsed" -lt 12 || exit 1
 test "$(cat "$root/prompt")" = '#pixels'
-echo 'ok  stalled hash falls back to the unchanged prompt within the hook budget'
+check "$(submit '#pixels')" '.systemMessage | startswith("cheapshot: showing ")'
+no_binding
+echo 'ok  stalled hash leaves the reference available for one successful retry'
 hinted "$shot"
 cat > "$root/slow/shasum" <<'EOF'
 #!/bin/sh
@@ -254,6 +267,13 @@ for n in a b c d e f; do
   cp "$shot" "$root/$n.png"
   hinted "$root/$n.png"
 done
+for failure in fail empty malformed; do
+  test -z "$(FAKE_PAGE="$failure" submit '#pixels')"
+  test "$(grep -c '^\[Attached image ' "$root/prompt")" = 4
+  echo "ok  $failure reply leaves the newest four in the queue"
+done
+check "$(FAKE_PAGE=timeout submit '#pixels')" '.systemMessage | contains("4 could not be shown.") and contains("6 remaining.")'
+echo 'ok  all masking timeouts leave the page available'
 out=$(submit '#pixels')
 check "$out" '(.systemMessage | startswith("cheapshot: showing f.png, e.png, d.png, c.png (4 of 6). Type #pixels again for the next 4. 2 remaining.")) and
   (.hookSpecificOutput.additionalContext | (test("/[a-f]\\.png|#pixels again")|not))'
@@ -266,6 +286,19 @@ check "$out" '(.systemMessage|startswith("cheapshot: showing b.png, a.png\n") an
 test "$(grep -c '^\[Attached image ' "$root/prompt")" = 2
 no_binding
 echo 'ok  masked Read preserves next page, queue is consumed exactly once'
+for n in a b c d e f; do hinted "$root/$n.png"; done
+out=$(FAKE_PAGE=partial submit '#pixels')
+check "$out" '(.systemMessage | startswith("cheapshot: showing f.png, d.png, c.png (3 of 6). 1 could not be shown.") and contains("3 remaining.")) and
+  (.hookSpecificOutput.additionalContext | contains("e.png") | not)'
+check "$(submit '#pixels')" '.systemMessage | startswith("cheapshot: showing e.png, b.png, a.png\n")'
+no_binding
+echo 'ok  partial masking consumes only successes and retries the failed image'
+hinted "$root/a.png"
+test -z "$(FAKE_PAGE=fail submit '#pixels raw')"
+check "$(submit '#pixels raw')" '.systemMessage | startswith("cheapshot: showing a.png")'
+no_binding
+test ! -e "$CHEAPSHOT_HOME/grants/allow"
+echo 'ok  raw request failure keeps the reference and grants no raw access'
 for n in a b c d e; do hinted "$root/$n.png"; done
 submit '#pixels' >/dev/null
 reset_prompt

@@ -72,21 +72,41 @@ if ($action eq 'save') {
     exit;
 }
 
+# Only a fully formatted reply may consume references. A new prompt
+# supersedes this reply. A new Read of the same path keeps its own place.
+if ($action eq 'commit') {
+    local $/;
+    my $receipt = $json->decode(<STDIN>);
+    die unless $receipt->{generation} eq $batch->{generation};
+    my $shown = $receipt->{shown};
+    if (keys %$shown) {
+        @$items = grep {
+            ($shown->{$_->{path}} // 0) != $_->{at}
+                && (!$receipt->{raw} || $_->{at} > $receipt->{started})
+        } @$items;
+        save_batch($batch);
+    }
+    exit;
+}
+
 die unless $action eq 'take' || $action eq 'raw';
 # Freeze this page before hashing. A second prompt arriving during hashing
 # supersedes this one, so two prompts cannot spend the same references.
+my $started = time;
 delete $batch->{generation};
 save_batch($batch);
 flock($lock, LOCK_UN) or die $!;
 alarm 0;
 my $deadline = time + 5;
-my (@selected, %checked);
+my (@selected, %discard);
 while (@$items && @selected < ($action eq 'raw' ? 1 : 4)) {
     last if time >= $deadline;
     my $item = shift @$items;
     my $path = $item->{path};
-    $checked{$path} = $item->{at};
-    next unless $path =~ m{\A/} && $path !~ /[[:cntrl:]\]]/ && -f encode_utf8($path);
+    unless ($path =~ m{\A/} && $path !~ /[[:cntrl:]\]]/ && -f encode_utf8($path)) {
+        $discard{$path} = $item->{at};
+        next;
+    }
     # One five-second budget across the whole page. Inherit the alarm
     # across exec so a stalled hash cannot consume the masker's budget.
     my $pid = open(my $pipe, '-|');
@@ -98,8 +118,11 @@ while (@$items && @selected < ($action eq 'raw' ? 1 : 4)) {
         exec 'shasum', '-a', '256', encode_utf8($path) or die $!;
     }
     my $line = <$pipe>;
-    next unless close($pipe) && defined $line && $line =~ /\A([0-9a-f]{64}) / && $1 eq $item->{hash};
-    push @selected, $item;
+    # Interrupted or unreadable hashes are retryable. Only a completed
+    # mismatch proves the referenced bytes have changed.
+    next unless close($pipe) && defined $line && $line =~ /\A([0-9a-f]{64}) /;
+    if ($1 eq $item->{hash}) { push @selected, $item }
+    else { $discard{$path} = $item->{at} }
 }
 alarm 2;
 flock($lock, LOCK_EX) or die $!;
@@ -108,10 +131,14 @@ die unless $current && $current->{generation} eq $batch->{generation};
 # Preserve new Reads that completed while the page was being checked.
 my %live = map { $_->{path} => $_->{at} } @{$current->{items}};
 @selected = grep { time - $_->{at} < 300 && ($live{$_->{path}} // 0) == $_->{at} } @selected;
-my @rest = grep {
-    time - $_->{at} < 300 && ($checked{$_->{path}} // 0) != $_->{at}
+my @valid = grep {
+    time - $_->{at} < 300 && ($discard{$_->{path}} // 0) != $_->{at}
 } @{$current->{items}};
-@rest = () if $action eq 'raw';
-$current->{items} = \@rest;
+$current->{items} = \@valid;
 save_batch($current);
-print $json->encode({paths => [map { $_->{path} } @selected], remaining => scalar @rest});
+print $json->encode({
+    generation => $current->{generation}, started => $started,
+    paths => [map { $_->{path} } @selected], times => [map { $_->{at} } @selected],
+    remaining => $action eq 'raw' ? 0 : scalar(@valid) - scalar(@selected),
+    raw => $action eq 'raw' ? 1 : 0,
+});

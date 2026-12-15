@@ -41,23 +41,45 @@ prompt_text() {
 }
 reply=$(prompt_text |
   cheapshot prompt-pixels --cwd "$cwd" --session "$sid" --tool Read 2>/dev/null) || exit 0
-# Only the person sees original names and rules warnings. Preserve masked
-# paths and one-view instructions. Report only actual successes as shown.
-out=$(printf '%s' "$reply" | jq -ces --argjson page "$page" '
+# Build both the hook reply and the list of successfully masked references
+# before consuming anything. Errors and empty replies leave the page queued.
+result=$(printf '%s' "$reply" | jq -ces --argjson page "$page" '
+  def hook_reply:
+    (if .notice == "" then {} else {systemMessage: .notice} end)
+    + (if .context == "" then {} else {hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: .context}} end);
   select(length == 1) | .[0] | select((.context | type) == "string" and (.notice | type) == "string")
   | select(.context != "" or .notice != "")
   | if ($page.paths | length) > 0 then
-      ([.images[].source | strings | select(length > 0)] + $page.paths | unique | sort_by(length) | reverse) as $sources
+      # Swift standardizes absolute paths before returning them. Preserve
+      # the original spelling and Read timestamp for the queue transaction.
+      def normalized: split("/") | map(select(. != "" and . != ".")) | join("/");
+      [.images[] | select(.status == "masked" and (.masked | type == "string" and length > 0))
+        | .source | strings] as $success
+      | select(($success | length) == 0 or .context != "")
+      | ($success | map(normalized)) as $keys
+      | (reduce ($page.paths | keys[]) as $i ({};
+           if ($keys | index($page.paths[$i] | normalized)) != null
+           then .[$page.paths[$i]] = $page.times[$i] else . end)) as $shown
+      | ([.images[].source | strings | select(length > 0)] + $page.paths | unique | sort_by(length) | reverse) as $sources
       | .context |= (reduce $sources[] as $path (.; split($path) | join("a selected image")))
-      | [.images[] | select(.status == "masked") | .source | strings | split("/") | last] as $names
-      | ($page.remaining) as $left
-      | (if ($names|length) == 0 then "" else "cheapshot: showing " + ($names|join(", ")) end) as $shown
-      | (if $left > 0 then
-           $shown + (if $shown == "" then "cheapshot:" else " (\($names|length) of \($left + ($page.paths|length)))." end)
-           + " Type #pixels again for the next 4. \($left) remaining."
-         else $shown end) as $summary
+      | ($success | map(split("/") | last)) as $names
+      | (($page.paths|length) - ($shown|length)) as $failed
+      | ($page.remaining + $failed) as $left
+      | (if ($names|length) == 0 then "cheapshot:"
+         else "cheapshot: showing " + ($names|join(", "))
+           + (if $left > 0 then " (\($names|length) of \($left + ($names|length)))." else "" end)
+         end
+         + (if $failed > 0 then " \($failed) could not be shown." else "" end)
+         + (if $failed > 0 and $page.raw == 1 then " Type #pixels raw again to retry."
+            elif $left > 0 then " Type #pixels again for the next 4. \($left) remaining." else "" end)) as $summary
       | .notice = ([$summary, .notice] | map(select(. != "")) | join("\n"))
-    else . end
-  | (if .notice == "" then {} else {systemMessage: .notice} end)
-    + (if .context == "" then {} else {hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: .context}} end)' 2>/dev/null) || exit 0
+      | {output: hook_reply, receipt: {generation:$page.generation, started:$page.started, raw:$page.raw, shown:$shown}}
+    else {output: hook_reply} end' 2>/dev/null) || exit 0
+out=$(printf '%s' "$result" | jq -ce '.output' 2>/dev/null) || exit 0
+if [ -n "$keyword" ]; then
+  receipt=$(printf '%s' "$result" | jq -cr '.receipt // empty' 2>/dev/null) || exit 0
+  if [ -n "$receipt" ]; then
+    printf '%s' "$receipt" | batch commit || exit 0
+  fi
+fi
 printf '%s\n' "$out"
