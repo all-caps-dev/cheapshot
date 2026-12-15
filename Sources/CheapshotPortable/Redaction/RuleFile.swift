@@ -279,6 +279,9 @@ public enum RuleFile {
     /// (`\r\n|\n`), negated or multi-character classes (`[^\r\n]+`, `[\r\n]`), negative
     /// lookarounds (`(?!\r)`), comments (`(?#\r)`), and quoted literals (`\Q\r\E`) stay silent so
     /// the diagnostic only fires when the rule genuinely cannot match LF-only text.
+    /// Not every spelling ICU reads as CR is flagged: octal `\015` and `\0015`, a one-digit `\xD`
+    /// and a `\c` control escape on a non-letter (`\c-`) stay silent, so the warning can miss a rule
+    /// that CHE-806 stopped matching, never warn on one that still matches.
     static func requiresCR(_ pattern: String) -> Bool {
         var scanner = CRScanner(Array(pattern.unicodeScalars))
         let required = scanner.parseAlternation(freeSpacing: false, depth: 0)

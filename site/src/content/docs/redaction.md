@@ -200,6 +200,11 @@ Text files, stdin and PDF text reach your rules with `\n` line ends: CRLF
 redacted output uses `\n` too. So write `\n` in a multi-line rule, such as
 `creds-begin\n[0-9a-f]{20}`, and it matches a file saved on Windows. `\r?\n`
 still works. A pattern that requires `\r` no longer matches on those reads.
+When a rules file holds an enabled pattern that requires `\r` (a bare `\r`, `\x0D`, `\cM`
+and the like, not `\r?` or `\r\n|\n`), cheapshot prints a `warning` line on stderr
+naming the rule, for each such rule, on every run that loads the file. The rule still loads. The check is
+best effort: it stays silent when it cannot tell, so a few rare spellings of CR, such as
+the octal `\015`, are not flagged.
 `--raw` text-file and stdin output keeps the line ends as read; a `--raw` PDF
 read lists a CRLF page's lines one by one, as for any page.
 
