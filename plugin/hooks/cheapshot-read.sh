@@ -1655,7 +1655,9 @@ elif selection=$(remember_image 2>/dev/null) && [ -n "$selection" ]; then
     # collapsed row, so the person never sees the savings. The model is asked (after the flag
     # block below) to end its reply with this line. Only this line is quoted: the stale-grant
     # tail below names `cheapshot allow`, which stays out of the model's copy (Fleet #290 item 3).
-    say=$user_line
+    # The copy says "the image", never the queue's file names: those stay with the person
+    # (pixels-batch.pl), and a name is text an attacker can choose (PR #354 review).
+    say="cheapshot: $brief. #pixels to show the agent the image"
   else
     user_line="cheapshot: Read as text. #pixels to show the agent $selection"
   fi
