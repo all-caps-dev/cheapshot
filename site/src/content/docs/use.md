@@ -266,11 +266,28 @@ under the floor as well as redacted ones, but it finds them with the same OCR,
 so it cannot cover text OCR missed, and on an image that read blank it paints
 nothing. Have a person look at the masked copy before it is shared.
 
+## Masked images
+
+In Claude Code, type `#pixels shot.png` to share a masked copy once within five minutes.
+
+> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret cheapshot can read in the image is covered with a black box before the model sees it.
+>
+> What can still show:
+> 1. Text Vision didn't read: tiny, blurry, rotated or low-contrast text, or handwriting.
+> 2. Secrets that aren't text: QR codes, barcodes, a face or a signature.
+> 3. Text the redaction rules don't treat as a secret: a password with no recognizable shape and no label next to it.
+>
+> What can't happen:
+> - The original image never goes out with `#pixels`; only the masked copy does.
+> - `#pixels raw` sends nothing on its own. Raw pixels go out only after the person runs `cheapshot allow` in a terminal.
+> - With tickets, nothing goes out unless `#pixels` was typed or a person ran `cheapshot mask` in a terminal.
+
+See [redaction limits](/cheapshot/redaction/#masked-images), including why an unsandboxed shell can forge a ticket.
+
 ## Masked copy
 
 `cheapshot mask [--out <f.png>] <image>` writes a copy of the image with every
-redacted or low-confidence line painted black, allows only that copy for the
-next Claude Code Read (five minutes), and prints its path. The default folder
+redacted or low-confidence line painted black and prints its path. The default folder
 is `$TMPDIR/cheapshot-masked/`. Mask always runs every built-in rule, whatever
 the rules file's preset or switches say. It does not take PDFs.
 

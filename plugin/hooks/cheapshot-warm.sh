@@ -55,8 +55,10 @@ set -u
 # raised budget and could run past `warm_stale` in the Read hook. test-warm.sh pins this.
 unset CHEAPSHOT_READ_BUDGET
 input=$(cat)
-[ "${CHEAPSHOT_NO_WARM:-0}" = "1" ] && exit 0
-[ "${CHEAPSHOT_PASSTHROUGH:-0}" = "1" ] && exit 0
+if [ "${1:-}" != session ]; then
+  [ "${CHEAPSHOT_NO_WARM:-0}" = "1" ] && exit 0
+  [ "${CHEAPSHOT_PASSTHROUGH:-0}" = "1" ] && exit 0
+fi
 if [ "${1:-}" = prompt ]; then
   case "$input" in *'[Image #'*|*'[Attached image'*) exit 0 ;; esac
   # *.[tT][iI][fF]* covers .tiff too.
@@ -79,6 +81,17 @@ dir="${base%/}/cheapshot-$(id -u)"
 mkdir -m 700 "$dir" 2>/dev/null
 # Only a real folder owned by this user: never write the stamp through a link someone planted.
 { [ -d "$dir" ] && [ ! -L "$dir" ] && [ -O "$dir" ]; } || exit 0
+# Announce the prompt handler before the warm throttle, even with pixels
+# switched off. The marker selects a handler and grants no access.
+if [ "${1:-}" = session ] && command -v jq >/dev/null 2>&1; then
+  pixel_sid=$(printf '%s' "$input" | jq -er '.session_id | strings | select(test("^[A-Za-z0-9._][A-Za-z0-9._-]*\\z"))' 2>/dev/null) || pixel_sid=""
+  if [ -n "$pixel_sid" ] && [ -n "$(find "$dir" -maxdepth 0 -type d -perm 700 2>/dev/null)" ] &&
+     help=$(cheapshot --help 2>&1) && printf '%s' "$help" | grep -qF 'cheapshot prompt-pixels '; then
+    (umask 077; set -C; : > "$dir/pixels.$pixel_sid") 2>/dev/null
+  fi
+fi
+[ "${CHEAPSHOT_PASSTHROUGH:-0}" = "1" ] && exit 0
+[ "${CHEAPSHOT_NO_WARM:-0}" = "1" ] && exit 0
 stamp="$dir/warm.stamp"
 now=$(date +%s)
 last=$(cat "$stamp" 2>/dev/null)

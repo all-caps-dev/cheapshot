@@ -99,11 +99,11 @@ done
 # 8. session start warms, and shares the throttle with prompts
 fresh
 run session "$(session)"
-await_calls 1
-[ "$code" = 0 ] && [ -z "$out" ] && [ "$(calls)" = 1 ] && pass "session start: warms, no output" || fail "session start: warms, no output (code=$code calls=$(calls) out=$out)"
+await_calls 2
+[ "$code" = 0 ] && [ -z "$out" ] && [ "$(calls)" = 2 ] && pass "session start: warms, no output" || fail "session start: warms, no output (code=$code calls=$(calls) out=$out)"
 run prompt "$(prompt "first prompt")"
 settle
-[ "$(calls)" = 1 ] && pass "session start and prompt share the throttle" || fail "session start and prompt share the throttle ($(calls) calls)"
+[ "$(calls)" = 2 ] && pass "session start and prompt share the throttle" || fail "session start and prompt share the throttle ($(calls) calls)"
 
 # 9. session start ignores image text (only prompts are checked)
 fresh
@@ -143,17 +143,17 @@ run prompt "$(prompt "x")"
 await_calls 1
 [ "$code" = 0 ] && [ -z "$out" ] && [ "$(calls)" = 1 ] && pass "throttle: a 0-led stamp is stale, no output" || fail "throttle: a 0-led stamp is stale, no output (code=$code calls=$(calls) out=$out)"
 
-# 12. CHEAPSHOT_NO_WARM=1 turns it off
+# 12. CHEAPSHOT_NO_WARM=1 turns it off (and leaves the temp folder uncreated on prompt events)
 fresh
 run prompt "$(prompt "x")" CHEAPSHOT_NO_WARM=1
 settle
-[ "$(calls)" = 0 ] && [ -z "$out" ] && pass "CHEAPSHOT_NO_WARM=1: off" || fail "CHEAPSHOT_NO_WARM=1: off ($(calls) calls)"
+[ "$(calls)" = 0 ] && [ -z "$out" ] && [ ! -e "$(dirname "$stamp")" ] && pass "CHEAPSHOT_NO_WARM=1: off" || fail "CHEAPSHOT_NO_WARM=1: off ($(calls) calls)"
 
 # 12b. CHEAPSHOT_PASSTHROUGH=1 turns it off too (the Read hook steps aside, so nothing would use it)
 fresh
 run prompt "$(prompt "x")" CHEAPSHOT_PASSTHROUGH=1
 settle
-[ "$(calls)" = 0 ] && [ -z "$out" ] && pass "CHEAPSHOT_PASSTHROUGH=1: off" || fail "CHEAPSHOT_PASSTHROUGH=1: off ($(calls) calls)"
+[ "$(calls)" = 0 ] && [ -z "$out" ] && [ ! -e "$(dirname "$stamp")" ] && pass "CHEAPSHOT_PASSTHROUGH=1: off" || fail "CHEAPSHOT_PASSTHROUGH=1: off ($(calls) calls)"
 
 # 12c. a stamp that cannot be written (it is a folder) skips the warm-up and stays silent
 fresh

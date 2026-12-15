@@ -9,6 +9,15 @@ was changed. Built on origin/main f9e4fb7c; reviewed against the current tree or
 e5a2ec19, and every file:line below is the current tree's (main added an `unset
 CHEAPSHOT_READ_BUDGET` to both hooks and a test for each, which moved later lines).
 
+## Plugin 0.2.0 update
+
+The tables below describe the earlier revision. SessionStart now marks sessions
+with prompt support. UserPromptSubmit also runs `cheapshot-pixels.sh` (50 seconds).
+It sends context to the model and the notice to the person. Read ignores legacy
+three-field grants, redeems masked tickets and asks for `#pixels` in place of a
+shell command. See `plugin/tests/test-pixels.sh` and the updated Read suite.
+The earlier mask version check now applies only to the person-facing hint.
+
 ## Summary
 
 - Three hook entry points are wired in `plugin/hooks/hooks.json`: `PreToolUse` on `Read` runs

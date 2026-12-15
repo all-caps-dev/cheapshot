@@ -41,12 +41,12 @@ on purpose: Read shows it as XML text. On a match the hook runs
 the redacted text plus one line:
 
 ```text wrap
-cheapshot: 1018 image tokens -> 37 text tokens. If you need the layout, run in Bash: cheapshot mask '/path/shot.png', then Read the path it prints after "masked: " (a copy with redacted and low-confidence lines blacked out). The raw pixels still need the user's approval.
+cheapshot: 1018 image tokens -> 37 text tokens. If you need the layout, ask the user to type #pixels with '/path/shot.png' (or #pixels raw to request the original).
 ```
 
-A PDF, an image name that links to a PDF, or an image read by a binary older
-than 0.6.1 (or of unknown version) gets `If you need the pixels for layout, ask the user to approve it.` in
-place of the mask step.
+The keyword hint requires a valid session marker and enabled masking.
+Without them, or for a PDF or a link to one, Claude gets `If you need the pixels for layout, ask the user to approve it.` in
+place of the keyword hint.
 
 You get the same saving on stderr and in the hook's `systemMessage`, with the
 command to approve the pixels yourself, and every run adds a line to the
@@ -72,6 +72,7 @@ the ledger, and `cheapshot --ledger` counts them:
   extension, and a `.pdf` name that links to an image counts as an image. An
   image is denied.
 - The path is on the one-shot allowlist (below).
+- The Read hook redeems a ticket for the masked copy. The ledger counts it as `masked` with zero savings.
 - A `.pdf` name over 20 pages with no `pages` argument, outside strict mode
   (see [PDFs](#pdfs)).
 - The binary fails on a PDF. The hook says so in a system message and lets the
@@ -96,22 +97,18 @@ the image yourself, then run `cheapshot allow <path>` in a terminal, or
 was found but OCR was retried, the redacted text is still returned, with a note
 that some lines may be missing.
 
-The hook names `cheapshot mask` only when the binary is 0.6.1 or later (every
-tagged release from 0.6.5 on), read from the `version` in its `--json` output. Below that, or
-when the version is missing or not `X.Y.Z` (a `+<sha>.<date>` build suffix is fine), it tells you to run
-`brew upgrade all-caps-dev/tap/cheapshot` before asking for a masked copy, and
-still offers `cheapshot allow`. It also refuses the allow entry a mask run
-writes when `cheapshot --version` on the hook's `PATH` is below 0.6.1, so a
-masked copy from an old binary never reaches the agent. The agent runs mask
-only when the hook named it.
+The Read hook ignores legacy three-field mask grants. A copy made by an
+agent in a non-interactive shell gets no ticket. The plugin returns text.
+Update cheapshot if the installed binary lacks ticket support.
 
-When the agent's Bash runs in Claude Code's sandbox, its `cheapshot mask` (or
-`allow`) cannot write the entry: the grants folder (below) is outside what the
-sandbox may write, which is what stops an agent forging its own grant. The run
-exits 1, allows nothing and says so. Run `cheapshot mask <path>` in your own
-terminal and give the agent the path it prints. Do not add the grants folder to
-the sandbox's writable paths: that would let the agent write its own grants
-again.
+When the agent's Bash runs in Claude Code's sandbox, `cheapshot mask` and
+`cheapshot allow` cannot write to the `tickets` or `grants` folders (below),
+which sit outside what the sandbox may write. Even outside a sandbox, a
+non-interactive `cheapshot mask` writes no ticket, so the Read hook answers
+with text. To show a masked copy, type `#pixels` with the path (or run
+`cheapshot mask <path>` in your own terminal and give the agent the copy path).
+Do not add the `tickets` or `grants` folders to the sandbox's writable paths:
+that would let an agent forge its own tickets or grants.
 
 The hook decides a file is a PDF from the binary's result
 and the name together, not the extension alone. A PDF-shaped result for a
@@ -168,6 +165,45 @@ A path that starts with `-` is read like any other: the hook passes it to the
 binary after `--`, which ends option parsing, so it cannot act as a flag. Only
 such a path gets `--`; a binary too old to know `--` fails the run, which denies
 an image, and the system message says to update cheapshot.
+
+## Masked images
+
+In plugin 0.2.0 with cheapshot 0.7.1 or later, type `#pixels shot.png`
+for one Read of a masked copy within five minutes. Name up to four PNG,
+JPEG, WebP or GIF files. The hook has 40 seconds for all four. It leaves
+PDFs, videos and documents alone. If masking fails, ask Claude to Read the original for redacted text.
+`#pixels raw` makes the same copy and shows you how to approve the original.
+Warnings about ignored custom rules appear in your message only.
+
+SessionStart marks support with `$TMPDIR/cheapshot-<uid>/pixels.<session_id>`
+(default temp folder `/tmp`). This lets other prompt hooks step aside.
+`CHEAPSHOT_NO_PIXELS=1` keeps the marker and turns off masking and redemption.
+The marker grants no access. Older binaries cannot redeem a ticket.
+Read requires a valid session ID even for a foreground terminal ticket.
+A terminal ticket works once in any session. A prompt ticket works only
+in the session that requested it.
+
+If your separate auto-OCR hook steps aside for the marker, it skips prompt
+OCR for those images even when masking is disabled, fails or times out.
+Read the original for redacted text in that case.
+
+A peer or scheduled prompt can trigger the keyword too. A process running
+as your user with write access can forge ticket files or replace a checked
+copy before Read opens it. These checks do not isolate an unsandboxed shell.
+
+> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret cheapshot can read in the image is covered with a black box before the model sees it.
+>
+> What can still show:
+> 1. Text Vision didn't read: tiny, blurry, rotated or low-contrast text, or handwriting.
+> 2. Secrets that aren't text: QR codes, barcodes, a face or a signature.
+> 3. Text the redaction rules don't treat as a secret: a password with no recognizable shape and no label next to it.
+>
+> What can't happen:
+> - The original image never goes out with `#pixels`; only the masked copy does.
+> - `#pixels raw` sends nothing on its own. Raw pixels go out only after the person runs `cheapshot allow` in a terminal.
+> - With tickets, nothing goes out unless `#pixels` was typed or a person ran `cheapshot mask` in a terminal.
+
+See [redaction limits](/cheapshot/redaction/#masked-images), including why an unsandboxed shell can forge a ticket.
 
 ## Warm-up
 
@@ -294,9 +330,7 @@ there is still used until the plugin is updated. For a PDF, the entry binds the 
 exact path passes through, whatever is at that path by then, and the entry is
 consumed. For an image, `allow` writes a
 stripped copy (pixels only, no location, camera or date metadata) and the entry
-carries that copy's hash. A hashed entry, from `allow` on an image or from
-`mask`, is never read in place: the hook copies the file the entry names (the
-stripped copy for `allow`, the masked copy for `mask`) to a fresh private
+carries that copy's hash. The hook copies the stripped file to a fresh private
 folder, hashes that copy, and when the hash matches it answers `allow` with
 `updatedInput` pointing the Read at the copy, so a copy swapped before the
 check is refused. A same-uid agent can still swap the checked copy between the
@@ -325,7 +359,7 @@ write the grants file.
 
 A screenshot pasted into the chat never reaches a hook
 ([claude-code#16592](https://github.com/anthropics/claude-code/issues/16592)).
-Give the agent a path instead. The menu bar app that will sit on this engine
+Give the agent a path instead. See [masked images](#masked-images). The menu bar app that will sit on this engine
 covers the paste case, and we're working on handling pasted images automatically
 in the plugin too.
 
