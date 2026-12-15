@@ -44,9 +44,12 @@ the redacted text plus one line:
 cheapshot: 2349 image tokens -> 142 text tokens. If you need the layout, ask the user to type #pixels.
 ```
 
-The keyword hint requires a valid session marker and enabled masking.
-Without them, or for a PDF or a link to one, Claude gets `If you need the pixels for layout, ask the user to approve it.` in
-place of the keyword hint.
+The keyword hint requires a valid session marker, enabled masking and a
+PNG, JPEG (.jpg or .jpeg), WebP or GIF path. If a closing bracket in the
+name or a storage error prevents saving the reference, Claude asks you to
+include the path with `#pixels`. PDFs, links to PDFs, other formats, paths
+containing `/../` or `://`, and sessions without keyword support keep the
+ordinary approval hint.
 
 You see the estimate on stderr and in the hook's `systemMessage`. Each run
 also adds a line to the [ledger](/cheapshot/ledger/).
@@ -176,7 +179,8 @@ five minutes of the hint. It selects the last image that got the hint in this
 session. If several Reads overlap, the last one to save its reference wins.
 The hook keeps the path, file hash, session ID and time in the private
 `recent` folder under the cheapshot home. It checks the hash again before
-masking and prunes expired references on subsequent writes. The masked
+masking and prunes expired references on subsequent writes. If the hash
+check fails or takes over five seconds, the hook leaves the prompt unchanged. The masked
 copy has its own five-minute ticket for one Read in this session.
 
 To pick a different image, type `#pixels shot.png`. Explicit paths and

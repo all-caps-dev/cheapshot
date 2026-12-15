@@ -163,6 +163,15 @@ else
   test -z "$(submit '#pixels' s2)"
   test -z "$(CHEAPSHOT_NO_PIXELS=1 submit '#pixels')"
   check "$(CHEAPSHOT_NO_PIXELS=1 read_copy "$shot")" '.systemMessage|contains("cheapshot allow")'
+  mkdir "$root/slow"
+  printf '#!/bin/sh\nexec sleep 20\n' > "$root/slow/shasum"
+  chmod +x "$root/slow/shasum"
+  start=$(date +%s)
+  test -z "$(PATH="$root/slow:$PATH" submit '#pixels')"
+  elapsed=$(( $(date +%s) - start ))
+  test "$elapsed" -ge 4 && test "$elapsed" -lt 12 || exit 1
+  test "$(cat "$root/prompt")" = '#pixels'
+  echo 'ok  stalled hash falls back to the unchanged prompt within the hook budget'
   printf changed > "$shot"
   test -z "$(submit '#pixels')"
   record="$CHEAPSHOT_HOME/recent/last.s1"

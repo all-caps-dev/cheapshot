@@ -29,7 +29,10 @@ last_image() {
     | select(.path | startswith("/") and (contains("]")|not) and (test("[[:cntrl:]]")|not))' "$file") || return 1
   path=$(printf %s "$record" | jq -er '.path') || return 1
   [ -f "$path" ] || return 1
-  digest=$(shasum -a 256 "$path") || return 1
+  # Leave room for the 40-second masker inside the 50-second prompt hook.
+  # exec preserves the alarm across shasum (including a stall opening the
+  # file). No timeout(1) on macOS. Any failure leaves the prompt unchanged.
+  digest=$(perl -e 'alarm 5; exec @ARGV or die' shasum -a 256 "$path") || return 1
   [ "${digest%% *}" = "$(printf %s "$record" | jq -er '.hash')" ] || return 1
   printf '%s\n[Attached image "Read" is saved at: %s]' "$keyword" "$path"
 }

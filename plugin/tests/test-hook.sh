@@ -408,6 +408,34 @@ dec=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision')
 case "$(printf '%s' "$out" | jq -r '.systemMessage')" in *"older cheapshot binary"*) pass "plain image entry: user told the binary is old";; *) fail "plain image entry: old-binary notice: $out";; esac
 grep -q '/tmp/shot.png' "$G/allow" && fail "plain image entry used up" || pass "plain image entry used up"
 
+# CHE-899: the stale-entry advice still names the command alongside the keyword.
+fresh; stamp_pixels
+: > "$T/shot.png"
+printf '%s\t%s\n' "$(( $(date +%s) + 200 ))" "$T/shot.png" > "$G/allow"
+msg=$(input "$T/shot.png" | run_hook 2>/dev/null | jq -r '.systemMessage')
+case "$msg" in
+  *"Type #pixels"*"cheapshot allow '$T/shot.png'"*"run allow again"*) pass "stale grant retains terminal command" ;;
+  *) fail "stale grant with keyword: $msg" ;;
+esac
+fresh; stamp_pixels
+: > "$T/a].png"
+reason=$(input "$T/a].png" | run_hook 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecisionReason')
+case "$reason" in
+  *"type #pixels with '$T/a].png'"*) pass "closing bracket uses explicit path" ;;
+  *) fail "closing bracket: $reason" ;;
+esac
+: > "$T/image.heic"
+reason=$(input "$T/image.heic" | run_hook 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecisionReason')
+case "$reason" in
+  *"ask the user to approve it."*) pass "unsupported prompt extension keeps approval hint" ;;
+  *) fail "unsupported prompt extension: $reason" ;;
+esac
+fresh; stamp_pixels
+: > "$T/shot.png"
+mkdir "$stamp_dir/pixels.bad"
+input "$T/shot.png" "" 'bad/../pixels.s1' | run_hook >/dev/null 2>&1
+[ ! -e "$CHEAPSHOT_HOME/recent" ] && pass "invalid session writes no reference" || fail "invalid session wrote reference"
+
 # 6b. PR #319 Astra review: a last line with no trailing newline is a record whose write did not
 # finish (a write cut short before its newline), so it is never honoured, even as a plain PDF
 # entry, and the rewrite drops it. The complete entry before it is kept.

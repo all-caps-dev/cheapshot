@@ -1592,11 +1592,17 @@ it=$(printf '%s' "$out" | jq -r '.image_tokens // 0')
 tt=$(printf '%s' "$out" | jq -r '.text_tokens // 0')
 # CHE-899. Store only a reference, never image bytes or an approval. Keep it
 # outside the sandbox-writable temp folder. Last atomic rename wins.
-remember_image() {
-  [ -n "$grants" ] && [ -f "$rpath" ] || return 1
+# Keep explicit prompts within PixelsPrompt.kind and avoid a lexical ".."
+# resolving across a symlink to a different file.
+prompt_image_path() {
   case "$ext" in png|jpg|jpeg|webp|gif) ;; *) return 1 ;; esac
-  # Swift normalizes .. lexically and ends an attachment at the first ].
-  case "$rpath" in *'/../'*|*']'*|*'://'*) return 1 ;; esac
+  case "$rpath" in *'/../'*|*'://'*) return 1 ;; esac
+}
+remember_image() {
+  # Check again at the write boundary, even though pixels_available checked it.
+  pixel_session && [ -n "$grants" ] && [ -f "$rpath" ] || return 1
+  # Swift ends an attachment at the first ].
+  case "$rpath" in *']'*) return 1 ;; esac
   recent="${grants%/grants}/recent"
   (umask 077; mkdir -p "$recent") || return 1
   [ ! -L "$recent" ] &&
@@ -1641,12 +1647,17 @@ elif [ "$masked_path" = 1 ]; then
   # A masked copy whose ticket is spent, expired or refused: #pixels on the copy would mask a
   # mask. The hook cannot know the original's path, so it names none (pre-push review).
   model_line="cheapshot: $it image tokens -> $tt text tokens. This is a masked copy with no view left. If you still need the layout, ask the user to type #pixels with the original image's path (or #pixels raw to request the original)."
+elif ! prompt_image_path; then
+  model_line="cheapshot: $it image tokens -> $tt text tokens. If you need the pixels for layout, ask the user to approve it."
 elif remember_image 2>/dev/null; then
   model_line="cheapshot: $it image tokens -> $tt text tokens. If you need the layout, ask the user to type #pixels."
   brief=$(savings 2>/dev/null) || brief="Read as text"
   user_line="cheapshot: $brief. Type #pixels to show the agent the image."
+  if [ "${stale:-0}" = 1 ]; then
+    user_line="$user_line For the original, run in a terminal: cheapshot allow $qpath"
+  fi
 else
-  model_line="cheapshot: $it image tokens -> $tt text tokens. If you need the pixels for layout, ask the user to approve it."
+  model_line="cheapshot: $it image tokens -> $tt text tokens. If you need the layout, ask the user to type #pixels with $qpath (or #pixels raw to request the original)."
 fi
 [ "$mask_ok" != 1 ] && [ "$is_pdf" != pdf ] && [ "$ext" != pdf ] && [ -z "$tgt_pdf" ] && user_line="$user_line $mask_upgrade"
 # A plain allow line for an image was refused above: it came from an older binary, so another
