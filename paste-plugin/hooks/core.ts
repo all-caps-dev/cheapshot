@@ -1482,8 +1482,9 @@ export function hasPixelsMarker(text: string): boolean {
   return PIXELS_MARKER.test(text)
 }
 
+/** Removes the marker (and one space after it) and nothing else, so code keeps its spacing. */
 export function stripPixelsMarker(text: string): string {
-  return text.replace(PIXELS_MARKER, '$1').replace(/[ \t]{2,}/g, ' ').trim()
+  return text.replace(/(^|\s)#pixels\b[ \t]?/gi, '$1').trim()
 }
 
 /**

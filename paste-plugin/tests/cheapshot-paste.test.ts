@@ -950,6 +950,10 @@ describe('core', () => {
     )
     expect(stripPixelsMarker('#pixels compare these')).toBe('compare these')
     expect(stripPixelsMarker('a #PIXELS b')).toBe('a b')
+    // Only the marker goes: indents and aligned columns elsewhere keep their spacing.
+    expect(stripPixelsMarker('#pixels why?\ndef f():\n    if x:\n        return 1\na\t\tb')).toBe(
+      'why?\ndef f():\n    if x:\n        return 1\na\t\tb',
+    )
     expect(buildText('', [{ label: 'Image #1', text: 't', textTokens: 1, imageTokens: 2, redactions: 0 }])).toBe(
       '[Image #1, read on device by cheapshot: OCR text, secrets redacted]\nt\n[end of Image #1]\n\n' + ASK_FIRST_NOTE,
     )
