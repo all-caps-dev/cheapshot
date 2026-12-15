@@ -124,6 +124,10 @@ Settings the user controls (never set or unset them yourself):
    by one.
 7. An image pasted into the chat is already in context. cheapshot cannot un-send it. Ask for a
    path instead.
+8. When the Read hook or a cheapshot MCP tool result says "End your reply to the user with this
+   line, word for word", end that reply with the line, unchanged, on its own line. Some apps
+   (the Claude Desktop Code tab) fold the hook's own message away, so your reply is where the
+   user sees the savings. One line per reply: with several reads, quote the last one.
 
 ## Known limits of `cheapshot mask`
 

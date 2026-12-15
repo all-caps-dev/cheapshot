@@ -93,8 +93,9 @@ dec=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision')
 reason=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason')
 [ "$code" = 0 ] && [ "$dec" = deny ] && pass "png is denied" || fail "png is denied (code=$code dec=$dec)"
 case "$reason" in *"hello world"*"key [AWS_KEY]"*) pass "reason carries the redacted text";; *) fail "reason carries the redacted text";; esac
-line="cheapshot: 1018 image tokens -> 37 text tokens. If you need the layout, ask the user to type #pixels."
 user_line="cheapshot: saved ~981 (96%)  ~37 vs ~1,018 tokens. #pixels to show the agent the image"
+# CHE-905: the model is asked to end its reply with the user's savings line, word for word.
+line="cheapshot: 1018 image tokens -> 37 text tokens. If you need the layout, ask the user to type #pixels. End your reply to the user with this line, word for word: $user_line"
 case "$reason" in *"$line") pass "reason ends with the savings line";; *) fail "reason ends with the savings line: $reason";; esac
 # Fleet #290 item 3: the model is never told how to approve its own raw access.
 case "$reason" in *"cheapshot allow"*) fail "reason must not name cheapshot allow";; *) pass "reason does not name cheapshot allow";; esac
@@ -104,9 +105,15 @@ grep -q -- "--via read_hook --all-rules --session s1 --json --stats $T/shot.png"
 # CHE-899. Exact user line, ties on both scales and both ends of the range.
 brief_line() {
   stats=$(printf '{"version":"0.7.1","results":[{"text":"sample","ocr_status":"ok","retried":false,"screenshot_like":true}],"image_tokens":%s,"text_tokens":%s}' "$1" "$2")
-  got=$(input "$T/shot.png" | FAKE_RAW="$stats" run_hook 2>/dev/null | jq -r '.systemMessage')
+  o=$(input "$T/shot.png" | FAKE_RAW="$stats" run_hook 2>/dev/null)
+  got=$(printf '%s' "$o" | jq -r '.systemMessage')
   [ "$got" = "cheapshot: $3. #pixels to show the agent the image" ] &&
     pass "savings $1 vs $2" || fail "savings $1 vs $2: $got"
+  # CHE-905: the deny reason ends by asking the model to repeat that same line.
+  case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in
+    *"End your reply to the user with this line, word for word: cheapshot: $3. #pixels to show the agent the image") pass "quote $1 vs $2";;
+    *) fail "quote $1 vs $2: $o";;
+  esac
 }
 brief_line 2349 142 'saved ~2.2k (94%)  ~142 vs ~2,349 tokens'
 brief_line 1000 65 'saved ~935 (94%)  ~65 vs ~1,000 tokens'
@@ -1542,7 +1549,7 @@ o=$(input "$T/shot.png" | FAKE_RAW="$(ocr_result '"ok"' false 'hello world')" ru
 reason=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')
 [ "$reason" = "hello world
 
-cheapshot: 1018 image tokens -> 11 text tokens. If you need the layout, ask the user to type #pixels." ] && pass "ok: bare keyword in deny reason" || fail "ok reason: $reason"
+cheapshot: 1018 image tokens -> 11 text tokens. If you need the layout, ask the user to type #pixels. End your reply to the user with this line, word for word: cheapshot: saved ~1.0k (99%)  ~11 vs ~1,018 tokens. #pixels to show the agent the image" ] && pass "ok: bare keyword in deny reason" || fail "ok reason: $reason"
 [ "$(printf '%s' "$o" | jq -r '.systemMessage')" = "cheapshot: saved ~1.0k (99%)  ~11 vs ~1,018 tokens. #pixels to show the agent the image" ] && pass "ok: brief user message" || fail "ok user message: $o"
 # "ok" with empty text contradicts itself: denied.
 fresh

@@ -130,6 +130,29 @@ function textOf(payload: Payload, checkEmpty = false, raisedFloor?: number): { t
   return { text: parts.join("\n\n"), failed };
 }
 
+/** CHE-905: the short savings line the Claude Code Read hook shows (CHE-899), without its
+ *  "#pixels" tail: an MCP read never queues an image for #pixels. Integer half-up rounding on
+ *  the percent and the k figure, and a partial saving never rounds to 100%; the same arithmetic
+ *  as savings() in plugin/hooks/cheapshot-read.sh, so the two lines always agree. Undefined
+ *  when the counts are missing, not whole numbers, or there were no image tokens to save. */
+export function savingsLine(imageTokens: unknown, textTokens: unknown): string | undefined {
+  const img = imageTokens, txt = textTokens;
+  if (typeof img !== "number" || typeof txt !== "number" || !Number.isSafeInteger(img)
+    || !Number.isSafeInteger(txt) || img <= 0 || txt < 0) return undefined;
+  const commas = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const v = img - txt;
+  let head: string;
+  if (v <= 0) head = "no saving";
+  else {
+    const p = Math.floor((200 * v + img) / (2 * img));
+    const pct = p < 1 ? "<1%" : p >= 100 && v < img ? "99%" : `${p}%`;
+    const k = Math.floor((v + 50) / 100);
+    const n = v >= 1000 ? `${Math.floor(k / 10)}.${k % 10}k` : String(v);
+    head = `saved ~${n} (${pct})`;
+  }
+  return `cheapshot: ${head}  ~${commas(txt)} vs ~${commas(img)} tokens`;
+}
+
 /** Runs the binary and shapes an OCR or video result. Exit 2 (usage) or non-JSON stdout is an error
  *  result carrying stderr; exit 1 (partial failure) keeps the payload and marks the result an error.
  *  `checkEmpty` (cheapshot_ocr) also marks it an error when an image read empty without the binary
@@ -144,10 +167,19 @@ async function runTool(args: string[], checkEmpty = false, raisedFloor?: number)
     return errorResult(run.stderr.trim() || `cheapshot exited ${run.code} with no JSON`);
   }
   const { text, failed } = textOf(payload, checkEmpty, raisedFloor);
+  const isError = run.code !== 0 || failed ? true : undefined;
+  // CHE-905: some hosts (the Claude Desktop Code tab) never show the user what an MCP tool
+  // returned, only a collapsed row, so the savings are asked for at the end of the agent's reply.
+  // A read with no text gets no line (a photo, or a raised floor's note): nothing was read.
+  const results = Array.isArray(payload.results) ? payload.results as Array<Record<string, unknown>> : [];
+  const read = results.some((r) => typeof r.text === "string" && r.text.trim() !== "");
+  const line = isError || !read ? undefined : savingsLine(payload.image_tokens, payload.text_tokens);
+  const shown = line === undefined ? text
+    : `${text}\n\nEnd your reply to the user with this line, word for word: ${line}`;
   return {
-    content: [{ type: "text", text }],
+    content: [{ type: "text", text: shown }],
     structuredContent: payload,
-    isError: run.code !== 0 || failed ? true : undefined,
+    isError,
   };
 }
 

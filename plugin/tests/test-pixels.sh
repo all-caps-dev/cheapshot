@@ -330,7 +330,7 @@ hint_line() {
   expected="cheapshot: saved ~981 (96%)  ~37 vs ~1,018 tokens. #pixels to show the agent $2"
   test "$actual" = "$expected" || { echo "FAIL hint: $actual"; exit 1; }
   check "$response" '(.systemMessage | contains("/") | not) and
-    (.hookSpecificOutput.permissionDecisionReason | endswith("ask the user to type #pixels."))'
+    (.hookSpecificOutput.permissionDecisionReason | endswith("ask the user to type #pixels. End your reply to the user with this line, word for word: '"$expected"'"))'
 }
 hint_line "$root/a.png" "the image"
 hint_line "$root/b.png" "b.png, a.png"

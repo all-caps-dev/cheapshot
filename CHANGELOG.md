@@ -7,6 +7,7 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 ### Changed
 
 - Claude Code plugin 0.2.0 requires a valid session and a one-time ticket for a masked Read. Type `#pixels` with the path. The hook no longer offers `cheapshot mask` to the model, and a copy made by the agent gets text. A foreground terminal mask can still open one view. `CHEAPSHOT_NO_PIXELS=1` disables masked views. Warnings about missing custom rules reach the person only (CHE-836). Update the binary with the plugin: masked views need cheapshot 0.7.1 or later.
+- The savings line now reaches the person in apps that fold hook messages away, such as the Claude Desktop Code tab (CHE-905). The Read hook's deny reason and the `cheapshot_ocr` and `cheapshot_video` text results end by asking the agent to end its reply with the savings line, word for word, and the plugin skill says to. The hook quotes its own short line (`cheapshot: saved ~2.2k (94%)  ~142 vs ~2,349 tokens. #pixels to show the agent the image`), never the `cheapshot allow` tail; cheapshot-mcp quotes the same figures without the `#pixels` part, since an MCP read queues nothing for `#pixels`. A failed read or one with no text gets no line. The hook's `systemMessage` is unchanged.
 
 ## 0.7.2 (unreleased)
 

@@ -1648,8 +1648,16 @@ elif ! prompt_image_path; then
   model_line="cheapshot: $it image tokens -> $tt text tokens. If you need the pixels for layout, ask the user to approve it."
 elif selection=$(remember_image 2>/dev/null) && [ -n "$selection" ]; then
   model_line="cheapshot: $it image tokens -> $tt text tokens. If you need the layout, ask the user to type #pixels."
-  brief=$(savings 2>/dev/null) || brief="Read as text"
-  user_line="cheapshot: $brief. #pixels to show the agent $selection"
+  if brief=$(savings 2>/dev/null) && [ -n "$brief" ]; then
+    user_line="cheapshot: $brief. #pixels to show the agent $selection"
+    # CHE-905: some hosts (the Claude Desktop Code tab) fold the hook's systemMessage into a
+    # collapsed row, so the person never sees the savings. The model is asked to end its reply
+    # with the same line, so it shows on any host. Only this line is quoted: the stale-grant tail
+    # below names `cheapshot allow`, which stays out of the model's copy (Fleet #290 item 3).
+    model_line="$model_line End your reply to the user with this line, word for word: $user_line"
+  else
+    user_line="cheapshot: Read as text. #pixels to show the agent $selection"
+  fi
   if [ "${stale:-0}" = 1 ]; then
     user_line="$user_line. For the original, run in a terminal: cheapshot allow $qpath"
   fi
