@@ -730,9 +730,10 @@ failed() {
     deny "cheapshot could not load its redaction rules, so $path was not read. Tell the user; do not retry another way." \
          "cheapshot: the rules file named by CHEAPSHOT_RULES is broken ($(/usr/bin/grep -m1 '^cheapshot: ' "$errf" | cut -c12-200)). Denied the Read of $path; fix the file or unset CHEAPSHOT_RULES."
   elif [ -n "$pdf_name" ] && [ -n "${pages:-}" ] \
-       && /usr/bin/grep -q '^cheapshot: /.* has no pages$' "$errf" 2>/dev/null; then
+       && /usr/bin/grep -q '^cheapshot: .* has no pages$' "$errf" 2>/dev/null; then
     # CHE-835: PDFSource.openChecked checks the page count before the range, so a platform
     # that opens a zero-page PDF gives this line, not the range one below.
+    # The message is written at Sources/CheapshotCore/PDF/PDFSource.swift ("has no pages").
     deny "$path has no pages. There is no page range to read." \
          "cheapshot: denied a Read of $path with pages $pages because the PDF has no pages."
   elif [ -n "$pdf_name" ] && [ -n "${pages:-}" ] \
