@@ -99,7 +99,9 @@ that some lines may be missing.
 
 The Read hook ignores legacy three-field mask grants as grants. It keeps such
 a line until it expires, so a terminal `mask --out` copy outside the default
-folder stays a masked copy on every Read, retries included. A copy made by an
+folder stays a masked copy on every Read, retries included, and while another
+cheapshot holds the allow file it is still found by a read-only check that
+grants nothing. An allow file the hook cannot read marks nothing. A copy made by an
 agent in a non-interactive shell gets no ticket. The plugin returns text.
 Update cheapshot if the installed binary lacks ticket support.
 

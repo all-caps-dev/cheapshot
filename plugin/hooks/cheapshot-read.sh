@@ -904,6 +904,9 @@ std_rpath=$(jq -rn --arg p "$rpath" '
 # blank-photo pass-through. The cost, kept on purpose: a text-free image the user keeps in a
 # folder named cheapshot-masked is denied, not passed as pixels (test-hook.sh pins both).
 masked_path=0
+# Set once the locked pass below has read the whole allow file (whether or not its rewrite then
+# succeeded), so the strictness-only scan after it knows the file was already checked.
+allow_read=0
 case "$std_rpath" in */cheapshot-masked/*) masked_path=1 ;; esac
 mask_note=""
 # CHE-798: the allow file lives in the cheapshot home's grants folder, resolved by the binary's rule
@@ -1003,7 +1006,7 @@ if [ "$grants_ok" = 1 ] && [ -f "$allow" ] && [ ! -L "$allow" ]; then
     # Told to the user only when an entry may be waiting for this path (a read without the lock,
     # used for this note and nothing else).
     if /usr/bin/grep -qF -e "$rpath" "$allow" 2>/dev/null || /usr/bin/grep -qF -e "${rpath#/private}" "$allow" 2>/dev/null; then
-      mask_note="(The cheapshot allow file was busy with another cheapshot, so an allow or mask entry for this file was not used. It is kept: Read the file again.)"
+      mask_note="(The cheapshot allow file was busy with another cheapshot, so an allow entry for this file was not used. It is kept: Read the file again. A masked copy is still checked against its #pixels ticket, and without a valid one it is denied.)"
     fi
   fi
 fi
@@ -1101,6 +1104,7 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$grants/allow.XXXXXX"); then
     kept="$kept$line
 "
   done; } < "$allow"
+  [ "$read_ok" = 1 ] && allow_read=1
   # One write of the kept entries, then a read-back: a short or failed write (a full disk, a quota,
   # a file size limit) must not be moved over the allow file, which would drop other grants while
   # this Read is still allowed (PR #319 Astra review). The subshell keeps a failed printf from
@@ -1151,6 +1155,34 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$grants/allow.XXXXXX"); then
 fi
 # Locked but mktemp failed: the allow file was not read, and the lock is not kept through the OCR run.
 [ "$locked" = 1 ] && { locked=0; drop_dir "$allow_lock"; }
+# Strictness-only scan (review of 00ea966e). When the locked pass above did not read the allow file
+# (it was busy, the rewrite temp file could not be made, or it could not be opened) and nothing
+# else marked this path, a live legacy three-field line for it may still say this is a terminal
+# `mask --out` copy outside any cheapshot-masked folder. Without this, a blank-OCR Read of such a
+# copy during lock contention passed as a photo. The scan only sets masked_path, which sends the
+# Read to ticket redemption and the strict deny: it grants nothing, uses nothing up and writes
+# nothing. It reads the same trusted file under the same gates (a private grants folder, a regular
+# file, not a link), never the old $TMPDIR file, without the lock (a writer swaps the file with an
+# atomic rename, so the read sees a whole old or new file), and under the hook's budget. Matching
+# is exact on path, rpath and the /private spelling; the paths go in through ENVIRON, not -v, so
+# awk keeps their backslashes literal. A last line with no newline counts here too: it can only
+# make the Read stricter. Any failure of the scan (no awk, a timeout, an unreadable file) leaves
+# masked_path as it was: an unknown file is not redeemed, since redeeming an original would spend
+# its copy's ticket. Known limit: an allow file this hook cannot read marks nothing.
+if [ "$masked_path" = 0 ] && [ "$allow_read" = 0 ] && [ "$grants_ok" = 1 ] &&
+   [ -f "$allow" ] && [ ! -L "$allow" ] && [ -r "$allow" ]; then
+  case "$rpath" in /private/*) s_alt="${rpath#/private}" ;; /*) s_alt="/private$rpath" ;; *) s_alt="$rpath" ;; esac
+  # Exported in a subshell: an assignment in front of a function call is not passed on to the
+  # commands it runs in every shell.
+  if ( CS_P="$path" CS_R="$rpath" CS_A="$s_alt" CS_NOW="$(date +%s)"
+       export CS_P CS_R CS_A CS_NOW
+       bounded awk -F '\t' '
+       NF == 3 && $1 ~ /^[0-9]+$/ && ($1 + 0) >= (ENVIRON["CS_NOW"] + 0) && $3 != "" &&
+       ($2 == ENVIRON["CS_P"] || $2 == ENVIRON["CS_R"] || $2 == ENVIRON["CS_A"]) { found = 1; exit }
+       END { exit (found ? 0 : 1) }' "$allow" 2>/dev/null ); then
+    masked_path=1
+  fi
+fi
 # CHE-798: an entry in the old $TMPDIR/cheapshot-allow is never used, and that file is never opened:
 # an agent can put anything there (a FIFO, a huge file), and reading it could stall the hook past
 # Claude Code's 120 s timeout, which sends the file unredacted (CHE-798 review). Only its metadata

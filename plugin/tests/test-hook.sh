@@ -2885,5 +2885,104 @@ o=$(input "$oc" "" s1 | run_hook 2>/dev/null)
 grep -qF "$oc_sum" "$G/allow" && fail "--out copy: expired legacy line kept" || pass "--out copy: expired legacy line dropped"
 grep -q '^mask --redeem ' "$FAKE_LOG" && fail "--out copy: expired line still redeems" || pass "--out copy: expired line does not redeem"
 
+# Lock contention (review of 00ea966e): a busy allow file is not read by the locked pass, so a
+# strictness-only scan still finds a live legacy line for the path. It sends the Read to ticket
+# redemption and the strict deny, and never grants, uses up or rewrites anything. Each busy case
+# waits the hook's ~5 s for the lock.
+busy() { mkdir "$G/allow.lock"; : > "$G/allow.lock/owner"; }
+free() { rm -f "$G/allow.lock/owner"; rmdir "$G/allow.lock"; }
+masked_deny() {
+  denied "$1"
+  case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in "No usable ticket or text for this copy.") pass "$1: masked-copy deny";; *) fail "$1: not the masked-copy deny: $o";; esac
+}
+# (g) busy, then free: a busy Read with no session is denied as a masked copy and redeems
+# nothing; the same Read once the lock is free redeems once.
+out_copy; cp "$G/allow" "$T/allow.before"; busy
+o=$(printf '{"tool_name":"Read","tool_input":{"file_path":"%s"}}' "$oc" | blank)
+masked_deny "busy, --out copy, no session, blank OCR"
+grep -q '^mask --redeem ' "$FAKE_LOG" && fail "busy, no session: redeemed" || pass "busy, no session: not redeemed"
+cmp -s "$G/allow" "$T/allow.before" && pass "busy: the allow file is untouched" || fail "busy: the allow file changed"
+free
+o=$(input "$oc" "" s1 | blank)
+got_copy && pass "busy then free: one masked view" || fail "busy then free: $o"
+# (g2) busy with a valid session: the ticket alone gives the view, the line stays.
+out_copy; busy
+o=$(input "$oc" "" s1 | blank)
+got_copy && pass "busy, valid session: one masked view through the ticket" || fail "busy, valid session: $o"
+grep -qF "$oc_sum" "$G/allow" && pass "busy, valid session: legacy line kept" || fail "busy, valid session: line gone"
+free
+# (h) spent, then a blank-OCR retry while busy: the masked-copy deny, not a photo.
+out_copy
+o=$(input "$oc" "" s1 | run_hook 2>/dev/null)
+got_copy && pass "spent while busy: first Read redeems" || fail "spent while busy, first Read: $o"
+busy
+o=$(input "$oc" "" s1 | blank)
+masked_deny "busy, spent --out copy, blank OCR retry"
+free
+# (i) the scan grants nothing: a four-field grant for the path is not honoured while busy, and
+# with no ticket the copy is denied; the grant stays in the file for a later Read.
+out_copy; rm -f "$oc.session"
+mkdir -m 700 -p "$G/allowed"
+gc="$G/allowed/granted.png"; printf granted > "$gc"; gsum=$(shasum -a 256 "$gc" | cut -d' ' -f1)
+printf '%s\t%s\t%s\t%s\n' "$(( $(date +%s) + 200 ))" "$oc" "$gsum" "$gc" >> "$G/allow"
+busy
+o=$(input "$oc" "" s1 | blank)
+masked_deny "busy, grant and marker, no ticket"
+case "$o" in *granted*) fail "busy: the scan honoured a grant";; *) pass "busy: no grant through the scan";; esac
+grep -qF "$gsum" "$G/allow" && pass "busy: the grant is kept" || fail "busy: the grant was used up"
+free
+# (j) grant before the marker, lock free: the grant is honoured and used up, the marker kept,
+# and no ticket is touched.
+out_copy
+cp "$G/allow" "$T/marker"
+mkdir -m 700 -p "$G/allowed"
+gc="$G/allowed/granted.png"; printf granted > "$gc"; gsum=$(shasum -a 256 "$gc" | cut -d' ' -f1)
+{ printf '%s\t%s\t%s\t%s\n' "$(( $(date +%s) + 200 ))" "$oc" "$gsum" "$gc"; cat "$T/marker"; } > "$G/allow"
+o=$(input "$oc" "" s1 | run_hook 2>/dev/null)
+f=$(printf '%s' "$o" | jq -r 'select(.hookSpecificOutput.permissionDecision == "allow") | .hookSpecificOutput.updatedInput.file_path // empty')
+[ -n "$f" ] && [ "$(cat "$f" 2>/dev/null)" = granted ] && pass "grant before marker: grant honoured" || fail "grant before marker: $o"
+grep -qF "$gsum" "$G/allow" && fail "grant before marker: grant not used up" || pass "grant before marker: grant used up"
+grep -qF "$oc_sum" "$G/allow" && pass "grant before marker: marker kept" || fail "grant before marker: marker dropped"
+grep -q '^mask --redeem ' "$FAKE_LOG" && fail "grant before marker: ticket redeemed too" || pass "grant before marker: ticket left alone"
+# (k) a failed rewrite (file size limit, as 6b3) after the ticket is spent: the locked pass read
+# the marker, so the blank retry is still the masked-copy deny, and the file is unchanged.
+out_copy
+o=$(input "$oc" "" s1 | run_hook 2>/dev/null)
+got_copy && pass "failed rewrite: first Read redeems" || fail "failed rewrite, first Read: $o"
+long=$(printf '%01500d' 0 | tr 0 a)
+{ for i in 1 2 3 4 5 6 7 8; do printf '%s\t/tmp/kept-%s.pdf\n' "$(( $(date +%s) + 200 ))" "$i"; done
+  printf '%s\t/tmp/%s.pdf\n' "$(( $(date +%s) + 200 ))" "$long"; } >> "$G/allow"
+cp "$G/allow" "$T/allow.before"
+o=$(input "$oc" "" s1 | ( trap '' XFSZ; ulimit -f 1; FAKE_RAW="$(ocr_result '"empty"' false '' false)" run_hook ) 2>/dev/null)
+masked_deny "failed rewrite, spent --out copy, blank OCR retry"
+cmp -s "$G/allow" "$T/allow.before" && pass "failed rewrite: the allow file is unchanged" || fail "failed rewrite: the allow file changed"
+# (l) the scan matches the path exactly, backslashes kept literal (awk -v would turn "\b" into a
+# backspace and miss it): busy, no session, blank OCR is the masked-copy deny.
+fresh; stamp_pixels
+mkdir -p "$T/out"
+bs="$T/out/a\\b.png"; printf masked > "$bs"; : > "$bs.session"
+printf '%s\t%s\t%s\n' "$(( $(date +%s) + 200 ))" "$bs" "$(shasum -a 256 "$bs" | cut -d' ' -f1)" > "$G/allow"
+busy
+o=$(jq -cn --arg f "$bs" '{tool_name:"Read",tool_input:{file_path:$f}}' | blank)
+masked_deny "busy, backslash path, no session, blank OCR"
+free
+# (m) no over-match: while busy, a marker for another path, an expired marker, or a four-field
+# entry alone does not stop an ordinary blank photo passing through.
+for kind in other expired grantonly; do
+  fresh; stamp_pixels
+  mkdir -p "$T/out"
+  ph="$T/out/photo.png"; printf photo > "$ph"
+  case "$kind" in
+    other) printf '%s\t%s\t%s\n' "$(( $(date +%s) + 200 ))" "$T/out/photo2.png" abc > "$G/allow" ;;
+    expired) printf '%s\t%s\t%s\n' "$(( $(date +%s) - 10 ))" "$ph" abc > "$G/allow" ;;
+    grantonly) printf '%s\t%s\t%s\t%s\n' "$(( $(date +%s) + 200 ))" "$ph" abc "$G/allowed/x.png" > "$G/allow" ;;
+  esac
+  busy
+  o=$(input "$ph" "" s1 | blank)
+  [ -z "$o" ] && pass "busy, $kind: an ordinary blank photo still passes" || fail "busy, $kind: $o"
+  grep -q '^mask --redeem ' "$FAKE_LOG" && fail "busy, $kind: redeemed" || pass "busy, $kind: not redeemed"
+  free
+done
+
 echo "$fails failure(s)"
 [ "$fails" = 0 ]
