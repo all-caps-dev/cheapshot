@@ -212,11 +212,11 @@ public struct Rule: Sendable {
             + #"(?<![ ]|[^:]:)(?!\w|[ ]?:[ ]?[0-9A-Fa-f]{1,4}(?!\w)|[ ]?::|\.\d+\.\d+\.\d)"#
     }()
 
-    /// The spaced-digit quad the first of the three spaced IPV4 rules takes; all three share the
+    /// The spaced-digit quad the first of the four spaced IPV4 rules takes; all four share the
     /// validator below. Octets are separated by a space or a middle dot, and a digit or a dot on
     /// either side refuses the quad. This is the reading from before CHE-727, kept as it was.
     static let spacedQuad = #"(?<![\d.])(?!0+[ \u00B7])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)[ \u00B7]){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.])"#
-    /// CHE-727: the same quad with open edges, for the last IPV4 rule and the late hits below. A
+    /// CHE-727: the same quad with open edges, for the third IPV4 rule and the late hits below. A
     /// dot is refused only with a digit beyond it (`1.10 0 0 1`, `10 0 0 1.5` are dotted numbers),
     /// so a quad that ends a sentence (`10 0 0 1.`) or follows a dot (`.10 0 0 1`) is read, and a
     /// no-break space (U+00A0) or narrow no-break space (U+202F) separates octets too, in the
@@ -230,7 +230,7 @@ public struct Rule: Sendable {
     /// (`1<U+00A0>[IPV4].`); read by the open quad first it took `1 192 168 1` and showed `20`.
     static let dotEdgeSpacedQuad = #"(?<!\d)(?<!\d\.)(?!0+[ \u00B7])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)[ \u00B7]){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?!\d|\.\d)"#
     /// CHE-845: the open quad with a thin space (U+2009), a figure space (U+2007) or a tab
-    /// between octets as well. It runs after the three rules above (and ``openSpacedQuad``) so
+    /// between octets as well. It runs last, after the other three spaced IPV4 rules, so
     /// widening one of them in place cannot move a match in a mixed run: on
     /// `10<U+2009>11<U+00A0>22<U+00A0>33<U+00A0>44` the open quad reads `11` through `44`, while a
     /// widened open quad read first would start at `10` and show `44`.
@@ -238,7 +238,8 @@ public struct Rule: Sendable {
     /// Every spaced-quad pattern, for tests that swap the spaced IPV4 rules out.
     static let spacedQuadPatterns: Set<String> = [spacedQuad, dotEdgeSpacedQuad, openSpacedQuad, wideSpacedQuad]
     /// True for a spaced quad with more than four digits and a first octet that is not 0. It
-    /// counts digits only, so any separator the three patterns take passes through it unchanged.
+    /// counts digits only, so any separator the four patterns take (thin space, figure space and
+    /// tab included) passes through it unchanged.
     static func isSpacedQuad(_ s: String) -> Bool {
         s.filter(\.isNumber).count > 4 && Int(s.prefix(while: \.isNumber)) != 0
     }
