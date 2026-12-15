@@ -66,4 +66,16 @@ if grep -o 'cheapshot-mcp@[0-9][0-9.]*' install/AGENT-INSTALL.md | grep -vxF "$w
 test "$(jq -r .mcpServers plugin/.claude-plugin/plugin.json)" = "./.mcp.json" || { echo "plugin.json mcpServers pointer wrong"; exit 1; }
 test -x plugin/scripts/cheapshot-statusline.sh || { echo "status line script is not executable"; exit 1; }
 plugin/tests/test-statusline.sh
+# The second plugin, cheapshot-paste (a hooks module). Its tests need `claude plugin test`, which
+# CI does not have, so only the manifests are checked here.
+paste=paste-plugin/.claude-plugin/plugin.json
+for f in "$paste" paste-plugin/hooks/hooks.json; do
+  jq -e . "$f" >/dev/null || { echo "$f is missing or not valid JSON"; exit 1; }
+done
+test "$(jq -r .name "$paste")" = "cheapshot-paste" || { echo "paste-plugin name must be cheapshot-paste"; exit 1; }
+test "$(jq -r '.plugins[] | select(.name == "cheapshot-paste") | .source' .claude-plugin/marketplace.json)" = "./paste-plugin" \
+  || { echo "marketplace source for cheapshot-paste must be ./paste-plugin"; exit 1; }
+test "$(jq -r '.plugins[] | select(.name == "cheapshot-paste") | .version' .claude-plugin/marketplace.json)" = "$(jq -r .version "$paste")" \
+  || { echo "marketplace.json cheapshot-paste version must equal paste-plugin plugin.json version"; exit 1; }
+jq -e '.modules == ["./register.ts"]' paste-plugin/hooks/hooks.json >/dev/null || { echo "paste-plugin hooks.json must name ./register.ts"; exit 1; }
 echo "ok: plugin manifests"

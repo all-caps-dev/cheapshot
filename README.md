@@ -77,6 +77,8 @@ claude plugin install cheapshot@all-caps-dev
 
 The plugin also works in the Code tab of the Claude desktop app, with no separate install.
 
+A second plugin in the same marketplace, `cheapshot-paste`, sends screenshots you paste into a prompt as redacted text instead of pixels: `claude plugin install cheapshot-paste@all-caps-dev`. See [paste-plugin/README.md](paste-plugin/README.md).
+
 ## T3 Code
 
 T3 Code's Claude provider runs Claude Code underneath, so the plugin installed above works there too: hooks, skill and MCP tools. For T3 Code's other providers, such as Gemini or Codex, use the MCP server below.
