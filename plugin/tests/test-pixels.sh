@@ -27,12 +27,17 @@ else
 #!/bin/sh
 if [ "$1" = prompt-pixels ]; then
   cat > "$TMPDIR/prompt"
+  printf '\n' >> "$TMPDIR/prompt"
   # The canned binary otherwise invents a ticket even without a path.
   case "$(cat "$TMPDIR/prompt")" in '#pixels'|'#pixels raw') exit 0 ;; esac
-  # Match the real binary, which includes the original path in its context.
-  if [ -n "${TEST_SOURCE:-}" ]; then
-    "$FAKE_BIN" "$@" < "$TMPDIR/prompt" | jq -c --arg src "$TEST_SOURCE" '
-      .images[0].source = $src | .context = ("Masked copy of " + $src + " for #pixels: " + .context)'
+  # Model Swift's per-image output, including the source paths that must
+  # be removed from the model context while retaining all masked paths.
+  if grep -q '^\[Attached image "Read" is saved at: ' "$TMPDIR/prompt"; then
+    sed -n 's/^\[Attached image "Read" is saved at: \(.*\)]$/\1/p' "$TMPDIR/prompt" |
+      while IFS= read -r src; do
+        "$FAKE_BIN" "$@" < "$TMPDIR/prompt" | jq -c --arg src "$src" '
+          .images[0].source = $src | .context = ("Masked copy of " + $src + " for #pixels: " + .context)'
+      done | jq -cs '{images:map(.images[0]),context:(map(.context)|join("\n")),notice:.[0].notice}'
     exit $?
   fi
   exec "$FAKE_BIN" "$@" < "$TMPDIR/prompt"
@@ -142,98 +147,158 @@ if [ -z "${PIXELS_BIN:-}" ]; then
   echo 'ok  changed copy denied and concurrent Reads have one winner'
 fi
 
-# CHE-899. Exercise the actual handoff, including the bytes sent to Swift.
+# CHE-899. Start a clean batch, then check the person and model outputs.
 shot="$root/a 'quoted' shot.png"
 cp "$root/shot.png" "$shot"
-check "$(read_copy "$root/shot.png")" '.systemMessage|contains("#pixels to show the agent the image")'
-check "$(read_copy "$shot")" '.systemMessage|contains("#pixels to show the agent the image")'
-out=$(TEST_SOURCE="$shot" submit '#pixels')
+hinted() { check "$(read_copy "$1")" '.systemMessage|contains("#pixels to show the agent the image")'; }
+reset_prompt() { test -z "$(submit 'ordinary')"; }
+no_binding() {
+  test -z "$(submit '#pixels')"
+  test "$(cat "$root/prompt")" = '#pixels'
+}
+reset_prompt
+hinted "$root/shot.png"
+hinted "$shot"
+out=$(submit '#pixels')
 printf '%s' "$out" | jq -e --arg name "${shot##*/}" '
-  (.systemMessage | contains("cheapshot: #pixels used " + $name + " from the last Read.\n") and
+  (.systemMessage | contains("cheapshot: showing " + $name + ", shot.png\n") and
     contains("custom rules may be missing")) and
-  (.hookSpecificOutput.additionalContext | (contains($name) or contains("#pixels used")) | not)' >/dev/null
-echo 'ok  bare binding names the file only to the person and preserves binary warnings'
+  (.hookSpecificOutput.additionalContext | (contains($name) or contains("shot.png") or contains("cheapshot: showing")) | not)
+  and ([.hookSpecificOutput.additionalContext | scan("cheapshot-masked/")] | length == 2)' >/dev/null
+echo 'ok  both original names only to person, warnings and both masked paths preserved'
 copy=$(printf '%s' "$out" | jq -er '.hookSpecificOutput.additionalContext | capture("Read (?:tool on )?(?<path>/[^\\n]*?cheapshot-masked/[^\\n]*?\\.png)").path')
 check "$(read_copy "$copy" s2)" '.hookSpecificOutput.permissionDecision=="deny"'
 check "$(read_copy "$copy")" '.hookSpecificOutput.permissionDecision=="allow"'
 check "$(read_copy "$copy")" '.hookSpecificOutput.permissionDecision=="deny"'
 echo 'ok  bare keyword gives one masked view in the requesting session'
-# Reading the masked copy superseded the original reference.
-check "$(read_copy "$shot")" '.systemMessage|contains("#pixels to show the agent the image")'
+hinted "$shot"
 out=$(submit '#pixels raw')
 test ! -e "$CHEAPSHOT_HOME/grants/allow"
 if [ -n "${PIXELS_BIN:-}" ]; then
   check "$out" '.systemMessage|contains("cheapshot allow")'
-else
-  test "$(cat "$root/prompt")" = "#pixels raw
+  exit 0
+fi
+test "$(cat "$root/prompt")" = "#pixels raw
 [Attached image \"Read\" is saved at: $shot]"
-  submit '#pixels shot.png' >/dev/null
-  test "$(cat "$root/prompt")" = '#pixels shot.png'
-  submit '#pixels [Image #1]' >/dev/null
-  test "$(cat "$root/prompt")" = '#pixels [Image #1]'
-  echo 'ok  newest Read wins, raw stays raw, explicit paths and pastes stay unchanged'
-  : > "${stamp%/*}/pixels.s2"
-  test -z "$(submit '#pixels' s2)"
-  test -z "$(CHEAPSHOT_NO_PIXELS=1 submit '#pixels')"
-  check "$(CHEAPSHOT_NO_PIXELS=1 read_copy "$shot")" '.systemMessage|contains("cheapshot allow")'
-  check "$(read_copy "$shot")" '.systemMessage|contains("#pixels to show the agent the image")'
-  mkdir "$root/slow"
-  printf '#!/bin/sh\nexec sleep 20\n' > "$root/slow/shasum"
-  chmod +x "$root/slow/shasum"
-  start=$(date +%s)
-  test -z "$(PATH="$root/slow:$PATH" submit '#pixels')"
-  elapsed=$(( $(date +%s) - start ))
-  test "$elapsed" -ge 4 && test "$elapsed" -lt 12 || exit 1
-  test "$(cat "$root/prompt")" = '#pixels'
-  echo 'ok  stalled hash falls back to the unchanged prompt within the hook budget'
-  # Invalidate while hashing, even when the image bytes are unchanged.
-  cat > "$root/slow/shasum" <<'EOF'
+hinted "$shot"
+submit '#pixels shot.png' >/dev/null
+test "$(cat "$root/prompt")" = '#pixels shot.png'
+no_binding
+hinted "$shot"
+submit '#pixels [Image #1]' >/dev/null
+test "$(cat "$root/prompt")" = '#pixels [Image #1]'
+no_binding
+echo 'ok  raw stays raw, explicit paths and pastes stay unchanged and reset the batch'
+: > "${stamp%/*}/pixels.s2"
+hinted "$shot"
+test -z "$(submit '#pixels' s2)"
+test -z "$(CHEAPSHOT_NO_PIXELS=1 submit '#pixels')"
+check "$(CHEAPSHOT_NO_PIXELS=1 read_copy "$shot")" '.systemMessage|contains("cheapshot allow")'
+mkdir "$root/slow"
+printf '#!/bin/sh\nexec sleep 20\n' > "$root/slow/shasum"
+chmod +x "$root/slow/shasum"
+start=$(date +%s)
+test -z "$(PATH="$root/slow:$PATH" submit '#pixels')"
+elapsed=$(( $(date +%s) - start ))
+test "$elapsed" -ge 4 && test "$elapsed" -lt 12 || exit 1
+test "$(cat "$root/prompt")" = '#pixels'
+echo 'ok  stalled hash falls back to the unchanged prompt within the hook budget'
+hinted "$shot"
+cat > "$root/slow/shasum" <<'EOF'
 #!/bin/sh
-: > "$CHEAPSHOT_HOME/recent/last.s1"
+: > "$CHEAPSHOT_HOME/recent/batch.s1"
 exec /usr/bin/shasum "$@"
 EOF
-  test -z "$(PATH="$root/slow:$PATH" submit '#pixels')"
-  test "$(cat "$root/prompt")" = '#pixels'
-  echo 'ok  a reference invalidated during hashing cannot bind'
-  check "$(read_copy "$shot")" '.systemMessage|contains("#pixels to show the agent the image")'
-  printf changed > "$shot"
-  test -z "$(submit '#pixels')"
-  record="$CHEAPSHOT_HOME/recent/last.s1"
-  jq '.at -= 300' "$record" > "$root/old"
-  cp "$root/old" "$record"
-  cp "$root/shot.png" "$shot"
-  test -z "$(submit '#pixels')"
-  echo 'ok  wrong session, disabled, changed and expired references cannot select an image'
-fi
-
-if [ -z "${PIXELS_BIN:-}" ]; then
-  no_binding() {
-    test -z "$(submit '#pixels')"
-    test "$(cat "$root/prompt")" = '#pixels'
-  }
-  check "$(read_copy "$shot")" '.systemMessage|contains("#pixels to show the agent the image")'
-  cp "$shot" "$root/b].png"
-  check "$(read_copy "$root/b].png")" '.hookSpecificOutput.permissionDecisionReason|contains("#pixels with")'
-  no_binding
-  echo 'ok  closing bracket clears the previous reference'
-  check "$(read_copy "$shot")" '.systemMessage|contains("#pixels to show the agent the image")'
-  check "$(FAKE_EXIT=2 read_copy "$root/shot.png")" '.hookSpecificOutput.permissionDecision=="deny"'
-  no_binding
-  echo 'ok  an early denial clears the previous reference'
-  check "$(read_copy "$shot")" '.systemMessage|contains("#pixels to show the agent the image")'
-  check "$(read_copy "$root/b
+test -z "$(PATH="$root/slow:$PATH" submit '#pixels')"
+test "$(cat "$root/prompt")" = '#pixels'
+echo 'ok  a reference invalidated during hashing cannot bind'
+reset_prompt
+hinted "$shot"
+printf changed > "$shot"
+no_binding
+cp "$root/shot.png" "$shot"
+hinted "$shot"
+record="$CHEAPSHOT_HOME/recent/batch.s1"
+jq '.items[0].at -= 300' "$record" > "$root/old"
+cp "$root/old" "$record"
+no_binding
+echo 'ok  wrong session, disabled, changed and expired references cannot select an image'
+hinted "$shot"
+reset_prompt
+cp "$shot" "$root/b].png"
+check "$(read_copy "$root/b].png")" '.hookSpecificOutput.permissionDecisionReason|contains("#pixels with")'
+no_binding
+echo 'ok  closing bracket cannot revive a previous batch'
+hinted "$shot"
+reset_prompt
+check "$(FAKE_EXIT=2 read_copy "$root/shot.png")" '.hookSpecificOutput.permissionDecision=="deny"'
+no_binding
+echo 'ok  early denial cannot revive a previous batch'
+hinted "$shot"
+reset_prompt
+check "$(read_copy "$root/b
 .png")" '.hookSpecificOutput.permissionDecision=="deny"'
-  no_binding
-  echo 'ok  an ambiguous image Read clears the previous reference'
-  FAKE_SLEEP=2 read_copy "$shot" > "$root/slow-read" & slow_read=$!
-  i=0
-  while [ -z "$(find "$CHEAPSHOT_HOME/recent" -name 'read.*')" ] && [ "$i" -lt 50 ]; do
-    sleep 0.05
-    i=$((i+1))
-  done
-  test "$i" -lt 50
-  check "$(read_copy "$root/b].png")" '.hookSpecificOutput.permissionDecision=="deny"'
-  wait "$slow_read"
-  no_binding
-  echo 'ok  an older Read finishing late cannot restore its reference'
-fi
+no_binding
+echo 'ok  ambiguous image Read cannot revive a previous batch'
+reset_prompt
+FAKE_SLEEP=2 read_copy "$shot" > "$root/slow-read" & slow_read=$!
+i=0
+while [ ! -s "$record" ] && [ "$i" -lt 50 ]; do sleep 0.05; i=$((i+1)); done
+test "$i" -lt 50
+reset_prompt
+wait "$slow_read"
+no_binding
+echo 'ok  a slow Read cannot cross the prompt boundary'
+
+for n in a b c d e f; do
+  cp "$shot" "$root/$n.png"
+  hinted "$root/$n.png"
+done
+out=$(submit '#pixels')
+check "$out" '(.systemMessage | startswith("cheapshot: showing f.png, e.png, d.png, c.png (4 of 6). Type #pixels again for the next 4. 2 remaining.")) and
+  (.hookSpecificOutput.additionalContext | (test("/[a-f]\\.png|#pixels again")|not))'
+test "$(grep -c '^\[Attached image ' "$root/prompt")" = 4
+echo 'ok  newest four listed in order with accurate remaining count'
+copy=$(printf '%s' "$out" | jq -er '.hookSpecificOutput.additionalContext | capture("Read (?<path>/[^\\n]*?\\.png)").path')
+check "$(read_copy "$copy")" '.hookSpecificOutput.permissionDecision=="allow"'
+out=$(submit '#pixels')
+check "$out" '(.systemMessage|startswith("cheapshot: showing b.png, a.png\n") and (contains("again")|not))'
+test "$(grep -c '^\[Attached image ' "$root/prompt")" = 2
+no_binding
+echo 'ok  masked Read preserves next page, queue is consumed exactly once'
+for n in a b c d e; do hinted "$root/$n.png"; done
+submit '#pixels' >/dev/null
+reset_prompt
+no_binding
+echo 'ok  ordinary prompt discards even a partially consumed queue'
+hinted "$root/a.png"
+hinted "$root/b.png"
+hinted "$root/c.png"
+hinted "$root/a.png"
+printf changed > "$root/b.png"
+check "$(read_copy "$root/b].png")" '.hookSpecificOutput.permissionDecision=="deny"'
+out=$(submit '#pixels')
+check "$out" '.systemMessage|startswith("cheapshot: showing a.png, c.png\n")'
+no_binding
+echo 'ok  duplicate and changed entries skipped, valid same-batch hints survive a failed Read'
+reset_prompt
+read_copy "$root/a.png" >/dev/null & first=$!
+read_copy "$root/c.png" >/dev/null & second=$!
+wait "$first"; wait "$second"
+out=$(submit '#pixels')
+check "$out" '.systemMessage | contains("a.png") and contains("c.png")'
+no_binding
+echo 'ok  parallel Reads in one batch are both retained'
+
+# Match the large-batch example and exercise the next page with more left.
+i=1
+while [ "$i" -le 50 ]; do
+  cp "$shot" "$root/$i.png"
+  hinted "$root/$i.png"
+  i=$((i+1))
+done
+check "$(submit '#pixels')" '.systemMessage | startswith("cheapshot: showing 50.png, 49.png, 48.png, 47.png (4 of 50). Type #pixels again for the next 4. 46 remaining.")'
+check "$(submit '#pixels')" '.systemMessage | startswith("cheapshot: showing 46.png, 45.png, 44.png, 43.png (4 of 46). Type #pixels again for the next 4. 42 remaining.")'
+reset_prompt
+no_binding
+echo 'ok  50-image batch pages newest-first and updates the remaining count'

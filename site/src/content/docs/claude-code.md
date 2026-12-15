@@ -174,23 +174,30 @@ an image, and the system message says to update cheapshot.
 
 ## Masked images
 
-In plugin 0.2.0 with cheapshot 0.7.1 or later, type `#pixels` by itself within
-five minutes of the hint. Each image Read in this session clears the previous
-selection before processing, even if the new Read fails. When Reads overlap,
-an older Read finishing late cannot replace the newer selection. After you
-submit the keyword, the hook tells you which file it used. To choose the
-file yourself, include its path with the keyword.
-The hook keeps the path, file hash, session ID and time in the private
-`recent` folder under the cheapshot home. It checks the hash again before
-masking and prunes expired references on subsequent writes. If the hash
-check fails or takes over five seconds, the hook leaves the prompt unchanged. The masked
-copy has its own five-minute ticket for one Read in this session.
+In plugin 0.2.0 with cheapshot 0.7.1 or later, type `#pixels` by itself to
+show masked copies of up to four images, newest first. This includes images
+that got the hint in this session since your last ordinary prompt. Repeated
+Reads of the same path count once, in order of the latest successful hint.
+Each reference expires five minutes after its own Read.
+
+After submission, the hook lists the filenames for you and tells you how
+many images remain. Type `#pixels` again for the next four. Reading a
+masked copy does not consume the rest. Any other prompt, including one
+with explicit paths, starts a new batch. A Read still running when you
+submit a prompt cannot add an old image to the new batch.
+
+The hook keeps paths, file hashes, session ID and timestamps in the private
+`recent` folder under the cheapshot home. A Perl helper uses core modules to
+coordinate concurrent Reads. Each page shares five seconds for hash checks.
+Missing, changed or expired files are skipped. Every masked copy gets its
+own one-use ticket valid for five minutes in this session.
 
 To pick a different image, type `#pixels shot.png`. Explicit paths and
 attachment lines take precedence. Name up to four PNG,
 JPEG, WebP or GIF files. The hook has 40 seconds for all four. It leaves
 PDFs, videos and documents alone. If masking fails, ask Claude to Read the original for redacted text.
-`#pixels raw` makes the same copy and shows you how to approve the original.
+Bare `#pixels raw` selects only the newest eligible image and clears the queue.
+It makes a masked copy and shows you how to approve the original in a terminal.
 Warnings about ignored custom rules appear in your message only.
 
 SessionStart marks support with `$TMPDIR/cheapshot-<uid>/pixels.<session_id>`

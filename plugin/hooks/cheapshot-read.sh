@@ -254,7 +254,7 @@ if ! command -v jq >/dev/null 2>&1; then
 fi
 
 # The raw id goes on the ledger line so a later tool can resolve the run to the conversation it
-# came from. $sid above is the sanitised form, for marker filenames only; it must not be used
+# came from. $sid below is the sanitised form, for marker filenames only; it must not be used
 # here, because the sanitiser would silently rewrite an id that has to match a transcript name.
 # No session_id means no --session flag at all, rather than an empty value. An id that starts
 # with - is left off too: the binary reads -h or --version anywhere before -- as a request for
@@ -285,23 +285,15 @@ elif [ -n "${HOME:-}" ]; then
   case "$HOME" in /*) grants="${HOME%/}/Library/Application Support/cheapshot/grants" ;; esac
 fi
 
-# A new image Read invalidates the previous binding before any approval,
-# denial or OCR. A private hard link reserves this Read's own empty record.
-# If another Read unlinks it, finishing late cannot restore the older image.
-read_record=""
+# Capture the prompt generation before OCR. Only a successful hinted Read
+# can add an image, and a later prompt invalidates unfinished Reads.
+generation=""
+batch_helper="${0%/*}/pixels-batch.pl"
 begin_image() {
-  [ -n "$grants" ] && pixel_session || return 1
+  [ -n "$grants" ] && pixels_available || return 1
   recent="${grants%/grants}/recent"
-  if [ ! -d "$recent" ]; then
-    pixels_available && (umask 077; mkdir -p "$recent") || return 1
-  fi
-  [ ! -L "$recent" ] &&
-    [ -n "$(find "$recent" -maxdepth 0 -type d -user "$(id -u)" -perm 700)" ] || return 1
-  last="$recent/last.$raw_sid"
-  rm -f "${last:?}" || return 1
-  [ "$1" = reserve ] && pixels_available || return 1
-  read_record=$(mktemp "$recent/read.XXXXXX") || return 1
-  ln "$read_record" "$last" || { rm -f "${read_record:?}"; read_record=""; return 1; }
+  [ -d "$recent" ] || (umask 077; mkdir -p "$recent") || return 1
+  generation=$(perl "$batch_helper" begin "$recent" "$raw_sid") || generation=""
 }
 # CHE-396: a failing jq here must not read as "no file_path" (exit 0, Read runs raw). jq's own
 # status decides; only a good parse with no file_path passes. On a failure the hook does what the
@@ -310,9 +302,7 @@ begin_image() {
 # deny. A PDF is denied in every mode here, not only strict: jq works, so it would have been read.
 if ! path=$(printf '%s' "$input" | jq -r '.tool_input.file_path // empty'); then
   [ "${CHEAPSHOT_PASSTHROUGH:-0}" = "1" ] && exit 0
-  rk=$(raw_kind)
-  if [ -n "$rk" ]; then
-    [ "$rk" = img ] && begin_image clear 2>/dev/null
+  if [ -n "$(raw_kind)" ]; then
     echo "cheapshot: jq failed while reading the hook input, so the Read was denied." >&2
     printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot could not parse this Read, so it was denied. Tell the user; do not retry another way."},"systemMessage":"cheapshot: jq failed while reading the hook input, so the Read was denied. See the hook'"'"'s stderr."}'
   fi
@@ -336,9 +326,7 @@ ctl_jq='def ctl: type == "string" and (explode | any(. < 32 or . == 127));
 amb=$(printf '%s' "$input" | jq -r "$ctl_jq" 2>/dev/null) || amb=1
 if [ "$amb" != 0 ]; then
   [ "${CHEAPSHOT_PASSTHROUGH:-0}" = "1" ] && exit 0
-  rk=$(raw_kind)
-  if [ -n "$rk" ]; then
-    [ "$rk" = img ] && begin_image clear 2>/dev/null
+  if [ -n "$(raw_kind)" ]; then
     echo "cheapshot: the Read's path or working directory holds a control character (such as a newline), so the hook cannot tell which file it names; denied the Read. Rename the file or folder, or set CHEAPSHOT_PASSTHROUGH=1 for the session to read it as pixels." >&2
     printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot could not tell which file this Read names (its path holds a control character), so it was denied. Tell the user; do not retry another way."},"systemMessage":"cheapshot: the Read'"'"'s path or working directory holds a control character (such as a newline), so the hook cannot tell which file it names; denied the Read. Rename the file or folder, or set CHEAPSHOT_PASSTHROUGH=1 for the session to read it as pixels."}'
   fi
@@ -448,7 +436,7 @@ if [ -n "$older_type" ] && [ -L "$rpath" ]; then
 fi
 pdf_name=
 [ "$ext" = pdf ] && [ -z "$tgt_img" ] && pdf_name=1
-[ -n "$pdf_name" ] || begin_image reserve 2>/dev/null
+[ -n "$pdf_name" ] || begin_image 2>/dev/null
 qp() { if [ -n "$tgt_img" ]; then jq -rn --arg p "$t" '$p | @sh'; else jq -rn --arg p "$cpath" '$p | @sh'; fi; }
 img_allow=" (This .pdf name links to an image, so the allow command above names the image itself: run it, then Read that path. An allow made through the .pdf name is not honoured.)"
 txt_allow=" (This .pdf name links to a file that is neither an image nor a PDF: Read the target by its own name instead; the allow command above is not needed.)"
@@ -706,7 +694,7 @@ errf=$(mktemp "$tmp/cheapshot-err.XXXXXX") || errf=/dev/null
 locked=0
 allow_lock=/dev/null
 keep=""
-trap '[ -z "$read_record" ] || rm -f "${read_record:?}"; [ "$errf" = /dev/null ] || rm -f "$errf"; [ -n "$keep" ] && rm -f "$keep"; [ "$locked" = 1 ] && { rm -f "$allow_lock/owner"; rmdir "$allow_lock"; } 2>/dev/null; :' EXIT
+trap '[ "$errf" = /dev/null ] || rm -f "$errf"; [ -n "$keep" ] && rm -f "$keep"; [ "$locked" = 1 ] && { rm -f "$allow_lock/owner"; rmdir "$allow_lock"; } 2>/dev/null; :' EXIT
 # dash runs no EXIT trap when a signal kills it, so a cancelled Read would leave the lock for 3
 # minutes (PR #303 review): a signal exits through the EXIT trap instead, with the usual 128+n.
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
@@ -1623,15 +1611,11 @@ prompt_image_path() {
   case "$rpath" in *'/../'*|*'://'*) return 1 ;; esac
 }
 remember_image() {
-  pixel_session && [ -n "$read_record" ] && [ -f "$rpath" ] || return 1
+  pixel_session && [ -n "$generation" ] && [ -f "$rpath" ] || return 1
   # Swift ends an attachment at the first ].
   case "$rpath" in *']'*) return 1 ;; esac
-  find "$recent" -maxdepth 1 -type f \( -name 'last.*' -o -name 'read.*' \) -mmin +5 -delete 2>/dev/null
   digest=$(bounded shasum -a 256 "$rpath") || return 1
-  [ "$read_record" -ef "$last" ] &&
-    jq -cn --arg sid "$raw_sid" --arg path "$rpath" --arg hash "${digest%% *}" \
-      '{sid:$sid,path:$path,hash:$hash,at:now}' > "$read_record" &&
-    [ "$read_record" -ef "$last" ]
+  perl "$batch_helper" save "$recent" "$raw_sid" "$generation" "$rpath" "${digest%% *}"
 }
 
 # Integer half-up rounding, including ties. Never round a partial saving to 100%.
