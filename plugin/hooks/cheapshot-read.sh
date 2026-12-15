@@ -253,6 +253,56 @@ if ! command -v jq >/dev/null 2>&1; then
   exit 0
 fi
 
+# The raw id goes on the ledger line so a later tool can resolve the run to the conversation it
+# came from. $sid above is the sanitised form, for marker filenames only; it must not be used
+# here, because the sanitiser would silently rewrite an id that has to match a transcript name.
+# No session_id means no --session flag at all, rather than an empty value. An id that starts
+# with - is left off too: the binary reads -h or --version anywhere before -- as a request for
+# help or the version, and a --flag value as a missing one, so such an id could fail the read.
+raw_sid=$(printf '%s' "$input" | jq -r '.session_id // empty')
+case "$raw_sid" in -*) raw_sid= ;; esac
+
+tmp="${TMPDIR:-/tmp}"
+# Ledger ids are opaque. For pixels require the exact session id accepted
+# by SessionStart, before command substitution could trim a trailing newline.
+# Swift deliberately lets a caller with no session match any ticket (MCP).
+pixel_session() {
+  [ -n "$raw_sid" ] && printf '%s' "$input" | jq -e --arg sid "$raw_sid" '
+    .session_id == $sid and ($sid | test("^[A-Za-z0-9._][A-Za-z0-9._-]*\\z"))' >/dev/null 2>&1
+}
+pixels_available() {
+  [ "${CHEAPSHOT_NO_PIXELS:-0}" != 1 ] || return 1
+  pixel_dir="${tmp%/}/cheapshot-$(id -u)"
+  [ -d "$pixel_dir" ] && [ ! -L "$pixel_dir" ] && [ -O "$pixel_dir" ] &&
+    pixel_session && [ -f "$pixel_dir/pixels.$raw_sid" ] && [ ! -L "$pixel_dir/pixels.$raw_sid" ] &&
+    [ -n "$(find "$pixel_dir" -maxdepth 0 -type d -perm 700 2>/dev/null)" ]
+}
+
+grants=""
+if [ -n "${CHEAPSHOT_HOME:-}" ]; then
+  case "$CHEAPSHOT_HOME" in /*) grants="${CHEAPSHOT_HOME%/}/grants" ;; esac
+elif [ -n "${HOME:-}" ]; then
+  case "$HOME" in /*) grants="${HOME%/}/Library/Application Support/cheapshot/grants" ;; esac
+fi
+
+# A new image Read invalidates the previous binding before any approval,
+# denial or OCR. A private hard link reserves this Read's own empty record.
+# If another Read unlinks it, finishing late cannot restore the older image.
+read_record=""
+begin_image() {
+  [ -n "$grants" ] && pixel_session || return 1
+  recent="${grants%/grants}/recent"
+  if [ ! -d "$recent" ]; then
+    pixels_available && (umask 077; mkdir -p "$recent") || return 1
+  fi
+  [ ! -L "$recent" ] &&
+    [ -n "$(find "$recent" -maxdepth 0 -type d -user "$(id -u)" -perm 700)" ] || return 1
+  last="$recent/last.$raw_sid"
+  rm -f "${last:?}" || return 1
+  [ "$1" = reserve ] && pixels_available || return 1
+  read_record=$(mktemp "$recent/read.XXXXXX") || return 1
+  ln "$read_record" "$last" || { rm -f "${read_record:?}"; read_record=""; return 1; }
+}
 # CHE-396: a failing jq here must not read as "no file_path" (exit 0, Read runs raw). jq's own
 # status decides; only a good parse with no file_path passes. On a failure the hook does what the
 # jq-missing branch above does: CHEAPSHOT_PASSTHROUGH=1 still passes, other names (which the hook
@@ -260,7 +310,9 @@ fi
 # deny. A PDF is denied in every mode here, not only strict: jq works, so it would have been read.
 if ! path=$(printf '%s' "$input" | jq -r '.tool_input.file_path // empty'); then
   [ "${CHEAPSHOT_PASSTHROUGH:-0}" = "1" ] && exit 0
-  if [ -n "$(raw_kind)" ]; then
+  rk=$(raw_kind)
+  if [ -n "$rk" ]; then
+    [ "$rk" = img ] && begin_image clear 2>/dev/null
     echo "cheapshot: jq failed while reading the hook input, so the Read was denied." >&2
     printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot could not parse this Read, so it was denied. Tell the user; do not retry another way."},"systemMessage":"cheapshot: jq failed while reading the hook input, so the Read was denied. See the hook'"'"'s stderr."}'
   fi
@@ -284,7 +336,9 @@ ctl_jq='def ctl: type == "string" and (explode | any(. < 32 or . == 127));
 amb=$(printf '%s' "$input" | jq -r "$ctl_jq" 2>/dev/null) || amb=1
 if [ "$amb" != 0 ]; then
   [ "${CHEAPSHOT_PASSTHROUGH:-0}" = "1" ] && exit 0
-  if [ -n "$(raw_kind)" ]; then
+  rk=$(raw_kind)
+  if [ -n "$rk" ]; then
+    [ "$rk" = img ] && begin_image clear 2>/dev/null
     echo "cheapshot: the Read's path or working directory holds a control character (such as a newline), so the hook cannot tell which file it names; denied the Read. Rename the file or folder, or set CHEAPSHOT_PASSTHROUGH=1 for the session to read it as pixels." >&2
     printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot could not tell which file this Read names (its path holds a control character), so it was denied. Tell the user; do not retry another way."},"systemMessage":"cheapshot: the Read'"'"'s path or working directory holds a control character (such as a newline), so the hook cannot tell which file it names; denied the Read. Rename the file or folder, or set CHEAPSHOT_PASSTHROUGH=1 for the session to read it as pixels."}'
   fi
@@ -394,6 +448,7 @@ if [ -n "$older_type" ] && [ -L "$rpath" ]; then
 fi
 pdf_name=
 [ "$ext" = pdf ] && [ -z "$tgt_img" ] && pdf_name=1
+[ -n "$pdf_name" ] || begin_image reserve 2>/dev/null
 qp() { if [ -n "$tgt_img" ]; then jq -rn --arg p "$t" '$p | @sh'; else jq -rn --arg p "$cpath" '$p | @sh'; fi; }
 img_allow=" (This .pdf name links to an image, so the allow command above names the image itself: run it, then Read that path. An allow made through the .pdf name is not honoured.)"
 txt_allow=" (This .pdf name links to a file that is neither an image nor a PDF: Read the target by its own name instead; the allow command above is not needed.)"
@@ -410,20 +465,10 @@ with_img_allow() {
 }
 if [ -n "$pdf_name" ] || [ -n "$tgt_pdf" ]; then budget=$pdf_budget; deadline=$((start + budget)); fi
 
-tmp="${TMPDIR:-/tmp}"
 # Fresh copies made for an earlier Read (below) are needed only until that Read ran, which is
 # straight after the hook: every run removes ones over 2 minutes old. Only our own folder names.
 find "$tmp" -maxdepth 1 -type d -name 'cheapshot-read.*' -mmin +2 -exec rm -rf {} + 2>/dev/null
 sid=$(printf '%s' "$input" | jq -r '.session_id // "nosession"' | tr -c 'A-Za-z0-9._\n-' '_')
-# The raw id goes on the ledger line so a later tool can resolve the run to the conversation it
-# came from. $sid above is the sanitised form, for marker filenames only; it must not be used
-# here, because the sanitiser would silently rewrite an id that has to match a transcript name.
-# No session_id means no --session flag at all, rather than an empty value. An id that starts
-# with - is left off too: the binary reads -h or --version anywhere before -- as a request for
-# help or the version, and a --flag value as a missing one, so such an id could fail the read.
-raw_sid=$(printf '%s' "$input" | jq -r '.session_id // empty')
-case "$raw_sid" in -*) raw_sid= ;; esac
-
 # A hint that lets the Read proceed: one line on stderr, the same text as systemMessage on stdout.
 hint() {
   echo "$1" >&2
@@ -661,7 +706,7 @@ errf=$(mktemp "$tmp/cheapshot-err.XXXXXX") || errf=/dev/null
 locked=0
 allow_lock=/dev/null
 keep=""
-trap '[ "$errf" = /dev/null ] || rm -f "$errf"; [ -n "$keep" ] && rm -f "$keep"; [ "$locked" = 1 ] && { rm -f "$allow_lock/owner"; rmdir "$allow_lock"; } 2>/dev/null; :' EXIT
+trap '[ -z "$read_record" ] || rm -f "${read_record:?}"; [ "$errf" = /dev/null ] || rm -f "$errf"; [ -n "$keep" ] && rm -f "$keep"; [ "$locked" = 1 ] && { rm -f "$allow_lock/owner"; rmdir "$allow_lock"; } 2>/dev/null; :' EXIT
 # dash runs no EXIT trap when a signal kills it, so a cancelled Read would leave the lock for 3
 # minutes (PR #303 review): a signal exits through the EXIT trap instead, with the usual 128+n.
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
@@ -932,12 +977,6 @@ mask_note=""
 # directory (not a symlink), owned by this user and mode exactly 700, the checks the binary makes
 # before it writes (PrivateFolder.ensure). Anything else and no entry is read: the Read gets the
 # normal redacted handling. The hook never creates or repairs the folder.
-grants=""
-if [ -n "${CHEAPSHOT_HOME:-}" ]; then
-  case "$CHEAPSHOT_HOME" in /*) grants="${CHEAPSHOT_HOME%/}/grants" ;; esac
-elif [ -n "${HOME:-}" ]; then
-  case "$HOME" in /*) grants="${HOME%/}/Library/Application Support/cheapshot/grants" ;; esac
-fi
 allow="$grants/allow"
 grants_ok=0
 if [ -n "$grants" ] && { [ -e "$grants" ] || [ -L "$grants" ]; }; then
@@ -1203,21 +1242,6 @@ oldallow="$tmp/cheapshot-allow"
 if [ -z "$mask_note" ] && [ -n "$(find "$tmp/" -maxdepth 1 -name cheapshot-allow -type f -mmin -5 2>/dev/null)" ]; then
   mask_note="(There is a recent $oldallow, where cheapshot no longer looks for allow or mask entries, so nothing in it was used. If you just ran cheapshot allow or mask, that binary is older than this plugin: update it (brew upgrade all-caps-dev/tap/cheapshot), then run the command again.)"
 fi
-
-# Ledger ids are opaque. For pixels require the exact session id accepted
-# by SessionStart, before command substitution could trim a trailing newline.
-# Swift deliberately lets a caller with no session match any ticket (MCP).
-pixel_session() {
-  [ -n "$raw_sid" ] && printf '%s' "$input" | jq -e --arg sid "$raw_sid" '
-    .session_id == $sid and ($sid | test("^[A-Za-z0-9._][A-Za-z0-9._-]*\\z"))' >/dev/null 2>&1
-}
-pixels_available() {
-  [ "${CHEAPSHOT_NO_PIXELS:-0}" != 1 ] || return 1
-  pixel_dir="${tmp%/}/cheapshot-$(id -u)"
-  [ -d "$pixel_dir" ] && [ ! -L "$pixel_dir" ] && [ -O "$pixel_dir" ] &&
-    pixel_session && [ -f "$pixel_dir/pixels.$raw_sid" ] && [ ! -L "$pixel_dir/pixels.$raw_sid" ] &&
-    [ -n "$(find "$pixel_dir" -maxdepth 0 -type d -perm 700 2>/dev/null)" ]
-}
 
 # Redeem only the requested copy. The binary verifies both hashes and logs
 # masked itself. A refused, disabled or spent copy must never take the
@@ -1591,7 +1615,7 @@ fi
 it=$(printf '%s' "$out" | jq -r '.image_tokens // 0')
 tt=$(printf '%s' "$out" | jq -r '.text_tokens // 0')
 # CHE-899. Store only a reference, never image bytes or an approval. Keep it
-# outside the sandbox-writable temp folder. Last atomic rename wins.
+# outside the sandbox-writable temp folder.
 # Keep explicit prompts within PixelsPrompt.kind and avoid a lexical ".."
 # resolving across a symlink to a different file.
 prompt_image_path() {
@@ -1599,26 +1623,15 @@ prompt_image_path() {
   case "$rpath" in *'/../'*|*'://'*) return 1 ;; esac
 }
 remember_image() {
-  # Check again at the write boundary, even though pixels_available checked it.
-  pixel_session && [ -n "$grants" ] && [ -f "$rpath" ] || return 1
+  pixel_session && [ -n "$read_record" ] && [ -f "$rpath" ] || return 1
   # Swift ends an attachment at the first ].
   case "$rpath" in *']'*) return 1 ;; esac
-  recent="${grants%/grants}/recent"
-  (umask 077; mkdir -p "$recent") || return 1
-  [ ! -L "$recent" ] &&
-    [ -n "$(find "$recent" -maxdepth 0 -type d -user "$(id -u)" -perm 700)" ] || return 1
-  # Prune expired references on later writes. Expiry is also checked on use.
-  find "$recent" -maxdepth 1 -type f -name 'last.*' -mmin +5 -delete 2>/dev/null
-  [ ! -d "$recent/last.$raw_sid" ] || return 1
+  find "$recent" -maxdepth 1 -type f \( -name 'last.*' -o -name 'read.*' \) -mmin +5 -delete 2>/dev/null
   digest=$(bounded shasum -a 256 "$rpath") || return 1
-  record=$(mktemp "$recent/read.XXXXXX") || return 1
-  if jq -cn --arg sid "$raw_sid" --arg path "$rpath" --arg hash "${digest%% *}" \
-       '{sid:$sid,path:$path,hash:$hash,at:now}' > "$record" &&
-     mv -f "$record" "$recent/last.$raw_sid"; then
-    return 0
-  fi
-  rm -f "$record"
-  return 1
+  [ "$read_record" -ef "$last" ] &&
+    jq -cn --arg sid "$raw_sid" --arg path "$rpath" --arg hash "${digest%% *}" \
+      '{sid:$sid,path:$path,hash:$hash,at:now}' > "$read_record" &&
+    [ "$read_record" -ef "$last" ]
 }
 
 # Integer half-up rounding, including ties. Never round a partial saving to 100%.

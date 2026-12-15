@@ -175,8 +175,11 @@ an image, and the system message says to update cheapshot.
 ## Masked images
 
 In plugin 0.2.0 with cheapshot 0.7.1 or later, type `#pixels` by itself within
-five minutes of the hint. It selects the last image that got the hint in this
-session. If several Reads overlap, the last one to save its reference wins.
+five minutes of the hint. Each image Read in this session clears the previous
+selection before processing, even if the new Read fails. When Reads overlap,
+an older Read finishing late cannot replace the newer selection. After you
+submit the keyword, the hook tells you which file it used. To choose the
+file yourself, include its path with the keyword.
 The hook keeps the path, file hash, session ID and time in the private
 `recent` folder under the cheapshot home. It checks the hash again before
 masking and prunes expired references on subsequent writes. If the hash

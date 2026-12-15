@@ -33,22 +33,39 @@ last_image() {
   # exec preserves the alarm across shasum (including a stall opening the
   # file). No timeout(1) on macOS. Any failure leaves the prompt unchanged.
   digest=$(perl -e 'alarm 5; exec @ARGV or die' shasum -a 256 "$path") || return 1
-  [ "${digest%% *}" = "$(printf %s "$record" | jq -er '.hash')" ] || return 1
-  printf '%s\n[Attached image "Read" is saved at: %s]' "$keyword" "$path"
+  # A newer Read may have invalidated this selection during the hash.
+  [ -f "$file" ] && [ ! -L "$file" ] &&
+    jq -es --argjson saved "$record" --arg hash "${digest%% *}" '
+      length == 1 and .[0] == $saved and $saved.hash == $hash and now - $saved.at < 300' "$file" >/dev/null || return 1
 }
+bound=""
+if keyword=$(printf '%s' "$input" | jq -er '.prompt | strings | ascii_downcase |
+    select(test("\\A[ \\t\\r\\n]*#pixels([ \\t\\r\\n]+raw)?[ \\t\\r\\n]*\\z")) |
+    if contains("raw") then "#pixels raw" else "#pixels" end' 2>/dev/null) &&
+    last_image 2>/dev/null; then
+  bound=$path
+fi
 prompt_text() {
-  if keyword=$(printf '%s' "$input" | jq -er '.prompt | strings | ascii_downcase |
-      select(test("\\A[ \\t\\r\\n]*#pixels([ \\t\\r\\n]+raw)?[ \\t\\r\\n]*\\z")) |
-      if contains("raw") then "#pixels raw" else "#pixels" end' 2>/dev/null) &&
-      last_image 2>/dev/null; then return; fi
-  printf '%s' "$input" | jq -j '.prompt | strings' 2>/dev/null
+  if [ -n "$bound" ]; then
+    printf '%s\n[Attached image "Read" is saved at: %s]' "$keyword" "$bound"
+  else
+    printf '%s' "$input" | jq -j '.prompt | strings' 2>/dev/null
+  fi
 }
 reply=$(prompt_text |
   cheapshot prompt-pixels --cwd "$cwd" --session "$sid" --tool Read 2>/dev/null) || exit 0
 # Buffer one complete reply. Never show a person-only rules warning to the model.
-out=$(printf '%s' "$reply" | jq -ces '
+# Swift names the original in its context. For bare requests, keep that
+# name on the person side only, retaining the masked copy path for Read.
+out=$(printf '%s' "$reply" | jq -ces --arg bound "$bound" '
   select(length == 1) | .[0] | select((.context | type) == "string" and (.notice | type) == "string")
   | select(.context != "" or .notice != "")
+  | if $bound != "" and .images[0].status != "refused" then
+      (.images[0].source // $bound) as $source
+      | .context |= (split($source) | join("the last image"))
+      | .notice = (["cheapshot: #pixels used \($bound | split("/") | last) from the last Read.", .notice]
+          | map(select(. != "")) | join("\n"))
+    else . end
   | (if .notice == "" then {} else {systemMessage: .notice} end)
     + (if .context == "" then {} else {hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: .context}} end)' 2>/dev/null) || exit 0
 printf '%s\n' "$out"

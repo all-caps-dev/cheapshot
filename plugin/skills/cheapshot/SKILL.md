@@ -87,7 +87,7 @@ Settings the user controls (never set or unset them yourself):
 1. When the user points at a screenshot, PDF, or recording, work from cheapshot's text. Read
    the image itself only when the question is about layout, colour, or something visual.
 2. For layout, if the Claude Code hook suggests `#pixels`, ask the user to type #pixels.
-   This selects the latest image that got that hint in this session within five minutes.
+   This works for five minutes, until another image Read in this session replaces or clears the selection.
    If you need a different image, ask the user to name it explicitly with the keyword.
    Read only the masked copy named by the prompt hook, once within five minutes.
    Never create your own copy or ticket. Text Vision missed and non-text content
