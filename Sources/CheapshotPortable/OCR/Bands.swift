@@ -97,7 +97,7 @@ public enum Bands {
     public static func merge(whole: [OCRLine], bands: [(top: Int, lines: [OCRLine])], imageHeight: Int,
                              bandHeight: Int = height) -> Merged {
         let wholeBoxes = whole.map(\.bbox)
-        typealias Added = (line: OCRLine, band: Int, margin: CGFloat)
+        typealias Added = (line: OCRLine, band: Int, margin: CGFloat, replaced: Bool)
         var added: [Added] = []
         var alternates: [OCRLine] = []
         var rowAlternates: [OCRLine] = []                 // after the rest (see below)
@@ -118,7 +118,7 @@ public enum Bands {
                     }
                     continue
                 }
-                fresh.append((line, k, min(line.bbox.midY - top, bottom - line.bbox.midY)))
+                fresh.append((line, k, min(line.bbox.midY - top, bottom - line.bbox.midY), false))
             }
             // Rule 4 per row (CHE-223): a group is one row, this band's lines and the earlier added
             // lines joined by half overlaps, so a row one band read as pieces and another as one
@@ -265,8 +265,11 @@ public enum Bands {
             }
             // A winning group takes the place of its first replaced line; lines with no match
             // follow in band order.
-            let at = Dictionary(insertions.map { ($0.at, $0.lines.filter { !duplicates.contains($0) }.map { fresh[$0] }) },
-                                uniquingKeysWith: +)
+            let at = Dictionary(insertions.map {
+                ($0.at, $0.lines.filter { !duplicates.contains($0) }.map { i -> Added in
+                    (fresh[i].line, fresh[i].band, fresh[i].margin, true)
+                })
+            }, uniquingKeysWith: +)
             let gone = Set(removed)
             added = added.indices.flatMap { j -> [Added] in (at[j] ?? []) + (gone.contains(j) ? [] : [added[j]]) } + unlinked
         }
@@ -274,17 +277,21 @@ public enum Bands {
         // re-reading a flat line the page still keeps went through the unlinked path and printed
         // twice. Deduplicate after all bands finish so a later band (including a third-band
         // overlap) replacing an earlier box with different text cannot drop both copies of the
-        // original text into `alternates`. Appending here keeps flat duplicates before
-        // `rowAlternates`.
+        // original text into `alternates`. Both earlier and later lookups use the same band
+        // eligibility (another band, or a linked winner that replaced an earlier band's reading),
+        // so ordinary unlinked same-band peers stay on the page in either candidate order.
+        // Appending here keeps flat duplicates before `rowAlternates`.
+        func suppresses(_ other: Added, _ item: Added) -> Bool {
+            (other.band != item.band || other.replaced)
+                && other.line.text == item.line.text
+                && containsOrCoincides(other.line.bbox, item.line.bbox)
+        }
         var finalAdded: [Added] = []
         for (i, item) in added.enumerated() {
             let line = item.line
             if onePxThick(line.bbox) != nil,
-               (finalAdded.contains(where: { $0.line.text == line.text && containsOrCoincides($0.line.bbox, line.bbox) })
-                || added[(i + 1)...].contains(where: {
-                    $0.band != item.band && onePxThick($0.line.bbox) == nil
-                        && $0.line.text == line.text && containsOrCoincides($0.line.bbox, line.bbox)
-                })) {
+               (finalAdded.contains(where: { suppresses($0, item) })
+                || added[(i + 1)...].contains(where: { onePxThick($0.line.bbox) == nil && suppresses($0, item) })) {
                 alternates.append(line)
             } else {
                 finalAdded.append(item)

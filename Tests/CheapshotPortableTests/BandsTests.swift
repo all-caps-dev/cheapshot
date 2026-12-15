@@ -540,6 +540,28 @@ final class BandsTests: XCTestCase {
         XCTAssertEqual(kept.alternates, [flat])
     }
 
+    /// CHE-867: ordinary unlinked peers in the same band are preserved regardless of candidate
+    /// order; only a reading from another band or a linked replacement winner suppresses a flat
+    /// duplicate.
+    func testUnlinkedSameBandFlatAndContainingLineStayOnPageInBothOrders() {
+        let imageHeight = 832
+        let tops = Bands.plan(height: imageHeight)
+        let normal = OCRLine(text: "same band label", bbox: CGRect(x: 40, y: 400, width: 200, height: 16), confidence: 0.9)
+        let flat = OCRLine(text: "same band label", bbox: CGRect(x: 40, y: 408, width: 200, height: 0), confidence: 0.8)
+        for candidates in [[normal, flat], [flat, normal]] {
+            let m = Bands.merge(whole: [], bands: [(top: tops[0], lines: candidates)], imageHeight: imageHeight)
+            XCTAssertEqual(m.lines, candidates, "\(candidates.map(\.bbox))")
+            XCTAssertEqual(m.alternates, [], "\(candidates.map(\.bbox))")
+        }
+        let flatA = OCRLine(text: "same band flat", bbox: CGRect(x: 40, y: 400, width: 200, height: 0), confidence: 0.9)
+        let flatB = OCRLine(text: "same band flat", bbox: CGRect(x: 40, y: 400, width: 200, height: 0), confidence: 0.8)
+        for candidates in [[flatA, flatB], [flatB, flatA]] {
+            let m = Bands.merge(whole: [], bands: [(top: tops[0], lines: candidates)], imageHeight: imageHeight)
+            XCTAssertEqual(m.lines, candidates, "\(candidates.map(\.confidence))")
+            XCTAssertEqual(m.alternates, [], "\(candidates.map(\.confidence))")
+        }
+    }
+
     /// The flat duplicate rule leaves whole-pass coverage and normal merges as they were.
     func testDuplicateFlatRuleLeavesWholePassCoverageAndNormalMergesUnchanged() {
         let imageHeight = 832
