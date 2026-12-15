@@ -139,8 +139,8 @@ fi
 # CHE-899. Exercise the actual handoff, including the bytes sent to Swift.
 shot="$root/a 'quoted' shot.png"
 cp "$root/shot.png" "$shot"
-check "$(read_copy "$root/shot.png")" '.systemMessage|contains("Type #pixels")'
-check "$(read_copy "$shot")" '.systemMessage|contains("Type #pixels")'
+check "$(read_copy "$root/shot.png")" '.systemMessage|contains("#pixels to show the agent the image")'
+check "$(read_copy "$shot")" '.systemMessage|contains("#pixels to show the agent the image")'
 out=$(submit '#pixels')
 copy=$(printf '%s' "$out" | jq -er '.hookSpecificOutput.additionalContext | capture("Read (?:tool on )?(?<path>/[^\\n]*?cheapshot-masked/[^\\n]*?\\.png)").path')
 check "$(read_copy "$copy" s2)" '.hookSpecificOutput.permissionDecision=="deny"'

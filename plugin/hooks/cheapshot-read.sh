@@ -1631,7 +1631,7 @@ savings() {
       (if $p < 1 then "<1%" elif $p >= 100 and $v < $img then "99%" else "\($p)%" end) as $pct |
       ((($v+50)/100)|floor) as $k |
       (if $v >= 1000 then "\(($k/10)|floor).\($k%10)k" else ($v|tostring) end) as $n |
-      "saved ~\($n) tokens (\($pct))" end) + "  ~\($txt|commas) vs ~\($img|commas) tokens"'
+      "saved ~\($n) (\($pct))" end) + "  ~\($txt|commas) vs ~\($img|commas) tokens"'
 }
 qpath=$(qp)
 user_ok="Done: read as text."
@@ -1652,9 +1652,9 @@ elif ! prompt_image_path; then
 elif remember_image 2>/dev/null; then
   model_line="cheapshot: $it image tokens -> $tt text tokens. If you need the layout, ask the user to type #pixels."
   brief=$(savings 2>/dev/null) || brief="Read as text"
-  user_line="cheapshot: $brief. Type #pixels to show the agent the image."
+  user_line="cheapshot: $brief. #pixels to show the agent the image"
   if [ "${stale:-0}" = 1 ]; then
-    user_line="$user_line For the original, run in a terminal: cheapshot allow $qpath"
+    user_line="$user_line. For the original, run in a terminal: cheapshot allow $qpath"
   fi
 else
   model_line="cheapshot: $it image tokens -> $tt text tokens. If you need the layout, ask the user to type #pixels with $qpath (or #pixels raw to request the original)."

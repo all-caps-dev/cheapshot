@@ -55,7 +55,7 @@ You see the estimate on stderr and in the hook's `systemMessage`. Each run
 also adds a line to the [ledger](/cheapshot/ledger/).
 
 ```text wrap
-cheapshot: saved ~2.2k tokens (94%)  ~142 vs ~2,349 tokens. Type #pixels to show the agent the image.
+cheapshot: saved ~2.2k (94%)  ~142 vs ~2,349 tokens. #pixels to show the agent the image
 ```
 
 When the keyword is unavailable, the message gives you the shell-quoted
