@@ -23,7 +23,7 @@ export const register: Register = on => {
   // and `$.prompt.media` only answers while that submission is in flight.
   on('prompt.submit', ($, e, next) => {
     // Keep Vision warm while the session is active: at most one blank-image
-    // run every 5 min, started and not awaited, on prompts without images.
+    // run every 90 s (WARM_EVERY_MS), started and not awaited, on prompts without images.
     warmIfStale(
       { run: (argv, init) => $.process.run(argv, init), getHome: () => $.env.get('HOME') },
       (e.attachments ?? []).some(a => a.type === 'image'),
