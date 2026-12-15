@@ -20,7 +20,7 @@ import {
   SETSID_EXEC, WRAPPER_TIMEOUT_MS,
   alignmentOf, blocksOf, columnsOf, decodeHead, imageSize, LAYOUT_MAX_BLOCKS, layoutBlock, MODE_FILE,
   attachmentLines, DEFAULT_LEVEL, FAIL_CLOSED_LEVEL, LEVEL_FILE, levelName, parseLevel, runAs,
-  stripAllowMarker, hasAllowMarker, T3_ATTACHMENTS, UNLOCK_FILE, UNLOCK_WINDOW_MS, withheldLine, withheldNotice,
+  stripAllowMarker, hasAllowMarker, hasPixelsMarker, T3_ATTACHMENTS, UNLOCK_FILE, UNLOCK_WINDOW_MS, withheldLine, withheldNotice,
   resetBinaryCache, resetFirstNote, noTextLine, COMMAND_HELD, NO_LEDGER_ARGS, neutralise, labelOf, resetWarmClock, FIRST_PASTE_NOTE, savedLine, savingsLine, REPEAT_LINE_REQUEST, VIA_ARGS, EX_USAGE,
   shortLine, SHORT_FIRST_NOTE, parseNotice, NOTICE_FILE, NOTICE_SEEN_DIR, stripPixelsMarker, warmIfStale, WARM_EVERY_MS, warmUp, WARM_UP_PNG_B64, WARM_UP_TIMEOUT_MS,
 } from '../hooks/core'
@@ -46,6 +46,7 @@ const ok = (stdout = '', exitCode = 0): ProcessRunResult => ({
 
 const cheapshotJson = (files: string[], text = 'Error: build failed at step 3') =>
   JSON.stringify({
+    redacted: true,
     image_tokens: 1365 * files.length,
     text_tokens: 12 * files.length,
     results: files.map(file => ({
@@ -62,6 +63,7 @@ const LOCK = '/var/folders/xx/T/' + 'cheapshot-paste.lock'
 /** An empty result per file, with cheapshot 0.6.0's fields when `extra` carries them. */
 const emptyJson = (files: readonly string[], extra: Record<string, unknown> = {}, imageTokens = 1365) =>
   JSON.stringify({
+    redacted: true,
     results: files.map(file => ({ file, text: '', text_tokens: 0, image_tokens: imageTokens, redactions: {}, ...extra })),
   })
 
@@ -292,17 +294,26 @@ describe('engine', () => {
     expect(seen.runs.some(a => a[0] === BIN)).toBe(false)
   })
 
-  for (const mode of ['00', 'none']) {
-    test(`a document beside the image at ${mode === 'none' ? '01' : mode}: the prompt goes as is, and the toast says so`, async ($, on) => {
-      const seen = engine(on, () => ok(), { mode })
-      await $.prompt.submit(
-        submitted({ attachments: [IMAGE, { type: 'document', mediaType: 'application/pdf', id: 'doc-1' }] }),
-      )
-      expect(seen.entered).toHaveLength(1)
-      expect(seen.toasts.some(t => t.includes('audio or a document, sending as is'))).toBe(true)
-      expect(seen.runs.some(a => a[0] === BIN)).toBe(false)
-    })
-  }
+  test('a document beside the image at 01 (the default): held back like 02, nothing enters', async ($, on) => {
+    const seen = engine(on, () => ok(), { mode: 'none' })
+    const r = await $.prompt.submit(
+      submitted({ attachments: [IMAGE, { type: 'document', mediaType: 'application/pdf', id: 'doc-1' }] }),
+    )
+    expect(r.drop).toContain('image NOT sent')
+    expect(r.drop).toContain('audio or a document')
+    expect(seen.entered).toHaveLength(0)
+    expect(seen.runs.some(a => a[0] === BIN)).toBe(false)
+  })
+
+  test('a document beside the image at 00: the prompt goes as is, and the toast says so', async ($, on) => {
+    const seen = engine(on, () => ok(), { mode: '00' })
+    await $.prompt.submit(
+      submitted({ attachments: [IMAGE, { type: 'document', mediaType: 'application/pdf', id: 'doc-1' }] }),
+    )
+    expect(seen.entered).toHaveLength(1)
+    expect(seen.toasts.some(t => t.includes('audio or a document, sending as is'))).toBe(true)
+    expect(seen.runs.some(a => a[0] === BIN)).toBe(false)
+  })
 })
 
 // ---------- Core tests: the success path, with a fake media reader ----------
@@ -419,7 +430,7 @@ describe('core', () => {
 
   test('cheapshot exits with an error result: held back, not sent', async () => {
     const h = harness(argv =>
-      ok(JSON.stringify({ results: [{ file: argv[2], error: 'cannot read image' }] }), 1),
+      ok(JSON.stringify({ redacted: true, results: [{ file: argv[2], error: 'cannot read image' }] }), 1),
     )
     const b = bottom()
     const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), b.next)
@@ -658,7 +669,7 @@ describe('core', () => {
     const h = harness(argv => {
       const files = filesOf(argv)
       if (n++ === 0) {
-        return ok(JSON.stringify({ results: [
+        return ok(JSON.stringify({ redacted: true, results: [
           { file: files[0], text: 'hello', text_tokens: 2, image_tokens: 1365 },
           { file: files[1], text: '', text_tokens: 0, image_tokens: 1365, ...EMPTY_SHOT },
         ] }))
@@ -680,7 +691,7 @@ describe('core', () => {
   test('two images, one with text, one photo: text for the first, empty notice for the photo, no pixels', async () => {
     const h = harness(argv => {
       const files = filesOf(argv)
-      return ok(JSON.stringify({ results: files.map(file => file.endsWith('image-1.png')
+      return ok(JSON.stringify({ redacted: true, results: files.map(file => file.endsWith('image-1.png')
         ? { file, text: 'AWS_SECRET_ACCESS_KEY=[SECRET]', text_tokens: 9, image_tokens: 1365, redactions: { aws_secret: 1 } }
         : { file, text: '', text_tokens: 0, image_tokens: 1365, ...PHOTO }) }))
     }, { text: 'ok' }, { mode: '00' })
@@ -1047,7 +1058,7 @@ describe('cutoff', () => {
     const h = harness(argv => {
       const files = filesOf(argv)
       if (n++ === 0) {
-        return ok(JSON.stringify({ results: [
+        return ok(JSON.stringify({ redacted: true, results: [
           { file: files[0], text: 'hello', text_tokens: 2, image_tokens: 1365 },
           { file: files[1], text: '', text_tokens: 0, image_tokens: 1365, ...EMPTY_SHOT },
         ] }))
@@ -1275,6 +1286,7 @@ const SHIFTED_LAYOUT = [
 /** cheapshot JSON with line boxes, one result per file. */
 const linesJson = (files: string[], lines = SHIFTED_LINES) =>
   JSON.stringify({
+    redacted: true,
     results: files.map(file => ({
       file,
       text: lines.map(l => l.text).join('\n'),
@@ -1442,6 +1454,35 @@ describe('levels', () => {
     expect(text(h)).toBe('hm\n\n' + invokeNotice('Image #1 (shot.png)', T3_FILE))
   })
 
+  test('#pixels in a T3 file name sends no pixels at 00, 01 or 02: the image is read as text', async () => {
+    const line = `[Attached image "report #pixels.png" is saved at: ${T3_DIR}/r.png]`
+    for (const mode of ['00', 'none', '02']) {
+      const h = lvl(mode, { t3: [`${T3_DIR}/r.png`] })
+      const b = bottom()
+      await createHandler(h.deps)(submitted({ text: `what is this?\n${line}`, origin: { kind: 'sdk' }, attachments: [IMAGE] }), b.next)
+      expect(b.entered).toHaveLength(0)
+      expect(h.runs.some(a => a[0] === BIN)).toBe(true)
+      expect(text(h).startsWith('what is this?\n\n' + OCR_BLOCK)).toBe(true)
+    }
+  })
+
+  test('markers count only in typed text; stripping leaves T3 attachment lines as they are', async () => {
+    const pix = '[Attached image "a #pixels.png" is saved at: /p/a #pixels.png]'
+    const allow = '[Attached image "#cheapshot-allow notes.png" is saved at: /p/n.png]'
+    expect(hasPixelsMarker(`look\n${pix}`)).toBe(false)
+    expect(hasAllowMarker(`look\n${allow}`)).toBe(false)
+    expect(hasPixelsMarker(`look #pixels\n${pix}`)).toBe(true)
+    expect(hasAllowMarker(`#cheapshot-allow look\n${allow}`)).toBe(true)
+    expect(stripPixelsMarker(`#pixels look\n${pix}`)).toBe(`look\n${pix}`)
+    expect(stripAllowMarker(`#cheapshot-allow look\n${allow}`)).toBe(`look\n${allow}`)
+    // Typed #pixels with such a line: the image goes, and the line the engine resubmits is intact.
+    const h = lvl('none', { t3: [`${T3_DIR}/a.png`] })
+    const b = bottom()
+    await createHandler(h.deps)(submitted({ text: `colours? #pixels\n${pix}`, origin: { kind: 'sdk' }, attachments: [IMAGE] }), b.next)
+    expect(b.entered[0]?.text).toBe(`colours?\n${pix}`)
+    expect(b.entered[0]?.attachments).toEqual([IMAGE])
+  })
+
   test('`normal` is 01', async () => {
     const h = lvl('normal')
     resetFirstNote()
@@ -1499,7 +1540,7 @@ describe('levels', () => {
     const h = harness(argv => {
       const files = filesOf(argv)
       if (n++ === 0) {
-        return ok(JSON.stringify({ results: [
+        return ok(JSON.stringify({ redacted: true, results: [
           { file: files[0], text: 'hello', text_tokens: 2, image_tokens: 1365 },
           { file: files[1], text: '', text_tokens: 0, image_tokens: 1365, ...EMPTY_SHOT },
         ] }))
@@ -1551,7 +1592,14 @@ describe('levels', () => {
 describe('level 04', () => {
   const filesOf = (argv: readonly string[]) => argv.filter(a => a.startsWith(TMP))
   const text = (h: Harness) => bodyOf(h.submits[0]?.text ?? '')
-  const locked = (over: HostOpts = {}) => harness(argv => ok(cheapshotJson(filesOf(argv))), { text: 'ok' }, { mode: '04', ...over })
+  /** Level 04 in session sess-1 (a session with no id never gets a window, see I5). */
+  const locked = (over: HostOpts = {}) => {
+    const h = harness(argv => ok(cheapshotJson(filesOf(argv))), { text: 'ok' }, { mode: '04', ...over })
+    h.deps.sessionId = async () => 'sess-1'
+    return h
+  }
+  /** An unlock file's text: the time, then the session that opened it. */
+  const at = (ms: number) => `${ms} sess-1`
   const DOC = { type: 'document', mediaType: 'application/pdf', filename: 'r.pdf', id: 'doc-1' } as const
 
   test('an image is withheld: no OCR, no bytes read, the typed text goes on with the notice', async () => {
@@ -1607,31 +1655,31 @@ describe('level 04', () => {
     expect(h.runs).toContainEqual(['/bin/mkdir', '-p', '-m', '700', '/Users/test/.config/cheapshot'])
     expect(h.runs).toContainEqual(['/usr/bin/install', '-m', '600', '/dev/null', `/Users/test/${UNLOCK_FILE}`])
     expect(h.runs).toContainEqual(['/usr/bin/tee', `/Users/test/${UNLOCK_FILE}`])
-    expect(stdins).toEqual([String(NOW)])
+    expect(stdins).toEqual([at(NOW)])
     expect(text(h)).toBe('why does this fail?\n\n' + OCR_BLOCK + '\n\n' + ASK_FIRST_NOTE)
     expect(r.drop).toContain('tokens saved')
     expect(h.toasts).toContain('cheapshot: level 04 unlocked for 2 minutes')
   })
 
   test('inside the window (1 min ago): attachments go through at 01; at 2 min it has expired', async () => {
-    const open = locked({ unlock: { at: String(NOW - 60_000) } })
+    const open = locked({ unlock: { at: at(NOW - 60_000) } })
     await createHandler(open.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
     expect(text(open)).toBe('why does this fail?\n\n' + OCR_BLOCK + '\n\n' + ASK_FIRST_NOTE)
     expect(UNLOCK_WINDOW_MS).toBe(120_000)
-    for (const at of [NOW - UNLOCK_WINDOW_MS, NOW - UNLOCK_WINDOW_MS - 1, NOW + 1_000]) {
-      const h = locked({ unlock: { at: String(at) } })
+    for (const ms of [NOW - UNLOCK_WINDOW_MS, NOW - UNLOCK_WINDOW_MS - 1, NOW + 1_000]) {
+      const h = locked({ unlock: { at: at(ms) } })
       await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
       expect(text(h)).toBe('why does this fail?\n\n' + withheldNotice(1, false))
     }
-    const edge = locked({ unlock: { at: String(NOW - UNLOCK_WINDOW_MS + 1) } })
+    const edge = locked({ unlock: { at: at(NOW - UNLOCK_WINDOW_MS + 1) } })
     await createHandler(edge.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
     expect(text(edge)).toBe('why does this fail?\n\n' + OCR_BLOCK + '\n\n' + ASK_FIRST_NOTE)
   })
 
   test('an unlock file that is not a 0600 regular file, or not a number, stays locked', async () => {
     for (const unlock of [
-      { at: String(NOW), stat: '644 Regular File' },
-      { at: String(NOW), stat: '600 Symbolic Link' },
+      { at: at(NOW), stat: '644 Regular File' },
+      { at: at(NOW), stat: '600 Symbolic Link' },
       { at: 'soon' },
     ]) {
       const h = locked({ unlock })
@@ -1641,7 +1689,7 @@ describe('level 04', () => {
   })
 
   test('unlocked, #pixels sends the raw image like at 00 to 02', async () => {
-    const h = locked({ unlock: { at: String(NOW - 10_000) } })
+    const h = locked({ unlock: { at: at(NOW - 10_000) } })
     const b = bottom()
     await createHandler(h.deps)(submitted({ text: 'colours? #pixels', attachments: [IMAGE] }), b.next)
     expect(b.entered).toHaveLength(1)
@@ -1680,6 +1728,32 @@ describe('level 04', () => {
     await createHandler(h.deps)(submitted({ text: '#cheapshot-allow why?', attachments: [IMAGE] }), bottom().next)
     expect(text(h).startsWith('why?\n\n')).toBe(true)
     expect(h.runs.some(a => a[0] === '/usr/bin/tee')).toBe(false)
+  })
+
+  test('a session with no id cannot open the window: #cheapshot-allow says so, attachments stay withheld', async () => {
+    const h = locked()
+    h.deps.sessionId = async () => undefined
+    const r = await createHandler(h.deps)(submitted({ text: '#cheapshot-allow why?', attachments: [IMAGE] }), bottom().next)
+    expect(r.drop).toBe(withheldLine(1))
+    expect(text(h)).toBe('why?\n\n' + withheldNotice(1, false))
+    expect(h.runs.some(a => a[0] === '/usr/bin/tee' || a[0] === BIN)).toBe(false)
+    const bare = locked()
+    bare.deps.sessionId = async () => 'not a plain id/'
+    const b = bottom()
+    const r2 = await createHandler(bare.deps)(submitted({ text: '#cheapshot-allow' }), b.next)
+    expect(r2.drop).toBe('cheapshot: level 04, could not open the unlock window; attachments stay withheld')
+    expect(bare.runs.some(a => a[0] === '/usr/bin/tee')).toBe(false)
+  })
+
+  test('#cheapshot-allow in a T3 file name does not unlock: withheld, nothing written', async () => {
+    const h = locked()
+    const r = await createHandler(h.deps)(
+      submitted({ text: `why?\n[Attached image "#cheapshot-allow notes.png" is saved at: ${T3_DIR}/n.png]`, origin: { kind: 'sdk' }, attachments: [IMAGE] }),
+      bottom().next,
+    )
+    expect(r.drop).toBe(withheldLine(1))
+    expect(text(h)).toBe('why?\n\n' + withheldNotice(1, false))
+    expect(h.runs.some(a => a[0] === '/usr/bin/tee' || a[0] === BIN)).toBe(false)
   })
 
   test('engine: a pasted image at 04 is withheld, nothing enters', async ($, on) => {
@@ -1990,11 +2064,15 @@ describe('review fixes', () => {
     expect(h.runs).toHaveLength(0)
   })
 
-  test('I4: image plus audio at 02 is held back; at 00 it goes as is with a toast', async () => {
+  test('I4: image plus audio at 01 and 02 is held back; at 00 it goes as is with a toast', async () => {
     const AUDIO = { type: 'audio', mediaType: 'audio/wav', id: 'a-1' } as const
-    const held = harness(() => ok())
-    const r = await createHandler(held.deps)(submitted({ attachments: [IMAGE, AUDIO] }), bottom().next)
-    expect(r.drop).toContain('audio or a document')
+    for (const mode of [undefined, 'none']) {
+      const held = harness(() => ok(), { text: 'ok' }, mode ? { mode } : {})
+      const hb = bottom()
+      const r = await createHandler(held.deps)(submitted({ attachments: [IMAGE, AUDIO] }), hb.next)
+      expect(r.drop).toContain('audio or a document')
+      expect(hb.entered).toHaveLength(0)
+    }
     const open = harness(() => ok(), { text: 'ok' }, { mode: '00' })
     const b = bottom()
     await createHandler(open.deps)(submitted({ attachments: [IMAGE, AUDIO] }), b.next)
@@ -2102,6 +2180,20 @@ describe('review fixes', () => {
     expect(r2.drop).toContain('cheapshot read 1 image as text')
   })
 
+  test('cheapshot output with no redacted key (a binary older than 0.7.1): held back, never sent', async () => {
+    const strip = (json: string) => {
+      const { redacted: _, ...rest } = JSON.parse(json) as Record<string, unknown>
+      return JSON.stringify(rest)
+    }
+    const h = harness(argv => ok(strip(cheapshotJson(filesOf(argv)))))
+    const b = bottom()
+    const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), b.next)
+    expect(r.drop).toContain('did not say it redacted')
+    expect(r.drop).toContain('0.7.1')
+    expect(b.entered).toHaveLength(0)
+    expect(h.submits).toHaveLength(0)
+  })
+
   test('I5: the 04 unlock window belongs to the session that opened it', async () => {
     const stdins: (string | undefined)[] = []
     const opener = harness(argv => ok(cheapshotJson(filesOf(argv))), { text: 'ok' }, { mode: '04' })
@@ -2113,13 +2205,13 @@ describe('review fixes', () => {
     }
     await createHandler(opener.deps)(submitted({ text: '#cheapshot-allow hi', attachments: [IMAGE] }), bottom().next)
     expect(stdins).toEqual([`${NOW} sess-a`])
-    // Same session: open. Another session, or a file with no id: locked.
+    // Same session: open. Another session, a file with no id, or a session with no id: locked.
     const cases: Array<[string, string | undefined, boolean]> = [
       [`${NOW - 1000} sess-a`, 'sess-a', true],
       [`${NOW - 1000} sess-a`, 'sess-b', false],
       [`${NOW - 1000} sess-a`, undefined, false],
       [`${NOW - 1000}`, 'sess-b', false],
-      [`${NOW - 1000}`, undefined, true],
+      [`${NOW - 1000}`, undefined, false],
     ]
     for (const [at, sid, open] of cases) {
       const h = harness(argv => ok(cheapshotJson(filesOf(argv))), { text: 'ok' }, { mode: '04', unlock: { at } })

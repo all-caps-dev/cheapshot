@@ -20,7 +20,8 @@
 //      It makes no masked copy: the cheapshot plugin's Read hook (0.2.0,
 //      CHE-836) opens a masked copy only with a #pixels ticket, and a mask
 //      run by a hook writes none, so that Read would be denied. 01 differs
-//      from 02 only in the photo, document and cold-paste cases below.
+//      from 02 only in the photo and cold-paste cases below. An image beside
+//      audio or a document goes as is at 00 only; from 01 up it is held.
 //   02 hardened: OCR text and layout only; no image and no path (ASK_FIRST_NOTE).
 //   03 reserved, not built yet: runs as 02.
 //   04 lockdown: every attachment the mod sees is withheld, no pixels and no
@@ -540,10 +541,12 @@ function tools(deps: Pick<Deps, 'run' | 'getHome' | 'now'>) {
    * Level 04: true while the unlock window is open for this session. The file
    * must be a regular 0600 file (not a link) holding the epoch ms of the
    * unlock, no later than now and less than UNLOCK_WINDOW_MS ago, then the id
-   * of the session that opened it (none when that session had no usable id),
-   * which must be this session's. Anything else, any failed run, is locked.
+   * of the session that opened it, which must be this session's. A session
+   * with no usable id is always locked: sessions without an id would otherwise
+   * share one window. Anything else, any failed run, is locked.
    */
   async function isUnlocked(sid: string | undefined): Promise<boolean> {
+    if (plainId(sid) === undefined) return false
     const home = await deps.getHome()
     if (!home) return false
     const path = `${home}/${UNLOCK_FILE}`
@@ -551,23 +554,27 @@ function tools(deps: Pick<Deps, 'run' | 'getHome' | 'now'>) {
     if (st?.exitCode !== 0 || st.stdout.trim() !== '600 Regular File') return false
     const read = await deps.run(['/bin/cat', '--', path]).catch(() => undefined)
     const m = read?.exitCode === 0 ? /^(\d+)(?: ([A-Za-z0-9_-]{1,128}))?$/.exec(read.stdout.trim()) : null
-    if (!m || (m[2] ?? '') !== (plainId(sid) ?? '')) return false
+    if (!m || m[2] !== plainId(sid)) return false
     const age = now() - Number(m[1])
     return age >= 0 && age < UNLOCK_WINDOW_MS
   }
 
-  /** Level 04: opens the unlock window for this session (UNLOCK_FILE, 0600, in a 0700 folder when it makes one). */
+  /**
+   * Level 04: opens the unlock window for this session (UNLOCK_FILE, 0600, in a 0700 folder
+   * when it makes one). A session with no usable id cannot open one (see isUnlocked).
+   */
   async function unlock(sid: string | undefined): Promise<boolean> {
+    const id = plainId(sid)
+    if (id === undefined) return false
     const home = await deps.getHome()
     if (!home) return false
-    const id = plainId(sid)
     const path = `${home}/${UNLOCK_FILE}`
     const dir = path.slice(0, path.lastIndexOf('/'))
     const steps: [readonly string[], ProcessRunInit?][] = [
       [['/bin/mkdir', '-p', '-m', '700', dir]],
       // install replaces whatever is there (a link included) with a new empty 0600 file.
       [['/usr/bin/install', '-m', '600', '/dev/null', path]],
-      [['/usr/bin/tee', path], { stdin: id ? `${now()} ${id}` : String(now()) }],
+      [['/usr/bin/tee', path], { stdin: `${now()} ${id}` }],
     ]
     for (const [argv, init] of steps) {
       const r = await deps.run(argv, init).catch(() => undefined)
@@ -669,14 +676,38 @@ export function withheldLine(n: number): string {
   return `cheapshot: level 04, ${n} attachment${s} withheld (not sent, not read); your text went on. Type #cheapshot-allow to let attachments through for ${UNLOCK_WINDOW_MS / 60_000} minutes`
 }
 
+/** True when the typed text holds #cheapshot-allow. T3's attachment lines are not typed text (see typedOnly). */
 export function hasAllowMarker(text: string): boolean {
   ALLOW_MARKER.lastIndex = 0
-  return ALLOW_MARKER.test(text)
+  return ALLOW_MARKER.test(typedOnly(text))
 }
 
-/** Removes the marker (and one space after it) and nothing else, so code keeps its spacing. */
+/**
+ * Removes the marker (and one space after it) and nothing else, so code keeps its spacing.
+ * T3's attachment lines are left as they are (see onTypedLines).
+ */
 export function stripAllowMarker(text: string): string {
-  return text.replace(/(^|\s)#cheapshot-allow(?=\s|$)[ \t]?/gi, '$1').trim()
+  return onTypedLines(text, l => dropOnLine(l, /(^|\s)#cheapshot-allow(?=\s|$)[ \t]?/gi)).trim()
+}
+
+/**
+ * The text without T3's `[Attached image|file "<name>" is saved at: <path>]` lines. A file
+ * name is not something the person typed: "report #pixels.png" must not send pixels, and
+ * "#cheapshot-allow notes.png" must not open the level 04 window.
+ */
+function typedOnly(text: string): string {
+  return text.split('\n').filter(l => !ATTACHMENT_LINE.test(l)).join('\n')
+}
+
+/** Removes a marker from one line; a line that held one loses its trailing spaces too. */
+function dropOnLine(line: string, marker: RegExp): string {
+  const out = line.replace(marker, '$1')
+  return out === line ? line : out.trimEnd()
+}
+
+/** Applies `f` to every line but T3's attachment lines, which stay as they are, in place. */
+function onTypedLines(text: string, f: (line: string) => string): string {
+  return text.split('\n').map(l => (ATTACHMENT_LINE.test(l) ? l : f(l))).join('\n')
 }
 
 // ---------- Layout hints from the OCR line boxes ----------
@@ -1009,8 +1040,10 @@ export function createHandler(deps: Deps) {
     } catch {
       throw new PassThrough(`cheapshot exited ${ran.exitCode} without JSON`)
     }
-    // cheapshot says whether it redacted; anything but true (when it says) is not sent.
-    if (parsed.redacted !== undefined && parsed.redacted !== true) throw new PassThrough('cheapshot did not redact the text')
+    // cheapshot 0.7.1+ says whether it redacted. Only true is sent: false, and a payload
+    // without the key (an older binary, so unknown), fail closed.
+    if (parsed.redacted === undefined) throw new PassThrough('cheapshot did not say it redacted the text (needs cheapshot 0.7.1 or newer)')
+    if (parsed.redacted !== true) throw new PassThrough('cheapshot did not redact the text')
     return parsed.results ?? []
   }
 
@@ -1266,10 +1299,10 @@ export function createHandler(deps: Deps) {
     }
 
     // The engine owns the attachment list: the resubmit can carry text only, so an audio
-    // clip or document beside the image would be lost. At 00 and 01 the prompt goes as is,
-    // image included; at 02 an image never goes as pixels without #pixels, so it is held.
+    // clip or document beside the image would be lost. At 00 the prompt goes as is, image
+    // included; from 01 up an image never goes as pixels without #pixels, so it is held.
     if (images.length !== attachments.length) {
-      if (level >= 2) return hold('it also carries audio or a document, which cannot go beside OCR text; send them in separate prompts')
+      if (level >= 1) return hold('it also carries audio or a document, which cannot go beside OCR text; send them in separate prompts')
       toast(`cheapshot: prompt also has audio or a document, sending as is (level ${levelName(level)})`)
       return next(e)
     }
@@ -1390,14 +1423,18 @@ export function createHandler(deps: Deps) {
   }
 }
 
+/** True when the typed text holds #pixels. T3's attachment lines are not typed text (see typedOnly). */
 export function hasPixelsMarker(text: string): boolean {
   PIXELS_MARKER.lastIndex = 0
-  return PIXELS_MARKER.test(text)
+  return PIXELS_MARKER.test(typedOnly(text))
 }
 
-/** Removes the marker (and one space after it) and nothing else, so code keeps its spacing. */
+/**
+ * Removes the marker (and one space after it) and nothing else, so code keeps its spacing.
+ * T3's attachment lines are left as they are (see onTypedLines).
+ */
 export function stripPixelsMarker(text: string): string {
-  return text.replace(/(^|\s)#pixels\b[ \t]?/gi, '$1').trim()
+  return onTypedLines(text, l => dropOnLine(l, /(^|\s)#pixels\b[ \t]?/gi)).trim()
 }
 
 /**
