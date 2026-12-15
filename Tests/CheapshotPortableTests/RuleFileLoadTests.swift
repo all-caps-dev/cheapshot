@@ -234,6 +234,7 @@ final class RuleFileLoadTests: XCTestCase {
             ("inline comment", #"alpha(?#\r)\nbeta"#, "alpha\nbeta"),
             ("free-spacing comment", "(?x)alpha # \\r comment\n\\nbeta", "alpha\nbeta"),
             ("free-spacing literal CR", "(?x)alpha\r\\nbeta", "alpha\nbeta"),
+            ("free-spacing comment runs past U+2029", "(?x)alpha # note\u{2029}\\r", "alpha"),
             ("unicode line break", #"alpha\Rbeta"#, "alpha\nbeta"),
         ]
         for (label, pattern, lfSample) in safe {

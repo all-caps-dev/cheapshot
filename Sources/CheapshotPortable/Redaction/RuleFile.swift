@@ -838,8 +838,10 @@ public enum RuleFile {
             sc.value >= 0x30 && sc.value <= 0x39
         }
 
+        /// Scalars that end a free-spacing `#` comment. ICU stops at LF, CR, NEL and U+2028 only:
+        /// U+2029 is skipped as whitespace outside a comment but does not end one.
         private func isLineBreak(_ sc: Unicode.Scalar) -> Bool {
-            sc.value == 0x0A || sc.value == 0x0D || sc.value == 0x85 || sc.value == 0x2028 || sc.value == 0x2029
+            sc.value == 0x0A || sc.value == 0x0D || sc.value == 0x85 || sc.value == 0x2028
         }
 
         private func isFreeSpacingWhitespace(_ sc: Unicode.Scalar) -> Bool {
