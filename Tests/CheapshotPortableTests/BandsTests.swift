@@ -452,6 +452,25 @@ final class BandsTests: XCTestCase {
         XCTAssertEqual(m2.alternates, [upright])
     }
 
+    /// Pre-push review: when the later band's flat box is the larger one, the earlier, smaller
+    /// flat reading is the duplicate. One copy reaches the page in either band order.
+    func testDuplicateFlatLineKeepsTheLargerBoxInEitherBandOrder() {
+        let imageHeight = 832
+        let tops = Bands.plan(height: imageHeight)
+        let small = CGRect(x: 80, y: 400, width: 100, height: 0)
+        let large = CGRect(x: 40, y: 400, width: 200, height: 0)
+        for (first, second) in [(small, large), (large, small)] {
+            let a = OCRLine(text: "flat value", bbox: first, confidence: 0.9)
+            let b = OCRLine(text: "flat value", bbox: second, confidence: 0.8)
+            let m = Bands.merge(whole: [], bands: [(top: tops[0], lines: [a]), (top: tops[1], lines: [b])],
+                                imageHeight: imageHeight)
+            let keep = first == large ? a : b
+            let drop = first == large ? b : a
+            XCTAssertEqual(m.lines, [keep], "\(first) / \(second)")
+            XCTAssertEqual(m.alternates, [drop], "\(first) / \(second)")
+        }
+    }
+
     /// The duplicate rule needs identical text and an earlier box that contains the fresh one:
     /// isolated flat lines, different text and spatially separate repeats stay on the page.
     func testFlatLineDuplicatesRequireIdenticalTextAndContainingGeometry() {

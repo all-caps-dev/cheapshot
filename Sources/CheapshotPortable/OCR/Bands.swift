@@ -291,7 +291,13 @@ public enum Bands {
             let line = item.line
             if onePxThick(line.bbox) != nil,
                (finalAdded.contains(where: { suppresses($0, item) })
-                || added[(i + 1)...].contains(where: { onePxThick($0.line.bbox) == nil && suppresses($0, item) })) {
+                || added[(i + 1)...].contains(where: { later in
+                    // A later flat box suppresses only when it strictly contains this one, so the
+                    // larger of two flat re-reads stays in either band order and a coincident
+                    // later copy still leaves the earlier one on the page.
+                    (onePxThick(later.line.bbox) == nil || later.line.bbox.standardized != line.bbox.standardized)
+                        && suppresses(later, item)
+                })) {
                 alternates.append(line)
             } else {
                 finalAdded.append(item)
