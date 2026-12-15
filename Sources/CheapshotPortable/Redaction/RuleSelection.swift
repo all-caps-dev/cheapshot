@@ -64,6 +64,13 @@ public struct RuleSelection {
     /// No file, no preset: every built-in rule. Today's default.
     public static let everything = RuleSelection(customRules: [], preset: RuleCatalog.defaultPreset, disabled: [])
 
+    /// A preset name as a person reads it in a message: escaped to ASCII on one line by
+    /// ``RuleFile/shown(_:)``, so a file-defined name with a newline or U+2028 cannot forge a
+    /// second `cheapshot: ` line (CHE-861). Never used for a lookup, a stored name or JSON.
+    public static func shownPreset(_ name: String) -> String {
+        RuleFile.shown(name)
+    }
+
     public struct PresetError: Error, Equatable, CustomStringConvertible {
         public let message: String
         public var description: String { message }
@@ -91,7 +98,9 @@ public struct RuleSelection {
         if let o = presetOverride {
             let lower = o.lowercased()
             guard RuleCatalog.preset(named: lower) != nil || userPresets[lower] != nil else {
-                let known = RuleCatalog.presets.map(\.name) + userPresets.keys.sorted()
+                // Built-in names are fixed; user names come from the file, so each is escaped to
+                // one ASCII line before it is listed (CHE-861).
+                let known = RuleCatalog.presets.map(\.name) + userPresets.keys.sorted().map(shownPreset)
                 throw PresetError(message: "--preset: unknown preset \"\(o)\" (known: \(known.joined(separator: ", ")))")
             }
             presetName = lower

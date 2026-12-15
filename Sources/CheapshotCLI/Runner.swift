@@ -159,7 +159,9 @@ public enum CLI {
         }
         let width = RuleCatalog.names.map(\.count).max() ?? 0
         let partNote = partial.isEmpty ? "" : ", \(partial.count) partial"
-        var text = "preset: \(selection.preset)  (\(RuleCatalog.names.count - off.count) of \(RuleCatalog.names.count) built-in rules on\(partNote))\n"
+        // The human-readable header escapes a user preset name to one ASCII line (CHE-861); the
+        // JSON payload above keeps the stored name raw.
+        var text = "preset: \(RuleSelection.shownPreset(selection.preset))  (\(RuleCatalog.names.count - off.count) of \(RuleCatalog.names.count) built-in rules on\(partNote))\n"
         for e in RuleCatalog.entries {
             let pad = String(repeating: " ", count: width - e.name.count)
             let note = partial[e.name].map { "  partial (\($0))" } ?? ""
