@@ -1653,7 +1653,8 @@ elif selection=$(remember_image 2>/dev/null) && [ -n "$selection" ]; then
     user_line="cheapshot: $brief. #pixels to show the agent $selection"
     # CHE-905: some hosts (the Claude Desktop Code tab) fold the hook's systemMessage into a
     # collapsed row, so the person never sees the savings. The model is asked (after the flag
-    # block below) to end its reply with this line. Only this line is quoted: the stale-grant
+    # block below) to put this line near the end of its reply, above any closing line the user's
+    # own rules require (Ryan, 2026-12-15: "Savings line just above Next:"). Only this line is quoted: the stale-grant
     # tail below names `cheapshot allow`, which stays out of the model's copy (Fleet #290 item 3).
     # The copy says "the image", never the queue's file names: those stay with the person
     # (pixels-batch.pl), and a name is text an attacker can choose (PR #354 review).
@@ -1693,7 +1694,7 @@ if [ -n "$flag" ]; then
   # never shows a partial read as a clean success (pre-push review).
   [ -n "$say" ] && say="cheapshot: Read as text, with gaps: $flag ${say#cheapshot: }"
 fi
-[ -n "$say" ] && model_line="$model_line End your reply to the user with this line, word for word: $say"
+[ -n "$say" ] && model_line="$model_line Near the end of your reply to the user, above any closing line their own rules require, put this line, word for word: $say"
 printf '%s\n' "$user_line" >&2
 # CHE-394: this deny carries the redacted text, and it fails closed like deny() and ask(). The
 # text goes to jq on stdin (-R -s reads it as one raw string), never as an argument: a big PDF's

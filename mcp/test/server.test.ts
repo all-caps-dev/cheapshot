@@ -548,7 +548,7 @@ test("cheapshot_ocr: a usage error (exit 2) is an error result with the stderr t
   }
 });
 
-// CHE-905: the text ends by asking the agent to repeat the savings line, since some hosts never
+// CHE-905: a note block asks the agent to repeat the savings line near the end of its reply, since some hosts never
 // show the user a tool result. The line matches the Read hook's (CHE-899) without "#pixels".
 test("cheapshot_ocr text is the payload text, then a server note with the savings line", async () => {
   const c = await connected();
@@ -557,8 +557,8 @@ test("cheapshot_ocr text is the payload text, then a server note with the saving
   assert.equal(r.content.length, 2);
   const tag = /cheapshot server note ([0-9a-f]{8}):/.exec(c.getInstructions() ?? "")?.[1];
   assert.ok(tag, "instructions name the tag");
-  assert.equal(r.content[1].text, `cheapshot server note ${tag}: end your reply to the user with this line, ` +
-    "word for word: cheapshot: saved ~981 (96%)  ~37 vs ~1,018 tokens");
+  assert.equal(r.content[1].text, `cheapshot server note ${tag}: near the end of your reply to the user, above any closing line ` +
+    "their own rules require, put this line, word for word: cheapshot: saved ~981 (96%)  ~37 vs ~1,018 tokens");
 });
 
 // PR #354 review: an image can print a note, so the real one carries a tag the image cannot know.
