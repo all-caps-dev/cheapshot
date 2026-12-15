@@ -500,13 +500,44 @@ final class BandsTests: XCTestCase {
             XCTAssertEqual(m.lines, [winner, flat], "\(candidates.map(\.text))")
             XCTAssertEqual(m.alternates, [earlier], "\(candidates.map(\.text))")
         }
-        let sameWinner = OCRLine(text: earlier.text, bbox: box, confidence: 0.9)
+        let sameWinner = OCRLine(text: earlier.text, bbox: box, confidence: 0.95)
         for candidates in [[flat, sameWinner], [sameWinner, flat]] {
             let m = Bands.merge(whole: [], bands: [(top: tops[0], lines: [earlier]), (top: tops[1], lines: candidates)],
                                 imageHeight: imageHeight)
             XCTAssertEqual(m.lines, [sameWinner], "\(candidates.map(\.text))")
             XCTAssertEqual(m.alternates, [flat], "\(candidates.map(\.text))")
         }
+    }
+
+    /// CHE-867: three-band overlap (Bands.swift:90). Band 0 reads the original box, band 1 reads a
+    /// matching flat line inside it, and band 2 replaces band 0's box with different text. Because
+    /// flat deduplication runs against final surviving readings, band 1's flat line stays on the
+    /// page instead of dropping both copies of the original text. When band 2's winner carries the
+    /// same text, the winning band 2 reading survives (distinct confidence) and the flat line
+    /// stays an alternate.
+    func testDuplicateFlatLineSurvivesWhenAThirdBandReplacesItsEarlierMatch() {
+        let imageHeight = 860
+        let tops = Bands.plan(height: imageHeight)
+        XCTAssertEqual(tops, [0, 320, 348])
+        let box = CGRect(x: 40, y: 430, width: 200, height: 16)
+        let earlier = OCRLine(text: "original label", bbox: box, confidence: 0.9)
+        let flat = OCRLine(text: earlier.text, bbox: CGRect(x: 40, y: 438, width: 200, height: 0), confidence: 0.8)
+        let winner = OCRLine(text: "replaced label", bbox: box, confidence: 0.95)
+        let replaced = Bands.merge(whole: [],
+                                   bands: [(top: tops[0], lines: [earlier]),
+                                           (top: tops[1], lines: [flat]),
+                                           (top: tops[2], lines: [winner])],
+                                   imageHeight: imageHeight)
+        XCTAssertEqual(replaced.lines, [winner, flat])
+        XCTAssertEqual(replaced.alternates, [earlier])
+        let sameWinner = OCRLine(text: earlier.text, bbox: box, confidence: 0.95)
+        let kept = Bands.merge(whole: [],
+                               bands: [(top: tops[0], lines: [earlier]),
+                                       (top: tops[1], lines: [flat]),
+                                       (top: tops[2], lines: [sameWinner])],
+                               imageHeight: imageHeight)
+        XCTAssertEqual(kept.lines, [sameWinner])
+        XCTAssertEqual(kept.alternates, [flat])
     }
 
     /// The flat duplicate rule leaves whole-pass coverage and normal merges as they were.
