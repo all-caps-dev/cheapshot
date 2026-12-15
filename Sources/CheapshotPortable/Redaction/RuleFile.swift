@@ -351,7 +351,7 @@ public enum RuleFile {
                 }
 
                 if c == "[" {
-                    let atomRequiresCR = parseCharacterClass(depth: depth)
+                    let atomRequiresCR = parseCharacterClass(freeSpacing: freeSpacing, depth: depth)
                     if uncertain { return false }
                     let optional = parseQuantifierIsOptional(freeSpacing: &freeSpacing)
                     if atomRequiresCR && !optional { requiresCR = true }
@@ -516,15 +516,20 @@ public enum RuleFile {
 
         /// Parses a `[...]` character class starting at `[`. Returns true only when the class is
         /// positive and every element in it matches CR exclusively (e.g. `[\r]`). Any nested or
-        /// ambiguous `[` inside a class (other than an unambiguous POSIX `[:name:]` / `[:^name:]`)
-        /// marks the parse uncertain so it can never hide a CR-free alternative.
-        private mutating func parseCharacterClass(depth: Int) -> Bool {
+        /// ambiguous `[` inside a class (other than an unambiguous POSIX `[:name:]` / `[:^name:]`),
+        /// or unescaped free-spacing trivia (`#` or whitespace) in `(?x)` mode that can alter class
+        /// boundaries, marks the parse uncertain so it can never hide a CR-free alternative.
+        private mutating func parseCharacterClass(freeSpacing: Bool, depth: Int) -> Bool {
             guard i < s.count, s[i] == "[" else { return false }
             if depth > 256 {
                 markUncertain()
                 return false
             }
             i += 1
+            if freeSpacing, i < s.count, s[i] == "#" || isFreeSpacingWhitespace(s[i]) {
+                markUncertain()
+                return false
+            }
             var negated = false
             if i < s.count, s[i] == "^" {
                 negated = true
@@ -536,6 +541,10 @@ public enum RuleFile {
             var closed = false
             while i < s.count {
                 let c = s[i]
+                if freeSpacing, c == "#" || isFreeSpacingWhitespace(c) {
+                    markUncertain()
+                    return false
+                }
                 if c == "]" && !first {
                     i += 1
                     closed = true
@@ -744,23 +753,42 @@ public enum RuleFile {
                 if freeSpacing { skipFreeSpacingTrivia() }
                 if mEnd > mStart, i < s.count {
                     if s[i] == "}" {
-                        let minCount = RuleFile.decimalValue(s[mStart..<mEnd])
+                        guard let minCount = RuleFile.decimalValue(s[mStart..<mEnd]) else {
+                            markUncertain()
+                            return false
+                        }
                         i += 1
                         consumeQuantifierModifier(freeSpacing: &freeSpacing)
                         return minCount == 0
                     }
                     if s[i] == "," {
-                        let minCount = RuleFile.decimalValue(s[mStart..<mEnd])
+                        guard let minCount = RuleFile.decimalValue(s[mStart..<mEnd]) else {
+                            markUncertain()
+                            return false
+                        }
                         i += 1
                         if freeSpacing { skipFreeSpacingTrivia() }
+                        let nStart = i
                         while i < s.count, isASCIIDigit(s[i]) { i += 1 }
+                        let nEnd = i
                         if freeSpacing { skipFreeSpacingTrivia() }
                         if i < s.count, s[i] == "}" {
+                            if nEnd > nStart, RuleFile.decimalValue(s[nStart..<nEnd]) == nil {
+                                markUncertain()
+                                return false
+                            }
                             i += 1
                             consumeQuantifierModifier(freeSpacing: &freeSpacing)
                             return minCount == 0
                         }
                     }
+                }
+                // If `{` started a digit run or appeared in free-spacing mode and its quantifier
+                // boundary/count could not be established (e.g. whitespace between digits in `(?x)`),
+                // suppress the warning rather than treating the preceding atom as required.
+                if freeSpacing || mEnd > mStart {
+                    markUncertain()
+                    return false
                 }
                 i = start
                 freeSpacing = savedFreeSpacing

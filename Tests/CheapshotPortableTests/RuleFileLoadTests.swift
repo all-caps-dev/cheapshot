@@ -291,7 +291,7 @@ final class RuleFileLoadTests: XCTestCase {
         XCTAssertNil(RuleFile.decimalValue(Array("99999999999999999999999999".unicodeScalars)[...]))
         XCTAssertEqual(RuleFile.decimalValue(Array("000".unicodeScalars)[...]), 0)
         XCTAssertFalse(RuleFile.requiresCR(#"\x{1234567890ABCDEF1234567890}"#))
-        XCTAssertTrue(RuleFile.requiresCR(#"\r{99999999999999999999999999}"#))
+        XCTAssertFalse(RuleFile.requiresCR(#"\r{99999999999999999999999999}"#))
     }
 
     /// CHE-840: positive CR-only classes, alternations where every branch requires CR, required
@@ -329,6 +329,11 @@ final class RuleFileLoadTests: XCTestCase {
             ("group then comment then ?", #"alpha(?:\r)(?#note)?\nbeta"#, "alpha\nbeta"),
             ("free-spacing spaced ?", #"(?x)alpha \r ? \nbeta"#, "alpha\nbeta"),
             ("free-spacing lazy ?", #"(?x)alpha \r ? ? \nbeta"#, "alpha\nbeta"),
+            ("free-spacing space between quantifier digits", #"(?x)alpha\r{0 0,1}\nbeta"#, "alpha\nbeta"),
+            ("free-spacing spaced brace quantifier", #"(?x)alpha\r{ 0 , 1 }\nbeta"#, "alpha\nbeta"),
+            ("free-spacing class comment hiding ]", "(?x)[a # ]\\r\n]", "a"),
+            ("free-spacing class comment before alternation", "(?x)[a # ]\n]\\r|beta", "beta"),
+            ("free-spacing space before ^ in class", #"(?x)[ ^\r\n]+"#, "alpha"),
             ("nested class before alternation", #"[[a]]\r|beta"#, "beta"),
             ("POSIX class with CR", #"[\r[:space:]]"#, "alpha\nbeta"),
         ]
@@ -366,6 +371,7 @@ final class RuleFileLoadTests: XCTestCase {
         let moderateGroups = String(repeating: "(?:", count: 10) + #"\r"# + String(repeating: ")", count: 10)
         let positiveControls: [(String, String)] = [
             ("unambiguous POSIX class then CR", #"[[:digit:]]\r"#),
+            ("free-spacing unambiguous class then CR", #"(?x)[a-z]\r"#),
             ("free-spacing required quantifier", #"(?x)alpha \r {1,2} \nbeta"#),
             ("moderate group nesting with CR", "alpha" + moderateGroups + "beta"),
         ]
