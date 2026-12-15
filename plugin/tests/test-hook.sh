@@ -86,19 +86,36 @@ out=$(input /tmp/logo.svg | run_hook 2>/dev/null); code=$?
 
 # 2. a png is denied with the text and the savings line, on stdout and stderr
 fresh; stamp_pixels
+: > "$T/shot.png"
 err=$(mktemp "$ROOT/err.XXXXXX")
-out=$(input /tmp/shot.png | run_hook 2>"$err"); code=$?
+out=$(input "$T/shot.png" | run_hook 2>"$err"); code=$?
 dec=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision')
 reason=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason')
 [ "$code" = 0 ] && [ "$dec" = deny ] && pass "png is denied" || fail "png is denied (code=$code dec=$dec)"
 case "$reason" in *"hello world"*"key [AWS_KEY]"*) pass "reason carries the redacted text";; *) fail "reason carries the redacted text";; esac
-line="cheapshot: 1018 image tokens -> 37 text tokens. If you need the layout, ask the user to type #pixels with '/tmp/shot.png' (or #pixels raw to request the original)."
-user_line="cheapshot: Done: read as text. 1018 image tokens -> 37 text tokens. To show the agent the pixels, run in a terminal: cheapshot allow '/tmp/shot.png'"
+line="cheapshot: 1018 image tokens -> 37 text tokens. If you need the layout, ask the user to type #pixels."
+user_line="cheapshot: saved ~981 tokens (96%)  ~37 vs ~1,018 tokens. Type #pixels to show the agent the image."
 case "$reason" in *"$line") pass "reason ends with the savings line";; *) fail "reason ends with the savings line: $reason";; esac
 # Fleet #290 item 3: the model is never told how to approve its own raw access.
 case "$reason" in *"cheapshot allow"*) fail "reason must not name cheapshot allow";; *) pass "reason does not name cheapshot allow";; esac
 grep -qF "$user_line" "$err" && pass "user savings line on stderr" || fail "user savings line on stderr"
-grep -q -- '--via read_hook --all-rules --session s1 --json --stats /tmp/shot.png' "$FAKE_LOG" && pass "binary called with --all-rules --session --json --stats" || fail "binary called with --all-rules --session --json --stats: $(cat "$FAKE_LOG")"
+grep -q -- "--via read_hook --all-rules --session s1 --json --stats $T/shot.png" "$FAKE_LOG" && pass "binary called with --all-rules --session --json --stats" || fail "binary called with --all-rules --session --json --stats: $(cat "$FAKE_LOG")"
+
+# CHE-899. Exact user line, ties on both scales and both ends of the range.
+brief_line() {
+  stats=$(printf '{"version":"0.7.1","results":[{"text":"sample","ocr_status":"ok","retried":false,"screenshot_like":true}],"image_tokens":%s,"text_tokens":%s}' "$1" "$2")
+  got=$(input "$T/shot.png" | FAKE_RAW="$stats" run_hook 2>/dev/null | jq -r '.systemMessage')
+  [ "$got" = "cheapshot: $3. Type #pixels to show the agent the image." ] &&
+    pass "savings $1 vs $2" || fail "savings $1 vs $2: $got"
+}
+brief_line 2349 142 'saved ~2.2k tokens (94%)  ~142 vs ~2,349 tokens'
+brief_line 1000 65 'saved ~935 tokens (94%)  ~65 vs ~1,000 tokens'
+brief_line 1000 66 'saved ~934 tokens (93%)  ~66 vs ~1,000 tokens'
+brief_line 3000 750 'saved ~2.3k tokens (75%)  ~750 vs ~3,000 tokens'
+brief_line 3000 751 'saved ~2.2k tokens (75%)  ~751 vs ~3,000 tokens'
+brief_line 1001 1 'saved ~1.0k tokens (99%)  ~1 vs ~1,001 tokens'
+brief_line 1001 1000 'saved ~1 tokens (<1%)  ~1,000 vs ~1,001 tokens'
+brief_line 1001 1002 'no saving  ~1,002 vs ~1,001 tokens'
 
 # 2b. the session id reaches the binary verbatim (not the sanitised marker form), and its absence
 # drops the flag entirely rather than passing an empty value the binary would have to guess about.
@@ -163,7 +180,7 @@ case "$(printf '%s' "$o" | jq -r '.systemMessage')" in "cheapshot: Done: read as
 case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in *"Done"*) fail "model line gains no success word: $o";; *) pass "model line keeps its wording";; esac
 [ "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.hookEventName')" = PreToolUse ] && pass "hookEventName set" || fail "hookEventName set"
 # Ruling 1: the deny also carries a top-level systemMessage with the savings line (stderr on exit 0 is not shown).
-[ "$(printf '%s' "$out" | jq -r '.systemMessage')" = "$user_line" ] && pass "deny carries systemMessage with the user's allow command" || fail "deny carries systemMessage: $(printf '%s' "$out" | jq -c '.systemMessage')"
+[ "$(printf '%s' "$out" | jq -r '.systemMessage')" = "$user_line" ] && pass "deny carries the bare keyword hint" || fail "deny carries systemMessage: $(printf '%s' "$out" | jq -c '.systemMessage')"
 
 # 3. every extension in the list is ours, case-insensitive
 fresh
@@ -1492,12 +1509,13 @@ reason=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason 
 case "$reason" in "hello"*"may be missing"*) pass "thin without ocr_status is flagged (unknown, not legacy)";; *) fail "thin without ocr_status must be flagged: $reason";; esac
 # 9d-d. ok, not retried: exactly the old deny, no flag
 fresh; stamp_pixels
-o=$(input /tmp/shot.png | FAKE_RAW="$(ocr_result '"ok"' false 'hello world')" run_hook 2>/dev/null)
+: > "$T/shot.png"
+o=$(input "$T/shot.png" | FAKE_RAW="$(ocr_result '"ok"' false 'hello world')" run_hook 2>/dev/null)
 reason=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')
 [ "$reason" = "hello world
 
-cheapshot: 1018 image tokens -> 11 text tokens. If you need the layout, ask the user to type #pixels with '/tmp/shot.png' (or #pixels raw to request the original)." ] && pass "ok: deny reason is unchanged" || fail "ok reason: $reason"
-[ "$(printf '%s' "$o" | jq -r '.systemMessage')" = "cheapshot: Done: read as text. 1018 image tokens -> 11 text tokens. To show the agent the pixels, run in a terminal: cheapshot allow '/tmp/shot.png'" ] && pass "ok: user message is unchanged" || fail "ok user message: $o"
+cheapshot: 1018 image tokens -> 11 text tokens. If you need the layout, ask the user to type #pixels." ] && pass "ok: bare keyword in deny reason" || fail "ok reason: $reason"
+[ "$(printf '%s' "$o" | jq -r '.systemMessage')" = "cheapshot: saved ~1.0k tokens (99%)  ~11 vs ~1,018 tokens. Type #pixels to show the agent the image." ] && pass "ok: brief user message" || fail "ok user message: $o"
 # "ok" with empty text contradicts itself: denied.
 fresh
 o=$(input /tmp/shot.png | FAKE_RAW="$(ocr_result '"ok"' false '')" run_hook 2>/dev/null); denied "ok status with empty text"
@@ -1646,8 +1664,9 @@ fresh
 o=$(printf '{"session_id":"s1","cwd":"%s\\n","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"report.pdf"}}' "$T/ex" | CHEAPSHOT_PASSTHROUGH=1 run_hook 2>/dev/null); code=$?
 [ "$code" = 0 ] && [ -z "$o" ] && pass "newline .cwd: CHEAPSHOT_PASSTHROUGH=1 still passes" || fail "newline .cwd passthrough: code=$code $o"
 fresh; stamp_pixels
-o=$(input "-dash.png" | run_hook 2>/dev/null)
-case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in *"type #pixels with '$PWD/-dash.png'"*) pass "dash path: model's mask command is absolute";; *) fail "dash path mask command: $o";; esac
+: > "$T/-dash.png"
+o=$(cd "$T" && input "-dash.png" | run_hook 2>/dev/null)
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in *"type #pixels."*) pass "dash path: bare keyword from PWD";; *) fail "dash path mask command: $o";; esac
 # Pre-push review: a missing image ("no such file", the real binary's message, and no file) is
 # not a broken install. The Read runs and reports the missing file; one that exists but will not
 # decode stays denied.
@@ -1666,8 +1685,9 @@ o=$(printf '{"session_id":"s1","cwd":"%s","hook_event_name":"PreToolUse","tool_n
 grep -qx -- "--via read_hook --all-rules --session s1 --json --stats $T/sess/x.png" "$FAKE_LOG" && pass "relative path: binary reads the .cwd copy" || fail "relative path argv: $(cat "$FAKE_LOG")"
 # The dash path's printed commands and allowlist match use .cwd too.
 fresh; stamp_pixels
+: > "$T/-dash.png"
 o=$(printf '{"session_id":"s1","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"-dash.png"}}' "$T" | run_hook 2>/dev/null)
-case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in *"type #pixels with '$T/-dash.png'"*) pass "dash path: mask command uses .cwd";; *) fail "dash path .cwd mask command: $o";; esac
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in *"type #pixels."*) pass "dash path: bare keyword from .cwd";; *) fail "dash path .cwd mask command: $o";; esac
 fresh
 : > "$T/corrupt.png"
 o=$(input "$T/corrupt.png" | FAKE_EXIT=1 FAKE_STDERR="cheapshot: cannot read $T/corrupt.png" run_hook 2>/dev/null); denied "undecodable image that exists"
@@ -1803,16 +1823,17 @@ dec=$(input /tmp/shot.png | CHEAPSHOT_STRICT=1 run_hook 2>/dev/null | jq -r '.ho
 case "$dec" in *"hello world"*) pass "strict: a good read still returns the text";; *) fail "strict: good read: $dec";; esac
 
 # 13. The allow command in the user's message is shell-quoted: spaces and U+202F survive a paste.
-fresh; stamp_pixels
-shot="/tmp/Screenshot 2026-11-20 at 10.00.00$(printf '\342\200\257')AM.png"
+fresh
+shot="$T/Screenshot 2026-11-20 at 10.00.00$(printf '\342\200\257')AM.png"
 msg=$(input "$shot" | run_hook 2>/dev/null | jq -r '.systemMessage')
 q=${msg#*cheapshot allow }
 eval "set -- $q"
 [ "$#" = 1 ] && [ "$1" = "$shot" ] && pass "allow command is shell-quoted (space, U+202F)" || fail "allow command quoting: $msg"
 
 # The model can ask for a ticket but cannot approve its own view.
+stamp_pixels; : > "$shot"
 reason=$(input "$shot" | run_hook 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecisionReason')
-case "$reason" in *"cheapshot mask"*|*"run in Bash"*) fail "model offered a shell command";; *"#pixels with '$shot'"*) pass "keyword with quoted path";; *) fail "missing keyword: $reason";; esac
+case "$reason" in *"cheapshot mask"*|*"run in Bash"*) fail "model offered a shell command";; *"type #pixels."*) pass "keyword without path";; *) fail "missing keyword: $reason";; esac
 fresh
 reason=$(input /tmp/report.pdf "1-2" | run_hook 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecisionReason')
 case "$reason" in *"cheapshot mask"*) fail "pdf reason must not offer mask: $reason";; *"ask the user to approve it."*) pass "pdf keeps the ask-the-user line";; *) fail "pdf line: $reason";; esac
@@ -1913,15 +1934,17 @@ grep -q -- '--note-passthrough' "$FAKE_LOG" && fail ".PNG with a PDF result, emp
 fresh
 o=$(input /tmp/shot.PNG | CHEAPSHOT_STRICT=1 FAKE_RAW="$(pdfshape '' 3)" run_hook 2>/dev/null); denied "strict: .PNG with a PDF result and no text"
 fresh; stamp_pixels
-o=$(input /tmp/shot.PNG | FAKE_RAW="$(pdfshape 'hello' 3)" run_hook 2>/dev/null); denied ".PNG with a PDF result and text"
+: > "$T/shot.PNG"
+o=$(input "$T/shot.PNG" | FAKE_RAW="$(pdfshape 'hello' 3)" run_hook 2>/dev/null); denied ".PNG with a PDF result and text"
 reason=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
-case "$reason" in *"type #pixels with '/tmp/shot.PNG'"*) pass ".PNG with a PDF result: image mask line";; *) fail ".PNG with a PDF result line: $reason";; esac
+case "$reason" in *"type #pixels."*) pass ".PNG with a PDF result: image mask line";; *) fail ".PNG with a PDF result line: $reason";; esac
 all=$(printf '%s' "$o" | jq -r '[.systemMessage, .hookSpecificOutput.permissionDecisionReason] | map(. // "") | join(" ")')
 case "$all" in *"some lines may be missing"*) pass ".PNG with a PDF result and text: missing-lines flag";; *) fail ".PNG with a PDF result and text, no flag: $all";; esac
 # Without .source.pages the same .PNG is an image: the old image handling, mask line and all.
 fresh; stamp_pixels
-o=$(input /tmp/shot.PNG | FAKE_RAW="$(ocr_result '"ok"' false 'hello')" run_hook 2>/dev/null)
-case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in *"type #pixels with '/tmp/shot.PNG'"*) pass ".PNG with an image result keeps the image line";; *) fail ".PNG with an image result line: $o";; esac
+: > "$T/shot.PNG"
+o=$(input "$T/shot.PNG" | FAKE_RAW="$(ocr_result '"ok"' false 'hello')" run_hook 2>/dev/null)
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in *"type #pixels."*) pass ".PNG with an image result keeps the image line";; *) fail ".PNG with an image result line: $o";; esac
 # 15d. an ambiguous or malformed result never gets the PDF leniency: each of these read empty
 # and is denied, for a .pdf and a .png alike, and is never recorded as a pass-through.
 for name in /tmp/x.pdf /tmp/shot.png; do
@@ -2813,9 +2836,10 @@ denied "spent masked copy"
 r=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
 case "$r" in *"type #pixels with the original image's path (or #pixels raw to request the original)."*) pass "spent masked copy: hint names the original";; *) fail "spent masked copy hint: $r";; esac
 case "$r" in *"#pixels with '"*|*"#pixels with $ms"*) fail "spent masked copy: hint quotes a path: $r";; *) pass "spent masked copy: hint quotes no path";; esac
-# An ordinary image keeps its own path in the hint.
-o=$(input /tmp/shot.png "" s1 | run_hook 2>/dev/null)
-case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in *"type #pixels with '/tmp/shot.png'"*) pass "ordinary image: hint keeps its path";; *) fail "ordinary image hint: $o";; esac
+# An ordinary image needs no path in the hint.
+: > "$T/shot.png"
+o=$(input "$T/shot.png" "" s1 | run_hook 2>/dev/null)
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in *"type #pixels."*) pass "ordinary image: hint omits its path";; *) fail "ordinary image hint: $o";; esac
 
 # Kept on purpose: any path with a cheapshot-masked folder is a redemption candidate, so a
 # text-free photo the user keeps in a folder of that name is denied, not passed as pixels.

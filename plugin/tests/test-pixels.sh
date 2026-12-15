@@ -21,13 +21,26 @@ EOF
   chmod +x "$root/bin/cheapshot"
   PATH="$root/bin:$PATH"
 else
-  PATH="$here/fake-bin:$PATH"
+  mkdir "$root/bin"
+  export FAKE_BIN="$here/fake-bin/cheapshot"
+  cat > "$root/bin/cheapshot" <<'EOF'
+#!/bin/sh
+if [ "$1" = prompt-pixels ]; then
+  cat > "$TMPDIR/prompt"
+  # The canned binary otherwise invents a ticket even without a path.
+  case "$(cat "$TMPDIR/prompt")" in '#pixels'|'#pixels raw') exit 0 ;; esac
+  exec "$FAKE_BIN" "$@" < "$TMPDIR/prompt"
+fi
+exec "$FAKE_BIN" "$@"
+EOF
+  chmod +x "$root/bin/cheapshot"
+  PATH="$root/bin:$PATH"
 fi
 export PATH
 stamp="$root/cheapshot-$(id -u)/pixels.s1"
 start_session() { echo '{"session_id":"s1"}' | ${HOOK_SH:-sh} "$hooks/cheapshot-warm.sh" session; }
 submit() {
-  jq -cn --arg cwd "$root" --arg p "$1" '{cwd:$cwd,session_id:"s1",prompt:$p,other:"#pixels shot.png"}' |
+  jq -cn --arg cwd "$root" --arg p "$1" --arg s "${2:-s1}" '{cwd:$cwd,session_id:$s,prompt:$p,other:"#pixels shot.png"}' |
     ${HOOK_SH:-sh} "$hooks/cheapshot-pixels.sh"
 }
 read_copy() {
@@ -121,4 +134,41 @@ if [ -z "${PIXELS_BIN:-}" ]; then
   wait "$first"; wait "$second"
   jq -se 'map(.hookSpecificOutput.permissionDecision) | sort == ["allow","deny"]' "$root/first" "$root/second" >/dev/null
   echo 'ok  changed copy denied and concurrent Reads have one winner'
+fi
+
+# CHE-899. Exercise the actual handoff, including the bytes sent to Swift.
+shot="$root/a 'quoted' shot.png"
+cp "$root/shot.png" "$shot"
+check "$(read_copy "$root/shot.png")" '.systemMessage|contains("Type #pixels")'
+check "$(read_copy "$shot")" '.systemMessage|contains("Type #pixels")'
+out=$(submit '#pixels')
+copy=$(printf '%s' "$out" | jq -er '.hookSpecificOutput.additionalContext | capture("Read (?:tool on )?(?<path>/[^\\n]*?cheapshot-masked/[^\\n]*?\\.png)").path')
+check "$(read_copy "$copy" s2)" '.hookSpecificOutput.permissionDecision=="deny"'
+check "$(read_copy "$copy")" '.hookSpecificOutput.permissionDecision=="allow"'
+check "$(read_copy "$copy")" '.hookSpecificOutput.permissionDecision=="deny"'
+echo 'ok  bare keyword gives one masked view in the requesting session'
+out=$(submit '#pixels raw')
+test ! -e "$CHEAPSHOT_HOME/grants/allow"
+if [ -n "${PIXELS_BIN:-}" ]; then
+  check "$out" '.systemMessage|contains("cheapshot allow")'
+else
+  test "$(cat "$root/prompt")" = "#pixels raw
+[Attached image \"Read\" is saved at: $shot]"
+  submit '#pixels shot.png' >/dev/null
+  test "$(cat "$root/prompt")" = '#pixels shot.png'
+  submit '#pixels [Image #1]' >/dev/null
+  test "$(cat "$root/prompt")" = '#pixels [Image #1]'
+  echo 'ok  newest Read wins, raw stays raw, explicit paths and pastes stay unchanged'
+  : > "${stamp%/*}/pixels.s2"
+  test -z "$(submit '#pixels' s2)"
+  test -z "$(CHEAPSHOT_NO_PIXELS=1 submit '#pixels')"
+  check "$(CHEAPSHOT_NO_PIXELS=1 read_copy "$shot")" '.systemMessage|contains("cheapshot allow")'
+  printf changed > "$shot"
+  test -z "$(submit '#pixels')"
+  record="$CHEAPSHOT_HOME/recent/last.s1"
+  jq '.at -= 300' "$record" > "$root/old"
+  cp "$root/old" "$record"
+  cp "$root/shot.png" "$shot"
+  test -z "$(submit '#pixels')"
+  echo 'ok  wrong session, disabled, changed and expired references cannot select an image'
 fi

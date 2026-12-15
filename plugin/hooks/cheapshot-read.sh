@@ -1590,11 +1590,46 @@ if [ "$is_pdf" = img ]; then
 fi
 it=$(printf '%s' "$out" | jq -r '.image_tokens // 0')
 tt=$(printf '%s' "$out" | jq -r '.text_tokens // 0')
-# The model's copy does not name `cheapshot allow`: approving raw pixels is the user's call
-# (Fleet #290 item 3). The user's copy, the systemMessage, carries the command.
-# Shell-quoted so a person (or the agent's Bash tool) can paste it: macOS screenshot names
-# carry spaces and U+202F.
+# CHE-899. Store only a reference, never image bytes or an approval. Keep it
+# outside the sandbox-writable temp folder. Last atomic rename wins.
+remember_image() {
+  [ -n "$grants" ] && [ -f "$rpath" ] || return 1
+  case "$ext" in png|jpg|jpeg|webp|gif) ;; *) return 1 ;; esac
+  # Swift normalizes .. lexically and ends an attachment at the first ].
+  case "$rpath" in *'/../'*|*']'*|*'://'*) return 1 ;; esac
+  recent="${grants%/grants}/recent"
+  (umask 077; mkdir -p "$recent") || return 1
+  [ ! -L "$recent" ] &&
+    [ -n "$(find "$recent" -maxdepth 0 -type d -user "$(id -u)" -perm 700)" ] || return 1
+  # Prune expired references on later writes. Expiry is also checked on use.
+  find "$recent" -maxdepth 1 -type f -name 'last.*' -mmin +5 -delete 2>/dev/null
+  [ ! -d "$recent/last.$raw_sid" ] || return 1
+  digest=$(bounded shasum -a 256 "$rpath") || return 1
+  record=$(mktemp "$recent/read.XXXXXX") || return 1
+  if jq -cn --arg sid "$raw_sid" --arg path "$rpath" --arg hash "${digest%% *}" \
+       '{sid:$sid,path:$path,hash:$hash,at:now}' > "$record" &&
+     mv -f "$record" "$recent/last.$raw_sid"; then
+    return 0
+  fi
+  rm -f "$record"
+  return 1
+}
+
+# Integer half-up rounding, including ties. Never round a partial saving to 100%.
+savings() {
+  jq -nr --arg i "$it" --arg t "$tt" '
+    def commas: tostring | [while(length > 0; .[:-3]) | .[-3:]] | reverse | join(",");
+    ($i|tonumber) as $img | ($t|tonumber) as $txt | ($img-$txt) as $v |
+    (if $v <= 0 then "no saving" else
+      (((200*$v+$img)/(2*$img))|floor) as $p |
+      (if $p < 1 then "<1%" elif $p >= 100 and $v < $img then "99%" else "\($p)%" end) as $pct |
+      ((($v+50)/100)|floor) as $k |
+      (if $v >= 1000 then "\(($k/10)|floor).\($k%10)k" else ($v|tostring) end) as $n |
+      "saved ~\($n) tokens (\($pct))" end) + "  ~\($txt|commas) vs ~\($img|commas) tokens"'
+}
 qpath=$(qp)
+user_ok="Done: read as text."
+user_line="cheapshot: $user_ok $it image tokens -> $tt text tokens. To show the agent the pixels, run in a terminal: cheapshot allow $qpath"
 # The result shape picks the checks above, but mask refuses any .pdf name (Runner.swift checks the
 # path's own extension, with no link resolution), so a .pdf with an image-shaped or ambiguous
 # result still gets the ask-the-user line. So does an image-named link to a .pdf: mask would pass
@@ -1606,14 +1641,13 @@ elif [ "$masked_path" = 1 ]; then
   # A masked copy whose ticket is spent, expired or refused: #pixels on the copy would mask a
   # mask. The hook cannot know the original's path, so it names none (pre-push review).
   model_line="cheapshot: $it image tokens -> $tt text tokens. This is a masked copy with no view left. If you still need the layout, ask the user to type #pixels with the original image's path (or #pixels raw to request the original)."
+elif remember_image 2>/dev/null; then
+  model_line="cheapshot: $it image tokens -> $tt text tokens. If you need the layout, ask the user to type #pixels."
+  brief=$(savings 2>/dev/null) || brief="Read as text"
+  user_line="cheapshot: $brief. Type #pixels to show the agent the image."
 else
-  model_line="cheapshot: $it image tokens -> $tt text tokens. If you need the layout, ask the user to type #pixels with $qpath (or #pixels raw to request the original)."
+  model_line="cheapshot: $it image tokens -> $tt text tokens. If you need the pixels for layout, ask the user to approve it."
 fi
-# CHE-95: the user's line opens with a success word. Claude Code and T3 show it as the hook's
-# block message, which reads as an error unless it says the read worked. The model's line keeps
-# its wording: the deny is how the text reaches it.
-user_ok="Done: read as text."
-user_line="cheapshot: $user_ok $it image tokens -> $tt text tokens. To show the agent the pixels, run in a terminal: cheapshot allow $qpath"
 [ "$mask_ok" != 1 ] && [ "$is_pdf" != pdf ] && [ "$ext" != pdf ] && [ -z "$tgt_pdf" ] && user_line="$user_line $mask_upgrade"
 # A plain allow line for an image was refused above: it came from an older binary, so another
 # `cheapshot allow` from that binary would loop. Say so (PR #19 second review).
@@ -1634,7 +1668,8 @@ if [ -n "$flag" ]; then
   model_line="cheapshot: $flag ${model_line#cheapshot: }"
   # A flagged read swaps "Done" for a milder word, so the gap warning is not read past as a
   # success (PR #179 review); the flag follows it.
-  user_line="cheapshot: Read as text, with gaps: $flag ${user_line#"cheapshot: $user_ok "}"
+  user_line=${user_line#"cheapshot: $user_ok "}
+  user_line="cheapshot: Read as text, with gaps: $flag ${user_line#cheapshot: }"
 fi
 echo "$user_line" >&2
 # CHE-394: this deny carries the redacted text, and it fails closed like deny() and ask(). The

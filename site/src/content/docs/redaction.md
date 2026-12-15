@@ -324,7 +324,7 @@ are the ones with account numbers on them.
 
 ## Masked images
 
-In Claude Code, type `#pixels` with a file path. Pasted images may already have reached the model.
+In Claude Code, type `#pixels` after the Read hint, or include a file path to choose another image. Pasted images may already have reached the model.
 
 > **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret cheapshot can read in the image is covered with a black box before the model sees it.
 >

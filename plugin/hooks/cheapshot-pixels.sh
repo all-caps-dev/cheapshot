@@ -1,5 +1,5 @@
 #!/bin/sh
-# UserPromptSubmit. Only the prompt goes to the parser. SessionStart owns
+# UserPromptSubmit. Only a standalone keyword may use the last Read. SessionStart owns
 # the handoff, so a session without a stamp cannot run two prompt handlers.
 set -u
 [ "${CHEAPSHOT_NO_PIXELS:-0}" != 1 ] || exit 0
@@ -13,7 +13,34 @@ dir="${base%/}/cheapshot-$(id -u)"
   [ -n "$(find "$dir" -maxdepth 0 -type d -perm 700 2>/dev/null)" ] &&
   [ -f "$dir/pixels.$sid" ] && [ ! -L "$dir/pixels.$sid" ] || exit 0
 cwd=$(printf '%s' "$input" | jq -er '.cwd | strings | select(startswith("/"))' 2>/dev/null) || exit 0
-reply=$(printf '%s' "$input" | jq -j '.prompt | strings' 2>/dev/null |
+# Explicit paths, pasted placeholders and attachment lines always go through
+# unchanged. Use the attachment grammar for one literal path, so quotes, spaces
+# and words inside a filename cannot become additional candidates.
+last_image() {
+  home=${CHEAPSHOT_HOME:-${HOME:-}/Library/Application Support/cheapshot}
+  case "$home" in /*) ;; *) return 1 ;; esac
+  recent="${home%/}/recent"
+  file="$recent/last.$sid"
+  [ -d "$recent" ] && [ ! -L "$recent" ] &&
+    [ -n "$(find "$recent" -maxdepth 0 -type d -user "$(id -u)" -perm 700)" ] &&
+    [ -f "$file" ] && [ ! -L "$file" ] || return 1
+  record=$(jq -ces --arg sid "$sid" '
+    select(length == 1) | .[0] | select(.sid == $sid and .at <= now and now - .at < 300)
+    | select(.path | startswith("/") and (contains("]")|not) and (test("[[:cntrl:]]")|not))' "$file") || return 1
+  path=$(printf %s "$record" | jq -er '.path') || return 1
+  [ -f "$path" ] || return 1
+  digest=$(shasum -a 256 "$path") || return 1
+  [ "${digest%% *}" = "$(printf %s "$record" | jq -er '.hash')" ] || return 1
+  printf '%s\n[Attached image "Read" is saved at: %s]' "$keyword" "$path"
+}
+prompt_text() {
+  if keyword=$(printf '%s' "$input" | jq -er '.prompt | strings | ascii_downcase |
+      select(test("\\A[ \\t\\r\\n]*#pixels([ \\t\\r\\n]+raw)?[ \\t\\r\\n]*\\z")) |
+      if contains("raw") then "#pixels raw" else "#pixels" end' 2>/dev/null) &&
+      last_image 2>/dev/null; then return; fi
+  printf '%s' "$input" | jq -j '.prompt | strings' 2>/dev/null
+}
+reply=$(prompt_text |
   cheapshot prompt-pixels --cwd "$cwd" --session "$sid" --tool Read 2>/dev/null) || exit 0
 # Buffer one complete reply. Never show a person-only rules warning to the model.
 out=$(printf '%s' "$reply" | jq -ces '

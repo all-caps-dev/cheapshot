@@ -41,23 +41,22 @@ on purpose: Read shows it as XML text. On a match the hook runs
 the redacted text plus one line:
 
 ```text wrap
-cheapshot: 1018 image tokens -> 37 text tokens. If you need the layout, ask the user to type #pixels with '/path/shot.png' (or #pixels raw to request the original).
+cheapshot: 2349 image tokens -> 142 text tokens. If you need the layout, ask the user to type #pixels.
 ```
 
 The keyword hint requires a valid session marker and enabled masking.
 Without them, or for a PDF or a link to one, Claude gets `If you need the pixels for layout, ask the user to approve it.` in
 place of the keyword hint.
 
-You get the same saving on stderr and in the hook's `systemMessage`, with the
-command to approve the pixels yourself, and every run adds a line to the
-[ledger](/cheapshot/ledger/):
+You see the estimate on stderr and in the hook's `systemMessage`. Each run
+also adds a line to the [ledger](/cheapshot/ledger/).
 
 ```text wrap
-cheapshot: Done: read as text. 1018 image tokens -> 37 text tokens. To show the agent the pixels, run in a terminal: cheapshot allow '/path/shot.png'
+cheapshot: saved ~2.2k tokens (94%)  ~142 vs ~2,349 tokens. Type #pixels to show the agent the image.
 ```
 
-The path is shell-quoted, so a macOS screenshot name with spaces pastes as one
-argument.
+When the keyword is unavailable, the message gives you the shell-quoted
+terminal command to approve the image instead.
 
 The Read goes ahead with the pixels when any of these hold. Each one except a
 missing binary or `jq` adds a zero-token `passthrough` line with its reason to
@@ -109,7 +108,7 @@ When the agent's Bash runs in Claude Code's sandbox, `cheapshot mask` and
 `cheapshot allow` cannot write to the `tickets` or `grants` folders (below),
 which sit outside what the sandbox may write. Even outside a sandbox, a
 non-interactive `cheapshot mask` writes no ticket, so the Read hook answers
-with text. To show a masked copy, type `#pixels` with the path (or run
+with text. To show a masked copy, type `#pixels` after the hint (or run
 `cheapshot mask <path>` in your own terminal and give the agent the copy path).
 Do not add the `tickets` or `grants` folders to the sandbox's writable paths:
 that would let an agent forge its own tickets or grants.
@@ -172,8 +171,16 @@ an image, and the system message says to update cheapshot.
 
 ## Masked images
 
-In plugin 0.2.0 with cheapshot 0.7.1 or later, type `#pixels shot.png`
-for one Read of a masked copy within five minutes. Name up to four PNG,
+In plugin 0.2.0 with cheapshot 0.7.1 or later, type `#pixels` by itself within
+five minutes of the hint. It selects the last image that got the hint in this
+session. If several Reads overlap, the last one to save its reference wins.
+The hook keeps the path, file hash, session ID and time in the private
+`recent` folder under the cheapshot home. It checks the hash again before
+masking and prunes expired references on subsequent writes. The masked
+copy has its own five-minute ticket for one Read in this session.
+
+To pick a different image, type `#pixels shot.png`. Explicit paths and
+attachment lines take precedence. Name up to four PNG,
 JPEG, WebP or GIF files. The hook has 40 seconds for all four. It leaves
 PDFs, videos and documents alone. If masking fails, ask Claude to Read the original for redacted text.
 `#pixels raw` makes the same copy and shows you how to approve the original.
