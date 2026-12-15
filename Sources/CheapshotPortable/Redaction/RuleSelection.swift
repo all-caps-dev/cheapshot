@@ -99,9 +99,9 @@ public struct RuleSelection {
             let lower = o.lowercased()
             guard RuleCatalog.preset(named: lower) != nil || userPresets[lower] != nil else {
                 // Built-in names are fixed; user names come from the file, so each is escaped to
-                // one ASCII line before it is listed (CHE-861).
+                // one ASCII line before it is listed, and so is the argument (CHE-861).
                 let known = RuleCatalog.presets.map(\.name) + userPresets.keys.sorted().map(shownPreset)
-                throw PresetError(message: "--preset: unknown preset \"\(o)\" (known: \(known.joined(separator: ", ")))")
+                throw PresetError(message: "--preset: unknown preset \"\(shownPreset(o))\" (known: \(known.joined(separator: ", ")))")
             }
             presetName = lower
             // CHE-492 (review of PR #309): the default file defined its own preset under this
