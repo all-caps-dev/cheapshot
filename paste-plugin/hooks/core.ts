@@ -1,0 +1,1471 @@
+// TypeScript. The logic of cheapshot-paste, kept apart from `$` so tests can
+// hand it fakes: the engine's `$.prompt.media` is no event, so a test cannot
+// answer it through a hook, but it can pass a fake `readMedia` here.
+//
+// What it does on a submitted prompt that carries pasted images:
+//   1. reads each image's bytes (`readMedia`),
+//   2. writes them to private temp files (dir 0700 from mktemp, files 0600),
+//   3. runs `cheapshot --json <files>` (argv array, no shell) under
+//      `/usr/bin/lockf`, one cheapshot at a time across sessions, and waits
+//      at most 5 s for it (CUTOFF_MS); past that the run goes on detached so
+//      the next paste is warm, and the typed text goes on now with a
+//      "still being read" note per image (never pixels),
+//   4. builds new prompt text: what was typed, then one marked block per image,
+//      each followed by a layout block from the OCR line boxes,
+//   5. drops the original prompt and resubmits the text as the person's words.
+// Five levels, set by ~/.config/cheapshot/paste-mode
+// (LEVEL_FILE), numbered by rising paranoia (LEVELS below):
+//   00 off: redacted OCR text and the layout block, no closing note at all.
+//   01 normal (no file, the default): the same, and the mod runs `cheapshot
+//      mask` itself, on T3's own attachment file when the prompt names one, so
+//      a masked copy is ready and the closing note tells the model to Read it
+//      first (autoloadNote). No raw copy is kept. A hook cannot attach pixels
+//      to the prompt (README "Why not real autoload"), so one Read remains.
+//   02 hardened: OCR text and layout only; no image and no path (ASK_FIRST_NOTE).
+//   03 reserved, not built yet: runs as 02.
+//   04 lockdown: every attachment the mod sees is withheld, no pixels and no
+//      OCR text, until the person types #cheapshot-allow (UNLOCK_WINDOW_MS).
+// An unknown or unreadable setting fails closed to 02.
+// `#pixels` is the same at 00 to 02: the raw image, for that one prompt; at 04
+// it needs #cheapshot-allow first.
+// Any failure to read an image (cheapshot missing, slow, erroring; bytes
+// unreadable) HOLDS THE PROMPT BACK. A screenshot-like image that reads empty
+// twice goes on as a notice telling the model to ask the person before it gets pixels: it is dropped with a reason and the image
+// is not sent. The terminal puts a dropped prompt back in the box, image and
+// all, so `#pixels` plus Enter sends it on purpose. (Failing open here would
+// send a screenshot's pixels whenever a cold start ran past a timeout.)
+
+import type {
+  ProcessRunInit,
+  ProcessRunResult,
+  PromptMedia,
+  PromptMediaArgs,
+  PromptSubmitArgs,
+  PromptSubmitAttachment,
+  PromptSubmitInput,
+  PromptSubmitResult,
+} from 'claude-code'
+
+/** Everything the handler needs from outside, so a test can fake each one. */
+export type Deps = {
+  readMedia: (args: PromptMediaArgs) => Promise<PromptMedia>
+  run: (argv: readonly string[], init?: ProcessRunInit) => Promise<ProcessRunResult>
+  /** $HOME, for the files under ~/.config/cheapshot and T3's attachment folder. */
+  getHome: () => Promise<string | undefined>
+  toast: (text: string) => void
+  /** Pins (or with undefined clears) this mod's status line under the prompt. */
+  status: (text: string | undefined) => void
+  submit: (args: PromptSubmitArgs) => Promise<PromptSubmitResult>
+  /** Puts text in the prompt box; `isFilled: false` where no box takes it. */
+  fill: (text: string) => Promise<{ isFilled: boolean }>
+  /** Epoch ms, for the level 04 unlock window; Date.now when left out (tests pass a fake). */
+  now?: () => number
+  /** $CHEAPSHOT_NOTICE (short|full|off); wins over NOTICE_FILE. */
+  noticeEnv?: () => Promise<string | undefined>
+  /** This session's id, for the once-per-session note (NOTICE_SEEN_DIR). */
+  sessionId?: () => Promise<string | undefined>
+}
+
+type Next = (e: PromptSubmitInput) => Promise<PromptSubmitResult>
+
+/** Typed anywhere in the prompt, it sends the images as pixels. */
+export const PIXELS_MARKER = /(^|\s)#pixels\b/gi
+
+// Why a cutoff (measured): a cold cheapshot is the Neural Engine daemon (aned)
+// recompiling Vision's models, ~11 to 13 s per compile and 2 to 3 compiles, so
+// 25 to 45 s. It went cold within a minute of a warm run, not only after idle
+// minutes. Waiting that long in silence looks like a hang, so the hook waits
+// CUTOFF_MS (below) and lets the rest go on in the background.
+
+/**
+ * One cheapshot at a time, across every session of this user, by a lock file
+ * held with `/usr/bin/lockf` around the run. Measured: aned
+ * compiles one model at a time across processes, so when the session-start
+ * warm-up and the first paste both start cold they take turns compiling and
+ * the paste pays for both (warm-up 39.2 s, paste killed at 45 s). Under the
+ * lock the paste starts
+ * after the warm-up has loaded the models and takes about a second.
+ *
+ * The wait happens inside the paste's own `$.process.run` (free against the
+ * hook's 10 s budget; awaiting the warm-up's promise in the hook is not), and
+ * only its first CUTOFF_MS: the rest of the wait
+ * and the run go on in the background, still holding the lock.
+ */
+export const LOCKF = '/usr/bin/lockf'
+export const LOCK_NAME = 'cheapshot-paste.lock'
+/**
+ * Seconds a run waits for the lock. Past CUTOFF_MS that wait goes on in the
+ * background; a run that never gets the lock exits 75 and removes its folder.
+ */
+export const LOCK_WAIT_S = 80
+/** lockf's exit status when the lock stayed taken (sysexits EX_TEMPFAIL). */
+export const EX_TEMPFAIL = 75
+
+/**
+ * How long a paste waits for cheapshot before the typed text goes on without
+ * the image, so something appears right away instead of a silent 30 s wait.
+ * A warm run takes about 1 s; a cold one 28 to 45 s.
+ */
+export const CUTOFF_MS = 5_000
+
+/**
+ * The engine's own timeout on the wrapper below: the wrapper exits by itself
+ * at CUTOFF_MS, so this only fires if the wrapper itself hangs.
+ */
+export const WRAPPER_TIMEOUT_MS = CUTOFF_MS + 10_000
+
+/** Seconds a cheapshot run may take once it holds the lock, then SIGALRM ends it. */
+export const RUN_CAP_S = 120
+
+/** The wrapper's exit status when cheapshot is still running in the background. */
+export const PENDING_EXIT = 113
+export const PENDING_MARK = 'cheapshot-paste: still running in the background'
+
+/**
+ * Starts the locked cheapshot run in its own session (perl setsid), so it
+ * outlives the wrapper and any kill aimed at it.
+ *
+ * Measured with renamed binaries (each a cold Vision cache):
+ * killing cheapshot 5 s into a cold run throws the compile away (the rerun was
+ * cold again, 39 s), so a cut-off run must finish. Killing only lockf leaves
+ * cheapshot running, but frees the lock early, so the next paste compiles
+ * alongside it: hence a detached run that keeps the lock to the end.
+ */
+export const PERL = '/usr/bin/perl'
+export const SETSID_EXEC = 'use POSIX (); POSIX::setsid(); exec { $ARGV[0] } @ARGV; exit 127'
+
+/**
+ * POSIX sh, run as `/bin/sh -c DETACH_SCRIPT cheapshot-paste <dir> <waitMs>
+ * <lockWaitS> <lock> <capS> <cheapshot> <args...>` (argv, no interpolation).
+ *
+ * 1. A background job runs `lockf ... perl(alarm cap) cheapshot args` with
+ *    stdout to <dir>/out, then writes <dir>/rc, then `mkdir <dir>/.fin`.
+ * 2. The wrapper polls for .fin every 0.1 s for <waitMs>: found, it prints
+ *    out and exits with rc, and the hook removes <dir> as before.
+ * 3. Past <waitMs> the wrapper itself tries `mkdir .fin`: won, it exits
+ *    PENDING_EXIT and the background job owns <dir> (its own mkdir fails and
+ *    it removes <dir> when cheapshot ends). Lost, the job just finished:
+ *    it prints the result as in 2. mkdir is atomic, so exactly one side
+ *    cleans up.
+ * Every stream of the background job is closed or redirected, so the
+ * engine's read of the wrapper's output ends when the wrapper exits.
+ */
+export const DETACH_SCRIPT = `d=$1 w=$2 lw=$3 lock=$4 cap=$5
+shift 5
+case $d in /*/cheapshot-paste.*) ;; *) exit 64 ;; esac
+/bin/rm -rf -- "$d/.fin" "$d/out" "$d/rc"
+(
+  ${LOCKF} -k -s -t "$lw" "$lock" ${PERL} -e 'alarm shift; exec { $ARGV[0] } @ARGV; exit 127' "$cap" "$@" >"$d/out" 2>/dev/null
+  echo $? >"$d/rc"
+  /bin/mkdir "$d/.fin" 2>/dev/null || /bin/rm -rf -- "$d"
+) </dev/null >/dev/null 2>&1 &
+i=0
+n=$((w / 100))
+while [ "$i" -lt "$n" ]; do
+  if [ -d "$d/.fin" ]; then /bin/cat "$d/out"; exit "$(/bin/cat "$d/rc")"; fi
+  /bin/sleep 0.1
+  i=$((i + 1))
+done
+if /bin/mkdir "$d/.fin" 2>/dev/null; then
+  echo '${PENDING_MARK}' >&2
+  exit ${PENDING_EXIT}
+fi
+/bin/cat "$d/out"
+exit "$(/bin/cat "$d/rc")"
+`
+
+/** The argv of one cut-off cheapshot run. */
+export function detachedArgv(dir: string, lock: string, cheapshotArgv: readonly string[], waitMs = CUTOFF_MS): string[] {
+  return [
+    PERL, '-e', SETSID_EXEC,
+    '/bin/sh', '-c', DETACH_SCRIPT, 'cheapshot-paste',
+    dir, String(waitMs), String(LOCK_WAIT_S), lock, String(RUN_CAP_S),
+    ...cheapshotArgv,
+  ]
+}
+
+/**
+ * Origins that are a person's own prompt: the resubmit speaks as them
+ * (`asUser`). `sdk` is included because T3 Code and other Agent SDK hosts
+ * submit the person's typing that way; `auto-continuation` is the engine's
+ * follow-up to the person's own UI action (not typed this turn).
+ *
+ * This set does not decide WHETHER a prompt's images are read. Every origin
+ * but a plugin's is read, so no image goes on as pixels because its prompt
+ * arrived by an origin this mod did not list.
+ * Only a plugin's prompt (this mod's own resubmission included) is never
+ * touched, so there is no loop; the engine expands no pasted images for one.
+ */
+const PERSON_ORIGINS = new Set(['composer', 'bridge', 'sdk', 'auto-continuation'])
+
+/** Origins whose dropped prompt the terminal puts back in the box, image and all. */
+const BOX_ORIGINS = new Set(['composer', 'bridge'])
+
+/** True when the resubmitted text should read as the person's own words. */
+export function isPersonOrigin(e: PromptSubmitInput): boolean {
+  return PERSON_ORIGINS.has(e.origin.kind)
+}
+
+/** The resubmit's `asUser`, only for a person's own prompt (a peer's stays a peer's). */
+function asUserOf(e: PromptSubmitInput): { asUser?: true } {
+  return isPersonOrigin(e) ? { asUser: true } : {}
+}
+
+/** Where cheapshot usually lives, tried after `which cheapshot`. */
+const FALLBACK_BINARIES = ['/opt/homebrew/bin/cheapshot', '/usr/local/bin/cheapshot']
+
+const EXTENSIONS: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/gif': 'gif',
+  'image/webp': 'webp',
+  'image/heic': 'heic',
+  'image/tiff': 'tiff',
+}
+
+/** One image's result from cheapshot's JSON (`results[i]`). */
+type CheapshotResult = {
+  file?: string
+  text?: string
+  error?: string
+  text_tokens?: number
+  image_tokens?: number
+  redactions?: Record<string, number>
+  /** cheapshot 0.6.0+: "empty" when no line was recognised. */
+  ocr_status?: 'ok' | 'empty'
+  /** cheapshot 0.6.0+: true when cheapshot ran a second, in-process OCR pass. */
+  retried?: boolean
+  /** cheapshot 0.6.0+: at least 200x200 px and mostly flat colour (not a photo). */
+  screenshot_like?: boolean
+  /** One entry per recognised line; `bbox` is [minX, minY, maxX, maxY] in px, y from the top. */
+  lines?: { text?: string; bbox?: number[]; n?: number }[]
+  /** Not in cheapshot 0.6.0 for images (PDF pages only); used when a later build adds them. */
+  width?: number
+  height?: number
+}
+
+/**
+ * Image tokens of a 200x200 image (cheapshot counts w*h/750). An older
+ * cheapshot reports no `screenshot_like`, so size is the only signal there.
+ */
+export const SCREENSHOT_MIN_IMAGE_TOKENS = Math.ceil((200 * 200) / 750)
+
+/**
+ * An empty result that may be an OCR failure, not a photo. On some cold
+ * starts (aned compiling Vision's models twice) cheapshot returns no text with
+ * exit 0; treating that as a photo would send a screenshot's pixels.
+ * cheapshot 0.6.0 says whether the image looks like a
+ * screenshot; an older binary is judged by size alone, so its photos also
+ * get the ask-first notice (the person can resend with #pixels).
+ */
+export function maybeOcrFailure(r: CheapshotResult): boolean {
+  if (r.screenshot_like !== undefined) return r.screenshot_like
+  return (r.image_tokens ?? 0) >= SCREENSHOT_MIN_IMAGE_TOKENS
+}
+
+export type OcrImage = {
+  label: string
+  text: string
+  textTokens: number
+  imageTokens: number
+  redactions: number
+  /** Screenshot-like and still empty after the retry: the model gets a notice, not pixels. */
+  empty?: boolean
+  /** cheapshot passed the cutoff and runs on in the background: a note, no pixels. */
+  pending?: boolean
+  /**
+   * With pending: T3's own attachment file, which the model reads with the
+   * cheapshot_ocr tool. Unset when there is none: pendingNotice (resend).
+   */
+  keptPath?: string
+  /** Level 01: the masked copy `cheapshot mask` wrote (autoloadNote). */
+  maskedPath?: string
+  /** Level 01: the mask ran on the mod's temp file because no T3 attachment path was found. */
+  maskedFromTemp?: boolean
+  /** The layout block from the OCR line boxes (layoutBlock), when there were lines and a size. */
+  layout?: string
+}
+
+/** cheapshot did not finish within CUTOFF_MS; its run goes on in the background. */
+class Pending extends Error {}
+
+/** The block the model gets for an image cheapshot is still reading (cold start). */
+export function pendingNotice(label: string): string {
+  return `[${label}: still being read on device by cheapshot (cold start, about 30 s). The image was NOT sent. Ask the user to resend it in about half a minute; do not open the image file yourself.]`
+}
+
+/**
+ * The cold-paste block when the image has a file the model can name. The
+ * model reads it with the cheapshot MCP tool, which waits out the cold start
+ * and redacts, so no pixels go out and nobody resends.
+ */
+export function invokeNotice(label: string, path: string): string {
+  return `[${label}: cheapshot was still warming up (cold start), so the image was NOT sent. Read it now: call the cheapshot_ocr tool with paths ${JSON.stringify([path])}. It reads on device, redacts secrets, and may take about 30 s; if that first call errors (a cold start can fail once), call it once more. Do not open that file any other way (no Read, no image viewer). If you have no cheapshot_ocr tool, ask the user to resend the image in about 30 s.]`
+}
+
+/** A failure to read an image: the prompt is held back, with a reason to toast. */
+class PassThrough extends Error {}
+
+/** The image read fine and has no text (a photo): it goes as pixels. */
+class NoText extends Error {}
+
+/** The block the model gets for a screenshot-like image that read as empty twice. */
+export function emptyNotice(label: string): string {
+  return `[${label}: cheapshot found no readable text, even after a retry. It may be a photo or an OCR miss. The image was NOT sent. If you need to see it, ask the user first; they can resend it with #pixels. Do not open the image file yourself.]`
+}
+
+/**
+ * The success notice, toasted and used as the drop reason. T3 Code shows it as "Prompt dropped by
+ * a hook: <this>" and cuts the line short, so the tokens saved and the redaction count come first.
+ * The "Prompt dropped by a hook:" prefix is the engine's and cannot be changed from a mod.
+ */
+export function savedLine(n: number, textTokens: number, imageTokens: number, redactions: number): string {
+  const secrets = redactions === 0 ? 'no secrets found' : `${redactions} secret${redactions === 1 ? '' : 's'} redacted`
+  const what = `cheapshot read ${n} image${n === 1 ? '' : 's'} as text`
+  if (imageTokens <= 0) return `${textTokens} tokens of text, ${secrets}. ${what}`
+  const diff = imageTokens - textTokens
+  const lead = diff >= 0
+    ? `${diff} tokens saved (${Math.floor((diff * 100) / imageTokens)}%)`
+    : `${-diff} tokens more than the image`
+  return `${lead}, ${secrets}. ${what}: ${textTokens} tokens instead of ~${imageTokens}`
+}
+
+/** How loud the success line is. Failures and held-back prompts always say everything. */
+export type NoticeMode = 'short' | 'full' | 'off'
+/** No env var and no file: short. */
+export const DEFAULT_NOTICE: NoticeMode = 'short'
+/** Read on every paste when $CHEAPSHOT_NOTICE is unset, like LEVEL_FILE: one word, short|full|off. */
+export const NOTICE_FILE = '.config/cheapshot/notice'
+/** One empty file per session id once that session has shown the first-paste note. */
+export const NOTICE_SEEN_DIR = '.config/cheapshot/notice-seen'
+
+export function parseNotice(text: string | undefined): NoticeMode | undefined {
+  const t = text?.trim().toLowerCase()
+  return t === 'short' || t === 'full' || t === 'off' ? t : undefined
+}
+
+function secretsShort(redactions: number): string {
+  return redactions === 0 ? '0 secrets' : `${redactions} secret${redactions === 1 ? '' : 's'} redacted`
+}
+
+/**
+ * The success line in about 40 characters, savings first, so it survives
+ * T3 Code's cut after "Prompt dropped by a hook: " (the engine's prefix).
+ * Counts only.
+ */
+export function shortLine(n: number, textTokens: number, imageTokens: number, redactions: number): string {
+  const many = n === 1 ? '' : `, ${n} imgs`
+  if (imageTokens <= 0) return `cheapshot ${textTokens} tok of text${many}, ${secretsShort(redactions)}`
+  const diff = imageTokens - textTokens
+  const pct = Math.floor((Math.abs(diff) * 100) / imageTokens)
+  return `cheapshot ${diff >= 0 ? '-' : '+'}${pct}% (${imageTokens}→${textTokens} tok${many}), ${secretsShort(redactions)}`
+}
+
+/** Level 01's short line: text tokens now, plus the image tokens the model pays when it opens the copy. */
+export function shortMaskedLine(n: number, textTokens: number, imageTokens: number, redactions: number): string {
+  const what = n === 1 ? 'masked copy' : `${n} masked`
+  const cost = imageTokens > 0 ? `${textTokens}+~${imageTokens} tok` : `${textTokens} tok`
+  return `cheapshot ${what}, ${secretsShort(redactions)}, ${cost}`
+}
+
+/** The drop reason, also toasted, when an image could not be read. */
+export function heldBack(why: string): string {
+  return `cheapshot: prompt held back, image NOT sent (${why}). Press Enter to retry, or add #pixels to send the image itself`
+}
+
+// Where cheapshot was found: resolved once per module load (a reload
+// resolves it again). Tests call resetBinaryCache() between cases.
+let binary: string | undefined
+export function resetBinaryCache(): void {
+  binary = undefined
+}
+
+/**
+ * The outside work both the prompt handler and the warm-up need: find
+ * cheapshot, make and remove the private temp folder, write bytes 0600.
+ */
+function tools(deps: Pick<Deps, 'run' | 'getHome' | 'now'>) {
+  const now = deps.now ?? Date.now
+  async function findBinary(): Promise<string> {
+    if (binary) return binary
+    const which = await deps.run(['/usr/bin/which', 'cheapshot']).catch(() => undefined)
+    const onPath = which?.exitCode === 0 ? which.stdout.trim().split('\n')[0] : undefined
+    const candidates = [
+      ...(onPath ? [onPath] : []),
+      ...FALLBACK_BINARIES,
+    ]
+    for (const path of candidates) {
+      const check = await deps.run(['/bin/test', '-x', path]).catch(() => undefined)
+      if (check?.exitCode === 0) return (binary = path)
+    }
+    throw new PassThrough('cheapshot not found on PATH or in /opt/homebrew/bin, /usr/local/bin')
+  }
+
+  /** mktemp -d makes a 0700 directory under $TMPDIR that only this mod uses. */
+  /** The lock file sits beside the temp folders, in this user's $TMPDIR. */
+  function lockPath(dir: string): string {
+    return `${dir.slice(0, dir.lastIndexOf('/'))}/${LOCK_NAME}`
+  }
+
+  async function makeTempDir(): Promise<string> {
+    const made = await deps.run(['/usr/bin/mktemp', '-d', '-t', 'cheapshot-paste'])
+    const dir = made.stdout.trim()
+    if (made.exitCode !== 0 || !isOurTempDir(dir)) {
+      throw new PassThrough('could not make a temp folder')
+    }
+    return dir
+  }
+
+  async function removeTempDir(dir: string): Promise<void> {
+    // Guard: only ever delete a folder mktemp made for this mod.
+    if (!isOurTempDir(dir)) return
+    await deps.run(['/bin/rm', '-rf', '--', dir]).catch(() => undefined)
+  }
+
+  /** Creates the file 0600 first, then decodes the base64 into it. */
+  async function writeBytes(path: string, base64: string): Promise<void> {
+    const made = await deps.run(['/usr/bin/install', '-m', '600', '/dev/null', path])
+    if (made.exitCode !== 0) throw new PassThrough('could not write a temp file')
+    const wrote = await deps.run(['/usr/bin/base64', '-D', '-o', path], { stdin: base64 })
+    if (wrote.exitCode !== 0) throw new PassThrough('could not write a temp file')
+  }
+
+  /**
+   * Which level this paste runs at (LEVEL_FILE, parseLevel). Read on every
+   * paste, so a switch takes effect on the next one. Fails closed: only a
+   * clean "no such file" (and not a dangling symlink) is the default, 01; a
+   * file that parses is its level; anything else, any other read error
+   * (permission, a folder in the way, a run that failed, no $HOME) is
+   * FAIL_CLOSED_LEVEL (02).
+   */
+  async function readLevel(): Promise<Level> {
+    const home = await deps.getHome()
+    // No $HOME: the file cannot be looked up, so the setting is unknown. Fail closed.
+    if (!home) return FAIL_CLOSED_LEVEL
+    const path = `${home}/${LEVEL_FILE}`
+    const read = await deps.run(['/bin/cat', '--', path]).catch(() => undefined)
+    if (!read) return FAIL_CLOSED_LEVEL
+    if (read.exitCode === 0) return parseLevel(read.stdout) ?? FAIL_CLOSED_LEVEL
+    if (!/No such file or directory/.test(read.stderr)) return FAIL_CLOSED_LEVEL
+    // ENOENT is also what a dangling symlink gives: a link someone made means a setting was meant.
+    const link = await deps.run(['/bin/test', '-L', path]).catch(() => undefined)
+    return link?.exitCode === 1 ? DEFAULT_LEVEL : FAIL_CLOSED_LEVEL
+  }
+
+  /** $CHEAPSHOT_NOTICE, else NOTICE_FILE, else DEFAULT_NOTICE. Any failure reads as the default. */
+  async function readNotice(env: string | undefined): Promise<NoticeMode> {
+    const fromEnv = parseNotice(env)
+    if (fromEnv) return fromEnv
+    const home = await deps.getHome()
+    if (!home) return DEFAULT_NOTICE
+    const read = await deps.run(['/bin/cat', '--', `${home}/${NOTICE_FILE}`]).catch(() => undefined)
+    return (read?.exitCode === 0 ? parseNotice(read.stdout) : undefined) ?? DEFAULT_NOTICE
+  }
+
+  /**
+   * True the first time this session asks. Keyed by session id in a
+   * file under NOTICE_SEEN_DIR, so a fresh module load in the same session
+   * (T3 may start one per turn) does not repeat the note. No usable id or
+   * $HOME: the module flag, as before. A failed write still shows it once.
+   */
+  async function firstNoteDue(sid: string | undefined): Promise<boolean> {
+    const home = await deps.getHome()
+    // Only a plain name becomes a path segment: no slash, no dots-only name.
+    if (!home || !sid || !/^[A-Za-z0-9_-]{1,128}$/.test(sid)) {
+      if (firstNoteShown) return false
+      firstNoteShown = true
+      return true
+    }
+    if (seenSessions.has(sid)) return false
+    seenSessions.add(sid)
+    const dir = `${home}/${NOTICE_SEEN_DIR}`
+    const path = `${dir}/${sid}`
+    const there = await deps.run(['/bin/test', '-e', path]).catch(() => undefined)
+    if (there?.exitCode === 0) return false
+    await deps.run(['/bin/mkdir', '-p', '-m', '700', dir]).catch(() => undefined)
+    await deps.run(['/usr/bin/install', '-m', '600', '/dev/null', path]).catch(() => undefined)
+    return true
+  }
+
+  /**
+   * Level 04: true while the unlock window is open. The file must be a
+   * regular 0600 file (not a link) holding the epoch ms of the unlock, no
+   * later than now and less than UNLOCK_WINDOW_MS ago. Anything else, any
+   * failed run, is locked.
+   */
+  async function isUnlocked(): Promise<boolean> {
+    const home = await deps.getHome()
+    if (!home) return false
+    const path = `${home}/${UNLOCK_FILE}`
+    const st = await deps.run(['/usr/bin/stat', '-f', '%Lp %HT', '--', path]).catch(() => undefined)
+    if (st?.exitCode !== 0 || st.stdout.trim() !== '600 Regular File') return false
+    const read = await deps.run(['/bin/cat', '--', path]).catch(() => undefined)
+    if (read?.exitCode !== 0 || !/^\d+$/.test(read.stdout.trim())) return false
+    const age = now() - Number(read.stdout.trim())
+    return age >= 0 && age < UNLOCK_WINDOW_MS
+  }
+
+  /** Level 04: opens the unlock window (UNLOCK_FILE, 0600, in a 0700 folder when it makes one). */
+  async function unlock(): Promise<boolean> {
+    const home = await deps.getHome()
+    if (!home) return false
+    const path = `${home}/${UNLOCK_FILE}`
+    const dir = path.slice(0, path.lastIndexOf('/'))
+    const steps: [readonly string[], ProcessRunInit?][] = [
+      [['/bin/mkdir', '-p', '-m', '700', dir]],
+      // install replaces whatever is there (a link included) with a new empty 0600 file.
+      [['/usr/bin/install', '-m', '600', '/dev/null', path]],
+      [['/usr/bin/tee', path], { stdin: String(now()) }],
+    ]
+    for (const [argv, init] of steps) {
+      const r = await deps.run(argv, init).catch(() => undefined)
+      if (r?.exitCode !== 0) return false
+    }
+    return true
+  }
+
+  /**
+   * Level 01: `cheapshot mask` on one image, under the same lock as every
+   * other run. Returns the masked copy's path from the "masked: " line, or
+   * undefined on any failure (the paste then goes on with ASK_FIRST_NOTE).
+   * mask writes the copy to $TMPDIR/cheapshot-masked/ (0700) as a re-encoded
+   * PNG with no metadata, and a one-shot allow entry bound to its SHA-256.
+   */
+  async function maskImage(bin: string, rules: readonly string[], lock: string, file: string): Promise<string | undefined> {
+    const r = await deps
+      .run([LOCKF, '-k', '-s', '-t', String(MASK_LOCK_WAIT_S), lock, bin, 'mask', ...rules, '--', file], { timeoutMs: MASK_TIMEOUT_MS })
+      .catch(() => undefined)
+    if (r?.exitCode !== 0) return undefined
+    const m = /^masked: (\/[^\n]*\.png)$/m.exec(r.stdout)
+    return m && !m[1]!.includes('/../') ? m[1] : undefined
+  }
+
+  /**
+   * True for a T3 attachment file: under $HOME/.t3/userdata/attachments/, no
+   * `..`, a regular file and not a symlink. Anything else is not used.
+   */
+  async function isT3File(path: string): Promise<boolean> {
+    const home = await deps.getHome()
+    if (!home || !path.startsWith(`${home}/${T3_ATTACHMENTS}/`) || path.includes('/../')) return false
+    const link = await deps.run(['/bin/test', '-L', path]).catch(() => undefined)
+    if (link?.exitCode !== 1) return false
+    const file = await deps.run(['/bin/test', '-f', path]).catch(() => undefined)
+    return file?.exitCode === 0
+  }
+
+  /** Width and height from `sips`, for a format imageSize cannot parse (HEIC, TIFF). */
+  async function sipsSize(file: string): Promise<{ width: number; height: number } | undefined> {
+    const r = await deps.run(['/usr/bin/sips', '-g', 'pixelWidth', '-g', 'pixelHeight', file]).catch(() => undefined)
+    if (r?.exitCode !== 0) return undefined
+    const w = /pixelWidth:\s*(\d+)/.exec(r.stdout)?.[1]
+    const h = /pixelHeight:\s*(\d+)/.exec(r.stdout)?.[1]
+    return w && h ? { width: Number(w), height: Number(h) } : undefined
+  }
+
+  return { findBinary, firstNoteDue, isT3File, isUnlocked, lockPath, makeTempDir, maskImage, readLevel, readNotice, removeTempDir, sipsSize, unlock, writeBytes }
+}
+
+// ---------- Levels 00 to 04 ----------
+
+/**
+ * Numbered by rising paranoia: 00 off, 01 normal (default), 02 hardened,
+ * 03 reserved (runs as 02), 04 lockdown.
+ */
+export type Level = 0 | 1 | 2 | 3 | 4
+
+/** The one setting, relative to $HOME. Contents `00`..`04`, or the aliases `normal` (01) and `hardened` (02). */
+export const LEVEL_FILE = '.config/cheapshot/paste-mode'
+/** An older name for the same file. */
+export const MODE_FILE = LEVEL_FILE
+
+/** No setting file: level 01. */
+export const DEFAULT_LEVEL: Level = 1
+/**
+ * An unknown, unreadable or reserved setting: the most restrictive level
+ * that is built and still lets work go on (04 would block every paste).
+ */
+export const FAIL_CLOSED_LEVEL: Level = 2
+
+/** Two-digit display form: 1 -> "01". */
+export function levelName(l: Level): string {
+  return `0${l}`
+}
+
+/**
+ * The level a setting file's text names, or undefined. Accepts `00`..`04`
+ * (and `0`..`4`), and the aliases `normal` = 01, `hardened` = 02,
+ * any case, surrounding whitespace ignored. 03 is reserved: it parses, and
+ * runAs turns it into 02.
+ */
+export function parseLevel(text: string): Level | undefined {
+  const t = text.trim().toLowerCase()
+  if (t === 'normal') return 1
+  if (t === 'hardened') return 2
+  const m = /^0?([0-4])$/.exec(t)
+  return m ? (Number(m[1]) as Level) : undefined
+}
+
+/** The level a paste actually runs at: 03 is not built, so it runs as FAIL_CLOSED_LEVEL. */
+export function runAs(l: Level): Level {
+  return l === 3 ? FAIL_CLOSED_LEVEL : l
+}
+
+/** Level 04's unlock timestamp, relative to $HOME: epoch ms, 0600. */
+export const UNLOCK_FILE = '.config/cheapshot/paste-unlock'
+/** How long #cheapshot-allow keeps level 04 unlocked: 2 minutes. */
+export const UNLOCK_WINDOW_MS = 120_000
+/** Typed anywhere in a prompt at level 04, it opens the unlock window. */
+export const ALLOW_MARKER = /(^|\s)#cheapshot-allow(?=\s|$)/gi
+
+/** Where T3 Code saves each pasted file, relative to $HOME. */
+export const T3_ATTACHMENTS = '.t3/userdata/attachments'
+
+/** Seconds `cheapshot mask` waits for the lock, and its engine timeout. */
+export const MASK_LOCK_WAIT_S = 8
+export const MASK_TIMEOUT_MS = 15_000
+
+/** How the level 01 note starts. */
+export const AUTOLOAD_NOTE_START = '[cheapshot: a masked copy'
+
+/**
+ * Level 01's line after the OCR blocks. The hook has already run `cheapshot
+ * mask`, so the model has nothing to run: one Read of each listed path. The
+ * cheapshot plugin's Read hook honours the one-shot, SHA-256-bound allow
+ * entry mask wrote and auto-approves that Read; the entry lasts 5 minutes.
+ */
+export function autoloadNote(masked: readonly { label: string; path: string }[]): string {
+  const one = masked.length === 1
+  const list = masked.map(m => `${m.label.split(' (')[0]}: ${m.path}`).join('; ')
+  return `${AUTOLOAD_NOTE_START}${one ? ' is' : ' of each image is'} ready (the image itself was not sent). Read ${one ? 'it' : 'each'} now, before you answer: ${list}. Secret and low-confidence lines are blacked out, metadata stripped; each copy is allowed for one Read within 5 minutes. Do not open any other copy of the image and do not run cheapshot allow or cheapshot mask. The raw image needs the user (they resend with #pixels).]`
+}
+
+/** Level 04: what the model reads in place of the withheld attachments. */
+export function withheldNotice(n: number, pixelsAsked: boolean): string {
+  const s = n === 1 ? '' : 's'
+  const pixels = pixelsAsked ? ' #pixels was typed, but at level 04 it needs #cheapshot-allow first.' : ''
+  return `[cheapshot: ${n} attachment${s} withheld at level 04 (lockdown): no pixels, no text.${pixels} Do not open any attachment file. If you need ${n === 1 ? 'it' : 'them'}, ask the user; they type #cheapshot-allow and attach again.]`
+}
+
+/** Level 04: the drop line for a withheld prompt. */
+export function withheldLine(n: number): string {
+  const s = n === 1 ? '' : 's'
+  return `cheapshot: level 04, ${n} attachment${s} withheld (not sent, not read); your text went on. Type #cheapshot-allow to let attachments through for ${UNLOCK_WINDOW_MS / 60_000} minutes`
+}
+
+/** Level 01 with masked copies: the drop line. Leads with redactions; no "saved" figure, since the model opens the copy. */
+export function maskedLine(n: number, textTokens: number, imageTokens: number, redactions: number, fromTemp: number): string {
+  const secrets = redactions === 0 ? 'no secrets found' : `${redactions} secret${redactions === 1 ? '' : 's'} redacted`
+  const copies = n === 1 ? 'masked copy' : 'masked copies'
+  const temp = fromTemp > 0 ? ` (${fromTemp === n ? '' : `${fromTemp} `}masked from a temp copy: no T3 attachment path)` : ''
+  const cost = imageTokens > 0 ? `, plus ~${imageTokens} image tokens when the model opens the ${copies}` : ''
+  return `${secrets}, ${copies} ready for the model. cheapshot read ${n} image${n === 1 ? '' : 's'} on device: ${textTokens} text tokens${cost}${temp}`
+}
+
+export function hasAllowMarker(text: string): boolean {
+  ALLOW_MARKER.lastIndex = 0
+  return ALLOW_MARKER.test(text)
+}
+
+/** Removes the marker (and one space after it) and nothing else, so code keeps its spacing. */
+export function stripAllowMarker(text: string): string {
+  return text.replace(/(^|\s)#cheapshot-allow(?=\s|$)[ \t]?/gi, '$1').trim()
+}
+
+// ---------- Layout hints from the OCR line boxes ----------
+
+/** Most blocks listed per image; the rest are counted on one line. */
+export const LAYOUT_MAX_BLOCKS = 10
+
+/** How far a block's centre may sit from the image centre and still count as centred: this share of the width. */
+export const CENTRE_TOLERANCE = 0.02
+
+type Box = { minX: number; minY: number; maxX: number; maxY: number; first: number; last: number; snippet: string }
+
+/** Decodes the first `maxBytes` bytes of base64 text (enough for an image header). */
+export function decodeHead(base64: string, maxBytes = 65_536): Uint8Array {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+  const clean = base64.slice(0, Math.ceil((maxBytes * 4) / 3) + 4).replace(/[^A-Za-z0-9+/]/g, '')
+  const out = new Uint8Array(Math.floor((clean.length * 3) / 4))
+  let bits = 0
+  let acc = 0
+  let n = 0
+  for (const ch of clean) {
+    acc = (acc << 6) | alphabet.indexOf(ch)
+    bits += 6
+    if (bits >= 8) {
+      bits -= 8
+      out[n++] = (acc >> bits) & 0xff
+    }
+  }
+  return out.subarray(0, n)
+}
+
+/** Pixel width and height from a PNG, GIF, JPEG or WebP header; undefined for anything else. */
+export function imageSize(b: Uint8Array): { width: number; height: number } | undefined {
+  const u16be = (i: number) => (b[i]! << 8) | b[i + 1]!
+  const u16le = (i: number) => b[i]! | (b[i + 1]! << 8)
+  const u24le = (i: number) => b[i]! | (b[i + 1]! << 8) | (b[i + 2]! << 16)
+  const u32be = (i: number) => ((b[i]! << 24) >>> 0) + (b[i + 1]! << 16) + (b[i + 2]! << 8) + b[i + 3]!
+  const ok = (width: number, height: number) => (width > 0 && height > 0 ? { width, height } : undefined)
+  // PNG: signature, then the IHDR chunk: width and height, big-endian, at 16 and 20.
+  if (b.length >= 24 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return ok(u32be(16), u32be(20))
+  // GIF: "GIF8", logical screen width and height, little-endian, at 6 and 8.
+  if (b.length >= 10 && b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38) return ok(u16le(6), u16le(8))
+  // WebP: RIFF....WEBP, then a VP8X, VP8L or VP8 chunk.
+  if (b.length >= 30 && String.fromCharCode(...b.subarray(0, 4)) === 'RIFF' && String.fromCharCode(...b.subarray(8, 12)) === 'WEBP') {
+    const kind = String.fromCharCode(...b.subarray(12, 16))
+    if (kind === 'VP8X') return ok(u24le(24) + 1, u24le(27) + 1)
+    if (kind === 'VP8L') {
+      const v = b[21]! | (b[22]! << 8) | (b[23]! << 16) | (b[24]! << 24)
+      return ok((v & 0x3fff) + 1, ((v >>> 14) & 0x3fff) + 1)
+    }
+    if (kind === 'VP8 ') return ok(u16le(26) & 0x3fff, u16le(28) & 0x3fff)
+    return undefined
+  }
+  // JPEG: walk the segments to the first start-of-frame (SOF0 to SOF15, not DHT, JPG or DAC).
+  if (b.length >= 4 && b[0] === 0xff && b[1] === 0xd8) {
+    let i = 2
+    while (i + 9 < b.length) {
+      if (b[i] !== 0xff) return undefined
+      const m = b[i + 1]!
+      if (m === 0xff) { i++; continue }
+      if (m === 0xd8 || m === 0x01 || (m >= 0xd0 && m <= 0xd7)) { i += 2; continue }
+      if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return ok(u16be(i + 7), u16be(i + 5))
+      i += 2 + u16be(i + 2)
+    }
+  }
+  return undefined
+}
+
+/**
+ * Groups OCR lines into blocks: a line joins the block above when it starts
+ * within 1.5 line heights of it and their x ranges overlap. Lines come in
+ * reading order from cheapshot.
+ */
+export function blocksOf(lines: NonNullable<CheapshotResult['lines']>): Box[] {
+  const blocks: Box[] = []
+  lines.forEach((line, i) => {
+    const bb = line.bbox
+    if (!bb || bb.length !== 4 || bb.some(v => typeof v !== 'number' || !Number.isFinite(v))) return
+    const [minX, minY, maxX, maxY] = bb as [number, number, number, number]
+    const n = line.n ?? i + 1
+    const h = Math.max(1, maxY - minY)
+    const prev = blocks.at(-1)
+    if (prev && minY - prev.maxY <= 1.5 * h && minY >= prev.minY && minX <= prev.maxX && maxX >= prev.minX) {
+      prev.minX = Math.min(prev.minX, minX)
+      prev.maxX = Math.max(prev.maxX, maxX)
+      prev.maxY = Math.max(prev.maxY, maxY)
+      prev.last = n
+      return
+    }
+    blocks.push({ minX, minY, maxX, maxY, first: n, last: n, snippet: (line.text ?? '').trim() })
+  })
+  return blocks
+}
+
+/** left, centred or right, from where the block's centre sits against the image centre. */
+export function alignmentOf(b: Pick<Box, 'minX' | 'maxX'>, width: number): 'left' | 'centred' | 'right' {
+  const offset = (b.minX + b.maxX) / 2 - width / 2
+  if (Math.abs(offset) <= Math.max(4, width * CENTRE_TOLERANCE)) return 'centred'
+  return offset < 0 ? 'left' : 'right'
+}
+
+/**
+ * Columns: blocks whose x ranges overlap are joined (transitively) into
+ * groups. Groups count as columns only when two of them sit side by side
+ * (some of their blocks share a y range); stacked groups, such as a centred
+ * headline over a dek pushed left, are one column. Returns each column's x
+ * range, left to right.
+ */
+export function columnsOf(blocks: readonly Pick<Box, 'minX' | 'maxX' | 'minY' | 'maxY'>[]): [number, number][] {
+  const sorted = [...blocks].sort((a, b) => a.minX - b.minX)
+  const groups: { minX: number; maxX: number; members: typeof sorted }[] = []
+  for (const b of sorted) {
+    const last = groups.at(-1)
+    if (last && b.minX <= last.maxX) {
+      last.maxX = Math.max(last.maxX, b.maxX)
+      last.members.push(b)
+    } else groups.push({ minX: b.minX, maxX: b.maxX, members: [b] })
+  }
+  const sideBySide = groups.some((g, i) =>
+    groups.slice(i + 1).some(h => g.members.some(a => h.members.some(b => a.minY < b.maxY && b.minY < a.maxY))),
+  )
+  if (groups.length < 2 || !sideBySide) {
+    return groups.length === 0 ? [] : [[Math.min(...groups.map(g => g.minX)), Math.max(...groups.map(g => g.maxX))]]
+  }
+  return groups.map(g => [g.minX, g.maxX] as [number, number])
+}
+
+/**
+ * The compact layout block for one image: its size, then per text block the
+ * x range, left and right margins, the offset of its centre from the image
+ * centre, an alignment guess and a short snippet of its first (redacted)
+ * line, then the column grouping. Text only: pictures, cards, rules and
+ * colour are not in it. Undefined when there are no usable line boxes.
+ */
+export function layoutBlock(
+  label: string,
+  size: { width: number; height: number },
+  lines: NonNullable<CheapshotResult['lines']>,
+  redactedText?: string,
+): string | undefined {
+  const blocks = blocksOf(lines)
+  // A snippet is shown only when it is also in the redacted OCR text, so the
+  // layout block can never carry text the OCR block does not (cheapshot 0.6.0
+  // redacts lines[].text; this guards a build that would not).
+  if (redactedText !== undefined) for (const b of blocks) if (!redactedText.includes(b.snippet)) b.snippet = ''
+  if (blocks.length === 0) return undefined
+  const { width, height } = size
+  const r = (v: number) => Math.round(v)
+  const signed = (v: number) => (r(v) > 0 ? `+${r(v)}` : `${r(v)}`)
+  const name = label.split(' (')[0]
+  const out = [`[${name} layout, from OCR line boxes in px (text only; pictures, rules and colour not seen)]`]
+  out.push(`size ${width}x${height}, centre x=${r(width / 2)}`)
+  blocks.slice(0, LAYOUT_MAX_BLOCKS).forEach((b, i) => {
+    const which = b.first === b.last ? `line ${b.first}` : `lines ${b.first}-${b.last}`
+    const snip = b.snippet.length > 24 ? `${b.snippet.slice(0, 23)}…` : b.snippet
+    const offset = (b.minX + b.maxX) / 2 - width / 2
+    out.push(
+      `${i + 1}. ${which} "${snip}": x ${r(b.minX)}-${r(b.maxX)}, y ${r(b.minY)}-${r(b.maxY)}; ` +
+        `margins L${r(b.minX)} R${r(width - b.maxX)}; centre ${signed(offset)} (${signed((offset * 100) / width)}%); ${alignmentOf(b, width)}`,
+    )
+  })
+  if (blocks.length > LAYOUT_MAX_BLOCKS) out.push(`... ${blocks.length - LAYOUT_MAX_BLOCKS} more blocks`)
+  const cols = columnsOf(blocks)
+  out.push(`columns: ${cols.length} (${cols.map(c => `x ${r(c[0])}-${r(c[1])}`).join(' | ')})`)
+  out.push(`[end of ${name} layout]`)
+  return out.join('\n')
+}
+
+/** How long the warm-up run may take: a cold Vision load measured 25 to 36 s alone. */
+export const WARM_UP_TIMEOUT_MS = 60_000
+
+/** A blank 64x32 white PNG: enough for Vision to load its text model. */
+export const WARM_UP_PNG_B64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAEAAAAAgAQAAAACK5kMpAAAAIGNIUk0AAHomAACAhAAA+gAAAIDoAAB1MAAA6mAAADqYAAAXcJy6UTwAAAACYktHRAAB3YoTpAAAAAd0SU1FB+oLFRMtDSvnP4MAAAAldEVYdGRhdGU6Y3JlYXRlADIwMjYtMTEtMjFUMTk6NDU6MTMrMDA6MDAHlM9hAAAAJXRFWHRkYXRlOm1vZGlmeQAyMDI2LTExLTIxVDE5OjQ1OjEzKzAwOjAwdsl33QAAACh0RVh0ZGF0ZTp0aW1lc3RhbXAAMjAyNi0xMS0yMVQxOTo0NToxMyswMDowMCHcVgIAAAAQSURBVBjTY/gPBQyjDGwMAHmB/wFECRg7AAAAAElFTkSuQmCC'
+
+/**
+ * Runs cheapshot once over a blank image so macOS Vision has its model
+ * loaded before the first paste (a cold first run takes ~13 s). Meant to be
+ * started and not awaited at session start. Never rejects: resolves 'warm',
+ * or the reason it could not warm. `--no-ledger` keeps it out of the ledger.
+ */
+export async function warmUp(deps: Pick<Deps, 'run' | 'getHome'>): Promise<string> {
+  const t = tools(deps)
+  let dir: string | undefined
+  try {
+    const bin = await t.findBinary()
+    dir = await t.makeTempDir()
+    const file = `${dir}/warm-up.png`
+    await t.writeBytes(file, WARM_UP_PNG_B64)
+    // -t 0: when another cheapshot holds the lock it is loading the same
+    // models, so this warm-up is not needed and gets out of the way.
+    const ran = await deps.run(
+      [LOCKF, '-k', '-s', '-t', '0', t.lockPath(dir), bin, '--json', '--no-ledger', file],
+      { timeoutMs: WARM_UP_TIMEOUT_MS },
+    )
+    if (ran.exitCode === EX_TEMPFAIL) return 'skipped: another cheapshot run is warming it'
+    return ran.exitCode === 0 ? 'warm' : `cheapshot exited ${ran.exitCode}`
+  } catch (err) {
+    return short(err)
+  } finally {
+    if (dir) await t.removeTempDir(dir)
+  }
+}
+
+/**
+ * Least time between prompt-time warm-ups in one session: 90 s. Measured: warm (0.3 s) after 30,
+ * 60 and 120 s idle, cold (25.4 s) after 240 s.
+ */
+export const WARM_EVERY_MS = 90_000
+
+let lastWarmAt: number | undefined
+
+/** Tests only: forget when this session last warmed. */
+export function resetWarmClock(): void {
+  lastWarmAt = undefined
+}
+
+/**
+ * Called on every prompt submit with no images: starts warmUp (not awaited)
+ * when this session has not warmed in WARM_EVERY_MS, so a paste in an active
+ * session finds Vision already loaded (measured: cold 25.8 s, warm 0.2 s).
+ * Returns whether it started one. A prompt with images skips it:
+ * the paste handler runs cheapshot itself.
+ */
+export function warmIfStale(deps: Pick<Deps, 'run' | 'getHome'>, hasImages: boolean, now = Date.now()): boolean {
+  if (hasImages) return false
+  if (lastWarmAt !== undefined && now - lastWarmAt < WARM_EVERY_MS) return false
+  lastWarmAt = now
+  void warmUp(deps)
+  return true
+}
+
+/**
+ * What the model and the person see in a host with no prompt box (T3 Code,
+ * any Agent SDK host) when an image could not be read: the typed text, then
+ * this line. The image itself is never sent.
+ */
+export function notSentNotice(n: number, why: string): string {
+  return `[cheapshot: ${n} image${n === 1 ? '' : 's'} not sent: OCR failed or timed out (${why}). Paste again, or add #pixels to send the image itself. Do not open the image file yourself.]`
+}
+
+/** The typed text plus the not-sent line, for the no-box resubmit. */
+export function notSentText(typed: string, n: number, why: string): string {
+  return [stripAttachmentPaths(typed), notSentNotice(n, why)].filter(s => s !== '').join('\n\n')
+}
+
+/**
+ * Prompts with no prompt box to go back to when dropped. An Agent SDK host
+ * (T3 Code, claude -p with stream-json) submits with origin `sdk`; any origin
+ * the person did not type at the composer or bridge (a notification, a peer,
+ * an auto-continuation, an unclassified turn) was never in a box either, so a
+ * plain drop would lose it with nothing on screen.
+ */
+export function hasNoBox(e: PromptSubmitInput): boolean {
+  return !BOX_ORIGINS.has(e.origin.kind)
+}
+
+export function createHandler(deps: Deps) {
+  const { findBinary, firstNoteDue, isT3File, isUnlocked, lockPath, makeTempDir, maskImage, readLevel, readNotice, removeTempDir, sipsSize, unlock, writeBytes } = tools(deps)
+
+  /** Reads every slice of one attachment and joins the base64. */
+  async function readAll(id: string): Promise<{ base64: string; mediaType: string }> {
+    let base64 = ''
+    let mediaType = 'image/png'
+    let offset: number | undefined = undefined
+    do {
+      const slice: PromptMedia = await deps.readMedia(offset === undefined ? { id } : { id, offset })
+      if (slice.deny !== undefined) throw new PassThrough(`could not read the image (${slice.deny})`)
+      if (slice.unreadable !== undefined) throw new PassThrough(`image unreadable (${slice.unreadable})`)
+      base64 += slice.base64
+      mediaType = slice.mediaType
+      offset = slice.next
+    } while (offset !== undefined)
+    return { base64, mediaType }
+  }
+
+
+  // The custom rules file, looked up once per session: `--rules <path>`, or nothing.
+  let rules: string[] | undefined
+  async function rulesArgs(): Promise<string[]> {
+    if (rules) return rules
+    const home = await deps.getHome()
+    const path = home ? `${home}/.config/cheapshot/redaction-rules.json` : ''
+    const found = path ? await deps.run(['/bin/test', '-f', path]).catch(() => undefined) : undefined
+    rules = found?.exitCode === 0 ? ['--rules', path] : []
+    return rules
+  }
+
+  /**
+   * One locked cheapshot run over `files`, cut off at CUTOFF_MS: its
+   * `results`, a Pending (still running in the background, which then owns
+   * `dir`), or a PassThrough.
+   */
+  async function runCheapshot(bin: string, dir: string, files: readonly string[]): Promise<CheapshotResult[]> {
+    // Use the custom rules file when it exists, as the cheapshot plugin's Read hook does,
+    // so the mod redacts as much as the rest of the cheapshot setup.
+    const argv = detachedArgv(dir, lockPath(dir), [bin, '--json', ...(await rulesArgs()), ...files])
+    const ran = await deps
+      .run(argv, { timeoutMs: WRAPPER_TIMEOUT_MS })
+      .catch((err: unknown) => {
+        // The engine's abort text repeats the whole path; keep the toast short.
+        const why = /still running|timed? ?out|aborted/i.test(short(err))
+          ? `in ${WRAPPER_TIMEOUT_MS / 1000} s`
+          : `(${short(err)})`
+        throw new PassThrough(`cheapshot did not finish ${why}`)
+      })
+
+    if (ran.exitCode === PENDING_EXIT && ran.stderr.includes(PENDING_MARK)) {
+      throw new Pending(`cheapshot still running after ${CUTOFF_MS / 1000} s, likely a cold start`)
+    }
+
+    if (ran.exitCode === EX_TEMPFAIL && ran.stdout.trim() === '') {
+      throw new PassThrough(`cheapshot busy for ${LOCK_WAIT_S} s with another run, likely a cold start`)
+    }
+
+    try {
+      return (JSON.parse(ran.stdout) as { results?: CheapshotResult[] }).results ?? []
+    } catch {
+      throw new PassThrough(`cheapshot exited ${ran.exitCode} without JSON`)
+    }
+  }
+
+  /**
+   * The file a cold paste names for cheapshot_ocr, per image index in `idx`:
+   * T3's own attachment file, or undefined (the image then gets
+   * pendingNotice: resend in 30 s). No copy of the image is ever kept.
+   */
+  function t3Only(idx: readonly number[], sources: readonly (string | undefined)[]): (string | undefined)[] {
+    return idx.map(i => sources[i])
+  }
+
+  /**
+   * T3's own file for each image, from the `[Attached image "<name>" is saved
+   * at: <path>]` lines in the typed text (read before stripAttachmentPaths
+   * drops them), checked by isT3File; undefined where none fits. Matched by
+   * file name, else by order when the counts agree.
+   */
+  async function t3Sources(typed: string, images: readonly PromptSubmitAttachment[]): Promise<(string | undefined)[]> {
+    const lines = attachmentLines(typed).filter(l => l.kind === 'image')
+    const used = new Set<number>()
+    // Pass 1: by file name, so no order fallback can take a line another image names.
+    const pick: (number | undefined)[] = images.map(image => {
+      const at = lines.findIndex((l, k) => !used.has(k) && image.filename !== undefined && l.name === image.filename)
+      if (at < 0) return undefined
+      used.add(at)
+      return at
+    })
+    // Pass 2: only when the counts agree, the images left take the lines left, in order.
+    if (lines.length === images.length) {
+      const free = lines.map((_, k) => k).filter(k => !used.has(k))
+      pick.forEach((at, i) => { if (at === undefined) pick[i] = free.shift() })
+    }
+    const out: (string | undefined)[] = []
+    for (const at of pick) out.push(at !== undefined && (await isT3File(lines[at]!.path)) ? lines[at]!.path : undefined)
+    return out
+  }
+
+  /**
+   * Runs cheapshot over every image at once and returns one result per image.
+   * Every image with line boxes gets a layout block. At level 01, each image
+   * that read as text is masked (`cheapshot mask`, on T3's file when there is
+   * one, else on the mod's temp file before it is removed). `sources` are
+   * T3's files (t3Sources); a cold paste names them in place of kept copies.
+   */
+  async function ocr(images: readonly PromptSubmitAttachment[], level: Level = 2, sources: readonly (string | undefined)[] = []): Promise<OcrImage[]> {
+    const bin = await findBinary()
+    const dir = await makeTempDir()
+    // Set when a cut-off run takes `dir` over: it removes it when cheapshot ends.
+    let handedOff = false
+    try {
+      const files: string[] = []
+      // Pixel size from each image's header, for the layout block (cheapshot's JSON has none for images).
+      const sizes: ({ width: number; height: number } | undefined)[] = []
+      for (const [i, image] of images.entries()) {
+        const { base64, mediaType } = await readAll(image.id ?? '')
+        const file = `${dir}/image-${i + 1}.${EXTENSIONS[mediaType] ?? 'png'}`
+        await writeBytes(file, base64)
+        files.push(file)
+        sizes.push(imageSize(decodeHead(base64)))
+      }
+
+      let results: CheapshotResult[]
+      try {
+        results = await runCheapshot(bin, dir, files)
+      } catch (err) {
+        if (err instanceof Pending) {
+          handedOff = true
+          const kept = t3Only(images.map((_, i) => i), sources)
+          return images.map((image, i) => ({
+            label: labelOf(image, i), text: '', pending: true, keptPath: kept[i], textTokens: 0, imageTokens: 0, redactions: 0,
+          }))
+        }
+        throw err
+      }
+      const resultOf = (rs: CheapshotResult[], i: number, list: readonly string[]) =>
+        rs.find(x => x.file === list[i]) ?? rs[i]
+      const byImage = images.map((_, i) => resultOf(results, i, files))
+      byImage.forEach((r, i) => {
+        if (!r || r.error) throw new PassThrough(`cheapshot failed on ${labelOf(images[i]!, i)}: ${r?.error ?? 'no result'}`)
+      })
+
+      // One retry, in a fresh process, for every empty result that may be an
+      // OCR failure rather than a photo. Still empty: held back, not sent.
+      const emptyAfter = new Set<number>()
+      const pendingAfter = new Map<number, string | undefined>()
+      const suspects = byImage
+        .map((r, i) => ({ r: r!, i }))
+        .filter(({ r }) => (r.text ?? '').trim() === '' && maybeOcrFailure(r))
+        .map(({ i }) => i)
+      if (suspects.length > 0) {
+        const again = suspects.map(i => files[i]!)
+        let second: CheapshotResult[] | undefined
+        try {
+          second = await runCheapshot(bin, dir, again)
+        } catch (err) {
+          // The retry passed the cutoff too: those images get the still-being-read note.
+          if (!(err instanceof Pending)) throw err
+          handedOff = true
+          const kept = t3Only(suspects, sources)
+          suspects.forEach((i, k) => pendingAfter.set(i, kept[k]))
+        }
+        if (second) {
+          const got = second
+          suspects.forEach((i, k) => {
+            const r = resultOf(got, k, again)
+            if (r && !r.error && (r.text ?? '').trim() !== '') byImage[i] = r
+          })
+          // Still empty is not held back: the prompt goes on with a notice telling the
+          // model to ask the person before it gets pixels.
+          suspects.forEach(i => { if ((byImage[i]!.text ?? '').trim() === '') emptyAfter.add(i) })
+        }
+      }
+
+      const out: OcrImage[] = images.map((image, i) => {
+        const r = byImage[i]!
+        const label = labelOf(image, i)
+        const text = (r.text ?? '').trim()
+        if (pendingAfter.has(i)) return { label, text: '', pending: true, keptPath: pendingAfter.get(i), textTokens: 0, imageTokens: 0, redactions: 0 }
+        if (text === '' && !emptyAfter.has(i)) throw new NoText(`no text found in ${label}`)
+        return {
+          label,
+          text,
+          ...(emptyAfter.has(i) ? { empty: true } : {}),
+          textTokens: r.text_tokens ?? 0,
+          imageTokens: r.image_tokens ?? 0,
+          redactions: Object.values(r.redactions ?? {}).reduce((a, b) => a + b, 0),
+        }
+      })
+
+      // Layout hints, both modes: only images that read as text and came with line boxes.
+      for (const [i, img] of out.entries()) {
+        const lines = byImage[i]!.lines ?? []
+        if (img.pending || img.empty || lines.length === 0) continue
+        const r = byImage[i]!
+        const size = r.width && r.height ? { width: r.width, height: r.height } : sizes[i] ?? (await sipsSize(files[i]!))
+        const block = size ? layoutBlock(img.label, size, lines, img.text) : undefined
+        if (block) img.layout = block
+      }
+
+      // Level 01: mask each image that read as text now, so the model has nothing to run.
+      // A failed mask leaves maskedPath unset and the note falls back to ASK_FIRST_NOTE.
+      // Not after a cut-off retry: the background run holds the lock and owns `dir`.
+      if (level === 1 && !handedOff) {
+        const rules = await rulesArgs()
+        for (const [i, img] of out.entries()) {
+          if (img.pending || img.empty) continue
+          const src = sources[i] ?? files[i]!
+          const masked = await maskImage(bin, rules, lockPath(dir), src)
+          if (masked) {
+            img.maskedPath = masked
+            if (!sources[i]) img.maskedFromTemp = true
+          }
+        }
+      }
+      return out
+    } finally {
+      if (!handedOff) await removeTempDir(dir)
+    }
+  }
+
+  return async function onSubmit(e: PromptSubmitInput, next: Next): Promise<PromptSubmitResult> {
+    // Slash commands and hidden prompts pass; so does a plugin's own prompt
+    // (no loop). Every other origin with images is read: an origin
+    // this mod did not expect must never be a way for pixels to go through.
+    if (e.command || e.isMeta) return next(e)
+    if (e.origin.kind === 'plugin') return next(e)
+
+    const attachments = e.attachments ?? []
+    const images = attachments.filter(a => a.type === 'image')
+    // The person's own markers and T3 lines only: a peer's, a channel's or a notice's text
+    // (which can quote `#cheapshot-allow`, `#pixels` or an attachment line) never opens
+    // lockdown, sends pixels, or counts as an attachment.
+    const person = isPersonOrigin(e)
+    const pathLines = person ? attachmentLines(e.text) : []
+    const allowAsked = person && hasAllowMarker(e.text)
+    // Nothing for the mod: no attachment, no T3 attachment line, no #cheapshot-allow.
+    if (attachments.length === 0 && pathLines.length === 0 && !allowAsked) return next(e)
+
+    // The level (LEVEL_FILE), read on every paste. A failure reads as FAIL_CLOSED_LEVEL.
+    const setting: Level = await readLevel().catch((): Level => FAIL_CLOSED_LEVEL)
+    let level = runAs(setting)
+    let text = e.text
+
+    if (level === 4) {
+      // #cheapshot-allow opens the window (and this prompt goes through); else an open window does.
+      const opened = allowAsked && (await unlock().catch(() => false))
+      const unlocked = opened || (await isUnlocked().catch(() => false))
+      if (!unlocked) {
+        const n = Math.max(attachments.length, pathLines.length)
+        if (n === 0) {
+          // #cheapshot-allow typed, but the window could not be opened: say so, send the words.
+          const why = 'cheapshot: level 04, could not open the unlock window; attachments stay withheld'
+          deps.toast(why)
+          const words = stripAllowMarker(text)
+          return words === '' ? { drop: why } : next({ ...e, text: words })
+        }
+        const withheld = [stripAttachmentPaths(stripAllowMarker(stripPixelsMarker(text))), withheldNotice(n, person && hasPixelsMarker(text))]
+          .filter(t => t !== '')
+          .join('\n\n')
+        const line = withheldLine(n)
+        deps.toast(line)
+        void deps.submit({ text: withheld, ...asUserOf(e) }).catch(() => undefined)
+        return { drop: line }
+      }
+      if (opened) deps.toast(`cheapshot: level 04 unlocked for ${UNLOCK_WINDOW_MS / 60_000} minutes`)
+      // Unlocked: this prompt runs at level 01.
+      level = 1
+    }
+    if (allowAsked) {
+      text = stripAllowMarker(text)
+      e = { ...e, text }
+      // A bare #cheapshot-allow is a switch, not a prompt: nothing to send the model.
+      if (text === '' && attachments.length === 0) {
+        return { drop: setting === 4 ? `cheapshot: level 04 unlocked for ${UNLOCK_WINDOW_MS / 60_000} minutes` : `cheapshot: #cheapshot-allow does nothing at level ${levelName(setting)}` }
+      }
+    }
+    if (images.length === 0) return next(e)
+
+    // Opt-out: #pixels sends the images as they are, marker removed.
+    if (person && hasPixelsMarker(text)) {
+      deps.toast('cheapshot: #pixels, sending the image itself')
+      return next({ ...e, text: stripPixelsMarker(text) })
+    }
+
+    // The engine owns the attachment list: the resubmit can carry text only,
+    // so an audio clip or document beside the image would be lost. Pass.
+    if (images.length !== attachments.length) {
+      deps.toast('cheapshot: prompt also has audio or a document, sending as is')
+      return next(e)
+    }
+    const hold = (why: string): PromptSubmitResult => {
+      const drop = heldBack(why)
+      deps.toast(drop)
+      // No box to put the prompt back in (T3, an SDK host): without this the
+      // person's words would vanish with nothing on screen. Resubmit what they
+      // typed plus a visible line; still no pixels.
+      if (hasNoBox(e)) {
+        void deps
+          .submit({ text: notSentText(text, images.length, why), ...asUserOf(e) })
+          .catch(() => undefined)
+        return { drop: `cheapshot: ${images.length} image${images.length === 1 ? '' : 's'} not sent (${why}); resubmitted the typed text with a notice` }
+      }
+      return { drop }
+    }
+    if (images.some(a => !a.id)) return hold('an image has no handle to read')
+
+    // T3's own files, parsed before stripAttachmentPaths drops their lines.
+    // Level 02 gives no path at all, so a cold paste there gets the resend notice.
+    // Only an SDK host (T3) writes these lines; in the terminal they would be typed text.
+    // Checked on `sdk` itself: hasNoBox is also true for peers and notices.
+    const sources = e.origin.kind === 'sdk' && (level === 1 || level === 0) ? await t3Sources(text, images).catch(() => []) : []
+
+    let read: OcrImage[]
+    // Visible the moment the read starts (terminal: the status line under the
+    // prompt; T3 draws no plugin status, see README), cleared when it ends.
+    deps.status(readingStatus(images.length))
+    try {
+      read = await ocr(images, level, sources)
+    } catch (err) {
+      // A photo with no text goes as pixels, as before: there is nothing to
+      // read. Every other failure holds the prompt back (privacy first).
+      deps.status(undefined)
+      if (err instanceof NoText) {
+        deps.toast(`cheapshot: ${err.message}; sending the image itself`)
+        return next(e)
+      }
+      return hold(err instanceof PassThrough ? err.message : short(err))
+    }
+    deps.status(undefined)
+
+    // The new text is complete before anything is dropped.
+    const newText = buildText(text, read, level)
+    const n = read.length
+    // The drop line counts what this mod adds on top of cheapshot's text too:
+    // the layout blocks and the autoload note, estimated at 4 characters a token.
+    // Only the note buildText appended counts (never note-shaped text inside the OCR).
+    const note = closingNote(read, level)
+    const loaded = note !== undefined && note.startsWith(AUTOLOAD_NOTE_START)
+    const added = read.reduce((a, r) => a + (r.layout?.length ?? 0), 0) + (loaded ? note.length : 0)
+    const textTokens = read.reduce((a, r) => a + r.textTokens, 0) + Math.ceil(added / 4)
+    const imageTokens = read.reduce((a, r) => a + r.imageTokens, 0)
+
+    // The notice mode and whether this session still owes the
+    // first-paste note, settled before the resubmit is queued so the drop line
+    // below is built and toasted without another wait.
+    const mode = await readNotice(await deps.noticeEnv?.().catch(() => undefined)).catch(() => DEFAULT_NOTICE)
+    // The once-per-session note is for the person's own first paste, not a peer's.
+    const due = person && mode !== 'off' && (await firstNoteDue(await deps.sessionId?.().catch(() => undefined)).catch(() => false))
+
+    // Queue the resubmission first. A plugin's prompt runs once the session
+    // is idle, so it is not awaited here. If it is refused, the text goes
+    // back in the prompt box so nothing the person typed is lost.
+    const rescue = (why: string) => {
+      // Someone else's prompt never goes in the person's box: Enter would send it as theirs.
+      if (!person) {
+        deps.toast(`cheapshot: resubmit refused (${why}); the prompt was not yours, so it is not put in the prompt box`)
+        return
+      }
+      void deps
+        .fill(newText)
+        .catch(() => ({ isFilled: false }))
+        .then(r =>
+          deps.toast(
+            r.isFilled
+              ? `cheapshot: resubmit refused (${why}); the text is in the prompt box`
+              : `cheapshot: resubmit refused (${why}) and no prompt box took the text; paste the image again with #pixels`,
+          ),
+        )
+    }
+    void deps.submit({ text: newText, ...asUserOf(e) }).then(
+      r => (r.drop !== undefined ? rescue(r.drop) : undefined),
+      err => rescue(short(err)),
+    )
+
+    /**
+     * The success (or cold-start) drop line at the notice mode, with the
+     * first-paste note once per session.
+     */
+    const announce = (full: string, short: string): PromptSubmitResult => {
+      // Off: nothing toasted; the drop needs a reason, so the bare name.
+      if (mode === 'off') return { drop: 'cheapshot' }
+      const head = mode === 'full' ? full : short
+      const note = mode === 'full' ? FIRST_PASTE_NOTE : SHORT_FIRST_NOTE
+      const line = due ? `${head}. ${note} (level ${levelName(setting)})` : head
+      deps.toast(line)
+      // An SDK host such as T3 shows no toasts but shows the drop reason as a
+      // notice in the thread, so the same line goes there too.
+      return { drop: line }
+    }
+
+    const waiting = read.filter(r => r.pending).length
+    if (waiting > 0) {
+      // Cut off: the typed text goes on now; the model reads the image files itself.
+      const s = waiting === 1 ? '' : 's'
+      const done = n - waiting
+      const also = done > 0 ? `; ${done} other image${done === 1 ? '' : 's'} replaced with text` : ''
+      const resend = read.filter(r => r.pending && !r.keptPath).length
+      const how = resend === 0
+        ? `the model will read ${waiting === 1 ? 'it' : 'them'} with cheapshot_ocr`
+        : resend === waiting
+          ? `resend ${waiting === 1 ? 'it' : 'them'} in about 30 s`
+          : `the model reads ${waiting - resend} with cheapshot_ocr; resend the other ${resend} in about 30 s`
+      const short = `cheapshot: ${waiting} image${s} cold, NOT sent; ${resend === 0 ? 'model reads via cheapshot_ocr' : 'resend in ~30 s'}`
+      return announce(`cheapshot: ${waiting} image${s} still warming up (cold start), NOT sent; ${how}${also}`, short)
+    }
+
+    const redactions = read.reduce((a, r) => a + r.redactions, 0)
+    const masked = read.filter(r => r.maskedPath)
+    const maskedTokens = masked.reduce((a, r) => a + r.imageTokens, 0)
+    return loaded
+      ? announce(
+        maskedLine(n, textTokens, maskedTokens, redactions, masked.filter(r => r.maskedFromTemp).length),
+        shortMaskedLine(n, textTokens, maskedTokens, redactions),
+      )
+      : announce(savedLine(n, textTokens, imageTokens, redactions), shortLine(n, textTokens, imageTokens, redactions))
+  }
+}
+
+export function hasPixelsMarker(text: string): boolean {
+  PIXELS_MARKER.lastIndex = 0
+  return PIXELS_MARKER.test(text)
+}
+
+export function stripPixelsMarker(text: string): string {
+  return text.replace(PIXELS_MARKER, '$1').replace(/[ \t]{2,}/g, ' ').trim()
+}
+
+/**
+ * Drops T3's `[Attached image "<name>" is saved at: <path>]` lines. A prompt hook that
+ * scans for image paths would find that path in the resubmitted text and run a second,
+ * unlocked cheapshot on it, and the line also tells the model where the image file is.
+ * The mod has already handled those images.
+ */
+export function stripAttachmentPaths(typed: string): string {
+  return typed
+    .split('\n')
+    .filter(l => !ATTACHMENT_LINE.test(l))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
+/** One T3 attachment line: `[Attached image "<name>" is saved at: <path>]` (or `file`). */
+const ATTACHMENT_LINE = /^\s*\[Attached (image|file)s? "([^"]*)" is saved at: ([^\]]*)\]\s*$/i
+
+/** The T3 attachment lines in the typed text, in order: kind, name and path. */
+export function attachmentLines(typed: string): { kind: 'image' | 'file'; name: string; path: string }[] {
+  const out: { kind: 'image' | 'file'; name: string; path: string }[] = []
+  for (const l of typed.split('\n')) {
+    const m = ATTACHMENT_LINE.exec(l)
+    if (m) out.push({ kind: m[1]!.toLowerCase() as 'image' | 'file', name: m[2]!, path: m[3]!.trim() })
+  }
+  return out
+}
+
+/**
+ * The typed text, then one clearly marked block per image (with its layout
+ * block when there is one), then one closing note by level: none at 00;
+ * autoloadNote at 01 when every image that read as text has a masked copy
+ * (else ASK_FIRST_NOTE); ASK_FIRST_NOTE at 02.
+ */
+export function buildText(typed: string, images: readonly OcrImage[], level: Level = 2): string {
+  const blocks = images.map(img => {
+    if (img.pending) return img.keptPath ? invokeNotice(img.label, img.keptPath) : pendingNotice(img.label)
+    if (img.empty) return emptyNotice(img.label)
+    const redacted =
+      img.redactions > 0 ? `secrets redacted (${img.redactions})` : 'secrets redacted'
+    const ocrBlock = `[${img.label}, read on device by cheapshot: OCR text, ${redacted}]\n${img.text}\n[end of ${img.label.split(' (')[0]}]`
+    return img.layout ? `${ocrBlock}\n${img.layout}` : ocrBlock
+  })
+  // When the OCR text is too unclear to work from, the model asks the person before getting
+  // the image; it never requests or opens the image file on its own.
+  // Only blocks that carry OCR text (or the empty notice) need it. Level 00: no note at all.
+  // Level 01: the masked copies are ready, so the note says to Read them.
+  const note = closingNote(images, level)
+  return [stripAttachmentPaths(typed), ...blocks, ...(note ? [note] : [])].filter(s => s !== '').join('\n\n')
+}
+
+/** The one note buildText ends with, by level, or undefined for none. */
+export function closingNote(images: readonly OcrImage[], level: Level): string | undefined {
+  if (level === 0) return undefined
+  const withText = images.filter(img => !img.pending && !img.empty)
+  if (level === 1 && withText.length > 0 && withText.every(img => img.maskedPath)) {
+    return autoloadNote(withText.map(img => ({ label: img.label, path: img.maskedPath! })))
+  }
+  return images.some(img => !img.pending) ? ASK_FIRST_NOTE : undefined
+}
+
+/**
+ * The first paste in a session says what the mod does, on the drop line (the
+ * only mod text T3 Code shows). Later pastes do not repeat it.
+ */
+export const FIRST_PASTE_NOTE =
+  'cheapshot-paste is on: pastes are read on device and redacted; photos with no text and #pixels go as images'
+
+/** The short mode's first-paste note. Same facts, fewer words. */
+export const SHORT_FIRST_NOTE = 'pastes go as redacted text; #pixels sends the image'
+
+// Fallback when there is no session id. With one, NOTICE_SEEN_DIR decides;
+// seenSessions only saves a file check on later pastes in this module load.
+let firstNoteShown = false
+const seenSessions = new Set<string>()
+
+/** Tests only: show the first-paste note again (or mark it shown); forgets the sessions seen. */
+export function resetFirstNote(shown = false): void {
+  firstNoteShown = shown
+  seenSessions.clear()
+}
+
+/** The drop line, with FIRST_PASTE_NOTE (and the level set) after it on the session's first paste. */
+export function withFirstNote(line: string, level?: Level): string {
+  if (firstNoteShown) return line
+  firstNoteShown = true
+  return `${line}. ${FIRST_PASTE_NOTE}${level === undefined ? '' : ` (level ${levelName(level)})`}`
+}
+
+/** The status line while cheapshot reads. */
+export function readingStatus(n: number): string {
+  return `cheapshot: reading ${n} image${n === 1 ? '' : 's'} on device...`
+}
+
+/**
+ * One line after the OCR blocks at level 02 (and at 01 when no masked copy
+ * could be made): the person approves pixels, never the model.
+ */
+export const ASK_FIRST_NOTE =
+  '[cheapshot: if this text is too unclear and you need the image itself, ask the user first; they can resend it with #pixels. Do not request or open the image file yourself.]'
+
+function labelOf(image: PromptSubmitAttachment, i: number): string {
+  return image.filename ? `Image #${i + 1} (${image.filename})` : `Image #${i + 1}`
+}
+
+function isOurTempDir(dir: string): boolean {
+  return dir.startsWith('/') && !dir.includes('..') && /\/cheapshot-paste\.[A-Za-z0-9]+$/.test(dir)
+}
+
+function short(err: unknown): string {
+  const text = err instanceof Error ? err.message : String(err)
+  return text.length > 120 ? `${text.slice(0, 117)}...` : text
+}

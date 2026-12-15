@@ -1,0 +1,1770 @@
+// TypeScript. Tests for cheapshot-paste, run with:
+//   claude plugin test paste-plugin    (from the repository root)
+//
+// Two layers:
+//   - Engine tests raise `prompt.submit` through the kit's `$`, the plugin
+//     loaded as a session loads it. The test's own hooks sit beneath it and
+//     stand for the engine: `process.run` (cheapshot and friends),
+//     `ui.toast`, and the bottom `prompt.submit` that records what entered.
+//   - Core tests call the handler in ../hooks/core with fakes, because the
+//     kit cannot answer `$.prompt.media` (it is the engine's own read, no
+//     event), so the success path needs a fake media reader.
+
+import { describe, expect, mock, test } from 'claude-code/testing'
+import type { On, PromptSubmitInput, PromptSubmitResult, ProcessRunResult } from 'claude-code'
+
+import {
+  ASK_FIRST_NOTE, buildText, createHandler, CUTOFF_MS, DETACH_SCRIPT, detachedArgv, emptyNotice, EX_TEMPFAIL, heldBack,
+  maybeOcrFailure, SCREENSHOT_MIN_IMAGE_TOKENS, LOCK_NAME, LOCK_WAIT_S, LOCKF,
+  invokeNotice, notSentNotice, notSentText, stripAttachmentPaths, PENDING_EXIT, PENDING_MARK, pendingNotice, PERL, readingStatus, RUN_CAP_S,
+  SETSID_EXEC, WRAPPER_TIMEOUT_MS,
+  alignmentOf, blocksOf, columnsOf, decodeHead, imageSize, LAYOUT_MAX_BLOCKS, layoutBlock, MODE_FILE,
+  attachmentLines, autoloadNote, AUTOLOAD_NOTE_START, DEFAULT_LEVEL, FAIL_CLOSED_LEVEL, LEVEL_FILE, levelName, MASK_TIMEOUT_MS, maskedLine, parseLevel, runAs,
+  stripAllowMarker, hasAllowMarker, T3_ATTACHMENTS, UNLOCK_FILE, UNLOCK_WINDOW_MS, withheldLine, withheldNotice,
+  resetBinaryCache, resetFirstNote, resetWarmClock, FIRST_PASTE_NOTE, savedLine,
+  shortLine, shortMaskedLine, SHORT_FIRST_NOTE, parseNotice, NOTICE_FILE, NOTICE_SEEN_DIR, stripPixelsMarker, warmIfStale, WARM_EVERY_MS, warmUp, WARM_UP_PNG_B64, WARM_UP_TIMEOUT_MS,
+} from '../hooks/core'
+import type { Deps } from '../hooks/core'
+
+const PNG_B64 = 'iVBORw0KGgo=' // any base64: cheapshot is faked
+const TMP = '/var/folders/xx/T/cheapshot-paste.AbC123xyz'
+const BIN = '/opt/homebrew/bin/cheapshot'
+
+const ok = (stdout = '', exitCode = 0): ProcessRunResult => ({
+  exitCode,
+  stdout,
+  stderr: '',
+  isStdoutTruncated: false,
+  isStderrTruncated: false,
+})
+
+const cheapshotJson = (files: string[], text = 'Error: build failed at step 3') =>
+  JSON.stringify({
+    image_tokens: 1365 * files.length,
+    text_tokens: 12 * files.length,
+    results: files.map(file => ({
+      file,
+      text,
+      text_tokens: 12,
+      image_tokens: 1365,
+      redactions: { aws_key: 1 },
+    })),
+  })
+
+const LOCK = '/var/folders/xx/T/' + 'cheapshot-paste.lock'
+
+/** An empty result per file, with cheapshot 0.6.0's fields when `extra` carries them. */
+const emptyJson = (files: readonly string[], extra: Record<string, unknown> = {}, imageTokens = 1365) =>
+  JSON.stringify({
+    results: files.map(file => ({ file, text: '', text_tokens: 0, image_tokens: imageTokens, redactions: {}, ...extra })),
+  })
+
+/** cheapshot 0.6.0 on a photo: empty, no retry, not screenshot-like. */
+const PHOTO = { ocr_status: 'empty', retried: false, screenshot_like: false }
+/** cheapshot 0.6.0 on a screenshot it could not read even after its own retry. */
+const EMPTY_SHOT = { ocr_status: 'empty', retried: true, screenshot_like: true }
+
+/** A fake cheapshot answers this to stand for a run still going at the cutoff. */
+const STILL_RUNNING = Symbol('still running at the cutoff')
+type FakeCheapshot = (argv: readonly string[]) => ProcessRunResult | Error | typeof STILL_RUNNING
+
+/** What the detached wrapper prints when cheapshot passed the cutoff. */
+const pendingResult = (): ProcessRunResult => ({ ...ok('', PENDING_EXIT), stderr: PENDING_MARK + '\n' })
+
+/** Index of the cheapshot argv inside detachedArgv's wrapper argv. */
+const WRAPPED_AT = 12
+
+/**
+ * A fake host for process.run: which, test -x, mktemp, install, base64, rm,
+ * lockf around cheapshot (the warm-up), and the detached wrapper around
+ * cheapshot (a paste). A wrapper or lockf run is logged whole, then the
+ * command it runs is logged and answered as if run on its own.
+ */
+/**
+ * What the fake host says about the mode file and sips. `mode`: the file's
+ * contents, or 'none' for no file. Older tests run as 'hardened', the
+ * behaviour they were written for (the hardened mode).
+ */
+type HostOpts = {
+  mode?: string | 'none'
+  sips?: string
+  /** `cheapshot mask`: 'fail' exits 1; otherwise it prints a masked path for the file. */
+  mask?: 'ok' | 'fail'
+  /** Regular files under the fake T3 attachments folder. */
+  t3?: readonly string[]
+  /** The unlock file: its epoch ms and its `stat -f '%Lp %HT'` answer; absent = no file. */
+  unlock?: { at: string; stat?: string }
+}
+
+/** Where the fake `cheapshot mask` writes, and the masked path it prints for `file`. */
+const MASKED_DIR = '/var/folders/xx/T/cheapshot-masked'
+const maskedOf = (file: string) => `${MASKED_DIR}/${file.slice(file.lastIndexOf('/') + 1).replace(/\.[a-z]+$/, '')}-masked.png`
+const T3_DIR = `/Users/test/${'.t3/userdata/attachments'}`
+
+function fakeRun(log: string[][], cheapshot: FakeCheapshot, host: HostOpts = {}) {
+  const mode = host.mode ?? 'hardened'
+  return async function run(argv: readonly string[]): Promise<ProcessRunResult> {
+    log.push([...argv])
+    if (argv[0] === PERL && argv[3] === '/bin/sh') {
+      const inner = argv.slice(WRAPPED_AT)
+      if (inner[0] === BIN) {
+        log.push([...inner])
+        const r = cheapshot(inner)
+        if (r === STILL_RUNNING) return pendingResult()
+        if (r instanceof Error) throw r
+        return r
+      }
+      return run(inner)
+    }
+    if (argv[0] === '/usr/bin/lockf') return run(argv.slice(6)) // lockf -k -s -t N <lock> <command...>
+    const cmd = argv[0]
+    const last = String(argv.at(-1))
+    if (cmd === BIN && argv[1] === 'mask') {
+      if (host.mask === 'fail') return { ...ok('', 1), stderr: 'cheapshot: mask failed\n' }
+      return ok(`masked: ${maskedOf(last)}\nboxes: 1 (1 redacted, 0 low-confidence)\ncheapshot: allowed the masked copy for 5 minutes; Read the path above.\n`)
+    }
+    if (cmd === '/bin/test' && last.startsWith(T3_DIR)) {
+      const isFile = (host.t3 ?? []).includes(last)
+      return ok('', argv[1] === '-L' ? 1 : isFile ? 0 : 1)
+    }
+    if (last.endsWith(UNLOCK_FILE)) {
+      if (cmd === '/usr/bin/stat') return host.unlock ? ok(`${host.unlock.stat ?? '600 Regular File'}\n`) : ok('', 1)
+      if (cmd === '/bin/cat') return host.unlock ? ok(`${host.unlock.at}\n`) : ok('', 1)
+      if (cmd === '/usr/bin/install' || cmd === '/usr/bin/tee') return ok()
+    }
+    if (cmd === '/bin/mkdir') return ok()
+    if (cmd === '/usr/bin/which') return ok(`${BIN}\n`)
+    if (cmd === '/bin/test' && String(argv.at(-1)).endsWith(MODE_FILE)) return ok('', mode === 'dangling' ? 0 : 1) // test -L
+    if (cmd === '/bin/test') return ok()
+    if (cmd === '/bin/cat' && String(argv.at(-1)).endsWith(MODE_FILE)) {
+      if (mode === 'none' || mode === 'dangling') return { ...ok('', 1), stderr: `cat: ${argv.at(-1)}: No such file or directory\n` }
+      if (mode === 'unreadable') return { ...ok('', 1), stderr: `cat: ${argv.at(-1)}: Permission denied\n` }
+      if (mode === 'throws') throw new Error('spawn failed')
+      return ok(`${mode}\n`)
+    }
+    if (cmd === '/usr/bin/find') return ok()
+    if (cmd === '/usr/bin/sips') return host.sips === undefined ? ok('', 1) : ok(host.sips)
+    if (cmd === '/usr/bin/mktemp') return ok(`${TMP}\n`)
+    if (cmd === '/usr/bin/install' || cmd === '/usr/bin/base64' || cmd === '/bin/rm') return ok()
+    if (cmd === BIN) {
+      const r = cheapshot(argv)
+      if (r === STILL_RUNNING) throw new Error('the warm-up has no cutoff')
+      if (r instanceof Error) throw r
+      return r
+    }
+    return ok('', 127)
+  }
+}
+
+const IMAGE = { type: 'image', mediaType: 'image/png', filename: 'shot.png', id: 'img-1' } as const
+
+/** The fake clock for the level 04 unlock window. */
+const NOW = 1_800_000_000_000
+
+const submitted = (over: Partial<PromptSubmitInput> = {}): PromptSubmitInput => ({
+  text: 'why does this fail?',
+  wait: false,
+  origin: { kind: 'composer' },
+  ...over,
+})
+
+// ---------- Engine tests: the plugin as a session loads it ----------
+
+/** Registers the engine stand-ins and returns what they saw. */
+function engine(on: On, cheapshot: FakeCheapshot, host: HostOpts = {}) {
+  const seen = { entered: [] as PromptSubmitInput[], toasts: [] as string[], runs: [] as string[][], status: [] as (string | undefined)[] }
+  const run = fakeRun(seen.runs, cheapshot, host)
+  on('process.run', async (_$, e) => ({ value: await run(e.argv) }))
+  on('ui.toast', (_$, e) => {
+    seen.toasts.push(e.text)
+    return { value: undefined }
+  })
+  on('ui.status', (_$, e) => {
+    seen.status.push(e.text)
+    return { value: undefined }
+  })
+  on('prompt.fill', () => ({ isFilled: true }))
+  mock.env(on, { HOME: '/Users/test' })
+  on('prompt.submit', (_$, e) => {
+    seen.entered.push(e)
+    return { text: e.text }
+  })
+  return seen
+}
+
+describe('engine', () => {
+  test('no attachments: the prompt passes unchanged', async ($, on) => {
+    const seen = engine(on, () => ok())
+    const r = await $.prompt.submit(submitted())
+    expect(r.text).toBe('why does this fail?')
+    expect(seen.entered).toHaveLength(1)
+    // The only process runs are the prompt-time warm-up's: the prompt itself is never read.
+    expect(seen.runs.filter(a => a.includes('--json') && !String(a.at(-1)).endsWith('/warm-up.png'))).toHaveLength(0)
+  })
+
+  test('a slash command passes unchanged, images or not', async ($, on) => {
+    const seen = engine(on, () => ok())
+    await $.prompt.submit(
+      submitted({ text: '/review the diff', command: { name: 'review', args: 'the diff' }, attachments: [IMAGE] }),
+    )
+    expect(seen.entered).toHaveLength(1)
+    expect(seen.entered[0]?.text).toBe('/review the diff')
+    expect(seen.runs).toHaveLength(0)
+  })
+
+  test('a plugin-origin prompt with an image passes unchanged (no loop)', async ($, on) => {
+    const seen = engine(on, () => ok())
+    await $.prompt.submit(
+      submitted({ origin: { kind: 'plugin', name: 'cheapshot-paste', asUser: true }, attachments: [IMAGE] }),
+    )
+    expect(seen.entered).toHaveLength(1)
+    expect(seen.runs).toHaveLength(0)
+  })
+
+  test('#pixels: the image goes through, the marker is stripped', async ($, on) => {
+    const seen = engine(on, () => ok())
+    await $.prompt.submit(submitted({ text: 'look at the colours #pixels', attachments: [IMAGE] }))
+    expect(seen.entered).toHaveLength(1)
+    expect(seen.entered[0]?.text).toBe('look at the colours')
+    // Only the level file was read: nothing ran on the image.
+    expect(seen.runs.filter(a => !String(a.at(-1)).endsWith(LEVEL_FILE))).toHaveLength(0)
+    expect(seen.toasts.some(t => t.includes('#pixels'))).toBe(true)
+  })
+
+  test('an image whose bytes cannot be read: held back, nothing enters', async ($, on) => {
+    // The kit holds no submission bytes for `img-1`, so $.prompt.media
+    // answers a refusal: the same path as any read failure in a session.
+    const seen = engine(on, argv => ok(cheapshotJson(argv.slice(2))))
+    const r = await $.prompt.submit(submitted({ attachments: [IMAGE] }))
+    expect(r.drop).toContain('prompt held back, image NOT sent')
+    expect(seen.entered).toHaveLength(0)
+    expect(seen.runs.some(a => a[0] === BIN)).toBe(false)
+    // the temp folder was cleaned up
+    expect(seen.runs.some(a => a[0] === '/bin/rm' && a[3] === TMP)).toBe(true)
+  })
+
+  test('session.start returns at once while the warm-up is still running', async ($, on) => {
+    const runs: string[][] = []
+    // A process.run that never finishes: session start must not wait on it.
+    on('process.run', (_$, e) => {
+      runs.push([...e.argv])
+      return new Promise(() => {})
+    })
+    mock.env(on, { HOME: '/Users/test' })
+    on('session.start', (_$, e) => ({ cwd: e.cwd }))
+    const r = await $.session.start({ cwd: '/tmp/x', surface: null, isInteractive: false })
+    expect(r.cwd).toBe('/tmp/x')
+    // the warm-up began (its first step looks for cheapshot)
+    expect(runs[0]?.[0]).toBe('/usr/bin/which')
+  })
+
+  test('a document beside the image: fail open, prompt unchanged', async ($, on) => {
+    const seen = engine(on, () => ok())
+    await $.prompt.submit(
+      submitted({ attachments: [IMAGE, { type: 'document', mediaType: 'application/pdf', id: 'doc-1' }] }),
+    )
+    expect(seen.entered).toHaveLength(1)
+    expect(seen.runs.filter(a => !String(a.at(-1)).endsWith(LEVEL_FILE))).toHaveLength(0)
+  })
+})
+
+// ---------- Core tests: the success path, with a fake media reader ----------
+
+type Harness = {
+  deps: Deps
+  runs: string[][]
+  toasts: string[]
+  status: (string | undefined)[]
+  submits: { text: string; asUser?: true }[]
+  fills: string[]
+}
+
+function harness(
+  cheapshot: FakeCheapshot,
+  submitAnswer: PromptSubmitResult = { text: 'ok' },
+  host: HostOpts = {},
+): Harness {
+  resetBinaryCache()
+  resetWarmClock()
+  resetFirstNote(true) // most tests check the plain drop line
+  const h: Harness = { runs: [], toasts: [], status: [], submits: [], fills: [], deps: undefined as unknown as Deps }
+  h.deps = {
+    readMedia: async ({ id }) =>
+      id === 'img-1' || id === 'img-2'
+        ? { type: 'image', mediaType: 'image/png', base64: PNG_B64, size: 8 }
+        : { deny: 'no such item' },
+    run: fakeRun(h.runs, cheapshot, host),
+    getHome: async () => '/Users/test',
+    now: () => NOW,
+    // Older tests check the long lines they were written for (the 'full' notice mode).
+    noticeEnv: async () => 'full',
+    toast: text => void h.toasts.push(text),
+    status: text => void h.status.push(text),
+    submit: async args => {
+      h.submits.push(args)
+      return submitAnswer
+    },
+    fill: async text => {
+      h.fills.push(text)
+      return { isFilled: true }
+    },
+  }
+  return h
+}
+
+/** The bottom of the chain: records whether the original prompt went on. */
+function bottom() {
+  const entered: PromptSubmitInput[] = []
+  const next = async (e: PromptSubmitInput): Promise<PromptSubmitResult> => {
+    entered.push(e)
+    return { text: e.text }
+  }
+  return { entered, next }
+}
+
+describe('core', () => {
+  test('image: dropped, resubmitted as the person with the OCR text', async () => {
+    const h = harness(argv => ok(cheapshotJson(argv.slice(2))))
+    const b = bottom()
+    const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), b.next)
+    await Promise.resolve()
+
+    expect(r.drop).toBe('1353 tokens saved (99%), 1 secret redacted. cheapshot read 1 image as text: 12 tokens instead of ~1365')
+    expect(b.entered).toHaveLength(0)
+    expect(h.submits).toHaveLength(1)
+    expect(h.submits[0]?.asUser).toBe(true)
+    expect(h.submits[0]?.text).toBe(
+      'why does this fail?\n\n' +
+        '[Image #1 (shot.png), read on device by cheapshot: OCR text, secrets redacted (1)]\n' +
+        'Error: build failed at step 3\n' +
+        '[end of Image #1]\n\n' +
+        ASK_FIRST_NOTE,
+    )
+    // The exact cheapshot argv: binary, --json, the private temp file.
+    expect(h.runs.find(a => a[0] === BIN)).toEqual([
+      BIN,
+      '--json',
+      '--rules',
+      '/Users/test/.config/cheapshot/redaction-rules.json',
+      `${TMP}/image-1.png`,
+    ])
+    // The file was created 0600 before the bytes went in, then cleaned up.
+    expect(h.runs.find(a => a[0] === '/usr/bin/install')).toEqual([
+      '/usr/bin/install', '-m', '600', '/dev/null', `${TMP}/image-1.png`,
+    ])
+    // ...through the detached wrapper: the lock beside the temp folders, a 5 s cutoff.
+    expect(h.runs.find(a => a[0] === PERL)?.slice(0, WRAPPED_AT)).toEqual([
+      PERL, '-e', SETSID_EXEC, '/bin/sh', '-c', DETACH_SCRIPT, 'cheapshot-paste',
+      TMP, String(CUTOFF_MS), String(LOCK_WAIT_S), LOCK, String(RUN_CAP_S),
+    ])
+    // the status line said so while it read, then cleared
+    expect(h.status).toEqual([readingStatus(1), undefined])
+    expect(h.runs.at(-1)).toEqual(['/bin/rm', '-rf', '--', TMP])
+    expect(h.toasts.at(-1)).toBe('1353 tokens saved (99%), 1 secret redacted. cheapshot read 1 image as text: 12 tokens instead of ~1365')
+  })
+
+  test('two images: one cheapshot run, two blocks', async () => {
+    const h = harness(argv => ok(cheapshotJson(argv.slice(2), 'hello')))
+    const b = bottom()
+    const r = await createHandler(h.deps)(
+      submitted({ text: '', attachments: [IMAGE, { type: 'image', mediaType: 'image/png', id: 'img-2' }] }),
+      b.next,
+    )
+    expect(r.drop).toBe('2706 tokens saved (99%), 2 secrets redacted. cheapshot read 2 images as text: 24 tokens instead of ~2730')
+    expect(h.runs.filter(a => a[0] === BIN)).toHaveLength(1)
+    expect(h.submits[0]?.text).toContain('[Image #2, read on device by cheapshot')
+    expect(h.submits[0]?.text.startsWith('[Image #1 (shot.png)')).toBe(true)
+  })
+
+  test('cheapshot exits with an error result: held back, not sent', async () => {
+    const h = harness(argv =>
+      ok(JSON.stringify({ results: [{ file: argv[2], error: 'cannot read image' }] }), 1),
+    )
+    const b = bottom()
+    const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), b.next)
+    expect(r.drop).toContain('prompt held back, image NOT sent')
+    expect(r.drop).toContain('cannot read image')
+    expect(b.entered).toHaveLength(0)
+    expect(h.submits).toHaveLength(0)
+    expect(h.toasts.at(-1)).toBe(r.drop)
+    expect(h.runs.at(-1)).toEqual(['/bin/rm', '-rf', '--', TMP])
+  })
+
+  test('cheapshot times out (cold start): held back, pixels never sent', async () => {
+    // A cold cheapshot can run past any timeout; failing open would send the
+    // screenshot's pixels. The prompt is dropped and nothing enters.
+    const h = harness(() => new Error('aborted: still running after 45000ms'))
+    const b = bottom()
+    const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), b.next)
+    expect(r.drop).toContain('prompt held back, image NOT sent')
+    expect(r.drop).toContain('did not finish')
+    expect(r.drop).toContain('#pixels')
+    expect(b.entered).toHaveLength(0)
+    expect(h.submits).toHaveLength(0)
+  })
+
+  test('the wrapper waits 5 s; the engine timeout is only a backstop above it', async () => {
+    expect(CUTOFF_MS).toBe(5_000)
+    expect(WRAPPER_TIMEOUT_MS).toBeGreaterThan(CUTOFF_MS)
+    const seen: (number | undefined)[] = []
+    const h = harness(argv => ok(cheapshotJson(argv.slice(2))))
+    const run = h.deps.run
+    h.deps.run = async (argv, init) => {
+      if (argv[0] === PERL) seen.push(init?.timeoutMs)
+      return run(argv, init)
+    }
+    await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(seen).toEqual([WRAPPER_TIMEOUT_MS])
+  })
+
+  test('an image with no handle: held back', async () => {
+    const h = harness(() => ok())
+    const b = bottom()
+    const r = await createHandler(h.deps)(
+      submitted({ attachments: [{ type: 'image', mediaType: 'image/png' }] }),
+      b.next,
+    )
+    expect(r.drop).toContain('no handle')
+    expect(b.entered).toHaveLength(0)
+  })
+
+  test('no text in the image: prompt unchanged, pixels go to the model', async () => {
+    const h = harness(argv => ok(emptyJson(argv.slice(2).filter(a => a.startsWith(TMP)), { ...PHOTO, text: '   ' })))
+    const b = bottom()
+    const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), b.next)
+    expect(r.drop).toBeUndefined()
+    expect(b.entered).toHaveLength(1)
+    expect(h.toasts.at(-1)).toContain('no text found')
+  })
+
+  test('cheapshot missing: held back', async () => {
+    const h = harness(() => ok())
+    h.deps.run = async argv => {
+      h.runs.push([...argv])
+      return ok('', 1) // which finds nothing, test -x fails everywhere
+    }
+    const b = bottom()
+    const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), b.next)
+    expect(r.drop).toContain('cheapshot not found')
+    expect(b.entered).toHaveLength(0)
+    // After `which`, only the two Homebrew prefixes are tried; nothing under $HOME.
+    const tried = h.runs.filter(a => a[0] === '/bin/test' && a[1] === '-x').map(a => a[2])
+    expect(tried).toEqual(['/opt/homebrew/bin/cheapshot', '/usr/local/bin/cheapshot'])
+  })
+
+  test('resubmit refused: the text goes back in the prompt box', async () => {
+    const h = harness(argv => ok(cheapshotJson(argv.slice(2))), { drop: 'a Stop hook stands' })
+    const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    for (let i = 0; i < 6; i++) await Promise.resolve()
+    expect(r.drop).toBeDefined()
+    expect(h.fills).toHaveLength(1)
+    expect(h.fills[0]).toContain('Error: build failed at step 3')
+    expect(h.toasts.at(-1)).toContain('the text is in the prompt box')
+  })
+
+  test('sdk host (T3), cheapshot times out: typed text resubmitted with a not-sent line, no pixels', async () => {
+    const h = harness(() => new Error('aborted: still running after 45000ms'))
+    const b = bottom()
+    const r = await createHandler(h.deps)(
+      submitted({ text: 'what does this say?', origin: { kind: 'sdk' }, attachments: [IMAGE] }),
+      b.next,
+    )
+    await Promise.resolve()
+    expect(r.drop).toContain('not sent')
+    expect(b.entered).toHaveLength(0) // the image never reached the model
+    expect(h.submits).toHaveLength(1)
+    expect(h.submits[0]?.asUser).toBe(true)
+    expect(h.submits[0]?.text).toBe(
+      'what does this say?\n\n' +
+        '[cheapshot: 1 image not sent: OCR failed or timed out (cheapshot did not finish in ' + WRAPPER_TIMEOUT_MS / 1000 + ' s). ' +
+        'Paste again, or add #pixels to send the image itself. Do not open the image file yourself.]',
+    )
+  })
+
+  test('sdk host, two images, cheapshot missing: plural notice, nothing lost', async () => {
+    const h = harness(() => ok())
+    h.deps.run = async argv => {
+      h.runs.push([...argv])
+      return ok('', 1)
+    }
+    const r = await createHandler(h.deps)(
+      submitted({ text: '', origin: { kind: 'sdk' }, attachments: [IMAGE, { ...IMAGE, id: 'img-2' }] }),
+      bottom().next,
+    )
+    expect(r.drop).toContain('2 images not sent')
+    expect(h.submits[0]?.text.startsWith('[cheapshot: 2 images not sent')).toBe(true)
+  })
+
+  test('terminal (composer), cheapshot fails: held back, no resubmit (the box keeps the prompt)', async () => {
+    const h = harness(() => new Error('aborted: still running after 45000ms'))
+    const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(r.drop).toContain('prompt held back')
+    expect(h.submits).toHaveLength(0)
+  })
+
+  test('sdk host, photo with no text: pixels still go through', async () => {
+    const h = harness(argv => ok(emptyJson(argv.slice(2).filter(a => a.startsWith(TMP)), PHOTO)))
+    const b = bottom()
+    const r = await createHandler(h.deps)(submitted({ origin: { kind: 'sdk' }, attachments: [IMAGE] }), b.next)
+    expect(r.drop).toBeUndefined()
+    expect(b.entered).toHaveLength(1)
+    expect(h.submits).toHaveLength(0)
+  })
+
+  // ---------- Empty OCR on a screenshot (a cold start can return no text) ----------
+
+  const filesOf = (argv: readonly string[]) => argv.filter(a => a.startsWith(TMP))
+
+  test('photo (cheapshot says not screenshot-like): pixels go, no retry', async () => {
+    const h = harness(argv => ok(emptyJson(filesOf(argv), PHOTO)))
+    const b = bottom()
+    const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), b.next)
+    expect(r.drop).toBeUndefined()
+    expect(b.entered).toHaveLength(1)
+    expect(h.runs.filter(a => a[0] === BIN)).toHaveLength(1)
+  })
+
+  test('screenshot empty, then text on the retry: replaced with text, pixels never sent', async () => {
+    let n = 0
+    const h = harness(argv => ok(n++ === 0 ? emptyJson(filesOf(argv), EMPTY_SHOT) : cheapshotJson(filesOf(argv))))
+    const timeouts: (number | undefined)[] = []
+    const run = h.deps.run
+    h.deps.run = async (argv, init) => {
+      if (argv[0] === PERL) timeouts.push(init?.timeoutMs)
+      return run(argv, init)
+    }
+    const b = bottom()
+    const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), b.next)
+    expect(b.entered).toHaveLength(0)
+    expect(r.drop).toContain('cheapshot read 1 image as text')
+    expect(h.submits[0]?.text).toContain('Error: build failed at step 3')
+    expect(timeouts).toEqual([WRAPPER_TIMEOUT_MS, WRAPPER_TIMEOUT_MS])
+    expect(h.runs.at(-1)).toEqual(['/bin/rm', '-rf', '--', TMP])
+  })
+
+  test('terminal: screenshot empty after the retry: sent on with the ask-first notice, no pixels', async () => {
+    const h = harness(argv => ok(emptyJson(filesOf(argv), EMPTY_SHOT)))
+    const b = bottom()
+    const r = await createHandler(h.deps)(submitted({ text: 'what is this?', attachments: [IMAGE] }), b.next)
+    expect(b.entered).toHaveLength(0)
+    expect(r.drop).toContain('cheapshot read 1 image as text')
+    expect(h.submits[0]?.text).toContain('what is this?')
+    expect(h.submits[0]?.text).toContain(emptyNotice('Image #1 (shot.png)'))
+    expect(h.submits[0]?.text).toContain('ask the user first')
+    expect(h.runs.filter(a => a[0] === BIN)).toHaveLength(2)
+  })
+
+  test('sdk host (T3): screenshot empty after the retry: typed text plus the ask-first notice, no pixels', async () => {
+    const h = harness(argv => ok(emptyJson(filesOf(argv), EMPTY_SHOT)))
+    const b = bottom()
+    await createHandler(h.deps)(
+      submitted({ text: 'what does this say?', origin: { kind: 'sdk' }, attachments: [IMAGE] }),
+      b.next,
+    )
+    await Promise.resolve()
+    expect(b.entered).toHaveLength(0)
+    expect(h.submits[0]?.text).toBe(buildText('what does this say?', [
+      { label: 'Image #1 (shot.png)', text: '', textTokens: 0, imageTokens: 0, redactions: 0, empty: true },
+    ]))
+  })
+
+  test('older cheapshot (no screenshot_like), screenshot-sized and empty twice: ask-first notice', async () => {
+    const h = harness(argv => ok(emptyJson(filesOf(argv))))
+    const b = bottom()
+    await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), b.next)
+    expect(b.entered).toHaveLength(0)
+    expect(h.submits[0]?.text).toContain('cheapshot found no readable text')
+  })
+
+  test('older cheapshot, image under 200x200 and empty: pixels go (an icon, not a screenshot)', async () => {
+    const h = harness(argv => ok(emptyJson(filesOf(argv), {}, 27)))
+    const b = bottom()
+    const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), b.next)
+    expect(r.drop).toBeUndefined()
+    expect(b.entered).toHaveLength(1)
+    expect(h.runs.filter(a => a[0] === BIN)).toHaveLength(1)
+  })
+
+  test('two images, one with text, one empty screenshot: the retry runs on the empty one only', async () => {
+    let n = 0
+    const h = harness(argv => {
+      const files = filesOf(argv)
+      if (n++ === 0) {
+        return ok(JSON.stringify({ results: [
+          { file: files[0], text: 'hello', text_tokens: 2, image_tokens: 1365 },
+          { file: files[1], text: '', text_tokens: 0, image_tokens: 1365, ...EMPTY_SHOT },
+        ] }))
+      }
+      return ok(cheapshotJson(files, 'second pass'))
+    })
+    const r = await createHandler(h.deps)(
+      submitted({ text: '', attachments: [IMAGE, { type: 'image', mediaType: 'image/png', id: 'img-2' }] }),
+      bottom().next,
+    )
+    const bins = h.runs.filter(a => a[0] === BIN)
+    expect(bins).toHaveLength(2)
+    expect(filesOf(bins[1]!)).toEqual([`${TMP}/image-2.png`])
+    expect(r.drop).toContain('cheapshot read 2 images as text')
+    expect(h.submits[0]?.text).toContain('hello')
+    expect(h.submits[0]?.text).toContain('second pass')
+  })
+
+  test('the retry times out: held back, pixels never sent', async () => {
+    let n = 0
+    const h = harness(argv => (n++ === 0 ? ok(emptyJson(filesOf(argv), EMPTY_SHOT)) : new Error('aborted: still running after 30000ms')))
+    const b = bottom()
+    const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), b.next)
+    expect(b.entered).toHaveLength(0)
+    expect(r.drop).toContain(`did not finish in ${WRAPPER_TIMEOUT_MS / 1000} s`)
+  })
+
+  test('maybeOcrFailure: cheapshot\'s verdict wins; size decides only for an older binary', () => {
+    expect(maybeOcrFailure({ screenshot_like: false, image_tokens: 5000 })).toBe(false)
+    expect(maybeOcrFailure({ screenshot_like: true, image_tokens: 10 })).toBe(true)
+    expect(maybeOcrFailure({ image_tokens: SCREENSHOT_MIN_IMAGE_TOKENS })).toBe(true)
+    expect(maybeOcrFailure({ image_tokens: SCREENSHOT_MIN_IMAGE_TOKENS - 1 })).toBe(false)
+    expect(SCREENSHOT_MIN_IMAGE_TOKENS).toBe(54)
+  })
+
+  test('warm-up: one cheapshot run on a blank 0600 temp image, kept out of the ledger, cleaned up', async () => {
+    const h = harness(() => ok('{"results":[{"text":""}]}'))
+    let timeout: number | undefined
+    const stdins: (string | undefined)[] = []
+    const run = h.deps.run
+    h.deps.run = async (argv, init) => {
+      if (argv[0] === LOCKF) timeout = init?.timeoutMs
+      if (argv[0] === '/usr/bin/base64') stdins.push(init?.stdin)
+      return run(argv, init)
+    }
+    expect(await warmUp(h.deps)).toBe('warm')
+    expect(h.runs.find(a => a[0] === BIN)).toEqual([BIN, '--json', '--no-ledger', `${TMP}/warm-up.png`])
+    // -t 0: the warm-up never queues behind another cheapshot run.
+    expect(h.runs.find(a => a[0] === LOCKF)?.slice(0, 6)).toEqual([LOCKF, '-k', '-s', '-t', '0', LOCK])
+    expect(h.runs.find(a => a[0] === '/usr/bin/install')).toEqual([
+      '/usr/bin/install', '-m', '600', '/dev/null', `${TMP}/warm-up.png`,
+    ])
+    expect(stdins).toEqual([WARM_UP_PNG_B64])
+    expect(timeout).toBe(WARM_UP_TIMEOUT_MS)
+    expect(h.runs.at(-1)).toEqual(['/bin/rm', '-rf', '--', TMP])
+  })
+
+  test('warm-up never rejects: cheapshot missing, or the run throws', async () => {
+    const h = harness(() => new Error('boom'))
+    expect(await warmUp(h.deps)).toBe('boom')
+    expect(h.runs.at(-1)).toEqual(['/bin/rm', '-rf', '--', TMP])
+    const h2 = harness(() => ok())
+    h2.deps.run = async () => ok('', 1)
+    expect(await warmUp(h2.deps)).toContain('cheapshot not found')
+  })
+
+  test('prompt-time warm-up: at most once per 5 min, never on a prompt with images', async () => {
+    resetWarmClock()
+    const h = harness(() => ok('{"results":[{"text":""}]}'))
+    expect(warmIfStale(h.deps, true, 0)).toBe(false)
+    expect(warmIfStale(h.deps, false, 1_000)).toBe(true)
+    expect(warmIfStale(h.deps, false, 1_000 + WARM_EVERY_MS - 1)).toBe(false)
+    expect(warmIfStale(h.deps, false, 1_000 + WARM_EVERY_MS)).toBe(true)
+    // Let the un-awaited warm-up reach its lockf run: microtask turns only, no timers.
+    for (let i = 0; i < 200 && !h.runs.some(a => a[0] === LOCKF); i++) await Promise.resolve()
+    expect(h.runs.filter(a => a[0] === LOCKF).length).toBeGreaterThanOrEqual(1)
+    resetWarmClock()
+  })
+
+  test('first paste in a session carries the privacy note on its drop line; the second does not', async () => {
+    const h = harness(argv => ok(cheapshotJson(argv.slice(2))))
+    resetFirstNote()
+    const first = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(first.drop).toContain(FIRST_PASTE_NOTE)
+    const second = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(second.drop).not.toContain(FIRST_PASTE_NOTE)
+  })
+
+  // ---------- One cheapshot at a time: the lock ----------
+
+  test('lock stayed taken past the wait (exit 75, no output): held back, pixels never sent', async () => {
+    const h = harness(() => ok())
+    const run = h.deps.run
+    h.deps.run = async (argv, init) => {
+      if (argv[0] === PERL) {
+        h.runs.push([...argv])
+        return ok('', EX_TEMPFAIL) // lockf gave up; cheapshot never ran
+      }
+      return run(argv, init)
+    }
+    const b = bottom()
+    const r = await createHandler(h.deps)(
+      submitted({ text: 'what does this say?', origin: { kind: 'sdk' }, attachments: [IMAGE] }),
+      b.next,
+    )
+    await Promise.resolve()
+    expect(r.drop).toContain('not sent')
+    expect(r.drop).toContain(`busy for ${LOCK_WAIT_S} s`)
+    expect(b.entered).toHaveLength(0)
+    expect(h.runs.some(a => a[0] === BIN)).toBe(false)
+    expect(h.submits[0]?.text).toContain('[cheapshot: 1 image not sent')
+    expect(h.runs.at(-1)).toEqual(['/bin/rm', '-rf', '--', TMP])
+  })
+
+  test('warm-up steps aside when another cheapshot run holds the lock', async () => {
+    const h = harness(() => ok())
+    const run = h.deps.run
+    h.deps.run = async (argv, init) => {
+      if (argv[0] === LOCKF) {
+        h.runs.push([...argv])
+        return ok('', EX_TEMPFAIL)
+      }
+      return run(argv, init)
+    }
+    expect(await warmUp(h.deps)).toContain('skipped')
+    expect(h.runs.at(-1)).toEqual(['/bin/rm', '-rf', '--', TMP])
+  })
+
+  test('the lock file is named in the temp folders\' parent, never inside a folder rm removes', () => {
+    expect(LOCK).toBe(TMP.slice(0, TMP.lastIndexOf('/')) + '/' + LOCK_NAME)
+    expect(LOCK.startsWith(TMP + '/')).toBe(false)
+  })
+
+  test('helpers', () => {
+    expect(notSentNotice(1, 'x')).toBe(
+      '[cheapshot: 1 image not sent: OCR failed or timed out (x). Paste again, or add #pixels to send the image itself. Do not open the image file yourself.]',
+    )
+    expect(notSentText('  ', 3, 'y')).toBe(notSentNotice(3, 'y'))
+    expect(heldBack('x')).toBe(
+      'cheapshot: prompt held back, image NOT sent (x). Press Enter to retry, or add #pixels to send the image itself',
+    )
+    expect(stripPixelsMarker('#pixels compare these')).toBe('compare these')
+    expect(stripPixelsMarker('a #PIXELS b')).toBe('a b')
+    expect(buildText('', [{ label: 'Image #1', text: 't', textTokens: 1, imageTokens: 2, redactions: 0 }])).toBe(
+      '[Image #1, read on device by cheapshot: OCR text, secrets redacted]\nt\n[end of Image #1]\n\n' + ASK_FIRST_NOTE,
+    )
+    expect(buildText('hello', [])).toBe('hello')
+  })
+})
+
+// ---------- Cold paste: 5 s cutoff, background run, status ----------
+
+describe('cutoff', () => {
+  const filesOf = (argv: readonly string[]) => argv.filter(a => a.startsWith(TMP))
+
+  test('cheapshot still running at 5 s, terminal: no pixels, no copy kept; the model is told the user resends', async () => {
+    const h = harness(() => STILL_RUNNING)
+    const b = bottom()
+    const r = await createHandler(h.deps)(submitted({ text: 'what is this?', attachments: [IMAGE] }), b.next)
+    await Promise.resolve()
+    expect(b.entered).toHaveLength(0) // the image never reached the model
+    expect(h.submits).toHaveLength(1)
+    expect(h.submits[0]?.asUser).toBe(true)
+    expect(h.submits[0]?.text).toBe('what is this?\n\n' + pendingNotice('Image #1 (shot.png)'))
+    // No local save directory: only the working folder, which the background run removes.
+    expect(h.runs.filter(a => a[0] === '/usr/bin/mktemp')).toEqual([['/usr/bin/mktemp', '-d', '-t', 'cheapshot-paste']])
+    expect(r.drop).toContain('1 image still warming up (cold start), NOT sent; resend it in about 30 s')
+    expect(invokeNotice('L', '/p/x.png')).toContain('call the cheapshot_ocr tool with paths ["/p/x.png"]')
+  })
+
+  test('sdk host (T3): the model reads T3\'s own files with cheapshot_ocr; resend for an image with no T3 path', async () => {
+    const f1 = '/Users/test/.t3/userdata/attachments/one.png'
+    const h = harness(() => STILL_RUNNING, { text: 'ok' }, { t3: [f1], mode: 'none' })
+    const b = bottom()
+    const r = await createHandler(h.deps)(
+      submitted({
+        text: `read this\n[Attached image "shot.png" is saved at: ${f1}]`,
+        origin: { kind: 'sdk' },
+        attachments: [IMAGE, { ...IMAGE, id: 'img-2', filename: undefined }],
+      }),
+      b.next,
+    )
+    await Promise.resolve()
+    expect(b.entered).toHaveLength(0)
+    expect(h.submits[0]?.text).toContain(invokeNotice('Image #1 (shot.png)', f1))
+    expect(h.submits[0]?.text).toContain(pendingNotice('Image #2'))
+    expect(r.drop).toContain('2 images still warming up (cold start), NOT sent; the model reads 1 with cheapshot_ocr; resend the other 1 in about 30 s')
+  })
+
+  test('background run: the hook leaves the temp folder to it (no rm), and one cheapshot run only', async () => {
+    const h = harness(() => STILL_RUNNING)
+    await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(h.runs.some(a => a[0] === '/bin/rm')).toBe(false)
+    expect(h.runs.filter(a => a[0] === BIN)).toHaveLength(1)
+    // the wrapper starts the run in its own session (setsid) with the lock and the 120 s cap
+    const w = h.runs.find(a => a[0] === PERL)!
+    expect(w.slice(0, 3)).toEqual([PERL, '-e', SETSID_EXEC])
+    expect(w.slice(WRAPPED_AT)).toEqual([BIN, '--json', '--rules', '/Users/test/.config/cheapshot/redaction-rules.json', `${TMP}/image-1.png`])
+  })
+
+  test('the status line shows while cheapshot reads and clears after a cutoff', async () => {
+    const h = harness(() => STILL_RUNNING)
+    await createHandler(h.deps)(submitted({ attachments: [IMAGE, { ...IMAGE, id: 'img-2' }] }), bottom().next)
+    expect(h.status).toEqual([readingStatus(2), undefined])
+    expect(readingStatus(1)).toBe('cheapshot: reading 1 image on device...')
+  })
+
+  test('the status line clears on a failure too', async () => {
+    const h = harness(() => new Error('boom'))
+    await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(h.status).toEqual([readingStatus(1), undefined])
+  })
+
+  test('no status for prompts the mod does not read (no image, #pixels)', async () => {
+    const h = harness(() => ok())
+    await createHandler(h.deps)(submitted(), bottom().next)
+    await createHandler(h.deps)(submitted({ text: '#pixels', attachments: [IMAGE] }), bottom().next)
+    expect(h.status).toEqual([])
+  })
+
+  test('finished inside 5 s: text as before, the hook removes the folder', async () => {
+    const h = harness(argv => ok(cheapshotJson(filesOf(argv))))
+    const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(r.drop).toContain('cheapshot read 1 image as text')
+    expect(h.runs.at(-1)).toEqual(['/bin/rm', '-rf', '--', TMP])
+  })
+
+  test('retry on empty still runs inside the budget; a retry past the cutoff gets the still-being-read notice, not pixels', async () => {
+    let n = 0
+    const h = harness(argv => (n++ === 0 ? ok(emptyJson(filesOf(argv), EMPTY_SHOT)) : STILL_RUNNING))
+    const b = bottom()
+    const r = await createHandler(h.deps)(submitted({ text: 'hm', attachments: [IMAGE] }), b.next)
+    await Promise.resolve()
+    expect(b.entered).toHaveLength(0)
+    expect(h.runs.filter(a => a[0] === BIN)).toHaveLength(2)
+    expect(h.submits[0]?.text).toContain(pendingNotice('Image #1 (shot.png)'))
+    expect(r.drop).toContain('still warming up')
+    expect(h.runs.some(a => a[0] === '/bin/rm')).toBe(false) // the retry's background run owns the folder
+  })
+
+  test('two images, retry past the cutoff on one: text for the other, still-being-read notice for that one', async () => {
+    let n = 0
+    const h = harness(argv => {
+      const files = filesOf(argv)
+      if (n++ === 0) {
+        return ok(JSON.stringify({ results: [
+          { file: files[0], text: 'hello', text_tokens: 2, image_tokens: 1365 },
+          { file: files[1], text: '', text_tokens: 0, image_tokens: 1365, ...EMPTY_SHOT },
+        ] }))
+      }
+      return STILL_RUNNING
+    })
+    const r = await createHandler(h.deps)(
+      submitted({ text: '', attachments: [IMAGE, { type: 'image', mediaType: 'image/png', id: 'img-2' }] }),
+      bottom().next,
+    )
+    expect(h.submits[0]?.text).toContain('hello')
+    expect(h.submits[0]?.text).toContain(pendingNotice('Image #2'))
+    expect(r.drop).toContain('1 other image replaced with text')
+  })
+
+  test('a non-zero exit without the pending mark is not mistaken for a cutoff', async () => {
+    const h = harness(() => ok('', PENDING_EXIT))
+    const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(r.drop).toContain('prompt held back')
+    expect(h.runs.at(-1)).toEqual(['/bin/rm', '-rf', '--', TMP])
+  })
+
+  test('the wrapper script: lock, alarm cap, atomic hand-off, background streams closed', () => {
+    expect(detachedArgv('/t/cheapshot-paste.x', '/t/l', ['c', 'f']).slice(7)).toEqual([
+      '/t/cheapshot-paste.x', String(CUTOFF_MS), String(LOCK_WAIT_S), '/t/l', String(RUN_CAP_S), 'c', 'f',
+    ])
+    expect(DETACH_SCRIPT).toContain(`${LOCKF} -k -s -t "$lw" "$lock" ${PERL} -e 'alarm shift;`)
+    expect(DETACH_SCRIPT).toContain('/bin/mkdir "$d/.fin" 2>/dev/null || /bin/rm -rf -- "$d"')
+    expect(DETACH_SCRIPT).toContain(') </dev/null >/dev/null 2>&1 &')
+    expect(DETACH_SCRIPT).toContain(`exit ${PENDING_EXIT}`)
+    expect(DETACH_SCRIPT).toContain(PENDING_MARK)
+    // refuses any folder but one of this mod's
+    expect(DETACH_SCRIPT).toContain('case $d in /*/cheapshot-paste.*) ;; *) exit 64 ;; esac')
+  })
+
+  test('engine: the status line goes through $.ui.status, set then cleared', async ($, on) => {
+    const seen = engine(on, () => ok())
+    // The kit holds no bytes for img-1, so the read fails after the status is set.
+    await $.prompt.submit(submitted({ attachments: [IMAGE] }))
+    expect(seen.status).toEqual([readingStatus(1), undefined])
+  })
+
+  test('T3 attachment path lines are dropped from the resubmit; typed words stay', () => {
+    const typed = 'what does this say?\n\n[Attached image "shot.png" is saved at: /Users/x/.t3/userdata/attachments/abc.png]'
+    expect(stripAttachmentPaths(typed)).toBe('what does this say?')
+    expect(buildText(typed, [{ label: 'Image #1 (shot.png)', text: 'hi', textTokens: 1, imageTokens: 9, redactions: 0 }])).not.toContain('saved at')
+    expect(notSentText(typed, 1, 'x')).not.toContain('/Users/x')
+    expect(stripAttachmentPaths('keep [this] line\nsaved at: home')).toBe('keep [this] line\nsaved at: home')
+  })
+})
+
+// ---------- Images on a prompt that did not come from a plain Enter ----------
+// `[Image: source: <path>]` in a transcript is the engine's own note beside an image block it
+// sent as pixels (Claude Code 2.1.330, the "[Image: " / "[Image source: " constants), so it
+// marks an image a hook let through, not a different input form. Every way through to pixels other than #pixels and a photo with no text
+// is closed here: any origin but a plugin's own prompt is read, never passed on with its images.
+
+/** Synthetic OCR of a screenshot holding a fake email and a documentation IP, as cheapshot redacts it. */
+const REDACTED_SHOT = 'login: [EMAIL]\nnode: [IPV4]' // real cheapshot 0.6.0 output on the synthetic shot
+
+describe('nov62', () => {
+  const carried = { ...IMAGE, filename: 'carried.png' }
+  const added = { type: 'image', mediaType: 'image/png', filename: 'added.png', id: 'img-2' } as const
+
+  test('auto-continuation (prompt restored after a rejected dialog), carried-over + new image: both read, no pixels', async () => {
+    const h = harness(argv => ok(cheapshotJson(argv.slice(2).filter(a => a.startsWith(TMP)), REDACTED_SHOT)))
+    const b = bottom()
+    const r = await createHandler(h.deps)(
+      submitted({ text: 'what is this?', origin: { kind: 'auto-continuation' }, attachments: [carried, added] }),
+      b.next,
+    )
+    await Promise.resolve()
+    expect(b.entered).toHaveLength(0) // the original, with its pixels, never entered
+    expect(r.drop).toContain('cheapshot read 2 images as text')
+    expect(h.runs.filter(a => a[0] === BIN)).toHaveLength(1) // one OCR run (it writes the ledger line)
+    expect(h.submits).toHaveLength(1)
+    expect(h.submits[0]?.asUser).toBe(true)
+    const text = h.submits[0]?.text ?? ''
+    expect(text).toContain('[Image #1 (carried.png), read on device by cheapshot')
+    expect(text).toContain('[Image #2 (added.png), read on device by cheapshot')
+    expect(text).toContain('login: [EMAIL]')
+    expect(text).not.toMatch(/\[Image: source:/)
+  })
+
+  for (const kind of ['unclassified', 'task-notification', 'peer', 'channel'] as const) {
+    test(`${kind} origin with an image: read, resubmitted not as the person, no pixels`, async () => {
+      const h = harness(argv => ok(cheapshotJson(argv.slice(2).filter(a => a.startsWith(TMP)), REDACTED_SHOT)))
+      const b = bottom()
+      const origin = (kind === 'channel' ? { kind, server: 'slack' } : { kind }) as PromptSubmitInput['origin']
+      const r = await createHandler(h.deps)(submitted({ origin, attachments: [IMAGE] }), b.next)
+      await Promise.resolve()
+      expect(b.entered).toHaveLength(0)
+      expect(r.drop).toContain('cheapshot read 1 image as text')
+      expect(h.submits).toHaveLength(1)
+      expect(h.submits[0]?.asUser).toBeUndefined() // not the person's words
+      expect(h.submits[0]?.text).toContain('login: [EMAIL]')
+    })
+  }
+
+  test('non-person origin, cheapshot fails: no box to hold it in, so text plus a not-sent line goes on; no pixels', async () => {
+    const h = harness(() => new Error('aborted: still running after 45000ms'))
+    const b = bottom()
+    const r = await createHandler(h.deps)(
+      submitted({ text: 'see attached', origin: { kind: 'unclassified' }, attachments: [IMAGE] }),
+      b.next,
+    )
+    await Promise.resolve()
+    expect(b.entered).toHaveLength(0)
+    expect(r.drop).toContain('not sent')
+    expect(h.submits).toHaveLength(1)
+    expect(h.submits[0]?.asUser).toBeUndefined()
+    expect(h.submits[0]?.text).toContain('[cheapshot: 1 image not sent')
+  })
+
+  test('level 04, peer origin: withheld, and the notice goes on not as the person', async () => {
+    const h = harness(() => ok(cheapshotJson([])), { text: 'ok' }, { mode: '04' })
+    const b = bottom()
+    const r = await createHandler(h.deps)(submitted({ text: 'see', origin: { kind: 'peer' }, attachments: [IMAGE] }), b.next)
+    expect(b.entered).toHaveLength(0)
+    expect(r.drop).toBe(withheldLine(1))
+    expect(h.submits).toHaveLength(1)
+    expect(h.submits[0]?.asUser).toBeUndefined()
+  })
+
+  test('T3 attachment lines are used only from an SDK host, not from a peer or notice (hasNoBox is wider)', async () => {
+    const t3File = `${T3_DIR}/abc-123.png`
+    const h = harness(argv => ok(cheapshotJson(argv.filter(a => a.startsWith(TMP)), REDACTED_SHOT)), { text: 'ok' }, { mode: 'none', t3: [t3File] })
+    await createHandler(h.deps)(
+      submitted({ text: `x\n[Attached image "shot.png" is saved at: ${t3File}]`, origin: { kind: 'unclassified' }, attachments: [IMAGE] }),
+      bottom().next,
+    )
+    const masks = h.runs.filter(a => a[0] === BIN && a[1] === 'mask')
+    expect(masks.map(a => a.at(-1))).not.toContain(t3File)
+  })
+
+  // A non-person prompt is read, but its text drives nothing of the person's.
+  test('level 04: a peer\'s #cheapshot-allow opens no window; its image stays withheld', async () => {
+    const h = harness(() => ok(cheapshotJson([])), { text: 'ok' }, { mode: '04' })
+    const b = bottom()
+    const r = await createHandler(h.deps)(
+      submitted({ text: 'look #cheapshot-allow #pixels', origin: { kind: 'peer' }, attachments: [IMAGE] }),
+      b.next,
+    )
+    expect(b.entered).toHaveLength(0)
+    expect(r.drop).toBe(withheldLine(1))
+    expect(h.runs.some(a => a.some(x => String(x).endsWith(UNLOCK_FILE)) && a[0] === '/usr/bin/tee')).toBe(false)
+    expect(h.submits[0]?.text).toContain(withheldNotice(1, false))
+  })
+
+  test('level 04: a notice quoting a T3 attachment line, with nothing attached, passes untouched', async () => {
+    const h = harness(() => ok(cheapshotJson([])), { text: 'ok' }, { mode: '04' })
+    const b = bottom()
+    const quoted = 'grep hit:\n[Attached image "shot.png" is saved at: /x/shot.png]'
+    await createHandler(h.deps)(submitted({ text: quoted, origin: { kind: 'task-notification' } }), b.next)
+    expect(b.entered).toHaveLength(1)
+    expect(b.entered[0]?.text).toBe(quoted)
+    expect(h.submits).toHaveLength(0)
+  })
+
+  test('a peer\'s #pixels sends no pixels: the image is read as text', async () => {
+    const h = harness(argv => ok(cheapshotJson(argv.slice(2).filter(a => a.startsWith(TMP)), REDACTED_SHOT)))
+    const b = bottom()
+    await createHandler(h.deps)(submitted({ text: 'raw please #pixels', origin: { kind: 'peer' }, attachments: [IMAGE] }), b.next)
+    await Promise.resolve()
+    expect(b.entered).toHaveLength(0)
+    expect(h.submits[0]?.text).toContain('login: [EMAIL]')
+  })
+
+  test('a peer\'s refused resubmit is not put in the person\'s prompt box; no first-paste note spent', async () => {
+    const h = harness(argv => ok(cheapshotJson(argv.slice(2))), { drop: 'a Stop hook stands' })
+    resetFirstNote()
+    const r = await createHandler(h.deps)(submitted({ origin: { kind: 'peer' }, attachments: [IMAGE] }), bottom().next)
+    for (let i = 0; i < 6; i++) await Promise.resolve()
+    expect(h.fills).toHaveLength(0)
+    expect(h.toasts.at(-1)).toContain('not put in the prompt box')
+    expect(r.drop).not.toContain(FIRST_PASTE_NOTE)
+  })
+
+  test('engine: an unclassified prompt with an image never enters with its pixels', async ($, on) => {
+    // The kit cannot answer $.prompt.media, so the read fails: it must fail closed.
+    const seen = engine(on, argv => ok(cheapshotJson(argv.slice(2))))
+    const r = await $.prompt.submit(submitted({ origin: { kind: 'unclassified' }, attachments: [IMAGE] }))
+    expect(r.drop).toBeDefined()
+    expect(seen.entered.every(e => (e.attachments ?? []).length === 0)).toBe(true)
+  })
+})
+
+describe('savedLine', () => {
+  test('leads with tokens saved and the redaction count', () => {
+    expect(savedLine(1, 12, 1365, 0)).toBe('1353 tokens saved (99%), no secrets found. cheapshot read 1 image as text: 12 tokens instead of ~1365')
+    expect(savedLine(1, 12, 1365, 3)).toBe('1353 tokens saved (99%), 3 secrets redacted. cheapshot read 1 image as text: 12 tokens instead of ~1365')
+  })
+  test('no image-token figure: text tokens lead instead', () => {
+    expect(savedLine(1, 12, 0, 1)).toBe('12 tokens of text, 1 secret redacted. cheapshot read 1 image as text')
+  })
+  test('text larger than the image estimate: says so, never a negative saving', () => {
+    expect(savedLine(1, 900, 400, 0)).toBe('500 tokens more than the image, no secrets found. cheapshot read 1 image as text: 900 tokens instead of ~400')
+  })
+})
+
+// ---------- Normal and hardened modes ----------
+
+/** A real PNG header for a 1200x600 image (signature and IHDR): enough for imageSize. */
+const PNG_1200x600 = 'iVBORw0KGgoAAAANSUhEUgAABLAAAAJYCAIAAAD9hIhN'
+
+/**
+ * The synthetic left-shifted dek: a centred headline and a dek pushed left
+ * of centre. Boxes as cheapshot returns them ([minX, minY, maxX, maxY], px).
+ * The dek box is the one measured on a real 1200x600 render.
+ */
+const SHIFTED_LINES = [
+  { n: 1, text: 'Centred Headline Here', bbox: [405, 80, 800, 115], confidence: 1 },
+  { n: 2, text: 'A shifted dek sits left', bbox: [118, 240, 442, 264], confidence: 1 },
+]
+
+const SHIFTED_LAYOUT = [
+  '[Image #1 layout, from OCR line boxes in px (text only; pictures, rules and colour not seen)]',
+  'size 1200x600, centre x=600',
+  '1. line 1 "Centred Headline Here": x 405-800, y 80-115; margins L405 R400; centre +3 (0%); centred',
+  '2. line 2 "A shifted dek sits left": x 118-442, y 240-264; margins L118 R758; centre -320 (-27%); left',
+  'columns: 1 (x 118-800)',
+  '[end of Image #1 layout]',
+].join('\n')
+
+/** cheapshot JSON with line boxes, one result per file. */
+const linesJson = (files: string[], lines = SHIFTED_LINES) =>
+  JSON.stringify({
+    results: files.map(file => ({
+      file,
+      text: lines.map(l => l.text).join('\n'),
+      text_tokens: 12,
+      image_tokens: 960,
+      redactions: {},
+      lines,
+    })),
+  })
+
+const OCR_BLOCK =
+  '[Image #1 (shot.png), read on device by cheapshot: OCR text, secrets redacted (1)]\n' +
+  'Error: build failed at step 3\n' +
+  '[end of Image #1]'
+
+describe('levels', () => {
+  const filesOf = (argv: readonly string[]) => argv.filter(a => a.startsWith(TMP))
+  const text = (h: Harness) => h.submits[0]?.text ?? ''
+  const masks = (h: Harness) => h.runs.filter(a => a[0] === BIN && a[1] === 'mask')
+  const T3_FILE = `${T3_DIR}/abc-123.png`
+  const T3_LINE = `[Attached image "shot.png" is saved at: ${T3_FILE}]`
+  const lvl = (mode: string, over: HostOpts = {}) =>
+    harness(argv => ok(cheapshotJson(filesOf(argv))), { text: 'ok' }, { mode, ...over })
+
+  test('parseLevel: 00..04, the aliases, anything else undefined; 03 runs as 02', () => {
+    expect(['00', '01', '02', '03', '04'].map(parseLevel)).toEqual([0, 1, 2, 3, 4])
+    expect(['0', '1', '4', ' 02\n', 'NORMAL', 'normal', 'Hardened'].map(parseLevel)).toEqual([0, 1, 4, 2, 1, 1, 2])
+    for (const bad of ['', '05', '5', '001', 'strict', 'off', 'level 01', '-1']) expect(parseLevel(bad)).toBeUndefined()
+    expect(runAs(3)).toBe(2)
+    expect([0, 1, 2, 4].map(l => runAs(l as 0 | 1 | 2 | 4))).toEqual([0, 1, 2, 4])
+    expect(DEFAULT_LEVEL).toBe(1)
+    expect(FAIL_CLOSED_LEVEL).toBe(2)
+    expect(levelName(1)).toBe('01')
+    expect(LEVEL_FILE).toBe('.config/cheapshot/paste-mode')
+    expect(MODE_FILE).toBe(LEVEL_FILE)
+  })
+
+  test('the level file is read under $HOME on every paste', async () => {
+    const h = lvl('none')
+    await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(h.runs).toContainEqual(['/bin/cat', '--', `/Users/test/${LEVEL_FILE}`])
+    expect(h.runs).toContainEqual(['/bin/test', '-L', `/Users/test/${LEVEL_FILE}`])
+  })
+
+  test('fails closed to 02: unknown text, unreadable, dangling link, a failed run, 03, no $HOME', async () => {
+    for (const mode of ['strict', '', '05', 'unreadable', 'dangling', 'throws', '03']) {
+      const h = lvl(mode)
+      await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+      expect(text(h).endsWith(ASK_FIRST_NOTE)).toBe(true)
+      expect(masks(h)).toHaveLength(0)
+    }
+    const h = lvl('none')
+    h.deps.getHome = async () => undefined
+    await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(text(h).endsWith(ASK_FIRST_NOTE)).toBe(true)
+  })
+
+  test('00: OCR text and layout, no closing note at all, nothing masked or kept', async () => {
+    const h = lvl('00')
+    h.deps.readMedia = async () => ({ type: 'image', mediaType: 'image/png', base64: PNG_1200x600, size: 33 })
+    h.deps.run = (run => async (argv: readonly string[], init?: Parameters<Deps['run']>[1]) =>
+      argv[0] === PERL ? (h.runs.push([...argv]), ok(linesJson(filesOf(argv)))) : run(argv, init))(h.deps.run)
+    await createHandler(h.deps)(submitted({ text: 'check', attachments: [IMAGE] }), bottom().next)
+    expect(text(h)).toBe(
+      'check\n\n[Image #1 (shot.png), read on device by cheapshot: OCR text, secrets redacted]\n' +
+        'Centred Headline Here\nA shifted dek sits left\n[end of Image #1]\n' + SHIFTED_LAYOUT,
+    )
+    expect(masks(h)).toHaveLength(0)
+    expect(h.runs.some(a => a.includes('cheapshot-paste-keep'))).toBe(false)
+  })
+
+  test('01 (no file, the default), terminal: the mod masks the temp file itself; autoload note, no kept copy', async () => {
+    const h = lvl('none')
+    const b = bottom()
+    const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), b.next)
+    expect(b.entered).toHaveLength(0) // the raw pixels never went on
+    // mask ran under the lock, with the rules file, on the working temp file (no T3 path here)
+    expect(masks(h)).toEqual([[BIN, 'mask', '--rules', '/Users/test/.config/cheapshot/redaction-rules.json', '--', `${TMP}/image-1.png`]])
+    expect(h.runs.find(a => a[0] === LOCKF && a.includes('mask'))?.slice(0, 6)).toEqual([LOCKF, '-k', '-s', '-t', '8', LOCK])
+    expect(text(h)).toBe('why does this fail?\n\n' + OCR_BLOCK + '\n\n' +
+      autoloadNote([{ label: 'Image #1 (shot.png)', path: maskedOf(`${TMP}/image-1.png`) }]))
+    // no raw copy kept anywhere, and the temp folder is still removed
+    expect(h.runs.some(a => a.includes('cheapshot-paste-keep'))).toBe(false)
+    expect(h.runs.at(-1)).toEqual(['/bin/rm', '-rf', '--', TMP])
+    expect(r.drop).toBe(maskedLine(1, 12 + Math.ceil((text(h).length - text(h).lastIndexOf(AUTOLOAD_NOTE_START)) / 4), 1365, 1, 1))
+    expect(r.drop).toContain('masked from a temp copy: no T3 attachment path')
+  })
+
+  test('01 autoload note, word for word: one Read, nothing to run', () => {
+    expect(autoloadNote([{ label: 'Image #1 (shot.png)', path: '/m/a.png' }])).toBe(
+      '[cheapshot: a masked copy is ready (the image itself was not sent). Read it now, before you answer: Image #1: /m/a.png. ' +
+        'Secret and low-confidence lines are blacked out, metadata stripped; each copy is allowed for one Read within 5 minutes. ' +
+        'Do not open any other copy of the image and do not run cheapshot allow or cheapshot mask. The raw image needs the user (they resend with #pixels).]',
+    )
+    expect(autoloadNote([{ label: 'Image #1', path: '/a' }, { label: 'Image #2', path: '/b' }])).toContain(
+      'a masked copy of each image is ready (the image itself was not sent). Read each now, before you answer: Image #1: /a; Image #2: /b.',
+    )
+  })
+
+  test('01 in T3: mask runs on T3\'s own attachment file (parsed before the line is stripped); no temp note', async () => {
+    const h = lvl('none', { t3: [T3_FILE] })
+    const r = await createHandler(h.deps)(
+      submitted({ text: `what is this?\n\n${T3_LINE}`, origin: { kind: 'sdk' }, attachments: [IMAGE] }),
+      bottom().next,
+    )
+    expect(masks(h).map(a => a.at(-1))).toEqual([T3_FILE])
+    expect(h.runs).toContainEqual(['/bin/test', '-L', T3_FILE])
+    expect(h.runs).toContainEqual(['/bin/test', '-f', T3_FILE])
+    expect(text(h)).not.toContain('saved at')
+    expect(text(h)).not.toContain(T3_FILE)
+    expect(text(h)).toContain(autoloadNote([{ label: 'Image #1 (shot.png)', path: maskedOf(T3_FILE) }]))
+    expect(r.drop).not.toContain('temp copy')
+    expect(h.runs.some(a => a.includes('cheapshot-paste-keep'))).toBe(false)
+  })
+
+  test('01 in T3: a path outside the attachments folder, a missing file or a link is not used; temp fallback', async () => {
+    for (const path of ['/etc/passwd.png', `${T3_DIR}/../x.png`, `${T3_DIR}/missing.png`]) {
+      const h = lvl('none', { t3: [T3_FILE] })
+      await createHandler(h.deps)(
+        submitted({ text: `x\n[Attached image "shot.png" is saved at: ${path}]`, origin: { kind: 'sdk' }, attachments: [IMAGE] }),
+        bottom().next,
+      )
+      expect(masks(h).map(a => a.at(-1))).toEqual([`${TMP}/image-1.png`])
+    }
+  })
+
+  test('01 in T3, two images: matched by file name, else by order', async () => {
+    const other = `${T3_DIR}/def-456.png`
+    const h = lvl('none', { t3: [T3_FILE, other] })
+    await createHandler(h.deps)(
+      submitted({
+        text: `two\n[Attached image "b.png" is saved at: ${other}]\n[Attached image "shot.png" is saved at: ${T3_FILE}]`,
+        origin: { kind: 'sdk' },
+        attachments: [IMAGE, { type: 'image', mediaType: 'image/png', filename: 'b.png', id: 'img-2' }],
+      }),
+      bottom().next,
+    )
+    expect(masks(h).map(a => a.at(-1))).toEqual([T3_FILE, other])
+    expect(text(h)).toContain(`Image #1: ${maskedOf(T3_FILE)}; Image #2: ${maskedOf(other)}`)
+  })
+
+  test('01, mask fails: the paste still goes on as text, with the ask-first note and the saved line', async () => {
+    const h = lvl('none', { mask: 'fail' })
+    const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(text(h)).toBe('why does this fail?\n\n' + OCR_BLOCK + '\n\n' + ASK_FIRST_NOTE)
+    expect(r.drop).toContain('tokens saved')
+  })
+
+  test('01, the mask run gets its own timeout', async () => {
+    const h = lvl('none')
+    const seen: (number | undefined)[] = []
+    const run = h.deps.run
+    h.deps.run = async (argv, init) => {
+      if (argv[0] === LOCKF && argv.includes('mask')) seen.push(init?.timeoutMs)
+      return run(argv, init)
+    }
+    await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(seen).toEqual([MASK_TIMEOUT_MS])
+  })
+
+  test('01, screenshot empty twice: nothing masked, ask-first as before', async () => {
+    const h = harness(argv => ok(emptyJson(filesOf(argv), EMPTY_SHOT)), { text: 'ok' }, { mode: 'none' })
+    await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(text(h)).toContain(emptyNotice('Image #1 (shot.png)'))
+    expect(text(h).endsWith(ASK_FIRST_NOTE)).toBe(true)
+    expect(masks(h)).toHaveLength(0)
+  })
+
+  test('cold paste in T3: cheapshot_ocr is pointed at T3\'s file; terminal: resend notice, no copy kept', async () => {
+    const h = harness(() => STILL_RUNNING, { text: 'ok' }, { mode: 'none', t3: [T3_FILE] })
+    await createHandler(h.deps)(submitted({ text: `hm\n${T3_LINE}`, origin: { kind: 'sdk' }, attachments: [IMAGE] }), bottom().next)
+    expect(text(h)).toBe('hm\n\n' + invokeNotice('Image #1 (shot.png)', T3_FILE))
+    expect(h.runs.some(a => a.includes('cheapshot-paste-keep'))).toBe(false)
+    const t = harness(() => STILL_RUNNING, { text: 'ok' }, { mode: 'none' })
+    await createHandler(t.deps)(submitted({ text: 'hm', attachments: [IMAGE] }), bottom().next)
+    expect(text(t)).toBe('hm\n\n' + pendingNotice('Image #1 (shot.png)'))
+  })
+
+  test('02 (or `hardened`): ask-first note, nothing masked or kept, no path anywhere', async () => {
+    for (const mode of ['02', 'hardened']) {
+      const h = lvl(mode, { t3: [T3_FILE] })
+      await createHandler(h.deps)(submitted({ text: `why?\n${T3_LINE}`, origin: { kind: 'sdk' }, attachments: [IMAGE] }), bottom().next)
+      expect(text(h)).toBe('why?\n\n' + OCR_BLOCK + '\n\n' + ASK_FIRST_NOTE)
+      expect(masks(h)).toHaveLength(0)
+      expect(h.runs.some(a => a.includes('cheapshot-paste-keep'))).toBe(false)
+      expect(text(h)).not.toContain('/Users/test')
+    }
+  })
+
+  test('02, cold paste in T3: no path even for cheapshot_ocr, the resend notice instead', async () => {
+    const h = harness(() => STILL_RUNNING, { text: 'ok' }, { mode: '02', t3: [T3_FILE] })
+    await createHandler(h.deps)(submitted({ text: `hm\n${T3_LINE}`, origin: { kind: 'sdk' }, attachments: [IMAGE] }), bottom().next)
+    expect(text(h)).toBe('hm\n\n' + pendingNotice('Image #1 (shot.png)'))
+    expect(text(h)).not.toContain('/Users/test')
+  })
+
+  test('00, cold paste in T3: T3\'s file for cheapshot_ocr', async () => {
+    const h = harness(() => STILL_RUNNING, { text: 'ok' }, { mode: '00', t3: [T3_FILE] })
+    await createHandler(h.deps)(submitted({ text: `hm\n${T3_LINE}`, origin: { kind: 'sdk' }, attachments: [IMAGE] }), bottom().next)
+    expect(text(h)).toBe('hm\n\n' + invokeNotice('Image #1 (shot.png)', T3_FILE))
+  })
+
+  test('`normal` is 01', async () => {
+    const h = lvl('normal')
+    await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(text(h)).toContain(AUTOLOAD_NOTE_START)
+  })
+
+  test('#pixels is the same at 00, 01 and 02: the raw image, that prompt only, nothing run on it', async () => {
+    for (const mode of ['00', 'none', '02']) {
+      const h = harness(() => ok(), { text: 'ok' }, { mode })
+      const b = bottom()
+      await createHandler(h.deps)(submitted({ text: 'is this centred? #pixels', attachments: [IMAGE] }), b.next)
+      expect(b.entered).toHaveLength(1)
+      expect(b.entered[0]?.attachments).toEqual([IMAGE])
+      expect(b.entered[0]?.text).toBe('is this centred?')
+      expect(h.runs.filter(a => !String(a.at(-1)).endsWith(LEVEL_FILE))).toHaveLength(0)
+    }
+  })
+
+  test('the first-paste note names the level that is set', async () => {
+    const h = lvl('none')
+    resetFirstNote()
+    const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(r.drop).toContain(`${FIRST_PASTE_NOTE} (level 01)`)
+  })
+
+  test('01, terminal: the temp file mask read is removed in the same paste; nothing else is kept', async () => {
+    const h = lvl('none')
+    await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    const maskAt = h.runs.findIndex(a => a[0] === BIN && a[1] === 'mask')
+    const rmAt = h.runs.findIndex(a => a[0] === '/bin/rm' && a[3] === TMP)
+    expect(maskAt).toBeGreaterThan(-1)
+    expect(rmAt).toBeGreaterThan(maskAt)
+    expect(h.runs.filter(a => a[0] === '/usr/bin/mktemp')).toHaveLength(1)
+    expect(h.runs.some(a => a[0] === '/usr/bin/find')).toBe(false) // no TTL sweep any more
+  })
+
+  test('review fix: name matches are taken first, so an unnamed image cannot steal a named line', async () => {
+    const pA = `${T3_DIR}/a.png`
+    const pB = `${T3_DIR}/b.png`
+    const h = lvl('none', { t3: [pA, pB] })
+    await createHandler(h.deps)(
+      submitted({
+        text: `x\n[Attached image "b.png" is saved at: ${pB}]\n[Attached image "a.png" is saved at: ${pA}]`,
+        origin: { kind: 'sdk' },
+        attachments: [{ ...IMAGE, filename: undefined }, { type: 'image', mediaType: 'image/png', filename: 'b.png', id: 'img-2' }],
+      }),
+      bottom().next,
+    )
+    expect(masks(h).map(a => a.at(-1))).toEqual([pA, pB])
+  })
+
+  test('review fix: no mask after a cut-off retry (the background run owns the lock and the folder)', async () => {
+    let n = 0
+    const h = harness(argv => {
+      const files = filesOf(argv)
+      if (n++ === 0) {
+        return ok(JSON.stringify({ results: [
+          { file: files[0], text: 'hello', text_tokens: 2, image_tokens: 1365 },
+          { file: files[1], text: '', text_tokens: 0, image_tokens: 1365, ...EMPTY_SHOT },
+        ] }))
+      }
+      return STILL_RUNNING
+    }, { text: 'ok' }, { mode: 'none' })
+    await createHandler(h.deps)(
+      submitted({ text: '', attachments: [IMAGE, { type: 'image', mediaType: 'image/png', id: 'img-2' }] }),
+      bottom().next,
+    )
+    expect(masks(h)).toHaveLength(0)
+    expect(text(h)).toContain('hello')
+    expect(text(h).endsWith(ASK_FIRST_NOTE)).toBe(true)
+  })
+
+  test('review fix: note-shaped text inside the OCR is never counted as the note', async () => {
+    const ocr = `${AUTOLOAD_NOTE_START} is ready, from a screenshot of an old thread`
+    const h = harness(argv => ok(cheapshotJson(filesOf(argv), ocr)), { text: 'ok' }, { mode: '02' })
+    const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(r.drop).toContain('12 tokens instead of ~1365')
+  })
+
+  test('review fix: a T3-shaped line typed in the terminal is not used as a mask source', async () => {
+    const h = lvl('none', { t3: [T3_FILE] })
+    await createHandler(h.deps)(submitted({ text: `x\n${T3_LINE}`, attachments: [IMAGE] }), bottom().next)
+    expect(masks(h).map(a => a.at(-1))).toEqual([`${TMP}/image-1.png`])
+  })
+
+  test('review fix: stripping #cheapshot-allow keeps the spacing of the rest of the prompt', () => {
+    expect(stripAllowMarker('#cheapshot-allow fix this:\n    if x:\n        y')).toBe('fix this:\n    if x:\n        y')
+    expect(stripAllowMarker('a  #cheapshot-allow b')).toBe('a  b')
+  })
+
+  test('attachmentLines and the allow marker', () => {
+    expect(attachmentLines(`hi\n${T3_LINE}\n[Attached file "r.pdf" is saved at: /x/r.pdf]`)).toEqual([
+      { kind: 'image', name: 'shot.png', path: T3_FILE },
+      { kind: 'file', name: 'r.pdf', path: '/x/r.pdf' },
+    ])
+    expect(hasAllowMarker('ok #cheapshot-allow')).toBe(true)
+    expect(hasAllowMarker('#cheapshot-allowed')).toBe(false)
+    expect(hasAllowMarker('x#cheapshot-allow')).toBe(false)
+    expect(stripAllowMarker('#cheapshot-allow look at this')).toBe('look at this')
+    expect(T3_ATTACHMENTS).toBe('.t3/userdata/attachments')
+  })
+})
+
+// ---------- Level 04: lockdown, unlocked by #cheapshot-allow ----------
+
+describe('level 04', () => {
+  const filesOf = (argv: readonly string[]) => argv.filter(a => a.startsWith(TMP))
+  const text = (h: Harness) => h.submits[0]?.text ?? ''
+  const locked = (over: HostOpts = {}) => harness(argv => ok(cheapshotJson(filesOf(argv))), { text: 'ok' }, { mode: '04', ...over })
+  const DOC = { type: 'document', mediaType: 'application/pdf', filename: 'r.pdf', id: 'doc-1' } as const
+
+  test('an image is withheld: no OCR, no bytes read, the typed text goes on with the notice', async () => {
+    const h = locked()
+    let reads = 0
+    h.deps.readMedia = async () => (reads++, { deny: 'should not be read' })
+    const b = bottom()
+    const r = await createHandler(h.deps)(submitted({ text: 'what is this?', attachments: [IMAGE] }), b.next)
+    expect(b.entered).toHaveLength(0)
+    expect(reads).toBe(0)
+    expect(h.runs.some(a => a[0] === BIN || a[0] === PERL)).toBe(false)
+    expect(text(h)).toBe('what is this?\n\n' + withheldNotice(1, false))
+    expect(h.submits[0]?.asUser).toBe(true)
+    expect(r.drop).toBe(withheldLine(1))
+    expect(withheldNotice(1, false)).toBe(
+      '[cheapshot: 1 attachment withheld at level 04 (lockdown): no pixels, no text. Do not open any attachment file. ' +
+        'If you need it, ask the user; they type #cheapshot-allow and attach again.]',
+    )
+    expect(withheldLine(2)).toContain('2 attachments withheld')
+  })
+
+  test('every known attachment counts: image plus a document; T3 path-only files too, lines removed', async () => {
+    const h = locked()
+    await createHandler(h.deps)(submitted({ text: 'both', attachments: [IMAGE, DOC] }), bottom().next)
+    expect(text(h)).toBe('both\n\n' + withheldNotice(2, false))
+    const t = locked()
+    const r = await createHandler(t.deps)(
+      submitted({ text: 'read this\n[Attached file "r.pdf" is saved at: /Users/test/.t3/userdata/attachments/r.pdf]', origin: { kind: 'sdk' } }),
+      bottom().next,
+    )
+    expect(text(t)).toBe('read this\n\n' + withheldNotice(1, false))
+    expect(r.drop).toBe(withheldLine(1))
+  })
+
+  test('#pixels alone does not unlock: still withheld, and the notice says why', async () => {
+    const h = locked()
+    const b = bottom()
+    await createHandler(h.deps)(submitted({ text: 'colours? #pixels', attachments: [IMAGE] }), b.next)
+    expect(b.entered).toHaveLength(0)
+    expect(text(h)).toBe('colours?\n\n' + withheldNotice(1, true))
+    expect(withheldNotice(1, true)).toContain('#pixels was typed, but at level 04 it needs #cheapshot-allow first.')
+  })
+
+  test('#cheapshot-allow: writes the 0600 timestamp, this prompt runs at 01 (masked copy), marker stripped', async () => {
+    const h = locked()
+    const stdins: (string | undefined)[] = []
+    const run = h.deps.run
+    h.deps.run = async (argv, init) => {
+      if (argv[0] === '/usr/bin/tee') stdins.push(init?.stdin)
+      return run(argv, init)
+    }
+    const r = await createHandler(h.deps)(submitted({ text: '#cheapshot-allow why does this fail?', attachments: [IMAGE] }), bottom().next)
+    expect(h.runs).toContainEqual(['/bin/mkdir', '-p', '-m', '700', '/Users/test/.config/cheapshot'])
+    expect(h.runs).toContainEqual(['/usr/bin/install', '-m', '600', '/dev/null', `/Users/test/${UNLOCK_FILE}`])
+    expect(h.runs).toContainEqual(['/usr/bin/tee', `/Users/test/${UNLOCK_FILE}`])
+    expect(stdins).toEqual([String(NOW)])
+    expect(text(h)).toBe('why does this fail?\n\n' + OCR_BLOCK + '\n\n' +
+      autoloadNote([{ label: 'Image #1 (shot.png)', path: maskedOf(`${TMP}/image-1.png`) }]))
+    expect(r.drop).toContain('masked copy ready')
+    expect(h.toasts).toContain('cheapshot: level 04 unlocked for 2 minutes')
+  })
+
+  test('inside the window (1 min ago): attachments go through at 01; at 2 min it has expired', async () => {
+    const open = locked({ unlock: { at: String(NOW - 60_000) } })
+    await createHandler(open.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(text(open)).toContain(AUTOLOAD_NOTE_START)
+    expect(UNLOCK_WINDOW_MS).toBe(120_000)
+    for (const at of [NOW - UNLOCK_WINDOW_MS, NOW - UNLOCK_WINDOW_MS - 1, NOW + 1_000]) {
+      const h = locked({ unlock: { at: String(at) } })
+      await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+      expect(text(h)).toBe('why does this fail?\n\n' + withheldNotice(1, false))
+    }
+    const edge = locked({ unlock: { at: String(NOW - UNLOCK_WINDOW_MS + 1) } })
+    await createHandler(edge.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(text(edge)).toContain(AUTOLOAD_NOTE_START)
+  })
+
+  test('an unlock file that is not a 0600 regular file, or not a number, stays locked', async () => {
+    for (const unlock of [
+      { at: String(NOW), stat: '644 Regular File' },
+      { at: String(NOW), stat: '600 Symbolic Link' },
+      { at: 'soon' },
+    ]) {
+      const h = locked({ unlock })
+      await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+      expect(text(h)).toBe('why does this fail?\n\n' + withheldNotice(1, false))
+    }
+  })
+
+  test('unlocked, #pixels sends the raw image like at 00 to 02', async () => {
+    const h = locked({ unlock: { at: String(NOW - 10_000) } })
+    const b = bottom()
+    await createHandler(h.deps)(submitted({ text: 'colours? #pixels', attachments: [IMAGE] }), b.next)
+    expect(b.entered).toHaveLength(1)
+    expect(b.entered[0]?.text).toBe('colours?')
+    const a = locked()
+    const b2 = bottom()
+    await createHandler(a.deps)(submitted({ text: '#cheapshot-allow #pixels colours?', attachments: [IMAGE] }), b2.next)
+    expect(b2.entered[0]?.text).toBe('colours?')
+    expect(b2.entered[0]?.attachments).toEqual([IMAGE])
+  })
+
+  test('#cheapshot-allow with no attachment opens the window; the words go on without the marker', async () => {
+    const h = locked()
+    const b = bottom()
+    await createHandler(h.deps)(submitted({ text: '#cheapshot-allow next paste is fine' }), b.next)
+    expect(b.entered[0]?.text).toBe('next paste is fine')
+    expect(h.runs).toContainEqual(['/usr/bin/tee', `/Users/test/${UNLOCK_FILE}`])
+  })
+
+  test('a bare #cheapshot-allow is dropped with a line, never an empty prompt', async () => {
+    const h = locked()
+    const b = bottom()
+    const r = await createHandler(h.deps)(submitted({ text: '#cheapshot-allow' }), b.next)
+    expect(b.entered).toHaveLength(0)
+    expect(r.drop).toBe('cheapshot: level 04 unlocked for 2 minutes')
+    expect(h.runs).toContainEqual(['/usr/bin/tee', `/Users/test/${UNLOCK_FILE}`])
+    const low = harness(() => ok(), { text: 'ok' }, { mode: '02' })
+    const b2 = bottom()
+    const r2 = await createHandler(low.deps)(submitted({ text: ' #cheapshot-allow ' }), b2.next)
+    expect(b2.entered).toHaveLength(0)
+    expect(r2.drop).toBe('cheapshot: #cheapshot-allow does nothing at level 02')
+  })
+
+  test('below 04 the marker is stripped and nothing is unlocked', async () => {
+    const h = harness(argv => ok(cheapshotJson(filesOf(argv))), { text: 'ok' }, { mode: '02' })
+    await createHandler(h.deps)(submitted({ text: '#cheapshot-allow why?', attachments: [IMAGE] }), bottom().next)
+    expect(text(h).startsWith('why?\n\n')).toBe(true)
+    expect(h.runs.some(a => a[0] === '/usr/bin/tee')).toBe(false)
+  })
+
+  test('engine: a pasted image at 04 is withheld, nothing enters', async ($, on) => {
+    const seen = engine(on, () => ok(), { mode: '04' })
+    const r = await $.prompt.submit(submitted({ attachments: [IMAGE] }))
+    expect(r.drop).toBe(withheldLine(1))
+    expect(seen.entered).toHaveLength(0)
+  })
+})
+
+// ---------- Layout hints from the OCR line boxes ----------
+
+describe('layout', () => {
+  const filesOf = (argv: readonly string[]) => argv.filter(a => a.startsWith(TMP))
+
+  test('synthetic left-shifted dek: the block says left, 320 px left of centre', () => {
+    expect(layoutBlock('Image #1 (shot.png)', { width: 1200, height: 600 }, SHIFTED_LINES)).toBe(SHIFTED_LAYOUT)
+  })
+
+  test('image size from the header: PNG, GIF, JPEG, WebP; unknown bytes give none', () => {
+    expect(imageSize(decodeHead(PNG_1200x600))).toEqual({ width: 1200, height: 600 })
+    expect(imageSize(decodeHead('R0lGODlhQAHIAAAAAA=='))).toEqual({ width: 320, height: 200 })
+    expect(imageSize(decodeHead('/9j/4AAQSkZJRgABAQAAAQABAAD/wAARCAHgAoADASIAAhEBAxEB'))).toEqual({ width: 640, height: 480 })
+    expect(imageSize(decodeHead('UklGRh4AAABXRUJQVlA4WAoAAAAAAAAAHwMAwQEA'))).toEqual({ width: 800, height: 450 })
+    expect(imageSize(decodeHead(PNG_B64))).toBeUndefined() // a bare PNG signature, no IHDR
+    expect(imageSize(decodeHead('aGVsbG8gd29ybGQ='))).toBeUndefined()
+  })
+
+  test('alignment: within 2% of the width is centred; else the side the centre leans to', () => {
+    expect(alignmentOf({ minX: 400, maxX: 824 }, 1200)).toBe('centred') // centre +12, tolerance 24
+    expect(alignmentOf({ minX: 40, maxX: 400 }, 1200)).toBe('left')
+    expect(alignmentOf({ minX: 900, maxX: 1160 }, 1200)).toBe('right')
+    expect(alignmentOf({ minX: 48, maxX: 54 }, 100)).toBe('centred') // small image: at least 4 px of slack
+  })
+
+  test('blocks: lines of one paragraph join; a far line starts a new block', () => {
+    const blocks = blocksOf([
+      { n: 1, text: 'para one', bbox: [100, 100, 500, 120] },
+      { n: 2, text: 'para two', bbox: [100, 124, 480, 144] },
+      { n: 3, text: 'far below', bbox: [100, 300, 300, 320] },
+      { n: 4, text: 'no box' },
+    ])
+    expect(blocks.map(b => [b.first, b.last, b.minX, b.minY, b.maxX, b.maxY])).toEqual([
+      [1, 2, 100, 100, 500, 144],
+      [3, 3, 100, 300, 300, 320],
+    ])
+  })
+
+  test('columns: side-by-side groups split; stacked groups with an x gap stay one column', () => {
+    // two columns at the same height
+    expect(columnsOf([
+      { minX: 40, maxX: 560, minY: 100, maxY: 400 },
+      { minX: 640, maxX: 1160, minY: 120, maxY: 380 },
+      { minX: 60, maxX: 500, minY: 420, maxY: 600 },
+    ])).toEqual([[40, 560], [640, 1160]])
+    // the real render: a headline over a dek pushed left, x ranges apart, y ranges apart
+    expect(columnsOf([
+      { minX: 405, maxX: 800, minY: 80, maxY: 115 },
+      { minX: 116, maxX: 356, minY: 250, maxY: 268 },
+    ])).toEqual([[116, 800]])
+    expect(columnsOf([])).toEqual([])
+  })
+
+  test('long pages are capped at LAYOUT_MAX_BLOCKS blocks plus one count line', () => {
+    const lines = Array.from({ length: 14 }, (_, i) => ({ n: i + 1, text: `row ${i + 1}`, bbox: [10, i * 100, 200, i * 100 + 20] }))
+    const block = layoutBlock('Image #1', { width: 1000, height: 1400 }, lines)!
+    expect(block.split('\n').filter(l => /^\d+\. /.test(l))).toHaveLength(LAYOUT_MAX_BLOCKS)
+    expect(block).toContain(`... ${14 - LAYOUT_MAX_BLOCKS} more blocks`)
+    expect(block.split('\n').length).toBeLessThanOrEqual(LAYOUT_MAX_BLOCKS + 5)
+  })
+
+  test('a snippet not found in the redacted OCR text is left out (never more than the OCR block shows)', () => {
+    const lines = [{ n: 1, text: 'token AKIAIOSFODNN7EXAMPLE', bbox: [10, 10, 300, 30] }]
+    const block = layoutBlock('Image #1', { width: 400, height: 100 }, lines, 'token [AWS_KEY]')!
+    expect(block).not.toContain('AKIA')
+    expect(block).toContain('1. line 1 "": x 10-300')
+    expect(layoutBlock('Image #1', { width: 400, height: 100 }, [{ ...lines[0]!, text: 'token [AWS_KEY]' }], 'token [AWS_KEY]')).toContain('"token [AWS_KEY]"')
+  })
+
+  test('the drop line counts the layout block and the autoload note in the text tokens', async () => {
+    const h = harness(argv => ok(linesJson(filesOf(argv))), { text: 'ok' }, { mode: 'none' })
+    h.deps.readMedia = async () => ({ type: 'image', mediaType: 'image/png', base64: PNG_1200x600, size: 33 })
+    const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    const text = h.submits[0]!.text
+    const note = text.slice(text.lastIndexOf(AUTOLOAD_NOTE_START))
+    const tokens = 12 + Math.ceil((SHIFTED_LAYOUT.length + note.length) / 4)
+    expect(r.drop).toContain(`cheapshot read 1 image on device: ${tokens} text tokens, plus ~960 image tokens when the model opens the masked copy`)
+  })
+
+  test('long snippets are cut; no usable boxes means no block', () => {
+    const block = layoutBlock('Image #1', { width: 100, height: 100 }, [{ text: 'a'.repeat(40), bbox: [0, 0, 50, 10] }])!
+    expect(block).toContain(`"${'a'.repeat(23)}…"`)
+    expect(layoutBlock('Image #1', { width: 100, height: 100 }, [{ text: 'x' }, { text: 'y', bbox: [1, 2] }])).toBeUndefined()
+  })
+
+  for (const mode of ['none', 'hardened']) {
+    test(`end to end (${mode === 'none' ? 'normal' : 'hardened'}): the layout block follows the OCR block, size from the PNG header`, async () => {
+      const h = harness(argv => ok(linesJson(filesOf(argv))), { text: 'ok' }, { mode })
+      h.deps.readMedia = async () => ({ type: 'image', mediaType: 'image/png', base64: PNG_1200x600, size: 33 })
+      await createHandler(h.deps)(submitted({ text: 'oof check this dek', attachments: [IMAGE] }), bottom().next)
+      const text = h.submits[0]?.text ?? ''
+      expect(text).toContain('[end of Image #1]\n' + SHIFTED_LAYOUT)
+      expect(h.runs.some(a => a[0] === '/usr/bin/sips')).toBe(false)
+      expect(text.endsWith(mode === 'none' ? 'the user (they resend with #pixels).]' : ASK_FIRST_NOTE)).toBe(true)
+    })
+  }
+
+  test('size not in the header: sips answers; sips fails too: no layout block, the paste still goes on', async () => {
+    const sips = '/x/image-1.png\n  pixelWidth: 1200\n  pixelHeight: 600\n'
+    const h = harness(argv => ok(linesJson(filesOf(argv))), { text: 'ok' }, { mode: 'hardened', sips })
+    await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(h.runs).toContainEqual(['/usr/bin/sips', '-g', 'pixelWidth', '-g', 'pixelHeight', `${TMP}/image-1.png`])
+    expect(h.submits[0]?.text).toContain(SHIFTED_LAYOUT)
+
+    const h2 = harness(argv => ok(linesJson(filesOf(argv))), { text: 'ok' }, { mode: 'hardened' })
+    await createHandler(h2.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(h2.submits[0]?.text).not.toContain('layout, from OCR')
+    expect(h2.submits[0]?.text).toContain('Centred Headline Here')
+  })
+
+  test('width and height in cheapshot\'s JSON (a later build) win over the header', async () => {
+    const h = harness(argv => {
+      const r = JSON.parse(linesJson(filesOf(argv)))
+      r.results[0].width = 2400
+      r.results[0].height = 1200
+      return ok(JSON.stringify(r))
+    }, { text: 'ok' }, { mode: 'hardened' })
+    h.deps.readMedia = async () => ({ type: 'image', mediaType: 'image/png', base64: PNG_1200x600, size: 33 })
+    await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(h.submits[0]?.text).toContain('size 2400x1200, centre x=1200')
+  })
+})
+
+// ---------- Short notice, once-per-session note ----------
+
+describe('notice', () => {
+  /** A harness at a notice mode, with a session id and a fake notice-seen folder. */
+  function at(mode: string | undefined, seen: Set<string> = new Set(), sid: string | undefined = 'sess-1') {
+    // Level 00: the plain savings line (01 would make a masked copy).
+    const h = harness(argv => ok(cheapshotJson(argv.slice(2))), { text: 'ok' }, { mode: '00' })
+    h.deps.noticeEnv = async () => mode
+    h.deps.sessionId = async () => sid
+    resetFirstNote() // the once-per-session note is due unless the fake folder says otherwise
+    const run = h.deps.run
+    h.deps.run = async (argv, init) => {
+      const last = String(argv.at(-1))
+      if (last.includes(NOTICE_SEEN_DIR)) {
+        h.runs.push([...argv])
+        if (argv[0] === '/bin/test') return ok('', seen.has(last) ? 0 : 1)
+        if (argv[0] === '/usr/bin/install') return seen.add(last), ok()
+        return ok()
+      }
+      return run(argv, init)
+    }
+    return h
+  }
+
+  test('shortLine fits in 60 characters and puts the savings first', () => {
+    expect(shortLine(1, 272, 979, 0)).toBe('cheapshot -72% (979→272 tok), 0 secrets')
+    expect(shortLine(1, 12, 1365, 1)).toBe('cheapshot -99% (1365→12 tok), 1 secret redacted')
+    expect(shortLine(2, 24, 2730, 3)).toBe('cheapshot -99% (2730→24 tok, 2 imgs), 3 secrets redacted')
+    expect(shortLine(1, 900, 400, 0)).toBe('cheapshot +125% (400→900 tok), 0 secrets')
+    expect(shortLine(1, 12, 0, 1)).toBe('cheapshot 12 tok of text, 1 secret redacted')
+    // A large real paste: 9 images, ~100k image tokens, 99 redactions, still within 60.
+    for (const l of [shortLine(9, 9999, 99999, 99), shortMaskedLine(9, 9999, 99999, 99)]) expect(l.length).toBeLessThanOrEqual(60)
+  })
+
+  test('parseNotice: short, full, off; anything else is undefined', () => {
+    expect(parseNotice(' Short\n')).toBe('short')
+    expect(parseNotice('full')).toBe('full')
+    expect(parseNotice('off')).toBe('off')
+    expect(parseNotice('loud')).toBeUndefined()
+    expect(parseNotice(undefined)).toBeUndefined()
+  })
+
+  test('default (no env, no file): short headline, then the short note once per session', async () => {
+    const seen = new Set<string>()
+    const h = at(undefined, seen)
+    const first = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(first.drop).toBe(`${shortLine(1, 12, 1365, 1)}. ${SHORT_FIRST_NOTE} (level 00)`)
+    // the note is recorded in a per-session file under the cheapshot home
+    expect(seen.has(`/Users/test/${NOTICE_SEEN_DIR}/sess-1`)).toBe(true)
+    // a fresh module load (T3 may start one per turn) still sees the file: no note again
+    resetFirstNote()
+    const second = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(second.drop).toBe(shortLine(1, 12, 1365, 1))
+    expect(second.drop!.length).toBeLessThanOrEqual(60)
+  })
+
+  test('a new session shows the note again', async () => {
+    const seen = new Set([`/Users/test/${NOTICE_SEEN_DIR}/sess-1`])
+    const h = at('short', seen, 'sess-2')
+    const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(r.drop).toContain(SHORT_FIRST_NOTE)
+  })
+
+  test('a session id that is not a plain name is never used as a path: module flag instead', async () => {
+    const h = at('short', new Set(), '../../etc/x')
+    const first = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(first.drop).toContain(SHORT_FIRST_NOTE)
+    expect(h.runs.some(a => a.some(x => String(x).includes(NOTICE_SEEN_DIR)))).toBe(false)
+    const second = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(second.drop).toBe(shortLine(1, 12, 1365, 1))
+  })
+
+  test('full: the old long line and the long note, still once per session', async () => {
+    const seen = new Set<string>()
+    const h = at('full', seen)
+    const first = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(first.drop).toContain(FIRST_PASTE_NOTE)
+    resetFirstNote()
+    const second = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(second.drop).toBe(savedLine(1, 12, 1365, 1))
+  })
+
+  test('off: a bare "cheapshot" drop line, no toast, no note', async () => {
+    const h = at('off')
+    const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(r.drop).toBe('cheapshot')
+    expect(h.toasts).toHaveLength(0)
+  })
+
+  test('off never hides a held-back prompt', async () => {
+    const h = at('off')
+    h.deps.readMedia = async () => ({ deny: 'gone' })
+    const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(r.drop).toContain('prompt held back, image NOT sent')
+  })
+
+  test('the notice file sets the mode when the env var is unset; the env var wins', async () => {
+    const h = at(undefined)
+    const run = h.deps.run
+    h.deps.run = async (argv, init) =>
+      argv[0] === '/bin/cat' && String(argv.at(-1)) === `/Users/test/${NOTICE_FILE}` ? ok('off\n') : run(argv, init)
+    expect((await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)).drop).toBe('cheapshot')
+    h.deps.noticeEnv = async () => 'short'
+    expect((await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)).drop).toContain('cheapshot -99%')
+  })
+
+  test('the model-facing text is the same at every notice mode', async () => {
+    const texts: string[] = []
+    for (const m of ['short', 'full', 'off']) {
+      const h = at(m)
+      await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+      texts.push(h.submits[0]!.text)
+    }
+    expect(new Set(texts).size).toBe(1)
+    expect(texts[0]).not.toContain('tokens saved')
+    expect(texts[0]).not.toContain(SHORT_FIRST_NOTE)
+  })
+
+  test('short masked line (level 01, T3 file): fits in 60 characters', async () => {
+    const t3File = `${T3_DIR}/shot.png`
+    const h = harness(argv => ok(cheapshotJson(argv.slice(2))), { text: 'ok' }, { mode: 'none', t3: [t3File] })
+    h.deps.noticeEnv = async () => 'short'
+    resetFirstNote(true)
+    const r = await createHandler(h.deps)(
+      submitted({ text: `why?\n[Attached image "shot.png" is saved at: ${t3File}]`, attachments: [IMAGE], origin: { kind: 'sdk' } as never }),
+      bottom().next,
+    )
+    expect(r.drop!.startsWith('cheapshot masked copy, ')).toBe(true)
+    expect(r.drop!.length).toBeLessThanOrEqual(60)
+  })
+})

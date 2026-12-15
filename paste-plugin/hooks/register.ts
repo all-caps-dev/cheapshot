@@ -1,0 +1,84 @@
+// TypeScript. cheapshot-paste: pasted images reach the model as cheapshot's
+// on-device OCR text instead of pixels. The logic is in ./core; this file
+// wires the engine's `$` into it.
+
+import type { Register } from 'claude-code'
+
+import { attachmentLines, createHandler, hasNoBox, heldBack, isPersonOrigin, notSentText, warmIfStale } from './core'
+
+export const register: Register = on => {
+  // Warm macOS Vision at session start so the first paste does not hit the
+  // ~13 s cold start. Started and not awaited: session start never waits on
+  // it, and warmUp never rejects, so it cannot fail the session.
+  on('session.start', ($, e, next) => {
+    // Through warmIfStale so the first prompt does not start a second run.
+    warmIfStale({
+      run: (argv, init) => $.process.run(argv, init),
+      getHome: () => $.env.get('HOME'),
+    }, false)
+    return next(e)
+  })
+
+  // A fresh handler per hook call: `$` belongs to the call that received it,
+  // and `$.prompt.media` only answers while that submission is in flight.
+  on('prompt.submit', ($, e, next) => {
+    // Keep Vision warm while the session is active: at most one blank-image
+    // run every 5 min, started and not awaited, on prompts without images.
+    warmIfStale(
+      { run: (argv, init) => $.process.run(argv, init), getHome: () => $.env.get('HOME') },
+      (e.attachments ?? []).some(a => a.type === 'image'),
+    )
+    return createHandler({
+      readMedia: args => $.prompt.media(args),
+      run: (argv, init) => $.process.run(argv, init),
+      // validate needs a literal name on $.env.get
+      getHome: () => $.env.get('HOME'),
+      // short|full|off for the success line; unset reads ~/.config/cheapshot/notice.
+      noticeEnv: () => $.env.get('CHEAPSHOT_NOTICE'),
+      // Keys the once-per-session first-paste note.
+      sessionId: () => $.session.id(),
+      toast: text => $.ui.toast(text),
+      // Terminal: a line under the prompt while cheapshot reads. T3 Code
+      // (an SDK host) attaches no surface and draws none of it (README).
+      status: text => $.ui.status(text),
+      // The engine refuses $.prompt.submit made inside a prompt.submit hook
+      // ("it would wait on the turn this hook is holding"), so the resubmit
+      // runs from a timer, after this hook has returned its drop.
+      submit: args =>
+        new Promise((resolve, reject) => {
+          $.clock.after(0, () => {
+            $.prompt.submit(args).then(resolve, reject)
+          })
+        }),
+      // The prompt box goes only to a module that calls $.prompt.read: read
+      // it, then put the text after whatever the person has typed since.
+      fill: async text => {
+        const box = await $.prompt.read()
+        return $.prompt.fill({ text: box.text === '' ? text : `\n\n${text}`, mode: 'append' })
+      },
+    })(e, next)
+  },
+    // If the hook threw or ran out of budget before deciding, a prompt with
+    // images is held back, never sent as pixels; any other prompt goes on.
+    // next(e) replays the earlier answer if the hook had already called it.
+  ).catch(($, e, next) => {
+    const images = (e.attachments ?? []).filter(a => a.type === 'image')
+    // Any attachment or T3 attachment line is held back too: level 04 withholds documents,
+    // audio and path-only files, so a crash must not send them.
+    // T3 lists each pasted image twice (attachment and path line): count the larger, as core does.
+    const media = Math.max((e.attachments ?? []).length, attachmentLines(e.text).length)
+    if (next.called || media === 0) return next(e)
+    $.ui.status(undefined)
+    const why = 'the cheapshot-paste hook failed'
+    // No box to restore the prompt into (T3, an SDK host): resubmit the typed
+    // text with a visible not-sent line, from a timer as in the handler.
+    if (hasNoBox(e)) {
+      const text = notSentText(e.text, Math.max(images.length, media), why)
+      $.clock.after(0, () => {
+        // asUser only for the person's own prompt; a peer's or a notice's stays theirs.
+        void $.prompt.submit({ text, ...(isPersonOrigin(e) ? { asUser: true as const } : {}) }).catch(() => undefined)
+      })
+    }
+    return { drop: heldBack(why) }
+  })
+}

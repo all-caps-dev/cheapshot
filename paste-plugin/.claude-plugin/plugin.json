@@ -1,0 +1,21 @@
+{
+  "name": "cheapshot-paste",
+  "version": "0.1.0",
+  "description": "Pasted images reach the model as cheapshot's on-device OCR text (secrets redacted) instead of pixels. Type #pixels to send the image itself. Needs the cheapshot binary: brew install all-caps-dev/tap/cheapshot.",
+  "author": {
+    "name": "Ryan Ilano"
+  },
+  "homepage": "https://github.com/all-caps-dev/cheapshot/tree/main/paste-plugin",
+  "repository": "https://github.com/all-caps-dev/cheapshot",
+  "license": "MIT",
+  "keywords": [
+    "ocr",
+    "screenshot",
+    "paste",
+    "redaction",
+    "tokens"
+  ],
+  "network": {
+    "hosts": []
+  }
+}
