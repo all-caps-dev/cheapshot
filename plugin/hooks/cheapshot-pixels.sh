@@ -1,24 +1,85 @@
 #!/bin/sh
-# UserPromptSubmit. Only the prompt goes to the parser. SessionStart owns
-# the handoff, so a session without a stamp cannot run two prompt handlers.
+# UserPromptSubmit. Ordinary prompts start a fresh batch. Bare #pixels pages
+# through the preceding Reads, using the existing masking and ticket path.
 set -u
-[ "${CHEAPSHOT_NO_PIXELS:-0}" != 1 ] || exit 0
-[ "${CHEAPSHOT_PASSTHROUGH:-0}" != 1 ] || exit 0
-command -v jq >/dev/null 2>&1 && command -v cheapshot >/dev/null 2>&1 || exit 0
+command -v jq >/dev/null 2>&1 || exit 0
 input=$(cat) || exit 0
 sid=$(printf '%s' "$input" | jq -er '.session_id | strings | select(test("^[A-Za-z0-9._][A-Za-z0-9._-]*\\z"))' 2>/dev/null) || exit 0
+home=${CHEAPSHOT_HOME:-${HOME:-}/Library/Application Support/cheapshot}
+recent="${home%/}/recent"
+batch() {
+  case "$home" in /*) ;; *) return 1 ;; esac
+  [ -d "$recent" ] && perl "${0%/*}/pixels-batch.pl" "$1" "$recent" "$sid" 2>/dev/null
+}
+keyword=$(printf '%s' "$input" | jq -er '.prompt | strings | ascii_downcase |
+  select(test("\\A[ \\t\\r\\n]*#pixels([ \\t\\r\\n]+raw)?[ \\t\\r\\n]*\\z")) |
+  if contains("raw") then "#pixels raw" else "#pixels" end' 2>/dev/null) || keyword=""
+# Reset even if masking is temporarily disabled or the marker is gone.
+[ -n "$keyword" ] || batch reset
+[ "${CHEAPSHOT_NO_PIXELS:-0}" != 1 ] || exit 0
+[ "${CHEAPSHOT_PASSTHROUGH:-0}" != 1 ] || exit 0
+command -v cheapshot >/dev/null 2>&1 || exit 0
 base=${TMPDIR:-/tmp}
 dir="${base%/}/cheapshot-$(id -u)"
 [ -d "$dir" ] && [ ! -L "$dir" ] && [ -O "$dir" ] &&
   [ -n "$(find "$dir" -maxdepth 0 -type d -perm 700 2>/dev/null)" ] &&
   [ -f "$dir/pixels.$sid" ] && [ ! -L "$dir/pixels.$sid" ] || exit 0
 cwd=$(printf '%s' "$input" | jq -er '.cwd | strings | select(startswith("/"))' 2>/dev/null) || exit 0
-reply=$(printf '%s' "$input" | jq -j '.prompt | strings' 2>/dev/null |
+
+page=""
+case "$keyword" in
+  '#pixels') page=$(batch take) || page="" ;;
+  '#pixels raw') page=$(batch raw) || page="" ;;
+esac
+[ -n "$page" ] || page='{"paths":[],"remaining":0}'
+prompt_text() {
+  # An attachment line gives Swift exactly one literal path, including spaces.
+  if printf '%s' "$page" | jq -ej --arg keyword "$keyword" '
+    select(.paths|length > 0) | $keyword, (.paths[] | "\n[Attached image \"Read\" is saved at: \(.)]")'
+  then return; fi
+  printf '%s' "$input" | jq -j '.prompt | strings' 2>/dev/null
+}
+reply=$(prompt_text |
   cheapshot prompt-pixels --cwd "$cwd" --session "$sid" --tool Read 2>/dev/null) || exit 0
-# Buffer one complete reply. Never show a person-only rules warning to the model.
-out=$(printf '%s' "$reply" | jq -ces '
+# Build both the hook reply and the list of successfully masked references
+# before consuming anything. Errors and empty replies leave the page queued.
+result=$(printf '%s' "$reply" | jq -ces --argjson page "$page" '
+  def hook_reply:
+    (if .notice == "" then {} else {systemMessage: .notice} end)
+    + (if .context == "" then {} else {hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: .context}} end);
   select(length == 1) | .[0] | select((.context | type) == "string" and (.notice | type) == "string")
   | select(.context != "" or .notice != "")
-  | (if .notice == "" then {} else {systemMessage: .notice} end)
-    + (if .context == "" then {} else {hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: .context}} end)' 2>/dev/null) || exit 0
+  | if ($page.paths | length) > 0 then
+      # Swift standardizes absolute paths before returning them. Preserve
+      # the original spelling and Read timestamp for the queue transaction.
+      def normalized: split("/") | map(select(. != "" and . != ".")) | join("/");
+      [.images[] | select(.status == "masked" and (.masked | type == "string" and length > 0))
+        | .source | strings] as $success
+      | select(($success | length) == 0 or .context != "")
+      | ($success | map(normalized)) as $keys
+      | (reduce ($page.paths | keys[]) as $i ({};
+           if ($keys | index($page.paths[$i] | normalized)) != null
+           then .[$page.paths[$i]] = $page.times[$i] else . end)) as $shown
+      | ([.images[].source | strings | select(length > 0)] + $page.paths | unique | sort_by(length) | reverse) as $sources
+      | .context |= (reduce $sources[] as $path (.; split($path) | join("a selected image")))
+      | ($success | map(split("/") | last)) as $names
+      | (($page.paths|length) - ($shown|length)) as $failed
+      | ($page.remaining + $failed) as $left
+      | (if ($names|length) == 0 then "cheapshot:"
+         else "cheapshot: showing " + ($names|join(", "))
+           + (if $left > 0 then " (\($names|length) of \($left + ($names|length)))." else "" end)
+         end
+         + (if $failed > 0 then " \($failed) could not be shown." else "" end)
+         + (if $failed > 0 and $page.raw == 1 then " Type #pixels raw again to retry."
+            elif $left > 0 then " Type #pixels again for the next 4. \($left) remaining." else "" end)) as $summary
+      | .notice = ([$summary, .notice] | map(select(. != "")) | join("\n"))
+      | {output: hook_reply, receipt: {generation:$page.generation, started:$page.started, raw:$page.raw, shown:$shown}}
+    else {output: hook_reply} end' 2>/dev/null) || exit 0
+out=$(printf '%s' "$result" | jq -ce '.output' 2>/dev/null) || exit 0
+if [ -n "$keyword" ]; then
+  receipt=$(printf '%s' "$result" | jq -cr '.receipt // empty' 2>/dev/null) || exit 0
+  if [ -n "$receipt" ]; then
+    printf '%s' "$receipt" | batch commit || exit 0
+  fi
+fi
 printf '%s\n' "$out"

@@ -41,23 +41,29 @@ on purpose: Read shows it as XML text. On a match the hook runs
 the redacted text plus one line:
 
 ```text wrap
-cheapshot: 1018 image tokens -> 37 text tokens. If you need the layout, ask the user to type #pixels with '/path/shot.png' (or #pixels raw to request the original).
+cheapshot: 2349 image tokens -> 142 text tokens. If you need the layout, ask the user to type #pixels.
 ```
 
-The keyword hint requires a valid session marker and enabled masking.
-Without them, or for a PDF or a link to one, Claude gets `If you need the pixels for layout, ask the user to approve it.` in
-place of the keyword hint.
+The keyword hint requires a valid session marker, enabled masking and a
+PNG, JPEG (.jpg or .jpeg), WebP or GIF path. If a closing bracket in the
+name or a storage error prevents saving the reference, Claude asks you to
+include the path with `#pixels`. PDFs, links to PDFs, other formats, paths
+containing `/../` or `://`, and sessions without keyword support keep the
+ordinary approval hint.
 
-You get the same saving on stderr and in the hook's `systemMessage`, with the
-command to approve the pixels yourself, and every run adds a line to the
-[ledger](/cheapshot/ledger/):
+You see the estimate on stderr and in the hook's `systemMessage`. Each run
+also adds a line to the [ledger](/cheapshot/ledger/).
 
 ```text wrap
-cheapshot: Done: read as text. 1018 image tokens -> 37 text tokens. To show the agent the pixels, run in a terminal: cheapshot allow '/path/shot.png'
+cheapshot: saved ~2.2k (94%)  ~142 vs ~2,349 tokens. #pixels to show the agent the image
 ```
 
-The path is shell-quoted, so a macOS screenshot name with spaces pastes as one
-argument.
+With several images queued, the hint names the two newest files and counts
+the rest. For example, `#pixels to show the agent shot.png, a.png +2` means
+four images are queued. Long names are shortened to 40 characters.
+
+When the keyword is unavailable, the message gives you the shell-quoted
+terminal command to approve the image instead.
 
 The Read goes ahead with the pixels when any of these hold. Each one except a
 missing binary or `jq` adds a zero-token `passthrough` line with its reason to
@@ -109,7 +115,7 @@ When the agent's Bash runs in Claude Code's sandbox, `cheapshot mask` and
 `cheapshot allow` cannot write to the `tickets` or `grants` folders (below),
 which sit outside what the sandbox may write. Even outside a sandbox, a
 non-interactive `cheapshot mask` writes no ticket, so the Read hook answers
-with text. To show a masked copy, type `#pixels` with the path (or run
+with text. To show a masked copy, type `#pixels` after the hint (or run
 `cheapshot mask <path>` in your own terminal and give the agent the copy path).
 Do not add the `tickets` or `grants` folders to the sandbox's writable paths:
 that would let an agent forge its own tickets or grants.
@@ -172,11 +178,32 @@ an image, and the system message says to update cheapshot.
 
 ## Masked images
 
-In plugin 0.2.0 with cheapshot 0.7.1 or later, type `#pixels shot.png`
-for one Read of a masked copy within five minutes. Name up to four PNG,
+In plugin 0.2.0 with cheapshot 0.7.1 or later, type `#pixels` by itself to
+show masked copies of up to four images, newest first. This includes images
+that got the hint in this session since your last ordinary prompt. Repeated
+Reads of the same path count once, in order of the latest successful hint.
+Each reference expires five minutes after its own Read.
+
+After submission, the hook lists the filenames for you and tells you how
+many images remain. Type `#pixels` again for the next four. Reading a
+masked copy does not consume the rest. Any other prompt, including one
+with explicit paths, starts a new batch. A Read still running when you
+submit a prompt cannot add an old image to the new batch.
+
+The hook keeps paths, file hashes, session ID and timestamps in the private
+`recent` folder under the cheapshot home. A Perl helper uses core modules to
+coordinate concurrent Reads. Each page shares five seconds for hash checks.
+Missing, changed or expired files are skipped. If hashing times out or masking
+fails, repeat `#pixels` to retry within the original five minutes. Only images
+successfully masked in a valid reply leave the queue. Every masked copy gets its
+own one-use ticket valid for five minutes in this session.
+
+To pick a different image, type `#pixels shot.png`. Explicit paths and
+attachment lines take precedence. Name up to four PNG,
 JPEG, WebP or GIF files. The hook has 40 seconds for all four. It leaves
 PDFs, videos and documents alone. If masking fails, ask Claude to Read the original for redacted text.
-`#pixels raw` makes the same copy and shows you how to approve the original.
+Bare `#pixels raw` selects only the newest eligible image and clears the queue on success.
+It makes a masked copy and shows you how to approve the original in a terminal.
 Warnings about ignored custom rules appear in your message only.
 
 SessionStart marks support with `$TMPDIR/cheapshot-<uid>/pixels.<session_id>`

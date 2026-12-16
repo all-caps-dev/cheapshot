@@ -25,8 +25,8 @@ private final class DeadlineBox<T>: @unchecked Sendable {
 }
 
 enum PromptPixels {
-    /// The whole run's time budget, warm-up included, in seconds. The Claude Code adapter gives
-    /// the hook 50 s (plan section 3), so the JSON must be out well before that.
+    /// The whole run's time budget, warm-up included, in seconds. The Claude Code
+    /// hook allows 60 s total for this run, queue locks, hash checks and JSON processing.
     static let budget: TimeInterval = 40
     /// The most prompt bytes read. A longer prompt is treated as one with no keyword.
     static let maxPromptBytes = 1 << 20
