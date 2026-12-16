@@ -230,16 +230,16 @@ covered first. (A photo with no words goes to Claude as a normal image.)
 
 That means it worked. The Read may show as blocked, or as a hook error. That
 also means it worked: cheapshot handed Claude the text instead of the image.
-When Claude uses Read, a line also shows what it saved:
+When Claude uses Read on a PNG, JPEG, WebP or GIF, a line also shows what it saved:
 
 ```text wrap
 cheapshot: saved ~2.2k (94%)  ~142 vs ~2,349 tokens. #pixels to show the agent the image
 ```
 
 The desktop app folds this line into a collapsed **used plugin cheapshot**
-row, so Claude also repeats it near the end of its reply. If Claude used the
-cheapshot tool instead of Read, there is no line for now; secrets are still
-covered. To see the running total, ask Claude "How many tokens has cheapshot
+row, so for those images Claude also repeats it near the end of its reply. For
+a PDF or another image type, or when Claude used the cheapshot tool instead of
+Read, Claude repeats no line for now; secrets are still covered. To see the running total, ask Claude "How many tokens has cheapshot
 saved?"
 
 If Claude describes the picture instead of quoting its words, check these:

@@ -39,18 +39,19 @@ Give Claude the file path:
 Read /Users/you/Desktop/shot.png
 ```
 
-Claude gets the words, not the picture. When Claude opens the file with Read,
-the plugin also shows a savings line:
+Claude gets the words, not the picture. When Claude opens a PNG, JPEG, WebP or
+GIF with Read, the plugin also shows a savings line:
 
 ```text wrap
 cheapshot: saved ~2.2k (94%)  ~142 vs ~2,349 tokens. #pixels to show the agent the image
 ```
 
 The desktop app folds this line into a collapsed **used plugin cheapshot**
-row, so Claude also repeats it near the end of its reply, above any closing
-line your own rules ask for. Current limit: when Claude calls the plugin's
-`cheapshot_ocr` tool instead of Read, the line shows only once the plugin picks
-up the next cheapshot-mcp release. Either way the text is still redacted, and
+row, so for those images Claude also repeats it near the end of its reply,
+above any closing line your own rules ask for. Current limits: Claude repeats
+no line for a PDF or another image type, and none when it calls the plugin's
+`cheapshot_ocr` tool instead of Read until the plugin picks up the next
+cheapshot-mcp release. Either way the text is still redacted, and
 the `cheapshot_ledger` tool reports the running total (ask Claude "How many
 tokens has cheapshot saved?").
 
