@@ -1,6 +1,6 @@
 // Swift. Differential for CHE-727: the spaced-digit IPv4 reading against main's. CHE-845 and
 // CHE-856 each add a frozen oracle of main before them (656093e, fd9db6a) and judge the live rules
-// against it the same way.
+// against it the same way; CHE-880, in the same unmerged stack as CHE-856, is judged against fd9db6a.
 //
 // CHE-727 lets a spaced-digit quad sit at a sentence period or after a dot, and reads a no-break
 // space (U+00A0, U+202F) between octets as a separator. It adds two IPV4 rules after main's quad
@@ -21,7 +21,7 @@
 // one's address (1 2 3 4, a netmask, a viewBox).
 //
 // Runtime: about 85 s on an idle mini for the suite, up to 130 s under load (measured 2026-12-16: about 28, 23 and 34 s for the
-// three differentials; testNothingHidesLessThanFrozenFd9db6a redacts 107,554 lines twice). It
+// three differentials; testNothingHidesLessThanFrozenFd9db6a redacts 113,602 lines twice). It
 // stays in scripts/test-floors/redaction/ with the other portable suites (RedactorTests takes
 // about 28 s there); scripts/test-floors/slow/ is for the multi-minute suites that each get a
 // test-slow CI job.
@@ -157,6 +157,24 @@ final class SpacedQuadDifferentialTests: XCTestCase {
                     if i > 0 { body += g[(i - 1) % g.count] }
                     body += part
                 }
+                for b in before { for a in after { out.append(b + body + a) } }
+            }
+        }
+        return out
+    }
+
+    /// CHE-880 lines: runs that start with single digits, written with each separator, between
+    /// the CHE-856 grid's edges.
+    static func che880Lines() -> [String] {
+        let runs = ["1 2 3 4 55", "1 2 3 4 55 66", "1 2 3 4 5 66", "1 2 3 4 10 20 30 40", "9 1 2 3 44",
+                    "0 1 2 3 4 55", "1 0 2 3 44"]
+        let seps = [" ", "\u{A0}", "\u{202F}", "\t", "\u{2009}", "\u{B7}"]
+        let before = ["", " ", "ip ", ".", "1.", "1 ", "1", "0 ", ":", "fe80::1 : ", "(", "v"]
+        let after = ["", " ", ".", ". next", ".5", ".443", "1", " 5", " : fe80::1", ")", " ms", ":"]
+        var out: [String] = []
+        for run in runs {
+            for sep in seps {
+                let body = run.split(separator: " ").joined(separator: sep)
                 for b in before { for a in after { out.append(b + body + a) } }
             }
         }
@@ -548,7 +566,7 @@ final class SpacedQuadDifferentialTests: XCTestCase {
                               Self.frozenFd9WideSpacedQuad]
         XCTAssertEqual(Self.frozenFd9Rules.filter { $0.name == "IPV4" && frozenPatterns.contains($0.pattern) }.count, 4)
         XCTAssertEqual(Self.frozenFd9Rules.filter { $0.lateMatcher != nil && $0.name == "IPV6" }.count, 1)
-        XCTAssertEqual(Self.frozenFd9Rules.count, Rule.builtin.count - 2)
+        XCTAssertEqual(Self.frozenFd9Rules.count, Rule.builtin.count - 3)
         // The frozen oracle still masks fd9db6a's shapes and leaves the CHE-856 shapes clear.
         for (input, want) in [
             ("10\u{2009}0\u{2009}0\u{2009}1", "[IPV4]"),
@@ -556,12 +574,16 @@ final class SpacedQuadDifferentialTests: XCTestCase {
             ("10 0 0 5.443", "10 0 0 5.443"),
             ("10 0 0 1.5", "10 0 0 1.5"),
             ("10.0 0 1", "10.0 0 1"),
+            ("1 2 3 4 55", "1 2 3 4 55"),
+            ("1\u{A0}2\u{A0}3\u{A0}4\u{A0}55", "1\u{A0}2\u{A0}3\u{A0}4\u{A0}55"),
         ] {
             XCTAssertEqual(frozen.redact(input).text, want, input.debugDescription)
         }
         let extra = ["10 0 0 5", "192 168 1 20", ".443", ".51234", ".5", "10.0 0 1", "10.0.0 1", "10 0.0.1",
-                     "192.168 1 20", "10 0.0 1", ".", " ", "1.25 1.30"]
-        let generated = Self.generatedLines() + Self.che856Lines() + Self.seededLines(5000, extra: extra, seed: 0x856)
+                     "192.168 1 20", "10 0.0 1", ".", " ", "1.25 1.30", "1 2 3 4 ", "1\u{A0}2\u{A0}3\u{A0}4\u{A0}",
+                     "1\u{202F}2\u{202F}3\u{202F}4\u{202F}", "55", "5 "]
+        let generated = Self.generatedLines() + Self.che856Lines() + Self.che880Lines()
+            + Self.seededLines(5000, extra: extra, seed: 0x856)
         let golden = try Self.goldenLines()
         var lines = 0, skipped = 0, sentinelSkipped = 0, widened = 0, losses = 0
         for s in golden + generated {
@@ -583,5 +605,45 @@ final class SpacedQuadDifferentialTests: XCTestCase {
         XCTAssertEqual(losses, 0)
         XCTAssertGreaterThan(lines, 50_000, "the corpus went missing")
         XCTAssertGreaterThan(widened, 1_000, "too few lines widened over frozen fd9db6a: the run proves nothing")
+    }
+
+    /// CHE-880: a spaced quad right after four single digits. Every older spaced rule matched the
+    /// four single digits, the validator refused them and the scan went on after them, so the
+    /// quad one number later was never read and the run printed in full.
+    func testSpacedQuadBehindFourSingleDigitsIsRedacted() {
+        // "No earlier match moves" rests on this rule running last.
+        XCTAssertEqual(Rule.builtin.last?.pattern, Rule.shadowedSpacedQuad)
+        let live = Redactor()
+        func r(_ s: String) -> String { live.redact(s).text }
+        for sep in ["\u{A0}", "\u{202F}", " ", "\t", "\u{2009}", "\u{B7}"] {
+            func j(_ parts: [String]) -> String { parts.joined(separator: sep) }
+            XCTAssertEqual(r(j(["1", "2", "3", "4", "55"])), "1\(sep)[IPV4]", sep.debugDescription)
+            // Still in the clear: four or more single digits alone, a first octet of 0.
+            for s in [j(["1", "2", "3", "4"]), j(["1", "2", "3", "4", "5"]), j(["1", "2", "3", "4", "5", "6", "7"]),
+                      j(["0", "0", "24", "24"]), j(["1", "0", "2", "3", "44"]), j(["1", "0", "0", "1", "53"]),
+                      j(["1", "2", "3", "4"]) + "\n55", j(["1", "2", "3", "4"]) + sep + sep + "55"] {
+                XCTAssertEqual(r(s), s, s.debugDescription)
+            }
+        }
+        for (input, want) in [
+            ("1 2 3 4 55 66", "1 [IPV4] 66"),
+            ("1 2 3 4 5 66", "1 2 [IPV4]"),
+            ("9 1 2 3 44", "9 [IPV4]"),
+            ("0 1 2 3 4 55", "0 1 [IPV4]"),
+            ("1 2 3 4 55.", "1 [IPV4]."),
+            ("x 1 2 3 4 192 z", "x 1 [IPV4] z"),
+            ("1\u{2009}2\u{A0}3\u{202F}4\t55", "1\u{2009}[IPV4]"),
+            ("1 2 3 4 55 : fe80::1", "1 [IPV6]"),
+            ("1 2 3 4 55.443", "1 [IPV4].443"),
+            ("2 4 6 8 10", "2 [IPV4]"),
+            // No earlier match moved: the older rules still read these first.
+            ("1 2 3 4 10 20 30 40", "1 2 3 4 [IPV4]"),
+            ("1 2 3 4 5 6 7 8 9 10 11 12", "1 2 3 4 5 6 7 8 [IPV4]"),
+            // Accepted cost, pinned: a counting row reads as a quad once a two-digit number ends it.
+            ("1 2 3 4 5 6 7 8 9 10", "1 2 3 4 5 6 [IPV4]"),
+            ("v 1 2 3 4 10", "v 1 [IPV4]"),
+        ] {
+            XCTAssertEqual(r(input), want, input.debugDescription)
+        }
     }
 }

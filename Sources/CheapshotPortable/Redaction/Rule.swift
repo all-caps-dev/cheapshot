@@ -277,9 +277,19 @@ public struct Rule: Sendable {
         return #"(?<!\d)(?<!\d\.)(?!0+[.\h\u00B7])(?!\d[.\h\u00B7]\d[.\h\u00B7]\d[.\h\u00B7]\d(?!\d))"# + o + "(?:" + shapes.joined(separator: "|") + ")"
             + #"(?!\d)(?![\h\u00B7]\d)(?:(?!\.\d)|"# + portTail + ")"
     }()
+    /// CHE-880: the wide quad, refusing four single digits in the pattern itself. Each rule above
+    /// matched `1 2 3 4` in `1 2 3 4 55`, ``isSpacedQuad`` refused it, and the scan went on after
+    /// the refused match, so the quad one number later (`2 3 4 55`) was never tried and the run
+    /// printed in full, whatever the separator. Here the lookahead fails at `1` without consuming
+    /// it, so the scan moves on one number and reads `2 3 4 55`: `1 2 3 4 55` prints `1 [IPV4]`.
+    /// One of the five still shows, here the first, as one does in any run of five
+    /// (`1 192 168 1 20` prints `[IPV4] 20`). Four single digits alone (`1 2 3 4`) still stay. The rules above keep consuming and
+    /// refusing: changing their patterns moves matches in longer runs
+    /// (`1 2 3 4 10 20 30 40` would print `1 [IPV4] 20 30 40`), so this runs after them.
+    static let shadowedSpacedQuad = #"(?<!\d)(?<!\d\.)(?!0+[\h\u00B7])(?!\d[\h\u00B7]\d[\h\u00B7]\d[\h\u00B7]\d(?!\d))(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)[\h\u00B7]){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?!\d|\.\d)"#
     /// Every spaced-quad pattern, for tests that swap the spaced IPV4 rules out.
     static let spacedQuadPatterns: Set<String> = [spacedQuad, dotEdgeSpacedQuad, openSpacedQuad, wideSpacedQuad,
-                                                  portTailSpacedQuad, mixedSpacedQuad]
+                                                  portTailSpacedQuad, mixedSpacedQuad, shadowedSpacedQuad]
     /// True for a spaced quad with more than four digits and a first octet that is not 0. It
     /// counts digits only, so any separator the spaced-quad patterns take (thin space, figure
     /// space, tab and the dots of ``mixedSpacedQuad`` included) passes through it unchanged.
@@ -727,6 +737,10 @@ public struct Rule: Sendable {
         Rule(name: "IPV4",        pattern: portTailSpacedQuad, options: [],
              validator: { isPortTailQuad($0) }),
         Rule(name: "IPV4",        pattern: mixedSpacedQuad, options: [],
+             validator: { isSpacedQuad($0) }),
+        // CHE-880: four or more single digits then a number from 10 to 255 (`1 2 3 4 55` prints
+        // `1 [IPV4]`), which every rule above consumed and refused. Last, so no match moves.
+        Rule(name: "IPV4",        pattern: shadowedSpacedQuad, options: [],
              validator: { isSpacedQuad($0) }),
     ]
 }
