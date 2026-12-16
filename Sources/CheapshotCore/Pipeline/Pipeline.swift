@@ -466,7 +466,8 @@ public enum Pipeline {
     /// CHE-864: the decision is taken on both pages without the crossing pass, so
     /// `bandedRedacted` is the banded page's `plain` reading (`redactRowsReadings`) and main's
     /// page is compared the same way; it is the decision from before CHE-864. The page returned
-    /// is main's with the crossing pass, which only adds tokens to it. Deciding on the crossing
+    /// is main's with the crossing pass and the passes after it (CHE-865, CHE-872/882), which
+    /// only add tokens to it. Deciding on the crossing
     /// output instead could flip to main's page on a value only that pass hid, and print a row
     /// main's page shows bare that the banded page hid.
     static func guardFlip(main: [RenderedLine], alternates: [OCRLine], banded: [RenderedLine], bandedRedacted: String,

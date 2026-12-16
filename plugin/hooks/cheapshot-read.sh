@@ -455,7 +455,21 @@ if [ -n "$pdf_name" ] || [ -n "$tgt_pdf" ]; then budget=$pdf_budget; deadline=$(
 
 # Fresh copies made for an earlier Read (below) are needed only until that Read ran, which is
 # straight after the hook: every run removes ones over 2 minutes old. Only our own folder names.
-find "$tmp" -maxdepth 1 -type d -name 'cheapshot-read.*' -mmin +2 -exec rm -rf {} + 2>/dev/null
+# CHE-855: the sweep runs detached, in a subshell of its own with every stream on /dev/null, so
+# the hook neither waits for it nor holds Claude Code's pipes open for it. An agent with $TMPDIR
+# write can plant an old-dated cheapshot-read.* tree (or fill $TMPDIR) that takes minutes to
+# list or delete; run in line, that held the Read past the 120 s hook timeout, which sends the
+# file raw. Only cleanup waits now: a copy left behind is removed by a later run.
+( find "$tmp" -maxdepth 1 -type d -name 'cheapshot-read.*' -mmin +2 -exec rm -rf {} + & ) </dev/null >/dev/null 2>&1
+# CHE-847: the copies a Read is pointed at now live in "<home>/read-copies" (read_copies, below),
+# swept the same way, and only while that folder passes the same private-folder checks. The
+# $TMPDIR sweep above stays for the CHE-331 error-line folders and copies an older hook left.
+if [ -n "$grants" ]; then
+  rc_sweep="${grants%/grants}/read-copies"
+  if [ ! -L "$rc_sweep" ] && [ -n "$(find "$rc_sweep" -maxdepth 0 -type d -user "$(id -u)" -perm 700 2>/dev/null)" ]; then
+    ( find "$rc_sweep" -maxdepth 1 -type d -name 'cheapshot-read.*' -mmin +2 -exec rm -rf {} + & ) </dev/null >/dev/null 2>&1
+  fi
+fi
 sid=$(printf '%s' "$input" | jq -r '.session_id // "nosession"' | tr -c 'A-Za-z0-9._\n-' '_')
 # A hint that lets the Read proceed: one line on stderr, the same text as systemMessage on stdout.
 hint() {
@@ -561,6 +575,23 @@ bounded() {
   case "$b_rc" in 124|125) b_rc=1 ;; esac
   return "$b_rc"
 }
+
+# CHE-855: true when $1 is a regular file (not a link) of at most $2 512-byte blocks. find looks
+# only at that one path's metadata (-prune: never into a folder, and it lists no folder), so a
+# FIFO, a device or a huge sparse file an agent put there is refused without being opened. -size
+# counts the file's length, not the blocks it holds on disk, so a sparse file counts in full. A
+# file can still be swapped or grow after this check, so every read that follows also runs under
+# bounded: this check keeps the common case fast, bounded keeps the worst case inside the budget.
+small_file() {
+  case "$1" in /*) sf_p=$1 ;; *) sf_p=./$1 ;; esac
+  [ -n "$(find "$sf_p" -prune -type f -size -"$(($2 + 1))" 2>/dev/null)" ]
+}
+# The largest copy the hook will copy and hash for an allow or a masked view: 512 MiB, in 512-byte
+# blocks. The binary reads at most 256 MiB or 120 megapixels (Redact.maxInputBytes, maxPixels) and
+# writes the copy as a PNG, which for a noisy 120 MP image can pass 256 MiB, so the cap leaves room.
+# Copying and hashing 512 MiB takes about 2 s at the 0.5 GiB/s measured for CHE-855. A bigger
+# copy is refused, which fails closed: the entry is used up and the Read gets the normal handling.
+copy_cap=1048576
 
 # True when the binary's stderr (on stdin) says Vision ran out of time: its own per-request
 # deadline or its per-read budget (PR #58, CHE-135), or an earlier request that never returned.
@@ -917,7 +948,7 @@ fi
 # the copy path).
 #
 # A hashed image allow is never read in place. The hook copies the source to a
-# fresh private folder, hashes that copy, and on a match rewrites the Read to it with
+# fresh private folder (in "<home>/read-copies" since CHE-847, read_copies below), hashes that copy, and on a match rewrites the Read to it with
 # `updatedInput` (Claude Code PreToolUse: it replaces the whole tool_input, so every other field
 # is kept). The hashed bytes are then the bytes read, which closes the gap between check and Read
 # that NOV-95's Known limits named, and an image allow shows the stripped copy, never the original.
@@ -952,6 +983,48 @@ masked_path=0
 allow_read=0
 case "$std_rpath" in */cheapshot-masked/*) masked_path=1 ;; esac
 mask_note=""
+# CHE-847: the fresh copy a Read is pointed at (an allow's stripped copy, a #pixels masked copy) is
+# made in "<home>/read-copies", not $TMPDIR. A same-uid agent can write $TMPDIR, so a copy there
+# could be swapped after the hook hashed it and before Claude Code's Read opened it; a sandboxed
+# agent cannot write the cheapshot home (the CHE-798 premise). The hook makes the folder itself,
+# with mkdir -m 700 (never -p: the home must already exist, as it does once the binary has written
+# a grant or a ticket; made under umask 077, so a second hook never sees it before its mode is
+# set), and then trusts it only as a plain folder (not a link) it owns with mode exactly 700, the
+# grants folder's checks; it never repairs one. If the folder fails, nothing is
+# copied: the allow entry is kept for a later Read, no ticket is redeemed, and the Read gets the
+# normal redacted handling, with a note for the user. Checked once per run, and only when a copy
+# is about to be made. read_copies sets $readdir.
+# The note is kept in rc_note too, so a later failed rewrite (which clears mask_note) keeps it.
+readdir=""
+readdir_ok=""
+rc_note=""
+read_copies() {
+  [ -n "$readdir_ok" ] && { [ "$readdir_ok" = 1 ]; return; }
+  readdir_ok=0
+  if [ -z "$grants" ]; then
+    echo "cheapshot: no cheapshot folder (HOME and CHEAPSHOT_HOME are unset or not absolute paths), so no allow entry or masked copy was used for $path." >&2
+    rc_note="(cheapshot has no cheapshot folder to make the copy a Read is shown in: HOME and CHEAPSHOT_HOME are unset or not absolute paths. Set CHEAPSHOT_HOME to an absolute path, then try again.)"
+    mask_note=$rc_note; return 1
+  fi
+  readdir="${grants%/grants}/read-copies"
+  [ -e "$readdir" ] || [ -L "$readdir" ] || (umask 077; mkdir "$readdir") 2>/dev/null
+  if [ ! -L "$readdir" ] && [ -d "$readdir" ] \
+     && [ -n "$(find "$readdir" -maxdepth 0 -type d -user "$(id -u)" -perm 700 2>/dev/null)" ]; then
+    readdir_ok=1; return 0
+  fi
+  # The fix depends on what is there, as for the grants folder (grants_fix).
+  if [ ! -e "$readdir" ] && [ ! -L "$readdir" ]; then
+    rc_fix="it could not be made: the cheapshot folder ${grants%/grants} must exist and be yours to write (running cheapshot allow or mask once in a terminal makes it)"
+  elif [ -L "$readdir" ] || [ ! -d "$readdir" ] || [ ! -O "$readdir" ]; then
+    rc_fix="it is a symlink, not a folder, or another user's: remove it"
+  else
+    rc_fix="its mode is not 700: run chmod 700 on it"
+  fi
+  echo "cheapshot: $readdir is not a private folder ($rc_fix), so no allow entry or masked copy was used for $path." >&2
+  rc_note="(cheapshot makes the copy a Read is shown in $readdir, which must be a plain folder you own with mode 700, and $rc_fix; then try again. No allow entry or masked copy was used.)"
+  mask_note=$rc_note
+  return 1
+}
 # CHE-798: the allow file lives in the cheapshot home's grants folder, resolved by the binary's rule
 # (Ledger.resolveURL, AllowGrants.defaultFolder): $CHEAPSHOT_HOME when set and not empty, else
 # "$HOME/Library/Application Support/cheapshot". Not exactly as the binary resolves it: the binary
@@ -1008,6 +1081,18 @@ fi
 # (PR #319 CI). Only one taker can create the owner file. A holder removes it before its rmdir, and
 # a stale lock is cleared with it. `cheapshot allow` and `mask` follow the same rule
 # (Runner.takeLockDir), so a lock looks the same whoever holds it.
+# CHE-876: a stale lock (or break lock) is cleared by clear_stale_dir, which removes the owner file
+# only when that file is itself over 3 minutes old, then the directory with rmdir. The directory's
+# age alone is not enough: a lock left without an owner file (a crash between the mkdir and the
+# claim) can be claimed by a hook whose uutils mkdir says yes to the existing directory, between
+# the age check and the removal, and an unconditional rm -f of the owner then deleted that live
+# claim. Now a fresh owner file is left alone, and rmdir fails on a directory that holds one, so a
+# claim made at any point before the rmdir survives; the lock then stays busy until its holder
+# releases it. A stale owner file cannot be replaced while it exists (the claim is O_EXCL), and a
+# claim made after this clearer removed it makes the rmdir fail. Runner.clearStaleLockDir does the
+# same. The age check and the removal are still by path, so the PR #303 known limit above stands:
+# two clearers that both take a stale break lock (one left by a breaker killed mid-break) can still
+# interleave so that one removes an owner file the other has just made.
 # take_dir: mkdir plus the owner claim. The subshell keeps noclobber in, and a failed redirection on
 # ':' ends only the subshell. When the claim fails with no owner file there (a full disk, a quota,
 # not "someone else claimed it"), the directory this call made is removed, as Runner.takeLockDir
@@ -1021,14 +1106,19 @@ take_dir() {
   return 1
 }
 drop_dir() { rm -f "$1/owner"; rmdir "$1" 2>/dev/null; }
+# clear_stale_dir: the directory $1, if it is a real directory over 3 minutes old; see CHE-876 above.
+clear_stale_dir() {
+  [ -n "$(find "$1" -prune -type d -mmin +3 2>/dev/null)" ] || return 0
+  [ -n "$(find "$1/owner" -prune -mmin +3 2>/dev/null)" ] && rm -f "$1/owner" 2>/dev/null
+  rmdir "$1" 2>/dev/null
+  return 0
+}
 if [ "$grants_ok" = 1 ] && [ -f "$allow" ] && [ ! -L "$allow" ]; then
   allow_lock="$allow.lock"
-  find "$grants" -maxdepth 1 -type d -name 'allow.lock.break' -mmin +3 \
-    -exec sh -c 'rm -f "$1/owner"; rmdir "$1"' sh {} \; 2>/dev/null
-  if [ -n "$(find "$grants" -maxdepth 1 -type d -name 'allow.lock' -mmin +3 2>/dev/null)" ] \
+  clear_stale_dir "$allow_lock.break"
+  if [ -n "$(find "$allow_lock" -prune -type d -mmin +3 2>/dev/null)" ] \
      && take_dir "$allow_lock.break"; then
-    find "$grants" -maxdepth 1 -type d -name 'allow.lock' -mmin +3 \
-      -exec sh -c 'rm -f "$1/owner"; rmdir "$1"' sh {} \; 2>/dev/null
+    clear_stale_dir "$allow_lock"
     drop_dir "$allow_lock.break"
   fi
   # Six tries, five 1 s sleeps between them: about 5 s.
@@ -1105,15 +1195,23 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$grants/allow.XXXXXX"); then
       # and the strict deny, never the blank-photo pass-through (review of f60411ff). It does
       # not count as a hit, so an allow entry for the same path further down still works.
       masked_path=1
-    elif [ "$hit" = 0 ] && { [ "$p" = "$path" ] || [ "$p" = "$rpath" ] || [ "$p" = "$alt" ] || { [ -n "$copy" ] && { [ "$copy" = "$path" ] || [ "$copy" = "$rpath" ] || [ "$copy" = "$alt" ]; }; }; }; then
+    # CHE-847: a hashed entry is used only when its fresh copy can be made in the private folder;
+    # otherwise it is kept as it is (the line below) for a Read once the folder is fixed.
+    elif [ "$hit" = 0 ] && { [ "$p" = "$path" ] || [ "$p" = "$rpath" ] || [ "$p" = "$alt" ] || { [ -n "$copy" ] && { [ "$copy" = "$path" ] || [ "$copy" = "$rpath" ] || [ "$copy" = "$alt" ]; }; }; } \
+         && { [ -z "$sum" ] || read_copies; }; then
       # Either way the entry is used up: a tampered entry falls through to normal handling.
       if [ -n "$sum" ]; then
         src="$copy"
         # Only a regular file, not a symlink (PR #18 review). cp could still race a swap, but
         # the hash below is taken of the fresh copy, which is what the Read will see.
-        if [ -f "$src" ] && [ ! -L "$src" ] && rd=$(mktemp -d "$tmp/cheapshot-read.XXXXXX"); then
+        # CHE-855: and at most copy_cap, with the copy and the hash under bounded, so a huge or
+        # growing file cannot hold the hook (and the grants lock) past its budget; a refused or
+        # timed-out copy is used up like a changed one.
+        if [ -f "$src" ] && [ ! -L "$src" ] && small_file "$src" "$copy_cap" &&
+           rd=$(mktemp -d "$readdir/cheapshot-read.XXXXXX"); then
           f="$rd/$(basename "$src")"
-          if cp "$src" "$f" 2>/dev/null && chmod 600 "$f" && [ "$(shasum -a 256 "$f" 2>/dev/null | cut -d' ' -f1)" = "$sum" ]; then
+          if bounded cp "$src" "$f" 2>/dev/null && chmod 600 "$f" &&
+             f_sum=$(bounded shasum -a 256 "$f" 2>/dev/null) && [ "${f_sum%% *}" = "$sum" ]; then
             hit=1; fresh="$f"
           else
             rm -rf "${rd:?}"
@@ -1165,6 +1263,8 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$grants/allow.XXXXXX"); then
     # Nothing was used up: the entries are still in the file, so no "not honoured" note either
     # (PR #319 review).
     hit=0; fresh=""; stale=0; mask_note=""
+    # A read-copies problem is still news for the user (CHE-847 review).
+    [ -n "$rc_note" ] && mask_note=$rc_note
   fi
   # The flag is cleared first: a signal between the two then leaves a lock that goes stale and fails
   # closed, never a second rmdir that could free a peer's fresh lock (PR #303 second review).
@@ -1227,7 +1327,8 @@ fi
 # a cheapshot binary older than this hook, so the user (never the model) is told where cheapshot
 # looks now. It does not say the file holds an entry for this path: nothing in it is read.
 oldallow="$tmp/cheapshot-allow"
-if [ -z "$mask_note" ] && [ -n "$(find "$tmp/" -maxdepth 1 -name cheapshot-allow -type f -mmin -5 2>/dev/null)" ]; then
+# CHE-855 review: find looks at that one path (-prune), never lists $TMPDIR, which an agent can fill.
+if [ -z "$mask_note" ] && [ -n "$(find "$tmp/cheapshot-allow" -prune -type f -mmin -5 2>/dev/null)" ]; then
   mask_note="(There is a recent $oldallow, where cheapshot no longer looks for allow or mask entries, so nothing in it was used. If you just ran cheapshot allow or mask, that binary is older than this plugin: update it (brew upgrade all-caps-dev/tap/cheapshot), then run the command again.)"
 fi
 
@@ -1236,8 +1337,10 @@ fi
 # ordinary blank-photo pass-through, even when OCR finds no readable text.
 if [ "$masked_path" = 1 ] && [ -z "$pdf_name" ]; then
   strict=1
+  # CHE-855: the masked copy sits in $TMPDIR, which an agent can write, so it is capped like an
+  # allow copy before it is hashed or copied (both already run under bounded).
   if [ "${CHEAPSHOT_NO_PIXELS:-0}" != 1 ] && pixel_session && [ -n "$std_rpath" ] &&
-     [ -f "$rpath" ] && [ ! -L "$rpath" ]; then
+     [ -f "$rpath" ] && [ ! -L "$rpath" ] && small_file "$rpath" "$copy_cap" && read_copies; then
     # Snapshot the digest before redemption. A replacement after the
     # binary checked the path must not become the bytes sent to Read.
     before=$(bounded shasum -a 256 "$rpath" 2>/dev/null) || before=""
@@ -1246,7 +1349,7 @@ if [ "$masked_path" = 1 ] && [ -z "$pdf_name" ]; then
     rc=$?
     if [ "$rc" = 0 ] && [ "$redeemed" = "$std_rpath" ] &&
        [ -f "$redeemed" ] && [ ! -L "$redeemed" ] &&
-       rd=$(mktemp -d "$tmp/cheapshot-read.XXXXXX"); then
+       rd=$(mktemp -d "$readdir/cheapshot-read.XXXXXX"); then
       f="$rd/masked.png"
       if [ -n "$before" ] && bounded cp "$redeemed" "$f" 2>/dev/null && chmod 600 "$f" &&
          after=$(bounded shasum -a 256 "$f" 2>/dev/null) && [ "${after%% *}" = "$before" ] &&
@@ -1320,10 +1423,17 @@ cs_read() {
 # plain digits, the epoch is not in the future and is under `warm_stale` seconds old, and the
 # pid is alive. A reused pid inside that window costs an unneeded wait, never a skipped
 # redaction: the read after the wait is the same either way.
+# CHE-855: the folder is in $TMPDIR, so an agent can put a FIFO or a huge file at warm.pid, and an
+# unbounded cat of it held every image Read past the 120 s hook timeout, which sends the file raw.
+# warm.pid is read only when it is a regular file of at most 512 bytes (small_file), and then
+# under bounded with the deadline cut to the end of the wait, so one swapped in after the check
+# costs at most the wait itself (plus the watchdog's poll and kill, about 2 s) and never touches
+# the read's own deadline. The cut deadline lives only in the $(...) subshell.
 warm_dir="${tmp%/}/cheapshot-$(id -u)"
 warm_running() {
   { [ -d "$warm_dir" ] && [ ! -L "$warm_dir" ] && [ -O "$warm_dir" ]; } || return 1
-  w_line=$(cat "$warm_dir/warm.pid" 2>/dev/null) || return 1
+  small_file "$warm_dir/warm.pid" 1 || return 1
+  w_line=$(deadline=$warm_until; bounded head -c 64 "$warm_dir/warm.pid" 2>/dev/null) || return 1
   case "$w_line" in *' '*) ;; *) return 1 ;; esac
   w_pid=${w_line%% *} w_at=${w_line#* }
   # 0* too: $(( )) would read 08 as bad octal; a pid or epoch never starts with 0.

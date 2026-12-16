@@ -160,9 +160,9 @@ public struct Redactor {
         var typed: [String: Int]?
         // Early fence-free reading (see ``FenceTrack``): only when a custom rule could cross a
         // fence, so builtin-only redaction costs exactly what it did before. A rule's late hits
-        // (``Rule/lateMatcher``) create the track below when there are any.
-        var track: FenceTrack? = compiled.contains(where: \.readsPastFences) && FenceFreeView.mayHaveFence(input)
-            ? FenceTrack() : nil
+        // (``Rule/lateMatcher``) turn the track on below when there are any. Off, it only keeps
+        // the tokens for the count bookkeeping (``FenceTrack/on``).
+        var track = FenceTrack(on: compiled.contains(where: \.readsPastFences) && FenceFreeView.mayHaveFence(input))
         // CHE-625: the spaced reading below runs only when the input holds a format character
         // or a combining mark (``isTransparent(_:)``),
         // so text without one costs what it did before.
@@ -182,12 +182,12 @@ public struct Redactor {
             // end, so no later rule loses its own cue to them (`foo\npassword` would hide
             // `password: ...` from SECRET). A recorded hit that overlaps a plain hit grows to
             // cover that token in ``FenceTrack/shift(_:length:name:)`` and takes it in at the end.
-            if c.readsPastFences, track != nil, let view = FenceFreeView(text) {
+            if c.readsPastFences, track.on, let view = FenceFreeView(text) {
                 let plainNow = Set(plainHits)
                 for r in hits(of: c, in: view.text).compactMap({ view.originalRange(of: $0, in: text) })
                 where !plainNow.contains(r) {
                     let ns = NSRange(r, in: text)
-                    track?.pending.append(.init(start: ns.location, end: NSMaxRange(ns), name: c.rule.name, order: index))
+                    track.pending.append(.init(start: ns.location, end: NSMaxRange(ns), name: c.rule.name, order: index))
                 }
             }
             // Late hits (``Rule/lateMatcher``, the Cookie scanner): read on the same text as the
@@ -212,21 +212,31 @@ public struct Redactor {
                 // whose counts the end step takes back itself: one token, one count.
                 if c.rule.absorbsPlaceholder, !extra.isEmpty {
                     let units = Array(text.utf16)
-                    let tokenStarts = Set(track?.tokens.map(\.start) ?? [])
+                    let tokenStarts = Set(track.tokens.filter { !$0.shadow }.map(\.start))
+                    var shadowsTaken: [NSRange] = []
                     for r in extra {
                         for p in BearerTail.placeholderRanges(in: units, within: r)
                         where !tokenStarts.contains(p.location)
                             && !plainNow.contains(where: { NSIntersectionRange($0, p).length > 0 }) {
                             if typed == nil { typed = BearerTail.placeholderCounts(in: input[...]) }
-                            Self.takeBackPlaceholders(in: Substring(String(decoding: units[p.location..<NSMaxRange(p)], as: UTF16.self)),
-                                                      typed: &typed!, report: &report)
+                            let covered = String(decoding: units[p.location..<NSMaxRange(p)], as: UTF16.self)
+                            Self.takeBackPlaceholders(in: Substring(covered), typed: &typed!, report: &report)
+                            // CHE-859: a token placed before the track was on is taken back here,
+                            // like any `[NAME]`; what it had taken in whole goes with it (owed).
+                            shadowsTaken.append(p)
+                            // Fable review of CHE-859, F1: a typed `[NAME]` this take-back spends
+                            // stays in the text until the end step, so a later absorbing rule can
+                            // spend it again and take back a real count. The CHE-859 amounts owed
+                            // for such a name are not given back (``FenceTrack/lateTaken``).
+                            track.lateTaken.formUnion(BearerTail.placeholderCounts(in: Substring(covered)).keys)
                         }
                     }
+                    track.takeBackShadows(at: shadowsTaken)
                 }
                 if !extra.isEmpty {
-                    if track == nil { track = FenceTrack() }
+                    track.on = true
                     for r in extra {
-                        track?.pending.append(.init(start: r.location, end: NSMaxRange(r), name: c.rule.name, order: index))
+                        track.pending.append(.init(start: r.location, end: NSMaxRange(r), name: c.rule.name, order: index))
                     }
                 }
             }
@@ -254,8 +264,8 @@ public struct Redactor {
                         guard let a = Self.characterAligned(h, in: text) else { continue }
                         let r = NSRange(a, in: text)
                         if plainNow.contains(r) { continue }
-                        if track == nil { track = FenceTrack() }
-                        track?.pending.append(.init(start: r.location, end: NSMaxRange(r), name: c.rule.name, order: index, soft: true))
+                        track.on = true
+                        track.pending.append(.init(start: r.location, end: NSMaxRange(r), name: c.rule.name, order: index, soft: true))
                     }
                 }
             }
@@ -281,8 +291,8 @@ public struct Redactor {
                         let between = ns.substring(with: gap)
                         guard between.unicodeScalars.count <= Self.cueReach,
                               between.rangeOfCharacter(from: .newlines) == nil else { continue }
-                        if track == nil { track = FenceTrack() }
-                        track?.pending.append(.init(start: h.location, end: NSMaxRange(h), name: d.rule.name, order: later, soft: true))
+                        track.on = true
+                        track.pending.append(.init(start: h.location, end: NSMaxRange(h), name: d.rule.name, order: later, soft: true))
                     }
                 }
             }
@@ -327,7 +337,7 @@ public struct Redactor {
                 Self.replace(extra, with: c.rule.name, in: &text, report: &report, track: &track, keepLines: true)
             }
         }
-        track?.apply(to: &text, report: &report)
+        track.apply(to: &text, report: &report)
         ledger?.placed.formUnion(report.counts.keys)
         // CHE-623: the counts of tokens the end step took in, inside a token it took in whole,
         // go back only now. Every read of the counts that decides what is masked (the ledger
@@ -336,24 +346,38 @@ public struct Redactor {
         // Never below zero, and never an empty report where the uncorrected one had a name: the
         // markup split views (``MarkupDecode``) read an empty report as nothing masked, so that
         // must stay as on main. A count can stay high (the whole uncorrected report when it
-        // would empty), never go low.
-        if correctsDeferredCounts, let back = track?.deferredTakeBacks {
-            report.counts = Self.correctedCounts(report.counts, owed: back)
+        // would empty), never go low. CHE-860: a count below one (the end step can take back a
+        // count an absorbing rule already took back for a typed `[NAME]`) goes here too, not where
+        // it went below: the ledger line above must still read the name.
+        // Fable review of CHE-860, F2: the end step's decrements are floored at zero here, after
+        // the ledger read them as main did (``FenceTrack/floorDebt``). The CHE-859 amounts owed go
+        // back with the CHE-623 ones, except for a name a late take-back spent (F1).
+        if correctsDeferredCounts {
+            for (name, d) in track.floorDebt { report.counts[name, default: 0] += d }
+            var owed = track.deferredTakeBacks
+            for (name, k) in track.absorbedOwed where !track.lateTaken.contains(name) { owed[name, default: 0] += k }
+            report.counts = Self.correctedCounts(report.counts, owed: owed)
         }
         return (text, report)
     }
 
     /// CHE-623: `counts` after the deferred take-backs `owed`. A name is lowered by what it is
-    /// owed and taken off when that leaves nothing. If that would leave no name at all where
-    /// `counts` had one, `counts` comes back as it is (high by all that was owed, never low), so
-    /// the correction never turns a report with names into an empty one and never raises a count.
+    /// owed and taken off when that leaves nothing. CHE-860: a name whose count is below one is
+    /// taken off too, owed or not. If that would leave no name at all where `counts` had one, the
+    /// names of `counts` with a count of one or more come back as they are (high by all that was
+    /// owed, never low); only when none has, `counts` comes back with each count raised to one.
+    /// So the correction never turns a report with names into an empty one, never leaves a count
+    /// below one, and lists a name below one only when nothing else would stand (pre-push review:
+    /// a name the floor lifted to zero is not raised beside a real one).
     static func correctedCounts(_ counts: [String: Int], owed: [String: Int]) -> [String: Int] {
-        var out = counts
+        var out = counts.filter { $0.value > 0 }
         for (name, k) in owed {
             guard let c = out[name] else { continue }
             out[name] = c > k ? c - k : nil
         }
-        return out.isEmpty && !counts.isEmpty ? counts : out
+        guard out.isEmpty, !counts.isEmpty else { return out }
+        let shown = counts.filter { $0.value > 0 }
+        return shown.isEmpty ? counts.mapValues { max($0, 1) } : shown
     }
 
     /// Swift: the early fence-free hits of the custom rules, and the late hits of a rule with a
@@ -372,6 +396,9 @@ public struct Redactor {
     /// for a fence-free hit that covers several lines it is the line-keeping form, newlines
     /// and kept fence lines included, still counted once.
     struct FenceTrack {
+        /// Whether early hits are recorded (the track the comments below describe). Off, the track
+        /// keeps only ``tokens``, as shadow tokens, for the count bookkeeping (CHE-859).
+        var on: Bool
         /// One early hit. A replace it overlaps widens it to cover that whole new token.
         /// `soft`: a cue hit (``Rule/cueRules``), dropped at the end when other tokens already
         /// cover it whole.
@@ -387,16 +414,38 @@ public struct Redactor {
         /// counts its own hit and leaves theirs). `Authorization: Bearer <token>==<tail>` placed
         /// `[BEARER]`, the header rule took `[BEARER]<tail>` as `[SECRET]`, and the late Bearer
         /// hit took that back for one `[BEARER]`, which counted BEARER 2.
-        var tokens: [(start: Int, end: Int, name: String, absorbed: [String])] = []
+        ///
+        /// `shadow` (CHE-859): a token placed while the track was off. It is kept only so a later
+        /// replace that takes it in whole knows the counts it holds (`absorbed`); the end step
+        /// neither widens a hit to it nor takes its count back, and the late take-back in
+        /// ``Redactor/redact(_:)`` does not skip it: all as before the track kept it. So the text
+        /// and every count read before the very end are exactly what they were.
+        struct Token { var start: Int; var end: Int; let name: String; var absorbed: [String]; let shadow: Bool }
+        var tokens: [Token] = []
         /// CHE-623: for each name, how many counts ``apply(to:report:)`` owes back for tokens it
         /// took in inside a token it took in whole. Read and taken back only at the very end of
         /// ``Redactor/redact(_:)``, after every read of the counts that decides what is masked.
         var deferredTakeBacks: [String: Int] = [:]
+        /// CHE-859: for each name, how many counts are owed back for tokens taken in with a token
+        /// they sat in (an absorbing replace, a late take-back, or the end step over a shadow
+        /// token). Given back at the very end of ``Redactor/redact(_:)`` like ``deferredTakeBacks``,
+        /// except for a name in ``lateTaken``.
+        var absorbedOwed: [String: Int] = [:]
+        /// Fable review of CHE-859, F1: the names of the `[NAME]`s a late take-back in
+        /// ``Redactor/redact(_:)`` read. Such a `[NAME]`, typed, stays in the text and a later
+        /// absorbing rule spends it again, taking back a real count; giving back what CHE-859 owes
+        /// for that name too could then count fewer than the text shows. Main's count stays.
+        var lateTaken: Set<String> = []
+        /// Fable review of CHE-860, F2: for each name, how many of ``apply(to:report:)``'s
+        /// decrements took its count below zero (main's arithmetic, which the ledger reads). Added
+        /// back at the very end of ``Redactor/redact(_:)``: the same as flooring each one at zero.
+        var floorDebt: [String: Int] = [:]
 
         /// Moves everything across one replace: each of `hits` (sorted, not overlapping, offsets
         /// in the text before it) became a token `lengths[k]` units long named `name`.
         /// `keepsCounts`: the replace left the counts of the tokens it took in whole (CHE-623,
-        /// ``tokens``); false for a ``Rule/absorbsPlaceholder`` rule, which took them back itself.
+        /// ``tokens``); false for a ``Rule/absorbsPlaceholder`` rule, which took their own counts
+        /// back itself, so only what they had taken in is owed (CHE-859).
         mutating func shift(_ hits: [NSRange], lengths: [Int], name: String, keepsCounts: Bool = true) {
             if hits.isEmpty { return }
             // moveBefore[k]: how far text after hits 0..<k moved (each hit's token length minus
@@ -417,27 +466,34 @@ public struct Redactor {
             // Old tokens: one a hit touches is no longer whole and drops out; the rest move. One
             // a hit takes in whole, with what it had taken in, goes on the hit's new token when
             // its count stays (CHE-623).
-            var old: [(start: Int, end: Int, name: String, absorbed: [String])] = []
+            var old: [Token] = []
             old.reserveCapacity(tokens.count)
             var absorbed: [Int: [String]] = [:]
-            for t in tokens {
+            for var t in tokens {
                 let k = firstEndingAfter(t.start)
                 if k < hits.count && hits[k].location < t.end {
-                    if keepsCounts, hits[k].location <= t.start, t.end <= NSMaxRange(hits[k]) {
-                        absorbed[k, default: []] += [t.name] + t.absorbed
+                    if hits[k].location <= t.start, t.end <= NSMaxRange(hits[k]) {
+                        if keepsCounts {
+                            absorbed[k, default: []] += [t.name] + t.absorbed
+                        } else {
+                            // CHE-859: an absorbing replace took this token's own count back;
+                            // the names it had taken in are gone from the text too. Owed.
+                            for a in t.absorbed { absorbedOwed[a, default: 0] += 1 }
+                        }
                     }
                     continue
                 }
-                old.append((t.start + moveBefore[k], t.end + moveBefore[k], t.name, t.absorbed))
+                t.start += moveBefore[k]; t.end += moveBefore[k]
+                old.append(t)
             }
             // New tokens, merged in by start (no old token overlaps a hit, so none overlap).
-            var merged: [(start: Int, end: Int, name: String, absorbed: [String])] = []
+            var merged: [Token] = []
             merged.reserveCapacity(old.count + hits.count)
             var oi = 0
             for (k, h) in hits.enumerated() {
                 let s = h.location + moveBefore[k]
                 while oi < old.count && old[oi].start < s { merged.append(old[oi]); oi += 1 }
-                merged.append((s, s + lengths[k], name, absorbed[k] ?? []))
+                merged.append(Token(start: s, end: s + lengths[k], name: name, absorbed: absorbed[k] ?? [], shadow: !on))
             }
             merged += old[oi...]
             tokens = merged
@@ -454,12 +510,30 @@ public struct Redactor {
             }
         }
 
+        /// CHE-859: an absorbing late hit in ``Redactor/redact(_:)`` took back the counts of the
+        /// `[NAME]`s at `ps`. Each that is a shadow token leaves the list (its count is back) and
+        /// what it had taken in is owed. A token the track holds whole is skipped there instead.
+        /// One pass over the list, however many (Fable review, F3).
+        mutating func takeBackShadows(at ps: [NSRange]) {
+            if ps.isEmpty { return }
+            let at = Dictionary(ps.map { ($0.location, NSMaxRange($0)) }, uniquingKeysWith: { a, _ in a })
+            tokens.removeAll { t in
+                guard t.shadow, at[t.start] == t.end else { return false }
+                for a in t.absorbed { absorbedOwed[a, default: 0] += 1 }
+                return true
+            }
+        }
+
         /// Replaces the early hits. Overlapping hits become one token, named for the one that
         /// starts first (the earlier rule on a tie). Each also takes in any token it overlaps,
         /// whole, and that token's count goes back, so a hit the late reading already replaced
         /// is counted once. A span over several lines keeps them (``lineKeepingToken(_:name:)``).
         mutating func apply(to text: inout String, report: inout RedactionReport) {
             guard !pending.isEmpty else { return }
+            // Shadow tokens (CHE-859) play no part here: the end step works on the others only.
+            let shadows = tokens.filter(\.shadow)  // sorted, as ``tokens`` is
+            tokens.removeAll(where: \.shadow)
+            var si = 0  // the first shadow token that may still sit in a span (spans are sorted too)
             // The first token that ends after offset p.
             func firstTokenEndingAfter(_ p: Int) -> Int {
                 var lo = 0, hi = tokens.count
@@ -503,6 +577,7 @@ public struct Redactor {
                 var t = firstTokenEndingAfter(s.start)
                 while t < tokens.count && tokens[t].start < s.end {
                     let n = tokens[t].name
+                    if report.counts[n, default: 0] + floorDebt[n, default: 0] <= 0 { floorDebt[n, default: 0] += 1 }
                     report.counts[n, default: 0] -= 1
                     if report.counts[n] == 0 { report.counts[n] = nil }
                     // CHE-623: the tokens it took in whole are gone from the text too. Owed, not
@@ -512,6 +587,17 @@ public struct Redactor {
                     t += 1
                 }
                 report.counts[s.name, default: 0] += 1
+                // CHE-859: a shadow token inside the span is gone from the text too. Its count and
+                // what it had taken in are owed, read only at the very end like the ones above.
+                while si < shadows.count && shadows[si].start < s.start { si += 1 }
+                while si < shadows.count && shadows[si].start < s.end {
+                    let sh = shadows[si]
+                    if sh.end <= s.end {
+                        absorbedOwed[sh.name, default: 0] += 1
+                        for a in sh.absorbed { absorbedOwed[a, default: 0] += 1 }
+                    }
+                    si += 1
+                }
                 out += units[at..<s.start]
                 let covered = String(decoding: units[s.start..<s.end], as: UTF16.self)
                 out += Redactor.lineKeepingToken(Substring(covered), name: s.name).utf16
@@ -605,14 +691,13 @@ public struct Redactor {
     /// along with the text. `keepsCounts`: see ``FenceTrack/shift(_:lengths:name:keepsCounts:)``.
     private static func replace(_ hits: [Range<String.Index>], with name: String,
                                 in text: inout String, report: inout RedactionReport,
-                                track: inout FenceTrack?, keepLines: Bool = false, keepsCounts: Bool = true) {
+                                track: inout FenceTrack, keepLines: Bool = false, keepsCounts: Bool = true) {
         if hits.isEmpty { return }
         let tokens = hits.map { keepLines ? lineKeepingToken(text[$0], name: name) : "[\(name)]" }
-        if track != nil {
-            // UTF-16 offsets in the text before this replace.
-            track?.shift(hits.map { NSRange($0, in: text) }, lengths: tokens.map(\.utf16.count), name: name,
-                         keepsCounts: keepsCounts)
-        }
+        // UTF-16 offsets in the text before this replace. Whether or not the track is on: its
+        // tokens are the count bookkeeping (CHE-859).
+        track.shift(hits.map { NSRange($0, in: text) }, lengths: tokens.map(\.utf16.count), name: name,
+                    keepsCounts: keepsCounts)
         var result = ""
         var last = text.startIndex
         for (r, token) in zip(hits, tokens) {

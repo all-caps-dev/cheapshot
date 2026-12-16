@@ -110,8 +110,70 @@ final class AllowLockTests: XCTestCase {
         try FileManager.default.createDirectory(atPath: lockPath, withIntermediateDirectories: false)
         try Data().write(to: URL(fileURLWithPath: lockPath).appendingPathComponent("owner"))
         let old = Date().addingTimeInterval(-(CLI.allowLockStale + 60))
+        // A killed holder's owner file is as old as its lock (CHE-876: only a stale one is removed).
+        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: lockPath + "/owner")
         try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: lockPath)
         XCTAssertEqual(CLI.writeAllowEntry("/a/shot.pdf", io(), lockWait: 0.3), "/a/shot.pdf")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: lockPath))
+    }
+
+    /// CHE-876: an old lock directory with a fresh owner file is a live claim made after the age
+    /// check (a hook whose uutils mkdir said yes to the old ownerless directory). It is not removed:
+    /// the writer times out busy and writes nothing, and the claim stays.
+    func testAStaleLockWithAFreshOwnerIsLeftToItsHolder() throws {
+        try FileManager.default.createDirectory(atPath: lockPath, withIntermediateDirectories: false)
+        try Data().write(to: URL(fileURLWithPath: lockPath).appendingPathComponent("owner"))
+        let old = Date().addingTimeInterval(-(CLI.allowLockStale + 60))
+        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: lockPath)
+        XCTAssertFalse(CLI.clearStaleLockDir(lockPath))
+        XCTAssertEqual(CLI.acquireAllowLock(lockPath, wait: 0.2), .busy)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: lockPath + "/owner"), "the live claim stays")
+        XCTAssertNil(CLI.writeAllowEntry("/a/shot.pdf", io(), lockWait: 0.2))
+        XCTAssertEqual(allowText(), "")
+    }
+
+    /// CHE-876, the break lock: an old one with a fresh owner file is a live breaker, left alone,
+    /// and the stale lock under it is left to that breaker.
+    func testAStaleBreakLockWithAFreshOwnerIsLeftToItsHolder() throws {
+        let old = Date().addingTimeInterval(-(CLI.allowLockStale + 60))
+        for p in [lockPath, lockPath + ".break"] {
+            try FileManager.default.createDirectory(atPath: p, withIntermediateDirectories: false)
+        }
+        try Data().write(to: URL(fileURLWithPath: lockPath + ".break").appendingPathComponent("owner"))
+        for p in [lockPath, lockPath + ".break"] {
+            try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: p)
+        }
+        XCTAssertEqual(CLI.acquireAllowLock(lockPath, wait: 0.2), .busy)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: lockPath + ".break/owner"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: lockPath))
+    }
+
+    /// CHE-876 review: a breaker killed mid-break leaves an old break lock with an old owner file;
+    /// it is cleared, then the stale lock, and the lock is taken.
+    func testAKilledBreakersStaleBreakLockIsClearedThenTheStaleLock() throws {
+        let old = Date().addingTimeInterval(-(CLI.allowLockStale + 60))
+        for p in [lockPath, lockPath + ".break"] {
+            try FileManager.default.createDirectory(atPath: p, withIntermediateDirectories: false)
+        }
+        try Data().write(to: URL(fileURLWithPath: lockPath + ".break").appendingPathComponent("owner"))
+        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: lockPath + ".break/owner")
+        for p in [lockPath, lockPath + ".break"] {
+            try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: p)
+        }
+        XCTAssertEqual(CLI.acquireAllowLock(lockPath, wait: 0.2), .acquired)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: lockPath + ".break"))
+        CLI.dropLockDir(lockPath)
+    }
+
+    /// An ownerless stale lock is still cleared by rmdir alone (the crash case CHE-876 starts from).
+    func testClearStaleLockDirRemovesAnOwnerlessOrStaleOwnedLock() throws {
+        try FileManager.default.createDirectory(atPath: lockPath, withIntermediateDirectories: false)
+        XCTAssertTrue(CLI.clearStaleLockDir(lockPath))
+        try FileManager.default.createDirectory(atPath: lockPath, withIntermediateDirectories: false)
+        try Data().write(to: URL(fileURLWithPath: lockPath).appendingPathComponent("owner"))
+        let old = Date().addingTimeInterval(-(CLI.allowLockStale + 60))
+        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: lockPath + "/owner")
+        XCTAssertTrue(CLI.clearStaleLockDir(lockPath))
         XCTAssertFalse(FileManager.default.fileExists(atPath: lockPath))
     }
 
