@@ -231,4 +231,27 @@ final class TextCRLFRedactionTests: XCTestCase {
         XCTAssertEqual(out.pages[0].lines.map(\.text), ["after-marker", "[AFTER]", "next"])
         XCTAssertEqual(out.pages[0].lines.map(\.bbox), doc.pages[0].lines.map(\.bbox))
     }
+
+    // MARK: - RTF binary data (CHE-843)
+
+    /// An RTF `\binN` with a CRLF in its data: the fold keeps N true to the data, so the RTF
+    /// views do not skip past it into the escaped key after it (`\'41` is `A`).
+    func testRTFBinaryDataWithCRLFKeepsTheKeyAfterItMasked() {
+        let tail = "KIAIOSF" + "ODNN7EXAMPLE"
+        let raw = "{\\rtf1 x \\bin6 ab\r\ncd\\'41\(tail)\\par}\r\n"
+        let read = Pipeline.readText(raw, redaction: .redact(Redactor()), markup: .rtf)
+        XCTAssertFalse(read.text.contains(tail), read.text)
+        XCTAssertEqual(read.report.counts["AWS_KEY"], 1, read.text)
+    }
+
+    /// The same through a file named `.rtf`, so the name picks the RTF reading.
+    func testRTFFileWithCRLFInBinaryDataKeepsTheKeyMasked() throws {
+        let tail = "KIAIOSF" + "ODNN7EXAMPLE"
+        let url = tmp.appendingPathComponent("notes.rtf")
+        try "{\\rtf1 x \\bin6 ab\r\ncd\\'41\(tail)\\par}\r\n".write(to: url, atomically: true, encoding: .utf8)
+        guard case .text(let read) = try Pipeline.read(path: url.path, redaction: .redact(Redactor()), minConfidence: 0.3) else {
+            return XCTFail("notes.rtf did not dispatch to the text reader")
+        }
+        XCTAssertFalse(read.text.contains(tail), read.text)
+    }
 }
