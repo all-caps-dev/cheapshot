@@ -115,6 +115,8 @@ const unreadableLines = (marker: string): [string, string][] => [
   ['escaped " in the name', `[Attached image "x\\" ${marker}.png" is saved at: ${T3_DIR}/a.png]`],
   ['unescaped " in the name', `[Attached image "x" ${marker}.png" is saved at: ${T3_DIR}/a.png]`],
   ['] in the path', `[Attached image "a.png" is saved at: ${T3_DIR}/a] ${marker}.png]`],
+  // The name `a" is saved at: /x]` + newline + `<marker> b.png`: line 1 parses, line 2 does not.
+  ['line break in the name', `[Attached image "a" is saved at: /x]\n${marker} b.png" is saved at: ${T3_DIR}/z.png]`],
 ]
 
 function fakeRun(log: string[][], cheapshot: FakeCheapshot, host: HostOpts = {}) {
@@ -1503,9 +1505,36 @@ describe('levels', () => {
       expect(h.runs.some(a => a[0] === BIN)).toBe(false)
       expect(h.submits[0]?.text).toBe('look\n\n' + UNREADABLE_NOTICE)
       expect(h.submits[0]?.text).not.toContain(T3_DIR)
+      expect(h.submits[0]?.text).not.toContain('is saved at:')
       expect(h.toasts).toContain(UNREADABLE_DROP)
     })
   }
+
+  test('01, a name that is only split by a line break: held back, the resubmit carries no path', async () => {
+    const h = lvl('none', { t3: [`${T3_DIR}/z.png`] })
+    const b = bottom()
+    const line = `[Attached image "a\nb.png" is saved at: ${T3_DIR}/z.png]`
+    const r = await createHandler(h.deps)(submitted({ text: `look\n${line}`, origin: { kind: 'sdk' }, attachments: [IMAGE] }), b.next)
+    expect(r.drop).toBe(UNREADABLE_DROP)
+    expect(b.entered).toHaveLength(0)
+    expect(h.runs.some(a => a[0] === BIN)).toBe(false)
+    expect(h.submits[0]?.text).toBe('look\n\n' + UNREADABLE_NOTICE)
+    expect(h.submits[0]?.text).not.toContain('is saved at:')
+    expect(h.submits[0]?.text).not.toContain(T3_DIR)
+  })
+
+  test('typed words that look like an attachment line, with no attachment: not held, sent unchanged', async () => {
+    for (const typed of ['[Attached image of the bug below] what is it', 'my notes are saved here; the file is saved at: ~/n.txt']) {
+      const h = lvl('none')
+      const b = bottom()
+      const r = await createHandler(h.deps)(submitted({ text: typed, origin: { kind: 'sdk' } }), b.next)
+      expect(r.drop).toBeUndefined()
+      expect(b.entered).toHaveLength(1)
+      expect(b.entered[0]?.text).toBe(typed)
+      expect(h.toasts).toHaveLength(0)
+      expect(h.submits).toHaveLength(0)
+    }
+  })
 
   test('`normal` is 01', async () => {
     const h = lvl('normal')
@@ -1789,6 +1818,7 @@ describe('level 04', () => {
       expect(b.entered).toHaveLength(0)
       expect(h.runs.some(a => a[0] === '/usr/bin/tee' || a[0] === BIN)).toBe(false)
       expect(h.submits[0]?.text).toBe('why?\n\n' + UNREADABLE_NOTICE)
+      expect(h.submits[0]?.text).not.toContain('is saved at:')
     })
   }
 

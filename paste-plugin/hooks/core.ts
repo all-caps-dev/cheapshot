@@ -699,16 +699,35 @@ export function stripAllowMarker(text: string): string {
  * with such a line back (UNREADABLE_LINE).
  */
 export function typedOnly(text: string): string {
-  return text.split('\n').filter(l => !ATTACHMENT_PREFIX.test(l)).join('\n')
+  return text.split('\n').filter(l => !isAttachmentShaped(l)).join('\n')
 }
 
-/** True when a line starts like a T3 attachment line but ATTACHMENT_LINE cannot parse it. */
+/** A line that starts like a T3 attachment line or carries its `is saved at:` tail. */
+function isAttachmentShaped(line: string): boolean {
+  return ATTACHMENT_PREFIX.test(line) || SAVED_AT.test(line)
+}
+
+/**
+ * True when the T3 attachment lines cannot all be parsed. Fails closed on any of: a line
+ * that starts like one or holds `is saved at:` but ATTACHMENT_LINE cannot parse it; or a
+ * count of `is saved at:` in the whole text that differs from the parsed lines. A newline
+ * in a file name splits T3's line in two, and the tail (`#pixels b.png" is saved at: <path>]`)
+ * would otherwise read as typed text, marker and path included.
+ */
 export function hasUnreadableAttachmentLine(text: string): boolean {
-  return text.split('\n').some(l => ATTACHMENT_PREFIX.test(l) && !ATTACHMENT_LINE.test(l))
+  const lines = text.split('\n')
+  if (lines.some(l => isAttachmentShaped(l) && !ATTACHMENT_LINE.test(l))) return true
+  const parsed = lines.filter(l => ATTACHMENT_LINE.test(l)).length
+  return (text.match(SAVED_AT_ALL) ?? []).length !== parsed
+}
+
+/** The typed words for the resubmit when such a prompt is held: no attachment-shaped line, so no path. */
+export function heldWords(text: string): string {
+  return stripAllowMarker(stripPixelsMarker(typedOnly(text)))
 }
 
 /** Why a prompt with an attachment line the mod cannot parse is held back. */
-export const UNREADABLE_LINE = 'an attachment line names a file with a " or ] in its name or path; rename the file and attach it again'
+export const UNREADABLE_LINE = 'an attachment line names a file with a ", ] or line break in its name or path; rename the file and attach it again'
 
 /** The model-facing line for that hold, after the typed text in the no-box resubmit. */
 export const UNREADABLE_NOTICE =
@@ -723,9 +742,9 @@ function dropOnLine(line: string, marker: RegExp): string {
   return out === line ? line : out.trimEnd()
 }
 
-/** Applies `f` to every line but T3's attachment lines (ATTACHMENT_PREFIX), which stay as they are, in place. */
+/** Applies `f` to every line but attachment-shaped ones (see isAttachmentShaped), which stay as they are, in place. */
 function onTypedLines(text: string, f: (line: string) => string): string {
-  return text.split('\n').map(l => (ATTACHMENT_PREFIX.test(l) ? l : f(l))).join('\n')
+  return text.split('\n').map(l => (isAttachmentShaped(l) ? l : f(l))).join('\n')
 }
 
 // ---------- Layout hints from the OCR line boxes ----------
@@ -1240,13 +1259,16 @@ export function createHandler(deps: Deps) {
     // lockdown, sends pixels, or counts as an attachment.
     const person = isPersonOrigin(e)
 
-    // An attachment line the mod cannot parse (a `"` in the name, a `]` in the path): its
-    // image path is unknown and its name could hide a marker, so nothing is guessed and the
-    // line goes nowhere. Held back at every level; the resubmit carries the typed words only.
-    if (person && hasUnreadableAttachmentLine(e.text)) {
+    // An attachment line the mod cannot parse (a `"` or newline in the name, a `]` in the
+    // path): its image path is unknown and its name could hide a marker, so nothing is
+    // guessed and the line goes nowhere. Checked only when there is an attachment or a line
+    // shaped like T3's (so typed words such as "[Attached image of the bug]" pass). Held back
+    // at every level; the resubmit carries the typed words only, no `is saved at:` line.
+    const t3Shaped = e.text.split('\n').some(l => ATTACHMENT_PREFIX.test(l))
+    if (person && (attachments.length > 0 || t3Shaped) && hasUnreadableAttachmentLine(e.text)) {
       toast(UNREADABLE_DROP)
       if (hasNoBox(e) && !special) {
-        const words = [stripAllowMarker(stripPixelsMarker(typedOnly(e.text))), UNREADABLE_NOTICE].filter(t => t !== '').join('\n\n')
+        const words = [heldWords(e.text), UNREADABLE_NOTICE].filter(t => t !== '').join('\n\n')
         void deps.submit({ text: words, ...asUserOf(e) }).catch(() => undefined)
       }
       return { drop: UNREADABLE_DROP }
@@ -1500,7 +1522,11 @@ const IMAGE_NAME = /\.(png|jpe?g|gif|webp|heic|heif|tiff?|bmp)$/i
  * The start of a T3 attachment line. Loose on purpose: a line that starts like one is never
  * typed text, even when ATTACHMENT_LINE cannot parse the rest.
  */
-const ATTACHMENT_PREFIX = /^\s*\[Attached (image|file)s?\b/i
+const ATTACHMENT_PREFIX = /^\s*\[Attached (image|file)s? "/i
+
+/** The tail every T3 attachment line carries; one alone on a line is a split attachment line. */
+const SAVED_AT = /is saved at:/i
+const SAVED_AT_ALL = /is saved at:/gi
 
 /** One T3 attachment line: `[Attached image "<name>" is saved at: <path>]` (or `file`). */
 const ATTACHMENT_LINE = /^\s*\[Attached (image|file)s? "([^"]*)" is saved at: ([^\]]*)\]\s*$/i
