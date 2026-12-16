@@ -4,7 +4,11 @@
 /// The redactor treats CR as an ordinary character, so a custom rule written with a bare `\n`
 /// never matched a file saved with CRLF line ends, and its secret was printed. Callers that read
 /// text for redaction (`Pipeline.readText`) run it through ``lf(_:)`` first, so every line end the
-/// rules see is an LF. A `.raw` read never calls it: that output stays as read.
+/// rules see is an LF. A `.raw` read never calls it: that output stays as read. The decoded views
+/// of HTML, XML and RTF (`MarkupDecode`) also read a CR that a reference or escape writes as an
+/// LF (CHE-841), with an LF right after it folded in; that reading is used only where the
+/// reading with the CR kept masks nothing or the folded one only masks more
+/// (`Redactor.redactMarkup`).
 ///
 /// The work is on unicode scalars, not Characters: a `"\r\n"` is one Character, and a CR followed
 /// by a combining mark is one too, so a Character walk would have to take those apart anyway.
@@ -38,7 +42,7 @@ extension LineEnds {
     /// ``lf(_:)`` for RTF source (CHE-843): every line end becomes LF as in ``lf(_:)``, and each
     /// `\binN` control word whose N bytes of binary data held a CR gets its N rewritten to the
     /// data's length after that, so an RTF reader skips exactly the data and not the text or `}`
-    /// after it. ``MarkupDecode/rtfView(_:separated:breakMark:groupMark:variants:)`` skips `\binN`
+    /// after it. ``MarkupDecode/rtfView(_:separated:breakMark:groupMark:variants:foldLineEnds:)`` skips `\binN`
     /// data by counting N scalars; with a CRLF in the data folded to one LF, it would read one
     /// scalar past the data for each one, and its views would lose what follows (an escaped key
     /// right after a picture's data, say).

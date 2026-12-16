@@ -10,6 +10,24 @@
 import Foundation
 
 public enum MarkupDecode {
+    /// Whether the decoded views write a decoded CR as LF (CHE-841). On by default; off only while
+    /// ``Redactor/redactMarkup(_:format:)`` runs main's reading for its check, so that reading is
+    /// exactly the one before CHE-841.
+    @TaskLocal static var foldsLineEnds = true
+
+    /// Set while a reading runs to learn whether a view folded a CR (CHE-841); only then can the
+    /// folded reading differ from main's (Fable review: a prediction from the input misses CRs
+    /// a source-pass mask or a deeper decode brings out).
+    final class FoldWitness { var folded = false }
+    @TaskLocal static var foldWitness: FoldWitness? = nil
+
+    /// `text` with ``LineEnds/lf(_:)`` when ``foldsLineEnds`` is on.
+    private static func folded(_ text: String) -> String {
+        guard foldsLineEnds, text.unicodeScalars.contains("\r") else { return text }
+        foldWitness?.folded = true
+        return LineEnds.lf(text)
+    }
+
     /// How a text file's source is decoded before a second redaction pass.
     public enum Format: Equatable {
         /// HTML and XML (and the XML family: XHTML, storyboards, RSS). One decoder for both:
@@ -44,9 +62,15 @@ public enum MarkupDecode {
     ///
     /// `unjoined` builds the unjoined view, `keepSoftHyphens` the one the mixed twin starts
     /// from (``decodeReferences(_:keepMarkup:unjoined:keepSoftHyphens:)``).
+    ///
+    /// Line ends come out as LF (CHE-841): a CR a reference decodes to (`&#13;`, `&#xD;`,
+    /// `&amp;#13;`) reads as `\n`, and an LF right after it folds into it, as ``LineEnds/lf(_:)``
+    /// reads the source, so a custom rule written with a bare `\n` matches the view too. Only while
+    /// ``foldsLineEnds`` is on; the redactor uses this reading only where it hides all that the
+    /// reading with the CR kept hides (``Redactor/redactMarkup(_:format:)``).
     public static func decodedSource(_ text: String, unjoined: Bool = false, keepSoftHyphens: Bool = false) -> String {
-        decodeReferencesToFixedPoint(escapingCDATA(text), keepMarkup: true, unjoined: unjoined,
-                                     keepSoftHyphens: keepSoftHyphens)
+        folded(decodeReferencesToFixedPoint(escapingCDATA(text), keepMarkup: true, unjoined: unjoined,
+                                            keepSoftHyphens: keepSoftHyphens))
     }
 
     /// The text a reader sees: comments removed, CDATA content kept, references decoded.
@@ -71,8 +95,22 @@ public enum MarkupDecode {
     ///
     /// `unjoined` builds the unjoined view, `keepSoftHyphens` the one the mixed twin starts
     /// from (``decodeReferences(_:keepMarkup:unjoined:keepSoftHyphens:)``).
+    ///
+    /// Line ends come out as LF, as in ``decodedSource(_:unjoined:keepSoftHyphens:)`` (CHE-841).
+    /// The whole view is folded at the end, so a CR and an LF split by an inline tag or a comment
+    /// (`&#13;<b></b>&#10;`) in the text it is given read as one line end; a block tag between
+    /// them, a mark when separated, keeps them two. A text a folded view already masked holds an
+    /// LF where the CR was, so there the pair reads as two line ends.
     public static func renderedText(_ text: String, separated: Bool = false, breakMark: String = "\n",
                                     unjoined: Bool = false, keepSoftHyphens: Bool = false) -> String {
+        folded(renderedLines(text, separated: separated, breakMark: breakMark, unjoined: unjoined,
+                             keepSoftHyphens: keepSoftHyphens))
+    }
+
+    /// ``renderedText(_:separated:breakMark:unjoined:keepSoftHyphens:)`` with its line ends as
+    /// decoded. Attribute values recurse here, so the view is folded once, whole.
+    private static func renderedLines(_ text: String, separated: Bool, breakMark: String,
+                                      unjoined: Bool, keepSoftHyphens: Bool) -> String {
         let u = Array(text.unicodeScalars)
         var out = String.UnicodeScalarView()
         var aside = String.UnicodeScalarView()   // markup inside attribute values, after the body
@@ -121,8 +159,8 @@ public enum MarkupDecode {
                 // starts on a real line break, which a caller removing `breakMark` keeps, so the
                 // value is never glued onto the end of the body or onto the value before it.
                 for value in markupValues(u, from: i, to: end) {
-                    let rendered = renderedText(value, separated: separated, breakMark: breakMark, unjoined: unjoined,
-                                                keepSoftHyphens: keepSoftHyphens)
+                    let rendered = renderedLines(value, separated: separated, breakMark: breakMark, unjoined: unjoined,
+                                                 keepSoftHyphens: keepSoftHyphens)
                     aside.append("\n")
                     if separated { aside.append(contentsOf: breakMark.unicodeScalars) }
                     aside.append(contentsOf: rendered.unicodeScalars)
@@ -633,7 +671,7 @@ public enum MarkupDecode {
     /// not in ``asideDestinations``: a footer, header, font table or the like between a key and
     /// its value, which a reader does not show in the body there.
     static func rtfView(_ text: String, separated: Bool = false, breakMark: String = "\n",
-                        groupMark: String? = nil, variants: Bool = true)
+                        groupMark: String? = nil, variants: Bool = true, foldLineEnds: Bool = MarkupDecode.foldsLineEnds)
         -> (text: String, anchors: [(open: Int, close: Int)], bookmarks: [(open: Int, close: Int)],
             joins: [(open: Int, close: Int)], marks: Int, skipped: [(open: Int, close: Int)]) {
         let u = Array(text.unicodeScalars)
@@ -668,9 +706,25 @@ public enum MarkupDecode {
         // view off for the file).
         let markScalar: Unicode.Scalar? = separated && breakMark.unicodeScalars.count == 1
             ? breakMark.unicodeScalars.first : nil
+        // CHE-841: a CR a character writes (`\'0d`, `\u13`) is written as LF, and an LF a
+        // character writes right after it is dropped, as ``LineEnds/lf(_:)`` reads text, so a
+        // custom rule with a bare `\n` matches the views. Marks and group marks do not end that
+        // pair, so the joined view (the marks removed) still reads it as one line end; any other
+        // text does (`lit`). Off for the fallback-group check below, which counts characters.
+        var afterCR = false
         func put(_ c: Unicode.Scalar) {
+            if foldLineEnds {
+                if c == "\r" { out.append("\n"); afterCR = true; MarkupDecode.foldWitness?.folded = true; return }
+                if c == "\n" && afterCR { afterCR = false; return }
+                afterCR = false
+            }
             out.append(c)
             if c == markScalar { marks += 1 }
+        }
+        /// Text a control word or symbol writes (a break, a tab, a quote): it ends a CR's pair.
+        func lit(_ c: Unicode.Scalar) {
+            afterCR = false
+            out.append(c)
         }
         func emit(_ c: Unicode.Scalar) {
             if skip > 0 { skip -= 1; return }
@@ -686,7 +740,8 @@ public enum MarkupDecode {
                 // that shows at most one character: a longer one keeps its text in the view, so
                 // this never hides more than one character.
                 if skip > 0, let end = groupEnd(u, from: i, within: 256),
-                   rtfText(String(String.UnicodeScalarView(u[i..<end])), variants: variants).unicodeScalars.count <= 1 {
+                   rtfView(String(String.UnicodeScalarView(u[i..<end])), variants: variants, foldLineEnds: false)
+                    .text.unicodeScalars.count <= 1 {
                     skip -= 1; i = end; continue
                 }
                 let opens = separated && opensDestination(u, at: i, variants: variants)
@@ -756,8 +811,8 @@ public enum MarkupDecode {
                         continue
                     }
                     switch word {
-                    case "par", "line", "sect", "page", "row": skip = 0; out.append("\n")
-                    case "tab", "cell": skip = 0; out.append("\t")
+                    case "par", "line", "sect", "page", "row": skip = 0; lit("\n")
+                    case "tab", "cell": skip = 0; lit("\t")
                     case "uc": uc = max(0, param)
                     case "u" where hasParam:
                         let v = UInt32(truncatingIfNeeded: param < 0 ? param + 65536 : param) & 0xFFFF
@@ -774,14 +829,14 @@ public enum MarkupDecode {
                         skip = uc
                     case "bin" where hasParam:
                         i = min(u.count, i + max(0, param))
-                    case "emspace", "enspace", "qmspace": out.append(" ")
-                    case "lquote": out.append("\u{2018}")
-                    case "rquote": out.append("\u{2019}")
-                    case "ldblquote": out.append("\u{201C}")
-                    case "rdblquote": out.append("\u{201D}")
-                    case "emdash": out.append("\u{2014}")
-                    case "endash": out.append("\u{2013}")
-                    case "bullet": out.append("\u{2022}")
+                    case "emspace", "enspace", "qmspace": lit(" ")
+                    case "lquote": lit("\u{2018}")
+                    case "rquote": lit("\u{2019}")
+                    case "ldblquote": lit("\u{201C}")
+                    case "rdblquote": lit("\u{201D}")
+                    case "emdash": lit("\u{2014}")
+                    case "endash": lit("\u{2013}")
+                    case "bullet": lit("\u{2022}")
                     default: break
                     }
                 } else if n == "'" {
@@ -798,7 +853,7 @@ public enum MarkupDecode {
                     case "\\", "{", "}": emit(n)
                     case "~": emit("\u{00A0}")
                     case "_": emit("-")
-                    case "\r", "\n": skip = 0; out.append("\n")   // `\` then a newline is \par
+                    case "\r", "\n": skip = 0; lit("\n")   // `\` then a newline is \par
                     default: if skip > 0 { skip -= 1 }            // \- \* \| \: and the rest; one fallback character
                     }
                 }
@@ -1279,6 +1334,37 @@ extension Redactor {
             run.ledger = PlaceholderLedger(input: input, format: format)
             return run.redactMarkup(input, format: format)
         }
+        // CHE-841: the views read a decoded CR as LF. That reading is used only when main's reading
+        // (the same views with their CRs as decoded, run with its own ledger) masked nothing, so
+        // its output is the input, or when its output is main's with the line ends folded and
+        // more masked (checked on the text, not on words, which let short words through);
+        // otherwise main's output stands, so the fold never masks less than main. A view built around a CR can read differently once it is LF (a CR in a
+        // bookmark paired with an LF after it, a CR and LF on either side of a block tag), and a
+        // built-in bounded by `[^\n]` stops at it (Fable reviews). The check is per file: where
+        // it fails, a bare-`\n` rule misses there as on main. A reading in which no view folded a
+        // CR is main's reading, and runs once.
+        let witness = MarkupDecode.FoldWitness()
+        let folded = MarkupDecode.$foldWitness.withValue(witness) { redactMarkupReading(input, format: format) }
+        guard witness.folded else { return folded }
+        let main = MarkupDecode.$foldsLineEnds.withValue(false) { () -> (text: String, report: RedactionReport) in
+            var mainRun = self
+            mainRun.ledger = PlaceholderLedger(input: input, format: format)
+            return mainRun.redactMarkupReading(input, format: format)
+        }
+        // Main's output or one of its views: a view's output is decoded text, so a file where
+        // main masked something in the source pass is compared with the view it reads as (Neon
+        // review). Each is text main's output holds, so the folded output shows nothing more.
+        guard main.text != input else { return folded }
+        let mainViews = format == .rtf
+            ? [main.text, MarkupDecode.rtfText(main.text), MarkupDecode.rtfText(main.text, separated: true)]
+            : [main.text, MarkupDecode.renderedText(main.text), MarkupDecode.decodeReferencesToFixedPoint(main.text)]
+        return mainViews.contains { Self.onlyMasksMore(folded.text, than: LineEnds.lf($0)) } ? folded : main
+    }
+
+    /// One reading of ``redactMarkup(_:format:)``, with the views folding line ends or not as
+    /// ``MarkupDecode/foldsLineEnds`` says.
+    private func redactMarkupReading(_ input: String, format: MarkupDecode.Format)
+        -> (text: String, report: RedactionReport) {
         if format == .rtf {
             // CHE-498: a file with Word's variant header, footer or footnote separator words is
             // first read as before, with them as plain groups. The new reading, with them as
