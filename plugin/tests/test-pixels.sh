@@ -190,6 +190,8 @@ SHIM
       ticket_fail "$1 concurrent Read missing a single valid decision"
   }
   rounds=${PIXELS_RACE_ROUNDS:-3}
+  # A zero, empty or non-number count would skip every race and still print ok.
+  case "$rounds" in ''|*[!0-9]*|0*) ticket_fail "PIXELS_RACE_ROUNDS must be a positive integer, got '$rounds'" ;; esac
   round=0
   while [ "$round" -lt "$rounds" ]; do
     round=$((round + 1))
