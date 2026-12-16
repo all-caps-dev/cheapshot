@@ -177,19 +177,17 @@ if [ -z "${PIXELS_BIN:-}" ]; then
   # issue 13970). A ticket claim that leans on mkdir then gives two winners on every runner, not
   # one run in a few. PIXELS_RACE_ROUNDS repeats the race with a fresh ticket each round
   # (default 3); CHE-912 was checked at 500.
+  # The real mkdir is found on PATH before the shim goes in front of it, not assumed at /bin.
+  real_mkdir=$(command -v mkdir) || ticket_fail "mkdir not found"
   mkdir "$root/racy-mkdir"
-  cat > "$root/racy-mkdir/mkdir" <<'SHIM'
-#!/bin/sh
-for last in "$@"; do :; done
-/bin/mkdir "$@" 2>/dev/null && exit 0
-[ -d "$last" ]
-SHIM
+  printf '%s\n' '#!/bin/sh' 'for last in "$@"; do :; done' \
+    "'$real_mkdir' \"\$@\" 2>/dev/null && exit 0" '[ -d "$last" ]' > "$root/racy-mkdir/mkdir"
   chmod +x "$root/racy-mkdir/mkdir"
   decision() {
     jq -ers 'select(length == 1) | .[0].hookSpecificOutput.permissionDecision | strings' "$root/$1" ||
       ticket_fail "$1 concurrent Read missing a single valid decision"
   }
-  rounds=${PIXELS_RACE_ROUNDS:-3}
+  rounds=${PIXELS_RACE_ROUNDS-3}
   # A zero, empty or non-number count would skip every race and still print ok.
   case "$rounds" in ''|*[!0-9]*|0*) ticket_fail "PIXELS_RACE_ROUNDS must be a positive integer, got '$rounds'" ;; esac
   round=0
