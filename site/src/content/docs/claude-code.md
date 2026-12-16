@@ -8,6 +8,13 @@ instead of the pixels, with secrets covered first. It works the same in the
 Claude desktop app's **Code** tab, in the terminal, and in
 [T3 Code](/cheapshot/t3-code/).
 
+:::note
+In the desktop app, cheapshot works only in the **Code** tab. "In the Claude
+Desktop app, Claude Code is the **Code** tab"
+([Claude Code docs](https://code.claude.com/docs/en/desktop)), and cheapshot is
+a Claude Code plugin. Use the **Code** tab, not Chat or Cowork.
+:::
+
 ## Install
 
 Follow the [install page](/cheapshot/install/) for step-by-step setup in the
