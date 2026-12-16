@@ -275,7 +275,8 @@ public enum Pipeline {
     }
 
     /// Redacts plain text. CRLF and lone CR line ends are turned into LF first (`LineEnds.lf`,
-    /// CHE-806): the redactor treats CR as an ordinary character, so a custom rule written with a
+    /// CHE-806; `LineEnds.lfRTF` for RTF, which also keeps each `\binN` count true to its data,
+    /// CHE-843): the redactor treats CR as an ordinary character, so a custom rule written with a
     /// bare `\n` never matched a file saved on Windows. The output therefore uses LF. Then one
     /// trailing newline is dropped, so text read from a file or a pipe ends where its last line
     /// ends (a trailing CRLF counts, since it is an LF by then). Inline
@@ -290,8 +291,9 @@ public enum Pipeline {
     /// included.
     public static func readText(_ raw: String, redaction: Redaction, markup: MarkupDecode.Format? = nil) -> TextRead {
         // Line ends first, so the trim below and every rule see LF only. Normalising after the
-        // redaction would bring the CHE-806 leak back.
-        let lf = redaction.isRedacting ? LineEnds.lf(raw) : raw
+        // redaction would bring the CHE-806 leak back. RTF keeps each `\binN` count true to its
+        // data (CHE-843), so the RTF views skip only the data.
+        let lf = redaction.isRedacting ? (markup == .rtf ? LineEnds.lfRTF(raw) : LineEnds.lf(raw)) : raw
         let trimmed = lf.hasSuffix("\n") ? String(lf.dropLast()) : lf
         let input = redaction.isRedacting ? DataURIStrip.stripBase64Images(trimmed) : trimmed
         let (text, report): (String, RedactionReport)

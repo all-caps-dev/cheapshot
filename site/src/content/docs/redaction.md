@@ -208,8 +208,15 @@ line of that image or PDF keeps its number, box and confidence and shows
 Text files, stdin and PDF text reach your rules with `\n` line ends: CRLF
 (Windows) and a lone CR (classic Mac OS) are turned into `\n` first, and the
 redacted output uses `\n` too. So write `\n` in a multi-line rule, such as
-`creds-begin\n[0-9a-f]{20}`, and it matches a file saved on Windows. `\r?\n`
-still works. A pattern that requires `\r` no longer matches on those reads.
+`creds-begin\n[0-9a-f]{20}`, and it matches a file saved on Windows. In HTML,
+XML and RTF files this also covers a carriage return written as an escape
+(`&#13;`, `&#xD;`, `&amp;#13;`, RTF `\'0d` or `\u13`): it reads as `\n`, and a
+line feed right after it folds into it. That reading is used only when the
+file's reading with the CR kept masks nothing, or when it is that reading with
+more masked; otherwise the whole file is read with the escaped CR kept, as
+before, so a bare `\n` rule misses there. `\r?\n` still works. A pattern that
+requires `\r` no longer matches a raw CR on those reads, and matches an escaped
+one only in a file read the old way, so write `\r?\n` or `\n`.
 When a rules file holds an enabled pattern that requires `\r` (a bare `\r`, `\x0D`, `\cM`
 and the like, not `\r?` or `\r\n|\n`), cheapshot prints a `warning` line on stderr
 naming the rule, for each such rule, on every run that loads the file. The rule still loads. The check is

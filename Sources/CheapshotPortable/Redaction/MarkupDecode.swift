@@ -10,6 +10,24 @@
 import Foundation
 
 public enum MarkupDecode {
+    /// Whether the decoded views write a decoded CR as LF (CHE-841). On by default; off only while
+    /// ``Redactor/redactMarkup(_:format:)`` runs main's reading for its check, so that reading is
+    /// exactly the one before CHE-841.
+    @TaskLocal static var foldsLineEnds = true
+
+    /// Set while a reading runs to learn whether a view folded a CR (CHE-841); only then can the
+    /// folded reading differ from main's (Fable review: a prediction from the input misses CRs
+    /// a source-pass mask or a deeper decode brings out).
+    final class FoldWitness { var folded = false }
+    @TaskLocal static var foldWitness: FoldWitness? = nil
+
+    /// `text` with ``LineEnds/lf(_:)`` when ``foldsLineEnds`` is on.
+    private static func folded(_ text: String) -> String {
+        guard foldsLineEnds, text.unicodeScalars.contains("\r") else { return text }
+        foldWitness?.folded = true
+        return LineEnds.lf(text)
+    }
+
     /// How a text file's source is decoded before a second redaction pass.
     public enum Format: Equatable {
         /// HTML and XML (and the XML family: XHTML, storyboards, RSS). One decoder for both:
@@ -44,9 +62,15 @@ public enum MarkupDecode {
     ///
     /// `unjoined` builds the unjoined view, `keepSoftHyphens` the one the mixed twin starts
     /// from (``decodeReferences(_:keepMarkup:unjoined:keepSoftHyphens:)``).
+    ///
+    /// Line ends come out as LF (CHE-841): a CR a reference decodes to (`&#13;`, `&#xD;`,
+    /// `&amp;#13;`) reads as `\n`, and an LF right after it folds into it, as ``LineEnds/lf(_:)``
+    /// reads the source, so a custom rule written with a bare `\n` matches the view too. Only while
+    /// ``foldsLineEnds`` is on; the redactor uses this reading only where it hides all that the
+    /// reading with the CR kept hides (``Redactor/redactMarkup(_:format:)``).
     public static func decodedSource(_ text: String, unjoined: Bool = false, keepSoftHyphens: Bool = false) -> String {
-        decodeReferencesToFixedPoint(escapingCDATA(text), keepMarkup: true, unjoined: unjoined,
-                                     keepSoftHyphens: keepSoftHyphens)
+        folded(decodeReferencesToFixedPoint(escapingCDATA(text), keepMarkup: true, unjoined: unjoined,
+                                            keepSoftHyphens: keepSoftHyphens))
     }
 
     /// The text a reader sees: comments removed, CDATA content kept, references decoded.
@@ -71,8 +95,22 @@ public enum MarkupDecode {
     ///
     /// `unjoined` builds the unjoined view, `keepSoftHyphens` the one the mixed twin starts
     /// from (``decodeReferences(_:keepMarkup:unjoined:keepSoftHyphens:)``).
+    ///
+    /// Line ends come out as LF, as in ``decodedSource(_:unjoined:keepSoftHyphens:)`` (CHE-841).
+    /// The whole view is folded at the end, so a CR and an LF split by an inline tag or a comment
+    /// (`&#13;<b></b>&#10;`) in the text it is given read as one line end; a block tag between
+    /// them, a mark when separated, keeps them two. A text a folded view already masked holds an
+    /// LF where the CR was, so there the pair reads as two line ends.
     public static func renderedText(_ text: String, separated: Bool = false, breakMark: String = "\n",
                                     unjoined: Bool = false, keepSoftHyphens: Bool = false) -> String {
+        folded(renderedLines(text, separated: separated, breakMark: breakMark, unjoined: unjoined,
+                             keepSoftHyphens: keepSoftHyphens))
+    }
+
+    /// ``renderedText(_:separated:breakMark:unjoined:keepSoftHyphens:)`` with its line ends as
+    /// decoded. Attribute values recurse here, so the view is folded once, whole.
+    private static func renderedLines(_ text: String, separated: Bool, breakMark: String,
+                                      unjoined: Bool, keepSoftHyphens: Bool) -> String {
         let u = Array(text.unicodeScalars)
         var out = String.UnicodeScalarView()
         var aside = String.UnicodeScalarView()   // markup inside attribute values, after the body
@@ -121,8 +159,8 @@ public enum MarkupDecode {
                 // starts on a real line break, which a caller removing `breakMark` keeps, so the
                 // value is never glued onto the end of the body or onto the value before it.
                 for value in markupValues(u, from: i, to: end) {
-                    let rendered = renderedText(value, separated: separated, breakMark: breakMark, unjoined: unjoined,
-                                                keepSoftHyphens: keepSoftHyphens)
+                    let rendered = renderedLines(value, separated: separated, breakMark: breakMark, unjoined: unjoined,
+                                                 keepSoftHyphens: keepSoftHyphens)
                     aside.append("\n")
                     if separated { aside.append(contentsOf: breakMark.unicodeScalars) }
                     aside.append(contentsOf: rendered.unicodeScalars)
@@ -627,10 +665,15 @@ public enum MarkupDecode {
     /// With a `groupMark` (separated only), every group a separated view joins, such as `{\b ...}`,
     /// is set off by that mark too, for the split views (``Redactor/rtfSplitViewEdits(_:shown:)``);
     /// removing every `groupMark` gives the separated view exactly, marks and bookmarks unchanged.
+    ///
+    /// `skipped` (CHE-838, separated only) lists the two mark ordinals around each outermost
+    /// destination group that opens mid-line (after text on its line, not after a break) and is
+    /// not in ``asideDestinations``: a footer, header, font table or the like between a key and
+    /// its value, which a reader does not show in the body there.
     static func rtfView(_ text: String, separated: Bool = false, breakMark: String = "\n",
-                        groupMark: String? = nil, variants: Bool = true)
+                        groupMark: String? = nil, variants: Bool = true, foldLineEnds: Bool = MarkupDecode.foldsLineEnds)
         -> (text: String, anchors: [(open: Int, close: Int)], bookmarks: [(open: Int, close: Int)],
-            joins: [(open: Int, close: Int)], marks: Int) {
+            joins: [(open: Int, close: Int)], marks: Int, skipped: [(open: Int, close: Int)]) {
         let u = Array(text.unicodeScalars)
         var out = String.UnicodeScalarView()
         var ucStack: [Int] = []
@@ -645,6 +688,10 @@ public enum MarkupDecode {
         var anchorStack: [Bool] = []     // per group: opens an outermost anchor (separated only)
         var anchors: [(open: Int, close: Int)] = []
         var openAnchor = -1        // ordinal of the mark that opened the anchor being read
+        var skipStack: [Bool] = []       // per group: an outermost destination opening mid-line
+        var skipped: [(open: Int, close: Int)] = []
+        var openSkipped = -1
+        var lastInline = false
         var openBookmark = -1      // ordinal of the mark that opened the bookmark being read
         var marks = 0              // marks emitted so far
         var uc = 1            // fallback characters to skip after each \uN
@@ -659,9 +706,25 @@ public enum MarkupDecode {
         // view off for the file).
         let markScalar: Unicode.Scalar? = separated && breakMark.unicodeScalars.count == 1
             ? breakMark.unicodeScalars.first : nil
+        // CHE-841: a CR a character writes (`\'0d`, `\u13`) is written as LF, and an LF a
+        // character writes right after it is dropped, as ``LineEnds/lf(_:)`` reads text, so a
+        // custom rule with a bare `\n` matches the views. Marks and group marks do not end that
+        // pair, so the joined view (the marks removed) still reads it as one line end; any other
+        // text does (`lit`). Off for the fallback-group check below, which counts characters.
+        var afterCR = false
         func put(_ c: Unicode.Scalar) {
+            if foldLineEnds {
+                if c == "\r" { out.append("\n"); afterCR = true; MarkupDecode.foldWitness?.folded = true; return }
+                if c == "\n" && afterCR { afterCR = false; return }
+                afterCR = false
+            }
             out.append(c)
             if c == markScalar { marks += 1 }
+        }
+        /// Text a control word or symbol writes (a break, a tab, a quote): it ends a CR's pair.
+        func lit(_ c: Unicode.Scalar) {
+            afterCR = false
+            out.append(c)
         }
         func emit(_ c: Unicode.Scalar) {
             if skip > 0 { skip -= 1; return }
@@ -677,7 +740,8 @@ public enum MarkupDecode {
                 // that shows at most one character: a longer one keeps its text in the view, so
                 // this never hides more than one character.
                 if skip > 0, let end = groupEnd(u, from: i, within: 256),
-                   rtfText(String(String.UnicodeScalarView(u[i..<end])), variants: variants).unicodeScalars.count <= 1 {
+                   rtfView(String(String.UnicodeScalarView(u[i..<end])), variants: variants, foldLineEnds: false)
+                    .text.unicodeScalars.count <= 1 {
                     skip -= 1; i = end; continue
                 }
                 let opens = separated && opensDestination(u, at: i, variants: variants)
@@ -689,6 +753,15 @@ public enum MarkupDecode {
                 // in the reader view, as that text renders as one run.
                 let flow = opens ? (variants ? flowDestinations : plainFlowDestinations).contains(groupWord(u, at: i))
                     : (flowStack.last ?? false)
+                // CHE-838: an outermost destination opening mid-line. A mark a group before it
+                // closed with does not end the line, so it keeps the answer that group had.
+                var skips = false
+                if sep, !(sepStack.last ?? false) {
+                    if let tail = out.last { lastInline = tail == markScalar ? lastInline : tail != "\n" } else { lastInline = false }
+                    skips = lastInline && !opensBookmark(u, at: i)
+                }
+                skipStack.append(skips)
+                if skips { openSkipped = marks }
                 ucStack.append(uc); sepStack.append(sep); bookmarkStack.append(bookmark); anchorStack.append(anchor)
                 flowStack.append(flow); joinStack.append(flow && !opens ? marks : nil); skip = 0; i += 1
                 groupStack.append(!sep && groupMark != nil)
@@ -704,6 +777,7 @@ public enum MarkupDecode {
                     bookmarks.append((openBookmark, marks - 1)); openBookmark = -1
                 }
                 if anchorStack.popLast() == true { anchors.append((openAnchor, marks - 1)); openAnchor = -1 }
+                if skipStack.popLast() == true { skipped.append((openSkipped, marks - 1)); openSkipped = -1 }
                 _ = flowStack.popLast()
                 if let open = joinStack.popLast() ?? nil { joins.append((open, marks - 1)) }
                 skip = 0; i += 1
@@ -737,8 +811,8 @@ public enum MarkupDecode {
                         continue
                     }
                     switch word {
-                    case "par", "line", "sect", "page", "row": skip = 0; out.append("\n")
-                    case "tab", "cell": skip = 0; out.append("\t")
+                    case "par", "line", "sect", "page", "row": skip = 0; lit("\n")
+                    case "tab", "cell": skip = 0; lit("\t")
                     case "uc": uc = max(0, param)
                     case "u" where hasParam:
                         let v = UInt32(truncatingIfNeeded: param < 0 ? param + 65536 : param) & 0xFFFF
@@ -755,14 +829,14 @@ public enum MarkupDecode {
                         skip = uc
                     case "bin" where hasParam:
                         i = min(u.count, i + max(0, param))
-                    case "emspace", "enspace", "qmspace": out.append(" ")
-                    case "lquote": out.append("\u{2018}")
-                    case "rquote": out.append("\u{2019}")
-                    case "ldblquote": out.append("\u{201C}")
-                    case "rdblquote": out.append("\u{201D}")
-                    case "emdash": out.append("\u{2014}")
-                    case "endash": out.append("\u{2013}")
-                    case "bullet": out.append("\u{2022}")
+                    case "emspace", "enspace", "qmspace": lit(" ")
+                    case "lquote": lit("\u{2018}")
+                    case "rquote": lit("\u{2019}")
+                    case "ldblquote": lit("\u{201C}")
+                    case "rdblquote": lit("\u{201D}")
+                    case "emdash": lit("\u{2014}")
+                    case "endash": lit("\u{2013}")
+                    case "bullet": lit("\u{2022}")
                     default: break
                     }
                 } else if n == "'" {
@@ -779,7 +853,7 @@ public enum MarkupDecode {
                     case "\\", "{", "}": emit(n)
                     case "~": emit("\u{00A0}")
                     case "_": emit("-")
-                    case "\r", "\n": skip = 0; out.append("\n")   // `\` then a newline is \par
+                    case "\r", "\n": skip = 0; lit("\n")   // `\` then a newline is \par
                     default: if skip > 0 { skip -= 1 }            // \- \* \| \: and the rest; one fallback character
                     }
                 }
@@ -787,7 +861,7 @@ public enum MarkupDecode {
                 emit(c); i += 1
             }
         }
-        return (String(out), anchors, bookmarks, joins, marks)
+        return (String(out), anchors, bookmarks, joins, marks, skipped)
     }
 
     /// RTF destinations whose text a reader does not show in the body.
@@ -897,6 +971,106 @@ public enum MarkupDecode {
             j += 1
         }
         return nil
+    }
+
+    /// CHE-838: control words that show text (a character, a tab, a break, `\bin` data), so a
+    /// mask that covered one keeps it covered in ``rtfSyntax(_:in:)``.
+    static let rtfTextWords: Set<String> = ["u", "tab", "cell", "emspace", "enspace", "qmspace", "lquote", "rquote",
+                                            "ldblquote", "rdblquote", "emdash", "endash", "bullet", "bin",
+                                            "par", "line", "sect", "page", "row"]
+
+    /// CHE-838: the RTF syntax in `u[r]` that shows no text: braces, control words and the
+    /// control symbols a reader does not show. A control word that runs past `r` is cut at its
+    /// end; the source after the mask spells the rest.
+    static func rtfSyntax(_ u: [Unicode.Scalar], in r: Range<Int>) -> [Unicode.Scalar] {
+        var out: [Unicode.Scalar] = []
+        // `open`: the last thing kept is a control word with no space after it; `dropped`: text
+        // was left out since. Only then does it need a space to end it, and only at the mask's
+        // end, before the source after the mask: everything kept starts with `\`, `{` or `}`,
+        // which end a word already (Fable re-check: a space there kept a syntax-only mask).
+        var open = false, dropped = false
+        var i = r.lowerBound
+        while i < r.upperBound {
+            let c = u[i]
+            if c == "{" || c == "}" { out.append(c); open = false; i += 1; continue }
+            guard c == "\\" else { dropped = true; i += 1; continue }
+            guard i + 1 < r.upperBound else { out.append(c); open = false; i += 1; continue }   // its partner is past the mask
+            let n = u[i + 1]
+            if isLetter(n) {
+                var j = i + 1
+                while j < u.count, isLetter(u[j]) { j += 1 }
+                let word = String(String.UnicodeScalarView(u[(i + 1)..<j]))
+                var k = j, param = 0, hasParam = false, negative = false
+                if k + 1 < u.count, u[k] == "-", (0x30...0x39).contains(u[k + 1].value) { k += 1; negative = true }
+                while k < u.count, (0x30...0x39).contains(u[k].value) {
+                    if param < 10_000_000 { param = param * 10 + Int(u[k].value - 0x30) }
+                    hasParam = true; k += 1
+                }
+                let closed = k < u.count && u[k] == " "
+                if closed { k += 1 }
+                let end = min(k, r.upperBound)
+                if word == "bin" && hasParam {
+                    // A negative count has no data, as the reader reads it.
+                    dropped = true
+                    i = min(r.upperBound, k + (negative ? 0 : param)); continue
+                }
+                if rtfTextWords.contains(word) {
+                    dropped = true
+                } else {
+                    out += u[i..<end]
+                    // A word cut by the mask's end runs on in the source after it.
+                    open = end == k && !closed
+                    dropped = false
+                }
+                i = end
+            } else if n == "'" {
+                dropped = true
+                i = min(r.upperBound, i + 4)
+            } else {
+                switch n {
+                case "\\", "{", "}", "~", "_", "\r", "\n": dropped = true
+                default: out.append(c); out.append(n); open = false
+                }
+                i += 2
+            }
+        }
+        // A word the mask held whole, with text of the mask after it: its end stays its end.
+        if open, dropped, r.upperBound < u.count { out.append(" ") }
+        return out
+    }
+
+    /// CHE-838: `sourcePass`, the redacted RTF source, with the syntax each mask swallowed
+    /// written back after the mask. The plain-text source pass reads RTF as text, so a value rule
+    /// takes `{\footer` as the value in `password:{\footer }<value>`; the views then read the
+    /// group as gone and the value after it as body text after a masked value. With the syntax
+    /// back, they read the groups as the file has them. A mask whose stretch is all syntax that
+    /// shows no text (`{\footer`, `\rtlch\fcs1 \af0`) is left out too, so the views read the
+    /// key with the real value after it (`password:{\footer } <value>`), not a placeholder that
+    /// already stands for it. Nil when no mask swallowed any syntax, or when the masks cannot be
+    /// placed for certain (``alignMasked(_:_:)``).
+    ///
+    /// ``Redactor/redactRTF(_:variants:)`` uses this reading only where it shows nothing main's
+    /// reading (the bare source pass) hid.
+    static func rtfKeepingSyntax(_ input: String, sourcePass: String) -> String? {
+        guard sourcePass != input else { return nil }
+        let s = Array(input.unicodeScalars), m = Array(sourcePass.unicodeScalars)
+        guard alignMasked(s, m) != nil else { return nil }
+        var out: [Unicode.Scalar] = []
+        var at = 0, changed = false
+        for h in Redactor.maskedStretches(s, m) {
+            out += s[at..<h.s.lowerBound]
+            let kept = rtfSyntax(s, in: h.s)
+            if !h.s.isEmpty, kept.elementsEqual(s[h.s]),
+               rtfText(String(String.UnicodeScalarView(s[h.s]))).isEmpty {
+                changed = true; out += kept
+            } else {
+                out += m[h.m]
+                if !kept.isEmpty { changed = true; out += kept }
+            }
+            at = h.s.upperBound
+        }
+        out += s[at...]
+        return changed ? String(String.UnicodeScalarView(out)) : nil
     }
 
     // MARK: - RTF reader view (CHE-288)
@@ -1160,13 +1334,45 @@ extension Redactor {
             run.ledger = PlaceholderLedger(input: input, format: format)
             return run.redactMarkup(input, format: format)
         }
+        // CHE-841: the views read a decoded CR as LF. That reading is used only when main's reading
+        // (the same views with their CRs as decoded, run with its own ledger) masked nothing, so
+        // its output is the input, or when its output is main's with the line ends folded and
+        // more masked (checked on the text, not on words, which let short words through);
+        // otherwise main's output stands, so the fold never masks less than main. A view built around a CR can read differently once it is LF (a CR in a
+        // bookmark paired with an LF after it, a CR and LF on either side of a block tag), and a
+        // built-in bounded by `[^\n]` stops at it (Fable reviews). The check is per file: where
+        // it fails, a bare-`\n` rule misses there as on main. A reading in which no view folded a
+        // CR is main's reading, and runs once.
+        let witness = MarkupDecode.FoldWitness()
+        let folded = MarkupDecode.$foldWitness.withValue(witness) { redactMarkupReading(input, format: format) }
+        guard witness.folded else { return folded }
+        let main = MarkupDecode.$foldsLineEnds.withValue(false) { () -> (text: String, report: RedactionReport) in
+            var mainRun = self
+            mainRun.ledger = PlaceholderLedger(input: input, format: format)
+            return mainRun.redactMarkupReading(input, format: format)
+        }
+        // Main's output or one of its views: a view's output is decoded text, so a file where
+        // main masked something in the source pass is compared with the view it reads as (Neon
+        // review). Each is text main's output holds, so the folded output shows nothing more.
+        guard main.text != input else { return folded }
+        let mainViews = format == .rtf
+            ? [main.text, MarkupDecode.rtfText(main.text), MarkupDecode.rtfText(main.text, separated: true)]
+            : [main.text, MarkupDecode.renderedText(main.text), MarkupDecode.decodeReferencesToFixedPoint(main.text)]
+        return mainViews.contains { Self.onlyMasksMore(folded.text, than: LineEnds.lf($0)) } ? folded : main
+    }
+
+    /// One reading of ``redactMarkup(_:format:)``, with the views folding line ends or not as
+    /// ``MarkupDecode/foldsLineEnds`` says.
+    private func redactMarkupReading(_ input: String, format: MarkupDecode.Format)
+        -> (text: String, report: RedactionReport) {
         if format == .rtf {
             // CHE-498: a file with Word's variant header, footer or footnote separator words is
             // first read as before, with them as plain groups. The new reading, with them as
             // destinations, is used only when that old reading masked nothing: then the old output
             // is the input itself, so the new one cannot show anything the old one hid. Where the
-            // old reading masked anything, its output stands exactly as before. A mask that runs
-            // across a variant group's mark can stop the reader views (a first fix on #216,
+            // old reading masked anything, its output stands as before (each reading takes
+            // CHE-838's faithful reading only where it shows nothing main's reading hid). A mask
+            // that runs across a variant group's mark can stop the reader views (a first fix on #216,
             // reverted there), and picking the new reading per file on a word check let short
             // values and glued words out (reviews of an earlier draft), so this narrow rule never
             // masks less than the old reading. A file with no variant word is read the old way
@@ -1179,8 +1385,14 @@ extension Redactor {
             guard MarkupDecode.hasWordVariants(input) else { return redactRTF(input, variants: false) }
             var plainRun = self
             plainRun.ledger = PlaceholderLedger(input: input, format: format, variants: false)
-            let plain = plainRun.redactRTF(input, variants: false)
-            guard plain.text == input else { return plain }
+            let plain = plainRun.redactRTFKeepingMain(input, variants: false)
+            // The gate is main's plain reading, not the guarded one: where CHE-838's reading
+            // masks something main's did not, main would still have gone on to the variant
+            // reading, and stopping here would show what that reading masks (Fable re-check).
+            // When the two readings were the same, main's was not run and the result is its text.
+            // Known miss: CHE-838's plain mask is then dropped for the variant reading, which
+            // may not find that value (never less than main; Claude bot review of #365).
+            if plain.text != input, (plain.main ?? plain.text) != input { return (plain.text, plain.report) }
             return redactRTF(input, variants: true)
         }
         let pass = redactMarkupViews(input, format: format)
@@ -1209,8 +1421,113 @@ extension Redactor {
     /// ``redactMarkup(_:format:)`` for RTF: the views, then the split views. With `variants`
     /// false, Word's variant words read as plain groups (``MarkupDecode/wordVariantDestinations``).
     /// Internal, not private, so tests can run the old reading alone.
+    ///
+    /// CHE-838: the views first read the file as it is written (``MarkupDecode/rtfKeepingSyntax(_:sourcePass:)``
+    /// and the body view in ``redactMarkupViews(_:format:separated:variants:faithful:)``), so a
+    /// value after a footer, header or font table between it and its key is masked. That reading
+    /// is used only when it shows no word main's reading (the views on the bare source pass, run
+    /// with its own ledger) hid, checked as the split views' backstop checks
+    /// (``maskCheck(before:source:hidden:minWord:)``); otherwise main's reading stands, so this never
+    /// masks less than main. When neither part of it changed anything, the two readings are the
+    /// same and main's is not run again.
     func redactRTF(_ input: String, variants: Bool) -> (text: String, report: RedactionReport) {
-        let pass = redactMarkupViews(input, format: .rtf, variants: variants)
+        let result = redactRTFKeepingMain(input, variants: variants)
+        return (result.text, result.report)
+    }
+
+    /// ``redactRTF(_:variants:)`` with main's text, when it ran (nil when the two readings were
+    /// the same), so the CHE-498 gate does not run main's reading a third time (Claude bot review
+    /// of #365).
+    func redactRTFKeepingMain(_ input: String, variants: Bool)
+        -> (text: String, report: RedactionReport, main: String?) {
+        let faithful = redactRTFReading(input, variants: variants, faithful: true)
+        guard faithful.differs else { return (faithful.text, faithful.report, nil) }
+        var mainRun = self
+        mainRun.ledger = PlaceholderLedger(input: input, format: .rtf, variants: variants)
+        let main = mainRun.redactRTFReading(input, variants: variants, faithful: false)
+        let before = [main.text, MarkupDecode.rtfText(main.text, variants: variants),
+                      MarkupDecode.rtfText(main.text, separated: true, variants: variants)]
+        // Kept when it is one of main's texts with more masked (nothing main showed is changed
+        // but by masks); else when no word, of any length (Fable re-check: `x!9$`), and no run
+        // between spaces (Neon review: `123-45-6789` whose digits stand elsewhere) shows in it
+        // that main's texts do not show. The output itself is checked, not its RTF views: an
+        // output that is a view already has line breaks the RTF reader would drop, gluing
+        // `password:` onto the next line.
+        // A run main hid also stays hidden where it shows elsewhere in main's texts: the set
+        // checks would pass it, and the output would tie it to the key main hid it beside
+        // (Claude bot review of #365: `password:{\footer secret}` with `secret` shown elsewhere).
+        if before.contains(where: { Self.onlyMasksMore(faithful.text, than: $0) }) { return (faithful.text, faithful.report, main.text) }
+        guard Self.maskCheck(before: before, minWord: 1)([faithful.text])[0],
+              Self.showsNoNewRun([faithful.text], before: before),
+              Self.showsNoHiddenRun(faithful.text, source: input, redacted: main.text)
+        else { return (main.text, main.report, main.text) }
+        return (faithful.text, faithful.report, main.text)
+    }
+
+    /// Whether `text` shows none of the runs `redacted` hid from `source`: each stretch that
+    /// ``maskedStretches(_:_:)`` finds, masks and RTF syntax taken out, split at white space.
+    /// A run counts where `text` shows it whole, or inside a longer run when it has four or
+    /// more scalars (a shorter one, `1` or `:`, stands inside too many words to tell), and so
+    /// does a piece of it of four or more scalars. This asks whether `text` shows the run
+    /// anywhere, not where: stricter than position, so it fails back to main's reading.
+    static func showsNoHiddenRun(_ text: String, source: String, redacted: String) -> Bool {
+        func runs(_ t: String) -> [Substring] {
+            t.replacingOccurrences(of: maskPattern, with: " ", options: .regularExpression)
+                .replacingOccurrences(of: #"\\[A-Za-z]+-?[0-9]* ?|[{}]"#, with: " ", options: .regularExpression)
+                .split(whereSeparator: { $0.isWhitespace })
+        }
+        let s = Array(source.unicodeScalars)
+        let hidden = Set(maskedStretches(s, Array(redacted.unicodeScalars)).flatMap { stretch in
+            runs(String(String.UnicodeScalarView(s[stretch.s])))
+        })
+        guard !hidden.isEmpty else { return true }
+        let shown = runs(text)
+        let shownSet = Set(shown)
+        let hidesWhole = hidden.allSatisfy { run in
+            !shownSet.contains(run) && (run.unicodeScalars.count < 4 || !shown.contains { $0.contains(run) })
+        }
+        // A piece of a hidden run shown beside a mask over the rest (`[SECRET]123` where main hid
+        // `secretABC123`) counts too, when it has four or more scalars outside masks (Claude bot
+        // second review of #365).
+        return hidesWhole && !runs(text.replacingOccurrences(of: maskPattern, with: " ", options: .regularExpression))
+            .contains { piece in piece.unicodeScalars.count >= 4 && hidden.contains { $0.contains(piece) } }
+    }
+
+    /// Whether every run between white space in `texts`, masks and RTF syntax taken out, is one `before` shows
+    /// too, whole or inside a longer run (main's text can glue `1` onto the value after it): a
+    /// value with punctuation (`x!9$`, `123-45-6789`) is a run of its own even where each of its
+    /// words stands elsewhere.
+    static func showsNoNewRun(_ texts: [String], before: [String]) -> Bool {
+        // Masks, RTF control words and braces are taken out first: syntax the faithful reading
+        // writes back (`{\footer`) shows no text.
+        func bare(_ t: String) -> String {
+            t.replacingOccurrences(of: maskPattern, with: " ", options: .regularExpression)
+                .replacingOccurrences(of: #"\\[A-Za-z]+-?[0-9]* ?|[{}]"#, with: " ", options: .regularExpression)
+        }
+        func runs(_ t: String) -> [Substring] { bare(t).split(whereSeparator: { $0.isWhitespace }) }
+        let known = Set(before.flatMap(runs))
+        let shown = before.map(bare).joined(separator: "\n")
+        return texts.allSatisfy { runs($0).allSatisfy { known.contains($0) || shown.contains($0) } }
+    }
+
+    /// Whether `text` is `base` with some stretches masked: every place they differ reads, in
+    /// `text`, as `[NAME]` masks and white space only, so `text` shows nothing `base` hid.
+    static func onlyMasksMore(_ text: String, than base: String) -> Bool {
+        if text == base { return true }
+        let t = Array(text.unicodeScalars)
+        return maskedStretches(Array(base.unicodeScalars), t).allSatisfy { stretch in
+            String(String.UnicodeScalarView(t[stretch.m]))
+                .replacingOccurrences(of: maskPattern, with: "", options: .regularExpression)
+                .unicodeScalars.allSatisfy { $0.properties.isWhitespace }
+        }
+    }
+
+    /// One reading of ``redactRTF(_:variants:)``: `faithful` turns on CHE-838's syntax restore
+    /// and body view. `differs` is whether either changed what the views read. Internal so tests
+    /// can run main's reading alone.
+    func redactRTFReading(_ input: String, variants: Bool, faithful: Bool)
+        -> (text: String, report: RedactionReport, differs: Bool) {
+        let pass = redactMarkupViews(input, format: .rtf, variants: variants, faithful: faithful)
         // When the whole result fails the backstop, the split views run once more and make only
         // the edits whose own stretch passes it, so one bad pair costs only its own mask, not every
         // split view mask in the file (Claude bot review of #212). The backstop still checks that
@@ -1265,14 +1582,14 @@ extension Redactor {
             guard let split = rtfSplitViewEdits(pass.source, shown: pass.beforeReaders.text, accept: accept, variants: variants) else { break }
             // The views after the separated one run again on the split view's masks; the source
             // pass and every view count as in that run, plus the split views' own finds.
-            let again = redactMarkupViews(input, format: .rtf, separated: split.text, variants: variants)
+            let again = redactMarkupViews(input, format: .rtf, separated: split.text, variants: variants, faithful: faithful)
             guard again.text != pass.text else { break }
             guard check([again.text])[0] else { continue }
             var report = again.report
             for (k, v) in split.counts { report.counts[k, default: 0] += v }
-            return (again.text, report)
+            return (again.text, report, pass.faithfulChanged || again.faithfulChanged)
         }
-        return (pass.text, pass.report)
+        return (pass.text, pass.report, pass.faithfulChanged)
     }
 
     /// Whether `text`, the split views' result, shows nothing the texts `before` it (the views'
@@ -1294,7 +1611,7 @@ extension Redactor {
         maskCheck(before: before, source: source, hidden: hidden)([text])[0]
     }
 
-    /// A mask as ``maskCheck(before:source:hidden:)`` reads one: `[NAME]`, the name in capitals,
+    /// A mask as ``maskCheck(before:source:hidden:minWord:)`` reads one: `[NAME]`, the name in capitals,
     /// digits, `_` and `-`.
     static let maskPattern = #"\[[A-Z0-9_-]+\]"#
 
@@ -1324,7 +1641,7 @@ extension Redactor {
     /// the whole result fails (Claude bot review of #212). Each call answers a batch with one scan
     /// of the views, so a pass with many edits stays linear.
     static func maskCheck(before: [String], source: [String] = [],
-                          hidden: [[Unicode.Scalar]] = []) -> ([String]) -> [Bool] {
+                          hidden: [[Unicode.Scalar]] = [], minWord: Int = 4) -> ([String]) -> [Bool] {
         func isWord(_ c: Unicode.Scalar) -> Bool { c.properties.isAlphabetic || c.properties.numericType != nil }
         /// Just past the `[NAME]` mask starting at `i`, or nil when none starts there.
         func maskEnd(_ t: [Unicode.Scalar], _ i: Int) -> Int? {
@@ -1377,7 +1694,7 @@ extension Redactor {
             var index: [[Unicode.Scalar]: Int] = [:], pieces: [[Unicode.Scalar]] = []
             for text in texts {
                 var glued: [[Unicode.Scalar]]? = []
-                for w in words(Array(text.unicodeScalars)) where w.word.count >= 4 && !known.contains(w.word) {
+                for w in words(Array(text.unicodeScalars)) where w.word.count >= minWord && !known.contains(w.word) {
                     if sourceWords.contains(w.word) && !holdsHidden(w.word) { continue }
                     guard w.glued else { glued = nil; break }
                     glued?.append(w.word)
@@ -1404,11 +1721,15 @@ extension Redactor {
     /// found something, else the source pass), and `sourceReport` the counts up to that point.
     /// For RTF, `separated` replaces the separated view (the RTF split views' masks in it, its
     /// marks where the separated view has them), and the output starts from it.
+    ///
+    /// `faithful` (RTF only, CHE-838) turns on the syntax restore and the body view;
+    /// `faithfulChanged` says whether either changed what the views read.
     private func redactMarkupViews(_ input: String, format: MarkupDecode.Format, separated given: String? = nil,
-                                   variants: Bool = true)
+                                   variants: Bool = true, faithful: Bool = false)
         -> (text: String, report: RedactionReport, source: String, sourceReport: RedactionReport, hidden: [[Unicode.Scalar]],
-            beforeReaders: (text: String, hidden: [[Unicode.Scalar]])) {
+            beforeReaders: (text: String, hidden: [[Unicode.Scalar]]), faithfulChanged: Bool) {
         var (current, report) = redact(input)
+        var faithfulChanged = false
         var output = current
         /// The output before the RTF reader views, nil until they start: what the RTF split views
         /// compare against (see ``redactMarkup(_:format:)``).
@@ -1591,6 +1912,7 @@ extension Redactor {
         var anchors: [(open: Int, close: Int)] = []
         var bookmarks: [(open: Int, close: Int)] = []
         var joins: [(open: Int, close: Int)] = []
+        var skipped: [(open: Int, close: Int)] = []
         var marks = 0
         switch format {
         case .markup:
@@ -1617,17 +1939,38 @@ extension Redactor {
                 unjoinedSource = current
             }
         case .rtf:
+            // CHE-838: the views read the source pass's masks with the RTF syntax those masks
+            // swallowed put back after them. `output` stays the source pass, so a file where the
+            // views find nothing more comes out as before. The second run (`given`) builds the
+            // same text, so its marks match the split views' separated view.
+            if faithful, let kept = MarkupDecode.rtfKeepingSyntax(input, sourcePass: current) {
+                current = kept; faithfulChanged = true
+            }
             let view = MarkupDecode.rtfView(current, separated: true, breakMark: mark, variants: variants)
             separatedView = given ?? view.text
             if let given { output = given.replacingOccurrences(of: mark, with: "\n") }
             anchors = view.anchors
             bookmarks = view.bookmarks
             joins = view.joins
+            if faithful, !view.skipped.isEmpty {
+                // Bookmark and comment anchors move with them, unless inside one (Fable review):
+                // a key split by an anchor beside a skipped group must join here too, or this
+                // view masks its first half and strands the rest.
+                // One walk over both lists in order (the skipped groups are outermost, so they do
+                // not overlap), not one scan of the groups per bookmark (Fable re-check, perf).
+                let groups = view.skipped.sorted { $0.open < $1.open }
+                var g = 0
+                let free = view.bookmarks.sorted { $0.open < $1.open }.filter { b in
+                    while g < groups.count, groups[g].close < b.open { g += 1 }
+                    return !(g < groups.count && groups[g].open < b.open && b.close < groups[g].close)
+                }
+                skipped = (groups + free).sorted { $0.open < $1.open }
+            }
             marks = view.marks
         }
         let source = current, sourceReport = report
         hidden = []
-        guard separatedView != current else { return (output, report, source, sourceReport, hidden, beforeReaders ?? (output, hidden)) }
+        guard separatedView != current else { return (output, report, source, sourceReport, hidden, beforeReaders ?? (output, hidden), faithfulChanged) }
         var separated = separatedView
         var separatedMasked: String? = nil
         if let masked = found(separatedView) {
@@ -1661,6 +2004,28 @@ extension Redactor {
             separated = p
             output = p.replacingOccurrences(of: mark, with: "\n")
         }
+        // CHE-838: the body view. Each outermost destination that opens mid-line (`skipped`),
+        // and each bookmark or comment anchor outside one, is read after the body, so the body
+        // text on either side of it joins (`password:` and the value after `{\footer page 1}`)
+        // before the joined view can glue the destination's own text onto the key and mask that
+        // instead. Its masks go back onto the separated view, and its segments, with the marks
+        // its masks covered, are the ones the reader views below start from.
+        var bodySegments: MarkupDecode.MarkedSegments? = nil
+        if format == .rtf, !skipped.isEmpty, let markScalar = mark.unicodeScalars.first,
+           var body = MarkupDecode.MarkedSegments(separated, mark: markScalar, marks: marks),
+           let pieces = MarkupDecode.readerPieces(marks: marks, moving: skipped, joins: []) {
+            let view = body.text(pieces, marks: true)
+            let (masked, more) = redact(view)
+            if masked != view, body.absorb(pieces, marks: true, masked: masked) {
+                for (k, v) in more.counts { report.counts[k, default: 0] += v }
+                hide(view, masked)
+                separated = body.text(MarkupDecode.separatedPieces(marks: marks), marks: true)
+                separatedMasked = separated
+                output = separated.replacingOccurrences(of: mark, with: "\n")
+                bodySegments = body
+                faithfulChanged = true
+            }
+        }
         let joined = separated.replacingOccurrences(of: mark, with: "")
         var joinedMasked: String? = nil
         if joined != separated, let masked = found(joined) { output = masked; joinedMasked = masked }
@@ -1674,18 +2039,22 @@ extension Redactor {
         // mask; when they cannot be placed for certain, no later view runs.
         guard format == .rtf, let markScalar = mark.unicodeScalars.first,
               var segments = MarkupDecode.MarkedSegments(separatedView, mark: markScalar, marks: marks)
-        else { return (output, report, source, sourceReport, hidden, beforeReaders ?? (output, hidden)) }
+        else { return (output, report, source, sourceReport, hidden, beforeReaders ?? (output, hidden), faithfulChanged) }
         // The separated masks need no alignment: the masked separated view still holds its marks,
         // so it splits into segments as the view did (pre-push review). A mask that took a mark
         // leaves too few, and no reader view runs, as before these views existed.
-        if let masked = separatedMasked {
+        // The body view's segments come first: they carry the marks its masks covered, which the
+        // masked separated view, split again, would be short of (Neon review).
+        if let body = bodySegments {
+            segments = body
+        } else if let masked = separatedMasked {
             guard let split = MarkupDecode.MarkedSegments(masked, mark: markScalar, marks: marks)
-            else { return (output, report, source, sourceReport, hidden, beforeReaders ?? (output, hidden)) }
+            else { return (output, report, source, sourceReport, hidden, beforeReaders ?? (output, hidden), faithfulChanged) }
             segments = split
         }
         let separatedPieces = MarkupDecode.separatedPieces(marks: marks)
         if let masked = joinedMasked,
-           !segments.absorb(separatedPieces, marks: false, masked: masked) { return (output, report, source, sourceReport, hidden, beforeReaders ?? (output, hidden)) }
+           !segments.absorb(separatedPieces, marks: false, masked: masked) { return (output, report, source, sourceReport, hidden, beforeReaders ?? (output, hidden), faithfulChanged) }
         // Groups with a mark a mask covered stay in place (Neon N1-1), so each view is built only
         // once the masks before it are laid onto the segments.
         func intact(_ groups: [(open: Int, close: Int)]) -> [(open: Int, close: Int)] {
@@ -1707,16 +2076,16 @@ extension Redactor {
                     // read joined, from its masked text with the marks taken out.
                     let joined = masked.replacingOccurrences(of: mark, with: "")
                     if joined != masked, let more = found(joined) { output = more }
-                    return (output, report, source, sourceReport, hidden, beforeReaders ?? (output, hidden))
+                    return (output, report, source, sourceReport, hidden, beforeReaders ?? (output, hidden), faithfulChanged)
                 }
             }
             let joined = segments.text(pieces, marks: false)
             if joined != segments.text(pieces, marks: true), let masked = found(joined) {
                 output = masked
-                guard segments.absorb(pieces, marks: false, masked: masked) else { return (output, report, source, sourceReport, hidden, beforeReaders ?? (output, hidden)) }
+                guard segments.absorb(pieces, marks: false, masked: masked) else { return (output, report, source, sourceReport, hidden, beforeReaders ?? (output, hidden), faithfulChanged) }
             }
         }
-        return (output, report, source, sourceReport, hidden, beforeReaders ?? (output, hidden))
+        return (output, report, source, sourceReport, hidden, beforeReaders ?? (output, hidden), faithfulChanged)
     }
 
     /// The RTF split views of `source`, the RTF source the views have already read; `shown` is

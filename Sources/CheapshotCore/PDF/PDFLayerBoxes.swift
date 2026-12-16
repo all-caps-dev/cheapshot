@@ -42,12 +42,9 @@ enum PDFLayerBoxes {
             let scale = dpi / 72
             let rotation = (((page.rotation % 360) + 360) % 360)
             for selection in whole.selectionsByLine() {
-                // A layer line is exactly one line: any line break inside it becomes one space,
-                // so the line indexes below match the lines Masker.flagged reads.
-                let text = (selection.string ?? "")
-                    .replacingOccurrences(of: "\r\n", with: " ")
-                    .replacingOccurrences(of: "\n", with: " ")
-                    .replacingOccurrences(of: "\r", with: " ")
+                // A line break inside a layer line is kept: `flagged` reads each piece between
+                // breaks as a line of its own and boxes the whole layer line for a hit in any.
+                let text = selection.string ?? ""
                 guard text.contains(where: { !$0.isWhitespace }) else { continue }
                 let b = selection.bounds(for: page)
                 let usable = b.width > 0 && b.height > 0
@@ -60,8 +57,31 @@ enum PDFLayerBoxes {
     }
 
     /// The pure half, no PDFKit. `rect` is already in raster pixels; `.zero` marks a line with no usable bounds.
+    ///
+    /// Line ends are read as ``LineEnds/lf(_:)`` reads text (CHE-842): `pageString` is folded to
+    /// LF, and a layer line that holds a line break (PDFKit keeps a CR or LF that a font maps a
+    /// glyph to) is read as its pieces between breaks, each its own line, as `PDFSource.textLines`
+    /// splits the text it reads. A rule with a bare `\n` then matches across that break on both
+    /// sides, where a break read as a space (or a CR kept) hid the value from the page and the
+    /// layer alike, so the backstop saw no disagreement and nothing was boxed. A hit in any piece
+    /// boxes the whole layer line once, and counts it once when it has no usable bounds.
+    ///
+    /// The break can sit where the page draws a space (a font maps its space glyph to CR LF), so
+    /// a rule that stays on one line (`token: <hex>`, BEARER's `[ \t]+`) matched the line as
+    /// drawn and no piece. When a layer line holds a break, the lines as drawn, each break read as
+    /// a space as before CHE-842, are checked too and their hits added (Fable review).
     static func flagged(_ lines: [(text: String, rect: CGRect)], pageString: String, redactor: Redactor) -> Result {
-        let texts = lines.map(\.text)
+        let pageString = LineEnds.lf(pageString)
+        // Each piece's text and the layer line it came from; blank pieces are left out, as
+        // `boxes` leaves out blank lines.
+        var pieces: [(text: String, line: Int)] = []
+        for (k, line) in lines.enumerated() {
+            for piece in LineEnds.lf(line.text).split(separator: "\n", omittingEmptySubsequences: true)
+            where piece.contains(where: { !$0.isWhitespace }) {
+                pieces.append((String(piece), k))
+            }
+        }
+        let texts = pieces.map(\.text)
         // 1. Masker.flag's checks (each line, the whole page, each neighbour pair, the code-fence
         // window), reused rather than copied. `flagged` returns line indexes directly (CHE-150),
         // so no index is read back from a rect. Confidence 1 with floor 0 never yields a
@@ -69,30 +89,39 @@ enum PDFLayerBoxes {
         let probe = texts.map { (text: $0, confidence: Float(1)) }
         var hit = Set(Masker.flagged(probe, redactor: redactor, minConfidence: 0)
             .filter { $0.reason == .redacted }.map(\.index))
-
         // 2. A rule that changes the line count (a match over 3 or more lines collapses into one
         // token), which flag skips: box every line between the unchanged head and tail. Between
         // two far-apart multi-line hits this over-covers, the safe direction.
-        let layer = redactor.redact(texts.joined(separator: "\n"))
-        let after = layer.text.components(separatedBy: "\n")
-        if after.count != texts.count {
+        func countChangingHits(_ texts: [String], redacted: String) -> Set<Int> {
+            let after = redacted.components(separatedBy: "\n")
+            guard after.count != texts.count else { return [] }
             var top = 0
             while top < min(texts.count, after.count), texts[top] == after[top] { top += 1 }
             var bottom = 0
             let tailLimit = min(texts.count, after.count) - top
             while bottom < tailLimit, texts[texts.count - 1 - bottom] == after[after.count - 1 - bottom] { bottom += 1 }
             let last = texts.count - 1 - bottom
-            if top <= last {
-                for i in top...last { hit.insert(i) }
-            } else {
-                hit.formUnion(texts.indices)
-            }
+            return top <= last ? Set(top...last) : Set(texts.indices)
+        }
+        let layer = redactor.redact(texts.joined(separator: "\n"))
+        hit.formUnion(countChangingHits(texts, redacted: layer.text))
+
+        // Hits on the lines as drawn, by layer line, when any line holds a break: steps 1 and 2
+        // again, so a rule of 3 or more lines across a break drawn as a space is boxed as it was
+        // before CHE-842 (Neon review).
+        var drawnHit = Set<Int>()
+        if pieces.count != lines.count || lines.contains(where: { $0.text.contains(where: \.isNewline) }) {
+            let drawn = lines.map { LineEnds.lf($0.text).replacingOccurrences(of: "\n", with: " ") }
+            drawnHit = Set(Masker.flagged(drawn.map { (text: $0, confidence: Float(1)) }, redactor: redactor, minConfidence: 0)
+                .filter { $0.reason == .redacted }.map(\.index))
+            drawnHit.formUnion(countChangingHits(drawn, redacted: redactor.redact(drawn.joined(separator: "\n")).text))
         }
 
         // 3. A hit line with usable bounds gets a box; one without is counted, never dropped.
+        // Hits so far are piece indexes; each layer line with a hit piece is boxed once.
         var boxes: [MaskBox] = []
         var unplaced = 0
-        for i in hit.sorted() {
+        for i in Set(hit.map { pieces[$0].line }).union(drawnHit).sorted() {
             let r = lines[i].rect
             if r != .zero, r.width > 0, r.height > 0,
                r.origin.x.isFinite, r.origin.y.isFinite, r.width.isFinite, r.height.isFinite {

@@ -317,5 +317,21 @@ final class RedactionGapTests: XCTestCase {
             XCTAssertFalse(mixed.contains(body), mixed)
         }
     }
+
+    // Gap 8, open (CHE-838 follow-up, part of the CHE-498 redesign): a value after one of Word's
+    // variant header or footer groups that holds text. The source pass always masks the group's
+    // opener (`{\\footerr`) as the value, so the old reading always masks something, its
+    // output stands (gap 7's rule), and the new reading that joins the value is never reached.
+    // The bare `\\footer` and empty variant groups are masked (RTFSkippedGroupJoinTests).
+    func testRTFValueAfterAVariantGroupWithText() {
+        let value = Self.assemble("hunt" + Self.m + "er22zq")
+        // Control: the bare word with the same text is masked.
+        let bare = Redactor().redactMarkup("{\\rtf1 password:{\\footer page 1}\(value)\\par}", format: .rtf).text
+        XCTAssertFalse(bare.contains(value), bare)
+        let variant = Redactor().redactMarkup("{\\rtf1 password:{\\footerr page 1}\(value)\\par}", format: .rtf).text
+        XCTExpectFailure("CHE-838 gap: variant group with text, needs the CHE-498 redesign", strict: true) {
+            XCTAssertFalse(variant.contains(value), variant)
+        }
+    }
 }
 #endif

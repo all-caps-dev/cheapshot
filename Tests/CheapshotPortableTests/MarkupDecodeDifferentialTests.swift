@@ -57,10 +57,12 @@ final class MarkupDecodeDifferentialTests: XCTestCase {
         var rng = Rng(state: 0xC4E2_8901)
         for n in 0..<Self.count {
             let s = Self.string(&rng, Self.markupPieces)
-            XCTAssertEqual(MarkupDecode.renderedText(s), MarkupDecodeMainE59E3E2.renderedText(s), "#\(n): \(s.debugDescription)")
+            // CHE-841: the view's line ends are folded to LF, as `LineEnds.lf` folds text; the
+            // pieces hold a raw `\r`, so main's view is compared folded the same way.
+            XCTAssertEqual(MarkupDecode.renderedText(s), LineEnds.lf(MarkupDecodeMainE59E3E2.renderedText(s)), "#\(n): \(s.debugDescription)")
             let mark = MarkupDecode.viewBreak
             XCTAssertEqual(MarkupDecode.renderedText(s, separated: true, breakMark: mark),
-                           MarkupDecodeMainE59E3E2.renderedText(s, separated: true, breakMark: mark), "#\(n): \(s.debugDescription)")
+                           LineEnds.lf(MarkupDecodeMainE59E3E2.renderedText(s, separated: true, breakMark: mark)), "#\(n): \(s.debugDescription)")
         }
     }
 
