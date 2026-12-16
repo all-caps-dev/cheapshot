@@ -14,8 +14,9 @@ extension Pipeline {
         redactRowsReadings(lines, alternates: alternates, with: redaction).crossed
     }
 
-    /// The same, as both readings (`RowRedaction.readings`): `plain` without the crossing pass,
-    /// for a caller to decide on, and `crossed`, to print. `.raw` gives the text as read twice.
+    /// The same, as both readings (`RowRedaction.readings`): `plain` without the crossing pass and
+    /// the passes after it (CHE-865, CHE-872/882), for a caller to decide on, and `crossed`, to
+    /// print. `.raw` gives the text as read twice.
     static func redactRowsReadings(_ lines: [RenderedLine], alternates: [OCRLine] = [], with redaction: Redaction)
         -> (plain: RowRedaction.Reading, crossed: RowRedaction.Reading) {
         switch redaction {
