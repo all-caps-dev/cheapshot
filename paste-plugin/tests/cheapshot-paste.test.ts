@@ -20,7 +20,7 @@ import {
   SETSID_EXEC, WRAPPER_TIMEOUT_MS,
   alignmentOf, blocksOf, columnsOf, decodeHead, imageSize, LAYOUT_MAX_BLOCKS, layoutBlock, MODE_FILE,
   attachmentLines, DEFAULT_LEVEL, FAIL_CLOSED_LEVEL, LEVEL_FILE, levelName, parseLevel, runAs,
-  stripAllowMarker, hasAllowMarker, hasPixelsMarker, T3_ATTACHMENTS, UNLOCK_FILE, UNLOCK_WINDOW_MS, withheldLine, withheldNotice,
+  stripAllowMarker, hasAllowMarker, hasPixelsMarker, UNREADABLE_DROP, UNREADABLE_NOTICE, T3_ATTACHMENTS, UNLOCK_FILE, UNLOCK_WINDOW_MS, withheldLine, withheldNotice,
   resetBinaryCache, resetFirstNote, noTextLine, COMMAND_HELD, NO_LEDGER_ARGS, neutralise, labelOf, resetWarmClock, FIRST_PASTE_NOTE, savedLine, savingsLine, REPEAT_LINE_REQUEST, VIA_ARGS, EX_USAGE,
   shortLine, SHORT_FIRST_NOTE, parseNotice, NOTICE_FILE, NOTICE_SEEN_DIR, stripPixelsMarker, warmIfStale, WARM_EVERY_MS, warmUp, WARM_UP_PNG_B64, WARM_UP_TIMEOUT_MS,
 } from '../hooks/core'
@@ -106,6 +106,16 @@ type HostOpts = {
 const MASKED_DIR = '/var/folders/xx/T/cheapshot-masked'
 const maskedOf = (file: string) => `${MASKED_DIR}/${file.slice(file.lastIndexOf('/') + 1).replace(/\.[a-z]+$/, '')}-masked.png`
 const T3_DIR = `/Users/test/${'.t3/userdata/attachments'}`
+
+/**
+ * T3 attachment lines the full parse cannot read, each hiding `marker` in the name or path:
+ * a `"` in the name (escaped, then not), and a `]` in the saved path.
+ */
+const unreadableLines = (marker: string): [string, string][] => [
+  ['escaped " in the name', `[Attached image "x\\" ${marker}.png" is saved at: ${T3_DIR}/a.png]`],
+  ['unescaped " in the name', `[Attached image "x" ${marker}.png" is saved at: ${T3_DIR}/a.png]`],
+  ['] in the path', `[Attached image "a.png" is saved at: ${T3_DIR}/a] ${marker}.png]`],
+]
 
 function fakeRun(log: string[][], cheapshot: FakeCheapshot, host: HostOpts = {}) {
   const mode = host.mode ?? 'hardened'
@@ -1483,6 +1493,20 @@ describe('levels', () => {
     expect(b.entered[0]?.attachments).toEqual([IMAGE])
   })
 
+  for (const [what, line] of unreadableLines('#pixels')) {
+    test(`01, an attachment line with a ${what} and #pixels: held back, no pixels, no read, the line goes nowhere`, async () => {
+      const h = lvl('none', { t3: [`${T3_DIR}/a.png`] })
+      const b = bottom()
+      const r = await createHandler(h.deps)(submitted({ text: `look\n${line}`, origin: { kind: 'sdk' }, attachments: [IMAGE] }), b.next)
+      expect(r.drop).toBe(UNREADABLE_DROP)
+      expect(b.entered).toHaveLength(0)
+      expect(h.runs.some(a => a[0] === BIN)).toBe(false)
+      expect(h.submits[0]?.text).toBe('look\n\n' + UNREADABLE_NOTICE)
+      expect(h.submits[0]?.text).not.toContain(T3_DIR)
+      expect(h.toasts).toContain(UNREADABLE_DROP)
+    })
+  }
+
   test('`normal` is 01', async () => {
     const h = lvl('normal')
     resetFirstNote()
@@ -1755,6 +1779,18 @@ describe('level 04', () => {
     expect(text(h)).toBe('why?\n\n' + withheldNotice(1, false))
     expect(h.runs.some(a => a[0] === '/usr/bin/tee' || a[0] === BIN)).toBe(false)
   })
+
+  for (const [what, line] of unreadableLines('#cheapshot-allow')) {
+    test(`an attachment line with a ${what} and #cheapshot-allow: held back, no unlock, nothing read`, async () => {
+      const h = locked()
+      const b = bottom()
+      const r = await createHandler(h.deps)(submitted({ text: `why?\n${line}`, origin: { kind: 'sdk' }, attachments: [IMAGE] }), b.next)
+      expect(r.drop).toBe(UNREADABLE_DROP)
+      expect(b.entered).toHaveLength(0)
+      expect(h.runs.some(a => a[0] === '/usr/bin/tee' || a[0] === BIN)).toBe(false)
+      expect(h.submits[0]?.text).toBe('why?\n\n' + UNREADABLE_NOTICE)
+    })
+  }
 
   test('engine: a pasted image at 04 is withheld, nothing enters', async ($, on) => {
     const seen = engine(on, () => ok(), { mode: '04' })

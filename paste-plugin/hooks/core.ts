@@ -693,11 +693,29 @@ export function stripAllowMarker(text: string): string {
 /**
  * The text without T3's `[Attached image|file "<name>" is saved at: <path>]` lines. A file
  * name is not something the person typed: "report #pixels.png" must not send pixels, and
- * "#cheapshot-allow notes.png" must not open the level 04 window.
+ * "#cheapshot-allow notes.png" must not open the level 04 window. Any line that starts like
+ * one counts (ATTACHMENT_PREFIX), even one ATTACHMENT_LINE cannot parse: a `"` in the name
+ * or a `]` in the path must not turn the name into typed text. createHandler holds a prompt
+ * with such a line back (UNREADABLE_LINE).
  */
-function typedOnly(text: string): string {
-  return text.split('\n').filter(l => !ATTACHMENT_LINE.test(l)).join('\n')
+export function typedOnly(text: string): string {
+  return text.split('\n').filter(l => !ATTACHMENT_PREFIX.test(l)).join('\n')
 }
+
+/** True when a line starts like a T3 attachment line but ATTACHMENT_LINE cannot parse it. */
+export function hasUnreadableAttachmentLine(text: string): boolean {
+  return text.split('\n').some(l => ATTACHMENT_PREFIX.test(l) && !ATTACHMENT_LINE.test(l))
+}
+
+/** Why a prompt with an attachment line the mod cannot parse is held back. */
+export const UNREADABLE_LINE = 'an attachment line names a file with a " or ] in its name or path; rename the file and attach it again'
+
+/** The model-facing line for that hold, after the typed text in the no-box resubmit. */
+export const UNREADABLE_NOTICE =
+  `[cheapshot: this prompt's attachments were not sent (${UNREADABLE_LINE}). Do not open any attachment file.]`
+
+/** The drop line for that hold. */
+export const UNREADABLE_DROP = `cheapshot: prompt held back, attachments NOT sent (${UNREADABLE_LINE})`
 
 /** Removes a marker from one line; a line that held one loses its trailing spaces too. */
 function dropOnLine(line: string, marker: RegExp): string {
@@ -705,9 +723,9 @@ function dropOnLine(line: string, marker: RegExp): string {
   return out === line ? line : out.trimEnd()
 }
 
-/** Applies `f` to every line but T3's attachment lines, which stay as they are, in place. */
+/** Applies `f` to every line but T3's attachment lines (ATTACHMENT_PREFIX), which stay as they are, in place. */
 function onTypedLines(text: string, f: (line: string) => string): string {
-  return text.split('\n').map(l => (ATTACHMENT_LINE.test(l) ? l : f(l))).join('\n')
+  return text.split('\n').map(l => (ATTACHMENT_PREFIX.test(l) ? l : f(l))).join('\n')
 }
 
 // ---------- Layout hints from the OCR line boxes ----------
@@ -1221,6 +1239,19 @@ export function createHandler(deps: Deps) {
     // (which can quote `#cheapshot-allow`, `#pixels` or an attachment line) never opens
     // lockdown, sends pixels, or counts as an attachment.
     const person = isPersonOrigin(e)
+
+    // An attachment line the mod cannot parse (a `"` in the name, a `]` in the path): its
+    // image path is unknown and its name could hide a marker, so nothing is guessed and the
+    // line goes nowhere. Held back at every level; the resubmit carries the typed words only.
+    if (person && hasUnreadableAttachmentLine(e.text)) {
+      toast(UNREADABLE_DROP)
+      if (hasNoBox(e) && !special) {
+        const words = [stripAllowMarker(stripPixelsMarker(typedOnly(e.text))), UNREADABLE_NOTICE].filter(t => t !== '').join('\n\n')
+        void deps.submit({ text: words, ...asUserOf(e) }).catch(() => undefined)
+      }
+      return { drop: UNREADABLE_DROP }
+    }
+
     const pathLines = person ? attachmentLines(e.text) : []
     const allowAsked = person && hasAllowMarker(e.text)
     // Nothing for the mod: no attachment, no T3 attachment line, no #cheapshot-allow.
@@ -1464,6 +1495,12 @@ export function stripAttachmentPaths(typed: string, imagesOnly = false): string 
 
 /** A file name or path that ends in an image extension. */
 const IMAGE_NAME = /\.(png|jpe?g|gif|webp|heic|heif|tiff?|bmp)$/i
+
+/**
+ * The start of a T3 attachment line. Loose on purpose: a line that starts like one is never
+ * typed text, even when ATTACHMENT_LINE cannot parse the rest.
+ */
+const ATTACHMENT_PREFIX = /^\s*\[Attached (image|file)s?\b/i
 
 /** One T3 attachment line: `[Attached image "<name>" is saved at: <path>]` (or `file`). */
 const ATTACHMENT_LINE = /^\s*\[Attached (image|file)s? "([^"]*)" is saved at: ([^\]]*)\]\s*$/i
