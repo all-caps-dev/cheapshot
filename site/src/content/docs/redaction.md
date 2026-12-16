@@ -155,8 +155,10 @@ against the banded reading under it: when OCR put a space inside a value
 (`= Mn4bV7 cX1zLk`), a `SECRET` value stops at the space and the rest used to
 print. The rest of that value is now hidden too, found in the box with spaces
 ignored and a glyph or two misread allowed (6 or more characters, at most two
-spaces inside). Like the fence reading, it comes last and only adds tokens to
-what is printed.
+spaces inside). A box on the same line that sits partly under a banded reading,
+by less than half, is checked against it too: the hidden value as read, or its
+end spilling past the reading's edge (exact characters only, no misread allowed).
+Like the fence reading, both come last and only add tokens to what is printed.
 
 Known limits: a key column beside a value column three or more rows tall is read
 as two columns, not as rows; in an image, or a whole PDF, where a custom rule

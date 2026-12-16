@@ -32,6 +32,8 @@ import CoreGraphics
 //    changed (`= [SECRET] cX1zLk`, a value OCR split at a space) has the rest of the alternate's
 //    hidden run, found in the box as read (`place`), swapped for a token. Printed text only, like
 //    pass 3: `plain` stops before it.
+//    Before it, the partly-under sweep (CHE-865, `spill`) reads the boxes on an alternate's row
+//    that are neither beside it nor half under it, which pass 2 never read.
 //
 // Joined text is read only with the key-word rules (`keyedRules`, Fable F2): a hit needs a word
 // like `password` or `Bearer` in front of it, so a row of table cells (`398` | `612` | `3004`)
@@ -90,7 +92,7 @@ public enum RowRedaction {
 
     /// Both readings of the same text (CHE-864): `plain` stops before the crossing pass, so it is
     /// the text and counts from before CHE-864 byte for byte, and `crossed` adds that pass and the
-    /// extension pass after it (CHE-872/882). They
+    /// passes after it (the partly-under sweep, CHE-865, and the extension pass, CHE-872/882). They
     /// have the same lines, line for line, except that `crossed` may have swapped more text in a
     /// line for `[NAME]` tokens. Decide on `plain`, print `crossed`: a decision taken on the
     /// redacted text (`Pipeline.guardFlip` comparing two pages, the video dedupe comparing two
@@ -159,7 +161,9 @@ public enum RowRedaction {
             let left = Set(lines.indices.filter { lines[$0] == rowed[$0] })
             after = crossing(&lines, boxes: boxes, fences: fences, left: left, keyed: &keyed, names: names)
         }
+        // One set for both, so a run is counted once whichever writes it first (Fable review F3).
         var counted = Set<Int>()
+        add(spill(&lines, raw: raw, boxes: boxes, partly: alt.partly, names: names, counted: &counted).counts, to: &after)
         add(extend(&lines, raw: raw, spans: alt.spans, names: names, counted: &counted).counts, to: &after)
         return (report, after, plain)
     }
@@ -596,9 +600,11 @@ public enum RowRedaction {
     /// step 1 would look for there, for the extension pass (`extend`) to find in the box's own
     /// reading. It writes nothing for them itself.
     static func apply(alternates: [OCRLine], to lines: inout [String], raw: [String], boxes: [CGRect?],
-                      redactor: Redactor, keyed: inout Keyed, names: Set<String>) -> (report: RedactionReport, spans: [Span]) {
+                      redactor: Redactor, keyed: inout Keyed, names: Set<String>)
+        -> (report: RedactionReport, spans: [Span], partly: [Partly]) {
         var report = RedactionReport()
         var spans: [Span] = []
+        var partly: [Partly] = []
         var nextKey = 0
         for a in alternates where usable(a.bbox) && !a.text.contains("\n") && !a.text.contains("\r") {
             // The alternate alone, every rule.
@@ -675,6 +681,19 @@ public enum RowRedaction {
                             spans.append(Span(box: k, run: runs[r].run, token: runs[r].token, key: nextKey + r, counted: counted))
                         }
                     }
+                    // CHE-865: the boxes on the alternate's row that are neither beside it nor half
+                    // under it, for the partly-under sweep (`spill`).
+                    let edge = boxes.indices.filter { k in
+                        boxes[k].map { usable($0) && sameRow($0, a.bbox) && !apart($0, a.bbox) && !Bands.overlapsHalf($0, a.bbox) } ?? false
+                    }
+                    for k in edge {
+                        let rs = runs.indices.map { r in
+                            Partly.Run(run: runs[r].run, token: runs[r].token, covers: covers(runs[r], boxes[k]!), key: nextKey + r,
+                                       counted: written.contains(r) || (sharedBefore && runs[r].start == 0)
+                                           || (sharedAfter && runs[r].end == a.text.count))
+                        }
+                        partly.append(Partly(box: k, alt: a.bbox, charWidth: w, own: own, runs: rs))
+                    }
                     nextKey += runs.count
                 } else {
                     // Neon N1-1: the kept text cannot be laid over the alternate's text, so where
@@ -708,7 +727,96 @@ public enum RowRedaction {
             for (k, new) in touched { lines[k] = new }
             add(counts, to: &report)
         }
-        return (report, spans)
+        return (report, spans, partly)
+    }
+
+    // MARK: - partly-under sweep (CHE-865)
+
+    /// A page box on an alternate's row that is neither beside it (`apart`) nor half under it
+    /// (`Bands.overlapsHalf`), with that alternate's hidden runs (`apply`). `covers`: the run's
+    /// estimated place reaches the box; `key` and `counted` as in `Span`.
+    struct Partly {
+        struct Run { let run: String; let token: String; let covers: Bool; let key: Int; let counted: Bool }
+        let box: Int; let alt: CGRect; let charWidth: CGFloat; let own: String; let runs: [Run]
+    }
+
+    /// The partly-under sweep (CHE-865), on the printed lines only (after the crossing pass, never
+    /// in `plain`). The alternates pass reads the page boxes beside an alternate and the ones at
+    /// least half under it; a box that overlaps it by less than half and so is not beside it
+    /// either fell through both: `export API_KEY=Zq` | `7mW2xK9pLt # prod` under the alternate
+    /// `export API_KEY=Zq7mW2xK9pLt` printed `7mW2xK9pLt`. For each such box, the first that applies:
+    /// 1. a hidden run found as read in it is swapped for its token (step 1 of `apply`, with its
+    ///    gate: a run whose place reaches the box, or one of 6 or more characters);
+    /// 2. a box on the alternate's own line that starts inside it and runs past its right edge,
+    ///    and starts with the end of a run, has that start become the token; mirrored on the left
+    ///    (a box that ends inside it and starts before it, ending with a run's start). At least 6
+    ///    characters, or 3 when the run's place reaches the box and the box sits at least one of
+    ///    the alternate's characters under it;
+    /// 3 and 4 only on a box left as read, on the alternate's own line, at least half its width
+    ///    under the alternate (Fable review F1: a cell that only grazes it, such as `2`, is never
+    ///    flattened because its text happens to sit in the run):
+    /// 3. a fragment of a run whose place reaches it becomes that run's token (step 2 of `apply`);
+    /// 4. one whose text the alternate's redaction does not hold becomes the tokens of the runs
+    ///    whose place reaches it (step 3 of `apply`: fail closed).
+    /// It only swaps text of the line for tokens, so every stretch printed is one the passes
+    /// before printed too. A run is counted once, and not when the alternates pass counted it.
+    /// `counted`: the (alternate, run) keys a pass after `plain` already counted, shared with
+    /// `extend`.
+    static func spill(_ lines: inout [String], raw: [String], boxes: [CGRect?], partly: [Partly], names: Set<String>,
+                      counted: inout Set<Int>) -> RedactionReport {
+        var report = RedactionReport()
+        func count(_ r: Partly.Run) {
+            guard !r.counted, counted.insert(r.key).inserted else { return }
+            for t in tokenTexts(r.token, names: names) { report.counts[String(t.dropFirst().dropLast()), default: 0] += 1 }
+        }
+        for p in partly {
+            let k = p.box, b = boxes[k]!
+            let line = lines[k], shown = line.trimmingCharacters(in: .whitespaces)
+            guard !shown.isEmpty else { continue }
+            let gated = p.runs.filter { $0.covers || $0.run.count >= 6 }
+            // 1. Verbatim.
+            var replaced = line, hit: [Partly.Run] = []
+            for r in gated where replaced.contains(r.run) {
+                replaced = replaced.replacingOccurrences(of: r.run, with: r.token)
+                hit.append(r)
+            }
+            if !hit.isEmpty { lines[k] = replaced; hit.forEach(count); continue }
+            // 2. A run spilling over the alternate's edge into the box (Fable review F2: only from
+            // inside the alternate, on its own line, and 3 characters only with a character's
+            // width of it under the alternate).
+            let lead = indent(line), body = Array(line.dropFirst(lead.count))
+            let overlap = min(b.maxX, p.alt.maxX) - max(b.minX, p.alt.minX)
+            let onLine = sameLine(b, p.alt)
+            var spilled = false
+            for r in gated where onLine {
+                let run = Array(r.run), least = r.covers && overlap >= p.charWidth ? 3 : 6
+                if b.maxX > p.alt.maxX, b.minX >= p.alt.minX {
+                    // The longest start of the box that is an end of the run.
+                    if let n = stride(from: min(body.count, run.count - 1), through: least, by: -1)
+                        .first(where: { body[..<$0].elementsEqual(run[(run.count - $0)...]) }) {
+                        lines[k] = lead + r.token + String(body[n...]); count(r); spilled = true; break
+                    }
+                }
+                if b.minX < p.alt.minX, b.maxX <= p.alt.maxX {
+                    // The longest end of the box that is a start of the run.
+                    if let n = stride(from: min(body.count, run.count - 1), through: least, by: -1)
+                        .first(where: { body[(body.count - $0)...].elementsEqual(run[..<$0]) }) {
+                        lines[k] = lead + String(body[..<(body.count - n)]) + r.token; count(r); spilled = true; break
+                    }
+                }
+            }
+            if spilled { continue }
+            // 3 and 4 only on a box left as read, on the alternate's own line, at least half its
+            // width under the alternate.
+            let over = p.runs.filter(\.covers)
+            guard !over.isEmpty, line == raw[k], onLine, overlap * 2 >= b.width else { continue }
+            if let r = over.first(where: { $0.run.contains(shown) }) {
+                lines[k] = lead + r.token; count(r)
+            } else if !p.own.contains(shown) {
+                lines[k] = lead + over.map(\.token).joined(separator: " "); over.forEach(count)
+            }
+        }
+        return report
     }
 
     // MARK: - extension pass (CHE-872/882)
