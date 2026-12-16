@@ -1,10 +1,13 @@
 ---
-title: Cheapshot
+title: cheapshot
 description: On-device OCR via Apple Vision frameworks lets any LLM read screenshots, PDFs and screen recordings, vision or not, with secrets redacted before anything leaves your Mac.
 template: splash
+head:
+  - tag: title
+    content: cheapshot
 hero:
-  title: "Keep your secrets safe! Let any LLM read your screenshots and PDFs, vision or not"
-  tagline: When you put an image into chat, for many tasks the words are all an agent needs anyway. Cheapshot reads images, PDFs and screen recordings on your Mac, redacts secrets before the text leaves it, and keeps a ledger of the image tokens you saved. The relevant information is sent, the extra image data is not.
+  title: "Save tokens on screenshots, PDFs and recordings, with secrets redacted on your Mac"
+  tagline: When you paste an image into chat, the words are usually all your agent needs. Cheapshot turns screenshots, PDFs and screen recordings into text on your Mac so you stop paying for pixels on every turn, then redacts secrets before anything leaves your Mac.
   actions:
     - text: Get started
       link: /cheapshot/install/
@@ -22,6 +25,8 @@ hero:
 import { Aside, Card, CardGrid } from '@astrojs/starlight/components';
 
 <p class="hero-note">Runs on any Mac made after 2019 running macOS 13 or later.</p>
+
+Over the last 60 days in the maintainer's [ledger](/cheapshot/ledger/), Cheapshot saved **4,054,828 tokens across 3,536 runs** (83% on screenshots, 72% on PDFs, 96% on video). Because every pasted image is resent on every later turn, savings compound across a conversation: on a real screenshot, 1,018 image tokens became 37 as text. Once the text is extracted on your Mac, Cheapshot [redacts secrets](/cheapshot/redaction/) before anything leaves it. Read the [introduction](/cheapshot/introduction/) for the full numbers.
 
 <div class="three-up">
 <CardGrid>
