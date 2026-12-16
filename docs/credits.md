@@ -8,8 +8,6 @@
 - [Homebrew](https://brew.sh/) for distribution. [mislav/bump-homebrew-formula-action](https://github.com/mislav/bump-homebrew-formula-action) updated the tap up to v0.6.5.
 - [1Password](https://1password.com/) for SSH commit signing.
 
-Everything cheapshot stands on, with links. Add a line whenever a dependency, tool, or borrowed idea arrives.
-
 ## Runs on
 
 - [Apple Vision](https://developer.apple.com/documentation/vision) for on-device text recognition (`VNRecognizeTextRequest`).
