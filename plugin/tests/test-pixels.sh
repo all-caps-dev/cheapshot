@@ -13,10 +13,21 @@ printf '%s\n' '{"version":2,"Rules":[{"name":"acme","pattern":"acme-[0-9]{6}"}]}
 if [ -n "${PIXELS_BIN:-}" ]; then
   mkdir "$root/bin"
   export PIXELS_BIN
+  # prompt-pixels warms Vision and masks inside one fixed 40 s budget, which a slow hosted macOS
+  # runner can use up. As in scripts/check-mask.sh, a "timeout" answer is retried once with the
+  # same prompt bytes; any other answer or exit code passes through unchanged.
   cat > "$root/bin/cheapshot" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$*" >> "$FAKE_LOG"
-exec "$PIXELS_BIN" "$@"
+[ "$1" = prompt-pixels ] || exec "$PIXELS_BIN" "$@"
+in=$(mktemp "$TMPDIR/prompt.XXXXXX")
+cat > "$in"
+out=$("$PIXELS_BIN" "$@" < "$in") || { rc=$?; printf '%s\n' "$out"; exit "$rc"; }
+if [ "$(printf '%s' "$out" | jq -r '.images[0].status // empty' 2>/dev/null)" = timeout ]; then
+  echo "prompt-pixels timed out, trying once more" >&2
+  out=$("$PIXELS_BIN" "$@" < "$in") || { rc=$?; printf '%s\n' "$out"; exit "$rc"; }
+fi
+printf '%s\n' "$out"
 EOF
   chmod +x "$root/bin/cheapshot"
   PATH="$root/bin:$PATH"
@@ -92,7 +103,7 @@ if [ -z "${PIXELS_BIN:-}" ]; then
   echo 'ok  redemption logs masked once and old binaries fail closed'
 else
   # No --session creates the same unbound ticket as a terminal mask.
-  unbound=$(printf '#pixels shot.png' | "$PIXELS_BIN" prompt-pixels --cwd "$root" --tool Read | jq -er '.images[0].masked')
+  unbound=$(printf '#pixels shot.png' | cheapshot prompt-pixels --cwd "$root" --tool Read | jq -er '.images[0].masked')
   no_session "$unbound"
   check "$(read_copy "$unbound")" '.hookSpecificOutput.permissionDecision=="allow"'
   grep -Fx "mask --redeem $unbound --via read_hook --session s1" "$FAKE_LOG" >/dev/null
