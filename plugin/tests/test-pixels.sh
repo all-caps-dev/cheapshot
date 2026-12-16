@@ -12,7 +12,7 @@ cp "$hooks/warm-up.png" "$root/shot.png"
 printf '%s\n' '{"version":2,"Rules":[{"name":"acme","pattern":"acme-[0-9]{6}"}]}' > "$CHEAPSHOT_HOME/rules.json"
 if [ -n "${PIXELS_BIN:-}" ]; then
   mkdir "$root/bin"
-  export PIXELS_BIN
+  export PIXELS_BIN PIXELS_RETRIES="${PIXELS_RETRIES:-}"
   # prompt-pixels warms Vision and masks inside one fixed 40 s budget, which a slow hosted macOS
   # runner can use up. As in scripts/check-mask.sh, a "timeout" answer is retried once with the
   # same prompt bytes; any other answer or exit code passes through unchanged.
@@ -25,6 +25,7 @@ cat > "$in"
 out=$("$PIXELS_BIN" "$@" < "$in") || { rc=$?; printf '%s\n' "$out"; exit "$rc"; }
 if [ "$(printf '%s' "$out" | jq -r '.images[0].status // empty' 2>/dev/null)" = timeout ]; then
   echo "prompt-pixels timed out, trying once more" >&2
+  [ -z "$PIXELS_RETRIES" ] || echo retry >> "$PIXELS_RETRIES"
   out=$("$PIXELS_BIN" "$@" < "$in") || { rc=$?; printf '%s\n' "$out"; exit "$rc"; }
 fi
 printf '%s\n' "$out"

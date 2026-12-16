@@ -222,7 +222,7 @@ left=$(tags "$pm")
 chunks=$(exiftool -s -s -s -PNG:all -EXIF:all "$pm" 2>/dev/null | /usr/bin/grep -c .)
 echo "masked copy PNG/EXIF tags exiftool lists: $chunks ($(exiftool -s -PNG:all -EXIF:all "$pm" 2>/dev/null | cut -d: -f1 | tr -s ' ' | tr '\n' ' '))"
 
-PIXELS_BIN="$bin" sh "$here/../plugin/tests/test-pixels.sh" || fail "real prompt and Read hooks (CHE-836)"
+PIXELS_RETRIES="$W/retries" PIXELS_BIN="$bin" sh "$here/../plugin/tests/test-pixels.sh" || fail "real prompt and Read hooks (CHE-836)"
 
 echo "$fails failure(s), $( [ -f "$W/retries" ] && /usr/bin/grep -c . "$W/retries" || echo 0) timed-out read(s) retried"
 echo "rerun: sh scripts/check-mask.sh $bin"
