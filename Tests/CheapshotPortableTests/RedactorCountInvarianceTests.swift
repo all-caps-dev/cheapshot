@@ -16,6 +16,7 @@ final class RedactorCountInvarianceTests: XCTestCase {
     private static let low = GoldenTests.assemble("abcdefgh" + m + "ijklmnopqrstuvwx")
     private static let tail = GoldenTests.assemble("9f8e7d6c5b" + m + "4a3f2e1d0c")
     private static let b64 = GoldenTests.assemble("dXNlcjpodW50" + m + "ZXIyeFE5eno")
+    private static let pat2 = GoldenTests.assemble("gh" + m + "p_Zz9yY8xX7wW6vV5uU4tT" + m + "3sS2rR1qQ0pP9oO8n")
 
     /// The lines of the review's ledger fuzz (absorbed take-backs mixed with plain ones), plus a
     /// password line and lines for the custom rules below.
@@ -187,12 +188,18 @@ final class RedactorCountInvarianceTests: XCTestCase {
         XCTAssertEqual(Redactor.correctedCounts(["B": -1], owed: [:]), ["B": 1])
     }
 
-    /// CHE-860: the review's fixed input with the post rules gives the same text with and
-    /// without the correction (the text main gives), and the corrected report counts exactly
-    /// the placeholders the text shows: no count below one.
+    /// CHE-859 and CHE-860: the review's fixed inputs with the post rules. Each gives the same
+    /// text with and without the correction (the text main gives), and the corrected report
+    /// counts exactly the placeholders the text shows: no name left over for a token another
+    /// one took in (859), and no count below one (860).
     func testPostRuleInputsCountWhatIsShown() {
-        let pat = Self.pat, tail = Self.tail
+        let pat = Self.pat, aws = Self.aws, low = Self.low, tail = Self.tail
         let cases: [(String, String, [String: Int])] = [
+            // 859: ABS takes `[PAIR]` in whole, which had taken `[GITHUB_PAT]` in whole.
+            ("late<abs(pair(\(pat)))> x", "[LATE] x", ["LATE": 1]),
+            // 859: `[AWS_KEY]` is placed before any late hit is recorded, then PAIR takes it in.
+            ("pair(Bearer \(low)==\(tail), \(aws))", "[BEARER]", ["BEARER": 1]),
+            ("abs(pair(\(pat), \(aws)))", "[ABS]", ["ABS": 1]),
             // 860: GITHUB_PAT went to -1.
             ("lateb<\(pat)>, latea<[SECRET], Bearer xy-[GITHUB_PAT]==\(tail)> late<abs([GITHUB_PAT])>",
              "[BEARER], [LATEA] [LATE]", ["BEARER": 1, "LATEA": 1, "LATE": 1]),
@@ -202,6 +209,27 @@ final class RedactorCountInvarianceTests: XCTestCase {
             XCTAssertEqual(off.text, text, input.debugDescription)
             XCTAssertEqual(on.text, off.text, input.debugDescription)
             XCTAssertEqual(on.counts, counts, input.debugDescription)
+        }
+    }
+
+    /// Fable review of CHE-859/860: inputs where a late take-back spends a typed `[NAME]` that a
+    /// later absorbing rule spends again (F1), and where the end step took a count below zero
+    /// (F2). The text is main's, and no name the text shows (beyond what the input typed) counts
+    /// less than it shows: GITHUB_PAT stays at 1 where main had 1, BEARER is floored to 1.
+    func testReviewInputsNeverCountBelowWhatIsShown() {
+        let pat = Self.pat, pat2 = Self.pat2, low = Self.low, tail = Self.tail
+        let cases: [(String, String, Int)] = [
+            ("latea<Bearer xy-[GITHUB_PAT]==\(tail)> abs(pair(\(pat))) more \(pat)", "GITHUB_PAT", 1),
+            ("abs(Bearer xy-\(pat)==[GITHUB_PAT]==\(tail)) abs([GITHUB_PAT]) abs(pair(\(pat))) \(pat2)", "GITHUB_PAT", 1),
+            ("lateb<abs([BEARER]) Bearer \(low)==\(tail) latea<Bearer xy-[BEARER]==\(tail)>", "BEARER", 1),
+            ("late<Bearer \(low)==\(tail)> latea<Bearer xy-[BEARER]==\(tail)> abs([BEARER]) lateb<x>", "BEARER", 1),
+        ]
+        for (input, name, least) in cases {
+            let on = Self.run(input, .post, corrects: true), off = Self.run(input, .post, corrects: false)
+            XCTAssertEqual(on.text, off.text, input.debugDescription)
+            XCTAssertTrue(Self.placeholders(on.text)[name, default: 0] >= 1, on.text)
+            XCTAssertEqual(on.counts[name], least, "\(input.debugDescription) -> \(on.text.debugDescription) \(on.counts)")
+            XCTAssertTrue(on.counts.values.allSatisfy { $0 > 0 }, "\(on.counts)")
         }
     }
 
