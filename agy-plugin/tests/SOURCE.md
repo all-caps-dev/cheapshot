@@ -38,14 +38,16 @@ re-read the lines below and update this file, the fixtures and the hooks.
 
 ## Web docs (CHE-878)
 
-Google's web pages run ahead of the doc bundled with agy 1.5.30. Read on 2026-12-16 from a local
+Google's web pages differ from the doc bundled with agy 1.5.30, in both directions: the web page
+marks `decision` Required where 1.5.30 made it optional, and carries 6 decisions, a tool list and
+`rootConversationId` that the bundled doc lacks. Read on 2026-12-16 from a local
 mirror taken on 2026-12-13 of https://antigravity.google/docs/hooks/ and
 https://antigravity.google/docs/plugins/ (line numbers are the mirror's, so they move when the
-page does). The bundled `hooks.md` sha256 above was unchanged on the same day.
+page does). The bundled `hooks.md` sha256 above was unchanged on 2026-12-16.
 
 | Web doc line | What it says | What the plugin does |
 |---|---|---|
-| hooks `:412` | `decision` is **Required**, with 6 values: `allow` (delegates to the next hook or the default policy), `auto_approve`, `deny`, `ask`, `force_ask`, `deny_unless_prior_grant` | Prints a plain `deny` or nothing. Not `allow`: the bundled doc (`hooks.md:225`) reads `allow` as "automatically allow", and an allow on that reading could skip a prompt. Empty output fails open on 1.5.30 (`hooks.md:474-482`) and did so live for this plugin hook on 2026-12-13 (below). Moving to `allow` waits on a live run on the agy that ships the web doc. `test-hook-agy.sh` bans the other five decisions in the hook's code. |
+| hooks `:412` | `decision` is **Required**, with 6 values: `allow` (delegates to the next hook or the default policy), `auto_approve`, `deny`, `ask`, `force_ask`, `deny_unless_prior_grant` | Prints a plain `deny` or nothing. Not `allow`: the bundled doc (`hooks.md:225`) reads `allow` as "automatically allow", and an allow on that reading could skip a prompt. Empty output fails open per the 1.5.30 doc (`hooks.md:474-482`, user and workspace hooks) and did so live for this plugin hook on 1.5.30 on 2026-12-13 (below); the web page documents no failure behaviour. Moving to `allow` waits on a live run showing what an explicit `allow` from this hook does to a read that would otherwise prompt. `test-hook-agy.sh` bans the other five decisions in the hook's code. |
 | hooks `:199-293` | The tool list names `read_file` (args `Path`, optional `StartLine`, `EndLine`, `ByteOffset`, `:207-209`) and no `view_file` | The matcher keeps `view_file`: the bundled doc's matcher example names it (`hooks.md:115`), and a name agy never sends costs nothing. Dropping it waits on a live check that no agy version sends it. `test-hook-agy.sh` checks the matcher fires on `read_file` and on none of the other listed tools, and that a ranged read of an image is still read whole and denied. |
 | hooks `:319-333` | Common fields add `rootConversationId` (App 2.38.0+, CLI 1.5.22+) | Not read; the ranged fixture carries it. |
 | hooks `:39`, `:61`, `:80-84` | Plugin-level hooks are listed for the App and the CLI; the IDE tab lists only workspace and global `hooks.json` | Unverified in the Antigravity IDE until a live run shows the hook fires there (`docs/multi-host-install.md`). |
@@ -57,7 +59,8 @@ These come from the agy 1.5.27 binary's strings, `agy plugin validate --strict` 
 them without a warning) or a reading of the public web docs. The live tests below settled most of
 them; these are still open:
 
-- The argument name `AbsolutePath` (binary strings, web docs). Every live read so far sent `Path`.
+- The argument name `AbsolutePath` (binary strings; the 2026-12-13 web mirror lists only `Path`,
+  hooks `:209`). Every live read so far sent `Path`.
 - Whether agy ever calls the read tool `view_file`; every live read so far was `read_file`, and
   the web doc's tool list has no `view_file` (see "Web docs"). The matcher takes both.
 - The MCP fields `timeoutSeconds` and `tools.<name>.eager`.

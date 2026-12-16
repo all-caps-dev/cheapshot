@@ -398,6 +398,16 @@ if printf '%s\n' "$code_lines" | grep -Eq '(decision\\?"?[[:space:]]*:[[:space:]
   fail "hook code has an allow, ask, auto_approve, deny_unless_prior_grant, overwrite or permission string"
 else pass "hook code emits no allow, ask, auto_approve, deny_unless_prior_grant, overwrite or permission keys"; fi
 
+if printf '%s\n' "$code_lines" | grep -Eq "printf[[:space:]]+'\\{\\}|echo[[:space:]]+'?\\{\\}"; then
+  fail "hook code prints {} (agy reads it as an empty decision and denies)"
+else pass "hook code never prints {}"; fi
+if printf '%s\n' "$code_lines" | grep -Fq -e 'cheapshot allow' -e 'cheapshot mask'; then
+  fail "hook code names cheapshot allow or mask"
+else pass "hook code names no cheapshot allow or mask"; fi
+if printf '%s\n' "$code_lines" | grep -F CHEAPSHOT_PASSTHROUGH | grep -vq '^unset '; then
+  fail "hook code reads CHEAPSHOT_PASSTHROUGH"
+else pass "hook code only unsets CHEAPSHOT_PASSTHROUGH"; fi
+
 # ---- The matcher ---------------------------------------------------------------------------------
 # hooks.json's PreToolUse matcher is a regex on the tool name. Against the tool names the web hooks
 # doc lists, it fires on read_file only; view_file is kept (tests/SOURCE.md, "Not in the shipped
@@ -412,15 +422,6 @@ for t in write_file edit_file search_web run_command manage_task schedule call_m
   ask_question generate_image mcp_ocr_cheapshot_ocr read_file_x xread_file view_files ''; do
   m_hit "$t" && fail "matcher fires on \"$t\" ($matcher)" || pass "matcher skips \"$t\""
 done
-if printf '%s\n' "$code_lines" | grep -Eq "printf[[:space:]]+'\\{\\}|echo[[:space:]]+'?\\{\\}"; then
-  fail "hook code prints {} (agy reads it as an empty decision and denies)"
-else pass "hook code never prints {}"; fi
-if printf '%s\n' "$code_lines" | grep -Fq -e 'cheapshot allow' -e 'cheapshot mask'; then
-  fail "hook code names cheapshot allow or mask"
-else pass "hook code names no cheapshot allow or mask"; fi
-if printf '%s\n' "$code_lines" | grep -F CHEAPSHOT_PASSTHROUGH | grep -vq '^unset '; then
-  fail "hook code reads CHEAPSHOT_PASSTHROUGH"
-else pass "hook code only unsets CHEAPSHOT_PASSTHROUGH"; fi
 
 echo "$count checks, $fails failure(s) (hook shell: $HOOK_SH)"
 [ "$fails" = 0 ]
