@@ -374,6 +374,17 @@ final class ClipboardOutTests: XCTestCase {
         XCTAssertTrue(r.clip.writes.isEmpty)
     }
 
+    /// CHE-837: Vision misread mask's check page. Exit 3, clipboard untouched, and the message
+    /// names the degraded Vision and its fix instead of a cold start.
+    func testDegradedVisionMaskExits3AndSaysSo() async throws {
+        let r = try await runWithFailingMasker(Masker.Failure(message: "Vision degraded on this Mac: a built-in check page read short",
+                                                              kind: .unconfirmed, visionDegraded: true))
+        XCTAssertEqual(r.code, 3, r.err)
+        XCTAssertTrue(r.err.contains("Vision is degraded on this Mac"), r.err)
+        XCTAssertFalse(r.err.contains("cold start"), r.err)
+        XCTAssertTrue(r.clip.writes.isEmpty)
+    }
+
     /// Stands in for any error the masker passes up that is not a Masker.Failure (OCR's own).
     struct OtherError: Error, CustomStringConvertible { let description: String }
 

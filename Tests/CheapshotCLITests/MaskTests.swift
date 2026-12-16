@@ -602,6 +602,47 @@ extension MaskTests {
         XCTAssertFalse(FileManager.default.fileExists(atPath: allowURL.path), "no allow entry may be written")
     }
 
+    /// CHE-837: a degraded Vision (the check page read short) fails `cheapshot mask` closed: exit
+    /// 1, the named refusal, no copy and no allow entry.
+    /// CHE-837: `computeMask`, shared with prompt-pixels, keeps the flag that names a degraded
+    /// Vision, so #pixels can tell the person; any other masker failure leaves it false.
+    func testComputeMaskKeepsTheDegradedFlag() throws {
+        let fx = try makeFixture(lines: ["token " + Self.fakeToken], name: "flag-shot@2x.png")
+        let saved = CLI.maskForFile
+        defer { CLI.maskForFile = saved }
+        for degraded in [true, false] {
+            CLI.maskForFile = { _, _, _ in throw Masker.Failure(message: "x", kind: .unconfirmed, visionDegraded: degraded) }
+            guard case .failure(let f) = CLI.computeMask(path: fx.url.path, redactor: Redactor(), minConfidence: 0.3) else {
+                return XCTFail("the mask should have failed")
+            }
+            XCTAssertEqual(f.visionDegraded, degraded)
+        }
+    }
+
+    func testDegradedVisionFailsClosed() async throws {
+        let fx = try makeFixture(lines: ["token " + Self.fakeToken], name: "degraded-shot@2x.png")
+        let saved = CLI.maskForFile
+        defer { CLI.maskForFile = saved }
+        let problem = "the band 2 read left 3 of 9 rows unread"
+        CLI.maskForFile = { image, redactor, floor in
+            let line = OCRLine(text: "token " + Self.fakeToken, bbox: CGRect(x: 80, y: 60, width: 900, height: 40), confidence: 0.9)
+            let rendered = Layout.render([line])
+            let ocr = Masker.OCRSource(
+                checked: { _, _ in OCR.CheckedLayout(lines: rendered, retried: false, screenshotLike: true, thin: false) },
+                layout: { _ in rendered }, plain: { _, _ in [line] },
+                bandedLayout: { _ in rendered }, bandedPlain: { img, _ in OCRResult(lines: [line], width: img.width, height: img.height) },
+                floor: { _, _ in rendered }, mainFloor: { _, _ in rendered }, health: { problem })
+            return try Masker.mask(image, redactor: redactor, minConfidence: floor, ocr: ocr)
+        }
+        let r = await run(["mask", fx.url.path])
+        XCTAssertEqual(r.code, 1, r.out)
+        XCTAssertTrue(r.err.contains(Masker.degradedRefusal(problem)), r.err)
+        XCTAssertFalse(r.err.contains("cheapshot allow"), r.err)
+        XCTAssertEqual(r.out, "")
+        XCTAssertEqual(defaultMaskFolderContents(), [], "no copy may be written")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: allowURL.path), "no allow entry may be written")
+    }
+
     /// CHE-133: a scripted thin read (the real `Masker.mask` with a source whose checked read is
     /// thin and whose passes would paint a box) exits 1 with the thin refusal, writes no copy and
     /// no allow entry, in text and JSON mode.

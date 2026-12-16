@@ -299,6 +299,22 @@ final class PromptPixelsTests: XCTestCase {
         XCTAssertTrue(r.err.contains("boom"), r.err)
     }
 
+    /// CHE-837: a mask refused for a degraded Vision tells the person why and what fixes it (the
+    /// hook drops stderr); another failure keeps the plain line.
+    func testDegradedVisionFailureNamesItForThePerson() throws {
+        let a = try file("a.png"), b = try file("b.png", "other")
+        let r = promptPixels("#pixels \(a) \(b)", mask: { path in
+            .failure(CLI.MaskFailure(message: "Vision degraded on this Mac: x", visionDegraded: path.hasSuffix("a.png")))
+        })
+        XCTAssertEqual(r.code, 0)
+        let o = try json(r.out)
+        XCTAssertEqual(try images(o).map { $0["status"] as? String }, ["failed", "failed"])
+        let notice = try XCTUnwrap(o["notice"] as? String)
+        XCTAssertTrue(notice.contains("masking \(a) failed: Vision is degraded on this Mac (free disk space or restart, then retry)"), notice)
+        XCTAssertTrue(notice.contains("masking \(b) failed; the model gets its text instead."), notice)
+        XCTAssertEqual(tickets(), [])
+    }
+
     /// A mask still running at the deadline is a timeout: no copy and no ticket, even after it
     /// finishes late, and the image after it is not started.
     func testMaskPastTheBudgetGetsNoTicket() throws {

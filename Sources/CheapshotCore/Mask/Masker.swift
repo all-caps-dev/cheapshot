@@ -37,7 +37,8 @@ public enum Masker {
         public enum Kind: Equatable {
             /// OCR could not prove the copy safe: the blank-screenshot gate (`blankRefusal`), a
             /// blank first read or re-read (`blankFirstReadRefusal`, `blankRereadRefusal`), a thin
-            /// read (`thinRefusal`, CHE-133), or risky text still showing after `maxRounds`. Often a
+            /// read (`thinRefusal`, CHE-133), a degraded Vision (`degradedRefusal`, CHE-837, with
+            /// `visionDegraded` set), or risky text still showing after `maxRounds`. Often a
             /// cold start, so a retry may work.
             case unconfirmed
             /// Anything else: a canvas, render, encode or decode failure. A retry will not help.
@@ -45,7 +46,12 @@ public enum Masker {
         }
         public let message: String
         public let kind: Kind
-        public init(message: String, kind: Kind = .error) { self.message = message; self.kind = kind }
+        /// CHE-837: true for `degradedRefusal`, Vision misreading the built-in check page, so a
+        /// caller can name it without matching message text. `mask` sets it with `.unconfirmed`.
+        public let visionDegraded: Bool
+        public init(message: String, kind: Kind = .error, visionDegraded: Bool = false) {
+            self.message = message; self.kind = kind; self.visionDegraded = visionDegraded
+        }
         public var description: String { message }
     }
 
@@ -93,6 +99,9 @@ public enum Masker {
         var bandedPlain: (CGImage, Bool) throws -> OCRResult
         var floor: (CGImage, Float) throws -> [RenderedLine]
         var mainFloor: (CGImage, Float) throws -> [RenderedLine]
+        /// CHE-837: whether Vision itself is reading whole pages: nil when it is, else why not
+        /// (`VisionCanary`). Scripted sources keep the default, a healthy Vision.
+        var health: () -> String? = { nil }
         static let vision = OCRSource(
             checked: { try OCR.recognizeLayoutChecked(image: $0, minConfidence: $1) },
             layout: { try OCR.recognizeLayout(image: $0, minConfidence: 0, banded: false) },
@@ -100,7 +109,8 @@ public enum Masker {
             bandedLayout: { try OCR.recognizeLayout(image: $0, minConfidence: 0) },
             bandedPlain: { try OCR.recognize(image: $0, minConfidence: 0, languageCorrection: $1) },
             floor: { try OCR.recognizeLayout(image: $0, minConfidence: $1) },
-            mainFloor: { try OCR.recognizeLayout(image: $0, minConfidence: $1, banded: false) })
+            mainFloor: { try OCR.recognizeLayout(image: $0, minConfidence: $1, banded: false) },
+            health: { VisionCanary.problem() })
     }
 
     /// Test switches for the pure half: the span attribution, and whether the backstop runs.
@@ -826,6 +836,14 @@ public enum Masker {
     /// command.
     static let thinRefusal = "OCR could not confirm it read all the text in this image, even after a retry, so nothing was masked or written; a person can approve the original from a terminal"
 
+    /// CHE-837: the refusal `mask` throws when Vision misreads `VisionCanary`'s built-in check page
+    /// (`problem` says how), after the blank and thin gates. Never names the allow command.
+    static func degradedRefusal(_ problem: String) -> String {
+        "Vision degraded on this Mac: a built-in check page did not read in full (\(problem)), so rows of this image "
+            + "may be missing from the read and nothing was masked or written; free disk space or restart, then retry, "
+            + "or a person can approve the original from a terminal"
+    }
+
     /// The CHE-24 gate, pure so it can be unit-tested without Vision (MaskGateTests).
     ///
     /// A screenshot-like image whose checked read was not `.ok`, after the retry, is a likely OCR
@@ -1142,6 +1160,10 @@ public enum Masker {
         // CHE-133 (plan 2R): a read that leaves too much of the fast probe's text unread is
         // refused whatever the boxes: the unread rows were never flagged, so they would show.
         if checked.thin { throw Failure(message: thinRefusal, kind: .unconfirmed) }
+        // CHE-837: a degraded Vision can drop rows from every read of this image, the probe
+        // included, with no error. Read a page whose rows are known; any row unread refuses.
+        // After the gates above, so Vision is warm and their texts keep precedence.
+        if let problem = ocr.health() { throw Failure(message: degradedRefusal(problem), kind: .unconfirmed, visionDegraded: true) }
         // The counts the user sees, from the page a plain `cheapshot --json` run of the same image
         // prints: the checked page, or on a banded image main's page when the text path guard
         // picks it (`Pipeline.bandsShow`, bot review of #95). `mainShown` is the page that guard
@@ -1162,6 +1184,14 @@ public enum Masker {
         // Astra review of #328: the alternates the text output may have used, painted whole.
         outputPaint += alternateBoxes(checked.alternates, lines: checked.lines, paint: outputPaint,
                                       redactor: redactor, minConfidence: minConfidence)
+        // CHE-837: every line the fast probe read that the checked read left unread is painted,
+        // with no share of slack (`thin` allows 15%), and every rule hit in the probe's text, as
+        // the redact engine already does (`Redact.fastBoxes`). Only ever adds paint, after the
+        // blank gate, so probe boxes alone never let a blank read through.
+        if let probe = checked.probeLines {
+            outputPaint += Redact.fastBoxes(probe, checked: checked.lines, redactor: redactor, floor: minConfidence,
+                                            width: image.width, height: image.height)
+        }
 
         // CHE-64: every line any read has seen (the first page, then each round's passes).
         var seen = mainShown.map(\.bbox) + bboxes(firstSets)

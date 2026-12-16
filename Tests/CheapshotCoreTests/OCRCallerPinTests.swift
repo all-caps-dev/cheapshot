@@ -51,6 +51,7 @@ final class OCRCallerPinTests: XCTestCase {
         "VideoTranscriber.swift recognizeLayout unbanded",
         "WarmUp.swift recognizeLayoutChecked banded",         // `cheapshot warm`, built-in image only (#109 follow-up)
         "RedactOCR.swift fastLines fast",                     // redact engine's fast probe (CHE-68)
+        "VisionCanary.swift recognize unbanded",              // mask's check page: the whole page and each band crop (CHE-837)
     ]
 
     func testEveryOCRCallerIsInTheTable() throws {

@@ -772,7 +772,11 @@ public enum CLI {
     }
 
     /// Why a masked copy could not be made: the message `mask` prints after "cheapshot: ".
-    struct MaskFailure: Error, Equatable { let message: String }
+    struct MaskFailure: Error, Equatable {
+        let message: String
+        /// CHE-837: the masker refused because Vision misread its check page (`Masker.Failure.visionDegraded`).
+        var visionDegraded = false
+    }
 
     /// The first half of `mask`, shared with `prompt-pixels`: the file checks, the decode and the
     /// mask itself. Writes nothing, so a caller decides where the copy goes and what it unlocks.
@@ -793,6 +797,8 @@ public enum CLI {
             case .unreadable: return .failure(MaskFailure(message: "cannot read image \(path)"))
             case .image(let image, _): return .success(try maskForFile(image, redactor, minConfidence))
             }
+        } catch let f as Masker.Failure {
+            return .failure(MaskFailure(message: "\(f)", visionDegraded: f.visionDegraded))
         } catch { return .failure(MaskFailure(message: "\(error)")) }
     }
 
@@ -1305,7 +1311,11 @@ public enum CLI {
                 // Masker errors describe the pixels, never a path (it is handed a CGImage).
                 let masked: MaskResult
                 do { masked = try maskForClipboard(pixels, redactor, opts.minConfidence) }
-                catch let failure as Masker.Failure where failure.kind == .unconfirmed {
+                catch let failure as Masker.Failure where failure.visionDegraded {
+                    // CHE-837: Vision misread mask's built-in check page, so this read may be
+                    // missing rows. Named, so the fix (disk space, restart) is not taken for a cold start.
+                    return failAfterRead("could not confirm a safe masked copy: Vision is degraded on this Mac (free disk space or restart, then retry); clipboard left untouched", code: 3)
+                } catch let failure as Masker.Failure where failure.kind == .unconfirmed {
                     // The blank-screenshot gate or the max-rounds refusal: OCR could not prove the
                     // copy safe, often a cold start, so exit 3 (try again). Masker's own refusal
                     // text points at `allow`, which has no clipboard twin, so it is not repeated.
