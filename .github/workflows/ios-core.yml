@@ -36,7 +36,13 @@ jobs:
     # 50, not 35 (PR #113): after the split, run 47122863634 still ran its tests 32 minutes and
     # was cancelled at 35. The check script streams each test as it runs, so a timeout names the
     # slow suite.
-    timeout-minutes: 50
+    # 60, the most scripts/check-workflows.sh allows (CHE-863): the redact suites from #185 took
+    # the run to 49 minutes (47687205363), and every run from 2026-12-07 to 12-13 was cancelled
+    # at 50. From their logs those runs needed about 51 to 59 minutes, most of it in
+    # CookieChainDifferentialTests (14 to 22 minutes) and RedactImageTests (10 to 15). Tests
+    # added since 12-13 are not measured on iOS yet, so a run can still pass 60: the next step
+    # is an iOS-only slow job, which needs a check-workflows.sh rule change.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Xcode version
