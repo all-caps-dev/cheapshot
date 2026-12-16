@@ -441,7 +441,10 @@ check is refused. That fresh copy is made in `read-copies` in the cheapshot
 folder (`$CHEAPSHOT_HOME/read-copies`, else
 `~/Library/Application Support/cheapshot/read-copies`), not `$TMPDIR`, so an
 agent whose sandbox cannot write the cheapshot folder cannot swap it between the
-check and the Read either. The hook makes `read-copies` with mode 700 and uses it
+check and the Read either. That holds only while the cheapshot folder is
+outside every path the agent's sandbox may write, `$TMPDIR` included: a
+`CHEAPSHOT_HOME` inside one gives this up, as it does for the grants folder.
+The hook makes `read-copies` with mode 700 and uses it
 only while it is a plain folder you own with mode 700; anything else and no
 allow entry or masked copy is used (the entry is kept) and you are told how to
 fix it. Copies there are removed by the next image Read once they are two
