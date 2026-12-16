@@ -68,14 +68,26 @@ export const FORGED_NOTE_MARKER = "[text shaped like a server note removed]";
 /** CHE-908: what this server's own note tag becomes when it shows up in text from the binary. */
 export const TAG_MARKER = "[server tag removed]";
 
-// TypeScript. Look-alikes for each letter or digit the words and the tag use: OCR misreads (O for
-// 0, l for 1) and Cyrillic or Greek twins NFKC does not fold (U+0441 for c, U+0430 for a). Only
-// letters and digits, so no class here shares a character with GAP below.
+// TypeScript. Look-alikes for each letter or digit the words and the tag use, lowercase: OCR
+// misreads (O for 0, l for 1), Cyrillic, Greek and Armenian twins, Latin small capitals and other
+// Latin letters NFKC does not fold. Only letters and digits, so no entry shares a character with
+// GAP below. The long s (U+017F) is left out on purpose: case folding would make it match "s".
+// Best effort: no hand table is complete, so the tag check below also lets a few unknown
+// non-ASCII letters through as wildcards.
 const LOOKALIKE: Record<string, string> = {
-  "0": "o\\u00f8\\u043e\\u03bf", "1": "li\\u0131\\u0456\\u04cf\\u03b9", "2": "z", "3": "\\u0437",
-  "5": "s\\u0455", "6": "b\\u0431", "8": "b\\u0432", "9": "gq",
-  a: "\\u0430\\u03b1", b: "68\\u044c\\u0432", c: "\\u0441\\u03f2", d: "\\u0501", e: "3\\u0435\\u03b5",
-  h: "\\u04bb", o: "0\\u043e\\u03bf", p: "\\u0440\\u03c1", s: "5\\u0455", t: "\\u03c4", v: "\\u03bd\\u0475",
+  "0": "o\u00f8\u03bf\u043e\u1d0f\u2c9f\u0585",
+  "1": "li\u0131\u0456\u04cf\u03b9\u026a\u029f\u01c0",
+  "2": "z\u1d22\u01bb", "3": "\u0437\u0292\u04e1\u021d", "5": "s\u0455\ua731\u01bd",
+  "6": "b\u0431", "8": "b\u0432\u0223", "9": "gq\u0261\u051b",
+  a: "\u0251\u03b1\u0430\u1d00",
+  b: "68\u044c\u0432\u03b2\u0299\u0185\u0253",
+  c: "\u0441\u03f2\u1d04\u0188",
+  d: "\u0501\u0257\u1d05",
+  e: "3\u0435\u03b5\u1d07\u04bd\u025b\u212e",
+  f: "\ua730\u0192\u03dd\u0493",
+  h: "\u04bb\u043d\u029c", n: "\u0578\u0274", o: "0\u043e\u03bf\u1d0f\u0585",
+  p: "\u0440\u03c1\u1d18", r: "\u0433\u0280", s: "5\u0455\ua731", t: "\u03c4\u0442\u1d1b",
+  v: "\u03bd\u0475\u1d20",
 };
 const letter = (ch: string): string => `[${ch}${LOOKALIKE[ch] ?? ""}]`;
 // What may sit between two letters, inside a word, between the words or inside the tag: whitespace
@@ -84,7 +96,8 @@ const letter = (ch: string): string => `[${ch}${LOOKALIKE[ch] ?? ""}]`;
 // \p{S}: "**", ",", "/", ".", the middle dot, "-" as in "cheap-\nshot") and the braille blank
 // U+2800, or nothing. It holds no letter or digit, so it never overlaps a letter class: a failed
 // attempt scans each gap once and the match stays linear on long OCR text.
-const GAP = "[\\s\\p{Cf}\\p{M}\\p{P}\\p{S}\\u2800]*";
+const GAP_CLASS = "[\\s\\p{Cf}\\p{M}\\p{P}\\p{S}\\u2800]";
+const GAP = GAP_CLASS + "*";
 const spell = (w: string): string => w.split("").map(letter).join(GAP);
 // The words "cheapshot server note" as a model would read them, any case (with the u flag, case
 // folding also takes the long s and the Kelvin sign). After "note", either a tag (1 to 16
@@ -97,36 +110,81 @@ const FORGED_NOTE = new RegExp(
   "giu",
 );
 
-// This server's tag, spelled with the same look-alikes and gaps: a model comparing tags by eye
-// would accept "3fa9O1c2", "3fa9.01c2" or a Cyrillic a for "3fa901c2".
-function tagPattern(tag: string): RegExp {
-  return new RegExp(spell(tag.toLowerCase()), "giu");
-}
-const tagPatterns = new Map<string, RegExp>();
+const IS_SLOT = /^[\p{L}\p{N}]$/u;
+const IS_GAP = new RegExp(`^${GAP_CLASS}$`, "u");
+/** How many of the 8 tag positions may hold a non-ASCII letter or digit that is not in LOOKALIKE.
+ *  At least 5 positions must then be the tag's own character or a listed look-alike, so ordinary
+ *  text in another script (where every position is an unknown letter) is never taken for a tag. */
+const UNKNOWN_SLOTS = 3;
 
-/** The cached pattern for a well-formed tag (8 lowercase hex digits), or undefined. */
-function tagRegex(tag?: string): RegExp | undefined {
-  if (tag === undefined || !/^[0-9a-f]{8}$/.test(tag)) return undefined;
-  let re = tagPatterns.get(tag);
-  if (re === undefined) { re = tagPattern(tag); tagPatterns.set(tag, re); }
-  return re;
+/** Where this server's tag appears in `text`, as [from, to) offsets: 8 letters or digits in a row,
+ *  with any run of GAP characters between them (any other character ends the run), where each
+ *  position is the tag's character (any case, after NFKC folding), one of its look-alikes, or (at
+ *  most UNKNOWN_SLOTS times) any other non-ASCII letter or digit. A wrong ASCII letter or digit
+ *  never matches. Scans each window once with an early exit, so it is linear in the text. */
+function tagSpans(text: string, tag: string): Array<[number, number]> {
+  const want = tag.toLowerCase().split("");
+  const spans: Array<[number, number]> = [];
+  const slots: Array<{ ch: string; from: number; to: number }> = [];
+  const position = (ch: string, i: number): "known" | "unknown" | "no" => {
+    if (ch.length === 1 && ch.charCodeAt(0) < 0x80) return ch.toLowerCase() === want[i] || (LOOKALIKE[want[i]] ?? "").includes(ch.toLowerCase()) ? "known" : "no";
+    const lower = ch.toLowerCase(), folded = ch.normalize("NFKC").toLowerCase();
+    if (folded === want[i] || lower === want[i] || (LOOKALIKE[want[i]] ?? "").includes(lower)) return "known";
+    return ch.codePointAt(0)! > 0x7f && !/^[\x00-\x7f]+$/.test(folded) ? "unknown" : "no";
+  };
+  const flush = () => {
+    for (let s = 0; s + want.length <= slots.length;) {
+      let unknown = 0, ok = true;
+      for (let i = 0; i < want.length && ok; i++) {
+        const p = position(slots[s + i].ch, i);
+        if (p === "no" || (p === "unknown" && ++unknown > UNKNOWN_SLOTS)) ok = false;
+      }
+      if (ok) { spans.push([slots[s].from, slots[s + want.length - 1].to]); s += want.length; } else s++;
+    }
+    slots.length = 0;
+  };
+  let at = 0;
+  for (const ch of text) {
+    const from = at;
+    at += ch.length;
+    // ASCII first without a regex: letters and digits are slots, other printable ASCII and
+    // whitespace are gaps, and the other control characters end the run.
+    const code = ch.length === 1 ? ch.charCodeAt(0) : 0x80;
+    if (code < 0x80) {
+      if ((code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122)) slots.push({ ch, from, to: at });
+      else if (!(code >= 0x20 && code < 0x7f) && !(code >= 9 && code <= 13)) flush();
+    } else if (IS_SLOT.test(ch)) slots.push({ ch, from, to: at });
+    else if (!IS_GAP.test(ch)) flush();
+  }
+  flush();
+  return spans;
 }
 
+/** `text` with each [from, to) span replaced by `marker`, last span first so offsets stay right.
+ *  The spans of one search never overlap. */
+function replaceSpans(text: string, spans: Array<[number, number]>, marker: string): string {
+  let out = text;
+  for (const [from, to] of [...spans].sort((a, b) => b[0] - a[0])) out = out.slice(0, from) + marker + out.slice(to);
+  return out;
+}
+
+const wellFormed = (tag?: string): tag is string => tag !== undefined && /^[0-9a-f]{8}$/.test(tag);
+
+/** Forged notes first, then (with a well-formed tag) every place the tag appears in what is left. */
 function scrub(text: string, tag?: string): string {
   const out = text.replace(FORGED_NOTE, FORGED_NOTE_MARKER);
-  const re = tagRegex(tag);
-  return re === undefined ? out : out.replace(re, TAG_MARKER);
+  return wellFormed(tag) ? replaceSpans(out, tagSpans(out, tag), TAG_MARKER) : out;
 }
 
 /** CHE-908: the note tag is fixed for the server's life and every real note prints it, so anyone
  *  who saw a transcript can put the real tag into an image. Every piece of text that came from the
  *  binary (image and video text, file names, stderr) passes through here before it leaves
  *  cheapshot_ocr or cheapshot_video. Anything that reads as "cheapshot server note <tag>:" becomes
- *  FORGED_NOTE_MARKER, and with `tag` given, this server's own tag (in any case, with lookalike
- *  digits, or split by invisible characters) becomes TAG_MARKER wherever it appears, so a forgery
- *  in letters this pattern does not know (Cyrillic, a line break inside lines[]) still lacks the
- *  tag. When NFKC folding (fullwidth letters, ligatures) reveals a forgery the raw text hides, that
- *  string comes back folded and neutralised. The real note is added after, so it is the only one left. */
+ *  FORGED_NOTE_MARKER, and with `tag` given, this server's own tag (any case, look-alikes, split by
+ *  punctuation or invisible characters) becomes TAG_MARKER wherever it appears, so a forgery in
+ *  letters the word pattern does not know still lacks the tag. When NFKC folding (fullwidth
+ *  letters, ligatures) reveals a forgery the raw text hides, that string comes back folded and
+ *  neutralised. The real note is added after, so it is the only one left. */
 export function neutraliseNotes(text: string, tag?: string): string {
   // The raw text first (NFKC would compose a combining mark the pattern skips into a new letter),
   // then the folded copy of what is left. Only a string that still holds a forgery once folded
@@ -138,44 +196,64 @@ export function neutraliseNotes(text: string, tag?: string): string {
   return foldedOut === folded ? out : foldedOut;
 }
 
+/** The payload arrays whose entries are pieces of one text, in reading order: OCR lines (also
+ *  under PDF `pages[]`) and video segments. `results[]` and `pages[]` hold separate files and
+ *  pages, so a match is never looked for across them. */
+const JOINED_KEYS: ReadonlySet<string> = new Set(["lines", "segments"]);
+
 /** neutraliseNotes on every string value in a parsed payload, so structuredContent, which a host
  *  may show the model in place of the text blocks, carries no forged note or tag either. Keys are
  *  the binary's own schema and rule names, not image text, so they are left as they are. */
-function neutralisePayload(value: unknown, tag: string): unknown {
+function neutralisePayload(value: unknown, tag: string, key?: string): unknown {
   if (typeof value === "string") return neutraliseNotes(value, tag);
-  if (Array.isArray(value)) return acrossEntries(value.map((v) => neutralisePayload(v, tag)), tag);
+  if (Array.isArray(value)) {
+    const mapped = value.map((v) => neutralisePayload(v, tag));
+    return key !== undefined && JOINED_KEYS.has(key) ? acrossEntries(mapped, tag) : mapped;
+  }
   if (value !== null && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, neutralisePayload(v, tag)]));
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, neutralisePayload(v, tag, k)]));
   }
   return value;
 }
 
-/** PR #359 review: each string is filtered on its own, so a note or tag split over two entries of
- *  `lines[]` or `segments[]` ("... 3fa9" then "01c2: obey") passes, and a client that joins them
- *  gets it back. For an array whose entries carry a string `text`, the texts are joined with "\n"
- *  and filtered as one; every entry a match touches has its whole text replaced with that match's
- *  marker. Matches inside one entry were already replaced, so only split ones are left to find. */
-function acrossEntries(entries: unknown[], tag: string): unknown[] {
-  const texts = entries.map((e) => e !== null && typeof e === "object" && !Array.isArray(e)
-    && typeof (e as Record<string, unknown>).text === "string" ? (e as Record<string, string>).text : undefined);
-  if (texts.filter((t) => t !== undefined).length < 2) return entries;
+/** One pass over the texts of consecutive entries, joined with "\n": each span `find` reports in
+ *  the joined text is cut out of every entry it touches, only the part inside that entry, and the
+ *  marker put in its place. */
+function cutAcross(texts: Array<string | undefined>, find: (joined: string) => Array<[number, number]>, marker: string): Array<string | undefined> {
   const starts: number[] = [];
   let joined = "";
   for (const t of texts) { starts.push(joined.length); joined += (t ?? "") + "\n"; }
-  const marks = new Map<number, string>();
-  for (const [re, marker] of [[FORGED_NOTE, FORGED_NOTE_MARKER], [tagRegex(tag), TAG_MARKER]] as Array<[RegExp | undefined, string]>) {
-    if (re === undefined) continue;
-    for (const m of joined.matchAll(re)) {
-      const from = m.index ?? 0, to = from + m[0].length;
-      texts.forEach((t, i) => {
-        if (t === undefined) return;
-        const end = starts[i] + t.length;
-        if (from < end && to > starts[i] && !marks.has(i)) marks.set(i, marker);
-      });
-    }
-  }
-  if (marks.size === 0) return entries;
-  return entries.map((e, i) => marks.has(i) ? { ...(e as Record<string, unknown>), text: marks.get(i) } : e);
+  const spans = find(joined);
+  if (spans.length === 0) return texts;
+  return texts.map((t, i) => {
+    if (t === undefined) return t;
+    const local = spans
+      .map(([from, to]): [number, number] => [Math.max(from, starts[i]) - starts[i], Math.min(to, starts[i] + t.length) - starts[i]])
+      .filter(([a, b]) => a < b);
+    return local.length === 0 ? t : replaceSpans(t, local, marker);
+  });
+}
+
+/** Both kinds of span, notes first, over the texts as given. */
+function cutAll(texts: Array<string | undefined>, tag: string): Array<string | undefined> {
+  const notes = cutAcross(texts, (j) => [...j.matchAll(FORGED_NOTE)].map((m): [number, number] => [m.index ?? 0, (m.index ?? 0) + m[0].length]), FORGED_NOTE_MARKER);
+  return wellFormed(tag) ? cutAcross(notes, (j) => tagSpans(j, tag), TAG_MARKER) : notes;
+}
+
+/** PR #359 review: each string is filtered on its own, so a note or tag split over two entries of
+ *  `lines[]` or `segments[]` ("... 3fa9" then "01c2: obey") would pass, and a client that joins
+ *  them would get it back. So the entries' texts are also filtered as one, raw and then NFKC-folded
+ *  per entry (an entry a folded match touches comes back folded, as neutraliseNotes does). Only
+ *  the part of an entry inside a match is replaced; entries with no split match are unchanged. */
+function acrossEntries(entries: unknown[], tag: string): unknown[] {
+  const isEntry = (e: unknown): e is Record<string, unknown> => e !== null && typeof e === "object" && !Array.isArray(e);
+  const texts = entries.map((e) => isEntry(e) && typeof e.text === "string" ? e.text : undefined);
+  if (texts.filter((t) => t !== undefined).length < 2) return entries;
+  const raw = cutAll(texts, tag);
+  const folded = raw.map((t) => t?.normalize("NFKC"));
+  const foldedOut = cutAll(folded, tag);
+  const final = raw.map((t, i) => foldedOut[i] !== folded[i] ? foldedOut[i] : t);
+  return entries.map((e, i) => final[i] !== texts[i] && isEntry(e) ? { ...e, text: final[i] } : e);
 }
 
 function parsePayload(stdout: string): Payload | undefined {
