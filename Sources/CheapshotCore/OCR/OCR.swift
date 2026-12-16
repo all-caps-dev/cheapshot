@@ -250,6 +250,9 @@ public enum OCR {
         /// language-corrected pass only (monospace crop re-reads set none aside). Both only add
         /// hiding: an alternate the emitted boxes do not hold blanks its box (fails closed).
         var alternates: [OCRLine] = []
+        /// CHE-837: the fast probe's read lines, text included (nil: no probe ran, or it failed),
+        /// so mask can paint what the probe read and the kept pass did not.
+        var probeLines: [OCRLine]? = nil
         public var status: Status { lines.isEmpty ? .empty : .ok }
 
         /// `thin` for the page the caller emits: `lines` itself, or another read of the same
@@ -288,14 +291,20 @@ public enum OCR {
         let shot = isScreenshotLike(image)
         var whole: WholeRead? = nil
         var alts: [OCRLine] = []          // CHE-816: set-aside readings, kept across a retry
+        var probed: [OCRLine]? = nil      // CHE-837: the last probe's lines, which `checked` judged with
         var result = try checked(
             screenshotLike: shot,
             run: { try recognizeLayout(image: image, minConfidence: minConfidence, banded: banded, budget: budget,
                                        wholeRead: { whole = $0 }, alternates: { alts += $0 }) },
             whole: { whole },
-            probe: { try fastBoxes(image: image, minConfidence: minConfidence, budget: budget) },
+            probe: {
+                probed = nil
+                probed = try fastLines(image: image, minConfidence: minConfidence, budget: budget).map(readLines)
+                return probed.map { $0.map(\.bbox) }
+            },
             now: { Date().timeIntervalSinceReferenceDate })
         result.alternates = alts
+        result.probeLines = probed
         return result
     }
 
