@@ -37,7 +37,7 @@ final class MaskShortReadTests: XCTestCase {
             layout: { _ in rendered }, plain: { _, _ in read },
             bandedLayout: { _ in rendered }, bandedPlain: { img, _ in OCRResult(lines: read, width: img.width, height: img.height) },
             floor: { _, _ in rendered }, mainFloor: { _, _ in rendered },
-            health: { health })
+            health: { health.map { VisionCanary.Problem(detail: $0) } })
     }
 
     func painted(_ row: CGRect, _ r: MaskResult) -> Bool {
@@ -63,8 +63,10 @@ final class MaskShortReadTests: XCTestCase {
         XCTAssertFalse(painted(all[0].bbox, r), "a row the read saw clean stays unpainted")
     }
 
-    /// The ticket's shape on a banded page: 4 token rows of 130 dropped (3%, so not thin). All
-    /// four come back painted.
+    /// The paint logic on the ticket's numbers: 4 token rows of 130 dropped (3%, so not thin), on a
+    /// banded page, all painted when the probe read them. It does not show that the fast probe
+    /// reads those rows on the real 2880x5800 fixture: the probe is one downscaled whole-image
+    /// request and may miss small rows, and then only the check page refuses (bot review of #361).
     func testFourOfAHundredThirtyDroppedRowsAreAllPainted() throws {
         let dropped: Set<Int> = [0, 41, 87, 129]
         let all = rows(130, tokens: dropped)
@@ -132,6 +134,18 @@ final class MaskShortReadTests: XCTestCase {
     func testAHealthyVisionMasks() throws {
         let read = rows(6, tokens: [2])
         XCTAssertNil(try refusal(source(read: read, probe: read, health: nil)))
+    }
+
+    /// A check that ran out of time refuses as a timeout: its own text, no degraded flag.
+    func testACheckTimeoutRefusesAsATimeout() throws {
+        let read = rows(6, tokens: [2])
+        var src = source(read: read, probe: read)
+        src.health = { VisionCanary.Problem(detail: "the band 1 read timed out (x)", timedOut: true) }
+        let f = try XCTUnwrap(try refusal(src))
+        XCTAssertFalse(f.visionDegraded)
+        XCTAssertEqual(f.kind, .unconfirmed)
+        XCTAssertEqual(f.message, Masker.checkTimeoutRefusal("the band 1 read timed out (x)"))
+        XCTAssertFalse(f.message.contains("cheapshot allow"))
     }
 
     /// The older gates run first and keep their texts when both fire.

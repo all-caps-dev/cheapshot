@@ -16,9 +16,10 @@ final class VisionCanaryTests: XCTestCase {
         VisionCanary.regions().map { region in (region.name, region.rect, .success(rows.filter { region.rect.intersects($0) })) }
     }
 
-    /// The page: rows at both sizes, taller than one band, every row clear of every band edge and
-    /// inside at least one band whole, and nothing on it a rule would redact.
-    func testThePageIsBandedHasBothSizesCutsNoRowAndHoldsNoSecret() throws {
+    /// The page: the banding fixture's width and row size, taller than one band, every row clear
+    /// of every band edge and inside at least one band whole, and nothing on it a rule would redact.
+    func testThePageIsBandedAtTheFixtureWidthCutsNoRowAndHoldsNoSecret() throws {
+        XCTAssertEqual(VisionCanary.width, 2880, "the 2880x5800 banding fixture's width (bot review of #361)")
         let p = try page()
         XCTAssertEqual(p.rows.count, VisionCanary.sizes.count, "every row fits")
         XCTAssertEqual(p.texts.count, p.rows.count)
@@ -46,7 +47,7 @@ final class VisionCanaryTests: XCTestCase {
         let rows = try page().rows
         var reads = healthy(rows)
         reads[0].result = .success(Array(rows.dropLast(2)))
-        XCTAssertEqual(VisionCanary.verdict(rows: rows, reads: reads), "the whole page read left 2 of \(rows.count) rows unread")
+        XCTAssertEqual(VisionCanary.verdict(rows: rows, reads: reads)?.detail, "the whole page read left 2 of \(rows.count) rows unread")
     }
 
     /// A band that reads short is caught even though the whole read covers every row: each read
@@ -57,7 +58,7 @@ final class VisionCanaryTests: XCTestCase {
         let last = reads.count - 1
         guard case .success(let inBand) = reads[last].result else { return XCTFail() }
         reads[last].result = .success(Array(inBand.dropFirst()))
-        let p = try XCTUnwrap(VisionCanary.verdict(rows: rows, reads: reads))
+        let p = try XCTUnwrap(VisionCanary.verdict(rows: rows, reads: reads)?.detail)
         XCTAssertTrue(p.hasPrefix("the band \(last) read left 1 of "), p)
     }
 
@@ -65,8 +66,8 @@ final class VisionCanaryTests: XCTestCase {
         let rows = try page().rows
         var reads = healthy(rows)
         reads[0].result = .success([])
-        XCTAssertEqual(VisionCanary.verdict(rows: rows, reads: reads), "the whole page read left \(rows.count) of \(rows.count) rows unread")
-        XCTAssertEqual(VisionCanary.verdict(rows: rows, reads: []), "nothing was read")
+        XCTAssertEqual(VisionCanary.verdict(rows: rows, reads: reads)?.detail, "the whole page read left \(rows.count) of \(rows.count) rows unread")
+        XCTAssertEqual(VisionCanary.verdict(rows: rows, reads: [])?.detail, "nothing was read")
     }
 
     /// Kind B: CRImageReaderError, or a timeout.
@@ -74,9 +75,20 @@ final class VisionCanaryTests: XCTestCase {
         let rows = try page().rows
         var reads = healthy(rows)
         reads[1].result = .failure(OCR.Failure(message: "CRImageReaderError 1"))
-        let p = try XCTUnwrap(VisionCanary.verdict(rows: rows, reads: reads))
+        let p = try XCTUnwrap(VisionCanary.verdict(rows: rows, reads: reads)?.detail)
         XCTAssertTrue(p.hasPrefix("the band 1 read failed ("), p)
         XCTAssertTrue(p.contains("CRImageReaderError 1"), p)
+        XCTAssertEqual(VisionCanary.verdict(rows: rows, reads: reads)?.timedOut, false)
+    }
+
+    /// A request that ran out of time (or that VisionGate refused) is a timeout, not a misread.
+    func testATimedOutReadIsMarkedAsATimeout() throws {
+        let rows = try page().rows
+        var reads = healthy(rows)
+        reads[0].result = .failure(OCR.Failure(message: "vision: no answer after 25 s", timedOut: true))
+        let p = try XCTUnwrap(VisionCanary.verdict(rows: rows, reads: reads))
+        XCTAssertTrue(p.timedOut)
+        XCTAssertTrue(p.detail.hasPrefix("the whole page read timed out ("), p.detail)
     }
 
     /// The cold-start retry: a transient failure once the check has run `OCR.coldSeconds`, timed
@@ -148,7 +160,7 @@ final class VisionCanaryTests: XCTestCase {
             r[0].result = .success([])
             return r
         }
-        let p = try XCTUnwrap(Masker.OCRSource.vision.health())
+        let p = try XCTUnwrap(Masker.OCRSource.vision.health()?.detail)
         XCTAssertTrue(p.hasPrefix("the whole page read left"), p)
     }
 

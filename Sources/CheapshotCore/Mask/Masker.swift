@@ -101,7 +101,7 @@ public enum Masker {
         var mainFloor: (CGImage, Float) throws -> [RenderedLine]
         /// CHE-837: whether Vision itself is reading whole pages: nil when it is, else why not
         /// (`VisionCanary`). Scripted sources keep the default, a healthy Vision.
-        var health: () -> String? = { nil }
+        var health: () -> VisionCanary.Problem? = { nil }
         static let vision = OCRSource(
             checked: { try OCR.recognizeLayoutChecked(image: $0, minConfidence: $1) },
             layout: { try OCR.recognizeLayout(image: $0, minConfidence: 0, banded: false) },
@@ -844,6 +844,13 @@ public enum Masker {
             + "or a person can approve the original from a terminal"
     }
 
+    /// CHE-837: the refusal `mask` throws when a request of the check page ran out of time or
+    /// was refused by `VisionGate`. Never names the allow command.
+    static func checkTimeoutRefusal(_ problem: String) -> String {
+        "Vision did not answer a built-in check in time (\(problem)), so nothing was masked or written; "
+            + "retry, or a person can approve the original from a terminal"
+    }
+
     /// The CHE-24 gate, pure so it can be unit-tested without Vision (MaskGateTests).
     ///
     /// A screenshot-like image whose checked read was not `.ok`, after the retry, is a likely OCR
@@ -1163,7 +1170,12 @@ public enum Masker {
         // CHE-837: a degraded Vision can drop rows from every read of this image, the probe
         // included, with no error. Read a page whose rows are known; any row unread refuses.
         // After the gates above, so Vision is warm and their texts keep precedence.
-        if let problem = ocr.health() { throw Failure(message: degradedRefusal(problem), kind: .unconfirmed, visionDegraded: true) }
+        if let problem = ocr.health() {
+            // A check that ran out of time says Vision is slow or stuck, not that it misreads: it
+            // still refuses, with the timeout's text and no degraded flag (bot review of #361).
+            if problem.timedOut { throw Failure(message: checkTimeoutRefusal(problem.detail), kind: .unconfirmed) }
+            throw Failure(message: degradedRefusal(problem.detail), kind: .unconfirmed, visionDegraded: true)
+        }
         // The counts the user sees, from the page a plain `cheapshot --json` run of the same image
         // prints: the checked page, or on a banded image main's page when the text path guard
         // picks it (`Pipeline.bandsShow`, bot review of #95). `mainShown` is the page that guard

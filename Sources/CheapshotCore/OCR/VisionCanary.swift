@@ -7,17 +7,20 @@
 // another Vision read of the same image, which a degraded Vision can shorten too.
 //
 // This check reads a page whose rows are known: drawn here, in code, from fixed words (no path,
-// no input, nothing a rule redacts), at 24 px and at 15 px, the small size the banding fixtures
-// read. It makes the requests a banded read makes (the whole page, then each band's crop) and
+// no input, nothing a rule redacts), 24 px rows on a page 2880 px wide: the width of the
+// 2880x5800 banding fixture whose rows leaked, so each band crop holds its rows in the same
+// proportion as that fixture's band crops (Vision's smallest readable text scales with the request's
+// size, so a narrower page would be easier than the image it stands for). It makes the requests a banded read makes (the whole page, then each band's crop) and
 // judges each one alone, so a short band read cannot hide behind the whole pass or the reverse:
 // the whole read must cover every row, and each band read every row inside that band. When a
 // row is left unread, or a request fails, `mask` refuses with `Masker.degradedRefusal` instead of
-// painting a partial read. No row sits within `Bands.edge` of a band edge.
+// painting a partial read; a request that ran out of time refuses as a timeout, not as a degraded
+// Vision. No row sits within `Bands.edge` of a band edge.
 //
 // What it does not prove: that every degradation shortens this page. One that drops only rows
-// unlike these (smaller, fainter, other fonts) passes the check, and then only the fast probe's
-// paint stands between a dropped row and the copy. The 2026-12-12 reads were not kept, so the page
-// has not been read on a degraded Mac.
+// unlike these (smaller, fainter, other fonts, a taller whole-image request) passes the check, and
+// then only the fast probe's paint stands between a dropped row and the copy. The 2026-12-12 reads
+// were not kept, so the page has not been read on a degraded Mac.
 //
 // A healthy verdict is kept for `healthyFor` seconds in this process only, so a `#pixels` run of
 // several images pays for one check; each `cheapshot mask` run is its own process and pays once.
@@ -29,10 +32,10 @@ import CoreGraphics
 import CoreText
 
 enum VisionCanary {
-    static let width = 1200, height = 600
+    static let width = 2880, height = 600
     static let margin: CGFloat = 40
-    /// Row sizes, top to bottom, with the pitch each takes: large rows, then the small size.
-    static let sizes: [(px: CGFloat, pitch: CGFloat)] = Array(repeating: (24, 40), count: 6) + Array(repeating: (15, 26), count: 8)
+    /// Row sizes, top to bottom, with the pitch each takes: the banding fixture's 24 px on 40 px.
+    static let sizes: [(px: CGFloat, pitch: CGFloat)] = Array(repeating: (24, 40), count: 12)
 
     /// How long a healthy verdict is trusted in one process.
     static let healthyFor: TimeInterval = 60
@@ -104,18 +107,26 @@ enum VisionCanary {
     /// One request's answer: the line boxes it read (page pixels) or its error.
     typealias Read = (name: String, region: CGRect, result: Result<[CGRect], Error>)
 
+    /// Why the check failed. `timedOut`: a request ran out of time or was refused by `VisionGate`
+    /// (`OCR.Failure.timedOut`), which says Vision is slow or stuck, not that it misreads.
+    struct Problem: Equatable {
+        let detail: String
+        var timedOut = false
+    }
+
     /// nil when every read covers every row it should, else what went wrong with the first that
     /// did not. The whole page's read must cover every row; a band's, the rows inside the band.
-    static func verdict(rows: [CGRect], reads: [Read]) -> String? {
-        guard !reads.isEmpty else { return "nothing was read" }
+    static func verdict(rows: [CGRect], reads: [Read]) -> Problem? {
+        guard !reads.isEmpty else { return Problem(detail: "nothing was read") }
         for read in reads {
             let expected = rows.filter { read.region.contains($0) }
             switch read.result {
             case .failure(let error):
-                return "the \(read.name) read failed (\(error))"
+                let timedOut = (error as? OCR.Failure)?.timedOut ?? false
+                return Problem(detail: "the \(read.name) read \(timedOut ? "timed out" : "failed") (\(error))", timedOut: timedOut)
             case .success(let boxes):
                 let missed = ReadCoverage.unread(probe: expected, read: boxes)
-                if !missed.isEmpty { return "the \(read.name) read left \(missed.count) of \(expected.count) rows unread" }
+                if !missed.isEmpty { return Problem(detail: "the \(read.name) read left \(missed.count) of \(expected.count) rows unread") }
             }
         }
         return nil
@@ -167,18 +178,18 @@ enum VisionCanary {
     private static let cache = Cache()
 
     /// The check `mask` runs: nil when Vision read the whole page, else the problem.
-    static func problem() -> String? {
+    static func problem() -> Problem? {
         problem(read: reader, now: continuousNow)
     }
 
     /// The decision and the cache with Vision and the clock taken out, so tests drive them with
     /// stubs. The lock is held across the read, so two masks in one process never read at once.
-    static func problem(read: (CGImage) -> [Read], now: () -> Double) -> String? {
+    static func problem(read: (CGImage) -> [Read], now: () -> Double) -> Problem? {
         cache.lock.lock()
         defer { cache.lock.unlock() }
         if let at = cache.healthyAt, now() >= at, now() - at < healthyFor { return nil }
         cache.healthyAt = nil
-        guard let page = page() else { return "the check page could not be drawn" }
+        guard let page = page() else { return Problem(detail: "the check page could not be drawn") }
         let p = verdict(rows: page.rows, reads: read(page.image))
         if p == nil { cache.healthyAt = now() }
         return p

@@ -631,7 +631,7 @@ extension MaskTests {
                 checked: { _, _ in OCR.CheckedLayout(lines: rendered, retried: false, screenshotLike: true, thin: false) },
                 layout: { _ in rendered }, plain: { _, _ in [line] },
                 bandedLayout: { _ in rendered }, bandedPlain: { img, _ in OCRResult(lines: [line], width: img.width, height: img.height) },
-                floor: { _, _ in rendered }, mainFloor: { _, _ in rendered }, health: { problem })
+                floor: { _, _ in rendered }, mainFloor: { _, _ in rendered }, health: { VisionCanary.Problem(detail: problem) })
             return try Masker.mask(image, redactor: redactor, minConfidence: floor, ocr: ocr)
         }
         let r = await run(["mask", fx.url.path])
