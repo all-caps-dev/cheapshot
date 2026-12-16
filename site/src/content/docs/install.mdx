@@ -228,11 +228,10 @@ Read /Users/you/Desktop/shot.png
 Claude answers from the words in the screenshot, not the picture. Secrets are
 covered first. (A photo with no words goes to Claude as a normal image.)
 
-That means it worked. The Read may show as blocked, or as a hook error. If
-Claude still quotes the words, that is cheapshot working: it handed Claude the
-text instead of the image. If Claude describes the picture, see the checks
-below.
-When Claude uses Read on a PNG, JPEG, WebP or GIF, a line also shows what it saved:
+The Read may show as blocked, or as a hook error. Claude can read words in an
+image by itself, so quoted words alone don't prove cheapshot ran. Look for a
+sign only cheapshot leaves. When Claude uses Read on a PNG, JPEG, WebP or GIF,
+a line shows what it saved:
 
 ```text wrap
 cheapshot: saved ~2.2k (94%)  ~142 vs ~2,349 tokens. #pixels to show the agent the image
@@ -241,10 +240,15 @@ cheapshot: saved ~2.2k (94%)  ~142 vs ~2,349 tokens. #pixels to show the agent t
 The desktop app folds this line into a collapsed **used plugin cheapshot**
 row, so for those images Claude also repeats it near the end of its reply. For
 a PDF or another image type, or when Claude used the cheapshot tool instead of
-Read, Claude repeats no line for now; secrets are still covered. To see the running total, ask Claude "How many tokens has cheapshot
-saved?"
+Read, Claude repeats no line for now; there, a secret in the screenshot coming
+back as a label such as `[AWS_KEY]` is the sign.
 
-If Claude describes the picture instead of quoting its words, check these:
+If the savings line appears, Claude repeats it, or a secret comes back as a
+label, it worked. To see the running total, ask Claude "How many tokens has
+cheapshot saved?"
+
+If Claude describes the picture, or quotes the words with none of those signs,
+Claude saw the image itself. Check these:
 
 1. You started a new session after installing the plugin.
 2. You typed the path. An attached image skips cheapshot.
