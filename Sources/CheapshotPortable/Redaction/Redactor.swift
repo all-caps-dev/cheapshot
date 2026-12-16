@@ -363,17 +363,21 @@ public struct Redactor {
 
     /// CHE-623: `counts` after the deferred take-backs `owed`. A name is lowered by what it is
     /// owed and taken off when that leaves nothing. CHE-860: a name whose count is below one is
-    /// taken off too, owed or not. If that would leave no name at all where `counts` had one,
-    /// `counts` comes back as it is (high by all that was owed, never low) with any count below
-    /// one raised to one, so the correction never turns a report with names into an empty one and
-    /// never leaves a count below one. It raises no count of one or more.
+    /// taken off too, owed or not. If that would leave no name at all where `counts` had one, the
+    /// names of `counts` with a count of one or more come back as they are (high by all that was
+    /// owed, never low); only when none has, `counts` comes back with each count raised to one.
+    /// So the correction never turns a report with names into an empty one, never leaves a count
+    /// below one, and lists a name below one only when nothing else would stand (pre-push review:
+    /// a name the floor lifted to zero is not raised beside a real one).
     static func correctedCounts(_ counts: [String: Int], owed: [String: Int]) -> [String: Int] {
         var out = counts.filter { $0.value > 0 }
         for (name, k) in owed {
             guard let c = out[name] else { continue }
             out[name] = c > k ? c - k : nil
         }
-        return out.isEmpty && !counts.isEmpty ? counts.mapValues { max($0, 1) } : out
+        guard out.isEmpty, !counts.isEmpty else { return out }
+        let shown = counts.filter { $0.value > 0 }
+        return shown.isEmpty ? counts.mapValues { max($0, 1) } : shown
     }
 
     /// Swift: the early fence-free hits of the custom rules, and the late hits of a rule with a

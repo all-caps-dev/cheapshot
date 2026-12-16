@@ -186,6 +186,9 @@ final class RedactorCountInvarianceTests: XCTestCase {
         XCTAssertEqual(Redactor.correctedCounts(["A": 2, "B": -1], owed: [:]), ["A": 2])
         XCTAssertEqual(Redactor.correctedCounts(["A": 2, "B": 0], owed: ["A": 1]), ["A": 1])
         XCTAssertEqual(Redactor.correctedCounts(["B": -1], owed: [:]), ["B": 1])
+        // Emptied by what A is owed: A stands as it was; B, lifted to zero by the floor, is not raised.
+        XCTAssertEqual(Redactor.correctedCounts(["A": 1, "B": 0], owed: ["A": 1]), ["A": 1])
+        XCTAssertEqual(Redactor.correctedCounts(["A": 1, "B": -1], owed: ["A": 1]), ["A": 1])
     }
 
     /// CHE-859 and CHE-860: the review's fixed inputs with the post rules. Each gives the same
