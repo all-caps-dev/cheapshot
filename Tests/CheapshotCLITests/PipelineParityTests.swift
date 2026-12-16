@@ -154,7 +154,7 @@ final class PipelineParityTests: XCTestCase {
         let before = try await capture("\(file):\(line) frozen CLI \(args)", env: env, stdin: stdin) { LegacyCLI.run(arguments: args, io: $0) }
         let after = try await capture("\(file):\(line) current CLI \(args)", env: env, stdin: stdin) { await CLI.run(arguments: args, io: $0) }
         XCTAssertEqual(after.code, before.code, "exit code for \(args)", file: file, line: line)
-        let (flagOld, flagNew) = try withoutRedactedFlag(args, before.out, after.out, file: file, line: line)
+        let (flagOld, flagNew) = try Self.withoutRedactedFlag(args, before.out, after.out, file: file, line: line)
         let (oldOut, newOut) = try withoutFalseThin(flagOld, flagNew, file: file, line: line)
         XCTAssertEqual(newOut, oldOut, "stdout for \(args)", file: file, line: line)
         XCTAssertEqual(after.err, before.err, "stderr for \(args)", file: file, line: line)
@@ -175,7 +175,7 @@ final class PipelineParityTests: XCTestCase {
         XCTAssertEqual(after.code, before.code, "exit code for \(args)", file: file, line: line)
         XCTAssertEqual(after.err, before.err, "stderr for \(args)", file: file, line: line)
         XCTAssertEqual(after.ledger, before.ledger, "ledger for \(args)", file: file, line: line)
-        let (flagOld, flagNew) = try withoutRedactedFlag(args, before.out, after.out, file: file, line: line)
+        let (flagOld, flagNew) = try Self.withoutRedactedFlag(args, before.out, after.out, file: file, line: line)
         let (oldOut, newOut) = try withoutFalseThin(flagOld, flagNew, file: file, line: line)
         let (oldTexts, oldBlank) = try blankLineTexts(oldOut, file: file, line: line)
         let (newTexts, newBlank) = try blankLineTexts(newOut, file: file, line: line)
@@ -190,13 +190,24 @@ final class PipelineParityTests: XCTestCase {
     /// Swift. CHE-487 added a top-level `redacted` to every --json read payload; the frozen CLI
     /// predates it. When today's stdout carries it, require it to be false exactly when `args`
     /// has --raw before any "--", drop it, and re-serialize both sides the way withoutFalseThin
-    /// does, so the rest still compares byte for byte.
-    func withoutRedactedFlag(_ args: [String], _ before: String, _ after: String,
-                             file: StaticString, line: UInt) throws -> (String, String) {
-        guard var root = try? JSONSerialization.jsonObject(with: Data(after.utf8)) as? [String: Any],
-              let flag = root["redacted"] else { return (before, after) }
+    /// does, so the rest still compares byte for byte. A read envelope (one with `results`) that
+    /// lacks the flag, or carries a non-Boolean one, fails (CHE-879), so dropping or retyping it
+    /// cannot pass parity. Static so ParityRedactedFlagTests can check it without Vision.
+    static func withoutRedactedFlag(_ args: [String], _ before: String, _ after: String,
+                                    file: StaticString, line: UInt) throws -> (String, String) {
+        guard var root = try? JSONSerialization.jsonObject(with: Data(after.utf8)) as? [String: Any] else { return (before, after) }
+        guard let flag = root["redacted"] else {
+            if root["results"] != nil { XCTFail("no redacted flag for \(args)", file: file, line: line) }
+            return (before, after)
+        }
+        // JSONSerialization bridges 0, 1 and 1.0 to NSNumber, which `is Bool` and `as? Bool`
+        // accept: only a CFBoolean is a JSON true or false.
         let flags = args.firstIndex(of: "--").map { Array(args[..<$0]) } ?? args
-        XCTAssertEqual(flag as? Bool, !flags.contains("--raw"), "redacted for \(args)", file: file, line: line)
+        if CFGetTypeID(flag as CFTypeRef) != CFBooleanGetTypeID() {
+            XCTFail("redacted is not a Boolean for \(args): \(flag)", file: file, line: line)
+        } else {
+            XCTAssertEqual(flag as? Bool, !flags.contains("--raw"), "redacted for \(args)", file: file, line: line)
+        }
         root["redacted"] = nil
         func serialize(_ object: Any) throws -> String {
             let data = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
