@@ -22,7 +22,9 @@ brew install all-caps-dev/tap/cheapshot
 With the plugin installed, a `Read` of an image or pdf path is intercepted (png, jpg, webp, gif,
 heic, avif, jxl, jp2, tiff, bmp, ico, psd, camera raw and the other types listed under "Known
 limits"; not svg, which Read shows as text): the hook returns the redacted text and one savings
-line, and the pixels never enter context.
+line, and the pixels never enter context. A photo or small image with no text
+passes through as pixels, but only under png, jpg, jpeg, webp, gif, heic, heif, tif, tiff or bmp;
+other blank images are denied.
 The user can turn that off for a session with `CHEAPSHOT_PASSTHROUGH=1`.
 
 ## Commands

@@ -8,6 +8,7 @@
   "sidebar.pdf": "PDF",
   "sidebar.docling": "Save a PDF with Docling",
   "sidebar.claude-code": "Claude Code",
+  "sidebar.t3-code": "T3 Code with Claude",
   "sidebar.mcp": "MCP",
   "sidebar.codex": "Codex & ChatGPT",
   "sidebar.research": "Research",
@@ -20,5 +21,5 @@
   "nav.install": "Install",
   "nav.use": "Use",
   "nav.credits": "Credits",
-  "footer": "© 2026 Ryan Ilano. MIT. [Source](https://github.com/all-caps-dev/cheapshot)."
+  "footer": "© 2026 ALL CAPS RESEARCH & DESIGN. MIT. [Source](https://github.com/all-caps-dev/cheapshot)."
 }

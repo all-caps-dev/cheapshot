@@ -1,8 +1,10 @@
 # cheapshot
 
-When you drop an image into a chat, the words are often all the agent needs. Cheapshot reads screenshots, PDFs, screen recordings and videos on your Mac with Apple's Vision framework, redacts secrets on-device, and hands the agent text instead of pixels.
+When you show an agent a screenshot, the words are often all it needs. Cheapshot reads screenshots, PDFs, screen recordings and videos on your Mac with Apple's Vision framework, redacts secrets on-device, and hands the agent text instead of pixels.
 
 > **Beta** Redaction runs on your Mac, before any text leaves it, but it is best-effort: an OCR misread or an unfamiliar format can leave a secret unmasked. Check what you share.
+
+**Using the Claude desktop app?** [Start with the install guide](https://all-caps-dev.github.io/cheapshot/install/), step by step.
 
 **Tested in** Claude Code and T3 Code, including T3's Gemini and OpenAI providers through the MCP server. Native Gemini CLI and Codex CLI plugins coming soon.
 
@@ -85,19 +87,21 @@ Read https://github.com/all-caps-dev/cheapshot/blob/main/install/AGENT-INSTALL.m
 
 ## Claude Code
 
+New to this, or using the Claude desktop app? Follow the [install page](https://all-caps-dev.github.io/cheapshot/install/) step by step. If you already have the `claude` command:
+
 ```bash
 brew install all-caps-dev/tap/cheapshot
 claude plugin marketplace add all-caps-dev/cheapshot
 claude plugin install cheapshot@all-caps-dev
 ```
 
-The plugin also works in the Code tab of the Claude desktop app, with no separate install.
+The same install works in the Code tab of the Claude desktop app. Then start a new session and give Claude a path, such as `Read /Users/you/Desktop/shot.png`. An image you paste or drag in goes to Claude as it is.
 
 A second plugin in the same marketplace, `cheapshot-paste`, sends screenshots you paste into a prompt as redacted text instead of pixels: `claude plugin install cheapshot-paste@all-caps-dev`. Its `#pixels` sends the raw paste for that one prompt, not a masked copy. See [paste-plugin/README.md](paste-plugin/README.md).
 
 ## T3 Code
 
-T3 Code's Claude provider runs Claude Code underneath, so the plugin installed above works there too: hooks, skill and MCP tools. For T3 Code's other providers, such as Gemini or Codex, use the MCP server below.
+T3 Code's Claude provider runs Claude Code underneath, so the plugin installed above works there too: hooks, skill and MCP tools. See [T3 Code with Claude](https://all-caps-dev.github.io/cheapshot/t3-code/). For T3 Code's other providers, such as Gemini or Codex, use the MCP server below.
 
 ## MCP server
 

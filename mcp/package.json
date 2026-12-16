@@ -3,7 +3,7 @@
   "version": "0.1.7",
   "description": "MCP server for cheapshot: on-device OCR for coding agents with secrets redacted first. Shells out to the cheapshot binary.",
   "license": "MIT",
-  "author": "Ryan Ilano",
+  "author": "ALL CAPS RESEARCH & DESIGN LLC",
   "homepage": "https://all-caps-dev.github.io/cheapshot/mcp/",
   "repository": { "type": "git", "url": "https://github.com/all-caps-dev/cheapshot", "directory": "mcp" },
   "type": "module",
