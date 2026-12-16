@@ -17,6 +17,14 @@
 #     says `decision` is optional and defaults to allow (hooks.md:221-224), but older versions
 #     still deny on it, so the pass-through prints nothing: malformed output, which fails open
 #     (hooks.md:474-482), so agy runs the read as if this hook were not there.
+#   - Not {"decision":"allow"} either, though the web hooks doc marks `decision` Required (CHE-878,
+#     tests/SOURCE.md "Web docs"). The two docs give "allow" different meanings: the 1.5.30 doc
+#     says it automatically allows the call (hooks.md:221-225), the web doc that it delegates to
+#     the next hook or the default policy. On the first reading an allow could skip a prompt this
+#     plugin has no business skipping. Empty output fails open per the 1.5.30 doc (hooks.md:474-482,
+#     user and workspace hooks) and did so live for this plugin hook on 1.5.30; the web page
+#     documents no failure behaviour. Moving to allow waits on a live run showing what an explicit
+#     allow from this hook does to a read that would otherwise prompt.
 #
 # What it does: an image or a PDF of 20 pages or fewer is read by the local cheapshot binary and
 # the read is denied with the redacted text as the reason, so the agent gets the words and never
