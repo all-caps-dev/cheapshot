@@ -44,7 +44,8 @@ author wrote.
 
 ## What the folder holds
 
-For `report.pdf`, the script writes `report/` with six things:
+For `report.pdf`, the script writes `report/` with six things. The files take the
+folder's name, so `--name` changes them too:
 
 | File | What it is |
 |---|---|
@@ -66,8 +67,8 @@ file has those words, and it redacts emails, phone numbers and keys first. On
 a 90 page slide deck, Docling's markdown held about 3,900 words and cheapshot's
 page text about 5,300.
 
-When cheapshot is not on your `PATH`, the script skips the page text and says
-so in the manifest.
+When cheapshot is not on your `PATH`, or it fails on the PDF, the script skips the
+page text and the manifest has `"page_text": null`.
 
 ## Install Docling
 
@@ -99,5 +100,5 @@ half-written copy.
 
 ## Exit codes
 
-0 when the folder was written, 1 when the input or Docling failed, 2 for a usage
-error.
+0 when the folder was written, 1 when the input or Docling failed or the folder
+already exists and `--force` was not given, 2 for a usage error.

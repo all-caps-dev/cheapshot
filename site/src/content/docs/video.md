@@ -27,7 +27,7 @@ tokens, 96% saved.
 
 A 40 second CleanShot capture at 2560x1440 of an editor showing a tailnet
 policy note: a 49 node inventory with addresses, the owner's email, and the
-tailnet name. Cheapshot kept 5 scene frames and printed this ledger line:
+tailnet name. Cheapshot kept 5 scene frames, and `--stats` printed this line:
 
 ```
 cheapshot: 5 scene frames, 5 distinct screens  9220 image tokens -> 6151 text tokens  (saved 3069, 33%)
@@ -99,7 +99,7 @@ measured on the recognized text rather than the pixels. Default 0.90.
 
 Scene detection fires on cuts. A screen the presenter scrolls through, or talks
 over for two minutes, produces no cut and gets walked past. Measured on a 15:37
-benchmark review (yt-cc vKy0154ey90): scene mode kept 21 frames for 38,724
+benchmark review (YouTube video `vKy0154ey90`): scene mode kept 21 frames for 38,724
 image tokens and missed 93 seconds of a scrolled summary page. The same file
 read at chapter midpoints kept 14 frames for 25,816 image tokens and caught it.
 
@@ -110,8 +110,8 @@ cheapshot --video talk.mp4 --chapters meta.json             # one frame per chap
 
 `--frames-at` takes `SS`, `MM:SS` or `HH:MM:SS`, comma separated.
 
-`--chapters` reads the `meta.json` that yt-cc writes next to a transcript:
-`chapters: [{"t": seconds, "title": ...}]` plus `duration_string`. It takes the
+`--chapters` reads a JSON file with two keys: `chapters`, a list of
+`{"t": seconds, "title": ...}`, and `duration_string`, the length of the video as `MM:SS` or `HH:MM:SS`. It takes the
 midpoint on purpose: a chapter's first second is a title card, its middle is
 the content.
 

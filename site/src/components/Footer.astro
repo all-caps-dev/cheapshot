@@ -1,0 +1,40 @@
+---
+// Astro component (TypeScript in the frontmatter): Starlight Footer override.
+//
+// The lucode theme prints the site's footer line (footerText, the "footer"
+// string in src/i18n/ui/en.json) only on splash pages: its PageFrame hides
+// that footer on every doc page. This override renders the theme's own doc
+// footer first (edit link, last updated, previous/next pagination), as the
+// theme asks of a user Footer override, then the same footer line under it.
+import LucodeFooter from 'lucode-starlight/components/overrides/Footer.astro';
+
+const { lang, entry } = Astro.locals.starlightRoute;
+const isDoc = entry.data.template === 'doc';
+
+// The UI strings, one JSON file per language in src/i18n/ui/. They are read
+// through Vite so they are bundled with the page (i18n.mjs reads them from
+// disk at config time, which does not work once the page is prerendered).
+const ui = import.meta.glob<{ footer?: string }>('../i18n/ui/*.json', { eager: true, import: 'default' });
+const text = ui[`../i18n/ui/${lang}.json`]?.footer ?? ui['../i18n/ui/en.json']?.footer ?? '';
+
+// The string is short Markdown: plain text plus [label](url) links. Escape
+// the text, then turn each link into an <a>.
+const escape = (s: string) =>
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const html = escape(text).replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '<a href="$2">$1</a>');
+---
+
+<LucodeFooter />
+{isDoc && <p class="doc-footer-text" set:html={html} />}
+
+<style>
+  /* Same look as the theme's footer line on the home page. */
+  .doc-footer-text {
+    margin-top: 3rem;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    color: var(--muted-foreground);
+    text-wrap: balance;
+    text-align: center;
+  }
+</style>

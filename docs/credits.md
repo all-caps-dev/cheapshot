@@ -1,6 +1,13 @@
 # Credits and thanks
 
-Everything cheapshot stands on, with links. Add a line whenever a dependency, tool, or borrowed idea arrives.
+## Built with
+
+- Models: Fable, Opus, Astra, Sol, DeepSeek, GLM 5.3 Flash.
+- [Claude Code](https://claude.com/claude-code) and the [superpowers](https://github.com/obra/superpowers) skills (brainstorming, writing-plans, subagent-driven-development).
+- [T3 Code](https://t3.codes/), where the agent threads ran.
+- [Perplexity](https://www.perplexity.ai/) for the five spec research questions.
+- [Homebrew](https://brew.sh/) for distribution. [mislav/bump-homebrew-formula-action](https://github.com/mislav/bump-homebrew-formula-action) updated the tap up to v0.6.5.
+- [1Password](https://1password.com/) for SSH commit signing.
 
 ## Runs on
 
@@ -17,13 +24,6 @@ Everything cheapshot stands on, with links. Add a line whenever a dependency, to
 - [Swift](https://www.swift.org/) and [Swift Package Manager](https://www.swift.org/documentation/package-manager/).
 - [XCTest](https://developer.apple.com/documentation/xctest).
 - [Docling](https://github.com/docling-project/docling), with its [RapidOCR](https://github.com/RapidAI/RapidOCR) engine on [ONNX Runtime](https://onnxruntime.ai/), for the companion script `scripts/docling-save`. Not linked into the cheapshot binary.
-
-## Built with
-
-- [Claude Code](https://claude.com/claude-code) and the [superpowers](https://github.com/obra/superpowers) skills (brainstorming, writing-plans, subagent-driven-development).
-- [Perplexity](https://www.perplexity.ai/) for the five spec research questions.
-- [Homebrew](https://brew.sh/) and [mislav/bump-homebrew-formula-action](https://github.com/mislav/bump-homebrew-formula-action) for distribution.
-- [1Password](https://1password.com/) for SSH commit signing.
 
 ## Docs site
 
@@ -53,7 +53,7 @@ Everything cheapshot stands on, with links. Add a line whenever a dependency, to
 
 - [mac-ocr](https://github.com/privatenumber/mac-ocr) by privatenumber: the closest neighbour, and the source of the "save vision tokens" framing.
 - [ocrmac](https://github.com/straussmaximilian/ocrmac), [macos-vision-ocr](https://github.com/bytefer/macos-vision-ocr), [ocrtool-mcp](https://github.com/ihugang/ocrtool-mcp), [Peekaboo](https://github.com/openclaw/Peekaboo).
-- [Maus](https://www.mausformac.com/), [Supamaus Lite](https://lite.supamaus.com/), [Redaktr](https://redaktr.app/): the Mac apps in the same space.
+- [Maus](https://www.mausformac.com/), [Supamaus Lite](https://lite.supamaus.com/), Redaktr: the Mac apps in the same space.
 - [Presidio Image Redactor](https://github.com/microsoft/presidio/tree/main/presidio-image-redactor), [agent-sweep](https://github.com/Ishannaik/agent-sweep), [Strac MCP DLP](https://github.com/strac-io/strac-mcp-dlp).
 - [ffmpeg-skill](https://github.com/MastroMimmo/ffmpeg-skill) by MastroMimmo, and [ffmpeg-analyse-video-skill](https://github.com/fabriqaai/ffmpeg-analyse-video-skill).
 

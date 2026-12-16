@@ -1,7 +1,13 @@
 ---
 title: Use
-description: The command list, the flag groups, and the exit codes.
+description: The cheapshot command in the terminal, its options, and the exit codes.
 ---
+
+This page is for the `cheapshot` command in a terminal. If you use the plugin in
+the Claude desktop app, you do not need it: give Claude the path of a screenshot,
+as on the [install page](/cheapshot/install/#try-it).
+
+Most runs are one command and a file:
 
 ```bash
 cheapshot shot.png                 # OCR one file, redacted
@@ -17,6 +23,7 @@ cheapshot --rules my-rules.json shot.png   # extra redaction rules
 cheapshot --preset secrets-only shot.png   # only keys, tokens and passwords
 cheapshot --list-rules            # the built-in rules, on or off
 cheapshot mask shot.png           # a copy with redacted lines painted black
+cheapshot redact --beside shot.png # the same for images and PDFs, next to the original
 cat notes.txt | cheapshot --text - # redact text with no OCR at all
 cheapshot --clipboard             # the copied file or image
 cheapshot --clipboard --clipboard-out   # and put the redacted result back
@@ -35,10 +42,12 @@ prompt on stdin, writes a masked copy and a one-time ticket for each image it
 names after `#pixels`, and prints one JSON line; `cheapshot mask --redeem <path>
 [--via <how>] [--session <id>]` uses that ticket once and prints the copy's
 path. Neither ever allows the original. `CHEAPSHOT_NO_PIXELS=1` turns both off.
+`cheapshot warm` is the plugin's too: it loads Vision's models ahead of a read.
 
 Exit codes: 0 ok, 1 an input failed (its `--json` entry carries `"error"`), 2 usage error,
 3 a `--clipboard` read that stayed blank (see [Clipboard](#clipboard)), a `--clipboard-out` masked
-copy OCR could not prove safe, a copy `cheapshot redact` refused, or a failed `cheapshot warm`.
+copy OCR could not prove safe, a copy `cheapshot redact` refused, a failed `cheapshot warm`, or a
+`--text --cost-of` run that could not be priced (the text still prints).
 
 Screenshots of code keep their shape: lines in a fixed-width font are wrapped in a code fence
 and their indentation is rebuilt from the bounding boxes, and those regions are recognized with
@@ -195,7 +204,7 @@ Image results can also carry four more fields:
   without it comes from an older binary.
 
 Check for the fields, not the version number. A binary built with `make build`
-reports `0.7.0+<sha>.<date>`. An image
+reports `<version>+<sha>.<date>`. An image
 result with empty `text` and no `ocr_status` comes from a binary that cannot
 say whether OCR failed: treat it like `empty` with `retried` true. The Claude
 Code hook does the same.
@@ -268,7 +277,9 @@ nothing. Have a person look at the masked copy before it is shared.
 
 ## Masked images
 
-In Claude Code, type `#pixels shot.png` to share a masked copy once within five minutes.
+In Claude Code, type `#pixels` after Claude reads an image, or `#pixels shot.png`
+to pick one. Claude gets a masked copy, once, within five minutes. The steps are
+on the [Claude Code page](/cheapshot/claude-code/#masked-images).
 
 > **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret cheapshot can read in the image is covered with a black box before the model sees it.
 >
@@ -289,7 +300,8 @@ See [redaction limits](/cheapshot/redaction/#masked-images), including why an un
 `cheapshot mask [--out <f.png>] <image>` writes a copy of the image with every
 redacted or low-confidence line painted black and prints its path. The default folder
 is `$TMPDIR/cheapshot-masked/`. Mask always runs every built-in rule, whatever
-the rules file's preset or switches say. It does not take PDFs.
+the rules file's preset or switches say. It does not take PDFs; use
+[`cheapshot redact`](#redacted-copies) for those.
 
 - The copy is mode 0600, in the default folder and at `--out` alike.
 - Each run without `--out` deletes copies in the default folder older than 1
@@ -347,10 +359,50 @@ fenced run (such as `bravo\n` when `bravo` is the run's last line), is painted
 as it is redacted. A fence line is not in the image, so a hit that touches one
 also paints the lines on both sides of that fence.
 
+## Redacted copies
+
+`cheapshot redact` writes a copy of each image or PDF with every redacted line
+painted black. The original is never changed.
+
+```bash
+cheapshot redact --beside shot.png
+```
+
+```bash
+cheapshot redact --out-dir ~/Desktop/redacted report.pdf
+```
+
+Say where the copies go: `--beside` puts each one next to its original, and
+`--out-dir <dir>` puts them all in one folder. `shot.png` becomes
+`shot-redacted.png`. A type cheapshot can read but not write, such as WebP, comes
+out as PNG.
+
+A PDF copy is pictures of the pages. Search, copy and screen readers find no text
+in it.
+
+- `--on-clash suffix|skip|error` says what to do when the name is taken. The
+  default, `suffix`, adds `-2`, `-3` and so on.
+- `--dry-run` names each copy and writes nothing.
+- `--quality <f>` sets JPEG and HEIC quality, 0.5 to 1. The default is 0.9, or
+  0.85 for the page pictures of a PDF.
+- `--pages <N|N-M>`, `--max-pages <n>` (default 200) and `--dpi <n>` (36 to 600,
+  default 144) are for PDFs. A PDF with more chosen pages than `--max-pages`
+  fails.
+- `--rules`, `--min-conf`, `--json` and `--no-ledger` work as on a read, but
+  `--min-conf` can only raise the floor.
+
+Look at a copy before you share it: text OCR missed is not covered. The run exits
+3 when cheapshot refused a copy, and nothing is written for that file.
+
 ## Recognition
 
 `--min-conf <f>` sets the confidence floor for a recognized line; the default
 is `0.3`. Lines below it are dropped.
+
+A tall image is read in overlapping bands. When two bands read the same flat
+line (a box with no width or no height), it prints once: the repeat is dropped
+when a reading that stays has the same text, covers its box and is at least as
+confident. A copy shifted by a pixel or two stays, and redaction covers both.
 
 ## PDF
 
@@ -366,9 +418,12 @@ See [PDF](/cheapshot/pdf/).
 `--scene <f>` is the scene-change threshold that decides when a new frame is
 worth reading, default `0.25`. `--max-frames <n>` caps how many frames a
 recording contributes, default `200`. `--dedupe <f>` drops a screen that is at
-least this similar to the one before it, default `0.90`.
+least this similar to the one before it, default `0.90`. `--frames-at` and
+`--chapters` read the times you choose; see
+[Video](/cheapshot/video/#cut-free-screens).
 
 ## Ledger
 
 `--ledger` prints the cumulative savings across every run. `--no-ledger` runs
-without recording this one. `--version` prints the version and exits.
+without recording this one. The [Ledger page](/cheapshot/ledger/) has the rest of
+its options. `--version` prints the version and exits.
