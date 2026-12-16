@@ -1,11 +1,14 @@
 ---
 // Astro component (TypeScript in the frontmatter): Starlight Footer override.
 //
-// The lucode theme prints the site's footer line (footerText, the "footer"
+// The lucode theme prints the site's copyright line (footerText, the "footer"
 // string in src/i18n/ui/en.json) only on splash pages: its PageFrame hides
 // that footer on every doc page. This override renders the theme's own doc
 // footer first (edit link, last updated, previous/next pagination), as the
-// theme asks of a user Footer override, then the same footer line under it.
+// theme asks of a user Footer override, then two lines under it: "Built with"
+// ("footer.built-with") and, on doc pages, the copyright line. On the home
+// page the theme draws the copyright line itself, just below this footer, so
+// the order is the same on every page.
 import LucodeFooter from 'lucode-starlight/components/overrides/Footer.astro';
 
 const { lang, entry } = Astro.locals.starlightRoute;
@@ -14,8 +17,10 @@ const isDoc = entry.data.template === 'doc';
 // The UI strings, one JSON file per language in src/i18n/ui/. They are read
 // through Vite so they are bundled with the page (i18n.mjs reads them from
 // disk at config time, which does not work once the page is prerendered).
-const ui = import.meta.glob<{ footer?: string }>('../i18n/ui/*.json', { eager: true, import: 'default' });
-const text = ui[`../i18n/ui/${lang}.json`]?.footer ?? ui['../i18n/ui/en.json']?.footer ?? '';
+const ui = import.meta.glob<Record<string, string>>('../i18n/ui/*.json', { eager: true, import: 'default' });
+const t = (key: string) => ui[`../i18n/ui/${lang}.json`]?.[key] ?? ui['../i18n/ui/en.json']?.[key] ?? '';
+const text = t('footer');
+const builtWith = t('footer.built-with');
 
 // The string is short Markdown: plain text plus [label](url) links. Escape
 // the text, then turn each link into an <a>.
@@ -25,12 +30,20 @@ const html = escape(text).replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '<a href="$2">$1
 ---
 
 <LucodeFooter />
-{isDoc && <p class="doc-footer-text" set:html={html} />}
+<div class="site-footer-lines">
+  <p>{builtWith}</p>
+  {isDoc && <p set:html={html} />}
+</div>
 
 <style>
   /* Same look as the theme's footer line on the home page. */
-  .doc-footer-text {
+  .site-footer-lines {
     margin-top: 3rem;
+  }
+  .site-footer-lines p {
+    margin: 0.25rem 0 0;
+    /* The theme's footer line has this side padding too; the home page body has none on a phone. */
+    padding-inline: calc(var(--spacing) * 6);
     font-size: 0.875rem;
     line-height: 1.25rem;
     color: var(--muted-foreground);
