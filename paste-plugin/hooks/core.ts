@@ -584,12 +584,30 @@ function tools(deps: Pick<Deps, 'run' | 'getHome' | 'now'>) {
   }
 
   /**
-   * True for a T3 attachment file: under $HOME/.t3/userdata/attachments/, no
-   * `..`, a regular file and not a symlink. Anything else is not used.
+   * True when `path` is under $HOME/.t3/userdata/attachments/ as written (no `.` or `..`
+   * segment, no empty segment) and its realpath is still under that folder's realpath, so no
+   * symlinked folder on the way leads out. A path that does not resolve is not confined.
+   */
+  async function isConfined(path: string): Promise<boolean> {
+    const home = await deps.getHome()
+    if (!home) return false
+    const dir = `${home}/${T3_ATTACHMENTS}`
+    if (!path.startsWith(`${dir}/`)) return false
+    if (path.slice(dir.length + 1).split('/').some(seg => seg === '' || seg === '.' || seg === '..')) return false
+    const real = await deps.run(['/bin/realpath', path]).catch(() => undefined)
+    const realDir = await deps.run(['/bin/realpath', dir]).catch(() => undefined)
+    if (real?.exitCode !== 0 || realDir?.exitCode !== 0) return false
+    const r = real.stdout.replace(/\n$/, '')
+    const d = realDir.stdout.replace(/\n$/, '')
+    return d !== '' && r.startsWith(`${d}/`)
+  }
+
+  /**
+   * True for a T3 attachment file: confined (isConfined), a regular file and not a
+   * symlink. Anything else is not used.
    */
   async function isT3File(path: string): Promise<boolean> {
-    const home = await deps.getHome()
-    if (!home || !path.startsWith(`${home}/${T3_ATTACHMENTS}/`) || path.includes('/../')) return false
+    if (!(await isConfined(path))) return false
     const link = await deps.run(['/bin/test', '-L', path]).catch(() => undefined)
     if (link?.exitCode !== 1) return false
     const file = await deps.run(['/bin/test', '-f', path]).catch(() => undefined)
@@ -605,7 +623,7 @@ function tools(deps: Pick<Deps, 'run' | 'getHome' | 'now'>) {
     return w && h ? { width: Number(w), height: Number(h) } : undefined
   }
 
-  return { findBinary, firstNoteDue, isT3File, isUnlocked, lockPath, makeTempDir, readLevel, readNotice, removeTempDir, sipsSize, unlock, writeBytes }
+  return { findBinary, firstNoteDue, isConfined, isT3File, isUnlocked, lockPath, makeTempDir, readLevel, readNotice, removeTempDir, sipsSize, unlock, writeBytes }
 }
 
 // ---------- Levels 00 to 04 ----------
@@ -691,15 +709,17 @@ export function stripAllowMarker(text: string): string {
 }
 
 /**
- * The text without T3's `[Attached image|file "<name>" is saved at: <path>]` lines. A file
- * name is not something the person typed: "report #pixels.png" must not send pixels, and
- * "#cheapshot-allow notes.png" must not open the level 04 window. Any line that starts like
- * one counts (ATTACHMENT_PREFIX), even one ATTACHMENT_LINE cannot parse: a `"` in the name
- * or a `]` in the path must not turn the name into typed text. createHandler holds a prompt
- * with such a line back (UNREADABLE_LINE).
+ * The typed region: every line above the first attachment-shaped line (isAttachmentShaped).
+ * T3 puts the typed words first and its `[Attached image|file "<name>" is saved at: <path>]`
+ * lines after them, and a file name can hold anything, quotes and line breaks included, so
+ * nothing at or below the first such line is read as typed: "report #pixels.png" sends no
+ * pixels, and "#cheapshot-allow notes.png" opens no level 04 window. A marker down there
+ * holds the prompt instead (attachmentTrouble).
  */
 export function typedOnly(text: string): string {
-  return text.split('\n').filter(l => !isAttachmentShaped(l)).join('\n')
+  const lines = text.split('\n')
+  const at = firstShaped(lines)
+  return (at < 0 ? lines : lines.slice(0, at)).join('\n')
 }
 
 /** A line that starts like a T3 attachment line or carries its `is saved at:` tail. */
@@ -707,31 +727,55 @@ function isAttachmentShaped(line: string): boolean {
   return ATTACHMENT_PREFIX.test(line) || SAVED_AT.test(line)
 }
 
-/**
- * True when the T3 attachment lines cannot all be parsed. Fails closed on any of: a line
- * that starts like one or holds `is saved at:` but ATTACHMENT_LINE cannot parse it; or a
- * count of `is saved at:` in the whole text that differs from the parsed lines. A newline
- * in a file name splits T3's line in two, and the tail (`#pixels b.png" is saved at: <path>]`)
- * would otherwise read as typed text, marker and path included.
- */
-export function hasUnreadableAttachmentLine(text: string): boolean {
-  const lines = text.split('\n')
-  if (lines.some(l => isAttachmentShaped(l) && !ATTACHMENT_LINE.test(l))) return true
-  const parsed = lines.filter(l => ATTACHMENT_LINE.test(l)).length
-  return (text.match(SAVED_AT_ALL) ?? []).length !== parsed
+/** The index of the first attachment-shaped line, or -1. */
+function firstShaped(lines: readonly string[]): number {
+  return lines.findIndex(isAttachmentShaped)
 }
 
-/** The typed words for the resubmit when such a prompt is held: no attachment-shaped line, so no path. */
+/** Either marker, anywhere and in any case: below the typed region it holds the prompt. */
+const ANY_MARKER = /#pixels|#cheapshot-allow/i
+
+/**
+ * True when the attachment region cannot be trusted, so the prompt is held (fails closed).
+ * The region runs from the first attachment-shaped line to the end. Held when:
+ * - a line there starts like an attachment line or holds `is saved at:` but ATTACHMENT_LINE
+ *   cannot parse it (a `"` or line break in the name, a `]` in the path);
+ * - the count of `is saved at:` in the whole text differs from the parsed lines;
+ * - #pixels or #cheapshot-allow appears anywhere in the region (a name can fake any line);
+ * - a non-blank line that is not attachment-shaped sits between two attachment lines;
+ * - images are attached and the parsed image lines do not number the same.
+ * `images` is the count of image attachments, or undefined when the prompt carries none.
+ */
+export function attachmentTrouble(text: string, images?: number): boolean {
+  const lines = text.split('\n')
+  const at = firstShaped(lines)
+  if (at < 0) return false
+  const region = lines.slice(at)
+  if (region.some(l => isAttachmentShaped(l) && !ATTACHMENT_LINE.test(l))) return true
+  const parsed = lines.filter(l => ATTACHMENT_LINE.test(l))
+  if ((text.match(SAVED_AT_ALL) ?? []).length !== parsed.length) return true
+  if (region.some(l => ANY_MARKER.test(l))) return true
+  let last = region.length - 1
+  while (last > 0 && !isAttachmentShaped(region[last]!)) last--
+  if (region.slice(0, last + 1).some(l => l.trim() !== '' && !isAttachmentShaped(l))) return true
+  if (images !== undefined && parsed.filter(l => /^\s*\[Attached images? /i.test(l)).length !== images) return true
+  return false
+}
+
+/** The typed words for the resubmit when such a prompt is held: the typed region only, so no path. */
 export function heldWords(text: string): string {
   return stripAllowMarker(stripPixelsMarker(typedOnly(text)))
 }
 
-/** Why a prompt with an attachment line the mod cannot parse is held back. */
-export const UNREADABLE_LINE = 'an attachment line names a file with a ", ] or line break in its name or path; rename the file and attach it again'
+/** Why a prompt with attachment lines the mod cannot trust is held back. */
+export const UNREADABLE_LINE =
+  "the attachment lines could not be read safely: a \", ] or line break in a file name or path, a marker in or below them, " +
+  "text between them, or a path outside T3's attachments folder; rename the file, or reword 'is saved at:', and attach it again"
 
 /** The model-facing line for that hold, after the typed text in the no-box resubmit. */
 export const UNREADABLE_NOTICE =
-  `[cheapshot: this prompt's attachments were not sent (${UNREADABLE_LINE}). Do not open any attachment file.]`
+  "[cheapshot: this prompt's attachments were not sent: the attachment lines could not be read safely. " +
+  'Ask the user to rename the file and attach it again. Do not open any attachment file.]'
 
 /** The drop line for that hold. */
 export const UNREADABLE_DROP = `cheapshot: prompt held back, attachments NOT sent (${UNREADABLE_LINE})`
@@ -742,9 +786,11 @@ function dropOnLine(line: string, marker: RegExp): string {
   return out === line ? line : out.trimEnd()
 }
 
-/** Applies `f` to every line but attachment-shaped ones (see isAttachmentShaped), which stay as they are, in place. */
+/** Applies `f` to the lines of the typed region (see typedOnly); the lines below stay as they are. */
 function onTypedLines(text: string, f: (line: string) => string): string {
-  return text.split('\n').map(l => (isAttachmentShaped(l) ? l : f(l))).join('\n')
+  const lines = text.split('\n')
+  const at = firstShaped(lines)
+  return lines.map((l, i) => (at >= 0 && i >= at ? l : f(l))).join('\n')
 }
 
 // ---------- Layout hints from the OCR line boxes ----------
@@ -1009,7 +1055,7 @@ export function hasNoBox(e: PromptSubmitInput): boolean {
 }
 
 export function createHandler(deps: Deps) {
-  const { findBinary, firstNoteDue, isT3File, isUnlocked, lockPath, makeTempDir, readLevel, readNotice, removeTempDir, sipsSize, unlock, writeBytes } = tools(deps)
+  const { findBinary, firstNoteDue, isConfined, isT3File, isUnlocked, lockPath, makeTempDir, readLevel, readNotice, removeTempDir, sipsSize, unlock, writeBytes } = tools(deps)
 
   /** Reads every slice of one attachment and joins the base64. */
   async function readAll(id: string): Promise<{ base64: string; mediaType: string }> {
@@ -1259,13 +1305,19 @@ export function createHandler(deps: Deps) {
     // lockdown, sends pixels, or counts as an attachment.
     const person = isPersonOrigin(e)
 
-    // An attachment line the mod cannot parse (a `"` or newline in the name, a `]` in the
-    // path): its image path is unknown and its name could hide a marker, so nothing is
-    // guessed and the line goes nowhere. Checked only when there is an attachment or a line
+    // Attachment lines the mod cannot trust (attachmentTrouble: a line it cannot parse, a
+    // marker in or below them, text between them, a count that does not match the images),
+    // or one whose path is not confined to T3's attachments folder: nothing is guessed or
+    // read, and the lines go nowhere. Checked only when there is an attachment or a line
     // shaped like T3's (so typed words such as "[Attached image of the bug]" pass). Held back
-    // at every level; the resubmit carries the typed words only, no `is saved at:` line.
+    // at every level; the resubmit carries the typed region only, no `is saved at:` line.
     const t3Shaped = e.text.split('\n').some(l => ATTACHMENT_PREFIX.test(l))
-    if (person && (attachments.length > 0 || t3Shaped) && hasUnreadableAttachmentLine(e.text)) {
+    const untrusted = async (): Promise<boolean> => {
+      if (attachmentTrouble(e.text, attachments.length > 0 ? images.length : undefined)) return true
+      for (const l of attachmentLines(e.text)) if (!(await isConfined(l.path).catch(() => false))) return true
+      return false
+    }
+    if (person && (attachments.length > 0 || t3Shaped) && (await untrusted())) {
       toast(UNREADABLE_DROP)
       if (hasNoBox(e) && !special) {
         const words = [heldWords(e.text), UNREADABLE_NOTICE].filter(t => t !== '').join('\n\n')
@@ -1528,8 +1580,12 @@ const ATTACHMENT_PREFIX = /^\s*\[Attached (image|file)s? "/i
 const SAVED_AT = /is saved at:/i
 const SAVED_AT_ALL = /is saved at:/gi
 
-/** One T3 attachment line: `[Attached image "<name>" is saved at: <path>]` (or `file`). */
-const ATTACHMENT_LINE = /^\s*\[Attached (image|file)s? "([^"]*)" is saved at: ([^\]]*)\]\s*$/i
+/**
+ * One T3 attachment line: `[Attached image "<name>" is saved at: <path>]` (or `file`). T3 may
+ * add ` (text extracted to: <path>)` before the `]` for a file it extracted text from; that
+ * suffix is not part of the saved path, and the plugin never reads the extracted copy.
+ */
+const ATTACHMENT_LINE = /^\s*\[Attached (image|file)s? "([^"]*)" is saved at: ([^\]]*?)(?: \(text extracted to: [^\]]*\))?\]\s*$/i
 
 /** The T3 attachment lines in the typed text, in order: kind, name and path. */
 export function attachmentLines(typed: string): { kind: 'image' | 'file'; name: string; path: string }[] {
