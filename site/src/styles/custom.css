@@ -38,6 +38,11 @@
 [data-has-hero] .hero {
   padding-bottom: 0;
 }
+/* The paragraph under the hero note on the home page. Same side padding as the
+   hero note, so it does not touch the screen edge on a phone. */
+.home-intro {
+  padding-inline: 1rem;
+}
 /* The same 2rem step between the tagline, the buttons, the line under them and
    the cards, so the hero does not read as one block. */
 [data-has-hero] .hero .actions {
