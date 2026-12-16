@@ -545,14 +545,43 @@ mkdir "$G/allow.lock"; touch -t 202001010000 "$G/allow.lock"
 out=$(input /tmp/shot.pdf | run_hook 2>/dev/null)
 [ -z "$out" ] && pass "stale lock: cleared, the allowed PDF passes" || fail "stale lock: $out"
 [ ! -e "$G/allow.lock" ] && pass "stale lock: no lock left behind" || fail "stale lock: lock left behind"
-# A stale lock a killed hook left holds its owner file: that is cleared with it.
+# A stale lock a killed hook left holds its owner file, as old as the lock: cleared with it.
+fresh
+now=$(date +%s)
+printf '%s\t/tmp/shot.pdf\n' "$((now + 200))" > "$G/allow"
+mkdir "$G/allow.lock"; : > "$G/allow.lock/owner"
+touch -t 202001010000 "$G/allow.lock/owner" "$G/allow.lock"
+out=$(input /tmp/shot.pdf | run_hook 2>/dev/null)
+[ -z "$out" ] && [ ! -e "$G/allow.lock" ] && pass "stale hook lock: cleared with its owner file, the PDF passes" || fail "stale hook lock: $out $(ls -a "$G")"
+# CHE-876: an old lock directory whose owner file is fresh is a live claim made after the age
+# check (a uutils mkdir that said yes to the old ownerless directory): the claim is left alone,
+# so the hook finds the lock busy, keeps the entry and does not pass the file.
 fresh
 now=$(date +%s)
 printf '%s\t/tmp/shot.pdf\n' "$((now + 200))" > "$G/allow"
 mkdir "$G/allow.lock"; : > "$G/allow.lock/owner"
 touch -t 202001010000 "$G/allow.lock"
 out=$(input /tmp/shot.pdf | run_hook 2>/dev/null)
-[ -z "$out" ] && [ ! -e "$G/allow.lock" ] && pass "stale hook lock: cleared with its owner file, the PDF passes" || fail "stale hook lock: $out $(ls -a "$G")"
+[ -f "$G/allow.lock/owner" ] && pass "CHE-876: a fresh claim in an old lock is not removed" || fail "CHE-876: the live owner file was removed"
+grep -q '/tmp/shot.pdf' "$G/allow" && pass "CHE-876: the entry is kept while the claim holds" || fail "CHE-876: entry used under another holder's lock"
+[ -n "$out" ] && pass "CHE-876: the PDF is not passed on the entry" || fail "CHE-876: the PDF passed under another holder's lock"
+# The same for the break lock: an old one with a fresh owner is a live breaker, left alone.
+fresh
+now=$(date +%s)
+printf '%s\t/tmp/shot.pdf\n' "$((now + 200))" > "$G/allow"
+mkdir "$G/allow.lock" "$G/allow.lock.break"; : > "$G/allow.lock.break/owner"
+touch -t 202001010000 "$G/allow.lock" "$G/allow.lock.break"
+o=$(input /tmp/shot.pdf | run_hook 2>/dev/null)
+[ -f "$G/allow.lock.break/owner" ] && [ -d "$G/allow.lock" ] && pass "CHE-876: a fresh claim in an old break lock is left to its breaker" || fail "CHE-876: break lock claim removed: $(ls -a "$G")"
+# A breaker killed mid-break leaves an old break lock with an old owner: it is cleared, then the
+# stale lock, and the entry is used.
+fresh
+now=$(date +%s)
+printf '%s\t/tmp/shot.pdf\n' "$((now + 200))" > "$G/allow"
+mkdir "$G/allow.lock" "$G/allow.lock.break"; : > "$G/allow.lock.break/owner"
+touch -t 202001010000 "$G/allow.lock.break/owner" "$G/allow.lock.break" "$G/allow.lock"
+out=$(input /tmp/shot.pdf | run_hook 2>/dev/null)
+[ -z "$out" ] && [ ! -e "$G/allow.lock" ] && [ ! -e "$G/allow.lock.break" ] && pass "CHE-876: a killed breaker's old break lock is cleared, then the stale lock" || fail "CHE-876: killed breaker: $out $(ls -a "$G")"
 # Clearing a stale lock is guarded by allow.lock.break: while another process holds it,
 # the hook leaves the stale lock alone (that process may already have replaced it with its own).
 fresh
@@ -692,9 +721,11 @@ now=$(date +%s)
 printf '%s\t/tmp/shot.pdf\n' "$((now + 200))" > "$G/allow"
 mkdir "$G/allow.lock" "$G/allow.lock.break"
 : > "$G/allow.lock/owner"; : > "$G/allow.lock.break/owner"
-touch -t 202001010000 "$G/allow.lock"
+# The lock's owner is as old as the lock (CHE-876: a fresh one is never cleared, whatever the break
+# lock does), so only the break guard keeps it here (CHE-876 Fable review).
+touch -t 202001010000 "$G/allow.lock/owner" "$G/allow.lock"
 ( PATH="$liar:$PATH"; input /tmp/shot.pdf | run_hook >/dev/null 2>&1 )
-[ -f "$G/allow.lock/owner" ] && grep -q '/tmp/shot.pdf' "$G/allow" && pass "mkdir that says yes: a held break lock keeps the stale lock for its breaker" || fail "mkdir that says yes: the hook cleared a stale lock under another's break lock"
+[ -f "$G/allow.lock/owner" ] && [ -f "$G/allow.lock.break/owner" ] && grep -q '/tmp/shot.pdf' "$G/allow" && pass "mkdir that says yes: a held break lock keeps the stale lock for its breaker" || fail "mkdir that says yes: the hook cleared a stale lock under another's break lock"
 # The same mkdir, two hooks at once on one image allow: still exactly one allow.
 fresh
 now=$(date +%s)

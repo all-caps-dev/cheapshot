@@ -1030,6 +1030,18 @@ fi
 # (PR #319 CI). Only one taker can create the owner file. A holder removes it before its rmdir, and
 # a stale lock is cleared with it. `cheapshot allow` and `mask` follow the same rule
 # (Runner.takeLockDir), so a lock looks the same whoever holds it.
+# CHE-876: a stale lock (or break lock) is cleared by clear_stale_dir, which removes the owner file
+# only when that file is itself over 3 minutes old, then the directory with rmdir. The directory's
+# age alone is not enough: a lock left without an owner file (a crash between the mkdir and the
+# claim) can be claimed by a hook whose uutils mkdir says yes to the existing directory, between
+# the age check and the removal, and an unconditional rm -f of the owner then deleted that live
+# claim. Now a fresh owner file is left alone, and rmdir fails on a directory that holds one, so a
+# claim made at any point before the rmdir survives; the lock then stays busy until its holder
+# releases it. A stale owner file cannot be replaced while it exists (the claim is O_EXCL), and a
+# claim made after this clearer removed it makes the rmdir fail. Runner.clearStaleLockDir does the
+# same. The age check and the removal are still by path, so the PR #303 known limit above stands:
+# two clearers that both take a stale break lock (one left by a breaker killed mid-break) can still
+# interleave so that one removes an owner file the other has just made.
 # take_dir: mkdir plus the owner claim. The subshell keeps noclobber in, and a failed redirection on
 # ':' ends only the subshell. When the claim fails with no owner file there (a full disk, a quota,
 # not "someone else claimed it"), the directory this call made is removed, as Runner.takeLockDir
@@ -1043,14 +1055,19 @@ take_dir() {
   return 1
 }
 drop_dir() { rm -f "$1/owner"; rmdir "$1" 2>/dev/null; }
+# clear_stale_dir: the directory $1, if it is a real directory over 3 minutes old; see CHE-876 above.
+clear_stale_dir() {
+  [ -n "$(find "$1" -prune -type d -mmin +3 2>/dev/null)" ] || return 0
+  [ -n "$(find "$1/owner" -prune -mmin +3 2>/dev/null)" ] && rm -f "$1/owner" 2>/dev/null
+  rmdir "$1" 2>/dev/null
+  return 0
+}
 if [ "$grants_ok" = 1 ] && [ -f "$allow" ] && [ ! -L "$allow" ]; then
   allow_lock="$allow.lock"
-  find "$grants" -maxdepth 1 -type d -name 'allow.lock.break' -mmin +3 \
-    -exec sh -c 'rm -f "$1/owner"; rmdir "$1"' sh {} \; 2>/dev/null
-  if [ -n "$(find "$grants" -maxdepth 1 -type d -name 'allow.lock' -mmin +3 2>/dev/null)" ] \
+  clear_stale_dir "$allow_lock.break"
+  if [ -n "$(find "$allow_lock" -prune -type d -mmin +3 2>/dev/null)" ] \
      && take_dir "$allow_lock.break"; then
-    find "$grants" -maxdepth 1 -type d -name 'allow.lock' -mmin +3 \
-      -exec sh -c 'rm -f "$1/owner"; rmdir "$1"' sh {} \; 2>/dev/null
+    clear_stale_dir "$allow_lock"
     drop_dir "$allow_lock.break"
   fi
   # Six tries, five 1 s sleeps between them: about 5 s.

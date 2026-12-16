@@ -406,13 +406,10 @@ public enum CLI {
             // itself a check then rmdir, so two processes that both see a stale break lock can both
             // take it. It needs a crash inside that instant first, then two clearers at once; a
             // rename to a unique name first would not close it, as the rename is also by path.
-            if isStaleDirectory(breaker) { dropLockDir(breaker) }
+            if isStaleDirectory(breaker) { _ = clearStaleLockDir(breaker) }
             if isStaleDirectory(lock), takeLockDir(breaker) == 0 {
                 var removed = false
-                if isStaleDirectory(lock) {
-                    unlink(lock + "/owner")
-                    removed = rmdir(lock) == 0
-                }
+                if isStaleDirectory(lock) { removed = clearStaleLockDir(lock) }
                 dropLockDir(breaker)
                 if removed { continue }  // only after a removal, so a stale lock that stays still times out
             }
@@ -435,6 +432,26 @@ public enum CLI {
         if code == EEXIST { return EEXIST }
         rmdir(path)
         return code
+    }
+
+    /// Removes the stale lock directory `path` (the caller has checked its age): its owner file only
+    /// when that file is itself older than `allowLockStale`, then the directory with rmdir. CHE-876:
+    /// a lock left without an owner file (a crash between the mkdir and the claim) can be claimed
+    /// between the age check and the removal by a hook whose uutils mkdir says yes to the existing
+    /// directory (uutils issue 13970), and removing the owner file unconditionally deleted that live
+    /// claim. A fresh owner file is left, so rmdir fails and the claim survives; a stale one cannot
+    /// be replaced while it exists (O_EXCL), and a claim made after this clearer removed it makes
+    /// rmdir fail. Still by path, so the PR #303 limit stands: two clearers that both hold a stale
+    /// break lock can interleave so one removes an owner file the other just made.
+    /// The Read hook does the same (clear_stale_dir in cheapshot-read.sh). True when removed.
+    static func clearStaleLockDir(_ path: String) -> Bool {
+        let owner = path + "/owner"
+        var st = stat()
+        if lstat(owner, &st) == 0 {
+            guard Date().timeIntervalSince1970 - TimeInterval(st.st_mtimespec.tv_sec) > allowLockStale else { return false }
+            unlink(owner)
+        }
+        return rmdir(path) == 0
     }
 
     /// Releases a lock directory taken with `takeLockDir`: the owner file first, then the directory.
