@@ -329,6 +329,8 @@ old=$(mktemp -d "$TMPDIR/cheapshot-read.XXXXXX"); touch -t 202601010000 "$old"
 new=$(mktemp -d "$TMPDIR/cheapshot-read.XXXXXX")
 rm -f "$G/allow"
 input /tmp/shot.png | run_hook >/dev/null 2>&1
+# CHE-855: the sweep runs detached, so it may finish just after the hook; give it up to 5 s.
+i=0; while [ -d "$old" ] && [ "$i" -lt 20 ]; do sleep 0.25 2>/dev/null || sleep 1; i=$((i + 1)); done
 [ ! -d "$old" ] && pass "image allow: fresh folders over 2 minutes old are removed, even with no allow file" || fail "image allow: old fresh folder kept"
 [ -d "$new" ] && pass "image allow: a just-made fresh folder is kept for its Read" || fail "image allow: new fresh folder removed"
 
@@ -3078,6 +3080,136 @@ for kind in other expired grantonly; do
   grep -q '^mask --redeem ' "$FAKE_LOG" && fail "busy, $kind: redeemed" || pass "busy, $kind: not redeemed"
   free
 done
+
+
+# CHE-855: a same-uid agent with $TMPDIR write must not be able to hold the Read hook past Claude
+# Code's 120 s timeout (which then runs the Read raw) through a file the hook reads there. Each
+# case runs the hook in the background under a kill guard, so a regression fails the case instead
+# of hanging the suite. sparse <file> <bytes> makes a file of that length with no data written.
+sparse() { dd if=/dev/zero of="$1" bs=1 count=0 seek="$2" 2>/dev/null; }
+# guarded <max s> <input json> [PATH]: sets $o (stdout) and $el (whole seconds). The PATH goes in
+# as an argument: an assignment in front of a function call stays set afterwards in bash's sh
+# mode (macOS /bin/sh), which leaked a stand-in into later cases (Fable review). The guard kills
+# its own sleep when it is stopped, so no sleep outlives the case.
+guarded() {
+  printf '%s' "$2" > "$T/g.in"
+  g_path=${3:-$fake:$PATH}
+  t0=$(date +%s)
+  CHEAPSHOT_TEST_HOOK_BUDGET=$wbudget PATH="$g_path" ${HOOK_SH:-sh} "$hook" < "$T/g.in" > "$T/g.out" 2>/dev/null &
+  g_pid=$!
+  ( g_s=""; trap 'kill ${g_s:-} 2>/dev/null; exit 0' TERM
+    sleep "$1" & g_s=$!; wait "$g_s"; kill -9 "$g_pid" ) </dev/null >/dev/null 2>&1 &
+  g_dog=$!
+  wait "$g_pid" 2>/dev/null
+  kill "$g_dog" 2>/dev/null; wait "$g_dog" 2>/dev/null
+  el=$(($(date +%s) - t0))
+  o=$(cat "$T/g.out")
+}
+# (1) warm.pid is a FIFO with no writer: refused unopened, so no wait and the read runs.
+fresh
+mkfifo "$(wdir)/warm.pid"
+guarded 15 "$(input /tmp/shot.png)"
+[ "$el" -le 2 ] && pass "CHE-855: a FIFO warm.pid does not hold the Read (${el}s)" || fail "CHE-855: FIFO warm.pid held the Read ${el}s"
+read_done "CHE-855: FIFO warm.pid"
+# (2) and (2b) pin the no-wait answer for oversize files; the line parser would refuse them too, so
+# only (1) and (2c) tell the size check and the bounded read apart (Fable review nit).
+# (2) warm.pid is a huge sparse file: refused by its length, never read.
+fresh
+sparse "$(wdir)/warm.pid" $((2 * 1024 * 1024 * 1024))
+guarded 15 "$(input /tmp/shot.png)"
+[ "$el" -le 2 ] && pass "CHE-855: a huge warm.pid is not read (${el}s)" || fail "CHE-855: huge warm.pid took ${el}s"
+read_done "CHE-855: huge warm.pid"
+# (2b) a warm.pid over 512 bytes is refused even when it starts with a live entry.
+fresh
+sleep 30 & wp=$!
+{ printf '%s %s\n' "$wp" "$(date +%s)"; head -c 600 /dev/zero | tr '\0' ' '; } > "$(wdir)/warm.pid"
+guarded 15 "$(input /tmp/shot.png)"
+kill "$wp" 2>/dev/null; wait "$wp" 2>/dev/null
+[ "$el" -le 1 ] && pass "CHE-855: a warm.pid over 512 bytes is ignored (${el}s)" || fail "CHE-855: oversize warm.pid waited ${el}s"
+read_done "CHE-855: oversize warm.pid"
+# (2c) the bounded read itself: a find that passes a FIFO warm.pid (as if the file was swapped
+# after the size check). The read is cut at the end of the warm wait (4 s at the 6 s test budget)
+# plus the watchdog's poll and kill, and the Read is never allowed: it fails closed.
+fresh
+fb="$T/passfind"; mkdir "$fb"
+real_find=$(command -v find)
+cat > "$fb/find" <<EOF
+#!/bin/sh
+case "\$1" in */warm.pid) printf '%s\n' "\$1"; exit 0 ;; esac
+exec "$real_find" "\$@"
+EOF
+chmod +x "$fb/find"
+mkfifo "$(wdir)/warm.pid"
+guarded 20 "$(input /tmp/shot.png)" "$fb:$fake:$PATH"
+[ "$el" -le $((wbudget + 3)) ] && pass "CHE-855: a FIFO warm.pid past the size check is cut by the watchdog (${el}s)" || fail "CHE-855: bounded warm.pid read took ${el}s"
+[ "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty')" != allow ] && [ -n "$o" ] && pass "CHE-855: the cut warm.pid read fails closed" || fail "CHE-855: cut warm.pid read answered: '$o'"
+# (3) an allow copy over the 512 MiB cap is refused before any copy or hash, even when its entry
+# names the right hash: the entry is used up, the copy deleted, no fresh folder, and the Read gets
+# the normal redacted deny.
+fresh
+now=$(date +%s)
+orig="$TMPDIR/IMG_big.jpg"; printf 'original' > "$orig"
+[ -d "$G/allowed" ] || mkdir -m 700 "$G/allowed"; c="$G/allowed/IMG_big-allowed.png"
+sparse "$c" $((512 * 1024 * 1024 + 1))
+csum=$(shasum -a 256 "$c" | cut -d' ' -f1)
+printf '%s\t%s\t%s\t%s\n' "$((now + 200))" "$orig" "$csum" "$c" > "$G/allow"
+guarded 30 "$(input "$orig")"
+[ "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty')" = deny ] && pass "CHE-855: an allow copy over the cap is denied, not allowed" || fail "CHE-855: oversize allow copy: $o"
+[ "$el" -le 3 ] && pass "CHE-855: an oversize allow copy is refused fast (${el}s)" || fail "CHE-855: oversize allow copy took ${el}s"
+[ -z "$(find "$TMPDIR" -maxdepth 1 -name 'cheapshot-read.*')" ] && pass "CHE-855: no fresh copy of an oversize allow copy" || fail "CHE-855: oversize allow copy was copied"
+[ -s "$G/allow" ] && fail "CHE-855: oversize entry used up" || pass "CHE-855: oversize entry used up"
+[ ! -e "$c" ] && pass "CHE-855: the oversize allow copy is deleted" || fail "CHE-855: oversize allow copy left"
+# (3c) the bounded copy itself: a cp that never finishes (a file that grew after the size check)
+# is stopped at the hook's budget and the Read is not allowed.
+fresh
+now=$(date +%s)
+cb="$T/slowcp"; mkdir "$cb"; printf '#!/bin/sh\nexec sleep 30\n' > "$cb/cp"; chmod +x "$cb/cp"
+orig="$TMPDIR/IMG_cp.jpg"; printf 'original' > "$orig"
+[ -d "$G/allowed" ] || mkdir -m 700 "$G/allowed"; c="$G/allowed/IMG_cp-allowed.png"; printf 'stripped' > "$c"
+printf '%s\t%s\t%s\t%s\n' "$((now + 200))" "$orig" "$(shasum -a 256 "$c" | cut -d' ' -f1)" "$c" > "$G/allow"
+guarded 20 "$(input "$orig")" "$cb:$fake:$PATH"
+[ "$el" -le $((wbudget + 3)) ] && pass "CHE-855: a copy that never ends is cut by the watchdog (${el}s)" || fail "CHE-855: unbounded copy took ${el}s"
+[ "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty')" != allow ] && pass "CHE-855: the cut copy is not allowed" || fail "CHE-855: cut copy allowed: $o"
+# (3b) a masked copy over the cap is never hashed, copied or redeemed (the ticket is not spent),
+# and the Read is not allowed.
+fresh
+mkdir -p "$TMPDIR/cheapshot-masked"
+mb="$TMPDIR/cheapshot-masked/big.png"; sparse "$mb" $((512 * 1024 * 1024 + 1)); printf 's1\n' > "$mb.session"
+guarded 30 "$(input "$mb")"
+[ "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty')" != allow ] && pass "CHE-855: a masked copy over the cap is not allowed" || fail "CHE-855: oversize masked copy allowed: $o"
+grep -q '^mask --redeem ' "$FAKE_LOG" && fail "CHE-855: oversize masked copy redeemed" || pass "CHE-855: oversize masked copy not redeemed"
+[ "$el" -le 3 ] && pass "CHE-855: an oversize masked copy is refused fast (${el}s)" || fail "CHE-855: oversize masked copy took ${el}s"
+# (4) a sweep that never ends (a planted tree too big to list or delete, stood in for by a find
+# that sleeps when it sweeps) does not hold the Read: the hook answers while the sweep runs on.
+fresh
+sf="$T/slowfind"; mkdir "$sf"
+real_find=$(command -v find)
+cat > "$sf/find" <<EOF
+#!/bin/sh
+case "\$*" in *"-name cheapshot-read."*) echo \$\$ >> "$T/slowfind.pids"; exec sleep 30 ;; esac
+exec "$real_find" "\$@"
+EOF
+chmod +x "$sf/find"
+guarded 15 "$(input /tmp/shot.png)" "$sf:$fake:$PATH"
+[ "$el" -le 2 ] && pass "CHE-855: a stalled sweep does not hold the Read (${el}s)" || fail "CHE-855: stalled sweep held the Read ${el}s"
+read_done "CHE-855: stalled sweep"
+# Claude Code reads the hook's stdout and stderr through pipes until they close, so the sweep must
+# not hold either: time a run whose two streams go into one pipe (Fable review).
+t0=$(date +%s)
+input /tmp/shot.png | CHEAPSHOT_TEST_HOOK_BUDGET=$wbudget PATH="$sf:$fake:$PATH" ${HOOK_SH:-sh} "$hook" 2>&1 | cat >/dev/null
+el=$(($(date +%s) - t0))
+[ "$el" -le 2 ] && pass "CHE-855: the sweep holds neither of the hook's pipes (${el}s)" || fail "CHE-855: a pipe stayed open ${el}s"
+[ -s "$T/slowfind.pids" ] && pass "CHE-855: the sweep still started" || fail "CHE-855: the sweep never ran"
+[ -s "$T/slowfind.pids" ] && kill $(cat "$T/slowfind.pids") 2>/dev/null
+# (5) a planted old-dated tree is still swept, after the hook has answered.
+fresh
+pt=$(mktemp -d "$TMPDIR/cheapshot-read.XXXXXX"); mkdir -p "$pt/a/b/c"
+i=0; while [ "$i" -lt 200 ]; do : > "$pt/a/b/c/f$i"; i=$((i + 1)); done
+touch -t 202601010000 "$pt"
+guarded 15 "$(input /tmp/shot.png)"
+read_done "CHE-855: planted tree"
+i=0; while [ -d "$pt" ] && [ "$i" -lt 20 ]; do sleep 0.25 2>/dev/null || sleep 1; i=$((i + 1)); done
+[ ! -d "$pt" ] && pass "CHE-855: a planted old tree is still swept" || fail "CHE-855: planted old tree kept"
 
 echo "$fails failure(s)"
 [ "$fails" = 0 ]

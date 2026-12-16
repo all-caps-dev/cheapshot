@@ -455,7 +455,12 @@ if [ -n "$pdf_name" ] || [ -n "$tgt_pdf" ]; then budget=$pdf_budget; deadline=$(
 
 # Fresh copies made for an earlier Read (below) are needed only until that Read ran, which is
 # straight after the hook: every run removes ones over 2 minutes old. Only our own folder names.
-find "$tmp" -maxdepth 1 -type d -name 'cheapshot-read.*' -mmin +2 -exec rm -rf {} + 2>/dev/null
+# CHE-855: the sweep runs detached, in a subshell of its own with every stream on /dev/null, so
+# the hook neither waits for it nor holds Claude Code's pipes open for it. An agent with $TMPDIR
+# write can plant an old-dated cheapshot-read.* tree (or fill $TMPDIR) that takes minutes to
+# list or delete; run in line, that held the Read past the 120 s hook timeout, which sends the
+# file raw. Only cleanup waits now: a copy left behind is removed by a later run.
+( find "$tmp" -maxdepth 1 -type d -name 'cheapshot-read.*' -mmin +2 -exec rm -rf {} + & ) </dev/null >/dev/null 2>&1
 sid=$(printf '%s' "$input" | jq -r '.session_id // "nosession"' | tr -c 'A-Za-z0-9._\n-' '_')
 # A hint that lets the Read proceed: one line on stderr, the same text as systemMessage on stdout.
 hint() {
@@ -561,6 +566,23 @@ bounded() {
   case "$b_rc" in 124|125) b_rc=1 ;; esac
   return "$b_rc"
 }
+
+# CHE-855: true when $1 is a regular file (not a link) of at most $2 512-byte blocks. find looks
+# only at that one path's metadata (-prune: never into a folder, and it lists no folder), so a
+# FIFO, a device or a huge sparse file an agent put there is refused without being opened. -size
+# counts the file's length, not the blocks it holds on disk, so a sparse file counts in full. A
+# file can still be swapped or grow after this check, so every read that follows also runs under
+# bounded: this check keeps the common case fast, bounded keeps the worst case inside the budget.
+small_file() {
+  case "$1" in /*) sf_p=$1 ;; *) sf_p=./$1 ;; esac
+  [ -n "$(find "$sf_p" -prune -type f -size -"$(($2 + 1))" 2>/dev/null)" ]
+}
+# The largest copy the hook will copy and hash for an allow or a masked view: 512 MiB, in 512-byte
+# blocks. The binary reads at most 256 MiB or 120 megapixels (Redact.maxInputBytes, maxPixels) and
+# writes the copy as a PNG, which for a noisy 120 MP image can pass 256 MiB, so the cap leaves room.
+# Copying and hashing 512 MiB takes about 2 s at the 0.5 GiB/s measured for CHE-855. A bigger
+# copy is refused, which fails closed: the entry is used up and the Read gets the normal handling.
+copy_cap=1048576
 
 # True when the binary's stderr (on stdin) says Vision ran out of time: its own per-request
 # deadline or its per-read budget (PR #58, CHE-135), or an earlier request that never returned.
@@ -1111,9 +1133,14 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$grants/allow.XXXXXX"); then
         src="$copy"
         # Only a regular file, not a symlink (PR #18 review). cp could still race a swap, but
         # the hash below is taken of the fresh copy, which is what the Read will see.
-        if [ -f "$src" ] && [ ! -L "$src" ] && rd=$(mktemp -d "$tmp/cheapshot-read.XXXXXX"); then
+        # CHE-855: and at most copy_cap, with the copy and the hash under bounded, so a huge or
+        # growing file cannot hold the hook (and the grants lock) past its budget; a refused or
+        # timed-out copy is used up like a changed one.
+        if [ -f "$src" ] && [ ! -L "$src" ] && small_file "$src" "$copy_cap" &&
+           rd=$(mktemp -d "$tmp/cheapshot-read.XXXXXX"); then
           f="$rd/$(basename "$src")"
-          if cp "$src" "$f" 2>/dev/null && chmod 600 "$f" && [ "$(shasum -a 256 "$f" 2>/dev/null | cut -d' ' -f1)" = "$sum" ]; then
+          if bounded cp "$src" "$f" 2>/dev/null && chmod 600 "$f" &&
+             f_sum=$(bounded shasum -a 256 "$f" 2>/dev/null) && [ "${f_sum%% *}" = "$sum" ]; then
             hit=1; fresh="$f"
           else
             rm -rf "${rd:?}"
@@ -1227,7 +1254,8 @@ fi
 # a cheapshot binary older than this hook, so the user (never the model) is told where cheapshot
 # looks now. It does not say the file holds an entry for this path: nothing in it is read.
 oldallow="$tmp/cheapshot-allow"
-if [ -z "$mask_note" ] && [ -n "$(find "$tmp/" -maxdepth 1 -name cheapshot-allow -type f -mmin -5 2>/dev/null)" ]; then
+# CHE-855 review: find looks at that one path (-prune), never lists $TMPDIR, which an agent can fill.
+if [ -z "$mask_note" ] && [ -n "$(find "$tmp/cheapshot-allow" -prune -type f -mmin -5 2>/dev/null)" ]; then
   mask_note="(There is a recent $oldallow, where cheapshot no longer looks for allow or mask entries, so nothing in it was used. If you just ran cheapshot allow or mask, that binary is older than this plugin: update it (brew upgrade all-caps-dev/tap/cheapshot), then run the command again.)"
 fi
 
@@ -1236,8 +1264,10 @@ fi
 # ordinary blank-photo pass-through, even when OCR finds no readable text.
 if [ "$masked_path" = 1 ] && [ -z "$pdf_name" ]; then
   strict=1
+  # CHE-855: the masked copy sits in $TMPDIR, which an agent can write, so it is capped like an
+  # allow copy before it is hashed or copied (both already run under bounded).
   if [ "${CHEAPSHOT_NO_PIXELS:-0}" != 1 ] && pixel_session && [ -n "$std_rpath" ] &&
-     [ -f "$rpath" ] && [ ! -L "$rpath" ]; then
+     [ -f "$rpath" ] && [ ! -L "$rpath" ] && small_file "$rpath" "$copy_cap"; then
     # Snapshot the digest before redemption. A replacement after the
     # binary checked the path must not become the bytes sent to Read.
     before=$(bounded shasum -a 256 "$rpath" 2>/dev/null) || before=""
@@ -1320,10 +1350,17 @@ cs_read() {
 # plain digits, the epoch is not in the future and is under `warm_stale` seconds old, and the
 # pid is alive. A reused pid inside that window costs an unneeded wait, never a skipped
 # redaction: the read after the wait is the same either way.
+# CHE-855: the folder is in $TMPDIR, so an agent can put a FIFO or a huge file at warm.pid, and an
+# unbounded cat of it held every image Read past the 120 s hook timeout, which sends the file raw.
+# warm.pid is read only when it is a regular file of at most 512 bytes (small_file), and then
+# under bounded with the deadline cut to the end of the wait, so one swapped in after the check
+# costs at most the wait itself (plus the watchdog's poll and kill, about 2 s) and never touches
+# the read's own deadline. The cut deadline lives only in the $(...) subshell.
 warm_dir="${tmp%/}/cheapshot-$(id -u)"
 warm_running() {
   { [ -d "$warm_dir" ] && [ ! -L "$warm_dir" ] && [ -O "$warm_dir" ]; } || return 1
-  w_line=$(cat "$warm_dir/warm.pid" 2>/dev/null) || return 1
+  small_file "$warm_dir/warm.pid" 1 || return 1
+  w_line=$(deadline=$warm_until; bounded head -c 64 "$warm_dir/warm.pid" 2>/dev/null) || return 1
   case "$w_line" in *' '*) ;; *) return 1 ;; esac
   w_pid=${w_line%% *} w_at=${w_line#* }
   # 0* too: $(( )) would read 08 as bad octal; a pid or epoch never starts with 0.
