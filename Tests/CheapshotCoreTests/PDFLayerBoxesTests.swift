@@ -439,4 +439,137 @@ final class PDFLayerBoxesTests: XCTestCase {
         XCTAssertFalse(rects.contains(Self.rect(2)), "the plain line must not be boxed; got \(result)")
         XCTAssertEqual(result.unplaced, 0)
     }
+
+    // MARK: - line ends inside the text layer (CHE-842)
+
+    /// A hex value, assembled from parts, and a two-line rule written with a bare `\n`.
+    static let hex = assemble("b1946ac924" + joinMarker + "92d2347f2a")
+    static let credsRedactor = Redactor(rules: [Rule(name: "MYCREDS", pattern: #"creds-begin\n[0-9a-f]{20}"#, options: [])])
+
+    /// A layer line with a CRLF or a lone CR inside it (a font maps a glyph to it), and the page
+    /// string with the same. Before CHE-842 the break read as a space in the layer and stayed a
+    /// CR in the page, so neither side matched the rule and nothing was boxed or counted.
+    func testLineEndInsideALayerLineIsReadAsABreak() {
+        for brk in ["\r\n", "\r", "\n"] {
+            let lines = [(text: "creds-begin" + brk + Self.hex, rect: Self.rect(0)), (text: "next", rect: Self.rect(1))]
+            let result = PDFLayerBoxes.flagged(lines, pageString: "creds-begin" + brk + Self.hex + "\nnext", redactor: Self.credsRedactor)
+            XCTAssertEqual(result.boxes.map(\.rect), [Self.rect(0)], "\(brk.debugDescription): \(result)")
+            XCTAssertEqual(result.unplaced, 0, "\(brk.debugDescription): \(result)")
+            XCTAssertEqual(result.layerLines, 2)
+        }
+    }
+
+    /// A CR left at the end of the first layer line, and CRLF line ends in the page string. A
+    /// synthetic shape: PDFKit drops a CR at the end of a drawn line (Fable probe), but a caller
+    /// of `flagged` may still pass one.
+    func testCRAtTheEndOfALayerLineAndCRLFPageString() {
+        let lines = [(text: "creds-begin\r", rect: Self.rect(0)), (text: Self.hex, rect: Self.rect(1))]
+        let result = PDFLayerBoxes.flagged(lines, pageString: "creds-begin\r\n" + Self.hex + "\r\n", redactor: Self.credsRedactor)
+        XCTAssertEqual(result.boxes.map(\.rect), [Self.rect(0), Self.rect(1)], "got \(result)")
+        XCTAssertEqual(result.unplaced, 0, "got \(result)")
+    }
+
+    /// A layer line split into pieces is boxed once, and counted once when it has no bounds.
+    func testASplitLayerLineIsBoxedOrCountedOnce() {
+        let text = Self.key + "\n" + Self.key + "\r\n" + Self.key
+        let boxed = PDFLayerBoxes.flagged([(text: text, rect: Self.rect(0))], pageString: text, redactor: Self.keyRedactor)
+        XCTAssertEqual(boxed.boxes.map(\.rect), [Self.rect(0)], "got \(boxed)")
+        XCTAssertEqual(boxed.unplaced, 0)
+        let unbounded = PDFLayerBoxes.flagged([(text: text, rect: .zero)], pageString: text, redactor: Self.keyRedactor)
+        XCTAssertEqual(unbounded.boxes, [])
+        XCTAssertEqual(unbounded.unplaced, 1, "got \(unbounded)")
+    }
+
+    /// A rule that stays on one line still boxes a line whose break sits where the page draws a
+    /// space (Fable review): the line as drawn is checked too.
+    func testOneLineRuleAcrossABreakDrawnAsASpaceIsBoxed() {
+        let token = Redactor(rules: [Rule(name: "TOK", pattern: #"token: [0-9a-f]{20}"#, options: [])])
+        let a = PDFLayerBoxes.flagged([(text: "token:\r\n" + Self.hex, rect: Self.rect(0))],
+                                      pageString: "token:\r\n" + Self.hex, redactor: token)
+        XCTAssertEqual(a.boxes.map(\.rect), [Self.rect(0)], "got \(a)")
+        let password = Redactor(rules: [Rule(name: "PW", pattern: #"password:[^\n]+"#, options: [])])
+        let b = PDFLayerBoxes.flagged([(text: "password:\r" + Self.hex, rect: Self.rect(0))],
+                                      pageString: "password:\r" + Self.hex, redactor: password)
+        XCTAssertEqual(b.boxes.map(\.rect), [Self.rect(0)], "got \(b)")
+    }
+
+    /// A rule over three lines whose middle line holds a break drawn as a space (Neon review):
+    /// step 2 runs on the lines as drawn too, so all three are boxed as before CHE-842.
+    func testThreeLineRuleAcrossABreakDrawnAsASpaceIsBoxed() {
+        let rule = Redactor(rules: [Rule(name: "BLOCK", pattern: #"BEGIN\ntoken: [0-9a-f]{20}\nEND"#, options: [])])
+        let lines = ["BEGIN", "token:\r\n" + Self.hex, "END"].enumerated().map { (text: $0.element, rect: Self.rect($0.offset)) }
+        let result = PDFLayerBoxes.flagged(lines, pageString: lines.map(\.text).joined(separator: "\n"), redactor: rule)
+        XCTAssertEqual(result.boxes.map(\.rect), [Self.rect(0), Self.rect(1), Self.rect(2)], "got \(result)")
+    }
+
+    /// Piece indexes run past layer line indexes after a split line; a later hit still boxes its
+    /// own line. A rule over three lines (step 2) spans pieces of two layer lines.
+    func testHitsAfterASplitLineAndAcrossPieces() {
+        let after = PDFLayerBoxes.flagged([(text: "a\r\nb", rect: Self.rect(0)), (text: Self.key, rect: Self.rect(1))],
+                                          pageString: "a\r\nb\n" + Self.key, redactor: Self.keyRedactor)
+        XCTAssertEqual(after.boxes.map(\.rect), [Self.rect(1)], "got \(after)")
+        XCTAssertEqual(after.unplaced, 0)
+        let span = Redactor(rules: [Rule(name: "SPAN", pattern: #"BEGIN\nmiddle\nEND"#, options: [])])
+        let lines = ["plain", "BEGIN\r\nmiddle", "END\r\ntail", "plain2"].enumerated().map { (text: $0.element, rect: Self.rect($0.offset)) }
+        let result = PDFLayerBoxes.flagged(lines, pageString: lines.map(\.text).joined(separator: "\n"), redactor: span)
+        XCTAssertEqual(result.boxes.map(\.rect), [Self.rect(1), Self.rect(2)], "got \(result)")
+        XCTAssertEqual(result.unplaced, 0)
+    }
+
+    /// A blank piece is left out of the layer, so a rule that names a blank line hits the page
+    /// only, and the page is refused.
+    func testABlankPieceThatARuleNeedsIsCounted() {
+        let blank = Redactor(rules: [Rule(name: "BL", pattern: #"aa\n\nbb"#, options: [])])
+        let result = PDFLayerBoxes.flagged([(text: "aa\r\n\r\nbb", rect: Self.rect(0))], pageString: "aa\r\n\r\nbb", redactor: blank)
+        XCTAssertEqual(result.unplaced, 1, "got \(result)")
+    }
+
+    /// Lines with no line end inside them read exactly as before.
+    func testLinesWithNoLineEndAreUnchanged() {
+        let lines = ["first line", "creds-begin", Self.hex, "last"].enumerated().map { (text: $0.element, rect: Self.rect($0.offset)) }
+        let result = PDFLayerBoxes.flagged(lines, pageString: lines.map(\.text).joined(separator: "\n"), redactor: Self.credsRedactor)
+        XCTAssertEqual(result.boxes.map(\.rect), [Self.rect(1), Self.rect(2)], "got \(result)")
+        XCTAssertEqual(result.unplaced, 0)
+        XCTAssertEqual(result.layerLines, 4)
+    }
+
+    /// A one-page PDF written by hand: Helvetica with a ToUnicode map that reads `~` as CR LF,
+    /// so the page string and the layer line hold a CRLF in the middle of one drawn line.
+    func handWrittenPDF(content: String, toUnicode: String) -> Data {
+        var objs: [String] = []
+        objs.append("<< /Type /Catalog /Pages 2 0 R >>")
+        objs.append("<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+        objs.append("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>")
+        objs.append("<< /Length \(content.utf8.count) >>\nstream\n\(content)\nendstream")
+        objs.append("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding /ToUnicode 6 0 R >>")
+        objs.append("<< /Length \(toUnicode.utf8.count) >>\nstream\n\(toUnicode)\nendstream")
+        var out = "%PDF-1.4\n"
+        var offsets: [Int] = []
+        for (i, o) in objs.enumerated() { offsets.append(out.utf8.count); out += "\(i + 1) 0 obj\n\(o)\nendobj\n" }
+        let xref = out.utf8.count
+        out += "xref\n0 \(objs.count + 1)\n0000000000 65535 f \n"
+        for o in offsets { out += String(format: "%010d 00000 n \n", o) }
+        out += "trailer\n<< /Size \(objs.count + 1) /Root 1 0 R >>\nstartxref\n\(xref)\n%%EOF\n"
+        return Data(out.utf8)
+    }
+
+    func testRealPDFWithALineEndGlyphMidLineIsBoxed() throws {
+        for target in ["000D000A", "000D", "000A"] {
+            let cmap = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /X def /CMapType 2 def "
+                + "1 begincodespacerange <00> <FF> endcodespacerange 1 beginbfchar <7E> <\(target)> endbfchar "
+                + "endcmap CMapName currentdict /CMap defineresource pop end end"
+            let data = handWrittenPDF(content: "BT /F1 12 Tf 72 720 Td (creds-begin~\(Self.hex)) Tj ET", toUnicode: cmap)
+            let doc = try XCTUnwrap(PDFDocument(data: data))
+            docs.append(doc)
+            let page = try XCTUnwrap(doc.page(at: 0))
+            // The fixture only means something while PDFKit keeps the break in the page string.
+            let string = page.string ?? ""
+            XCTAssertTrue(string.unicodeScalars.contains(target == "000A" ? "\n" : "\r"),
+                          "\(target): fixture no longer yields the break: \(string.debugDescription)")
+            let result = PDFLayerBoxes.boxes(page: page, dpi: 144, redactor: Self.credsRedactor)
+            XCTAssertEqual(result.boxes.count, 1, "\(target): got \(result)")
+            XCTAssertEqual(result.unplaced, 0, "\(target): got \(result)")
+            XCTAssertEqual(result.layerLines, 1, "\(target): got \(result)")
+        }
+    }
 }
