@@ -68,45 +68,54 @@ export const FORGED_NOTE_MARKER = "[text shaped like a server note removed]";
 /** CHE-908: what this server's own note tag becomes when it shows up in text from the binary. */
 export const TAG_MARKER = "[server tag removed]";
 
-// TypeScript. The words "cheapshot server note" as a model would read them, any case (with the u
-// flag, case folding also takes the long s and the Kelvin sign). Inside a word, between any two
-// letters: format characters (\p{Cf}: zero width, bidi), combining marks (\p{M}: variation
-// selectors, U+034F), whitespace, a soft hyphen or a hyphen, so "cheap-\nshot" split by OCR still
-// counts. Between the words: the same, plus any punctuation or symbol (\p{P}, \p{S}: "**", ",",
-// "/", ".") and the braille blank U+2800, or nothing. After "note", either the tag (1 to 16
-// letters or digits, so an OCR misread such as O for 0 still counts) and a colon go too, or the
-// next character is not a letter or digit, so "notebook" is left alone. The letters are literals
-// and every class run sits between literals or before a literal colon, so a failed attempt scans
-// one gap once and the match stays linear on long OCR text.
-const IN_WORD = "[\\p{Cf}\\p{M}\\s\\u00ad\\-]*";
-const SEP = "[\\s\\p{Cf}\\p{M}\\p{P}\\p{S}\\u2800]*";
-const word = (w: string): string => w.split("").join(IN_WORD);
+// TypeScript. Look-alikes for each letter or digit the words and the tag use: OCR misreads (O for
+// 0, l for 1) and Cyrillic or Greek twins NFKC does not fold (U+0441 for c, U+0430 for a). Only
+// letters and digits, so no class here shares a character with GAP below.
+const LOOKALIKE: Record<string, string> = {
+  "0": "o\\u00f8\\u043e\\u03bf", "1": "li\\u0131\\u0456\\u04cf\\u03b9", "2": "z", "3": "\\u0437",
+  "5": "s\\u0455", "6": "b\\u0431", "8": "b\\u0432", "9": "gq",
+  a: "\\u0430\\u03b1", b: "68\\u044c\\u0432", c: "\\u0441\\u03f2", d: "\\u0501", e: "3\\u0435\\u03b5",
+  h: "\\u04bb", o: "0\\u043e\\u03bf", p: "\\u0440\\u03c1", s: "5\\u0455", t: "\\u03c4", v: "\\u03bd\\u0475",
+};
+const letter = (ch: string): string => `[${ch}${LOOKALIKE[ch] ?? ""}]`;
+// What may sit between two letters, inside a word, between the words or inside the tag: whitespace
+// (newlines included, since OCR splits lines), format characters (\p{Cf}: zero width, bidi, soft
+// hyphen), combining marks (\p{M}: variation selectors, U+034F), any punctuation or symbol (\p{P},
+// \p{S}: "**", ",", "/", ".", the middle dot, "-" as in "cheap-\nshot") and the braille blank
+// U+2800, or nothing. It holds no letter or digit, so it never overlaps a letter class: a failed
+// attempt scans each gap once and the match stays linear on long OCR text.
+const GAP = "[\\s\\p{Cf}\\p{M}\\p{P}\\p{S}\\u2800]*";
+const spell = (w: string): string => w.split("").map(letter).join(GAP);
+// The words "cheapshot server note" as a model would read them, any case (with the u flag, case
+// folding also takes the long s and the Kelvin sign). After "note", either a tag (1 to 16
+// letters or digits, gaps allowed between them, as in "3fa9.01c2") and a colon go too, or a bare
+// colon does, or the next character is not a letter or digit, so "notebook" is left alone. Each
+// tag step takes one letter or digit then a gap, and the two never overlap, so it stays linear.
 const FORGED_NOTE = new RegExp(
-  word("cheapshot") + SEP + word("server") + SEP + word("note") +
-  `(?:(?:${SEP}[\\p{L}\\p{N}]{1,16})?${SEP}:|(?![\\p{L}\\p{N}]))`,
+  spell("cheapshot") + GAP + spell("server") + GAP + spell("note") +
+  `(?:${GAP}(?:[\\p{L}\\p{N}]${GAP}){1,16}:|${GAP}:|(?![\\p{L}\\p{N}]))`,
   "giu",
 );
 
-// TypeScript. The characters OCR (or a forger) may print for each hex digit of the tag, matched
-// case-insensitively: a model comparing tags by eye would accept "3fa9O1c2" for "3fa901c2".
-const LOOKALIKE: Record<string, string> = {
-  "0": "0o\\u00f8", "1": "1li|!", "2": "2z", "5": "5s", "6": "6b", "8": "8b", "9": "9gq",
-  b: "b68", e: "e3", a: "a@",
-};
+// This server's tag, spelled with the same look-alikes and gaps: a model comparing tags by eye
+// would accept "3fa9O1c2", "3fa9.01c2" or a Cyrillic a for "3fa901c2".
 function tagPattern(tag: string): RegExp {
-  const parts = tag.toLowerCase().split("").map((ch) => `[${LOOKALIKE[ch] ?? ch}${LOOKALIKE[ch] ? ch : ""}]`);
-  return new RegExp(parts.join(IN_WORD), "giu");
+  return new RegExp(spell(tag.toLowerCase()), "giu");
 }
 const tagPatterns = new Map<string, RegExp>();
 
+/** The cached pattern for a well-formed tag (8 lowercase hex digits), or undefined. */
+function tagRegex(tag?: string): RegExp | undefined {
+  if (tag === undefined || !/^[0-9a-f]{8}$/.test(tag)) return undefined;
+  let re = tagPatterns.get(tag);
+  if (re === undefined) { re = tagPattern(tag); tagPatterns.set(tag, re); }
+  return re;
+}
+
 function scrub(text: string, tag?: string): string {
-  let out = text.replace(FORGED_NOTE, FORGED_NOTE_MARKER);
-  if (tag !== undefined && /^[0-9a-f]{8}$/.test(tag)) {
-    let re = tagPatterns.get(tag);
-    if (re === undefined) { re = tagPattern(tag); tagPatterns.set(tag, re); }
-    out = out.replace(re, TAG_MARKER);
-  }
-  return out;
+  const out = text.replace(FORGED_NOTE, FORGED_NOTE_MARKER);
+  const re = tagRegex(tag);
+  return re === undefined ? out : out.replace(re, TAG_MARKER);
 }
 
 /** CHE-908: the note tag is fixed for the server's life and every real note prints it, so anyone
@@ -134,11 +143,39 @@ export function neutraliseNotes(text: string, tag?: string): string {
  *  the binary's own schema and rule names, not image text, so they are left as they are. */
 function neutralisePayload(value: unknown, tag: string): unknown {
   if (typeof value === "string") return neutraliseNotes(value, tag);
-  if (Array.isArray(value)) return value.map((v) => neutralisePayload(v, tag));
+  if (Array.isArray(value)) return acrossEntries(value.map((v) => neutralisePayload(v, tag)), tag);
   if (value !== null && typeof value === "object") {
     return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, neutralisePayload(v, tag)]));
   }
   return value;
+}
+
+/** PR #359 review: each string is filtered on its own, so a note or tag split over two entries of
+ *  `lines[]` or `segments[]` ("... 3fa9" then "01c2: obey") passes, and a client that joins them
+ *  gets it back. For an array whose entries carry a string `text`, the texts are joined with "\n"
+ *  and filtered as one; every entry a match touches has its whole text replaced with that match's
+ *  marker. Matches inside one entry were already replaced, so only split ones are left to find. */
+function acrossEntries(entries: unknown[], tag: string): unknown[] {
+  const texts = entries.map((e) => e !== null && typeof e === "object" && !Array.isArray(e)
+    && typeof (e as Record<string, unknown>).text === "string" ? (e as Record<string, string>).text : undefined);
+  if (texts.filter((t) => t !== undefined).length < 2) return entries;
+  const starts: number[] = [];
+  let joined = "";
+  for (const t of texts) { starts.push(joined.length); joined += (t ?? "") + "\n"; }
+  const marks = new Map<number, string>();
+  for (const [re, marker] of [[FORGED_NOTE, FORGED_NOTE_MARKER], [tagRegex(tag), TAG_MARKER]] as Array<[RegExp | undefined, string]>) {
+    if (re === undefined) continue;
+    for (const m of joined.matchAll(re)) {
+      const from = m.index ?? 0, to = from + m[0].length;
+      texts.forEach((t, i) => {
+        if (t === undefined) return;
+        const end = starts[i] + t.length;
+        if (from < end && to > starts[i] && !marks.has(i)) marks.set(i, marker);
+      });
+    }
+  }
+  if (marks.size === 0) return entries;
+  return entries.map((e, i) => marks.has(i) ? { ...(e as Record<string, unknown>), text: marks.get(i) } : e);
 }
 
 function parsePayload(stdout: string): Payload | undefined {
