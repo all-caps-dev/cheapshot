@@ -29,7 +29,10 @@
 [ -n "$FAKE_LOG" ] && printf '%s\n' "$*" >> "$FAKE_LOG"
 [ -n "${FAKE_ENV_LOG:-}" ] && printf '%s\n' "${CHEAPSHOT_READ_BUDGET-unset}" >> "$FAKE_ENV_LOG"
 # Synthetic #pixels fixture. Check the session and copy bytes, and claim
-# once with mkdir. No real grants, images or ledger are touched.
+# once by creating <copy>.claim with noclobber, which the shell opens with O_EXCL, so of two
+# racing redeems exactly one wins, as the real store's rename claim does. Not mkdir: uutils
+# mkdir 0.8.0 (Ubuntu 26.04 runners) can exit 0 for both racers (uutils issue 13970; CHE-912).
+# No real grants, images or ledger are touched.
 case "${1:-}" in
   --help)
     [ "${FAKE_NO_PIXELS:-0}" = 1 ] || echo 'cheapshot prompt-pixels [--cwd <dir>]'
@@ -78,7 +81,7 @@ case "${1:-}" in
     tsid=$(cat "$std_p.session" 2>/dev/null)
     # PixelsTicketStore compares ids only when both caller and ticket have one.
     [ -z "$sid" ] || [ -z "$tsid" ] || [ "$tsid" = "$sid" ] || exit 1
-    [ "$(cat "$std_p" 2>/dev/null)" = masked ] && mkdir "$std_p.claim" 2>/dev/null || exit 1
+    [ "$(cat "$std_p" 2>/dev/null)" = masked ] && ( set -C; : > "$std_p.claim" ) 2>/dev/null || exit 1
     [ -n "${FAKE_LOG:-}" ] && echo "masked read_hook ${sid:-nosession}" >> "$FAKE_LOG"
     printf '%s\n' "$std_p"; exit 0 ;;
 esac
