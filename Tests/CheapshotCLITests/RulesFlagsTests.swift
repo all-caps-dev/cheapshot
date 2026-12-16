@@ -413,6 +413,26 @@ final class RulesFlagsTests: XCTestCase {
         }
     }
 
+    /// CHE-861: a preset name from a rules file stays one ASCII line in the weakened-run notice
+    /// and in the --list-rules header, and so does a --preset argument in the unknown-preset error.
+    func testPresetNameIsOneLineInNoticeAndListRules() async throws {
+        let raw = "x\ncheapshot: forged"
+        let mark = RulesMark(preset: raw, disabled: ["EMAIL"], ignoredKeys: [])
+        XCTAssertEqual(mark.notice.split(separator: "\n").count, 1, mark.notice)
+        XCTAssertTrue(mark.notice.contains(#"(preset x\ncheapshot: forged)"#), mark.notice)
+
+        let rules = try file("r.json", #"{"version": 2, "presets": {"x\ncheapshot: forged": {"disabled": ["EMAIL"]}}, "preset": "x\ncheapshot: forged"}"#)
+        let r = await run(["--list-rules", "--rules", rules])
+        XCTAssertEqual(r.code, 0, r.err)
+        let lines = r.out.split(separator: "\n").map(String.init)
+        XCTAssertTrue(lines[0].hasPrefix(#"preset: x\ncheapshot: forged  ("#), lines[0])
+        XCTAssertFalse(lines.contains { $0.hasPrefix("cheapshot: forged") }, r.out)
+
+        let e = await run(["--preset", "nope\ncheapshot: forged", "--text", "-"], stdin: "x")
+        XCTAssertEqual(e.code, 2)
+        XCTAssertFalse(e.err.split(separator: "\n").contains { $0.hasPrefix("cheapshot: forged") }, e.err)
+    }
+
     // MARK: - --list-rules
 
     func testListRulesText() async throws {

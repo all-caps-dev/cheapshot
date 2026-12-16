@@ -53,7 +53,7 @@ fails, and one only fires when an account cue sits nearby.
 | `PHONE` | US phone formats, and `+` international numbers with 8 to 15 digits | international: 8 to 15 digits, a separator, not a date | `(415) 555-0132`, `+44 7911 123456` |
 | `TOKEN` | opaque mixed case runs of 20 characters or more | looks like a secret | `dGhpcyBpcyBhIHNlY3JldCB0b2tlbiBub2JvZHkgc2hvdWxkIHNlZQ==` |
 | `IPV6` | full, compressed (`fe80::1`) and v4-mapped (`::ffff:10.0.0.1`) addresses, also with a netstat `.port` tail; a `::` at the start needs two groups after it, so `::1` and `a[::2]` stay; a short two-group form (`1::2`, `a::b`, `Face::Add`) stays, while `dead::beef` and `fe80::1C2b` go; one OCR space beside a colon (`2001:db8: 85a3::1`, `fe80 :: 1`) does not hide it; a label glued on with a colon (`IPv6:2001:db8::1`, `src:fe80::1`) does not hide it; an EUI-64 (`02:1a:2b:ff:fe:3c:4d:5e`) is redacted too, since it can carry a MAC; a spaced-digit IPv4 joined to the address by a colon (`10 0 0 1 : fe80::1`) goes with it as one `IPV6` token, also where the quad ends a sentence, follows a dot or has no-break spaces between its octets (`fe80::1 : 10 0 0 1.` prints `[IPV6].`), and so do numbers that read as a spaced quad right beside an address (`2001:db8::1 100 200 50 ms` prints `[IPV6] ms`) | parses RFC 4291 form | `fe80::1c2b:3d4e:5f60:7182` |
-| `IPV4` | every complete dotted quad, public or private, with the octet range checked, including the first four parts of a five-part run (`10.0.0.5.443`); a run of six or more parts that holds a quad (an OID) goes whole, as does a run of five or more right after `version` or `ver`; a four-part version string (`version 1.2.3.4`) redacts too, and a cut-off `10.10.1...` stays; a spaced-digit quad (`10 0 0 1`, octets split by spaces, middle dots or no-break spaces) goes too, also at a sentence period or after a dot (`10 0 0 1.` prints `[IPV4].`), while a dotted number stays (`1.10 0 0 1`); accepted cost: four digit groups with no-break spaces between them (`12<U+00A0>34<U+00A0>56<U+00A0>78`) and prose like `scores 10 20 30 40.` print `[IPV4]` | a run of five or more parts must hold a quad | `10.0.42.7` |
+| `IPV4` | every complete dotted quad, public or private, with the octet range checked, including the first four parts of a five-part run (`10.0.0.5.443`); a run of six or more parts that holds a quad (an OID) goes whole, as does a run of five or more right after `version` or `ver`; a four-part version string (`version 1.2.3.4`) redacts too, and a cut-off `10.10.1...` stays; a spaced-digit quad (`10 0 0 1`, octets split by a space, a middle dot (`10·0·0·1`) or a no-break space (U+00A0 or U+202F)) goes too, also at a sentence period (`10 0 0 1.` prints `[IPV4].`, the period kept outside the token) or after a dot (`.10 0 0 1` prints `.[IPV4]`), while a dotted number stays (`1.10 0 0 1`); accepted cost: four digit groups with no-break spaces (U+00A0 or U+202F) between them (`12<U+00A0>34<U+00A0>56<U+00A0>78`) and prose like `scores 10 20 30 40.` print `[IPV4]` | a run of five or more parts must hold a quad | `10.0.42.7` |
 
 `BANK_ACCT` needs a cue within 20 characters: the word `acct`, `account`,
 `a/c` or `micr`, or a `[ROUTING]` marker already placed on the same line by the
@@ -200,6 +200,11 @@ Text files, stdin and PDF text reach your rules with `\n` line ends: CRLF
 redacted output uses `\n` too. So write `\n` in a multi-line rule, such as
 `creds-begin\n[0-9a-f]{20}`, and it matches a file saved on Windows. `\r?\n`
 still works. A pattern that requires `\r` no longer matches on those reads.
+When a rules file holds an enabled pattern that requires `\r` (a bare `\r`, `\x0D`, `\cM`
+and the like, not `\r?` or `\r\n|\n`), cheapshot prints a `warning` line on stderr
+naming the rule, for each such rule, on every run that loads the file. The rule still loads. The check is
+best effort: it stays silent when it cannot tell, so a few rare spellings of CR, such as
+the octal `\015`, are not flagged.
 `--raw` text-file and stdin output keeps the line ends as read; a `--raw` PDF
 read lists a CRLF page's lines one by one, as for any page.
 

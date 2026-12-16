@@ -262,9 +262,634 @@ public enum RuleFile {
             do { _ = try NSRegularExpression(pattern: e.pattern, options: opts) }
             catch { throw LoadError(message: "rule \(uppers[i]): invalid pattern \(shownPattern(e.pattern))") }
             if honourEnabled, e.enabled == false { continue }
+            if requiresCR(e.pattern) {
+                // CHE-840: text and PDF text are normalised to LF first (CHE-806), so a rule
+                // that needs a literal CR silently stops matching there. The pattern is not
+                // printed; the rule is named and the warning stays on one ASCII line.
+                warn("rule \"\(shown(e.name))\" [\(name)]: pattern requires a literal CR, but text and PDF text are normalized to LF line ends (CRLF and lone CR become LF), so it will not match there; use \\n or \\r?\\n instead")
+            }
             out.append(Rule(name: name, pattern: e.pattern, options: opts))
         }
         return out
+    }
+
+    /// True when `pattern` requires a carriage return on every matching path: a literal U+000D,
+    /// or a regex escape that matches CR (`\r`, `\x0D`, `\x{0D}`, `\u000D`, `\U0000000D`, `\cM`).
+    /// Optional forms (`\r?`, `\r*`, `\r{0,1}`, `(?:\r)?\n`), alternations with a CR-free branch
+    /// (`\r\n|\n`), negated or multi-character classes (`[^\r\n]+`, `[\r\n]`), negative
+    /// lookarounds (`(?!\r)`), comments (`(?#\r)`), and quoted literals (`\Q\r\E`) stay silent so
+    /// the diagnostic only fires when the rule genuinely cannot match LF-only text.
+    /// Not every spelling ICU reads as CR is flagged: octal `\015` and `\0015`, a one-digit `\xD`
+    /// and a `\c` control escape on a non-letter (`\c-`) stay silent, so the warning can miss a rule
+    /// that CHE-806 stopped matching, never warn on one that still matches.
+    static func requiresCR(_ pattern: String) -> Bool {
+        var scanner = CRScanner(Array(pattern.unicodeScalars))
+        let required = scanner.parseAlternation(freeSpacing: false, depth: 0)
+        return required && !scanner.uncertain && scanner.i == scanner.s.count
+    }
+
+    private struct CRScanner {
+        let s: [Unicode.Scalar]
+        var i = 0
+        var uncertain = false
+
+        init(_ scalars: [Unicode.Scalar]) {
+            self.s = scalars
+        }
+
+        private mutating func markUncertain() {
+            uncertain = true
+            i = s.count
+        }
+
+        mutating func parseAlternation(freeSpacing initialFreeSpacing: Bool, depth: Int) -> Bool {
+            if depth > 256 {
+                markUncertain()
+                return false
+            }
+            var freeSpacing = initialFreeSpacing
+            var allBranchesRequireCR = true
+            while !uncertain {
+                let branchRequiresCR = parseBranch(freeSpacing: &freeSpacing, depth: depth)
+                if uncertain { return false }
+                if !branchRequiresCR { allBranchesRequireCR = false }
+                if i < s.count, s[i] == "|" {
+                    i += 1
+                    continue
+                }
+                break
+            }
+            return !uncertain && allBranchesRequireCR
+        }
+
+        private mutating func parseBranch(freeSpacing: inout Bool, depth: Int) -> Bool {
+            var requiresCR = false
+            while i < s.count && !uncertain {
+                if freeSpacing {
+                    skipFreeSpacingTrivia()
+                    if i >= s.count { break }
+                }
+                let c = s[i]
+                if c == "|" || c == ")" { break }
+
+                if c == "(" {
+                    i += 1
+                    if i < s.count, s[i] == "?" {
+                        i += 1
+                        if let groupRequiresCR = parseSpecialGroup(freeSpacing: &freeSpacing, depth: depth) {
+                            let optional = parseQuantifierIsOptional(freeSpacing: &freeSpacing)
+                            if groupRequiresCR && !optional { requiresCR = true }
+                        }
+                    } else {
+                        let inner = parseAlternation(freeSpacing: freeSpacing, depth: depth + 1)
+                        guard !uncertain, i < s.count, s[i] == ")" else {
+                            markUncertain()
+                            return false
+                        }
+                        i += 1
+                        let optional = parseQuantifierIsOptional(freeSpacing: &freeSpacing)
+                        if inner && !optional { requiresCR = true }
+                    }
+                    continue
+                }
+
+                if c == "[" {
+                    let atomRequiresCR = parseCharacterClass(freeSpacing: freeSpacing, depth: depth)
+                    if uncertain { return false }
+                    let optional = parseQuantifierIsOptional(freeSpacing: &freeSpacing)
+                    if atomRequiresCR && !optional { requiresCR = true }
+                    continue
+                }
+
+                if c == "\\" {
+                    if i + 1 < s.count, s[i + 1] == "Q" {
+                        // Quoted literal `\Q...\E`: metacharacters and escape spellings are plain
+                        // text. Only a literal U+000D inside the quote matches CR; a quantifier
+                        // after `\E` applies only to the last scalar before `\E`.
+                        i += 2
+                        var priorHasCR = false
+                        var lastScalar: Unicode.Scalar? = nil
+                        while i < s.count {
+                            if s[i] == "\\", i + 1 < s.count, s[i + 1] == "E" {
+                                i += 2
+                                break
+                            }
+                            if let prev = lastScalar, prev.value == 0x0D {
+                                priorHasCR = true
+                            }
+                            lastScalar = s[i]
+                            i += 1
+                        }
+                        if priorHasCR { requiresCR = true }
+                        if let last = lastScalar {
+                            let optional = parseQuantifierIsOptional(freeSpacing: &freeSpacing)
+                            if last.value == 0x0D && !optional { requiresCR = true }
+                        }
+                        continue
+                    }
+                    let atomRequiresCR = parseEscape()
+                    if uncertain { return false }
+                    let optional = parseQuantifierIsOptional(freeSpacing: &freeSpacing)
+                    if atomRequiresCR && !optional { requiresCR = true }
+                    continue
+                }
+
+                // Plain scalar (in freeSpacing mode, whitespace and `#` were already skipped).
+                i += 1
+                let optional = parseQuantifierIsOptional(freeSpacing: &freeSpacing)
+                if c.value == 0x0D && !optional { requiresCR = true }
+            }
+            return !uncertain && requiresCR
+        }
+
+        /// Parses the body of `(?...)` after `(?` has been consumed. Returns `nil` for inline
+        /// comments and standalone flag modifiers (which are not quantifiable atoms).
+        private mutating func parseSpecialGroup(freeSpacing: inout Bool, depth: Int) -> Bool? {
+            guard i < s.count else {
+                markUncertain()
+                return nil
+            }
+            let next = s[i]
+            if next == "#" {
+                // Inline comment `(?#...)`: runs to the first `)`.
+                i += 1
+                while i < s.count, s[i] != ")" { i += 1 }
+                guard i < s.count else {
+                    markUncertain()
+                    return nil
+                }
+                i += 1
+                return nil
+            }
+            if next == ":" || next == ">" || next == "=" {
+                i += 1
+                let inner = parseAlternation(freeSpacing: freeSpacing, depth: depth + 1)
+                guard !uncertain, i < s.count, s[i] == ")" else {
+                    markUncertain()
+                    return false
+                }
+                i += 1
+                return inner
+            }
+            if next == "!" {
+                i += 1
+                _ = parseAlternation(freeSpacing: freeSpacing, depth: depth + 1)
+                guard !uncertain, i < s.count, s[i] == ")" else {
+                    markUncertain()
+                    return false
+                }
+                i += 1
+                return false
+            }
+            if next == "<" {
+                i += 1
+                if i < s.count, s[i] == "=" {
+                    i += 1
+                    let inner = parseAlternation(freeSpacing: freeSpacing, depth: depth + 1)
+                    guard !uncertain, i < s.count, s[i] == ")" else {
+                        markUncertain()
+                        return false
+                    }
+                    i += 1
+                    return inner
+                }
+                if i < s.count, s[i] == "!" {
+                    i += 1
+                    _ = parseAlternation(freeSpacing: freeSpacing, depth: depth + 1)
+                    guard !uncertain, i < s.count, s[i] == ")" else {
+                        markUncertain()
+                        return false
+                    }
+                    i += 1
+                    return false
+                }
+                // Named capturing group `(?<name>...)`.
+                while i < s.count, s[i] != ">" && s[i] != ")" { i += 1 }
+                guard i < s.count, s[i] == ">" else {
+                    markUncertain()
+                    return false
+                }
+                i += 1
+                let inner = parseAlternation(freeSpacing: freeSpacing, depth: depth + 1)
+                guard !uncertain, i < s.count, s[i] == ")" else {
+                    markUncertain()
+                    return false
+                }
+                i += 1
+                return inner
+            }
+            // Inline flags `(?i)`, `(?x)`, `(?-x:...)`.
+            var scopedFreeSpacing = freeSpacing
+            var negating = false
+            var sawFlag = false
+            while i < s.count {
+                let f = s[i]
+                if f == "-" {
+                    negating = true
+                    sawFlag = true
+                    i += 1
+                } else if (f.value >= 0x41 && f.value <= 0x5A) || (f.value >= 0x61 && f.value <= 0x7A) {
+                    if f == "x" { scopedFreeSpacing = !negating }
+                    sawFlag = true
+                    i += 1
+                } else {
+                    break
+                }
+            }
+            if sawFlag, i < s.count {
+                if s[i] == ")" {
+                    i += 1
+                    freeSpacing = scopedFreeSpacing
+                    return nil
+                }
+                if s[i] == ":" {
+                    i += 1
+                    let inner = parseAlternation(freeSpacing: scopedFreeSpacing, depth: depth + 1)
+                    guard !uncertain, i < s.count, s[i] == ")" else {
+                        markUncertain()
+                        return false
+                    }
+                    i += 1
+                    return inner
+                }
+            }
+            // Unrecognized `(?...)` construct: boundaries are uncertain, so suppress diagnostic.
+            markUncertain()
+            return false
+        }
+
+        /// Parses a `[...]` character class starting at `[`. Returns true only when the class is
+        /// positive and every element in it matches CR exclusively (e.g. `[\r]`). Any nested or
+        /// ambiguous `[` inside a class (other than an unambiguous POSIX `[:name:]` / `[:^name:]`),
+        /// or unescaped free-spacing trivia (`#` or whitespace) in `(?x)` mode that can alter class
+        /// boundaries, marks the parse uncertain so it can never hide a CR-free alternative.
+        private mutating func parseCharacterClass(freeSpacing: Bool, depth: Int) -> Bool {
+            guard i < s.count, s[i] == "[" else { return false }
+            if depth > 256 {
+                markUncertain()
+                return false
+            }
+            i += 1
+            if freeSpacing, i < s.count, s[i] == "#" || isFreeSpacingWhitespace(s[i]) {
+                markUncertain()
+                return false
+            }
+            var negated = false
+            if i < s.count, s[i] == "^" {
+                negated = true
+                i += 1
+            }
+            var hasCR = false
+            var hasOther = false
+            var first = true
+            var closed = false
+            while i < s.count {
+                let c = s[i]
+                if freeSpacing, c == "#" || isFreeSpacingWhitespace(c) {
+                    markUncertain()
+                    return false
+                }
+                if c == "]" && !first {
+                    i += 1
+                    closed = true
+                    break
+                }
+                first = false
+                if c == "[" {
+                    if consumeStrictPOSIXClass() {
+                        hasOther = true
+                        continue
+                    }
+                    markUncertain()
+                    return false
+                }
+                if c == "\\" {
+                    if i + 1 < s.count, s[i + 1] == "Q" {
+                        // Quoted segments inside a character class (including empty `\Q\E` before
+                        // `^` or `]`) can alter class boundaries; suppress conservatively.
+                        markUncertain()
+                        return false
+                    }
+                    let matchesCR = parseEscape()
+                    if uncertain { return false }
+                    if matchesCR { hasCR = true } else { hasOther = true }
+                    continue
+                }
+                if c == "-" {
+                    i += 1
+                    hasOther = true
+                    continue
+                }
+                if c == "&", i + 1 < s.count, s[i + 1] == "&" {
+                    i += 2
+                    hasOther = true
+                    continue
+                }
+                i += 1
+                if c.value == 0x0D { hasCR = true } else { hasOther = true }
+            }
+            guard closed else {
+                markUncertain()
+                return false
+            }
+            return !negated && hasCR && !hasOther
+        }
+
+        /// Consumes a strict POSIX class `[:name:]` or `[:^name:]` (ASCII letters only) at `i`.
+        /// Returns false without advancing when the `[` does not start an unambiguous POSIX class.
+        private mutating func consumeStrictPOSIXClass() -> Bool {
+            guard i + 3 < s.count, s[i] == "[", s[i + 1] == ":" else { return false }
+            var j = i + 2
+            if j < s.count, s[j] == "^" { j += 1 }
+            let nameStart = j
+            while j < s.count, (s[j].value >= 0x41 && s[j].value <= 0x5A) || (s[j].value >= 0x61 && s[j].value <= 0x7A) {
+                j += 1
+            }
+            guard j > nameStart, j + 1 < s.count, s[j] == ":", s[j + 1] == "]" else { return false }
+            i = j + 2
+            return true
+        }
+
+        /// Parses an escape starting at `\`. Returns true iff the escape matches CR exclusively.
+        /// Any short, malformed, or out-of-range escape slice marks the parse uncertain instead
+        /// of consuming across a following delimiter such as `|`, `)`, or `]`.
+        private mutating func parseEscape() -> Bool {
+            guard i < s.count, s[i] == "\\" else { return false }
+            guard i + 1 < s.count else {
+                markUncertain()
+                return false
+            }
+            let e = s[i + 1]
+            switch e {
+            case "r":
+                i += 2
+                return true
+            case "x", "u":
+                let digits = e == "x" ? 2 : 4
+                if i + 2 < s.count, s[i + 2] == "{" {
+                    var j = i + 3
+                    while j < s.count, s[j] != "}" { j += 1 }
+                    guard j < s.count, let value = RuleFile.hexValue(s[(i + 3)..<j]) else {
+                        markUncertain()
+                        return false
+                    }
+                    i = j + 1
+                    return value == 0x0D
+                }
+                guard i + 2 + digits <= s.count,
+                      let value = RuleFile.hexValue(s[(i + 2)..<(i + 2 + digits)]) else {
+                    markUncertain()
+                    return false
+                }
+                i += 2 + digits
+                return value == 0x0D
+            case "U":
+                guard i + 10 <= s.count,
+                      let value = RuleFile.hexValue(s[(i + 2)..<(i + 10)]) else {
+                    markUncertain()
+                    return false
+                }
+                i += 10
+                return value == 0x0D
+            case "c":
+                guard i + 2 < s.count else {
+                    markUncertain()
+                    return false
+                }
+                let ctrl = s[i + 2]
+                guard (ctrl.value >= 0x41 && ctrl.value <= 0x5A) || (ctrl.value >= 0x61 && ctrl.value <= 0x7A) else {
+                    markUncertain()
+                    return false
+                }
+                i += 3
+                return ctrl == "M" || ctrl == "m"
+            case "p", "P", "N":
+                guard i + 2 < s.count, s[i + 2] == "{" else {
+                    markUncertain()
+                    return false
+                }
+                var j = i + 3
+                while j < s.count, s[j] != "}", s[j] != "|", s[j] != ")", s[j] != "]", s[j] != "\\" {
+                    j += 1
+                }
+                guard j < s.count, s[j] == "}" else {
+                    markUncertain()
+                    return false
+                }
+                i = j + 1
+                return false
+            default:
+                // Consume the escaped scalar (`\\` included), so `\\r` leaves a plain `r`,
+                // while an escaped literal U+000D still matches CR.
+                i += 2
+                return e.value == 0x0D
+            }
+        }
+
+        /// Skips zero-width trivia that can separate an atom from its quantifier: free-spacing
+        /// whitespace/comments, inline comments `(?#...)`, standalone inline flag modifiers
+        /// `(?i)` / `(?x)`, and empty quoted literals `\Q\E`.
+        private mutating func skipQuantifierTrivia(freeSpacing: inout Bool) {
+            while i < s.count && !uncertain {
+                if freeSpacing {
+                    let before = i
+                    skipFreeSpacingTrivia()
+                    if i != before { continue }
+                }
+                if i + 3 < s.count, s[i] == "\\", s[i + 1] == "Q", s[i + 2] == "\\", s[i + 3] == "E" {
+                    i += 4
+                    continue
+                }
+                if i + 2 < s.count, s[i] == "(", s[i + 1] == "?" {
+                    if s[i + 2] == "#" {
+                        var j = i + 3
+                        while j < s.count, s[j] != ")" { j += 1 }
+                        guard j < s.count else {
+                            markUncertain()
+                            return
+                        }
+                        i = j + 1
+                        continue
+                    }
+                    // Standalone inline flag modifier `(?i)` / `(?x)` / `(?-x)`.
+                    var j = i + 2
+                    var scopedFreeSpacing = freeSpacing
+                    var negating = false
+                    var sawFlag = false
+                    while j < s.count {
+                        let f = s[j]
+                        if f == "-" {
+                            negating = true
+                            sawFlag = true
+                            j += 1
+                        } else if (f.value >= 0x41 && f.value <= 0x5A) || (f.value >= 0x61 && f.value <= 0x7A) {
+                            if f == "x" { scopedFreeSpacing = !negating }
+                            sawFlag = true
+                            j += 1
+                        } else {
+                            break
+                        }
+                    }
+                    if sawFlag, j < s.count, s[j] == ")" {
+                        freeSpacing = scopedFreeSpacing
+                        i = j + 1
+                        continue
+                    }
+                }
+                break
+            }
+        }
+
+        /// Consumes a following quantifier (`?`, `*`, `+`, `{m}`, `{m,}`, `{m,n}` with optional
+        /// lazy/possessive modifier) and returns true iff it allows zero repetitions.
+        private mutating func parseQuantifierIsOptional(freeSpacing: inout Bool) -> Bool {
+            skipQuantifierTrivia(freeSpacing: &freeSpacing)
+            guard !uncertain, i < s.count else { return false }
+            let c = s[i]
+            if c == "?" || c == "*" {
+                i += 1
+                consumeQuantifierModifier(freeSpacing: &freeSpacing)
+                return true
+            }
+            if c == "+" {
+                i += 1
+                consumeQuantifierModifier(freeSpacing: &freeSpacing)
+                return false
+            }
+            if c == "{" {
+                let start = i
+                let savedFreeSpacing = freeSpacing
+                i += 1
+                if freeSpacing { skipFreeSpacingTrivia() }
+                let mStart = i
+                while i < s.count, isASCIIDigit(s[i]) { i += 1 }
+                let mEnd = i
+                if freeSpacing { skipFreeSpacingTrivia() }
+                if mEnd > mStart, i < s.count {
+                    if s[i] == "}" {
+                        guard let minCount = RuleFile.decimalValue(s[mStart..<mEnd]) else {
+                            markUncertain()
+                            return false
+                        }
+                        i += 1
+                        consumeQuantifierModifier(freeSpacing: &freeSpacing)
+                        return minCount == 0
+                    }
+                    if s[i] == "," {
+                        guard let minCount = RuleFile.decimalValue(s[mStart..<mEnd]) else {
+                            markUncertain()
+                            return false
+                        }
+                        i += 1
+                        if freeSpacing { skipFreeSpacingTrivia() }
+                        let nStart = i
+                        while i < s.count, isASCIIDigit(s[i]) { i += 1 }
+                        let nEnd = i
+                        if freeSpacing { skipFreeSpacingTrivia() }
+                        if i < s.count, s[i] == "}" {
+                            if nEnd > nStart, RuleFile.decimalValue(s[nStart..<nEnd]) == nil {
+                                markUncertain()
+                                return false
+                            }
+                            i += 1
+                            consumeQuantifierModifier(freeSpacing: &freeSpacing)
+                            return minCount == 0
+                        }
+                    }
+                }
+                // If `{` started a digit run or appeared in free-spacing mode and its quantifier
+                // boundary/count could not be established (e.g. whitespace between digits in `(?x)`),
+                // suppress the warning rather than treating the preceding atom as required.
+                if freeSpacing || mEnd > mStart {
+                    markUncertain()
+                    return false
+                }
+                i = start
+                freeSpacing = savedFreeSpacing
+            }
+            return false
+        }
+
+        private mutating func consumeQuantifierModifier(freeSpacing: inout Bool) {
+            let savedI = i
+            let savedFreeSpacing = freeSpacing
+            skipQuantifierTrivia(freeSpacing: &freeSpacing)
+            if !uncertain, i < s.count, s[i] == "?" || s[i] == "+" {
+                i += 1
+            } else if !uncertain {
+                i = savedI
+                freeSpacing = savedFreeSpacing
+            }
+        }
+
+        private mutating func skipFreeSpacingTrivia() {
+            while i < s.count {
+                let c = s[i]
+                if c == "#" {
+                    i += 1
+                    while i < s.count, !isLineBreak(s[i]) { i += 1 }
+                    if i < s.count { i += 1 }
+                } else if isFreeSpacingWhitespace(c) {
+                    i += 1
+                } else {
+                    break
+                }
+            }
+        }
+
+        private func isASCIIDigit(_ sc: Unicode.Scalar) -> Bool {
+            sc.value >= 0x30 && sc.value <= 0x39
+        }
+
+        /// Scalars that end a free-spacing `#` comment. ICU stops at LF, CR, NEL and U+2028 only:
+        /// U+2029 is skipped as whitespace outside a comment but does not end one.
+        private func isLineBreak(_ sc: Unicode.Scalar) -> Bool {
+            sc.value == 0x0A || sc.value == 0x0D || sc.value == 0x85 || sc.value == 0x2028
+        }
+
+        private func isFreeSpacingWhitespace(_ sc: Unicode.Scalar) -> Bool {
+            sc.value == 0x20 || (0x09...0x0D).contains(sc.value) || sc.value == 0x85
+                || sc.value == 0x200E || sc.value == 0x200F || sc.value == 0x2028 || sc.value == 0x2029
+        }
+    }
+
+    /// Parses hex digits (case-insensitive) with overflow checking; nil when empty, not hex, or
+    /// out of `UInt32` range.
+    static func hexValue(_ scalars: ArraySlice<Unicode.Scalar>) -> UInt32? {
+        guard !scalars.isEmpty else { return nil }
+        var v: UInt32 = 0
+        for sc in scalars {
+            let d: UInt32
+            switch sc.value {
+            case 0x30...0x39: d = sc.value - 0x30
+            case 0x41...0x46: d = sc.value - 0x41 + 10
+            case 0x61...0x66: d = sc.value - 0x61 + 10
+            default: return nil
+            }
+            let (shifted, overflow1) = v.multipliedReportingOverflow(by: 16)
+            if overflow1 { return nil }
+            let (next, overflow2) = shifted.addingReportingOverflow(d)
+            if overflow2 { return nil }
+            v = next
+        }
+        return v
+    }
+
+    /// Parses ASCII decimal digits with overflow checking; nil when empty, not decimal, or out of
+    /// `Int` range.
+    static func decimalValue(_ scalars: ArraySlice<Unicode.Scalar>) -> Int? {
+        guard !scalars.isEmpty else { return nil }
+        var v = 0
+        for sc in scalars {
+            guard sc.value >= 0x30 && sc.value <= 0x39 else { return nil }
+            let d = Int(sc.value - 0x30)
+            let (shifted, overflow1) = v.multipliedReportingOverflow(by: 10)
+            if overflow1 { return nil }
+            let (next, overflow2) = shifted.addingReportingOverflow(d)
+            if overflow2 { return nil }
+            v = next
+        }
+        return v
     }
 
     /// A decoding error in one line, naming the key path when there is one.
