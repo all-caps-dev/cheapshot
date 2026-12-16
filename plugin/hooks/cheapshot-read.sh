@@ -253,6 +253,48 @@ if ! command -v jq >/dev/null 2>&1; then
   exit 0
 fi
 
+# The raw id goes on the ledger line so a later tool can resolve the run to the conversation it
+# came from. $sid below is the sanitised form, for marker filenames only; it must not be used
+# here, because the sanitiser would silently rewrite an id that has to match a transcript name.
+# No session_id means no --session flag at all, rather than an empty value. An id that starts
+# with - is left off too: the binary reads -h or --version anywhere before -- as a request for
+# help or the version, and a --flag value as a missing one, so such an id could fail the read.
+raw_sid=$(printf '%s' "$input" | jq -r '.session_id // empty')
+case "$raw_sid" in -*) raw_sid= ;; esac
+
+tmp="${TMPDIR:-/tmp}"
+# Ledger ids are opaque. For pixels require the exact session id accepted
+# by SessionStart, before command substitution could trim a trailing newline.
+# Swift deliberately lets a caller with no session match any ticket (MCP).
+pixel_session() {
+  [ -n "$raw_sid" ] && printf '%s' "$input" | jq -e --arg sid "$raw_sid" '
+    .session_id == $sid and ($sid | test("^[A-Za-z0-9._][A-Za-z0-9._-]*\\z"))' >/dev/null 2>&1
+}
+pixels_available() {
+  [ "${CHEAPSHOT_NO_PIXELS:-0}" != 1 ] || return 1
+  pixel_dir="${tmp%/}/cheapshot-$(id -u)"
+  [ -d "$pixel_dir" ] && [ ! -L "$pixel_dir" ] && [ -O "$pixel_dir" ] &&
+    pixel_session && [ -f "$pixel_dir/pixels.$raw_sid" ] && [ ! -L "$pixel_dir/pixels.$raw_sid" ] &&
+    [ -n "$(find "$pixel_dir" -maxdepth 0 -type d -perm 700 2>/dev/null)" ]
+}
+
+grants=""
+if [ -n "${CHEAPSHOT_HOME:-}" ]; then
+  case "$CHEAPSHOT_HOME" in /*) grants="${CHEAPSHOT_HOME%/}/grants" ;; esac
+elif [ -n "${HOME:-}" ]; then
+  case "$HOME" in /*) grants="${HOME%/}/Library/Application Support/cheapshot/grants" ;; esac
+fi
+
+# Capture the prompt generation before OCR. Only a successful hinted Read
+# can add an image, and a later prompt invalidates unfinished Reads.
+generation=""
+batch_helper="${0%/*}/pixels-batch.pl"
+begin_image() {
+  [ -n "$grants" ] && pixels_available || return 1
+  recent="${grants%/grants}/recent"
+  [ -d "$recent" ] || (umask 077; mkdir -p "$recent") || return 1
+  generation=$(perl "$batch_helper" begin "$recent" "$raw_sid") || generation=""
+}
 # CHE-396: a failing jq here must not read as "no file_path" (exit 0, Read runs raw). jq's own
 # status decides; only a good parse with no file_path passes. On a failure the hook does what the
 # jq-missing branch above does: CHEAPSHOT_PASSTHROUGH=1 still passes, other names (which the hook
@@ -394,6 +436,7 @@ if [ -n "$older_type" ] && [ -L "$rpath" ]; then
 fi
 pdf_name=
 [ "$ext" = pdf ] && [ -z "$tgt_img" ] && pdf_name=1
+[ -n "$pdf_name" ] || begin_image 2>/dev/null
 qp() { if [ -n "$tgt_img" ]; then jq -rn --arg p "$t" '$p | @sh'; else jq -rn --arg p "$cpath" '$p | @sh'; fi; }
 img_allow=" (This .pdf name links to an image, so the allow command above names the image itself: run it, then Read that path. An allow made through the .pdf name is not honoured.)"
 txt_allow=" (This .pdf name links to a file that is neither an image nor a PDF: Read the target by its own name instead; the allow command above is not needed.)"
@@ -410,20 +453,10 @@ with_img_allow() {
 }
 if [ -n "$pdf_name" ] || [ -n "$tgt_pdf" ]; then budget=$pdf_budget; deadline=$((start + budget)); fi
 
-tmp="${TMPDIR:-/tmp}"
 # Fresh copies made for an earlier Read (below) are needed only until that Read ran, which is
 # straight after the hook: every run removes ones over 2 minutes old. Only our own folder names.
 find "$tmp" -maxdepth 1 -type d -name 'cheapshot-read.*' -mmin +2 -exec rm -rf {} + 2>/dev/null
 sid=$(printf '%s' "$input" | jq -r '.session_id // "nosession"' | tr -c 'A-Za-z0-9._\n-' '_')
-# The raw id goes on the ledger line so a later tool can resolve the run to the conversation it
-# came from. $sid above is the sanitised form, for marker filenames only; it must not be used
-# here, because the sanitiser would silently rewrite an id that has to match a transcript name.
-# No session_id means no --session flag at all, rather than an empty value. An id that starts
-# with - is left off too: the binary reads -h or --version anywhere before -- as a request for
-# help or the version, and a --flag value as a missing one, so such an id could fail the read.
-raw_sid=$(printf '%s' "$input" | jq -r '.session_id // empty')
-case "$raw_sid" in -*) raw_sid= ;; esac
-
 # A hint that lets the Read proceed: one line on stderr, the same text as systemMessage on stdout.
 hint() {
   echo "$1" >&2
@@ -932,12 +965,6 @@ mask_note=""
 # directory (not a symlink), owned by this user and mode exactly 700, the checks the binary makes
 # before it writes (PrivateFolder.ensure). Anything else and no entry is read: the Read gets the
 # normal redacted handling. The hook never creates or repairs the folder.
-grants=""
-if [ -n "${CHEAPSHOT_HOME:-}" ]; then
-  case "$CHEAPSHOT_HOME" in /*) grants="${CHEAPSHOT_HOME%/}/grants" ;; esac
-elif [ -n "${HOME:-}" ]; then
-  case "$HOME" in /*) grants="${HOME%/}/Library/Application Support/cheapshot/grants" ;; esac
-fi
 allow="$grants/allow"
 grants_ok=0
 if [ -n "$grants" ] && { [ -e "$grants" ] || [ -L "$grants" ]; }; then
@@ -1203,21 +1230,6 @@ oldallow="$tmp/cheapshot-allow"
 if [ -z "$mask_note" ] && [ -n "$(find "$tmp/" -maxdepth 1 -name cheapshot-allow -type f -mmin -5 2>/dev/null)" ]; then
   mask_note="(There is a recent $oldallow, where cheapshot no longer looks for allow or mask entries, so nothing in it was used. If you just ran cheapshot allow or mask, that binary is older than this plugin: update it (brew upgrade all-caps-dev/tap/cheapshot), then run the command again.)"
 fi
-
-# Ledger ids are opaque. For pixels require the exact session id accepted
-# by SessionStart, before command substitution could trim a trailing newline.
-# Swift deliberately lets a caller with no session match any ticket (MCP).
-pixel_session() {
-  [ -n "$raw_sid" ] && printf '%s' "$input" | jq -e --arg sid "$raw_sid" '
-    .session_id == $sid and ($sid | test("^[A-Za-z0-9._][A-Za-z0-9._-]*\\z"))' >/dev/null 2>&1
-}
-pixels_available() {
-  [ "${CHEAPSHOT_NO_PIXELS:-0}" != 1 ] || return 1
-  pixel_dir="${tmp%/}/cheapshot-$(id -u)"
-  [ -d "$pixel_dir" ] && [ ! -L "$pixel_dir" ] && [ -O "$pixel_dir" ] &&
-    pixel_session && [ -f "$pixel_dir/pixels.$raw_sid" ] && [ ! -L "$pixel_dir/pixels.$raw_sid" ] &&
-    [ -n "$(find "$pixel_dir" -maxdepth 0 -type d -perm 700 2>/dev/null)" ]
-}
 
 # Redeem only the requested copy. The binary verifies both hashes and logs
 # masked itself. A refused, disabled or spent copy must never take the
@@ -1590,11 +1602,38 @@ if [ "$is_pdf" = img ]; then
 fi
 it=$(printf '%s' "$out" | jq -r '.image_tokens // 0')
 tt=$(printf '%s' "$out" | jq -r '.text_tokens // 0')
-# The model's copy does not name `cheapshot allow`: approving raw pixels is the user's call
-# (Fleet #290 item 3). The user's copy, the systemMessage, carries the command.
-# Shell-quoted so a person (or the agent's Bash tool) can paste it: macOS screenshot names
-# carry spaces and U+202F.
+# CHE-899. Store only a reference, never image bytes or an approval. Keep it
+# outside the sandbox-writable temp folder.
+# Keep explicit prompts within PixelsPrompt.kind and avoid a lexical ".."
+# resolving across a symlink to a different file.
+prompt_image_path() {
+  case "$ext" in png|jpg|jpeg|webp|gif) ;; *) return 1 ;; esac
+  case "$rpath" in *'/../'*|*'://'*) return 1 ;; esac
+}
+remember_image() {
+  pixel_session && [ -n "$generation" ] && [ -f "$rpath" ] || return 1
+  # Swift ends an attachment at the first ].
+  case "$rpath" in *']'*) return 1 ;; esac
+  digest=$(bounded shasum -a 256 "$rpath") || return 1
+  perl "$batch_helper" save "$recent" "$raw_sid" "$generation" "$rpath" "${digest%% *}"
+}
+
+# Integer half-up rounding, including ties. Never round a partial saving to 100%.
+savings() {
+  jq -nr --arg i "$it" --arg t "$tt" '
+    def commas: tostring | [while(length > 0; .[:-3]) | .[-3:]] | reverse | join(",");
+    ($i|tonumber) as $img | ($t|tonumber) as $txt | ($img-$txt) as $v |
+    (if $v <= 0 then "no saving" else
+      (((200*$v+$img)/(2*$img))|floor) as $p |
+      (if $p < 1 then "<1%" elif $p >= 100 and $v < $img then "99%" else "\($p)%" end) as $pct |
+      ((($v+50)/100)|floor) as $k |
+      (if $v >= 1000 then "\(($k/10)|floor).\($k%10)k" else ($v|tostring) end) as $n |
+      "saved ~\($n) (\($pct))" end) + "  ~\($txt|commas) vs ~\($img|commas) tokens"'
+}
 qpath=$(qp)
+say=""
+user_ok="Done: read as text."
+user_line="cheapshot: $user_ok $it image tokens -> $tt text tokens. To show the agent the pixels, run in a terminal: cheapshot allow $qpath"
 # The result shape picks the checks above, but mask refuses any .pdf name (Runner.swift checks the
 # path's own extension, with no link resolution), so a .pdf with an image-shaped or ambiguous
 # result still gets the ask-the-user line. So does an image-named link to a .pdf: mask would pass
@@ -1606,14 +1645,29 @@ elif [ "$masked_path" = 1 ]; then
   # A masked copy whose ticket is spent, expired or refused: #pixels on the copy would mask a
   # mask. The hook cannot know the original's path, so it names none (pre-push review).
   model_line="cheapshot: $it image tokens -> $tt text tokens. This is a masked copy with no view left. If you still need the layout, ask the user to type #pixels with the original image's path (or #pixels raw to request the original)."
+elif ! prompt_image_path; then
+  model_line="cheapshot: $it image tokens -> $tt text tokens. If you need the pixels for layout, ask the user to approve it."
+elif selection=$(remember_image 2>/dev/null) && [ -n "$selection" ]; then
+  model_line="cheapshot: $it image tokens -> $tt text tokens. If you need the layout, ask the user to type #pixels."
+  if brief=$(savings 2>/dev/null) && [ -n "$brief" ]; then
+    user_line="cheapshot: $brief. #pixels to show the agent $selection"
+    # CHE-905: some hosts (the Claude Desktop Code tab) fold the hook's systemMessage into a
+    # collapsed row, so the person never sees the savings. The model is asked (after the flag
+    # block below) to put this line near the end of its reply, above any closing line the user's
+    # own rules require (Ryan, 2026-12-15: "Savings line just above Next:"). Only this line is quoted: the stale-grant
+    # tail below names `cheapshot allow`, which stays out of the model's copy (Fleet #290 item 3).
+    # The copy says "the image", never the queue's file names: those stay with the person
+    # (pixels-batch.pl), and a name is text an attacker can choose (PR #354 review).
+    say="cheapshot: $brief. #pixels to show the agent the image"
+  else
+    user_line="cheapshot: Read as text. #pixels to show the agent $selection"
+  fi
+  if [ "${stale:-0}" = 1 ]; then
+    user_line="$user_line. For the original, run in a terminal: cheapshot allow $qpath"
+  fi
 else
   model_line="cheapshot: $it image tokens -> $tt text tokens. If you need the layout, ask the user to type #pixels with $qpath (or #pixels raw to request the original)."
 fi
-# CHE-95: the user's line opens with a success word. Claude Code and T3 show it as the hook's
-# block message, which reads as an error unless it says the read worked. The model's line keeps
-# its wording: the deny is how the text reaches it.
-user_ok="Done: read as text."
-user_line="cheapshot: $user_ok $it image tokens -> $tt text tokens. To show the agent the pixels, run in a terminal: cheapshot allow $qpath"
 [ "$mask_ok" != 1 ] && [ "$is_pdf" != pdf ] && [ "$ext" != pdf ] && [ -z "$tgt_pdf" ] && user_line="$user_line $mask_upgrade"
 # A plain allow line for an image was refused above: it came from an older binary, so another
 # `cheapshot allow` from that binary would loop. Say so (PR #19 second review).
@@ -1634,9 +1688,14 @@ if [ -n "$flag" ]; then
   model_line="cheapshot: $flag ${model_line#cheapshot: }"
   # A flagged read swaps "Done" for a milder word, so the gap warning is not read past as a
   # success (PR #179 review); the flag follows it.
-  user_line="cheapshot: Read as text, with gaps: $flag ${user_line#"cheapshot: $user_ok "}"
+  user_line=${user_line#"cheapshot: $user_ok "}
+  user_line="cheapshot: Read as text, with gaps: $flag ${user_line#cheapshot: }"
+  # A flagged read is quoted with its gap warning too, so a host that folds the systemMessage
+  # never shows a partial read as a clean success (pre-push review).
+  [ -n "$say" ] && say="cheapshot: Read as text, with gaps: $flag ${say#cheapshot: }"
 fi
-echo "$user_line" >&2
+[ -n "$say" ] && model_line="$model_line Near the end of your reply to the user, above any closing line their own rules require, put this line, word for word: $say"
+printf '%s\n' "$user_line" >&2
 # CHE-394: this deny carries the redacted text, and it fails closed like deny() and ask(). The
 # text goes to jq on stdin (-R -s reads it as one raw string), never as an argument: a big PDF's
 # text passed as --arg could pass ARG_MAX (or Linux's 128 KB per-argument cap), jq would never

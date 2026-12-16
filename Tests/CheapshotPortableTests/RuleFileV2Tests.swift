@@ -223,4 +223,76 @@ final class RuleFileV2Tests: XCTestCase {
     func testLoadContentsMissingFileThrows() {
         XCTAssertThrowsError(try RuleFile.loadContents(URL(fileURLWithPath: "/nonexistent/rules.json"), strict: false) { _ in })
     }
+
+    // CHE-861: the card fixture, a user preset named close to a forged line, is shown escaped
+    // wherever a preset name is printed for a person, while the stored name and the lookup stay
+    // raw and --all-rules still resets preset and disabled.
+    func testCardFixturePresetNameIsShownEscaped() throws {
+        let json = #"{"version": 2, "presets": {"x\ncheapshot: forged": {"disabled": ["EMAIL"]}}, "preset": "x\ncheapshot: forged"}"#
+        let (c, w) = try parse(json, strict: false)
+        XCTAssertEqual(w, [])
+        let raw = "x\ncheapshot: forged"
+        XCTAssertEqual(c.preset, raw, "the stored preset stays raw")
+        let shown = RuleSelection.shownPreset(raw)
+        XCTAssertEqual(shown, #"x\ncheapshot: forged"#)
+        XCTAssertTrue(shown.unicodeScalars.allSatisfy { $0.isASCII }, shown)
+        XCTAssertFalse(shown.contains("\n"), shown)
+
+        let sel = try RuleSelection.resolve(c)
+        XCTAssertEqual(sel.preset, raw, "the selection keeps the stored name raw")
+        XCTAssertEqual(sel.disabled, ["EMAIL"])
+        XCTAssertEqual(RuleSelection.shownPreset(sel.preset), shown, "notice and list-rules header show one ASCII line")
+
+        let all = try RuleSelection.resolve(c, policy: .allRules)
+        XCTAssertEqual(all.preset, RuleCatalog.defaultPreset)
+        XCTAssertEqual(all.disabled, [])
+
+        XCTAssertThrowsError(try RuleSelection.resolve(c, presetOverride: "nope")) { error in
+            let text = "\(error)"
+            XCTAssertTrue(text.unicodeScalars.allSatisfy { $0.isASCII }, text)
+            XCTAssertFalse(text.contains("\n") || text.contains("\u{2028}"), text)
+            XCTAssertEqual(text, #"--preset: unknown preset "nope" (known: everything, secrets-only, x\ncheapshot: forged)"#)
+        }
+    }
+
+    // CHE-861: U+2028, quotes and backslashes in a user preset name are escaped for display;
+    // normal names print unchanged, lookup uses the raw name, and the known list escapes every
+    // sorted user name.
+    func testU2028QuotesAndBackslashesPresetNameIsShownEscaped() throws {
+        let raw = "a\u{2028}b\"c\\d"
+        let fixture: [String: Any] = [
+            "version": 2,
+            "presets": [raw: ["disabled": ["EMAIL"]] as [String: Any], "client-share": [String: Any]()],
+            "preset": raw,
+        ]
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: fixture), as: UTF8.self)
+        let (c, w) = try parse(json, strict: true)
+        XCTAssertEqual(w, [])
+        XCTAssertEqual(c.preset, raw)
+        let shown = RuleSelection.shownPreset(raw)
+        XCTAssertEqual(shown, #"a\u{2028}b\"c\\d"#)
+        XCTAssertTrue(shown.unicodeScalars.allSatisfy { $0.isASCII }, shown)
+        XCTAssertFalse(shown.contains("\u{2028}"), shown)
+
+        // Normal preset and user names print unchanged.
+        XCTAssertEqual(RuleSelection.shownPreset("everything"), "everything")
+        XCTAssertEqual(RuleSelection.shownPreset("client-share"), "client-share")
+        XCTAssertEqual(try RuleSelection.resolve(c, presetOverride: "EVERYTHING").preset, "everything")
+        XCTAssertEqual(try RuleSelection.resolve(c, presetOverride: "client-share").preset, "client-share")
+
+        // Lookup is on the raw name, not the escaped display.
+        let sel = try RuleSelection.resolve(c, presetOverride: raw)
+        XCTAssertEqual(sel.preset, raw)
+        XCTAssertEqual(sel.disabled, ["EMAIL"])
+        let all = try RuleSelection.resolve(c, presetOverride: raw, policy: .allRules)
+        XCTAssertEqual(all.preset, RuleCatalog.defaultPreset)
+        XCTAssertEqual(all.disabled, [])
+
+        // The known list escapes each sorted user name.
+        XCTAssertThrowsError(try RuleSelection.resolve(c, presetOverride: "nope")) { error in
+            let text = "\(error)"
+            XCTAssertTrue(text.unicodeScalars.allSatisfy { $0.isASCII }, text)
+            XCTAssertEqual(text, #"--preset: unknown preset "nope" (known: everything, secrets-only, a\u{2028}b\"c\\d, client-share)"#)
+        }
+    }
 }

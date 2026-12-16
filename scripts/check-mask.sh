@@ -188,8 +188,20 @@ case "$r" in *"cheapshot mask "*) fail "hook offered a shell command";; *"#pixel
 # The first copy came from a non-terminal mask and has no ticket.
 d=$(run_hook "$masked" | jq -r '.hookSpecificOutput.permissionDecision // empty')
 [ "$d" = deny ] && pass "no pixels for a legacy mask entry" || fail "unticketed Read: $d"
-masked=$(printf '#pixels %s/page.png' "$W" | "$bin" prompt-pixels --cwd "$W" --session e2e --tool Read | jq -er '.images[0].masked')
-[ -s "$masked" ] || { echo "no ticketed copy"; exit 1; }
+# prompt-pixels warms Vision and masks inside one fixed 40 s budget (PromptPixels.budget). On a
+# hosted macOS VM that run takes 35 to 40 s, so a slow one reports status "timeout" and no copy.
+# Same treatment as vision_read: only a timeout is retried, once, after warming Vision again; any
+# other status fails on the first answer. The binary's budget is unchanged.
+pixels_run() { printf '#pixels %s/page.png' "$W" | "$bin" prompt-pixels --cwd "$W" --session e2e --tool Read; }
+px=$(pixels_run)
+if [ "$(printf '%s' "$px" | jq -r '.images[0].status // empty')" = timeout ]; then
+  echo "prompt-pixels timed out, warming up and trying once more" >&2
+  echo retry >>"$W/retries"
+  warm_up 2 || true
+  px=$(pixels_run)
+fi
+masked=$(printf '%s' "$px" | jq -r '.images[0].masked // empty')
+[ -s "$masked" ] || { echo "no ticketed copy: $px"; exit 1; }
 o=$(run_hook "$masked")
 f=$(printf '%s' "$o" | jq -r 'select(.hookSpecificOutput.permissionDecision == "allow") | .hookSpecificOutput.updatedInput.file_path // empty')
 [ -n "$f" ] && [ "$f" != "$masked" ] && cmp -s "$f" "$masked" && pass "hook allows the masked copy once, via a fresh copy with the same bytes" || fail "hook on masked copy: $o"
@@ -210,7 +222,7 @@ left=$(tags "$pm")
 chunks=$(exiftool -s -s -s -PNG:all -EXIF:all "$pm" 2>/dev/null | /usr/bin/grep -c .)
 echo "masked copy PNG/EXIF tags exiftool lists: $chunks ($(exiftool -s -PNG:all -EXIF:all "$pm" 2>/dev/null | cut -d: -f1 | tr -s ' ' | tr '\n' ' '))"
 
-PIXELS_BIN="$bin" sh "$here/../plugin/tests/test-pixels.sh" || fail "real prompt and Read hooks (CHE-836)"
+PIXELS_RETRIES="$W/retries" PIXELS_BIN="$bin" sh "$here/../plugin/tests/test-pixels.sh" || fail "real prompt and Read hooks (CHE-836)"
 
 echo "$fails failure(s), $( [ -f "$W/retries" ] && /usr/bin/grep -c . "$W/retries" || echo 0) timed-out read(s) retried"
 echo "rerun: sh scripts/check-mask.sh $bin"

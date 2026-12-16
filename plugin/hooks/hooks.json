@@ -34,7 +34,7 @@
           {
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/cheapshot-pixels.sh",
-            "timeout": 50
+            "timeout": 60
           }
         ]
       }
