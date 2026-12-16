@@ -1385,16 +1385,14 @@ extension Redactor {
             guard MarkupDecode.hasWordVariants(input) else { return redactRTF(input, variants: false) }
             var plainRun = self
             plainRun.ledger = PlaceholderLedger(input: input, format: format, variants: false)
-            let plain = plainRun.redactRTF(input, variants: false)
-            if plain.text != input {
-                // The gate is main's plain reading, not the guarded one: where CHE-838's reading
-                // masks something main's did not, main would still have gone on to the variant
-                // reading, and stopping here would show what that reading masks (Fable re-check).
-                // A guarded result that masked nothing means main's masked nothing too.
-                var oldRun = self
-                oldRun.ledger = PlaceholderLedger(input: input, format: format, variants: false)
-                guard oldRun.redactRTFReading(input, variants: false, faithful: false).text == input else { return plain }
-            }
+            let plain = plainRun.redactRTFKeepingMain(input, variants: false)
+            // The gate is main's plain reading, not the guarded one: where CHE-838's reading
+            // masks something main's did not, main would still have gone on to the variant
+            // reading, and stopping here would show what that reading masks (Fable re-check).
+            // When the two readings were the same, main's was not run and the result is its text.
+            // Known miss: CHE-838's plain mask is then dropped for the variant reading, which
+            // may not find that value (never less than main; Claude bot review of #365).
+            if plain.text != input, (plain.main ?? plain.text) != input { return (plain.text, plain.report) }
             return redactRTF(input, variants: true)
         }
         let pass = redactMarkupViews(input, format: format)
@@ -1433,8 +1431,17 @@ extension Redactor {
     /// masks less than main. When neither part of it changed anything, the two readings are the
     /// same and main's is not run again.
     func redactRTF(_ input: String, variants: Bool) -> (text: String, report: RedactionReport) {
+        let result = redactRTFKeepingMain(input, variants: variants)
+        return (result.text, result.report)
+    }
+
+    /// ``redactRTF(_:variants:)`` with main's text, when it ran (nil when the two readings were
+    /// the same), so the CHE-498 gate does not run main's reading a third time (Claude bot review
+    /// of #365).
+    func redactRTFKeepingMain(_ input: String, variants: Bool)
+        -> (text: String, report: RedactionReport, main: String?) {
         let faithful = redactRTFReading(input, variants: variants, faithful: true)
-        guard faithful.differs else { return (faithful.text, faithful.report) }
+        guard faithful.differs else { return (faithful.text, faithful.report, nil) }
         var mainRun = self
         mainRun.ledger = PlaceholderLedger(input: input, format: .rtf, variants: variants)
         let main = mainRun.redactRTFReading(input, variants: variants, faithful: false)
@@ -1446,10 +1453,37 @@ extension Redactor {
         // that main's texts do not show. The output itself is checked, not its RTF views: an
         // output that is a view already has line breaks the RTF reader would drop, gluing
         // `password:` onto the next line.
-        if before.contains(where: { Self.onlyMasksMore(faithful.text, than: $0) }) { return (faithful.text, faithful.report) }
+        // A run main hid also stays hidden where it shows elsewhere in main's texts: the set
+        // checks would pass it, and the output would tie it to the key main hid it beside
+        // (Claude bot review of #365: `password:{\footer secret}` with `secret` shown elsewhere).
+        if before.contains(where: { Self.onlyMasksMore(faithful.text, than: $0) }) { return (faithful.text, faithful.report, main.text) }
         guard Self.maskCheck(before: before, minWord: 1)([faithful.text])[0],
-              Self.showsNoNewRun([faithful.text], before: before) else { return (main.text, main.report) }
-        return (faithful.text, faithful.report)
+              Self.showsNoNewRun([faithful.text], before: before),
+              Self.showsNoHiddenRun(faithful.text, source: input, redacted: main.text)
+        else { return (main.text, main.report, main.text) }
+        return (faithful.text, faithful.report, main.text)
+    }
+
+    /// Whether `text` shows none of the runs `redacted` hid from `source`: each stretch that
+    /// ``maskedStretches(_:_:)`` finds, masks and RTF syntax taken out, split at white space.
+    /// A run counts where `text` shows it whole, or inside a longer run when it has four or
+    /// more scalars (a shorter one, `1` or `:`, stands inside too many words to tell).
+    static func showsNoHiddenRun(_ text: String, source: String, redacted: String) -> Bool {
+        func runs(_ t: String) -> [Substring] {
+            t.replacingOccurrences(of: maskPattern, with: " ", options: .regularExpression)
+                .replacingOccurrences(of: #"\\[A-Za-z]+-?[0-9]* ?|[{}]"#, with: " ", options: .regularExpression)
+                .split(whereSeparator: { $0.isWhitespace })
+        }
+        let s = Array(source.unicodeScalars)
+        let hidden = Set(maskedStretches(s, Array(redacted.unicodeScalars)).flatMap { stretch in
+            runs(String(String.UnicodeScalarView(s[stretch.s])))
+        })
+        guard !hidden.isEmpty else { return true }
+        let shown = runs(text)
+        let shownSet = Set(shown)
+        return hidden.allSatisfy { run in
+            !shownSet.contains(run) && (run.unicodeScalars.count < 4 || !shown.contains { $0.contains(run) })
+        }
     }
 
     /// Whether every run between white space in `texts`, masks and RTF syntax taken out, is one `before` shows

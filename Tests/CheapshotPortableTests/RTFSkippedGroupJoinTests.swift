@@ -231,6 +231,22 @@ final class RTFSkippedGroupJoinTests: XCTestCase {
         XCTAssertNil(MarkupDecode.rtfKeepingSyntax("abc", sourcePass: "abc"))
     }
 
+    /// A run main hid is not shown again where main shows it elsewhere: the set checks pass
+    /// it, the positional one does not (Claude bot review of #365).
+    func testShowsNoHiddenRunIsPositional() {
+        let v = Self.value
+        let source = "{\\rtf1 password:{\\footer \(v)} note \(v)}"
+        let main = "{\\rtf1 password:{\\footer [SECRET]} note \(v)}"
+        // The value main hid beside the key shows again, glued or whole: rejected.
+        XCTAssertFalse(Redactor.showsNoHiddenRun("{\\rtf1 password: note \(v) {\\footer \(v)}}", source: source, redacted: main))
+        XCTAssertFalse(Redactor.showsNoHiddenRun("password:\(v)", source: source, redacted: main))
+        // Main's own output, or one that masks it too, passes.
+        XCTAssertTrue(Redactor.showsNoHiddenRun("{\\rtf1 password: [SECRET] note [SECRET]}", source: source, redacted: main))
+        XCTAssertTrue(Redactor.showsNoHiddenRun("anything", source: source, redacted: source))
+        // A short hidden run inside a longer word is not a match.
+        XCTAssertTrue(Redactor.showsNoHiddenRun("pin 1234", source: "pin 12", redacted: "pin [PIN]"))
+    }
+
     /// `skipped`: outermost destinations that open mid-line, not anchors or comments, and not
     /// one that opens a line.
     func testSkippedListsMidLineDestinationsOnly() {
