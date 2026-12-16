@@ -1,5 +1,13 @@
 # Credits and thanks
 
+## Built with
+
+- Models: Fable, Opus, Astra, Sol, DeepSeek, GLM 5.3 Flash.
+- [Claude Code](https://claude.com/claude-code) and the [superpowers](https://github.com/obra/superpowers) skills (brainstorming, writing-plans, subagent-driven-development).
+- [Perplexity](https://www.perplexity.ai/) for the five spec research questions.
+- [Homebrew](https://brew.sh/) for distribution. [mislav/bump-homebrew-formula-action](https://github.com/mislav/bump-homebrew-formula-action) updated the tap up to v0.6.5.
+- [1Password](https://1password.com/) for SSH commit signing.
+
 Everything cheapshot stands on, with links. Add a line whenever a dependency, tool, or borrowed idea arrives.
 
 ## Runs on
@@ -17,14 +25,6 @@ Everything cheapshot stands on, with links. Add a line whenever a dependency, to
 - [Swift](https://www.swift.org/) and [Swift Package Manager](https://www.swift.org/documentation/package-manager/).
 - [XCTest](https://developer.apple.com/documentation/xctest).
 - [Docling](https://github.com/docling-project/docling), with its [RapidOCR](https://github.com/RapidAI/RapidOCR) engine on [ONNX Runtime](https://onnxruntime.ai/), for the companion script `scripts/docling-save`. Not linked into the cheapshot binary.
-
-## Built with
-
-- Models: Fable, Opus, Astra, Sol, DeepSeek, GLM 5.3 Flash.
-- [Claude Code](https://claude.com/claude-code) and the [superpowers](https://github.com/obra/superpowers) skills (brainstorming, writing-plans, subagent-driven-development).
-- [Perplexity](https://www.perplexity.ai/) for the five spec research questions.
-- [Homebrew](https://brew.sh/) for distribution. [mislav/bump-homebrew-formula-action](https://github.com/mislav/bump-homebrew-formula-action) updated the tap up to v0.6.5.
-- [1Password](https://1password.com/) for SSH commit signing.
 
 ## Docs site
 
