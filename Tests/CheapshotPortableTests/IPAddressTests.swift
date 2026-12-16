@@ -282,7 +282,9 @@ final class IPAddressTests: XCTestCase {
     func testSpacedIPv4DotEdgesStillRefuseDottedNumbers() {
         // CHE-727 keeps the dot edges for a digit on the far side: a dot with a digit before
         // it, or after the quad, makes the run a dotted number, not a spaced quad.
-        for s in ["1.10 0 0 1", "2.10 20 30 40", "10 0 0 1.5", "10 0 0 1.2.3", "0.10 20 30 40",
+        // `10 0 0 1.5` left this list in CHE-856: a dotted tail after a spaced quad is a port
+        // now (`[IPV4].5`), pinned in SpacedQuadDifferentialTests.
+        for s in ["1.10 0 0 1", "2.10 20 30 40", "10 0 0 1.2.3", "0.10 20 30 40",
                   "1.5 2.5 3.5 4.5", "10 0 0 1000.", "300 102 55 50.", "1 2 3 4.", "v 1 2 3 4.",
                   "version 1 2 3 4.", "page 3 of 4.", "viewBox=\"0 0 24 24\".", "margin: 0 16 24 16.",
                   "in 2024 we had 10 rooms."] {

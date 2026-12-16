@@ -22,7 +22,7 @@ re-read the lines below and update this file, the fixtures and the hooks.
 | `hooks.md:135-140` | `PLUGIN_ROOT` is set but not substituted, so commands use relative paths |
 | `hooks.md:149-158` | output is strict protojson; user and workspace `PreToolUse` hooks fail open on malformed output but honour an explicit valid `decision` (plugin hooks are not named) |
 | `hooks.md:160-179` | common input fields: `conversationId`, `cwd` (the agent's, not the hook's), others |
-| `hooks.md:191-251` | `PreToolUse` input `toolCall.{id,name,args}`, `stepIdx`; decisions `allow`, `deny`, `ask`, `force_ask`; since 1.5.30 `decision` is optional and defaults to `allow` (`:221-224`); the hook still never replies `{}` (1.5.28 denied on it, live test below) and never uses `overwrite` (`:233-251`) |
+| `hooks.md:191-251` | `PreToolUse` input `toolCall.{id,name,args}`, `stepIdx`; this doc lists 4 decisions, `allow`, `deny`, `ask`, `force_ask` (the web doc lists 6, see "Web docs" below); since 1.5.30 `decision` is optional and defaults to `allow` (`:221-224`), and `allow` means "automatically allow" (`:225`); the hook still never replies `{}` (1.5.28 denied on it, live test below) and never uses `overwrite` (`:233-251`) |
 | `hooks.md:293-317` | `SessionStart` output `injectSteps`, optional, so `{}` injects nothing; the warm-up's problem message uses the `:303-312` example shape exactly |
 | `hooks.md:474-482` | failures (including invalid JSON) fail open, so a pass prints nothing; block with exit 0 and `{"decision":"deny"}` |
 | `plugins.md:15-25` | plugin layout: `plugin.json`, `mcp_config.json`, `hooks.json`, `rules/AGENTS.md`, `skills/<name>/SKILL.md` |
@@ -36,15 +36,33 @@ re-read the lines below and update this file, the fixtures and the hooks.
 | plugin `SKILL.md:228-266` | manifest fields; unknown top-level fields are silently discarded |
 | plugin `SKILL.md:304-306` | MCP server names are global |
 
+## Web docs (CHE-878)
+
+Google's web pages differ from the doc bundled with agy 1.5.30, in both directions: the web page
+marks `decision` Required where 1.5.30 made it optional, and carries 6 decisions, a tool list and
+`rootConversationId` that the bundled doc lacks. Read on 2026-12-16 from a local
+mirror taken on 2026-12-13 of https://antigravity.google/docs/hooks/ and
+https://antigravity.google/docs/plugins/ (line numbers are the mirror's, so they move when the
+page does). The bundled `hooks.md` sha256 above was unchanged on 2026-12-16.
+
+| Web doc line | What it says | What the plugin does |
+|---|---|---|
+| hooks `:412` | `decision` is **Required**, with 6 values: `allow` (delegates to the next hook or the default policy), `auto_approve`, `deny`, `ask`, `force_ask`, `deny_unless_prior_grant` | Prints a plain `deny` or nothing. Not `allow`: the bundled doc (`hooks.md:225`) reads `allow` as "automatically allow", and an allow on that reading could skip a prompt. Empty output fails open per the 1.5.30 doc (`hooks.md:474-482`, user and workspace hooks) and did so live for this plugin hook on 1.5.30 on 2026-12-13 (below); the web page documents no failure behaviour. Moving to `allow` waits on a live run showing what an explicit `allow` from this hook does to a read that would otherwise prompt. `test-hook-agy.sh` bans the other five decisions in the hook's code. |
+| hooks `:199-293` | The tool list names `read_file` (args `Path`, optional `StartLine`, `EndLine`, `ByteOffset`, `:207-209`) and no `view_file` | The matcher keeps `view_file`: the bundled doc's matcher example names it (`hooks.md:115`), and a name agy never sends costs nothing. Dropping it waits on a live check that no agy version sends it. `test-hook-agy.sh` checks the matcher fires on `read_file` and on none of the other listed tools, and that a ranged read of an image is still read whole and denied. |
+| hooks `:319-333` | Common fields add `rootConversationId` (App 2.38.0+, CLI 1.5.22+) | Not read; the ranged fixture carries it. |
+| hooks `:39`, `:61`, `:80-84` | Plugin-level hooks are listed for the App and the CLI; the IDE tab lists only workspace and global `hooks.json` | Unverified in the Antigravity IDE until a live run shows the hook fires there (`docs/multi-host-install.md`). |
+| plugins `:126-127` | Bundled `PreToolUse` and `SessionStart` hooks run while the plugin is enabled | Matches the wiring in `hooks.json`. |
+
 ## Not in the shipped docs
 
 These come from the agy 1.5.27 binary's strings, `agy plugin validate --strict` (which accepted
 them without a warning) or a reading of the public web docs. The live tests below settled most of
 them; these are still open:
 
-- The argument name `AbsolutePath` (binary strings, web docs). Every live read so far sent `Path`.
-- Whether agy ever calls the read tool `view_file`; every live read so far was `read_file`. The
-  matcher takes both.
+- The argument name `AbsolutePath` (binary strings; the 2026-12-13 web mirror lists only `Path`,
+  hooks `:209`). Every live read so far sent `Path`.
+- Whether agy ever calls the read tool `view_file`; every live read so far was `read_file`, and
+  the web doc's tool list has no `view_file` (see "Web docs"). The matcher takes both.
 - The MCP fields `timeoutSeconds` and `tools.<name>.eager`.
 - `$schema`, `license` and `keywords` in `plugin.json`: accepted by the validator, not listed in
   the manifest table, so possibly discarded by the loader.
