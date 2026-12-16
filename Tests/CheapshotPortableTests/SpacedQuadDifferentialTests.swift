@@ -534,6 +534,12 @@ final class SpacedQuadDifferentialTests: XCTestCase {
             ("12 34 56.7", "[IPV4]"),
             ("fe80::1 3.14.15", "[IPV6]"),
             ("192 168.1 20 5", "192 [IPV4]"),
+            // Also accepted (Claude bot review): a three-part version string followed by a small
+            // number has the two-dots-then-a-space shape of `10.0.0 1`.
+            ("node 18.17.1 20 packages", "node [IPV4] packages"),
+            ("Python 3.11.4 20", "Python [IPV4]"),
+            ("macOS 14.2.1 23C71", "macOS [IPV4]C71"),
+            ("version 1.2.3 45", "version [IPV4]"),
             // A netstat line with single spaces: `tcp4` and the two queue columns are read first.
             ("tcp4 0 0 10 0 0 5.443 10 0 0 6.51234 ESTABLISHED", "tcp[IPV4] 0 0 5.443 [IPV4].51234 ESTABLISHED"),
         ] {
