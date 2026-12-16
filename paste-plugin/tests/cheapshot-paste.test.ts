@@ -750,12 +750,21 @@ describe('core', () => {
     }
   })
 
+  test('a doubled marker leaves no live marker behind', () => {
+    expect(hasPixelsMarker(stripPixelsMarker('#pixels #pixels hi'))).toBe(false)
+    expect(hasPixelsMarker(heldWords('#pixels #pixels #pixels hi'))).toBe(false)
+    expect(hasAllowMarker(stripAllowMarker('#cheapshot-allow #cheapshot-allow'))).toBe(false)
+    expect(stripPixelsMarker('look #pixels #pixels here')).toBe('look here')
+  })
+
   test('a retry that fails holds the prompt back at every level: non-zero exit, a per-file error, no results, a missing entry', async () => {
     const bad: ((argv: readonly string[]) => ProcessRunResult)[] = [
       argv => ok(emptyJson(filesOf(argv), PHOTO), 1),
       argv => ok(JSON.stringify({ redacted: true, results: filesOf(argv).map(file => ({ file, error: 'cannot read image' })) })),
       () => ok(JSON.stringify({ redacted: true, results: [] })),
       () => ok(JSON.stringify({ redacted: true })),
+      // A result that names another file counts as missing, not as this image's read.
+      () => ok(JSON.stringify({ redacted: true, results: [{ file: '/elsewhere/other.png', text: '', text_tokens: 0, image_tokens: 1365, ...PHOTO }] })),
     ]
     for (const mode of ['00', 'none', '02']) {
       for (const retry of bad) {

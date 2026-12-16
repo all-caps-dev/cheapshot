@@ -819,7 +819,13 @@ export const UNREADABLE_DROP = `cheapshot: prompt held back, attachments NOT sen
 
 /** Removes a marker from one line; a line that held one loses its trailing spaces too. */
 function dropOnLine(line: string, marker: RegExp): string {
-  const out = line.replace(marker, '$1')
+  // Repeat until nothing changes: one pass eats the space a doubled marker needs, so
+  // "#pixels #pixels" would leave a live "#pixels" behind.
+  let out = line
+  for (let prev = ''; prev !== out; ) {
+    prev = out
+    out = out.replace(marker, '$1')
+  }
   return out === line ? line : out.trimEnd()
 }
 
@@ -1217,8 +1223,10 @@ export function createHandler(deps: Deps) {
         }
         throw err
       }
+      // Match by file name; fall back to position only when the result names no file. A
+      // result naming another file counts as missing, so the prompt is held.
       const resultOf = (rs: CheapshotResult[], i: number, list: readonly string[]) =>
-        rs.find(x => x.file === list[i]) ?? rs[i]
+        rs.find(x => x.file === list[i]) ?? (rs[i] && rs[i].file == null ? rs[i] : undefined)
       const byImage = images.map((_, i) => resultOf(results, i, files))
       byImage.forEach((r, i) => {
         if (!r || r.error) throw new PassThrough(`cheapshot failed on ${label(i)}: ${r?.error ?? 'no result'}`)
