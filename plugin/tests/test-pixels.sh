@@ -181,6 +181,8 @@ if [ -z "${PIXELS_BIN:-}" ]; then
   # is reached through a link beside the shim, so its path is never pasted into shell text. The
   # link keeps the name mkdir: a multicall coreutils (uutils) picks the tool by that name.
   real_mkdir=$(command -v mkdir) || ticket_fail "mkdir not found"
+  # A relative PATH entry or a mkdir builtin would leave the link dangling.
+  case "$real_mkdir" in /*) ;; *) ticket_fail "mkdir is not an absolute path: $real_mkdir" ;; esac
   mkdir -p "$root/racy-mkdir/real"
   ln -s "$real_mkdir" "$root/racy-mkdir/real/mkdir"
   cat > "$root/racy-mkdir/mkdir" <<'SHIM'
