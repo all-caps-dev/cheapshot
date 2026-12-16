@@ -23,6 +23,7 @@ Everything cheapshot stands on, with links. Add a line whenever a dependency, to
 
 ## Built with
 
+- Models: Fable, Opus, Astra, Sol, DeepSeek, GLM 5.3 Flash.
 - [Claude Code](https://claude.com/claude-code) and the [superpowers](https://github.com/obra/superpowers) skills (brainstorming, writing-plans, subagent-driven-development).
 - [Perplexity](https://www.perplexity.ai/) for the five spec research questions.
 - [Homebrew](https://brew.sh/) for distribution. [mislav/bump-homebrew-formula-action](https://github.com/mislav/bump-homebrew-formula-action) updated the tap up to v0.6.5.
