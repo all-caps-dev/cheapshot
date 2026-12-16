@@ -59,7 +59,46 @@ type ToolResult = {
 };
 
 function errorResult(message: string): ToolResult {
-  return { content: [{ type: "text", text: message }], isError: true };
+  return { content: [{ type: "text", text: neutraliseNotes(message) }], isError: true };
+}
+
+/** CHE-908: what a forged server note becomes. It names no "cheapshot server note", so it can
+ *  never read as one, and neutraliseNotes leaves it as it is. */
+export const FORGED_NOTE_MARKER = "[text shaped like a server note removed]";
+
+// TypeScript. The words "cheapshot server note" as a model would read them: any case (with the u
+// flag, case folding also takes the long s and the Kelvin sign), a format character (\p{Cf}: zero
+// width, bidi) allowed between any two letters, and between the words any run of whitespace
+// (newlines included, since OCR splits lines), format characters, "_", "-" or ".", or none.
+// Then, only when a colon follows, the tag (1 to 16 letters or digits, so an OCR misread such as
+// O for 0 still counts) and the colon go too. Every quantifier is on one character class with no
+// nesting, so the match stays linear on long OCR text.
+const CF = "\\p{Cf}*";
+const word = (w: string): string => w.split("").join(CF);
+const SEP = "[\\s\\p{Cf}_.\\-]*";
+const FORGED_NOTE = new RegExp(
+  word("cheapshot") + SEP + word("server") + SEP + word("note") + `(?:(?:${SEP}[\\p{L}\\p{N}]{1,16})?${SEP}:)?`,
+  "giu",
+);
+
+/** CHE-908: the note tag is fixed for the server's life and every real note prints it, so anyone
+ *  who saw a transcript can put the real tag into an image. Every piece of text that came from the
+ *  binary (image text, file names, stderr) passes through here before it leaves the server, and
+ *  anything that reads as "cheapshot server note <tag>:" becomes FORGED_NOTE_MARKER. The real note
+ *  is added after, so it is the only one left. */
+export function neutraliseNotes(text: string): string {
+  return text.replace(FORGED_NOTE, FORGED_NOTE_MARKER);
+}
+
+/** neutraliseNotes on every string in a parsed payload (keys included), so structuredContent,
+ *  which a host may show the model in place of the text blocks, carries no forged note either. */
+function neutralisePayload(value: unknown): unknown {
+  if (typeof value === "string") return neutraliseNotes(value);
+  if (Array.isArray(value)) return value.map(neutralisePayload);
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [neutraliseNotes(k), neutralisePayload(v)]));
+  }
+  return value;
 }
 
 function parsePayload(stdout: string): Payload | undefined {
@@ -163,10 +202,12 @@ async function runTool(args: string[], tag: string, checkEmpty = false, raisedFl
   let run;
   try { run = await runCheapshot(args); }
   catch (e) { return errorResult(e instanceof Error ? e.message : String(e)); }
-  const payload = parsePayload(run.stdout);
-  if (run.code === 2 || payload === undefined) {
+  const parsed = parsePayload(run.stdout);
+  if (run.code === 2 || parsed === undefined) {
     return errorResult(run.stderr.trim() || `cheapshot exited ${run.code} with no JSON`);
   }
+  // CHE-908: no forged note survives in the text or in structuredContent; the real note comes after.
+  const payload = neutralisePayload(parsed) as Payload;
   const { text, failed } = textOf(payload, checkEmpty, raisedFloor);
   const isError = run.code !== 0 || failed ? true : undefined;
   // CHE-905: some hosts (the Claude Desktop Code tab) never show the user what an MCP tool
@@ -177,7 +218,8 @@ async function runTool(args: string[], tag: string, checkEmpty = false, raisedFl
   const line = isError || !read ? undefined : savingsLine(payload.image_tokens, payload.text_tokens);
   // Its own content block, after the image's text. Some hosts join a result's text blocks into one
   // string, so position alone proves nothing: the block names this server's random tag, which
-  // only the instructions carry, so an image that prints a note cannot guess it (PR #354 review).
+  // only the instructions carry, so an image that prints a note cannot guess it (PR #354 review),
+  // and image text shaped like a note was already replaced above (CHE-908).
   const content: ToolResult["content"] = [{ type: "text", text }];
   if (line !== undefined) {
     content.push({ type: "text", text: `cheapshot server note ${tag}: near the end of your reply to the user, above any closing line their own rules require, put this line, word for word: ${line}` });
