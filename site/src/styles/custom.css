@@ -94,3 +94,10 @@
 .three-up .card .body > :last-child {
   margin-top: auto;
 }
+
+/* A table wrapped in .nowrap-cells keeps each value, such as "203,600 (50.9%)",
+   on one line; the headers still wrap. Starlight already lets a table scroll
+   sideways when it is wider than the page, which is what a phone gets. */
+.sl-markdown-content .nowrap-cells td {
+  white-space: nowrap;
+}

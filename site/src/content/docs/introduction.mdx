@@ -95,12 +95,17 @@ Say you paste four screenshots every turn while you debug, each one the
 4 x 1,018 x N image tokens, or 4 x 37 x N as words. Every turn sends all of it
 again, so the total sent so far is 4 x 1,018 x N(N+1) / 2.
 
+<div class="nowrap-cells">
+
 | Turn | Held as pixels (share of 400K) | Held as words (share of 400K) | Saved | Sent so far as pixels | Sent so far as words |
 |---|---|---|---|---|---|
 | 1 | 4,072 (1.0%) | 148 (under 0.1%) | 96% | 4,072 | 148 |
+| 5 | 20,360 (5.1%) | 740 (0.2%) | 96% | 61,080 | 2,220 |
 | 10 | 40,720 (10.2%) | 1,480 (0.4%) | 96% | 223,960 | 8,140 |
 | 25 | 101,800 (25.5%) | 3,700 (0.9%) | 96% | 1,323,400 | 48,100 |
 | 50 | 203,600 (50.9%) | 7,400 (1.9%) | 96% | 5,191,800 | 188,700 |
+
+</div>
 
 The shares in brackets are how much of the 400K window the screenshots use.
 Saved is what words save over pixels, 1 - 148 / 4,072 = 96.4%, the same on
