@@ -1,0 +1,22 @@
+{
+  "toolCall": {
+    "id": "toolu_fixture_03",
+    "name": "read_file",
+    "args": {
+      "Path": "__PATH__",
+      "StartLine": 1,
+      "EndLine": 40,
+      "ByteOffset": 0
+    }
+  },
+  "stepIdx": 11,
+  "conversationId": "0b6f3c1e-fixture-conversation",
+  "rootConversationId": "0b6f3c1e-fixture-conversation",
+  "workspacePaths": ["__CWD__"],
+  "transcriptPath": "__CWD__/.gemini/antigravity-cli/brain/0b6f3c1e-fixture-conversation/.system_generated/logs/transcript.jsonl",
+  "artifactDirectoryPath": "__CWD__/.gemini/antigravity-cli/brain/0b6f3c1e-fixture-conversation",
+  "modelName": "auto",
+  "lastUserInput": "read the first lines of the screenshot",
+  "hookEventName": "PreToolUse",
+  "cwd": "__CWD__"
+}
