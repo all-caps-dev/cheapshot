@@ -36,6 +36,12 @@ final class RedactorCountInvarianceTests: XCTestCase {
         "wrap: Bearer \(low)==\(tail) and \(pat)",
         "X-Wrap: Bearer-\(pat)",
         "pair(Bearer \(low)==\(tail), \(aws))",
+        // CHE-859 and CHE-860: lines for the post rules below (rules placed after the built-ins).
+        "late<abs(pair(\(pat)))> x",
+        "abs(pair(\(pat), \(aws)))",
+        "late<pair(Bearer \(low)==\(tail), \(aws))>",
+        "lateb<\(pat)>, latea<[SECRET], Bearer xy-[GITHUB_PAT]==\(tail)> late<abs([GITHUB_PAT])>",
+        "latea<outer{pair(\(pat))}> same(\(aws))",
     ]
 
     /// Custom rules for the wrap lines of the pool. Custom rules run before the built-ins, so these
@@ -48,7 +54,28 @@ final class RedactorCountInvarianceTests: XCTestCase {
         Rule(name: "PAIR", pattern: #"pair\([^)\n]*\)"#),
     ]
 
-    enum Mode: CaseIterable { case plain, custom, markup, rtf }
+    /// Swift: the ranges of `pattern` in `s`, for the late-only rules below.
+    private static func ranges(_ pattern: String, _ s: String) -> [NSRange] {
+        let re = try! NSRegularExpression(pattern: pattern)
+        return re.matches(in: s, range: NSRange(location: 0, length: (s as NSString).length)).map(\.range)
+    }
+
+    /// CHE-859 and CHE-860 (Fable F2 on CHE-623): rules placed after the built-ins, so they take
+    /// built-in tokens in whole (the `absorbed` path), one of them absorbing (`abs(...)`), with
+    /// late-only rules in front whose pending hits take those tokens in at the end step. The same
+    /// rules as the review's differential harness.
+    static let postRules: [Rule] = [
+        Rule(name: "LATE", pattern: "(?!)", lateMatcher: { ranges(#"late<[^>\n]*>"#, $0) }),
+        Rule(name: "LATEA", pattern: "(?!)", lateMatcher: { ranges(#"latea<[^>\n]*>"#, $0) }, absorbsPlaceholder: true),
+        Rule(name: "BEARER", pattern: "(?!)", lateMatcher: { ranges(#"lateb<[^>\n]*>"#, $0) }),
+    ] + Rule.builtin + [
+        Rule(name: "PAIR", pattern: #"pair\([^)\n]*\)"#),
+        Rule(name: "GITHUB_PAT", pattern: #"same\([^)\n]*\)"#),
+        Rule(name: "ABS", pattern: #"abs\([^)\n]*\)"#, absorbsPlaceholder: true),
+        Rule(name: "OUTER", pattern: #"outer\{[^}\n]*\}"#),
+    ]
+
+    enum Mode: CaseIterable { case plain, custom, markup, rtf, post, postmarkup }
 
     /// Swift: a SplitMix64 generator, so the cases are the same on every run and platform.
     struct Seeded: RandomNumberGenerator {
@@ -68,8 +95,8 @@ final class RedactorCountInvarianceTests: XCTestCase {
         var g = Seeded(state: seed)
         let (lb, rb, sep, pre, post): (String, String, String, String, String)
         switch mode {
-        case .plain, .custom: (lb, rb, sep, pre, post) = ("[", "]", "\n", "", "")
-        case .markup: (lb, rb, sep, pre, post) = ("&#91;", "&#93;", "\n", "", "")
+        case .plain, .custom, .post: (lb, rb, sep, pre, post) = ("[", "]", "\n", "", "")
+        case .markup, .postmarkup: (lb, rb, sep, pre, post) = ("&#91;", "&#93;", "\n", "", "")
         case .rtf: (lb, rb, sep, pre, post) = ("\\'5b", "\\'5d", "\\par ", "{\\rtf1\\ansi ", "\\par}")
         }
         var finals = ["GITHUB_PAT", "AWS_KEY", "BEARER", "SECRET", "BASIC_AUTH"].map { "Bearer \(lb)\($0)\(rb)==\(tail)" }
@@ -83,7 +110,12 @@ final class RedactorCountInvarianceTests: XCTestCase {
     }
 
     private static func redactor(_ mode: Mode, corrects: Bool) -> Redactor {
-        var r = mode == .custom ? Redactor(customRules: wrap) : Redactor()
+        var r: Redactor
+        switch mode {
+        case .custom: r = Redactor(customRules: wrap)
+        case .post, .postmarkup: r = Redactor(rules: postRules)
+        default: r = Redactor()
+        }
         r.correctsDeferredCounts = corrects
         return r
     }
@@ -95,9 +127,9 @@ final class RedactorCountInvarianceTests: XCTestCase {
         var r = redactor(mode, corrects: corrects)
         let out: (text: String, report: RedactionReport)
         switch mode {
-        case .plain, .custom:
+        case .plain, .custom, .post:
             out = r.redact(input)  // no ledger, as in a plain call: placed stays empty
-        case .markup:
+        case .markup, .postmarkup:
             r.ledger = Redactor.PlaceholderLedger(input: input, format: .markup)
             out = r.redactMarkup(input, format: .markup)
         case .rtf:
@@ -111,8 +143,10 @@ final class RedactorCountInvarianceTests: XCTestCase {
     static let perMode = 1_250
 
     /// P1 and P2: the correction never changes the text or the ledger's placed names, and it only
-    /// lowers counts: never below zero, and never an empty report where the uncorrected one had a
-    /// name (the markup split views read an empty report as nothing masked).
+    /// lowers counts: never below one, and never an empty report where the uncorrected one had a
+    /// name (the markup split views read an empty report as nothing masked). The one raise is the
+    /// CHE-860 floor (a count main took below zero), so a count is at most main's, floored at
+    /// zero, plus the `[NAME]`s the text shows.
     func testCorrectionChangesOnlyCounts() {
         for (i, mode) in Mode.allCases.enumerated() {
             var lowered = 0
@@ -126,7 +160,8 @@ final class RedactorCountInvarianceTests: XCTestCase {
                 for (name, k0) in off.counts {
                     guard let k = on.counts[name] else { continue }
                     XCTAssertGreaterThan(k, 0, "\(mode) \(name): \(c.debugDescription)")
-                    XCTAssertLessThanOrEqual(k, k0, "\(mode) \(name): \(c.debugDescription)")
+                    XCTAssertLessThanOrEqual(k, max(k0, 0) + Self.placeholders(on.text)[name, default: 0],
+                                             "\(mode) \(name): \(c.debugDescription)")
                 }
                 if on.counts != off.counts { lowered += 1 }
             }
@@ -146,6 +181,28 @@ final class RedactorCountInvarianceTests: XCTestCase {
         XCTAssertEqual(Redactor.correctedCounts(["A": 2, "B": -1], owed: ["B": 1]), ["A": 2])
         XCTAssertEqual(Redactor.correctedCounts(["A": 2], owed: ["C": 1]), ["A": 2])
         XCTAssertEqual(Redactor.correctedCounts([:], owed: ["A": 1]), [:])
+        // CHE-860: a count below one goes whether or not it is owed, while another name stays.
+        XCTAssertEqual(Redactor.correctedCounts(["A": 2, "B": -1], owed: [:]), ["A": 2])
+        XCTAssertEqual(Redactor.correctedCounts(["A": 2, "B": 0], owed: ["A": 1]), ["A": 1])
+        XCTAssertEqual(Redactor.correctedCounts(["B": -1], owed: [:]), ["B": 1])
+    }
+
+    /// CHE-860: the review's fixed input with the post rules gives the same text with and
+    /// without the correction (the text main gives), and the corrected report counts exactly
+    /// the placeholders the text shows: no count below one.
+    func testPostRuleInputsCountWhatIsShown() {
+        let pat = Self.pat, tail = Self.tail
+        let cases: [(String, String, [String: Int])] = [
+            // 860: GITHUB_PAT went to -1.
+            ("lateb<\(pat)>, latea<[SECRET], Bearer xy-[GITHUB_PAT]==\(tail)> late<abs([GITHUB_PAT])>",
+             "[BEARER], [LATEA] [LATE]", ["BEARER": 1, "LATEA": 1, "LATE": 1]),
+        ]
+        for (input, text, counts) in cases {
+            let on = Self.run(input, .post, corrects: true), off = Self.run(input, .post, corrects: false)
+            XCTAssertEqual(off.text, text, input.debugDescription)
+            XCTAssertEqual(on.text, off.text, input.debugDescription)
+            XCTAssertEqual(on.counts, counts, input.debugDescription)
+        }
     }
 
     /// Swift: the `[NAME]`s in `text`, with entity and RTF spellings read as brackets.
@@ -160,7 +217,7 @@ final class RedactorCountInvarianceTests: XCTestCase {
     /// printed on one line: a token printed over several lines counts once, so a fence line in the
     /// pool would need a token-aware check here.
     func testPlainCountsNeverUnder() {
-        for (i, mode) in [Mode.plain, .custom].enumerated() {
+        for (i, mode) in [Mode.plain, .custom, .post].enumerated() {
             for c in Self.cases(mode, n: Self.perMode, seed: 0x6230 + UInt64(i)) {
                 let on = Self.run(c, mode, corrects: true)
                 let typed = Self.placeholders(c)

@@ -336,24 +336,31 @@ public struct Redactor {
         // Never below zero, and never an empty report where the uncorrected one had a name: the
         // markup split views (``MarkupDecode``) read an empty report as nothing masked, so that
         // must stay as on main. A count can stay high (the whole uncorrected report when it
-        // would empty), never go low.
-        if correctsDeferredCounts, let back = track?.deferredTakeBacks {
-            report.counts = Self.correctedCounts(report.counts, owed: back)
+        // would empty), never go low. CHE-860: a count below one (the end step can take back a
+        // count an absorbing rule already took back for a typed `[NAME]`) goes here too, not where
+        // it went below: the ledger line above must still read the name.
+        // Fable review of CHE-860, F2: the end step's decrements are floored at zero here, after
+        // the ledger read them as main did (``FenceTrack/floorDebt``).
+        if correctsDeferredCounts, let track {
+            for (name, d) in track.floorDebt { report.counts[name, default: 0] += d }
+            report.counts = Self.correctedCounts(report.counts, owed: track.deferredTakeBacks)
         }
         return (text, report)
     }
 
     /// CHE-623: `counts` after the deferred take-backs `owed`. A name is lowered by what it is
-    /// owed and taken off when that leaves nothing. If that would leave no name at all where
-    /// `counts` had one, `counts` comes back as it is (high by all that was owed, never low), so
-    /// the correction never turns a report with names into an empty one and never raises a count.
+    /// owed and taken off when that leaves nothing. CHE-860: a name whose count is below one is
+    /// taken off too, owed or not. If that would leave no name at all where `counts` had one,
+    /// `counts` comes back as it is (high by all that was owed, never low) with any count below
+    /// one raised to one, so the correction never turns a report with names into an empty one and
+    /// never leaves a count below one. It raises no count of one or more.
     static func correctedCounts(_ counts: [String: Int], owed: [String: Int]) -> [String: Int] {
-        var out = counts
+        var out = counts.filter { $0.value > 0 }
         for (name, k) in owed {
             guard let c = out[name] else { continue }
             out[name] = c > k ? c - k : nil
         }
-        return out.isEmpty && !counts.isEmpty ? counts : out
+        return out.isEmpty && !counts.isEmpty ? counts.mapValues { max($0, 1) } : out
     }
 
     /// Swift: the early fence-free hits of the custom rules, and the late hits of a rule with a
@@ -392,6 +399,10 @@ public struct Redactor {
         /// took in inside a token it took in whole. Read and taken back only at the very end of
         /// ``Redactor/redact(_:)``, after every read of the counts that decides what is masked.
         var deferredTakeBacks: [String: Int] = [:]
+        /// Fable review of CHE-860, F2: for each name, how many of ``apply(to:report:)``'s
+        /// decrements took its count below zero (main's arithmetic, which the ledger reads). Added
+        /// back at the very end of ``Redactor/redact(_:)``: the same as flooring each one at zero.
+        var floorDebt: [String: Int] = [:]
 
         /// Moves everything across one replace: each of `hits` (sorted, not overlapping, offsets
         /// in the text before it) became a token `lengths[k]` units long named `name`.
@@ -503,6 +514,7 @@ public struct Redactor {
                 var t = firstTokenEndingAfter(s.start)
                 while t < tokens.count && tokens[t].start < s.end {
                     let n = tokens[t].name
+                    if report.counts[n, default: 0] + floorDebt[n, default: 0] <= 0 { floorDebt[n, default: 0] += 1 }
                     report.counts[n, default: 0] -= 1
                     if report.counts[n] == 0 { report.counts[n] = nil }
                     // CHE-623: the tokens it took in whole are gone from the text too. Owed, not
