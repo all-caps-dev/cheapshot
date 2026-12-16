@@ -4,7 +4,7 @@
 
 - Models: Fable, Opus, Astra, Sol, DeepSeek, GLM 5.3 Flash.
 - [Claude Code](https://claude.com/claude-code) and the [superpowers](https://github.com/obra/superpowers) skills (brainstorming, writing-plans, subagent-driven-development).
-- [T3 Code](https://github.com/pingdotgg/t3code), where the agent threads ran.
+- [T3 Code](https://t3.codes/), where the agent threads ran.
 - [Perplexity](https://www.perplexity.ai/) for the five spec research questions.
 - [Homebrew](https://brew.sh/) for distribution. [mislav/bump-homebrew-formula-action](https://github.com/mislav/bump-homebrew-formula-action) updated the tap up to v0.6.5.
 - [1Password](https://1password.com/) for SSH commit signing.
