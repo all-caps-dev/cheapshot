@@ -95,9 +95,7 @@ claude plugin marketplace add all-caps-dev/cheapshot
 claude plugin install cheapshot@all-caps-dev
 ```
 
-The same install works in the Code tab of the Claude desktop app. Then start a new session and give Claude a path, such as `Read /Users/you/Desktop/shot.png`. An image you paste or drag in goes to Claude as it is.
-
-A second plugin in the same marketplace, `cheapshot-paste`, sends screenshots you paste into a prompt as redacted text instead of pixels: `claude plugin install cheapshot-paste@all-caps-dev`. Its `#pixels` sends the raw paste for that one prompt, not a masked copy. See [paste-plugin/README.md](paste-plugin/README.md).
+The same install works in the Code tab of the Claude desktop app. Then start a new session and give Claude a path, such as `Read /Users/you/Desktop/shot.png`. An image you paste or drag in goes to Claude as it is, unless you also install the second plugin in the same marketplace: `cheapshot-paste` sends screenshots you paste into a prompt as redacted text instead of pixels: `claude plugin install cheapshot-paste@all-caps-dev`. Its `#pixels` sends the raw paste for that one prompt, not a masked copy. See [paste-plugin/README.md](paste-plugin/README.md).
 
 ## T3 Code
 
