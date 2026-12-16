@@ -172,25 +172,43 @@ if [ -z "${PIXELS_BIN:-}" ]; then
   changed=$(read_copy "$copy") || ticket_fail "changed-copy Read failed"
   printf '%s' "$changed" | jq -es 'length == 1 and .[0].hookSpecificOutput.permissionDecision == "deny"' >/dev/null ||
     ticket_fail "changed copy was not denied"
-  copy=$(ticket_copy concurrent) || exit 1
-  read_copy "$copy" > "$root/first" & first=$!
-  read_copy "$copy" > "$root/second" & second=$!
-  first_rc=0; second_rc=0
-  wait "$first" || first_rc=$?
-  wait "$second" || second_rc=$?
-  [ "$first_rc" = 0 ] && [ "$second_rc" = 0 ] ||
-    ticket_fail "concurrent Read exit codes: first=$first_rc second=$second_rc"
+  # CHE-912: the two racing Reads run with a mkdir that exits 0 whenever the directory exists
+  # afterwards, the way uutils mkdir 0.8.0 on Ubuntu 26.04 runners can answer both racers (uutils
+  # issue 13970). A ticket claim that leans on mkdir then gives two winners on every runner, not
+  # one run in a few. PIXELS_RACE_ROUNDS repeats the race with a fresh ticket each round
+  # (default 3); CHE-912 was checked at 500.
+  mkdir "$root/racy-mkdir"
+  cat > "$root/racy-mkdir/mkdir" <<'SHIM'
+#!/bin/sh
+for last in "$@"; do :; done
+/bin/mkdir "$@" 2>/dev/null && exit 0
+[ -d "$last" ]
+SHIM
+  chmod +x "$root/racy-mkdir/mkdir"
   decision() {
     jq -ers 'select(length == 1) | .[0].hookSpecificOutput.permissionDecision | strings' "$root/$1" ||
       ticket_fail "$1 concurrent Read missing a single valid decision"
   }
-  one=$(decision first) || exit 1
-  two=$(decision second) || exit 1
-  case "$one:$two" in
-    allow:deny|deny:allow) ;;
-    *) ticket_fail "expected one winner, got first=$one second=$two" ;;
-  esac
-  echo 'ok  changed copy denied and concurrent Reads have one winner'
+  rounds=${PIXELS_RACE_ROUNDS:-3}
+  round=0
+  while [ "$round" -lt "$rounds" ]; do
+    round=$((round + 1))
+    copy=$(ticket_copy "concurrent round $round") || exit 1
+    PATH="$root/racy-mkdir:$PATH" read_copy "$copy" > "$root/first" & first=$!
+    PATH="$root/racy-mkdir:$PATH" read_copy "$copy" > "$root/second" & second=$!
+    first_rc=0; second_rc=0
+    wait "$first" || first_rc=$?
+    wait "$second" || second_rc=$?
+    [ "$first_rc" = 0 ] && [ "$second_rc" = 0 ] ||
+      ticket_fail "round $round concurrent Read exit codes: first=$first_rc second=$second_rc"
+    one=$(decision first) || exit 1
+    two=$(decision second) || exit 1
+    case "$one:$two" in
+      allow:deny|deny:allow) ;;
+      *) ticket_fail "round $round expected one winner, got first=$one second=$two" ;;
+    esac
+  done
+  echo "ok  changed copy denied and concurrent Reads have one winner ($rounds rounds, racy mkdir)"
 fi
 
 # CHE-899. Start a clean batch, then check the person and model outputs.
