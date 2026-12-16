@@ -2,7 +2,7 @@
   "name": "all-caps-dev",
   "owner": { "name": "Ryan Ilano" },
   "metadata": {
-    "description": "Plugins from all-caps-dev. cheapshot: on-device OCR for coding agents with secrets redacted first."
+    "description": "Plugins from all-caps-dev. cheapshot: on-device OCR for coding agents with secrets redacted before anything leaves your Mac."
   },
   "plugins": [
     {
