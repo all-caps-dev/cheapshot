@@ -177,11 +177,18 @@ if [ -z "${PIXELS_BIN:-}" ]; then
   # issue 13970). A ticket claim that leans on mkdir then gives two winners on every runner, not
   # one run in a few. PIXELS_RACE_ROUNDS repeats the race with a fresh ticket each round
   # (default 3); CHE-912 was checked at 500.
-  # The real mkdir is found on PATH before the shim goes in front of it, not assumed at /bin.
+  # The real mkdir is found on PATH before the shim goes in front of it, not assumed at /bin, and
+  # is reached through a link beside the shim, so its path is never pasted into shell text. The
+  # link keeps the name mkdir: a multicall coreutils (uutils) picks the tool by that name.
   real_mkdir=$(command -v mkdir) || ticket_fail "mkdir not found"
-  mkdir "$root/racy-mkdir"
-  printf '%s\n' '#!/bin/sh' 'for last in "$@"; do :; done' \
-    "'$real_mkdir' \"\$@\" 2>/dev/null && exit 0" '[ -d "$last" ]' > "$root/racy-mkdir/mkdir"
+  mkdir -p "$root/racy-mkdir/real"
+  ln -s "$real_mkdir" "$root/racy-mkdir/real/mkdir"
+  cat > "$root/racy-mkdir/mkdir" <<'SHIM'
+#!/bin/sh
+for last in "$@"; do :; done
+"${0%/*}/real/mkdir" "$@" 2>/dev/null && exit 0
+[ -d "$last" ]
+SHIM
   chmod +x "$root/racy-mkdir/mkdir"
   decision() {
     jq -ers 'select(length == 1) | .[0].hookSpecificOutput.permissionDecision | strings' "$root/$1" ||
