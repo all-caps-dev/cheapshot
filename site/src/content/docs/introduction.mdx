@@ -83,10 +83,37 @@ session, that picture is sent 50 times, or roughly 235,000 input tokens. Paste
 five screenshots in an afternoon of debugging and the pixels alone add up to
 more than a million input tokens of resends.
 
-Prompt caching lowers the price of resends, but images still take up the same
-space in context. Because images are the heaviest part of a session, a long
-chat hits the context window sooner, compacts sooner, and loses earlier work
-sooner. The words are a few lines of text that cost almost nothing to carry.
+### Four screenshots a turn
+
+The latest Claude models (the Fable models, Opus 4.7 and later, Sonnet 5 and
+later, and Haiku 5.5) have a 1M-token context window. Claude Code compacts a
+session on them near 400K tokens by default, at about 367K
+([Anthropic's docs](https://code.claude.com/docs/en/model-config#compaction-near-400k-on-a-1m-model)).
+
+Say you paste four screenshots every turn while you debug, each one the
+1,018-token example above. After N turns the conversation holds
+4 x 1,018 x N image tokens, or 4 x 37 x N as words. Every turn sends all of it
+again, so the total sent so far is 4 x 1,018 x N(N+1) / 2.
+
+| Turn | Held as pixels (share of 400K) | Held as words (share of 400K) | Sent so far as pixels | Sent so far as words |
+|---|---|---|---|---|
+| 1 | 4,072 (1.0%) | 148 (under 0.1%) | 4,072 | 148 |
+| 10 | 40,720 (10.2%) | 1,480 (0.4%) | 223,960 | 8,140 |
+| 25 | 101,800 (25.5%) | 3,700 (0.9%) | 1,323,400 | 48,100 |
+| 50 | 203,600 (50.9%) | 7,400 (1.9%) | 5,191,800 | 188,700 |
+| 90 | 366,480 (91.6%) | 13,320 (3.3%) | 16,674,840 | 606,060 |
+
+As pixels, the screenshots alone pass the 367K compaction point at turn 91,
+before you count a single message or reply. As words, the same screenshots
+take 2,480 turns to get there. The 1,018 figure was measured under the earlier
+rule; four full Retina screenshots at about 4,698 tokens each pass 367K at
+turn 20.
+
+Prompt caching lowers the price of resends, but cached tokens still take up
+the same space in context. Because images are the heaviest part of a session,
+a long chat hits the context window sooner, compacts sooner, and loses earlier
+work sooner. Compaction is what finally drops the old images. The words are a
+few lines of text that cost almost nothing to carry.
 
 The [ledger](/cheapshot/ledger/) counts each image once, when Cheapshot reads
 it. It does not count resends, so a long conversation saves more than
