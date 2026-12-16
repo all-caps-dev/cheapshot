@@ -322,6 +322,17 @@ the rules file's preset or switches say. It does not take PDFs; use
   try, or when flagged text still shows after three rounds of painting. It
   exits 1 with the usual `--json` error object. A blank photo or small image
   that read on the first try is still copied.
+- Mask also reads a built-in check page whose rows it knows (once per run;
+  a `#pixels` run of several images reads it once a minute at most) and
+  refuses with an error starting `Vision degraded on this Mac` when Vision
+  leaves a row of it unread or fails. A degraded Vision (for example on a
+  nearly full disk, where macOS keeps purging its compiled text models) can
+  drop rows from a read with no error. Free disk space or restart, then retry.
+  `--clipboard-out` exits 3 for it and leaves the clipboard alone. The check
+  catches a Vision that misreads its page, not every degradation.
+- Every line the fast OCR pass reads at the confidence floor, with a letter or
+  digit, that the full read leaves less than half covered is painted, and so
+  is every rule hit in the fast pass's text.
 
 `cheapshot mask` paints every line a hit touches, including a custom rule
 whose match spans three or more lines, a rule that names a blank line, and a
