@@ -544,12 +544,13 @@ public struct RulesMark: Equatable {
     /// ignored key does not claim "0 built-in rules are off". The key part starts "custom rules may
     /// be missing", never "rules file" or "rule ": the Read hook reads a line starting with those
     /// as a broken rules file (cheapshot-read.sh, failed()). Keys print with every non-ASCII or
-    /// control scalar escaped, so no line or paragraph separator can split the notice.
+    /// control scalar escaped, so no line or paragraph separator can split the notice; the preset
+    /// name is escaped the same way (CHE-861).
     var notice: String {
         var parts: [String] = []
         let n = disabled.count
         if n > 0 {
-            var line = "\(n) built-in rule\(n == 1 ? " is" : "s are") off (preset \(preset))"
+            var line = "\(n) built-in rule\(n == 1 ? " is" : "s are") off (preset \(RuleSelection.shownPreset(preset)))"
             for name in partial.keys.sorted() { line += "; \(name) is partial (\(partial[name]!))" }
             parts.append(line)
         }
