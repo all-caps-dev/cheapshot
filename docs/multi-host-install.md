@@ -39,8 +39,9 @@ The Codex config was checked against Codex rust-v0.175.0 source on 2026-12-09 an
 
 | Surface | Install step | Status |
 |---|---|---|
-| CLI | Install the agy plugin from PR #274 once it lands (base main has no `agy-plugin` folder yet). The plugin ran live on agy 1.5.28: the hook fired, images came back as text and the MCP tools ran. Two fixes from that run are not yet confirmed live: an empty object read as deny, and a `SessionStart` reply that panicked. Unconfirmed until #274 lands and CHE-800 reruns it with both fixes. | unconfirmed |
+| CLI | Install the agy plugin from the `agy-plugin` folder, as its [README](../agy-plugin/README.md) sets out (PR #274 landed it on main). The plugin ran live on agy 1.5.28: the hook fired, images came back as text and the MCP tools ran. An agent retest on agy 1.5.30, in a throwaway config folder through `agy acp`, confirmed the two fixes from that run (a pass prints nothing instead of an empty object, and the `SessionStart` reply no longer panics); [agy-plugin/tests/SOURCE.md](../agy-plugin/tests/SOURCE.md) has the record. Unconfirmed until CHE-800, the maintainer's own run, passes. | unconfirmed |
 | Desktop app | The same plugin in the Antigravity desktop app. Whether a thin PATH breaks a bare `npx` there is unproven. | unconfirmed |
+| Antigravity IDE | Google's hooks page lists only workspace and global `hooks.json` for the standalone IDE, no plugin-level hooks (CHE-878), so the read hook is unverified there until a live run shows it fires. The MCP tools do not depend on the hook. | unconfirmed |
 | T3 Code | Works today through the MCP server, as the [README](../README.md) "MCP server" section sets out. For the plugin: T3 gives Antigravity its own home at `~/.t3/userdata/providers/antigravity/<id>/config/`. Bridge `~/.gemini/config/plugins` in through `plugins.json` there, or install into the provider's own `config/plugins/` directory. Whether plugin hooks load in ACP mode is unknown. | MCP server: confirmed. Plugin: unconfirmed |
 
 ## T3 Code
