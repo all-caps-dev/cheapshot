@@ -31,6 +31,13 @@ final class ParityRedactedFlagTests: XCTestCase {
         }
     }
 
+    func testARedactCommandEnvelopeNeedsNoFlag() throws {
+        let redact = #"{"command":"redact","results":[]}"# + "\n"
+        let (a, b) = try strip(redact)
+        XCTAssertEqual(b, redact)
+        XCTAssertEqual(a, old)
+    }
+
     func testAnEnvelopeWithoutResultsNeedsNoFlag() throws {
         let (a, b) = try strip(#"{"text":"hi"}"#)
         XCTAssertEqual(b, #"{"text":"hi"}"#)

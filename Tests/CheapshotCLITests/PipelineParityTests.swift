@@ -197,7 +197,9 @@ final class PipelineParityTests: XCTestCase {
                                     file: StaticString, line: UInt) throws -> (String, String) {
         guard var root = try? JSONSerialization.jsonObject(with: Data(after.utf8)) as? [String: Any] else { return (before, after) }
         guard let flag = root["redacted"] else {
-            if root["results"] != nil { XCTFail("no redacted flag for \(args)", file: file, line: line) }
+            // A read envelope is CLI.payload's: `results` and no `command` (`redact --json` has both
+            // and never carries the flag).
+            if root["results"] != nil, root["command"] == nil { XCTFail("no redacted flag for \(args)", file: file, line: line) }
             return (before, after)
         }
         // JSONSerialization bridges 0, 1 and 1.0 to NSNumber, which `is Bool` and `as? Bool`
