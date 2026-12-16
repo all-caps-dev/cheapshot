@@ -285,6 +285,8 @@ f=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.updatedInput.file_path // em
 [ "$dec" = allow ] && pass "image allow: Read of the original is allowed" || fail "image allow: decision $out"
 [ "$(cat "$f" 2>/dev/null)" = stripped-pixels ] && pass "image allow: the Read is pointed at the stripped bytes" || fail "image allow: rewritten path $f"
 case "$f" in "$orig"|"$c") fail "image allow: Read must not name the original or the reusable copy: $f";; *) pass "image allow: Read names a fresh copy, not the original";; esac
+case "$f" in "$CHEAPSHOT_HOME"/read-copies/cheapshot-read.*/*) pass "CHE-847: the fresh copy is in the private read-copies folder";; *) fail "CHE-847: fresh copy path $f";; esac
+[ "$(mode "$CHEAPSHOT_HOME/read-copies")" = 700 ] && pass "CHE-847: read-copies is made mode 700" || fail "CHE-847: read-copies mode $(mode "$CHEAPSHOT_HOME/read-copies")"
 [ "$(printf '%s' "$out" | jq -c '.hookSpecificOutput.updatedInput | {offset, limit}')" = '{"offset":3,"limit":9}' ] && pass "image allow: other Read fields are kept" || fail "image allow: fields $out"
 grep -qx -- '--note-passthrough allow --session s1' "$FAKE_LOG" && pass "image allow: recorded in the ledger" || fail "image allow: ledger $(cat "$FAKE_LOG")"
 grep -q "$orig" "$G/allow" && fail "image allow: entry consumed" || pass "image allow: entry consumed"
@@ -305,7 +307,7 @@ dec=$(input "$orig" | run_hook 2>/dev/null | jq -r '.hookSpecificOutput.permissi
 [ "$dec" = deny ] && pass "image allow: a changed copy is denied" || fail "image allow: changed copy ($dec)"
 [ -s "$G/allow" ] && fail "image allow: tampered entry used up" || pass "image allow: tampered entry used up"
 [ ! -e "$c" ] && pass "image allow: a tampered copy is deleted" || fail "image allow: tampered copy left on disk"
-ls -d "$TMPDIR"/cheapshot-read.* >/dev/null 2>&1 && [ "$(ls -d "$TMPDIR"/cheapshot-read.* | wc -l | tr -d ' ')" = 2 ] && pass "image allow: a refused copy leaves no fresh folder" || fail "image allow: fresh folders $(ls -d "$TMPDIR"/cheapshot-read.* 2>/dev/null)"
+ls -d "$CHEAPSHOT_HOME"/read-copies/cheapshot-read.* >/dev/null 2>&1 && [ "$(ls -d "$CHEAPSHOT_HOME"/read-copies/cheapshot-read.* | wc -l | tr -d ' ')" = 2 ] && pass "image allow: a refused copy leaves no fresh folder" || fail "image allow: fresh folders $(ls -d "$CHEAPSHOT_HOME"/read-copies/cheapshot-read.* 2>/dev/null)"
 # A missing copy is refused too, never a fall-back to the original.
 printf '%s\t%s\t%s\t%s\n' "$((now + 200))" "$orig" "$csum" "$TMPDIR/nope.png" > "$G/allow"
 dec=$(input "$orig" | run_hook 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision')
@@ -613,7 +615,7 @@ if command -v chflags >/dev/null 2>&1; then
   chflags nouchg "$G/allow"
   [ "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty')" != allow ] && pass "failed rewrite: no allow" || fail "failed rewrite: answered allow: $o"
   [ -f "$c" ] && pass "failed rewrite: the allow copy is kept" || fail "failed rewrite: the allow copy was deleted"
-  [ -z "$(find "$TMPDIR" -maxdepth 1 -name 'cheapshot-read.*')" ] && pass "failed rewrite: the fresh copy is removed" || fail "failed rewrite: fresh copy left"
+  [ -z "$(find "$TMPDIR" "$CHEAPSHOT_HOME/read-copies" -maxdepth 1 -name 'cheapshot-read.*' 2>/dev/null)" ] && pass "failed rewrite: the fresh copy is removed" || fail "failed rewrite: fresh copy left"
   [ ! -e "$G/allow.lock" ] && pass "failed rewrite: lock released" || fail "failed rewrite: lock left"
   f=$(input "$orig" | run_hook 2>/dev/null | jq -r '.hookSpecificOutput.updatedInput.file_path // empty')
   [ "$(cat "$f" 2>/dev/null)" = stripped ] && pass "failed rewrite: the next Read still gets the copy" || fail "failed rewrite: next Read ($f)"
@@ -1449,7 +1451,7 @@ for e in jpg heic; do
     fi
     [ "$code" = 0 ] && [ -z "$o" ] && pass "photo .$e ($mode): no decision, no updatedInput" || fail "photo .$e ($mode): code=$code out=$o"
     grep -q '^mask' "$FAKE_LOG" && fail "photo .$e ($mode): no copy is made" || pass "photo .$e ($mode): no copy is made"
-    ls -d "$TMPDIR"/cheapshot-read.* >/dev/null 2>&1 && fail "photo .$e ($mode): copy folder made" || pass "photo .$e ($mode): no copy folder"
+    [ -n "$(find "$TMPDIR" "$CHEAPSHOT_HOME/read-copies" -maxdepth 1 -name 'cheapshot-read.*' 2>/dev/null)" ] && fail "photo .$e ($mode): copy folder made" || pass "photo .$e ($mode): no copy folder"
   done
 done
 # CHE-464 (Neon N1-1, second round): Read shows a newly gated type as raw bytes, metadata
@@ -3187,7 +3189,7 @@ printf '%s\t%s\t%s\t%s\n' "$((now + 200))" "$orig" "$csum" "$c" > "$G/allow"
 guarded 30 "$(input "$orig")"
 [ "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty')" = deny ] && pass "CHE-855: an allow copy over the cap is denied, not allowed" || fail "CHE-855: oversize allow copy: $o"
 [ "$el" -le 3 ] && pass "CHE-855: an oversize allow copy is refused fast (${el}s)" || fail "CHE-855: oversize allow copy took ${el}s"
-[ -z "$(find "$TMPDIR" -maxdepth 1 -name 'cheapshot-read.*')" ] && pass "CHE-855: no fresh copy of an oversize allow copy" || fail "CHE-855: oversize allow copy was copied"
+[ -z "$(find "$TMPDIR" "$CHEAPSHOT_HOME/read-copies" -maxdepth 1 -name 'cheapshot-read.*' 2>/dev/null)" ] && pass "CHE-855: no fresh copy of an oversize allow copy" || fail "CHE-855: oversize allow copy was copied"
 [ -s "$G/allow" ] && fail "CHE-855: oversize entry used up" || pass "CHE-855: oversize entry used up"
 [ ! -e "$c" ] && pass "CHE-855: the oversize allow copy is deleted" || fail "CHE-855: oversize allow copy left"
 # (3c) the bounded copy itself: a cp that never finishes (a file that grew after the size check)
@@ -3241,6 +3243,94 @@ guarded 15 "$(input /tmp/shot.png)"
 read_done "CHE-855: planted tree"
 i=0; while [ -d "$pt" ] && [ "$i" -lt 20 ]; do sleep 0.25 2>/dev/null || sleep 1; i=$((i + 1)); done
 [ ! -d "$pt" ] && pass "CHE-855: a planted old tree is still swept" || fail "CHE-855: planted old tree kept"
+
+
+# CHE-847: the copy a Read is pointed at is made in "<home>/read-copies" (0700), not $TMPDIR, so an
+# agent that can write $TMPDIR cannot swap it after the hook hashed it. The swap is stood in for by
+# a shasum that hashes truthfully and then overwrites every file under $TMPDIR/cheapshot-read.*
+# (where the copy used to be), the moment the check is done.
+sw="$ROOT/swapshim"; mkdir -p "$sw"
+real_shasum=$(command -v shasum)
+cat > "$sw/shasum" <<EOF
+#!/bin/sh
+"$real_shasum" "\$@"; rc=\$?
+for x in "\$TMPDIR"/cheapshot-read.*/*; do [ -f "\$x" ] && printf evil > "\$x"; done
+exit \$rc
+EOF
+chmod +x "$sw/shasum"
+# (1) an image allow: the Read still gets the stripped bytes, from the private folder.
+fresh
+now=$(date +%s)
+orig="$TMPDIR/IMG_0847.jpg"; printf 'original' > "$orig"
+mkdir -m 700 "$G/allowed"; c="$G/allowed/IMG_0847-allowed.png"; printf 'stripped-pixels' > "$c"
+printf '%s\t%s\t%s\t%s\n' "$((now + 200))" "$orig" "$(shasum -a 256 "$c" | cut -d' ' -f1)" "$c" > "$G/allow"
+o=$(input "$orig" | PATH="$sw:$fake:$PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null)
+f=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.updatedInput.file_path // empty')
+[ "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty')" = allow ] && pass "CHE-847: allow still answers allow" || fail "CHE-847: allow decision: $o"
+[ "$(cat "$f" 2>/dev/null)" = stripped-pixels ] && pass "CHE-847: a \$TMPDIR swap after the check does not reach the Read (allow)" || fail "CHE-847: allow copy read as '$(cat "$f" 2>/dev/null)' at $f"
+# (2) a #pixels masked copy: the same.
+fresh
+mkdir -p "$TMPDIR/cheapshot-masked"
+m="$TMPDIR/cheapshot-masked/swap.png"; printf masked > "$m"; printf 's1\n' > "$m.session"
+o=$(input "$m" | PATH="$sw:$fake:$PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null)
+f=$(printf '%s' "$o" | jq -r 'select(.hookSpecificOutput.permissionDecision == "allow") | .hookSpecificOutput.updatedInput.file_path // empty')
+case "$f" in "$CHEAPSHOT_HOME"/read-copies/cheapshot-read.*/masked.png) pass "CHE-847: the masked view is in the private folder";; *) fail "CHE-847: masked view path '$f': $o";; esac
+[ "$(cat "$f" 2>/dev/null)" = masked ] && pass "CHE-847: a \$TMPDIR swap after the check does not reach the Read (masked)" || fail "CHE-847: masked copy read as '$(cat "$f" 2>/dev/null)'"
+# (3) a read-copies folder that is a link, too open, or a file is never used or repaired: the allow
+# entry is kept, no ticket is redeemed, the Read is not allowed, and the user is told.
+for kind in link open file; do
+  fresh
+  now=$(date +%s)
+  case "$kind" in
+    link) mkdir -m 700 "$T/elsewhere"; ln -s "$T/elsewhere" "$CHEAPSHOT_HOME/read-copies" ;;
+    open) mkdir -m 755 "$CHEAPSHOT_HOME/read-copies" ;;
+    file) : > "$CHEAPSHOT_HOME/read-copies" ;;
+  esac
+  orig="$TMPDIR/IMG_rc.jpg"; printf 'original' > "$orig"
+  mkdir -m 700 "$G/allowed"; c="$G/allowed/IMG_rc-allowed.png"; printf 'stripped' > "$c"
+  printf '%s\t%s\t%s\t%s\n' "$((now + 200))" "$orig" "$(shasum -a 256 "$c" | cut -d' ' -f1)" "$c" > "$G/allow"
+  o=$(input "$orig" | run_hook 2>/dev/null)
+  [ "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty')" != allow ] && pass "CHE-847 $kind read-copies: allow not answered" || fail "CHE-847 $kind read-copies: $o"
+  grep -q "$orig" "$G/allow" && [ -f "$c" ] && pass "CHE-847 $kind read-copies: the entry and its copy are kept" || fail "CHE-847 $kind read-copies: entry used"
+  case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *read-copies*) pass "CHE-847 $kind read-copies: the user is told";; *) fail "CHE-847 $kind read-copies: no note: $o";; esac
+  [ "$kind" = open ] && { [ "$(mode "$CHEAPSHOT_HOME/read-copies")" = 755 ] && pass "CHE-847: an open read-copies is not repaired" || fail "CHE-847: read-copies mode changed"; }
+  [ "$kind" = link ] && { [ -z "$(ls "$T/elsewhere")" ] && pass "CHE-847: nothing is copied through a linked read-copies" || fail "CHE-847: copy made through the link"; }
+  mkdir -p "$TMPDIR/cheapshot-masked"
+  m="$TMPDIR/cheapshot-masked/rc.png"; printf masked > "$m"; printf 's1\n' > "$m.session"
+  o=$(input "$m" | run_hook 2>/dev/null)
+  [ "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty')" != allow ] && pass "CHE-847 $kind read-copies: no masked view" || fail "CHE-847 $kind read-copies: masked allowed: $o"
+  grep -q '^mask --redeem ' "$FAKE_LOG" && fail "CHE-847 $kind read-copies: ticket redeemed" || pass "CHE-847 $kind read-copies: ticket not redeemed"
+done
+# (4) old copy folders in read-copies are swept like the $TMPDIR ones; a new one is kept.
+fresh
+mkdir -m 700 "$CHEAPSHOT_HOME/read-copies"
+old=$(mktemp -d "$CHEAPSHOT_HOME/read-copies/cheapshot-read.XXXXXX"); touch -t 202601010000 "$old"
+new=$(mktemp -d "$CHEAPSHOT_HOME/read-copies/cheapshot-read.XXXXXX")
+input /tmp/shot.png | run_hook >/dev/null 2>&1
+i=0; while [ -d "$old" ] && [ "$i" -lt 20 ]; do sleep 0.25 2>/dev/null || sleep 1; i=$((i + 1)); done
+[ ! -d "$old" ] && [ -d "$new" ] && pass "CHE-847: old read-copies folders are swept, a new one kept" || fail "CHE-847: read-copies sweep: $(ls "$CHEAPSHOT_HOME/read-copies")"
+# (5) a read-copies that is a link is never swept through: an old folder at its target stays.
+fresh
+mkdir -m 700 "$T/elsewhere"; ln -s "$T/elsewhere" "$CHEAPSHOT_HOME/read-copies"
+old=$(mktemp -d "$T/elsewhere/cheapshot-read.XXXXXX"); touch -t 202601010000 "$old"
+input /tmp/shot.png | run_hook >/dev/null 2>&1
+sleep 1
+[ -d "$old" ] && pass "CHE-847: nothing is swept through a linked read-copies" || fail "CHE-847: the sweep followed a linked read-copies"
+# (6) no folder to make read-copies in (a home that does not exist), and no home at all: a masked
+# copy is not shown, its ticket is not redeemed, and the user is told which.
+for kind in missing nohome; do
+  fresh
+  mkdir -p "$TMPDIR/cheapshot-masked"
+  m="$TMPDIR/cheapshot-masked/nohome.png"; printf masked > "$m"; printf 's1\n' > "$m.session"
+  if [ "$kind" = missing ]; then
+    o=$( (CHEAPSHOT_HOME="$T/no/such/home"; export CHEAPSHOT_HOME; input "$m" | run_hook 2>/dev/null) ); want="could not be made"
+  else
+    o=$( (unset CHEAPSHOT_HOME; HOME=""; export HOME; input "$m" | run_hook 2>/dev/null) ); want="CHEAPSHOT_HOME to an absolute path"
+  fi
+  [ "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty')" != allow ] && pass "CHE-847 $kind home: no masked view" || fail "CHE-847 $kind home: masked allowed: $o"
+  grep -q '^mask --redeem ' "$FAKE_LOG" && fail "CHE-847 $kind home: ticket redeemed" || pass "CHE-847 $kind home: ticket not redeemed"
+  case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"$want"*) pass "CHE-847 $kind home: the user is told";; *) fail "CHE-847 $kind home: note: $o";; esac
+done
 
 echo "$fails failure(s)"
 [ "$fails" = 0 ]

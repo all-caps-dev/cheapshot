@@ -157,9 +157,11 @@ not a hostile agent.
   file (below), never under `$TMPDIR`. It must be a 0700 directory owned by the user (`allow`
   refuses anything else, symlinks included) and each copy is 0600. Any hook deletes an allow
   copy as soon as its entry is used or expires, whatever `$TMPDIR` that hook runs with, but only
-  a regular file directly in that folder (PR #327), and every hook run removes its own
-  `cheapshot-read.*` copies once they are over 2 minutes old (the Read happens straight after
-  the hook).
+  a regular file directly in that folder (PR #327). The fresh copy a Read is pointed at is made
+  in `<home>/read-copies` (CHE-847), which the hook makes with mode 700 and uses only while it is
+  a plain 0700 folder owned by the user; anything else and no allow entry or masked copy is
+  used. Every hook run removes `cheapshot-read.*` copies there and in `$TMPDIR` once they are
+  over 2 minutes old (the Read happens straight after the hook).
 - `allow` of a PDF still passes the file itself, including its document metadata and any EXIF
   inside embedded photos.
 - An older cheapshot binary writes a plain allow line for images. This hook refuses a plain

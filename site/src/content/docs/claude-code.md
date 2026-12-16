@@ -390,6 +390,10 @@ Read the original for redacted text in that case.
 **What it does not protect against.** A peer or scheduled prompt can trigger the keyword too. A process running
 as your user with write access can forge ticket files or replace a checked
 copy before Read opens it. These checks do not isolate an unsandboxed shell.
+A sandboxed agent that can write `$TMPDIR` can still swap a masked copy in
+`$TMPDIR/cheapshot-masked` around the moment the ticket is redeemed (tracked
+in CHE-916); the copy the Read is shown is made in the private `read-copies`
+folder, so it cannot be swapped after the check.
 
 ## The grants file
 
@@ -433,8 +437,17 @@ stripped copy (pixels only, no location, camera or date metadata) and the entry
 carries that copy's hash. The hook copies the stripped file to a fresh private
 folder, hashes that copy, and when the hash matches it answers `allow` with
 `updatedInput` pointing the Read at the copy, so a copy swapped before the
-check is refused. A same-uid agent can still swap the checked copy between the
-check and the Read. The entry is consumed. `allow` keeps the stripped
+check is refused. That fresh copy is made in `read-copies` in the cheapshot
+folder (`$CHEAPSHOT_HOME/read-copies`, else
+`~/Library/Application Support/cheapshot/read-copies`), not `$TMPDIR`, so an
+agent whose sandbox cannot write the cheapshot folder cannot swap it between the
+check and the Read either. The hook makes `read-copies` with mode 700 and uses it
+only while it is a plain folder you own with mode 700; anything else and no
+allow entry or masked copy is used (the entry is kept) and you are told how to
+fix it. Copies there are removed by the next image Read once they are two
+minutes old; unlike `$TMPDIR`, that folder is not cleared at restart and may be
+backed up. A `Read` deny rule that covers the cheapshot folder blocks these
+copies too: set `CHEAPSHOT_HOME` to an absolute path outside it. The entry is consumed. `allow` keeps the stripped
 copy in `grants/allowed`, next to the grants file, so whichever hook uses or
 expires the entry deletes the copy, whatever its `$TMPDIR`.
 
