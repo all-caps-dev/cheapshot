@@ -1631,6 +1631,7 @@ savings() {
       "saved ~\($n) (\($pct))" end) + "  ~\($txt|commas) vs ~\($img|commas) tokens"'
 }
 qpath=$(qp)
+say=""
 user_ok="Done: read as text."
 user_line="cheapshot: $user_ok $it image tokens -> $tt text tokens. To show the agent the pixels, run in a terminal: cheapshot allow $qpath"
 # The result shape picks the checks above, but mask refuses any .pdf name (Runner.swift checks the
@@ -1648,8 +1649,19 @@ elif ! prompt_image_path; then
   model_line="cheapshot: $it image tokens -> $tt text tokens. If you need the pixels for layout, ask the user to approve it."
 elif selection=$(remember_image 2>/dev/null) && [ -n "$selection" ]; then
   model_line="cheapshot: $it image tokens -> $tt text tokens. If you need the layout, ask the user to type #pixels."
-  brief=$(savings 2>/dev/null) || brief="Read as text"
-  user_line="cheapshot: $brief. #pixels to show the agent $selection"
+  if brief=$(savings 2>/dev/null) && [ -n "$brief" ]; then
+    user_line="cheapshot: $brief. #pixels to show the agent $selection"
+    # CHE-905: some hosts (the Claude Desktop Code tab) fold the hook's systemMessage into a
+    # collapsed row, so the person never sees the savings. The model is asked (after the flag
+    # block below) to put this line near the end of its reply, above any closing line the user's
+    # own rules require (Ryan, 2026-12-15: "Savings line just above Next:"). Only this line is quoted: the stale-grant
+    # tail below names `cheapshot allow`, which stays out of the model's copy (Fleet #290 item 3).
+    # The copy says "the image", never the queue's file names: those stay with the person
+    # (pixels-batch.pl), and a name is text an attacker can choose (PR #354 review).
+    say="cheapshot: $brief. #pixels to show the agent the image"
+  else
+    user_line="cheapshot: Read as text. #pixels to show the agent $selection"
+  fi
   if [ "${stale:-0}" = 1 ]; then
     user_line="$user_line. For the original, run in a terminal: cheapshot allow $qpath"
   fi
@@ -1678,7 +1690,11 @@ if [ -n "$flag" ]; then
   # success (PR #179 review); the flag follows it.
   user_line=${user_line#"cheapshot: $user_ok "}
   user_line="cheapshot: Read as text, with gaps: $flag ${user_line#cheapshot: }"
+  # A flagged read is quoted with its gap warning too, so a host that folds the systemMessage
+  # never shows a partial read as a clean success (pre-push review).
+  [ -n "$say" ] && say="cheapshot: Read as text, with gaps: $flag ${say#cheapshot: }"
 fi
+[ -n "$say" ] && model_line="$model_line Near the end of your reply to the user, above any closing line their own rules require, put this line, word for word: $say"
 printf '%s\n' "$user_line" >&2
 # CHE-394: this deny carries the redacted text, and it fails closed like deny() and ask(). The
 # text goes to jq on stdin (-R -s reads it as one raw string), never as an argument: a big PDF's
