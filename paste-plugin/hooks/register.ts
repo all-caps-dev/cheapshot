@@ -4,7 +4,7 @@
 
 import type { Register } from 'claude-code'
 
-import { attachmentLines, createHandler, hasNoBox, heldBack, isPersonOrigin, notSentText, warmIfStale } from './core'
+import { attachmentShapedCount, createHandler, hasNoBox, heldBack, heldWords, isPersonOrigin, notSentNotice, warmIfStale } from './core'
 
 export const register: Register = on => {
   // Warm macOS Vision at session start so the first paste does not hit the
@@ -63,20 +63,22 @@ export const register: Register = on => {
     // next(e) replays the earlier answer if the hook had already called it.
   ).catch(($, e, next) => {
     const images = (e.attachments ?? []).filter(a => a.type === 'image')
-    // Any attachment or T3 attachment line is held back too: level 04 withholds documents,
-    // audio and path-only files, so a crash must not send them.
+    // Any attachment or line shaped like a T3 attachment line (parsed or not: a split or
+    // unparseable one counts too) is held back: level 04 withholds documents, audio and
+    // path-only files, so a crash must not send them.
     // T3 lists each pasted image twice (attachment and path line): count the larger, as core does.
-    const media = Math.max((e.attachments ?? []).length, attachmentLines(e.text).length)
+    const media = Math.max((e.attachments ?? []).length, attachmentShapedCount(e.text))
     if (next.called || media === 0) return next(e)
     // Nothing below may throw: this is the last word on the prompt, and it must hold it back.
     try { $.ui.status(undefined) } catch { /* no status surface */ }
     const why = 'the cheapshot-paste hook failed'
     // No box to restore the prompt into (T3, an SDK host): resubmit the typed
-    // text with a visible not-sent line, from a timer as in the handler.
+    // words only (heldWords: no attachment line, no path, no captured-window data)
+    // with a visible not-sent line, from a timer as in the handler.
     // Not for a slash command or hidden prompt: its text is not a prompt to resend.
     if (hasNoBox(e) && e.command === undefined && e.isMeta !== true) {
       try {
-        const text = notSentText(e.text, Math.max(images.length, media), why)
+        const text = [heldWords(e.text), notSentNotice(Math.max(images.length, media), why)].filter(t => t !== '').join('\n\n')
         $.clock.after(0, () => {
           // asUser only for the person's own prompt; a peer's or a notice's stays theirs.
           void $.prompt.submit({ text, ...(isPersonOrigin(e) ? { asUser: true as const } : {}) }).catch(() => undefined)

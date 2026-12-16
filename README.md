@@ -73,6 +73,8 @@ Custom rules and presets: see the [redaction docs](https://all-caps-dev.github.i
 > - `#pixels raw` sends nothing on its own. Raw pixels go out only after the person runs `cheapshot allow` in a terminal.
 > - With tickets, nothing goes out unless `#pixels` was typed or a person ran `cheapshot mask` in a terminal.
 
+These guarantees are for the `cheapshot` plugin's Read hook. The separate `cheapshot-paste` plugin (below) uses `#pixels` differently: typed in a prompt that carries a pasted image, it sends that raw paste, unmasked, for that one prompt.
+
 ## Install with an agent
 
 Paste this into Claude Code, T3 Code or another coding agent. Read the steps it follows first: [install/AGENT-INSTALL.md](install/AGENT-INSTALL.md).
@@ -91,7 +93,7 @@ claude plugin install cheapshot@all-caps-dev
 
 The plugin also works in the Code tab of the Claude desktop app, with no separate install.
 
-A second plugin in the same marketplace, `cheapshot-paste`, sends screenshots you paste into a prompt as redacted text instead of pixels: `claude plugin install cheapshot-paste@all-caps-dev`. See [paste-plugin/README.md](paste-plugin/README.md).
+A second plugin in the same marketplace, `cheapshot-paste`, sends screenshots you paste into a prompt as redacted text instead of pixels: `claude plugin install cheapshot-paste@all-caps-dev`. Its `#pixels` sends the raw paste for that one prompt, not a masked copy. See [paste-plugin/README.md](paste-plugin/README.md).
 
 ## T3 Code
 
