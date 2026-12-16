@@ -1467,7 +1467,9 @@ extension Redactor {
     /// Whether `text` shows none of the runs `redacted` hid from `source`: each stretch that
     /// ``maskedStretches(_:_:)`` finds, masks and RTF syntax taken out, split at white space.
     /// A run counts where `text` shows it whole, or inside a longer run when it has four or
-    /// more scalars (a shorter one, `1` or `:`, stands inside too many words to tell).
+    /// more scalars (a shorter one, `1` or `:`, stands inside too many words to tell), and so
+    /// does a piece of it of four or more scalars. This asks whether `text` shows the run
+    /// anywhere, not where: stricter than position, so it fails back to main's reading.
     static func showsNoHiddenRun(_ text: String, source: String, redacted: String) -> Bool {
         func runs(_ t: String) -> [Substring] {
             t.replacingOccurrences(of: maskPattern, with: " ", options: .regularExpression)
@@ -1481,9 +1483,14 @@ extension Redactor {
         guard !hidden.isEmpty else { return true }
         let shown = runs(text)
         let shownSet = Set(shown)
-        return hidden.allSatisfy { run in
+        let hidesWhole = hidden.allSatisfy { run in
             !shownSet.contains(run) && (run.unicodeScalars.count < 4 || !shown.contains { $0.contains(run) })
         }
+        // A piece of a hidden run shown beside a mask over the rest (`[SECRET]123` where main hid
+        // `secretABC123`) counts too, when it has four or more scalars outside masks (Claude bot
+        // second review of #365).
+        return hidesWhole && !runs(text.replacingOccurrences(of: maskPattern, with: " ", options: .regularExpression))
+            .contains { piece in piece.unicodeScalars.count >= 4 && hidden.contains { $0.contains(piece) } }
     }
 
     /// Whether every run between white space in `texts`, masks and RTF syntax taken out, is one `before` shows

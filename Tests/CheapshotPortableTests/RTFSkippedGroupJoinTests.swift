@@ -231,9 +231,9 @@ final class RTFSkippedGroupJoinTests: XCTestCase {
         XCTAssertNil(MarkupDecode.rtfKeepingSyntax("abc", sourcePass: "abc"))
     }
 
-    /// A run main hid is not shown again where main shows it elsewhere: the set checks pass
-    /// it, the positional one does not (Claude bot review of #365).
-    func testShowsNoHiddenRunIsPositional() {
+    /// A run main hid is not shown again, even where main shows it elsewhere: the set checks
+    /// pass it, this one does not (Claude bot reviews of #365). It asks whether, not where.
+    func testShowsNoHiddenRunRejectsWhatMainHid() {
         let v = Self.value
         let source = "{\\rtf1 password:{\\footer \(v)} note \(v)}"
         let main = "{\\rtf1 password:{\\footer [SECRET]} note \(v)}"
@@ -243,6 +243,11 @@ final class RTFSkippedGroupJoinTests: XCTestCase {
         // Main's own output, or one that masks it too, passes.
         XCTAssertTrue(Redactor.showsNoHiddenRun("{\\rtf1 password: [SECRET] note [SECRET]}", source: source, redacted: main))
         XCTAssertTrue(Redactor.showsNoHiddenRun("anything", source: source, redacted: source))
+        // A piece of a hidden run beside a mask over the rest is rejected too.
+        let partSource = "{\\rtf1 password: secretABC123 note 1234}"
+        let partMain = "{\\rtf1 password: [SECRET] note 1234}"
+        XCTAssertFalse(Redactor.showsNoHiddenRun("{\\rtf1 password: [SECRET]C123 note 1234}", source: partSource, redacted: partMain))
+        XCTAssertTrue(Redactor.showsNoHiddenRun(partMain, source: partSource, redacted: partMain))
         // A short hidden run inside a longer word is not a match.
         XCTAssertTrue(Redactor.showsNoHiddenRun("pin 1234", source: "pin 12", redacted: "pin [PIN]"))
     }
