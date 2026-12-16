@@ -1,0 +1,109 @@
+---
+title: T3 Code with Claude
+description: Use the cheapshot plugin in T3 Code's Claude threads, what happens to attached images, and how to type #pixels there.
+---
+
+[T3 Code](https://github.com/pingdotgg/t3code) uses the Claude Code installed
+on your Mac, along with your login, skills, and plugins ([T3
+docs](https://github.com/pingdotgg/t3code/blob/4486ca2462680419078d820f6ca87bab9561d630/docs/user/providers-claude.md)).
+Once you install cheapshot and the plugin for Claude Code, they work in T3
+Code's Claude threads too.
+
+## Set up
+
+1. Install Claude Code, cheapshot, and the plugin. Follow the **Terminal** tab
+   on the [install page](/cheapshot/install/). Already have them in Terminal or
+   the desktop app? Skip to step 2, because T3 Code shares the same install.
+2. Check your Claude provider. In T3 Code, open **Settings → Providers** and
+   make sure Claude Code is set up and signed in.
+3. Start a new thread and pick a Claude model.
+
+If a thread was already open, open the command palette (**Command-K**) and run
+**Restart agent session**. Your next message then has the plugin.
+
+If T3 Code runs your threads on another computer, that machine must be a Mac
+with cheapshot and the plugin installed. Use file paths on that Mac.
+
+## Read a screenshot
+
+Type the image path in your message:
+
+```text
+Read /Users/you/Desktop/shot.png
+```
+
+Claude gets the words, with secrets replaced by labels. A notice in the thread
+shows what it saved:
+
+```text wrap
+PreToolUse:Read says: cheapshot: saved ~2.2k (94%)  ~142 vs ~2,349 tokens. #pixels to show the agent the image
+```
+
+After several images, the end of the line names the two newest and counts
+the rest, such as `#pixels to show the agent shot.png, a.png +2`.
+
+## Attached images
+
+:::caution
+An image you paste, drag, or attach in T3 Code can go to Claude as pixels, with
+nothing covered. cheapshot never gets a chance to read it first.
+:::
+
+T3 Code sends the attached image directly (unless it is too large for the
+message) and adds a line saying where it saved the file. The plugin only runs
+when Claude opens a file with its Read tool. By then, the picture has already
+been sent.
+
+Don't paste, drag, or attach a screenshot in T3 Code. Save it as a file and
+type its path instead.
+
+## Show Claude the picture
+
+Some questions are about layout or colour, where words are not enough. After
+Claude reads the image:
+
+1. Type `#pixels` and nothing else.
+2. Press **Escape** if a list of pull requests opens. T3 Code uses `#` for pull
+   requests, so pressing Return while that list is open can put one in your
+   message.
+3. Press **Return** to send.
+
+Claude gets a copy with secrets covered. You can also name a specific file,
+such as `#pixels /Users/you/Desktop/shot.png`. See [Masked
+images](/cheapshot/claude-code/#masked-images) for the rest, including what a
+masked copy can miss.
+
+Typing `#pixels` in the same message as an attached image does not hide it. The
+original image still goes with that message.
+
+## A second Claude account
+
+A Claude provider in T3 Code can have its own **CLAUDE_CONFIG_DIR path**. Plugins
+belong to one config folder, so install cheapshot in that one too. Put your
+folder in place of `~/.claude-work`:
+
+```bash
+CLAUDE_CONFIG_DIR=~/.claude-work claude plugin marketplace add all-caps-dev/cheapshot
+```
+
+```bash
+CLAUDE_CONFIG_DIR=~/.claude-work claude plugin install cheapshot@all-caps-dev
+```
+
+## Other models in T3 Code
+
+The plugin works only in Claude threads. For other providers in T3 Code, such
+as Codex, add the [MCP server](/cheapshot/mcp/). `#pixels` is not available
+there.
+
+## Sources
+
+Checked on 2026-12-15 against T3 Code at commit `4486ca2`:
+
+- [Claude provider](https://github.com/pingdotgg/t3code/blob/4486ca2462680419078d820f6ca87bab9561d630/docs/user/providers-claude.md):
+  setup, plugins and the config folder.
+- [Composer](https://github.com/pingdotgg/t3code/blob/4486ca2462680419078d820f6ca87bab9561d630/docs/user/composer.md):
+  attachments, the `#` list and Restart agent session.
+- [Claude adapter](https://github.com/pingdotgg/t3code/blob/4486ca2462680419078d820f6ca87bab9561d630/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts)
+  and [attachment line](https://github.com/pingdotgg/t3code/blob/4486ca2462680419078d820f6ca87bab9561d630/packages/provider-core/src/server/attachmentPrompt.ts):
+  how an attached image is sent.

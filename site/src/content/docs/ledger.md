@@ -5,7 +5,9 @@ description: Where the ledger lives, the shape of one line, and how to total, ex
 
 Every image, PDF, video and `cheapshot redact` run appends one JSON line to a
 ledger file, so the savings add up across every screenshot, PDF and recording
-you ever read. `--text` runs and `cheapshot mask` add none.
+you ever read. A `--text` run adds one only with
+[`--cost-of`](#text-with-a-known-source---cost-of), and a `cheapshot mask` you
+run in a terminal adds none.
 
 ## Where it lives
 
@@ -75,8 +77,9 @@ sends pixels, so it saves nothing.
   masked images  2  (pixels sent, not in saved)
 ```
 
-The hook writes a pass-through line with `--note-passthrough`, which is
-plumbing for hooks and not in `--help`:
+The `masked` line is written by `cheapshot mask --redeem`, when the hook uses up a
+ticket. The hook writes every other pass-through line with `--note-passthrough`,
+which is plumbing for hooks and not in `--help`:
 
 ```bash
 cheapshot --note-passthrough <reason> [--via <how>] [--session <id>]

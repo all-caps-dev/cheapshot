@@ -75,7 +75,8 @@ Read the lane before you trust a box.
 
 A password-protected PDF is an error. Cheapshot does not prompt for a password
 and does not read a partial document: the file fails, its `--json` entry carries
-`"error"`, and the run exits 1.
+`"error"`, and the run exits 1. So does a PDF with no pages, and a `--pages` range
+the document does not have.
 
 ## Redaction and the ledger
 

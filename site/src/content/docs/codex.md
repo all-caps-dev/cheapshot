@@ -15,8 +15,8 @@ anything that arrives as an attachment is pixels by the time it reaches the
 model.
 
 - A screenshot pasted into the chat. Codex sends it as an image before any tool
-  runs, so give it a path instead, or run `cheapshot --clipboard --clipboard-out`
-  and paste the redacted text.
+  runs, so give it a path instead. Or run `cheapshot --clipboard` and paste the
+  text it prints.
 - `codex -i` (the `--image` flag), which attaches an image to a prompt the same
   way.
 - Drag and drop into the ChatGPT desktop app, or an image attached in the IDE
@@ -123,7 +123,7 @@ redaction limits and the Claude Code keyword. The Codex setup here is text-only.
 
 ## Approval
 
-All three tools are marked read-only (`readOnlyHint`) in cheapshot-mcp 0.1.6;
+All three tools are marked read-only (`readOnlyHint`) since cheapshot-mcp 0.1.6;
 `cheapshot_ocr` and `cheapshot_video` still append a line to the
 [ledger](/cheapshot/ledger/) when they run. In Codex's default `auto` approval
 mode a tool with `readOnlyHint` needs no approval, so there is no approval

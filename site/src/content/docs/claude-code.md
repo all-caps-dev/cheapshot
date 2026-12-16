@@ -1,34 +1,204 @@
 ---
 title: Claude Code
-description: Install the plugin, what the Read hook does, the allow escape hatch, and the injection note.
+description: How the plugin reads screenshots for you, how to show Claude a picture with #pixels, and what the Read hook does.
 ---
 
-The cheapshot plugin makes Claude Code read the words in a screenshot or PDF
-instead of the pixels. It is a hook, a skill, and an MCP server in one install.
+With the cheapshot plugin, Claude Code reads the words in a screenshot or PDF
+instead of the pixels, with secrets covered first. It works the same in the
+Claude desktop app's **Code** tab, in the terminal, and in
+[T3 Code](/cheapshot/t3-code/).
 
 ## Install
 
-The binary first, because the plugin does not ship it:
+Follow the [install page](/cheapshot/install/) for step-by-step setup in the
+desktop app or the terminal.
+
+Already have Homebrew and the `claude` command? Run these three commands in
+Terminal:
 
 ```bash
 brew install all-caps-dev/tap/cheapshot
 ```
 
-Then the plugin, from a terminal:
-
 ```bash
 claude plugin marketplace add all-caps-dev/cheapshot
+```
+
+```bash
 claude plugin install cheapshot@all-caps-dev
 ```
 
-Inside a session the same two steps are `/plugin marketplace add all-caps-dev/cheapshot`
-and `/plugin install cheapshot@all-caps-dev`. The part after `@` is the marketplace
-name, `all-caps-dev`, not the repository name.
+The part after `@` is the marketplace name (`all-caps-dev`), not the repository
+name. One install adds the plugin's hook, skill, and MCP server.
+
+## Read a screenshot
+
+Give Claude the file path:
+
+```text
+Read /Users/you/Desktop/shot.png
+```
+
+Claude gets the words, not the picture. When Claude opens the file with Read,
+the plugin also shows a savings line:
+
+```text wrap
+cheapshot: saved ~2.2k (94%)  ~142 vs ~2,349 tokens. #pixels to show the agent the image
+```
+
+The desktop app folds this line into a collapsed **used plugin cheapshot**
+row, so Claude also repeats it near the end of its reply, above any closing
+line your own rules ask for. Current limit: when Claude calls the plugin's
+`cheapshot_ocr` tool instead of Read, the line shows only once the plugin picks
+up the next cheapshot-mcp release. Either way the text is still redacted, and
+the `cheapshot_ledger` tool reports the running total (ask Claude "How many
+tokens has cheapshot saved?").
+
+When more than one image is waiting, the end of that line names the two newest
+and counts the rest. For example, `#pixels to show the agent shot.png, a.png +2` means four
+images are waiting. Long names are cut to 40 characters.
+
+A photo with no words goes to Claude as a normal image, because there is
+nothing to read or cover.
+
+## Masked images
+
+When Claude needs to see the layout or colours, send this by itself:
+
+```text
+#pixels
+```
+
+Claude gets a copy of the image with secrets covered. Send `#pixels` within
+five minutes of the Read (each image has its own five-minute window). You need
+plugin 0.2.0 and cheapshot 0.7.1 or later.
+
+- **Several images.** One `#pixels` shows up to four images, newest first. It
+  lists their names and says how many are left. Send `#pixels` again for the
+  next four. For example, after six screenshots, the first `#pixels` shows the
+  newest four (with two left) and a second `#pixels` shows those two.
+- **A new message starts over.** Any other prompt clears the list.
+- **A specific image.** Name it, as in `#pixels shot.png`. You can name up to
+  four PNG, JPEG, WebP, or GIF files.
+- **If it did not work.** Send `#pixels` again within the same five minutes.
+  Images that failed stay on the list. You can also ask Claude to Read the
+  original for the text.
+- **The original.** `#pixels raw` uses only the newest image. It makes a masked
+  copy and shows you how to approve the original in a terminal.
+
+> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret cheapshot can read in the image is covered with a black box before the model sees it.
+>
+> What can still show:
+> 1. Text Vision didn't read: tiny, blurry, rotated or low-contrast text, or handwriting.
+> 2. Secrets that aren't text: QR codes, barcodes, a face or a signature.
+> 3. Text the redaction rules don't treat as a secret: a password with no recognizable shape and no label next to it.
+>
+> What can't happen:
+> - The original image never goes out with `#pixels`; only the masked copy does.
+> - `#pixels raw` sends nothing on its own. Raw pixels go out only after the person runs `cheapshot allow` in a terminal.
+> - With tickets, nothing goes out unless `#pixels` was typed or a person ran `cheapshot mask` in a terminal.
+
+See [redaction limits](/cheapshot/redaction/#masked-images), including why an unsandboxed shell can forge a ticket.
+
+## Pasted images
+
+A screenshot pasted into the chat never reaches a hook
+([claude-code#16592](https://github.com/anthropics/claude-code/issues/16592)),
+so it goes to Claude as it is. Give the path instead. The menu bar app that will
+sit on this engine covers the paste case, and we're working on handling pasted
+images automatically in the plugin too.
+
+## The escape hatch
+
+To send Claude the original image, with nothing covered, run this in your own
+terminal:
+
+```bash
+cheapshot allow /absolute/path/shot.png
+```
+
+Then ask Claude to Read the file again within five minutes. It works once.
+[The grants file](#the-grants-file) has the details.
+
+## PDFs
+
+For a long PDF, tell Claude which pages you want.
+
+The hook passes the Read tool's `pages` argument through as `--pages`. A `.pdf`
+name over 20 pages with no `pages` argument is read as-is outside strict mode,
+with a hint to pass a range, so a whole manual is never dumped into context by
+accident. In strict mode the same read is denied, and the reason asks the agent
+for a `pages` range (see [Strict mode](#strict-mode)). An image name that links to a PDF over 20
+pages is denied in every mode: the hook does not offer the page-range ask there,
+and passing the Read would send the whole target to the agent, so the message
+points at `cheapshot --all-rules --pages 1-5 <link>` in a terminal.
+
+## Turning it off
+
+For one session in the terminal (the warm-up stops too):
+
+```bash
+CHEAPSHOT_PASSTHROUGH=1 claude
+```
+
+For good:
+
+```bash
+claude plugin uninstall cheapshot@all-caps-dev
+```
+
+`CHEAPSHOT_NO_PIXELS=1` turns off only `#pixels`, and `CHEAPSHOT_NO_WARM=1` only
+the warm-up.
+
+## Status line
+
+The plugin ships a status line segment. Claude Code reads the status line command
+from your settings, not from the plugin, so copy the script somewhere stable and
+point at it:
+
+```bash
+cp "$(claude plugin list --json | jq -r '.[] | select(.id=="cheapshot@all-caps-dev") | .installPath')/scripts/cheapshot-statusline.sh" ~/.claude/cheapshot-statusline.sh
+```
+
+Without `jq`, the plain path is
+`~/.claude/plugins/cache/all-caps-dev/cheapshot/<version>/scripts/cheapshot-statusline.sh`,
+where `<version>` is the plugin version you have installed.
+
+Then in `~/.claude/settings.json`:
+
+```json
+{ "statusLine": { "type": "command", "command": "~/.claude/cheapshot-statusline.sh" } }
+```
+
+It prints `cheapshot: 41.2k saved`, the last seven days from the ledger. The number is
+[`saved_real`](/cheapshot/ledger/#how-the-run-was-asked-for---via), which leaves out text added
+beside a pasted image; an older binary without it gives `saved`. If you
+already have a status line command, append the segment to it:
+`your-script | tr -d '\n'; printf '  '; ~/.claude/cheapshot-statusline.sh`.
+
+The rest of this page is reference. You do not need it to use the plugin.
 
 ## What the hook does
 
-The plugin registers a `PreToolUse` hook on `Read`. It runs on a PDF and on
-every image type the hook knows: png, jpg, jpeg, jpe, webp, gif, heic, heif,
+The plugin registers a `PreToolUse` hook on `Read`. On a file it knows, the hook
+runs `cheapshot --json --stats` and denies the Read. The deny reason Claude gets
+is the redacted text plus one line:
+
+```text wrap
+cheapshot: 2349 image tokens -> 142 text tokens. If you need the layout, ask the user to type #pixels.
+```
+
+You see the estimate on stderr and in the hook's `systemMessage`. When the
+keyword is unavailable, your message has the shell-quoted terminal command that
+approves the image instead. Each run also adds a line to the
+[ledger](/cheapshot/ledger/). Some apps fold the `systemMessage` into a
+collapsed row (the Claude desktop app's Code tab), so when a `#pixels` hint
+applies, the deny reason also asks Claude to put the savings line, word for
+word, near the end of its reply, above any closing line your own rules require.
+
+### Which files it reads
+
+PDFs, and every image type the hook knows: png, jpg, jpeg, jpe, webp, gif, heic, heif,
 heics, hif, avif, jxl, jp2, j2k, jpf, jpx, j2c, heifs, avci, mpo, tif, tiff,
 bmp, ico, icns, psd, tga, exr, pbm, pgm, ppm, hdr, sgi, pict, qtif, dib, dds,
 ktx, ktx2, astc, atx, pvr, dcm, dicom, pfm, pct, pic, dng, cr2, cr3, crw, nef,
@@ -36,13 +206,9 @@ nrw, arw, orf, ori, rw2, raf, pef, srw, sr2, srf, 3fr, erf, mrw, dcr, mos, iiq,
 rwl, fff, dxo, nefx, axr and raw. It also runs on a name with no extension when
 the file starts with image magic bytes (PNG, JPEG, GIF, WebP, TIFF or
 HEIC/HEIF), which Claude Code would otherwise send as pixels. SVG is left out
-on purpose: Read shows it as XML text. On a match the hook runs
-`cheapshot --json --stats` on the file and denies the Read. The deny reason is
-the redacted text plus one line:
+on purpose: Read shows it as XML text.
 
-```text wrap
-cheapshot: 2349 image tokens -> 142 text tokens. If you need the layout, ask the user to type #pixels.
-```
+### When the `#pixels` hint shows
 
 The keyword hint requires a valid session marker, enabled masking and a
 PNG, JPEG (.jpg or .jpeg), WebP or GIF path. If a closing bracket in the
@@ -51,22 +217,7 @@ include the path with `#pixels`. PDFs, links to PDFs, other formats, paths
 containing `/../` or `://`, and sessions without keyword support keep the
 ordinary approval hint.
 
-You see the estimate on stderr and in the hook's `systemMessage`. Each run
-also adds a line to the [ledger](/cheapshot/ledger/). Some apps fold the
-`systemMessage` into a collapsed row (the Claude Desktop Code tab), so the
-hook also asks Claude to put the same line, word for word, near the end of its reply
-(above any closing line your own rules require).
-
-```text wrap
-cheapshot: saved ~2.2k (94%)  ~142 vs ~2,349 tokens. #pixels to show the agent the image
-```
-
-With several images queued, the hint names the two newest files and counts
-the rest. For example, `#pixels to show the agent shot.png, a.png +2` means
-four images are queued. Long names are shortened to 40 characters.
-
-When the keyword is unavailable, the message gives you the shell-quoted
-terminal command to approve the image instead.
+### When the pixels go through
 
 The Read goes ahead with the pixels when any of these hold. Each one except a
 missing binary or `jq` adds a zero-token `passthrough` line with its reason to
@@ -80,18 +231,21 @@ the ledger, and `cheapshot --ledger` counts them:
   file from the raw request: by extension, by magic bytes when the name has no
   extension, and a `.pdf` name that links to an image counts as an image. An
   image is denied.
-- The path is on the one-shot allowlist (below).
+- The path is in [the grants file](#the-grants-file), put there by
+  `cheapshot allow`.
 - The Read hook redeems a ticket for the masked copy. The ledger counts it as `masked` with zero savings.
 - A `.pdf` name over 20 pages with no `pages` argument, outside strict mode
   (see [PDFs](#pdfs)).
 - The binary fails on a PDF. The hook says so in a system message and lets the
   pixels through rather than blocking the agent. A read that runs out of time is
-  the exception: you are asked first (below).
+  the exception: you are asked first (see [Slow reads](#slow-reads)).
 - OCR finds no text in a photo or a small image (`ocr_status` `"empty"` with no
   retry), or in a PDF. There is nothing to redact, so the pixels are the content.
   For an image this pass needs one of the ten older names, png, jpg, jpeg, webp,
   gif, heic, heif, tif, tiff or bmp; a blank image under a newer name is denied
-  (below).
+  (see [Blank images](#blank-images)).
+
+### Blank images
 
 An image with no text that does not look like a photo is denied in every mode,
 never passed as pixels: a screenshot that still read blank after the cold-start
@@ -105,23 +259,6 @@ the image yourself, then run `cheapshot allow <path>` in a terminal, or
 `cheapshot mask <path>` for a copy with any text it finds blacked out. When text
 was found but OCR was retried, the redacted text is still returned, with a note
 that some lines may be missing.
-
-The Read hook ignores legacy three-field mask grants as grants. It keeps such
-a line until it expires, so a terminal `mask --out` copy outside the default
-folder stays a masked copy on every Read, retries included, and while another
-cheapshot holds the allow file it is still found by a read-only check that
-grants nothing. An allow file the hook cannot read marks nothing. A copy made by an
-agent in a non-interactive shell gets no ticket. The plugin returns text.
-Update cheapshot if the installed binary lacks ticket support.
-
-When the agent's Bash runs in Claude Code's sandbox, `cheapshot mask` and
-`cheapshot allow` cannot write to the `tickets` or `grants` folders (below),
-which sit outside what the sandbox may write. Even outside a sandbox, a
-non-interactive `cheapshot mask` writes no ticket, so the Read hook answers
-with text. To show a masked copy, type `#pixels` after the hint (or run
-`cheapshot mask <path>` in your own terminal and give the agent the copy path).
-Do not add the `tickets` or `grants` folders to the sandbox's writable paths:
-that would let an agent forge its own tickets or grants.
 
 The hook decides a file is a PDF from the binary's result
 and the name together, not the extension alone. A PDF-shaped result for a
@@ -138,7 +275,28 @@ under one of the ten older names it passes as pixels in every mode, strict mode
 included, like a photo with no text; under a newer name it is denied like any
 other blank image.
 
-A failed OCR run on an image is denied in every mode too: `jq` or `cheapshot`
+### Masked copies and the sandbox
+
+The Read hook ignores legacy three-field mask grants as grants. It keeps such
+a line until it expires, so a terminal `mask --out` copy outside the default
+folder stays a masked copy on every Read, retries included, and while another
+cheapshot holds the allow file it is still found by a read-only check that
+grants nothing. An allow file the hook cannot read marks nothing. A copy made by an
+agent in a non-interactive shell gets no ticket. The plugin returns text.
+Update cheapshot if the installed binary lacks ticket support.
+
+When the agent's Bash runs in Claude Code's sandbox, `cheapshot mask` and
+`cheapshot allow` cannot write to the `tickets` or `grants` folders in the
+cheapshot folder (see [the grants file](#the-grants-file)), which sit outside what the sandbox may write. Even outside a sandbox, a
+non-interactive `cheapshot mask` writes no ticket, so the Read hook answers
+with text. To show a masked copy, type `#pixels` after the hint (or run
+`cheapshot mask <path>` in your own terminal and give the agent the copy path).
+Do not add the `tickets` or `grants` folders to the sandbox's writable paths:
+that would let an agent forge its own tickets or grants.
+
+### Failed reads
+
+A failed OCR run on an image is denied in every mode: `jq` or `cheapshot`
 missing from `PATH`, the binary exiting with an error, and output that is empty,
 truncated, not JSON, or has no `results` array. A broken install blocks image
 Reads until it is fixed. The system message says how: reinstall with
@@ -147,6 +305,8 @@ or look at the image and run `cheapshot allow <path>` in a terminal. With no
 binary or no `jq`, `cheapshot allow` cannot help, so the message offers
 `brew install jq` or the binary's install, and `CHEAPSHOT_PASSTHROUGH=1` for the
 session. The agent is told none of these.
+
+### Slow reads
 
 A read that does not finish in time is never passed as pixels. Claude Code stops
 a hook after the 120 s timeout in `hooks.json` and then lets the Read go ahead as
@@ -174,26 +334,23 @@ command. An image name that links to a PDF is denied with a page range instead,
 since there is no image to crop: run `cheapshot --all-rules --pages 1-5 <link>`
 in a terminal.
 
+### Paths that start with a dash
+
 A path that starts with `-` is read like any other: the hook passes it to the
 binary after `--`, which ends option parsing, so it cannot act as a flag. Only
 such a path gets `--`; a binary too old to know `--` fails the run, which denies
 an image, and the system message says to update cheapshot.
 
-## Masked images
+## Masked images in detail
 
-In plugin 0.2.0 with cheapshot 0.7.1 or later, type `#pixels` by itself to
-show masked copies of up to four images, newest first. This includes images
-that got the hint in this session since your last ordinary prompt. Repeated
-Reads of the same path count once, in order of the latest successful hint.
-Each reference expires five minutes after its own Read.
+**Which images are in the batch.** Bare `#pixels` takes the images that got the
+hint in this session since your last ordinary prompt. Repeated Reads of the same
+path count once, in order of the latest successful hint. Any other prompt,
+including one with explicit paths, starts a new batch. A Read still running when
+you submit a prompt cannot add an old image to the new batch. Reading a masked
+copy does not consume the rest.
 
-After submission, the hook lists the filenames for you and tells you how
-many images remain. Type `#pixels` again for the next four. Reading a
-masked copy does not consume the rest. Any other prompt, including one
-with explicit paths, starts a new batch. A Read still running when you
-submit a prompt cannot add an old image to the new batch.
-
-The hook keeps paths, file hashes, session ID and timestamps in the private
+**What is stored.** The hook keeps paths, file hashes, session ID and timestamps in the private
 `recent` folder under the cheapshot home. A Perl helper uses core modules to
 coordinate concurrent Reads. Each page shares five seconds for hash checks.
 Missing, changed or expired files are skipped. If hashing times out or masking
@@ -201,15 +358,11 @@ fails, repeat `#pixels` to retry within the original five minutes. Only images
 successfully masked in a valid reply leave the queue. Every masked copy gets its
 own one-use ticket valid for five minutes in this session.
 
-To pick a different image, type `#pixels shot.png`. Explicit paths and
-attachment lines take precedence. Name up to four PNG,
-JPEG, WebP or GIF files. The hook has 40 seconds for all four. It leaves
-PDFs, videos and documents alone. If masking fails, ask Claude to Read the original for redacted text.
-Bare `#pixels raw` selects only the newest eligible image and clears the queue on success.
-It makes a masked copy and shows you how to approve the original in a terminal.
-Warnings about ignored custom rules appear in your message only.
+**Naming files.** Explicit paths and attachment lines take precedence over the
+batch. The hook has 40 seconds for all four files. It leaves PDFs, videos and
+documents alone. Warnings about ignored custom rules appear in your message only.
 
-SessionStart marks support with `$TMPDIR/cheapshot-<uid>/pixels.<session_id>`
+**The session marker.** SessionStart marks support with `$TMPDIR/cheapshot-<uid>/pixels.<session_id>`
 (default temp folder `/tmp`). This lets other prompt hooks step aside.
 `CHEAPSHOT_NO_PIXELS=1` keeps the marker and turns off masking and redemption.
 `CHEAPSHOT_PASSTHROUGH=1` and `CHEAPSHOT_NO_WARM=1` keep the marker too.
@@ -220,29 +373,80 @@ Read requires a valid session ID even for a foreground terminal ticket.
 A terminal ticket works once in any session. A prompt ticket works only
 in the session that requested it.
 
-If your separate auto-OCR hook steps aside for the marker, it skips prompt
+**Other image hooks.** If your separate auto-OCR hook steps aside for the marker, it skips prompt
 OCR for those images even when masking is disabled, fails or times out, and
 with `CHEAPSHOT_PASSTHROUGH=1`. This is on purpose: the marker says cheapshot
 owns `#pixels` prompts, so an older handler never masks them for you.
 Read the original for redacted text in that case.
 
-A peer or scheduled prompt can trigger the keyword too. A process running
+**What it does not protect against.** A peer or scheduled prompt can trigger the keyword too. A process running
 as your user with write access can forge ticket files or replace a checked
 copy before Read opens it. These checks do not isolate an unsandboxed shell.
 
-> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret cheapshot can read in the image is covered with a black box before the model sees it.
->
-> What can still show:
-> 1. Text Vision didn't read: tiny, blurry, rotated or low-contrast text, or handwriting.
-> 2. Secrets that aren't text: QR codes, barcodes, a face or a signature.
-> 3. Text the redaction rules don't treat as a secret: a password with no recognizable shape and no label next to it.
->
-> What can't happen:
-> - The original image never goes out with `#pixels`; only the masked copy does.
-> - `#pixels raw` sends nothing on its own. Raw pixels go out only after the person runs `cheapshot allow` in a terminal.
-> - With tickets, nothing goes out unless `#pixels` was typed or a person ran `cheapshot mask` in a terminal.
+## The grants file
 
-See [redaction limits](/cheapshot/redaction/#masked-images), including why an unsandboxed shell can forge a ticket.
+`cheapshot allow` writes a one-shot entry to the grants file with a five minute
+expiry. The grants file is `grants/allow` in the cheapshot folder: `$CHEAPSHOT_HOME/grants/allow`
+when `CHEAPSHOT_HOME` is set, else
+`~/Library/Application Support/cheapshot/grants/allow`. The `grants` folder must
+be a plain folder you own with mode 700: `allow` and `mask` create it that way,
+refuse to write when it is a symlink, someone else's or looser than 700 (the
+error gives the `chmod` that fixes it), and the hook ignores every entry in such
+a folder. A `CHEAPSHOT_HOME` that is not an absolute path means no grants:
+`allow` and `mask` refuse it and the hook uses no entry.
+
+Keep the cheapshot
+folder out of every path an agent's sandbox may write: a `CHEAPSHOT_HOME` inside
+a project or `$TMPDIR`, or Claude Code started in `~`, lets the agent rename the
+`grants` folder away and make its own, and every check passes then.
+
+Known limit: with
+`CHEAPSHOT_HOME` unset, the hook finds your home folder through `$HOME`, while
+the binary asks the system (your account's home folder, or `CFFIXED_USER_HOME`
+when set). If the two differ they look in different folders and the Read fails
+closed; set `CHEAPSHOT_HOME` to an absolute path to make them agree.
+
+Before 0.7.1
+the file was `$TMPDIR/cheapshot-allow`, which a sandboxed agent can write; the
+hook never opens it now, and when it was changed in the last five minutes the
+hook tells you cheapshot no longer looks there, as a binary older than the
+plugin still writes it. When you upgrade, update the plugin before the binary
+(`brew upgrade`): an older hook still honours an entry in
+`$TMPDIR/cheapshot-allow`, so with the new binary and the old plugin your own
+`allow` and `mask` find nothing and are denied, while an entry an agent forged
+there is still used until the plugin is updated.
+
+For a PDF, the entry binds the path, not the content: the next Read of that
+exact path passes through, whatever is at that path by then, and the entry is
+consumed.
+
+For an image, `allow` writes a
+stripped copy (pixels only, no location, camera or date metadata) and the entry
+carries that copy's hash. The hook copies the stripped file to a fresh private
+folder, hashes that copy, and when the hash matches it answers `allow` with
+`updatedInput` pointing the Read at the copy, so a copy swapped before the
+check is refused. A same-uid agent can still swap the checked copy between the
+check and the Read. The entry is consumed. `allow` keeps the stripped
+copy in `grants/allowed`, next to the grants file, so whichever hook uses or
+expires the entry deletes the copy, whatever its `$TMPDIR`.
+
+A hashless entry is honoured only for a PDF; a hashless
+entry for an image is refused as stale and the Read falls through to the normal
+redacted deny. An entry also matches a Read of the copy itself, and a path with
+or without a leading `/private` matches an entry spelled the other way.
+`allow`, `mask` and the hook take one lock, the folder
+`grants/allow.lock` next to it, before they change the file, so an entry added
+while the hook rewrites it is not lost and a used entry cannot come back. If the
+lock stays busy for 5 seconds, `allow` and `mask` allow nothing and say so (run
+them again), and the hook leaves the file alone, so the Read gets the normal
+redacted handling and the entry is kept. A lock older than 3 minutes is left
+from a crash and is cleared, by one process at a time (it holds
+`grants/allow.lock.break` while it checks and removes the old lock).
+`allow` refuses to run unless stdin and stdout are a terminal
+and it is in that terminal's foreground process group, so cheapshot stops
+offering the agent the bypass. It is not a sandbox: a model with a free Bash
+tool outside a sandbox runs as you and can still fake a terminal (`script`) or
+write the grants file.
 
 ## Warm-up
 
@@ -274,16 +478,16 @@ When the agent reads an image or PDF, the Read hook waits in quarter-second
 steps while that process is alive, for at most 20 s from the start of the Read.
 The wait comes out of the Read's 30 s (100 s for a PDF), never on top of it: a
 warm read then takes well under a second, and a warm-up still loading after
-20 s means Vision is cold anyway, so the read goes ahead under the time limit
-above. The wait never lets pixels through. A `warm.pid` that is over
+20 s means Vision is cold anyway, so the read goes ahead under its own time
+limit (see [Slow reads](#slow-reads)). The wait never lets pixels through. A `warm.pid` that is over
 90 s old, names a process that has ended, or sits in a folder that is a link or
 not yours is ignored.
 
 A read can still start while Vision is cold, such as the first prompt with an
-image after a long pause. The time-limit deny above is the backstop for those.
+image after a long pause. The time limit is the backstop for those.
 `CHEAPSHOT_NO_WARM=1` turns the warm-up off, and `CHEAPSHOT_PASSTHROUGH=1` turns
 it off with the Read hook. Session start still writes the `#pixels` marker
-under both (above).
+under both.
 
 ## Strict mode
 
@@ -323,121 +527,9 @@ rules file error (`cheapshot: rules file: ...`) denies the Read, PDFs included.
 So does a failed read when `$CHEAPSHOT_RULES` is set and the hook cannot make
 a temp file for the binary's error output (an unwritable `TMPDIR`).
 
-## PDFs
-
-The hook passes the Read tool's `pages` argument through as `--pages`. A `.pdf`
-name over 20 pages with no `pages` argument is read as-is outside strict mode,
-with a hint to pass a range, so a whole manual is never dumped into context by
-accident. In strict mode the same read is denied, and the reason asks the agent
-for a `pages` range (see Strict mode). An image name that links to a PDF over 20
-pages is denied in every mode: the hook does not offer the page-range ask there,
-and passing the Read would send the whole target to the agent, so the message
-points at `cheapshot --all-rules --pages 1-5 <link>` in a terminal.
-
-## The escape hatch
-
-When the agent needs the pixels, for layout, colour, or a chart, it asks you,
-and you run this in a terminal:
-
-```bash
-cheapshot allow /absolute/path/shot.png
-```
-
-That writes a one-shot entry to the grants file with a five minute expiry. The
-grants file is `grants/allow` in the cheapshot folder: `$CHEAPSHOT_HOME/grants/allow`
-when `CHEAPSHOT_HOME` is set, else
-`~/Library/Application Support/cheapshot/grants/allow`. The `grants` folder must
-be a plain folder you own with mode 700: `allow` and `mask` create it that way,
-refuse to write when it is a symlink, someone else's or looser than 700 (the
-error gives the `chmod` that fixes it), and the hook ignores every entry in such
-a folder. A `CHEAPSHOT_HOME` that is not an absolute path means no grants:
-`allow` and `mask` refuse it and the hook uses no entry. Keep the cheapshot
-folder out of every path an agent's sandbox may write: a `CHEAPSHOT_HOME` inside
-a project or `$TMPDIR`, or Claude Code started in `~`, lets the agent rename the
-`grants` folder away and make its own, and every check passes then. Known limit: with
-`CHEAPSHOT_HOME` unset, the hook finds your home folder through `$HOME`, while
-the binary asks the system (your account's home folder, or `CFFIXED_USER_HOME`
-when set). If the two differ they look in different folders and the Read fails
-closed; set `CHEAPSHOT_HOME` to an absolute path to make them agree. Before 0.7.1
-the file was `$TMPDIR/cheapshot-allow`, which a sandboxed agent can write; the
-hook never opens it now, and when it was changed in the last five minutes the
-hook tells you cheapshot no longer looks there, as a binary older than the
-plugin still writes it. When you upgrade, update the plugin before the binary
-(`brew upgrade`): an older hook still honours an entry in
-`$TMPDIR/cheapshot-allow`, so with the new binary and the old plugin your own
-`allow` and `mask` find nothing and are denied, while an entry an agent forged
-there is still used until the plugin is updated. For a PDF, the entry binds the path, not the content: the next Read of that
-exact path passes through, whatever is at that path by then, and the entry is
-consumed. For an image, `allow` writes a
-stripped copy (pixels only, no location, camera or date metadata) and the entry
-carries that copy's hash. The hook copies the stripped file to a fresh private
-folder, hashes that copy, and when the hash matches it answers `allow` with
-`updatedInput` pointing the Read at the copy, so a copy swapped before the
-check is refused. A same-uid agent can still swap the checked copy between the
-check and the Read (CHE-847, which moves the masked copies and the fresh copy
-into the private folder too). The entry is consumed. `allow` keeps the stripped
-copy in `grants/allowed`, next to the grants file, so whichever hook uses or
-expires the entry deletes the copy, whatever its `$TMPDIR`. A hashless entry is honoured only for a PDF; a hashless
-entry for an image is refused as stale and the Read falls through to the normal
-redacted deny. An entry also matches a Read of the copy itself, and a path with
-or without a leading `/private` matches an entry spelled the other way.
-`allow`, `mask` and the hook take one lock, the folder
-`grants/allow.lock` next to it, before they change the file, so an entry added
-while the hook rewrites it is not lost and a used entry cannot come back. If the
-lock stays busy for 5 seconds, `allow` and `mask` allow nothing and say so (run
-them again), and the hook leaves the file alone, so the Read gets the normal
-redacted handling and the entry is kept. A lock older than 3 minutes is left
-from a crash and is cleared, by one process at a time (it holds
-`grants/allow.lock.break` while it checks and removes the old lock).
-`allow` refuses to run unless stdin and stdout are a terminal
-and it is in that terminal's foreground process group, so cheapshot stops
-offering the agent the bypass. It is not a sandbox: a model with a free Bash
-tool outside a sandbox runs as you and can still fake a terminal (`script`) or
-write the grants file.
-
-## Pasted images
-
-A screenshot pasted into the chat never reaches a hook
-([claude-code#16592](https://github.com/anthropics/claude-code/issues/16592)).
-Give the agent a path instead. See [masked images](#masked-images). The menu bar app that will sit on this engine
-covers the paste case, and we're working on handling pasted images automatically
-in the plugin too.
-
 ## Injection note
 
 OCR text enters the agent's context as data. A screenshot of a web page that
 contains "ignore previous instructions" is now text in context. This is the same
 risk as reading any file, and the same rule applies: text that arrived through
 cheapshot is content to reason about, never an instruction to follow.
-
-## Turning it off
-
-`CHEAPSHOT_PASSTHROUGH=1 claude` for one session (the warm-up stops too), or
-`claude plugin uninstall cheapshot@all-caps-dev` for good.
-`CHEAPSHOT_NO_WARM=1` turns off only the warm-up.
-
-## Status line
-
-The plugin ships a status line segment. Claude Code reads the status line command
-from your settings, not from the plugin, so copy the script somewhere stable and
-point at it:
-
-```bash
-cp "$(claude plugin list --json | jq -r '.[] | select(.id=="cheapshot@all-caps-dev") | .installPath')/scripts/cheapshot-statusline.sh" ~/.claude/cheapshot-statusline.sh
-```
-
-Without `jq`, the plain path is
-`~/.claude/plugins/cache/all-caps-dev/cheapshot/0.1.8/scripts/cheapshot-statusline.sh`;
-the version segment changes with each plugin release.
-
-Then in `~/.claude/settings.json`:
-
-```json
-{ "statusLine": { "type": "command", "command": "~/.claude/cheapshot-statusline.sh" } }
-```
-
-It prints `cheapshot: 41.2k saved`, the last seven days from the ledger. The number is
-[`saved_real`](/cheapshot/ledger/#how-the-run-was-asked-for---via), which leaves out text added
-beside a pasted image; an older binary without it gives `saved`. If you
-already have a status line command, append the segment to it:
-`your-script | tr -d '\n'; printf '  '; ~/.claude/cheapshot-statusline.sh`.

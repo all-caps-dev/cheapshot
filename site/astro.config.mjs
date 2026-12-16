@@ -32,6 +32,7 @@ export default defineConfig({
         { ...label('sidebar.intro'), slug: 'introduction' },
         { ...label('sidebar.install'), slug: 'install' },
         { ...label('sidebar.claude-code'), slug: 'claude-code' },
+        { ...label('sidebar.t3-code'), slug: 't3-code' },
         { ...label('sidebar.mcp'), slug: 'mcp' },
         { ...label('sidebar.codex'), slug: 'codex' },
         { ...label('sidebar.use'), slug: 'use' },

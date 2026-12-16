@@ -1,0 +1,322 @@
+---
+title: Install
+description: Set up cheapshot in the Claude desktop app or in Claude Code in the terminal, step by step.
+---
+
+import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
+
+cheapshot has two parts: a small program that reads images on your Mac, and a
+Claude Code plugin that uses it. Set them up once and they work in both the
+Claude desktop app and the terminal.
+
+## Requirements
+
+- A Mac on macOS 13 or later. Works on Apple silicon or Intel. Intel is
+  best-effort, since Homebrew moved it to Tier 3 in September 2026.
+- A [paid Claude plan](https://claude.com/pricing). The desktop app's **Code**
+  tab needs one.
+- Homebrew, which installs the tools below. Follow the steps at
+  [brew.sh](https://brew.sh/). Open Terminal (press **Command-Space** and type
+  `Terminal`), paste the command from that page, and press **Return**. It asks
+  for your Mac password.
+- Node 22 or later, from [nodejs.org](https://nodejs.org/en/download). It
+  provides `npx`, which runs the plugin's MCP server.
+
+Reading images needs no API key and no network. It uses Apple's Vision
+framework, which is already on your Mac.
+
+## Set up cheapshot with Claude
+
+The setup installs three tools:
+
+- [ffmpeg](https://ffmpeg.org/) pulls frames out of screen recordings. Skip it
+  if you never read video.
+- [jq](https://jqlang.org/) is required by the plugin. Without it, Claude cannot
+  open images at all, and PDFs are not redacted. Homebrew also installs it with
+  cheapshot.
+- cheapshot reads the text and hides the secrets.
+
+<Tabs syncKey="claude-app">
+<TabItem label="Desktop app">
+
+You need Terminal only for steps 2 to 4. After that, you can stay in the
+desktop app.
+
+<Steps>
+
+1. Install the Claude desktop app.
+
+   [Download it](https://claude.ai/claude-code/desktop-download?platform=mac),
+   open it, and sign in. Claude Code is in the **Code** tab.
+   ([Official guide](https://code.claude.com/docs/en/desktop-quickstart).)
+
+2. Install the tools.
+
+   Open Terminal, then paste each command and press **Return**, one at a time.
+
+   ```bash
+   brew install ffmpeg
+   ```
+
+   ```bash
+   brew install jq
+   ```
+
+   ```bash
+   brew install all-caps-dev/tap/cheapshot
+   ```
+
+   Check that it worked. This prints version 0.7.1 or later.
+
+   ```bash
+   cheapshot --version
+   ```
+
+   Then check that your Mac's text reader works. The first time, this can take
+   up to a minute. It prints nothing when all is well.
+
+   ```bash
+   cheapshot warm
+   ```
+
+3. Install the `claude` command.
+
+   The desktop app only lists plugins from sources you have already added. You
+   need the `claude` command to add cheapshot's source. Skip this step if
+   `claude` is already installed.
+
+   ```bash
+   brew install --cask claude-code
+   ```
+
+4. Add the plugin.
+
+   The first command adds cheapshot as a plugin source. The second installs
+   the plugin.
+
+   ```bash
+   claude plugin marketplace add all-caps-dev/cheapshot
+   ```
+
+   ```bash
+   claude plugin install cheapshot@all-caps-dev
+   ```
+
+   Check that it worked. The list shows `cheapshot@all-caps-dev` as enabled.
+
+   ```bash
+   claude plugin list
+   ```
+
+   The desktop app and the `claude` command share their settings, so the plugin
+   is now in the app too. You can see it under **+ → Add plugins** (or
+   **Plugins → Manage plugins**).
+   ([Official guide](https://code.claude.com/docs/en/plugins/install).)
+
+5. Quit and reopen the desktop app, if it was open.
+
+   If the app was running while you installed the tools, quit it
+   (**Command-Q**) and open it again so it finds them.
+
+6. Start a new session in the app.
+
+   Open the **Code** tab and start a new session. Under the prompt box, choose
+   the top entry in the **Local** group, then your folder. A session that was
+   already open does not have the plugin yet.
+
+</Steps>
+
+:::caution
+Don't drag or paste a screenshot into the desktop app's chat. Claude gets the
+image as it is, secrets included, and cheapshot never sees it. Save the image
+as a file and give Claude its path, as in [Try it](#try-it).
+:::
+
+Now [try it](#try-it).
+
+</TabItem>
+<TabItem label="Terminal">
+
+<Steps>
+
+1. Install Claude Code.
+
+   Run this installer ([official guide](https://code.claude.com/docs/en/setup)):
+
+   ```bash
+   curl -fsSL https://claude.ai/install.sh | bash
+   ```
+
+   Open a new Terminal window, start Claude Code, and sign in when it asks.
+   Then quit with `/exit`.
+
+   ```bash
+   claude
+   ```
+
+2. Install the tools.
+
+   ```bash
+   brew install ffmpeg
+   ```
+
+   ```bash
+   brew install jq
+   ```
+
+   ```bash
+   brew install all-caps-dev/tap/cheapshot
+   ```
+
+   Check that it worked. This prints version 0.7.1 or later.
+
+   ```bash
+   cheapshot --version
+   ```
+
+   Then check that your Mac's text reader works. The first time, this can take
+   up to a minute. It prints nothing when all is well.
+
+   ```bash
+   cheapshot warm
+   ```
+
+3. Add the plugin.
+
+   ```bash
+   claude plugin marketplace add all-caps-dev/cheapshot
+   ```
+
+   ```bash
+   claude plugin install cheapshot@all-caps-dev
+   ```
+
+   Check that it worked. The list shows `cheapshot@all-caps-dev` as enabled.
+
+   ```bash
+   claude plugin list
+   ```
+
+4. Start a new session with `claude`.
+
+</Steps>
+
+Already in a Claude Code session in the terminal? Type these inside it instead
+of step 3.
+
+```text
+/plugin marketplace add all-caps-dev/cheapshot
+```
+
+```text
+/plugin install cheapshot@all-caps-dev
+```
+
+</TabItem>
+</Tabs>
+
+## Try it
+
+1. Select a screenshot in Finder and press **Option-Command-C** to copy its
+   path.
+2. In Claude, type `Read`, paste the path, and send.
+
+```text
+Read /Users/you/Desktop/shot.png
+```
+
+Claude answers from the words in the screenshot, not the picture. Secrets are
+covered first. (A photo with no words goes to Claude as a normal image.)
+
+That means it worked. The Read may show as blocked, or as a hook error. That
+also means it worked: cheapshot handed Claude the text instead of the image.
+When Claude uses Read, a line also shows what it saved:
+
+```text wrap
+cheapshot: saved ~2.2k (94%)  ~142 vs ~2,349 tokens. #pixels to show the agent the image
+```
+
+The desktop app folds this line into a collapsed **used plugin cheapshot**
+row, so Claude also repeats it near the end of its reply. If Claude used the
+cheapshot tool instead of Read, there is no line for now; secrets are still
+covered. To see the running total, ask Claude "How many tokens has cheapshot
+saved?"
+
+If Claude describes the picture instead of quoting its words, check these:
+
+1. You started a new session after installing the plugin.
+2. You typed the path. An attached image skips cheapshot.
+3. `claude plugin list` shows `cheapshot@all-caps-dev` as enabled.
+4. You quit and reopened the desktop app after installing the tools.
+
+:::caution
+Give Claude the path. An image you paste, drag, or attach goes to Claude as it
+is, before cheapshot can read it. This holds in the desktop app, the terminal
+and [T3 Code](/cheapshot/t3-code/#attached-images). Save the image as a file
+and give Claude its path.
+:::
+
+When Claude needs to see the picture, send
+[`#pixels`](/cheapshot/claude-code/#masked-images) as your next message. Claude
+gets a copy with the secrets covered. After several screenshots, the terminal's savings
+line names the two newest and counts the rest, such as
+`#pixels to show the agent shot.png, a.png +2`.
+
+Using T3 Code? See [T3 Code with Claude](/cheapshot/t3-code/).
+
+## Update
+
+Update the plugin first, then the program, in Terminal:
+
+```bash
+claude plugin marketplace update all-caps-dev
+```
+
+```bash
+claude plugin update cheapshot@all-caps-dev
+```
+
+```bash
+brew upgrade all-caps-dev/tap/cheapshot
+```
+
+Start a new session after updating. `#pixels` needs plugin 0.2.0 and cheapshot
+0.7.1 or later.
+
+## Ask your agent
+
+If your coding agent can run shell commands, it can install cheapshot for you.
+Paste this prompt. It shows the plan before changing anything.
+
+```text wrap
+Read https://github.com/all-caps-dev/cheapshot/blob/main/install/AGENT-INSTALL.md and follow it to install cheapshot on this Mac. Show me the full plan of changes and get my approval before writing anything.
+```
+
+## Build from source
+
+Most people do not need this. Building from source needs Xcode, because the
+universal build uses the Xcode build system (the command line tools alone are
+not enough). Install `jq` yourself too, since Homebrew is not installing it for
+you.
+
+```sh
+git clone https://github.com/all-caps-dev/cheapshot
+cd cheapshot
+make            # builds ./cheapshot and checks it is universal with a macOS 13 floor
+sudo make install   # copies to /usr/local/bin
+```
+
+`make test` runs the test suite.
+
+`make sign` builds and signs `./cheapshot` the same way the release workflow
+does (Developer ID, hardened runtime, and secure timestamp) when your keychain
+has a `Developer ID Application` identity. If that identity is missing, it
+ad-hoc signs the binary and prints a one-line notice. An expired, revoked, or
+untrusted identity stops the build.
+
+`make sign NOTARY_PROFILE=<name>` also notarizes the binary using a profile you
+created once with `xcrun notarytool store-credentials <name>`. To install the
+signed binary without rebuilding, run
+`sudo install -m 755 ./cheapshot /usr/local/bin/cheapshot` (`make install`
+rebuilds). To sign with another team's identity, set `CHEAPSHOT_SIGN_IDENTITY`
+to the full certificate name or its SHA-1.
