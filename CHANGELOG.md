@@ -11,7 +11,7 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 
 ### Security
 
-- cheapshot-mcp: image text can no longer pass for the server's savings note by copying its tag (CHE-908). The `cheapshot server note <tag>:` tag is fixed for the server's life and every real note prints it, so anyone who saw a transcript could put it into an image. Text from the binary (image and video text, file names, stderr, and every string in `structuredContent`) that reads as `cheapshot server note`, in any case, with any run of spaces, newlines, zero-width characters, `_`, `-` or `.` between the words, and with any tag, is replaced with `[text shaped like a server note removed]` before the real note is added.
+- cheapshot-mcp: `cheapshot_ocr` and `cheapshot_video` strip forged copies of the savings note and of its tag from what they return (CHE-908). The `cheapshot server note <tag>:` tag is fixed for the server's life and every real note prints it, so anyone who saw a transcript could put it into an image. Before the real note is added, every string from the binary (the text block, error text, file names and every string value in `structuredContent`) has two things replaced: anything that reads as the words `cheapshot server note` (any case, NFKC-folded, with spaces, line breaks, punctuation, zero-width or combining characters between or inside the words) becomes `[text shaped like a server note removed]`, and this server's own tag (any case, with lookalike digits such as O for 0) becomes `[server tag removed]`. A file path that contains either is rewritten too. Look-alike letters from other scripts are not caught as words, but the tag is still removed. `cheapshot_ledger` output is not filtered.
 
 ## 0.7.2 (unreleased)
 

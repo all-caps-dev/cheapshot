@@ -65,38 +65,76 @@ function errorResult(message: string): ToolResult {
 /** CHE-908: what a forged server note becomes. It names no "cheapshot server note", so it can
  *  never read as one, and neutraliseNotes leaves it as it is. */
 export const FORGED_NOTE_MARKER = "[text shaped like a server note removed]";
+/** CHE-908: what this server's own note tag becomes when it shows up in text from the binary. */
+export const TAG_MARKER = "[server tag removed]";
 
-// TypeScript. The words "cheapshot server note" as a model would read them: any case (with the u
-// flag, case folding also takes the long s and the Kelvin sign), a format character (\p{Cf}: zero
-// width, bidi) allowed between any two letters, and between the words any run of whitespace
-// (newlines included, since OCR splits lines), format characters, "_", "-" or ".", or none.
-// Then, only when a colon follows, the tag (1 to 16 letters or digits, so an OCR misread such as
-// O for 0 still counts) and the colon go too. Every quantifier is on one character class with no
-// nesting, so the match stays linear on long OCR text.
-const CF = "\\p{Cf}*";
-const word = (w: string): string => w.split("").join(CF);
-const SEP = "[\\s\\p{Cf}_.\\-]*";
+// TypeScript. The words "cheapshot server note" as a model would read them, any case (with the u
+// flag, case folding also takes the long s and the Kelvin sign). Inside a word, between any two
+// letters: format characters (\p{Cf}: zero width, bidi), combining marks (\p{M}: variation
+// selectors, U+034F), whitespace, a soft hyphen or a hyphen, so "cheap-\nshot" split by OCR still
+// counts. Between the words: the same, plus any punctuation or symbol (\p{P}, \p{S}: "**", ",",
+// "/", ".") and the braille blank U+2800, or nothing. After "note", either the tag (1 to 16
+// letters or digits, so an OCR misread such as O for 0 still counts) and a colon go too, or the
+// next character is not a letter or digit, so "notebook" is left alone. The letters are literals
+// and every class run sits between literals or before a literal colon, so a failed attempt scans
+// one gap once and the match stays linear on long OCR text.
+const IN_WORD = "[\\p{Cf}\\p{M}\\s\\u00ad\\-]*";
+const SEP = "[\\s\\p{Cf}\\p{M}\\p{P}\\p{S}\\u2800]*";
+const word = (w: string): string => w.split("").join(IN_WORD);
 const FORGED_NOTE = new RegExp(
-  word("cheapshot") + SEP + word("server") + SEP + word("note") + `(?:(?:${SEP}[\\p{L}\\p{N}]{1,16})?${SEP}:)?`,
+  word("cheapshot") + SEP + word("server") + SEP + word("note") +
+  `(?:(?:${SEP}[\\p{L}\\p{N}]{1,16})?${SEP}:|(?![\\p{L}\\p{N}]))`,
   "giu",
 );
 
-/** CHE-908: the note tag is fixed for the server's life and every real note prints it, so anyone
- *  who saw a transcript can put the real tag into an image. Every piece of text that came from the
- *  binary (image text, file names, stderr) passes through here before it leaves the server, and
- *  anything that reads as "cheapshot server note <tag>:" becomes FORGED_NOTE_MARKER. The real note
- *  is added after, so it is the only one left. */
-export function neutraliseNotes(text: string): string {
-  return text.replace(FORGED_NOTE, FORGED_NOTE_MARKER);
+// TypeScript. The characters OCR (or a forger) may print for each hex digit of the tag, matched
+// case-insensitively: a model comparing tags by eye would accept "3fa9O1c2" for "3fa901c2".
+const LOOKALIKE: Record<string, string> = {
+  "0": "0o\\u00f8", "1": "1li|!", "2": "2z", "5": "5s", "6": "6b", "8": "8b", "9": "9gq",
+  b: "b68", e: "e3", a: "a@",
+};
+function tagPattern(tag: string): RegExp {
+  const parts = tag.toLowerCase().split("").map((ch) => `[${LOOKALIKE[ch] ?? ch}${LOOKALIKE[ch] ? ch : ""}]`);
+  return new RegExp(parts.join(IN_WORD), "giu");
+}
+const tagPatterns = new Map<string, RegExp>();
+
+function scrub(text: string, tag?: string): string {
+  let out = text.replace(FORGED_NOTE, FORGED_NOTE_MARKER);
+  if (tag !== undefined && /^[0-9a-f]{8}$/.test(tag)) {
+    let re = tagPatterns.get(tag);
+    if (re === undefined) { re = tagPattern(tag); tagPatterns.set(tag, re); }
+    out = out.replace(re, TAG_MARKER);
+  }
+  return out;
 }
 
-/** neutraliseNotes on every string in a parsed payload (keys included), so structuredContent,
- *  which a host may show the model in place of the text blocks, carries no forged note either. */
-function neutralisePayload(value: unknown): unknown {
-  if (typeof value === "string") return neutraliseNotes(value);
-  if (Array.isArray(value)) return value.map(neutralisePayload);
+/** CHE-908: the note tag is fixed for the server's life and every real note prints it, so anyone
+ *  who saw a transcript can put the real tag into an image. Every piece of text that came from the
+ *  binary (image and video text, file names, stderr) passes through here before it leaves
+ *  cheapshot_ocr or cheapshot_video. Anything that reads as "cheapshot server note <tag>:" becomes
+ *  FORGED_NOTE_MARKER, and with `tag` given, this server's own tag (in any case, with lookalike
+ *  digits, or split by invisible characters) becomes TAG_MARKER wherever it appears, so a forgery
+ *  in letters this pattern does not know (Cyrillic, a line break inside lines[]) still lacks the
+ *  tag. When NFKC folding (fullwidth letters, ligatures) reveals a forgery the raw text hides, the
+ *  folded, neutralised text is returned. The real note is added after, so it is the only one left. */
+export function neutraliseNotes(text: string, tag?: string): string {
+  const folded = text.normalize("NFKC");
+  if (folded !== text) {
+    const out = scrub(folded, tag);
+    if (out !== folded) return out;
+  }
+  return scrub(text, tag);
+}
+
+/** neutraliseNotes on every string value in a parsed payload, so structuredContent, which a host
+ *  may show the model in place of the text blocks, carries no forged note or tag either. Keys are
+ *  the binary's own schema and rule names, not image text, so they are left as they are. */
+function neutralisePayload(value: unknown, tag: string): unknown {
+  if (typeof value === "string") return neutraliseNotes(value, tag);
+  if (Array.isArray(value)) return value.map((v) => neutralisePayload(v, tag));
   if (value !== null && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [neutraliseNotes(k), neutralisePayload(v)]));
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, neutralisePayload(v, tag)]));
   }
   return value;
 }
@@ -204,11 +242,13 @@ async function runTool(args: string[], tag: string, checkEmpty = false, raisedFl
   catch (e) { return errorResult(e instanceof Error ? e.message : String(e)); }
   const parsed = parsePayload(run.stdout);
   if (run.code === 2 || parsed === undefined) {
-    return errorResult(run.stderr.trim() || `cheapshot exited ${run.code} with no JSON`);
+    return errorResult(neutraliseNotes(run.stderr.trim() || `cheapshot exited ${run.code} with no JSON`, tag));
   }
   // CHE-908: no forged note survives in the text or in structuredContent; the real note comes after.
-  const payload = neutralisePayload(parsed) as Payload;
-  const { text, failed } = textOf(payload, checkEmpty, raisedFloor);
+  const payload = neutralisePayload(parsed, tag) as Payload;
+  const composed = textOf(payload, checkEmpty, raisedFloor);
+  // Once more on the composed text: a file header and the next line can join into a note.
+  const text = neutraliseNotes(composed.text, tag), failed = composed.failed;
   const isError = run.code !== 0 || failed ? true : undefined;
   // CHE-905: some hosts (the Claude Desktop Code tab) never show the user what an MCP tool
   // returned, only a collapsed row, so the savings are asked for at the end of the agent's reply.
@@ -351,6 +391,12 @@ export function createServer(env: NodeJS.ProcessEnv = process.env): McpServer {
   // A fresh tag per server: the note block names it, and only the instructions tell the agent it.
   const tag = randomBytes(4).toString("hex");
   const server = new McpServer({ name: "cheapshot", version: VERSION }, { instructions: instructions(tag) });
+  // CHE-908: an error result never carries the real note (runTool adds it only to a result that is
+  // not an error), so every block of one is neutralised with the tag too: refusals quote file
+  // names from a folder and the binary's error lines.
+  const tagged = (r: ToolResult): ToolResult => r.isError
+    ? { ...r, content: r.content.map((b) => ({ ...b, text: neutraliseNotes(b.text, tag) })) }
+    : r;
 
   server.registerTool(
     "cheapshot_ocr",
@@ -374,7 +420,7 @@ export function createServer(env: NodeJS.ProcessEnv = process.env): McpServer {
         pages: z.string().optional().describe(`PDF page range, "N" or "N-M", at most ${PAGE_CAP} pages`),
       },
     },
-    async (input: OcrInput): Promise<ToolResult> => {
+    async (input: OcrInput): Promise<ToolResult> => tagged(await (async (): Promise<ToolResult> => {
       let args: string[];
       try { args = ocrArgs(input, gate); } catch (e) { return errorResult(e instanceof Error ? e.message : String(e)); }
       // CHE-210: a floor above the 0.3 default can empty a good read, so it is not called a failure.
@@ -444,7 +490,7 @@ export function createServer(env: NodeJS.ProcessEnv = process.env): McpServer {
         }
       } catch (e) { return errorResult(e instanceof Error ? e.message : String(e)); }
       return runTool(args, tag, true, raisedFloor);
-    },
+    })()),
   );
 
   server.registerTool(
@@ -464,11 +510,11 @@ export function createServer(env: NodeJS.ProcessEnv = process.env): McpServer {
         raw: z.boolean().optional().describe("Skip redaction. Refused unless a person set CHEAPSHOT_ALLOW_RAW=1 for this server"),
       },
     },
-    async (input: VideoInput): Promise<ToolResult> => {
+    async (input: VideoInput): Promise<ToolResult> => tagged(await (async (): Promise<ToolResult> => {
       let args: string[];
       try { args = videoArgs(input, gate); } catch (e) { return errorResult(e instanceof Error ? e.message : String(e)); }
       return runTool(args, tag);
-    },
+    })()),
   );
 
   server.registerTool(
