@@ -22,6 +22,9 @@ export default defineConfig({
         { tag: 'script', content: 'window.plausible=window.plausible||function(){(plausible.q=plausible.q||[]).push(arguments)},plausible.init=plausible.init||function(i){plausible.o=i||{}};plausible.init();' },
       ],
       customCss: ['./src/styles/custom.css'],
+      // Footer override: renders lucode's doc footer, then the site's footer
+      // line, which the theme shows only on the home page.
+      components: { Footer: './src/components/Footer.astro' },
       // English stays at the root (/cheapshot/use/). A language only gets
       // a folder (/cheapshot/es/use/) once i18n.mjs finds it complete; with
       // none complete this adds nothing and the site is monolingual English.
@@ -61,6 +64,9 @@ export default defineConfig({
             { ...label('nav.credits'), link: '/credits/' },
           ],
           footerText: localized('footer'),
+          // src/components/Footer.astro renders lucode's Footer itself, so the
+          // theme's notice about a user Footer override does not apply.
+          warnOverrides: false,
         }),
       ],
     }),
