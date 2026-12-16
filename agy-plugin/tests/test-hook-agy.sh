@@ -46,6 +46,9 @@ from_fixture() {
 }
 read_in() { from_fixture pretooluse-read_file.json "$@"; }
 view_in() { from_fixture pretooluse-view_file-absolutepath.json "$@"; }
+# read_file with the optional range arguments and every common field of the web hooks doc
+# (tests/SOURCE.md, "Web docs"): StartLine, EndLine, ByteOffset, rootConversationId.
+ranged_in() { from_fixture pretooluse-read_file-ranged.json "$@"; }
 
 # Runs the hook with $1 on stdin and the rest as VAR=value. $out and $code stay set here, and
 # $T/stdout keeps the raw bytes (a command substitution would drop a stray newline).
@@ -220,6 +223,20 @@ for f in notes.txt CHECKLIST.md SKILL.md mcp/ledger.json; do
 done
 [ "$(calls)" = 0 ] && pass "regression: text reads never run the binary" || fail "regression: binary ran"
 
+# ---- Range arguments (CHE-878) -------------------------------------------------------------------
+# The web hooks doc gives read_file optional StartLine, EndLine and ByteOffset. A range never lets
+# pixels through: an image is still read whole and denied with its text, and a text file still
+# gets no opinion at all (zero bytes), whatever the range says.
+fresh; png "$T/shot.png"; printf 'plain text\n' > "$T/a.txt"
+run "$(ranged_in "$T/shot.png")"
+want_deny "ranged read_file on a png is still denied with the text" "hello world"
+log_has "--json --stats $T/shot.png" && pass "ranged read: the whole image goes to the binary" || fail "ranged argv: $(cat "$FAKE_LOG")"
+log_has "--pages" && fail "ranged read: a line range became a page range: $(cat "$FAKE_LOG")" || pass "ranged read: no page range from line arguments"
+n=$(calls); run "$(ranged_in "$T/a.txt")"; want_pass "ranged read_file on text prints nothing"
+[ "$(calls)" = "$n" ] && pass "ranged read on text never runs the binary" || fail "ranged text read ran the binary: $(cat "$FAKE_LOG")"
+run "$(ranged_in "$T/shot.png" | jq -c 'del(.rootConversationId, .transcriptPath, .artifactDirectoryPath, .lastUserInput, .stepIdx, .toolCall.id)')"
+want_deny "optional common fields missing: png still denied" "hello world"
+
 # ---- Paths -------------------------------------------------------------------------------------
 fresh; mkdir "$T/ws"; png "$T/ws/rel.png"
 run "$(read_in "rel.png" "$T/ws")"
@@ -375,9 +392,13 @@ fi
 
 # ---- Static checks on the hook -------------------------------------------------------------------
 code_lines=$(grep -v '^[[:space:]]*#' "$hook")
-if printf '%s\n' "$code_lines" | grep -Eq '(decision\\?"?[[:space:]]*:[[:space:]]*\\?"(allow|ask|force_ask))|auto_approve|hookSpecificOutput|permissionOverrides|"overwrite"'; then
-  fail "hook code has an allow, ask, auto_approve, overwrite or permission string"
-else pass "hook code emits no allow, ask, auto_approve, overwrite or permission keys"; fi
+# The six decisions in the web hooks doc (tests/SOURCE.md): only a plain deny is ever printed.
+# deny_unless_prior_grant is a weaker deny (an earlier grant lets the read through), so it is
+# banned with the rest.
+if printf '%s\n' "$code_lines" | grep -Eq '(decision\\?"?[[:space:]]*:[[:space:]]*\\?"(allow|ask|force_ask))|auto_approve|deny_unless_prior_grant|hookSpecificOutput|permissionOverrides|"overwrite"'; then
+  fail "hook code has an allow, ask, auto_approve, deny_unless_prior_grant, overwrite or permission string"
+else pass "hook code emits no allow, ask, auto_approve, deny_unless_prior_grant, overwrite or permission keys"; fi
+
 if printf '%s\n' "$code_lines" | grep -Eq "printf[[:space:]]+'\\{\\}|echo[[:space:]]+'?\\{\\}"; then
   fail "hook code prints {} (agy reads it as an empty decision and denies)"
 else pass "hook code never prints {}"; fi
@@ -387,6 +408,21 @@ else pass "hook code names no cheapshot allow or mask"; fi
 if printf '%s\n' "$code_lines" | grep -F CHEAPSHOT_PASSTHROUGH | grep -vq '^unset '; then
   fail "hook code reads CHEAPSHOT_PASSTHROUGH"
 else pass "hook code only unsets CHEAPSHOT_PASSTHROUGH"; fi
+
+# ---- The matcher ---------------------------------------------------------------------------------
+# hooks.json's PreToolUse matcher is a regex on the tool name. Against the tool names the web hooks
+# doc lists, it fires on read_file only; view_file is kept (tests/SOURCE.md, "Not in the shipped
+# docs"). jq's regex is not agy's, but this pattern uses only anchors and an alternation.
+matcher=$(jq -r '.cheapshot.PreToolUse[0].matcher' "$here/../hooks.json")
+m_hit() { jq -n -e --arg m "$matcher" --arg t "$1" '$t | test($m)' >/dev/null 2>&1; }
+for t in read_file view_file; do
+  m_hit "$t" && pass "matcher fires on $t" || fail "matcher misses $t ($matcher)"
+done
+for t in write_file edit_file search_web run_command manage_task schedule call_mcp_tool \
+  list_resources read_resource invoke_subagent define_subagent send_message manage_subagents \
+  ask_question generate_image mcp_ocr_cheapshot_ocr read_file_x xread_file view_files ''; do
+  m_hit "$t" && fail "matcher fires on \"$t\" ($matcher)" || pass "matcher skips \"$t\""
+done
 
 echo "$count checks, $fails failure(s) (hook shell: $HOOK_SH)"
 [ "$fails" = 0 ]
