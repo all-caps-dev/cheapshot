@@ -132,9 +132,9 @@ final class RowRedactionFenceTests: XCTestCase {
     /// would hide only the first half (a SECRET value stops at a space). The alternates pass
     /// runs before the crossing pass, on the box as read, and hides the whole box, so the
     /// crossing pass leaves that box alone. Without the fence (an ordinary row) the row pass
-    /// hides the first half and the alternates pass keeps that box's text, as on main: the
-    /// second half shows there. That gap is on main before CHE-864 and is not this card's; it is
-    /// pinned as it stands so a fix for it shows up here.
+    /// hides the first half and the alternates pass keeps that box's text, so the second half
+    /// showed on main; the extension pass (CHE-882) finds the alternate's hidden run in the box
+    /// as read and hides the rest of it.
     func testRowPassHalfHitStillCoveredByAlternate() {
         let half1 = "Mn4bV7", half2 = "cX1zLk"
         let k1 = CGRect(x: 42, y: 703, width: 48, height: 16), k2 = CGRect(x: 98, y: 703, width: 125, height: 16)
@@ -144,8 +144,8 @@ final class RowRedactionFenceTests: XCTestCase {
         XCTAssertFalse(fenced.text.contains(half2), fenced.text)
         XCTAssertFalse(fenced.text.contains(half1), fenced.text)
         let plain = RowRedaction.redact("secret\n= " + half1 + " " + half2, boxes: [k1, k2], alternates: [alt], with: Redactor())
-        XCTAssertFalse(plain.text.contains(half1), plain.text)
-        XCTAssertTrue(plain.text.contains(half2), "known gap on main, before CHE-864: " + plain.text)
+        XCTAssertEqual(plain.text, "secret\n= [SECRET]")
+        XCTAssertEqual(plain.report.counts, ["SECRET": 1])
     }
 
     /// The crossing pass counts only the tokens it writes. A Bearer hit takes the space between
@@ -171,8 +171,8 @@ final class RowRedactionFenceTests: XCTestCase {
     /// Review of 5a2d1e5, finding 1: the alternate misreads one glyph (`1` as `l`), so no word
     /// of the box sits inside its run. With the fence ending the row (before CHE-864) the
     /// alternates pass fails closed and the whole box becomes a token; the row that now crosses
-    /// the fence must not leave `cX1zLk` showing. (The same row with no fence shows it on main
-    /// too: a separate card.)
+    /// the fence must not leave `cX1zLk` showing. The same row with no fence showed it on main
+    /// too; the extension pass (CHE-872) places the misread run in the box as read.
     func testFenceRowWithMisreadAlternateHidesWholeValue() {
         let half1 = "Mn4bV7", half2 = "cX1zLk"
         let k1 = CGRect(x: 42, y: 703, width: 48, height: 16), k2 = CGRect(x: 98, y: 703, width: 125, height: 16)
@@ -184,6 +184,9 @@ final class RowRedactionFenceTests: XCTestCase {
         XCTAssertFalse(fenced.text.contains(half2), fenced.text)
         XCTAssertFalse(fenced.text.contains(half1), fenced.text)
         XCTAssertEqual(fenced.text.components(separatedBy: "\n").count, 3)
+        let plain = RowRedaction.redact("secret\n= " + half1 + " " + half2, boxes: [k1, k2], alternates: [alt], with: Redactor())
+        XCTAssertEqual(plain.text, "secret\n= [SECRET]")
+        XCTAssertEqual(plain.report.counts, ["SECRET": 1])
     }
 
     /// Fuzz of 05352aa ("clean+tall+whole"): with the fence simply stepped over, the tall box

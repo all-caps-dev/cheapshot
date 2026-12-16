@@ -1147,7 +1147,11 @@ public enum Masker {
         // picks it (`Pipeline.bandsShow`, bot review of #95). `mainShown` is the page that guard
         // reads: main's unbanded layout at the floor.
         // CHE-817: counted the way the text output counts, row hits included (CHE-816).
-        let checkedReport = Pipeline.redactRows(checked.lines, alternates: checked.alternates, with: .redact(redactor))
+        // The guard decides on the `plain` reading, as `Pipeline.readImage` does (CHE-864): the
+        // crossing and extension passes only add tokens, and deciding on them could flip to
+        // main's page and count what main's page counts (Fable review of CHE-872).
+        let checkedReadings = Pipeline.redactRowsReadings(checked.lines, alternates: checked.alternates, with: .redact(redactor))
+        let checkedReport = checkedReadings.crossed
         var report = checkedReport.report
         // CHE-817 (Fable final review): every line the text output's own redaction changed is
         // painted, on top of what mask's readings find, so mask never re-derives the text
@@ -1155,7 +1159,7 @@ public enum Masker {
         var outputPaint = outputBoxes(checked.lines, redacted: checkedReport.text, redactor: redactor)
         // Main's page is redacted with the banded read's alternates too, as the text path does.
         if banded, let flip = Pipeline.guardFlip(main: mainShown, alternates: checked.alternates, banded: checked.lines,
-                                                 bandedRedacted: checkedReport.text, redaction: .redact(redactor)) {
+                                                 bandedRedacted: checkedReadings.plain.text, redaction: .redact(redactor)) {
             report = flip.report
             outputPaint += outputBoxes(mainShown, redacted: flip.text, redactor: redactor)
         }

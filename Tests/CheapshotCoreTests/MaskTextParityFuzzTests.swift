@@ -126,8 +126,9 @@ final class MaskTextParityFuzzTests: XCTestCase {
             bandedPlain: { img, _ in OCRResult(lines: p.lines, width: img.width, height: img.height, alternates: p.maskAlts) },
             floor: { _, _ in shown }, mainFloor: { _, _ in mainShown })
         // The text output's page and its redaction.
-        var page = shown, out = Pipeline.redactRows(shown, alternates: p.alts, with: redaction)
-        if let flip = Pipeline.guardFlip(main: mainShown, alternates: p.alts, banded: shown, bandedRedacted: out.text,
+        let readings = Pipeline.redactRowsReadings(shown, alternates: p.alts, with: redaction)
+        var page = shown, out = readings.crossed
+        if let flip = Pipeline.guardFlip(main: mainShown, alternates: p.alts, banded: shown, bandedRedacted: readings.plain.text,
                                          redaction: redaction) {
             page = mainShown
             out = flip

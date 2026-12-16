@@ -28,6 +28,10 @@ import CoreGraphics
 //    with and without pass 3: a caller that decides anything on the redacted text (which page
 //    to print, which video frame to keep) decides on the text without it and prints the text
 //    with it, so every decision is the one made before CHE-864 and pass 3 only adds tokens.
+// 4. Extension pass (CHE-872/882, `extend`): a box under an alternate that an earlier pass
+//    changed (`= [SECRET] cX1zLk`, a value OCR split at a space) has the rest of the alternate's
+//    hidden run, found in the box as read (`place`), swapped for a token. Printed text only, like
+//    pass 3: `plain` stops before it.
 //
 // Joined text is read only with the key-word rules (`keyedRules`, Fable F2): a hit needs a word
 // like `password` or `Bearer` in front of it, so a row of table cells (`398` | `612` | `3004`)
@@ -73,7 +77,7 @@ public enum RowRedaction {
     /// of the text's line k, or nil for a line no box stands behind (a fence, a PDF page marker,
     /// the blank line between pages). A nil slot ends a row. `fences` names the nil slots that
     /// are ``` lines `Layout.textParts` added, and the crossing pass reads the rows they sit
-    /// inside (CHE-864); none named is the behavior before CHE-864.
+    /// inside (CHE-864); none named is the behavior before CHE-864 for that pass.
     ///
     /// The page pass is `redactor.redact(text)`, exactly as before. When its result does not
     /// split into one line per slot (a custom rule's match took a line break), the passes run
@@ -85,12 +89,14 @@ public enum RowRedaction {
     }
 
     /// Both readings of the same text (CHE-864): `plain` stops before the crossing pass, so it is
-    /// the text and counts from before CHE-864 byte for byte, and `crossed` adds that pass. They
+    /// the text and counts from before CHE-864 byte for byte, and `crossed` adds that pass and the
+    /// extension pass after it (CHE-872/882). They
     /// have the same lines, line for line, except that `crossed` may have swapped more text in a
     /// line for `[NAME]` tokens. Decide on `plain`, print `crossed`: a decision taken on the
     /// redacted text (`Pipeline.guardFlip` comparing two pages, the video dedupe comparing two
     /// frames) then comes out as it did before CHE-864, and what it prints hides at least as much.
-    /// With no fences named, or when the page pass took a line break, the two are the same.
+    /// With no fences named and no alternates, or when the page pass took a line break, the two
+    /// are the same.
     public static func readings(_ text: String, boxes: [CGRect?], fences: Set<Int> = [], alternates: [OCRLine] = [],
                                 with redactor: Redactor) -> (plain: Reading, crossed: Reading) {
         let base = redactor.redact(text)
@@ -114,16 +120,21 @@ public enum RowRedaction {
                           keyed: &keyed, names: names)
         var plainReport = report
         add(done.first.counts, to: &plainReport)
-        let plain = reading(done.plain.joined(separator: "\n"), plainReport)
-        guard !fences.isEmpty else { return (plain, plain) }
+        let plainText = done.plain.joined(separator: "\n")
+        let plain = reading(plainText, plainReport)
+        // CHE-872/882: the extension pass runs with or without fences, so `crossed` is built
+        // whenever the passes after `plain` changed a line.
+        let crossedText = crossed.joined(separator: "\n")
+        guard crossedText != plainText else { return (plain, plain) }
         add(done.first.counts, to: &report)
         add(done.crossing.counts, to: &report)
-        return (plain, reading(crossed.joined(separator: "\n"), report))
+        return (plain, reading(crossedText, report))
     }
 
-    /// The row pass, then the alternates pass, then (with `fences` named) the crossing pass, on
-    /// lines that line up with `raw` and `boxes`. Returns the counts of the first two passes and
-    /// of the crossing pass apart, and `plain`, the lines before the crossing pass.
+    /// The row pass, then the alternates pass, then (with `fences` named) the crossing pass, then
+    /// the extension pass (CHE-872/882), on lines that line up with `raw` and `boxes`. Returns
+    /// the counts of the first two passes, the counts of the passes after them (`crossing`), and
+    /// `plain`, the lines before those later passes.
     ///
     /// Invariant (CHE-864): the row pass and the alternates pass run exactly as before CHE-864,
     /// on the same lines, so after them `lines` are the lines main writes. The crossing pass then
@@ -133,17 +144,24 @@ public enum RowRedaction {
     /// each stretch of a piece between spaces and tokens is text some box already shows on its
     /// own line after the first two passes: no character they hid comes back.
     static func passes(_ lines: inout [String], raw: [String], boxes: [CGRect?], fences: Set<Int> = [], alternates: [OCRLine],
-                       redactor: Redactor, keyed: inout Keyed, names: Set<String>)
+                       redactor: Redactor, keyed: inout Keyed, names: Set<String>, printing: Bool = true)
         -> (first: RedactionReport, crossing: RedactionReport, plain: [String]) {
         var report = rows(&lines, boxes: boxes, keyed: &keyed, names: names)
         let rowed = lines
-        add(apply(alternates: alternates, to: &lines, raw: raw, boxes: boxes, redactor: redactor, keyed: &keyed, names: names).counts,
-            to: &report)
+        let alt = apply(alternates: alternates, to: &lines, raw: raw, boxes: boxes, redactor: redactor, keyed: &keyed, names: names)
+        add(alt.report.counts, to: &report)
         let plain = lines
-        guard !fences.isEmpty else { return (report, RedactionReport(), plain) }
-        // The boxes the alternates pass left as the row pass wrote them.
-        let left = Set(lines.indices.filter { lines[$0] == rowed[$0] })
-        return (report, crossing(&lines, boxes: boxes, fences: fences, left: left, keyed: &keyed, names: names), plain)
+        var after = RedactionReport()
+        // `stretches` keeps `plain` only, so it skips the passes after it.
+        guard printing else { return (report, after, plain) }
+        if !fences.isEmpty {
+            // The boxes the alternates pass left as the row pass wrote them.
+            let left = Set(lines.indices.filter { lines[$0] == rowed[$0] })
+            after = crossing(&lines, boxes: boxes, fences: fences, left: left, keyed: &keyed, names: names)
+        }
+        var counted = Set<Int>()
+        add(extend(&lines, raw: raw, spans: alt.spans, names: names, counted: &counted).counts, to: &after)
+        return (report, after, plain)
     }
 
     /// Fable F4: the page pass took a line break somewhere (a custom rule's cross-line hit), so
@@ -186,9 +204,12 @@ public enum RowRedaction {
             // The stretch's own lines, without the two anchor lines.
             let at = base.index(r.lowerBound, offsetBy: lead.count) ..< base.index(r.upperBound, offsetBy: -tail.count)
             cursor = at.upperBound
-            add(passes(&lines, raw: Array(raw[a ..< b]), boxes: Array(boxes[a ..< b]), alternates: alternates,
-                       redactor: redactor, keyed: &keyed, names: names).first.counts, to: &report)
-            let text = lines.joined(separator: "\n")
+            let done = passes(&lines, raw: Array(raw[a ..< b]), boxes: Array(boxes[a ..< b]), alternates: alternates,
+                              redactor: redactor, keyed: &keyed, names: names, printing: false)
+            add(done.first.counts, to: &report)
+            // The lines before the extension pass (CHE-872/882): a stretch keeps the first two
+            // passes only, as it has no crossing pass either.
+            let text = done.plain.joined(separator: "\n")
             if text != own { edits.append((at, text)) }
         }
         var out = base
@@ -570,9 +591,15 @@ public enum RowRedaction {
     /// its own text (`hiddenRuns` is nil), the boxes of step 3 get the redaction's tokens (fail
     /// closed). Counts are one per hit written to the page: a hit printed in two boxes, or in a
     /// beside box and a box under the alternate, counts once.
+    ///
+    /// It also hands back `spans` (CHE-872/882): for each box under an alternate, each hidden run
+    /// step 1 would look for there, for the extension pass (`extend`) to find in the box's own
+    /// reading. It writes nothing for them itself.
     static func apply(alternates: [OCRLine], to lines: inout [String], raw: [String], boxes: [CGRect?],
-                      redactor: Redactor, keyed: inout Keyed, names: Set<String>) -> RedactionReport {
+                      redactor: Redactor, keyed: inout Keyed, names: Set<String>) -> (report: RedactionReport, spans: [Span]) {
         var report = RedactionReport()
+        var spans: [Span] = []
+        var nextKey = 0
         for a in alternates where usable(a.bbox) && !a.text.contains("\n") && !a.text.contains("\r") {
             // The alternate alone, every rule.
             let alone = redactor.redact(a.text).text
@@ -638,6 +665,17 @@ public enum RowRedaction {
                     }
                     for r in written where !(sharedBefore && runs[r].start == 0) { count(runs[r].token) }
                     lastRunWritten = written.contains { runs[$0].end == a.text.count }
+                    // CHE-872/882: the runs step 1 looks for in each box under the alternate, as
+                    // spans for `extend`. A run is already counted when it was written to the page
+                    // here or prints in a beside box with the token it shares with that box.
+                    for k in under {
+                        for r in runs.indices where covers(runs[r], boxes[k]!) || runs[r].run.count >= 6 {
+                            let counted = written.contains(r) || (sharedBefore && runs[r].start == 0)
+                                || (sharedAfter && runs[r].end == a.text.count)
+                            spans.append(Span(box: k, run: runs[r].run, token: runs[r].token, key: nextKey + r, counted: counted))
+                        }
+                    }
+                    nextKey += runs.count
                 } else {
                     // Neon N1-1: the kept text cannot be laid over the alternate's text, so where
                     // the hidden part sits is unknown. Fail closed: a box under the alternate, on
@@ -670,7 +708,139 @@ public enum RowRedaction {
             for (k, new) in touched { lines[k] = new }
             add(counts, to: &report)
         }
+        return (report, spans)
+    }
+
+    // MARK: - extension pass (CHE-872/882)
+
+    /// A hidden run of an alternate over a page box under it (`apply`): `key` names the
+    /// (alternate, run) pair, so a token written for it counts once however many boxes print it;
+    /// `counted` is true when the alternates pass already counted it.
+    struct Span { let box: Int; let run: String; let token: String; let key: Int; let counted: Bool }
+
+    /// The extension pass (CHE-872/882), on the printed lines only (after the crossing pass, never
+    /// in `plain`). The row pass or the page pass may change a box before the alternates pass
+    /// reads it: `secret` | `= Mn4bV7 cX1zLk` (OCR put a space inside the value) becomes
+    /// `= [SECRET] cX1zLk`, since a SECRET value stops at a space. The alternates pass then keeps
+    /// that box's text (step 4), and its alternate's hidden run `Mn4bV7cX1zLk` (or a misread of
+    /// it, `Mn4bV7cXlzLk`) is not in the box as read, so `cX1zLk` printed. Here each span of a box
+    /// some pass changed is found in that box's raw text (`place`: spaces ignored, a glyph or two
+    /// misread), and what the line still shows of that stretch is swapped for a token: merged into
+    /// a token already there, or the run's token once. Only literal text of the line goes, so
+    /// every stretch printed is one the passes before printed too. A box left as read, or whose
+    /// line does not lay over its raw text (`hiddenRuns` is nil), is left alone.
+    /// `counted`: the (alternate, run) keys a pass after `plain` already counted.
+    static func extend(_ lines: inout [String], raw: [String], spans: [Span], names: Set<String>,
+                       counted: inout Set<Int>) -> RedactionReport {
+        var report = RedactionReport()
+        for s in spans where lines[s.box] != raw[s.box] {
+            let chars = Array(raw[s.box])
+            guard let range = place(of: s.run, in: chars),
+                  let mine = hiddenRuns(raw: raw[s.box], redacted: lines[s.box], names: names) else { continue }
+            // The line as segments over the raw text: kept literal text and the token runs.
+            var segs: [(lo: Int, hi: Int, text: String, token: Bool)] = []
+            var c = 0
+            for r in mine {
+                if r.start > c { segs.append((c, r.start, String(chars[c ..< r.start]), false)) }
+                segs.append((r.start, r.end, r.token, true))
+                c = r.end
+            }
+            if c < chars.count { segs.append((c, chars.count, String(chars[c...]), false)) }
+            func inside(_ g: (lo: Int, hi: Int, text: String, token: Bool)) -> Bool {
+                g.lo < range.upperBound && g.hi > range.lowerBound
+            }
+            // Merge into a token the range holds whole, or one of the run's own name the range
+            // clips (the row pass's token over the value's first half); a token of another name
+            // the range only clips is another hit, kept beside it (Fable review of CHE-872, 2).
+            let hasToken = segs.contains { g in
+                g.token && inside(g) && ((g.lo >= range.lowerBound && g.hi <= range.upperBound) || s.token.contains(g.text))
+            }
+            let shows = segs.contains { g in
+                !g.token && inside(g) && chars[max(g.lo, range.lowerBound) ..< min(g.hi, range.upperBound)].contains { $0 != " " }
+            }
+            guard shows else { continue }
+            var out = "", placed = hasToken
+            for g in segs {
+                if g.token || !inside(g) { out += g.text; continue }
+                if g.lo < range.lowerBound { out += String(chars[g.lo ..< range.lowerBound]) }
+                if !placed { out += s.token; placed = true }
+                if g.hi > range.upperBound { out += String(chars[range.upperBound ..< g.hi]) }
+            }
+            lines[s.box] = out
+            // Merged into a token already there: that hit was counted when it was written.
+            if !hasToken, !s.counted, counted.insert(s.key).inserted {
+                for t in tokenTexts(s.token, names: names) { report.counts[String(t.dropFirst().dropLast()), default: 0] += 1 }
+            }
+        }
         return report
+    }
+
+    /// Where `raw` (a box's text as read, in Characters) holds `run`, spaces ignored on both sides
+    /// and within a few edits (Sellers' approximate substring match: the whole run against any
+    /// stretch of `raw`): OCR may put a space inside a value, and a banded read may misread a
+    /// glyph (`1` as `l`). A run under 6 characters (spaces left out) is never placed: a short
+    /// run may be a common word. One edit is allowed for 6 to 9 characters, two from 10. A match
+    /// holding more than two spaces is refused (a row of words, not a split value). Of the
+    /// matches, the one with the fewest edits wins, then one that ends at a word's end, starts at
+    /// a word's start, holds fewer spaces, is longest, starts first; then a first fragment before
+    /// a space is dropped when the rest matches with no more edits. nil for none, or for an input
+    /// too long to search (run x text over 100,000 characters).
+    static func place(of run: String, in raw: [Character]) -> Range<Int>? {
+        let p = run.filter { $0 != " " }.map { $0 }
+        let idx = raw.indices.filter { raw[$0] != " " }
+        let t = idx.map { raw[$0] }
+        let m = p.count, n = t.count
+        guard m >= 6, n > 0, m * n <= 100_000 else { return nil }
+        let limit = m < 10 ? 1 : 2
+        // d[j]: fewest edits matching p[..<i] against a stretch of t ending at j; st[j]: where
+        // that stretch starts (the earliest on a tie). Row 0: an empty run matches anywhere.
+        var d = Array(0 ... n).map { _ in 0 }, st = Array(0 ... n)
+        for i in 1 ... m {
+            var nd = [Int](repeating: 0, count: n + 1), ns = [Int](repeating: 0, count: n + 1)
+            nd[0] = i; ns[0] = 0
+            for j in 1 ... n {
+                var cost = d[j - 1] + (p[i - 1] == t[j - 1] ? 0 : 1), from = st[j - 1]
+                if d[j] + 1 < cost || (d[j] + 1 == cost && st[j] < from) { cost = d[j] + 1; from = st[j] }
+                if nd[j - 1] + 1 < cost || (nd[j - 1] + 1 == cost && ns[j - 1] < from) { cost = nd[j - 1] + 1; from = ns[j - 1] }
+                nd[j] = cost; ns[j] = from
+            }
+            d = nd; st = ns
+        }
+        var found: (key: (Int, Int, Int, Int, Int, Int), range: Range<Int>, edits: Int, from: Int, to: Int)?
+        for j in 1 ... n where d[j] <= limit && st[j] < j {
+            let a = idx[st[j]], b = idx[j - 1] + 1
+            let spaces = raw[a ..< b].filter { $0 == " " }.count
+            guard spaces <= 2 else { continue }
+            let endsWord = b == raw.count || raw[b] == " ", startsWord = a == 0 || raw[a - 1] == " "
+            // Fewer spaces before longer (Fable review of CHE-872, 2): a stray glyph at the end of
+            // the alternate's run must not buy the short word after the value.
+            let key = (d[j], endsWord ? 0 : 1, startsWord ? 0 : 1, spaces, a - b, a)
+            if found == nil || key < found!.key { found = (key, a ..< b, d[j], st[j], j) }
+        }
+        guard let f = found else { return nil }
+        // The left edge: the earliest start wins a tie in the table, so a stray glyph at the
+        // start of the run may take the word before the value (`=` in `= Mn4bV7 cX1zLk`). Drop
+        // a first fragment that sits before a space inside the match when the run matches the
+        // rest with no more edits.
+        if let gap = (f.from ..< f.to - 1).first(where: { idx[$0 + 1] > idx[$0] + 1 }),
+           edits(p, Array(t[(gap + 1) ..< f.to])) <= f.edits {
+            return idx[gap + 1] ..< f.range.upperBound
+        }
+        return f.range
+    }
+
+    /// Levenshtein distance of two Character arrays, two rows.
+    static func edits(_ a: [Character], _ b: [Character]) -> Int {
+        guard !a.isEmpty, !b.isEmpty else { return max(a.count, b.count) }
+        var prev = Array(0 ... b.count)
+        for i in 1 ... a.count {
+            var cur = [i] + [Int](repeating: 0, count: b.count)
+            for j in 1 ... b.count {
+                cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1))
+            }
+            prev = cur
+        }
+        return prev[b.count]
     }
 
     /// The page boxes an alternate is read with (Neon N1-5): boxes on its row and apart from it,

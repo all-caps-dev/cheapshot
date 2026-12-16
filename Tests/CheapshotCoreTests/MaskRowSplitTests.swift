@@ -267,8 +267,10 @@ final class MaskRowSplitTests: XCTestCase {
         let result = try Masker.mask(image, redactor: Redactor(), minConfidence: 0.3, ocr: ocr)
         // The text output, as `Pipeline.readImage` makes it.
         let redaction = Pipeline.Redaction.redact(Redactor())
-        var page = shown, out = Pipeline.redactRows(shown, alternates: alts, with: redaction)
-        let flip = Pipeline.guardFlip(main: mainShown, alternates: alts, banded: shown, bandedRedacted: out.text, redaction: redaction)
+        let readings = Pipeline.redactRowsReadings(shown, alternates: alts, with: redaction)
+        var page = shown, out = readings.crossed
+        let flip = Pipeline.guardFlip(main: mainShown, alternates: alts, banded: shown, bandedRedacted: readings.plain.text,
+                                      redaction: redaction)
         XCTAssertEqual(flip != nil, flips, "fixture: whether the text path guard emits main's page")
         if let flip { page = mainShown; out = flip }
         XCTAssertEqual(result.report.counts, out.report.counts, "mask counts what the text output counts")

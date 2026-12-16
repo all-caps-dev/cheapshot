@@ -150,6 +150,14 @@ banded image is printed, which video frames are kept) are made without it, so it
 only adds tokens to what is printed. A PDF page marker and the blank line between
 pages do end a row.
 
+In a banded read, a box that an earlier reading already changed is checked again
+against the banded reading under it: when OCR put a space inside a value
+(`= Mn4bV7 cX1zLk`), a `SECRET` value stops at the space and the rest used to
+print. The rest of that value is now hidden too, found in the box with spaces
+ignored and a glyph or two misread allowed (6 or more characters, at most two
+spaces inside). Like the fence reading, it comes last and only adds tokens to
+what is printed.
+
 Known limits: a key column beside a value column three or more rows tall is read
 as two columns, not as rows; in an image, or a whole PDF, where a custom rule
 hit took a line break, every fence line still ends a row; a box split inside one
