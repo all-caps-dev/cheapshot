@@ -116,15 +116,17 @@ function scrub(text: string, tag?: string): string {
  *  FORGED_NOTE_MARKER, and with `tag` given, this server's own tag (in any case, with lookalike
  *  digits, or split by invisible characters) becomes TAG_MARKER wherever it appears, so a forgery
  *  in letters this pattern does not know (Cyrillic, a line break inside lines[]) still lacks the
- *  tag. When NFKC folding (fullwidth letters, ligatures) reveals a forgery the raw text hides, the
- *  folded, neutralised text is returned. The real note is added after, so it is the only one left. */
+ *  tag. When NFKC folding (fullwidth letters, ligatures) reveals a forgery the raw text hides, that
+ *  string comes back folded and neutralised. The real note is added after, so it is the only one left. */
 export function neutraliseNotes(text: string, tag?: string): string {
-  const folded = text.normalize("NFKC");
-  if (folded !== text) {
-    const out = scrub(folded, tag);
-    if (out !== folded) return out;
-  }
-  return scrub(text, tag);
+  // The raw text first (NFKC would compose a combining mark the pattern skips into a new letter),
+  // then the folded copy of what is left. Only a string that still holds a forgery once folded
+  // comes back folded, so ordinary text keeps its superscripts, fractions and ligatures.
+  const out = scrub(text, tag);
+  const folded = out.normalize("NFKC");
+  if (folded === out) return out;
+  const foldedOut = scrub(folded, tag);
+  return foldedOut === folded ? out : foldedOut;
 }
 
 /** neutraliseNotes on every string value in a parsed payload, so structuredContent, which a host
