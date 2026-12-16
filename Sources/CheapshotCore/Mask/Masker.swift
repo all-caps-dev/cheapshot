@@ -38,7 +38,8 @@ public enum Masker {
             /// OCR could not prove the copy safe: the blank-screenshot gate (`blankRefusal`), a
             /// blank first read or re-read (`blankFirstReadRefusal`, `blankRereadRefusal`), a thin
             /// read (`thinRefusal`, CHE-133), a degraded Vision (`degradedRefusal`, CHE-837, with
-            /// `visionDegraded` set), or risky text still showing after `maxRounds`. Often a
+            /// `visionDegraded` set), a check page that did not answer (`checkTimeoutRefusal`, with
+            /// `checkTimedOut` set), or risky text still showing after `maxRounds`. Often a
             /// cold start, so a retry may work.
             case unconfirmed
             /// Anything else: a canvas, render, encode or decode failure. A retry will not help.
@@ -49,8 +50,11 @@ public enum Masker {
         /// CHE-837: true for `degradedRefusal`, Vision misreading the built-in check page, so a
         /// caller can name it without matching message text. `mask` sets it with `.unconfirmed`.
         public let visionDegraded: Bool
-        public init(message: String, kind: Kind = .error, visionDegraded: Bool = false) {
-            self.message = message; self.kind = kind; self.visionDegraded = visionDegraded
+        /// CHE-837: true for `checkTimeoutRefusal`, a check page request that ran out of time or
+        /// was refused by `VisionGate`, so a caller can name it apart from a degraded Vision.
+        public let checkTimedOut: Bool
+        public init(message: String, kind: Kind = .error, visionDegraded: Bool = false, checkTimedOut: Bool = false) {
+            self.message = message; self.kind = kind; self.visionDegraded = visionDegraded; self.checkTimedOut = checkTimedOut
         }
         public var description: String { message }
     }
@@ -1173,7 +1177,7 @@ public enum Masker {
         if let problem = ocr.health() {
             // A check that ran out of time says Vision is slow or stuck, not that it misreads: it
             // still refuses, with the timeout's text and no degraded flag (bot review of #361).
-            if problem.timedOut { throw Failure(message: checkTimeoutRefusal(problem.detail), kind: .unconfirmed) }
+            if problem.timedOut { throw Failure(message: checkTimeoutRefusal(problem.detail), kind: .unconfirmed, checkTimedOut: true) }
             throw Failure(message: degradedRefusal(problem.detail), kind: .unconfirmed, visionDegraded: true)
         }
         // The counts the user sees, from the page a plain `cheapshot --json` run of the same image

@@ -143,6 +143,7 @@ final class MaskShortReadTests: XCTestCase {
         src.health = { VisionCanary.Problem(detail: "the band 1 read timed out (x)", timedOut: true) }
         let f = try XCTUnwrap(try refusal(src))
         XCTAssertFalse(f.visionDegraded)
+        XCTAssertTrue(f.checkTimedOut)
         XCTAssertEqual(f.kind, .unconfirmed)
         XCTAssertEqual(f.message, Masker.checkTimeoutRefusal("the band 1 read timed out (x)"))
         XCTAssertFalse(f.message.contains("cheapshot allow"))

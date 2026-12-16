@@ -610,12 +610,15 @@ extension MaskTests {
         let fx = try makeFixture(lines: ["token " + Self.fakeToken], name: "flag-shot@2x.png")
         let saved = CLI.maskForFile
         defer { CLI.maskForFile = saved }
-        for degraded in [true, false] {
-            CLI.maskForFile = { _, _, _ in throw Masker.Failure(message: "x", kind: .unconfirmed, visionDegraded: degraded) }
+        for (degraded, timedOut) in [(true, false), (false, true), (false, false)] {
+            CLI.maskForFile = { _, _, _ in
+                throw Masker.Failure(message: "x", kind: .unconfirmed, visionDegraded: degraded, checkTimedOut: timedOut)
+            }
             guard case .failure(let f) = CLI.computeMask(path: fx.url.path, redactor: Redactor(), minConfidence: 0.3) else {
                 return XCTFail("the mask should have failed")
             }
             XCTAssertEqual(f.visionDegraded, degraded)
+            XCTAssertEqual(f.checkTimedOut, timedOut)
         }
     }
 

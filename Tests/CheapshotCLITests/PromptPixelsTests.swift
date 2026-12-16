@@ -315,6 +315,21 @@ final class PromptPixelsTests: XCTestCase {
         XCTAssertEqual(tickets(), [])
     }
 
+    /// CHE-837: a check page that did not answer in time reads as running out of time.
+    func testCheckTimeoutFailureSaysItRanOutOfTime() throws {
+        let a = try file("a.png")
+        let r = promptPixels("#pixels \(a)", mask: { _ in
+            .failure(CLI.MaskFailure(message: "Vision did not answer a built-in check in time (x)", checkTimedOut: true))
+        })
+        XCTAssertEqual(r.code, 0)
+        let o = try json(r.out)
+        XCTAssertEqual(try images(o).map { $0["status"] as? String }, ["failed"])
+        let notice = try XCTUnwrap(o["notice"] as? String)
+        XCTAssertTrue(notice.contains("masking \(a) failed: Vision did not answer its built-in check in time (retry)"), notice)
+        XCTAssertFalse(notice.contains("degraded"), notice)
+        XCTAssertEqual(tickets(), [])
+    }
+
     /// A mask still running at the deadline is a timeout: no copy and no ticket, even after it
     /// finishes late, and the image after it is not started.
     func testMaskPastTheBudgetGetsNoTicket() throws {

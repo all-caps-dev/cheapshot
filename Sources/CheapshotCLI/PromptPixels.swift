@@ -49,6 +49,8 @@ enum PromptPixels {
         var status: Status
         /// CHE-837: a `.failed` mask refused because Vision is degraded on this Mac.
         var visionDegraded = false
+        /// CHE-837: a `.failed` mask refused because a check page request did not answer in time.
+        var checkTimedOut = false
     }
 
     // MARK: prompt-pixels
@@ -98,7 +100,8 @@ enum PromptPixels {
                 switch result {
                 case .failure(let f):
                     io.err("cheapshot: prompt-pixels: no masked copy of \(candidate.path): \(f.message)\n")
-                    outcomes.append(Outcome(source: candidate.path, masked: nil, status: .failed, visionDegraded: f.visionDegraded))
+                    outcomes.append(Outcome(source: candidate.path, masked: nil, status: .failed, visionDegraded: f.visionDegraded,
+                                            checkTimedOut: f.checkTimedOut))
                 case .success(let png):
                     outcomes.append(keep(png, for: candidate.path, session: session, rulesIgnoredKeys: mark?.ignoredKeys.count,
                                          store: store, io: io))
@@ -264,6 +267,8 @@ enum PromptPixels {
                     // CHE-837: name a degraded Vision and its fix; the hook drops stderr.
                     person.append(o.visionDegraded
                         ? "cheapshot #pixels: masking \(path) failed: Vision is degraded on this Mac (free disk space or restart, then retry); the model gets its text instead."
+                        : o.checkTimedOut
+                        ? "cheapshot #pixels: masking \(path) failed: Vision did not answer its built-in check in time (retry); the model gets its text instead."
                         : "cheapshot #pixels: masking \(path) failed; the model gets its text instead.")
                 case .timeout:
                     model.append("No masked copy of \(path): masking ran out of time, so it is read as text as usual.")
