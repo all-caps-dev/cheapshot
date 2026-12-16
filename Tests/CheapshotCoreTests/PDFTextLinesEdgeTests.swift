@@ -3,6 +3,13 @@ import CoreGraphics
 import CoreText
 import PDFKit
 @testable import CheapshotCore
+#if os(macOS)
+// PDFKit hands back NSFont on macOS and UIFont on iOS; PDFSource.isFixedPitch reads either (CHE-913).
+private typealias TextLayerFont = NSFont
+#else
+import UIKit
+private typealias TextLayerFont = UIFont
+#endif
 
 /// Pins the three `PDFSource.textLines` edges left untested by `PDFSourceTests` (CHE-701):
 /// G7, the attributed string length disagreeing with the page string so nothing is fenced;
@@ -174,10 +181,10 @@ final class PDFTextLinesEdgeTests: XCTestCase {
     /// UTF-16 start, past the two units of an emoji and the two of a CRLF. Only the Menlo line
     /// is fenced; an off-by-the-break start would read the Helvetica before it.
     func testTextLinesReadsEachLinesFontAcrossCRBreaks() throws {
-        // NSFont, the type PDFKit hands back on macOS and the one isFixedPitch reads.
-        let menlo = try XCTUnwrap(NSFont(name: "Menlo", size: 12))
-        let helvetica = try XCTUnwrap(NSFont(name: "Helvetica", size: 12))
-        let parts: [(String, NSFont)] = [("\u{1F511} key\r\n", helvetica), (Self.hex + "\r", menlo), ("end", helvetica)]
+        // NSFont on macOS, UIFont on iOS: the type PDFKit hands back and the one isFixedPitch reads.
+        let menlo = try XCTUnwrap(TextLayerFont(name: "Menlo", size: 12))
+        let helvetica = try XCTUnwrap(TextLayerFont(name: "Helvetica", size: 12))
+        let parts: [(String, TextLayerFont)] = [("\u{1F511} key\r\n", helvetica), (Self.hex + "\r", menlo), ("end", helvetica)]
         let attributed = NSMutableAttributedString()
         for (text, font) in parts {
             attributed.append(NSAttributedString(string: text, attributes: [.font: font]))
