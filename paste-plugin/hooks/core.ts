@@ -112,13 +112,13 @@ export const LOCK_WAIT_S = 80
 export const EX_TEMPFAIL = 75
 /** cheapshot's exit code for a usage error, such as a --via value an older binary does not know. */
 export const EX_USAGE = 2
+const REDACTION_UNKNOWN = 'cheapshot did not say it redacted the text (needs cheapshot 0.7.1 or newer)'
 
 /**
  * Every first OCR run for a paste tags its ledger line with how it was asked for. `auto_ocr` is
  * the tag for a prompt hook whose image never went to the model, so `cheapshot --ledger` counts
  * the line as a real saving. Every level uses it: no level offers the model a masked copy (see
- * the level list above). A binary that refuses the value with a usage error is
- * asked once more without the tag, and the line is written untagged (counted as real).
+ * the level list above).
  * The warm-up and the empty-read retry write no line (`--no-ledger`): the first run already
  * counted that image. Not covered: when every image in a paste is a photo and goes as pixels
  * (00 only), the first run's line still counts a saving that did not happen.
@@ -1155,10 +1155,10 @@ export function createHandler(deps: Deps) {
       throw new PassThrough(`cheapshot busy for ${LOCK_WAIT_S} s with another run, likely a cold start`)
     }
 
-    // A usage error with no output: most likely an older binary refusing the --via value
-    // (the wrapper drops stderr). Once more without it; any other usage error fails again
-    // and is held back below.
-    if (tag.includes('--via') && ran.exitCode === EX_USAGE && ran.stdout.trim() === '') return runCheapshot(bin, dir, files, [])
+    // An older binary can reject --via auto_ocr, or the rules file can be invalid.
+    if (ran.exitCode === EX_USAGE && ran.stdout.trim() === '') {
+      throw new PassThrough('cheapshot refused its arguments (exit 2): needs cheapshot 0.7.1 or newer, or redaction-rules.json is not valid')
+    }
 
     // cheapshot exits non-zero when any file failed (its JSON then has a per-file error).
     if (ran.exitCode !== 0) {
@@ -1178,7 +1178,7 @@ export function createHandler(deps: Deps) {
     }
     // cheapshot 0.7.1+ says whether it redacted. Only true is sent: false, and a payload
     // without the key (an older binary, so unknown), fail closed.
-    if (parsed.redacted === undefined) throw new PassThrough('cheapshot did not say it redacted the text (needs cheapshot 0.7.1 or newer)')
+    if (parsed.redacted === undefined) throw new PassThrough(REDACTION_UNKNOWN)
     if (parsed.redacted !== true) throw new PassThrough('cheapshot did not redact the text')
     return parsed.results ?? []
   }
