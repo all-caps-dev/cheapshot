@@ -23,7 +23,8 @@
 // dropped. So the logged count of image items forwarded is 0 by construction.
 //
 // Everything else passes through unchanged, in order. A run without the `acp` subcommand, or with
-// a `--login` run, or exactly `acp --help` or `acp -h`, runs the real binary directly.
+// exactly `acp --help` or `acp -h`, runs the real binary directly. A `--login` run stays in the
+// proxy, which then also forwards plain (non-JSON) lines: the sign-in code a client types.
 //
 // Environment:
 //   CHEAPSHOT_AGY_BIN        the real agy binary (required; the proxy never guesses it)
@@ -319,13 +320,11 @@ function eachLine(stream: NodeJS.ReadableStream, onLine: (line: string) => void,
   })
 }
 
-/** argv that runs the real binary directly: no `acp`, a `--login` run, or exactly `acp --help` / `acp -h`. */
+/** argv that runs the real binary directly: no `acp`, or exactly `acp --help` / `acp -h`. */
 function passThrough(argv: readonly string[]): boolean {
   // Only the argv shape decides, never a flag's value: any run that names `acp` goes through the
   // proxy, except exactly `acp --help` or `acp -h`, which prints help and opens no session.
   if (!argv.includes('acp')) return true
-  // T3 signs in with `acp ... --login` and writes the code to stdin as a plain line, not JSON-RPC.
-  if (argv.includes('--login')) return true
   return argv.length === 2 && argv[0] === 'acp' && (argv[1] === '--help' || argv[1] === '-h')
 }
 
@@ -364,6 +363,8 @@ export function runProxy(argv: readonly string[], ocr: Ocr = cheapshotOcr): void
   agent.on('close', exitWith)
   for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(s, () => agent.kill(s))
 
+  // T3 signs in with `acp ... --login` and writes the pasted code to stdin as a plain line.
+  const loginRun = argv.includes('--login')
   const toClient = (msg: Json | string) => process.stdout.write((typeof msg === 'string' ? msg : JSON.stringify(msg)) + '\n')
 
   // Request ids of client `initialize` calls, so their answers can be rewritten.
@@ -378,7 +379,10 @@ export function runProxy(argv: readonly string[], ocr: Ocr = cheapshotOcr): void
    * when it is not JSON.
    */
   const toAgent = (line: string, msg: unknown) => {
-    // A line JSON.parse rejected is never forwarded: it cannot be checked. Nothing to answer.
+    // A line JSON.parse rejected is never forwarded: it cannot be checked. Nothing to answer. The
+    // one exception is a `--login` run, where the client writes the sign-in code as a plain line;
+    // JSON lines in that run are still checked below.
+    if (msg === undefined && loginRun) { agent.stdin.write(line + '\n'); return }
     if (msg === undefined) { log(`message: blocked, nothing forwarded (not JSON); image items forwarded: ${forwardedImages}; tokens saved: 0`); return }
     const n = Array.isArray(msg) ? 0 : countImages(msg)
     if (n === 0 && !Array.isArray(msg)) {
