@@ -108,8 +108,13 @@ plugin listing were the same before and after). What it settled:
 
 ## Separate CLI check (CHE-885), 2026-12-13 (agy 1.5.30, macOS)
 
-With cheapshot enabled throughout, prompts sent 1.4 s and 2 s after launch found no MCP tools:
+The plugin stayed enabled in agy's config (`"enabled": true`) throughout. Prompts sent 1.4 s
+and 2 s after launch found no MCP tools:
 
-- In the first run the MCP server started 1 s after the prompt, and a retry passed.
-- In the second it started only when it was turned on by hand.
+- In the first run the MCP server process started 1 s after the prompt, and a retry passed.
+- In the second the server process did not start on its own; it started only when the cheapshot
+  MCP server was switched on by hand in agy (which control was used was not recorded).
 - agy logged no MCP start, stop or toggle line in either run.
+- No `read_file` on an image was sent during the window, so the README's "still comes back as
+  text" rests on the hook's design (`scripts/cheapshot-read-agy.sh` finds and runs the binary
+  itself and never calls the MCP server), not on these runs.
