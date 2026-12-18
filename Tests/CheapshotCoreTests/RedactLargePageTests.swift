@@ -53,7 +53,11 @@ final class RedactLargePageTests: XCTestCase {
                 continue
             }
             XCTAssertEqual(image.reason, .masked, name)
-            XCTAssertGreaterThanOrEqual(image.report.counts["GITHUB_PAT"] ?? 0, 1, "\(name): the checked read counted the token")
+            // CHE-924: macOS 27.3 reads the retina page's token row as "TOKEN=ahp Fake1234...", so
+            // the TOKEN rule hides it and GITHUB_PAT does not fire; either name counts the secret,
+            // as in MaskTests. The row-black check below still holds the paint.
+            let counted = (image.report.counts["GITHUB_PAT"] ?? 0) + (image.report.counts["TOKEN"] ?? 0)
+            XCTAssertGreaterThanOrEqual(counted, 1, "\(name): the checked read counted the token: \(image.report.counts)")
             let p = try T.pixels(try T.decode(image.data))
             XCTAssertEqual(T.brightest(p, ink, inset: 0), 0, "\(name): token row not black")
         }

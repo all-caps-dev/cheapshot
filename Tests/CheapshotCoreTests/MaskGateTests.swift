@@ -210,6 +210,45 @@ final class MaskGateTests: XCTestCase {
         XCTAssertEqual(f.kind, .unconfirmed)
     }
 
+    // MARK: - Phase 1's re-reads of a banded image (CHE-924)
+
+    /// On macOS 27.3 main's unbanded set read a different few lines of each masked copy of the
+    /// 2880x5800 retina page, under half of those it had seen, and CHE-209's share rule refused a
+    /// correct copy in phase 1. There phase 1's re-reads keep the all-empty rule only, and phase 2
+    /// holds both sets to the share rule. Here main's set brings back one of four clean lines on
+    /// every re-read: on a banded image whose banded set reads every line the copy is returned with
+    /// the secret painted; with the banded set short too it is refused in phase 2; and on an image
+    /// with no bands, where phase 1 is the whole loop, it is refused as before.
+    func testAShortMainRereadIsLeftToPhaseTwoOnABandedImage() throws {
+        let clean = [50, 80, 110, 140].map { y in
+            OCRLine(text: "plain words on row \(y)", bbox: CGRect(x: 10, y: y, width: 250, height: 16), confidence: 0.9)
+        }
+        let all = secretLine + clean
+        func ocr(bandedShort: Bool) -> Masker.OCRSource {
+            var o = source(all, thin: false)
+            // The first call of each pass reads the original (plain runs twice per set); every
+            // later call reads a masked copy and brings back the first clean line only.
+            var layoutCalls = 0, plainCalls = 0, bandedLayoutCalls = 0, bandedPlainCalls = 0
+            o.layout = { _ in layoutCalls += 1; return Layout.render(layoutCalls == 1 ? all : [clean[0]]) }
+            o.plain = { _, _ in plainCalls += 1; return plainCalls <= 2 ? all : [clean[0]] }
+            o.bandedLayout = { _ in
+                bandedLayoutCalls += 1
+                return Layout.render(bandedShort && bandedLayoutCalls > 1 ? [clean[0]] : all)
+            }
+            o.bandedPlain = { img, _ in
+                bandedPlainCalls += 1
+                return OCRResult(lines: bandedShort && bandedPlainCalls > 2 ? [clean[0]] : all, width: img.width, height: img.height)
+            }
+            return o
+        }
+        let r = try Masker.mask(try tallPage(), redactor: Redactor(), minConfidence: 0.3, ocr: ocr(bandedShort: false))
+        XCTAssertTrue(r.boxes.contains { $0.rect.intersects(secretLine[0].bbox) }, "the secret is painted")
+        let phase2 = try XCTUnwrap(try refusal(ocr(bandedShort: true), image: try tallPage()), "phase 2 keeps the share rule")
+        XCTAssertEqual(phase2.message, Masker.blankRereadRefusal)
+        let unbanded = try XCTUnwrap(try refusal(ocr(bandedShort: false)), "no bands: phase 1 keeps the share rule")
+        XCTAssertEqual(unbanded.message, Masker.blankRereadRefusal)
+    }
+
     // MARK: - A band reading the whole pass covers (CHE-133, Neon N1-1)
 
     /// The downscaled whole pass misreads a row (`passw0rd`, no rule fires) and covers the band's

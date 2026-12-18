@@ -1222,8 +1222,11 @@ public enum Masker {
         // image it waits for phase 2, which adds the banded read's boxes, so phase 1 stays main's
         // own loop. `withRefused` adds each box no box already there covers, a non-finite one always.
         let oneStart = banded ? firstBoxes : withRefused(firstBoxes, outputPaint)
+        // CHE-924: on a banded image phase 1's re-reads are main's unbanded set alone, which is
+        // thin on a tall page by design, so they keep the all-empty rule only (`shareRule`):
+        // phase 2 re-reads the same masked copy with both sets under the CHE-209 share rule.
         let one = try settle(image, boxes: oneStart, seen: &seen, refusedSeen: &refusedSeen, kind: .main, rerunLeft: &rerunLeft, ocr: ocr,
-                             redactor: redactor, minConfidence: minConfidence,
+                             redactor: redactor, minConfidence: minConfidence, shareRule: !banded,
                              floor: { try banded ? ocr.mainFloor($0, minConfidence) : ocr.floor($0, minConfidence) },
                              extra: { _ in [] })
         guard banded else { return MaskResult(image: one.masked, boxes: one.boxes, report: report, rounds: one.rounds) }
@@ -1264,8 +1267,15 @@ public enum Masker {
     /// fresh, so the run never paints less than when that read was accepted. The refused read's
     /// lines go to `refusedSeen`, not `seen`: later reads are checked against both
     /// (`confirmedPasses`' `alsoSeen`), so they only add refusals.
+    ///
+    /// CHE-924: `shareRule` false holds each re-read to the all-empty rule only (the `.first`
+    /// site's rule), not CHE-209's share of unpainted lines. Only phase 1 of a banded image passes
+    /// false: there every read is main's unbanded set of a page taller than one band, which reads
+    /// a few lines of it by design (`OCRBandingTests`' retina page: 3 of 132 on macOS 27.2, 13 on 27.3), and on
+    /// macOS 27.3 a different few on each masked copy, so the share rule refused correct copies.
+    /// Phase 2 always follows and re-reads the masked copy with both sets under the share rule.
     static func settle(_ image: CGImage, boxes start: [MaskBox], seen: inout [CGRect], refusedSeen: inout [CGRect], kind: PassKind,
-                       rerunLeft: inout Bool, ocr: OCRSource, redactor: Redactor, minConfidence: Float,
+                       rerunLeft: inout Bool, ocr: OCRSource, redactor: Redactor, minConfidence: Float, shareRule: Bool = true,
                        floor: (CGImage) throws -> [RenderedLine],
                        extra: (CGImage) throws -> [MaskBox]) throws -> (boxes: [MaskBox], masked: CGImage, rounds: Int) {
         var boxes = start
@@ -1273,7 +1283,8 @@ public enum Masker {
         let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         for round in 1...maxRounds {
             let paintedRects = boxes.map { painted($0.rect, width: image.width, height: image.height) }
-            let (sets, refused) = try confirmedPasses(masked, ocr: ocr, kind: kind, site: .reread, seen: seen, alsoSeen: refusedSeen,
+            let (sets, refused) = try confirmedPasses(masked, ocr: ocr, kind: kind, site: shareRule ? .reread : .first, seen: seen,
+                                                      alsoSeen: refusedSeen,
                                                       painted: paintedRects, rerunLeft: &rerunLeft, refusal: blankRereadRefusal)
             seen += bboxes(sets)
             refusedSeen += bboxes(refused)
