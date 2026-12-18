@@ -106,9 +106,9 @@ strict=0
 # CHE-915: a FIFO swapped in between the [ -f ] and the open would still block head, and the hook
 # with it, until Claude Code's 120 s timeout runs the Read raw. So head is stopped after 2 s
 # (SIGKILL: a process blocked in open() takes no other way out). Only head holds the pipe to od,
-# and the timer's sleep has no stream of ours, so the sniff ends when head does. A cut sniff reads
-# whatever head got, usually nothing: not an image, the same verdict as a file swapped to text in
-# that window, which a sniff can never rule out (the Read opens the path again later).
+# and the timer's sleep has no stream of ours, so the sniff ends when head does. One trailing
+# byte after head's output says how it ended (K killed, D done); a cut sniff counts as an image,
+# so the Read is gated and fails closed rather than passing as "not an image" (review).
 sniff_img() {
   [ -f "$1" ] || return 1
   # Absolute tools, as for grep and tr elsewhere, so a thin PATH cannot blank the sniff; if one
@@ -117,7 +117,10 @@ sniff_img() {
   si_sl=/bin/sleep; [ -x "$si_sl" ] || si_sl=/usr/bin/sleep; [ -x "$si_sl" ] || return 0
   si_mg=$( { /usr/bin/head -c 12 "$1" </dev/null 2>/dev/null & si_h=$!
              { "$si_sl" 2; kill -KILL "$si_h"; } </dev/null >/dev/null 2>&1 & si_k=$!
-             wait "$si_h"; kill "$si_k" 2>/dev/null; } | /usr/bin/od -An -tx1 | /usr/bin/tr -d ' \n')
+             wait "$si_h"; si_rc=$?; kill "$si_k" 2>/dev/null
+             if [ "$si_rc" -gt 128 ]; then printf K; else printf D; fi; } | /usr/bin/od -An -tx1 | /usr/bin/tr -d ' \n')
+  case "$si_mg" in *4b) return 0 ;; esac
+  si_mg=${si_mg%44}
   case "$si_mg" in
     89504e470d0a1a0a*|ffd8ff*|474946383761*|474946383961*|52494646????????57454250|49492a00*|4d4d002a*) return 0 ;;
     # HEIC/HEIF: an ftyp box whose major brand is heic, heix, heim, heis, hevc, hevx, hevm, hevs,
@@ -471,21 +474,24 @@ if [ -n "$pdf_name" ] || [ -n "$tgt_pdf" ]; then budget=$pdf_budget; deadline=$(
 # file raw. Only cleanup waits now: a copy left behind is removed by a later run.
 # CHE-920: one sweep per folder at a time. Each image Read used to start a detached walker, so a
 # planted tree that takes minutes to walk piled up one walker per Read. A sweep runs only while it
-# holds "cheapshot-sweep.<uid>" in that folder, a symlink made with ln -s: creating one is atomic
-# and fails on any name already there without opening it, so a FIFO or file planted at that name
-# cannot block the hook (noclobber would open a FIFO that is already there). The walker removes it
-# when done. One over 5 minutes old is a crashed or killed sweep's and is cleared, so it cannot stop
-# sweeps for good (a stale planted file or FIFO goes the same way; a planted folder stays and only
-# stops sweeps of that folder). Two hooks clearing the same stale one at once can start two
-# walkers, still a bounded few.
+# holds "cheapshot-sweep.<uid>" in that folder, a directory made with mkdir, as take_dir's lock
+# is: mkdir is atomic and fails on any name already there without opening it, so a FIFO, file or
+# folder planted at that name cannot block the hook (noclobber would open a FIFO that is already
+# there, and ln -s succeeds into a planted folder). The walker removes it with rmdir when done.
+# One over 5 minutes old is a crashed or killed sweep's and is cleared (rm -f, else rmdir), so it
+# cannot stop sweeps for good; a planted folder that holds files cannot be cleared and stops sweeps
+# of that folder, which only costs cleanup. Two hooks clearing the same stale one at once can start
+# two walkers, still a bounded few. Known limit: a walker that runs past 5 minutes removes the lock
+# a later sweep took after clearing its own, so a second walker can start then; still bounded.
 sweep() {
   sw_m="${1%/}/cheapshot-sweep.$(id -u)"
-  [ -n "$(find "$sw_m" -prune -mmin +5 2>/dev/null)" ] && rm -f "$sw_m" 2>/dev/null
-  ln -s "$$" "$sw_m" 2>/dev/null || return 0
-  ( { find "$1" -maxdepth 1 -type d -name 'cheapshot-read.*' -mmin +2 -exec rm -rf {} +; rm -f "$sw_m"; } & ) </dev/null >/dev/null 2>&1
+  [ -n "$(find "$sw_m" -prune -mmin +5 2>/dev/null)" ] && { rm -f "$sw_m" 2>/dev/null || rmdir "$sw_m" 2>/dev/null; }
+  mkdir "$sw_m" 2>/dev/null || return 0
+  ( { find "$1" -maxdepth 1 -type d -name 'cheapshot-read.*' -mmin +2 -exec rm -rf {} +; rmdir "$sw_m"; } & ) </dev/null >/dev/null 2>&1
 }
-# Since CHE-915 the hook makes nothing in $TMPDIR, so this sweep only clears folders an older hook
-# left there.
+# Since CHE-915 the hook makes no cheapshot-read.* folder in $TMPDIR (it still writes the sweep
+# lock here and, when the binary is missing, a cheapshot-missing-<sid> marker), so this sweep only
+# clears folders an older hook left there.
 sweep "$tmp"
 # CHE-847: the copies a Read is pointed at now live in "<home>/read-copies" (read_copies, below),
 # swept the same way, and only while that folder passes the same private-folder checks. Since
@@ -745,7 +751,7 @@ note() {
 # CHE-915: "<home>/read-copies" (read_copies, below) is also where the hook makes its own run
 # folder. priv_dir sets $readdir and is true when that folder is private: a plain folder (not a
 # link) this user owns with mode exactly 700, made with mkdir -m 700 under umask 077 when it is
-# missing (never -p: the home must already exist), never repaired. Quiet: read_copies says why
+# missing (never -p: the home is made once, before errf, below), never repaired. Quiet: read_copies says why
 # when it is refused. CHE-920: a $readdir inside $TMPDIR is refused too, since anything there is
 # only as private as $TMPDIR, which a same-uid agent can write.
 readdir=""
@@ -765,11 +771,16 @@ priv_dir() {
 # folder in the private read-copies folder, named like a copy folder so the sweep above removes one
 # a killed hook left. When that folder cannot be used, there is no file: errf is /dev/null and
 # stderr is caught without one (cs_read), the same fail-closed path as a failed mktemp.
+# The home itself is made when missing (under umask 077, as begin_image makes "recent"), so a
+# first Read on a new install still catches the binary's error; read-copies keeps its own mkdir
+# without -p. The redirection runs in a subshell: a failed one on the special builtin ':' would
+# make dash exit before the fallback.
 run_d=""
 errf=/dev/null
+[ -n "$grants" ] && [ ! -e "${grants%/grants}" ] && (umask 077; mkdir -p "${grants%/grants}") 2>/dev/null
 if priv_dir && run_d=$(mktemp -d "$readdir/cheapshot-read.XXXXXX"); then
   errf="$run_d/err"
-  : > "$errf" 2>/dev/null || errf=/dev/null
+  ( : > "$errf" ) 2>/dev/null || errf=/dev/null
 fi
 # Where the no-file messages in failed() say the temp file could not be made.
 errf_where="${readdir:-the cheapshot folder} (a plain folder you own with mode 700, outside \$TMPDIR)"
@@ -1046,9 +1057,9 @@ mask_note=""
 # made in "<home>/read-copies", not $TMPDIR. A same-uid agent can write $TMPDIR, so a copy there
 # could be swapped after the hook hashed it and before Claude Code's Read opened it; a sandboxed
 # agent cannot write the cheapshot home (the CHE-798 premise). The hook makes the folder itself,
-# with mkdir -m 700 (never -p: the home must already exist, as it does once the binary has written
-# a grant or a ticket; made under umask 077, so a second hook never sees it before its mode is
-# set), and then trusts it only as a plain folder (not a link) it owns with mode exactly 700, the
+# with mkdir -m 700 (never -p: since CHE-915 the hook makes the home itself before errf, else it
+# exists once the binary has written a grant or a ticket; made under umask 077, so a second hook
+# never sees it before its mode is set), and then trusts it only as a plain folder (not a link) it owns with mode exactly 700, the
 # grants folder's checks; it never repairs one. If the folder fails, nothing is
 # copied: the allow entry is kept for a later Read, no ticket is redeemed, and the Read gets the
 # normal redacted handling, with a note for the user. Checked once per run, and only when a copy

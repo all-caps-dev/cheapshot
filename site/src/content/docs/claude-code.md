@@ -549,7 +549,9 @@ than 0.6.5 rejects the flag, and the hook runs the read once more without it;
 such a binary cannot switch a built-in rule off, so nothing is lost. A strict
 rules file error (`cheapshot: rules file: ...`) denies the Read, PDFs included.
 So does a failed read when `$CHEAPSHOT_RULES` is set and the hook cannot make
-a temp file for the binary's error output (an unwritable `TMPDIR`).
+a temp file for the binary's error output (its private `read-copies` folder in
+the cheapshot home cannot be made or is not a plain 0700 folder you own, or the
+home is inside `$TMPDIR`).
 
 ## Injection note
 

@@ -3326,7 +3326,7 @@ for kind in missing nohome; do
   mkdir -p "$TMPDIR/cheapshot-masked"
   m="$TMPDIR/cheapshot-masked/nohome.png"; printf masked > "$m"; printf 's1\n' > "$m.session"
   if [ "$kind" = missing ]; then
-    o=$( (CHEAPSHOT_HOME="$ROOT/no/such/home"; export CHEAPSHOT_HOME; input "$m" | run_hook 2>/dev/null) ); want="could not be made"
+    o=$( (CHEAPSHOT_HOME=/nonexistent/cheapshot-home; export CHEAPSHOT_HOME; input "$m" | run_hook 2>/dev/null) ); want="could not be made"
   else
     o=$( (unset CHEAPSHOT_HOME; HOME=""; export HOME; input "$m" | run_hook 2>/dev/null) ); want="CHEAPSHOT_HOME to an absolute path"
   fi
@@ -3367,23 +3367,25 @@ kill "$flip" 2>/dev/null; wait "$flip" 2>/dev/null
 [ "$worst" -le 4 ] && pass "CHE-915: a FIFO swapped in under the sniff does not hold the Read (worst ${worst}s)" || fail "CHE-915: sniff held the Read ${worst}s"
 
 # CHE-920: one sweep walker per folder at a time, however many Reads start while one runs. The
-# stalled sweep is the CHE-855 stand-in (a find that sleeps when it sweeps); three Reads start
-# two walkers in all, one for $TMPDIR and one for read-copies, not one of each per Read.
+# stalled sweep is the CHE-855 stand-in (a find that sleeps when it sweeps, logging its folder).
+# An agent's folder planted at $TMPDIR's lock name is not a lock this hook took, so it never
+# sweeps there; read-copies gets one walker for three Reads, not one per Read.
 fresh
 mkdir -m 700 "$CHEAPSHOT_HOME/read-copies"
+mkdir "$TMPDIR/cheapshot-sweep.$(id -u)"; : > "$TMPDIR/cheapshot-sweep.$(id -u)/planted"
 sf="$T/slowfind"; mkdir "$sf"
 real_find=$(command -v find)
 cat > "$sf/find" <<EOF
 #!/bin/sh
-case "\$*" in *"-name cheapshot-read."*) echo \$\$ >> "$T/slowfind.pids"; exec sleep 30 ;; esac
+case "\$*" in *"-name cheapshot-read."*) echo "\$\$ \$1" >> "$T/slowfind.pids"; exec sleep 30 ;; esac
 exec "$real_find" "\$@"
 EOF
 chmod +x "$sf/find"
 for i in 1 2 3; do guarded 15 "$(input /tmp/shot.png)" "$sf:$fake:$PATH"; done
 sleep 1
 n=$(wc -l < "$T/slowfind.pids" 2>/dev/null | tr -d ' ')
-[ "$n" = 2 ] && pass "CHE-920: three Reads start one sweep per folder" || fail "CHE-920: $n sweep walkers for three Reads"
-[ -s "$T/slowfind.pids" ] && kill $(cat "$T/slowfind.pids") 2>/dev/null
+[ "$n" = 1 ] && grep -q "read-copies\$" "$T/slowfind.pids" && pass "CHE-920: three Reads start one sweep per folder, none through a planted lock folder" || fail "CHE-920: sweep walkers for three Reads: $(cat "$T/slowfind.pids" 2>/dev/null)"
+[ -s "$T/slowfind.pids" ] && kill $(cut -d' ' -f1 "$T/slowfind.pids") 2>/dev/null
 # CHE-920: a read-copies inside $TMPDIR (a cheapshot home there) is refused like an unsafe one: the
 # allow entry is kept, nothing is copied there, and the user is told why.
 fresh
