@@ -38,6 +38,7 @@ export default defineConfig({
         { ...label('sidebar.t3-code'), slug: 't3-code' },
         { ...label('sidebar.mcp'), slug: 'mcp' },
         { ...label('sidebar.codex'), slug: 'codex' },
+        { ...label('sidebar.codex-image-guard'), slug: 'codex-image-guard' },
         { ...label('sidebar.use'), slug: 'use' },
         { ...label('sidebar.redaction'), slug: 'redaction' },
         { ...label('sidebar.ledger'), slug: 'ledger' },

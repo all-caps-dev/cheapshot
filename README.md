@@ -6,7 +6,7 @@ When you show an agent a screenshot, the words are often all it needs. Cheapshot
 
 **Using the Claude desktop app?** [Start with the install guide](https://all-caps-dev.github.io/cheapshot/install/), step by step.
 
-**Tested in** Claude Code and T3 Code, including T3's Gemini and OpenAI providers through the MCP server. Native Gemini CLI and Codex CLI plugins coming soon.
+**Tested in** Claude Code and T3 Code, including T3's Gemini and OpenAI providers through the MCP server. For local Codex sessions, see the [Codex image guard](https://all-caps-dev.github.io/cheapshot/codex-image-guard/). Native Gemini CLI plugin coming soon.
 
 ## Why
 
