@@ -992,9 +992,13 @@ for s in '' 1; do
 done
 # CHE-895: a question is not a pass-through. The reason doubles as the permission prompt.
 pdf_ask() {
-  if printf '%s' "$2" | jq -e '
+  # $3 is set when the Read already supplied pages.
+  if printf '%s' "$2" | jq -e --arg pages "${3:-}" '
       .hookSpecificOutput.permissionDecision == "ask" and
-      (.hookSpecificOutput.permissionDecisionReason | contains("Read again") and contains("pages: \"1-5\"") and contains("embedded images unredacted")) and
+      (.hookSpecificOutput.permissionDecisionReason |
+        contains("embedded images unredacted") and
+        (if $pages == "" then contains("Read again") and contains("pages: \"1-5\"")
+         else (contains("Read again") | not) end)) and
       (.systemMessage | contains("as-is with embedded images unredacted"))' >/dev/null &&
       ! grep -q -- '--note-passthrough' "$FAKE_LOG"; then
     pass "$1 asks before sending the PDF without logging a pass"
@@ -1014,7 +1018,7 @@ denied "pages past the end, no temp file"
 # A different error with pages gets the normal PDF question.
 fresh
 o=$(input /tmp/report.pdf 1-2 | FAKE_EXIT=1 run_hook 2>/dev/null)
-pdf_ask "pages with another error" "$o"
+pdf_ask "pages with another error" "$o" 1-2
 # The match stops at the count, so the deny holds if the message's tail (" for <name>") changes.
 fresh
 o=$(input /tmp/report.pdf 2-9999 | FAKE_EXIT=1 FAKE_STDERR='cheapshot: --pages 2-9999 is outside 1-1' run_hook 2>/dev/null)
@@ -1037,7 +1041,7 @@ fail_closed "broken rules and pages past the end" "CHEAPSHOT_RULES"
 # a range past the end (that always fails), so the hook asks.
 fresh
 o=$(unset CHEAPSHOT_RULES; input /tmp/report.pdf 1-2 | TMPDIR=/nonexistent/cheapshot-test FAKE_RAW='not json' run_hook 2>/dev/null)
-pdf_ask "pages, no temp file, unreadable exit-0 output" "$o"
+pdf_ask "pages, no temp file, unreadable exit-0 output" "$o" 1-2
 # ed_none left in the environment does not turn the no-temp-file deny into a pass.
 fresh
 o=$(input /tmp/report.pdf 2-9999 | ed_none=1 TMPDIR=/nonexistent/cheapshot-test FAKE_EXIT=1 FAKE_STDERR="$past" run_hook 2>/dev/null)
@@ -1159,7 +1163,7 @@ case "$m" in *"Read that path"*) fail "link to an extensionless image: says Read
 fresh
 printf 'pdf' > "$TMPDIR/real.pdf"; ln -s "$TMPDIR/real.pdf" "$TMPDIR/doc.pdf"
 out=$(input "$TMPDIR/doc.pdf" 1-2 | FAKE_EXIT=1 run_hook 2>/dev/null)
-pdf_ask ".pdf-named link to a .pdf, failed read" "$out"
+pdf_ask ".pdf-named link to a .pdf, failed read" "$out" 1-2
 # 8e. CHE-356 item 2: an image-named link to an empty text file (shot.png -> empty.txt) comes back
 # as text with no ocr_status. That is not an old binary, so the deny must not say to upgrade, and
 # must not name allow or mask (both decode the link's .png name as an image and would fail).
@@ -1403,7 +1407,7 @@ grep -q 'could not read /tmp/shot.png (exit 1)' "$err" && pass "failure reported
 # A PDF failure asks and keeps the error visible.
 fresh
 out=$(input /tmp/report.pdf 1-2 | FAKE_EXIT=1 run_hook 2>/dev/null); code=$?
-pdf_ask "binary failure on a PDF" "$out"
+pdf_ask "binary failure on a PDF" "$out" 1-2
 [ "$code" = 0 ] && pass "PDF failure exits 0" || fail "PDF failure exit: $code"
 case "$(printf '%s' "$out" | jq -r '.systemMessage // empty')" in *"could not read /tmp/report.pdf (exit 1)"*) pass "PDF failure is a visible systemMessage";; *) fail "PDF failure systemMessage: $out";; esac
 
@@ -1422,7 +1426,7 @@ o=$(input /tmp/shot.png | FAKE_RAW='{"version":"0.6.0","results":{"text":"hello"
 # Unreadable binary output takes the same PDF failure path.
 fresh
 out=$(input /tmp/report.pdf 1-2 | FAKE_RAW='not json' run_hook 2>/dev/null)
-pdf_ask "non-JSON output on a PDF" "$out"
+pdf_ask "non-JSON output on a PDF" "$out" 1-2
 
 # 9c. NOV-160: the binary says the image read empty without a retry (ocr_status "empty",
 # retried false): a photo or a small image, so the pixels are the content. Pass through, recorded.
@@ -1942,7 +1946,7 @@ o=$(input /tmp/shot.png | FAKE_EXIT=2 FAKE_STDERR='cheapshot: cannot read rules 
 [ "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty')" = deny ] && pass "broken named rules file denies in default mode" || fail "broken rules: $o"
 o=$(input /tmp/shot.png | FAKE_EXIT=2 run_hook 2>/dev/null); denied "other exit 2 on an image, default mode"
 o=$(input /tmp/report.pdf 1-2 | FAKE_EXIT=2 run_hook 2>/dev/null)
-pdf_ask "other exit 2 on a PDF" "$o"
+pdf_ask "other exit 2 on a PDF" "$o" 1-2
 
 # 14b. CHE-134: with no temp file (mktemp fails) the hook cannot read the binary's stderr, so it
 # cannot tell a broken rules file from any other failure. With CHEAPSHOT_RULES set, a failed PDF
@@ -1968,7 +1972,7 @@ o=$(input /tmp/report.pdf | TMPDIR=$notmp CHEAPSHOT_RULES= FAKE_EXIT=1 run_hook 
 pdf_ask "no temp file, no CHEAPSHOT_RULES" "$o"
 fresh
 o=$(input /tmp/report.pdf 1-2 | CHEAPSHOT_RULES=/x.json FAKE_EXIT=1 run_hook 2>/dev/null)
-pdf_ask "temp file, CHEAPSHOT_RULES set, other failure" "$o"
+pdf_ask "temp file, CHEAPSHOT_RULES set, other failure" "$o" 1-2
 fresh
 o=$(input /tmp/report.pdf 1-2 | TMPDIR=$notmp CHEAPSHOT_RULES=/x.json run_hook 2>/dev/null)
 case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in *"contact [EMAIL]"*) pass "no temp file, CHEAPSHOT_RULES set, good run: redacted text";; *) fail "no temp file good run: $o";; esac
@@ -2342,7 +2346,7 @@ for c in 124 125; do
   o=$(input /tmp/shot.png | FAKE_EXIT=$c run_hook 2>/dev/null); fail_closed "binary exit $c, image" "brew reinstall"
   fresh
   o=$(input /tmp/report.pdf 1-2 | FAKE_EXIT=$c run_hook 2>/dev/null)
-  pdf_ask "binary exit $c, PDF" "$o"
+  pdf_ask "binary exit $c, PDF" "$o" 1-2
   case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in
     *"could not read /tmp/report.pdf (exit 1)"*) pass "binary exit $c, PDF: plain failure" ;;
     *) fail "binary exit $c, PDF: expected plain failure: $o" ;;
@@ -2722,12 +2726,11 @@ denied "path parse with a failing jq: line break before the value"
 fresh
 o=$(printf '{"tool_name":"Read","tool_input":{"file_path":"/tmp/caf\351.png"}}' | LC_ALL=en_US.UTF-8 PATH="$jqpath:$fake:$PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null)
 denied "path parse with a failing jq: non-UTF-8 byte in the name"
-# Neon review: deny() buffers jq, so a jq that prints part of its reply and then fails leaves
-# only the fixed deny on stdout, as one valid JSON object.
+# deny() and ask() buffer jq so a partial reply leaves only the fixed decision on stdout.
 jqhalf=$(mktemp -d "$ROOT/jqhalf.XXXXXX")
 cat > "$jqhalf/jq" <<JQ
 #!/bin/sh
-for a in "\$@"; do case "\$a" in *'permissionDecision: "deny"'*) printf '{"hookSpecificOutput":'; exit 1 ;; esac; done
+for a in "\$@"; do case "\$a" in *'permissionDecision: "deny"'*|*'permissionDecision: "ask"'*) printf '{"hookSpecificOutput":'; exit 1 ;; esac; done
 exec "$(command -v jq)" "\$@"
 JQ
 chmod +x "$jqhalf/jq"
@@ -2735,6 +2738,11 @@ fresh
 o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR='cheapshot: cannot read /tmp/shot.png' PATH="$jqhalf:$fake:$PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null)
 denied "deny with a jq that fails part-way"
 [ "$(printf '%s' "$o" | jq -s 'length' 2>/dev/null)" = 1 ] && pass "deny with a jq that fails part-way: one valid JSON reply" || fail "deny with a jq that fails part-way: reply is not one JSON object: $o"
+fresh
+o=$(input /tmp/report.pdf | FAKE_PAGES=42 PATH="$jqhalf:$fake:$PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null)
+printf '%s' "$o" | jq -se 'length == 1 and .[0].hookSpecificOutput.permissionDecision == "ask" and
+  .[0].hookSpecificOutput.permissionDecisionReason == "Send this file to the model unredacted?"' >/dev/null \
+  && pass "ask with a jq that fails part-way: one generic question" || fail "partial jq ask: $o"
 # A Read with no file_path at all (jq succeeds, prints nothing) still passes untouched.
 fresh
 o=$(printf '%s' '{"tool_name":"Read","tool_input":{}}' | run_hook 2>/dev/null)

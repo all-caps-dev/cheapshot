@@ -377,8 +377,8 @@ nl='
 # never gets the PDF leniency or a plain allow entry's pass. A dangling link, or a readlink without
 # -f, keeps the name.
 # CHE-356: the other way round, a .pdf-named link to an image-named file (doc.pdf -> shot.png) is
-# read by the binary as an image, so $tgt_img takes away everything a .pdf name gets: the pass on
-# a failure or a missing binary, the ask on a spent budget, the plain allow entry's pass (it would
+# read by the binary as an image, so $tgt_img takes away everything a .pdf name gets: the ask on
+# a failure or a spent budget, the pass on a missing binary, the plain allow entry's pass (it would
 # hand over the original, metadata and all), the page probe and the PDF budget. $pdf_name is the
 # one test for that leniency: a .pdf name whose target is not image-named. What only a .pdf name
 # decides (mask refuses one, Runner.swift) still reads $ext.
@@ -498,9 +498,11 @@ deny() {
 ask() {
   am=$(with_img_allow "$2"); [ -n "${mask_note:-}" ] && am="$am $mask_note"
   echo "$am" >&2
-  jq -n --arg r "$1" --arg m "$am" \
-    '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: $r}, systemMessage: $m}' \
-    || printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"cheapshot can'"'"'t read this file in time. Send it anyway?"},"systemMessage":"cheapshot: could not read this file in time."}'
+  if ar=$(jq -n --arg r "$1" --arg m "$am" \
+    '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: $r}, systemMessage: $m}') \
+    && [ -n "$ar" ]; then printf '%s\n' "$ar"
+  else printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"Send this file to the model unredacted?"},"systemMessage":"cheapshot: If you allow this Read, the model will receive the file as-is without redaction."}'
+  fi
 }
 
 # CHE-144: every binary run goes through bounded, which runs "$@" and kills it once the hook's
@@ -884,7 +886,9 @@ failed() {
     deny "cheapshot could not read pages $pages of $path. Tell the user; do not retry another way." \
          "cheapshot: $1 The hook could not make a temp file in $tmp to catch the binary's error, so a pages range past the end of the PDF cannot be ruled out. Denied the Read of $path. Fix TMPDIR, or run cheapshot --pages $pages $(qp) in a terminal to see the error."
   else
-    ask "cheapshot could not read this PDF. For redacted text, Read again with a page range (for example pages: \"1-5\"). Send it to the model as-is with embedded images unredacted?" \
+    range_hint=
+    [ -n "$pages" ] || range_hint=' For redacted text, Read again with a page range (for example pages: "1-5").'
+    ask "cheapshot could not read this PDF.$range_hint Send it to the model as-is with embedded images unredacted?" \
         "cheapshot: $1 If you allow this Read, the model will receive $path as-is with embedded images unredacted."
   fi
   exit 0
