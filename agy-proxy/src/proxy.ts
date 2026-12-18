@@ -23,7 +23,7 @@
 // dropped. So the logged count of image items forwarded is 0 by construction.
 //
 // Everything else passes through unchanged, in order. A run without the `acp` subcommand, or with
-// exactly `acp --help` or `acp -h`, runs the real binary directly.
+// a `--login` run, or exactly `acp --help` or `acp -h`, runs the real binary directly.
 //
 // Environment:
 //   CHEAPSHOT_AGY_BIN        the real agy binary (required; the proxy never guesses it)
@@ -303,11 +303,13 @@ function eachLine(stream: NodeJS.ReadableStream, onLine: (line: string) => void,
   })
 }
 
-/** argv that runs the real binary directly: no `acp`, or exactly `acp --help` / `acp -h`. */
+/** argv that runs the real binary directly: no `acp`, a `--login` run, or exactly `acp --help` / `acp -h`. */
 function passThrough(argv: readonly string[]): boolean {
   // Only the argv shape decides, never a flag's value: any run that names `acp` goes through the
   // proxy, except exactly `acp --help` or `acp -h`, which prints help and opens no session.
   if (!argv.includes('acp')) return true
+  // T3 signs in with `acp ... --login` and writes the code to stdin as a plain line, not JSON-RPC.
+  if (argv.includes('--login')) return true
   return argv.length === 2 && argv[0] === 'acp' && (argv[1] === '--help' || argv[1] === '-h')
 }
 

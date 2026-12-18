@@ -12,5 +12,5 @@ if [ "${FAKE_CHEAPSHOT_EXIT:-0}" != 0 ]; then
 fi
 echo "$*" >> "$FAKE_CHEAPSHOT_ARGV"
 for last; do :; done
-if grep -q PNG "$last"; then name=second img=50 txt=20; else name=first img=100 txt=10; fi
+if LC_ALL=C grep -q PNG "$last"; then name=second img=50 txt=20; else name=first img=100 txt=10; fi
 printf '{"version":"0.7.1","redacted":true,"image_tokens":%s,"text_tokens":%s,"results":[{"text":"%s image\\nkey [AWS_KEY]","redactions":{"AWS_KEY":1}}]}\n' "$img" "$txt" "$name"
