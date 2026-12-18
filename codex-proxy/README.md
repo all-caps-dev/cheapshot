@@ -25,6 +25,8 @@ Requests stay in order behind a turn whose images are being read. Reading all of
 
 ## Run
 
+For local Codex threads in ChatGPT on macOS, use the [desktop launcher and verification steps](desktop.md).
+
 ```sh
 CHEAPSHOT_CODEX_BIN=/path/to/real/codex codex-proxy/src/proxy.ts app-server
 ```
@@ -49,3 +51,5 @@ cd codex-proxy && node --test test/proxy.test.ts
 ```
 
 Two tests, with a fake `codex app-server` and a fake cheapshot (`test/fake-bin/`): a `localImage` leaves as redacted text with 0 image items forwarded, and a failed read rejects the whole turn with nothing forwarded.
+
+The [desktop launcher tests](desktop.md#automated-checks) use a fake app. Run both pairs with `npm test` from this directory.

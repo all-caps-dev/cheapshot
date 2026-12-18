@@ -31,6 +31,7 @@
 //   CHEAPSHOT_CODEX_BIN        the real codex binary (required; the proxy never guesses it)
 //   CHEAPSHOT_BIN              the cheapshot binary (default: Homebrew paths, then PATH)
 //   CHEAPSHOT_CODEX_PROXY_LOG  also append the log lines to this file (they always go to stderr)
+//   CHEAPSHOT_CODEX_READY_FILE set by the desktop launcher and stripped before the engine starts
 
 import { spawn, execFile } from 'node:child_process'
 import { appendFileSync, existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -226,6 +227,10 @@ export function runProxy(argv: readonly string[], ocr: Ocr = cheapshotOcr): void
     process.stdout.write('', () => process.exit(code ?? (sig ? 1 : 0)))
   }
 
+  // Only the desktop launcher requests a receipt. Keep it out of the engine's environment.
+  let ready = process.env.CHEAPSHOT_CODEX_READY_FILE
+  delete process.env.CHEAPSHOT_CODEX_READY_FILE
+
   // No app-server subcommand: nothing to rewrite, run the real binary with our stdio. The desktop
   // app puts options first (`codex -c key=value app-server --flag`), so look for it anywhere.
   if (!argv.includes('app-server')) {
@@ -329,7 +334,13 @@ export function runProxy(argv: readonly string[], ocr: Ocr = cheapshotOcr): void
     try { msg = JSON.parse(line) } catch { toClient(line); return }
     if (msg && typeof msg === 'object' && msg.id !== undefined && msg.method === undefined && modelListIds.delete(String(msg.id))) {
       if (msg.result && typeof msg.result === 'object') {
-        toClient({ ...msg, result: rewriteModelList(msg.result as Json) })
+        const result = rewriteModelList(msg.result as Json)
+        process.stdout.write(JSON.stringify({ ...msg, result }) + '\n', err => {
+          if (err || !ready) return
+          try { writeFileSync(ready, `${result.cheapshotProxy} ${process.pid}\n`, { mode: 0o600, flag: 'wx' }) }
+          catch { log('could not confirm model/list to the desktop launcher') }
+          ready = undefined
+        })
         return
       }
     }

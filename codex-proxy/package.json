@@ -7,6 +7,6 @@
   "bin": { "cheapshot-codex-proxy": "./src/proxy.ts" },
   "engines": { "node": ">=22.18" },
   "scripts": {
-    "test": "node --test test/proxy.test.ts"
+    "test": "node --test test/proxy.test.ts test/desktop.test.ts"
   }
 }
