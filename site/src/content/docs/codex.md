@@ -8,11 +8,14 @@ run it, and a model in either one can hand an image path to `cheapshot_ocr`
 instead of reading the pixels itself. The config below adds the server and turns
 Codex's own image reading off.
 
+To block native image attachments and automatically read image paths in prompts,
+install the [managed Codex image guard](/cheapshot/codex-image-guard/).
+It includes the same `view_image` hook as the plugin.
+
 ## Limits
 
-These are the paths cheapshot does not catch. A tool only ever sees a path, so
-anything that arrives as an attachment is pixels by the time it reaches the
-model.
+Neither the MCP server nor the plugin sees an attachment before submission.
+These routes can still send pixels with the MCP or plugin setup alone.
 
 - A screenshot pasted into the chat. Codex sends it as an image before any tool
   runs, so give it a path instead. Or run `cheapshot --clipboard` and paste the
@@ -63,9 +66,8 @@ view_image = false
 - If your `config.toml` already has a `[features]` table, put
   `view_image = false` under that header instead: TOML refuses a second
   `[features]` table and Codex will not start.
-- A hook on image reads is only a convenience on top of it: Codex
-  skips a hook it does not trust without saying so, and a plugin update
-  untrusts it again. The setting above still holds when that happens.
+- Codex can skip a plugin hook it does not trust. An update can require fresh
+  trust. The setting above still holds when that happens.
 
 The binary has to be installed for the server to work:
 
@@ -119,7 +121,40 @@ The other route is a skill folder. Skills live at
 repository, and Codex picks one by its description or when you name it, as
 `$cheapshot`. The text to put there is the skill in the repository at
 `plugin/skills/cheapshot/SKILL.md`, which already carries the tool rules, the
-redaction limits and the Claude Code keyword. The Codex setup here is text-only.
+redaction limits and the Claude Code keyword. The Codex plugin has its own skill.
+
+## Plugin
+
+Use this option on its own, without the managed guard or a second copy of
+the MCP server. The plugin bundles the MCP server, a skill and a hook on
+`view_image`. Install cheapshot and jq first.
+
+```bash
+codex plugin marketplace add all-caps-dev/cheapshot
+```
+
+```bash
+codex plugin add cheapshot@all-caps-dev
+```
+
+Trust the cheapshot `PreToolUse` hook in `/hooks` and start a new session.
+Check trust again after an update, especially if Codex reports “PreToolUse
+hook failed”. Depending on the version, an untrusted hook may be skipped
+or the call may be blocked. Keep `view_image = false` by default. Only
+enable it for a session that needs the tool, with `codex --enable view_image`.
+
+- When the model calls `view_image`, the hook denies the call and returns
+  redacted text and a savings line in the reason. Failures and timeouts
+  block the call. Use `cheapshot_ocr` for PDFs.
+- Set `CHEAPSHOT_BIN` to an absolute executable path to pin the binary.
+  Otherwise the hook searches absolute PATH entries and skips versions
+  it recognizes as older than 0.6.0. Desktop apps can have a different PATH.
+- To share one checked copy with an image-capable model, run
+  `cheapshot allow <path>` in your terminal. For a masked copy, run
+  `cheapshot mask <path>` and use the masked path it prints. The hook checks
+  the copy's hash against a one-use grant valid for five minutes. Keep the
+  private `grants` folder outside writable sandbox roots. Other processes
+  running as you can still change its contents.
 
 ## Approval
 
@@ -144,7 +179,8 @@ can refuse it. An approval mode that skips prompts, or a session that runs with
 approvals turned off, skips this one too. Leave the variable unset unless you
 need raw text.
 
-Checked against Codex rust-v0.175.0 source on 2026-12-09, not yet run on Codex.
+The MCP configuration and plugin hook were tried in Codex CLI 0.175.0 on
+2026-12-10. Verify the IDE extension and desktop app separately.
 
 ## Masked images
 
@@ -160,6 +196,6 @@ Checked against Codex rust-v0.175.0 source on 2026-12-09, not yet run on Codex.
 > - `#pixels raw` sends nothing on its own. Raw pixels go out only after the person runs `cheapshot allow` in a terminal.
 > - With tickets, nothing goes out unless `#pixels` was typed or a person ran `cheapshot mask` in a terminal.
 
-Without a cheapshot prompt hook this setup has no masked pixel route. The MCP server is text-only. `CHEAPSHOT_NO_PIXELS=1` disables the keyword where supported.
+The keyword above applies to Claude Code. Codex uses the explicit one-shot grants in the plugin section. The MCP server returns text.
 
 See [redaction limits](/cheapshot/redaction/#masked-images), including why an unsandboxed shell can forge a ticket.
