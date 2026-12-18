@@ -219,6 +219,14 @@ ruby -ryaml -e '
   # jobs wait.
   vl = "${{ runner.environment == \x27self-hosted\x27 && \x27/Users/Shared/cheapshot-vision.lock\x27 || \x27\x27 }}"
   lockfree = %w[MaskDifferentialTests]
+  # The claim, checked in the source (bot review on #376): with comments dropped, a lock-free suite
+  # never names OCRSource.vision or OCR.recognize*, and every mask or findBoxes call passes ocr:
+  # within its next 300 characters (the 3-argument Masker.mask and findBoxes default to .vision).
+  lockfree.each do |f|
+    src = File.readlines("Tests/CheapshotCoreTests/#{f}.swift").map { |l| l.sub(%r{//.*}, "") }.join
+    bad << "#{f}: names OCRSource.vision or OCR.recognize, so it may call Vision outside the lock" if src.match?(/\.vision\b|OCR\.recognize/)
+    src.scan(/(?:\.mask|findBoxes)\(/) { bad << "#{f}: a mask or findBoxes call without ocr:, which defaults to Vision" unless $~.post_match[0, 300].include?("ocr:") }
+  end
   (["test-core"] + jobs.keys).each do |name|
     j = y.dig("jobs", name) || {}
     bad << "#{name}: CHEAPSHOT_VISION_LOCK: set it on steps only, not job-wide (runner context)" if (j["env"] || {}).key?("CHEAPSHOT_VISION_LOCK")
