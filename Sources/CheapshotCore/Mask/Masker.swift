@@ -1121,19 +1121,22 @@ public enum Masker {
     /// this throws rather than hand back a copy that may still show a secret. A read that comes
     /// back all blank while unpainted text was seen (the first read included, against the checked
     /// read's lines), or a re-read that brings back under half of the distinct unpainted lines,
-    /// is re-run once per call, then refused (CHE-64, CHE-209). When the re-run of a re-read is
+    /// is re-run once per call, then refused (CHE-64, CHE-209; on a banded image phase 1's
+    /// re-reads are held to the all-empty rule only, CHE-924, below). When the re-run of a re-read is
     /// trusted, the round still paints what the refused read found (CHE-726), and so does the
     /// first read of the original and phase 2's first banded read (CHE-728). The blank gate is
     /// still held to the trusted read's boxes alone, so a refused read never opens it.
     ///
     /// CHE-133: on an image taller than one band this runs in two phases. Phase 1 is main's own
     /// loop: main's unbanded passes only, from main's unbanded page, with main's floor read, so it
-    /// paints what main paints in main's order. Which boxes a re-read finds depends on what is
+    /// paints what main paints in main's order, except that its re-reads, main's thin read of a
+    /// tall page, are not held to CHE-209's share (CHE-924, `settle`'s `shareRule`). Which boxes a re-read finds depends on what is
     /// already painted (a painted line can join its neighbours into a new hit), so the banded
     /// passes wait until main's loop has settled or thrown; a throw passes straight through.
     /// Phase 2 then reads the banded passes and the banded page of the original, adds what they
     /// flag on top of phase 1's boxes, and re-reads every pass set, main's page included, until a
-    /// read finds nothing new, with its own `maxRounds`. `rounds` is both phases' sum. An image
+    /// read finds nothing new, with its own `maxRounds`, each re-read held to the share rule.
+    /// `rounds` is both phases' sum. An image
     /// with no bands runs phase 1 alone, which is main's loop exactly.
     public static func mask(_ image: CGImage, redactor: Redactor, minConfidence: Float) throws -> MaskResult {
         try mask(image, redactor: redactor, minConfidence: minConfidence, ocr: .vision)
