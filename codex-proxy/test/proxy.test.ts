@@ -37,6 +37,7 @@ function start(argv: readonly string[], extraEnv: Record<string, string> = {}) {
       CHEAPSHOT_BIN: join(FAKE_BIN, 'cheapshot'),
       CHEAPSHOT_CODEX_PROXY_LOG: proxyLog,
       FAKE_CODEX_LOG: engineLog,
+      FAKE_CHEAPSHOT_ARGS: join(dir, 'cheapshot-args.log'),
       ...extraEnv,
     },
     stdio: ['pipe', 'pipe', 'pipe'],
@@ -55,12 +56,13 @@ function start(argv: readonly string[], extraEnv: Record<string, string> = {}) {
   const engineLines = () =>
     existsSync(engineLog) ? readFileSync(engineLog, 'utf8').trim().split('\n').map(l => JSON.parse(l)) : []
   const stop = () => child.kill()
-  return { request, engineLines, proxyLog, image, stop }
+  return { request, engineLines, proxyLog, image, dir, stop }
 }
 
 test('a localImage item leaves as redacted text and no image item is forwarded', async t => {
   // The desktop app's own engine command line: options before and after the subcommand.
   const p = start(['-c', 'features.code_mode_host=true', 'app-server', '--analytics-default-enabled'])
+  const argsLog = join(p.dir, 'cheapshot-args.log')
   t.after(p.stop)
 
   // model/list: the client sees image input and the marker a launcher checks.
@@ -77,7 +79,9 @@ test('a localImage item leaves as redacted text and no image item is forwarded',
   const sent = p.engineLines().find(m => m.method === 'turn/start')
   assert.deepEqual(sent.params.input.map((i: { type: string }) => i.type), ['text', 'text'])
   assert.match(sent.params.input[1].text, /key \[AWS_KEY\]/)
-  assert.match(readFileSync(p.proxyLog, 'utf8'), /turn\/start: 1 image item\(s\) sent as redacted text; image items forwarded: 0\n/)
+  assert.match(readFileSync(p.proxyLog, 'utf8'), /turn\/start: 1 image item\(s\) sent as redacted text; image items forwarded: 0; tokens saved: 1488\n/)
+  // The read is tagged so `cheapshot --ledger --by-session` shows a codex-proxy row.
+  assert.equal(readFileSync(argsLog, 'utf8'), `--json --session codex-proxy ${p.image}\n`)
 })
 
 test('when OCR fails the whole turn is rejected and nothing is forwarded', async t => {
