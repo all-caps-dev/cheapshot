@@ -23,7 +23,7 @@
 // dropped. So the logged count of image items forwarded is 0 by construction.
 //
 // Everything else passes through unchanged, in order. A run without the `acp` subcommand, or with
-// --help, -h, --version or login, runs the real binary directly.
+// exactly `acp --help` or `acp -h`, runs the real binary directly.
 //
 // Environment:
 //   CHEAPSHOT_AGY_BIN        the real agy binary (required; the proxy never guesses it)
@@ -53,7 +53,7 @@ const REFUSED_MESSAGE = 'cheapshot: image not read, message not sent'
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.tif', '.tiff', '.heic', '.heif', '.avif'])
 
 /** T3's generated line for an image attachment, with its optional " (text extracted to: ...)". */
-const T3_IMAGE_LINE = /^\[Attached image "[^"\n]*" is saved at: [^\n]*\]$\n?/gm
+const T3_IMAGE_LINE = /^\[Attached image "[^"\n]*" is saved at: [^\n]*\][ \t]*\r?$\n?/gm
 
 type Json = Record<string, unknown>
 type Block = Json & { type?: unknown }
@@ -117,6 +117,8 @@ function sniff(b: Buffer): string | undefined {
   if (s(0, 4) === 'RIFF' && s(8, 12) === 'WEBP') return 'webp'
   if (s(0, 2) === 'BM') return 'bmp'
   if (s(0, 4) === 'II*\0' || s(0, 4) === 'MM\0*') return 'tiff'
+  // HEIC, HEIF and AVIF: an ISO media file whose `ftyp` brand names an image format.
+  if (s(4, 8) === 'ftyp' && /^(heic|heix|hevc|heim|heis|mif1|msf1|avif|avis)$/.test(s(8, 12))) return s(8, 11) === 'avi' ? 'avif' : 'heic'
   return undefined
 }
 
@@ -280,9 +282,12 @@ function eachLine(stream: NodeJS.ReadableStream, onLine: (line: string) => void,
   })
 }
 
-/** argv that runs the real binary directly: no `acp`, or a help, version or login run. */
+/** argv that runs the real binary directly: no `acp`, or exactly `acp --help` / `acp -h`. */
 function passThrough(argv: readonly string[]): boolean {
-  return !argv.includes('acp') || argv.some(a => a === '--help' || a === '-h' || a === '--version' || a === 'login')
+  // Only the argv shape decides, never a flag's value: any run that names `acp` goes through the
+  // proxy, except exactly `acp --help` or `acp -h`, which prints help and opens no session.
+  if (!argv.includes('acp')) return true
+  return argv.length === 2 && argv[0] === 'acp' && (argv[1] === '--help' || argv[1] === '-h')
 }
 
 /**
