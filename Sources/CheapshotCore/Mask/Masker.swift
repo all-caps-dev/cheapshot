@@ -1138,8 +1138,9 @@ public enum Masker {
     /// loop: main's unbanded passes only, from main's unbanded page, with main's floor read, so it
     /// paints what main paints in main's order, except that its re-reads, main's thin read of a
     /// tall page, are not held to CHE-209's share (CHE-924, `settle`'s `shareRule`). Which boxes a
-    /// re-read finds depends on what is already painted (a painted line can join its neighbours into a new hit), so the banded
-    /// passes wait until main's loop has settled or thrown; a throw passes straight through.
+    /// re-read finds depends on what is already painted (a painted line can join its neighbours
+    /// into a new hit), so the banded passes wait until main's loop has settled or thrown; a throw
+    /// passes straight through.
     /// Phase 2 then reads the banded passes and the banded page of the original, adds what they
     /// flag on top of phase 1's boxes, and re-reads every pass set, main's page included, until a
     /// read finds nothing new, with its own `maxRounds`, each re-read held to the share rule.
