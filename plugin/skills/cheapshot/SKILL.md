@@ -161,7 +161,9 @@ not a hostile agent.
   in `<home>/read-copies` (CHE-847), which the hook makes with mode 700 and uses only while it is
   a plain 0700 folder owned by the user; anything else and no allow entry or masked copy is
   used. Every hook run removes `cheapshot-read.*` copies there and in `$TMPDIR` once they are
-  over 2 minutes old (the Read happens straight after the hook).
+  over 2 minutes old (the Read happens straight after the hook). `read-copies` is only as
+  private as the cheapshot home: anything that can write the home can swap a copy there, so the
+  hook refuses a home inside `$TMPDIR` (CHE-920).
 - `allow` of a PDF still passes the file itself, including its document metadata and any EXIF
   inside embedded photos.
 - An older cheapshot binary writes a plain allow line for images. This hook refuses a plain
