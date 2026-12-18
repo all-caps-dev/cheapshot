@@ -50,7 +50,7 @@ const REFUSED_CODE = 1001
 const REFUSED_MESSAGE = 'cheapshot: image not read, message not sent'
 
 /** File extensions treated as an image on a `uri` or `name`. */
-const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.tif', '.tiff', '.heic', '.heif', '.avif'])
+const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.tif', '.tiff', '.heic', '.heif', '.avif', '.jxl', '.ico'])
 
 /** T3's generated line for an image attachment, with its optional " (text extracted to: ...)". */
 const T3_IMAGE_LINE = /^\[Attached image "[^"\n]*" is saved at: [^\n]*\][ \t]*\r?$\n?/gm
@@ -116,8 +116,11 @@ function sniff(b: Buffer): string | undefined {
   if (s(0, 4) === 'GIF8') return 'gif'
   if (s(0, 4) === 'RIFF' && s(8, 12) === 'WEBP') return 'webp'
   // BMP: 'BM' alone is too short a signature, so also require a known DIB header size at offset 14.
-  if (s(0, 2) === 'BM' && b.length >= 18 && [12, 40, 52, 56, 108, 124].includes(b.readUInt32LE(14))) return 'bmp'
+  if (s(0, 2) === 'BM' && b.length >= 18 && [12, 16, 40, 52, 56, 64, 108, 124].includes(b.readUInt32LE(14))) return 'bmp'
   if (s(0, 4) === 'II*\0' || s(0, 4) === 'MM\0*') return 'tiff'
+  // JPEG XL (bare codestream or ISO container) and ICO.
+  if ((b[0] === 0xff && b[1] === 0x0a) || s(0, 12) === '\0\0\0\x0cJXL \r\n\x87\n') return 'jxl'
+  if (s(0, 4) === '\0\0\x01\0') return 'ico'
   // HEIC, HEIF and AVIF: an ISO media file whose `ftyp` brand names an image format.
   if (s(4, 8) === 'ftyp' && /^(heic|heix|hevc|heim|heis|mif1|msf1|avif|avis)$/.test(s(8, 12))) return s(8, 11) === 'avi' ? 'avif' : 'heic'
   return undefined
@@ -146,23 +149,36 @@ function isImageLink(block: Block): boolean {
   if (isImageMime(block.mimeType) || hasImageExt(block.uri) || hasImageExt(block.name)) return true
   // A local file with no image MIME type or extension: decide by its first bytes, as for blobs,
   // so the converter and the write-point guard agree on it.
-  return typeof block.uri === 'string' && block.uri.startsWith('file:') && sniff(head(block.uri)) !== undefined
+  // A regular file whose first bytes cannot be read counts
+  // as an image too: the read then fails and the prompt is refused, never forwarded as a raw path.
+  if (typeof block.uri !== 'string' || !block.uri.startsWith('file:')) return false
+  const first = head(block.uri)
+  return first === undefined || sniff(first) !== undefined
 }
 
-/** The first 32 bytes of a regular local file named by a `file:` URI, or no bytes. */
-function head(uri: string): Buffer {
+/**
+ * The first 32 bytes of a regular local file named by a `file:` URI; no bytes for anything that is
+ * not a regular file (a folder, a missing path); undefined for a regular file that cannot be read.
+ */
+function head(uri: string): Buffer | undefined {
+  let path: string
   try {
-    const path = fileURLToPath(uri)
+    path = fileURLToPath(uri)
     if (!statSync(path).isFile()) return Buffer.alloc(0)
+  } catch {
+    return Buffer.alloc(0)
+  }
+  try {
     const fd = openSync(path, 'r')
     try {
       const buf = Buffer.alloc(32)
-      return buf.subarray(0, readSync(fd, buf, 0, 32, 0))
+      const n = readSync(fd, buf, 0, 32, 0)
+      return buf.subarray(0, n)
     } finally {
       closeSync(fd)
     }
   } catch {
-    return Buffer.alloc(0)
+    return undefined
   }
 }
 
