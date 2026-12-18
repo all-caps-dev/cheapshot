@@ -1,0 +1,25 @@
+#!/usr/bin/env node
+// Fake `agy acp` for the agy-proxy tests (JavaScript). Appends every line it receives to
+// FAKE_AGY_LOG and answers each request: initialize with protocol version 2 and image input off
+// (so the test sees the proxy turn it on), session/prompt with stopReason end_turn, anything
+// else with {}.
+import { appendFileSync } from 'node:fs'
+import { createInterface } from 'node:readline'
+
+const rl = createInterface({ input: process.stdin, crlfDelay: Infinity })
+rl.on('line', line => {
+  appendFileSync(process.env.FAKE_AGY_LOG, line + '\n')
+  const msg = JSON.parse(line)
+  if (msg.id === undefined || msg.method === undefined) return
+  let result = {}
+  if (msg.method === 'initialize') {
+    result = {
+      protocolVersion: 2,
+      agentCapabilities: { loadSession: true, promptCapabilities: { image: false, audio: false, embeddedContext: true } },
+      authMethods: [],
+    }
+  } else if (msg.method === 'session/prompt') {
+    result = { stopReason: 'end_turn' }
+  }
+  process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result }) + '\n')
+})
