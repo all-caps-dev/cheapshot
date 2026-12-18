@@ -5,7 +5,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 hook="$here/../hooks/cheapshot-read.sh"
 fake="$here/fake-bin"
 fails=0
-ROOT=$(mktemp -d)
+# CHE-920: the hook refuses a cheapshot home under /tmp, and the homes live in this root, so it is
+# made in /var/tmp rather than mktemp's default (/tmp on Linux).
+ROOT=$(mktemp -d /var/tmp/cheapshot-test.XXXXXX)
 trap 'rm -rf "$ROOT"' EXIT
 pass() { echo "ok  $1"; }
 fail() { echo "FAIL $1"; fails=$((fails + 1)); }
@@ -3399,5 +3401,17 @@ o=$(input "$orig" | run_hook 2>/dev/null)
 [ ! -e "$CHEAPSHOT_HOME/read-copies" ] && pass "CHE-920: no read-copies is made inside \$TMPDIR" || fail "CHE-920: read-copies made in TMPDIR"
 case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *'inside $TMPDIR'*) pass "CHE-920: the user is told the folder is inside \$TMPDIR";; *) fail "CHE-920: note: $o";; esac
 
+# CHE-920 (PR review): the same through a link. A home outside $TMPDIR by name that is a symlink to
+# a folder inside it is refused too: the check resolves both paths.
+fresh
+now=$(date +%s)
+mkdir -p -m 700 "$TMPDIR/realhome/grants"; ln -s "$TMPDIR/realhome" "$T.link"
+CHEAPSHOT_HOME="$T.link"; export CHEAPSHOT_HOME; G="$CHEAPSHOT_HOME/grants"
+orig="$ROOT/IMG_link.jpg"; printf 'original' > "$orig"
+mkdir -m 700 "$G/allowed"; c="$G/allowed/IMG_link-allowed.png"; printf 'stripped' > "$c"
+printf '%s\t%s\t%s\t%s\n' "$((now + 200))" "$orig" "$(shasum -a 256 "$c" | cut -d' ' -f1)" "$c" > "$G/allow"
+o=$(input "$orig" | run_hook 2>/dev/null)
+[ "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty')" != allow ] && grep -q "$orig" "$G/allow" && [ ! -e "$TMPDIR/realhome/read-copies" ] && pass "CHE-920: a home linked into \$TMPDIR is not used, nothing made there" || fail "CHE-920: linked home used: $o"
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *'inside $TMPDIR'*) pass "CHE-920: the user is told the linked home is inside \$TMPDIR";; *) fail "CHE-920: linked home note: $o";; esac
 echo "$fails failure(s)"
 [ "$fails" = 0 ]

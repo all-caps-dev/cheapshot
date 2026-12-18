@@ -108,7 +108,8 @@ strict=0
 # (SIGKILL: a process blocked in open() takes no other way out). Only head holds the pipe to od,
 # and the timer's sleep has no stream of ours, so the sniff ends when head does. One trailing
 # byte after head's output says how it ended (K killed, D done); a cut sniff counts as an image,
-# so the Read is gated and fails closed rather than passing as "not an image" (review).
+# so the Read is gated and fails closed rather than passing as "not an image" (review). The group's
+# stderr goes to /dev/null: bash (macOS sh) prints a "Killed" job notice there when head is killed.
 sniff_img() {
   [ -f "$1" ] || return 1
   # Absolute tools, as for grep and tr elsewhere, so a thin PATH cannot blank the sniff; if one
@@ -118,7 +119,7 @@ sniff_img() {
   si_mg=$( { /usr/bin/head -c 12 "$1" </dev/null 2>/dev/null & si_h=$!
              { "$si_sl" 2; kill -KILL "$si_h"; } </dev/null >/dev/null 2>&1 & si_k=$!
              wait "$si_h"; si_rc=$?; kill "$si_k" 2>/dev/null
-             if [ "$si_rc" -gt 128 ]; then printf K; else printf D; fi; } | /usr/bin/od -An -tx1 | /usr/bin/tr -d ' \n')
+             if [ "$si_rc" -gt 128 ]; then printf K; else printf D; fi; } 2>/dev/null | /usr/bin/od -An -tx1 | /usr/bin/tr -d ' \n')
   case "$si_mg" in *4b) return 0 ;; esac
   si_mg=${si_mg%44}
   case "$si_mg" in
@@ -755,10 +756,31 @@ note() {
 # when it is refused. CHE-920: a $readdir inside $TMPDIR is refused too, since anything there is
 # only as private as $TMPDIR, which a same-uid agent can write.
 readdir=""
+# CHE-920 (PR review): in_tmp is true when $readdir is inside $TMPDIR or /tmp. The name is compared
+# as written first, then resolved: macOS /var and /tmp are links into /private, and a home can be
+# reached through any linked folder. real_dir resolves $1's nearest existing folder with cd -P and
+# pwd -P and puts the missing rest back; a temp folder that cannot be resolved is skipped, so a
+# failed resolve falls back to the name check alone, which already refused a match.
+real_dir() {
+  rd_p=$1 rd_t=""
+  while [ -n "$rd_p" ] && [ ! -d "$rd_p" ]; do rd_t="/${rd_p##*/}$rd_t"; rd_p=${rd_p%/*}; done
+  rd_r=$(cd -P -- "${rd_p:-/}" 2>/dev/null && pwd -P) || return 1
+  printf '%s%s' "${rd_r%/}" "$rd_t"
+}
+in_tmp() {
+  [ -n "${tmp%/}" ] && case "$readdir" in "${tmp%/}"/*) return 0 ;; esac
+  it_h=$(real_dir "$readdir") || return 1
+  for it_d in "$tmp" /tmp /private/tmp; do
+    it_r=$(cd -P -- "$it_d" 2>/dev/null && pwd -P) || continue
+    [ -n "${it_r%/}" ] || continue
+    case "$it_h" in "${it_r%/}"/*) return 0 ;; esac
+  done
+  return 1
+}
 priv_dir() {
   [ -n "$grants" ] || return 1
   readdir="${grants%/grants}/read-copies"
-  [ -n "${tmp%/}" ] && case "$readdir" in "${tmp%/}"/*) return 1 ;; esac
+  in_tmp && return 1
   [ -e "$readdir" ] || [ -L "$readdir" ] || (umask 077; mkdir "$readdir") 2>/dev/null
   [ ! -L "$readdir" ] && [ -d "$readdir" ] \
     && [ -n "$(find "$readdir" -maxdepth 0 -type d -user "$(id -u)" -perm 700 2>/dev/null)" ]
@@ -1077,9 +1099,9 @@ read_copies() {
   fi
   priv_dir && { readdir_ok=1; return 0; }
   # The fix depends on what is there, as for the grants folder (grants_fix).
-  if [ -n "${tmp%/}" ] && case "$readdir" in "${tmp%/}"/*) true ;; *) false ;; esac; then
-    # CHE-920: priv_dir refuses a read-copies inside $TMPDIR before it looks at what is there.
-    rc_fix="it is inside \$TMPDIR ($tmp), which other programs you run can write: set CHEAPSHOT_HOME to a folder outside it"
+  if in_tmp; then
+    # CHE-920: priv_dir refuses a read-copies inside $TMPDIR or /tmp before it looks at what is there.
+    rc_fix="it is inside \$TMPDIR ($tmp) or /tmp, which other programs you run can write: set CHEAPSHOT_HOME to a folder outside them"
   elif [ ! -e "$readdir" ] && [ ! -L "$readdir" ]; then
     rc_fix="it could not be made: the cheapshot folder ${grants%/grants} must exist and be yours to write (running cheapshot allow or mask once in a terminal makes it)"
   elif [ -L "$readdir" ] || [ ! -d "$readdir" ] || [ ! -O "$readdir" ]; then

@@ -3,7 +3,9 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 hooks="$here/../hooks"
-root=$(mktemp -d)
+# CHE-920: the cheapshot home lives in this root, and the hook refuses one under /tmp (mktemp's
+# default on Linux), so it is made in /var/tmp.
+root=$(mktemp -d /var/tmp/cheapshot-test.XXXXXX)
 trap 'rm -rf "${root:?}"' EXIT
 # CHE-920: the cheapshot home must sit outside $TMPDIR, as it does for real.
 export TMPDIR="$root/tmp" CHEAPSHOT_HOME="$root/config" FAKE_LOG="$root/calls" CHEAPSHOT_NO_WARM=1
