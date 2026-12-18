@@ -22,7 +22,9 @@ The error code is `1001` on purpose: ACP uses `-32000` for "authentication requi
 
 ## Setup
 
-Node 22.18 or newer runs the proxy directly: it is TypeScript with no build step and no dependencies. Set `CHEAPSHOT_AGY_BIN` to the real agy binary and start the proxy where the client would start agy. The client's own arguments (`acp` and its flags) go through unchanged. Note that T3 builds the agent's environment itself and accepts only a binary named `agy`, so it needs a small launcher file; a later change adds one.
+[Generate an `agy` launcher and connect T3, Zed or JetBrains](clients.md). The guide includes the limits and manual checks. **Send text first in each T3 thread** because its title request can send the first message's attachments outside this proxy.
+
+For a direct launch, use Node 22.18 or newer. The proxy runs as TypeScript with no build step or dependencies. Set `CHEAPSHOT_AGY_BIN` to the real agy binary. The client's arguments (`acp` and its flags) go through unchanged.
 
 ```sh
 CHEAPSHOT_AGY_BIN=/path/to/real/agy agy-proxy/src/proxy.ts acp
@@ -57,7 +59,7 @@ cheapshot agy-proxy: session/prompt: 2 image item(s) sent as redacted text; imag
 ## Tests
 
 ```sh
-cd agy-proxy && node --test test/proxy.test.ts
+cd agy-proxy && npm test
 ```
 
-Two tests, with a fake `agy acp` and a fake cheapshot (`test/fake-bin/`): an image block and an unlabelled PNG blob leave as redacted text with T3's path line gone and 0 image items forwarded, and a failed read rejects the whole prompt with nothing forwarded.
+Four tests use synthetic bytes, a fake `agy acp` and a fake cheapshot (`test/fake-bin/`). The proxy tests cover conversion, removal of T3's path line and rejection of a failed read. The launcher tests check an image prompt through the generated executable and refusal to generate it with a non-executable `--agy`.
