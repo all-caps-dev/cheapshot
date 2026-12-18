@@ -10,6 +10,7 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 
 ### Changed
 
+- CI runs the same 2,831 tests in less wall time (CHE-928). The macOS test-core job runs the CheapshotPortable tests outside the Vision lock (that target cannot call Vision), and test-slow-mask drops the lock (MaskDifferentialTests reads through scripted OCR only), so the Mac jobs stop waiting on each other for those minutes. linux-portable checks the redaction floors from its first test run with the new `scripts/check-redaction-tests.sh --log`, instead of running those suites a second time.
 - Codex image guard for local sessions. The managed setup pins a text-only catalog from Codex's bundled models, blocks unknown models and adds redacted OCR for image paths in prompts. Native image paste is blocked. See the [install guide](site/src/content/docs/codex-image-guard.md).
 - Codex plugin 0.1.0 bundles the cheapshot MCP server, a skill and a `view_image` hook. The hook denies image reads with redacted text or allows a checked copy once after a matching `cheapshot allow` or `cheapshot mask` grant. The managed setup includes this hook too.
 
