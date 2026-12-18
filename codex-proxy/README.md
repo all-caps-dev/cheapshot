@@ -14,7 +14,9 @@ A stdio pass-through in front of `codex app-server`. Codex clients that start th
 
 Every other message passes through unchanged and in order. A run without the `app-server` subcommand runs the real binary directly; options may come before it (`codex -c key=value app-server ...`).
 
-Every client message is checked as it is written to the engine: image items in it (`localImage`, `image`, `input_image`, at any depth) are counted. Each converted or refused request logs a line ending `image items forwarded: N` to stderr (and to `CHEAPSHOT_CODEX_PROXY_LOG` when set), and any message that carries one logs a line too. N must stay 0: a request from the four methods above that would still carry an image item is refused instead of sent.
+Every client message, whatever its method, is checked at the one point it is written to the engine. A message holding an image is blocked there and not sent. That means an item typed `image`, `localImage`, `input_image` or `inputImage`, an `imageUrl` or `image_url` key, or a string starting `data:image/`, at any depth. A blocked request gets a JSON-RPC error (`-32000`). An answer to an engine request goes to the engine as an error, so the engine does not wait on it. A notification is dropped, and a batch (a JSON array) is never forwarded: each request in it gets the error. Each converted, refused or blocked message logs a line ending `image items forwarded: N` to stderr (and to `CHEAPSHOT_CODEX_PROXY_LOG` when set). N is 0 by construction.
+
+Requests stay in order behind a turn whose images are being read. A `turn/interrupt` cancels the read in progress, and that turn is rejected. Answers to engine requests, such as approvals, skip the queue.
 
 ## Requirements
 
@@ -35,7 +37,8 @@ CHEAPSHOT_CODEX_BIN=/path/to/real/codex codex-proxy/src/proxy.ts app-server
 
 ## Limits
 
-- Only the four methods above are converted. Other ways items reach a thread (for example `thread/inject_items` or `review/start`) pass through as they are, and an image item in them shows in the forwarded count.
+- Only the four methods above are converted. Any other message that carries an image (for example `thread/inject_items`, or a tool answer with an `inputImage`) is blocked, not converted.
+- A `turn/interrupt` cancels whichever read is in progress, even one for another thread; that turn is rejected and the client can send it again.
 - The engine behind the proxy should keep a text-only model list, so a proxy bug blocks an image instead of sending it.
 - Codex keeps the original image in its local session files and may keep clipboard temp files; the proxy does not change that.
 

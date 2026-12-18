@@ -6,7 +6,7 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 
 ### Added
 
-- `codex-proxy`, a stdio pass-through in front of `codex app-server` (CHE-922). It adds `image` to every model in `model/list` answers, with a `cheapshotProxy` marker a launcher can check, and on `turn/start`, `turn/steer`, `thread/queue/add` and `thread/queue/update` it replaces each `localImage` and inline `data:` image item with cheapshot's redacted OCR text. A failed read, or a `turn/start` tool output holding an image, rejects the whole request and forwards nothing; every message written to the engine is counted for image items, and the count, which must stay 0, is logged. Node 22.18 or newer, no dependencies. See `codex-proxy/README.md`.
+- `codex-proxy`, a stdio pass-through in front of `codex app-server` (CHE-922). It adds `image` to every model in `model/list` answers, with a `cheapshotProxy` marker a launcher can check, and on `turn/start`, `turn/steer`, `thread/queue/add` and `thread/queue/update` it replaces each `localImage` and inline `data:` image item with cheapshot's redacted OCR text. A failed read, or a `turn/start` tool output holding an image, rejects the whole request and forwards nothing; any other client message that still holds an image (any method, a batch, or an answer to an engine request) is blocked where it would be written to the engine, so the logged count of image items forwarded is 0 by construction. A `turn/interrupt` cancels a read in progress. Node 22.18 or newer, no dependencies. See `codex-proxy/README.md`.
 
 ### Changed
 

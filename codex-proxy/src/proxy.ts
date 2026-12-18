@@ -16,10 +16,13 @@
 //      error and nothing is forwarded. A remote URL or an uploaded file id is refused the same
 //      way, since there are no local bytes to read, and so is a `turn/start` whose `toolOutput`
 //      holds an `input_image` item.
-// Every client line is checked at the point it is written to the engine: image items in it
-// (`localImage`, `image`, `input_image`, at any depth, any method) are counted, and the count of
-// image items forwarded is logged. It must stay 0; a line from one of the methods above that
-// still holds one is refused, not sent.
+// Every client line is checked at the one point it is written to the engine, whatever its method:
+// a line holding an image (an image-typed item, an `imageUrl` or `image_url` key, or a string
+// starting `data:image/`, at any depth) is blocked there, not sent. A request gets a JSON-RPC
+// error, an answer to an engine request goes to the engine as an error, and a notification or a
+// batch (a JSON array) is dropped. So the logged count of image items forwarded is 0 by
+// construction. A `turn/interrupt` cancels a read in progress, and answers to engine requests
+// skip the queue, so a slow read cannot hold up a cancel or an approval.
 //
 // Everything else passes through unchanged, in order. A run without the `app-server` subcommand
 // (`codex --version`, say) runs the real binary directly.
@@ -42,7 +45,10 @@ export const PROXY_MARKER = 'cheapshot-codex-proxy/1'
 const TURN_METHODS = new Set(['turn/start', 'turn/steer', 'thread/queue/add', 'thread/queue/update'])
 
 /** Item types the engine treats as an image, in user input and in tool output. */
-const IMAGE_TYPES = new Set(['image', 'localImage', 'input_image'])
+const IMAGE_TYPES = new Set(['image', 'localImage', 'input_image', 'inputImage'])
+
+/** Keys that carry an image by URL in Codex payloads (`inputImage` in tool output, Responses items). */
+const IMAGE_KEYS = ['imageUrl', 'image_url']
 
 /** How long one cheapshot read may take before the turn is rejected. */
 const OCR_TIMEOUT_MS = 120_000
@@ -53,8 +59,8 @@ const REFUSED_CODE = -32000
 type Json = Record<string, unknown>
 type Item = Json & { type?: unknown }
 
-/** Reads one image file and returns its redacted text, or throws. */
-export type Ocr = (file: string) => Promise<string>
+/** Reads one image file and returns its redacted text, or throws. `signal` cancels the read. */
+export type Ocr = (file: string, signal?: AbortSignal) => Promise<string>
 
 /** Thrown when a request must not be forwarded; the message goes back to the client. */
 export class Refused extends Error {}
@@ -76,9 +82,10 @@ function cheapshotBin(): string {
 }
 
 /** Runs `cheapshot --json <file>` and returns the redacted text, or throws Refused. */
-export const cheapshotOcr: Ocr = file =>
+export const cheapshotOcr: Ocr = (file, signal) =>
   new Promise((resolve, reject) => {
-    execFile(cheapshotBin(), ['--json', file], { timeout: OCR_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 }, (err, stdout) => {
+    execFile(cheapshotBin(), ['--json', file], { timeout: OCR_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024, signal }, (err, stdout) => {
+      if (signal?.aborted) return reject(new Refused('cancelled by turn/interrupt'))
       if (err) return reject(new Refused(`cheapshot failed: ${err.message.split('\n')[0]}`))
       let out: { redacted?: unknown; results?: Array<{ text?: unknown; error?: unknown }> }
       try { out = JSON.parse(stdout) } catch { return reject(new Refused('cheapshot printed no JSON')) }
@@ -97,14 +104,14 @@ function extFor(mime: string): string {
 }
 
 /** Writes a data: URL's bytes to a private temp folder, reads it, removes the folder. */
-async function ocrDataUrl(url: string, ocr: Ocr): Promise<string> {
+async function ocrDataUrl(url: string, ocr: Ocr, signal?: AbortSignal): Promise<string> {
   const m = /^data:(image\/[^;,]+);base64,(.*)$/s.exec(url)
   if (!m) throw new Refused('an inline image is not a base64 data: URL')
   const dir = mkdtempSync(join(tmpdir(), 'cheapshot-codex-proxy-')) // mode 700
   try {
     const file = join(dir, `image.${extFor(m[1]!)}`)
     writeFileSync(file, Buffer.from(m[2]!, 'base64'), { mode: 0o600 })
-    return await ocr(file)
+    return await ocr(file, signal)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -115,11 +122,17 @@ function isImage(item: Item): boolean {
   return typeof item.type === 'string' && IMAGE_TYPES.has(item.type)
 }
 
-/** Counts image items anywhere in a parsed message: the check on what actually leaves. */
+/**
+ * Counts images anywhere in a parsed message: the check on what actually leaves. An object that is
+ * image-typed or has an image URL key counts once; any other string starting `data:image/` counts
+ * too, whatever field holds it.
+ */
 export function countImages(value: unknown): number {
+  if (typeof value === 'string') return value.startsWith('data:image/') ? 1 : 0
   if (Array.isArray(value)) return value.reduce((n: number, v) => n + countImages(v), 0)
   if (value === null || typeof value !== 'object') return 0
-  let n = isImage(value as Item) ? 1 : 0
+  if (isImage(value as Item) || IMAGE_KEYS.some(k => k in value)) return 1
+  let n = 0
   for (const v of Object.values(value)) n += countImages(v)
   return n
 }
@@ -151,7 +164,7 @@ function eachLine(stream: NodeJS.ReadableStream, onLine: (line: string) => void,
  * item replaced by a text item holding cheapshot's redacted OCR text. Throws Refused when any
  * image cannot be read, so the caller forwards nothing.
  */
-export async function convertInput(input: readonly Item[], ocr: Ocr): Promise<{ input: Item[]; converted: number }> {
+export async function convertInput(input: readonly Item[], ocr: Ocr, signal?: AbortSignal): Promise<{ input: Item[]; converted: number }> {
   const out: Item[] = []
   let n = 0
   for (const item of input) {
@@ -160,9 +173,9 @@ export async function convertInput(input: readonly Item[], ocr: Ocr): Promise<{ 
     let text: string
     if (item.type === 'localImage') {
       if (typeof item.path !== 'string' || item.path === '') throw new Refused(`image ${n} has no path`)
-      text = await ocr(item.path)
+      text = await ocr(item.path, signal)
     } else if (typeof item.url === 'string' && item.url.startsWith('data:')) {
-      text = await ocrDataUrl(item.url, ocr)
+      text = await ocrDataUrl(item.url, ocr, signal)
     } else {
       // A remote URL or an uploaded file id: no local bytes to read, so it cannot be sent.
       throw new Refused(`image ${n} is not a local file or inline data, so it cannot be read on this Mac`)
@@ -230,33 +243,54 @@ export function runProxy(argv: readonly string[], ocr: Ocr = cheapshotOcr): void
   const modelListIds = new Set<string>()
   let forwardedImages = 0
 
-  /** The one place client lines reach the engine: count the image items in what leaves. */
-  const toEngine = (line: string, parsed?: unknown) => {
-    let n = 0
-    try { n = countImages(parsed === undefined ? JSON.parse(line) : parsed) } catch { /* not JSON: no items */ }
-    if (n > 0) {
-      forwardedImages += n
-      log(`forwarded ${n} image item(s) in a client message; image items forwarded: ${forwardedImages}`)
+  /**
+   * The one place client lines reach the engine. A line holding an image is blocked here, whatever
+   * its method: a request is answered with an error, an answer to an engine request goes to the
+   * engine as an error (so the engine does not wait on it), anything else is dropped. A JSON array
+   * (a batch) is never forwarded. `msg` is the parsed line, or undefined when it is not JSON.
+   */
+  const toEngine = (line: string, msg: unknown) => {
+    const n = Array.isArray(msg) ? 0 : countImages(msg)
+    if (n === 0 && !Array.isArray(msg)) {
+      engine.stdin.write(line + '\n')
+      return
     }
-    engine.stdin.write(line + '\n')
+    const why = Array.isArray(msg) ? 'batches are not supported' : `it holds ${n} image item(s) the proxy does not convert`
+    const m = (Array.isArray(msg) ? {} : msg) as Json
+    const method = typeof m.method === 'string' ? m.method : m.id !== undefined ? 'response' : 'message'
+    log(`${method}: blocked, nothing forwarded (${why}); image items forwarded: ${forwardedImages}`)
+    const error = { code: REFUSED_CODE, message: `cheapshot: message not sent: ${why}` }
+    // Each request in a refused batch gets its own error, so the client does not wait on it.
+    if (Array.isArray(msg)) for (const r of msg as Json[]) if (r && r.id !== undefined && r.method !== undefined) toClient({ id: r.id, error })
+    if (m.id !== undefined && m.method !== undefined) toClient({ id: m.id, error })
+    else if (m.id !== undefined) engine.stdin.write(JSON.stringify({ id: m.id, error }) + '\n')
   }
 
-  // Client to engine, one line at a time and in order: a turn waits for its OCR, and every later
-  // line waits behind it, so nothing overtakes a rejected or converting turn.
+  // Client to engine, in order: a turn waits for its OCR, and every later request waits behind it,
+  // so nothing overtakes a rejected or converting turn. Two exceptions: an answer to an engine
+  // request (no method) goes at once, and a turn/interrupt also cancels the read in progress.
   let queue = Promise.resolve()
+  let reading: AbortController | null = null
   eachLine(
     process.stdin,
-    line => { queue = queue.then(() => handleClientLine(line)).catch(e => log(`internal error: ${(e as Error).message}`)) },
+    line => {
+      let msg: unknown
+      try { msg = JSON.parse(line) } catch { msg = undefined }
+      const m = (msg && typeof msg === 'object' && !Array.isArray(msg) ? msg : {}) as Json
+      if (m.method === undefined && m.id !== undefined) { toEngine(line, msg); return }
+      if (m.method === 'turn/interrupt') reading?.abort()
+      queue = queue.then(() => handleClientLine(line, msg)).catch(e => log(`internal error: ${(e as Error).message}`))
+    },
     () => { queue = queue.then(() => { engine.stdin.end() }) },
   )
 
-  async function handleClientLine(line: string): Promise<void> {
-    let msg: Json
-    try { msg = JSON.parse(line) } catch { toEngine(line); return }
-    if (typeof msg !== 'object' || msg === null || Array.isArray(msg)) { toEngine(line, msg); return }
+  async function handleClientLine(line: string, parsed: unknown): Promise<void> {
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) { toEngine(line, parsed); return }
+    const msg = parsed as Json
     const method = msg.method
     if (method === 'model/list' && msg.id !== undefined) modelListIds.add(String(msg.id))
     if (typeof method !== 'string' || !TURN_METHODS.has(method)) { toEngine(line, msg); return }
+    reading = new AbortController()
 
     const params = (msg.params ?? {}) as Json
     const input = Array.isArray(params.input) ? (params.input as Item[]) : []
@@ -264,12 +298,13 @@ export function runProxy(argv: readonly string[], ocr: Ocr = cheapshotOcr): void
       // Tool output sent with turn/start can carry images too; it is refused, not converted.
       const toolOutput = (params.toolOutput ?? null) as Json | null
       if (toolOutput && countImages(toolOutput.output) > 0) throw new Refused('the tool output holds an image')
-      const { input: next, converted } = await convertInput(input, ocr)
+      const { input: next, converted } = await convertInput(input, ocr, reading.signal)
       const out = { ...msg, params: { ...params, input: next } }
       // The check on what actually leaves: any image item left means refuse, never forward.
       const leaving = countImages(out)
       if (leaving > 0) throw new Refused(`${leaving} image item(s) left after conversion`)
       toEngine(JSON.stringify(out), out)
+      forwardedImages += countImages(out) // 0: checked just above and again in toEngine
       if (converted > 0) log(`${method}: ${converted} image item(s) sent as redacted text; image items forwarded: ${forwardedImages}`)
     } catch (e) {
       const why = e instanceof Refused ? e.message : `unexpected error: ${(e as Error).message}`
@@ -277,6 +312,8 @@ export function runProxy(argv: readonly string[], ocr: Ocr = cheapshotOcr): void
       if (msg.id !== undefined) {
         toClient({ id: msg.id, error: { code: REFUSED_CODE, message: `cheapshot: image not read, message not sent: ${why}` } })
       }
+    } finally {
+      reading = null
     }
   }
 
