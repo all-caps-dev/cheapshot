@@ -105,3 +105,11 @@ plugin listing were the same before and after). What it settled:
   warm-up's problem reply (the `:303-312` shape) caused no panic.
 - With the house `PreToolUse` guard copied into the same throwaway config, both hooks ran: the
   image still came back as text, and the guard still denied the path it is written to deny.
+
+## Separate CLI check (CHE-885), 2026-12-13 (agy 1.5.30, macOS)
+
+With cheapshot enabled throughout, prompts sent 1.4 s and 2 s after launch found no MCP tools:
+
+- In the first run the MCP server started 1 s after the prompt, and a retry passed.
+- In the second it started only when it was turned on by hand.
+- agy logged no MCP start, stop or toggle line in either run.

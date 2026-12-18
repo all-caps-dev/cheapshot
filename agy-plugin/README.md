@@ -23,9 +23,9 @@ of 20 pages or fewer, into redacted text before the pixels reach the model. An M
   [docs/multi-host-install.md](../docs/multi-host-install.md).
 - **The MCP tools can be missing for the first few seconds.** agy 1.5.30 does not wait for plugin
   MCP servers before the first model call, so a prompt sent within about 2 s of launch can find no
-  `cheapshot_ocr` or `cheapshot_video`, and agy logs nothing about it. The read hook runs the
-  binary itself, not the MCP server, so an image read through `read_file` still comes back as
-  text. After starting agy, wait a few seconds or check the cheapshot MCP server is on before the
+  `cheapshot_ocr` or `cheapshot_video`, and agy logged no MCP start, stop or toggle line in either
+  run we observed (`tests/SOURCE.md`, CHE-885). The read hook runs the binary itself, not the MCP
+  server, so an image read through `read_file` still comes back as text. After starting agy, wait a few seconds or check the cheapshot MCP server is on before the
   first image prompt; if the tools are missing, turn it on and resend.
 - The hook fails closed: when cheapshot cannot read an image (no binary, no `jq`, a failure, a
   timeout, no text), the read is denied, not passed through. A video, or a PDF over 20 pages, is
