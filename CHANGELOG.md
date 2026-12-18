@@ -4,6 +4,10 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 
 ## Unreleased
 
+### Added
+
+- `codex-proxy`, a stdio pass-through in front of `codex app-server` (CHE-922). It adds `image` to every model in `model/list` answers, with a `cheapshotProxy` marker a launcher can check, and on `turn/start`, `turn/steer`, `thread/queue/add` and `thread/queue/update` it replaces each `localImage` and inline `data:` image item with cheapshot's redacted OCR text. A failed read, or a `turn/start` tool output holding an image, rejects the whole request and forwards nothing; every message written to the engine is counted for image items, and the count, which must stay 0, is logged. Node 22.18 or newer, no dependencies. See `codex-proxy/README.md`.
+
 ### Changed
 
 - Claude Code plugin 0.2.0 requires a valid session and a one-time ticket for a masked Read. Type `#pixels` by itself to show masked copies of up to four images that got the hint since your last ordinary prompt, newest first, each within five minutes of its own Read. The hook lists them and says how many are left; type `#pixels` again for the next four. Any other prompt clears the list, and images that failed stay on it for a retry. `#pixels raw` takes only the newest. Or name up to four files after `#pixels` ([#353](https://github.com/all-caps-dev/cheapshot/pull/353), CHE-899). The line you see after a Read is shorter: `cheapshot: saved ~2.2k (94%)  ~142 vs ~2,349 tokens. #pixels to show the agent the image`; with several images waiting it names them, as in `#pixels to show the agent shot.png, a.png +2`. The hook no longer offers `cheapshot mask` to the model, and a copy made by the agent gets text. A foreground terminal mask can still open one view. `CHEAPSHOT_NO_PIXELS=1` disables masked views. Warnings about missing custom rules reach the person only (CHE-836). Update the binary with the plugin: masked views need cheapshot 0.7.1 or later.

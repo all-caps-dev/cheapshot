@@ -1,0 +1,20 @@
+#!/usr/bin/env node
+// Fake `codex app-server` for the codex-proxy tests (JavaScript). Appends every line it receives
+// to FAKE_CODEX_LOG and answers each request: model/list with one text-only model, turn/start
+// and turn/steer with an in-progress turn, anything else with {}.
+import { appendFileSync } from 'node:fs'
+import { createInterface } from 'node:readline'
+
+const rl = createInterface({ input: process.stdin, crlfDelay: Infinity })
+rl.on('line', line => {
+  appendFileSync(process.env.FAKE_CODEX_LOG, line + '\n')
+  const msg = JSON.parse(line)
+  if (msg.id === undefined) return
+  let result = {}
+  if (msg.method === 'model/list') {
+    result = { data: [{ id: 'm1', model: 'm1', displayName: 'M1', inputModalities: ['text'], isDefault: true }], nextCursor: null }
+  } else if (msg.method === 'turn/start' || msg.method === 'turn/steer') {
+    result = { turn: { id: 'turn_1', status: 'inProgress', items: [], error: null } }
+  }
+  process.stdout.write(JSON.stringify({ id: msg.id, result }) + '\n')
+})

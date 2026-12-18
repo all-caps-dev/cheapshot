@@ -1,0 +1,11 @@
+#!/bin/sh
+# Fake cheapshot for the codex-proxy tests. Never runs OCR and never reads the file: it prints
+# canned --json output shaped like cheapshot 0.7.1+ (with "redacted": true), as if the image held
+# a synthetic AWS key that redaction replaced with [AWS_KEY].
+# FAKE_CHEAPSHOT_EXIT=<n>: print an error on stderr and exit n instead, like a failed read.
+if [ "${FAKE_CHEAPSHOT_EXIT:-0}" != 0 ]; then
+  echo "cheapshot: fake failure" >&2
+  exit "$FAKE_CHEAPSHOT_EXIT"
+fi
+for last; do :; done
+printf '{"version":"0.7.1","redacted":true,"results":[{"file":"%s","text":"hello world\\nkey [AWS_KEY]","redactions":{"AWS_KEY":1}}]}\n' "$last"
