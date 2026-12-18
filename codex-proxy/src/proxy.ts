@@ -50,8 +50,8 @@ const IMAGE_TYPES = new Set(['image', 'localImage', 'input_image', 'inputImage']
 /** Keys that carry an image by URL in Codex payloads (`inputImage` in tool output, Responses items). */
 const IMAGE_KEYS = ['imageUrl', 'image_url']
 
-/** How long one cheapshot read may take before the turn is rejected. */
-const OCR_TIMEOUT_MS = 120_000
+/** How long reading all of one request's images may take before the request is rejected. */
+const DEADLINE_MS = 120_000
 
 /** JSON-RPC error code for a request the proxy refused (server-defined range). */
 const REFUSED_CODE = -32000
@@ -84,8 +84,11 @@ function cheapshotBin(): string {
 /** Runs `cheapshot --json <file>` and returns the redacted text, or throws Refused. */
 export const cheapshotOcr: Ocr = (file, signal) =>
   new Promise((resolve, reject) => {
-    execFile(cheapshotBin(), ['--json', file], { timeout: OCR_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024, signal }, (err, stdout) => {
-      if (signal?.aborted) return reject(new Refused('cancelled by turn/interrupt'))
+    execFile(cheapshotBin(), ['--json', file], { maxBuffer: 64 * 1024 * 1024, signal }, (err, stdout) => {
+      if (signal?.aborted) {
+        const timedOut = (signal.reason as Error | undefined)?.name === 'TimeoutError'
+        return reject(new Refused(timedOut ? `reading the images took over ${DEADLINE_MS / 1000} s` : 'cancelled by turn/interrupt'))
+      }
       if (err) return reject(new Refused(`cheapshot failed: ${err.message.split('\n')[0]}`))
       let out: { redacted?: unknown; results?: Array<{ text?: unknown; error?: unknown }> }
       try { out = JSON.parse(stdout) } catch { return reject(new Refused('cheapshot printed no JSON')) }
@@ -298,7 +301,10 @@ export function runProxy(argv: readonly string[], ocr: Ocr = cheapshotOcr): void
       // Tool output sent with turn/start can carry images too; it is refused, not converted.
       const toolOutput = (params.toolOutput ?? null) as Json | null
       if (toolOutput && countImages(toolOutput.output) > 0) throw new Refused('the tool output holds an image')
-      const { input: next, converted } = await convertInput(input, ocr, reading.signal)
+      // One deadline for the whole request, however many images it holds, so a hung read cannot
+      // hold the session even when the client has no turn id to interrupt with yet.
+      const signal = AbortSignal.any([reading.signal, AbortSignal.timeout(DEADLINE_MS)])
+      const { input: next, converted } = await convertInput(input, ocr, signal)
       const out = { ...msg, params: { ...params, input: next } }
       // The check on what actually leaves: any image item left means refuse, never forward.
       const leaving = countImages(out)

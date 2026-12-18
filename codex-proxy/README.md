@@ -16,7 +16,7 @@ Every other message passes through unchanged and in order. A run without the `ap
 
 Every client message, whatever its method, is checked at the one point it is written to the engine. A message holding an image is blocked there and not sent. That means an item typed `image`, `localImage`, `input_image` or `inputImage`, an `imageUrl` or `image_url` key, or a string starting `data:image/`, at any depth. A blocked request gets a JSON-RPC error (`-32000`). An answer to an engine request goes to the engine as an error, so the engine does not wait on it. A notification is dropped, and a batch (a JSON array) is never forwarded: each request in it gets the error. Each converted, refused or blocked message logs a line ending `image items forwarded: N` to stderr (and to `CHEAPSHOT_CODEX_PROXY_LOG` when set). N is 0 by construction.
 
-Requests stay in order behind a turn whose images are being read. A `turn/interrupt` cancels the read in progress, and that turn is rejected. Answers to engine requests, such as approvals, skip the queue.
+Requests stay in order behind a turn whose images are being read. Reading all of one request's images has a single 120 s deadline; past it, the request is rejected. A `turn/interrupt` cancels the read in progress the same way. Answers to engine requests, such as approvals, skip the queue.
 
 ## Requirements
 
