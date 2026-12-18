@@ -40,6 +40,11 @@ expect true 'mcp/package.json'
 expect true 'README.md'
 expect true 'CHANGELOG.md'
 expect true 'site/src/content/docs/ledger.md'
+# The Codex plugin needs no routing of its own: its checks run in the plugin-and-mcp job, which
+# runs on every pull request. Its scripts and manifests count as code; its skill is a doc.
+expect true 'codex-plugin/hooks/cheapshot-view-image.sh'
+expect true '.agents/plugins/marketplace.json'
+expect false 'codex-plugin/skills/cheapshot/SKILL.md'
 # One code path among docs is enough.
 expect true 'docs/analysis/x.md
 Sources/CheapshotCLI/Runner.swift'

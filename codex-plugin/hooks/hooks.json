@@ -1,0 +1,18 @@
+{
+  "description": "cheapshot: view_image returns an image's redacted text instead of its pixels.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^view_image$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${PLUGIN_ROOT}\"/hooks/cheapshot-view-image.sh",
+            "timeout": 120,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ]
+  }
+}

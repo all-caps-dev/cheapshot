@@ -317,3 +317,5 @@ jobs:
         run: scripts/check-mcp.sh
       - name: Antigravity plugin
         run: scripts/check-antigravity-plugin.sh
+      - name: Codex plugin manifests and hook
+        run: scripts/check-codex-plugin.sh
