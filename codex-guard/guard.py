@@ -4,7 +4,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import stat
 import subprocess
 import sys
@@ -12,7 +11,7 @@ import tempfile
 import time
 
 
-MAX_BYTES = 64 * 1024 * 1024  # Larger files are refused before they are copied.
+MAX_BYTES = 64 * 1024 * 1024  # Larger files are skipped, never copied whole.
 BUDGET = 100  # Seconds for all OCR runs; the hook itself times out at 120.
 
 
@@ -80,9 +79,10 @@ def read_image(binary, path, deadline):
         with os.fdopen(fd, "rb") as source, copy.open("xb") as target:
             if not stat.S_ISREG(os.fstat(fd).st_mode):
                 raise ValueError("image changed")
-            if os.fstat(fd).st_size > MAX_BYTES:
-                raise Refuse("an image mentioned in the prompt is over 64 MB.")
-            shutil.copyfileobj(source, target)
+            # Read one byte past the cap so a file that grows mid-copy stays bounded.
+            target.write(source.read(MAX_BYTES + 1))
+            if target.tell() > MAX_BYTES:
+                return None  # Too big to be a pasted image: skip it like a non-image.
         mime = subprocess.check_output(
             ["/usr/bin/file", "-b", "--mime-type", str(copy)], stderr=subprocess.DEVNULL
         )
