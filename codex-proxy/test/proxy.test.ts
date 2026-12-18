@@ -1,0 +1,98 @@
+// TypeScript. Tests for codex-proxy, run with (from codex-proxy/):
+//   node --test test/proxy.test.ts
+//
+// Each test starts the real proxy as a child process in front of a fake `codex app-server`
+// (test/fake-bin/codex, which logs every line it receives) and a fake cheapshot
+// (test/fake-bin/cheapshot, canned redacted output). No real image is read: the localImage file
+// is a few synthetic bytes.
+
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { mkdtempSync, readFileSync, existsSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createInterface } from 'node:readline'
+import { fileURLToPath } from 'node:url'
+
+import { PROXY_MARKER } from '../src/proxy.ts'
+
+const here = fileURLToPath(new URL('.', import.meta.url))
+const PROXY = join(here, '..', 'src', 'proxy.ts')
+const FAKE_BIN = join(here, 'fake-bin')
+
+type Msg = { id?: unknown; result?: any; error?: any }
+
+/** Starts the proxy with the fakes; returns a send/receive pair and the log paths. */
+function start(argv: readonly string[], extraEnv: Record<string, string> = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'codex-proxy-test-'))
+  const engineLog = join(dir, 'engine.jsonl')
+  const proxyLog = join(dir, 'proxy.log')
+  const image = join(dir, 'shot.png')
+  writeFileSync(image, 'synthetic bytes, not a real image') // the fake cheapshot never reads it
+  const child = spawn(process.execPath, [PROXY, ...argv], {
+    env: {
+      ...process.env,
+      CHEAPSHOT_CODEX_BIN: join(FAKE_BIN, 'codex'),
+      CHEAPSHOT_BIN: join(FAKE_BIN, 'cheapshot'),
+      CHEAPSHOT_CODEX_PROXY_LOG: proxyLog,
+      FAKE_CODEX_LOG: engineLog,
+      ...extraEnv,
+    },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
+  const waiting = new Map<string, (m: Msg) => void>()
+  createInterface({ input: child.stdout }).on('line', line => {
+    const m = JSON.parse(line) as Msg
+    waiting.get(String(m.id))?.(m)
+  })
+  /** Sends one request and resolves with the answer that carries its id. */
+  const request = (id: number, method: string, params: unknown) =>
+    new Promise<Msg>(resolve => {
+      waiting.set(String(id), resolve)
+      child.stdin.write(JSON.stringify({ id, method, params }) + '\n')
+    })
+  const engineLines = () =>
+    existsSync(engineLog) ? readFileSync(engineLog, 'utf8').trim().split('\n').map(l => JSON.parse(l)) : []
+  const stop = () => child.kill()
+  return { request, engineLines, proxyLog, image, stop }
+}
+
+test('a localImage item leaves as redacted text and no image item is forwarded', async t => {
+  // The desktop app's own engine command line: options before and after the subcommand.
+  const p = start(['-c', 'features.code_mode_host=true', 'app-server', '--analytics-default-enabled'])
+  t.after(p.stop)
+
+  // model/list: the client sees image input and the marker a launcher checks.
+  const list = await p.request(1, 'model/list', {})
+  assert.deepEqual(list.result.data[0].inputModalities, ['text', 'image'])
+  assert.equal(list.result.cheapshotProxy, PROXY_MARKER)
+
+  const turn = await p.request(2, 'turn/start', {
+    threadId: 'thr_1',
+    input: [{ type: 'text', text: 'what does this say?' }, { type: 'localImage', path: p.image }],
+  })
+  assert.equal(turn.result.turn.id, 'turn_1')
+
+  const sent = p.engineLines().find(m => m.method === 'turn/start')
+  assert.deepEqual(sent.params.input.map((i: { type: string }) => i.type), ['text', 'text'])
+  assert.match(sent.params.input[1].text, /key \[AWS_KEY\]/)
+  assert.match(readFileSync(p.proxyLog, 'utf8'), /turn\/start: 1 image item\(s\) sent as redacted text; image items forwarded: 0\n/)
+})
+
+test('when OCR fails the whole turn is rejected and nothing is forwarded', async t => {
+  const p = start(['app-server'], { FAKE_CHEAPSHOT_EXIT: '1' })
+  t.after(p.stop)
+
+  const turn = await p.request(2, 'turn/start', {
+    threadId: 'thr_1',
+    input: [{ type: 'text', text: 'what does this say?' }, { type: 'localImage', path: p.image }],
+  })
+  assert.equal(turn.error.code, -32000)
+  assert.match(turn.error.message, /message not sent/)
+
+  // Lines go to the engine in order, so once this later request is answered the rejected turn
+  // would already be in the engine's log if it had been forwarded.
+  await p.request(3, 'model/list', {})
+  assert.deepEqual(p.engineLines().map(m => m.method), ['model/list'])
+})
