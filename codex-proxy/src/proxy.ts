@@ -175,8 +175,9 @@ function eachLine(stream: NodeJS.ReadableStream, onLine: (line: string) => void,
 
 /**
  * The shared converter for turn/start and turn/steer: returns a copy of `input` with every image
- * item replaced by a text item holding cheapshot's redacted OCR text. Throws Refused when any
- * image cannot be read, so the caller forwards nothing.
+ * item replaced by a text item holding cheapshot's redacted OCR text, the number of images
+ * converted, and the tokens those reads saved in total. Throws Refused when any image cannot be
+ * read, so the caller forwards nothing.
  */
 export async function convertInput(input: readonly Item[], ocr: Ocr, signal?: AbortSignal): Promise<{ input: Item[]; converted: number; saved: number }> {
   const out: Item[] = []
