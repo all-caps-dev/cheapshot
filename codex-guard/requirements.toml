@@ -1,0 +1,23 @@
+# /etc/codex/requirements.toml, for Homebrew on Apple silicon.
+model_catalog_json = "/etc/codex/cheapshot/models.json"
+
+[features]
+hooks = true
+
+[hooks]
+managed_dir = "/etc/codex/cheapshot"
+
+[[hooks.UserPromptSubmit]]
+[[hooks.UserPromptSubmit.hooks]]
+type = "command"
+command = "/usr/bin/python3 -I /etc/codex/cheapshot/guard.py submit /opt/homebrew/bin/cheapshot"
+timeout = 120
+onFailure = "block"
+
+[[hooks.PreToolUse]]
+matcher = "^view_image$"
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = "/usr/bin/env PATH=/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin CHEAPSHOT_BIN=/opt/homebrew/bin/cheapshot CHEAPSHOT_CODEX_TEXT_ONLY=1 /bin/sh /etc/codex/cheapshot/cheapshot-view-image.sh"
+timeout = 120
+onFailure = "block"
