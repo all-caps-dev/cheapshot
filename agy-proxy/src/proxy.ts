@@ -31,7 +31,7 @@
 //   CHEAPSHOT_AGY_PROXY_LOG  also append the log lines to this file (they always go to stderr)
 
 import { spawn, execFile } from 'node:child_process'
-import { appendFileSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, closeSync, mkdtempSync, openSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -115,7 +115,8 @@ function sniff(b: Buffer): string | undefined {
   if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'jpg'
   if (s(0, 4) === 'GIF8') return 'gif'
   if (s(0, 4) === 'RIFF' && s(8, 12) === 'WEBP') return 'webp'
-  if (s(0, 2) === 'BM') return 'bmp'
+  // BMP: 'BM' alone is too short a signature, so also require a known DIB header size at offset 14.
+  if (s(0, 2) === 'BM' && b.length >= 18 && [12, 40, 52, 56, 108, 124].includes(b.readUInt32LE(14))) return 'bmp'
   if (s(0, 4) === 'II*\0' || s(0, 4) === 'MM\0*') return 'tiff'
   // HEIC, HEIF and AVIF: an ISO media file whose `ftyp` brand names an image format.
   if (s(4, 8) === 'ftyp' && /^(heic|heix|hevc|heim|heis|mif1|msf1|avif|avis)$/.test(s(8, 12))) return s(8, 11) === 'avi' ? 'avif' : 'heic'
@@ -142,7 +143,27 @@ function isImageResource(res: Json): boolean {
 
 /** True for a `resource_link` block that points at an image. */
 function isImageLink(block: Block): boolean {
-  return isImageMime(block.mimeType) || hasImageExt(block.uri) || hasImageExt(block.name)
+  if (isImageMime(block.mimeType) || hasImageExt(block.uri) || hasImageExt(block.name)) return true
+  // A local file with no image MIME type or extension: decide by its first bytes, as for blobs,
+  // so the converter and the write-point guard agree on it.
+  return typeof block.uri === 'string' && block.uri.startsWith('file:') && sniff(head(block.uri)) !== undefined
+}
+
+/** The first 32 bytes of a regular local file named by a `file:` URI, or no bytes. */
+function head(uri: string): Buffer {
+  try {
+    const path = fileURLToPath(uri)
+    if (!statSync(path).isFile()) return Buffer.alloc(0)
+    const fd = openSync(path, 'r')
+    try {
+      const buf = Buffer.alloc(32)
+      return buf.subarray(0, readSync(fd, buf, 0, 32, 0))
+    } finally {
+      closeSync(fd)
+    }
+  } catch {
+    return Buffer.alloc(0)
+  }
 }
 
 /**
