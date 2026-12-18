@@ -215,48 +215,53 @@ final class MaskGateTests: XCTestCase {
     /// On macOS 27.3 main's unbanded set read a different few lines of each masked copy of the
     /// 2880x5800 retina page, under half of those it had seen, and CHE-209's share rule refused a
     /// correct copy in phase 1. There phase 1's re-reads keep the all-empty rule only, and phase 2
-    /// holds both sets to the share rule, on every line seen and on phase 1's lines alone. Here
-    /// main's set brings back one of four clean lines on every re-read. With a banded set that
-    /// reads every line, the copy is returned with the secret painted. It is refused in phase 2
-    /// when the banded set comes back short too, and when it brings back only rows main never saw
-    /// (they would lift the share over all lines to 5 of 8; Astra review). On an image with no
-    /// bands, where phase 1 is the whole loop, it is refused as before.
+    /// holds both sets to the share rule on every line seen and, on its own, on each `seen` a phase
+    /// 1 re-read was not held to. Here main's set brings back one of four clean lines on every
+    /// re-read. With a banded set that reads every line, the copy is returned with the secret
+    /// painted. It is refused in phase 2 when the banded set comes back short too; when it brings
+    /// back only rows main never saw; and when main's re-read and phase 2 both bring back new rows
+    /// in place of the four (both would pass a share over every line at 5 of 8; Astra review). On
+    /// an image with no bands, where phase 1 is the whole loop, it is refused as before.
     func testAShortMainRereadIsLeftToPhaseTwoOnABandedImage() throws {
         func row(_ y: Int, _ text: String) -> OCRLine {
             OCRLine(text: "\(text) \(y)", bbox: CGRect(x: 10, y: y, width: 250, height: 16), confidence: 0.9)
         }
         let clean = [50, 80, 110, 140].map { row($0, "plain words on row") }
         let bandOnly = [170, 200, 230, 260].map { row($0, "small print on row") }
+        let newRows = [290, 320, 350, 380].map { row($0, "late words on row") }
         let all = secretLine + clean
-        enum Banded { case everything, short, onlyItsOwnRows }
-        func ocr(_ banded: Banded) -> Masker.OCRSource {
+        /// What each set reads on the original and on every masked copy.
+        struct Case { var bandedOriginal: [OCRLine], mainReread: [OCRLine], bandedReread: [OCRLine] }
+        func ocr(_ c: Case) -> Masker.OCRSource {
             var o = source(all, thin: false)
             // The first call of each pass reads the original (plain runs twice per set); every
-            // later call reads a masked copy, where main's set brings back the first clean line only.
+            // later call reads a masked copy.
             var layoutCalls = 0, plainCalls = 0, bandedLayoutCalls = 0, bandedPlainCalls = 0
-            let original = banded == .onlyItsOwnRows ? all + bandOnly : all
-            let reread: [OCRLine] = switch banded {
-            case .everything: all
-            case .short: [clean[0]]
-            case .onlyItsOwnRows: [clean[0]] + bandOnly
-            }
-            o.checked = { _, _ in OCR.CheckedLayout(lines: Layout.render(original), retried: true, screenshotLike: true, thin: false) }
-            o.layout = { _ in layoutCalls += 1; return Layout.render(layoutCalls == 1 ? all : [clean[0]]) }
-            o.plain = { _, _ in plainCalls += 1; return plainCalls <= 2 ? all : [clean[0]] }
-            o.bandedLayout = { _ in bandedLayoutCalls += 1; return Layout.render(bandedLayoutCalls == 1 ? original : reread) }
+            o.checked = { _, _ in OCR.CheckedLayout(lines: Layout.render(c.bandedOriginal), retried: true, screenshotLike: true, thin: false) }
+            o.layout = { _ in layoutCalls += 1; return Layout.render(layoutCalls == 1 ? all : c.mainReread) }
+            o.plain = { _, _ in plainCalls += 1; return plainCalls <= 2 ? all : c.mainReread }
+            o.bandedLayout = { _ in bandedLayoutCalls += 1; return Layout.render(bandedLayoutCalls == 1 ? c.bandedOriginal : c.bandedReread) }
             o.bandedPlain = { img, _ in
                 bandedPlainCalls += 1
-                return OCRResult(lines: bandedPlainCalls <= 2 ? original : reread, width: img.width, height: img.height)
+                return OCRResult(lines: bandedPlainCalls <= 2 ? c.bandedOriginal : c.bandedReread, width: img.width, height: img.height)
             }
             return o
         }
-        let r = try Masker.mask(try tallPage(), redactor: Redactor(), minConfidence: 0.3, ocr: ocr(.everything))
+        let good = Case(bandedOriginal: all, mainReread: [clean[0]], bandedReread: all)
+        let r = try Masker.mask(try tallPage(), redactor: Redactor(), minConfidence: 0.3, ocr: ocr(good))
         XCTAssertTrue(r.boxes.contains { $0.rect.intersects(secretLine[0].bbox) }, "the secret is painted")
-        for (banded, why) in [(Banded.short, "the banded set short too"), (.onlyItsOwnRows, "only rows main never saw came back")] {
-            let f = try XCTUnwrap(try refusal(ocr(banded), image: try tallPage()), "phase 2 refuses: \(why)")
+        let refused: [(Case, String)] = [
+            (Case(bandedOriginal: all, mainReread: [clean[0]], bandedReread: [clean[0]]), "the banded set short too"),
+            (Case(bandedOriginal: all + bandOnly, mainReread: [clean[0]], bandedReread: [clean[0]] + bandOnly),
+             "only rows main never saw came back"),
+            (Case(bandedOriginal: all, mainReread: [clean[0]] + newRows, bandedReread: [clean[0]] + newRows),
+             "only rows a phase 1 re-read added came back"),
+        ]
+        for (c, why) in refused {
+            let f = try XCTUnwrap(try refusal(ocr(c), image: try tallPage()), "phase 2 refuses: \(why)")
             XCTAssertEqual(f.message, Masker.blankRereadRefusal, why)
         }
-        let unbanded = try XCTUnwrap(try refusal(ocr(.everything)), "no bands: phase 1 keeps the share rule")
+        let unbanded = try XCTUnwrap(try refusal(ocr(good)), "no bands: phase 1 keeps the share rule")
         XCTAssertEqual(unbanded.message, Masker.blankRereadRefusal)
     }
 
