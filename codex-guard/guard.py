@@ -9,6 +9,15 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
+
+
+MAX_BYTES = 64 * 1024 * 1024  # Larger files are refused before they are copied.
+BUDGET = 100  # Seconds for all OCR runs; the hook itself times out at 120.
+
+
+class Refuse(Exception):
+    """A block with a reason that is safe to show: it holds no prompt content."""
 
 
 def models(catalog):
@@ -58,11 +67,11 @@ def image_paths(prompt, cwd):
         except (FileNotFoundError, NotADirectoryError):
             continue  # A mention such as "save as shot.png" need not exist.
         if not stat.S_ISREG(info.st_mode):
-            raise ValueError("expected a regular image")
+            continue  # Symlinks, directories and the like are not attached images.
         yield path
 
 
-def read_image(binary, path):
+def read_image(binary, path, deadline):
     # Check and OCR the same private snapshot. Neither the prompt nor the
     # original filename becomes an option, a command or a rules-file path.
     with tempfile.TemporaryDirectory() as folder:
@@ -71,16 +80,24 @@ def read_image(binary, path):
         with os.fdopen(fd, "rb") as source, copy.open("xb") as target:
             if not stat.S_ISREG(os.fstat(fd).st_mode):
                 raise ValueError("image changed")
+            if os.fstat(fd).st_size > MAX_BYTES:
+                raise Refuse("an image mentioned in the prompt is over 64 MB.")
             shutil.copyfileobj(source, target)
         mime = subprocess.check_output(
             ["/usr/bin/file", "-b", "--mime-type", str(copy)], stderr=subprocess.DEVNULL
         )
         if not mime.startswith(b"image/"):
-            raise ValueError("expected image bytes")
-        payload = json.loads(subprocess.check_output(
-            [binary, "--json", "--all-rules", "--no-text-files", "--via", "auto_ocr",
-             "--", str(copy)], stderr=subprocess.DEVNULL, timeout=90
-        ))
+            return None  # Name looks like an image, bytes are not (an LFS pointer).
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise Refuse("reading the images took too long. Mention fewer images.")
+        try:
+            payload = json.loads(subprocess.check_output(
+                [binary, "--json", "--all-rules", "--no-text-files", "--via", "auto_ocr",
+                 "--", str(copy)], stderr=subprocess.DEVNULL, timeout=left
+            ))
+        except subprocess.TimeoutExpired:
+            raise Refuse("reading the images took too long. Mention fewer images.")
     result, = payload["results"]
     if payload["redacted"] is not True or "error" in result or "pages" in result:
         raise ValueError("unverified image result")
@@ -107,7 +124,9 @@ def submit(event, binary):
     cwd = Path(event["cwd"])
     if event["hook_event_name"] != "UserPromptSubmit" or not cwd.is_absolute():
         return block("invalid prompt event.")
-    texts = [read_image(binary, p) for p in image_paths(event["prompt"], cwd)]
+    deadline = time.monotonic() + BUDGET
+    texts = [t for t in (read_image(binary, p, deadline)
+                         for p in image_paths(event["prompt"], cwd)) if t is not None]
     if not texts:
         return {}
     return {"hookSpecificOutput": {
@@ -123,6 +142,8 @@ if __name__ == "__main__":
     elif len(sys.argv) == 3 and sys.argv[1] == "submit" and os.path.isabs(sys.argv[2]):
         try:
             reply = submit(json.load(sys.stdin), sys.argv[2])
+        except Refuse as why:
+            reply = block(str(why))
         except (OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError):
             # Never echo prompt content, paths, binary diagnostics or partial OCR.
             reply = block("could not verify the catalog, prompt or redacted image text.")
